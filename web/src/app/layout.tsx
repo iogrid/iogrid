@@ -25,6 +25,20 @@ export const metadata: Metadata = {
   title: "iogrid — Distributed compute mesh",
   description:
     "iogrid is a distributed compute mesh that turns idle machines into a shared, schedulable fleet.",
+  publisher: "Manassa Technologies",
+};
+
+/** Structured data — ioGrid's parent organisation. */
+const organization = {
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  name: "ioGrid",
+  url: "https://iogrid.org",
+  parentOrganization: {
+    "@type": "Organization",
+    name: "Manassa Technologies",
+    url: "https://manassa.om",
+  },
 };
 
 export default function RootLayout({
@@ -39,6 +53,10 @@ export default function RootLayout({
     // resolved theme (system preference or persisted choice).
     <html lang="en" className={inter.variable} suppressHydrationWarning>
       <body className="min-h-screen bg-background text-foreground antialiased">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(organization) }}
+        />
         {/* ThemeProvider thinly wraps next-themes so we can centralise
             its config (class-based strategy, `system` default,
             enableSystem). The Toaster and Solana provider sit inside

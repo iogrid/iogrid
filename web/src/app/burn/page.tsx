@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BurnDashboard } from "./dashboard";
+import { Footer } from "@/components/marketing-rich/Footer";
 import { ThemeToggle } from "@/components/theme-toggle";
 
 export const metadata = {
@@ -52,6 +53,7 @@ export default function BurnPage() {
           <BurnDashboard />
         </div>
       </div>
+      <Footer />
     </div>
   );
 }
