@@ -3,6 +3,7 @@ import { LegalPage } from "@/components/marketing/legal-page";
 
 export const metadata: Metadata = {
   title: "Privacy policy (placeholder)",
+  robots: { index: false, follow: true },
   description: "iogrid privacy policy. Placeholder pending counsel drafting.",
 };
 

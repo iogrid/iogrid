@@ -3,7 +3,7 @@ import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "Privacy notice — iogrid",
+  title: "Privacy notice",
   description:
     "What data iogrid collects, why, where it goes, how long we keep it, and how to exercise your GDPR / CCPA rights.",
 };

@@ -5,6 +5,7 @@ import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title: "Private beta",
+  robots: { index: false, follow: true },
   description: "The ioGrid console is in private beta. Contact us for access.",
 };
 
