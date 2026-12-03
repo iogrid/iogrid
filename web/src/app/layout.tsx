@@ -111,11 +111,11 @@ export default function RootLayout({
     // resolved theme (system preference or persisted choice).
     <html lang="en" className={inter.variable} suppressHydrationWarning>
       <body className="min-h-screen bg-background text-foreground antialiased">
-        {/* Umami web analytics (Manassa, analytics.manassa.om): cookie-free.
-            Query strings are not recorded, so no token in an account or
-            onboarding URL ever reaches the analytics store. */}
+        {/* Umami web analytics (Manassa): cookie-free, served first-party at
+            /_m (Traefik routes it to Umami). Query strings are not recorded,
+            so no token in an account or onboarding URL reaches the store. */}
         <Script
-          src="https://analytics.manassa.om/script.js"
+          src="/_m/script.js"
           data-website-id="e4ca1a15-85b0-446e-b3ad-4c0151d07212"
           data-domains="iogrid.org"
           data-exclude-search="true"
