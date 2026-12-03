@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import Script from "next/script";
 import { Toaster } from "sonner";
 import { SolanaWalletProvider } from "@/lib/solana/provider";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -110,6 +111,16 @@ export default function RootLayout({
     // resolved theme (system preference or persisted choice).
     <html lang="en" className={inter.variable} suppressHydrationWarning>
       <body className="min-h-screen bg-background text-foreground antialiased">
+        {/* Umami web analytics (Manassa, analytics.manassa.om): cookie-free.
+            Query strings are not recorded, so no token in an account or
+            onboarding URL ever reaches the analytics store. */}
+        <Script
+          src="https://analytics.manassa.om/script.js"
+          data-website-id="e4ca1a15-85b0-446e-b3ad-4c0151d07212"
+          data-domains="iogrid.org"
+          data-exclude-search="true"
+          strategy="afterInteractive"
+        />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
