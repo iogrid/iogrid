@@ -28,6 +28,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 // Event is one server-side event ready to be flushed to the client.
@@ -186,7 +189,25 @@ func WriteEvent(w io.Writer, e Event) error {
 	}
 	body := e.Data
 	if e.DataJSON != nil {
-		b, err := json.Marshal(e.DataJSON)
+		// Proto payloads MUST go through protojson, exactly like the
+		// REST surface (#633). encoding/json emits the Go struct tags
+		// (`destination_summary`, `customer_display_name`,
+		// `occurred_at`) while every REST handler emits protojson's
+		// camelCase (`destinationSummary`, …) — and the web client's
+		// AuditEvent / WorkloadEvent types are written against the
+		// camelCase form. The mismatch silently blanked destination,
+		// customer and timestamp on every SSE-fed row (the
+		// transparency feed rendered "— / (unknown customer)" and
+		// hid its Block destination / Block customer controls).
+		var (
+			b   []byte
+			err error
+		)
+		if m, ok := e.DataJSON.(proto.Message); ok {
+			b, err = protojson.Marshal(m)
+		} else {
+			b, err = json.Marshal(e.DataJSON)
+		}
 		if err != nil {
 			return err
 		}
