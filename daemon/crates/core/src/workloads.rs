@@ -139,13 +139,14 @@ impl WorkloadRouterRunners {
     /// Build the default scaffold trio (works on every target, no vendor
     /// deps). The production wiring swaps these out for the bollard /
     /// nvidia / Tart-backed concrete types when the `*-real` features are on.
-    /// The iOS runner is host-aware: Tart when the CLI is present, the
-    /// native host-direct runner otherwise (see `auto_runner`).
-    pub fn scaffold() -> Self {
+    /// `ios` is what `iogrid_workload_ios::runner_for` gave; without a runner
+    /// the host does not advertise iOS builds, and the Tart runner refuses one
+    /// that arrives anyway.
+    pub fn scaffold(ios: Option<Arc<dyn IosBuildRunner>>) -> Self {
         Self {
             docker: Arc::new(ScaffoldDockerRunner::default()),
             gpu: Arc::new(NoopGpuRunner),
-            ios: iogrid_workload_ios::auto_runner(),
+            ios: ios.unwrap_or_else(|| Arc::new(iogrid_workload_ios::TartRunner::default())),
         }
     }
 }

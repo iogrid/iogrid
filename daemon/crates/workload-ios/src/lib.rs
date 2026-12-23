@@ -26,9 +26,8 @@
 //!
 //! The runner requires **macOS 15 Sequoia or newer** on the provider machine
 //! (the iOS 18 SDK ships with Xcode 26 which is Sequoia-only). The
-//! supervisor uses [`iogrid_platform_mac::macos_major_version`] at startup
-//! to refuse advertising `IOS_BUILD` as an eligible workload type on
-//! older hosts.
+//! supervisor asks [`runner_for`] at startup and advertises `IOS_BUILD` only
+//! if this host has a runner its owner allows.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -334,9 +333,8 @@ impl IosBuildRunner for TartRunner {
 /// Native (host-direct) runner — runs the clone + build straight on the
 /// provider Mac with its locally installed Xcode, no VM. The platform
 /// posture is VM/pod isolation everywhere; this is the explicit
-/// macOS-native exception for hosts that have an Xcode toolchain but no
-/// `tart` (e.g. cannot fit the ~60 GiB VM base image on disk, or run
-/// macOS 14 where the Tart runner's Sequoia requirement isn't met).
+/// macOS-native exception for a Mac whose owner chose it
+/// ([`RunnerChoice::Native`]).
 #[derive(Debug, Clone)]
 pub struct NativeRunner {
     /// Root under which per-build workspaces are created
@@ -378,39 +376,122 @@ impl IosBuildRunner for NativeRunner {
     }
 }
 
-/// Pick the runner this host can actually drive: [`TartRunner`] when the
-/// `tart` CLI is on PATH (full-VM isolation — the production posture),
-/// [`NativeRunner`] otherwise. Non-macOS hosts get a runner that errors
-/// with [`IosBuildError::UnsupportedPlatform`]; the capability gate keeps
-/// them from ever being assigned IOS_BUILD work in the first place.
-pub fn auto_runner() -> std::sync::Arc<dyn IosBuildRunner> {
-    let tart_present = std::process::Command::new("tart")
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if tart_present {
-        std::sync::Arc::new(TartRunner::default())
-    } else {
-        // Falling back to native means building against whatever Xcode the
-        // host has (the version-mismatch trap). On a Mac that CAN run Tart,
-        // make the gap loud + actionable instead of silent — the daemon's
-        // onboarding should `provision::ensure_provisioned()` (run
-        // provision-mac-provider.sh) to install Tart + the pinned image. See
-        // `provision` module + ADR 0001.
-        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            tracing::warn!(
-                "tart not installed on an Apple-Silicon Mac — falling back to the NATIVE \
-                 host-direct runner, which builds against the host's Xcode (version-mismatch \
-                 risk). Run provision-mac-provider.sh (provision::ensure_provisioned) for \
-                 isolated, version-pinned builds."
-            );
-        } else {
-            tracing::info!("tart not on PATH — using native host-direct iOS-build runner");
+/// Which runner the owner of this Mac allows for iOS builds. It is stored as
+/// `ios_runner` in the daemon's `config.toml`; ADR 0001 explains the two.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunnerChoice {
+    /// Tart if this Mac has it, otherwise no iOS builds.
+    #[default]
+    Auto,
+    /// Straight on this Mac with its own Xcode, without isolation. Never
+    /// picked for the owner: he has to choose it (ADR 0001, Addendum 8).
+    Native,
+    /// Only in a Tart VM. Like `auto`, but a missing Tart is an error.
+    Tart,
+}
+
+impl std::str::FromStr for RunnerChoice {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "native" => Ok(Self::Native),
+            "tart" => Ok(Self::Tart),
+            other => Err(format!("{other:?} is not one of auto, native, tart")),
         }
-        std::sync::Arc::new(NativeRunner::default())
+    }
+}
+
+/// What this host has for iOS builds.
+#[derive(Debug, Clone, Copy)]
+pub struct HostTools {
+    /// macOS major version, 0 when this is not a Mac.
+    pub macos_major: u32,
+    /// `tart` runs.
+    pub tart: bool,
+    /// A local Xcode is selected.
+    pub xcode: bool,
+}
+
+impl HostTools {
+    /// Look at this host.
+    pub fn detect() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self {
+                macos_major: iogrid_platform_mac::macos_major_version().unwrap_or(0),
+                tart: provision::tart_present(),
+                xcode: iogrid_platform_mac::xcode_present(),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self {
+                macos_major: 0,
+                tart: false,
+                xcode: false,
+            }
+        }
+    }
+}
+
+/// The runner that takes the builds of this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnerKind {
+    /// [`TartRunner`].
+    Tart,
+    /// [`NativeRunner`].
+    Native,
+}
+
+impl RunnerChoice {
+    /// Match the owner's choice with what the host has. An error says why
+    /// this host takes no iOS builds.
+    pub fn resolve(self, host: HostTools) -> Result<RunnerKind, &'static str> {
+        if host.macos_major == 0 {
+            return Err("not a Mac");
+        }
+        match self {
+            Self::Native if host.xcode => Ok(RunnerKind::Native),
+            Self::Native => Err("ios_runner is native but no Xcode is selected (xcode-select -p)"),
+            Self::Auto | Self::Tart if host.macos_major < 15 => {
+                Err("Tart builds need macOS 15 or newer")
+            }
+            Self::Auto | Self::Tart if host.tart => Ok(RunnerKind::Tart),
+            Self::Auto | Self::Tart => Err("Tart is not installed"),
+        }
+    }
+}
+
+/// The runner for the owner's choice, or `None` when this host takes no iOS
+/// builds: then `IOS_BUILD` must not be advertised either.
+pub fn runner_for(choice: RunnerChoice) -> Option<std::sync::Arc<dyn IosBuildRunner>> {
+    let host = HostTools::detect();
+    match choice.resolve(host) {
+        Ok(RunnerKind::Tart) => Some(std::sync::Arc::new(TartRunner::default())),
+        Ok(RunnerKind::Native) => {
+            tracing::warn!(
+                "iOS builds run straight on this Mac without isolation, \
+                 because its owner set ios_runner = \"native\""
+            );
+            Some(std::sync::Arc::new(NativeRunner::default()))
+        }
+        Err(why) => {
+            if host.macos_major == 0 {
+                tracing::debug!(why, "no iOS builds on this host");
+            } else if choice == RunnerChoice::Auto {
+                tracing::info!(
+                    why,
+                    "no iOS builds on this Mac; install Tart, or allow builds without isolation \
+                     with `iogridd --ios-runner native configure`"
+                );
+            } else {
+                tracing::error!(why, "no iOS builds on this Mac, its ios_runner cannot work");
+            }
+            None
+        }
     }
 }
 
@@ -1335,6 +1416,47 @@ mod native_impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_runs_only_when_the_owner_chose_it() {
+        let host = |macos_major, tart, xcode| HostTools {
+            macos_major,
+            tart,
+            xcode,
+        };
+        // Xcode alone never makes a Mac take builds: not with auto, not with tart.
+        assert!(RunnerChoice::Auto.resolve(host(15, false, true)).is_err());
+        assert!(RunnerChoice::Tart.resolve(host(15, false, true)).is_err());
+        assert_eq!(
+            RunnerChoice::Native.resolve(host(14, false, true)),
+            Ok(RunnerKind::Native)
+        );
+        // A chosen native stays native when Tart is there too, and the other way round.
+        assert_eq!(
+            RunnerChoice::Native.resolve(host(15, true, true)),
+            Ok(RunnerKind::Native)
+        );
+        assert_eq!(
+            RunnerChoice::Auto.resolve(host(15, true, true)),
+            Ok(RunnerKind::Tart)
+        );
+        assert_eq!(
+            RunnerChoice::Tart.resolve(host(26, true, false)),
+            Ok(RunnerKind::Tart)
+        );
+        assert!(RunnerChoice::Auto.resolve(host(14, true, true)).is_err());
+        assert!(RunnerChoice::Native.resolve(host(15, true, false)).is_err());
+        assert!(RunnerChoice::Native.resolve(host(0, true, true)).is_err());
+    }
+
+    #[test]
+    fn runner_choice_reads_what_the_installer_passes() {
+        assert_eq!("native".parse(), Ok(RunnerChoice::Native));
+        assert_eq!(" Tart ".parse(), Ok(RunnerChoice::Tart));
+        assert_eq!("auto".parse(), Ok(RunnerChoice::Auto));
+        assert!("docker".parse::<RunnerChoice>().is_err());
+        assert_eq!(RunnerChoice::default(), RunnerChoice::Auto);
+    }
 
     fn sample_workload() -> IosBuildWorkload {
         IosBuildWorkload {

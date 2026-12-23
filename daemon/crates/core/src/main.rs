@@ -1,27 +1,37 @@
 //! iogridd binary entry point.
 //!
 //! Subcommands:
-//!  * `iogridd` (no subcommand)   — run as the supervised long-lived daemon.
+//!  * `iogridd run`               — run the daemon in the foreground; this is
+//!    what launchd, systemd and the Windows service manager start. The bare
+//!    `iogridd` does the same.
 //!  * `iogridd pair <token>`      — exchange a pairing token for a fresh
 //!    mTLS identity bundle, then exit.
-//!  * `iogridd status`            — GET 127.0.0.1:7777/state and print.
+//!  * `iogridd status`            — is it up and paired? The exit code says it.
+//!  * `iogridd [options] configure` — store the options in config.toml.
 //!  * `iogridd stop`              — send SIGTERM to the running daemon.
 //!  * `iogridd uninstall`         — remove service unit + state dir.
 //!  * `iogridd version`           — print version + commit + target triple.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use clap::builder::BoolishValueParser;
 use clap::{Parser, Subcommand};
+use iogrid_core::status::{self, Health};
 use iogrid_core::{
     default_install_layout, init_tracing, target_triple, updater, DaemonConfig, Supervisor,
 };
-use std::sync::Arc;
+use iogrid_workload_ios::RunnerChoice;
+use tokio::sync::Notify;
+
+#[cfg(windows)]
+mod windows_service;
 
 #[derive(Parser)]
 #[command(name = "iogridd", version, about = "iogrid provider daemon")]
 struct Cli {
-    /// State dir (defaults to ~/.iogrid).
+    /// State dir (defaults to ~/.iogrid, on Windows to %ProgramData%\\iogrid).
     #[arg(long, env = "IOGRID_STATE_DIR")]
     state_dir: Option<PathBuf>,
 
@@ -83,12 +93,25 @@ struct Cli {
     #[arg(long = "tun-ifname", env = "IOGRID_TUN_IFNAME")]
     tun_ifname: Option<String>,
 
+    /// How this Mac builds iOS apps for others: `tart` = in a virtual
+    /// machine, `native` = straight on this Mac, without isolation, `auto` =
+    /// in a virtual machine if Tart is installed, otherwise not at all.
+    #[arg(long, env = "IOGRID_IOS_RUNNER")]
+    ios_runner: Option<RunnerChoice>,
+
+    /// Keep this Mac awake while the daemon runs and the Mac is on mains
+    /// power (true or false).
+    #[arg(long, env = "IOGRID_KEEP_AWAKE", value_parser = BoolishValueParser::new())]
+    keep_awake: Option<bool>,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Run the daemon in the foreground until it is stopped.
+    Run,
     /// One-time pairing — exchange a token for a mTLS identity bundle.
     Pair {
         /// Pairing token displayed in the web UI.
@@ -97,8 +120,12 @@ enum Cmd {
         #[arg(long)]
         coordinator_url: Option<String>,
     },
-    /// Print the daemon's current state (GET /state on the local UI bridge).
+    /// Say if the daemon runs and is paired. Exit code: 0 = both, 3 = it does
+    /// not run, 4 = it runs but is not paired, anything else = error.
     Status,
+    /// Store the options given before this word (or as IOGRID_* variables) in
+    /// config.toml. The daemon reads them at its next start.
+    Configure,
     /// Print an operator-pasteable diagnostic bundle: state-dir contents,
     /// config snapshot, pair status, bearer presence, recent log tail,
     /// heartbeat recency. The operator (or an SSH-via-tunnel session)
@@ -133,9 +160,7 @@ enum Cmd {
     },
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    init_tracing();
+fn main() -> Result<()> {
     // rustls 0.23 no longer auto-selects a CryptoProvider — it requires the
     // process to install one explicitly. Both `ring` and `aws-lc-rs` are
     // valid; we pin `ring` to match the dev-loop story (no system libcrypto
@@ -149,15 +174,32 @@ async fn main() -> Result<()> {
             .expect("rustls: failed to install default CryptoProvider");
     }
     let cli = Cli::parse();
+    #[cfg(windows)]
+    if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
+        return Ok(());
+    }
+    init_tracing();
+    runtime()?.block_on(dispatch(cli))
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("start the async runtime")
+}
+
+async fn dispatch(cli: Cli) -> Result<()> {
     let state_dir = cli.state_dir.clone().unwrap_or_else(default_state_dir);
 
     match cli.command {
-        None => run_daemon(&state_dir, &cli).await,
+        None | Some(Cmd::Run) => run_daemon(&state_dir, &cli, None).await,
         Some(Cmd::Pair {
             token,
             coordinator_url,
         }) => run_pair(&state_dir, &token, coordinator_url).await,
-        Some(Cmd::Status) => run_status().await,
+        Some(Cmd::Status) => run_status(&state_dir).await,
+        Some(Cmd::Configure) => run_configure(&state_dir, &cli),
         Some(Cmd::Diag { json }) => run_diag(&state_dir, json).await,
         Some(Cmd::Stop) => run_stop().await,
         Some(Cmd::Uninstall) => run_uninstall(&state_dir).await,
@@ -179,17 +221,37 @@ async fn main() -> Result<()> {
 }
 
 fn default_state_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/var/lib/iogrid"))
-        .join(".iogrid")
+    #[cfg(windows)]
+    {
+        iogrid_platform_windows::state_dir()
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/var/lib/iogrid"))
+            .join(".iogrid")
+    }
+}
+
+/// The config in `state_dir`, or the defaults if there is none. Unlike
+/// [`DaemonConfig::load_or_init`] it writes nothing: a command that only looks,
+/// or a pairing that fails, must not leave a half-made state folder.
+fn read_config(state_dir: &Path) -> Result<DaemonConfig> {
+    if state_dir.join("config.toml").exists() {
+        DaemonConfig::load_or_init(state_dir)
+    } else {
+        Ok(DaemonConfig {
+            state_dir: state_dir.to_path_buf(),
+            ..DaemonConfig::default()
+        })
+    }
 }
 
 /// CLI flags > env vars > config.toml: clap already collapsed env into
 /// `cli.*` (via `#[arg(env = ...)]`), so this is a straightforward
 /// "if Some, overwrite the loaded config" pass.
-fn apply_cli_vpn_overrides(config: &mut DaemonConfig, cli: &Cli) {
+fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
     if let Some(url) = cli.vpn_svc.as_deref() {
         config.vpn.vpn_svc_url = url.to_string();
     }
@@ -202,9 +264,6 @@ fn apply_cli_vpn_overrides(config: &mut DaemonConfig, cli: &Cli) {
     if let Some(region) = cli.region.as_deref() {
         config.vpn.region = region.to_string();
     }
-    if let Some(pid) = cli.provider_id.as_deref() {
-        config.provider_id = pid.to_string();
-    }
     if let Some(iface) = cli.wan_iface.as_deref() {
         config.vpn.wan_iface = iface.to_string();
     }
@@ -214,12 +273,32 @@ fn apply_cli_vpn_overrides(config: &mut DaemonConfig, cli: &Cli) {
     if let Some(ip) = cli.public_ip.as_deref() {
         config.vpn.public_ip = ip.to_string();
     }
+    if let Some(runner) = cli.ios_runner {
+        config.ios_runner = runner;
+    }
+    if let Some(on) = cli.keep_awake {
+        config.keep_awake = on;
+    }
 }
 
-async fn run_daemon(state_dir: &std::path::Path, cli: &Cli) -> Result<()> {
+/// Keep the settings for every later start, so that an update or a restart
+/// needs no variables.
+fn run_configure(state_dir: &Path, cli: &Cli) -> Result<()> {
+    let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
+    apply_cli_settings(&mut config, cli);
+    config.save()?;
+    println!("settings saved in {}", config.config_path().display());
+    Ok(())
+}
+
+/// Run the daemon until a signal, or `stop` for a caller that gets none.
+async fn run_daemon(state_dir: &Path, cli: &Cli, stop: Option<Arc<Notify>>) -> Result<()> {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting iogridd");
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
-    apply_cli_vpn_overrides(&mut config, cli);
+    apply_cli_settings(&mut config, cli);
+    if let Some(pid) = cli.provider_id.as_deref() {
+        config.provider_id = pid.to_string();
+    }
     // VPN-544 (#544): standalone VPN-only mode. If --vpn-svc is set but
     // the daemon hasn't been paired (no provider_id from config or CLI),
     // load-or-generate a persistent UUID at `<state_dir>/provider_id`
@@ -238,6 +317,13 @@ async fn run_daemon(state_dir: &std::path::Path, cli: &Cli) -> Result<()> {
         }
     }
     let supervisor = Supervisor::new(config);
+    if let Some(stop) = stop {
+        let shutdown = supervisor.shutdown_handle();
+        tokio::spawn(async move {
+            stop.notified().await;
+            shutdown.notify_one();
+        });
+    }
     supervisor.run().await
 }
 
@@ -271,7 +357,7 @@ struct LocalPairingKey {
 /// identity anchor. Wiping `~/.iogrid` (uninstall + reinstall) is the
 /// only path that mints a genuinely new identity, which is the desired
 /// contract.
-fn load_or_mint_pairing_key(state_dir: &std::path::Path) -> Result<LocalPairingKey> {
+fn load_or_mint_pairing_key(state_dir: &Path) -> Result<LocalPairingKey> {
     let key_path = state_dir.join("key.pem");
     let key_pair = match std::fs::read_to_string(&key_path) {
         Ok(pem) if !pem.trim().is_empty() => rcgen::KeyPair::from_pem(&pem)
@@ -294,17 +380,11 @@ fn load_or_mint_pairing_key(state_dir: &std::path::Path) -> Result<LocalPairingK
     })
 }
 
-async fn run_pair(
-    state_dir: &std::path::Path,
-    token: &str,
-    coordinator_url: Option<String>,
-) -> Result<()> {
-    let mut cfg = DaemonConfig::load_or_init(state_dir)?;
+async fn run_pair(state_dir: &Path, token: &str, coordinator_url: Option<String>) -> Result<()> {
+    let mut cfg = read_config(state_dir)?;
     if let Some(u) = coordinator_url {
-        cfg.coordinator_url = u;
+        cfg.coordinator_url = u.trim_end_matches('/').to_string();
     }
-    // Persist so the supervisor picks up the URL on its next launch.
-    cfg.save()?;
 
     // Build the local CSR BEFORE the network call so that a server-side
     // failure leaves nothing half-written on disk. Reuses the persisted
@@ -351,30 +431,29 @@ async fn run_pair(
     }
 }
 
-async fn run_status() -> Result<()> {
-    let url = "http://127.0.0.1:7777/state";
-    let out = std::process::Command::new("curl")
-        .args(["-fsS", url])
-        .output();
-    match out {
-        Ok(o) if o.status.success() => {
-            println!("{}", String::from_utf8_lossy(&o.stdout));
-            Ok(())
-        }
-        Ok(o) => {
-            eprintln!(
-                "curl exit {}: {}",
-                o.status.code().unwrap_or(-1),
-                String::from_utf8_lossy(&o.stderr)
-            );
-            std::process::exit(1);
-        }
-        Err(e) => {
-            eprintln!("could not invoke curl: {e}");
-            eprintln!("(install curl or query {url} from another HTTP client)");
-            std::process::exit(1);
-        }
+async fn run_status(state_dir: &Path) -> Result<()> {
+    let cfg = read_config(state_dir)?;
+    let health = status::check(&cfg).await;
+    match &health {
+        Health::Ready(view) => println!(
+            "iogridd {} runs and is paired as provider {} ({})",
+            view.version, view.provider_id, view.state
+        ),
+        Health::NotPaired(why) => println!("iogridd runs, but {why}"),
+        Health::NotRunning(why) => println!("iogridd does not run: {why}"),
     }
+    if !matches!(health, Health::Ready(_)) {
+        println!(
+            "state folder: {} ({})",
+            state_dir.display(),
+            if status::is_paired(&cfg) {
+                "paired"
+            } else {
+                "not paired"
+            }
+        );
+    }
+    std::process::exit(health.exit_code());
 }
 
 /// Diagnostic bundle the `iogridd diag` subcommand emits. Kept stable
@@ -400,7 +479,7 @@ struct Diag {
     /// from `paired` — a fresh pair without /pair-handler invocation
     /// is paired-but-no-bearer.)
     bearer_present: bool,
-    /// True if `127.0.0.1:7777/state` answered in <500ms.
+    /// True if the daemon answers on its local port.
     ui_bridge_reachable: bool,
     /// True if the daemon process is running on the local box. Best-
     /// effort `pgrep iogridd` minus our own pid.
@@ -427,7 +506,7 @@ struct DiagConfig {
     heartbeat_secs: u64,
 }
 
-async fn run_diag(state_dir: &std::path::Path, as_json: bool) -> Result<()> {
+async fn run_diag(state_dir: &Path, as_json: bool) -> Result<()> {
     let state_dir_exists = state_dir.exists();
     let state_dir_entries = if state_dir_exists {
         std::fs::read_dir(state_dir)
@@ -449,28 +528,24 @@ async fn run_diag(state_dir: &std::path::Path, as_json: bool) -> Result<()> {
     // Loading config is best-effort — a corrupt config shouldn't crash
     // the diag command (that's exactly the kind of state we want to
     // surface).
-    let config_summary = DaemonConfig::load_or_init(state_dir)
-        .ok()
-        .map(|c| DiagConfig {
-            coordinator_url: c.coordinator_url,
-            provider_id: c.provider_id,
-            bandwidth_cap_gb: c.bandwidth_cap_gb,
-            cpu_cap_pct: c.cpu_cap_pct,
-            memory_cap_pct: c.memory_cap_pct,
-            heartbeat_secs: c.heartbeat_secs,
-        });
+    let config = read_config(state_dir).ok();
+    let ui_bridge_reachable = match &config {
+        Some(cfg) => !matches!(status::check(cfg).await, Health::NotRunning(_)),
+        None => false,
+    };
+    let config_summary = config.map(|c| DiagConfig {
+        coordinator_url: c.coordinator_url,
+        provider_id: c.provider_id,
+        bandwidth_cap_gb: c.bandwidth_cap_gb,
+        cpu_cap_pct: c.cpu_cap_pct,
+        memory_cap_pct: c.memory_cap_pct,
+        heartbeat_secs: c.heartbeat_secs,
+    });
     let cert_path = state_dir.join("cert.pem");
     let key_path = state_dir.join("key.pem");
     let bearer_path = state_dir.join("bearer.txt");
     let paired = file_nonempty(&cert_path) && file_nonempty(&key_path);
     let bearer_present = file_nonempty(&bearer_path);
-    // UI-bridge probe — 500ms timeout so a stuck supervisor doesn't
-    // hang the diag command.
-    let ui_bridge_reachable = std::process::Command::new("curl")
-        .args(["-fsS", "--max-time", "1", "http://127.0.0.1:7777/state"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
     // pgrep iogridd minus our own pid → at least one other instance is
     // running. Best-effort; if pgrep is missing we report unknown.
     let daemon_process_running = std::process::Command::new("pgrep")
@@ -483,12 +558,10 @@ async fn run_diag(state_dir: &std::path::Path, as_json: bool) -> Result<()> {
                 .any(|pid| pid != std::process::id())
         })
         .unwrap_or(false);
-    // Log tail — platform-specific path. macOS LaunchAgent writes to
-    // ~/Library/Logs/iogrid/iogridd.log per the install layout; Linux
-    // systemd routes via journald (we'd shell out to journalctl but
-    // that needs privilege; skipping); Windows is the Squirrel-managed
-    // %LOCALAPPDATA%\iogrid\logs\.
-    let log_path = default_log_path();
+    // Log tail, where the service writes a file: launchd on macOS, the
+    // daemon itself on Windows. On Linux the log is in the journal
+    // (`journalctl --user -u iogridd`).
+    let log_path = service_log_path(state_dir);
     let log_tail = std::fs::read_to_string(&log_path)
         .ok()
         .map(|s| {
@@ -525,29 +598,19 @@ async fn run_diag(state_dir: &std::path::Path, as_json: bool) -> Result<()> {
     Ok(())
 }
 
-fn file_nonempty(p: &std::path::Path) -> bool {
+fn file_nonempty(p: &Path) -> bool {
     std::fs::metadata(p).map(|m| m.len() > 0).unwrap_or(false)
 }
 
-fn default_log_path() -> PathBuf {
-    if let Ok(home) = std::env::var("HOME") {
-        let mac = std::path::Path::new(&home).join("Library/Logs/iogrid/iogridd.log");
-        if mac.exists() {
-            return mac;
-        }
-        let linux = std::path::Path::new(&home).join(".iogrid/iogridd.log");
-        if linux.exists() {
-            return linux;
+/// Where the service writes its log. On macOS `installer/install.sh` puts the
+/// same path into the LaunchAgent.
+fn service_log_path(state_dir: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        if let Some(home) = std::env::var_os("HOME") {
+            return Path::new(&home).join("Library/Logs/iogrid/iogridd.log");
         }
     }
-    if let Ok(la) = std::env::var("LOCALAPPDATA") {
-        let win = std::path::Path::new(&la)
-            .join("iogrid")
-            .join("logs")
-            .join("iogridd.log");
-        return win;
-    }
-    PathBuf::from("/var/log/iogridd.log")
+    state_dir.join("iogridd.log")
 }
 
 fn print_diag_human(b: &Diag) {
@@ -630,12 +693,7 @@ async fn run_stop() -> Result<()> {
     }
 }
 
-async fn run_update(
-    state_dir: &std::path::Path,
-    check: bool,
-    apply: bool,
-    rollback: bool,
-) -> Result<()> {
+async fn run_update(state_dir: &Path, check: bool, apply: bool, rollback: bool) -> Result<()> {
     let layout = default_install_layout();
     // `check` is accepted explicitly so `iogridd update --check` reads
     // naturally; with no flag we fall through to the same branch.
@@ -649,16 +707,13 @@ async fn run_update(
     if apply {
         let cur = updater::apply_pending(&layout).context("apply pending update")?;
         println!("applied; binary now at {}", cur.display());
-        println!(
-            "service manager (launchd / systemd / sc.exe) will restart the daemon \
-             on its next stop; or run `iogridd stop` to trigger immediately."
-        );
+        println!("restart the service to run it");
         return Ok(());
     }
 
     // --check (default). Force the worker to run a single iteration
     // regardless of config.disabled — the operator just invoked us.
-    let cfg = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
+    let cfg = read_config(state_dir).context("load daemon config")?;
     let mut updater_cfg = cfg.updater.clone();
     updater_cfg.disabled = false;
     let ctx = updater::PollCtx {
@@ -680,27 +735,97 @@ async fn run_update(
     }
 }
 
-async fn run_uninstall(state_dir: &std::path::Path) -> Result<()> {
-    tracing::warn!(?state_dir, "uninstalling iogridd");
+/// Take away the service and the state folder. The program file itself belongs
+/// to the installer's folder (root, or the package manager).
+async fn run_uninstall(state_dir: &Path) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
-        if let Some(p) = iogrid_platform_linux::systemd_unit_path() {
-            let _ = std::fs::remove_file(&p);
+        use iogrid_platform_linux::{systemd_unit_path, SYSTEMD_UNIT, SYSTEM_UNIT_PATH};
+        if Path::new(SYSTEM_UNIT_PATH).exists() {
+            run_quietly("systemctl", &["disable", "--now", SYSTEMD_UNIT]);
+            std::fs::remove_file(SYSTEM_UNIT_PATH)
+                .with_context(|| format!("remove {SYSTEM_UNIT_PATH} (run this with sudo)"))?;
+            run_quietly("systemctl", &["daemon-reload"]);
+        }
+        run_quietly("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]);
+        if let Some(p) = systemd_unit_path() {
+            let _ = std::fs::remove_file(p);
         }
     }
     #[cfg(target_os = "macos")]
     {
+        let uid = std::process::Command::new("id").arg("-u").output()?.stdout;
+        let uid = String::from_utf8_lossy(&uid);
+        let label = iogrid_platform_mac::LAUNCH_AGENT_LABEL;
+        run_quietly(
+            "launchctl",
+            &["bootout", &format!("gui/{}/{label}", uid.trim())],
+        );
         if let Some(p) = iogrid_platform_mac::launch_agent_path() {
-            let _ = std::fs::remove_file(&p);
+            let _ = std::fs::remove_file(p);
         }
     }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = iogrid_platform_windows::uninstall_service();
+    #[cfg(windows)]
+    iogrid_platform_windows::uninstall_service().context("run this as administrator")?;
+
+    #[cfg(unix)]
+    run_stop().await?;
+
+    if state_dir.exists() {
+        std::fs::remove_dir_all(state_dir)
+            .with_context(|| format!("remove {}", state_dir.display()))?;
     }
-    let _ = std::fs::remove_dir_all(state_dir);
-    println!("uninstalled — state dir removed");
+    println!("removed the service and {}", state_dir.display());
+    if let Ok(exe) = std::env::current_exe() {
+        println!("the program itself is still there: {}", exe.display());
+    }
     Ok(())
+}
+
+#[cfg(unix)]
+fn run_quietly(program: &str, args: &[&str]) {
+    let _ = std::process::Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn service_managers_can_start_run() {
+        let cli = Cli::try_parse_from(["iogridd", "run"]).unwrap();
+        assert!(matches!(cli.command, Some(Cmd::Run)));
+    }
+
+    #[test]
+    fn configure_keeps_what_was_not_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = ["iogridd", "--ios-runner", "native", "--wan-iface", "ens3"];
+        let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
+        run_configure(dir.path(), &cli).unwrap();
+        let args = ["iogridd", "--keep-awake", "1", "--provider-id", "x"];
+        let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
+        run_configure(dir.path(), &cli).unwrap();
+        let cfg = read_config(dir.path()).unwrap();
+        assert_eq!(cfg.ios_runner, RunnerChoice::Native);
+        assert_eq!(cfg.vpn.wan_iface, "ens3");
+        assert!(cfg.keep_awake);
+        // Only pairing may set the identity.
+        assert!(cfg.provider_id.is_empty());
+    }
+
+    #[test]
+    fn looking_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let cfg = read_config(&state).unwrap();
+        assert_eq!(cfg.state_dir, state);
+        assert!(!state.exists());
+    }
 }
 
 #[cfg(test)]

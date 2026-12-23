@@ -186,7 +186,7 @@ fn dispatch(cmd: IpcCommand, shutdown: &Arc<Notify>) -> IpcResponse {
     match cmd {
         IpcCommand::Quit => {
             tracing::info!("ipc_mac: quit command received from status-bar UI");
-            shutdown.notify_waiters();
+            shutdown.notify_one();
             IpcResponse::ok()
         }
         IpcCommand::Unknown => IpcResponse::err("unknown command"),
@@ -234,7 +234,6 @@ mod tests {
         }
         assert!(sock.exists(), "listener never bound the socket");
 
-        // Subscribe BEFORE sending so we don't race the notify_waiters call.
         let notified = notify.notified();
         tokio::pin!(notified);
 
@@ -288,8 +287,8 @@ mod tests {
         assert!(body.contains("\"ok\":false"));
         assert!(body.contains("unknown command"));
 
-        // notify_waiters should NOT have fired — confirm by racing a
-        // short sleep against `notified()`.
+        // Nothing may have fired — confirm by racing a short sleep against
+        // `notified()`.
         let fired = tokio::time::timeout(Duration::from_millis(150), notify.notified()).await;
         assert!(fired.is_err(), "shutdown notify must not fire on unknown");
 

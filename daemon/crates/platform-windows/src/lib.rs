@@ -1,9 +1,12 @@
 //! Windows-specific bits.
 //!
 //! Idle detection uses `GetLastInputInfo` from `user32.dll` (Windows-only
-//! crate target). Service registration uses SCM (Service Control Manager)
-//! APIs; the install/uninstall helpers below shell out to `sc.exe` so we
-//! don't need to add the heavy `windows-service` dep just for two calls.
+//! crate target). `installer/install.ps1` and the .msi register the service;
+//! this crate only knows its name and where the daemon keeps its state.
+//!
+//! A service runs in session 0, where `GetLastInputInfo` does not see the
+//! keyboard and mouse of the signed-in person: there the daemon always looks
+//! idle.
 
 // `forbid(unsafe_code)` would block the Win32 FFI call needed for
 // GetLastInputInfo. We confine `unsafe` to the single FFI line and audit it.
@@ -12,21 +15,8 @@
 
 use std::path::PathBuf;
 
-/// Path constants for the Windows Service install.
-pub mod paths {
-    /// Service name shown in `services.msc`.
-    pub const SERVICE_NAME: &str = "iogridd";
-    /// Service display name.
-    pub const SERVICE_DISPLAY_NAME: &str = "iogrid provider daemon";
-    /// Daemon binary install location.
-    pub const BINARY: &str = r"C:\Program Files\iogrid\iogridd.exe";
-    /// Config file path relative to `%APPDATA%`.
-    pub const CONFIG: &str = r"iogrid\config.toml";
-    /// Logs dir relative to `%LOCALAPPDATA%`.
-    pub const LOG_DIR: &str = r"iogrid\logs";
-    /// Daemon state dir relative to `%APPDATA%`.
-    pub const STATE_DIR: &str = r"iogrid";
-}
+/// Service name shown in `services.msc`.
+pub const SERVICE_NAME: &str = "iogridd";
 
 /// Idle seconds — see crate docs.
 pub fn idle_seconds() -> u64 {
@@ -66,46 +56,23 @@ pub const fn is_supported() -> bool {
     cfg!(target_os = "windows")
 }
 
-/// Resolve `%APPDATA%` → state dir absolute path.
-pub fn state_dir() -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA").map(PathBuf::from)?;
-    Some(appdata.join(paths::STATE_DIR))
+/// `%ProgramData%\iogrid`. The service has its own account, so the state
+/// cannot lie in the profile of the person who pairs the machine: the service
+/// and `iogridd pair` must use the same folder.
+pub fn state_dir() -> PathBuf {
+    std::env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+        .join("iogrid")
 }
 
-/// Install the Windows Service via `sc.exe create`. Returns `Ok(true)` if
-/// newly created, `Ok(false)` if already present.
-pub fn install_service() -> anyhow::Result<bool> {
-    let st = std::process::Command::new("sc.exe")
-        .args(["query", paths::SERVICE_NAME])
-        .output();
-    if let Ok(out) = st {
-        if out.status.success() {
-            return Ok(false);
-        }
-    }
-    let st = std::process::Command::new("sc.exe")
-        .args([
-            "create",
-            paths::SERVICE_NAME,
-            "binPath=",
-            paths::BINARY,
-            "DisplayName=",
-            paths::SERVICE_DISPLAY_NAME,
-            "start=",
-            "auto",
-        ])
-        .status();
-    match st {
-        Ok(s) if s.success() => Ok(true),
-        Ok(s) => anyhow::bail!("sc.exe create failed: status {s:?}"),
-        Err(e) => anyhow::bail!("failed to exec sc.exe: {e}"),
-    }
-}
-
-/// Uninstall the Windows Service via `sc.exe delete`.
+/// Stop and delete the Windows Service via `sc.exe`.
 pub fn uninstall_service() -> anyhow::Result<()> {
+    let _ = std::process::Command::new("sc.exe")
+        .args(["stop", SERVICE_NAME])
+        .status();
     let st = std::process::Command::new("sc.exe")
-        .args(["delete", paths::SERVICE_NAME])
+        .args(["delete", SERVICE_NAME])
         .status()?;
     if !st.success() {
         anyhow::bail!("sc.exe delete failed: status {st:?}");
@@ -116,14 +83,6 @@ pub fn uninstall_service() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn paths_are_non_empty() {
-        assert!(!paths::SERVICE_NAME.is_empty());
-        assert!(!paths::BINARY.is_empty());
-        assert!(!paths::CONFIG.is_empty());
-        assert!(!paths::LOG_DIR.is_empty());
-    }
 
     #[test]
     fn is_supported_matches_target() {
