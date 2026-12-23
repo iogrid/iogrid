@@ -3,8 +3,13 @@
 # This existed ONLY in the live cluster (applied out-of-band, like the Traefik
 # middlewares per #637); captured here so the build-gateway wiring survives a
 # cluster rebuild. Secrets (BUILD_GATEWAY_STATIC_API_KEY,
-# BUILD_GATEWAY_DISPATCH_TOKEN) live in the `build-gateway-secrets` Secret
-# (secretRef in deployment.yaml) and are NOT committed.
+# BUILD_GATEWAY_DISPATCH_TOKEN, BUILD_GATEWAY_SECRETS_KEY,
+# BUILD_GATEWAY_S3_ACCESS_KEY_ID, BUILD_GATEWAY_S3_SECRET_ACCESS_KEY) live in the
+# `build-gateway-secrets` Secret (secretRef in deployment.yaml) and are NOT committed.
+#
+# The object store (docs/RUNBOOKS.md, section 6) is not set here yet. Until
+# BUILD_GATEWAY_S3_ENDPOINT, _REGION and _BUCKET are, builds with an uploaded source or
+# with results to return are refused; the others run as before.
 #
 # Each URL turns on a real production path (see cmd/build-gateway/main.go):
 #   WORKLOADS_SVC_URL  -> ConnectClient dispatches builds to workloads-svc (the

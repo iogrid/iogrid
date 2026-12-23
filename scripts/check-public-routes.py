@@ -31,6 +31,8 @@ PUBLISHED = {
         f"/v1/providers/{U}/assigned-workloads",
         f"/v1/providers/{U}/assigned-workloads/{U}/status",
         f"/v1/providers/{U}/assigned-workloads/{U}/logs",
+        f"/v1/providers/{U}/assigned-workloads/{U}/source",
+        f"/v1/providers/{U}/assigned-workloads/{U}/artifacts/App.ipa",
     ],
     (API, "vpn-svc"): [
         "/v1/vpn/regions",
@@ -50,7 +52,8 @@ PUBLISHED = {
     ],
     (API, "gateway-bff"): ["/healthz", "/api/v1/me", "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
-        "/v1/xcode-versions", "/v1/builds", "/v1/builds/b1", "/v1/builds/b1/logs", "/v1/builds/b1/artifacts/App.ipa",
+        "/v1/xcode-versions", "/v1/builds", "/v1/builds/b1", "/v1/builds/b1/logs", "/v1/builds/b1/source",
+        "/v1/builds/b1/artifacts/App.ipa",
     ],
 }
 
@@ -69,6 +72,7 @@ CLOSED = [
     (API, "/iogrid.identity.v1.IdentityService/GetUser"),
     (API, "/iogrid.identity.v1.AuthService/CompleteSiwsBinding"),
     (API, f"/internal/v1/providers/{U}/public-key"),
+    (API, f"/internal/v1/providers/{U}/build-trust"),
     (API, f"/internal/v1/users/{U}/wallet"),
     (API, f"/v1/users/{U}"),
     (API, "/v1/auth/siws/complete"),
@@ -78,6 +82,9 @@ CLOSED = [
     (BUILD, "/metrics"),
     (BUILD, "/internal/v1/builds/b1/status"),
     (BUILD, "/internal/v1/builds/b1/logs"),
+    (BUILD, "/internal/v1/builds/b1/job"),
+    (BUILD, "/internal/v1/builds/b1/source"),
+    (BUILD, "/internal/v1/builds/b1/artifacts/App.ipa"),
     (BUILD, "/v1/builds/b1/artifacts"),
 ]
 
