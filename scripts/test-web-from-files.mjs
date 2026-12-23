@@ -291,12 +291,16 @@ async function main() {
   check("refuses a secret that is set twice", twice.code === 1 && twice.out.includes("AUTH_SECRET and AUTH_SECRET_FILE are both set"), twice.out);
   check("names no value then", quiet(twice).length === 0);
 
-  const badPort = await freePort();
-  const bad = start({ PORT: String(badPort), AUTH_URL: base, AUTH_SECRET: "x", DATABASE_URL: `postgres://user:${secret("half a password")}/${secret("the other half")}@localhost:1/x` });
-  await eventually("the server", () => fetch(`http://127.0.0.1:${badPort}/healthz`).then((r) => r.ok, () => false));
-  await fetch(`http://127.0.0.1:${badPort}/api/auth/session`);
-  await eventually("a line about the address", () => bad.out.includes("DATABASE_URL is not a valid address"));
-  check("an address that cannot be parsed is not in the output", quiet(bad).length === 0, quiet(bad).join(", "));
+  // The second address is a valid URL, with a part of the password as the host.
+  for (const [what, before] of [["cannot be parsed", ""], ["is misread", "x@"]]) {
+    const badPort = await freePort();
+    const password = `${before}${secret(`half a password (${what})`)}/${secret(`the other half (${what})`)}`;
+    const bad = start({ PORT: String(badPort), AUTH_URL: base, AUTH_SECRET: "x", DATABASE_URL: `postgres://user:${password}@localhost:1/x` });
+    await eventually("the server", () => fetch(`http://127.0.0.1:${badPort}/healthz`).then((r) => r.ok, () => false));
+    await fetch(`http://127.0.0.1:${badPort}/api/auth/session`);
+    await eventually("a line about the address", () => bad.out.includes("DATABASE_URL is not a valid address"));
+    check(`an address that ${what} is not in the output`, quiet(bad).length === 0, quiet(bad).join(", "));
+  }
 }
 
 try {

@@ -10,7 +10,8 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { inspect } from "node:util";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 // web/ and admin/ have the same copy of this test, too.
 const app = process.cwd();
@@ -140,6 +141,36 @@ describe("DATABASE_BINDING_DIR", () => {
       );
     }
   });
+});
+
+// Most of these are valid URLs, in which a part of the password is the host or
+// the name of the database.
+describe("DATABASE_URL", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  function load(password: string) {
+    vi.resetModules();
+    vi.stubEnv("DATABASE_URL", `postgres://user:${password}@localhost:1/db`);
+    return import("../db/client");
+  }
+
+  it.each(["s3cr3t/x%zz", "/s3cr3t", "1/s3cr3t", "1?s3cr3t", "1#s3cr3t", "a@s3cr3t/x", "a@s3cr3t,x", "a@x,s3cr3t"])(
+    "is refused with the password %s, which is not percent-encoded",
+    async (password) => {
+      const err = await load(password).then(
+        () => new Error("accepted"),
+        (e: Error) => e,
+      );
+      expect(err.message).toBe("DATABASE_URL is not a valid address");
+      expect(inspect(err)).not.toContain("s3cr3t");
+    },
+  );
+
+  it.each(["%2F1%3F%23%40%2C", "a@b", "a,b"])(
+    "is accepted with the password %s, which is read as it is meant",
+    async (password) => {
+      expect((await load(password)).db).toBeTruthy();
+    },
+  );
 });
 
 describe("the app", () => {

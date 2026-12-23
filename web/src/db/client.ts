@@ -12,6 +12,13 @@ const connectionString = process.env.DATABASE_URL;
 const bindingDir = process.env.DATABASE_BINDING_DIR;
 
 function fromAddress(address: string) {
+  // A "/", "?" or "#" in the password that is not percent-encoded ends the host
+  // part before the "@". The rest of the password is then read as the host or the
+  // name of the database, and errors have both in them. The library does the same
+  // with a "," between two "@", which it takes for a list of hosts.
+  if (/:\/\/([^/?#]*[/?#][^]*@|[^@/?#]*@(?=[^/?#]*@)[^/?#]*,)/.test(address)) {
+    throw new Error("DATABASE_URL is not a valid address");
+  }
   try {
     return postgres(address, {
       ssl: process.env.PGSSLMODE === "disable" ? false : "prefer",
