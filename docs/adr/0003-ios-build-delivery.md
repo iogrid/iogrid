@@ -117,9 +117,10 @@ customer pays from `running` on, so the Mac must not send it before it has loade
 the image. The final status closes the build: what comes later is refused.
 
 **Answers a Mac acts on.** `409` on any of these calls: the attempt is over, stop
-the VM. `403` on the source: this Mac is not trusted any more, stop. `413`: the
-result is too large, report `failed` with a note. `429`, `5xx` or no answer: try
-again. `Retry-After` is set where we know it.
+the VM. `403` on the source: this Mac is not trusted any more, stop. `400` on a
+result: it broke off or arrived damaged, send it again. `413`: the result is too
+large, report `failed` with a note. `429`, `5xx` or no answer: try again.
+`Retry-After` is set where we know it.
 
 **The final status** has `status`, `exit_code`, `note` (shown to the customer) and
 `retry`.
@@ -138,7 +139,8 @@ restarted): the build goes back to its place in the queue, once.
 
 `artifact_paths` are patterns relative to the project folder. `*` matches inside
 one folder, `**` any number of folders. A folder that matches (`.app`,
-`.xcarchive`) is returned as `<name>.zip`, and nothing inside it again.
+`.xcarchive`) is returned as `<name>.zip`, and nothing inside it again. Nothing is
+returned when the command did not end with 0; the log is.
 
 | `artifact_paths` | What is returned |
 |---|---|

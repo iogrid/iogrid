@@ -26,7 +26,7 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `POST` | `/v1/builds` | Submit a new iOS build job. Returns `build_id`, `status_url`, `logs_url`. |
 | `GET` | `/v1/builds` | List recent builds for the calling workspace. Supports `?status=` and `?limit=`. |
 | `GET` | `/v1/builds/{id}` | Fetch the current state + artifact metadata. |
-| `DELETE` | `/v1/builds/{id}` | Request cancellation. Returns 202; the canonical `cancelled` status arrives once the provider acks. |
+| `DELETE` | `/v1/builds/{id}` | Request cancellation. Returns 202. The Mac stops at its next poll; the status becomes `cancelled` within half a minute (`BUILD_GATEWAY_REAP_INTERVAL`). |
 | `PUT` | `/v1/builds/{id}/source` | Takes the source of a build with `"source": "upload"`, one `tar.gz`, with `X-Iogrid-Sha256`. |
 | `GET` | `/v1/builds/{id}/logs` | Server-Sent Events stream of `stdout`/`stderr`, also after the end. Supports `Last-Event-ID` for resume; ends with `event: end`. |
 | `GET` | `/v1/builds/{id}/artifacts/{name}` | The result itself. Supports `Range`. |

@@ -28,7 +28,7 @@ out of time, 125 that ioGrid could not do its part, 130 that the build was cance
 - **What is sent:** what Git would commit, so what `.gitignore` names stays with you.
   Files that look like a key (`.p12`, `.p8`, `.env`, SSH keys and others) stop the
   tool; `--allow-key-file PATH` sends one all the same. The limit is 1 GB.
-- **What comes back:** without `--result` every `.ipa`, `.xcarchive` and simulator
+- **What comes back** when your command ends with 0: without `--result` every `.ipa`, `.xcarchive` and simulator
   `.app` under `build/`. `--result 'out/**/*.ipa'` names others, `--no-results` wants
   none. Folders come as `.zip`. We keep them for 30 days.
 - **Settings and secrets:** `--env NAME=value` and `--secret NAME`. A secret's value
@@ -126,7 +126,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/builds/{id}` | status, place in the queue, results |
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself; `Range` works |
-| `DELETE /v1/builds/{id}` | cancels it. What has run so far is charged |
+| `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
 | `GET /v1/builds` | your latest builds (`?status=`, `?limit=`) |
 
 Fields of `POST /v1/builds`:
