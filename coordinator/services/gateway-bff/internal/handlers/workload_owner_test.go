@@ -10,8 +10,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
+	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 )
@@ -63,6 +65,114 @@ func TestWorkloads_OnlyOwnWorkspace(t *testing.T) {
 	}
 	if watch(); streamed != 1 {
 		t.Errorf("own workload: %d streams, want 1", streamed)
+	}
+}
+
+// What the platform reads back from a workload is never the customer's to set:
+// a "build_id" label decides which build a provider's result is reported for,
+// and a known id makes workloads-svc answer with somebody else's workload.
+func TestSubmitWorkload_NothingOfOursFromTheCustomer(t *testing.T) {
+	workspace, foreign := uuid.NewString(), uuid.NewString()
+	var got *workloadsv1.Workload
+	api := newAPI(t, &clients.Set{Workloads: &mockWorkloads{
+		submit: func(_ context.Context, r *workloadsv1.SubmitWorkloadRequest) (*workloadsv1.SubmitWorkloadResponse, error) {
+			got = r.Workload
+			out := proto.Clone(r.Workload).(*workloadsv1.Workload)
+			out.Labels = map[string]string{"team": "a", "dispatched_provider_id": "p", "dispatched_session_token": "t"}
+			return &workloadsv1.SubmitWorkloadResponse{Workload: out}, nil
+		},
+	}})
+	submit := func(labels string) *httptest.ResponseRecorder {
+		got = nil
+		w := httptest.NewRecorder()
+		api.SubmitWorkload(w, withAuth(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(
+			`{"workload":{"id":{"value":"`+foreign+`"},"submittedByUserId":{"value":"`+foreign+`"},"workspaceId":{"value":"`+workspace+`"},`+
+				`"type":"WORKLOAD_TYPE_IOS_BUILD","labels":`+labels+`,"iosBuild":{"repoUrl":"https://example.org/x.git","buildCommand":"true"}}}`))))
+		return w
+	}
+	for _, labels := range []string{`{"build_id":"victims-build"}`, `{"team":"a","dispatched_provider_id":"p"}`, `{"result_abandoned":"true"}`} {
+		if w := submit(labels); w.Code != http.StatusBadRequest || got != nil {
+			t.Errorf("labels %s: %d %s, forwarded %v", labels, w.Code, w.Body, got)
+		}
+	}
+	w := submit(`{"team":"a"}`)
+	if w.Code != http.StatusCreated || got.GetLabels()["team"] != "a" {
+		t.Fatalf("own label: %d %s, forwarded %v", w.Code, w.Body, got)
+	}
+	if id := got.GetId().GetValue(); id == foreign || uuid.Validate(id) != nil {
+		t.Errorf("the customer's workload id was used: %q", id)
+	}
+	if by := got.GetSubmittedByUserId().GetValue(); by != fakeUserID {
+		t.Errorf("submitted by %q, want the caller", by)
+	}
+	if strings.Contains(w.Body.String(), "dispatched_") || !strings.Contains(w.Body.String(), "team") {
+		t.Errorf("answer: %s", w.Body)
+	}
+}
+
+func TestUpdateProviderSchedule_OnlyOwnProvider(t *testing.T) {
+	own, updated := uuid.NewString(), ""
+	api := newAPI(t, &clients.Set{
+		ProvidersRegistration: &mockRegistration{
+			listProviders: func(_ context.Context, r *providersv1.ListProvidersRequest) (*providersv1.ListProvidersResponse, error) {
+				if r.GetOwnerUserId().GetValue() != fakeUserID {
+					t.Errorf("asked for the providers of %q", r.GetOwnerUserId().GetValue())
+				}
+				return &providersv1.ListProvidersResponse{Providers: []*providersv1.Provider{{Id: &commonv1.UUID{Value: own}}}}, nil
+			},
+		},
+		ProvidersScheduling: &mockScheduling{
+			updateConfig: func(_ context.Context, r *providersv1.UpdateSchedulingConfigRequest) (*providersv1.UpdateSchedulingConfigResponse, error) {
+				updated = r.GetConfig().GetProviderId().GetValue()
+				return &providersv1.UpdateSchedulingConfigResponse{Config: r.Config}, nil
+			},
+		},
+	})
+	for _, c := range []struct {
+		what, config string
+		want         int
+	}{
+		{"another user's provider", `{"providerId":{"value":"` + uuid.NewString() + `"}}`, http.StatusForbidden},
+		{"no provider", `{"caps":{"bandwidthCapGbPerMonth":1}}`, http.StatusBadRequest},
+		{"own provider", `{"providerId":{"value":"` + own + `"}}`, http.StatusOK},
+	} {
+		updated = ""
+		w := httptest.NewRecorder()
+		api.UpdateProviderSchedule(w, withAuth(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"config":`+c.config+`}`))))
+		if w.Code != c.want || (updated == own) != (c.want == http.StatusOK) || (updated != "" && updated != own) {
+			t.Errorf("%s: %d %s, updated %q", c.what, w.Code, w.Body, updated)
+		}
+	}
+}
+
+// billing-svc returns an off-ramp request to whoever knows its id.
+func TestGetOffRampStatus_OnlyOwnRequest(t *testing.T) {
+	owner, asked := fakeUserID, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Path
+		writeJSON(w, http.StatusOK, map[string]string{"user_id": owner, "wallet_address": "the-wallet"})
+	}))
+	defer srv.Close()
+	api := newAPI(t, &clients.Set{})
+	api.OffRamp = NewOffRampProxy(srv.URL, nil)
+	get := func(id string) *httptest.ResponseRecorder {
+		rc := chi.NewRouteContext()
+		rc.URLParams.Add("requestID", id)
+		r := withAuth(httptest.NewRequest(http.MethodGet, "/", nil))
+		w := httptest.NewRecorder()
+		api.GetOffRampStatus(w, r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rc)))
+		return w
+	}
+	id := uuid.NewString()
+	if w := get(id); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "the-wallet") || asked != "/v1/offramp/status/"+id {
+		t.Errorf("own request: %d %s, asked for %s", w.Code, w.Body, asked)
+	}
+	owner = uuid.NewString()
+	if w := get(id); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "the-wallet") {
+		t.Errorf("another user's request: %d %s", w.Code, w.Body)
+	}
+	if w := get("../providers"); w.Code != http.StatusBadRequest {
+		t.Errorf("an id that is none: %d %s", w.Code, w.Body)
 	}
 }
 

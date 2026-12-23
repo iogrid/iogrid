@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -192,12 +193,23 @@ func (a *API) GetCustomerUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, usageListResponse{Rows: usageRecordsToRows(resp.GetUsage())})
 }
 
-// SubmitWorkload forwards a customer workload submission.
+// reservedLabel reports whether a workload label is the platform's own.
+// workloads-svc reports a provider's result for the build named in "build_id",
+// and build-gateway and proxy-gateway read the others as its answers. A
+// customer who could set them could end somebody else's build.
+func reservedLabel(key string) bool {
+	return key == "build_id" || strings.HasPrefix(key, "dispatched_") || strings.HasPrefix(key, "result_")
+}
+
+// SubmitWorkload forwards a customer workload submission. The id of the
+// workload and of the submitting user are always ours: workloads-svc answers a
+// known id with the workload it already has, whoever it belongs to.
 //
 //	POST /api/v1/customer/workloads
 //	  { workload: { ...full Workload payload... } }
 func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
-	if _, ok := auth.FromContext(r.Context()); !ok {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
 		return
 	}
@@ -230,10 +242,15 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
 		return
 	}
-	// Stamp a workload id if the caller didn't.
-	if workload.Id == nil || workload.Id.Value == "" {
-		workload.Id = &commonv1.UUID{Value: uuid.NewString()}
+	for key := range workload.GetLabels() {
+		if reservedLabel(key) {
+			writeError(w, http.StatusBadRequest, "bad_request", "workload.labels: "+strconv.Quote(key)+" is reserved")
+			return
+		}
 	}
+	workload.Id = &commonv1.UUID{Value: uuid.NewString()}
+	workload.WorkspaceId = &commonv1.UUID{Value: wsID.String()}
+	workload.SubmittedByUserId = &commonv1.UUID{Value: claims.UserID().String()}
 	resp, err := a.Clients.Workloads.SubmitWorkload(r.Context(), &workloadsv1.SubmitWorkloadRequest{
 		Workload: workload,
 	})
@@ -241,6 +258,8 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 		writeUpstreamError(w, err)
 		return
 	}
+	// Which provider got it, and with what token, is for the platform only.
+	maps.DeleteFunc(resp.GetWorkload().GetLabels(), func(key, _ string) bool { return reservedLabel(key) })
 	// proto3-JSON out too: stdlib would emit snake_case ("workload_id"),
 	// and the panel reads `res.workloadId` — the row showed "(pending)"
 	// forever even when the submit succeeded.

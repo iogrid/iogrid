@@ -250,12 +250,14 @@ func (a *API) GetProviderSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 // UpdateProviderSchedule replaces the scheduling config (read-modify-
-// write semantics enforced by providers-svc).
+// write semantics enforced by providers-svc). providers-svc does not know who
+// asks, so the caller's ownership of config.provider_id is checked here.
 //
 //	POST /api/v1/provide/schedule
 //	  { config: { ...full SchedulingConfig... } }
 func (a *API) UpdateProviderSchedule(w http.ResponseWriter, r *http.Request) {
-	if _, ok := auth.FromContext(r.Context()); !ok {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
 		return
 	}
@@ -278,6 +280,15 @@ func (a *API) UpdateProviderSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	id, ok := parseUUIDParam(w, cfg.GetProviderId().GetValue(), "config.provider_id")
+	if !ok {
+		return
+	}
+	owned, ok := a.listOwnedProviders(w, r.Context(), claims.UserID().String())
+	if !ok || !requireOwned(w, owned, id.String()) {
+		return
+	}
+	cfg.ProviderId = &commonv1.UUID{Value: id.String()}
 	resp, err := a.Clients.ProvidersScheduling.UpdateSchedulingConfig(r.Context(), &providersv1.UpdateSchedulingConfigRequest{
 		Config: cfg,
 	})
@@ -416,19 +427,27 @@ func (a *API) resolveOwnedProviderID(w http.ResponseWriter, r *http.Request, cal
 		if !ok {
 			return "", nil, false
 		}
-		want := id.String()
-		for _, p := range owned {
-			if p.GetId().GetValue() == want {
-				return want, owned, true
-			}
+		if !requireOwned(w, owned, id.String()) {
+			return "", nil, false
 		}
-		writeError(w, http.StatusForbidden, "forbidden", "caller does not own provider "+want)
-		return "", nil, false
+		return id.String(), owned, true
 	}
 	if len(owned) == 0 {
 		return "", owned, true
 	}
 	return owned[0].GetId().GetValue(), owned, true
+}
+
+// requireOwned answers 403 and returns false unless id is one of the caller's
+// own providers.
+func requireOwned(w http.ResponseWriter, owned []*providersv1.Provider, id string) bool {
+	for _, p := range owned {
+		if p.GetId().GetValue() == id {
+			return true
+		}
+	}
+	writeError(w, http.StatusForbidden, "forbidden", "caller does not own provider "+id)
+	return false
 }
 
 // sortOwnedProviders returns owned re-sorted by the deterministic

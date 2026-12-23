@@ -49,7 +49,7 @@ type Deps struct {
 	Transparency handlers.TransparencyStore
 	// TransparencyPublishToken, when set, is accepted as a Bearer token
 	// on POST /api/v1/transparency/publish, next to Config.ServiceToken
-	// (which is what the CronJob sends).
+	// (which is what the CronJob sends). No manifest sets it.
 	TransparencyPublishToken string
 	// Workspaces is the optional client over identity-svc's
 	// WorkspaceService. When nil the /api/v1/workspaces tree returns
@@ -136,7 +136,9 @@ func Mount(deps Deps) func(chi.Router) {
 			// (closes #197). DELETE /me/identifiers/{id} unbinds one
 			// identifier without orphaning the account (closes #196).
 			r.Delete("/me", api.DeleteMyAccount)
-			r.Post("/me/identifiers", api.EnsureMyIdentifier)
+			// EnsureMyIdentifier takes the e-mail or wallet it stores as
+			// verified from the body, so only the web's server may call it.
+			r.With(serviceTokenOnly(deps.Config.ServiceToken)).Post("/me/identifiers", api.EnsureMyIdentifier)
 			r.Delete("/me/identifiers/{id}", api.RemoveMyIdentifier)
 			// PUT /me/preferred-landing-role — EPIC #422 /welcome
 			// picker. JSON forward to identity-svc's chi route via the
@@ -283,20 +285,11 @@ func Mount(deps Deps) func(chi.Router) {
 			// /transparency ----------------------------------------------
 			// POST is the antiabuse-svc CronJob ingest hook. The report is
 			// published under our name, and this host is public, so the
-			// call needs the service token (which the CronJob sends) or
+			// call needs the service token, which the CronJob takes from the
+			// same Secret as this service (cronjob-transparency.yaml), or
 			// TransparencyPublishToken. With neither set it is refused.
-			r.Route("/transparency", func(r chi.Router) {
-				r.Use(func(next http.Handler) http.Handler {
-					return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-						if !svcauth.Allowed(req, deps.Config.ServiceToken) && !svcauth.Allowed(req, deps.TransparencyPublishToken) {
-							svcauth.Error(w, http.StatusUnauthorized, "unauthorized", "bad publish token")
-							return
-						}
-						next.ServeHTTP(w, req)
-					})
-				})
-				r.Post("/publish", api.PublishTransparencyReport)
-			})
+			r.With(serviceTokenOnly(deps.Config.ServiceToken, deps.TransparencyPublishToken)).
+				Post("/transparency/publish", api.PublishTransparencyReport)
 
 			// /workspaces ---------------------------------------------
 			// Workspace bounded-context (#146). Auth-required; proxies
@@ -381,6 +374,22 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/request", unimplemented("step-up verification"))
 				r.Post("/verify", unimplemented("step-up verification"))
 			})
+		})
+	}
+}
+
+// serviceTokenOnly lets a request through only with one of the given tokens as
+// its bearer token; an empty one admits nobody. A user's login is not enough.
+func serviceTokenOnly(tokens ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, t := range tokens {
+				if svcauth.Allowed(r, t) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			svcauth.Error(w, http.StatusUnauthorized, "unauthenticated", "not callable with a user's login")
 		})
 	}
 }

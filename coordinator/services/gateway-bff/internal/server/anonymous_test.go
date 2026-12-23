@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/config"
@@ -69,6 +71,43 @@ func TestAPIRoutesRefuseAnonymous(t *testing.T) {
 	}
 	if n < 50 {
 		t.Errorf("only %d routes checked", n)
+	}
+}
+
+type anyJWT struct{ claims auth.Claims }
+
+func (v anyJWT) Verify(string) (*auth.Claims, error) { return &v.claims, nil }
+
+type identifierRecorder struct {
+	clients.IdentityClient
+	stored []string
+}
+
+func (i *identifierRecorder) EnsureIdentifier(_ context.Context, r *identityv1.EnsureIdentifierRequest) (*identityv1.EnsureIdentifierResponse, error) {
+	i.stored = append(i.stored, r.GetUserId().GetValue()+" "+r.GetVerifiedEmail())
+	return &identityv1.EnsureIdentifierResponse{}, nil
+}
+
+// identity-svc stores the e-mail of this call as verified and later signs its
+// owner in to the account, so a user must not be able to name one himself.
+func TestIdentifiersAreRegisteredByTheWebOnly(t *testing.T) {
+	const user, body = "11111111-1111-4111-8111-111111111111", `{"kind":"IDENTIFIER_KIND_MAGIC_LINK","verified_email":"victim@example.org"}`
+	t.Setenv(auth.ServiceTokenEnv, "s3cret")
+	ids, jwt := &identifierRecorder{}, anyJWT{}
+	jwt.claims.Subject = user
+	r := chi.NewRouter()
+	Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Clients: &clients.Set{Identity: ids}, Verifier: jwt})(r)
+
+	if code := send(r, http.MethodPost, "/api/v1/me/identifiers", "a-user's-login", body); code != http.StatusUnauthorized || len(ids.stored) != 0 {
+		t.Errorf("a signed-in user: %d, stored %q", code, ids.stored)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/me/identifiers", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	req.Header.Set(auth.ServiceUserIDHeader, user)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || len(ids.stored) != 1 || ids.stored[0] != user+" victim@example.org" {
+		t.Errorf("the web's server: %d %s, stored %q", w.Code, w.Body, ids.stored)
 	}
 }
 
