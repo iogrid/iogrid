@@ -155,4 +155,4 @@ if [[ -n "$ARTIFACT" ]]; then
   ls -lh "$out"
 fi
 
-echo "==> done. Build ${BUILD_ID} succeeded; provider settled in devnet \$GRID."
+echo "==> done. Build ${BUILD_ID} succeeded."

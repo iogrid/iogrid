@@ -42,7 +42,7 @@ Consumers MUST resolve the mint via indirection, never by hard-coding:
 | Consumer | Indirection key |
 |---|---|
 | iogrid mobile (Expo) | `EXPO_PUBLIC_GRID_TOKEN_MINT` |
-| coordinator billing-svc | `GRID_TOKEN_MINT_ADDRESS` (in `billing-svc-secrets`) |
+| coordinator vpn-svc | `GRID_TOKEN_MINT_ADDRESS` |
 | **Ping mobile** | `expoConfig.extra.iogridTokenMint` — Ping tracks THIS file as the upstream value |
 
 **Cutover rule (owed to Ping, per their contract §"iogrid side owes Ping"):**
@@ -73,7 +73,7 @@ Devnet env wiring (clearly labeled, never replacing a mainnet value):
 |---|---|
 | iogrid mobile (Expo) | `EXPO_PUBLIC_GRID_TOKEN_MINT` in `mobile/ios/.env.example`; app.json `extra.iogridTokenMintDevnet` |
 | web | commented devnet block in `web/.env.example` (`NEXT_PUBLIC_GRID_MINT_ADDRESS`) |
-| coordinator billing-svc | set `GRID_TOKEN_MINT_ADDRESS` to the devnet mint in staging only |
+| coordinator vpn-svc | set `GRID_TOKEN_MINT_ADDRESS` to the devnet mint in staging only |
 
 > ⚠️ **Mainnet is still a founder decision.** The mainnet `$GRID` mint is an
 > outward-facing, irreversible financial action and is NOT created by this

@@ -1,15 +1,14 @@
 # $GRID Solana Addresses
 
-Canonical registry of on-chain addresses for the `$GRID` SPL token + the
-iogrid coordinator's settlement infrastructure. Refs
+Canonical registry of on-chain addresses for the `$GRID` SPL token. Refs
 [iogrid/iogrid#595](https://github.com/iogrid/iogrid/issues/595) (Track 5 /
 EPIC [#581](https://github.com/iogrid/iogrid/issues/581)).
 
 > **Source of truth.** When any of these change, edit THIS file in the same
-> commit as the code/env that consumes them. The settlement-worker
-> deployment reads `GRID_TOKEN_MINT_ADDRESS` + `TREASURY_PRIVATE_KEY_PATH`
-> from env; an address drift here vs the cluster's `billing-svc` secret is a
-> P0 incident.
+> commit as the code/env that consumes them. No service holds a key for these
+> addresses or pays out ([RUNBOOKS §1](./RUNBOOKS.md#1-grid-nothing-pays-out)).
+> `vpn-svc` reads `GRID_TOKEN_MINT_ADDRESS`, when it is set, to check a
+> customer's balance.
 
 ## Devnet (active for staging)
 
@@ -68,6 +67,4 @@ mainnet deploy is a **separate followup with founder sign-off**.
 - Deploy script: [`solana/grid/deploy.ts`](../solana/grid/deploy.ts)
 - Treasury seed wrapper: [`solana/grid/seed-treasury.sh`](../solana/grid/seed-treasury.sh)
 - Devnet approve-verification harness: [`solana/grid/verify-devnet.sh`](../solana/grid/verify-devnet.sh) + guarded jest [`mobile/ios/src/lib/wallets/__tests__/ping-pay-devnet.test.ts`](../mobile/ios/src/lib/wallets/__tests__/ping-pay-devnet.test.ts) (exercises `verifyApprovalBestEffort()` against a real devnet $GRID tx)
-- Faucet handler (devnet only): [`coordinator/services/billing-svc/internal/server/handlers/faucet_devnet.go`](../coordinator/services/billing-svc/internal/server/handlers/faucet_devnet.go)
-- Settlement worker: [`coordinator/services/billing-svc/cmd/settlement-worker/main.go`](../coordinator/services/billing-svc/cmd/settlement-worker/main.go)
 - Token metadata JSON (served by web/): _follow-up issue — host `https://iogrid.org/grid-token.json` from web/ public assets_

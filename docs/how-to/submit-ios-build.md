@@ -2,8 +2,11 @@
 
 > Turnkey iOS-build CI on the iogrid mesh. You submit a build with **one API
 > call + an API key**; a real macOS provider runs `xcodebuild`, you poll status
-> and download the artifact, and the provider is paid in devnet **$GRID**.
+> and download the artifact.
 > **Zero SSH. No access to the build machine.** Refs #700 / #757.
+>
+> This is the only way in: the website's workloads form and
+> `POST /api/v1/customer/workloads` refuse iOS builds. Refs #868.
 
 This is the product behind iogrid's flagship differentiator: iOS-build CI at
 ~50% of GitHub Actions pricing, running on home-Mac providers. `ping` is the
@@ -142,9 +145,8 @@ curl -sS -o Ping.app.zip "$PRESIGN"
    and POSTs status back.
 4. workloads-svc forwards the terminal status to the build-gateway, which
    **meters** the build to a provider-attributed `usage_event` (#744) and
-   **settles** the provider's earnings in devnet **$GRID** via billing-svc
-   `/v1/grid/build-end` → the settlement-worker transfers $GRID on-chain
-   (devnet; #718/#748).
+   **records** the provider's share in **$GRID** at billing-svc
+   `/v1/grid/build-end`. It is a record: nothing is paid out (#868).
 
 You never touch the Mac. The whole interaction is the four HTTP calls above.
 

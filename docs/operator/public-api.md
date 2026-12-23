@@ -20,7 +20,7 @@ id or a map from the client goes into [its own table](#gateway-bff-what-a-login-
 | API key: `Authorization: Bearer <key>`, `X-API-Key` (vpn-svc), `X-Iogrid-Api-Key` (build-gateway) | customer: CLI, SDKs, iOS app | billing-svc `ValidateApiKey` |
 | Provider credential: `Authorization: Bearer iogridp1.<provider id>.<signature>` | paired daemon: the signature is made with `key.pem` from its state directory | `coordinator/shared/providerauth`, against the public key stored at pairing |
 | Service token: `Authorization: Bearer $IOGRID_SERVICE_TOKEN` | coordinator services, web, admin; inside the cluster only | `coordinator/shared/svcauth`, constant time; refused with `X-Iogrid-From-Outside`, which the edge sets |
-| Dispatch token: `X-Iogrid-Dispatch-Token` | workloads-svc and build-gateway, each towards the other | build-gateway `internal/server/routes.go`; workloads-svc `internal/server/guard.go`, for a workload with a `build_id` label |
+| Dispatch token: `X-Iogrid-Dispatch-Token` | workloads-svc and build-gateway, each towards the other | build-gateway `internal/server/routes.go`; workloads-svc `internal/server/guard.go`, for an iOS build and for a workload with a `build_id` label |
 
 A service without its token, or without the address it checks a credential at,
 refuses the call (503). There is no switch that turns a check off.
@@ -83,6 +83,7 @@ handlers take the user from the login and nothing else. Handlers are in
 | `POST /customer/workloads` | workspace id | member of the workspace |
 | | workload id, submitting user | **new:** ignored, set by us. With a known id workloads-svc answered with that workload, whoever it belongs to |
 | | `labels` | **new:** `build_id`, `dispatched_*` and `result_*` are refused (400), and removed from the answer. workloads-svc itself takes `build_id` only with the dispatch token |
+| | type iOS build, or its payload | refused (400), with a text that names `POST /v1/builds` of `build.iogrid.org`, the only way in for iOS builds. workloads-svc itself takes one only with the dispatch token |
 | | `docker.env`, `gpu.env` | none needed: they go into the customer's own container, no service reads them |
 | `GET /customer/workloads`, `/customer/usage` | workspace id | member of the workspace |
 | `GET /customer/workloads/{id}/events` | workload id | member of the workload's workspace |
@@ -124,7 +125,7 @@ is: gateway-bff does not look at the role, so READ_ONLY members can write there.
 
 | Host | Methods | Asks for |
 |---|---|---|
-| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `…/artifacts/{name}` | API key; builds of the key's workspace only |
+| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `…/artifacts/{name}` | API key; builds of the key's workspace only. iOS builds enter nowhere else |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | no longer published: `/internal/v1/builds/*`, `POST /v1/builds/{id}/artifacts` | dispatch token. Without one configured they were open (`routes.go:489`): a false "succeeded" leads to a payout |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |

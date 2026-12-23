@@ -44,7 +44,7 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/customer/api-keys?workspace_id=`                     | Lists keys (no plaintexts).                                      |
 | DELETE | `/customer/api-keys/{id}?workspace_id=`                | Revokes a key.                                                   |
 | GET    | `/customer/usage?workspace_id=&start=&end=`            | Metering aggregates from billing-svc.                            |
-| POST   | `/customer/workloads`                                  | Submits a workload to workloads-svc.                             |
+| POST   | `/customer/workloads`                                  | Submits a workload to workloads-svc. iOS builds: 400, they go to `POST /v1/builds` of build-gateway. |
 | GET    | `/customer/workloads/{id}/events`                      | **SSE** — per-workload status updates.                           |
 
 ### Admin (`/admin`) — `ADMIN` role required

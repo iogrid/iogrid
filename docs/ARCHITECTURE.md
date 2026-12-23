@@ -201,7 +201,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 | **providers-svc** | Providers | Registration, capability inventory, scheduling state, opt-ins, transparency dashboard backend, audit log |
 | **workloads-svc** | Workloads | Customer workload submission, scheduling, dispatch, retry/failover, result delivery |
 | **antiabuse-svc** | Anti-abuse | Pre-flight filtering (CSAM, fraud, port restrictions, rate limits), abuse detection, customer flagging |
-| **billing-svc** | Billing | Prepaid balances, provider payouts in $GRID, metering aggregation, invoice generation. The Stripe and MoonPay adapters are switched off: no key is set |
+| **billing-svc** | Billing | API keys, metering aggregation, the record of sessions and builds in $GRID, invoice generation. It pays nothing out. The Stripe and MoonPay adapters are switched off: no key is set |
 | **telemetry-svc** | Observability | Metric collection, log/trace ingestion, alerting rules |
 | **gateway-bff** | Web BFF | Backend-for-Frontend for the management plane: aggregates calls across services, handles real-time SSE/WebSocket streams to web clients |
 | **proxy-gateway** | Customer-facing proxy | SOCKS5/HTTP CONNECT entry on `proxy.iogrid.org:443`, TLS termination, dispatches to providers via providers-svc |
