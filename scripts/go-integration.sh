@@ -75,6 +75,7 @@ for pkg in ${PACKAGES[@]+"${PACKAGES[@]}"}; do
   # Some suites read their own variable instead of DATABASE_URL.
   if ! (cd "$COORDINATOR/$pkg" \
     && DATABASE_URL="$dsn" WORKLOADS_SVC_SRV_DATABASE_URL="$dsn" AUDIT_POSTGRES_DSN="$dsn" \
+       WORKLOADS_SVC_DISP_DATABASE_URL="$dsn" BUILD_GATEWAY_TEST_DATABASE_URL="$dsn" \
        go test -tags=integration -count=1 -json ${not_run:+-skip "^($not_run)\$"} .) >"$OUT" 2>&1; then
     complain "$pkg: tests failed"
     result=FAIL

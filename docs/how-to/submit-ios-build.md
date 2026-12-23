@@ -193,8 +193,15 @@ workflow. How the build API should deliver signed builds is an open decision
   changes when it lands.)
 - **Provider supply:** a build needs an online macOS provider advertising the
   `IOS_BUILD` workload. For the dogfood that's Hatice's Mac (daemon running with
-  `tart` off PATH → native runner). If no provider is connected, the build stays
-  `dispatched` until one appears.
+  `tart` off PATH → native runner). If no provider picks the build up within 30
+  minutes, it ends as `rejected`.
+- **Builds without a result (#843):** a coordinator restart does not affect a
+  build. If the provider running it disappears for 15 minutes the build ends as
+  `failed`; if it reports nothing within 75 minutes of the start, as `timed_out`.
+  `status_note` says why, and such a build is not charged. It is never started
+  again by itself, because the provider might still be running it.
+- **Cancelling:** a build no provider has picked up yet is never run or charged. For
+  one that is running, its result is dropped and the minutes so far are charged.
 - **Xcode version match:** the build runs against the provider's installed
   Xcode. Pin `xcode_version` from `GET /v1/xcode-versions`; routing by host
   Xcode version is tracked in #737.

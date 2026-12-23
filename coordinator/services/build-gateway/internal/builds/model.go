@@ -199,6 +199,16 @@ type Build struct {
 	// minutes to the right provider's earnings (#744). "" until a status
 	// callback that carries it arrives.
 	ProviderID string `json:"-"`
+	// SettleDue is set while a finished build still has to be paid for: the
+	// earliest time for the next attempt. It is stored together with the final
+	// status and goes away only when billing has accepted the build, which
+	// SettledAt then records (#843). Both are nil for a build that is not paid
+	// for (paysProvider) and for one that ended before these fields existed.
+	SettleDue *time.Time `json:"-"`
+	SettledAt *time.Time `json:"-"`
+	// WithdrawDue is set while workloads-svc has not confirmed that it dropped a
+	// build the gateway ended on its own. Until then a provider could get it.
+	WithdrawDue bool `json:"-"`
 }
 
 // BillableMinutes is the wall-clock duration the build occupied a provider,

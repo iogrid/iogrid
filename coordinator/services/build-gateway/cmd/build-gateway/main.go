@@ -165,9 +165,11 @@ func main() {
 		Logger:          logger,
 	})
 
-	// Stale-build reaper (#811): a build stuck in queued/dispatched/running
-	// past the TTL with no daemon heartbeat is failed so the row stops leaking
-	// the slot forever. Disabled with BUILD_GATEWAY_REAP_INTERVAL=0; the TTL is
+	// Build reconciler (#843) and stale-build reaper (#811): reads the state of
+	// unfinished builds back from workloads-svc, repeats settlements that failed,
+	// and fails a build stuck in queued/dispatched/running past the TTL so the
+	// row stops leaking the slot forever. All of it is disabled with
+	// BUILD_GATEWAY_REAP_INTERVAL=0; the TTL is
 	// builds.DefaultStaleTTL (60m) unless BUILD_GATEWAY_STALE_TTL overrides it.
 	startReaper(ctx, svc, logger)
 
@@ -192,17 +194,18 @@ func main() {
 }
 
 // startReaper launches the stale-build reaper goroutine (#811). It calls
-// svc.ReapStale on a ticker so builds stuck in a non-terminal state past the
+// svc.ReapStale on a ticker, so status updates and settlements missed during a
+// restart are caught up on (#843) and builds stuck in a non-terminal state past the
 // TTL (a dead daemon, or a poll assignment never picked up) get failed instead
 // of leaking the slot forever. Interval and TTL are env-tunable:
 //
-//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 5m. "0" disables.
+//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 30s. "0" disables.
 //	BUILD_GATEWAY_STALE_TTL      a build's max non-terminal age, default 60m
 //	                             (builds.DefaultStaleTTL).
 //
 // The goroutine exits when ctx is cancelled (graceful shutdown).
 func startReaper(ctx context.Context, svc *builds.Service, logger *slog.Logger) {
-	interval := parseDurationEnv("BUILD_GATEWAY_REAP_INTERVAL", 5*time.Minute)
+	interval := parseDurationEnv("BUILD_GATEWAY_REAP_INTERVAL", 30*time.Second)
 	if interval <= 0 {
 		logger.Info("stale-build reaper disabled (BUILD_GATEWAY_REAP_INTERVAL=0)")
 		return
@@ -300,10 +303,19 @@ func (p *natsMeteringPublisher) Publish(subject string, data []byte) error {
 	return p.nc.Flush()
 }
 
+// failedPublisher refuses every event.
+type failedPublisher struct{ err error }
+
+func (p failedPublisher) Publish(string, []byte) error { return p.err }
+
 // buildMeteringEmitter selects the metering backend. NATS_URL set → publish
 // per-build usage to the BILLING stream so billing-svc writes a
 // provider-attributed usage_event (the row /provide earnings sums, #744);
 // empty → in-memory (builds are never metered, earnings stay 0 — dev/test).
+//
+// With NATS_URL set, an event that was not sent is an error, also when NATS was
+// away as the gateway started: the settlement of the build then stays due and is
+// tried again (#843).
 func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 	natsURL := os.Getenv("NATS_URL")
 	if natsURL == "" {
@@ -314,14 +326,20 @@ func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 	nc, err := nats.Connect(natsURL,
 		nats.Name("build-gateway-metering"),
 		nats.MaxReconnects(-1),
+		nats.RetryOnFailedConnect(true),
+		// Fail at once while NATS is away. Otherwise every try would keep a copy
+		// of the event to send later, and wait 10s for the flush.
+		nats.ReconnectBufSize(-1),
 	)
 	if err != nil {
-		logger.Error("metering NATS connect failed; builds will NOT meter",
+		// Not NATS being away, but a NATS_URL that cannot be used at all.
+		logger.Error("metering NATS setup failed; builds will NOT meter, and are tried again, until NATS_URL is corrected",
 			slog.String("error", err.Error()))
-		return metering.NewInMemory()
+		return &metering.NATSEmitter{Pub: failedPublisher{err: err}}
 	}
 	logger.Info("build metering → NATS enabled",
 		slog.String("nats_url", natsURL),
+		slog.Bool("connected", nc.IsConnected()),
 		slog.String("subject", metering.Subject))
 	return &metering.NATSEmitter{Pub: &natsMeteringPublisher{nc: nc}}
 }

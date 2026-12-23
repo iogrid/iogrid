@@ -92,6 +92,14 @@ func TestResolveProviderWallet_GetProviderError(t *testing.T) {
 	}
 }
 
+func TestResolveProviderWallet_UnknownProvider(t *testing.T) {
+	r := &Resolver{Providers: &fakeProviders{err: connect.NewError(connect.CodeNotFound, errors.New("gone"))}, Wallets: fakeWallets{}}
+	got, err := r.ResolveProviderWallet(context.Background(), "prov-1")
+	if err != nil || got != "" {
+		t.Fatalf("unknown provider: got (%q,%v), want (\"\",nil)", got, err)
+	}
+}
+
 func TestResolveProviderWallet_NilDeps(t *testing.T) {
 	// Missing dependencies degrade to a no-op, never panic.
 	r := &Resolver{}

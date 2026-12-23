@@ -105,6 +105,11 @@ type D struct {
 	tunnels map[string]TunnelSink
 
 	attemptTimeout time.Duration
+
+	now func() time.Time
+	// sweepingSince is when this replica started to sweep without an error;
+	// only the sweeper goroutine touches it (see Sweep).
+	sweepingSince time.Time
 }
 
 // New builds a dispatcher with sensible defaults.
@@ -119,6 +124,7 @@ func New(s store.Store, log *slog.Logger) *D {
 		connections:    make(map[string]*Connection),
 		tunnels:        make(map[string]TunnelSink),
 		attemptTimeout: DefaultAttemptTimeout,
+		now:            func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -312,7 +318,13 @@ func (d *D) SnapshotAll() []scheduler.ProviderSnapshot {
 // to attemptTimeout for the daemon to update the workload to RUNNING. On
 // timeout (or send-failure) it moves to the next candidate. Returns the
 // successful Assignment, or an error if no candidate accepted.
+//
+// iOS builds go through placeBuild instead: they are never turned away here,
+// a build that cannot be placed now stays queued for Sweep (#843).
 func (d *D) TryAssign(ctx context.Context, w *store.Workload) (*Assignment, error) {
+	if w.Type == store.TypeIOSBuild {
+		return d.placeBuild(ctx, w, "")
+	}
 	req := workloadToRequest(w)
 	candidates := d.Scheduler.PickCandidates(d.SnapshotAll(), req, 5)
 	if len(candidates) == 0 {

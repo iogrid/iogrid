@@ -91,6 +91,8 @@ func main() {
 	hr.MarkReady()
 
 	disp := dispatcher.New(st, logger)
+	// #843: carries every unfinished iOS build over a restart of any service.
+	go disp.RunSweeper(ctx)
 
 	// WORKLOADS_SVC_PROVIDER_ENDPOINT is the host:port the
 	// proxy-gateway should dial when forwarding customer bytes to any
