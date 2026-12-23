@@ -291,10 +291,19 @@ func (p *natsMeteringPublisher) Publish(subject string, data []byte) error {
 	return p.nc.Flush()
 }
 
+// failedPublisher refuses every event.
+type failedPublisher struct{ err error }
+
+func (p failedPublisher) Publish(string, []byte) error { return p.err }
+
 // buildMeteringEmitter selects the metering backend. NATS_URL set → publish
 // per-build usage to the BILLING stream so billing-svc writes a
 // provider-attributed usage_event (the row /provide earnings sums, #744);
 // empty → in-memory (builds are never metered, earnings stay 0 — dev/test).
+//
+// With NATS_URL set, an event that was not sent is an error, also when NATS was
+// away as the gateway started: the settlement of the build then stays due and is
+// tried again (#843).
 func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 	natsURL := os.Getenv("NATS_URL")
 	if natsURL == "" {
@@ -305,14 +314,20 @@ func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 	nc, err := nats.Connect(natsURL,
 		nats.Name("build-gateway-metering"),
 		nats.MaxReconnects(-1),
+		nats.RetryOnFailedConnect(true),
+		// Fail at once while NATS is away. Otherwise every try would keep a copy
+		// of the event to send later, and wait 10s for the flush.
+		nats.ReconnectBufSize(-1),
 	)
 	if err != nil {
-		logger.Error("metering NATS connect failed; builds will NOT meter",
+		// Not NATS being away, but a NATS_URL that cannot be used at all.
+		logger.Error("metering NATS setup failed; builds will NOT meter, and are tried again, until NATS_URL is corrected",
 			slog.String("error", err.Error()))
-		return metering.NewInMemory()
+		return &metering.NATSEmitter{Pub: failedPublisher{err: err}}
 	}
 	logger.Info("build metering → NATS enabled",
 		slog.String("nats_url", natsURL),
+		slog.Bool("connected", nc.IsConnected()),
 		slog.String("subject", metering.Subject))
 	return &metering.NATSEmitter{Pub: &natsMeteringPublisher{nc: nc}}
 }

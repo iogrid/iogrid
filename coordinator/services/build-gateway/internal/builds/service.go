@@ -179,6 +179,10 @@ func NewService(opts Options) *Service {
 	}
 }
 
+// rejectTimeout bounds what Submit still does for a build workloads-svc did not
+// take: record that, and withdraw it. ReapStale repeats the withdrawal.
+const rejectTimeout = 10 * time.Second
+
 // Submit validates the request, creates a Build, dispatches to workloads-svc,
 // and returns the persisted Build with status set to queued (or dispatched
 // once the synchronous Submit call returns).
@@ -250,6 +254,11 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			slog.String("build_id", id),
 			slog.String("error", err.Error()),
 		)
+		// The error may also be that the customer's connection has ended. That
+		// ends ctx, but the build must end all the same: left queued, it would
+		// be submitted by the next reconcile, run and be charged (#843).
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rejectTimeout)
+		defer cancel()
 		updated, uerr := s.store.Update(ctx, id, func(curr *Build) error {
 			if curr.Status != StatusQueued {
 				return ErrInvalidTransition // it did arrive and is under way
@@ -438,19 +447,28 @@ func paysProvider(b *Build, abandoned bool) bool {
 // workloads-svc stream listener; exposed here so tests can drive the
 // lifecycle directly. workspaceID is OPTIONAL — passing "" skips the
 // tenancy check so the dispatcher (which doesn't know the workspace) can
-// hand us updates.
+// hand us updates. An error does not lose the update: workloads-svc has stored
+// it, and ReapStale reads it back.
 func (s *Service) UpdateStatus(ctx context.Context, id string, next Status, note, providerID string, exitCode int32) (*Build, error) {
 	if !next.Valid() {
 		return nil, &ErrValidation{Field: "status", Message: "unknown status " + string(next)}
 	}
 	u := statusUpdate{next: next, note: note, providerID: providerID, exitCode: exitCode}
-	if next == StatusSucceeded || next == StatusFailed || next == StatusTimedOut {
+	if next.Terminal() && next != StatusRejected { // a rejected build never started
 		// The "running" report may have been lost in a restart. workloads-svc
-		// knows when the build started; without that it could not be billed.
-		if b, err := s.store.GetByIDInternal(ctx, id); err == nil && !b.Status.Terminal() && b.StartedAt == nil {
-			if st, err := s.dispatcher.Lookup(ctx, id); err == nil {
-				u.startedAt = st.StartedAt
+		// knows when the build started; without that it could not be billed. If it
+		// cannot be asked now, the build stays open: the outcome is stored there,
+		// and ReapStale reads it back together with the start (#843).
+		b, err := s.store.GetByIDInternal(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !b.Status.Terminal() && b.StartedAt == nil {
+			st, err := s.dispatcher.Lookup(ctx, id)
+			if err != nil && !errors.Is(err, workloadclient.ErrUnknownBuild) {
+				return nil, fmt.Errorf("start time of the build: %w", err)
 			}
+			u.startedAt = st.StartedAt
 		}
 	}
 	return s.applyStatus(ctx, id, u)

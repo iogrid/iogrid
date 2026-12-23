@@ -20,7 +20,33 @@ import (
 // newRestartStore returns an empty store. With the integration tag it is
 // Postgres, so that every test here also runs on that
 // (restart_pg_integration_test.go).
-var newRestartStore = func(_ *testing.T, now func() time.Time) builds.Store { return store.NewInMemory(now) }
+var newRestartStore = func(_ *testing.T, now func() time.Time) builds.Store {
+	return ctxStore{store.NewInMemory(now)}
+}
+
+// ctxStore refuses to work for a request that has ended, as Postgres does.
+type ctxStore struct{ builds.Store }
+
+func (s ctxStore) GetByIDInternal(ctx context.Context, id string) (*builds.Build, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.Store.GetByIDInternal(ctx, id)
+}
+
+func (s ctxStore) Update(ctx context.Context, id string, mutator func(*builds.Build) error) (*builds.Build, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.Store.Update(ctx, id, mutator)
+}
+
+// unreadableStore is a database that fails to read a build.
+type unreadableStore struct{ builds.Store }
+
+func (unreadableStore) GetByIDInternal(context.Context, string) (*builds.Build, error) {
+	return nil, errors.New("connection reset")
+}
 
 // restartEnv is what outlives a gateway pod: the database, workloads-svc, and
 // billing. gateway() is a freshly started pod.
@@ -32,8 +58,8 @@ type restartEnv struct {
 	paid  []gridsettle.BuildSettleInput
 	meter *metering.InMemory
 	// Called once, just before or after workloads-svc gets the next such call.
-	beforeSubmit, beforeLookup, afterCancel func()
-	cancelErr                               error
+	beforeSubmit, afterSubmit, beforeLookup, afterCancel func()
+	cancelErr                                            error
 	// What billing-svc and the wallet lookups answer. A settlement counts as
 	// received (paid) even with an error: the answer may be all that got lost.
 	settleErr, customerWalletErr, providerWalletErr error
@@ -75,7 +101,15 @@ func hook(f *func()) {
 
 func (d restartDispatcher) Submit(ctx context.Context, req workloadclient.SubmitRequest) (workloadclient.SubmitResponse, error) {
 	hook(&d.e.beforeSubmit)
-	return d.InMemory.Submit(ctx, req)
+	if err := ctx.Err(); err != nil {
+		return workloadclient.SubmitResponse{}, err
+	}
+	resp, err := d.InMemory.Submit(ctx, req)
+	hook(&d.e.afterSubmit)
+	if cerr := ctx.Err(); cerr != nil {
+		return workloadclient.SubmitResponse{}, cerr // it arrived, the answer did not
+	}
+	return resp, err
 }
 
 func (d restartDispatcher) Lookup(ctx context.Context, id string) (workloadclient.State, error) {
@@ -84,8 +118,8 @@ func (d restartDispatcher) Lookup(ctx context.Context, id string) (workloadclien
 }
 
 func (d restartDispatcher) Cancel(ctx context.Context, id, reason string) error {
-	if d.e.cancelErr != nil {
-		return d.e.cancelErr
+	if err := errors.Join(d.e.cancelErr, ctx.Err()); err != nil {
+		return err
 	}
 	defer hook(&d.e.afterCancel)
 	return d.InMemory.Cancel(ctx, id, reason)
@@ -223,6 +257,67 @@ func TestRestart_FinalPushWithoutRunningIsStillBilled(t *testing.T) {
 	}
 }
 
+// The "running" report got lost, and at the final push the start cannot be looked
+// up, or the build cannot be read. Recorded now, the build would never be paid. So
+// the push is refused, and the next reconcile takes the outcome over.
+func TestRestart_FinalPushWithoutStartIsNotLost(t *testing.T) {
+	for _, st := range []builds.Status{
+		builds.StatusSucceeded, builds.StatusFailed, builds.StatusTimedOut, builds.StatusCancelled,
+	} {
+		for _, dbAway := range []bool{false, true} {
+			e := newRestartEnv(t)
+			ctx := context.Background()
+			b := e.submit(t)
+			started := e.clock.Now()
+			e.clock.Advance(20 * time.Minute)
+			e.disp.SetState(b.ID, workloadclient.State{
+				Status: string(st), ProviderID: "mac-1", StartedAt: started, FinishedAt: e.clock.Now(),
+			})
+			db := e.store
+			if dbAway {
+				e.store = unreadableStore{db}
+			} else {
+				e.disp.FailLookups(errors.New("502 bad gateway"))
+			}
+			if _, err := e.gateway().UpdateStatus(ctx, b.ID, st, "", "mac-1", 0); err == nil {
+				t.Fatalf("%s, database away=%v: the push was accepted without a start time", st, dbAway)
+			}
+			e.store = db
+			if got, err := e.store.GetByIDInternal(ctx, b.ID); err != nil || got.Status != builds.StatusDispatched {
+				t.Fatalf("%s: build = %+v, %v; want it still dispatched", st, got, err)
+			}
+			e.reconcile(t, b.ID)
+			e.disp.FailLookups(nil)
+			for i := 0; i < 3; i++ {
+				got := e.reconcile(t, b.ID)
+				if got.Status != st || got.StartedAt == nil || got.SettledAt == nil || got.SettleDue != nil {
+					t.Fatalf("%s, database away=%v: build = %+v", st, dbAway, got)
+				}
+				// The Mac repeats its report.
+				if _, err := e.gateway().UpdateStatus(ctx, b.ID, st, "", "mac-1", 0); err != nil {
+					t.Fatal(err)
+				}
+				e.clock.Advance(2 * time.Minute)
+			}
+			want := gridsettle.BillableToAtomic(20, gridsettle.DefaultRatePerMinuteAtomic)
+			if len(e.paid) != 1 || e.paid[0].ConsumedAtomic != want || len(e.meter.Events()) != 1 {
+				t.Fatalf("%s, database away=%v: settled %+v, metered %+v, want 20 minutes once", st, dbAway, e.paid, e.meter.Events())
+			}
+		}
+	}
+}
+
+// A build that the previous release dispatched is unknown to workloads-svc under
+// this id. Nothing can be read back, so the push has to count as it is.
+func TestRestart_FinalPushForUnknownBuildEndsIt(t *testing.T) {
+	e := newRestartEnv(t)
+	b := e.submit(t)
+	got, err := e.gateway().UpdateStatus(context.Background(), b.ID, builds.StatusSucceeded, "", "mac-1", 0)
+	if err != nil || got.Status != builds.StatusSucceeded {
+		t.Fatalf("build = %+v, %v; want succeeded", got, err)
+	}
+}
+
 // The gateway stopped after storing the build, before or after dispatching it.
 func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 	for _, known := range []bool{false, true} {
@@ -353,6 +448,45 @@ func TestSubmit_RejectedBuildIsWithdrawn(t *testing.T) {
 	}
 	if c := e.disp.Cancels(); len(c) != 1 || c[0] != b.ID {
 		t.Fatalf("cancels = %v, want %s", c, b.ID)
+	}
+}
+
+// The customer gives up waiting while workloads-svc hangs, before or after it has
+// got the submission, and submits again later. They never learned the id of the
+// first build, so it must not run: only the second one does.
+func TestSubmit_ClientGoneEndsBuild(t *testing.T) {
+	for _, arrived := range []bool{false, true} {
+		e := newRestartEnv(t)
+		ctx, hangUp := context.WithCancel(context.Background())
+		first := 0
+		if arrived {
+			first = 1
+			e.afterSubmit = hangUp
+		} else {
+			e.beforeSubmit = hangUp
+		}
+		gone, err := e.gateway().Submit(ctx, "ws-1", "u-1", "free", validSubmit())
+		if err != nil {
+			t.Fatalf("arrived=%v: %v", arrived, err)
+		}
+		got, err := e.store.GetByIDInternal(context.Background(), gone.ID)
+		if err != nil || got.Status != builds.StatusRejected || got.FinishedAt == nil {
+			t.Fatalf("arrived=%v: build = %+v, %v; want rejected", arrived, got, err)
+		}
+		// It is taken back at once if it is there, else once it can no longer come.
+		if c := e.disp.Cancels(); len(c) != 1 || c[0] != gone.ID || got.WithdrawDue == arrived {
+			t.Fatalf("arrived=%v: cancels = %v, withdrawal outstanding = %v", arrived, c, got.WithdrawDue)
+		}
+		again := e.submit(t)
+		for i := 0; i < 3; i++ {
+			e.clock.Advance(2 * time.Minute)
+			if got := e.reconcile(t, gone.ID); got.Status != builds.StatusRejected || got.WithdrawDue {
+				t.Fatalf("arrived=%v: build = %s, withdrawal outstanding = %v", arrived, got.Status, got.WithdrawDue)
+			}
+		}
+		if subs := e.disp.Submissions(); len(subs) != first+1 || subs[first].BuildID != again.ID {
+			t.Fatalf("arrived=%v: submissions = %+v, want only %s besides", arrived, subs, again.ID)
+		}
 	}
 }
 
