@@ -8,12 +8,14 @@ on:
       - 'infra/**'
       - 'gitops/**'
       - 'scripts/*check-no-nodeports.sh'
+      - 'scripts/*server-dry-run.sh'
       - '.github/workflows/k8s-validate.yml'
   pull_request:
     paths:
       - 'infra/**'
       - 'gitops/**'
       - 'scripts/*check-no-nodeports.sh'
+      - 'scripts/*server-dry-run.sh'
       - '.github/workflows/k8s-validate.yml'
 
 permissions:
@@ -22,7 +24,8 @@ permissions:
 jobs:
   no-nodeports:
     # Node ports are forbidden, including the ones Kubernetes allocates by
-    # itself for a LoadBalancer Service. kubectl and yq ship with the runner.
+    # itself, so no LoadBalancer Service either. kubectl and yq ship with the
+    # runner.
     name: No node ports
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -40,6 +43,11 @@ jobs:
     name: kubectl + kubeval + kustomize build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # kubeval's default schema site is gone, and --ignore-missing-schemas then
+      # skips every object and still passes. These are maintained, one set per
+      # Kubernetes release; -v below is the version prod runs.
+      KUBEVAL_SCHEMA_LOCATION: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -132,24 +140,22 @@ jobs:
       - name: kubeval dev
         run: |
           # The dev overlay deletes every operator-coupled resource so
-          # kubeval only needs to skip Service (still keep
-          # --ignore-missing-schemas for safety): its last schema predates
-          # allocateLoadBalancerNodePorts, so --strict rejects that field. The
-          # server-side dry-runs below validate Services.
-          kubeval --strict --ignore-missing-schemas --skip-kinds Service /tmp/dev.yaml
+          # kubeval doesn't need the --skip-kinds list (still keep
+          # --ignore-missing-schemas for safety).
+          kubeval -v 1.34.4 --strict --ignore-missing-schemas /tmp/dev.yaml
 
       - name: kubeval staging
         run: |
           # Ignore missing CRD schemas for CNPG / Gateway-API / cert-manager / Flux —
           # those are validated via their own controllers at apply time.
-          kubeval --strict --ignore-missing-schemas \
-            --skip-kinds Service,Cluster,Certificate,ClusterIssuer,Gateway,HTTPRoute,TLSRoute,ReferenceGrant,GitRepository,Kustomization,PrometheusRule,ServiceMonitor,PodMonitor,CiliumNetworkPolicy \
+          kubeval -v 1.34.4 --strict --ignore-missing-schemas \
+            --skip-kinds Cluster,Certificate,ClusterIssuer,Gateway,HTTPRoute,TLSRoute,ReferenceGrant,GitRepository,Kustomization,PrometheusRule,ServiceMonitor,PodMonitor,CiliumNetworkPolicy \
             /tmp/staging.yaml
 
       - name: kubeval prod
         run: |
-          kubeval --strict --ignore-missing-schemas \
-            --skip-kinds Service,Cluster,Certificate,ClusterIssuer,Gateway,HTTPRoute,TLSRoute,ReferenceGrant,GitRepository,Kustomization,PrometheusRule,ServiceMonitor,PodMonitor,CiliumNetworkPolicy \
+          kubeval -v 1.34.4 --strict --ignore-missing-schemas \
+            --skip-kinds Cluster,Certificate,ClusterIssuer,Gateway,HTTPRoute,TLSRoute,ReferenceGrant,GitRepository,Kustomization,PrometheusRule,ServiceMonitor,PodMonitor,CiliumNetworkPolicy \
             /tmp/prod.yaml
 
       - name: kubectl dry-run dev
@@ -173,18 +179,14 @@ jobs:
           kustomize build infra/k8s/flux > /tmp/flux.yaml
           kubectl apply --dry-run=client -f /tmp/flux.yaml
 
+      - name: Self-test of the server-side dry-run
+        run: ./scripts/test-server-dry-run.sh
+
       - name: kubectl server-side dry-run staging
         # Server-side dry-run catches schema issues that client-side misses
-        # (e.g. CRD-defined required fields, OpenAPI validation).
-        run: |
-          # Namespace must exist for server-side dry-run of namespaced resources.
-          kubectl create namespace iogrid --dry-run=client -o yaml | kubectl apply -f -
-          kubectl create namespace gateway-system --dry-run=client -o yaml | kubectl apply -f -
-          # Server-side dry-run; allow CNPG webhook absence (kind has no operator).
-          kubectl apply --dry-run=server -f /tmp/staging.yaml 2>&1 | tee /tmp/ssdr-staging.log || {
-            # Filter benign webhook-absent errors (no controller running, but CRD validation still ran)
-            grep -vE "(no endpoints available|connection refused|webhook .* not found)" /tmp/ssdr-staging.log | grep -iE "error" && exit 1 || exit 0
-          }
+        # (e.g. CRD-defined required fields, OpenAPI validation). The CNPG
+        # webhook may be absent here; its operator is only installed below.
+        run: ./scripts/server-dry-run.sh /tmp/staging.yaml
 
       # ── #637 runtime-validation gate ────────────────────────────────────
       # The off-prod RUNTIME validation that gates unsuspending the iogrid-prod
@@ -206,18 +208,5 @@ jobs:
           sleep 10
 
       - name: kubectl server-side dry-run prod (#637 gate)
-        run: |
-          kubectl create namespace iogrid --dry-run=client -o yaml | kubectl apply -f -
-          kubectl create namespace gateway-system --dry-run=client -o yaml | kubectl apply -f -
-          # Server-side dry-run of the FULL prod overlay against a real
-          # apiserver + the live CNPG webhook. This is the #637 runtime gate.
-          kubectl apply --dry-run=server -f /tmp/prod.yaml 2>&1 | tee /tmp/ssdr-prod.log || {
-            # Only genuinely-absent-controller noise is tolerated (other
-            # operators' webhooks aren't installed in kind); any real schema /
-            # admission / immutable-field error fails the gate.
-            grep -vE "(no endpoints available|connection refused|failed calling webhook .*(cert-manager|gateway|cilium|prometheus)|webhook .* not found)" /tmp/ssdr-prod.log \
-              | grep -iE "error|invalid|forbidden|immutable" && {
-                echo "::error::overlays/prod failed the #637 server-side validation gate"; exit 1;
-              } || exit 0
-          }
-          echo "::notice::#637 gate PASSED — overlays/prod is server-side-valid against a real apiserver + CNPG webhook"
+        # The FULL prod overlay against a real apiserver + the live CNPG webhook.
+        run: ./scripts/server-dry-run.sh /tmp/prod.yaml
