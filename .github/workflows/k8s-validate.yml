@@ -142,6 +142,9 @@ jobs:
           kustomize build infra/k8s/overlays/prod > /tmp/prod.yaml
           wc -l /tmp/prod.yaml
 
+      - name: Public routes
+        run: python3 scripts/check-public-routes.py /tmp/prod.yaml
+
       - name: kubeval dev
         run: |
           kubeval $KUBEVAL_FLAGS /tmp/dev.yaml

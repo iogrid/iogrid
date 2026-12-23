@@ -3,7 +3,7 @@ import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "Terms of Service — iogrid",
+  title: "Terms of Service",
   description:
     "Provider Terms of Service, Customer Terms of Service, and Acceptable Use Policy for the iogrid distributed compute + bandwidth mesh.",
 };

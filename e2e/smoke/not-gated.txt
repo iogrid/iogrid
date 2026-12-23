@@ -1,0 +1,5 @@
+# Flows that do NOT gate e2e-ci, one per line: "<flow> | <reason>".
+# run-smoke.sh does not run them and reports them as SKIPPED. Keep the list in
+# the header of .github/workflows/e2e-ci.yml in step with this file.
+vcard-linkedin-enrich | needs gateway-bff, a mock destination and a paired provider, none of which this cluster deploys; without them it only repeats bandwidth-proxy
+vpn-customer-connect | targets the live control plane (api.iogrid.org) with the iogrid CLI and a real API key, and registers a provider there; vpn-e2e-smoke.yml covers the live path

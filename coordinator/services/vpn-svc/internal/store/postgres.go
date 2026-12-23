@@ -3,12 +3,15 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -24,6 +27,13 @@ func NewPostgres(pool *pgxpool.Pool) Store {
 
 // CreateSession implements Store.
 func (p *Postgres) CreateSession(ctx context.Context, session *Session) error {
+	return insertSession(ctx, p.pool, session)
+}
+
+// insertSession stores a new session through the pool or a transaction.
+func insertSession(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}, session *Session) error {
 	// #701: persist the peer-config columns AT CREATE time. The mobile
 	// flow (#698) sets CustomerWgPublicKey + InnerIP on the session at
 	// creation so the daemon's binder — which polls /assigned-sessions and
@@ -58,7 +68,7 @@ func (p *Postgres) CreateSession(ctx context.Context, session *Session) error {
 	if len(session.PaymentAuthorization) > 0 {
 		paymentAuth = session.PaymentAuthorization
 	}
-	_, err := p.pool.Exec(ctx, query,
+	_, err := db.Exec(ctx, query,
 		session.ID,
 		session.CustomerID,
 		session.Region,
@@ -84,7 +94,7 @@ func (p *Postgres) GetSession(ctx context.Context, sessionID uuid.UUID) (*Sessio
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE id = $1
 	`
@@ -134,7 +144,7 @@ func (p *Postgres) ListActiveSessionsByRegion(ctx context.Context, region string
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE region = $1 AND terminated_at IS NULL
 		ORDER BY created_at DESC
@@ -164,7 +174,7 @@ func (p *Postgres) ListSessionsByCustomer(ctx context.Context, customerID uuid.U
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE customer_id = $1
 		ORDER BY created_at DESC
@@ -307,6 +317,7 @@ func (p *Postgres) GetProvidersInRegion(ctx context.Context, region string) ([]*
 		SELECT id, region, status, last_seen_at, session_count, COALESCE(wg_public_key, '')
 		FROM vpn_providers
 		WHERE region = $1 AND status != 'offline'
+		  AND last_seen_at > NOW() - INTERVAL '5 minutes'
 		ORDER BY session_count ASC
 	`
 	rows, err := p.pool.Query(ctx, query, region)
@@ -331,6 +342,7 @@ func (p *Postgres) SelectProviderForSession(ctx context.Context, region string) 
 	query := `
 		SELECT id FROM vpn_providers
 		WHERE region = $1 AND status = 'healthy'
+		  AND last_seen_at > NOW() - INTERVAL '5 minutes'
 		ORDER BY session_count ASC
 		LIMIT 1
 	`
@@ -339,10 +351,13 @@ func (p *Postgres) SelectProviderForSession(ctx context.Context, region string) 
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("select provider: %w", err)
 	}
-	// Increment session count
+	// Increment session count. last_seen_at is NOT touched, here or in the
+	// other two selectors: only the daemon proves it is alive. Stamping it
+	// on selection kept a dead provider fresh, and selectable, for as long
+	// as customers were being routed to it (#817).
 	updateQuery := `
 		UPDATE vpn_providers
-		SET session_count = session_count + 1, last_seen_at = NOW()
+		SET session_count = session_count + 1
 		WHERE id = $1
 	`
 	_, _ = p.pool.Exec(ctx, updateQuery, providerID)
@@ -526,11 +541,11 @@ func (p *Postgres) SelectProviderAcrossRegions(ctx context.Context, clientIPHint
 	if err != nil {
 		return uuid.Nil, "", fmt.Errorf("select provider across regions: %w", err)
 	}
-	// Increment session count + bump last_seen_at (same bookkeeping as
+	// Increment session count (same bookkeeping as
 	// SelectProviderForSession).
 	updateQuery := `
 		UPDATE vpn_providers
-		SET session_count = session_count + 1, last_seen_at = NOW()
+		SET session_count = session_count + 1
 		WHERE id = $1
 	`
 	_, _ = p.pool.Exec(ctx, updateQuery, providerID)
@@ -559,6 +574,7 @@ func (p *Postgres) SelectAlternateProvider(ctx context.Context, region string, e
 	query := `
 		SELECT id FROM vpn_providers
 		WHERE region = $1 AND status = 'healthy' AND id <> ALL($2::uuid[])
+		  AND last_seen_at > NOW() - INTERVAL '5 minutes'
 		ORDER BY session_count ASC
 		LIMIT 1
 	`
@@ -572,7 +588,7 @@ func (p *Postgres) SelectAlternateProvider(ctx context.Context, region string, e
 	}
 	updateQuery := `
 		UPDATE vpn_providers
-		SET session_count = session_count + 1, last_seen_at = NOW()
+		SET session_count = session_count + 1
 		WHERE id = $1
 	`
 	_, _ = p.pool.Exec(ctx, updateQuery, providerID)
@@ -595,35 +611,67 @@ func (p *Postgres) TriggerFailover(ctx context.Context, sessionID uuid.UUID, cur
 	query := `
 		UPDATE vpn_sessions
 		SET current_provider_id = $1, failover_count = failover_count + 1,
-		    state = $2, last_activity_at = NOW()
+		    state = $2, last_activity_at = NOW(),
+		    provider_wg_public_key = NULL
 		WHERE id = $3
+		  AND terminated_at IS NULL
+		  AND (expires_at IS NULL OR expires_at > NOW())
 	`
-	_, err := p.pool.Exec(ctx, query, altProvider, pb.VpnSessionState_VPN_SESSION_STATE_FAILING_OVER.String(), sessionID)
-	return err
+	return p.execLiveSession(ctx, sessionID, query, altProvider, pb.VpnSessionState_VPN_SESSION_STATE_FAILING_OVER.String(), sessionID)
 }
 
 // BindProviderToSession implements Store.
-func (p *Postgres) BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string) error {
+func (p *Postgres) BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string, expect BindExpectation) error {
 	// Note: provider_wg_public_key + customer_wg_public_key columns added
 	// in migration 00004_session_wg_keys.sql (alters vpn_sessions table).
+	var expectProvider any // NULL = not sent
+	if expect.ProviderID != uuid.Nil {
+		expectProvider = expect.ProviderID
+	}
 	query := `
 		UPDATE vpn_sessions
 		SET provider_wg_public_key = $1, last_activity_at = NOW()
 		WHERE id = $2
+		  AND terminated_at IS NULL
+		  AND (expires_at IS NULL OR expires_at > NOW())
+		  AND ($3::uuid IS NULL OR current_provider_id = $3::uuid)
+		  AND ($4::text = '' OR customer_wg_public_key = $4::text)
 	`
-	_, err := p.pool.Exec(ctx, query, providerWgPubKey, sessionID)
-	return err
+	return p.execLiveSession(ctx, sessionID, query, providerWgPubKey, sessionID,
+		expectProvider, expect.CustomerWgPublicKey)
 }
 
 // BindCustomerWgKey implements Store.
 func (p *Postgres) BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, customerWgPubKey string) error {
+	// The casts are required: $1 is used in an assignment and a comparison,
+	// for which Postgres otherwise deduces two different types and errors.
 	query := `
 		UPDATE vpn_sessions
-		SET customer_wg_public_key = $1, last_activity_at = NOW()
+		SET customer_wg_public_key = $1::text, last_activity_at = NOW(),
+		    provider_wg_public_key = CASE
+		        WHEN customer_wg_public_key IS DISTINCT FROM $1::text THEN NULL
+		        ELSE provider_wg_public_key
+		    END
 		WHERE id = $2
+		  AND terminated_at IS NULL
+		  AND (expires_at IS NULL OR expires_at > NOW())
 	`
-	_, err := p.pool.Exec(ctx, query, customerWgPubKey, sessionID)
-	return err
+	return p.execLiveSession(ctx, sessionID, query, customerWgPubKey, sessionID)
+}
+
+// execLiveSession runs an UPDATE restricted to one live session and turns
+// "no row matched" into an error. pgx reports that case as success, so the
+// bind handlers answered 200 "bound" for a session no daemon will ever see
+// (the in-memory store always returned an error, which hid it).
+func (p *Postgres) execLiveSession(ctx context.Context, sessionID uuid.UUID, query string, args ...any) error {
+	tag, err := p.pool.Exec(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("session %s: %w", sessionID, ErrSessionNotLive)
+	}
+	return nil
 }
 
 // ListAssignedSessions implements Store.
@@ -634,12 +682,13 @@ func (p *Postgres) ListAssignedSessions(ctx context.Context, providerID uuid.UUI
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
 		  AND (provider_wg_public_key IS NULL OR provider_wg_public_key = '')
-		  AND created_at > now() - make_interval(secs => $2)
+		  AND GREATEST(created_at, last_activity_at) > now() - make_interval(secs => $2)
+		  AND (expires_at IS NULL OR expires_at > now())
 		ORDER BY created_at ASC
 	`
 	rows, err := p.pool.Query(ctx, query, providerID, AssignedSessionMaxAge.Seconds())
@@ -661,18 +710,18 @@ func (p *Postgres) ListAssignedSessions(ctx context.Context, providerID uuid.UUI
 
 // ListBoundSessions implements Store (#788 daemon-restart recovery).
 //
-// Deliberately OMITS the two ListAssignedSessions exclusions:
+// Deliberately OMITS the three ListAssignedSessions exclusions:
 //   - no `provider_wg_public_key IS NULL` filter (we WANT the already-bound
-//     ones — those are exactly the live peers a restart lost), and
+//     ones — those are exactly the live peers a restart lost),
 //   - no `created_at > now() - AssignedSessionMaxAge` cutoff (a session
-//     bound an hour ago is still live and must be re-derived).
+//     bound an hour ago is still live and must be re-derived), and
+//   - no `expires_at > now()` check. Nothing renews expires_at and nothing
+//     ends a tunnel when it passes, so a phone can be connected for longer
+//     than its 24 h; a daemon restart must not be what cuts it off.
 //
 // It keeps the non-empty-customer-key predicate: a row with no customer
 // key has nothing to upsert as a WG peer (the binder skips empty-key rows
 // anyway), and the live ListAssignedSessions bring-up path still covers it.
-// Stale-session cleanup (CleanupStaleSessions) terminates truly-dead
-// sessions on its own tick, so `terminated_at IS NULL` keeps this set
-// bounded by the genuinely-live population.
 func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([]*Session, error) {
 	query := `
 		SELECT id, customer_id, region, primary_provider_id, current_provider_id,
@@ -680,7 +729,7 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
@@ -709,11 +758,11 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 func (p *Postgres) ListRegions(ctx context.Context) ([]*RegionSummary, error) {
 	query := `
 		SELECT region,
-		       COUNT(*) FILTER (WHERE status = 'healthy') AS healthy,
+		       COUNT(*) FILTER (WHERE status = 'healthy' AND last_seen_at > NOW() - INTERVAL '5 minutes') AS healthy,
 		       COUNT(*) AS total
 		FROM vpn_providers
 		GROUP BY region
-		HAVING COUNT(*) FILTER (WHERE status = 'healthy') > 0
+		HAVING COUNT(*) FILTER (WHERE status = 'healthy' AND last_seen_at > NOW() - INTERVAL '5 minutes') > 0
 		ORDER BY healthy DESC
 	`
 	rows, err := p.pool.Query(ctx, query)
@@ -756,7 +805,7 @@ func (p *Postgres) ListUnbilledTerminatedSessions(ctx context.Context, limit int
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE terminated_at IS NOT NULL AND billed_at IS NULL
 		ORDER BY terminated_at ASC
@@ -835,6 +884,7 @@ func (p *Postgres) scanSession(row interface {
 		&session.BilledAt,
 		&session.InnerIP,              // #701: the daemon's #695 return-routing needs it
 		&session.PaymentAuthorization, // #726 audit: was silently dropped
+		&session.ExpiresAt,            // Session.Live needs it
 	)
 	if err != nil {
 		return nil, fmt.Errorf("scan session: %w", err)
@@ -857,64 +907,132 @@ func (p *Postgres) scanSession(row interface {
 	return session, nil
 }
 
-// AllocateInnerIP implements Store. Uses INSERT…ON CONFLICT DO UPDATE
-// …RETURNING against vpn_provider_inner_ip_alloc to atomically claim
-// the next Y suffix for the provider, then composes the dotted-quad
-// using X = first byte of providerID (clamped 2..253). Idempotent
-// at the (provider, session) level via a follow-up SELECT against
-// vpn_sessions.inner_ip: if a row already exists with the same
-// (provider, session) pair, return the previously-allocated IP
-// instead of burning a new suffix.
+// CreateMobileSession implements Store.
 //
-// Migration 0008_session_peer_config.sql defines the table:
+// vpn_provider_inner_ip_alloc.next_suffix holds the last Y the search for a
+// new address handed out per provider (1 when none was). Rows written before
+// addresses were reused may hold a value above innerIPLastY; the search then
+// simply starts from the beginning of the range.
 //
-//	CREATE TABLE vpn_provider_inner_ip_alloc (
-//	    provider_id UUID PRIMARY KEY,
-//	    next_suffix INT NOT NULL DEFAULT 1,
-//	    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-//	);
+// Two locks make this safe under concurrency, both held until commit: one per
+// device, so that of two simultaneous requests the second sees and ends the
+// first one's session, and the provider's row, so that nobody else picks an
+// address until ours is stored. Each is taken in a statement of its own, for
+// the next one to have a snapshot that includes what the previous holder left
+// behind. As a last resort idx_vpn_sessions_provider_inner_ip (migration
+// 00008, unique over the non-terminated sessions) refuses a duplicate address.
 //
-// Refs #605.
-func (p *Postgres) AllocateInnerIP(ctx context.Context, providerID, sessionID uuid.UUID) (string, error) {
-	// 1. Idempotency check — return existing if already allocated.
-	var existing sql.NullString
-	const existingQuery = `
-		SELECT host(inner_ip) FROM vpn_sessions
-		WHERE id = $1 AND inner_ip IS NOT NULL
+// Refs #605, #816.
+func (p *Postgres) CreateMobileSession(ctx context.Context, session *Session) (EndedSessions, error) {
+	var ended EndedSessions
+	if session.CustomerWgPublicKey == "" {
+		// Other flows store '' until the key is known: it is not a device.
+		return ended, errors.New("create mobile session: no customer WireGuard key")
+	}
+	const lockDeviceQuery = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
+	// Returns how many it ended, and the address of the newest one on this
+	// provider ('' if none): the device's own.
+	const endEarlierQuery = `
+		WITH ended AS (
+			UPDATE vpn_sessions
+			SET terminated_at = NOW(), exit_reason = $3, state = 'TERMINATING', last_activity_at = NOW()
+			WHERE customer_id = $1 AND customer_wg_public_key = $2 AND terminated_at IS NULL
+			RETURNING inner_ip, created_at, current_provider_id, primary_provider_id
+		)
+		SELECT COUNT(*), COALESCE((
+			SELECT host(inner_ip) FROM ended
+			WHERE inner_ip IS NOT NULL AND (current_provider_id = $4 OR primary_provider_id = $4)
+			ORDER BY created_at DESC
+			LIMIT 1
+		), '')
+		FROM ended
 	`
-	err := p.pool.QueryRow(ctx, existingQuery, sessionID).Scan(&existing)
-	if err == nil && existing.Valid && existing.String != "" {
-		return existing.String, nil
-	}
-
-	// 2. Atomic suffix bump.
-	const allocQuery = `
-		INSERT INTO vpn_provider_inner_ip_alloc (provider_id, next_suffix, updated_at)
-		VALUES ($1, 2, NOW())
-		ON CONFLICT (provider_id) DO UPDATE
-		SET next_suffix = vpn_provider_inner_ip_alloc.next_suffix + 1,
-		    updated_at = NOW()
-		RETURNING next_suffix
+	// Creates the provider's row on first use.
+	const lockProviderQuery = `
+		INSERT INTO vpn_provider_inner_ip_alloc (provider_id) VALUES ($1)
+		ON CONFLICT (provider_id) DO UPDATE SET updated_at = NOW()
 	`
-	var nextY int
-	if err := p.pool.QueryRow(ctx, allocQuery, providerID).Scan(&nextY); err != nil {
-		return "", fmt.Errorf("inner-ip alloc: %w", err)
-	}
-	if nextY >= 254 {
-		// Per-provider /24 exhausted; signal upstream.
-		return "", fmt.Errorf("inner-ip space exhausted for provider %s", providerID)
-	}
+	// The device's own Y if it is free, which leaves next_suffix alone;
+	// otherwise the first free Y after the last one, wrapping around.
+	const pickQuery = `
+		WITH held AS (
+			SELECT inner_ip FROM vpn_sessions
+			WHERE terminated_at IS NULL AND inner_ip IS NOT NULL
+			  AND (current_provider_id = $1 OR primary_provider_id = $1)
+		), free AS (
+			SELECT y, ($2::text || y::text) = $5::text AS own
+			FROM vpn_provider_inner_ip_alloc, generate_series($3::int, $4::int) AS y
+			WHERE provider_id = $1
+			  AND NOT EXISTS (SELECT 1 FROM held WHERE inner_ip = ($2::text || y::text)::inet)
+			ORDER BY own DESC, y <= next_suffix, y
+			LIMIT 1
+		)
+		UPDATE vpn_provider_inner_ip_alloc
+		SET next_suffix = CASE WHEN free.own THEN next_suffix ELSE free.y END
+		FROM free
+		WHERE provider_id = $1
+		RETURNING $2::text || free.y::text
+	`
+	// No free Y: end the session that expired first and take its address,
+	// unless a second session holds the same one (possible when two providers
+	// share X). SKIP LOCKED, because a transaction that is ending the row
+	// already may be waiting for one that we hold.
+	const reclaimQuery = `
+		WITH victim AS (
+			SELECT id FROM vpn_sessions v
+			WHERE terminated_at IS NULL
+			  AND (current_provider_id = $1 OR primary_provider_id = $1)
+			  AND inner_ip << ($2::text || '0/24')::inet
+			  AND expires_at < NOW() - make_interval(secs => $3)
+			  AND NOT EXISTS (
+				SELECT 1 FROM vpn_sessions o
+				WHERE o.terminated_at IS NULL AND o.inner_ip = v.inner_ip AND o.id <> v.id
+				  AND (o.current_provider_id = $1 OR o.primary_provider_id = $1)
+			  )
+			ORDER BY expires_at
+			LIMIT 1
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE vpn_sessions s
+		SET terminated_at = NOW(), exit_reason = $4, state = 'TERMINATING', last_activity_at = NOW()
+		FROM victim
+		WHERE s.id = victim.id
+		RETURNING host(s.inner_ip)
+	`
+	provider := session.CurrentProvider
+	prefix := innerIPPrefix(provider)
+	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		device := session.CustomerID.String() + "/" + session.CustomerWgPublicKey
+		if _, err := tx.Exec(ctx, lockDeviceQuery, device); err != nil {
+			return fmt.Errorf("lock device: %w", err)
+		}
+		var own string
+		if err := tx.QueryRow(ctx, endEarlierQuery, session.CustomerID, session.CustomerWgPublicKey,
+			ExitReasonReplaced, provider).Scan(&ended.Replaced, &own); err != nil {
+			return fmt.Errorf("end earlier sessions: %w", err)
+		}
 
-	// 3. Compose dotted-quad from providerID[0] (clamped to safe range)
-	// and the allocated Y.
-	x := providerID[0]
-	if x < 2 {
-		x = 2
+		if _, err := tx.Exec(ctx, lockProviderQuery, provider); err != nil {
+			return fmt.Errorf("lock provider: %w", err)
+		}
+		err := tx.QueryRow(ctx, pickQuery, provider, prefix, innerIPFirstY, innerIPLastY, own).Scan(&session.InnerIP)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, reclaimQuery, provider, prefix, InnerIPReclaimAfter.Seconds(),
+				ExitReasonInnerIPReclaimed).Scan(&session.InnerIP)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("inner-ip space exhausted for provider %s", provider)
+			}
+			ended.Reclaimed = 1
+		}
+		if err != nil {
+			return fmt.Errorf("inner-ip alloc: %w", err)
+		}
+		return insertSession(ctx, tx, session)
+	})
+	if err != nil {
+		return EndedSessions{}, err
 	}
-	if x > 253 {
-		x = 253
-	}
-	return fmt.Sprintf("10.66.%d.%d", x, nextY), nil
+	return ended, nil
 }
 
 // PersistSessionPeerConfig implements Store. Writes the resolved peer

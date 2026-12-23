@@ -44,6 +44,16 @@ const (
 	StatusRejected   Status = "rejected"
 )
 
+// Terminal reports whether s is final.
+func (s Status) Terminal() bool {
+	switch s {
+	case StatusSucceeded, StatusFailed, StatusTimedOut, StatusCancelled, StatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
 // Workload is the persisted projection. Spec is type-discriminated by Type
 // + the corresponding *Spec fields — exactly one is non-nil per row.
 type Workload struct {
@@ -124,6 +134,11 @@ type Result struct {
 	Currency       string
 	CostMicros     int64
 	CompletedAt    time.Time
+	// Note is the human-readable reason behind TerminalStatus.
+	Note string
+	// Abandoned marks an outcome no provider reported: the coordinator gave
+	// the workload up (#843). The build-gateway never pays for one.
+	Abandoned bool
 }
 
 // Assignment is one dispatch attempt against a specific provider.
@@ -136,6 +151,13 @@ type Assignment struct {
 	Accepted   bool
 	LatestStatus Status
 	RejectionReason string
+	// DeliveredAt is when the provider's poll first returned this attempt.
+	// Zero means no daemon has ever seen it, which is the only state in which
+	// the build may be handed to another provider (#843).
+	DeliveredAt time.Time
+	// LastSeenAt is the provider's last sign of life (poll or status report)
+	// while this attempt was live.
+	LastSeenAt time.Time
 }
 
 // Event captures every workload-status transition; tail of the list is
@@ -171,12 +193,24 @@ type Store interface {
 	GetAssignment(ctx context.Context, id string) (*Assignment, error)
 	UpdateAssignment(ctx context.Context, a *Assignment) error
 	AssignmentsForWorkload(ctx context.Context, workloadID string) ([]*Assignment, error)
-	// ListPendingAssignments returns assignments for a provider that have
-	// been dispatched but not yet picked up (LatestStatus==dispatched) —
-	// the poll-based delivery path (#705) for daemons whose server→client
-	// push half is dropped by the edge. Mirrors the VPN binder's
-	// /assigned-sessions.
-	ListPendingAssignments(ctx context.Context, providerID string) ([]*Assignment, error)
+	// DeliverAssignments returns the iOS-build attempts waiting for a provider
+	// (LatestStatus==dispatched) — the poll-based delivery path (#705) for
+	// daemons whose server→client push half is dropped by the edge. Mirrors the
+	// VPN binder's /assigned-sessions. Returning an attempt stamps it as
+	// delivered in the same step, and the poll counts as a sign of life for
+	// every live attempt of that provider (#843).
+	DeliverAssignments(ctx context.Context, providerID string) ([]*Assignment, error)
+	// UpdateAttempt runs fn on a workload and one of its attempts while both
+	// are locked against every other writer, and persists the result
+	// atomically. attemptID "" selects the newest attempt (nil if there is
+	// none). fn may change w's Status, StartedAt, FinishedAt and Result, and
+	// returns the attempt to write: the one it got, a new one, or nil for none.
+	// When fn returns an error nothing is written. fn must not call the store.
+	UpdateAttempt(ctx context.Context, workloadID, attemptID string,
+		fn func(w *Workload, a *Assignment) (*Assignment, error)) error
+	// ListLiveIOSBuilds returns every iOS build that is not terminal, oldest
+	// first — what the dispatcher's sweep has to look after (#843).
+	ListLiveIOSBuilds(ctx context.Context) ([]*Workload, error)
 
 	AppendEvent(ctx context.Context, e Event) error
 	SubscribeWorkloadEvents(workloadID string) (<-chan Event, func())
@@ -213,6 +247,9 @@ func (m *memStore) CreateWorkload(_ context.Context, w *Workload) error {
 	}
 	if w.Status == "" {
 		w.Status = StatusQueued
+	}
+	if _, exists := m.workloads[w.ID]; exists {
+		return nil // same as Postgres' ON CONFLICT DO NOTHING
 	}
 	cp := *w
 	m.workloads[w.ID] = &cp
@@ -315,7 +352,35 @@ func (m *memStore) SetWorkloadResult(_ context.Context, id string, r *Result) er
 }
 
 func (m *memStore) CancelWorkload(ctx context.Context, id, reason string) error {
-	return m.UpdateWorkloadStatus(ctx, id, StatusCancelled, reason)
+	return cancelWorkload(ctx, m, id, reason)
+}
+
+// cancelWorkload is CancelWorkload for both stores. The workload and its live
+// attempt end together: a cancelled build is no longer handed to a polling
+// daemon, and a late report on it is refused.
+func cancelWorkload(ctx context.Context, s Store, id, reason string) error {
+	err := s.UpdateAttempt(ctx, id, "", func(w *Workload, a *Assignment) (*Assignment, error) {
+		if w.Status == StatusCancelled {
+			return nil, nil
+		}
+		if w.Status.Terminal() {
+			return nil, ErrInvalidState
+		}
+		now := time.Now().UTC()
+		w.Status = StatusCancelled
+		w.FinishedAt = now
+		w.Result = &Result{TerminalStatus: string(StatusCancelled), ExitCode: -1, Note: reason, CompletedAt: now}
+		if a == nil || a.LatestStatus.Terminal() {
+			return nil, nil
+		}
+		a.LatestStatus = StatusCancelled
+		a.RejectionReason = reason
+		return a, nil
+	})
+	if err != nil {
+		return err
+	}
+	return s.AppendEvent(ctx, Event{WorkloadID: id, NewStatus: string(StatusCancelled), Note: reason})
 }
 
 func (m *memStore) CreateAssignment(_ context.Context, a *Assignment) error {
@@ -368,21 +433,79 @@ func (m *memStore) AssignmentsForWorkload(_ context.Context, workloadID string) 
 	return out, nil
 }
 
-func (m *memStore) ListPendingAssignments(_ context.Context, providerID string) ([]*Assignment, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
+func (m *memStore) DeliverAssignments(_ context.Context, providerID string) ([]*Assignment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now().UTC()
 	out := []*Assignment{}
 	for _, a := range m.assignments {
+		w := m.workloads[a.WorkloadID]
+		if a.ProviderID != providerID || a.LatestStatus.Terminal() || w == nil ||
+			w.Type != TypeIOSBuild || (w.Status != StatusDispatched && w.Status != StatusRunning) {
+			continue
+		}
+		a.LastSeenAt = now
+		if a.DeliveredAt.IsZero() {
+			a.DeliveredAt = now
+		}
 		// Dispatched-but-not-yet-running: the daemon hasn't reported back
 		// (no RUNNING/terminal update). Once it polls + starts the work it
 		// reports RUNNING, which moves LatestStatus off "dispatched" and
 		// drops the row from this list.
-		if a.ProviderID == providerID && a.LatestStatus == StatusDispatched {
+		if a.LatestStatus == StatusDispatched {
 			cp := *a
 			out = append(out, &cp)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (m *memStore) UpdateAttempt(_ context.Context, workloadID, attemptID string,
+	fn func(w *Workload, a *Assignment) (*Assignment, error)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.workloads[workloadID]
+	if !ok {
+		return ErrNotFound
+	}
+	var cur *Assignment
+	for _, a := range m.assignments {
+		if a.WorkloadID != workloadID || (attemptID != "" && a.ID != attemptID) {
+			continue
+		}
+		if cur == nil || a.CreatedAt.After(cur.CreatedAt) {
+			cp := *a
+			cur = &cp
+		}
+	}
+	if cur == nil && attemptID != "" {
+		return ErrNotFound
+	}
+	wc := *w
+	next, err := fn(&wc, cur)
+	if err != nil {
+		return err
+	}
+	m.workloads[workloadID] = &wc
+	if next != nil {
+		cp := *next
+		m.assignments[next.ID] = &cp
+	}
+	return nil
+}
+
+func (m *memStore) ListLiveIOSBuilds(_ context.Context) ([]*Workload, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []*Workload{}
+	for _, w := range m.workloads {
+		if w.Type == TypeIOSBuild && !w.Status.Terminal() {
+			cp := *w
+			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SubmittedAt.Before(out[j].SubmittedAt) })
 	return out, nil
 }
 

@@ -150,7 +150,8 @@ Buckets are created lazily on first submission. Server-side encryption is on by 
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `LISTEN_ADDR` | `:8080` | HTTP bind address. |
-| `BUILD_GATEWAY_DISPATCH_TOKEN` | (empty) | Shared secret for the internal artifact-upload endpoint. **Empty disables the check — only safe in tests / local dev.** |
+| `BUILD_GATEWAY_DISPATCH_TOKEN` | (empty) | Shared secret for the internal endpoints (artifact upload, status, logs); the same value as on `workloads-svc`. Without it those endpoints refuse every call. Also sent to `workloads-svc`, which takes builds only with it. |
+| `IOGRID_SERVICE_TOKEN` | (empty) | Token this service sends to `workloads-svc` and `providers-svc`. Without it they refuse its calls. |
 | `BUILD_GATEWAY_STATIC_API_KEY` | (empty) | One-off API key registered in the in-memory validator. Useful for smoke testing before `billing-svc` is wired in. |
 | `BUILD_GATEWAY_STATIC_WORKSPACE` | `default-workspace` | Workspace id bound to `BUILD_GATEWAY_STATIC_API_KEY`. |
 | `BUILD_GATEWAY_STATIC_PLAN` | `free` | Plan tier (`free` / `pro` / `enterprise`) bound to the static key. |

@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# go-integration.sh — run the coordinator's integration-tagged Go tests against
+# a real Postgres, and FAIL when one of them is skipped.
+#
+# The tests call t.Skip when they cannot reach their database, so a plain
+# `go test -tags=integration` is green even when nothing was tested.
+#
+# Usage: scripts/go-integration.sh
+#   needs go, jq, psql, Docker (some suites start their own Postgres container)
+#   and a THROWAWAY Postgres server; PGHOST, PGPORT, PGUSER and PGPASSWORD
+#   default to localhost, 5432, postgres and postgres.
+#
+# Every package under coordinator/ with a "//go:build integration" test file is
+# found and run, so a new one gates by default. Each gets its own empty
+# database, because the suites drop each other's tables.
+#
+# The tests in go-integration-not-gated.txt are not run; they are printed with
+# their reason.
+#
+# COORDINATOR_DIR and NOT_GATED are overridden by test-go-integration.sh.
+
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+COORDINATOR="${COORDINATOR_DIR:-"$HERE/../coordinator"}"
+NOT_GATED="${NOT_GATED:-"$HERE/go-integration-not-gated.txt"}"
+export PGHOST="${PGHOST:-localhost}" PGPORT="${PGPORT:-5432}"
+export PGUSER="${PGUSER:-postgres}" PGPASSWORD="${PGPASSWORD:-postgres}"
+# Each module with its own go.mod, as in the services' Dockerfiles.
+export GOWORK=off
+
+OUT="$(mktemp)"
+trap 'rm -f "$OUT"' EXIT
+FAILED=0
+
+# complain <message> — reports a problem; the other packages still run.
+complain() {
+  echo "::error::$1"
+  FAILED=1
+}
+
+# tests <action> — the tests in $OUT with that `go test -json` action.
+tests() {
+  jq -rR --arg action "$1" \
+    'fromjson? | select(.Action == $action) | .Test // "(the whole package)"' "$OUT"
+}
+
+# An entry for a test that is gone would exempt a later one with that name.
+while read -r pkg test bar reason; do
+  case "$pkg" in ''|'#'*) continue ;; esac
+  if [ "$bar" != '|' ] || [ -z "$reason" ] \
+    || ! grep -qs "^func $test(" "$COORDINATOR/$pkg"/*_test.go; then
+    complain "$NOT_GATED: '$pkg $test' needs '<package> <existing test> | <reason>'"
+  fi
+done <"$NOT_GATED"
+
+mapfile -t PACKAGES < <(cd "$COORDINATOR" \
+  && grep -rlE '^//go:build .*\bintegration\b' --include='*_test.go' . \
+  | sed -e 's|^\./||' -e 's|/[^/]*$||' | sort -u)
+if [ "${#PACKAGES[@]}" -eq 0 ]; then
+  complain "no integration-tagged test found under $COORDINATOR"
+fi
+
+n=0
+for pkg in ${PACKAGES[@]+"${PACKAGES[@]}"}; do
+  n=$((n + 1))
+  db="integration_$n"
+  PGOPTIONS='-c client_min_messages=warning' psql -qX -v ON_ERROR_STOP=1 -d postgres \
+    -c "DROP DATABASE IF EXISTS $db" -c "CREATE DATABASE $db"
+  dsn="postgres://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/$db?sslmode=disable"
+
+  not_run="$(awk -v pkg="$pkg" '$1 == pkg { print $2 }' "$NOT_GATED" | paste -sd '|')"
+  awk -v pkg="$pkg" '$1 == pkg { print "NOT RUN " $0 }' "$NOT_GATED"
+
+  result=ok
+  # Some suites read their own variable instead of DATABASE_URL.
+  if ! (cd "$COORDINATOR/$pkg" \
+    && DATABASE_URL="$dsn" WORKLOADS_SVC_SRV_DATABASE_URL="$dsn" AUDIT_POSTGRES_DSN="$dsn" \
+       WORKLOADS_SVC_DISP_DATABASE_URL="$dsn" BUILD_GATEWAY_TEST_DATABASE_URL="$dsn" \
+       go test -tags=integration -count=1 -json ${not_run:+-skip "^($not_run)\$"} .) >"$OUT" 2>&1; then
+    complain "$pkg: tests failed"
+    result=FAIL
+  fi
+  while IFS= read -r test; do
+    complain "$pkg: $test was SKIPPED, so it tested nothing"
+    result=FAIL
+  done < <(tests skip)
+
+  # Everything the tests printed, but only when somebody has to read it.
+  if [ "$result" = FAIL ]; then
+    jq -rRj '. as $line | (fromjson? // {Output: "\($line)\n"}) | .Output // empty' "$OUT"
+  fi
+  printf '%-7s %s: %s tests passed\n' "$result" "$pkg" "$(tests pass | grep -vc '^(' || true)"
+done
+
+exit "$FAILED"

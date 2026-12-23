@@ -75,16 +75,42 @@ type SubmitResponse struct {
 	AttemptID string
 }
 
+// State is what workloads-svc has on record for a build.
+type State struct {
+	// Status is the workloads-svc slug; the values equal builds.Status.
+	Status string
+	// ProviderID is the provider of the latest attempt, "" if there is none.
+	ProviderID string
+	Note       string
+	ExitCode   int32
+	// StartedAt / FinishedAt are zero until the build started / ended.
+	StartedAt  time.Time
+	FinishedAt time.Time
+	// Abandoned: workloads-svc gave the build up, no provider reported it.
+	Abandoned bool
+}
+
 // Dispatcher is the seam against workloads-svc.
 type Dispatcher interface {
 	// Submit dispatches the build to workloads-svc. Returns the
-	// attempt-id assigned for the first attempt.
+	// attempt-id assigned for the first attempt. Submitting a build
+	// workloads-svc already has is harmless: it keeps its attempt.
 	Submit(ctx context.Context, req SubmitRequest) (SubmitResponse, error)
 	// Cancel asks workloads-svc to terminate the build. Returns nil if
 	// the request was accepted (the build will then transition through
-	// Cancelled once the provider acks).
+	// Cancelled once the provider acks), ErrAlreadyTerminal if it has ended,
+	// and ErrUnknownBuild if there is nothing to terminate, because
+	// workloads-svc never got the build.
 	Cancel(ctx context.Context, buildID, reason string) error
+	// Lookup reads the build's state from workloads-svc, which keeps it in
+	// its database. ErrUnknownBuild means workloads-svc never got the build
+	// (or got it before build and workload shared one id, #843).
+	Lookup(ctx context.Context, buildID string) (State, error)
 }
+
+// ErrUnknownBuild is what Lookup and Cancel return for a build workloads-svc
+// has no record of.
+var ErrUnknownBuild = errors.New("workloadclient: build unknown to workloads-svc")
 
 // ErrAlreadyTerminal is what Cancel returns if the build has already
 // reached a terminal status by the time the request lands. The HTTP layer
@@ -109,6 +135,9 @@ type InMemory struct {
 	onSubmit func(req SubmitRequest, attemptID string)
 	// shouldFail, if set, makes the next Submit fail with this error.
 	shouldFail error
+	// states is what Lookup answers per build id; lookupErr overrides it.
+	states    map[string]State
+	lookupErr error
 }
 
 // NewInMemory builds an empty dispatcher.
@@ -133,6 +162,37 @@ func (m *InMemory) FailNextSubmit(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.shouldFail = err
+}
+
+// SetState makes Lookup return st for the build.
+func (m *InMemory) SetState(buildID string, st State) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.states == nil {
+		m.states = map[string]State{}
+	}
+	m.states[buildID] = st
+}
+
+// FailLookups makes every Lookup return err until it is called with nil.
+func (m *InMemory) FailLookups(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lookupErr = err
+}
+
+// Lookup implements Dispatcher.
+func (m *InMemory) Lookup(_ context.Context, buildID string) (State, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.lookupErr != nil {
+		return State{}, m.lookupErr
+	}
+	st, ok := m.states[buildID]
+	if !ok {
+		return State{}, ErrUnknownBuild
+	}
+	return st, nil
 }
 
 // Submissions returns a defensive copy of all captured submissions.
@@ -176,12 +236,21 @@ func (m *InMemory) Submit(_ context.Context, req SubmitRequest) (SubmitResponse,
 	return SubmitResponse{AttemptID: attemptID}, nil
 }
 
-// Cancel implements Dispatcher.
+// Cancel implements Dispatcher. It knows the builds that were submitted and
+// those SetState was called for.
 func (m *InMemory) Cancel(_ context.Context, buildID, _ string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.cancels = append(m.cancels, buildID)
-	return nil
+	if _, ok := m.states[buildID]; ok {
+		return nil
+	}
+	for _, sub := range m.submissions {
+		if sub.BuildID == buildID {
+			return nil
+		}
+	}
+	return ErrUnknownBuild
 }
 
 // --- ConnectClient implementation -------------------------------------------
@@ -234,6 +303,9 @@ func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitRe
 	}
 
 	wl := &workloadsv1.Workload{
+		// The build id is also the workload id (#843): a second Submit finds
+		// the first one, and Lookup and Cancel can name the workload.
+		Id:       &commonv1.UUID{Value: workloadID(req.BuildID)},
 		Type:     commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD,
 		Priority: workloadsv1.WorkloadPriority_WORKLOAD_PRIORITY_NORMAL,
 		Labels: map[string]string{
@@ -286,12 +358,55 @@ func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitRe
 	return SubmitResponse{AttemptID: attemptID}, nil
 }
 
-// Cancel implements Dispatcher: asks workloads-svc to cancel the workload
-// whose build_id label matches. workloads-svc keys its own workloads by their
-// assigned id, so we cancel by the gateway build id only when the workload id
-// equals it; otherwise this is a best-effort no-op the daemon resolves on its
-// next heartbeat. For the devnet milestone the gateway-side optimistic
-// transition is authoritative and the daemon stops the VM on TunnelClose.
+// workloadID is the build id in the canonical UUID form workloads-svc stores.
+// Build ids are 32 hex digits (builds.randomHexID); anything else is passed on
+// unchanged.
+func workloadID(buildID string) string {
+	if len(buildID) != 32 {
+		return buildID
+	}
+	return buildID[:8] + "-" + buildID[8:12] + "-" + buildID[12:16] + "-" + buildID[16:20] + "-" + buildID[20:]
+}
+
+// Lookup implements Dispatcher.
+func (c *ConnectClient) Lookup(ctx context.Context, buildID string) (State, error) {
+	if c == nil || c.client == nil {
+		return State{}, errors.New("workloadclient: connect client not initialised")
+	}
+	if c.timeout > 0 {
+		cc, cancel := context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+		ctx = cc
+	}
+	resp, err := c.client.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{
+		Id: &commonv1.UUID{Value: workloadID(buildID)},
+	}))
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		return State{}, ErrUnknownBuild
+	}
+	if err != nil {
+		return State{}, fmt.Errorf("workloadclient: get workload: %w", err)
+	}
+	w := resp.Msg.GetWorkload()
+	st := State{
+		Status:     w.GetStatus(),
+		ProviderID: w.GetLabels()["dispatched_provider_id"],
+		Note:       w.GetLabels()["result_note"],
+		ExitCode:   resp.Msg.GetResult().GetExitCode(),
+		Abandoned:  w.GetLabels()["result_abandoned"] == "true",
+	}
+	if t := w.GetStartedAt(); t != nil {
+		st.StartedAt = t.AsTime()
+	}
+	if t := w.GetFinishedAt(); t != nil {
+		st.FinishedAt = t.AsTime()
+	}
+	return st, nil
+}
+
+// Cancel implements Dispatcher: asks workloads-svc to cancel the build's
+// workload, which also stops it from being handed to a provider. The gateway
+// learns the Cancelled status from its next reconcile.
 func (c *ConnectClient) Cancel(ctx context.Context, buildID, reason string) error {
 	if c == nil || c.client == nil {
 		return errors.New("workloadclient: connect client not initialised")
@@ -302,14 +417,18 @@ func (c *ConnectClient) Cancel(ctx context.Context, buildID, reason string) erro
 		ctx = cc
 	}
 	_, err := c.client.CancelWorkload(ctx, connect.NewRequest(&workloadsv1.CancelWorkloadRequest{
-		Id:     &commonv1.UUID{Value: buildID},
+		Id:     &commonv1.UUID{Value: workloadID(buildID)},
 		Reason: reason,
 	}))
 	if err != nil {
-		// A not-found cancel is benign — the build may already be terminal
-		// on the workloads-svc side. Don't fail the gateway request on it.
+		// Nothing there to stop. The caller has to know: a build that is still
+		// queued in the gateway would otherwise be submitted later on.
 		if connect.CodeOf(err) == connect.CodeNotFound {
-			return nil
+			return ErrUnknownBuild
+		}
+		// Ended under the caller's feet: the next reconcile brings the outcome.
+		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+			return ErrAlreadyTerminal
 		}
 		return fmt.Errorf("workloadclient: cancel workload: %w", err)
 	}

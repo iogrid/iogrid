@@ -24,7 +24,9 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 const (
@@ -89,6 +91,8 @@ func main() {
 	hr.MarkReady()
 
 	disp := dispatcher.New(st, logger)
+	// #843: carries every unfinished iOS build over a restart of any service.
+	go disp.RunSweeper(ctx)
 
 	// WORKLOADS_SVC_PROVIDER_ENDPOINT is the host:port the
 	// proxy-gateway should dial when forwarding customer bytes to any
@@ -107,7 +111,9 @@ func main() {
 	// the daemon reports are forwarded to the build-gateway so the
 	// customer-facing build record advances. BUILD_GATEWAY_DISPATCH_TOKEN is
 	// the shared secret guarding the gateway's internal routes (must match
-	// the gateway's BUILD_GATEWAY_DISPATCH_TOKEN). Empty == forwarding off.
+	// the gateway's BUILD_GATEWAY_DISPATCH_TOKEN); build-gateway sends the
+	// same value with the builds it submits. Empty == forwarding off, and no
+	// builds are accepted.
 	buildGatewayURL := os.Getenv("BUILD_GATEWAY_INTERNAL_URL")
 	buildGatewayFwd := handlers.NewHTTPBuildGatewayForwarder(
 		buildGatewayURL,
@@ -147,17 +153,22 @@ func main() {
 	}
 	defer func() { _ = fwd.Close() }()
 
+	// PROVIDERS_SVC_URL is where the keys of paired daemons are looked up;
+	// without it (or without IOGRID_SERVICE_TOKEN) no daemon can connect.
+	serviceToken := svcauth.FromEnv(logger)
+	providerKeys := providerauth.RemoteKeys(os.Getenv("PROVIDERS_SVC_URL"), serviceToken)
+
 	if err := sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
-		Mount: server.Mount(server.Deps{
+		Mount: server.MountGuarded(server.Deps{
 			Store:                    st,
 			Dispatcher:               disp,
 			Log:                      logger,
 			ProviderEndpointTemplate: providerEndpoint,
 			BuildGateway:             buildGatewayFwd,
-		}),
+		}, serviceToken, os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"), providerKeys),
 		LongLivedStreams: true,
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))

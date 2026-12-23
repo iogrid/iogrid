@@ -1,0 +1,282 @@
+package server
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
+	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+)
+
+const (
+	svcToken = "test-service-token"
+	keyOne   = "iog_customer_one"
+	keyTwo   = "iog_customer_two"
+)
+
+// twoKeys knows the keys of two customers.
+type twoKeys map[string]uuid.UUID
+
+func (k twoKeys) Validate(_ context.Context, key string) (string, string, string, error) {
+	id, ok := k[key]
+	if !ok {
+		return "", "", "", errInvalidKey
+	}
+	return id.String(), id.String(), "SUBSCRIPTION_TIER_GROWTH", nil
+}
+
+// guardedVPN is a running vpn-svc with one session: it belongs to customer one
+// and is assigned to provider A.
+type guardedVPN struct {
+	url          string
+	st           store.Store
+	one, two     uuid.UUID
+	provA, provB uuid.UUID
+	credA, credB string
+	session      uuid.UUID
+	router       chi.Routes
+}
+
+func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) guardedVPN {
+	t.Helper()
+	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New()}
+	keys := map[string][]byte{}
+	provider := func() (uuid.UUID, string) {
+		id := uuid.New()
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if keys[id.String()], err = x509.MarshalPKIXPublicKey(&k.PublicKey); err != nil {
+			t.Fatal(err)
+		}
+		cred, err := providerauth.Token(id.String(), k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.st.(*store.Memory).SeedProvider(id, "us-east-1", "healthy")
+		return id, cred
+	}
+	g.provA, g.credA = provider()
+	g.provB, g.credB = provider()
+	access := Access{ServiceToken: serviceToken, ProviderKeys: func(_ context.Context, id string) ([]byte, error) {
+		if k, ok := keys[id]; ok {
+			return k, nil
+		}
+		return nil, providerauth.ErrInvalid
+	}}
+	if validator != nil {
+		v := twoKeys{keyOne: g.one, keyTwo: g.two}
+		validator, access.Customers = v, v
+	}
+	if err := g.st.CreateSession(context.Background(), &store.Session{
+		ID: g.session, CustomerID: g.one, Region: "us-east-1", PrimaryProvider: g.provA, CurrentProvider: g.provA,
+		CustomerWgPublicKey: "customer-key",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	if err := MountGuarded(r, g.st, slog.Default(), validator, nil, access); err != nil {
+		t.Fatal(err)
+	}
+	g.router = r
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+	g.url = srv.URL
+	return g
+}
+
+// path fills in the parameters of a route.
+func (g guardedVPN) path(route string) string {
+	return strings.NewReplacer("{sessionID}", g.session.String(), "{providerID}", g.provA.String(),
+		"{customerID}", g.one.String(), "{region}", "us-east-1").Replace(route)
+}
+
+func (g guardedVPN) call(t *testing.T, method, path, header, value, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, g.url+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if header != "" {
+		req.Header.Set(header, value)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+// The router itself says which routes exist, so a new route cannot be
+// forgotten here: without a rule in guard.go it only takes the service token.
+func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
+	g := bootGuarded(t, twoKeys{}, svcToken)
+	const auth = "Authorization"
+	open := map[string]bool{"GET /v1/vpn/regions": true, "GET /v1/vpn/regions/{region}/providers": true}
+	providerRoute := regexp.MustCompile(`/providers/\{providerID\}/|/bind-provider$`)
+	n := 0
+	err := chi.Walk(g.router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		route = strings.TrimSuffix(route, "/")
+		name, path := method+" "+route, g.path(route)
+		if open[name] {
+			return nil
+		}
+		n++
+		refused := func(who, header, value string, want int) {
+			t.Helper()
+			if code, body := g.call(t, method, path, header, value, "{}"); code != want {
+				t.Errorf("%s by %s: %d %s, want %d", name, who, code, body, want)
+			}
+		}
+		switch {
+		case route == "/v1/vpn/sessions" || route == "/v1/vpn/sessions/mobile":
+			// The key is in the body; see TestGuard_SessionRequestNeedsAKey.
+		case providerRoute.MatchString(route):
+			wrong := http.StatusForbidden
+			if strings.HasSuffix(route, "/bind-provider") {
+				wrong = http.StatusNotFound // a session of another provider
+			}
+			refused("nobody", "", "", http.StatusUnauthorized)
+			refused("a customer", auth, "Bearer "+keyOne, http.StatusUnauthorized)
+			refused("another provider", auth, "Bearer "+g.credB, wrong)
+		default:
+			wrong := http.StatusNotFound // a session of another customer
+			if strings.Contains(route, "/customers/") {
+				wrong = http.StatusForbidden
+			}
+			refused("nobody", "", "", http.StatusUnauthorized)
+			refused("an unknown key", auth, "Bearer made-up", http.StatusUnauthorized)
+			refused("a provider", auth, "Bearer "+g.credA, http.StatusUnauthorized)
+			refused("another customer", auth, "Bearer "+keyTwo, wrong)
+			refused("another customer (X-API-Key)", "X-API-Key", keyTwo, wrong)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 20 {
+		t.Errorf("%d routes checked, want 20: add the new route's caller to guard.go and to this test", n)
+	}
+	s, err := g.st.GetSession(context.Background(), g.session)
+	if err != nil || s.TerminatedAt != nil || s.BytesIn != 0 || s.ProviderWgPublicKey != "" || s.CustomerWgPublicKey != "customer-key" {
+		t.Errorf("a refused call changed the session: %+v, %v", s, err)
+	}
+}
+
+func TestGuard_LegitimateCallers(t *testing.T) {
+	g := bootGuarded(t, twoKeys{}, svcToken)
+	const auth, own = "Authorization", "Bearer " + keyOne
+	provider := "Bearer " + g.credA
+	for _, c := range []struct{ method, route, header, value, body string }{
+		// provider daemon
+		{"POST", "/v1/vpn/providers/{providerID}/register", auth, provider, `{"region":"us-east-1","wg_public_key":"k"}`},
+		{"POST", "/v1/vpn/providers/{providerID}/health", auth, provider, `{"status":"healthy"}`},
+		{"GET", "/v1/vpn/providers/{providerID}/candidates", auth, provider, ""},
+		{"GET", "/v1/vpn/providers/{providerID}/assigned-sessions", auth, provider, ""},
+		{"GET", "/v1/vpn/providers/{providerID}/bound-sessions", auth, provider, ""},
+		{"POST", "/v1/vpn/sessions/{sessionID}/bind-provider", auth, provider, `{"provider_wg_public_key":"k"}`},
+		// customer: CLI and SDK with a bearer key, iOS app with X-API-Key
+		{"GET", "/v1/vpn/sessions/{sessionID}", auth, own, ""},
+		{"GET", "/v1/vpn/sessions/{sessionID}", "X-API-Key", keyOne, ""},
+		{"POST", "/v1/vpn/sessions/{sessionID}/bind-customer-wg-key", auth, own, `{"customer_wg_public_key":"k2"}`},
+		{"POST", "/v1/vpn/sessions/{sessionID}/refresh", auth, own, `{"bytes_in":1}`},
+		{"POST", "/v1/vpn/sessions/{sessionID}/failover", auth, own, `{}`},
+		{"GET", "/v1/vpn/customers/{customerID}/sessions", auth, own, ""},
+		{"POST", "/v1/vpn/sessions/{sessionID}/terminate", auth, own, `{}`},
+		{"POST", "/v1/vpn/customers/{customerID}/sessions/terminate-all", auth, own, `{}`},
+		// gateway-bff
+		{"GET", "/v1/vpn/customers/{customerID}/sessions", auth, "Bearer " + svcToken, ""},
+		// anybody
+		{"GET", "/v1/vpn/regions", "", "", ""},
+	} {
+		if code, body := g.call(t, c.method, g.path(c.route), c.header, c.value, c.body); code/100 != 2 {
+			t.Errorf("%s %s: %d %s", c.method, c.route, code, body)
+		}
+	}
+}
+
+// The list says where our providers live. Any login gets an API key, so a key
+// must not open it either.
+func TestGuard_ProviderListIsNotPublic(t *testing.T) {
+	g := bootGuarded(t, twoKeys{}, svcToken)
+	if err := g.st.RegisterCandidates(context.Background(), g.provA, []*pb.IceCandidate{
+		{ConnectionAddress: "203.0.113.7", ConnectionPort: 51820, CandidateType: "srflx"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/vpn/regions/us-east-1/providers", "/v1/vpn/regions/us-east-1/providers?limit=3"} {
+		for _, key := range []string{"", "made-up", keyOne} {
+			code, body := g.call(t, "GET", path, "X-API-Key", key, "")
+			if code != http.StatusOK || !strings.Contains(body, `"count":2`) || strings.Contains(body, g.provA.String()) || strings.Contains(body, "203.0.113.7") {
+				t.Errorf("%s with key %q: %d %s", path, key, code, body)
+			}
+		}
+	}
+	if code, body := g.call(t, "GET", "/v1/vpn/regions/us-east-1/providers?limit=3", "Authorization", "Bearer "+svcToken, ""); code != http.StatusOK || !strings.Contains(body, "203.0.113.7") {
+		t.Errorf("a coordinator service: %d %s", code, body)
+	}
+	// The customer still gets the address of his own session's provider, as
+	// long as the session lasts.
+	own := func() (int, string) {
+		return g.call(t, "GET", "/v1/vpn/sessions/"+g.session.String(), "X-API-Key", keyOne, "")
+	}
+	if code, body := own(); code != http.StatusOK || !strings.Contains(body, "203.0.113.7") {
+		t.Errorf("own session: %d %s", code, body)
+	}
+	if err := g.st.TerminateSession(context.Background(), g.session, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := own(); code != http.StatusOK || strings.Contains(body, "203.0.113.7") {
+		t.Errorf("own session after its end: %d %s", code, body)
+	}
+}
+
+func TestGuard_SessionRequestNeedsAKey(t *testing.T) {
+	g := bootGuarded(t, twoKeys{}, svcToken)
+	body := func(key string) string {
+		return `{"customer_id":"` + uuid.NewString() + `","region":"us-east-1","client_public_key":"k","api_key":"` + key + `"}`
+	}
+	for _, path := range []string{"/v1/vpn/sessions", "/v1/vpn/sessions/mobile"} {
+		for _, key := range []string{"", "made-up"} {
+			if code, _ := g.call(t, "POST", path, "", "", body(key)); code != http.StatusUnauthorized {
+				t.Errorf("%s with key %q: %d, want 401", path, key, code)
+			}
+		}
+	}
+	if code, b := g.call(t, "POST", "/v1/vpn/sessions", "", "", body(keyOne)); code != http.StatusCreated {
+		t.Errorf("with a key: %d %s", code, b)
+	}
+}
+
+// A service that cannot check a credential refuses it.
+func TestGuard_FailsClosedWhenNotConfigured(t *testing.T) {
+	g := bootGuarded(t, nil, "")
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/v1/vpn/sessions"},
+		{"POST", "/v1/vpn/sessions/mobile"},
+		{"GET", "/v1/vpn/sessions/" + g.session.String()},
+		{"GET", "/v1/vpn/customers/" + g.one.String() + "/sessions"},
+	} {
+		if code, body := g.call(t, c.method, c.path, "Authorization", "Bearer "+svcToken, "{}"); code != http.StatusServiceUnavailable {
+			t.Errorf("%s %s: %d %s, want 503", c.method, c.path, code, body)
+		}
+	}
+}

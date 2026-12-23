@@ -33,6 +33,9 @@ type FailoverDetector struct {
 	client          *BastionClient
 	strikes         int
 	lastByteCount   uint64
+	switchedAt      time.Time     // last failover; zero before the first one
+	bindTimeout     time.Duration // how long the new provider may take to bind
+	bindPoll        time.Duration
 	stopCh          chan struct{}
 	stoppedCh       chan struct{}
 }
@@ -46,6 +49,8 @@ func NewFailoverDetector(client *BastionClient) *FailoverDetector {
 		HealthTimeout:  6 * time.Second,
 		StrikesNeeded:  3,
 		client:         client,
+		bindTimeout:    15 * time.Second, // three polls of the provider daemon
+		bindPoll:       500 * time.Millisecond,
 		stopCh:         make(chan struct{}),
 		stoppedCh:      make(chan struct{}),
 	}
@@ -114,15 +119,17 @@ func (f *FailoverDetector) detectUnreachable() bool {
 	}
 	// Brand-new tunnel that hasn't received its first packet yet — defer
 	// judgment until we have a baseline rather than fire spurious failover.
+	// After a failover only for HealthTimeout: nothing has shown yet that the
+	// new provider is reachable, and if it is not we must move on from it.
 	if f.lastByteCount == 0 && stats.RxBytes == 0 {
-		return false
+		return !f.switchedAt.IsZero() && time.Since(f.switchedAt) > f.HealthTimeout
 	}
 	return true
 }
 
-// triggerFailover calls vpn-svc to switch sessions to an alternate
-// provider and re-establishes the WireGuard endpoint on the existing
-// interface. <2s wall-clock target per VPN DoD.
+// triggerFailover calls vpn-svc to switch the session to an alternate
+// provider and points the existing interface at it. It takes as long as that
+// provider's daemon needs to bind the session, which it polls for every 5s.
 func (f *FailoverDetector) triggerFailover(ctx context.Context, reason string) error {
 	start := time.Now()
 	fmt.Printf("[FAILOVER] triggering failover for session %s (reason: %s)\n", f.client.sessionID, reason)
@@ -138,7 +145,7 @@ func (f *FailoverDetector) triggerFailover(ctx context.Context, reason string) e
 	mockCandidates := make([]*MockIceCandidate, 0, len(resp.ICECandidates))
 	for _, c := range resp.ICECandidates {
 		mockCandidates = append(mockCandidates, &MockIceCandidate{
-			ConnectionAddress: c.ConnectionAddress,
+			ConnectionAddress: stripCIDR(c.ConnectionAddress),
 			ConnectionPort:    c.ConnectionPort,
 			CandidateType:     c.CandidateType,
 			LatencyMs:         c.LatencyMs,
@@ -148,28 +155,70 @@ func (f *FailoverDetector) triggerFailover(ctx context.Context, reason string) e
 		return fmt.Errorf("alternate provider returned 0 candidates")
 	}
 
-	// Pick best candidate by RFC 8445 type preference (host > srflx >
-	// prflx > relay) — same approach as Connect(). The STUN-probe check
-	// removed per #554: WG endpoints don't speak STUN so the probe
-	// always failed; if the picked candidate doesn't work, the WG
-	// handshake itself will trip a re-failover.
+	// Pick best candidate — same approach as Connect(). The STUN-probe
+	// check removed per #554: WG endpoints don't speak STUN so the probe
+	// always failed; if the picked candidate doesn't work, no bytes arrive
+	// and detectUnreachable trips a re-failover after HealthTimeout.
 	workingCandidate := mockCandidates[0]
 	for _, cand := range mockCandidates {
-		if candidatePriority(cand.CandidateType) > candidatePriority(workingCandidate.CandidateType) {
+		if candidateScore(cand) > candidateScore(workingCandidate) {
 			workingCandidate = cand
 		}
 	}
 
-	// Re-pin WireGuard endpoint
+	newKey, err := f.waitForProviderKey(ctx, resp.NewProviderID)
+	if err != nil {
+		return fmt.Errorf("get new provider key: %w", err)
+	}
+
+	// The new provider has a key of its own, so to WireGuard it is another
+	// peer, not a new endpoint of the old one. Its AllowedIPs take the
+	// traffic over from the old peer: a range belongs to one peer only.
 	newEndpoint := fmt.Sprintf("%s:%d", workingCandidate.ConnectionAddress, workingCandidate.ConnectionPort)
-	if err := f.client.tunnelMgr.SetEndpoint(ctx, f.client.ifName, f.client.providerWgPubKey, newEndpoint); err != nil {
-		return fmt.Errorf("set new endpoint: %w", err)
+	if err := f.client.tunnelMgr.AddPeer(ctx, f.client.ifName, WireGuardPeer{
+		PublicKey:  newKey,
+		AllowedIPs: []string{"0.0.0.0/0"},
+		Endpoint:   newEndpoint,
+	}); err != nil {
+		return fmt.Errorf("add new provider as peer: %w", err)
 	}
 	f.client.providerEndpoint = newEndpoint
+	f.client.providerWgPubKey = newKey
+	f.client.providerID = resp.NewProviderID
+	f.lastByteCount = 0 // byte counters are per peer
+	f.switchedAt = time.Now()
 
 	elapsed := time.Since(start)
-	fmt.Printf("[FAILOVER] ✓ failover complete in %v (DoD: <2s)\n", elapsed)
+	fmt.Printf("[FAILOVER] ✓ failover complete in %v\n", elapsed)
 	return nil
+}
+
+// waitForProviderKey polls the session until providerID has bound it, and
+// returns that provider's WireGuard public key. The failover response does not
+// carry the key: vpn-svc clears the old one, and the new provider's daemon
+// posts its own once it has added us as a peer. A vpn-svc that predates the
+// clearing keeps returning the old key, which is therefore not accepted from
+// another provider. It is accepted from its owner: a failover that found no
+// alternative can lead back to the provider we already have as a peer.
+func (f *FailoverDetector) waitForProviderKey(ctx context.Context, providerID string) (string, error) {
+	deadline := time.Now().Add(f.bindTimeout)
+	for {
+		current, key, _, err := f.client.getProviderInfo(ctx, f.client.sessionID)
+		if err == nil && current == providerID && key != "" &&
+			(key != f.client.providerWgPubKey || providerID == f.client.providerID) {
+			return key, nil
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("provider %s did not bind the session within %s (last request error: %v)", providerID, f.bindTimeout, err)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-f.stopCh:
+			return "", fmt.Errorf("failover detector stopped")
+		case <-time.After(f.bindPoll):
+		}
+	}
 }
 
 // callFailoverEndpoint posts to POST /v1/vpn/sessions/{id}/failover on vpn-svc.

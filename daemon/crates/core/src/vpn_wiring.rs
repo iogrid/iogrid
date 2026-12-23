@@ -198,8 +198,9 @@ pub struct VpnHandles {
     /// alive (the pump task holds a clone of the socket Arc; dropping
     /// BoringTun is what triggers its end).
     pub boringtun: Arc<BoringTun>,
-    /// Join handles for the 3 reporter tasks + the binder. We don't
+    /// Join handles for the reporter tasks + the binder. We don't
     /// poll them — they're best-effort and own their own retry loops.
+    /// Empty when this host can't forward VPN traffic (#817).
     pub task_handles: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -369,64 +370,53 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
     );
 
     // ---- HTTP client shared across all 4 tasks ----
-    let http = reqwest::Client::builder()
-        .user_agent(format!("iogridd/{}", env!("CARGO_PKG_VERSION")))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
+    let http = crate::coordinator_http(config);
 
     // ---- Shared shutdown signal ----
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
     // ---- Health one-shot register + periodic loop ----
-    // Only advertise to vpn-svc if we have a real egress data plane. On
-    // Linux, falling through to LoggingSink (tun_concrete == None) means
-    // TunForwardSink setup failed: the host lacks CAP_NET_ADMIN / iptables,
-    // so this daemon can RECEIVE customer WG packets but can't NAT them
-    // out. Registering anyway puts us in vpn-svc's selectable pool and
-    // black-holes whoever gets routed here — the #694 "advertised but
-    // can't carry traffic" bug. Withholding registration is verified safe
-    // and sufficient: RegisterProvider is the ONLY path that inserts into
-    // vpn-svc's provider pool (store/memory.go) — /health
-    // (UpdateProviderHealth) errors on a missing provider and /candidates
-    // writes a separate map, so a never-registered daemon can never be
-    // selected. We still boot (BoringTun is up) and logged the fallback
-    // warning above so the operator can fix the host. Non-Linux always
-    // uses LoggingSink today; it's left advertising pending a product
-    // decision on non-Linux VPN providers (#694).
+    let health_cfg = HealthConfig {
+        provider_id: config.provider_id.clone(),
+        region: region.clone(),
+        vpn_svc_base_url: vpn.vpn_svc_url.clone(),
+        vpn_listen_addr,
+        // Publish our static WG pubkey so vpn-svc can hand it to
+        // customers as the peer key (#696): the mobile bring-up returns
+        // peer_public_key from this, else the customer tunnel can't
+        // handshake. boringtun is up by here so the key is known.
+        wg_public_key: boringtun.provider_public_key(),
+    };
     #[cfg(target_os = "linux")]
-    let egress_capable = tun_concrete.is_some();
+    let nat_sink_ready = tun_concrete.is_some();
     #[cfg(not(target_os = "linux"))]
-    let egress_capable = true;
-
-    let health_handle = if egress_capable {
-        let health_cfg = HealthConfig {
-            provider_id: config.provider_id.clone(),
-            region: region.clone(),
-            vpn_svc_base_url: vpn.vpn_svc_url.clone(),
-            vpn_listen_addr,
-            // Publish our static WG pubkey so vpn-svc can hand it to
-            // customers as the peer key (#696): the mobile bring-up returns
-            // peer_public_key from this, else the customer tunnel can't
-            // handshake. boringtun is up by here so the key is known.
-            wg_public_key: boringtun.provider_public_key(),
-        };
-        if let Err(e) = health::register_provider(&health_cfg, &http).await {
-            tracing::warn!(error = %e, "VPN /register POST failed; health reporter will retry on next tick");
-        }
-        Some(health::spawn_reporter(
-            health_cfg,
-            http.clone(),
-            shutdown_rx.clone(),
-        ))
-    } else {
+    let nat_sink_ready = false;
+    if !can_carry_vpn_egress(std::env::consts::OS, nat_sink_ready) {
+        // This host can receive customer WG packets but not send them on, so
+        // any customer routed here is black-holed (#694, #817). Advertise
+        // nothing: no register or heartbeat (the only way into vpn-svc's
+        // selection pool), no ICE candidates, and no binder, which would
+        // report sessions as bound. An earlier run may have left a "healthy"
+        // row behind, so withdraw it now; if this POST fails, vpn-svc drops
+        // the row itself once the heartbeats have been missing for 5 min.
+        // We still boot, for the daemon's other workloads.
         tracing::error!(
             provider_id = %config.provider_id,
-            "VPN egress data plane unavailable (LoggingSink fallback) — NOT registering with \
-             vpn-svc; this provider stays out of the selection pool until the host egress is \
-             fixed (needs CAP_NET_ADMIN + iptables). See #694."
+            os = std::env::consts::OS,
+            "VPN egress data plane unavailable (LoggingSink) — NOT registering with vpn-svc; \
+             VPN providers must run Linux with CAP_NET_ADMIN + iptables. See #694, #817."
         );
-        None
-    };
+        let _ = health::notify_offline(&health_cfg, &http, "no_vpn_egress").await;
+        return Some(VpnHandles {
+            shutdown_tx,
+            boringtun,
+            task_handles: Vec::new(),
+        });
+    }
+    if let Err(e) = health::register_provider(&health_cfg, &http).await {
+        tracing::warn!(error = %e, "VPN /register POST failed; health reporter will retry on next tick");
+    }
+    let health_handle = health::spawn_reporter(health_cfg, http.clone(), shutdown_rx.clone());
 
     // ---- ICE candidate reporter ----
     let public_ip = if vpn.public_ip.trim().is_empty() {
@@ -464,17 +454,20 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
     let tunnel: Arc<dyn Tunnel> = boringtun.clone();
     let binder_handle = peer_binder::spawn_binder(binder_cfg, http, tunnel, shutdown_rx);
 
-    // health_handle is None when we withheld registration (no egress) —
-    // a provider we never advertised has no health heartbeat to run.
-    let mut task_handles = vec![ice_handle, binder_handle];
-    if let Some(h) = health_handle {
-        task_handles.push(h);
-    }
     Some(VpnHandles {
         shutdown_tx,
         boringtun,
-        task_handles,
+        task_handles: vec![health_handle, ice_handle, binder_handle],
     })
+}
+
+/// Whether this host can really forward customer traffic, and so may
+/// advertise itself to vpn-svc as a VPN provider. Linux only: it is the one
+/// platform with a NAT data plane ([`iogrid_routing::TunForwardSink`]), and
+/// the launch decision is Linux-only VPN providers (#817). `nat_sink_ready`
+/// is false when that data plane failed to set up on a Linux host (#694).
+fn can_carry_vpn_egress(os: &str, nat_sink_ready: bool) -> bool {
+    os == "linux" && nat_sink_ready
 }
 
 /// Tiny DNS-resolve helper — `<host>:<port>` → first `SocketAddr`.
@@ -602,5 +595,72 @@ mod tests {
         };
         let handles = spawn_vpn_modules(&cfg).await;
         assert!(handles.is_none(), "empty provider_id → no VPN spawn");
+    }
+
+    #[test]
+    fn only_linux_with_a_working_nat_sink_can_carry_egress() {
+        assert!(can_carry_vpn_egress("linux", true));
+        assert!(!can_carry_vpn_egress("linux", false));
+        for os in ["macos", "windows"] {
+            assert!(!can_carry_vpn_egress(os, false), "{os}");
+            assert!(!can_carry_vpn_egress(os, true), "{os}");
+        }
+    }
+
+    /// Minimal vpn-svc stand-in: answers 200 to everything and records the
+    /// request lines.
+    async fn recording_vpn_svc() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let line = req.lines().next().unwrap_or("").to_string();
+                    log.lock().unwrap().push(line);
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                        .await;
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    // #817: on a host that only has the LoggingSink, the sole thing vpn-svc
+    // may hear is the withdrawal — no register, heartbeat, candidates or bind.
+    #[tokio::test]
+    async fn host_without_egress_withdraws_and_never_advertises() {
+        let (base, seen) = recording_vpn_svc().await;
+        let dir = tempdir().unwrap();
+        let mut cfg = DaemonConfig::default();
+        cfg.state_dir = dir.path().to_path_buf();
+        cfg.provider_id = "11111111-2222-3333-4444-555555555555".into();
+        cfg.vpn = VpnConfig {
+            vpn_svc_url: base,
+            vpn_listen_addr: "127.0.0.1:0".into(),
+            stun_server: "127.0.0.1:3478".into(),
+            region: "us-east-1".into(),
+            public_ip: String::new(),
+            wan_iface: String::new(),
+            // Over the kernel's 15-character limit, so the NAT sink fails on
+            // Linux too, even when the tests run as root.
+            tun_ifname: "iogrid-name-too-long".into(),
+        };
+        let handles = spawn_vpn_modules(&cfg).await.expect("daemon still boots");
+        assert!(handles.task_handles.is_empty(), "no reporter, no binder");
+
+        // Every advertising task fires its first request immediately.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["POST /v1/vpn/providers/11111111-2222-3333-4444-555555555555/offline HTTP/1.1"]
+        );
     }
 }

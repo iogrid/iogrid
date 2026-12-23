@@ -42,6 +42,7 @@ type BastionClient struct {
 	ifName          string
 	providerEndpoint string // last-known provider endpoint (host:port)
 	providerWgPubKey string
+	providerID       string // the provider that providerWgPubKey belongs to
 	// Verbose enables progress logging during Connect()/Disconnect().
 	// Default = terse (only errors). Customer CLI sets true on --verbose,
 	// quiet otherwise so users see a clean "Connecting…" → "Connected via
@@ -80,10 +81,10 @@ func candidatePriority(candidateType string) int {
 	return 0
 }
 
-// candidateScore combines candidatePriority with a publicly-routable
-// bonus so a host candidate at a public IP outranks a host candidate
-// at a private IP. Picker uses this; tests can still pass MockIceCandidate
-// with any address.
+// candidateScore combines candidatePriority with whether the address is
+// publicly routable, to get the order given at candidatePriority. Connect and
+// the failover pick by it; tests can still pass MockIceCandidate with any
+// address.
 func candidateScore(c *MockIceCandidate) int {
 	s := candidatePriority(c.CandidateType) * 10
 	addr := c.ConnectionAddress
@@ -91,11 +92,14 @@ func candidateScore(c *MockIceCandidate) int {
 		addr = addr[:i]
 	}
 	if ip := net.ParseIP(addr); ip != nil {
-		// Public IPv4 → +5; private LAN → 0. Doubles as a fallback
-		// when the daemon publishes both public + LAN host candidates
-		// (the #557 --public-ip path).
+		// Public IPv4 → +5. Doubles as a fallback when the daemon
+		// publishes both public + LAN host candidates (the #557
+		// --public-ip path). A LAN host address goes after srflx and
+		// prflx: behind a NAT those are the ones that can be reached.
 		if v4 := ip.To4(); v4 != nil && !isPrivateIPv4(v4) && !v4.IsLoopback() && !v4.IsLinkLocalUnicast() {
 			s += 5
+		} else if v4 != nil && c.CandidateType == "host" {
+			s = 20
 		}
 	}
 	return s
@@ -134,11 +138,23 @@ func NewBastionClientWith(coordinatorAddr, customerID, apiKey string, tunnelMgr 
 		customerID:      customerID,
 		apiKey:          apiKey,
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout:   30 * time.Second,
+			Transport: withAPIKey(apiKey),
 		},
 		tunnelMgr:  tunnelMgr,
 		iceChecker: NewICEChecker(2 * time.Second),
 	}
+}
+
+// withAPIKey is a RoundTripper that sends the customer's API key with every
+// request. The coordinator shows and changes a session only for the customer it
+// belongs to.
+type withAPIKey string
+
+func (k withAPIKey) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+string(k))
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 // Connect establishes a VPN tunnel to a provider in the specified region.
@@ -155,7 +171,7 @@ func (c *BastionClient) Connect(ctx context.Context, region string) error {
 	c.sessionID = sessionID
 	c.vlog("Session created: %s\n", sessionID)
 
-	// Step 2: Create WireGuard interface + generate our keypair
+	// Step 2: Create WireGuard interface (generates our keypair)
 	c.vlog("Creating WireGuard interface...\n")
 	ifName, err := c.tunnelMgr.CreateInterface(ctx, "wg-iogrid0")
 	if err != nil {
@@ -163,16 +179,16 @@ func (c *BastionClient) Connect(ctx context.Context, region string) error {
 	}
 	c.ifName = ifName
 
-	// Step 2a: Generate our customer WG keypair and post the public key to vpn-svc.
+	// Step 2a: Post the interface's public key to vpn-svc.
 	// The provider daemon's binder polls /assigned-sessions every 5s; once it sees
 	// our session it allocates a peer slot using THIS customer pubkey + replies
 	// with the daemon's own pubkey via /bind-provider. Without our key posted
-	// first, the daemon can't allocate the peer.
-	custPriv, custPub, err := GenerateKeyPair()
+	// first, the daemon can't allocate the peer. It has to be the key the
+	// interface really uses: the provider drops handshakes from any other.
+	custPub, err := c.tunnelMgr.PublicKey(ctx, ifName)
 	if err != nil {
-		return fmt.Errorf("generate customer keypair: %w", err)
+		return fmt.Errorf("customer wg key: %w", err)
 	}
-	_ = custPriv // installed inside the TunnelManager's interface key
 	if err := c.bindCustomerWgKey(ctx, sessionID, custPub); err != nil {
 		return fmt.Errorf("bind customer wg key: %w", err)
 	}
@@ -329,6 +345,7 @@ func (c *BastionClient) Connect(ctx context.Context, region string) error {
 	// Persist endpoint + public key for roaming reconnect
 	c.providerEndpoint = endpoint
 	c.providerWgPubKey = providerWgPubKey
+	c.providerID = providerID
 
 	// Step 8: Arm roaming detector (callback re-pins WG endpoint within <1s budget)
 	c.roamingDetector = NewRoamingDetector(endpoint, 500*time.Millisecond, func(oldIP, newIP net.IP) error {
@@ -384,6 +401,7 @@ func (c *BastionClient) Disconnect(ctx context.Context) error {
 	c.sessionID = ""
 	c.providerEndpoint = ""
 	c.providerWgPubKey = ""
+	c.providerID = ""
 	return nil
 }
 

@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { BurnDashboard } from "./dashboard";
+import { Footer } from "@/components/marketing-rich/Footer";
 import { ThemeToggle } from "@/components/theme-toggle";
 
 export const metadata = {
-  title: "$GRID burn dashboard — iogrid",
+  title: "$GRID burn dashboard",
   description:
     "Public on-chain dashboard of every $GRID token burned. Updated continuously from the Solana mainnet incinerator account.",
 };
@@ -52,6 +53,7 @@ export default function BurnPage() {
           <BurnDashboard />
         </div>
       </div>
+      <Footer />
     </div>
   );
 }

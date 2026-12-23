@@ -36,7 +36,12 @@ package main
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -66,6 +71,18 @@ const stubVersion = "dev-stub-daemon/0.1.0"
 // heartbeatInterval is how often the stub pings the coordinator. Matches
 // the Rust daemon's default 5s cadence (DaemonConfig.heartbeat_secs).
 const heartbeatInterval = 5 * time.Second
+
+// providerToken is the credential workloads-svc asks of a daemon; see
+// coordinator/shared/providerauth (not imported, to keep this module small).
+func providerToken(key crypto.PrivateKey, providerID string) (string, error) {
+	signer, ok := key.(*ecdsa.PrivateKey)
+	if !ok {
+		return "", fmt.Errorf("key is %T, want ECDSA", key)
+	}
+	sum := sha256.Sum256([]byte("iogrid-provider-token:v1:" + providerID))
+	sig, err := ecdsa.SignASN1(rand.Reader, signer, sum[:])
+	return "iogridp1." + providerID + "." + hex.EncodeToString(sig), err
+}
 
 func main() {
 	// --- flags / env -------------------------------------------------
@@ -156,6 +173,11 @@ func main() {
 
 	// --- open stream ------------------------------------------------
 	stream := client.Dispatch(ctx)
+	token, err := providerToken(cert.PrivateKey, providerID)
+	if err != nil {
+		fatal(log, "provider credential", slog.String("error", err.Error()))
+	}
+	stream.RequestHeader().Set("Authorization", "Bearer "+token)
 
 	// Hello frame.
 	hello := &workloadsv1.DispatchFrame{

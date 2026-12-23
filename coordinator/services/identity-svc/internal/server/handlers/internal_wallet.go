@@ -21,6 +21,7 @@ import (
 //	GET /internal/v1/users/{userID}/wallet
 //	200 { user_id, wallet_address, wallet_provider }
 //	404 when the user has no wallet binding (caller treats as "skip settle")
+//	500 when that could not be found out (caller tries again)
 func (h *AuthHandler) InternalGetUserWallet(w http.ResponseWriter, r *http.Request) {
 	if h.Store == nil {
 		http.Error(w, "store not configured", http.StatusServiceUnavailable)
@@ -32,11 +33,13 @@ func (h *AuthHandler) InternalGetUserWallet(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	b, err := h.Store.GetCustomerWalletBinding(r.Context(), nil, userID)
-	if errors.Is(err, store.ErrNotFound) || b == nil {
+	if errors.Is(err, store.ErrNotFound) {
 		http.Error(w, "no wallet binding", http.StatusNotFound)
 		return
 	}
 	if err != nil {
+		// Never a 404: the caller would settle the build without the wallet,
+		// once and for all, instead of trying again (#843).
 		http.Error(w, "wallet lookup failed", http.StatusInternalServerError)
 		return
 	}

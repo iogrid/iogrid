@@ -10,6 +10,14 @@ This runbook validates the Phase 1 P2P VPN end-to-end on the live mothership clu
 - `curl`, `jq`, `kubectl`
 - A paired provider daemon (any `iogridd` running on a real machine + paired with this Coordinator)
 
+vpn-svc refuses callers without a credential. The service token opens every
+route; let `curl` send it in this shell:
+
+```bash
+TOKEN=$(kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d)
+curl() { command curl -H "Authorization: Bearer $TOKEN" "$@"; }
+```
+
 ## 1. Health checks (10 seconds)
 
 ```bash

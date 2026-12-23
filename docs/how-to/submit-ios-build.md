@@ -148,6 +148,40 @@ curl -sS -o Ping.app.zip "$PRESIGN"
 
 You never touch the Mac. The whole interaction is the four HTTP calls above.
 
+## Building iogrid's own app
+
+`mobile/ios` needs one step that `xcodebuild` does not do by itself: its VPN
+extension links against `libwg-go.a`, a Go library built by a separate Makefile.
+Leave it out and the link fails with `ld: library 'wg-go' not found` (#839). The
+provider Mac needs Go, Node 22, CocoaPods and the `xcodeproj` gem.
+
+```bash
+./scripts/submit-ios-build.sh --ref main --cmd '
+  cd mobile/ios &&
+  npm install --legacy-peer-deps &&
+  npx expo prebuild --platform ios --no-install --clean &&
+  ruby scripts/add-network-extension-target.rb &&
+  (cd ios && pod install) &&
+  make -C vendor/wireguard-apple-swift6/Sources/WireGuardKitGo \
+    PLATFORM_NAME=iphonesimulator ARCHS=arm64 \
+    CONFIGURATION_BUILD_DIR="$PWD/build/Build/Products/Release-iphonesimulator" \
+    CONFIGURATION_TEMP_DIR="$PWD/build/wg-go-tmp" &&
+  xcodebuild build -workspace ios/iogrid.xcworkspace -scheme iogrid \
+    -configuration Release -sdk iphonesimulator \
+    -destination "generic/platform=iOS Simulator" \
+    -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO'
+```
+
+`make` puts the library into the directory `xcodebuild` links from, so
+`CONFIGURATION_BUILD_DIR` and `-derivedDataPath` must stay in step.
+
+This is an **unsigned simulator build**. A signed device build does not work on
+this path: the provider Mac has no Apple certificate or provisioning profile, and
+the team's shared signing key must not be put on a provider's machine (it signs
+every app of the team). Signed TestFlight builds come from the `mobile-ios-ci`
+workflow. How the build API should deliver signed builds is an open decision
+(#839).
+
 ## Notes & limits
 
 - **Devnet only.** $GRID settlement runs against Solana **devnet**. No mainnet.
@@ -159,8 +193,15 @@ You never touch the Mac. The whole interaction is the four HTTP calls above.
   changes when it lands.)
 - **Provider supply:** a build needs an online macOS provider advertising the
   `IOS_BUILD` workload. For the dogfood that's Hatice's Mac (daemon running with
-  `tart` off PATH → native runner). If no provider is connected, the build stays
-  `dispatched` until one appears.
+  `tart` off PATH → native runner). If no provider picks the build up within 30
+  minutes, it ends as `rejected`.
+- **Builds without a result (#843):** a coordinator restart does not affect a
+  build. If the provider running it disappears for 15 minutes the build ends as
+  `failed`; if it reports nothing within 75 minutes of the start, as `timed_out`.
+  `status_note` says why, and such a build is not charged. It is never started
+  again by itself, because the provider might still be running it.
+- **Cancelling:** a build no provider has picked up yet is never run or charged. For
+  one that is running, its result is dropped and the minutes so far are charged.
 - **Xcode version match:** the build runs against the provider's installed
   Xcode. Pin `xcode_version` from `GET /v1/xcode-versions`; routing by host
   Xcode version is tracked in #737.

@@ -28,6 +28,10 @@ pub const POLL_INTERVAL: Duration = Duration::from_secs(10);
 pub const TICK_TIMEOUT: Duration = Duration::from_secs(15);
 /// Per-log-POST budget — keep small so a slow gateway never stalls the build.
 const LOG_POST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Pause between attempts to deliver a build's final status.
+const REPORT_RETRY_INTERVAL: Duration = Duration::from_secs(15);
+/// Attempts to deliver a final status before giving up (one hour).
+const REPORT_ATTEMPTS: u32 = 240;
 /// Default wall-clock build time-box when the assignment doesn't pin one.
 const DEFAULT_BUILD_TIMEOUT_SECS: u32 = 3600;
 const DEFAULT_BOOT_TIMEOUT_SECS: u32 = 600;
@@ -255,7 +259,8 @@ async fn run_poll_loop(
                                 ("failed", 1)
                             }
                         };
-                        report_status(&http2, &status_url, status, code).await;
+                        report_final(&http2, &status_url, status, code, REPORT_RETRY_INTERVAL)
+                            .await;
                     });
                 }
             }
@@ -263,19 +268,45 @@ async fn run_poll_loop(
     }
 }
 
+/// POST the final build status until the server has taken it (#843). A
+/// coordinator that restarts just when the build ends must not lose the result:
+/// nobody else knows it. The server ignores a repeated report.
+async fn report_final(
+    http: &reqwest::Client,
+    url: &str,
+    status: &str,
+    exit_code: i32,
+    retry_interval: Duration,
+) {
+    for _ in 0..REPORT_ATTEMPTS {
+        if report_status(http, url, status, exit_code).await {
+            return;
+        }
+        tokio::time::sleep(retry_interval).await;
+    }
+    tracing::error!(url = %url, status = %status, "final build status could not be delivered");
+}
+
 /// POST the build outcome so the assignment drains off the server's
-/// "dispatched" poll list (#705). Best-effort: a failure only means the
-/// assignment lingers + is re-served, which the local dedup guard already
-/// prevents within this daemon's lifetime — so we log + move on.
-async fn report_status(http: &reqwest::Client, url: &str, status: &str, exit_code: i32) {
+/// "dispatched" poll list (#705). Returns whether the server has answered for
+/// good: it took the report, or refused it (4xx, e.g. 409 when the build was
+/// cancelled meanwhile). `false` means that a retry can help.
+async fn report_status(http: &reqwest::Client, url: &str, status: &str, exit_code: i32) -> bool {
     let body = serde_json::json!({ "status": status, "exit_code": exit_code });
     match tokio::time::timeout(TICK_TIMEOUT, http.post(url).json(&body).send()).await {
-        Ok(Ok(r)) if r.status().is_success() => {}
+        Ok(Ok(r)) if r.status().is_success() => true,
         Ok(Ok(r)) => {
-            tracing::warn!(url = %url, status = %r.status(), "report build status: non-2xx")
+            tracing::warn!(url = %url, status = %r.status(), "report build status: non-2xx");
+            r.status().is_client_error() && !matches!(r.status().as_u16(), 408 | 429)
         }
-        Ok(Err(e)) => tracing::warn!(url = %url, error = %e, "report build status failed"),
-        Err(_) => tracing::warn!(url = %url, "report build status timed out"),
+        Ok(Err(e)) => {
+            tracing::warn!(url = %url, error = %e, "report build status failed");
+            false
+        }
+        Err(_) => {
+            tracing::warn!(url = %url, "report build status timed out");
+            false
+        }
     }
 }
 
@@ -328,6 +359,54 @@ mod tests {
         assert_eq!(w.git_ref, "main");
         assert_eq!(w.cpu, 4);
         assert_eq!(w.timeout_secs, DEFAULT_BUILD_TIMEOUT_SECS);
+    }
+
+    // #843: the final status is retried while the coordinator is away (5xx) and
+    // not any more once it was taken (200) or refused (409).
+    #[tokio::test]
+    async fn final_status_is_retried_until_answered() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        for last in ["200 OK", "409 Conflict"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let seen = calls.clone();
+            tokio::spawn(async move {
+                while let Ok((mut sock, _)) = listener.accept().await {
+                    // Up to the end of the JSON body: closing the socket with
+                    // unread data would reset it and lose the answer.
+                    let mut req: Vec<u8> = Vec::new();
+                    let mut buf = [0u8; 2048];
+                    while !req.ends_with(b"}") {
+                        match sock.read(&mut buf).await {
+                            Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]),
+                            _ => break,
+                        }
+                    }
+                    let status = if seen.fetch_add(1, Ordering::SeqCst) < 2 {
+                        "503 Service Unavailable"
+                    } else {
+                        last
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                }
+            });
+            report_final(
+                &reqwest::Client::new(),
+                &format!("http://{addr}/status"),
+                "succeeded",
+                0,
+                Duration::from_millis(1),
+            )
+            .await;
+            assert_eq!(calls.load(Ordering::SeqCst), 3, "final answer {last}");
+        }
     }
 
     // End-to-end (in-process): a mock HTTP server returns one assignment;

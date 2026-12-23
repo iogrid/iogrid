@@ -12,7 +12,7 @@
 //
 // These tests pin the Postgres path on a real database so the SQL-level
 // contract (column names, JSONB spec/result round-trip, NULL handling on the
-// nullable timestamp columns, the ListPendingAssignments filter) is verified —
+// nullable timestamp columns, the DeliverAssignments filter) is verified —
 // the in-memory mirror can't surface SQL drift. The headline test
 // (TestPostgres_CrossReplicaAssignmentSurvives) builds TWO independent store
 // instances over the SAME database (= two replicas) and proves the terminal
@@ -38,7 +38,9 @@ package store
 
 import (
 	"context"
+	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -290,9 +292,9 @@ func TestPostgres_CrossReplicaAssignmentSurvives(t *testing.T) {
 	_ = replicaA.UpdateWorkloadStatus(ctx, w.ID, StatusDispatched, "dispatched to provider")
 
 	// The daemon polls A and gets exactly this one assignment.
-	pending, err := replicaA.ListPendingAssignments(ctx, "808ce330-prov")
+	pending, err := replicaA.DeliverAssignments(ctx, "808ce330-prov")
 	if err != nil || len(pending) != 1 || pending[0].ID != attemptID {
-		t.Fatalf("A ListPendingAssignments = %+v (err %v), want the one attempt %s", pending, err, attemptID)
+		t.Fatalf("A DeliverAssignments = %+v (err %v), want the one attempt %s", pending, err, attemptID)
 	}
 
 	// --- Replica B: the terminal-status POST lands here 5.5 min later ---
@@ -341,7 +343,7 @@ func TestPostgres_CrossReplicaAssignmentSurvives(t *testing.T) {
 	}
 
 	// And the assignment has drained off the poll list (no re-run on restart).
-	pendingAfter, _ := replicaA.ListPendingAssignments(ctx, "808ce330-prov")
+	pendingAfter, _ := replicaA.DeliverAssignments(ctx, "808ce330-prov")
 	if len(pendingAfter) != 0 {
 		t.Errorf("assignment still pending after terminal drain: %+v", pendingAfter)
 	}
@@ -363,5 +365,207 @@ func TestPostgres_GetAssignmentNotFound(t *testing.T) {
 	// A non-UUID id is also "not found", not a parse-error leak.
 	if _, err := s.GetAssignment(context.Background(), "not-a-uuid"); err != ErrNotFound {
 		t.Errorf("GetAssignment(non-uuid) = %v, want ErrNotFound", err)
+	}
+}
+
+// TestPostgres_MigrationMarksLiveAttemptsDelivered (#843): attempts that were
+// live when the release arrives may be running on a Mac, so they must count as
+// collected. Everything else in the old rows stays as it was.
+func TestPostgres_MigrationMarksLiveAttemptsDelivered(t *testing.T) {
+	pool, cleanup := newPostgresPool(t)
+	defer cleanup()
+	wipeAndMigrate(t, pool)
+	ctx := context.Background()
+	// Back to the schema of the previous release, with its rows in it.
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`ALTER TABLE workload_assignments DROP COLUMN delivered_at, DROP COLUMN last_seen_at`)
+	exec(`DROP INDEX idx_workloads_live_ios_builds`)
+	exec(`DELETE FROM goose_db_version WHERE version_id = 2`)
+	add := func(typ, status string, age time.Duration, attempt string) (wid, aid string) {
+		wid, aid = uuid.NewString(), uuid.NewString()
+		exec(`INSERT INTO workloads (id, type, status, submitted_at) VALUES ($1, $2, $3, $4)`, wid, typ, status, time.Now().Add(-age))
+		if attempt != "" {
+			exec(`INSERT INTO workload_assignments (id, workload_id, provider_id, latest_status) VALUES ($1, $2, 'mac-1', $3)`, aid, wid, attempt)
+		}
+		return wid, aid
+	}
+	_, running := add(TypeIOSBuild, "running", time.Hour, "running")
+	_, waiting := add(TypeIOSBuild, "dispatched", time.Minute, "dispatched")
+	_, done := add(TypeIOSBuild, "succeeded", time.Hour, "succeeded")
+	_, docker := add(TypeDocker, "running", time.Hour, "running")
+	oldQueued, _ := add(TypeIOSBuild, "queued", 48*time.Hour, "")
+	newQueued, _ := add(TypeIOSBuild, "queued", time.Second, "")
+
+	for i := 0; i < 2; i++ { // twice: every pod runs it at its start
+		if err := wdb.Apply(ctx, postgresDSN()); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+	}
+	s := NewPostgres(pool)
+	for id, want := range map[string]bool{running: true, waiting: true, done: false, docker: false} {
+		a, err := s.GetAssignment(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := !a.DeliveredAt.IsZero() && !a.LastSeenAt.IsZero(); got != want {
+			t.Errorf("attempt that was %s: delivered = %v, want %v", a.LatestStatus, got, want)
+		}
+	}
+	// A build left over from long ago must not start on a Mac now.
+	for id, want := range map[string]Status{oldQueued: StatusRejected, newQueued: StatusQueued} {
+		if w, err := s.GetWorkload(ctx, id); err != nil || w.Status != want {
+			t.Errorf("queued build: %+v, %v; want %s", w, err, want)
+		}
+	}
+}
+
+// TestPostgres_DeliverOrRelease (#843) has many replicas release attempts while
+// their provider's polls collect them. For each build exactly one side may win;
+// if both did, two Macs would run it.
+func TestPostgres_DeliverOrRelease(t *testing.T) {
+	pool, cleanup := newPostgresPool(t)
+	defer cleanup()
+	wipeAndMigrate(t, pool)
+	s := NewPostgres(pool)
+	ctx := context.Background()
+
+	const n = 40
+	ids := map[string]string{} // workload → attempt
+	for i := 0; i < n; i++ {
+		w := fullIOSWorkload()
+		w.Status = StatusDispatched
+		if err := s.CreateWorkload(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		a := &Assignment{ID: uuid.NewString(), WorkloadID: w.ID, ProviderID: "mac-1", LatestStatus: StatusDispatched}
+		if err := s.CreateAssignment(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		ids[w.ID] = a.ID
+	}
+	errKeep := errors.New("collected")
+	var (
+		mu                  sync.Mutex
+		delivered, released = map[string]bool{}, map[string]int{}
+		wg                  sync.WaitGroup
+	)
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for wid := range ids {
+				err := s.UpdateAttempt(ctx, wid, "", func(w *Workload, a *Assignment) (*Assignment, error) {
+					if a.LatestStatus != StatusDispatched || !a.DeliveredAt.IsZero() {
+						return nil, errKeep
+					}
+					w.Status, a.LatestStatus = StatusQueued, StatusRejected
+					return a, nil
+				})
+				if err == nil {
+					mu.Lock()
+					released[wid]++
+					mu.Unlock()
+				} else if !errors.Is(err, errKeep) {
+					t.Errorf("release: %v", err)
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		time.Sleep(5 * time.Millisecond) // let some releases through first
+		got, err := s.DeliverAssignments(ctx, "mac-1")
+		if err != nil {
+			t.Errorf("deliver: %v", err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, a := range got {
+			delivered[a.WorkloadID] = true
+		}
+	}()
+	wg.Wait()
+	t.Logf("delivered %d, released %d of %d", len(delivered), len(released), n)
+	for wid := range ids {
+		won := released[wid]
+		if delivered[wid] {
+			won++
+		}
+		if won != 1 {
+			t.Errorf("build %s: delivered=%v released=%d times", wid, delivered[wid], released[wid])
+		}
+	}
+}
+
+// TestPostgres_UpdateAttempt pins the SQL behind a build's transitions.
+func TestPostgres_UpdateAttempt(t *testing.T) {
+	pool, cleanup := newPostgresPool(t)
+	defer cleanup()
+	wipeAndMigrate(t, pool)
+	s := NewPostgres(pool)
+	ctx := context.Background()
+	w := fullIOSWorkload()
+	if err := s.CreateWorkload(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	first := &Assignment{ID: uuid.NewString(), WorkloadID: w.ID, ProviderID: "mac-1", CreatedAt: now, Deadline: now, LatestStatus: StatusDispatched}
+	if err := s.UpdateAttempt(ctx, w.ID, "", func(w *Workload, a *Assignment) (*Assignment, error) {
+		if a != nil || w.IOSBuild == nil {
+			t.Errorf("got attempt %+v, spec %+v", a, w.IOSBuild)
+		}
+		w.Status = StatusDispatched
+		return first, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := s.ListLiveIOSBuilds(ctx); err != nil || len(live) != 1 || live[0].ID != w.ID {
+		t.Fatalf("ListLiveIOSBuilds = %+v, %v", live, err)
+	}
+
+	// An error leaves everything as it was.
+	boom := errors.New("boom")
+	if err := s.UpdateAttempt(ctx, w.ID, first.ID, func(w *Workload, a *Assignment) (*Assignment, error) {
+		w.Status, a.LatestStatus = StatusFailed, StatusFailed
+		return a, boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want boom", err)
+	}
+	if err := s.UpdateAttempt(ctx, w.ID, first.ID, func(w *Workload, a *Assignment) (*Assignment, error) {
+		if w.Status != StatusDispatched || a.LatestStatus != StatusDispatched || !a.CreatedAt.Equal(now) {
+			t.Errorf("not rolled back: %s / %+v", w.Status, a)
+		}
+		w.Status, w.StartedAt, w.FinishedAt = StatusFailed, now, now
+		w.Result = &Result{TerminalStatus: "failed", ExitCode: -1, Note: "why", Abandoned: true}
+		a.LatestStatus, a.DeliveredAt, a.LastSeenAt = StatusFailed, now, now
+		return a, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetWorkload(ctx, w.ID)
+	a, _ := s.GetAssignment(ctx, first.ID)
+	if got.Status != StatusFailed || !got.StartedAt.Equal(now) || !got.FinishedAt.Equal(now) ||
+		got.Result == nil || !got.Result.Abandoned || got.Result.Note != "why" || got.Labels["build_id"] != "bld_f1afa5da" {
+		t.Errorf("workload = %+v, result %+v", got, got.Result)
+	}
+	if a.LatestStatus != StatusFailed || !a.DeliveredAt.Equal(now) || !a.LastSeenAt.Equal(now) {
+		t.Errorf("attempt = %+v", a)
+	}
+	if live, _ := s.ListLiveIOSBuilds(ctx); len(live) != 0 {
+		t.Errorf("ended build is still live")
+	}
+	if err := s.CancelWorkload(ctx, w.ID, "x"); !errors.Is(err, ErrInvalidState) {
+		t.Errorf("cancel of an ended build: %v", err)
+	}
+	for _, ids := range [][2]string{{uuid.NewString(), ""}, {w.ID, uuid.NewString()}} {
+		if err := s.UpdateAttempt(ctx, ids[0], ids[1], nil); !errors.Is(err, ErrNotFound) {
+			t.Errorf("UpdateAttempt(%v) = %v, want ErrNotFound", ids, err)
+		}
 	}
 }

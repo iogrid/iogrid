@@ -56,9 +56,9 @@ Tokens:
 | GET    | `/v1/wallets/`                        | bearer      | Lists wallets bound to caller            |
 | DELETE | `/v1/wallets/{address}`               | bearer      | Removes one wallet binding               |
 
-\* SIWS endpoints accept an optional bearer token — when present, the
-caller's user_id is locked to the bearer principal. When absent and
-`create_if_missing=true`, Complete mints a fresh User whose only
+\* SIWS endpoints accept an optional bearer token. A `user_id` in the
+body must be the bearer's own; without a bearer no `user_id` is
+accepted. When the bearer is absent and `create_if_missing=true`, Complete mints a fresh User whose only
 identifier is the signed wallet and returns a regular AuthBundle.
 
 Plus the Connect-RPC handler at `/iogrid.identity.v1.WorkspaceService/*`

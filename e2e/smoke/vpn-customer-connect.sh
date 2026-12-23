@@ -39,15 +39,10 @@ if [ -z "$WORKSPACE_ID" ]; then
   log "Generated WORKSPACE_ID=$WORKSPACE_ID"
 fi
 
-# Provision a test provider if none exist in region -------------------------
+# Without a real provider the connect step below cannot get a session. A test
+# provider cannot be registered from here: that takes a paired host.
 PROVIDERS=$(curl -fsS "$COORDINATOR/v1/vpn/regions/$REGION/providers" | jq -r '.count')
-if [ "$PROVIDERS" -lt 1 ]; then
-  PROV_ID="$(uuidgen)"
-  log "No providers in $REGION; registering a test provider $PROV_ID"
-  curl -fsS -X POST "$COORDINATOR/v1/vpn/providers/$PROV_ID/register" \
-    -H 'Content-Type: application/json' -d "{\"region\":\"$REGION\"}" >/dev/null
-  ok "test provider registered"
-fi
+[ "$PROVIDERS" -ge 1 ] || fail "no provider online in $REGION"
 
 # Step 1: API key. BILLING_SVC_URL is wired on the cluster so
 # unauthenticated requests get 401. Caller must supply a real key
@@ -76,12 +71,12 @@ fi
 SESSION_ID=$(grep -oE 'Session created: [a-f0-9-]{36}' /tmp/vpn-connect.log | awk '{print $NF}' | head -1)
 [ -n "$SESSION_ID" ] || fail "could not extract session_id from connect log"
 log "session_id=$SESSION_ID — fetching from coordinator"
-SESSION_JSON=$(curl -fsS "$COORDINATOR/v1/vpn/sessions/$SESSION_ID")
+SESSION_JSON=$(curl -fsS -H "Authorization: Bearer $API_KEY" "$COORDINATOR/v1/vpn/sessions/$SESSION_ID")
 echo "$SESSION_JSON" | jq -e '.session_id == "'"$SESSION_ID"'"' >/dev/null || fail "server session lookup mismatch"
 ok "session present on coordinator"
 
 # Step 5: Customer's session list includes it -------------------------------
-SESSIONS_COUNT=$(curl -fsS "$COORDINATOR/v1/vpn/customers/$WORKSPACE_ID/sessions" | jq -r '.count')
+SESSIONS_COUNT=$(curl -fsS -H "Authorization: Bearer $API_KEY" "$COORDINATOR/v1/vpn/customers/$WORKSPACE_ID/sessions" | jq -r '.count')
 [ "$SESSIONS_COUNT" -ge 1 ] || fail "customer session list doesn't include the new session (count=$SESSIONS_COUNT)"
 ok "session appears in /customers/{id}/sessions"
 

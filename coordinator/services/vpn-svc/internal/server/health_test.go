@@ -30,7 +30,7 @@ func seedProvider(t *testing.T, st store.Store, region string) uuid.UUID {
 		ID:         providerID,
 		Region:     region,
 		Status:     "healthy",
-		LastSeenAt: time.Now().Add(-1 * time.Hour),
+		LastSeenAt: time.Now().Add(-1 * time.Minute),
 	}); err != nil {
 		t.Fatalf("seed provider: %v", err)
 	}
@@ -63,11 +63,11 @@ func TestUpdateHealth_HappyPath(t *testing.T) {
 	providerID := seedProvider(t, st, "us-east-1")
 	handler := NewUpdateHealth(st, discardLogger())
 
-	beforeTs := time.Now().Add(-30 * time.Second).UnixMilli()
+	before := time.Now()
 	body := map[string]any{
 		"provider_id":     providerID.String(),
 		"status":          "healthy",
-		"at_unix_ms":      beforeTs,
+		"at_unix_ms":      before.UnixMilli(),
 		"vpn_listen_addr": "203.0.113.5:51820",
 	}
 	r := buildRequest(t, http.MethodPost, "/v1/vpn/providers/"+providerID.String()+"/health", providerID, body)
@@ -87,10 +87,56 @@ func TestUpdateHealth_HappyPath(t *testing.T) {
 	if got[0].Status != "healthy" {
 		t.Errorf("expected status healthy, got %s", got[0].Status)
 	}
-	if got[0].LastSeenAt.UnixMilli() != beforeTs {
-		t.Errorf("expected LastSeenAt to match at_unix_ms %d, got %d",
-			beforeTs, got[0].LastSeenAt.UnixMilli())
+	if got[0].LastSeenAt.Before(before) {
+		t.Errorf("LastSeenAt = %s, want it refreshed (test started %s)", got[0].LastSeenAt, before)
 	}
+}
+
+// Selection trusts last_seen_at for store.ProviderStaleAfter, so it must be
+// our receive time: a daemon with a slow clock has to stay selectable, and one
+// with a fast clock must not outlive its last heartbeat.
+func TestUpdateHealth_IgnoresDaemonClock(t *testing.T) {
+	for name, skew := range map[string]time.Duration{"slow": -6 * time.Minute, "fast": 2 * time.Hour} {
+		for path, handle := range map[string]func(store.Store) http.HandlerFunc{
+			"health":  func(st store.Store) http.HandlerFunc { return NewUpdateHealth(st, discardLogger()).Handle },
+			"offline": func(st store.Store) http.HandlerFunc { return NewMarkOffline(st, discardLogger()).Handle },
+		} {
+			t.Run(name+"/"+path, func(t *testing.T) {
+				st := &lastSeenStore{Store: store.NewMemory()}
+				providerID := seedProvider(t, st, "us-east-1")
+				before := time.Now()
+				w := httptest.NewRecorder()
+				handle(st)(w, buildRequest(t, http.MethodPost, "/"+path, providerID, map[string]any{
+					"provider_id": providerID.String(),
+					"status":      "healthy",
+					"at_unix_ms":  time.Now().Add(skew).UnixMilli(),
+				}))
+				if w.Code != http.StatusOK {
+					t.Fatalf("status %d", w.Code)
+				}
+				if st.lastSeen.Before(before) || st.lastSeen.After(time.Now()) {
+					t.Errorf("stored last_seen_at is %s off our clock", st.lastSeen.Sub(before))
+				}
+				if path != "health" {
+					return
+				}
+				if got, err := st.SelectProviderForSession(context.Background(), "us-east-1"); err != nil || got != providerID {
+					t.Errorf("provider that just sent a heartbeat is not selectable: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// lastSeenStore records the time the handlers store.
+type lastSeenStore struct {
+	store.Store
+	lastSeen time.Time
+}
+
+func (s *lastSeenStore) UpdateProviderHealth(ctx context.Context, id uuid.UUID, status string, lastSeen time.Time) error {
+	s.lastSeen = lastSeen
+	return s.Store.UpdateProviderHealth(ctx, id, status, lastSeen)
 }
 
 func TestUpdateHealth_DegradedAccepted(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -246,17 +247,33 @@ func (h *DispatchHandler) Dispatch(
 				continue
 			}
 			s := statusFromProto(u.GetStatus())
-			_ = h.Store.UpdateWorkloadStatus(ctx, wid, s, u.GetNote())
-			if isTerminal(s) {
-				_ = h.Store.SetWorkloadResult(ctx, wid, &store.Result{
-					TerminalStatus: string(s),
-					ExitCode:       u.GetExitCode(),
-					LogsS3Key:      u.GetLogsS3Key(),
-					BytesIn:        u.GetBytesIn(),
-					BytesOut:       u.GetBytesOut(),
-					ArtifactS3Keys: append([]string(nil), u.GetArtifactS3Keys()...),
-					CompletedAt:    time.Now().UTC(),
-				})
+			result := &store.Result{
+				TerminalStatus: string(s),
+				ExitCode:       u.GetExitCode(),
+				LogsS3Key:      u.GetLogsS3Key(),
+				BytesIn:        u.GetBytesIn(),
+				BytesOut:       u.GetBytesOut(),
+				ArtifactS3Keys: append([]string(nil), u.GetArtifactS3Keys()...),
+				CompletedAt:    time.Now().UTC(),
+			}
+			w, err := h.Store.GetWorkload(ctx, wid)
+			if err != nil {
+				// It could be a build, and those are changed only by reportBuild.
+				h.Log.Warn("workload status from the stream not recorded",
+					slog.String("workload_id", wid),
+					slog.String("status", string(s)),
+					slog.String("error", err.Error()))
+				continue
+			}
+			if w.Type == store.TypeIOSBuild {
+				if !h.reportBuild(ctx, wid, uuidString(u.GetAttemptId()), providerID, s, u.GetNote(), result) {
+					continue
+				}
+			} else {
+				_ = h.Store.UpdateWorkloadStatus(ctx, wid, s, u.GetNote())
+				if isTerminal(s) {
+					_ = h.Store.SetWorkloadResult(ctx, wid, result)
+				}
 			}
 			// Forward iOS-build status updates to the build-gateway so the
 			// customer-facing build record advances (running/succeeded/...).
@@ -265,15 +282,13 @@ func (h *DispatchHandler) Dispatch(
 			// and are skipped. Best-effort: a forwarding error never breaks
 			// the daemon's stream.
 			if h.BuildGateway != nil {
-				if w, err := h.Store.GetWorkload(ctx, wid); err == nil {
-					if buildID := buildIDFromWorkload(w); buildID != "" {
-						if ferr := h.BuildGateway.ForwardStatus(ctx, buildID, providerID, string(s), u.GetNote(), u.GetExitCode()); ferr != nil {
-							h.Log.Warn("build-gateway status forward failed",
-								slog.String("build_id", buildID),
-								slog.String("workload_id", wid),
-								slog.String("status", string(s)),
-								slog.String("error", ferr.Error()))
-						}
+				if buildID := buildIDFromWorkload(w); buildID != "" {
+					if ferr := h.BuildGateway.ForwardStatus(ctx, buildID, providerID, string(s), u.GetNote(), u.GetExitCode()); ferr != nil {
+						h.Log.Warn("build-gateway status forward failed",
+							slog.String("build_id", buildID),
+							slog.String("workload_id", wid),
+							slog.String("status", string(s)),
+							slog.String("error", ferr.Error()))
 					}
 				}
 			}
@@ -307,6 +322,33 @@ func (h *DispatchHandler) Dispatch(
 	}
 }
 
+// reportBuild records what the stream says about an iOS build and tells whether
+// it counts. Builds are driven by the poll path; a daemon's stream may still
+// decline one with scheduler_paused while its poller runs it (#811). Stored,
+// that would end the build here, now that this record is what the build-gateway
+// reads back after a restart (#843).
+func (h *DispatchHandler) reportBuild(ctx context.Context, workloadID, attemptID, providerID string, s store.Status, note string, result *store.Result) bool {
+	if s != store.StatusRunning && !s.Terminal() ||
+		s == store.StatusRejected && strings.Contains(note, "scheduler_paused") {
+		return false
+	}
+	a, err := h.Store.GetAssignment(ctx, attemptID)
+	if err == nil && (a.WorkloadID != workloadID || a.ProviderID != providerID) {
+		err = store.ErrNotFound
+	}
+	if err == nil {
+		err = h.Dispatcher.Report(ctx, workloadID, attemptID, s, note, result)
+	}
+	if err != nil {
+		h.Log.Warn("build status from the stream not recorded",
+			slog.String("workload_id", workloadID),
+			slog.String("attempt_id", attemptID),
+			slog.String("status", string(s)),
+			slog.String("error", err.Error()))
+	}
+	return err == nil
+}
+
 // AckAssignment is the side-band path for replay / debug tooling — the
 // production path is the bidi Update frame above.
 func (h *DispatchHandler) AckAssignment(
@@ -320,6 +362,22 @@ func (h *DispatchHandler) AckAssignment(
 	a, err := h.Store.GetAssignment(ctx, id)
 	if err != nil {
 		return nil, mapStoreErr(err)
+	}
+	w, err := h.Store.GetWorkload(ctx, a.WorkloadID)
+	if err != nil {
+		return nil, mapStoreErr(err)
+	}
+	if w.Type == store.TypeIOSBuild {
+		// Same rules as for any other report on a build (#843): not after it has
+		// ended, and declining it ends it instead of freeing it for another Mac.
+		st := store.StatusRunning
+		if !req.Msg.GetAccepted() {
+			st = store.StatusRejected
+		}
+		if err := h.Dispatcher.Report(ctx, w.ID, id, st, req.Msg.GetRejectionReason(), nil); err != nil {
+			return nil, mapStoreErr(err)
+		}
+		return connect.NewResponse(&workloadsv1.AckAssignmentResponse{}), nil
 	}
 	a.Accepted = req.Msg.GetAccepted()
 	if !a.Accepted {
@@ -402,11 +460,4 @@ func capabilityTypesFromHello(dh *workloadsv1.DaemonHello) []string {
 	return out
 }
 
-func isTerminal(s store.Status) bool {
-	switch s {
-	case store.StatusSucceeded, store.StatusFailed, store.StatusTimedOut, store.StatusCancelled, store.StatusRejected:
-		return true
-	default:
-		return false
-	}
-}
+func isTerminal(s store.Status) bool { return s.Terminal() }

@@ -14,6 +14,25 @@ provider running at someone's home, see "Residential install".
 
 ---
 
+## Getting a pairing token
+
+A host must be paired before the coordinator accepts anything from it. The web
+UI does not hand out pairing tokens yet, so an operator with cluster access
+issues one for the user who will own the host. It works once, for up to an hour:
+
+```bash
+kubectl -n iogrid port-forward svc/providers-svc 8081:8080 &
+SVC_TOKEN=$(kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d)
+curl -sS localhost:8081/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken \
+  -H "Authorization: Bearer $SVC_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"owner_user_id":{"value":"<user id of the owner>"},"ttl_seconds":3600}' | jq -r .pairingToken
+```
+
+Pairing a host again keeps its provider id as long as `key.pem` in its state
+directory is the same.
+
+---
+
 ## Bastion smoke pair (Linux host on a public IP)
 
 Use this when you want a paired provider running on the same Linux box
@@ -28,10 +47,13 @@ cargo build --release --bin iogridd
 # 2. Run with --public-ip pinned to the bastion's externally-reachable
 #    IPv4. Otherwise the daemon only publishes LAN host candidates
 #    (10.x, 172.17.x) which customers outside the LAN can't route to.
-#    --provider-id can be persistent: empty + first run generates a
-#    UUID at <state-dir>/provider_id and reuses it on subsequent boots.
+#    Pair first: vpn-svc accepts only paired hosts. Do not pass
+#    --provider-id afterwards, it would replace the id from the pairing.
 PUBLIC_IP=$(curl -s4 ifconfig.me)
 sudo setcap cap_net_admin+eip ./daemon/target/release/iogridd
+
+./daemon/target/release/iogridd --state-dir=/tmp/iogridd-vpn-state \
+  pair "$PAIR_TOKEN" --coordinator-url https://api.iogrid.org
 
 nohup ./daemon/target/release/iogridd \
   --state-dir=/tmp/iogridd-vpn-state \
@@ -42,11 +64,13 @@ nohup ./daemon/target/release/iogridd \
   > /tmp/iogridd-vpn.log 2>&1 &
 disown
 
-# 3. Verify registration + candidate publication
+# 3. Verify registration + candidate publication. The list of providers holds
+#    home addresses and needs the service token ($SVC_TOKEN from above).
 sleep 5
-PROVIDER_ID=$(grep -oE 'provider_id":"[a-f0-9-]+' /tmp/iogridd-vpn.log | head -1 | cut -d'"' -f3)
 curl -s "https://api.iogrid.org/v1/vpn/regions" | jq '.regions'
-curl -s "https://api.iogrid.org/v1/vpn/providers/$PROVIDER_ID/candidates" | jq '.candidates'
+kubectl -n iogrid port-forward svc/vpn-svc 8082:8080 &
+curl -s -H "Authorization: Bearer $SVC_TOKEN" \
+  "localhost:8082/v1/vpn/regions/us-east-1/providers?limit=50" | jq '.providers[].candidate_set'
 ```
 
 Expected: at least one `candidate_type=host` entry with the public IPv4

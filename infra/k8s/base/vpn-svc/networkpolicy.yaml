@@ -92,6 +92,14 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+    # providers-svc: the public keys that provider credentials are checked with.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: providers-svc
+      ports:
+        - protocol: TCP
+          port: 8080
     # billing-svc.ValidateApiKey (#531) — every POST /v1/vpn/sessions
     # round-trips here unless dev-mode is active. Without this rule,
     # auth fails 401 with "dial tcp <billing-cluster-ip>:8080: connect:

@@ -43,9 +43,10 @@ type Store interface {
 	// List returns builds for workspaceID matching the optional status,
 	// newest-first. limit<=0 means no cap.
 	List(ctx context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error)
-	// ListNonTerminal returns every build across all workspaces whose status is
-	// not terminal — consulted by the stale-build reaper (#811).
-	ListNonTerminal(ctx context.Context) ([]*builds.Build, error)
+	// ListOpen returns every build across all workspaces that is not terminal, or
+	// has SettleDue or WithdrawDue set — consulted by the stale-build reaper
+	// (#811, #843).
+	ListOpen(ctx context.Context) ([]*builds.Build, error)
 }
 
 // InMemory is a goroutine-safe Store backed by a map. Suitable for
@@ -179,14 +180,14 @@ func (s *InMemory) List(_ context.Context, workspaceID string, status builds.Sta
 	return out, nil
 }
 
-// ListNonTerminal implements Store — every non-terminal build across all
-// workspaces, oldest-first so the reaper handles the longest-stuck rows first.
-func (s *InMemory) ListNonTerminal(_ context.Context) ([]*builds.Build, error) {
+// ListOpen implements Store — every build across all workspaces the reaper has
+// work with, oldest-first so it handles the longest-stuck rows first.
+func (s *InMemory) ListOpen(_ context.Context) ([]*builds.Build, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]*builds.Build, 0)
 	for _, b := range s.items {
-		if b.Status.Terminal() {
+		if b.Status.Terminal() && b.SettleDue == nil && !b.WithdrawDue {
 			continue
 		}
 		clone := *b
