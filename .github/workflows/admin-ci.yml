@@ -72,9 +72,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up QEMU (for arm64 cross-build)
-        uses: docker/setup-qemu-action@v3
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -112,7 +109,9 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ./admin
-          platforms: linux/amd64,linux/arm64
+          # The cluster node is amd64 and nothing pulls an arm64 image. Under
+          # emulation `next build` for arm64 ran into the job's time limit.
+          platforms: linux/amd64
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
