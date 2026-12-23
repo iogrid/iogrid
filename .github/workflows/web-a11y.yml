@@ -18,7 +18,9 @@ concurrency:
 jobs:
   a11y:
     name: WCAG 2.2 AA — axe-core scan
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is now 26.04, which the installed Playwright
+    # has no Chromium build for.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:

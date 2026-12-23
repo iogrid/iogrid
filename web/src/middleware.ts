@@ -30,12 +30,36 @@ const { auth } = NextAuth(authConfig);
 
 const PROTECTED_PREFIXES = ["/provider", "/customer"];
 
+/**
+ * Surfaces that need the control plane (identity-svc, gateway-bff, ...).
+ * With IOGRID_PRIVATE_BETA=true on the Deployment they lead to /beta instead
+ * of a sign-in that cannot succeed; the marketing pages are unaffected.
+ */
+const APP_PREFIXES = [
+  ...PROTECTED_PREFIXES,
+  "/account",
+  "/onboard",
+  "/welcome",
+  "/vpn/upgrade",
+];
+
+const matches = (pathname: string, prefixes: string[]) =>
+  prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+
 export default auth(function middleware(req) {
   const { pathname } = req.nextUrl;
 
-  const isProtected = PROTECTED_PREFIXES.some(
-    (p) => pathname === p || pathname.startsWith(`${p}/`),
-  );
+  if (
+    process.env.IOGRID_PRIVATE_BETA === "true" &&
+    matches(pathname, APP_PREFIXES)
+  ) {
+    const url = req.nextUrl.clone();
+    url.pathname = "/beta";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+
+  const isProtected = matches(pathname, PROTECTED_PREFIXES);
 
   if (!isProtected) {
     return NextResponse.next();
@@ -52,5 +76,12 @@ export default auth(function middleware(req) {
 });
 
 export const config = {
-  matcher: ["/provider/:path*", "/customer/:path*"],
+  matcher: [
+    "/provider/:path*",
+    "/customer/:path*",
+    "/account/:path*",
+    "/onboard/:path*",
+    "/welcome/:path*",
+    "/vpn/upgrade/:path*",
+  ],
 };
