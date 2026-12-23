@@ -155,14 +155,13 @@ func (f *FailoverDetector) triggerFailover(ctx context.Context, reason string) e
 		return fmt.Errorf("alternate provider returned 0 candidates")
 	}
 
-	// Pick best candidate by RFC 8445 type preference (host > srflx >
-	// prflx > relay) — same approach as Connect(). The STUN-probe check
-	// removed per #554: WG endpoints don't speak STUN so the probe
+	// Pick best candidate — same approach as Connect(). The STUN-probe
+	// check removed per #554: WG endpoints don't speak STUN so the probe
 	// always failed; if the picked candidate doesn't work, no bytes arrive
 	// and detectUnreachable trips a re-failover after HealthTimeout.
 	workingCandidate := mockCandidates[0]
 	for _, cand := range mockCandidates {
-		if candidatePriority(cand.CandidateType) > candidatePriority(workingCandidate.CandidateType) {
+		if candidateScore(cand) > candidateScore(workingCandidate) {
 			workingCandidate = cand
 		}
 	}

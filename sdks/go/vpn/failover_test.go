@@ -86,6 +86,40 @@ func TestFailoverDetector_HTTPRoundtrip(t *testing.T) {
 	}
 }
 
+// A provider behind a NAT publishes its LAN address as a host candidate and
+// its public one as srflx. Only the second can be reached from elsewhere.
+func TestFailover_PicksTheReachableCandidate(t *testing.T) {
+	client, mock := clientOn(t, &failoverCoordinator{moves: []SessionSnapshot{{
+		ProviderID: "b", ProviderWgPublicKey: "key-b",
+		ICECandidates: []ICECandidate{
+			{ConnectionAddress: "192.168.1.7/32", ConnectionPort: 51820, CandidateType: "host"},
+			{ConnectionAddress: "203.0.113.9/32", ConnectionPort: 40001, CandidateType: "srflx"},
+			{ConnectionAddress: "198.51.100.1/32", ConnectionPort: 3478, CandidateType: "relay"},
+		},
+	}}})
+	if err := NewFailoverDetector(client).triggerFailover(context.Background(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mock.peers["wg-test0"]["key-b"].Endpoint; got != "203.0.113.9:40001" {
+		t.Errorf("picked %s, want the srflx address", got)
+	}
+}
+
+func TestCandidateScore_Order(t *testing.T) {
+	order := []MockIceCandidate{
+		{CandidateType: "host", ConnectionAddress: "203.0.113.9"},
+		{CandidateType: "srflx", ConnectionAddress: "203.0.113.9"},
+		{CandidateType: "prflx", ConnectionAddress: "203.0.113.9"},
+		{CandidateType: "host", ConnectionAddress: "192.168.1.7"},
+		{CandidateType: "relay", ConnectionAddress: "203.0.113.9"},
+	}
+	for i := 1; i < len(order); i++ {
+		if a, b := order[i-1], order[i]; candidateScore(&a) <= candidateScore(&b) {
+			t.Errorf("%s %s does not come before %s %s", a.CandidateType, a.ConnectionAddress, b.CandidateType, b.ConnectionAddress)
+		}
+	}
+}
+
 func TestFailoverDetector_HTTPError(t *testing.T) {
 	// Coordinator returns 503 (no alternate available)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

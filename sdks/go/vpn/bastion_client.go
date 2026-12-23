@@ -81,10 +81,10 @@ func candidatePriority(candidateType string) int {
 	return 0
 }
 
-// candidateScore combines candidatePriority with a publicly-routable
-// bonus so a host candidate at a public IP outranks a host candidate
-// at a private IP. Picker uses this; tests can still pass MockIceCandidate
-// with any address.
+// candidateScore combines candidatePriority with whether the address is
+// publicly routable, to get the order given at candidatePriority. Connect and
+// the failover pick by it; tests can still pass MockIceCandidate with any
+// address.
 func candidateScore(c *MockIceCandidate) int {
 	s := candidatePriority(c.CandidateType) * 10
 	addr := c.ConnectionAddress
@@ -92,11 +92,14 @@ func candidateScore(c *MockIceCandidate) int {
 		addr = addr[:i]
 	}
 	if ip := net.ParseIP(addr); ip != nil {
-		// Public IPv4 → +5; private LAN → 0. Doubles as a fallback
-		// when the daemon publishes both public + LAN host candidates
-		// (the #557 --public-ip path).
+		// Public IPv4 → +5. Doubles as a fallback when the daemon
+		// publishes both public + LAN host candidates (the #557
+		// --public-ip path). A LAN host address goes after srflx and
+		// prflx: behind a NAT those are the ones that can be reached.
 		if v4 := ip.To4(); v4 != nil && !isPrivateIPv4(v4) && !v4.IsLoopback() && !v4.IsLinkLocalUnicast() {
 			s += 5
+		} else if v4 != nil && c.CandidateType == "host" {
+			s = 20
 		}
 	}
 	return s
