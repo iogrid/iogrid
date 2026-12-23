@@ -150,6 +150,42 @@ at `s3://iogrid-backups/cnpg/iogrid-pg` on `minio.iogrid.svc.cluster.local:9000`
 (creds in the `iogrid-pg-backup-s3` SealedSecret). A logical `pg_dump` CronJob
 (`base/data/pg-dump-backup.yaml`) runs as a belt-and-braces stop-gap (#642).
 
+## Node ports
+
+Node ports are forbidden, including the ones Kubernetes allocates by itself for
+`type: LoadBalancer`. The two LoadBalancer Services, `vpn-gateway-wireguard`
+(UDP 51820) and `vpn-svc-stun` (UDP 3478), set
+`allocateLoadBalancerNodePorts: false`. `scripts/check-no-nodeports.sh` enforces
+the rule in CI.
+
+**The field alone does not free a port that is already allocated.** That needs an
+explicit removal on the live object:
+
+```bash
+kubectl -n iogrid patch svc vpn-svc-stun --type=json \
+  -p '[{"op":"replace","path":"/spec/allocateLoadBalancerNodePorts","value":false},
+       {"op":"remove","path":"/spec/ports/0/nodePort"}]'
+```
+
+🔴 **Do not run that on prod before testing it on a throwaway k3s of the same
+version.** Read from the k3s source (`pkg/cloudprovider/servicelb.go`, the same
+in v1.34.1 and v1.34.13), not tested:
+
+- `externalTrafficPolicy: Cluster`: ServiceLB forwards to the cluster IP and the
+  service port. No node port is involved.
+- `externalTrafficPolicy: Local`, which both Services use: ServiceLB forwards to
+  the node IP and `port.NodePort`. Without a node port that is port 0, so traffic
+  that goes through the ServiceLB pod is lost while the pod still looks healthy.
+- kube-proxy also sends traffic for a published load-balancer IP straight to the
+  pod, without ServiceLB or a node port. That may keep both Services working on
+  this single node. It is not confirmed.
+
+Changing to `Cluster` is not a fix for STUN: it hides the client address, which
+is the one thing STUN reports. `Local` also makes Kubernetes allocate a
+`healthCheckNodePort`, which `allocateLoadBalancerNodePorts` does not prevent. To
+have no node port at all, these two Services must stop using
+`type: LoadBalancer` with `Local`.
+
 ## Network policies
 
 Default-deny NetworkPolicies were **removed** — they are not applied in the
@@ -163,6 +199,7 @@ NATS / DNS / Traefik / monitoring / billing-svc.
 `.github/workflows/k8s-validate.yml` runs on every PR that touches
 `infra/**`:
 
+- `scripts/check-no-nodeports.sh`: no node ports in any manifest
 - `kustomize build` for `base`, `overlays/staging`, `overlays/prod`,
   and `overlays/dev`
 - `kubeval --strict --ignore-missing-schemas` against each rendered

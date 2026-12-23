@@ -46,6 +46,12 @@ metadata:
     service.beta.kubernetes.io/load-balancer-source-ranges: "0.0.0.0/0"
 spec:
   type: LoadBalancer
+  # Node ports are forbidden. Kubernetes allocates one per port for every
+  # LoadBalancer Service unless this is false. It does NOT release ports that
+  # are already allocated, and k3s ServiceLB forwards externalTrafficPolicy:
+  # Local traffic to the node port. Read infra/k8s/README.md §"Node ports"
+  # before clearing them on the live Service.
+  allocateLoadBalancerNodePorts: false
   externalTrafficPolicy: Local
   selector:
     app.kubernetes.io/name: vpn-gateway

@@ -36,6 +36,9 @@ metadata:
     app.kubernetes.io/component: stun
 spec:
   type: LoadBalancer
+  # Node ports are forbidden; see infra/k8s/README.md §"Node ports" before
+  # clearing the ones already allocated on the live Service.
+  allocateLoadBalancerNodePorts: false
   selector:
     app.kubernetes.io/name: vpn-svc
   ports:
