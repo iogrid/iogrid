@@ -909,10 +909,10 @@ func (p *Postgres) scanSession(row interface {
 
 // CreateMobileSession implements Store.
 //
-// vpn_provider_inner_ip_alloc.next_suffix holds the last Y handed out per
-// provider (1 when none was). Rows written before addresses were reused may
-// hold a value above innerIPLastY; the search then simply starts from the
-// beginning of the range.
+// vpn_provider_inner_ip_alloc.next_suffix holds the last Y the search for a
+// new address handed out per provider (1 when none was). Rows written before
+// addresses were reused may hold a value above innerIPLastY; the search then
+// simply starts from the beginning of the range.
 //
 // Two locks make this safe under concurrency, both held until commit: one per
 // device, so that of two simultaneous requests the second sees and ends the
@@ -930,35 +930,48 @@ func (p *Postgres) CreateMobileSession(ctx context.Context, session *Session) (E
 		return ended, errors.New("create mobile session: no customer WireGuard key")
 	}
 	const lockDeviceQuery = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
+	// Returns how many it ended, and the address of the newest one on this
+	// provider ('' if none): the device's own.
 	const endEarlierQuery = `
-		UPDATE vpn_sessions
-		SET terminated_at = NOW(), exit_reason = $3, state = 'TERMINATING', last_activity_at = NOW()
-		WHERE customer_id = $1 AND customer_wg_public_key = $2 AND terminated_at IS NULL
+		WITH ended AS (
+			UPDATE vpn_sessions
+			SET terminated_at = NOW(), exit_reason = $3, state = 'TERMINATING', last_activity_at = NOW()
+			WHERE customer_id = $1 AND customer_wg_public_key = $2 AND terminated_at IS NULL
+			RETURNING inner_ip, created_at, current_provider_id, primary_provider_id
+		)
+		SELECT COUNT(*), COALESCE((
+			SELECT host(inner_ip) FROM ended
+			WHERE inner_ip IS NOT NULL AND (current_provider_id = $4 OR primary_provider_id = $4)
+			ORDER BY created_at DESC
+			LIMIT 1
+		), '')
+		FROM ended
 	`
 	// Creates the provider's row on first use.
 	const lockProviderQuery = `
 		INSERT INTO vpn_provider_inner_ip_alloc (provider_id) VALUES ($1)
 		ON CONFLICT (provider_id) DO UPDATE SET updated_at = NOW()
 	`
-	// The first free Y after the last one, wrapping around.
+	// The device's own Y if it is free, which leaves next_suffix alone;
+	// otherwise the first free Y after the last one, wrapping around.
 	const pickQuery = `
 		WITH held AS (
 			SELECT inner_ip FROM vpn_sessions
 			WHERE terminated_at IS NULL AND inner_ip IS NOT NULL
 			  AND (current_provider_id = $1 OR primary_provider_id = $1)
 		), free AS (
-			SELECT y
+			SELECT y, ($2::text || y::text) = $5::text AS own
 			FROM vpn_provider_inner_ip_alloc, generate_series($3::int, $4::int) AS y
 			WHERE provider_id = $1
 			  AND NOT EXISTS (SELECT 1 FROM held WHERE inner_ip = ($2::text || y::text)::inet)
-			ORDER BY y <= next_suffix, y
+			ORDER BY own DESC, y <= next_suffix, y
 			LIMIT 1
 		)
 		UPDATE vpn_provider_inner_ip_alloc
-		SET next_suffix = free.y
+		SET next_suffix = CASE WHEN free.own THEN next_suffix ELSE free.y END
 		FROM free
 		WHERE provider_id = $1
-		RETURNING $2::text || next_suffix::text
+		RETURNING $2::text || free.y::text
 	`
 	// No free Y: end the session that expired first and take its address,
 	// unless a second session holds the same one (possible when two providers
@@ -993,16 +1006,16 @@ func (p *Postgres) CreateMobileSession(ctx context.Context, session *Session) (E
 		if _, err := tx.Exec(ctx, lockDeviceQuery, device); err != nil {
 			return fmt.Errorf("lock device: %w", err)
 		}
-		tag, err := tx.Exec(ctx, endEarlierQuery, session.CustomerID, session.CustomerWgPublicKey, ExitReasonReplaced)
-		if err != nil {
+		var own string
+		if err := tx.QueryRow(ctx, endEarlierQuery, session.CustomerID, session.CustomerWgPublicKey,
+			ExitReasonReplaced, provider).Scan(&ended.Replaced, &own); err != nil {
 			return fmt.Errorf("end earlier sessions: %w", err)
 		}
-		ended.Replaced = int(tag.RowsAffected())
 
 		if _, err := tx.Exec(ctx, lockProviderQuery, provider); err != nil {
 			return fmt.Errorf("lock provider: %w", err)
 		}
-		err = tx.QueryRow(ctx, pickQuery, provider, prefix, innerIPFirstY, innerIPLastY).Scan(&session.InnerIP)
+		err := tx.QueryRow(ctx, pickQuery, provider, prefix, innerIPFirstY, innerIPLastY, own).Scan(&session.InnerIP)
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = tx.QueryRow(ctx, reclaimQuery, provider, prefix, InnerIPReclaimAfter.Seconds(),
 				ExitReasonInnerIPReclaimed).Scan(&session.InnerIP)

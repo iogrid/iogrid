@@ -20,8 +20,8 @@ type Memory struct {
 	candidates map[uuid.UUID][]*pb.IceCandidate // provider_id -> candidates
 	providers  map[uuid.UUID]*ProviderInfo      // provider_id -> info
 
-	// innerIPLast is the last Y handed out in 10.66.X.Y for each
-	// provider (#605).
+	// innerIPLast is the last Y the search for a new address handed out
+	// in 10.66.X.Y for each provider (#605).
 	innerIPLast map[uuid.UUID]int // provider_id → last Y
 }
 
@@ -675,26 +675,35 @@ func (m *Memory) CreateMobileSession(ctx context.Context, session *Session) (End
 	provider := session.CurrentProvider
 
 	var earlier []*Session
+	var own *Session // the newest earlier one with an address on this provider
 	held := make(map[string][]*Session)
 	for _, s := range m.sessions {
+		here := s.CurrentProvider == provider || s.PrimaryProvider == provider
 		switch {
 		case s.TerminatedAt != nil:
 		case s.CustomerID == session.CustomerID && s.CustomerWgPublicKey == session.CustomerWgPublicKey:
 			earlier = append(earlier, s)
-		case s.CurrentProvider == provider || s.PrimaryProvider == provider:
+			if here && s.InnerIP != "" && (own == nil || s.CreatedAt.After(own.CreatedAt)) {
+				own = s
+			}
+		case here:
 			held[s.InnerIP] = append(held[s.InnerIP], s)
 		}
 	}
 
 	last := max(m.innerIPLast[provider], innerIPFirstY-1)
 	const size = innerIPLastY - innerIPFirstY + 1
-	freeY := 0
+	freeY, ownFree := 0, false
 	var victim *Session
-	for i := 0; i < size && freeY == 0; i++ {
+	for i := 0; i < size; i++ {
 		y := innerIPFirstY + (last+1-innerIPFirstY+i)%size
-		holders := held[fmt.Sprintf("%s%d", innerIPPrefix(provider), y)]
+		ip := fmt.Sprintf("%s%d", innerIPPrefix(provider), y)
+		holders := held[ip]
 		if len(holders) == 0 {
-			freeY = y
+			if freeY == 0 {
+				freeY = y
+			}
+			ownFree = ownFree || (own != nil && own.InnerIP == ip)
 		} else if s := holders[0]; len(holders) == 1 && s.ExpiresAt != nil &&
 			s.ExpiresAt.Before(now.Add(-InnerIPReclaimAfter)) &&
 			(victim == nil || s.ExpiresAt.Before(*victim.ExpiresAt)) {
@@ -704,6 +713,8 @@ func (m *Memory) CreateMobileSession(ctx context.Context, session *Session) (End
 
 	var ended EndedSessions
 	switch {
+	case ownFree:
+		session.InnerIP = own.InnerIP // innerIPLast stays
 	case freeY != 0:
 		m.innerIPLast[provider] = freeY
 		session.InnerIP = fmt.Sprintf("%s%d", innerIPPrefix(provider), freeY)

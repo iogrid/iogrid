@@ -98,10 +98,14 @@ func runEndedSessionsContract(t *testing.T, newStore func(*testing.T) Store) {
 		for y := innerIPFirstY; y <= innerIPLastY; y++ {
 			f.add(f.a, customer, custKey1, y, time.Hour)
 		}
-		got, err := f.st.CreateMobileSession(f.ctx, mobileSession(f.a, customer, custKey1))
+		s := mobileSession(f.a, customer, custKey1)
+		got, err := f.st.CreateMobileSession(f.ctx, s)
 		f.must(err)
 		if got != (EndedSessions{Replaced: innerIPPoolSize}) {
 			f.t.Errorf("ended %+v, want %d replaced", got, innerIPPoolSize)
+		}
+		if s.InnerIP != "10.66.42.253" {
+			f.t.Errorf("got %s, want the 10.66.42.253 of the newest one", s.InnerIP)
 		}
 	})
 

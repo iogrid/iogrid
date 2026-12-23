@@ -277,13 +277,29 @@ type Store interface {
 	// itself (#816). A key alone never ends anything: public keys are not
 	// secret, so CustomerID must come from the caller's credentials.
 	//
-	// The address is in the 10.66.X.Y/16 space where X derives from the
-	// provider UUID's first byte and Y runs from innerIPFirstY to
-	// innerIPLastY. The search for Y starts after the last one handed out
-	// and wraps around, skipping every address held by a session that is
-	// not terminated and has this provider as its current OR primary one (a
-	// session that failed over may come back). So the address of a
-	// terminated session is reused as late as possible.
+	// The device keeps its address: it gets that of the newest session just
+	// ended on this provider, unless another session holds the same one.
+	// Ending a session does not end its tunnel. After a relaunch the iOS app
+	// shows OFF while the tunnel is up, and a tap on Connect then opens a
+	// new session but leaves the tunnel running with the old address when
+	// keys and endpoint are unchanged. Given to another customer, that
+	// address would take the replies of one to the other.
+	//
+	// On another provider the device gets an address there, and its old one
+	// is free for others at once; coming back, it gets a new one. That is
+	// fine once the app has the answer: the server key differs, so it
+	// replaces the tunnel. If the answer is lost, the old tunnel runs on
+	// with the freed address until the device stops it or the old daemon
+	// restarts, since a running daemon drops no peer. All that protects it
+	// then is that the address is reused as late as possible.
+	//
+	// Any other address is in the 10.66.X.Y/16 space where X derives from
+	// the provider UUID's first byte and Y runs from innerIPFirstY to
+	// innerIPLastY. The search for Y starts after the last one it handed
+	// out and wraps around, skipping every address held by a session that
+	// is not terminated and has this provider as its current OR primary one
+	// (a session that failed over may come back). So the address of a
+	// terminated session goes to another device as late as possible.
 	//
 	// Only when no address is free, it ends the session that has been past
 	// its ExpiresAt the longest, if for more than InnerIPReclaimAfter, and

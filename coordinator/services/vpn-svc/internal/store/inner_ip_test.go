@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +41,13 @@ func connect(ctx context.Context, st Store, provider uuid.UUID) (id uuid.UUID, i
 	return s.ID, s.InnerIP, err
 }
 
+// reconnect creates another mobile session of the customer's one device.
+func reconnect(ctx context.Context, st Store, provider, customer uuid.UUID) (ip string, err error) {
+	s := mobileSession(provider, customer, custKey1)
+	_, err = st.CreateMobileSession(ctx, s)
+	return s.InnerIP, err
+}
+
 func runInnerIPContract(t *testing.T, newStore func(*testing.T) Store) {
 	ctx := context.Background()
 	mustConnect := func(t *testing.T, st Store, provider uuid.UUID) (uuid.UUID, string) {
@@ -48,6 +57,14 @@ func runInnerIPContract(t *testing.T, newStore func(*testing.T) Store) {
 			t.Fatal(err)
 		}
 		return id, ip
+	}
+	mustReconnect := func(t *testing.T, st Store, provider, customer uuid.UUID) string {
+		t.Helper()
+		ip, err := reconnect(ctx, st, provider, customer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ip
 	}
 	terminate := func(t *testing.T, st Store, id uuid.UUID) {
 		t.Helper()
@@ -109,6 +126,119 @@ func runInnerIPContract(t *testing.T, newStore func(*testing.T) Store) {
 		}
 		if err := st.TriggerFailover(ctx, id, b, a); err != nil {
 			t.Errorf("failover back: %v", err)
+		}
+	})
+
+	// The device's tunnel may still be running with its address when it opens
+	// a new session, see CreateMobileSession.
+	t.Run("a device keeps its address through reconnects and nobody else gets it", func(t *testing.T) {
+		st, provider, customer := newStore(t), uuid.New(), uuid.New()
+		inUse := mustReconnect(t, st, provider, customer)
+		const free, reconnects = 7, 100
+		for i := 0; i < innerIPPoolSize-1-free; i++ {
+			mustConnect(t, st, provider)
+		}
+
+		moved, early, takenAfter := 0, 0, 0
+		lastUse := map[string]int{}
+		for i := 1; i <= reconnects; i++ {
+			if mustReconnect(t, st, provider, customer) != inUse {
+				moved++
+			}
+			other, ip := mustConnect(t, st, provider)
+			if ip == inUse && takenAfter == 0 {
+				takenAfter = i
+			}
+			// Keeping an address must not disturb the search for new ones.
+			if prev, seen := lastUse[ip]; seen && i-prev != free {
+				early++
+			}
+			lastUse[ip] = i
+			terminate(t, st, other)
+		}
+		if moved != 0 {
+			t.Errorf("%d of %d reconnects changed the device's address", moved, reconnects)
+		}
+		if takenAfter != 0 {
+			t.Errorf("another customer got the device's address after %d reconnects", takenAfter)
+		}
+		if early != 0 {
+			t.Errorf("%d addresses of other customers not reused as late as possible", early)
+		}
+	})
+
+	t.Run("reconnects of a device at once end with one session and one address", func(t *testing.T) {
+		st, provider, customer := newStore(t), uuid.New(), uuid.New()
+		inUse := mustReconnect(t, st, provider, customer)
+		for round := 0; round < 25; round++ {
+			var ips [2]string
+			var other string
+			var errs [3]error
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for i := range errs {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					if i < len(ips) {
+						ips[i], errs[i] = reconnect(ctx, st, provider, customer)
+					} else {
+						_, other, errs[i] = connect(ctx, st, provider)
+					}
+				}()
+			}
+			close(start)
+			wg.Wait()
+			if err := errors.Join(errs[:]...); err != nil {
+				t.Fatal(err)
+			}
+			if ips != [2]string{inUse, inUse} || other == inUse {
+				t.Fatalf("round %d: the device got %v and another customer %s, want %s for the device only", round, ips, other, inUse)
+			}
+			sessions, err := st.ListSessionsByCustomer(ctx, customer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var live []string
+			for _, s := range sessions {
+				if s.TerminatedAt == nil {
+					live = append(live, s.InnerIP)
+				}
+			}
+			if len(live) != 1 || live[0] != inUse {
+				t.Fatalf("round %d: the device's live sessions hold %v, want one with %s", round, live, inUse)
+			}
+		}
+	})
+
+	t.Run("a device gets another address when a second session holds its own", func(t *testing.T) {
+		st, a, b, customer := newStore(t), uuid.UUID{42, 1}, uuid.UUID{99, 1}, uuid.New()
+		s := mobileSession(a, customer, custKey1)
+		if _, err := st.CreateMobileSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.TriggerFailover(ctx, s.ID, a, b); err != nil {
+			t.Fatal(err)
+		}
+		second := mobileSession(a, uuid.New(), custKey2)
+		second.InnerIP = s.InnerIP
+		if err := st.CreateSession(ctx, second); err != nil {
+			t.Fatal(err)
+		}
+		if ip := mustReconnect(t, st, a, customer); ip == s.InnerIP {
+			t.Errorf("got %s, which another live session holds", ip)
+		}
+	})
+
+	t.Run("a device on another provider gets an address there", func(t *testing.T) {
+		st, a, b, customer := newStore(t), uuid.UUID{42, 1}, uuid.UUID{99, 1}, uuid.New()
+		mustConnect(t, st, a)
+		if ip := mustReconnect(t, st, a, customer); ip != "10.66.42.3" {
+			t.Errorf("first provider gave %s, want 10.66.42.3", ip)
+		}
+		if ip := mustReconnect(t, st, b, customer); ip != "10.66.99.2" {
+			t.Errorf("second provider gave %s, want 10.66.99.2", ip)
 		}
 	})
 
