@@ -227,7 +227,7 @@ Three test layers:
 - **Unit (`internal/builds`)** — exercises the Service against in-memory fakes; covers submit validation, lifecycle transitions, terminal-stickiness, artifact upload, webhook emission, metering, and tenancy.
 - **Handler (`internal/server`)** — boots a real `httptest.Server` with the full chi mux and walks every endpoint with realistic HTTP bodies. Covers auth, dispatch-token gating, SSE log replay, cross-tenant 404, and webhook secret redaction.
 
-- **Integration** (`-tags=integration`) — the store on a real PostgreSQL and `internal/s3artifact` on a real S3 server (`scripts/with-s3.sh` starts SeaweedFS). `coordinator/tests/builds` runs the whole way: tool, services, and a stand-in for the Mac.
+- **Integration** (`-tags=integration`) — the store on a real PostgreSQL and `internal/s3artifact` on a real S3 server (`scripts/with-s3.sh` starts SeaweedFS). `coordinator/tests/builds` runs the whole way with the real programs: tool, services, and `iogridd` with a stand-in for Tart and macOS.
 
 Run everything:
 

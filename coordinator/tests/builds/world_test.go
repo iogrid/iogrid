@@ -1,27 +1,32 @@
 //go:build integration
 
-// Package builds tests the whole way of an iOS build (docs/adr/0003): the real
-// command-line tool, the real services on a real Postgres and a real S3 server, and
-// a stand-in for the Mac that speaks the contract. Nothing here needs a Mac: the
-// "build" is a shell command.
+// Package builds tests the whole way of an iOS build (docs/adr/0003) with the real
+// programs: the iogrid command, the services on a real Postgres and a real S3 server
+// behind the rules of the public edge, and iogridd on the "Mac". Only what is not
+// ours is a stand-in: Tart and the programs of macOS
+// (daemon/crates/workload-ios/stand-in), and what billing-svc is told. Nothing here
+// needs a Mac: the "build" is a shell command.
 //
-// scripts/go-integration.sh runs it, behind scripts/with-s3.sh.
+// .github/workflows/ios-builds-ci.yml runs it. It needs Go, Rust and protoc, a
+// throwaway Postgres server in DATABASE_URL, and scripts/with-s3.sh:
+//
+//	cd coordinator/tests/builds
+//	GOWORK=off ../../../scripts/with-s3.sh go test -tags=integration -count=1 -v .
 package builds
 
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -35,15 +40,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	"github.com/mr-tron/base58"
 )
 
-const (
-	owner    = "11111111-1111-4111-8111-111111111111"
-	customer = "22222222-2222-4222-8222-222222222222"
-	admin    = "33333333-3333-4333-8333-333333333333"
-)
+const admin = "33333333-3333-4333-8333-333333333333"
 
 func random() string {
 	b := make([]byte, 16)
@@ -104,8 +104,61 @@ type service struct {
 func (s *service) url() string { return "http://" + s.addr }
 
 type world struct {
-	bin, apiKey, serviceToken     string
-	providers, workloads, gateway *service
+	bin, standIn string // the folder with our programs, and the stand-in for those of a Mac
+	serviceToken string
+	apiKey       string // the customer's
+	foreignKey   string // of somebody else
+	customer     user
+	billing      billing
+	client       *http.Client
+	*front
+
+	identity, providers, workloads, gateway *service
+}
+
+func (w *world) services() []*service {
+	return []*service{w.identity, w.providers, w.workloads, w.gateway}
+}
+
+// user has signed in to identity-svc.
+type user struct{ id, wallet string }
+
+// billing is what billing-svc was told: the charges by build and attempt, which are the
+// key that it knows a repeated one by.
+type billing struct {
+	mu      sync.Mutex
+	charges map[string]map[string]charge
+}
+
+type charge struct {
+	BuildID        string `json:"build_id"`
+	AttemptID      string `json:"attempt_id"`
+	CustomerWallet string `json:"wallet_address"`
+	ProviderWallet string `json:"provider_wallet"`
+	ConsumedAtomic uint64 `json:"consumed_atomic"`
+}
+
+func (b *billing) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	var c charge
+	if r.URL.Path != "/v1/grid/build-end" || json.NewDecoder(r.Body).Decode(&c) != nil {
+		http.NotFound(rw, r)
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.charges[c.BuildID] == nil {
+		b.charges[c.BuildID] = map[string]charge{}
+	}
+	b.charges[c.BuildID][c.AttemptID] = c
+}
+
+func (b *billing) of(build string) (all []charge) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, c := range b.charges[build] {
+		all = append(all, c)
+	}
+	return all
 }
 
 func newWorld(t *testing.T) *world {
@@ -114,35 +167,45 @@ func newWorld(t *testing.T) *world {
 	if s3 == "" {
 		t.Fatal("BUILD_GATEWAY_TEST_S3_ENDPOINT is not set: run this behind scripts/with-s3.sh")
 	}
-	w := &world{bin: t.TempDir(), apiKey: random(), serviceToken: random()}
-	for name, dir := range map[string]string{
-		"providers-svc": "../../services/providers-svc", "workloads-svc": "../../services/workloads-svc",
-		"build-gateway": "../../services/build-gateway", "iogrid": "../../../cmd/iogrid",
-	} {
-		pkg := "./cmd/" + name
-		if name == "iogrid" {
-			pkg = "."
-		}
-		build := exec.Command("go", "build", "-o", filepath.Join(w.bin, name), pkg)
-		build.Dir, build.Env = dir, append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", name, err, out)
-		}
+	standIn, err := filepath.Abs("../../../daemon/crates/workload-ios/stand-in/mac")
+	if err != nil {
+		t.Fatal(err)
 	}
-	dispatchToken := random()
+	w := &world{bin: t.TempDir(), standIn: standIn, apiKey: random(), foreignKey: random(), serviceToken: random()}
+	w.compile(t)
+	w.billing.charges = map[string]map[string]charge{}
+	billing := httptest.NewServer(&w.billing)
+	t.Cleanup(billing.Close)
+
+	w.identity = &service{name: "identity-svc", addr: freeAddr(t)}
 	w.providers = &service{name: "providers-svc", addr: freeAddr(t)}
 	w.workloads = &service{name: "workloads-svc", addr: freeAddr(t)}
 	w.gateway = &service{name: "build-gateway", addr: freeAddr(t)}
-	common := []string{"IOGRID_SERVICE_TOKEN=" + w.serviceToken, "BUILD_GATEWAY_DISPATCH_TOKEN=" + dispatchToken,
+	w.front = newFront(t, w.services()...)
+	w.client = w.front.client(t)
+
+	identityToken := random()
+	common := []string{"IOGRID_SERVICE_TOKEN=" + w.serviceToken, "BUILD_GATEWAY_DISPATCH_TOKEN=" + random(),
 		// As in infra/k8s: the container has 512Mi.
 		"GOMEMLIMIT=400MiB"}
+	w.identity.env = append([]string{
+		"IDENTITY_INTERNAL_TOKEN=" + identityToken, "JWT_KEYPAIR_AUTOGEN=true", "JWT_AUTOGEN_DIR=" + t.TempDir(),
+		"GOOGLE_CLIENT_ID=test", "GOOGLE_CLIENT_SECRET=test", "REDIS_URL=redis://127.0.0.1:1/0",
+	}, common...)
 	w.providers.env = common
 	w.workloads.env = append([]string{
 		"PROVIDERS_SVC_URL=" + w.providers.url(), "BUILD_GATEWAY_INTERNAL_URL=" + w.gateway.url(), "FORWARDER_LISTEN_ADDR=127.0.0.1:0",
+		"WORKLOADS_SVC_BUILDS_PER_MAC=2",
 	}, common...)
+	w.identity.database(t)
+	t.Cleanup(w.identity.kill)
+	w.identity.start(t, w.bin)
+	w.customer = w.user(t)
 	w.gateway.env = append([]string{
 		"WORKLOADS_SVC_URL=" + w.workloads.url(), "PROVIDERS_SVC_URL=" + w.providers.url(),
-		"BUILD_GATEWAY_STATIC_API_KEY=" + w.apiKey, "BUILD_GATEWAY_STATIC_USER=" + customer, "BUILD_GATEWAY_STATIC_PLAN=pro",
+		"IDENTITY_SVC_URL=" + w.identity.url(), "IDENTITY_INTERNAL_TOKEN=" + identityToken, "BILLING_SVC_URL=" + billing.URL,
+		"BUILD_GATEWAY_STATIC_API_KEY=" + w.apiKey, "BUILD_GATEWAY_STATIC_USER=" + w.customer.id, "BUILD_GATEWAY_STATIC_PLAN=pro",
+		"BUILD_GATEWAY_STATIC_API_KEYS=" + w.foreignKey + "=another-workspace:" + w.user(t).id + ":pro",
 		"BUILD_GATEWAY_SECRETS_KEY=" + random() + random(), "BUILD_GATEWAY_REAP_INTERVAL=1s",
 		"BUILD_GATEWAY_S3_ENDPOINT=" + s3, "BUILD_GATEWAY_S3_REGION=us-east-1", "BUILD_GATEWAY_S3_BUCKET=builds",
 		"BUILD_GATEWAY_S3_ACCESS_KEY_ID=test", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY=test-secret",
@@ -153,6 +216,93 @@ func newWorld(t *testing.T) *world {
 		s.start(t, w.bin)
 	}
 	return w
+}
+
+// compile builds our programs into w.bin.
+func (w *world) compile(t *testing.T) {
+	t.Helper()
+	began := time.Now()
+	failed := make(chan error)
+	builds := map[string]func() error{"iogridd": func() error {
+		// The feature lets it take the stand-ins and the test's certificate.
+		cargo := exec.Command("cargo", "build", "--locked", "--package=iogrid-core", "--bin=iogridd", "--features=stand-in-mac",
+			"--message-format=json-render-diagnostics")
+		cargo.Dir = "../../../daemon"
+		var progress bytes.Buffer
+		cargo.Stderr = &progress
+		out, err := cargo.Output()
+		if err != nil {
+			return fmt.Errorf("%w\n%s", err, &progress)
+		}
+		program := regexp.MustCompile(`"executable":"([^"]+/iogridd)"`).FindSubmatch(out)
+		if program == nil {
+			return errors.New("cargo does not say where the program is")
+		}
+		return os.Symlink(string(program[1]), filepath.Join(w.bin, "iogridd"))
+	}}
+	for name, pkg := range map[string]string{
+		"identity-svc": "../../services/identity-svc/cmd/identity-svc", "providers-svc": "../../services/providers-svc/cmd/providers-svc",
+		"workloads-svc": "../../services/workloads-svc/cmd/workloads-svc", "build-gateway": "../../services/build-gateway/cmd/build-gateway",
+		"iogrid": "../../../cmd/iogrid",
+	} {
+		builds[name] = func() error {
+			build := exec.Command("go", "build", "-o", filepath.Join(w.bin, name), ".")
+			build.Dir, build.Env = pkg, append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
+			if out, err := build.CombinedOutput(); err != nil {
+				return fmt.Errorf("%w\n%s", err, out)
+			}
+			return nil
+		}
+	}
+	for name, build := range builds {
+		go func() {
+			err := build()
+			if err != nil {
+				err = fmt.Errorf("build %s: %w", name, err)
+			}
+			failed <- err
+		}()
+	}
+	var errs []error
+	for range builds {
+		errs = append(errs, <-failed)
+	}
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("our programs were built in %s", time.Since(began).Round(time.Second))
+}
+
+// user makes an account with a wallet, which pays for builds and is paid for them.
+func (w *world) user(t *testing.T) user {
+	t.Helper()
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := user{wallet: base58.Encode(public)}
+	post := func(path, body string) (out struct {
+		Challenge string
+		Binding   struct {
+			UserID string `json:"user_id"`
+		}
+	}) {
+		t.Helper()
+		code, answer := call(t, http.DefaultClient, "POST", w.identity.url()+"/v1/auth/siws/"+path, "", body)
+		if err := json.Unmarshal([]byte(answer), &out); code != 200 || err != nil {
+			t.Fatalf("%s: %d %s", path, code, answer)
+		}
+		return out
+	}
+	challenge := post("start", `{"wallet_address":"`+u.wallet+`"}`).Challenge
+	signature := base58.Encode(ed25519.Sign(key, []byte(challenge)))
+	u.id = post("complete", `{"wallet_address":"`+u.wallet+`","signature":"`+signature+`","create_if_missing":true}`).Binding.UserID
+	// identity-svc has no route that sets the wallet for payments (#868).
+	if _, err := w.identity.db.Exec(context.Background(),
+		`INSERT INTO customer_wallet_bindings (user_id, wallet_address, wallet_provider) VALUES ($1, $2, 'phantom')`, u.id, u.wallet); err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
 
 // database makes an empty database for s beside the one of DATABASE_URL.
@@ -209,10 +359,10 @@ func (s *service) kill() {
 	}
 }
 
-// peak is the most memory that s has had, in MB.
-func (s *service) peak(t *testing.T) int {
+// peak is the most memory that a program has had, in MB.
+func peak(t *testing.T, pid int) int {
 	t.Helper()
-	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", s.cmd.Process.Pid))
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,15 +375,17 @@ func (s *service) peak(t *testing.T) int {
 }
 
 // call sends a request with a bearer token and returns the status and the body.
-func call(t *testing.T, method, address, token, body string) (int, string) {
+func call(t *testing.T, client *http.Client, method, address, token, body string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(method, address, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,9 +404,15 @@ type view struct {
 	Artifacts     []struct{ Name, SHA256 string }
 }
 
+// ask is a call of the customer, or of whom the API key belongs to.
+func (w *world) ask(t *testing.T, key, method, path, body string) (int, string) {
+	t.Helper()
+	return call(t, w.client, method, w.front.build+"/v1/builds"+path, key, body)
+}
+
 func (w *world) build(t *testing.T, id string) (v view) {
 	t.Helper()
-	code, body := call(t, "GET", w.gateway.url()+"/v1/builds/"+id, w.apiKey, "")
+	code, body := w.ask(t, w.apiKey, "GET", "/"+id, "")
 	if err := json.Unmarshal([]byte(body), &v); code != 200 || err != nil {
 		t.Fatalf("build %s: %d %s", id, code, body)
 	}
@@ -264,7 +422,7 @@ func (w *world) build(t *testing.T, id string) (v view) {
 // submit posts a build without the tool.
 func (w *world) submit(t *testing.T, body string) string {
 	t.Helper()
-	code, answer := call(t, "POST", w.gateway.url()+"/v1/builds", w.apiKey, body)
+	code, answer := w.ask(t, w.apiKey, "POST", "", body)
 	var out struct {
 		BuildID string `json:"build_id"`
 	}
@@ -272,49 +430,6 @@ func (w *world) submit(t *testing.T, body string) string {
 		t.Fatalf("submit: %d %s", code, answer)
 	}
 	return out.BuildID
-}
-
-// pair makes a Mac known, over the public way of pairing. Its display name is
-// unique: the same one again would be the same Mac with a new key.
-func (w *world) pair(t *testing.T, name string) *mac {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	token := random()
-	if _, err := w.providers.db.Exec(context.Background(),
-		`INSERT INTO pairing_tokens (token, owner_user_id, issued_at, expires_at) VALUES ($1, $2, now(), now() + interval '5 minutes')`,
-		token, owner); err != nil {
-		t.Fatal(err)
-	}
-	code, body := call(t, "POST", w.providers.url()+"/api/v1/providers/pair", "",
-		`{"pairing_token":"`+token+`","daemon_public_key_b64":"`+base64.StdEncoding.EncodeToString(der)+`","display_name":"`+name+" "+token+`"}`)
-	var out struct {
-		ProviderID string `json:"provider_id"`
-	}
-	if err := json.Unmarshal([]byte(body), &out); code != 200 || err != nil {
-		t.Fatalf("pair: %d %s", code, body)
-	}
-	cred, err := providerauth.Token(out.ProviderID, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &mac{t: t, name: name, id: out.ProviderID, cred: cred, query: "?protocol=2&max_builds=1&runner=tart",
-		base: w.workloads.url() + "/v1/providers/" + out.ProviderID + "/assigned-workloads"}
-}
-
-func (w *world) trust(t *testing.T, m *mac, trusted bool) {
-	t.Helper()
-	code, body := call(t, "PUT", w.providers.url()+"/internal/v1/providers/"+m.id+"/build-trust", w.serviceToken,
-		fmt.Sprintf(`{"trusted":%v,"by":"%s","reason":"test"}`, trusted, admin))
-	if code != 200 {
-		t.Fatalf("trust: %d %s", code, body)
-	}
 }
 
 // tool is a running "iogrid build".
@@ -335,7 +450,7 @@ func (w *world) program(t *testing.T, dir string, env []string, program string, 
 	r := &tool{cmd: exec.Command(program, args...), done: make(chan int, 1)}
 	r.cmd.Dir, r.cmd.Stdout, r.cmd.Stderr = dir, &r.log, &r.say
 	r.cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(),
-		"IOGRID_API_KEY=" + w.apiKey, "IOGRID_BUILD_URL=" + w.gateway.url()}, env...)
+		"IOGRID_API_KEY=" + w.apiKey, "IOGRID_BUILD_URL=" + w.front.build, "SSL_CERT_FILE=" + w.ca}, env...)
 	if err := r.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +466,7 @@ func (r *tool) exits(t *testing.T, want int) {
 		if code != want {
 			t.Fatalf("exit code %d, want %d\n--- log\n%s--- tool\n%s", code, want, &r.log, &r.say)
 		}
-	case <-time.After(10 * time.Minute):
+	case <-time.After(5 * time.Minute):
 		t.Fatalf("the tool does not end\n--- log\n%s--- tool\n%s", &r.log, &r.say)
 	}
 }

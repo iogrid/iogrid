@@ -13,17 +13,12 @@ on:
     branches: [main]
     paths:
       - 'coordinator/**'
-      # coordinator/tests/builds runs the tool and the action.
-      - 'cmd/iogrid/**'
-      - '.github/actions/ios-build/**'
       - 'scripts/*go-integration*'
       - 'scripts/with-s3.sh'
       - '.github/workflows/coordinator-integration.yml'
   pull_request:
     paths:
       - 'coordinator/**'
-      - 'cmd/iogrid/**'
-      - '.github/actions/ios-build/**'
       - 'scripts/*go-integration*'
       - 'scripts/with-s3.sh'
       - '.github/workflows/coordinator-integration.yml'

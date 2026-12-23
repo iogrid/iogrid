@@ -242,8 +242,9 @@ upload the code.
   uploads, one for sources and one for results. Above the limit the caller gets
   `503` with `Retry-After`. A transfer that stands still for a minute is ended.
 - **The object store is behind an interface** (`s3artifact.Storage`).
-- **The contract is tested** with a stand-in for the Mac against the real services,
-  PostgreSQL and an S3 server (`coordinator/tests/builds`).
+- **The contract is tested** with the real programs of both sides, PostgreSQL, an S3
+  server and the rules of the public edge (`coordinator/tests/builds`). Only Tart
+  and macOS are stand-ins.
 
 ## Consequences
 

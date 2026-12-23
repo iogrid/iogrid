@@ -7,7 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -54,114 +54,350 @@ func TestBuilds(t *testing.T) {
 		name string
 		test func(*testing.T, *world)
 	}{
-		{"PrivateProject", privateProject},
-		{"FailedCommand", failedCommand},
+		// The first one, because a Mac counts as connected for a minute after its end.
 		{"OldProgramOnTheMac", oldProgram},
-		{"RestartOfTheServices", restart},
+		{"PrivateProjects", privateProjects},
+		{"MacSwitchedOff", macSwitchedOff},
 		{"QueueAndCancel", queueAndCancel},
 		{"MacThatCannotGivesItBack", givenBack},
+		{"FailedCommand", failedCommand},
 		{"GitHubAction", action},
 		{"LargeFiles", largeFiles},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.test(t, w) })
 	}
+	w.billing.mu.Lock()
+	defer w.billing.mu.Unlock()
+	for _, all := range w.billing.charges {
+		if len(all) != 1 {
+			t.Errorf("one build was paid %d times: %+v", len(all), all)
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, call := range w.lost {
+		// What else a Mac asks for is not started here.
+		if strings.Contains(call, "assigned-workloads") || strings.Contains(call, "build.iogrid.org") {
+			t.Errorf("the public edge has no way for %s", call)
+		}
+	}
 	if t.Failed() {
-		for _, s := range []*service{w.providers, w.workloads, w.gateway} {
+		for _, s := range w.services() {
 			out := s.out.String()
 			t.Logf("--- %s\n%s", s.name, out[max(0, len(out)-20_000):])
 		}
 	}
 }
 
-// The goal of all this: private code and secrets go in, the finished app comes
-// back, and nobody but a trusted Mac sees them.
-func privateProject(t *testing.T, w *world) {
-	secret, setting := "s3cr3t-"+random(), "a setting: 'quoted' \"$HOME\""
-	dir := t.TempDir()
-	write(t, dir, ".gitignore", "/junk/\n")
-	write(t, dir, "junk/big", "not sent")
-	write(t, dir, "App/main.swift", "private code")
-	command := `test ! -e junk
+// waits is the part of a build command that ends when the test says so. It also ends
+// when the virtual machine is deleted: in the stand-in nobody else would end it after
+// a power cut.
+const waits = "echo begun\nuntil test -e go; do sleep 0.1; test -e \"$PWD\"; done\n"
+
+// project is a private project whose build is running.
+type project struct {
+	dir, code, secret string
+	id, vm, attempt   string
+	*tool
+}
+
+// The goal of all this: private code and secrets go in, the finished app comes back,
+// and nobody but a trusted Mac sees them. Two projects build at the same time on one
+// Mac, and all services are restarted meanwhile.
+func privateProjects(t *testing.T, w *world) {
+	stranger, ours := w.mac(t, 2), w.mac(t, 2)
+	stranger.start(t)
+	ours.start(t)
+	setting := "a setting: 'quoted' \"$HOME\""
+	var projects []*project
+	for i := range 2 {
+		p := &project{dir: t.TempDir(), code: "private code " + random(), secret: "s3cr3t-" + random()}
+		write(t, p.dir, ".gitignore", "/junk/\n")
+		write(t, p.dir, "junk/big", "not sent")
+		write(t, p.dir, "App/main.swift", p.code)
+		p.tool = w.tool(t, p.dir, []string{"PASSWORD=" + p.secret, "SETTING=" + setting},
+			"--env", "SETTING", "--secret", "PASSWORD", "--timeout", "5m", "--command", `test ! -e junk
 echo "password: $PASSWORD"
-test "$SETTING" = "` + strings.NewReplacer(`"`, `\"`, `$`, `\$`).Replace(setting) + `"
+test "$SETTING" = "`+strings.NewReplacer(`"`, `\"`, `$`, `\$`).Replace(setting)+`"
+`+waits+`for i in 1 2 3; do echo "line $i"; done
 mkdir -p build/ipa
 (cat App/main.swift; echo; echo -n "$PASSWORD" | sha256sum) > build/ipa/App.ipa
-echo not returned > build/other.txt`
-
-	stranger := w.pair(t, "stranger")
-	stranger.start(t)
-	r := w.tool(t, dir, []string{"PASSWORD=" + secret, "SETTING=" + setting},
-		"--command", command, "--env", "SETTING", "--secret", "PASSWORD", "--timeout", "5m")
-	id := r.id(t)
-	r.says(t, "no trusted Mac is connected; private code and secrets go to trusted Macs only")
-	if v := w.build(t, id); v.Status != "queued" || v.QueuePosition != 1 {
-		t.Fatalf("build = %+v", v)
-	}
-
-	// From when it is trusted, a Mac gets the build.
-	m := w.pair(t, "ours")
-	m.start(t)
-	time.Sleep(time.Second)
-	if n := len(m.got()) + len(stranger.got()); n != 0 {
-		t.Fatalf("%d Macs that are not trusted got the build", n)
-	}
-	w.trust(t, m, true)
-	r.exits(t, 0)
-	if log := r.log.String(); !strings.Contains(log, "password: ***\n") || strings.Contains(log, secret) {
-		t.Fatalf("log = %q", log)
-	}
-	got, err := os.ReadFile(filepath.Join(dir, "iogrid-results", "App.ipa"))
-	digest := sha256.Sum256([]byte(secret))
-	if err != nil || string(got) != "private code\n"+hex.EncodeToString(digest[:])+"  -\n" {
-		t.Fatalf("result = %q, %v", got, err)
-	}
-	if files, _ := os.ReadDir(filepath.Join(dir, "iogrid-results")); len(files) != 1 {
-		t.Fatalf("results: %v", files)
-	}
-	a := m.got()[0]
-	if a.Protocol != 2 || a.Source != "upload" || a.TimeoutSecs != 300 || a.XcodeVersion == "" || a.XcodeVersion == "latest" || a.TartImage == "" ||
-		strings.Contains(a.raw, w.serviceToken) {
-		t.Fatalf("assignment = %s", strings.ReplaceAll(a.raw, secret, "***"))
-	}
-
-	// The secret is nowhere any more, and the source is deleted.
-	for _, s := range []*service{w.providers, w.workloads, w.gateway} {
-		if strings.Contains(s.out.String(), secret) {
-			t.Errorf("%s printed the secret", s.name)
+sha256sum build/ipa/App.ipa
+echo not returned > build/other.txt`)
+		p.id = p.tool.id(t)
+		p.says(t, "no trusted Mac is connected; private code and secrets go to trusted Macs only")
+		if v := w.build(t, p.id); v.Status != "queued" || v.QueuePosition != i+1 {
+			t.Fatalf("build %d = %+v", i+1, v)
 		}
-		rows, err := s.db.Query(context.Background(),
-			`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`)
+		projects = append(projects, p)
+	}
+	if n := ours.begun(t) + stranger.begun(t); n != 0 {
+		t.Fatalf("%d builds begun on Macs that are not trusted", n)
+	}
+
+	// From when it is trusted, a Mac gets the builds, and both run at once.
+	ours.trust(t)
+	for _, p := range projects {
+		p.vm, p.attempt = ours.vm(t, "App/main.swift", p.code)
+		eventually(t, "the log", func() bool { return strings.Contains(p.log.String(), "begun\n") })
+	}
+	if vms := ours.vms(t); len(vms) != 2 {
+		t.Fatalf("virtual machines: %v", vms)
+	}
+	for _, p := range projects {
+		foreignKey(t, w, p)
+		foreignMac(t, ours, stranger, p)
+		if t.Failed() {
+			t.FailNow() // others could change the build, so what follows says nothing
+		}
+		// A Mac that does not mask is not the last one to look.
+		raw, err := json.Marshal(map[string]any{"stream": "stdout", "lines": []string{"unmasked: " + p.secret}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		var tables []string
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				t.Fatal(err)
-			}
-			tables = append(tables, name)
+		if code, body := ours.call(t, "POST", "/"+p.attempt+"/logs", string(raw)); code != 202 {
+			t.Fatalf("log: %d %s", code, body)
+		}
+	}
+
+	// The first build ends while no service is there, the second one after it.
+	for _, s := range w.services() {
+		s.kill()
+	}
+	write(t, projects[0].vm, "go", "")
+	time.Sleep(3 * time.Second)
+	for _, s := range w.services() {
+		s.start(t, w.bin)
+	}
+	for _, p := range projects {
+		write(t, p.vm, "go", "")
+		p.exits(t, 0)
+
+		result := filepath.Join(p.dir, "iogrid-results", "App.ipa")
+		digest := sum(t, result)
+		// What the Mac says itself does not count.
+		lines := slices.DeleteFunc(strings.SplitAfter(p.log.String(), "\n"), func(l string) bool { return strings.HasPrefix(l, "[iogrid] ") })
+		// A line is there twice if a service was killed between storing it and saying so.
+		lines = slices.Compact(lines)
+		want := "password: ***\nbegun\nunmasked: ***\nline 1\nline 2\nline 3\n" + digest + "  build/ipa/App.ipa\n"
+		if got := strings.Join(lines, ""); got != want {
+			t.Errorf("log = %q, want %q", strings.ReplaceAll(got, p.secret, "THE SECRET"), want)
+		}
+		got, err := os.ReadFile(result)
+		password := sha256.Sum256([]byte(p.secret))
+		if err != nil || string(got) != p.code+"\n"+hex.EncodeToString(password[:])+"  -\n" {
+			t.Errorf("result = %q, %v", got, err)
+		}
+		if v := w.build(t, p.id); v.Status != "succeeded" || len(v.Artifacts) != 1 || v.Artifacts[0].SHA256 != digest {
+			t.Errorf("build = %+v, and the result has the checksum %s", v, digest)
+		}
+		if files, _ := os.ReadDir(filepath.Dir(result)); len(files) != 1 {
+			t.Errorf("results: %v", files)
+		}
+		w.paid(t, p.id, ours)
+		if code, body := ours.call(t, "GET", "/"+p.attempt+"/source", ""); code != 409 {
+			t.Errorf("the source after the end: %d %s", code, body)
+		}
+	}
+	if n := ours.begun(t); n != 2 {
+		t.Errorf("two builds ran in %d virtual machines", n)
+	}
+	if n := stranger.begun(t); n != 0 {
+		t.Errorf("a Mac that is not trusted began %d builds", n)
+	}
+	for _, p := range projects {
+		ours.nothingLeft(t, p.code, p.secret)
+		stranger.nothingLeft(t, p.code, p.secret)
+		for _, s := range w.services() {
+			s.nothingLeft(t, p.code, p.secret)
+		}
+	}
+}
+
+// foreignKey tries what the public interface has with the API key of somebody else.
+func foreignKey(t *testing.T, w *world, p *project) {
+	t.Helper()
+	for _, c := range []struct{ method, path string }{
+		{"GET", ""}, {"GET", "/logs"}, {"GET", "/source"}, {"PUT", "/source"}, {"GET", "/artifacts/App.ipa"}, {"DELETE", ""},
+	} {
+		if code, body := w.ask(t, w.foreignKey, c.method, "/"+p.id+c.path, ""); code != 404 && code != 405 || strings.Contains(body, p.id) {
+			t.Errorf("%s %s with a foreign API key: %d %s", c.method, c.path, code, body)
+		}
+		if code, body := w.ask(t, random(), c.method, "/"+p.id+c.path, ""); code != 401 && code != 405 {
+			t.Errorf("%s %s with an unknown API key: %d %s", c.method, c.path, code, body)
+		}
+	}
+	if code, body := w.ask(t, w.foreignKey, "GET", "", ""); code != 200 || strings.Contains(body, p.id) {
+		t.Errorf("the list with a foreign API key: %d %s", code, body)
+	}
+	if code, body := w.ask(t, w.apiKey, "GET", "", ""); code != 200 || !strings.Contains(body, p.id) {
+		t.Errorf("the list: %d %s", code, body)
+	}
+}
+
+// foreignMac tries what a Mac may do with the credential of another one.
+func foreignMac(t *testing.T, ours, stranger *mac, p *project) {
+	t.Helper()
+	for _, c := range []struct{ method, path, body string }{
+		{"GET", "/source", ""}, {"PUT", "/artifacts/App.ipa", "wrong"},
+		{"POST", "/logs", `{"stream":"stdout","text":"wrong"}`}, {"POST", "/status", `{"status":"failed"}`},
+	} {
+		if code, body := stranger.call(t, c.method, "/"+p.attempt+c.path, c.body); code != 403 {
+			t.Errorf("%s %s of another Mac: %d %s", c.method, c.path, code, body)
+		}
+		address := ours.w.api + "/v1/providers/" + ours.id + "/assigned-workloads/" + p.attempt + c.path
+		if code, body := call(t, ours.w.client, c.method, address, stranger.cred, c.body); code != 401 && code != 403 {
+			t.Errorf("%s %s in the name of another Mac: %d %s", c.method, c.path, code, body)
+		}
+	}
+}
+
+// paid checks that the customer pays the owner of this Mac for the build.
+func (w *world) paid(t *testing.T, build string, m *mac) {
+	t.Helper()
+	eventually(t, "the bill", func() bool { return len(w.billing.of(build)) != 0 })
+	for _, c := range w.billing.of(build) {
+		if c.CustomerWallet != w.customer.wallet || c.ProviderWallet != m.owner.wallet || c.ConsumedAtomic == 0 {
+			t.Errorf("bill = %+v, want one from %s to %s", c, w.customer.wallet, m.owner.wallet)
+		}
+	}
+}
+
+// nothingLeft checks that none of the texts is in the database of s or in what it
+// printed.
+func (s *service) nothingLeft(t *testing.T, texts ...string) {
+	t.Helper()
+	rows, err := s.db.Query(context.Background(),
+		`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tables []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		tables = append(tables, name)
+	}
+	for i, text := range texts {
+		if strings.Contains(s.out.String(), text) {
+			t.Errorf("%s printed text %d", s.name, i)
 		}
 		for _, table := range tables {
 			var n int
 			if err := s.db.QueryRow(context.Background(), `SELECT count(*) FROM "`+table+`" x
-				WHERE x::text LIKE '%' || $1 || '%' OR x::text LIKE '%' || encode(convert_to($1, 'UTF8'), 'hex') || '%'`, secret).Scan(&n); err != nil {
+				WHERE x::text LIKE '%' || $1 || '%' OR x::text LIKE '%' || encode(convert_to($1, 'UTF8'), 'hex') || '%'`, text).Scan(&n); err != nil {
 				t.Fatal(err)
 			}
 			if n != 0 {
-				t.Errorf("%s: the secret is in %d rows of %s", s.name, n, table)
+				t.Errorf("%s: text %d is in %d rows of %s", s.name, i, n, table)
 			}
 		}
 	}
-	if code, body := call(t, "GET", m.base+"/"+a.AttemptID+"/source", m.cred, ""); code != 409 {
-		t.Errorf("the source after the end: %d %s", code, body)
+}
+
+// A Mac loses its power in the middle of a build. When it is back it deletes the
+// virtual machine and gives the build back, and another Mac builds it.
+func macSwitchedOff(t *testing.T, w *world) {
+	first, second := w.mac(t, 1), w.mac(t, 1)
+	first.trust(t)
+	first.start(t)
+	dir, code := t.TempDir(), "private code "+random()
+	write(t, dir, "a", code)
+	r := w.tool(t, dir, nil, "--command", waits+"mkdir build; cp a build/App.ipa")
+	_, lost := first.vm(t, "a", code)
+	eventually(t, "the log", func() bool { return strings.Contains(r.log.String(), "begun\n") })
+	first.switchOff()
+	if vms := first.vms(t); len(vms) != 1 {
+		t.Fatalf("after the power cut: %v", vms)
 	}
-	w.trust(t, m, false)
+
+	second.trust(t)
+	second.start(t)
+	first.start(t)
+	vm, attempt := second.vm(t, "a", code)
+	if attempt == lost {
+		t.Error("the second Mac has the attempt of the first one")
+	}
+	first.nothingLeft(t, code)
+	write(t, vm, "go", "")
+	r.exits(t, 0)
+	if got, err := os.ReadFile(filepath.Join(dir, "iogrid-results", "App.ipa")); err != nil || string(got) != code {
+		t.Errorf("result = %q, %v", got, err)
+	}
+	if a, b := first.begun(t), second.begun(t); a != 1 || b != 1 {
+		t.Errorf("the build began %d times on the first Mac and %d times on the second", a, b)
+	}
+	w.paid(t, r.id(t), second)
+	second.nothingLeft(t, code)
+}
+
+func queueAndCancel(t *testing.T, w *world) {
+	m := w.mac(t, 1)
+	m.trust(t)
+	m.start(t)
+	dir, code := t.TempDir(), "private code "+random()
+	write(t, dir, "a", code)
+	first := w.tool(t, dir, nil, "--command", waits, "--no-results")
+	vm, _ := m.vm(t, "a", code)
+	eventually(t, "the log", func() bool { return strings.Contains(first.log.String(), "begun\n") })
+	second := w.tool(t, dir, nil, "--command", "echo done", "--no-results")
+	second.says(t, "waiting: it waits for a free Mac (place 1 in the queue)")
+	third := w.submit(t, `{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"make"}`)
+	if v := w.build(t, third); v.Status != "queued" || v.QueuePosition != 2 {
+		t.Fatalf("third build = %+v", v)
+	}
+	if code, body := w.ask(t, w.apiKey, "DELETE", "/"+third, ""); code != 202 {
+		t.Fatalf("cancel: %d %s", code, body)
+	}
+
+	// Ctrl-C ends the build on the Mac too, which then takes the next one.
+	id := first.id(t)
+	if err := first.cmd.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	first.exits(t, 130)
+	if v := w.build(t, id); v.Status != "cancelled" && !strings.HasPrefix(v.StatusNote, "cancel requested") {
+		t.Fatalf("first build = %+v", v)
+	}
+	eventually(t, "the end of the cancelled builds", func() bool {
+		return w.build(t, id).Status == "cancelled" && w.build(t, third).Status == "cancelled"
+	})
+	second.exits(t, 0)
+	if _, err := os.Stat(vm); !os.IsNotExist(err) {
+		t.Errorf("the virtual machine of the cancelled build is still there: %v", err)
+	}
+	if n := m.begun(t); n != 2 {
+		t.Errorf("%d builds began, want 2", n)
+	}
+	m.nothingLeft(t, code)
+}
+
+func givenBack(t *testing.T, w *world) {
+	broken, healthy := w.mac(t, 1), w.mac(t, 1)
+	write(t, broken.dir, "fail-run", "the disk is broken")
+	broken.trust(t)
+	broken.start(t)
+	dir, code := t.TempDir(), "private code "+random()
+	write(t, dir, "a", code)
+	r := w.tool(t, dir, nil, "--command", "mkdir build; cp a build/App.ipa")
+	id := r.id(t)
+	eventually(t, "the first Mac to give the build back", func() bool { return broken.begun(t) == 1 && w.build(t, id).Status == "queued" })
+	healthy.trust(t)
+	healthy.start(t)
+	r.exits(t, 0)
+	if a, b := broken.begun(t), healthy.begun(t); a != 1 || b != 1 {
+		t.Errorf("the build began %d times on the first Mac and %d times on the second", a, b)
+	}
+	w.paid(t, id, healthy)
+	broken.nothingLeft(t, code)
+	healthy.nothingLeft(t, code)
 }
 
 func failedCommand(t *testing.T, w *world) {
-	m := w.pair(t, "ours")
-	w.trust(t, m, true)
+	m := w.mac(t, 1)
+	m.trust(t)
 	m.start(t)
 	dir := t.TempDir()
 	write(t, dir, "a", "x")
@@ -176,138 +412,54 @@ func failedCommand(t *testing.T, w *world) {
 	if again.log.String() != r.log.String() {
 		t.Fatalf("the second time the log is %q", &again.log)
 	}
-	w.trust(t, m, false)
 }
 
 // A Mac whose program does not know the new fields gets what it got before, and no
-// build that needs more.
+// build that needs more. That program is not here any more, so the test asks itself.
 func oldProgram(t *testing.T, w *world) {
-	m := w.pair(t, "old")
-	w.trust(t, m, true)
-	m.query = ""
-	newer := w.submit(t, `{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"make","env_vars":{"A":"b"}}`)
-	plain := w.submit(t, `{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"make"}`)
+	m := w.mac(t, 1)
+	const plain = `"git_url":"https://example.com/app.git","git_ref":"main","build_command":"make"`
+	newer := w.submit(t, `{`+plain+`,"env_vars":{"A":"b"}}`)
+	older := w.submit(t, `{`+plain+`}`)
+	poll := func() (raw string, jobs []map[string]any) {
+		code, raw := m.call(t, "GET", "", "")
+		var answer struct{ Assignments []map[string]any }
+		if err := json.Unmarshal([]byte(raw), &answer); code != 200 || err != nil {
+			t.Fatalf("poll: %d %s", code, raw)
+		}
+		return raw, answer.Assignments
+	}
 	eventually(t, "the reason why it waits", func() bool {
-		_, _, _ = m.poll(context.Background())
+		poll()
 		return strings.Contains(w.build(t, newer).WaitingReason, "too old for this build")
 	})
-	jobs, _, err := m.poll(context.Background())
-	if err != nil || len(jobs) != 1 || jobs[0].RepoURL != "https://example.com/app.git" || jobs[0].GitRef != "main" || jobs[0].BuildCommand != "make" {
-		t.Fatalf("assignments = %+v, %v", jobs, err)
+	raw, jobs := poll()
+	if len(jobs) != 1 || jobs[0]["repo_url"] != "https://example.com/app.git" || jobs[0]["git_ref"] != "main" || jobs[0]["build_command"] != "make" {
+		t.Fatalf("poll = %s", raw)
 	}
-	for _, field := range []string{"protocol", "secrets", "artifact_paths", "source", "env"} {
-		if strings.Contains(jobs[0].raw, `"`+field+`"`) {
-			t.Errorf("an old program gets %q: %s", field, jobs[0].raw)
+	for _, field := range []string{"protocol", "secrets", "artifact_paths", "source", "env", "native_allowed"} {
+		if _, there := jobs[0][field]; there {
+			t.Errorf("an old program gets %q: %s", field, raw)
 		}
 	}
-	if code, err := m.post(context.Background(), jobs[0], "status", report{Status: "running"}); err != nil {
-		t.Fatal(code, err)
+	for _, status := range []string{"running", "succeeded"} {
+		if code, body := m.call(t, "POST", fmt.Sprintf("/%s/status", jobs[0]["attempt_id"]), `{"status":"`+status+`"}`); code != 200 {
+			t.Fatalf("%s: %d %s", status, code, body)
+		}
 	}
-	if code, err := m.post(context.Background(), jobs[0], "status", report{Status: "succeeded"}); err != nil {
-		t.Fatal(code, err)
-	}
-	if v := w.build(t, plain); v.Status != "succeeded" {
+	if v := w.build(t, older); v.Status != "succeeded" {
 		t.Fatalf("build = %+v", v)
 	}
-	if code, body := call(t, "DELETE", w.gateway.url()+"/v1/builds/"+newer, w.apiKey, ""); code != 202 {
+	if code, body := w.ask(t, w.apiKey, "DELETE", "/"+newer, ""); code != 202 {
 		t.Fatalf("cancel: %d %s", code, body)
 	}
-	w.trust(t, m, false)
-}
-
-// Every service is killed and comes back while a build runs. The customer, the Mac
-// and the log do not lose anything.
-func restart(t *testing.T, w *world) {
-	m := w.pair(t, "ours")
-	w.trust(t, m, true)
-	m.start(t)
-	dir := t.TempDir()
-	write(t, dir, "a", "x")
-	r := w.tool(t, dir, nil, "--command", `mkdir build; for i in $(seq 40); do echo "line $i"; sleep 0.2; done; echo app > build/App.ipa`)
-	eventually(t, "the first line", func() bool { return strings.Contains(r.log.String(), "line 1\n") })
-	w.gateway.kill()
-	time.Sleep(500 * time.Millisecond)
-	w.gateway.start(t, w.bin)
-	w.workloads.kill()
-	w.workloads.start(t, w.bin)
-	w.providers.kill()
-	w.providers.start(t, w.bin)
-	r.exits(t, 0)
-	var want strings.Builder
-	for i := range 40 {
-		fmt.Fprintf(&want, "line %d\n", i+1)
-	}
-	// A line is there twice if a service was killed between storing it and saying so.
-	if got := slices.Compact(strings.SplitAfter(r.log.String(), "\n")); strings.Join(got, "") != want.String() {
-		t.Fatalf("log = %q\ntool:\n%s", &r.log, &r.say)
-	}
-	if n := len(m.got()); n != 1 {
-		t.Fatalf("the build ran %d times", n)
-	}
-	w.trust(t, m, false)
-}
-
-func queueAndCancel(t *testing.T, w *world) {
-	m := w.pair(t, "ours")
-	w.trust(t, m, true)
-	m.start(t)
-	dir := t.TempDir()
-	write(t, dir, "a", "x")
-	first := w.tool(t, dir, nil, "--command", "echo begun; exec sleep 60", "--no-results")
-	eventually(t, "the first build", func() bool { return strings.Contains(first.log.String(), "begun") })
-	second := w.tool(t, dir, nil, "--command", "echo done", "--no-results")
-	second.says(t, "waiting: it waits for a free Mac (place 1 in the queue)")
-	third := w.submit(t, `{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"make"}`)
-	if v := w.build(t, third); v.Status != "queued" || v.QueuePosition != 2 {
-		t.Fatalf("third build = %+v", v)
-	}
-	if code, body := call(t, "DELETE", w.gateway.url()+"/v1/builds/"+third, w.apiKey, ""); code != 202 {
-		t.Fatalf("cancel: %d %s", code, body)
-	}
-
-	// Ctrl-C ends the build on the Mac too, which then takes the next one.
-	id := first.id(t)
-	if err := first.cmd.Process.Signal(syscall.SIGINT); err != nil {
-		t.Fatal(err)
-	}
-	first.exits(t, 130)
-	if v := w.build(t, id); v.Status != "cancelled" && !strings.HasPrefix(v.StatusNote, "cancel requested") {
-		t.Fatalf("first build = %+v", v)
-	}
-	if jobs, active, err := m.poll(context.Background()); err != nil || strings.Contains(fmt.Sprint(active), m.got()[0].AttemptID) {
-		t.Fatalf("the Mac still has the cancelled build: %v %v %v", jobs, active, err)
-	}
-	eventually(t, "the end of the cancelled builds", func() bool {
-		return w.build(t, id).Status == "cancelled" && w.build(t, third).Status == "cancelled"
-	})
-	second.exits(t, 0)
-	w.trust(t, m, false)
-}
-
-func givenBack(t *testing.T, w *world) {
-	broken, healthy := w.pair(t, "broken"), w.pair(t, "healthy")
-	broken.before = func(*assignment) error { return errors.New("the VM did not start") }
-	w.trust(t, broken, true)
-	broken.start(t)
-	dir := t.TempDir()
-	write(t, dir, "a", "x")
-	r := w.tool(t, dir, nil, "--command", "mkdir build; echo app > build/App.ipa")
-	eventually(t, "the first Mac", func() bool { return len(broken.got()) == 1 && w.build(t, r.id(t)).Status == "queued" })
-	w.trust(t, healthy, true)
-	healthy.start(t)
-	r.exits(t, 0)
-	if len(broken.got()) != 1 || len(healthy.got()) != 1 {
-		t.Fatalf("%d and %d attempts", len(broken.got()), len(healthy.got()))
-	}
-	w.trust(t, broken, false)
-	w.trust(t, healthy, false)
 }
 
 // The action fetches the tool from a release, checks it, and runs the build with
 // what the workflow gave it.
 func action(t *testing.T, w *world) {
-	m := w.pair(t, "ours")
-	w.trust(t, m, true)
+	m := w.mac(t, 1)
+	m.trust(t)
 	m.start(t)
 	release := httptest.NewServer(http.StripPrefix("/v9.9.9", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/iogrid-linux-amd64" {
@@ -330,7 +482,7 @@ func action(t *testing.T, w *world) {
 	}
 	bad := w.program(t, dir, append(env, "TOOL_SHA256="+strings.Repeat("0", 64)), "bash", script)
 	bad.exits(t, 125)
-	if len(m.got()) != 0 || !strings.Contains(bad.log.String()+bad.say.String(), "checksum") {
+	if m.begun(t) != 0 || !strings.Contains(bad.log.String()+bad.say.String(), "checksum") {
 		t.Fatalf("with a wrong checksum: %s %s", &bad.log, &bad.say)
 	}
 	r := w.program(t, dir, append(env, "TOOL_SHA256="+good), "bash", script)
@@ -342,11 +494,10 @@ func action(t *testing.T, w *world) {
 	if !strings.Contains(r.log.String(), "***\n") {
 		t.Fatalf("log = %q", &r.log)
 	}
-	w.trust(t, m, false)
 }
 
-// Files of the size that real projects have go through the services without being
-// held in their memory. LOAD_SOURCE_MB and LOAD_RESULT_MB set the sizes.
+// Files of the size that real projects have go through the services and iogridd
+// without being held in their memory. LOAD_SOURCE_MB and LOAD_RESULT_MB set the sizes.
 func largeFiles(t *testing.T, w *world) {
 	size := func(name string, def int) int {
 		if v := os.Getenv(name); v != "" {
@@ -359,8 +510,8 @@ func largeFiles(t *testing.T, w *world) {
 		return def
 	}
 	source, result := size("LOAD_SOURCE_MB", 200), size("LOAD_RESULT_MB", 100)
-	m := w.pair(t, "ours")
-	w.trust(t, m, true)
+	m := w.mac(t, 1)
+	m.trust(t)
 	m.start(t)
 	dir := t.TempDir()
 	f, err := os.Create(filepath.Join(dir, "assets.bin")) // random, so it does not get smaller
@@ -386,7 +537,7 @@ func largeFiles(t *testing.T, w *world) {
 			case <-stop:
 				return
 			case <-time.After(500 * time.Millisecond):
-				if code, body := call(t, "GET", w.gateway.url()+"/v1/builds", w.apiKey, ""); code != 200 {
+				if code, body := w.ask(t, w.apiKey, "GET", "", ""); code != 200 {
 					t.Errorf("list: %d %s", code, body)
 				}
 			}
@@ -401,12 +552,20 @@ func largeFiles(t *testing.T, w *world) {
 		t.Fatalf("a file changed on its way:\n%s", log)
 	}
 	t.Logf("%d MB source and %d MB result in %s", source, result, time.Since(began).Round(time.Second))
-	for _, s := range []*service{w.gateway, w.workloads} {
-		mb := s.peak(t)
-		t.Logf("%s: at most %d MB of memory", s.name, mb)
-		if mb > 400 { // the limit in infra/k8s is 512Mi
-			t.Errorf("%s took %d MB of memory", s.name, mb)
+	for _, p := range []struct {
+		name string
+		pid  int
+		most int // MB
+	}{
+		{"build-gateway", w.gateway.cmd.Process.Pid, 400}, // the limit in infra/k8s is 512Mi
+		{"workloads-svc", w.workloads.cmd.Process.Pid, 400},
+		{"iogridd", m.cmd.Process.Pid, 200},
+	} {
+		mb := peak(t, p.pid)
+		t.Logf("%s: at most %d MB of memory", p.name, mb)
+		if mb > p.most {
+			t.Errorf("%s took %d MB of memory", p.name, mb)
 		}
 	}
-	w.trust(t, m, false)
+	m.nothingLeft(t)
 }
