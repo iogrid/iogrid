@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - "admin/**"
+      - "scripts/test-web-from-files.mjs"
       - "infra/k8s/base/admin/**"
       - ".github/workflows/admin-ci.yml"
   pull_request:
     paths:
       - "admin/**"
+      - "scripts/test-web-from-files.mjs"
       - "infra/k8s/base/admin/**"
       - ".github/workflows/admin-ci.yml"
 
@@ -21,6 +23,19 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        # Same major version as infra/k8s/base/data/postgres.yaml.
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     defaults:
       run:
         working-directory: admin
@@ -57,6 +72,9 @@ jobs:
 
       - name: Unit tests
         run: pnpm test
+
+      - name: Start the built server with its secrets in files
+        run: node ../scripts/test-web-from-files.mjs admin
 
   docker:
     runs-on: ubuntu-latest

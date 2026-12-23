@@ -27,9 +27,11 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -40,6 +42,7 @@ const (
 
 func main() {
 	logger := log.Setup(serviceName)
+	settings.LoadOrExit(logger)
 	logger.Info("starting vpn-svc",
 		slog.String("version", serviceVersion),
 	)
@@ -161,7 +164,7 @@ func main() {
 		}
 		logger.Info("$GRID escrow enabled",
 			slog.String("mint", mint),
-			slog.String("solana_rpc", rpcURL))
+			slog.String("solana_rpc", settings.Host(rpcURL))) // the rest can hold an API key
 	} else {
 		logger.Warn("$GRID escrow DISABLED — set GRID_TOKEN_MINT_ADDRESS to enable",
 			slog.String("impact", "payment_authorization in session requests is ignored; /heartbeat returns 503"))
@@ -172,7 +175,7 @@ func main() {
 	// stream. NATS_URL empty → batcher disabled (dev/local mode), the
 	// service still serves traffic but providers don't earn.
 	if natsURL := os.Getenv("NATS_URL"); natsURL != "" {
-		nc, err := nats.Connect(natsURL,
+		nc, err := natsconn.Connect(natsURL,
 			nats.Name(serviceName),
 			nats.MaxReconnects(-1))
 		if err != nil {
@@ -194,7 +197,7 @@ func main() {
 				logger.Warn("earnings batcher exited", slog.String("error", err.Error()))
 			}
 		}()
-		logger.Info("earnings batcher started", slog.String("nats_url", natsURL))
+		logger.Info("earnings batcher started", slog.String("nats_url", nc.ConnectedUrlRedacted())) // natsURL may carry a password
 	} else {
 		logger.Warn("earnings batcher DISABLED — set NATS_URL to enable",
 			slog.String("impact", "providers earn nothing from VPN bytes"))

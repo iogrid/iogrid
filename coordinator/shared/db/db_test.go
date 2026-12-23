@@ -41,6 +41,60 @@ func TestMigrateUpFS_RejectsBadDSN(t *testing.T) {
 	}
 }
 
+// The driver's own message for the first address has both halves of the password
+// in it. The next ones are valid URLs in which the password has become the host
+// or the name of the database, and the driver would have that in the error of the
+// first connection. For the others it has the whole address without the password.
+func TestAddressErrorHasNoPassword(t *testing.T) {
+	for addr, want := range map[string]string{
+		"postgres://user:s3cr3t/s3cr3t%zz@localhost:5432/db":                     "not a valid URL",
+		"postgres://user:/s3cr3t@localhost:5432/db":                              "not a valid URL",
+		"postgresql://user:12/s3cr3t@localhost:5432/db":                          "not a valid URL",
+		"postgres://user:?s3cr3t@localhost:5432/db":                              "not a valid URL",
+		"postgres://user:#s3cr3t@localhost:5432/db":                              "not a valid URL",
+		"postgres://user:pa@s3cr3t/x@localhost:5432/db":                          "not a valid URL",
+		"postgres://user:pa@s3cr3t?x@localhost:5432/db":                          "not a valid URL",
+		"postgres://user:s3cr3t@localhost:5432/db?sslmode=verify-everything":     "sslmode is invalid",
+		"postgres://user:s3cr3t@localhost/db?sslmode=require&sslrootcert=/gone":  "unable to read CA file",
+		`host=localhost password='it\'s s3cr3t' user=u dbname=db sslmode=surely`: "sslmode is invalid",
+	} {
+		_, poolErr := NewPool(context.Background(), Config{URL: addr})
+		_, sqlErr := OpenSQL(addr)
+		for name, err := range map[string]error{
+			"NewPool": poolErr, "OpenSQL": sqlErr,
+			"MigrateUpFS": MigrateUpFS(context.Background(), addr, fstest.MapFS{}, "."),
+		} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: %v, want %q", name, err, want)
+			} else if strings.Contains(err.Error(), "s3cr3t") {
+				t.Errorf("%s has the password in its message", name)
+			}
+		}
+	}
+}
+
+func TestAddressesThatAreFine(t *testing.T) {
+	for _, addr := range []string{
+		"postgres://user:%2Fp%3F%23%40w@localhost:1/a%40b?application_name=x",
+		"postgres://user:p@w@localhost:1/db",
+		"postgres://localhost/db?user=u&password=p",
+		"host=localhost user=u password='a://b/c@d' dbname=db",
+	} {
+		pool, err := NewPool(context.Background(), Config{URL: addr})
+		if err != nil {
+			t.Errorf("NewPool %s: %v", addr, err)
+			continue
+		}
+		pool.Close()
+		handle, err := OpenSQL(addr)
+		if err != nil {
+			t.Errorf("OpenSQL %s: %v", addr, err)
+			continue
+		}
+		_ = handle.Close()
+	}
+}
+
 func TestMigrateUp_RejectsEmptyURL(t *testing.T) {
 	// The original dir-based helper must keep working too — it's still
 	// exported for any caller that ships migrations as a real directory.

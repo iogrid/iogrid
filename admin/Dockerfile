@@ -31,7 +31,9 @@ RUN addgroup -S iogrid && adduser -S iogrid -G iogrid
 COPY --from=build /app/public ./public
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
+# Takes the secrets from mounted files, before the app is loaded.
+COPY --from=build /app/settings-from-files.cjs ./
 
 USER iogrid
 EXPOSE 3000
-CMD ["node", "server.js"]
+CMD ["node", "-r", "./settings-from-files.cjs", "server.js"]

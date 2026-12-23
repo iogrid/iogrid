@@ -1,6 +1,7 @@
 name: coordinator-integration
 
-# Runs the coordinator's integration-tagged Go tests against a real Postgres.
+# Runs the coordinator's integration-tagged Go tests against a real Postgres and
+# a real Valkey.
 # coordinator-ci runs `go test ./...` without the tag, so the Postgres stores,
 # their migrations and their row locks are only tested here.
 #
@@ -29,7 +30,7 @@ concurrency:
 
 jobs:
   integration:
-    name: Go integration tests (Postgres)
+    name: Go integration tests (Postgres, Valkey)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -45,6 +46,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
+      valkey:
+        image: valkey/valkey:8.1
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
 
@@ -56,6 +66,7 @@ jobs:
           cache-dependency-path: |
             coordinator/shared/go.sum
             coordinator/services/*/go.sum
+            coordinator/tests/*/go.sum
 
       # The gate itself is tested first: a skipped test must fail the run.
       - name: Self-test the runner script

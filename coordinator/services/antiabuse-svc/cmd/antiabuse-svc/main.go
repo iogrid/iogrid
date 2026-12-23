@@ -16,7 +16,6 @@ import (
 	"os"
 
 	"github.com/go-chi/chi/v5"
-	_ "github.com/jackc/pgx/v5/stdlib" // registers "pgx" driver
 	"github.com/redis/go-redis/v9"
 
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/audit"
@@ -32,10 +31,12 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/ratelimit"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/registry"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/server"
+	shareddb "github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 )
 
 const (
@@ -45,6 +46,7 @@ const (
 
 func main() {
 	logger := log.Setup(serviceName)
+	settings.LoadOrExit(logger)
 	logger.Info("starting antiabuse-svc",
 		slog.String("version", serviceVersion),
 	)
@@ -93,8 +95,7 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (*handle
 	if cfg.RedisURL != "" {
 		opt, err := redis.ParseURL(cfg.RedisURL)
 		if err != nil {
-			logger.Warn("REDIS_URL parse failed; using in-memory rate limiter",
-				slog.String("error", err.Error()))
+			logger.Warn("REDIS_URL is not a valid address; using in-memory rate limiter")
 		} else {
 			rdb = redis.NewClient(opt)
 			addCleanup(func() { _ = rdb.Close() })
@@ -115,11 +116,10 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (*handle
 	}
 
 	// Optional Postgres mirror — only opened when DSN is set so the
-	// dev-mode boot stays zero-dependency. The pgx stdlib driver was
-	// linked at the top-level import.
+	// dev-mode boot stays zero-dependency.
 	var auditDB *sql.DB
 	if cfg.AuditPostgresDSN != "" {
-		db, err := sql.Open("pgx", cfg.AuditPostgresDSN)
+		db, err := shareddb.OpenSQL(cfg.AuditPostgresDSN)
 		if err != nil {
 			logger.Warn("AUDIT_POSTGRES_DSN open failed; skipping mirror",
 				slog.String("error", err.Error()))

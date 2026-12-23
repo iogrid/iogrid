@@ -39,6 +39,7 @@ import (
 	logpkg "github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 )
 
 const (
@@ -48,6 +49,7 @@ const (
 
 func main() {
 	logger := logpkg.Setup(serviceName)
+	settings.LoadOrExit(logger)
 	logger.Info("starting identity-svc", slog.String("version", serviceVersion))
 
 	cfg, err := config.Load()
@@ -90,7 +92,7 @@ func main() {
 	if cfg.RedisURL != "" {
 		opts, err := redis.ParseURL(cfg.RedisURL)
 		if err != nil {
-			logger.Warn("redis url parse failed; falling back to in-memory", slog.String("error", err.Error()))
+			logger.Warn("REDIS_URL is not a valid address; falling back to in-memory")
 		} else {
 			redisClient = redis.NewClient(opts)
 			pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)

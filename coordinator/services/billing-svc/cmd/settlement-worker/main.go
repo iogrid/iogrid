@@ -49,6 +49,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 )
 
 const (
@@ -58,6 +59,7 @@ const (
 
 func main() {
 	logger := log.Setup(serviceName)
+	settings.LoadOrExit(logger)
 	logger.Info("starting settlement-worker",
 		slog.String("version", serviceVersion))
 

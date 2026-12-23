@@ -25,6 +25,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
 // AuditStream is the JetStream stream name for legal-retention events.
@@ -102,7 +104,7 @@ func New(ctx context.Context, opts Options) *Emitter {
 		logger.Info("proxy audit/billing emitter using slog fallback (NATS_URL unset)")
 		return e
 	}
-	nc, err := nats.Connect(opts.NATSURL,
+	nc, err := natsconn.Connect(opts.NATSURL,
 		nats.Name("iogrid-proxy-gateway"),
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(2*time.Second),

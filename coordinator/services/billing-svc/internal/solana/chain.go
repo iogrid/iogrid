@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -26,6 +28,8 @@ import (
 	"github.com/blocto/solana-go-sdk/rpc"
 	"github.com/blocto/solana-go-sdk/types"
 	"github.com/mr-tron/base58"
+
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 )
 
 // Token-2022 program id — the post-TGE $GRID mint will live under this
@@ -60,7 +64,7 @@ func newChainClient(rpcURL string, logger *slog.Logger) *chainClient {
 		logger = slog.Default()
 	}
 	return &chainClient{
-		rpc:               client.NewClient(rpcURL),
+		rpc:               newRPC(rpcURL),
 		logger:            logger,
 		maxSubmitAttempts: 3,
 		sendTimeout:       8 * time.Second,
@@ -68,6 +72,34 @@ func newChainClient(rpcURL string, logger *slog.Logger) *chainClient {
 		confirmPoll:       1 * time.Second,
 		commitment:        rpc.CommitmentConfirmed,
 	}
+}
+
+// newRPC returns the library's client for the RPC at address. The library puts
+// its address into its errors, and ours can have an API key in it. Those errors
+// are stored with a payout, sent as alerts and passed on to customers, so the
+// library is given only the host, and rpcAddress sends the calls to the address.
+func newRPC(address string) *client.Client {
+	return client.New(
+		rpc.WithEndpoint("http://"+settings.Host(address)),
+		rpc.WithHTTPClient(&http.Client{Transport: rpcAddress(address)}),
+	)
+}
+
+type rpcAddress string
+
+func (a rpcAddress) RoundTrip(r *http.Request) (*http.Response, error) {
+	u, err := url.Parse(string(a))
+	if err != nil || settings.Host(string(a)) == "" {
+		return nil, errors.New("SOLANA_RPC_URL is not a valid address")
+	}
+	r = r.Clone(r.Context())
+	r.URL, r.Host = u, ""
+	resp, err := http.DefaultClient.Do(r)
+	var withAddress *url.Error
+	if errors.As(err, &withAddress) {
+		err = withAddress.Err
+	}
+	return resp, err
 }
 
 // LatestBlockhash returns the most recent blockhash at `confirmed` commitment

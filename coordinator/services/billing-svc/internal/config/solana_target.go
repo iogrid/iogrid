@@ -3,7 +3,8 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"net/url"
+
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 )
 
 // SolanaTarget identifies the chain and token a process uses for $GRID.
@@ -25,12 +26,9 @@ func (c *Config) SolanaTarget() SolanaTarget {
 	if !c.SolanaEnabled() {
 		return SolanaTarget{}
 	}
-	t := SolanaTarget{Mint: c.GRIDTokenMint}
+	t := SolanaTarget{RPCHost: settings.Host(c.SolanaRPCURL), Mint: c.GRIDTokenMint}
 	sum := sha256.Sum256([]byte(c.SolanaRPCURL))
 	t.RPCFingerprint = hex.EncodeToString(sum[:])
-	if u, err := url.Parse(c.SolanaRPCURL); err == nil {
-		t.RPCHost = u.Host
-	}
 	return t
 }
 

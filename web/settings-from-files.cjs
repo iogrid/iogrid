@@ -1,0 +1,76 @@
+// Lets web and admin take their secrets from mounted files instead of
+// environment variables: X_FILE for every setting X in `names`, and
+// DATABASE_BINDING_DIR (docs/RUNBOOKS.md §5, "Secrets as files").
+//
+// The image starts the server with `node -r ./settings-from-files.cjs`, so this
+// runs before the first module of the app, also before those that read
+// process.env while they are loaded.
+//
+// web/ and admin/ have the same copy, because each image is built from its own
+// folder; a test compares the two.
+"use strict";
+
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+const names = [
+  "AUTH_SECRET",
+  "DATABASE_URL",
+  "EMAIL_SERVER_HOST",
+  "EMAIL_SERVER_PASSWORD",
+  "EMAIL_SERVER_PORT",
+  "EMAIL_SERVER_USER",
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "IOGRID_SERVICE_TOKEN",
+  "NEXTAUTH_SECRET",
+];
+
+// The content of a file without its last newline. A message names the setting,
+// never the path: whoever swaps X and X_FILE has the secret there.
+function read(setting, path) {
+  let value;
+  try {
+    value = readFileSync(path, "utf8").replace(/\n$/, "");
+  } catch (err) {
+    throw new Error(`${setting}: the file cannot be read: ${err.code}`);
+  }
+  if (value === "") throw new Error(`${setting}: the file is empty`);
+  return value;
+}
+
+function bothSet(a, b) {
+  return new Error(`${a} and ${b} are both set: remove one of them`);
+}
+
+function load(env) {
+  const dir = env.DATABASE_BINDING_DIR;
+  if (dir) {
+    for (const other of ["DATABASE_URL", "DATABASE_URL_FILE"]) {
+      if (env[other]) throw bothSet(other, "DATABASE_BINDING_DIR");
+    }
+    // Only checked here. src/db/client.ts reads them, for every new connection.
+    const part = (name) => read(`DATABASE_BINDING_DIR, file ${name}`, join(dir, name));
+    ["host", "port", "database", "username", "password"].forEach(part);
+    if (part("sslmode").startsWith("verify-")) part("ca.crt");
+  }
+  for (const name of names) {
+    const path = env[`${name}_FILE`];
+    if (!path) continue;
+    if (env[name]) throw bothSet(name, `${name}_FILE`);
+    const value = read(`${name}_FILE`, path);
+    if (value.includes("\0")) throw new Error(`${name}_FILE: the value cannot be used`);
+    env[name] = value;
+    // A worker thread runs this file again, in the environment made here.
+    delete env[`${name}_FILE`];
+  }
+}
+
+try {
+  load(process.env);
+} catch (err) {
+  console.error(`refusing to start: ${err.message}`);
+  process.exit(1);
+}
+
+module.exports = { names };

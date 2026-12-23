@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # go-integration.sh — run the coordinator's integration-tagged Go tests against
-# a real Postgres, and FAIL when one of them is skipped.
+# a real Postgres and Valkey, and FAIL when one of them is skipped.
 #
 # The tests call t.Skip when they cannot reach their database, so a plain
 # `go test -tags=integration` is green even when nothing was tested.
@@ -8,7 +8,8 @@
 # Usage: scripts/go-integration.sh
 #   needs go, jq, psql, Docker (some suites start their own Postgres container)
 #   and a THROWAWAY Postgres server; PGHOST, PGPORT, PGUSER and PGPASSWORD
-#   default to localhost, 5432, postgres and postgres.
+#   default to localhost, 5432, postgres and postgres. And a throwaway Valkey
+#   (or Redis) without a password; REDIS_URL defaults to localhost:6379.
 #
 # Every package under coordinator/ with a "//go:build integration" test file is
 # found and run, so a new one gates by default. Each gets its own empty
@@ -25,6 +26,7 @@ COORDINATOR="${COORDINATOR_DIR:-"$HERE/../coordinator"}"
 NOT_GATED="${NOT_GATED:-"$HERE/go-integration-not-gated.txt"}"
 export PGHOST="${PGHOST:-localhost}" PGPORT="${PGPORT:-5432}"
 export PGUSER="${PGUSER:-postgres}" PGPASSWORD="${PGPASSWORD:-postgres}"
+export REDIS_URL="${REDIS_URL:-redis://localhost:6379/0}"
 # Each module with its own go.mod, as in the services' Dockerfiles.
 export GOWORK=off
 

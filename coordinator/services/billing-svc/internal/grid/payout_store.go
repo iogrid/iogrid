@@ -54,7 +54,13 @@ type payoutSession struct{ conn *pgx.Conn }
 func (p *PostgresStore) lockPayouts(ctx context.Context) (*payoutSession, error) {
 	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
 	defer cancel()
-	conn, err := pgx.ConnectConfig(ctx, p.pool.Config().ConnConfig)
+	cfg := p.pool.Config()
+	if cfg.BeforeConnect != nil { // the password may have changed since the start
+		if err := cfg.BeforeConnect(ctx, cfg.ConnConfig); err != nil {
+			return nil, fmt.Errorf("connect for the payout lock: %w", err)
+		}
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
 	if err != nil {
 		return nil, fmt.Errorf("connect for the payout lock: %w", err)
 	}

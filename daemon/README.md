@@ -61,7 +61,7 @@ cargo run -p iogrid-core --bin iogridd
 | `aarch64-unknown-linux-gnu`   | `ubuntu-latest` | `iogridd-aarch64-unknown-linux-gnu` (cross via `aarch64-linux-gnu-gcc`) |
 | `x86_64-pc-windows-msvc`      | `windows-latest`| `iogridd-x86_64-pc-windows-msvc.exe` |
 
-The full matrix runs in `.github/workflows/daemon-ci.yml` on every push or pull request that touches `daemon/`.
+The full matrix runs in `.github/workflows/daemon-ci.yml` on every pull request and every push to `main` that touches `daemon/`, and on every `v*` tag.
 
 ## Feature flags
 

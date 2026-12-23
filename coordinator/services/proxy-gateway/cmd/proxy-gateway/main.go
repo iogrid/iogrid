@@ -49,6 +49,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -59,6 +60,7 @@ const (
 
 func main() {
 	logger := log.Setup(serviceName)
+	settings.LoadOrExit(logger)
 	logger.Info("starting proxy-gateway",
 		slog.String("version", serviceVersion),
 	)
@@ -141,8 +143,7 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (*proxy.
 	if cfg.RedisURL != "" {
 		opt, err := redis.ParseURL(cfg.RedisURL)
 		if err != nil {
-			logger.Warn("REDIS_URL parse failed; falling back to in-memory sessions",
-				slog.String("error", err.Error()))
+			logger.Warn("REDIS_URL is not a valid address; falling back to in-memory sessions")
 			sessStore = sessions.NewMemory(cfg.SessionTTL)
 		} else {
 			rdb := redis.NewClient(opt)

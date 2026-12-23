@@ -14,6 +14,8 @@ coordinator/
 │   ├── log/           — slog/JSON setup
 │   ├── otel/          — OpenTelemetry SDK init (OTLP/gRPC)
 │   ├── db/            — pgx pool + goose migration runner
+│   ├── settings/      — secrets from mounted files; first call of every main
+│   ├── natsconn/      — NATS connection, with a credentials file when there is one
 │   └── server/        — chi router + otelhttp + Prometheus + graceful shutdown
 ├── services/                            # one Go module per bounded context
 │   ├── identity-svc/        Magic-link + Google OAuth (hidden until configured), JWT issuance
@@ -54,6 +56,8 @@ services/<svc>/
 `main.go` boots:
 
 1. `log.Setup(serviceName)` — slog JSON logger to stdout.
+   `settings.LoadOrExit(logger)` — secrets from mounted files, before anything
+   reads a setting.
 2. `otel.Setup(ctx, ...)` — OpenTelemetry SDK with OTLP/gRPC exporter (no-op
    when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset).
 3. `health.New().MarkReady()` — readiness latch.
@@ -70,6 +74,9 @@ services/<svc>/
 | `DEPLOY_ENV` | `dev` | populated into the OTel resource as `deployment.environment` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | when set, traces are exported via OTLP/gRPC |
 | `DATABASE_URL` | unset | libpq-style connection string consumed by `shared/db` |
+
+Every secret can also come from a file (`X_FILE`, `DATABASE_BINDING_DIR`,
+`REDIS_PASSWORD_FILE`, `NATS_CREDENTIALS_FILE`): [`docs/RUNBOOKS.md` §5](../docs/RUNBOOKS.md#secrets-as-files).
 
 ## Building locally
 

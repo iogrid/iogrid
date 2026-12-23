@@ -1,0 +1,777 @@
+//go:build integration
+
+// Package startup runs the real binary of every coordinator service with all
+// of its secrets in files, against a real Postgres, Valkey and NATS that refuse
+// a login without the right one.
+//
+// Run it with scripts/go-integration.sh. It changes the settings of the Postgres
+// and the Valkey it gets, and changes them back at the end.
+package startup
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/iogrid/iogrid/coordinator/shared/db"
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
+)
+
+const services = "../../services"
+
+// world is what the services connect to.
+type world struct {
+	pg     *postgres
+	valkey *valkey
+	nats   *broker
+	bin    string
+}
+
+// service is one binary and what it needs to start.
+type service struct {
+	name, dir string            // services/<dir>/cmd/<name>; dir defaults to name
+	database  bool              // DATABASE_BINDING_DIR
+	table     string            // a table that exists when the migrations have run
+	valkeyDB  int               // REDIS_URL with this database number, and REDIS_PASSWORD_FILE
+	nats      bool              // NATS_URL and NATS_CREDENTIALS_FILE
+	secrets   []string          // each as <name>_FILE
+	env       map[string]string // what is no secret
+	healthEnv string            // the setting of the address with /readyz; default LISTEN_ADDR
+	prepare   func(t *testing.T, r *run)
+	check     func(t *testing.T, r *run)
+}
+
+// run is a service while it runs.
+type run struct {
+	w      *world
+	env    map[string]string
+	health string
+	value  map[string]string // the secrets by name
+	marks  map[string]string // what must not be in the output
+	db     *login
+	creds  string // content of the NATS credentials file
+	user   string // the NATS user in it
+	cmd    *exec.Cmd
+	out    output
+	exited chan error
+}
+
+type output struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (o *output) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.b.Write(p)
+}
+
+func (o *output) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.b.String()
+}
+
+func table(tmp string) []service {
+	const token = "IOGRID_SERVICE_TOKEN"
+	solana := map[string]string{
+		"SOLANA_HOT_WALLET_KEYPAIR_PATH": keypair(tmp),
+		"GRID_TOKEN_MINT_ADDRESS":        "So11111111111111111111111111111111111111112",
+	}
+	return []service{
+		{
+			name: "identity-svc", database: true, table: "goose_db_version", valkeyDB: 1,
+			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "GOOGLE_CLIENT_SECRET", "SMTP_PASSWORD", "SMTP_USERNAME"},
+			// It asks accounts.google.com for its addresses at every start.
+			env: map[string]string{"GOOGLE_CLIENT_ID": "test", "JWT_KEYPAIR_AUTOGEN": "true", "JWT_AUTOGEN_DIR": filepath.Join(tmp, "jwt")},
+			check: func(t *testing.T, r *run) {
+				path := "/internal/v1/users/11111111-1111-4111-8111-111111111111/wallet"
+				r.guarded(t, "GET", path, "X-Internal-Token", r.value["IDENTITY_INTERNAL_TOKEN"], "")
+			},
+		},
+		{
+			name: "providers-svc", database: true, table: "goose_db_version", nats: true, secrets: []string{token},
+			// It reads a stream that another service creates.
+			prepare: func(t *testing.T, r *run) { r.createStream(t, "AUDIT", "iogrid.audit.proxy.>") },
+			check: func(t *testing.T, r *run) {
+				r.guarded(t, "POST", "/iogrid.providers.v1.ProviderRegistrationService/ListProviders",
+					"Authorization", "Bearer "+r.value[token], "{}")
+			},
+		},
+		{
+			name: "workloads-svc", database: true, table: "goose_db_version",
+			secrets: []string{token, "BUILD_GATEWAY_DISPATCH_TOKEN"},
+			env:     map[string]string{"FORWARDER_LISTEN_ADDR": "127.0.0.1:0"},
+			check: func(t *testing.T, r *run) {
+				r.guarded(t, "POST", "/iogrid.workloads.v1.WorkloadSubmissionService/ListWorkloads",
+					"Authorization", "Bearer "+r.value[token], "{}")
+			},
+		},
+		{
+			name: "vpn-svc", database: true, table: "goose_db_version", nats: true,
+			secrets: []string{token, "SOLANA_RPC_URL"},
+			env:     map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": solana["GRID_TOKEN_MINT_ADDRESS"]},
+		},
+		{
+			name: "billing-svc", database: true, table: "goose_db_version", nats: true,
+			secrets: []string{"STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
+				"CASH_WEBHOOK_SECRET", "SOLANA_RPC_URL"},
+			env: with(solana, "OFFRAMP_PROVIDERS", "moonpay,sociable-cash"),
+		},
+		{
+			// It pays out only on the chain that billing-svc has recorded.
+			name: "settlement-worker", dir: "billing-svc", database: true, table: "goose_db_version",
+			secrets: []string{"SOLANA_RPC_URL"},
+			env:     solana,
+			prepare: func(t *testing.T, r *run) {
+				billing := &run{w: r.w, env: with(r.env, "LISTEN_ADDR", freeAddr(t))}
+				billing.health = billing.env["LISTEN_ADDR"]
+				billing.start(t, "billing-svc")
+				billing.ready(t)
+				billing.stop(t)
+			},
+		},
+		{
+			name: "antiabuse-svc", database: true, table: "antiabuse_audit", valkeyDB: 2, nats: true,
+			secrets: []string{"PHISHTANK_API_KEY", "GSB_API_KEY", "PHOTODNA_API_KEY"},
+			check: func(t *testing.T, r *run) {
+				// The rate limiter counts in Valkey. The reputation services are not
+				// asked before the verdict of a blocked host, and are not there anyway.
+				r.call(t, "POST", "/iogrid.antiabuse.v1.AbuseFilterService/CheckUrl", "", "",
+					`{"context":{"workspaceId":{"value":"w"}},"url":"https://example.com/"}`)
+			},
+		},
+		{
+			name: "build-gateway", database: true, table: "build_gateway_builds", nats: true,
+			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "BUILD_GATEWAY_DISPATCH_TOKEN",
+				"BUILD_GATEWAY_STATIC_API_KEY", "BUILD_GATEWAY_STATIC_API_KEYS"},
+			check: func(t *testing.T, r *run) {
+				r.guarded(t, "GET", "/v1/builds", "Authorization", "Bearer "+r.value["BUILD_GATEWAY_STATIC_API_KEY"], "")
+				r.guarded(t, "POST", "/internal/v1/builds/none/heartbeat", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"], "{}")
+			},
+		},
+		{
+			name: "gateway-bff", secrets: []string{token, "TRANSPARENCY_PUBLISH_TOKEN"},
+			check: func(t *testing.T, r *run) {
+				for _, s := range []string{token, "TRANSPARENCY_PUBLISH_TOKEN"} {
+					r.guarded(t, "POST", "/api/v1/transparency/publish", "Authorization", "Bearer "+r.value[s], `{"year":2026,"quarter":4}`)
+				}
+			},
+		},
+		{
+			name: "proxy-gateway", valkeyDB: 3, nats: true, healthEnv: "HEALTH_ADDR",
+			secrets: []string{token, "DEV_API_KEYS"},
+			check: func(t *testing.T, r *run) {
+				// A connection to a closed port ends after the sticky session was
+				// looked up in Valkey.
+				key, _, _ := strings.Cut(r.value["DEV_API_KEYS"], "=")
+				for with, want := range map[string]string{"wrong": "407", key: "403"} {
+					if got := connect(t, r.env["LISTEN_ADDR"], with); got != want {
+						t.Errorf("CONNECT answered %s, want %s", got, want)
+					}
+				}
+			},
+		},
+		{
+			name: "telemetry-svc", database: true, table: "goose_db_version",
+			secrets: []string{"ADMIN_TOKEN", "MIMIR_BASIC_AUTH", "LOKI_BASIC_AUTH"},
+			env: map[string]string{
+				"COLLECTOR_CONFIG_PATH": filepath.Join(tmp, "otelcol.yaml"), "SLO_DIR": services + "/telemetry-svc/slo",
+				"MIMIR_URL": "http://mimir.invalid", "LOKI_URL": "http://loki.invalid",
+			},
+			check: func(t *testing.T, r *run) {
+				r.guarded(t, "POST", "/status/incidents", "Authorization", "Bearer "+r.value["ADMIN_TOKEN"], "{}")
+			},
+		},
+		{
+			name: "vpn-gateway", // reads no secret
+		},
+	}
+}
+
+func with(m map[string]string, name, value string) map[string]string {
+	out := map[string]string{name: value}
+	for k, v := range m {
+		if k != name {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	w := &world{bin: t.TempDir()}
+	mains, err := filepath.Glob(services + "/*/cmd/*/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range mains {
+		cmd := filepath.Dir(m)
+		build := exec.Command("go", "build", "-o", filepath.Join(w.bin, filepath.Base(cmd)), ".")
+		build.Dir, build.Env = cmd, append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", cmd, err, out)
+		}
+	}
+	w.pg, w.valkey, w.nats = startPostgres(t), startValkey(t), startNATS(t)
+	return w
+}
+
+// newRun writes the files of a service and returns its environment, in which
+// no secret is.
+func newRun(t *testing.T, w *world, s service) *run {
+	t.Helper()
+	dir := t.TempDir()
+	r := &run{w: w, env: map[string]string{"LOG_LEVEL": "debug"}, value: map[string]string{}, marks: map[string]string{}}
+	for k, v := range s.env {
+		r.env[k] = v
+	}
+	healthEnv := s.healthEnv
+	if healthEnv == "" {
+		healthEnv = "LISTEN_ADDR"
+	}
+	for _, k := range []string{"LISTEN_ADDR", healthEnv} {
+		r.env[k] = freeAddr(t)
+	}
+	r.health = r.env[healthEnv]
+	for _, name := range s.secrets {
+		value, mark := newSecret("s3cr3t-", "")
+		switch name {
+		case "BUILD_GATEWAY_STATIC_API_KEYS", "DEV_API_KEYS":
+			value += "=workspace"
+		case "MIMIR_BASIC_AUTH", "LOKI_BASIC_AUTH":
+			value = "user:" + value
+		case "SOLANA_RPC_URL":
+			value = "http://" + freeAddr(t) + "/?api-key=" + value // nobody is there
+		}
+		r.value[name] = value
+		if name != "SMTP_USERNAME" { // no secret, only kept with one
+			r.marks[name] = mark
+		}
+		r.env[name+"_FILE"] = writeFile(t, dir, name, value+"\n")
+	}
+	if s.database {
+		r.db = w.pg.newDatabase(t, s.name)
+		r.env["DATABASE_BINDING_DIR"], r.marks["the database password"] = r.db.dir, r.db.mark
+	}
+	if s.valkeyDB > 0 {
+		r.env["REDIS_URL"], r.env["REDIS_PASSWORD_FILE"] = withDatabase(w.valkey.addr, s.valkeyDB), w.valkey.passwordFile
+		r.marks["the Valkey password"] = w.valkey.mark
+	}
+	if s.nats {
+		_, account := w.nats.newAccount(t, true)
+		var seed string
+		r.creds, r.user, seed = newUser(t, account, 0)
+		r.env["NATS_URL"], r.marks["the NATS seed"] = w.nats.srv.ClientURL(), seed
+		r.env["NATS_CREDENTIALS_FILE"] = writeFile(t, dir, "nats.creds", r.creds)
+	}
+	return r
+}
+
+func (r *run) start(t *testing.T, binary string, args ...string) {
+	t.Helper()
+	r.cmd = exec.Command(filepath.Join(r.w.bin, binary), args...)
+	r.cmd.Stdout, r.cmd.Stderr = &r.out, &r.out
+	r.cmd.Env = []string{}
+	for k, v := range r.env {
+		r.cmd.Env = append(r.cmd.Env, k+"="+v)
+	}
+	if err := r.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r.exited = make(chan error, 1)
+	go func(c *exec.Cmd, exited chan<- error) { exited <- c.Wait() }(r.cmd, r.exited)
+	t.Cleanup(func() { _ = r.cmd.Process.Kill() })
+}
+
+// ready waits for /readyz, which asks the database of the services that have one.
+func (r *run) ready(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		select {
+		case err := <-r.exited:
+			t.Fatalf("it ended (%v):\n%s", err, &r.out)
+		default:
+		}
+		resp, err := http.Get("http://" + r.health + "/readyz")
+		if err != nil {
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return
+		}
+	}
+	t.Fatalf("not ready after 60 s:\n%s", &r.out)
+}
+
+func (r *run) stop(t *testing.T) {
+	t.Helper()
+	_ = r.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case err := <-r.exited:
+		if err != nil {
+			t.Errorf("it ended with %v:\n%s", err, &r.out)
+		}
+	case <-time.After(40 * time.Second):
+		t.Error("it did not stop")
+	}
+}
+
+// silent checks that no secret is in what the service printed or answered.
+func (r *run) silent(t *testing.T) {
+	t.Helper()
+	out := r.out.String()
+	if len(out) == 0 {
+		t.Error("it printed nothing at all, so this proves nothing")
+	}
+	for name, mark := range r.marks {
+		if i := strings.Index(out, mark); i >= 0 {
+			line := out[strings.LastIndexByte(out[:i], '\n')+1:]
+			line, _, _ = strings.Cut(line, "\n")
+			t.Errorf("%s is in the output: %s", name, strings.ReplaceAll(line, mark, "<HERE>"))
+		}
+	}
+}
+
+func (r *run) call(t *testing.T, method, path, header, value, body string) int {
+	t.Helper()
+	req, err := http.NewRequest(method, "http://"+r.health+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if header != "" {
+		req.Header.Set(header, value)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(&r.out, resp.Body) // silent looks at the answers, too
+	return resp.StatusCode
+}
+
+// guarded checks that a call is let in with the secret from the file, and not
+// with another one.
+func (r *run) guarded(t *testing.T, method, path, header, secret, body string) {
+	t.Helper()
+	refused := func(code int) bool { return code == 401 || code == 403 || code == 503 }
+	if code := r.call(t, method, path, header, secret, body); refused(code) {
+		t.Errorf("%s %s with the secret of the file: %d", method, path, code)
+	}
+	if code := r.call(t, method, path, header, strings.TrimSuffix(secret, secret[len(secret)-1:])+"_", body); !refused(code) {
+		t.Errorf("%s %s with a wrong secret: %d", method, path, code)
+	}
+}
+
+func (r *run) createStream(t *testing.T, name, subject string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	login := nats.UserCredentials(r.env["NATS_CREDENTIALS_FILE"])
+	if r.user == "product" {
+		b, err := os.ReadFile(r.env["NATS_CREDENTIALS_FILE"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		login = nats.UserInfo(r.user, string(b))
+	}
+	nc, err := nats.Connect(strings.Replace(r.env["NATS_URL"], "product@", "", 1), login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err == nil {
+		_, err = js.CreateStream(ctx, jetstream.StreamConfig{Name: name, Subjects: []string{subject}})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// connect asks the proxy for a connection and returns the status of its answer.
+func connect(t *testing.T, addr, key string) string {
+	t.Helper()
+	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	login := base64.StdEncoding.EncodeToString([]byte("user:" + key))
+	fmt.Fprintf(c, "CONNECT example.com:25 HTTP/1.1\r\nHost: example.com:25\r\nProxy-Authorization: Basic %s\r\n\r\n", login)
+	answer, _ := io.ReadAll(c)
+	_, rest, _ := strings.Cut(string(answer), " ")
+	status, _, _ := strings.Cut(rest, " ")
+	return status
+}
+
+func keypair(dir string) string {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	numbers := make([]int, len(key))
+	for i, b := range key {
+		numbers[i] = int(b)
+	}
+	b, err := json.Marshal(numbers)
+	if err != nil {
+		panic(err)
+	}
+	path := filepath.Join(dir, "keypair.json")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		panic(err)
+	}
+	return path
+}
+
+func TestStartFromFiles(t *testing.T) {
+	w := newWorld(t)
+	tested := map[string]bool{"transparency-report": true}
+	for _, s := range table(t.TempDir()) {
+		tested[s.name] = true
+		t.Run(s.name, func(t *testing.T) {
+			r := newRun(t, w, s)
+			if s.prepare != nil {
+				s.prepare(t, r)
+			}
+			r.start(t, s.name)
+			r.ready(t)
+			if s.check != nil {
+				s.check(t, r)
+			}
+			if s.database {
+				eventually(t, "its connection to Postgres", func() bool { return w.pg.connections(t, r.db) > 0 })
+				r.hasTable(t, s.table)
+			}
+			if s.valkeyDB > 0 {
+				eventually(t, "its connection to Valkey", func() bool { return w.valkey.connected(t, s.valkeyDB) })
+			}
+			if s.nats {
+				eventually(t, "its connection to NATS", func() bool { return w.nats.connected(t, r.user) })
+			}
+			r.stop(t)
+			if strings.Contains(r.out.String(), "IOGRID_SERVICE_TOKEN is not set") && r.value["IOGRID_SERVICE_TOKEN"] != "" {
+				t.Error("it says that it has no service token")
+			}
+			r.silent(t)
+		})
+		if s.nats {
+			t.Run(s.name+" with a NATS password", func(t *testing.T) {
+				b, passwordFile, mark := startPasswordNATS(t)
+				r := newRun(t, w, s)
+				r.user, r.marks["the NATS password"] = "product", mark
+				r.env["NATS_URL"] = strings.Replace(b.srv.ClientURL(), "nats://", "nats://product@", 1)
+				r.env["NATS_CREDENTIALS_FILE"] = passwordFile
+				if s.prepare != nil {
+					s.prepare(t, r)
+				}
+				r.start(t, s.name)
+				r.ready(t)
+				eventually(t, "its connection to NATS", func() bool { return b.connected(t, r.user) })
+				r.stop(t)
+				r.silent(t)
+			})
+		}
+		t.Run(s.name+" set twice", func(t *testing.T) { setTwice(t, w, s.name) })
+		if s.database {
+			t.Run(s.name+" with a wrong password", func(t *testing.T) {
+				r := newRun(t, w, s)
+				password, mark := nasty()
+				writeFile(t, r.db.dir, "password", password)
+				r.marks["the wrong password"] = mark
+				r.start(t, s.name)
+				eventually(t, "the refusal of the login", func() bool {
+					return regexp.MustCompile("password authentication failed").MatchString(r.out.String())
+				})
+				_ = r.cmd.Process.Kill()
+				r.silent(t)
+			})
+		}
+	}
+	t.Run("transparency-report", func(t *testing.T) { transparencyReport(t, w) })
+	t.Run("transparency-report set twice", func(t *testing.T) { setTwice(t, w, "transparency-report") })
+
+	built, err := os.ReadDir(w.bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range built {
+		if !tested[b.Name()] {
+			t.Errorf("no test starts %s from files", b.Name())
+		}
+	}
+}
+
+func (r *run) hasTable(t *testing.T, name string) {
+	t.Helper()
+	cfg := r.w.pg.admin.Config().Copy()
+	cfg.Database = r.db.database
+	ctx := context.Background()
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	var owner string
+	if err := conn.QueryRow(ctx, "SELECT tableowner FROM pg_tables WHERE tablename = $1", name).Scan(&owner); err != nil {
+		t.Errorf("table %s: %v", name, err)
+	} else if owner != r.db.role {
+		t.Errorf("table %s belongs to %s, not to %s", name, owner, r.db.role)
+	}
+}
+
+// setTwice starts a service with a plain variable beside its file.
+func setTwice(t *testing.T, w *world, name string) {
+	value, mark := newSecret("s3cr3t-", "")
+	r := &run{w: w, marks: map[string]string{"the plain value": mark}, env: map[string]string{
+		"IOGRID_SERVICE_TOKEN":      value,
+		"IOGRID_SERVICE_TOKEN_FILE": writeFile(t, t.TempDir(), "token", value),
+	}}
+	r.start(t, name)
+	select {
+	case err := <-r.exited:
+		if err == nil {
+			t.Error("it ended without an error")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("it started:\n%s", &r.out)
+	}
+	if !strings.Contains(r.out.String(), "IOGRID_SERVICE_TOKEN and IOGRID_SERVICE_TOKEN_FILE are both set") {
+		t.Errorf("it does not name both:\n%s", &r.out)
+	}
+	r.silent(t)
+}
+
+// transparencyReport is the one binary that ends by itself.
+func transparencyReport(t *testing.T, w *world) {
+	var got string
+	bff := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) { got = req.Header.Get("Authorization") }))
+	defer bff.Close()
+	r := newRun(t, w, service{name: "transparency-report", secrets: []string{"IOGRID_SERVICE_TOKEN"}, env: map[string]string{"IOGRID_GATEWAY_BFF_URL": bff.URL}})
+	r.start(t, "transparency-report")
+	if err := <-r.exited; err != nil || got != "Bearer "+r.value["IOGRID_SERVICE_TOKEN"] {
+		t.Errorf("it ended with %v, token sent: %v\n%s", err, got != "", &r.out)
+	}
+	r.start(t, "transparency-report", "-h") // prints every flag with its default
+	<-r.exited
+	if !strings.Contains(r.out.String(), "bff-token") {
+		t.Errorf("no usage text:\n%s", &r.out)
+	}
+	r.silent(t)
+}
+
+// A plain address with a password that nobody has escaped. The drivers quote
+// it, or pieces of it, in their errors. Most of these are even valid URLs, in
+// which a part of the password is the host or the name of the database.
+func TestPasswordThatIsNotEscaped(t *testing.T) {
+	w := newWorld(t)
+	for _, c := range []struct{ service, setting, scheme string }{
+		{"identity-svc", "DATABASE_URL", "postgres"},
+		{"providers-svc", "DATABASE_URL", "postgres"},
+		{"workloads-svc", "DATABASE_URL", "postgres"},
+		{"vpn-svc", "DATABASE_URL", "postgres"},
+		{"billing-svc", "DATABASE_URL", "postgres"},
+		{"settlement-worker", "DATABASE_URL", "postgres"},
+		{"build-gateway", "DATABASE_URL", "postgres"},
+		{"telemetry-svc", "DATABASE_URL", "postgres"},
+		{"antiabuse-svc", "AUDIT_POSTGRES_DSN", "postgres"},
+		{"antiabuse-svc", "REDIS_URL", "redis"},
+		{"proxy-gateway", "REDIS_URL", "redis"},
+		{"antiabuse-svc", "NATS_URL", "nats"},
+		{"proxy-gateway", "NATS_URL", "nats"},
+		{"providers-svc", "NATS_URL", "nats"},
+		{"build-gateway", "NATS_URL", "nats"},
+		{"vpn-svc", "NATS_URL", "nats"},
+	} {
+		for _, password := range []string{"ONE/TWO%zz", "/ONE+TWO", "1/ONE+TWO", "1?ONE+TWO", "ONE@TWO/x"} {
+			t.Run(c.service+" "+c.setting+" "+password, func(t *testing.T) {
+				one, mark1 := newSecret("", "")
+				two, mark2 := newSecret("", "")
+				password := strings.NewReplacer("ONE", one, "TWO", two).Replace(password)
+				r := &run{
+					w: w, health: freeAddr(t), marks: map[string]string{"the first half": mark1, "the second half": mark2},
+					env: map[string]string{
+						c.setting + "_FILE": writeFile(t, t.TempDir(), "address", c.scheme+"://user:"+password+"@localhost:1/x\n"),
+						"STUN_LISTEN_ADDR":  "127.0.0.1:0",
+					},
+				}
+				r.env["LISTEN_ADDR"], r.env["HEALTH_ADDR"] = r.health, r.health
+				if c.service == "proxy-gateway" {
+					r.env["LISTEN_ADDR"] = freeAddr(t)
+				}
+				r.start(t, c.service)
+				eventually(t, "a line about the address", func() bool {
+					return regexp.MustCompile(`not a valid (URL|address)`).MatchString(r.out.String())
+				})
+				_ = r.cmd.Process.Kill()
+				r.silent(t)
+			})
+		}
+	}
+}
+
+// The address of the Solana RPC can have its API key in several places.
+// vpn-svc says at the start which RPC it uses. Nobody answers at the address, so
+// billing-svc has an error about it, which it also gives to its caller.
+func TestRPCAddress(t *testing.T) {
+	w := newWorld(t)
+	const mint = "So11111111111111111111111111111111111111112"
+	billing := service{name: "billing-svc", database: true, env: map[string]string{
+		"SOLANA_HOT_WALLET_KEYPAIR_PATH": keypair(t.TempDir()), "GRID_TOKEN_MINT_ADDRESS": mint,
+	}}
+	vpn := service{name: "vpn-svc", env: map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": mint}}
+	for _, shape := range []string{
+		"http://HOST/?api-key=ONE", "http://HOST?api-key=ONE", "http://HOST/v2/ONE", "http://user:ONE@HOST",
+		"http://user:ONE@HOST/v2/TWO", "http://ONE@HOST/", "http://user:ONE/TWO@HOST", "http://user:/ONE@HOST/?api-key=TWO",
+	} {
+		for _, s := range []service{vpn, billing} {
+			t.Run(s.name+" "+shape, func(t *testing.T) {
+				one, mark1 := newSecret("", "")
+				two, mark2 := newSecret("", "")
+				r := newRun(t, w, s)
+				r.marks["the first secret"], r.marks["the second secret"] = mark1, mark2
+				r.env["SOLANA_RPC_URL_FILE"] = writeFile(t, t.TempDir(), "rpc",
+					strings.NewReplacer("ONE", one, "TWO", two, "HOST", freeAddr(t)).Replace(shape))
+				r.start(t, s.name)
+				r.ready(t)
+				if s.name == "vpn-svc" {
+					if !strings.Contains(r.out.String(), `"solana_rpc":`) {
+						t.Errorf("no line about the RPC:\n%s", &r.out)
+					}
+				} else if code := r.call(t, "GET", "/v1/grid/balance?wallet="+mint, "", "", ""); code != http.StatusBadGateway {
+					t.Errorf("the balance without an RPC: %d", code)
+				}
+				r.stop(t)
+				r.silent(t)
+			})
+		}
+	}
+}
+
+// The platform changes a password by changing the role and then the file. What
+// is open stays open; the next connection must use the new one.
+func TestNewPasswordWithoutARestart(t *testing.T) {
+	pg := startPostgres(t)
+	l := pg.newDatabase(t, "rotation")
+	t.Setenv("DATABASE_BINDING_DIR", l.dir)
+	for _, plain := range []string{"DATABASE_URL", "AUDIT_POSTGRES_DSN"} { // scripts/go-integration.sh sets them
+		t.Setenv(plain, "")
+	}
+	if err := settings.Load(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, db.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	handle, err := db.OpenSQL(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	both := func() error {
+		if err := pool.Ping(ctx); err != nil {
+			return err
+		}
+		return handle.PingContext(ctx)
+	}
+	if err := both(); err != nil {
+		t.Fatal(err)
+	}
+
+	next, mark := nasty()
+	pg.exec(t, "ALTER ROLE "+pgx.Identifier{l.role}.Sanitize()+" PASSWORD "+sqlString(next))
+	endAll := func() {
+		pool.Reset()
+		pg.exec(t, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = "+sqlString(l.role))
+	}
+	endAll()
+	err = both()
+	if err == nil || !strings.Contains(err.Error(), "password authentication failed") {
+		t.Fatalf("the old password should be refused: %v", err)
+	}
+	if strings.Contains(err.Error(), l.mark) || strings.Contains(err.Error(), mark) {
+		t.Error("the driver's error has the password in it")
+	}
+
+	writeFile(t, l.dir, "password", next+"\n")
+	endAll()
+	if err := both(); err != nil {
+		t.Fatalf("with the new file: %v", err)
+	}
+}
+
+// A NATS login ends; the file with the next one arrives only after the server
+// has refused the old one several times.
+func TestNewNATSLoginWithoutARestart(t *testing.T) {
+	b := startNATS(t)
+	_, account := b.newAccount(t, false)
+	creds, user, _ := newUser(t, account, 3*time.Second)
+	dir := t.TempDir()
+	t.Setenv("NATS_URL", b.srv.ClientURL())
+	t.Setenv("NATS_CREDENTIALS_FILE", writeFile(t, dir, "nats.creds", creds))
+	for _, unused := range []string{"DATABASE_BINDING_DIR", "REDIS_PASSWORD_FILE"} {
+		t.Setenv(unused, "")
+	}
+	if err := settings.Load(); err != nil {
+		t.Fatal(err)
+	}
+	nc, err := natsconn.Connect(b.srv.ClientURL(), nats.MaxReconnects(-1), nats.ReconnectWait(200*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	if !b.connected(t, user) {
+		t.Fatal("not signed in with the file")
+	}
+	eventually(t, "the end of the first login", func() bool { return !nc.IsConnected() })
+	time.Sleep(2 * time.Second) // about ten refusals
+	if nc.IsClosed() {
+		t.Fatal("the connection gave up")
+	}
+	creds, user, _ = newUser(t, account, 0)
+	writeFile(t, dir, "nats.creds", creds)
+	eventually(t, "the login with the new file", func() bool { return b.connected(t, user) })
+}
+
+// Without a login both test servers refuse, so the tests above prove something.
+func TestNATSRefusesWithoutALogin(t *testing.T) {
+	withPassword, _, _ := startPasswordNATS(t)
+	for _, b := range []*broker{startNATS(t), withPassword} {
+		if nc, err := nats.Connect(b.srv.ClientURL()); err == nil {
+			nc.Close()
+			t.Error("the test server lets everybody in")
+		}
+	}
+}
