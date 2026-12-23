@@ -633,6 +633,14 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// No daemon will serve a terminated or expired session, so a new provider
+	// would not help. Say so before one is selected, which would raise its
+	// session_count for nothing. The client must open a new session.
+	if !session.Live(time.Now()) {
+		respondError(w, http.StatusNotFound, "session terminated or expired")
+		return
+	}
+
 	// Capture old provider ID BEFORE failover. Memory store returns a live
 	// pointer and TriggerFailover mutates session.CurrentProvider in-place,
 	// so any later read of session.CurrentProvider would show the NEW value.
@@ -666,14 +674,18 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusServiceUnavailable, "no alternate provider available")
 		return
 	}
-	FailoversTriggered.WithLabelValues(region, "success").Inc()
 
 	// Trigger failover in store (updates session.CurrentProvider, increments FailoverCount, sets FAILING_OVER state)
 	if err := h.st.TriggerFailover(r.Context(), sessionID, failedProviderID, altProviderID); err != nil {
+		if errors.Is(err, store.ErrSessionNotLive) { // ended since the check above
+			respondError(w, http.StatusNotFound, "session terminated or expired")
+			return
+		}
 		h.logger.Error("failover failed", slog.String("error", err.Error()))
 		respondError(w, http.StatusInternalServerError, "failed to trigger failover")
 		return
 	}
+	FailoversTriggered.WithLabelValues(region, "success").Inc()
 
 	// Mark previous provider as degraded (if reason indicates unreachability)
 	if req.FailureReason != "" {

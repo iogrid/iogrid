@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -27,6 +28,11 @@ const AssignedSessionMaxAge = 15 * time.Minute
 // longer registers because it cannot forward traffic (#817). Must match
 // the INTERVAL in the Postgres selection queries.
 const ProviderStaleAfter = 5 * time.Minute
+
+// ErrSessionNotLive is returned by the calls that hand a session to a
+// provider daemon when there is no live session to act on (see Session.Live).
+// The caller must open a new session instead of waiting for a peer.
+var ErrSessionNotLive = errors.New("not found, terminated or expired")
 
 // Store defines the interface for VPN session and ICE candidate persistence.
 type Store interface {
@@ -136,7 +142,9 @@ type Store interface {
 	// TriggerFailover switches a session to an alternate provider. It
 	// also clears ProviderWgPublicKey: that key is the OLD provider's, and
 	// while it is set ListAssignedSessions hides the session from the new
-	// provider, which would then never bind it (#816).
+	// provider, which would then never bind it (#816). ErrSessionNotLive
+	// when the session is unknown, terminated or expired: no daemon would
+	// serve it.
 	TriggerFailover(ctx context.Context, sessionID uuid.UUID, currentProvider, altProvider uuid.UUID) error
 
 	// --- WG Peer Binding (#536) ---
@@ -154,9 +162,9 @@ type Store interface {
 	//
 	// A CHANGED key clears ProviderWgPublicKey, so the session goes back
 	// through ListAssignedSessions and the daemon adds the new peer (#816);
-	// re-posting the same key leaves the binding alone. Errors when the
-	// session is unknown, terminated or expired: no daemon will ever bind
-	// it, so the customer must open a new session instead of waiting.
+	// re-posting the same key leaves the binding alone. ErrSessionNotLive
+	// when the session is unknown, terminated or expired: no daemon will
+	// ever bind it.
 	BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, customerWgPubKey string) error
 
 	// ListAssignedSessions returns sessions assigned to a provider that
@@ -358,6 +366,13 @@ type Session struct {
 	// receipt; vpn-svc stores it as opaque bytes for now so the
 	// handler contract is forward-compatible while #596 finishes.
 	PaymentAuthorization []byte
+}
+
+// Live reports whether the session can still be handed to a provider daemon:
+// neither terminated nor past ExpiresAt. The Postgres store applies the same
+// rule in SQL (execLiveSession).
+func (s *Session) Live(now time.Time) bool {
+	return s.TerminatedAt == nil && (s.ExpiresAt == nil || s.ExpiresAt.After(now))
 }
 
 // ProviderInfo represents a provider for regional failover selection.

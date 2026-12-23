@@ -86,7 +86,7 @@ func (p *Postgres) GetSession(ctx context.Context, sessionID uuid.UUID) (*Sessio
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE id = $1
 	`
@@ -136,7 +136,7 @@ func (p *Postgres) ListActiveSessionsByRegion(ctx context.Context, region string
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE region = $1 AND terminated_at IS NULL
 		ORDER BY created_at DESC
@@ -166,7 +166,7 @@ func (p *Postgres) ListSessionsByCustomer(ctx context.Context, customerID uuid.U
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE customer_id = $1
 		ORDER BY created_at DESC
@@ -606,9 +606,10 @@ func (p *Postgres) TriggerFailover(ctx context.Context, sessionID uuid.UUID, cur
 		    state = $2, last_activity_at = NOW(),
 		    provider_wg_public_key = NULL
 		WHERE id = $3
+		  AND terminated_at IS NULL
+		  AND (expires_at IS NULL OR expires_at > NOW())
 	`
-	_, err := p.pool.Exec(ctx, query, altProvider, pb.VpnSessionState_VPN_SESSION_STATE_FAILING_OVER.String(), sessionID)
-	return err
+	return p.execLiveSession(ctx, sessionID, query, altProvider, pb.VpnSessionState_VPN_SESSION_STATE_FAILING_OVER.String(), sessionID)
 }
 
 // BindProviderToSession implements Store.
@@ -653,7 +654,7 @@ func (p *Postgres) execLiveSession(ctx context.Context, sessionID uuid.UUID, que
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("session %s not found, terminated or expired", sessionID)
+		return fmt.Errorf("session %s: %w", sessionID, ErrSessionNotLive)
 	}
 	return nil
 }
@@ -666,7 +667,7 @@ func (p *Postgres) ListAssignedSessions(ctx context.Context, providerID uuid.UUI
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
@@ -713,7 +714,7 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
@@ -790,7 +791,7 @@ func (p *Postgres) ListUnbilledTerminatedSessions(ctx context.Context, limit int
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
 		FROM vpn_sessions
 		WHERE terminated_at IS NOT NULL AND billed_at IS NULL
 		ORDER BY terminated_at ASC
@@ -869,6 +870,7 @@ func (p *Postgres) scanSession(row interface {
 		&session.BilledAt,
 		&session.InnerIP,              // #701: the daemon's #695 return-routing needs it
 		&session.PaymentAuthorization, // #726 audit: was silently dropped
+		&session.ExpiresAt,            // Session.Live needs it
 	)
 	if err != nil {
 		return nil, fmt.Errorf("scan session: %w", err)

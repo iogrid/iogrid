@@ -955,3 +955,61 @@ func TestIntegration_RebindAfterFailoverAndKeyChange(t *testing.T) {
 		t.Errorf("terminated session offered to the daemon: %v", got)
 	}
 }
+
+// A session no daemon will serve any more must be refused, not moved: the
+// client would otherwise wait on a dead tunnel, and the new provider would
+// count a session it never gets.
+func TestIntegration_FailoverRefusesEndedSession(t *testing.T) {
+	srv, st := boot(t)
+	mem := st.(*store.Memory)
+	provA, provB := uuid.New(), uuid.New()
+	mem.SeedProvider(provA, "us-east-1", "healthy")
+	mem.SeedProvider(provB, "us-east-1", "healthy")
+	ctx := context.Background()
+
+	create := func(expiresAt time.Time) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if err := st.CreateSession(ctx, &store.Session{
+			ID: id, CustomerID: uuid.New(), Region: "us-east-1",
+			PrimaryProvider: provA, CurrentProvider: provA,
+			LastActivityAt: time.Now(), ExpiresAt: &expiresAt,
+		}); err != nil {
+			t.Fatalf("create session: %v", err)
+		}
+		return id
+	}
+	failover := func(id uuid.UUID) int {
+		t.Helper()
+		resp, _ := postJSON(t, srv.URL+"/v1/vpn/sessions/"+id.String()+"/failover",
+			map[string]string{"failure_reason": "endpoint_unreachable"})
+		return resp.StatusCode
+	}
+
+	expired := create(time.Now().Add(-time.Second))
+	terminated := create(time.Now().Add(time.Hour))
+	if err := st.TerminateSession(ctx, terminated, "client_disconnect"); err != nil {
+		t.Fatalf("terminate: %v", err)
+	}
+	for name, id := range map[string]uuid.UUID{"expired": expired, "terminated": terminated} {
+		if code := failover(id); code != http.StatusNotFound {
+			t.Errorf("%s: status=%d, want 404", name, code)
+		}
+		if s, _ := st.GetSession(ctx, id); s.CurrentProvider != provA || s.FailoverCount != 0 {
+			t.Errorf("%s: session was moved", name)
+		}
+	}
+	providers, err := st.GetProvidersInRegion(ctx, "us-east-1")
+	if err != nil || len(providers) != 2 {
+		t.Fatalf("GetProvidersInRegion: %d rows, %v", len(providers), err)
+	}
+	for _, p := range providers {
+		if p.SessionCount != 0 || p.Status != "healthy" {
+			t.Errorf("refused failover left a mark: session_count=%d status=%s", p.SessionCount, p.Status)
+		}
+	}
+
+	if code := failover(create(time.Now().Add(time.Hour))); code != http.StatusOK {
+		t.Errorf("live session: status=%d, want 200", code)
+	}
+}

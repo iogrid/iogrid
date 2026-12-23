@@ -243,10 +243,13 @@ func heardFrom(p *ProviderInfo, now time.Time) bool {
 	return p.LastSeenAt.After(now.Add(-ProviderStaleAfter))
 }
 
-// live mirrors `terminated_at IS NULL AND (expires_at IS NULL OR
-// expires_at > now())` in the Postgres bind queries.
-func live(s *Session, now time.Time) bool {
-	return s.TerminatedAt == nil && (s.ExpiresAt == nil || s.ExpiresAt.After(now))
+// liveSession mirrors execLiveSession in the Postgres store.
+func (m *Memory) liveSession(sessionID uuid.UUID) (*Session, error) {
+	session, ok := m.sessions[sessionID]
+	if !ok || !session.Live(time.Now()) {
+		return nil, fmt.Errorf("session %s: %w", sessionID, ErrSessionNotLive)
+	}
+	return session, nil
 }
 
 // SelectProviderForSession implements Store.
@@ -476,9 +479,9 @@ func (m *Memory) UpdateProviderHealth(ctx context.Context, providerID uuid.UUID,
 func (m *Memory) BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	session, ok := m.sessions[sessionID]
-	if !ok || !live(session, time.Now()) {
-		return fmt.Errorf("session %s not found, terminated or expired", sessionID)
+	session, err := m.liveSession(sessionID)
+	if err != nil {
+		return err
 	}
 	session.ProviderWgPublicKey = providerWgPubKey
 	session.LastActivityAt = time.Now()
@@ -489,9 +492,9 @@ func (m *Memory) BindProviderToSession(ctx context.Context, sessionID uuid.UUID,
 func (m *Memory) BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, customerWgPubKey string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	session, ok := m.sessions[sessionID]
-	if !ok || !live(session, time.Now()) {
-		return fmt.Errorf("session %s not found, terminated or expired", sessionID)
+	session, err := m.liveSession(sessionID)
+	if err != nil {
+		return err
 	}
 	if session.CustomerWgPublicKey != customerWgPubKey {
 		session.ProviderWgPublicKey = "" // back to the bind poll (#816)
@@ -597,7 +600,7 @@ func (m *Memory) ListAssignedSessions(ctx context.Context, providerID uuid.UUID)
 	now := time.Now()
 	cutoff := now.Add(-AssignedSessionMaxAge)
 	for _, session := range m.sessions {
-		if !live(session, now) {
+		if !session.Live(now) {
 			continue
 		}
 		if session.CurrentProvider != providerID {
@@ -626,7 +629,7 @@ func (m *Memory) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([
 	var result []*Session
 	now := time.Now()
 	for _, session := range m.sessions {
-		if !live(session, now) {
+		if !session.Live(now) {
 			continue
 		}
 		if session.CurrentProvider != providerID {
@@ -644,9 +647,9 @@ func (m *Memory) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([
 func (m *Memory) TriggerFailover(ctx context.Context, sessionID uuid.UUID, currentProvider, altProvider uuid.UUID) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	session, exists := m.sessions[sessionID]
-	if !exists {
-		return fmt.Errorf("session %s not found", sessionID)
+	session, err := m.liveSession(sessionID)
+	if err != nil {
+		return err
 	}
 	session.CurrentProvider = altProvider
 	session.ProviderWgPublicKey = "" // the old provider's key (#816)

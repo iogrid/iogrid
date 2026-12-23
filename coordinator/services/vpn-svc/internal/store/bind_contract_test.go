@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -187,6 +188,11 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 			"terminated": ended, "expired": expired, "expired within the bind window": expiredFresh,
 		} {
 			f.polls(name, a, id, false, false)
+			s, err := f.st.GetSession(f.ctx, id)
+			f.must(err)
+			if s.Live(time.Now()) {
+				f.t.Errorf("%s: GetSession returns it as live", name)
+			}
 			// The caller must learn that nobody will bind it.
 			if err := f.st.BindCustomerWgKey(f.ctx, id, custKey2); err == nil {
 				f.t.Errorf("%s: BindCustomerWgKey reported success", name)
@@ -194,9 +200,11 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 			if err := f.st.BindProviderToSession(f.ctx, id, provKeyA); err == nil {
 				f.t.Errorf("%s: BindProviderToSession reported success", name)
 			}
-			f.polls(name+" after bind attempts", a, id, false, false)
-			f.must(f.st.TriggerFailover(f.ctx, id, a, b))
-			f.polls(name+" after failover", b, id, false, false)
+			if err := f.st.TriggerFailover(f.ctx, id, a, b); !errors.Is(err, ErrSessionNotLive) {
+				f.t.Errorf("%s: TriggerFailover: err = %v, want ErrSessionNotLive", name, err)
+			}
+			f.polls(name+" after bind and failover attempts", a, id, false, false)
+			f.polls(name+" at the other provider", b, id, false, false)
 		}
 	})
 
