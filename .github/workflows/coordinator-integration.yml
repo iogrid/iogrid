@@ -1,0 +1,66 @@
+name: coordinator-integration
+
+# Runs the coordinator's integration-tagged Go tests against a real Postgres.
+# coordinator-ci runs `go test ./...` without the tag, so the Postgres stores,
+# their migrations and their row locks are only tested here.
+#
+# scripts/go-integration.sh finds the packages itself, and fails when a test is
+# skipped: these tests skip themselves when they cannot reach a database.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'coordinator/**'
+      - 'scripts/*go-integration*'
+      - '.github/workflows/coordinator-integration.yml'
+  pull_request:
+    paths:
+      - 'coordinator/**'
+      - 'scripts/*go-integration*'
+      - '.github/workflows/coordinator-integration.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coordinator-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: Go integration tests (Postgres)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        # Same major version as infra/k8s/base/data/postgres.yaml.
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+          cache-dependency-path: |
+            coordinator/shared/go.sum
+            coordinator/services/*/go.sum
+
+      # The gate itself is tested first: a skipped test must fail the run.
+      - name: Self-test the runner script
+        run: bash scripts/test-go-integration.sh
+
+      # jq, psql and Docker are part of the runner image.
+      - name: Integration tests
+        run: bash scripts/go-integration.sh

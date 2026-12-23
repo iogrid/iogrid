@@ -1,0 +1,7 @@
+# Integration tests that go-integration.sh does NOT run:
+#   <package under coordinator/> <test> | <reason>
+# A test that needs only Postgres belongs here only while it is known to be red.
+services/antiabuse-svc/internal/handler TestIntegration_EndToEnd | needs Redis, which the job does not start
+services/billing-svc/internal/stripeapi TestEndToEndCheckoutSession_FakeStripe | unfinished: always calls t.Skip
+services/providers-svc/internal/store TestPgStore_EarningsSummary | red on main: earnings_entries.currency is CHAR(3), so crediting "GRID" fails
+services/telemetry-svc/internal/collector TestIntegration_ValidateRenderedConfig | needs the otelcol-contrib binary
