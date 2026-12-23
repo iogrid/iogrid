@@ -291,19 +291,11 @@ func validateWorkload(w *store.Workload) error {
 			return errors.New("bandwidth.target_url required")
 		}
 	case store.TypeDocker:
-		if w.Docker == nil {
-			return errors.New("workload.type=docker requires docker payload")
-		}
-		if w.Docker.Image == "" {
-			return errors.New("docker.image required")
-		}
+		// The provider program has no runner for either (#864): a job that was
+		// accepted would never run.
+		return errors.New("containers cannot be ordered yet, see https://iogrid.org/compute")
 	case store.TypeGPU:
-		if w.GPU == nil {
-			return errors.New("workload.type=gpu requires gpu payload")
-		}
-		if w.GPU.Image == "" {
-			return errors.New("gpu.image required")
-		}
+		return errors.New("GPU jobs cannot be ordered yet, see https://iogrid.org/gpu")
 	case store.TypeIOSBuild:
 		if w.IOSBuild == nil {
 			return errors.New("workload.type=ios_build requires ios_build payload")

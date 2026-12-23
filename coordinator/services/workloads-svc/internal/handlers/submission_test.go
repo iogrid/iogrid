@@ -75,6 +75,33 @@ func TestSubmitWorkload_TypeMismatch(t *testing.T) {
 	}
 }
 
+// No provider can run a container or a GPU job (#864). The customer is told so,
+// and nothing is stored that would wait for ever.
+func TestSubmitWorkload_RefusesWhatCannotBeOrdered(t *testing.T) {
+	for _, tc := range []struct {
+		workload *workloadsv1.Workload
+		says     string
+	}{
+		{&workloadsv1.Workload{
+			Type:    commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER,
+			Payload: &workloadsv1.Workload_Docker{Docker: &workloadsv1.DockerRequest{Image: "docker.io/library/alpine:3.20"}},
+		}, "containers cannot be ordered yet"},
+		{&workloadsv1.Workload{
+			Type:    commonv1.WorkloadType_WORKLOAD_TYPE_GPU,
+			Payload: &workloadsv1.Workload_Gpu{Gpu: &workloadsv1.GpuRequest{Image: "docker.io/library/alpine:3.20"}},
+		}, "GPU jobs cannot be ordered yet"},
+	} {
+		h, s := newTestSubmission()
+		_, err := h.SubmitWorkload(context.Background(), connect.NewRequest(&workloadsv1.SubmitWorkloadRequest{Workload: tc.workload}))
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: want InvalidArgument with %q, got %v", tc.workload.GetType(), tc.says, err)
+		}
+		if stored, _, _ := s.ListWorkloads(context.Background(), store.ListOptions{}); len(stored) != 0 {
+			t.Errorf("%s: %d workloads stored", tc.workload.GetType(), len(stored))
+		}
+	}
+}
+
 func TestGetWorkload_NotFound(t *testing.T) {
 	h, _ := newTestSubmission()
 	_, err := h.GetWorkload(context.Background(), connect.NewRequest(&workloadsv1.GetWorkloadRequest{
