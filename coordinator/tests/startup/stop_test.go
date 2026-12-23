@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -27,7 +28,12 @@ func TestStop(t *testing.T) {
 	t.Run("while it starts", func(t *testing.T) { stopWhileItStarts(t, w) })
 	t.Run("with an open stream", func(t *testing.T) { stopWithAnOpenStream(t, w) })
 	t.Run("while NATS is away", func(t *testing.T) { stopWhileNATSIsAway(t, w) })
-	t.Run("while NATS is away, without Valkey", func(t *testing.T) { stopWithoutValkey(t, w) })
+	t.Run("with usage in memory", func(t *testing.T) {
+		t.Run("while NATS is away, without Valkey", func(t *testing.T) { t.Parallel(); stopWithoutValkey(t, w) })
+		t.Run("while neither NATS nor Valkey says a word", func(t *testing.T) { t.Parallel(); stopInSilence(t, w) })
+	})
+	// The last one: it changes a setting of the Valkey that all of them use.
+	t.Run("while Valkey takes no write", func(t *testing.T) { usageWhileValkeyIsReadOnly(t, w) })
 }
 
 // NATS takes the connection and never says a word, as behind a broken network:
@@ -238,4 +244,75 @@ func stopWithoutValkey(t *testing.T, w *world) {
 		p.workload.Load().(string): fmt.Sprintf("BANDWIDTH %s %s 1000 0", workspace, p.provider),
 	})
 	billing.stop(t)
+}
+
+// The usage cannot go anywhere. It ends as lines of the log, before the grace
+// period of a pod is over.
+func stopInSilence(t *testing.T, w *world) {
+	silent := listen(t, "127.0.0.1:0", func(c net.Conn) { _, _ = io.Copy(io.Discard, c) })
+	p, address := startPeers(t)
+	proxy := findProxy(t, w, "silence", silent, address, uuid.NewString())
+	proxy.env["REDIS_URL"] = "redis://" + silent
+	proxy.start(t, "proxy-gateway")
+	proxy.ready(t)
+	if status := throughProxy(t, proxy, "key", 1000); status != "200" {
+		t.Fatalf("the proxy answered %s:\n%s", status, &proxy.out)
+	}
+	start := time.Now()
+	proxy.stop(t)
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("it took %s to stop", took)
+	}
+	if out := proxy.out.String(); !strings.Contains(out, "proxy usage was not stored") || !strings.Contains(out, p.workload.Load().(string)) {
+		t.Errorf("no trace of the usage:\n%s", out)
+	}
+}
+
+// Valkey does that by itself when its disk is full. Each event is sent once, and
+// none of them waits for another.
+func usageWhileValkeyIsReadOnly(t *testing.T, w *world) {
+	ctx, addr := context.Background(), freeAddr(t)
+	p, address := startPeers(t)
+	proxy := findProxy(t, w, "readonly", addr, address, uuid.NewString())
+	valkey := proxy.withValkey(t, w.valkey.admin.Options().Addr, 11)
+	waiting := func() int64 { return valkey.HLen(ctx, "iogrid:proxy:usage").Val() }
+	proxy.start(t, "proxy-gateway")
+	proxy.ready(t)
+	const relays = 3
+	for range relays {
+		p.workload.Store(uuid.NewString())
+		if status := throughProxy(t, proxy, "key", 1000); status != "200" {
+			t.Fatalf("the proxy answered %s:\n%s", status, &proxy.out)
+		}
+	}
+	eventually(t, "the usage in Valkey", func() bool { return waiting() == relays })
+
+	// It then wants a replica for each write, and there is none.
+	writable := func(replicas string) {
+		if err := w.valkey.admin.ConfigSet(ctx, "min-replicas-to-write", replicas).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { writable("0") })
+	writable("1")
+	openNATS(t, addr)
+	js := admin(t, addr)
+	stored := func() uint64 {
+		stream, err := js.Stream(ctx, "BILLING")
+		if err != nil {
+			return 0
+		}
+		return stream.CachedInfo().State.Msgs
+	}
+	eventually(t, "every event in NATS", func() bool { return stored() >= relays })
+	time.Sleep(7 * time.Second) // it tries again every 2 s
+	if got := stored(); got != relays || waiting() != relays {
+		t.Errorf("%d events in NATS and %d in Valkey, want %d and %d", got, waiting(), relays, relays)
+	}
+	writable("0")
+	eventually(t, "Valkey to be empty", func() bool { return waiting() == 0 })
+	proxy.stop(t)
+	if got := stored(); got != relays {
+		t.Errorf("%d events in NATS, want %d", got, relays)
+	}
 }

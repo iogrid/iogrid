@@ -101,7 +101,8 @@ type Emitter struct {
 	valkey *redis.Client    // nil without REDIS_URL
 	wake   chan struct{}    // there is something to send
 	quit   context.CancelFunc
-	done   chan struct{} // closed when sendUsage has ended
+	done   chan struct{}       // closed when sendUsage has ended
+	sent   map[string]struct{} // workload_ids that NATS has and that Valkey did not let go yet; only for sendWaiting
 
 	mu       sync.Mutex
 	closed   bool
@@ -122,7 +123,7 @@ func New(opts Options) *Emitter {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	e := &Emitter{logger: logger, valkey: opts.Valkey, memory: map[string]string{}, fraction: map[string]uint64{}}
+	e := &Emitter{logger: logger, valkey: opts.Valkey, sent: map[string]struct{}{}, memory: map[string]string{}, fraction: map[string]uint64{}}
 	if opts.NATSURL == "" {
 		logger.Info("proxy audit/billing emitter using slog fallback (NATS_URL unset)")
 		return e
@@ -299,7 +300,7 @@ func (e *Emitter) sendUsage(ctx context.Context) {
 
 // sendWaiting publishes every event that waits, also those that a proxy-gateway
 // left in Valkey which is gone. An event can be sent twice, by two of them or
-// after an error: billing-svc stores it once.
+// after a crash: billing-svc stores it once. Never by two goroutines at a time.
 func (e *Emitter) sendWaiting(ctx context.Context) error {
 	memory := e.inMemory()
 	inValkey := len(memory) > 0 && e.valkey != nil && e.keep(ctx, memory) == nil
@@ -316,20 +317,33 @@ func (e *Emitter) sendWaiting(ctx context.Context) error {
 	if e.valkey == nil {
 		return nil
 	}
+	var refused redis.Error
 	for cursor := uint64(0); ; {
 		page, next, err := e.valkey.HScan(ctx, usageKey, cursor, "", 100).Result()
 		if err != nil {
 			return fmt.Errorf("read usage in Valkey: %w", err)
 		}
 		for i := 0; i+1 < len(page); i += 2 { // workload_id, event
-			if err := e.nats.Publish(ctx, UsageSubject, []byte(page[i+1])); err != nil {
-				return fmt.Errorf("NATS: %w", err)
+			if _, sent := e.sent[page[i]]; !sent {
+				if err := e.nats.Publish(ctx, UsageSubject, []byte(page[i+1])); err != nil {
+					return fmt.Errorf("NATS: %w", err)
+				}
+				e.sent[page[i]] = struct{}{}
 			}
-			if err := e.valkey.HDel(ctx, usageKey, page[i]).Err(); err != nil {
+			// With a full disk Valkey answers and takes no write. The events
+			// behind this one can still be sent.
+			err := e.valkey.HDel(ctx, usageKey, page[i]).Err()
+			if err != nil && !errors.As(err, &refused) {
 				return fmt.Errorf("take sent usage out of Valkey: %w", err)
+			}
+			if err == nil {
+				delete(e.sent, page[i])
 			}
 		}
 		if next == 0 {
+			if refused != nil {
+				return fmt.Errorf("take sent usage out of Valkey: %w", refused)
+			}
 			return nil
 		}
 		cursor = next

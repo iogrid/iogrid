@@ -135,7 +135,8 @@ Valkey has to write to disk and must not evict keys that have no expiry
 
 Without `REDIS_URL`, or while Valkey does not answer, up to 10,000 events wait in
 memory. What does not fit, or is still waiting 15 seconds after the service was told
-to stop, is written to the log as lost.
+to stop, is written to the log as lost. That log line is its only trace, so leave the
+grace period of the pod at 30 seconds or more.
 
 ### Audit emission
 

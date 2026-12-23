@@ -141,6 +141,8 @@ func build(cfg config.Config, logger *slog.Logger) (*proxy.Server, func(), error
 			logger.Warn("REDIS_URL is not a valid address; falling back to in-memory sessions")
 			sessStore = sessions.NewMemory(cfg.SessionTTL)
 		} else {
+			// Without this a call goes on past its deadline, and so does the stop.
+			opt.ContextTimeoutEnabled = true
 			rdb = redis.NewClient(opt)
 			addCleanup(func() { _ = rdb.Close() })
 			sessStore = sessions.NewRedis(rdb, cfg.SessionTTL)
