@@ -70,6 +70,9 @@ const mentions = (text: string) => {
   return KEYS.filter((k) => WORDS[k].test(offer));
 };
 const sentences = (text: string) => text.split(/(?<=[.!?])\s+/);
+/** "We sell A, with B planned" says nothing about the state of A. */
+const clauses = (sentence: string) =>
+  sentence.split(/;\s+|,\s+(?=(?:with|while|but|and)\b)/);
 
 // ------------------------------------------------------- a page as its reader
 
@@ -151,8 +154,11 @@ function findings(body: Element, route = ""): Finding[] {
     for (const sentence of sentences(text)) {
       const report = (why: string) => out.push({ text: sentence, why });
 
-      const named = mentions(sentence).filter(notOnSale);
-      if (named.length && !STATE.test(sentence) && !stateIsAround(el)) {
+      const named = clauses(sentence)
+        .filter((c) => !STATE.test(c))
+        .flatMap(mentions)
+        .filter(notOnSale);
+      if (named.length && !stateIsAround(el)) {
         report(`names ${named.join(" and ")} without the state`);
       }
 
@@ -355,6 +361,8 @@ describe("the rules themselves", () => {
 
   it.each([
     "<p>Docker compute</p>",
+    "<p>Buy iOS builds, with containers and GPU jobs planned.</p>",
+    "<p>Containers run today; GPU jobs are planned.</p>",
     "<p>Containers cost $0.018.</p>",
     "<p>Containers (planned) at 0.018 USD.</p>",
     "<p>Containers (planned) at USD 0.018.</p>",
