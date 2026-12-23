@@ -517,3 +517,75 @@ func TestBuild_RunningCannotBeDeclined(t *testing.T) {
 		t.Fatalf("live attempt = %+v", got)
 	}
 }
+
+// The provider reports the very status that the sweep has already written. That is
+// no repetition of an accepted report: the build stays given up, and unpaid.
+func TestBuild_GivenUpIsNotConfirmedByLateReport(t *testing.T) {
+	for _, tc := range []struct {
+		after time.Duration
+		polls bool // the Mac is still there, only the build is not
+		want  store.Status
+	}{
+		{ProviderSilentLimit, false, store.StatusFailed},
+		{MaxBuildTime, true, store.StatusTimedOut},
+	} {
+		e := newBuildEnv(t)
+		ctx := context.Background()
+		d := e.replica("mac-1")
+		w := e.submit(d)
+		a := e.poll("mac-1")[0]
+		if err := d.Report(ctx, w.ID, a.ID, store.StatusRunning, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		e.sweep(d)
+		e.elapsed = tc.after + time.Minute
+		if tc.polls {
+			if err := e.st.UpdateAttempt(ctx, w.ID, a.ID, func(_ *store.Workload, a *store.Assignment) (*store.Assignment, error) {
+				a.LastSeenAt = d.now()
+				return a, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.sweep(d)
+		e.want(w, tc.want)
+		if err := d.Report(ctx, w.ID, a.ID, tc.want, "", &store.Result{ExitCode: 65}); !errors.Is(err, store.ErrInvalidState) {
+			t.Fatalf("late %q: err = %v, want ErrInvalidState", tc.want, err)
+		}
+		if got := e.want(w, tc.want); !got.Result.Abandoned || got.Result.ExitCode != -1 {
+			t.Fatalf("late %q replaced the result: %+v", tc.want, got.Result)
+		}
+	}
+}
+
+// An attempt taken back from mac-1 is stored as rejected. If mac-1 then declines
+// it, that must not end the build, which mac-2 has by now. A Mac that has really
+// declined its attempt may repeat that.
+func TestBuild_ReleasedAttemptCannotBeDeclined(t *testing.T) {
+	e := newBuildEnv(t)
+	ctx := context.Background()
+	d := e.replica("mac-1")
+	w := e.submit(d)
+	first := e.wantOneLiveAttempt(w)
+	if err := d.releaseBuild(ctx, w.ID, first.ID, "late"); err != nil {
+		t.Fatal(err)
+	}
+	d2 := e.replica("mac-2")
+	if _, err := d2.TryAssign(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Report(ctx, w.ID, first.ID, store.StatusRejected, "busy", nil); !errors.Is(err, store.ErrInvalidState) {
+		t.Fatalf("declining a released attempt: err = %v, want ErrInvalidState", err)
+	}
+	e.want(w, store.StatusDispatched)
+	second := e.wantOneLiveAttempt(w)
+	if second.ProviderID != "mac-2" {
+		t.Fatalf("live attempt is with %s", second.ProviderID)
+	}
+	for i := 0; i < 2; i++ {
+		if err := d2.Report(ctx, w.ID, second.ID, store.StatusRejected, "busy", nil); err != nil {
+			t.Fatalf("mac-2 declines, report %d: %v", i+1, err)
+		}
+	}
+	e.want(w, store.StatusRejected)
+}

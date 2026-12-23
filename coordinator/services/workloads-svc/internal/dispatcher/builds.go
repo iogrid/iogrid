@@ -132,7 +132,8 @@ func (d *D) releaseBuild(ctx context.Context, workloadID, attemptID, reason stri
 
 // Report applies what a provider says about one of its attempts. A repeated
 // final report is accepted without effect. A report that comes after the
-// attempt ended differently (the build was cancelled, or Sweep gave it up)
+// attempt ended differently (the build was cancelled), or without any report
+// from the provider (Sweep gave the build up, releaseBuild took it back),
 // returns store.ErrInvalidState: the outcome that was recorded first stands. So
 // does declining a build that is already running.
 func (d *D) Report(ctx context.Context, workloadID, attemptID string, st store.Status, note string, result *store.Result) error {
@@ -142,7 +143,13 @@ func (d *D) Report(ctx context.Context, workloadID, attemptID string, st store.S
 			return nil, store.ErrNotFound
 		}
 		if a.LatestStatus.Terminal() {
-			if a.LatestStatus == st {
+			// Sweep and releaseBuild may have written the very same status. Then
+			// this is no repetition, and it must not reach the build-gateway: that
+			// would pay for a build that was given up, or end one that another
+			// provider has by now.
+			givenUp := w.Result != nil && w.Result.Abandoned
+			released := a.LatestStatus == store.StatusRejected && a.DeliveredAt.IsZero()
+			if a.LatestStatus == st && !givenUp && !released {
 				return nil, errUnchanged
 			}
 			return nil, store.ErrInvalidState
