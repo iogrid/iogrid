@@ -72,11 +72,25 @@ iogrid is a single coordinated platform with pluggable workload modules. The sam
 | **Provider daemon** | Rust (stable) | tokio async, single static binary | Smallest binary, lowest RAM/CPU footprint, no GC pauses, memory-safe. ~5 MB statically linked, ~30 MB peak RSS for the supervisor process. |
 | **Coordinator microservices** | Go 1.25+ | grpc-go + connect-go, k8s-native | Matches OpenOva stack patterns, fastest iteration loop, excellent observability ecosystem. |
 | **Management plane** | TypeScript 5.x + Next.js 15 | React Server Components + Edge runtime | Server-first rendering, SEO, instant hot reload. shadcn/ui on Radix primitives, Tailwind 4. |
-| **Data plane** | Postgres (CloudNativePG, the `iogrid-pg` cluster) + Redis + NATS JetStream | k8s | Postgres-per-service (logical) for isolation; continuous WAL archiving + PITR to an **in-cluster MinIO** today (offsite Hetzner is a follow-up). Redis for hot session/routing state. NATS for cross-service events. |
-| **Object storage** | S3-compatible (in-cluster MinIO; Hetzner Object Storage as a later offsite target) | | Build artifacts, audit log archives, Postgres backups. |
+| **Data plane** | Postgres (CloudNativePG, the `iogrid-pg` cluster) + Valkey (today still Redis) + NATS JetStream | k8s | Postgres-per-service (logical) for isolation; continuous WAL archiving + PITR to an **in-cluster MinIO** today (offsite Hetzner is a follow-up). Valkey for hot session/routing state. NATS for cross-service events. |
+| **Object storage** | S3-compatible (in-cluster MinIO; Hetzner Object Storage as a later offsite target) | | Postgres backups. Build artifacts are meant to go here too; `build-gateway` still keeps them in memory and loses them at a restart. |
 | **Observability** | OpenTelemetry + Grafana + Loki + Tempo | k8s | Existing OpenOva mothership stack — federated in. |
 | **Service mesh** | Cilium (existing) | k8s | mTLS via SPIFFE-style identities, network policy isolation per microservice. |
 | **CI/CD** | GitHub Actions → ghcr.io + harbor.openova.io (dual-push) → `scripts/reroll-iogrid-deployments.sh` (image-only roll) | k8s | SHA-pinned image deploys. ghcr.io is the public source of truth; `harbor.openova.io/iogrid` is the in-cluster mirror the cluster actually pulls from (bypasses per-package ACLs). The 6h `harbor-mirror-verify` cron catches silent dual-push regressions. **iogrid is NOT Flux-wired yet** — the reference Flux Kustomizations are suspended because the committed manifests drifted from working prod; the only safe live deploy is the image-only reroll script. An off-prod runtime-validation gate runs green in CI. See [`runbooks/2026-05-24-harbor-mirror-bypass.md`](./runbooks/2026-05-24-harbor-mirror-bypass.md). |
+
+### 1.3 Where the present installation departs from the platform standard
+
+ioGrid becomes a product that is installed on the OpenOva platform with one Helm chart. What differs today:
+
+| Today | On the platform |
+|---|---|
+| Kustomize manifests (`infra/k8s/`) and an image-only roll-out script | One chart, `coordinator/charts/iogrid` |
+| Sealed Secrets, handed to the services as environment variables | OpenBao, handed over as mounted files ([RUNBOOKS §5](./RUNBOOKS.md#secrets-as-files)) |
+| Redis; MinIO for the database backups | Valkey; the platform's database backup |
+| Traefik in front (§10.6) | Gateway API |
+| Our own OpenTelemetry collector (`telemetry-svc`) | The platform's collector |
+| One shared token between all services (§5.4) | The same as a mounted file, then projected service-account tokens |
+| Our own identity service (§5) | Stays for the first install, then Keycloak as issuer: [ADR 0002](./adr/0002-own-identity-service-first.md) |
 
 ---
 
@@ -187,7 +201,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 | **providers-svc** | Providers | Registration, capability inventory, scheduling state, opt-ins, transparency dashboard backend, audit log |
 | **workloads-svc** | Workloads | Customer workload submission, scheduling, dispatch, retry/failover, result delivery |
 | **antiabuse-svc** | Anti-abuse | Pre-flight filtering (CSAM, fraud, port restrictions, rate limits), abuse detection, customer flagging |
-| **billing-svc** | Billing | Customer subscriptions (Stripe), provider payouts (Stripe Connect / $GRID), metering aggregation, invoice generation |
+| **billing-svc** | Billing | Prepaid balances, provider payouts in $GRID, metering aggregation, invoice generation. The Stripe and MoonPay adapters are switched off: no key is set |
 | **telemetry-svc** | Observability | Metric collection, log/trace ingestion, alerting rules |
 | **gateway-bff** | Web BFF | Backend-for-Frontend for the management plane: aggregates calls across services, handles real-time SSE/WebSocket streams to web clients |
 | **proxy-gateway** | Customer-facing proxy | SOCKS5/HTTP CONNECT entry on `proxy.iogrid.org:443`, TLS termination, dispatches to providers via providers-svc |
@@ -212,7 +226,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 ### 3.4 Database strategy
 
 - **Postgres per service** — logical separation; physically shares the same CNPG cluster in Phase 0/1 (graduates to per-service Postgres clusters in Phase 2). No cross-service joins; cross-service reads via gRPC API. Outbox pattern for transactional event emission.
-- **Redis Cluster** for hot routing state (active sessions, provider capability snapshots, rate-limit counters).
+- **Valkey** (today still one Redis; plain commands only) for hot routing state (active sessions, provider capability snapshots, rate-limit counters).
 - **Object storage** (S3-compatible) for build artefacts, audit log archives, large transient blobs.
 
 ### 3.5 Proto management (Buf)
@@ -354,6 +368,8 @@ The Google verified-emails trick: Google APIs expose all emails verified on a Go
 Every coordinator microservice carries a SPIFFE-style identity issued from the Cilium service-mesh control plane. Identity-aware `CiliumNetworkPolicy` enforces mutual auth at L7 — a connection from `proxy-gateway` to `billing-svc` is rejected at the kernel unless `proxy-gateway`'s SVID is presented and matches the policy's `selector.matchLabels`. SPIFFE IDs are of the form `spiffe://iogrid/ns/iogrid/sa/<service>`.
 
 The plain Kubernetes `NetworkPolicy` (L3/L4) ships in parallel as defence-in-depth. Operators verify mutual auth via `cilium hubble observe --identity=<svid>`. The detailed mTLS debug walk lives in [`SECURITY.md`](./SECURITY.md) §3.
+
+The check that the services make themselves is a simpler one: a single shared secret, `IOGRID_SERVICE_TOKEN`, which every service that calls another sends and which the called one compares ([`coordinator/shared/svcauth`](../coordinator/shared/svcauth/svcauth.go)). Whoever has it can call every service. It is to be replaced by projected service-account tokens, one per workload.
 
 ### 5.5 Privileged operations require step-up auth
 
@@ -931,7 +947,7 @@ These are explicit "we use the modern thing" decisions, not "we'll pick later":
 - **Rust tonic + h2** for gRPC on daemon — single async runtime stack, no Python/Node interop.
 - **Tart** for macOS VM provisioning — open source from Cirrus Labs, performance-tuned for Apple Silicon.
 - **gVisor** or **Kata Containers** for stronger Docker isolation on Linux providers.
-- **Stripe Connect** + **Stripe Tax** for international tax compliance out of the box.
+- **Ping** for payments, once it has published its contract; no card or crypto vendor directly. The Stripe and MoonPay code stays off until it is replaced.
 - **PostHog** (self-hostable, OpenOva-deployable) for product analytics instead of GA4.
 - **Sentry** (self-hostable) for error tracking.
 - **Playwright** for E2E + **MSW** for API mocking instead of legacy Cypress.
@@ -944,7 +960,7 @@ These are explicit "we use the modern thing" decisions, not "we'll pick later":
 
 - **Real-time audio/video** (meeting recording bots) — legal nightmare around recording consent, latency-sensitive to home connection jitter, providers' Zoom/Teams accounts would get banned.
 - **General consumer VPN feature ON THE iOS APP** that uses the same iOS device as a provider — Apple App Store Guideline 5.4.6 forbids this; iOS users are client-only.
-- **Built-in cryptocurrency wallet** for customers — Stripe / wire transfers suffice (provider wallets are the only crypto-touching surface, scoped to $GRID payout — see [`BUSINESS-STRATEGY.md`](./BUSINESS-STRATEGY.md) §4).
+- **Built-in cryptocurrency wallet** for customers — card payments and wire transfers suffice (provider wallets are the only crypto-touching surface, scoped to $GRID payout — see [`BUSINESS-STRATEGY.md`](./BUSINESS-STRATEGY.md) §4).
 - **Mobile SDK for customers** — coordinator is API-only, customers integrate from their own infra.
 
 ---

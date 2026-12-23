@@ -631,6 +631,33 @@ The cure is a **canonical name per logical config item**, documented here, and a
 
 The transparency-report binary now **fails-fast at startup with exit 2** if `IOGRID_GATEWAY_BFF_URL` or `IOGRID_SERVICE_TOKEN` is empty (unless `-dry-run` is set). Exit 2 is distinct from exit 1 ("report generation failed at runtime") so the CronJob alert classifier can route "operator mis-wired the manifest" to the on-call ops channel rather than the generic transient-failure channel.
 
+### Secrets as files
+
+Every secret can come from a mounted file instead of an environment variable. The Go services do it in `coordinator/shared/settings`, `web` and `admin` in their `settings-from-files.cjs`.
+
+| Setting | What it names | Instead of |
+|---|---|---|
+| `X_FILE`, for every secret `X` | A file with the value. The names are the list `fileForm` in `coordinator/shared/settings/settings.go`, and `names` in `settings-from-files.cjs`. | `X` |
+| `DATABASE_BINDING_DIR` | A folder with the files `host`, `port`, `database`, `username`, `password`, `sslmode`, and `ca.crt` when `sslmode` is `verify-ca` or `verify-full` (the platform's postgres contract v1). Migrations use it too. | `DATABASE_URL`; in antiabuse-svc `AUDIT_POSTGRES_DSN` |
+| `REDIS_PASSWORD_FILE` | A file with the password that goes with `REDIS_URL` | a password inside `REDIS_URL` |
+| `NATS_CREDENTIALS_FILE` | The login that goes with `NATS_URL`, in one of two forms. A password: then `NATS_URL` names its user, `nats://product@<host>:4222` (a product's own `bp-nats-jetstream` on the platform). Or a NATS credentials file (`.creds`: user JWT and NKey seed). The service sees by itself which one it is. | a password or a login inside `NATS_URL` |
+
+`JWT_PRIVATE_KEY_PATH`, `SOLANA_HOT_WALLET_KEYPAIR_PATH`, `TLS_CERT_PATH` and `TLS_KEY_PATH` have always been files.
+
+- A plain variable works as before. When it is set together with its file, the service refuses to start and names both.
+- A named file that is missing, unreadable or empty stops the service. The message names the setting, never the value or the path.
+- One newline at the end of the file is removed, nothing else.
+- The container's user must be able to read the files (`fsGroup`).
+- The Go services blank these secrets out of their log as `[hidden]`, also inside an address in a library's error. A value shorter than 8 characters is not blanked out.
+
+**Changing a secret.** Replace the file. What happens next:
+
+| Secret | Without a restart? |
+|---|---|
+| `password` in `DATABASE_BINDING_DIR` | Yes: every new connection reads it. Open connections stay open. |
+| `NATS_CREDENTIALS_FILE` with a credentials file | Yes: every new connection reads it, and a refused one is tried again until the file has arrived. |
+| Everything else, also a NATS password, the Valkey password and the other files of the database folder | No: read once at the start. Restart the workload. |
+
 ### Adding a new env var
 
 Adding a new operator-facing env var to any coordinator service or to the Next.js web:
@@ -640,3 +667,4 @@ Adding a new operator-facing env var to any coordinator service or to the Next.j
 3. Read it through a typed config struct in Go (`internal/config/config.go`) or a single helper in TS — never re-read with `os.Getenv` / `process.env` at multiple call sites with different default values.
 4. If correctness depends on a non-empty value, fail-fast at startup. **No silent empty-string short-circuits.**
 5. Add a sealed-Secret mount in `infra/k8s/base/<svc>/deployment.yaml` (or values block) using the canonical name.
+6. If it is a secret, add it to `fileForm` or `names` (see "Secrets as files"). A test fails until it is there.

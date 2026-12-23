@@ -13,4 +13,5 @@
 
 ## Index
 
-(none yet — early-stage repo, decisions still being captured in `BUSINESS-STRATEGY.md` and `ARCHITECTURE.md`.)
+- [0001 — How iOS builds run on provider Macs](./0001-ios-build-isolation.md)
+- [0002 — Keep our own identity service during the first install on the platform](./0002-own-identity-service-first.md)
