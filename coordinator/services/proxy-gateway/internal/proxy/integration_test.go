@@ -51,6 +51,26 @@ func startEchoServer(t *testing.T, marker string) (string, func()) {
 	return ln.Addr().String(), cleanup
 }
 
+// SIGTERM can come while the service is still starting, before it listens.
+func TestClosedBeforeItListens(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.ListenAddr = "127.0.0.1:0"
+	srv := proxy.New(cfg, nil)
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- srv.ListenAndServe(context.Background()) }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("it listens although it was closed")
+	}
+}
+
 // The audit.Emitter doesn't expose hooks for in-test event capture, so
 // the integration tests below focus on observable wire effects (relay
 // byte counts, sticky-session pinning, failover behaviour, error

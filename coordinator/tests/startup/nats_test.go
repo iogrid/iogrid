@@ -24,6 +24,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/redis/go-redis/v9"
 
 	antiabusev1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/antiabuse/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/antiabuse/v1/antiabusev1connect"
@@ -180,13 +181,14 @@ func TestStreamsAreOnlyEverExtended(t *testing.T) {
 type peers struct {
 	workloadsv1connect.UnimplementedWorkloadSubmissionServiceHandler
 	antiabusev1connect.UnimplementedAbuseFilterServiceHandler
-	provider, workload, endpoint string
-	block                        atomic.Bool
+	provider, endpoint string
+	workload           atomic.Value // the id of the next connection, a string
+	block              atomic.Bool
 }
 
 func (p *peers) SubmitWorkload(context.Context, *connectrpc.Request[workloadsv1.SubmitWorkloadRequest]) (*connectrpc.Response[workloadsv1.SubmitWorkloadResponse], error) {
 	return connectrpc.NewResponse(&workloadsv1.SubmitWorkloadResponse{Workload: &workloadsv1.Workload{
-		Id:     &commonv1.UUID{Value: p.workload},
+		Id:     &commonv1.UUID{Value: p.workload.Load().(string)},
 		Labels: map[string]string{"dispatched_provider_id": p.provider, "dispatched_provider_endpoint": p.endpoint},
 	}}), nil
 }
@@ -199,9 +201,10 @@ func (p *peers) CheckUrl(context.Context, *connectrpc.Request[antiabusev1.CheckU
 	return connectrpc.NewResponse(&antiabusev1.CheckUrlResponse{Verdict: v}), nil
 }
 
-func startPeers(t *testing.T) (p *peers, address string) {
+// listen gives every connection to addr to handle, and returns the address.
+func listen(t *testing.T, addr string, handle func(net.Conn)) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,11 +217,18 @@ func startPeers(t *testing.T) (p *peers, address string) {
 			}
 			go func() {
 				defer c.Close()
-				_, _ = io.Copy(c, c)
+				handle(c)
 			}()
 		}
 	}()
-	p = &peers{provider: uuid.NewString(), workload: uuid.NewString(), endpoint: l.Addr().String()}
+	return l.Addr().String()
+}
+
+func startPeers(t *testing.T) (p *peers, address string) {
+	t.Helper()
+	p = &peers{provider: uuid.NewString()}
+	p.workload.Store(uuid.NewString())
+	p.endpoint = listen(t, "127.0.0.1:0", func(c net.Conn) { _, _ = io.Copy(c, c) })
 	mux := http.NewServeMux()
 	mux.Handle(workloadsv1connect.NewWorkloadSubmissionServiceHandler(p))
 	mux.Handle(antiabusev1connect.NewAbuseFilterServiceHandler(p))
@@ -231,11 +241,19 @@ func startPeers(t *testing.T) (p *peers, address string) {
 // that the proxy answered.
 func throughProxy(t *testing.T, r *run, key string, n int) string {
 	t.Helper()
+	c, status := openTunnel(t, r, key, n)
+	_ = c.Close()
+	return status
+}
+
+// openTunnel does the same and leaves the connection open.
+func openTunnel(t *testing.T, r *run, key string, n int) (net.Conn, string) {
+	t.Helper()
 	c, err := net.DialTimeout("tcp", r.env["LISTEN_ADDR"], 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	t.Cleanup(func() { _ = c.Close() })
 	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
 	login := base64.StdEncoding.EncodeToString([]byte("user:" + key))
 	fmt.Fprintf(c, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic %s\r\n\r\n", login)
@@ -253,7 +271,32 @@ func throughProxy(t *testing.T, r *run, key string, n int) string {
 			t.Fatalf("through the proxy: %v", err)
 		}
 	}
-	return status
+	return c, status
+}
+
+// findProxy returns a proxy-gateway that takes connections of this workspace with
+// the key "key" and asks the peers at address where they go.
+func findProxy(t *testing.T, w *world, suffix, addr, address, workspace string) *run {
+	t.Helper()
+	r := find(t, w, "proxy-gateway", suffix, addr)
+	r.env["WORKLOADS_SVC_URL"], r.env["DEV_API_KEYS"] = address, "key="+workspace
+	delete(r.env, "DEV_API_KEYS_FILE")
+	return r
+}
+
+// withValkey gives a proxy-gateway an empty database of its own at addr, which
+// may be away, and returns a client for it.
+func (r *run) withValkey(t *testing.T, addr string, db int) *redis.Client {
+	t.Helper()
+	r.env["REDIS_URL"], r.env["REDIS_PASSWORD_FILE"] = withDatabase("redis://"+addr, db), r.w.valkey.passwordFile
+	opts := *r.w.valkey.admin.Options()
+	opts.DB = db
+	c := redis.NewClient(&opts)
+	t.Cleanup(func() { _ = c.Close() })
+	if err := c.FlushDB(context.Background()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 // find returns a service of the table under a name of its own, so that tests
@@ -309,21 +352,22 @@ func TestUsageReachesBillingInEveryStartOrder(t *testing.T) {
 	for i, order := range startOrders([]string{"nats", "billing-svc", "vpn-svc", "build-gateway", "proxy-gateway"}) {
 		t.Run(strings.Join(order, " "), func(t *testing.T) {
 			t.Parallel()
-			usageReachesBilling(t, w, fmt.Sprint(i), order)
+			usageReachesBilling(t, w, i, order)
 		})
 	}
 }
 
-func usageReachesBilling(t *testing.T, w *world, suffix string, order []string) {
+func usageReachesBilling(t *testing.T, w *world, n int, order []string) {
 	const relayed, tunneled = 300_000, 5 << 30
-	addr := freeAddr(t)
+	addr, suffix := freeAddr(t), fmt.Sprint(n)
 	billing, vpn := find(t, w, "billing-svc", suffix, addr), find(t, w, "vpn-svc", suffix, addr)
-	build, proxy := find(t, w, "build-gateway", suffix, addr), find(t, w, "proxy-gateway", suffix, addr)
 	workspace, session, vpnProvider, buildProvider := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	p, address := startPeers(t)
+	build, proxy := find(t, w, "build-gateway", suffix, addr), findProxy(t, w, suffix, addr, address, workspace)
 	build.env["BUILD_GATEWAY_STATIC_WORKSPACE"], build.env["BUILD_GATEWAY_REAP_INTERVAL"] = workspace, "1s"
-	proxy.env["WORKLOADS_SVC_URL"], proxy.env["DEV_API_KEYS"] = address, "key="+workspace
-	delete(proxy.env, "DEV_API_KEYS_FILE")
+	if n%2 == 0 { // without Valkey it has to work too
+		proxy.withValkey(t, w.valkey.admin.Options().Addr, 4+n/2)
+	}
 
 	// A session that ended while vpn-svc was down. The first start makes the table.
 	vpn.start(t, "vpn-svc")
@@ -337,8 +381,9 @@ func usageReachesBilling(t *testing.T, w *world, suffix string, order []string) 
 	}
 
 	want := map[string]string{
-		session:    fmt.Sprintf("BANDWIDTH_VPN %s %s %d 140", workspace, vpnProvider, int64(tunneled)),
-		p.workload: fmt.Sprintf("BANDWIDTH %s %s %d 0", workspace, p.provider, relayed),
+		session: fmt.Sprintf("BANDWIDTH_VPN %s %s %d 140", workspace, vpnProvider, int64(tunneled)),
+
+		p.workload.Load().(string): fmt.Sprintf("BANDWIDTH %s %s %d 0", workspace, p.provider, relayed),
 	}
 	for _, name := range order {
 		switch name {
@@ -364,6 +409,19 @@ func usageReachesBilling(t *testing.T, w *world, suffix string, order []string) 
 		}
 	}
 
+	usageArrives(t, billing, want)
+	for _, r := range []*run{proxy, build, vpn, billing} {
+		r.stop(t)
+		if t.Failed() {
+			t.Logf("%s:\n%s", r.cmd.Path, &r.out)
+		}
+	}
+}
+
+// usageArrives waits until billing-svc has the rows that begin like these, by
+// workload_id.
+func usageArrives(t *testing.T, billing *run, want map[string]string) {
+	t.Helper()
 	var got map[string]string
 	for deadline := time.Now().Add(3 * time.Minute); len(got) < len(want) && time.Now().Before(deadline); time.Sleep(time.Second) {
 		got = map[string]string{}
@@ -385,16 +443,9 @@ func usageReachesBilling(t *testing.T, w *world, suffix string, order []string) 
 			t.Errorf("usage_event of %s: got %q, want %q", id, got[id], row)
 		}
 	}
-	for _, r := range []*run{proxy, build, vpn, billing} {
-		r.stop(t)
-		if t.Failed() {
-			t.Logf("%s:\n%s", r.cmd.Path, &r.out)
-		}
-	}
 }
 
-// finishBuild has a build submitted, started and ended, and returns its id.
-func finishBuild(t *testing.T, r *run, provider string) string {
+func submitBuild(t *testing.T, r *run) (id string) {
 	t.Helper()
 	var answer struct {
 		ID string `json:"build_id"`
@@ -404,11 +455,18 @@ func finishBuild(t *testing.T, r *run, provider string) string {
 	if err := json.Unmarshal(body, &answer); err != nil || answer.ID == "" {
 		t.Fatalf("no build id (%v) in %s", err, body)
 	}
+	return answer.ID
+}
+
+// finishBuild has a build submitted, started and ended, and returns its id.
+func finishBuild(t *testing.T, r *run, provider string) string {
+	t.Helper()
+	id := submitBuild(t, r)
 	for _, status := range []string{"running", "succeeded"} {
-		r.post(t, "/internal/v1/builds/"+answer.ID+"/status", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"],
+		r.post(t, "/internal/v1/builds/"+id+"/status", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"],
 			fmt.Sprintf(`{"status":%q,"provider_id":%q}`, status, provider))
 	}
-	return uuid.MustParse(answer.ID).String() // as billing-svc writes it
+	return uuid.MustParse(id).String() // as billing-svc writes it
 }
 
 // post makes a call that has to succeed and returns the answer.
@@ -439,11 +497,9 @@ func TestAbuseBlockReachesTheActivityFeed(t *testing.T) {
 	for i, order := range []string{"providers-svc first", "proxy-gateway first"} {
 		t.Run(order, func(t *testing.T) {
 			addr := freeAddr(t)
-			providers, proxy := find(t, w, "providers-svc", fmt.Sprint(i), addr), find(t, w, "proxy-gateway", fmt.Sprint(i), addr)
 			p, address := startPeers(t)
-			proxy.env["WORKLOADS_SVC_URL"], proxy.env["ANTIABUSE_SVC_URL"] = address, address
-			proxy.env["DEV_API_KEYS"] = "key=" + uuid.NewString()
-			delete(proxy.env, "DEV_API_KEYS_FILE")
+			providers, proxy := find(t, w, "providers-svc", fmt.Sprint(i), addr), findProxy(t, w, fmt.Sprint(i), addr, address, uuid.NewString())
+			proxy.env["ANTIABUSE_SVC_URL"] = address
 			t.Cleanup(func() {
 				if t.Failed() {
 					t.Logf("proxy-gateway:\n%s\nproviders-svc:\n%s", &proxy.out, &providers.out)

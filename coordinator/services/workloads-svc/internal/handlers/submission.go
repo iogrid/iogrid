@@ -13,6 +13,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -239,6 +240,8 @@ func (h *SubmissionHandler) StreamWorkloadEvents(
 		return err
 	}
 
+	ctx, stop := server.UntilStop(ctx)
+	defer stop()
 	sub, cancel := h.Store.SubscribeWorkloadEvents(id)
 	defer cancel()
 

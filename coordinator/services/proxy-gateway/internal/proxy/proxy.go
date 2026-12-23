@@ -126,13 +126,6 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("proxy: listen %q: %w", addr, err)
 	}
-	s.mu.Lock()
-	s.listener = ln
-	s.mu.Unlock()
-	s.Logger.Info("proxy listener ready",
-		slog.String("addr", ln.Addr().String()),
-		slog.Bool("tls", s.TLSConfig != nil),
-	)
 	return s.Serve(ctx, ln)
 }
 
@@ -140,6 +133,17 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 // When ctx ends it returns after the open connections, which end with it: their
 // traffic is reported at the end of each.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	s.mu.Lock()
+	s.listener = ln
+	closed := s.closed.Load()
+	s.mu.Unlock()
+	if closed { // told to stop while it was still starting
+		return ln.Close()
+	}
+	s.Logger.Info("proxy listener ready",
+		slog.String("addr", ln.Addr().String()),
+		slog.Bool("tls", s.TLSConfig != nil),
+	)
 	go func() {
 		<-ctx.Done()
 		_ = s.Close()
@@ -165,18 +169,14 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
-// Close stops accepting new connections.
+// Close stops accepting new connections, also when it comes before Serve.
 func (s *Server) Close() error {
-	if !s.closed.CompareAndSwap(false, true) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed.Swap(true) || s.listener == nil {
 		return nil
 	}
-	s.mu.Lock()
-	ln := s.listener
-	s.mu.Unlock()
-	if ln != nil {
-		return ln.Close()
-	}
-	return nil
+	return s.listener.Close()
 }
 
 // Addr returns the bound address (test helper).
