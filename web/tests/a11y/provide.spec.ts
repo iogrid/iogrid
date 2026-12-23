@@ -88,20 +88,16 @@ for (const colorScheme of ["light", "dark"] as const) {
       id: "00000000-0000-4000-8000-0000000000aa",
       email: "alice@example.com",
     });
-    const machine = {
-      id: { value: "00000000-0000-4000-8000-0000000000bb" },
-      displayName: "Test machine",
-      registeredAt: "2026-01-01T10:00:00Z",
-      lastSeenAt: "2026-01-01T10:00:10Z",
-    };
-    let providers: object[] = [];
-    await page.route("**/api/v1/provide/schedule", (r) =>
-      r.fulfill({ json: { config: null, has_provider: false, providers } }),
+    const machine = { id: "m1", name: "Test machine" };
+    let answer: object = { state: "waiting" };
+    await page.route("**/api/v1/provide/pairing-tokens/the-id", (r) =>
+      r.fulfill({ json: answer }),
     );
     await page.route("**/api/v1/provide/pairing-tokens", (r) =>
       r.fulfill({
         status: 201,
         json: {
+          id: "the-id",
           token: "0123456789abcdef0123456789abcdef",
           expires_at: "2026-01-01T10:29:00Z",
           expires_in: 1800,
@@ -126,7 +122,17 @@ for (const colorScheme of ["light", "dark"] as const) {
     ).toBeFocused();
     await scan(page, `onboard with the command, ${colorScheme}`);
 
-    providers = [machine];
+    // The focus is on the button that goes away with the used command.
+    answer = { state: "paired", machine };
+    await expect(page.getByTestId("machine-status")).toContainText(
+      "Test machine is connected to your account.",
+      { timeout: 10_000 },
+    );
+    await expect(
+      page.getByRole("heading", { name: "Your machine" }),
+    ).toBeFocused();
+
+    answer = { state: "online", machine };
     await expect(page.getByTestId("machine-status")).toHaveText(
       "Test machine is online.",
       { timeout: 10_000 },

@@ -1,19 +1,15 @@
-import { execFileSync } from "node:child_process";
-import { randomUUID, sign } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { test, expect, type Page } from "@playwright/test";
 
+import { Machine, PROVIDERS } from "../machine";
 import { signIn } from "../session";
 
 /**
  * E2E — add a machine (#859): sign in, get the command, the machine appears.
  *
- * The main test runs against a real gateway-bff and providers-svc, started by
- * with-backend.sh, and does over HTTP what the installed program does: pair
- * with a certificate request, then report in with its own credential.
+ * The main tests run against a real gateway-bff and providers-svc, started by
+ * with-backend.sh; ../machine.ts does what the installed program does.
  */
-const PROVIDERS = process.env.PROVIDERS_SVC_URL;
-
 const user = () => ({ id: randomUUID(), email: "alice@example.com" });
 
 async function expectNoSidewaysScroll(page: Page) {
@@ -29,6 +25,13 @@ async function shownToken(page: Page): Promise<string> {
   const token = /IOGRID_PAIR_CODE='?([^\s']+)/.exec(text)?.[1];
   expect(token, text).toBeTruthy();
   return token!;
+}
+
+/** Opens /onboard, gets a command and returns its token. */
+async function getCommand(page: Page): Promise<string> {
+  await page.goto("/onboard");
+  await page.getByRole("button", { name: "Get the command" }).click();
+  return shownToken(page);
 }
 
 test("a signed-in person adds a machine and sees it come online", async ({
@@ -61,49 +64,21 @@ test("a signed-in person adds a machine and sees it come online", async ({
   await expect(status).toContainText("Waiting for your machine");
   const token = await shownToken(page);
 
-  // The machine: "iogridd pair <token>" with a key of its own.
-  const keyFile = testInfo.outputPath("machine.key");
-  const csr = execFileSync(
-    "openssl",
-    [
-      "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-      "-nodes", "-keyout", keyFile, "-subj", "/CN=test-machine",
-    ],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+  const machine = new Machine(
+    page.request,
+    "Test machine",
+    testInfo.outputPath("machine.key"),
   );
-  const pair = () =>
-    page.request.post(`${PROVIDERS}/api/v1/providers/pair`, {
-      data: { pairing_token: token, csr_pem: csr, display_name: "Test machine" },
-    });
-  const paired = await pair();
-  expect(paired.status()).toBe(200);
-  const { provider_id: id } = await paired.json();
-  expect((await pair()).status(), "the token works once").toBe(403);
-
+  expect(await machine.pair(token)).toBe(200);
+  expect(await machine.pair(token), "the token works once").toBe(403);
   await expect(status).toContainText(
-    "Test machine belongs to your account now",
+    "Test machine is connected to your account. Waiting for the program",
     { timeout: 10_000 },
   );
-
-  // The program starts and keeps reporting in with the key it paired with.
-  const credential = sign(
-    "sha256",
-    Buffer.from(`iogrid-provider-token:v1:${id}`),
-    readFileSync(keyFile),
-  ).toString("hex");
-  await expect(async () => {
-    const report = await page.request.post(
-      `${PROVIDERS}/api/v1/providers/${id}/capabilities`,
-      {
-        headers: { authorization: `Bearer iogridp1.${id}.${credential}` },
-        data: { supported_types: ["BANDWIDTH"] },
-      },
-    );
-    expect(report.status()).toBe(200);
-    await expect(status).toHaveText("Test machine is online.", {
-      timeout: 1_000,
-    });
-  }).toPass({ timeout: 15_000 });
+  await machine.reportIn();
+  await expect(status).toHaveText("Test machine is online.", {
+    timeout: 10_000,
+  });
   await expect(command).toHaveCount(0);
 
   // The provider area knows the machine by its name.
@@ -114,15 +89,66 @@ test("a signed-in person adds a machine and sees it come online", async ({
   );
 });
 
+test("two commands at once, one of them on a machine that is online already", async ({
+  page,
+  context,
+}, testInfo) => {
+  test.skip(!PROVIDERS, "needs the services of with-backend.sh");
+  await signIn(context, user());
+
+  // In the account and online, as the first test does it.
+  const known = new Machine(page.request, "Desk", testInfo.outputPath("a.key"));
+  expect(await known.pair(await getCommand(page))).toBe(200);
+  await known.reportIn();
+  await expect(page.getByTestId("machine-status")).toHaveText(
+    "Desk is online.",
+    { timeout: 10_000 },
+  );
+
+  const other = await context.newPage();
+  const again = await getCommand(page);
+  const second = await getCommand(other);
+  const status = page.getByTestId("machine-status");
+  const otherStatus = other.getByTestId("machine-status");
+
+  // A new machine with the same host name, with the second command.
+  const twin = new Machine(page.request, "Desk", testInfo.outputPath("b.key"));
+  expect(await twin.pair(second)).toBe(200);
+  await twin.reportIn();
+  await other.bringToFront();
+  await expect(otherStatus).toHaveText("Desk (2) is online.", {
+    timeout: 10_000,
+  });
+
+  // The known machine still reports in, but has not used the first command.
+  await known.reportIn();
+  await page.bringToFront();
+  await page.waitForResponse((r) => r.url().includes("/pairing-tokens/"));
+  await expect(status).toContainText("Waiting for your machine");
+
+  // It uses it, and its program has to report in again.
+  const id = known.id;
+  expect(await known.pair(again)).toBe(200);
+  expect(known.id, "it is the same machine").toBe(id);
+  await expect(status).toContainText("Desk is connected to your account.", {
+    timeout: 10_000,
+  });
+  await known.reportIn();
+  await expect(status).toHaveText("Desk is online.", { timeout: 10_000 });
+});
+
 test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
   await signIn(context, user());
-  await page.route("**/api/v1/provide/schedule", (r) =>
-    r.fulfill({ json: { config: null, has_provider: false, providers: [] } }),
+  await page.route("**/api/v1/provide/pairing-tokens/the-id", (r) =>
+    r.fulfill({
+      json: { state: "online", machine: { id: "m1", name: "a-long-host-name.".repeat(6) } },
+    }),
   );
   await page.route("**/api/v1/provide/pairing-tokens", (r) =>
     r.fulfill({
       status: 201,
       json: {
+        id: "the-id",
         token: "0123456789abcdef0123456789abcdef",
         expires_at: new Date(Date.now() + 1_800_000).toISOString(),
         expires_in: 1800,
@@ -133,6 +159,10 @@ test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
   await page.goto("/onboard");
   await page.getByRole("button", { name: "Get the command" }).click();
   await expect(page.getByTestId("install-command")).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expect(page.getByText("What happens now")).toBeVisible({
+    timeout: 10_000,
+  });
   await expectNoSidewaysScroll(page);
   await page.goto("/install");
   await expectNoSidewaysScroll(page);

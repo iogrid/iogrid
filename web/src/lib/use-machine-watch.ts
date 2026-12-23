@@ -3,34 +3,44 @@
 import * as React from "react";
 
 import { ApiError, browserApi } from "@/lib/api";
-import { findMachine, type Baseline, type FoundMachine } from "@/lib/pairing";
-import type { GetSchedulingConfigResponse } from "@/lib/types";
+import type { PairingState } from "@/lib/types";
 
-/** The list of my machines; the same call as on /provider/schedule. */
-export const MACHINES_PATH = "/api/v1/provide/schedule";
+export const PAIRING_PATH = "/api/v1/provide/pairing-tokens";
 
 export const POLL_MS = 5_000;
+/** A request without an answer is given up after this time. */
+export const REQUEST_MS = 8_000;
 
 export interface IssuedCommand {
+  /** Names the token when the page asks what became of it. Not a secret. */
+  id: string;
   token: string;
-  before: Baseline;
   /** When the token expires, on this browser's clock. */
   deadline: number;
 }
 
 export interface MachineWatch {
-  found: FoundMachine | null;
-  /** Why the page stopped looking, or null while it looks. */
+  /** The machine that used the command. */
+  machine: { id: string; name: string } | null;
+  /** The time of the command is over, whatever the server answers. */
+  expired: boolean;
+  /** Why the page stopped asking, or null while it asks. */
   end: "online" | "expired" | "signed-out" | null;
   /** The last request failed; the next one may work. */
   failing: boolean;
 }
 
-const START: MachineWatch = { found: null, end: null, failing: false };
+const START: MachineWatch = {
+  machine: null,
+  expired: false,
+  end: null,
+  failing: false,
+};
 
 /**
- * Asks for the list of my machines until the new one is online, at most every
- * five seconds, not while the page is hidden and not after the token expired.
+ * Asks what became of the command until the machine that used it is online: at
+ * most every five seconds, not while the page is hidden, and only once more
+ * after the command has expired.
  */
 export function useMachineWatch(issued: IssuedCommand | null): MachineWatch {
   const [state, setState] = React.useState({ issued, watch: START });
@@ -39,9 +49,9 @@ export function useMachineWatch(issued: IssuedCommand | null): MachineWatch {
     if (!issued) return;
 
     let current = START;
-    let last = Date.now(); // the list was read just before the token was made
+    let last = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let running = false;
+    let request: AbortController | null = null;
     let stopped = false;
 
     const update = (change: Partial<MachineWatch>) => {
@@ -51,44 +61,49 @@ export function useMachineWatch(issued: IssuedCommand | null): MachineWatch {
     };
     const schedule = () => {
       clearTimeout(timer);
-      if (stopped || running || document.hidden) return;
+      if (stopped || request || document.hidden) return;
       timer = setTimeout(poll, Math.max(0, last + POLL_MS - Date.now()));
     };
     const poll = async () => {
-      running = true;
       last = Date.now();
+      const abort = (request = new AbortController());
+      const limit = setTimeout(() => abort.abort(), REQUEST_MS);
       let change: Partial<MachineWatch>;
       try {
-        const answer =
-          await browserApi().get<GetSchedulingConfigResponse>(MACHINES_PATH);
-        const found = findMachine(
-          answer.providers ?? [],
-          issued.before,
-          current.found,
+        const answer = await browserApi().get<PairingState>(
+          `${PAIRING_PATH}/${encodeURIComponent(issued.id)}`,
+          { signal: abort.signal },
         );
-        change = {
-          found,
-          failing: false,
-          end: found?.isNew && found.online ? "online" : null,
-        };
+        change = { failing: false };
+        if ("machine" in answer) change.machine = answer.machine;
+        if (answer.state === "online" || answer.state === "expired") {
+          change.end = answer.state;
+        }
       } catch (err) {
         change =
           err instanceof ApiError && err.status === 401
             ? { end: "signed-out" }
             : { failing: true };
       }
-      running = false;
+      clearTimeout(limit);
+      request = null;
       if (stopped) return;
       if (!change.end && Date.now() >= issued.deadline) change.end = "expired";
       update(change);
       schedule();
     };
+    const expiry = setTimeout(
+      () => update({ expired: true }),
+      issued.deadline - Date.now(),
+    );
 
     schedule();
     document.addEventListener("visibilitychange", schedule);
     return () => {
       stopped = true;
+      request?.abort();
       clearTimeout(timer);
+      clearTimeout(expiry);
       document.removeEventListener("visibilitychange", schedule);
     };
   }, [issued]);

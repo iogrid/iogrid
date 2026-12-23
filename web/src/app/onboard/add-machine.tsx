@@ -7,15 +7,10 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { ApiError, browserApi } from "@/lib/api";
+import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
+import type { PairingToken } from "@/lib/types";
 import {
-  baseline,
-  installCommand,
-  SYSTEMS,
-  type SystemId,
-} from "@/lib/pairing";
-import type { GetSchedulingConfigResponse, PairingToken } from "@/lib/types";
-import {
-  MACHINES_PATH,
+  PAIRING_PATH,
   useMachineWatch,
   type IssuedCommand,
   type MachineWatch,
@@ -36,28 +31,19 @@ export function AddMachine({ initialSystem }: { initialSystem: SystemId }) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<React.ReactNode>(null);
   const watch = useMachineWatch(issued);
-  const commandHeading = React.useRef<HTMLHeadingElement>(null);
-
-  React.useEffect(() => {
-    if (issued) commandHeading.current?.focus();
-  }, [issued]);
+  const machineHeading = React.useRef<HTMLHeadingElement>(null);
+  const focusMachine = React.useCallback(
+    () => machineHeading.current?.focus(),
+    [],
+  );
 
   const getCommand = async () => {
     setBusy(true);
     setError(null);
     try {
-      const api = browserApi();
-      // The list first: a machine that is not in it is the new one.
-      const { providers } =
-        await api.get<GetSchedulingConfigResponse>(MACHINES_PATH);
-      const token = await api.post<PairingToken>(
-        "/api/v1/provide/pairing-tokens",
-      );
-      setIssued({
-        token: token.token,
-        before: baseline(providers ?? [], token),
-        deadline: Date.now() + token.expires_in * 1000,
-      });
+      const { id, token, expires_in } =
+        await browserApi().post<PairingToken>(PAIRING_PATH);
+      setIssued({ id, token, deadline: Date.now() + expires_in * 1000 });
     } catch (err) {
       setError(errorText(err)); // an earlier command stays usable
     } finally {
@@ -66,7 +52,7 @@ export function AddMachine({ initialSystem }: { initialSystem: SystemId }) {
   };
 
   const chosen = SYSTEMS.find((s) => s.id === system)!;
-  const usable = watch.end === null || watch.end === "signed-out";
+  const usable = !watch.machine && !watch.expired && watch.end !== "expired";
 
   return (
     <div className="mt-8 space-y-8">
@@ -115,15 +101,7 @@ export function AddMachine({ initialSystem }: { initialSystem: SystemId }) {
       </div>
 
       {issued && usable ? (
-        <section aria-labelledby="command-heading" className="space-y-3">
-          <h2
-            id="command-heading"
-            ref={commandHeading}
-            tabIndex={-1}
-            className="text-lg font-semibold focus:outline-none"
-          >
-            Run this command on the machine
-          </h2>
+        <CommandSection key={issued.id} onFocusLost={focusMachine}>
           <p className="text-sm text-muted-foreground">
             Paste it into {chosen.shell}. {chosen.rights}
           </p>
@@ -132,23 +110,28 @@ export function AddMachine({ initialSystem }: { initialSystem: SystemId }) {
             The command contains a secret that adds a machine to your account. It
             works once, until {clock(issued.deadline)}. Do not share it.
           </p>
-        </section>
+        </CommandSection>
       ) : null}
 
       {issued ? (
         <section aria-labelledby="machine-heading" className="space-y-3">
-          <h2 id="machine-heading" className="text-lg font-semibold">
+          <h2
+            id="machine-heading"
+            ref={machineHeading}
+            tabIndex={-1}
+            className="text-lg font-semibold focus:outline-none"
+          >
             Your machine
           </h2>
           <div
             role="status"
             data-testid="machine-status"
-            data-state={watch.end ?? (watch.found ? "found" : "waiting")}
+            data-state={watch.end ?? (watch.machine ? "paired" : "waiting")}
             className="rounded-md border border-border bg-card p-4 text-sm"
           >
             <Status watch={watch} />
           </div>
-          {watch.end === "online" ? <NextSteps /> : null}
+          {watch.end === "online" ? <NextSteps system={system} /> : null}
           <div className="flex flex-wrap items-center gap-3">
             {watch.end === "online" ? (
               <Button asChild>
@@ -164,6 +147,45 @@ export function AddMachine({ initialSystem }: { initialSystem: SystemId }) {
         </section>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Takes the focus when a new command appears. When the command goes away with
+ * the focus inside, the focus would be lost: onFocusLost, which must not
+ * change, puts it elsewhere.
+ */
+function CommandSection({
+  onFocusLost,
+  children,
+}: {
+  onFocusLost: () => void;
+  children: React.ReactNode;
+}) {
+  const section = React.useRef<HTMLElement>(null);
+  const heading = React.useRef<HTMLHeadingElement>(null);
+
+  React.useLayoutEffect(() => {
+    const element = section.current;
+    heading.current?.focus();
+    // This runs before the section leaves the page.
+    return () => {
+      if (element?.contains(document.activeElement)) onFocusLost();
+    };
+  }, [onFocusLost]);
+
+  return (
+    <section ref={section} aria-labelledby="command-heading" className="space-y-3">
+      <h2
+        id="command-heading"
+        ref={heading}
+        tabIndex={-1}
+        className="text-lg font-semibold focus:outline-none"
+      >
+        Run this command on the machine
+      </h2>
+      {children}
+    </section>
   );
 }
 
@@ -195,12 +217,16 @@ function Command({ text }: { text: string }) {
   );
 }
 
-function Status({ watch: { found, end, failing } }: { watch: MachineWatch }) {
-  if (end === "online" && found) {
+function Status({
+  watch: { machine, end, failing },
+}: {
+  watch: MachineWatch;
+}) {
+  if (end === "online" && machine) {
     return (
       <p className="flex items-center gap-2 text-base font-semibold">
         <Check className="h-5 w-5 shrink-0 text-accent-700 dark:text-accent-300" aria-hidden />
-        <span className="min-w-0 break-words">{found.name} is online.</span>
+        <span className="min-w-0 break-words">{machine.name} is online.</span>
       </p>
     );
   }
@@ -216,13 +242,26 @@ function Status({ watch: { found, end, failing } }: { watch: MachineWatch }) {
     );
   }
   if (end === "expired") {
-    return found?.isNew ? (
+    if (machine) {
+      return (
+        <p className="break-words">
+          {machine.name} is connected to your account, but the program on it has
+          not reported in yet. Check on the machine that it runs and has a
+          connection.
+        </p>
+      );
+    }
+    return failing ? (
       <p>
-        {found.name} belongs to your account now, but the program on it has not
-        reported in. Check on the machine that it runs and has a connection.
+        The command has expired. This page could not find out whether a machine
+        has used it.{" "}
+        <Link href="/provider" className="underline">
+          See your machines
+        </Link>
+        .
       </p>
     ) : (
-      <p>The command has expired. No new machine has used it.</p>
+      <p>The command has expired. No machine has used it.</p>
     );
   }
   return (
@@ -233,20 +272,13 @@ function Status({ watch: { found, end, failing } }: { watch: MachineWatch }) {
       />
       <div className="min-w-0 space-y-1 break-words">
         <p>
-          {found?.isNew
-            ? `${found.name} belongs to your account now. Waiting for the program to report in.`
+          {machine
+            ? `${machine.name} is connected to your account. Waiting for the program to report in.`
             : "Waiting for your machine. It appears here as soon as it is online."}
         </p>
-        {found && !found.isNew ? (
-          <p className="text-muted-foreground">
-            {found.name}, which you added before, is back online. If you ran the
-            command there, you are done.
-          </p>
-        ) : null}
         {failing ? (
           <p className="text-muted-foreground">
-            The list of machines cannot be read at the moment. The page keeps
-            trying.
+            The server does not answer at the moment. The page keeps trying.
           </p>
         ) : null}
       </div>
@@ -254,26 +286,26 @@ function Status({ watch: { found, end, failing } }: { watch: MachineWatch }) {
   );
 }
 
-/**
- * What the program does from here on. The values are the defaults of its
- * config.toml; the website has no way to change them on the machine.
- */
-function NextSteps() {
+/** What the program does from here on, and how to stop it. */
+function NextSteps({ system }: { system: SystemId }) {
+  const { stop, remove } = SYSTEMS.find((s) => s.id === system)!;
   return (
     <div className="rounded-md border border-border bg-card p-4 text-sm">
       <h3 className="font-semibold">What happens now</h3>
-      <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
-        <li>It takes work only when nobody has used the machine for 5 minutes.</li>
-        <li>It passes on at most 50 GB a month.</li>
-        <li>
-          It pauses while 30 % of the processor or 25 % of the memory is in use,
-          by any program.
-        </li>
-      </ul>
       <p className="mt-2 text-muted-foreground">
-        These limits are in the file config.toml of the program on the machine.
-        The website cannot change them yet.
+        The machine passes on internet traffic of iogrid customers as long as the
+        program runs, also while you use the machine. There is no limit on the
+        amount or the hours yet.
       </p>
+      <p className="mt-2 text-muted-foreground">
+        To stop it until the machine starts again, or to remove it for good, run
+        one of these on the machine
+        {system === "win" ? ", in PowerShell as administrator" : ""}:
+      </p>
+      <ul className="mt-2 space-y-1 break-all font-mono text-foreground">
+        <li>{stop}</li>
+        <li>{remove}</li>
+      </ul>
     </div>
   );
 }
