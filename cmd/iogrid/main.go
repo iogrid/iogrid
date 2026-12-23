@@ -18,7 +18,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -418,12 +417,12 @@ func cmdVPNDoctor(args []string) {
 		"no providers online in this region — try a different --region or wait")
 
 	// 4. STUN reachable (UDP)
-	conn, sterr := net.DialTimeout("udp", "stun.iogrid.org:3478", 3*time.Second)
-	if conn != nil {
-		conn.Close()
+	stun, sterr := firstSTUN(stunServers, 3*time.Second)
+	if sterr != nil {
+		stun = "tried " + strings.Join(stunServers, ", ")
 	}
-	check("STUN server reachable (stun.iogrid.org:3478/udp)", sterr == nil,
-		"UDP egress to :3478 may be blocked by your firewall")
+	check(fmt.Sprintf("STUN server reachable (%s)", stun), sterr == nil,
+		"outbound UDP or DNS may be blocked by your firewall")
 
 	// 5. existing session state
 	if state, err := readSessionState(); err == nil && state.SessionID != "" {
