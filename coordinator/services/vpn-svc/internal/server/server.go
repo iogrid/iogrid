@@ -10,9 +10,9 @@ import (
 
 // Mount registers all VPN service routes on the chi router.
 //
-// validator may be nil for dev / smoke mode — every POST /v1/vpn/sessions
-// is then accepted unauthenticated and the boot WARN log fires. Production
-// passes a BillingValidator pointed at billing-svc.
+// Mount itself checks no caller; the service runs MountGuarded (guard.go).
+// validator may be nil in tests — every POST /v1/vpn/sessions is then accepted
+// unauthenticated. Production passes a BillingValidator pointed at billing-svc.
 //
 // escrow may be nil — without it the $GRID payment authorization layer
 // (#596) is disabled and POST /v1/vpn/sessions/{id}/heartbeat / .../settle
@@ -60,16 +60,15 @@ func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyVa
 
 		// Regional provider listing — for debugging + the VPN-18 smoke
 		// test. Returns providers grouped by region with health status
-		// + session_count. Read-only; no auth (read-mostly metadata).
+		// + session_count. Without an API key only the count (guard.go).
 		r.Get("/regions/{region}/providers", NewListProvidersInRegion(st, logger).Handle)
 
 		// Region picker for customer CLI / web UI (#545).
 		r.Get("/regions", NewListRegions(st, logger).Handle)
 
 		// Customer's own sessions — used by /customer/vpn web page (#541).
-		// Auth is by customer_id query param; for now no upstream key
-		// validation since this is read-only. Gateway-bff scopes by
-		// authenticated workspace before forwarding.
+		// The customer's own API key, or the service token: gateway-bff
+		// scopes by the signed-in user before forwarding.
 		r.Get("/customers/{customerID}/sessions", NewListSessionsByCustomer(st, logger).Handle)
 
 		// Cascade-terminate every active session owned by the customer
