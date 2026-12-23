@@ -1,6 +1,7 @@
 // iogrid — customer-facing CLI for the iogrid P2P VPN.
 //
-// Customers download the binary (releases.iogrid.org), then:
+// Customers download the binary (installer/install-cli.sh, or the newest
+// GitHub release), then:
 //
 //	iogrid login                      # opens browser, magic-link auth
 //	iogrid vpn connect --region us-east-1   # bring tunnel up

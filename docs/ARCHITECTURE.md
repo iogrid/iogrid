@@ -657,7 +657,7 @@ All records point at the mothership LB IP `45.151.123.50`. TTL 300 s so we can f
 | `app.iogrid.org`       | A    | 45.151.123.50   | **301 → apex** (subdomain dropped, EPIC #422; kept during the cert grace window) |
 | `proxy.iogrid.org`     | A    | 45.151.123.50   | proxy-gateway :443 (TLS passthrough)             |
 | `build.iogrid.org`     | A    | 45.151.123.50   | build-gateway :8080                              |
-| `releases.iogrid.org`  | A    | 45.151.123.50   | desktop-installer release artifacts              |
+| `releases.iogrid.org`  | A    | 45.151.123.50   | redirects to the provider's GitHub releases      |
 | `updates.iogrid.org`   | A    | 45.151.123.50   | daemon auto-update feed                          |
 | `status.iogrid.org`    | A    | 45.151.123.50   | gateway-bff :8080 (URLRewrite to `/status`)      |
 
@@ -842,16 +842,19 @@ The `curl | sh` is for developers / power users who prefer terminal. Same end st
 
 | Component | Mac | Linux | Windows |
 |-----------|-----|-------|---------|
-| Daemon binary | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | `C:\Program Files\iogrid\iogridd.exe` |
-| Service registration | LaunchAgent `~/Library/LaunchAgents/org.iogrid.plist` | systemd user unit `~/.config/systemd/user/iogridd.service` | Windows Service `iogridd` |
-| Config | `~/Library/Application Support/iogrid/config.toml` | `~/.config/iogrid/config.toml` | `%APPDATA%\iogrid\config.toml` |
-| Logs | `~/Library/Logs/iogrid/*.log` | `~/.local/share/iogrid/logs/*.log` | `%LOCALAPPDATA%\iogrid\logs\*.log` |
-| Tart VMs (Mac only, if iOS-build enabled) | `~/.tart/vms/` | — | — |
-| Docker containers | (managed by Docker Desktop / Docker Engine) | | |
+| Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | `C:\Program Files\iogrid\iogridd.exe` |
+| Service | LaunchAgent `~/Library/LaunchAgents/org.iogrid.daemon.plist` | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
+| Identity and settings | `~/.iogrid` | `~/.iogrid`; a VPN exit: `/var/lib/iogrid` | `%ProgramData%\iogrid` |
+| Log | `~/Library/Logs/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
+| Tart VMs (Mac only, if installed) | `~/.tart/vms/` | — | — |
+
+The installer does not install Docker (container work is switched off in the program) and not Tart (an owner who wants
+to build iOS apps for others does that: [ADR 0001](./adr/0001-ios-build-isolation.md)). Options, exit codes and tests:
+[`installer/README.md`](../installer/README.md).
 
 ### 11.6 Uninstall
 
-`iogridd uninstall` — single command, removes service registration, daemon binary, config, logs. Bandwidth/compute data is purged from the server-side after a 7-day grace period.
+`iogridd uninstall` (Linux system service: `sudo iogridd --state-dir /var/lib/iogrid uninstall`; Windows: as administrator) stops the program and removes its service, identity and settings. The program file stays; delete it, or remove the package.
 
 ---
 
