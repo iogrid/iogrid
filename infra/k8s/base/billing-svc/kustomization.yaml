@@ -3,20 +3,7 @@ kind: Kustomization
 resources:
   - serviceaccount.yaml
   - deployment.yaml
-  - settlement-worker-deployment.yaml
   - service.yaml
   - hpa.yaml
   - configmap.yaml
-replacements:
-  # settlement-worker runs the billing-svc image with another command. Copy the
-  # digest so both always come from the same build.
-  - source:
-      kind: Deployment
-      name: billing-svc
-      fieldPath: spec.template.spec.containers.[name=billing-svc].image
-    targets:
-      - select:
-          kind: Deployment
-          name: settlement-worker
-        fieldPaths:
-          - spec.template.spec.containers.[name=settlement-worker].image
+  - networkpolicy.yaml

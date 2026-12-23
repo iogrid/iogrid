@@ -23,14 +23,6 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 1
-  # ...except settlement-worker, which pays out tokens and stays off.
-  - target:
-      kind: Deployment
-      name: settlement-worker
-    patch: |-
-      - op: replace
-        path: /spec/replicas
-        value: 0
   - target:
       kind: Deployment
       labelSelector: app.kubernetes.io/component=gateway

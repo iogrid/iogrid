@@ -8,10 +8,13 @@ nothing else of a service may be reachable. The table is the other half of
 docs/operator/public-api.md: whoever publishes a new method adds it in both
 places. Every rule that leads to a coordinator service, on whatever host, must have
 the middleware `from-outside`, and that must be there and set exactly OUTSIDE; an
-HTTPRoute has a filter for it. Which paths an HTTPRoute publishes is not checked. Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
-Secret that has it: a caller with another value is refused. Needs PyYAML. It also takes what a cluster really has:
+HTTPRoute has a filter for it. Which paths an HTTPRoute publishes is not checked.
+Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
+Secret that has it: a caller with another value is refused. And that no workload
+names the Secret with the key of the test chain's payer: no service pays out.
+Needs PyYAML. It also takes what a cluster really has:
 
-    kubectl -n iogrid get ingressroute,middleware -o yaml > /dev/shm/live.yaml
+    kubectl -n iogrid get ingressroute,middleware,deployment -o yaml > /dev/shm/live.yaml
     scripts/check-public-routes.py /dev/shm/live.yaml
 """
 import re
@@ -92,6 +95,9 @@ CLOSED = [
     (BUILD, "/v1/builds/b1/artifacts"),
 ]
 
+PAYER_SECRET = "iogrid-solana-payout"
+PAYER = "settlement-worker"
+
 
 def matches(rule, host, path):
     """Evaluates a Traefik rule made of Host, Path, PathPrefix, PathRegexp and !, &&, ||."""
@@ -127,6 +133,14 @@ def marks(rule):
     return False
 
 
+def strings(node):
+    """Yields every string in a manifest."""
+    if isinstance(node, str):
+        yield node
+    for child in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
+        yield from strings(child)
+
+
 def main(files):
     rules, bad, outside = [], 0, None
     for f in files:
@@ -136,6 +150,9 @@ def main(files):
                     for source in other_tokens(obj.get("spec")):
                         bad += 1
                         print(f"{obj['kind']} {obj['metadata']['name']} takes IOGRID_SERVICE_TOKEN from {source}")
+                    if obj and (PAYER_SECRET in strings(obj.get("spec")) or obj["metadata"].get("name") == PAYER):
+                        bad += 1
+                        print(f"{obj['kind']} {obj['metadata']['name']} can pay out")
                     if obj.get("kind") == "IngressRoute":
                         for r in obj["spec"]["routes"]:
                             rules.append((r.get("priority") or len(r["match"]), r["match"], r["services"][0]["name"]))

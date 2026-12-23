@@ -1,0 +1,40 @@
+# Who may call billing-svc. Most of its routes check no caller themselves, so
+# only the services that call it get in. Ingress only: what the pod reaches is
+# not limited here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: billing-svc-allow
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: billing-svc
+    app.kubernetes.io/part-of: iogrid
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: billing-svc
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway-bff
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: build-gateway
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: proxy-gateway
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vpn-svc
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Metrics, from the whole cluster.
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 9090

@@ -237,10 +237,14 @@ kubectl -n iogrid scale deploy/releases --replicas=1   # the only one without an
 ## Network policies
 
 Default-deny NetworkPolicies were **removed** — they are not applied in the
-base. The one NetworkPolicy that remains is a **scoped allow** for `vpn-svc`
-(`base/vpn-svc/networkpolicy.yaml`, `vpn-svc-allow`), permitting ingress from
-gateway-bff / providers-svc / proxy-gateway / web and egress to Postgres /
-NATS / DNS / Traefik / monitoring / billing-svc.
+base. Two **scoped allow** policies remain:
+
+- `vpn-svc-allow` (`base/vpn-svc/networkpolicy.yaml`): ingress from
+  gateway-bff / providers-svc / proxy-gateway / web and egress to Postgres /
+  NATS / DNS / Traefik / monitoring / billing-svc.
+- `billing-svc-allow` (`base/billing-svc/networkpolicy.yaml`): ingress on 8080
+  from gateway-bff / build-gateway / proxy-gateway / vpn-svc only. A new caller
+  of `billing-svc` must be added there.
 
 ## CI validation
 
