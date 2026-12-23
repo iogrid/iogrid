@@ -74,10 +74,19 @@ const userId = async (page: Page): Promise<string> =>
 
 const workspace = async (page: Page): Promise<string> => {
   const res = await ask(page, "POST", "/api/customer/workspaces/init");
-  // The sign-in has made it, not this question.
-  expect(res).toMatchObject({ status: 200, body: { created: false } });
+  expect(res.status).toBe(200);
   return res.body.workspace_id;
 };
+
+/** Reads or writes the database of a service. */
+async function inside<T>(name: string, fn: (sql: postgres.Sql) => Promise<T>) {
+  const sql = postgres(grid.db(name), { max: 1 });
+  try {
+    return await fn(sql);
+  } finally {
+    await sql.end();
+  }
+}
 
 /** A customer's own program. */
 function curl(url: string, key: string) {
@@ -92,8 +101,11 @@ function curl(url: string, key: string) {
 const sessionsOf = (workspace: string) =>
   `${grid.vpn.url}/v1/vpn/customers/${workspace}/sessions`;
 
+const keysPage = (workspace?: string) =>
+  `${grid.webUrl}/customer/api-keys${workspace ? `?workspace=${workspace}` : ""}`;
+
 async function createKey(page: Page, label: string) {
-  await page.goto(`${grid.webUrl}/customer/api-keys`);
+  await page.goto(keysPage());
   await page.getByLabel("Label").fill(label);
   await page.getByRole("button", { name: "Create key" }).click();
   const key = await page.getByLabel("Plaintext API key").inputValue();
@@ -113,7 +125,23 @@ async function signIn(context: BrowserContext, email: string) {
 }
 
 test("a new person signs in, gets a workspace and uses an API key", async () => {
-  const page = await signIn(await browser.newContext(), FIRST);
+  const context = await browser.newContext();
+  // The sign-in makes the workspace. The dashboard would make one too, so they
+  // are counted before its question goes on to the server.
+  const made: number[] = [];
+  await context.route("**/api/customer/workspaces/init", async (route) => {
+    const [{ n }] = await inside("identity", (sql) =>
+      sql<[{ n: number }]>`
+        SELECT count(*)::int AS n FROM workspaces w
+          JOIN identifiers i ON i.user_id = w.owner_user_id
+         WHERE i.email = ${FIRST}`,
+    );
+    made.push(n);
+    await route.continue();
+  });
+  const page = await signIn(context, FIRST);
+  expect(made[0], "workspaces after the sign-in").toBe(1);
+  await context.unrouteAll();
   const id = await userId(page);
   const ws = await workspace(page);
   const key = await createKey(page, "the first key");
@@ -130,8 +158,10 @@ test("a second person in the same browser sees nothing of the first", async () =
   await expect(page).toHaveURL(`${grid.webUrl}/`);
 
   const own = await signIn(page.context(), SECOND);
-  await own.goto(`${grid.webUrl}/customer/api-keys`);
+  await own.goto(keysPage());
   await expect(own.getByText("No keys yet")).toBeVisible();
+  await own.goto(keysPage(first.workspace));
+  await expect(own.getByText("This workspace is not one of yours")).toBeVisible();
   const ws = await workspace(own);
   expect(ws).not.toBe(first.workspace);
   expect(await userId(own)).not.toBe(first.id);
@@ -159,7 +189,7 @@ test("the first person comes back as the same user, whatever the capitals", asyn
   const page = await signIn(await browser.newContext(), FIRST.toUpperCase());
   expect(await userId(page)).toBe(first.id);
   expect(await workspace(page)).toBe(first.workspace);
-  await page.goto(`${grid.webUrl}/customer/api-keys`);
+  await page.goto(keysPage());
   await expect(page.getByTestId("api-keys-list")).toContainText("the first key");
   first.page = page;
 });
@@ -205,7 +235,7 @@ test("a sign-in says what is wrong, and the link works later", async () => {
   await page.goto(`${grid.webUrl}/customer`);
   await page.getByLabel("Email").fill(FIRST);
   await page.getByRole("button", { name: "Send magic link" }).click();
-  await expect(page.getByText("could not send the mail")).toBeVisible();
+  await expect(page.getByText("could not send you a sign-in link")).toBeVisible();
   grid.mail.full = false;
 
   const link = await askForLink(page, `${grid.webUrl}/customer`, FIRST);
@@ -231,14 +261,6 @@ test("the scripts for a person with two users join them", async () => {
   const theirs = await workspace(page);
   await createKey(page, "a key of the other user");
 
-  async function inside<T>(name: string, fn: (sql: postgres.Sql) => Promise<T>) {
-    const sql = postgres(grid.db(name), { max: 1 });
-    try {
-      return await fn(sql);
-    } finally {
-      await sql.end();
-    }
-  }
   await inside("providers", async (sql) => {
     await sql`INSERT INTO providers (owner_user_id, display_name, is_primary)
               VALUES (${from}, 'a machine', true), (${first.id}, 'another machine', true)`;
@@ -262,9 +284,28 @@ test("the scripts for a person with two users join them", async () => {
   const again = await signIn(await browser.newContext(), OTHER_ADDRESS);
   expect(await userId(again)).toBe(first.id);
   expect(await workspace(again)).toBe(first.workspace);
-  const keys = await ask(again, "GET", `/api/v1/customer/api-keys?workspace_id=${theirs}`);
-  expect(keys.status).toBe(200);
-  expect(JSON.stringify(keys.body)).toContain("a key of the other user");
+
+  // What each of the two had is on the pages: one workspace after the other.
+  const list = again.getByTestId("api-keys-list");
+  await again.goto(keysPage());
+  await expect(list).toContainText("the first key");
+  await again
+    .getByRole("navigation", { name: "Workspace" })
+    .getByRole("link", { name: OTHER_ADDRESS })
+    .click();
+  await expect(again).toHaveURL(keysPage(theirs));
+  await expect(list).toContainText("a key of the other user");
+  await expect(list).not.toContainText("the first key");
+  await again.getByRole("link", { name: "Overview" }).click();
+  await expect(again.getByTestId("customer-dashboard")).toBeVisible();
+  await expect(again).toHaveURL(`${grid.webUrl}/customer?workspace=${theirs}`);
+
+  // The choice is in the address, and stays there when a sign-in comes between.
+  const linked = await (await browser.newContext()).newPage();
+  await linked.goto(await askForLink(linked, keysPage(theirs), FIRST));
+  await expect(linked).toHaveURL(keysPage(theirs));
+  await expect(linked.getByTestId("api-keys-list")).toContainText("a key of the other user");
+
   const machines = await inside("providers", (sql) =>
     sql`SELECT display_name, is_primary FROM providers
          WHERE owner_user_id = ${first.id} ORDER BY display_name`,
