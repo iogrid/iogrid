@@ -80,8 +80,8 @@ func TestBatcher_PublishesUnbilledTerminatedSessions(t *testing.T) {
 	if err := b.Tick(context.Background()); err != nil {
 		t.Fatalf("tick: %v", err)
 	}
-	if len(pub.got) != 2 {
-		t.Fatalf("expected 2 publishes, got %d", len(pub.got))
+	if len(pub.got) != 1 {
+		t.Fatalf("expected 1 publish (nothing for the unused session), got %d", len(pub.got))
 	}
 	var saw5GiB bool
 	for _, body := range pub.got {
@@ -118,6 +118,50 @@ func TestBatcher_SecondTickIsNoop(t *testing.T) {
 	}
 	if len(pub.got) != 1 {
 		t.Fatalf("expected 1 publish across 2 ticks (billed_at gates the second), got %d", len(pub.got))
+	}
+}
+
+// A phone never terminates its sessions; the next one it opens ends them. Each
+// is then billed once, for its own bytes, and not at all if it carried none.
+func TestBatcher_ReconnectBillsEachUsedSessionOnce(t *testing.T) {
+	ctx, st := context.Background(), store.NewMemory()
+	pub := &fakePublisher{}
+	b, _ := New(Config{Store: st, Publisher: pub})
+	provider, customer := uuid.New(), uuid.New()
+	var ids []string
+	for _, gib := range []uint64{5, 0, 2, 1} { // the last session stays open
+		s := &store.Session{
+			ID: uuid.New(), CustomerID: customer, Region: "us-east-1",
+			PrimaryProvider: provider, CurrentProvider: provider, CustomerWgPublicKey: "device-key",
+		}
+		if _, err := st.CreateMobileSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpdateSessionMetrics(ctx, s.ID, gib*bytesPerGiB, 0, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, s.ID.String())
+		for i := 0; i < 2; i++ {
+			if err := b.Tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := []Event{
+		{WorkloadID: ids[0], Quantity: 5 * int64(bytesPerGiB), CostCents: 5 * providerShareCentsPerGiB},
+		{WorkloadID: ids[2], Quantity: 2 * int64(bytesPerGiB), CostCents: 2 * providerShareCentsPerGiB},
+	}
+	if len(pub.got) != len(want) {
+		t.Fatalf("%d events, want %d: %s", len(pub.got), len(want), pub.got)
+	}
+	for i, body := range pub.got {
+		var e Event
+		if err := json.Unmarshal(body, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.WorkloadID != want[i].WorkloadID || e.Quantity != want[i].Quantity || e.CostCents != want[i].CostCents {
+			t.Errorf("event %d = %+v, want %+v", i, e, want[i])
+		}
 	}
 }
 
