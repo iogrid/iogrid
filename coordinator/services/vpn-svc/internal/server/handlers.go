@@ -716,6 +716,10 @@ type offlineReport struct {
 	Reason     string `json:"reason"`
 }
 
+// maxClockSkew is how far a daemon's clock may be off before UpdateHealth
+// logs it. Only a hint for the operator; see UpdateHealth.
+const maxClockSkew = time.Minute
+
 // UpdateHealth handles POST /v1/vpn/providers/{providerID}/health.
 //
 // Daemons POST this every ~15s; vpn-svc updates the provider row's
@@ -723,6 +727,11 @@ type offlineReport struct {
 // LastSeenAt for staleness detection, so a daemon that crashes mid-
 // loop will be inferred-offline by the SelectProviderForSession path
 // even without an explicit offline POST.
+//
+// LastSeenAt is OUR receive time, not the daemon's at_unix_ms: a provider
+// is selectable for store.ProviderStaleAfter after it, so with the daemon's
+// clock a slow one would never be selected, and a fast one would stay
+// selectable long after it crashed.
 type UpdateHealth struct {
 	st     store.Store
 	logger *slog.Logger
@@ -754,12 +763,13 @@ func (h *UpdateHealth) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid status (must be healthy or degraded)")
 		return
 	}
-	lastSeen := time.UnixMilli(req.AtUnixMs)
-	if req.AtUnixMs == 0 {
-		// Daemon didn't send a timestamp — substitute server-side now.
-		lastSeen = time.Now()
+	now := time.Now()
+	if skew := time.UnixMilli(req.AtUnixMs).Sub(now); req.AtUnixMs != 0 && skew.Abs() > maxClockSkew {
+		h.logger.Warn("provider clock is off",
+			slog.String("provider_id", providerID.String()),
+			slog.Duration("skew", skew))
 	}
-	if err := h.st.UpdateProviderHealth(r.Context(), providerID, req.Status, lastSeen); err != nil {
+	if err := h.st.UpdateProviderHealth(r.Context(), providerID, req.Status, now); err != nil {
 		// Provider row not found is the common case for an unpaired
 		// daemon — that's a 404, not a 500.
 		h.logger.Warn("update health failed",
@@ -804,11 +814,8 @@ func (h *MarkOffline) Handle(w http.ResponseWriter, r *http.Request) {
 	if req.Reason == "" {
 		req.Reason = "unspecified"
 	}
-	at := time.UnixMilli(req.AtUnixMs)
-	if req.AtUnixMs == 0 {
-		at = time.Now()
-	}
-	if err := h.st.UpdateProviderHealth(r.Context(), providerID, "offline", at); err != nil {
+	// Our receive time, as in UpdateHealth.
+	if err := h.st.UpdateProviderHealth(r.Context(), providerID, "offline", time.Now()); err != nil {
 		h.logger.Warn("mark offline failed",
 			slog.String("provider_id", providerID.String()),
 			slog.String("reason", req.Reason),
