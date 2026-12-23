@@ -14,18 +14,30 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 )
 
+// freshStore returns an empty store and a function that opens it once more, as
+// another replica does. With the integration tag it is Postgres, so that every
+// test in this file also runs on that (builds_pg_integration_test.go).
+var freshStore = func(*testing.T) (store.Store, func() store.Store) {
+	st := store.NewInMemory()
+	return st, func() store.Store { return st }
+}
+
 // buildEnv is one store shared by any number of workloads-svc replicas, all on
 // the same clock. A restart is simply a new replica.
 type buildEnv struct {
 	t       *testing.T
 	st      store.Store
+	open    func() store.Store
 	elapsed time.Duration
 }
 
-func newBuildEnv(t *testing.T) *buildEnv { return &buildEnv{t: t, st: store.NewInMemory()} }
+func newBuildEnv(t *testing.T) *buildEnv {
+	st, open := freshStore(t)
+	return &buildEnv{t: t, st: st, open: open}
+}
 
 func (e *buildEnv) replica(macs ...string) *D {
-	d := New(e.st, nil)
+	d := New(e.open(), nil)
 	d.now = func() time.Time { return time.Now().UTC().Add(e.elapsed) }
 	for _, id := range macs {
 		connectMac(d, id)
@@ -162,12 +174,21 @@ func TestBuild_UncollectedMovesToAnotherProvider(t *testing.T) {
 	e := newBuildEnv(t)
 	d := e.replica("mac-gone")
 	w := e.submit(d)
-	connectMac(d, "mac-2")
-	e.sweep(d)
-	if a := e.wantOneLiveAttempt(w); a.ProviderID != "mac-gone" {
-		t.Fatalf("moved before its deadline, to %s", a.ProviderID)
+	stays := func(d *D, why string) {
+		t.Helper()
+		e.sweep(d)
+		if a := e.wantOneLiveAttempt(w); a.ProviderID != "mac-gone" {
+			t.Fatalf("moved to %s %s", a.ProviderID, why)
+		}
 	}
+	e.sweep(d)
 	e.elapsed = DefaultAttemptTimeout + time.Second
+	stays(d, "although no other Mac is connected")
+	e.elapsed = 2 * SweepInterval
+	connectMac(d, "mac-2")
+	stays(d, "before its deadline")
+	e.elapsed = DefaultAttemptTimeout + time.Second
+	stays(e.replica("mac-2"), "by a replica that has just started: the Mac may be about to poll")
 	e.sweep(d)
 	if a := e.wantOneLiveAttempt(w); a.ProviderID != "mac-2" {
 		t.Fatalf("still with %s", a.ProviderID)
@@ -300,13 +321,14 @@ func TestBuild_ReleaseLosesAgainstPoll(t *testing.T) {
 	e.wantOneLiveAttempt(w)
 }
 
-// Many replicas place, move and collect the same builds at the same time.
+// Many replicas place, move and collect the same builds at the same time. Half
+// of the builds are with a Mac that went away, half have no provider yet.
 func TestBuild_ConcurrentReplicasNeverDoubleDispatch(t *testing.T) {
 	e := newBuildEnv(t)
-	d0 := e.replica("mac-gone")
+	d0, none := e.replica("mac-gone"), e.replica()
 	var builds []*store.Workload
-	for i := 0; i < 20; i++ {
-		builds = append(builds, e.submit(d0))
+	for i := 0; i < 10; i++ {
+		builds = append(builds, e.submit(d0), e.submit(none))
 	}
 	macs := []string{"mac-1", "mac-2", "mac-3", "mac-4", "mac-5"}
 	var replicas []*D
@@ -351,8 +373,12 @@ func TestBuild_ConcurrentReplicasNeverDoubleDispatch(t *testing.T) {
 			holder[a.WorkloadID] = a.ProviderID
 		}
 	}
-	for _, w := range builds {
+	for i, w := range builds {
 		e.wantOneLiveAttempt(w)
+		// The second kind had no attempt to take back, so it has only one.
+		if all, _ := e.st.AssignmentsForWorkload(context.Background(), w.ID); len(all) > 2-i%2 {
+			t.Errorf("build %d was dispatched %d times", i, len(all))
+		}
 	}
 }
 
@@ -381,4 +407,113 @@ func TestBuild_CancelledIsNotCollected(t *testing.T) {
 	e.elapsed = time.Hour
 	e.sweep(d)
 	e.want(w, store.StatusCancelled)
+}
+
+// Whatever ended the attempt of a build, and however little of that reached the
+// build itself, no other Mac gets it. (Before, each of these ran a second time.)
+func TestBuild_EndedAttemptIsNeverDispatchedAgain(t *testing.T) {
+	for _, tc := range []struct {
+		build, attempt store.Status
+		collected      bool
+	}{
+		{store.StatusRunning, store.StatusSucceeded, true},
+		{store.StatusRunning, store.StatusFailed, true},
+		{store.StatusDispatched, store.StatusSucceeded, false}, // collected from a pod of the previous release
+		{store.StatusDispatched, store.StatusRejected, true},
+		{store.StatusDispatched, store.StatusRejected, false},
+		{store.StatusQueued, store.StatusTimedOut, false},
+		{store.StatusQueued, store.StatusRejected, true},
+	} {
+		e := newBuildEnv(t)
+		ctx := context.Background()
+		w := e.submit(e.replica("mac-1"))
+		a := e.wantOneLiveAttempt(w)
+		seen := a.CreatedAt.Add(4 * time.Minute)
+		if err := e.st.UpdateAttempt(ctx, w.ID, a.ID, func(w *store.Workload, a *store.Assignment) (*store.Assignment, error) {
+			w.Status, w.StartedAt = tc.build, a.CreatedAt
+			a.LatestStatus = tc.attempt
+			if tc.collected {
+				a.DeliveredAt, a.LastSeenAt = a.CreatedAt, seen
+			}
+			return a, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		e.elapsed = time.Minute
+		d := e.replica("mac-1", "mac-2")
+		_, _ = d.TryAssign(ctx, w) // the build-gateway submits it once more
+		e.sweep(d)
+		e.sweep(d)
+		got := e.want(w, tc.attempt)
+		if all, _ := e.st.AssignmentsForWorkload(ctx, w.ID); len(all) != 1 {
+			t.Errorf("%+v: %d attempts, want 1", tc, len(all))
+		}
+		if len(e.poll("mac-1"))+len(e.poll("mac-2")) != 0 {
+			t.Errorf("%+v: handed to a Mac again", tc)
+		}
+		// Settled for the time it was really there, or not at all.
+		if got.Result == nil || got.Result.Abandoned == tc.collected || (tc.collected && !got.FinishedAt.Equal(seen)) {
+			t.Errorf("%+v: finished %v, result %+v", tc, got.FinishedAt, got.Result)
+		}
+	}
+}
+
+// A build that is marked as dispatched but has no attempt at all: it is unknown
+// who has it, so it is not placed, but it ends.
+func TestBuild_DispatchedWithoutAttemptIsNotPlaced(t *testing.T) {
+	e := newBuildEnv(t)
+	w := e.submit(e.replica())
+	if err := e.st.UpdateWorkloadStatus(context.Background(), w.ID, store.StatusDispatched, ""); err != nil {
+		t.Fatal(err)
+	}
+	d := e.replica("mac-1")
+	e.elapsed = time.Minute
+	e.sweep(d)
+	if all, _ := e.st.AssignmentsForWorkload(context.Background(), w.ID); len(all) != 0 {
+		t.Fatalf("%d attempts, want none", len(all))
+	}
+	e.elapsed = PlaceWithin + time.Second
+	e.sweep(d)
+	e.want(w, store.StatusRejected)
+}
+
+// One replica takes a build back, another one with a slower clock places it. The
+// new attempt has to be the one that counts.
+func TestBuild_PlacedByReplicaWithSlowerClock(t *testing.T) {
+	e := newBuildEnv(t)
+	fast, slow := e.replica(), e.replica("mac-2")
+	fast.now = func() time.Time { return time.Now().UTC().Add(e.elapsed + 3*time.Second) }
+	connectMac(fast, "mac-1")
+	fast.ConnectionByProviderID("mac-1").Send = func(*Assignment) error { return errors.New("stream closed") }
+	w := e.submit(fast)
+	e.want(w, store.StatusQueued)
+	if _, err := slow.TryAssign(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+	e.elapsed = 20 * time.Second
+	e.sweep(slow)
+	e.want(w, store.StatusDispatched)
+	if a := e.wantOneLiveAttempt(w); a.ProviderID != "mac-2" {
+		t.Fatalf("live attempt is with %s", a.ProviderID)
+	}
+}
+
+// Declining is for a build that has not started.
+func TestBuild_RunningCannotBeDeclined(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica("mac-1", "mac-2")
+	w := e.submit(d)
+	a := e.wantOneLiveAttempt(w)
+	e.poll(a.ProviderID)
+	if err := d.Report(context.Background(), w.ID, a.ID, store.StatusRunning, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Report(context.Background(), w.ID, a.ID, store.StatusRejected, "busy", nil); !errors.Is(err, store.ErrInvalidState) {
+		t.Fatalf("err = %v, want ErrInvalidState", err)
+	}
+	e.elapsed = time.Minute
+	e.sweep(d)
+	if got := e.wantOneLiveAttempt(w); got.ID != a.ID || got.LatestStatus != store.StatusRunning {
+		t.Fatalf("live attempt = %+v", got)
+	}
 }

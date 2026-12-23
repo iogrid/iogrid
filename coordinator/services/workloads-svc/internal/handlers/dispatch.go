@@ -256,7 +256,16 @@ func (h *DispatchHandler) Dispatch(
 				ArtifactS3Keys: append([]string(nil), u.GetArtifactS3Keys()...),
 				CompletedAt:    time.Now().UTC(),
 			}
-			if w, err := h.Store.GetWorkload(ctx, wid); err == nil && w.Type == store.TypeIOSBuild {
+			w, err := h.Store.GetWorkload(ctx, wid)
+			if err != nil {
+				// It could be a build, and those are changed only by reportBuild.
+				h.Log.Warn("workload status from the stream not recorded",
+					slog.String("workload_id", wid),
+					slog.String("status", string(s)),
+					slog.String("error", err.Error()))
+				continue
+			}
+			if w.Type == store.TypeIOSBuild {
 				if !h.reportBuild(ctx, wid, uuidString(u.GetAttemptId()), providerID, s, u.GetNote(), result) {
 					continue
 				}
@@ -273,15 +282,13 @@ func (h *DispatchHandler) Dispatch(
 			// and are skipped. Best-effort: a forwarding error never breaks
 			// the daemon's stream.
 			if h.BuildGateway != nil {
-				if w, err := h.Store.GetWorkload(ctx, wid); err == nil {
-					if buildID := buildIDFromWorkload(w); buildID != "" {
-						if ferr := h.BuildGateway.ForwardStatus(ctx, buildID, providerID, string(s), u.GetNote(), u.GetExitCode()); ferr != nil {
-							h.Log.Warn("build-gateway status forward failed",
-								slog.String("build_id", buildID),
-								slog.String("workload_id", wid),
-								slog.String("status", string(s)),
-								slog.String("error", ferr.Error()))
-						}
+				if buildID := buildIDFromWorkload(w); buildID != "" {
+					if ferr := h.BuildGateway.ForwardStatus(ctx, buildID, providerID, string(s), u.GetNote(), u.GetExitCode()); ferr != nil {
+						h.Log.Warn("build-gateway status forward failed",
+							slog.String("build_id", buildID),
+							slog.String("workload_id", wid),
+							slog.String("status", string(s)),
+							slog.String("error", ferr.Error()))
 					}
 				}
 			}
@@ -355,6 +362,22 @@ func (h *DispatchHandler) AckAssignment(
 	a, err := h.Store.GetAssignment(ctx, id)
 	if err != nil {
 		return nil, mapStoreErr(err)
+	}
+	w, err := h.Store.GetWorkload(ctx, a.WorkloadID)
+	if err != nil {
+		return nil, mapStoreErr(err)
+	}
+	if w.Type == store.TypeIOSBuild {
+		// Same rules as for any other report on a build (#843): not after it has
+		// ended, and declining it ends it instead of freeing it for another Mac.
+		st := store.StatusRunning
+		if !req.Msg.GetAccepted() {
+			st = store.StatusRejected
+		}
+		if err := h.Dispatcher.Report(ctx, w.ID, id, st, req.Msg.GetRejectionReason(), nil); err != nil {
+			return nil, mapStoreErr(err)
+		}
+		return connect.NewResponse(&workloadsv1.AckAssignmentResponse{}), nil
 	}
 	a.Accepted = req.Msg.GetAccepted()
 	if !a.Accepted {

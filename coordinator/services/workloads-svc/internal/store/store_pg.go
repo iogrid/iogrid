@@ -379,7 +379,7 @@ func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID strin
 		sel += ` AND id = $2`
 		args = append(args, aid)
 	}
-	sel += ` ORDER BY created_at DESC LIMIT 1 FOR UPDATE`
+	sel += ` ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`
 
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		// The workload row is always locked first; it serialises every change

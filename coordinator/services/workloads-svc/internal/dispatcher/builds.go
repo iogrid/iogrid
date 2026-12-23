@@ -17,9 +17,10 @@ import (
 // through Store.UpdateAttempt, which locks the build against all other
 // replicas, and Sweep brings each build that is not finished to an end.
 //
-// The one rule that keeps a build from running (and being paid) twice: an
-// attempt that a daemon's poll has received is never given to another provider.
-// Only an attempt nobody ever collected is.
+// The one rule that keeps a build from running (and being paid) twice: once a
+// daemon's poll has received an attempt, or the attempt has ended in any way,
+// the build is never given to a provider again. Only a build that has no attempt,
+// or whose attempt was taken back before anybody collected it, is: see waiting.
 const (
 	// SweepInterval is how often every replica runs Sweep.
 	SweepInterval = 15 * time.Second
@@ -45,6 +46,14 @@ var ErrNotPlacedYet = errors.New("dispatcher: no eligible provider yet, build st
 // errUnchanged aborts an UpdateAttempt that has nothing to do.
 var errUnchanged = errors.New("dispatcher: nothing to change")
 
+// waiting reports whether the build may be given to a provider. a is its newest
+// attempt: nil, or one releaseBuild took back. Every other attempt that has
+// ended (even if the build has not, see endWithAttempt) may have run.
+func waiting(w *store.Workload, a *store.Assignment) bool {
+	return w.Status == store.StatusQueued &&
+		(a == nil || a.LatestStatus == store.StatusRejected && a.DeliveredAt.IsZero())
+}
+
 // placeBuild gives a waiting iOS build to a provider connected to this replica.
 // It may be called for the same build any number of times and from any replica:
 // a build that already has a live attempt keeps it. The provider avoid ("" for
@@ -65,6 +74,14 @@ func (d *D) placeBuild(ctx context.Context, w *store.Workload, avoid string) (*A
 			if a != nil && !a.LatestStatus.Terminal() {
 				live = a
 				return nil, errUnchanged
+			}
+			if !waiting(w, a) {
+				return nil, store.ErrInvalidState
+			}
+			if a != nil && !now.After(a.CreatedAt) {
+				// Made by a replica whose clock is ahead. The new attempt has to
+				// be the newest one, or the build would be judged by the old one.
+				now = a.CreatedAt.Add(time.Millisecond)
 			}
 			w.Status = store.StatusDispatched
 			placed = true
@@ -116,7 +133,8 @@ func (d *D) releaseBuild(ctx context.Context, workloadID, attemptID, reason stri
 // Report applies what a provider says about one of its attempts. A repeated
 // final report is accepted without effect. A report that comes after the
 // attempt ended differently (the build was cancelled, or Sweep gave it up)
-// returns store.ErrInvalidState: the outcome that was recorded first stands.
+// returns store.ErrInvalidState: the outcome that was recorded first stands. So
+// does declining a build that is already running.
 func (d *D) Report(ctx context.Context, workloadID, attemptID string, st store.Status, note string, result *store.Result) error {
 	now := d.now()
 	err := d.Store.UpdateAttempt(ctx, workloadID, attemptID, func(w *store.Workload, a *store.Assignment) (*store.Assignment, error) {
@@ -131,6 +149,14 @@ func (d *D) Report(ctx context.Context, workloadID, attemptID string, st store.S
 		}
 		if w.Status.Terminal() {
 			return nil, store.ErrInvalidState
+		}
+		if st == store.StatusRejected {
+			// "Rejected" means that it never started, so it cannot end a build
+			// that is running.
+			if a.LatestStatus == store.StatusRunning {
+				return nil, store.ErrInvalidState
+			}
+			a.RejectionReason = note
 		}
 		if a.DeliveredAt.IsZero() {
 			a.DeliveredAt = now // it reports on it, so it has it
@@ -212,10 +238,15 @@ func (d *D) Sweep(ctx context.Context) error {
 func (d *D) sweepBuild(ctx context.Context, workloadID string, now time.Time, sweeping time.Duration) error {
 	var queued *store.Workload // set when the build waits for a provider
 	var stale *store.Assignment
-	var gaveUp *store.Result
+	var ended *store.Result
 	err := d.Store.UpdateAttempt(ctx, workloadID, "", func(w *store.Workload, a *store.Assignment) (*store.Assignment, error) {
 		if w.Status.Terminal() {
 			return nil, errUnchanged
+		}
+		if a != nil && a.LatestStatus.Terminal() && !waiting(w, a) {
+			endWithAttempt(w, a, now)
+			ended = w.Result
+			return nil, nil
 		}
 		// A pod of the previous release does not stamp DeliveredAt, but its
 		// daemon's "running" says the same.
@@ -224,14 +255,17 @@ func (d *D) sweepBuild(ctx context.Context, workloadID string, now time.Time, sw
 		if sweeping < RestartGrace || !giveUp(w, a, collected, now) {
 			switch {
 			case collected:
-			case a == nil || a.LatestStatus.Terminal():
+			case waiting(w, a):
 				queued = w
+			case a == nil:
+				// Dispatched without an attempt: an ignored write error of the
+				// previous release. Who has it is unknown; it ends after PlaceWithin.
 			case now.After(a.Deadline) && sweeping >= d.attemptTimeout:
 				queued, stale = w, a
 			}
 			return nil, errUnchanged
 		}
-		gaveUp = w.Result
+		ended = w.Result
 		if a == nil || a.LatestStatus.Terminal() {
 			return nil, nil
 		}
@@ -239,13 +273,13 @@ func (d *D) sweepBuild(ctx context.Context, workloadID string, now time.Time, sw
 		a.RejectionReason = w.Result.Note
 		return a, nil
 	})
-	if gaveUp != nil && err == nil {
-		d.Log.Warn("build given up",
+	if ended != nil && err == nil {
+		d.Log.Warn("build ended by the sweep",
 			slog.String("workload_id", workloadID),
-			slog.String("status", gaveUp.TerminalStatus),
-			slog.String("reason", gaveUp.Note))
+			slog.String("status", ended.TerminalStatus),
+			slog.String("reason", ended.Note))
 		return d.Store.AppendEvent(ctx, store.Event{
-			WorkloadID: workloadID, NewStatus: gaveUp.TerminalStatus, Note: gaveUp.Note,
+			WorkloadID: workloadID, NewStatus: ended.TerminalStatus, Note: ended.Note,
 		})
 	}
 	if queued == nil {
@@ -268,6 +302,26 @@ func (d *D) sweepBuild(ctx context.Context, workloadID string, now time.Time, sw
 	}
 	_, err = d.placeBuild(ctx, queued, avoid)
 	return err
+}
+
+// endWithAttempt ends a build whose attempt has ended while the build has not. A
+// pod of the previous release leaves that behind during the rollout: it writes
+// the two separately (what is older than that, migration 00002 has closed).
+func endWithAttempt(w *store.Workload, a *store.Assignment, now time.Time) {
+	res := store.Result{ExitCode: -1}
+	if a.LatestStatus == store.StatusSucceeded {
+		res.ExitCode = 0
+	}
+	if w.Result != nil {
+		res = *w.Result
+	}
+	res.TerminalStatus, res.CompletedAt = string(a.LatestStatus), now
+	res.Note = "the provider's report was recorded only in part"
+	w.Status, w.Result = a.LatestStatus, &res
+	if w.FinishedAt = a.LastSeenAt; w.FinishedAt.IsZero() {
+		// Nobody knows how long it ran, so it must not be settled.
+		w.FinishedAt, res.Abandoned = now, true
+	}
 }
 
 // giveUp ends w when one of its limits has passed, and says so.

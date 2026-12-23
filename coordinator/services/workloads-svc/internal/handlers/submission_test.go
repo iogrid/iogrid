@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -189,50 +191,139 @@ func TestCancelWorkload(t *testing.T) {
 
 // #843: the build-gateway reads a build back after a restart. The proto has no
 // field for the provider, the reason or "given up", so they travel as labels.
-func TestGetWorkload_BuildCarriesOutcomeLabels(t *testing.T) {
+// The service is reachable without credentials: nothing else may be in there.
+func TestGetWorkload_BuildCarriesOnlyItsOutcome(t *testing.T) {
 	h, s := newTestSubmission()
 	ctx := context.Background()
-	w := &store.Workload{Type: store.TypeIOSBuild, IOSBuild: &store.IOSBuildSpec{RepoURL: "x"}, Status: store.StatusFailed,
-		Result: &store.Result{TerminalStatus: "failed", ExitCode: -1, Note: "lost contact", Abandoned: true}}
-	_ = s.CreateWorkload(ctx, w)
-	_ = s.CreateAssignment(ctx, &store.Assignment{ID: "att-1", WorkloadID: w.ID, ProviderID: "mac-1", LatestStatus: store.StatusFailed})
-	resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: w.ID}}))
-	if err != nil {
-		t.Fatal(err)
+	const mac, attempt = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	get := func(status store.Status, res *store.Result) *workloadsv1.GetWorkloadResponse {
+		t.Helper()
+		w := &store.Workload{
+			Type: store.TypeIOSBuild, Status: status, Result: res,
+			WorkspaceID: "secret-ws", SubmittedByUserID: "secret-user", Labels: map[string]string{"build_id": "secret-label"},
+			IOSBuild: &store.IOSBuildSpec{RepoURL: "secret-repo", BuildCommand: "secret-command", UploadURL: "secret-upload"},
+		}
+		_ = s.CreateWorkload(ctx, w)
+		if err := s.CreateAssignment(ctx, &store.Assignment{ID: attempt, WorkloadID: w.ID, ProviderID: mac, LatestStatus: status}); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: w.ID}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.Msg.String(); strings.Contains(got, "secret") || strings.Contains(got, attempt) {
+			t.Errorf("%s: more than the build-gateway needs: %s", status, got)
+		}
+		if got := resp.Msg.GetWorkload().GetStatus(); got != string(status) {
+			t.Errorf("status = %q, want %q", got, status)
+		}
+		return resp.Msg
 	}
+
+	if got := get(store.StatusRunning, nil); strings.Contains(got.String(), mac) {
+		t.Errorf("names the provider of a running build: %s", got)
+	}
+	got := get(store.StatusFailed, &store.Result{
+		TerminalStatus: "failed", ExitCode: -1, Note: "lost contact", Abandoned: true, LogsS3Key: "secret-logs",
+	})
 	for k, want := range map[string]string{
-		"dispatched_provider_id": "mac-1", "dispatched_attempt_id": "att-1",
-		"result_note": "lost contact", "result_abandoned": "true",
+		"dispatched_provider_id": mac, "result_note": "lost contact", "result_abandoned": "true",
 	} {
-		if got := resp.Msg.GetWorkload().GetLabels()[k]; got != want {
+		if got := got.GetWorkload().GetLabels()[k]; got != want {
 			t.Errorf("label %s = %q, want %q", k, got, want)
 		}
 	}
-	if got := resp.Msg.GetResult().GetExitCode(); got != -1 {
+	if got := got.GetResult().GetExitCode(); got != -1 {
 		t.Errorf("exit code = %d, want -1", got)
 	}
+}
+
+// AckAssignment on a build goes through the same guards as every other report.
+// Before, declining a running build gave it to a second Mac.
+func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
+	const mac1, mac2 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	s := store.NewInMemory()
+	ctx := context.Background()
+	d := dispatcher.New(s, nil)
+	h := NewDispatchHandler(s, d, nil)
+	for _, id := range []string{mac1, mac2} {
+		d.Register(&dispatcher.Connection{ProviderID: id, Snapshot: scheduler.ProviderSnapshot{
+			ID: id, Status: "active", State: "SCHEDULER_STATE_ACTIVE",
+			SupportedTypes: []string{store.TypeIOSBuild}, IOSBuildEnabled: true, Platform: "macos",
+		}, Send: func(*dispatcher.Assignment) error { return nil }})
+	}
+	submit := func() (workloadID, attemptID string) {
+		t.Helper()
+		w := &store.Workload{Type: store.TypeIOSBuild, Status: store.StatusQueued,
+			SubmittedAt: time.Now().Add(-time.Minute), IOSBuild: &store.IOSBuildSpec{RepoURL: "x"}}
+		_ = s.CreateWorkload(ctx, w)
+		a, err := d.TryAssign(ctx, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w.ID, a.ID
+	}
+	ack := func(attemptID string, accepted bool) error {
+		_, err := h.AckAssignment(ctx, connect.NewRequest(&workloadsv1.AckAssignmentRequest{
+			AttemptId: &commonv1.UUID{Value: attemptID}, Accepted: accepted, RejectionReason: "busy",
+		}))
+		return err
+	}
+	check := func(workloadID string, want store.Status) {
+		t.Helper()
+		if err := d.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+		w, _ := s.GetWorkload(ctx, workloadID)
+		all, _ := s.AssignmentsForWorkload(ctx, workloadID)
+		if w.Status != want || len(all) != 1 || all[0].LatestStatus != want {
+			t.Fatalf("build is %s with %d attempts (%+v), want %s with one", w.Status, len(all), all[0], want)
+		}
+	}
+
+	w, a := submit()
+	if err := ack(a, true); err != nil {
+		t.Fatal(err)
+	}
+	check(w, store.StatusRunning)
+	if err := ack(a, false); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("declining a running build: %v, want failed_precondition", err)
+	}
+	check(w, store.StatusRunning)
+
+	w, a = submit()
+	if err := ack(a, false); err != nil {
+		t.Fatal(err)
+	}
+	check(w, store.StatusRejected)
+	if err := ack(a, true); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("accepting a build that has ended: %v, want failed_precondition", err)
+	}
+	check(w, store.StatusRejected)
 }
 
 // #811 on the workloads-svc side: a daemon's stream declining a build that its
 // poller runs must not end the build in the durable record.
 func TestStreamSchedulerPausedDoesNotEndBuild(t *testing.T) {
-	s := store.NewInMemory()
-	ctx := context.Background()
-	h := NewDispatchHandler(s, dispatcher.New(s, nil), nil)
-	w := &store.Workload{Type: store.TypeIOSBuild, IOSBuild: &store.IOSBuildSpec{RepoURL: "x"}, Status: store.StatusRunning}
-	_ = s.CreateWorkload(ctx, w)
-	_ = s.CreateAssignment(ctx, &store.Assignment{ID: "att-1", WorkloadID: w.ID, ProviderID: "mac-1", LatestStatus: store.StatusRunning})
+	for _, status := range []store.Status{store.StatusDispatched, store.StatusRunning} {
+		s := store.NewInMemory()
+		ctx := context.Background()
+		h := NewDispatchHandler(s, dispatcher.New(s, nil), nil)
+		w := &store.Workload{Type: store.TypeIOSBuild, IOSBuild: &store.IOSBuildSpec{RepoURL: "x"}, Status: status}
+		_ = s.CreateWorkload(ctx, w)
+		_ = s.CreateAssignment(ctx, &store.Assignment{ID: "att-1", WorkloadID: w.ID, ProviderID: "mac-1", LatestStatus: status})
 
-	if h.reportBuild(ctx, w.ID, "att-1", "mac-1", store.StatusRejected, "scheduler_paused", nil) {
-		t.Error("scheduler_paused counts as a report")
-	}
-	if h.reportBuild(ctx, w.ID, "att-1", "mac-2", store.StatusFailed, "", nil) {
-		t.Error("another provider can report on the attempt")
-	}
-	if got, _ := s.GetWorkload(ctx, w.ID); got.Status != store.StatusRunning {
-		t.Fatalf("build is %q, want running", got.Status)
-	}
-	if !h.reportBuild(ctx, w.ID, "att-1", "mac-1", store.StatusSucceeded, "", nil) {
-		t.Error("the real outcome was not recorded")
+		if h.reportBuild(ctx, w.ID, "att-1", "mac-1", store.StatusRejected, "scheduler_paused", nil) {
+			t.Error("scheduler_paused counts as a report")
+		}
+		if h.reportBuild(ctx, w.ID, "att-1", "mac-2", store.StatusFailed, "", nil) {
+			t.Error("another provider can report on the attempt")
+		}
+		if got, _ := s.GetWorkload(ctx, w.ID); got.Status != status {
+			t.Fatalf("build is %q, want %s", got.Status, status)
+		}
+		if !h.reportBuild(ctx, w.ID, "att-1", "mac-1", store.StatusSucceeded, "", nil) {
+			t.Error("the real outcome was not recorded")
+		}
 	}
 }

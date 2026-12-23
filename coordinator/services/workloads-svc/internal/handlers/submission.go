@@ -119,40 +119,50 @@ func (h *SubmissionHandler) GetWorkload(
 	if err != nil {
 		return nil, mapStoreErr(err)
 	}
-	out := workloadToProto(w)
 	if w.Type == store.TypeIOSBuild {
-		if err := h.labelBuild(ctx, w, out); err != nil {
+		out, err := h.buildState(ctx, w)
+		if err != nil {
 			return nil, mapStoreErr(err)
 		}
+		return connect.NewResponse(out), nil
 	}
 	return connect.NewResponse(&workloadsv1.GetWorkloadResponse{
-		Workload: out,
+		Workload: workloadToProto(w),
 		Result:   resultToProto(w),
 	}), nil
 }
 
-// labelBuild adds to the response what the build-gateway needs to bring its own
-// record up to date (#843) and the proto has no field for. The keys follow the
-// dispatched_* contract of SubmitWorkload.
-func (h *SubmissionHandler) labelBuild(ctx context.Context, w *store.Workload, out *workloadsv1.Workload) error {
-	if out.Labels == nil {
-		out.Labels = map[string]string{}
+// buildState is GetWorkload for an iOS build: what the build-gateway, its only
+// caller, needs to bring its own record up to date (#843), and nothing else. So
+// no source, no command, no customer, and no attempt id, with which a provider
+// reports its result. The provider is named once the build is over and can be
+// paid. What the proto has no field for travels as labels; the provider's key is
+// the one from SubmitWorkload.
+func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (*workloadsv1.GetWorkloadResponse, error) {
+	full := workloadToProto(w)
+	out := &workloadsv1.GetWorkloadResponse{Workload: &workloadsv1.Workload{
+		Id: full.Id, Type: full.Type, Status: full.Status,
+		SubmittedAt: full.SubmittedAt, StartedAt: full.StartedAt, FinishedAt: full.FinishedAt,
+		Labels: map[string]string{},
+	}}
+	if !w.Status.Terminal() {
+		return out, nil
 	}
 	attempts, err := h.Store.AssignmentsForWorkload(ctx, w.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if n := len(attempts); n > 0 {
-		out.Labels["dispatched_provider_id"] = attempts[n-1].ProviderID
-		out.Labels["dispatched_attempt_id"] = attempts[n-1].ID
+		out.Workload.Labels["dispatched_provider_id"] = attempts[n-1].ProviderID
 	}
 	if w.Result != nil {
-		out.Labels["result_note"] = w.Result.Note
+		out.Result = &workloadsv1.WorkloadResult{TerminalStatus: w.Result.TerminalStatus, ExitCode: w.Result.ExitCode}
+		out.Workload.Labels["result_note"] = w.Result.Note
 		if w.Result.Abandoned {
-			out.Labels["result_abandoned"] = "true"
+			out.Workload.Labels["result_abandoned"] = "true"
 		}
 	}
-	return nil
+	return out, nil
 }
 
 func (h *SubmissionHandler) ListWorkloads(
