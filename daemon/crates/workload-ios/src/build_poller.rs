@@ -259,14 +259,8 @@ async fn run_poll_loop(
                                 ("failed", 1)
                             }
                         };
-                        report_final(
-                            &http2,
-                            &status_url,
-                            status,
-                            code,
-                            REPORT_RETRY_INTERVAL,
-                        )
-                        .await;
+                        report_final(&http2, &status_url, status, code, REPORT_RETRY_INTERVAL)
+                            .await;
                     });
                 }
             }
@@ -382,8 +376,16 @@ mod tests {
             let seen = calls.clone();
             tokio::spawn(async move {
                 while let Ok((mut sock, _)) = listener.accept().await {
+                    // Up to the end of the JSON body: closing the socket with
+                    // unread data would reset it and lose the answer.
+                    let mut req: Vec<u8> = Vec::new();
                     let mut buf = [0u8; 2048];
-                    let _ = sock.read(&mut buf).await;
+                    while !req.ends_with(b"}") {
+                        match sock.read(&mut buf).await {
+                            Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]),
+                            _ => break,
+                        }
+                    }
                     let status = if seen.fetch_add(1, Ordering::SeqCst) < 2 {
                         "503 Service Unavailable"
                     } else {
