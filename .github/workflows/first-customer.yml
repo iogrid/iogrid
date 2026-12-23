@@ -108,13 +108,26 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+          cache-dependency-path: web/pnpm-lock.yaml
 
-      - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile --filter ./web --filter ./admin
+      # Each by itself, as in its image. After an install of the workspace the
+      # built server of web has no packages: they are outside the folder that
+      # Next.js takes for the root, the one with web/pnpm-lock.yaml.
+      - name: Install web
+        run: pnpm install --ignore-workspace --no-frozen-lockfile
+        working-directory: web
 
-      - name: Build web and admin
-        run: pnpm --parallel --filter ./web --filter ./admin build
+      - name: Build web
+        run: pnpm build
+        working-directory: web
+
+      - name: Install admin
+        run: pnpm install --ignore-workspace --no-frozen-lockfile
+        working-directory: admin
+
+      - name: Build admin
+        run: pnpm build
+        working-directory: admin
 
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
