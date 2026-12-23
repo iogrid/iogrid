@@ -18,7 +18,7 @@ SCRIPTS := build/scripts
 APP     := $(ROOT)/Applications/iogridd.app/Contents
 PKG     := dist/iogrid-darwin-$(ARCH).pkg
 
-# What Swift calls the same processors.
+# What Swift and the macOS Installer call the same processors.
 SWIFT_ARCH_amd64 := x86_64
 SWIFT_ARCH_arm64 := arm64
 SWIFT_ARCH       := $(SWIFT_ARCH_$(ARCH))
@@ -45,7 +45,7 @@ all:
 	pkgbuild --root $(ROOT) --component-plist build/components.plist --scripts $(SCRIPTS) \
 		--identifier org.iogrid.daemon --version $(VERSION) --install-location / \
 		build/iogrid-component.pkg
-	sed 's/__VERSION__/$(VERSION)/g' distribution.xml > build/distribution.xml
+	sed -e 's/__VERSION__/$(VERSION)/g' -e 's/__HOST_ARCH__/$(SWIFT_ARCH)/' distribution.xml > build/distribution.xml
 	productbuild --distribution build/distribution.xml --resources Resources \
 		--package-path build --version $(VERSION) $(PKG)
 	@if [ -n "$(APPLE_DEVELOPER_ID)" ]; then \
