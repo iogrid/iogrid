@@ -223,6 +223,13 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "workload: "+err.Error())
 		return
 	}
+	wsID, ok := parseUUIDParam(w, workload.GetWorkspaceId().GetValue(), "workload.workspace_id")
+	if !ok {
+		return
+	}
+	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+		return
+	}
 	// Stamp a workload id if the caller didn't.
 	if workload.Id == nil || workload.Id.Value == "" {
 		workload.Id = &commonv1.UUID{Value: uuid.NewString()}
@@ -298,6 +305,21 @@ func (a *API) StreamWorkloadEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	got, err := a.Clients.Workloads.GetWorkload(r.Context(), &workloadsv1.GetWorkloadRequest{
+		Id: &commonv1.UUID{Value: id.String()},
+	})
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+	wsID, err := uuid.Parse(got.GetWorkload().GetWorkspaceId().GetValue())
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "workload not found")
+		return
+	}
+	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+		return
+	}
 	sse.Handler(sse.ProducerFunc(func(ctx context.Context, lastEventID string, emit func(sse.Event) error) error {
 		stream, err := a.Clients.Workloads.StreamWorkloadEvents(ctx, &workloadsv1.StreamWorkloadEventsRequest{
 			Id: &commonv1.UUID{Value: id.String()},
@@ -357,6 +379,9 @@ func (a *API) ListCustomerVPNSessions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "request_build", err.Error())
 		return
+	}
+	if a.Clients != nil {
+		req.Header.Set("Authorization", "Bearer "+a.Clients.IdentityRaw.ServiceToken)
 	}
 	client := a.HTTPClient
 	if client == nil {

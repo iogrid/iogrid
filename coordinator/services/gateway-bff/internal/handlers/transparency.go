@@ -118,10 +118,8 @@ func (s *MemoryTransparencyStore) List() []TransparencyIndex {
 // PublishTransparencyReport accepts a POSTed JSON report from the
 // antiabuse-svc CronJob and caches it for public retrieval.
 //
-// Auth: the route is mounted under the BFF's authenticated chain when
-// a TRANSPARENCY_PUBLISH_TOKEN is configured; otherwise it mounts
-// under the unauthenticated chain (suitable for in-cluster traffic
-// guarded by NetworkPolicy).
+// Auth: the route needs the service token or TRANSPARENCY_PUBLISH_TOKEN
+// (see server.Mount).
 func (a *API) PublishTransparencyReport(w http.ResponseWriter, r *http.Request) {
 	if a.Transparency == nil {
 		writeError(w, http.StatusServiceUnavailable, "transparency_store_unavailable", "transparency store not configured")

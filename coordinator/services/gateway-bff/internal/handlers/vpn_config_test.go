@@ -9,6 +9,9 @@ import (
 	"testing"
 )
 
+// ghostID is a customer the fake vpn-gateway does not know.
+const ghostID = "99999999-9999-4999-8999-999999999999"
+
 // fakeVPNGateway is a minimal httptest server impersonating the
 // vpn-gateway control plane. It echoes a fake .conf body for known
 // customers and 404s the rest.
@@ -20,7 +23,7 @@ func newFakeVPNGateway(t *testing.T) *httptest.Server {
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
-		if strings.Contains(string(body), "\"customer_id\":\"ghost\"") {
+		if strings.Contains(string(body), "\"customer_id\":\""+ghostID+"\"") {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(404)
 			_, _ = w.Write([]byte(`{"error":"unknown customer"}`))
@@ -37,6 +40,7 @@ func newAPIWithVPN(srv *httptest.Server) *API {
 	return &API{
 		Logger:     slog.Default(),
 		VPNGateway: NewVPNGatewayProxy(srv.URL),
+		Workspaces: allowAllWorkspaces{},
 	}
 }
 
@@ -45,7 +49,7 @@ func TestVPNConfigForPlatform_Success(t *testing.T) {
 	defer srv.Close()
 	api := newAPIWithVPN(srv)
 
-	req := httptest.NewRequest("GET", "/api/v1/vpn/config-for-platform?customer_id=u1&platform=linux", nil)
+	req := withAuth(httptest.NewRequest("GET", "/api/v1/vpn/config-for-platform?customer_id="+fakeUserID+"&platform=linux", nil))
 	rec := httptest.NewRecorder()
 	api.GetVPNConfigForPlatform(rec, req)
 
@@ -97,7 +101,7 @@ func TestVPNConfigForPlatform_UpstreamError(t *testing.T) {
 	defer srv.Close()
 	api := newAPIWithVPN(srv)
 
-	req := httptest.NewRequest("GET", "/api/v1/vpn/config-for-platform?customer_id=ghost&platform=linux", nil)
+	req := withAuth(httptest.NewRequest("GET", "/api/v1/vpn/config-for-platform?customer_id="+ghostID+"&platform=linux", nil))
 	rec := httptest.NewRecorder()
 	api.GetVPNConfigForPlatform(rec, req)
 	if rec.Code != 404 {
@@ -112,5 +116,29 @@ func TestVPNConfigForPlatform_Unconfigured(t *testing.T) {
 	api.GetVPNConfigForPlatform(rec, req)
 	if rec.Code != 503 {
 		t.Errorf("no vpn-gateway should 503, got %d", rec.Code)
+	}
+}
+
+// A customer's config is for the customer only: his own user id, or a
+// workspace he is a member of.
+func TestVPNConfigForPlatform_OnlyOwn(t *testing.T) {
+	srv := newFakeVPNGateway(t)
+	defer srv.Close()
+	api := newAPIWithVPN(srv)
+	api.Workspaces = allowAllWorkspaces{denyAll: true}
+	get := func(customer string, wrap func(*http.Request) *http.Request) int {
+		rec := httptest.NewRecorder()
+		api.GetVPNConfigForPlatform(rec, wrap(httptest.NewRequest("GET", "/api/v1/vpn/config-for-platform?platform=linux&customer_id="+customer, nil)))
+		return rec.Code
+	}
+	signedIn := func(r *http.Request) *http.Request { return withAuth(r) }
+	if code := get(fakeUserID, func(r *http.Request) *http.Request { return r }); code != http.StatusUnauthorized {
+		t.Errorf("not signed in: %d, want 401", code)
+	}
+	if code := get("22222222-3333-4444-5555-666666666666", signedIn); code != http.StatusForbidden {
+		t.Errorf("another customer: %d, want 403", code)
+	}
+	if code := get(fakeUserID, signedIn); code != http.StatusOK {
+		t.Errorf("own config: %d, want 200", code)
 	}
 }

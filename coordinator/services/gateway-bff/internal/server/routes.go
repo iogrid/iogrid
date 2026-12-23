@@ -28,6 +28,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/cors"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/ratelimit"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 // Deps bundles everything Mount needs. Constructed at boot in main.go.
@@ -46,10 +47,9 @@ type Deps struct {
 	// antiabuse-svc CronJob's POST at /api/v1/transparency/publish
 	// and serves the cached snapshots at /status/transparency/*.
 	Transparency handlers.TransparencyStore
-	// TransparencyPublishToken, when set, is required as a Bearer
-	// token on POST /api/v1/transparency/publish (the CronJob is
-	// configured with the same secret). When empty the endpoint
-	// relies on NetworkPolicy + in-cluster trust.
+	// TransparencyPublishToken, when set, is accepted as a Bearer token
+	// on POST /api/v1/transparency/publish, next to Config.ServiceToken
+	// (which is what the CronJob sends).
 	TransparencyPublishToken string
 	// Workspaces is the optional client over identity-svc's
 	// WorkspaceService. When nil the /api/v1/workspaces tree returns
@@ -281,22 +281,20 @@ func Mount(deps Deps) func(chi.Router) {
 			})
 
 			// /transparency ----------------------------------------------
-			// POST is the antiabuse-svc CronJob ingest hook. Optional
-			// bearer-token guard via TransparencyPublishToken; absent
-			// guard relies on cluster NetworkPolicy.
+			// POST is the antiabuse-svc CronJob ingest hook. The report is
+			// published under our name, and this host is public, so the
+			// call needs the service token (which the CronJob sends) or
+			// TransparencyPublishToken. With neither set it is refused.
 			r.Route("/transparency", func(r chi.Router) {
-				if deps.TransparencyPublishToken != "" {
-					tok := deps.TransparencyPublishToken
-					r.Use(func(next http.Handler) http.Handler {
-						return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-							if req.Header.Get("Authorization") != "Bearer "+tok {
-								http.Error(w, `{"code":"unauthorized","message":"bad publish token"}`, http.StatusUnauthorized)
-								return
-							}
-							next.ServeHTTP(w, req)
-						})
+				r.Use(func(next http.Handler) http.Handler {
+					return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+						if !svcauth.Allowed(req, deps.Config.ServiceToken) && !svcauth.Allowed(req, deps.TransparencyPublishToken) {
+							svcauth.Error(w, http.StatusUnauthorized, "unauthorized", "bad publish token")
+							return
+						}
+						next.ServeHTTP(w, req)
 					})
-				}
+				})
 				r.Post("/publish", api.PublishTransparencyReport)
 			})
 
