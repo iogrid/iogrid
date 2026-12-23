@@ -6,6 +6,7 @@ on:
     paths:
       - "web/**"
       - "scripts/test-web-from-files.mjs"
+      - "scripts/built-app.mjs"
       - ".github/workflows/web-ci.yml"
     # Avoid an infinite CI loop: the `deploy` job below pushes a commit that
     # rewrites `infra/k8s/base/web/deployment.yaml`. We do NOT want that
@@ -18,6 +19,7 @@ on:
     paths:
       - "web/**"
       - "scripts/test-web-from-files.mjs"
+      - "scripts/built-app.mjs"
       - ".github/workflows/web-ci.yml"
 
 concurrency:

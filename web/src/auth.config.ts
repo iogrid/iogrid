@@ -1,5 +1,14 @@
 import type { NextAuthConfig } from "next-auth";
-import Google from "next-auth/providers/google";
+import type { JWT } from "next-auth/jwt";
+
+/**
+ * A session carries the user's id of identity-svc (`src/lib/auth.ts`). Older
+ * ones carry the id of the website's own table, which the other services may
+ * not know: they end, and the person signs in once more.
+ */
+export function keepSession(token: JWT): JWT | null {
+  return token.idp === "identity-svc" ? token : null;
+}
 
 /**
  * Edge-safe NextAuth configuration.
@@ -11,26 +20,20 @@ import Google from "next-auth/providers/google";
  *   `TypeError: Cannot redefine property: __import_unsupported`
  *
  * Rule of thumb for this file:
- *   - Provider DEFINITIONS that have no node-only side effects (Google,
- *     GitHub, credential providers that don't hit a DB) are fine here.
- *   - The Nodemailer / SMTP provider, the Prisma/Drizzle adapter, and
- *     any other node-only deps live in `src/lib/auth.ts` instead — that
- *     module is only ever evaluated by Server Components, Server Actions,
- *     API routes, and the `/api/auth/[...nextauth]` handler, all of which
- *     run in the Node.js runtime.
+ *   - The providers, the Drizzle adapter, and any node-only deps live in
+ *     `src/lib/auth.ts` instead — that module is only ever evaluated by
+ *     Server Components, Server Actions, API routes, and the
+ *     `/api/auth/[...nextauth]` handler, all of which run in the Node.js
+ *     runtime. The middleware only reads the session.
  *
  * See: https://authjs.dev/guides/edge-compatibility
  */
 export const authConfig = {
-  providers: [
-    Google({
-      clientId: process.env.GOOGLE_CLIENT_ID,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    }),
-  ],
+  providers: [],
   session: { strategy: "jwt" },
   pages: {
     signIn: "/account",
+    error: "/account",
   },
   callbacks: {
     /**
@@ -42,12 +45,7 @@ export const authConfig = {
     authorized({ auth }) {
       return !!auth?.user;
     },
-    async jwt({ token, user }) {
-      if (user) {
-        token.uid = user.id;
-      }
-      return token;
-    },
+    jwt: ({ token }) => keepSession(token),
     async session({ session, token }) {
       if (token.uid && session.user) {
         (session.user as { id?: string }).id = token.uid as string;

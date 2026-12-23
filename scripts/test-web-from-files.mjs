@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // test-web-from-files.mjs — starts the built server of web or admin as its image
-// does, with every secret in a file, and signs a person in: with a real Postgres
-// that takes the login only over TLS and with a password, and a small mail
-// server that checks the login too.
+// does, with every secret in a file, and signs a person in: with a real, empty
+// Postgres that takes the login only over TLS and with a password, and a small
+// mail server that checks the login too. Then the same with an address of the
+// database that has an sslmode in it, with and without TLS on the server.
+// identity-svc is a stand-in here; web/tests/journey has the real one.
 //
 // Usage: node scripts/test-web-from-files.mjs web|admin
 //   needs `pnpm build` in that folder, and a THROWAWAY Postgres server: PGHOST,
@@ -11,13 +13,15 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import { createRequire } from "node:module";
-import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+
+import { freePort, layOut, startMailServer } from "./built-app.mjs";
 
 const app = process.argv[2];
 if (app !== "web" && app !== "admin") {
@@ -85,7 +89,8 @@ async function database() {
     const r = spawnSync("openssl", args, { cwd: tmp, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`openssl ${args[0]}: ${r.stderr}`);
   };
-  file("san.cnf", `subjectAltName=DNS:${host}\n`);
+  // The mail server of this test has the same certificate.
+  file("san.cnf", `subjectAltName=DNS:${host},IP:127.0.0.1\n`);
   openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=from-files test CA", "-keyout", "ca.key", "-out", "ca.crt");
   openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", `/CN=${host}`, "-keyout", "srv.key", "-out", "srv.csr");
   openssl("x509", "-req", "-days", "1", "-in", "srv.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial", "-extfile", "san.cnf", "-out", "srv.crt");
@@ -105,7 +110,8 @@ async function database() {
   await run("ALTER SYSTEM SET ssl_key_file = 'from-files.key'");
   await run("ALTER SYSTEM SET ssl = on");
   await run("SELECT pg_reload_conf()");
-  await eventually("Postgres to turn TLS on", async () => (await run("SHOW ssl"))[0].ssl === "on");
+  const tlsIs = (want) => eventually(`Postgres to turn TLS ${want}`, async () => (await run("SHOW ssl"))[0].ssl === want);
+  await tlsIs("on");
 
   const name = `from_files_${app}`;
   const parts = { host, port, database: `${name}/db`, username: `${name}@role`, password: nasty("the database password"), sslmode: "verify-full", "ca.crt": readFileSync(path.join(tmp, "ca.crt"), "utf8") };
@@ -121,17 +127,66 @@ async function database() {
   });
   for (const [k, v] of Object.entries(parts)) file(`db/${k}`, `${v}\n`);
 
-  const owner = postgres({ ...parts, port: Number(port), ssl: { ca: parts["ca.crt"] }, max: 1, onnotice: () => {} });
-  await owner.unsafe(readFileSync(path.join(root, "web/drizzle/migrations/0000_init.sql"), "utf8"));
-  await owner.end();
+  // A role without the right to make anything. The rules above say nothing
+  // about it, so the server takes it with and without TLS.
+  const guest = `guest_${app}`;
+  const guestPassword = secret("the password in the address");
+  await run(`DROP DATABASE IF EXISTS ${guest} WITH (FORCE)`);
+  await run(`DROP ROLE IF EXISTS ${guest}`);
+  await run(`CREATE ROLE ${guest} LOGIN PASSWORD ${quote(guestPassword)}`);
+  cleanups.unshift(async () => {
+    await run(`DROP DATABASE IF EXISTS ${guest} WITH (FORCE)`);
+    await run(`DROP ROLE ${guest}`);
+  });
+
+  // Whether the open connections of a role are encrypted.
+  const encrypted = async (user) =>
+    (
+      await run(
+        `SELECT ssl FROM pg_stat_activity JOIN pg_stat_ssl USING (pid) WHERE usename = ${quote(user)}`,
+      )
+    ).map((r) => r.ssl);
+  const inside = async (fn, name = guest) => {
+    const sql = postgres({ host, port: Number(port), username: process.env.PGUSER ?? "postgres", password: process.env.PGPASSWORD ?? "postgres", database: name, max: 1, onnotice: () => {} });
+    try {
+      return await fn(sql);
+    } finally {
+      await sql.end();
+    }
+  };
+  const tables = (name) =>
+    inside(async (sql) => (await sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1`).map((r) => r.tablename).join(), name);
   return {
     dir: path.join(tmp, "db"),
-    tls: async () =>
-      (
-        await run(
-          `SELECT count(*)::int AS n FROM pg_stat_activity JOIN pg_stat_ssl USING (pid) WHERE usename = ${quote(parts.username)} AND ssl`,
-        )
-      )[0].n > 0,
+    encrypted: () => encrypted(parts.username),
+    tables: () => tables(parts.database),
+    guest: {
+      address: (query) => `postgres://${guest}:${guestPassword}@${host}:${port}/${guest}?${query}`,
+      ca: path.join(tmp, "ca.crt"),
+      encrypted: () => encrypted(guest),
+      async empty(owner) {
+        await run(`DROP DATABASE IF EXISTS ${guest} WITH (FORCE)`);
+        await run(`CREATE DATABASE ${guest}${owner ? ` OWNER ${guest}` : ""}`);
+      },
+      tables: () => tables(guest),
+      // As an operator would have made them, with a row of an earlier time.
+      ownTables: () =>
+        inside(async (sql) => {
+          await sql.unsafe(`
+            CREATE TABLE "user" ("id" TEXT PRIMARY KEY NOT NULL, "name" TEXT, "email" TEXT UNIQUE, "emailVerified" TIMESTAMP, "image" TEXT);
+            CREATE TABLE "account" ("userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE, "type" TEXT NOT NULL, "provider" TEXT NOT NULL, "providerAccountId" TEXT NOT NULL, "refresh_token" TEXT, "access_token" TEXT, "expires_at" INTEGER, "token_type" TEXT, "scope" TEXT, "id_token" TEXT, "session_state" TEXT, PRIMARY KEY ("provider", "providerAccountId"));
+            CREATE TABLE "session" ("sessionToken" TEXT PRIMARY KEY NOT NULL, "userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE, "expires" TIMESTAMP NOT NULL);
+            CREATE TABLE "verificationToken" ("identifier" TEXT NOT NULL, "token" TEXT NOT NULL, "expires" TIMESTAMP NOT NULL, PRIMARY KEY ("identifier", "token"));
+            INSERT INTO "user" ("id", "email") VALUES ('an-old-id', 'person@example.org');
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${guest};`);
+        }),
+      users: () => inside(async (sql) => (await sql`SELECT "id", "email" FROM "user"`).map((r) => `${r.id} ${r.email}`)),
+    },
+    async tls(on) {
+      await run(`ALTER SYSTEM SET ssl = ${on}`);
+      await run("SELECT pg_reload_conf()");
+      await tlsIs(on);
+    },
     async changePassword() {
       const next = nasty("the next database password");
       await run(`ALTER ROLE ${role} PASSWORD ${quote(next)}`);
@@ -141,58 +196,26 @@ async function database() {
   };
 }
 
-// ── Mail: takes a message only after the right login ─────────────────────────
-async function mailServer(user, password) {
-  const mails = [];
-  const server = net.createServer((c) => {
-    let mode = "command";
-    let text = "";
-    let buffer = "";
-    c.on("error", () => {});
-    c.write("220 test\r\n");
-    c.on("data", (d) => {
-      buffer += d;
-      for (let i; (i = buffer.indexOf("\r\n")) >= 0; ) {
-        const line = buffer.slice(0, i);
-        buffer = buffer.slice(i + 2);
-        if (mode === "data") {
-          if (line !== ".") {
-            text += `${line}\n`;
-            continue;
-          }
-          mails.push(text.replace(/=\n/g, "").replace(/=3D/g, "="));
-          mode = "in";
-          c.write("250 taken\r\n");
-        } else if (/^EHLO/i.test(line)) c.write("250-test\r\n250 AUTH PLAIN\r\n");
-        else if (/^AUTH PLAIN /i.test(line)) {
-          const login = Buffer.from(line.slice(11), "base64").toString();
-          mode = login === `\0${user}\0${password}` ? "in" : mode;
-          c.write(mode === "in" ? "235 welcome\r\n" : "535 wrong login\r\n");
-        } else if (/^QUIT/i.test(line)) c.end("221 bye\r\n");
-        else if (mode !== "in") c.write("530 log in first\r\n");
-        else if (/^DATA/i.test(line)) {
-          mode = "data";
-          text = "";
-          c.write("354 go on\r\n");
-        } else c.write("250 ok\r\n");
-      }
-    });
+// ── identity-svc: knows everybody, by the website's id ──────────────────────
+async function identity() {
+  const asked = [];
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const d of req) body += d;
+    asked.push({ path: req.url, authorization: req.headers.authorization, ...JSON.parse(body) });
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ id: asked.at(-1).web_id ?? "an-id-of-identity-svc", created: true }));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   cleanups.unshift(() => server.close());
-  return { port: server.address().port, mails };
+  return { url: `http://127.0.0.1:${server.address().port}`, asked };
 }
 
 // ── The server, laid out and started as in the image ─────────────────────────
-cpSync(path.join(dir, ".next/standalone"), path.join(tmp, "app"), { recursive: true, verbatimSymlinks: true });
-// Built inside the workspace, the app is one folder deeper than in the image.
-const site = [path.join(tmp, "app"), path.join(tmp, "app", app)].find((p) => existsSync(path.join(p, "server.js")));
-cpSync(path.join(dir, ".next/static"), path.join(site, ".next/static"), { recursive: true });
-cpSync(path.join(dir, "settings-from-files.cjs"), path.join(site, "settings-from-files.cjs"));
-const command = JSON.parse(readFileSync(path.join(dir, "Dockerfile"), "utf8").match(/^CMD (\[.*\])$/m)[1]);
+const { site, args } = layOut(dir, path.join(tmp, "app"));
 
 function start(env) {
-  const p = spawn(process.execPath, command.slice(1), { cwd: site, env: { NODE_ENV: "production", HOSTNAME: "127.0.0.1", ...env } });
+  const p = spawn(process.execPath, args, { cwd: site, env: { NODE_ENV: "production", HOSTNAME: "127.0.0.1", ...env } });
   const s = { out: "", code: undefined, stop: () => p.kill("SIGKILL") };
   p.stdout.on("data", (d) => (s.out += d));
   p.stderr.on("data", (d) => (s.out += d));
@@ -202,43 +225,41 @@ function start(env) {
 }
 const quiet = (s) => Object.entries(marks).filter(([, m]) => s.out.includes(m)).map(([name]) => name);
 
-async function freePort() {
-  const s = net.createServer();
-  await new Promise((r) => s.listen(0, "127.0.0.1", r));
-  const { port } = s.address();
-  await new Promise((r) => s.close(r));
-  return port;
-}
-
 async function main() {
   const db = await database();
+  const id = await identity();
   const mailPassword = nasty("the mail password");
-  const mail = await mailServer("sender", mailPassword);
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
-  const s = start({
-    PORT: String(port),
-    AUTH_URL: base,
-    AUTH_TRUST_HOST: "true",
-    IOGRID_ADMIN_EMAILS: "person@example.org",
-    IOGRID_ADMIN_HOST: "localhost",
-    EMAIL_FROM: "no-reply@example.org",
-    DATABASE_BINDING_DIR: db.dir,
-    AUTH_SECRET_FILE: file("auth", `${secret("AUTH_SECRET")}\n`),
-    IOGRID_SERVICE_TOKEN_FILE: file("token", secret("IOGRID_SERVICE_TOKEN")),
-    GOOGLE_CLIENT_SECRET_FILE: file("google", secret("GOOGLE_CLIENT_SECRET")),
-    EMAIL_SERVER_HOST_FILE: file("mail-host", "127.0.0.1\n"),
-    EMAIL_SERVER_PORT_FILE: file("mail-port", `${mail.port}\n`),
-    EMAIL_SERVER_USER_FILE: file("mail-user", "sender\n"),
-    EMAIL_SERVER_PASSWORD_FILE: file("mail-password", `${mailPassword}\n`),
-  });
-  await eventually("the server", async () => {
-    if (s.code !== undefined) throw new Error(`the server ended with ${s.code}:\n${s.out}`);
-    return fetch(`${base}/healthz`).then((r) => r.ok, () => false);
-  });
+  const login = { user: "sender", password: mailPassword };
+  const cert = { key: readFileSync(path.join(tmp, "srv.key"), "utf8"), cert: readFileSync(path.join(tmp, "srv.crt"), "utf8") };
+  const mail = await startMailServer({ login, cert });
+  cleanups.unshift(mail.close);
+  const serviceToken = secret("IOGRID_SERVICE_TOKEN");
 
-  // Signs in by e-mail as a browser does; returns the cookies.
-  async function signIn() {
+  // One server; the settings of each are only different in `env`.
+  async function serve(env) {
+    const port = await freePort();
+    const base = `http://127.0.0.1:${port}`;
+    const s = start({
+      PORT: String(port),
+      AUTH_URL: base,
+      AUTH_TRUST_HOST: "true",
+      IOGRID_ADMIN_EMAILS: "person@example.org",
+      IOGRID_ADMIN_HOST: "localhost",
+      IOGRID_IDENTITY_SVC_URL: id.url,
+      PROXY_ENDPOINT: "proxy.example.org:8443",
+      IOGRID_SITE_URL: "https://site.example.org",
+      EMAIL_FROM: "no-reply@example.org",
+      ...env,
+    });
+    await eventually("the server", async () => {
+      if (s.code !== undefined) throw new Error(`the server ended with ${s.code}:\n${s.out}`);
+      return fetch(`${base}/healthz`).then((r) => r.ok, () => false);
+    });
+    return Object.assign(s, { base });
+  }
+
+  // What a browser does with a sign-in link, in one browser of its own.
+  function browser(base) {
     const jar = new Map();
     const go = async (url, init = {}) => {
       const r = await fetch(url.replace(/^https?:\/\/[^/]+/, base), {
@@ -252,41 +273,138 @@ async function main() {
       }
       return r;
     };
-    const { csrfToken } = await (await go(`${base}/api/auth/csrf`)).json();
-    const before = mail.mails.length;
-    const asked = await go(`${base}/api/auth/signin/nodemailer`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ csrfToken, email: "person@example.org", callbackUrl: base }),
-    });
-    const sent = mail.mails.length > before;
-    const link = sent && mail.mails.at(-1).match(/https?:\/\/\S+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/);
-    if (!link) return { go, problem: `no mail; answer ${asked.status} to ${asked.headers.get("location")}` };
-    const back = await go(link[0].replaceAll("&amp;", "&"));
-    const session = await (await go(`${base}/api/auth/session`)).json();
-    return { go, session, problem: `callback ${back.status} to ${back.headers.get("location")}` };
+    return {
+      go,
+      async ask(box = mail, email = "person@example.org") {
+        const { csrfToken } = await (await go(`${base}/api/auth/csrf`)).json();
+        const before = box.mails.length;
+        const asked = await go(`${base}/api/auth/signin/nodemailer`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ csrfToken, email, callbackUrl: base }),
+        });
+        const link = box.mails.length > before && box.mails.at(-1).text.match(/https?:\/\/\S+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/);
+        return link ? link[0].replaceAll("&amp;", "&") : { problem: `no mail; answer ${asked.status} to ${asked.headers.get("location")}` };
+      },
+      async open(link) {
+        if (link.problem) return link;
+        const back = await go(link);
+        const session = await (await go(`${base}/api/auth/session`)).json();
+        return { user: session?.user, problem: `callback ${back.status} to ${back.headers.get("location")}` };
+      },
+    };
   }
+  const signIn = async (base) => {
+    const b = browser(base);
+    return { go: b.go, ...(await b.open(await b.ask())) };
+  };
+
+  const all = "account,session,user,verificationToken";
+
+  // ── Everything in files; two servers start at once on the empty database ──
+  const files = {
+    NODE_EXTRA_CA_CERTS: db.guest.ca,
+    DATABASE_BINDING_DIR: db.dir,
+    AUTH_SECRET_FILE: file("auth", `${secret("AUTH_SECRET")}\n`),
+    IOGRID_SERVICE_TOKEN_FILE: file("token", serviceToken),
+    GOOGLE_CLIENT_SECRET_FILE: file("google", secret("GOOGLE_CLIENT_SECRET")),
+    EMAIL_SERVER_HOST_FILE: file("mail-host", "127.0.0.1\n"),
+    EMAIL_SERVER_PORT_FILE: file("mail-port", `${mail.port}\n`),
+    EMAIL_SERVER_USER_FILE: file("mail-user", "sender\n"),
+    EMAIL_SERVER_PASSWORD_FILE: file("mail-password", `${mailPassword}\n`),
+  };
+  const [s, other] = await Promise.all([serve(files), serve(files)]);
+  const { base } = s;
+  check("two servers at once make the tables of the empty database", (await db.tables()) === all && !/tables are not ready/.test(s.out + other.out), s.out + other.out);
 
   const page = app === "web" ? "/provider" : "/providers";
   const anonymous = await fetch(base + page, { redirect: "manual" });
   check(`${page} needs a sign-in`, anonymous.status === 307, `${anonymous.status}`);
-  const first = await signIn();
-  check("a person signs in by e-mail", first.session?.user?.email === "person@example.org", first.problem);
-  check("the server uses Postgres with this login over TLS", await db.tls());
+  const first = await signIn(base);
+  check("a person signs in by e-mail", first.user?.email === "person@example.org", first.problem);
+  const paths = await db.encrypted();
+  check("the server uses Postgres with this login over TLS", paths.length > 0 && paths.every(Boolean), `${paths}`);
+  check("the mail login was only sent over TLS", mail.logins.length > 0 && mail.logins.every((l) => l.encrypted));
   // The middleware runs in the edge runtime, which has its own process.env.
   const inside = await first.go(base + page);
   check(`${page} opens with the session`, inside.status === 200, `${inside.status} ${inside.headers.get("location")}`);
+  const elsewhere = await signIn(other.base);
+  check("the other server knows the same person", !!first.user?.id && elsewhere.user?.id === first.user.id, `${elsewhere.user?.id}, not ${first.user?.id}`);
+  other.stop();
+
+  if (app === "web") {
+    const asked = id.asked.at(-1);
+    check("identity-svc is asked for the person, with the service token", asked?.path === "/internal/v1/users/sign-in" && asked.authorization === `Bearer ${serviceToken}` && asked.email === "person@example.org");
+    const two = [browser(base), browser(base)];
+    const links = [];
+    for (const b of two) links.push(await b.ask(mail, "New.Person@example.org"));
+    const both = await Promise.all(two.map((b, i) => b.open(links[i])));
+    check("two first sign-ins of a person at the same moment are one person", !!both[0].user?.id && both[0].user.id === both[1].user?.id, both.map((b) => b.problem).join("; "));
+  }
+
+  // The image is built once for every installation.
+  const shown = async (p) => (await fetch(base + p)).text();
+  if (app === "web") {
+    check("/proxy shows the address of this installation", (await shown("/proxy")).includes("proxy.example.org:8443"));
+    check("/robots.txt shows the address of this installation", (await shown("/robots.txt")).includes(`${base}/sitemap.xml`));
+  } else check("/account links to the website of this installation", (await shown("/account")).includes("https://site.example.org"));
 
   await db.changePassword();
   await sleep(500);
-  const second = await signIn();
-  check("a sign-in works after a new database password", second.session?.user?.email === "person@example.org", second.problem);
-
+  const second = await signIn(base);
+  check("a sign-in works after a new database password", second.user?.email === "person@example.org", second.problem);
   s.stop();
   check("no secret in the output", quiet(s).length === 0, quiet(s).join(", "));
   check("there is output", s.out.includes("Ready"), s.out);
 
-  const twice = start({ AUTH_SECRET: secret("a plain secret"), AUTH_SECRET_FILE: file("twice", "x") });
+  // ── A mail server without STARTTLS never gets the login ───────────────────
+  const open = await startMailServer({ login });
+  cleanups.unshift(open.close);
+  const plain = { AUTH_SECRET: secret("a plain secret"), IOGRID_SERVICE_TOKEN: serviceToken, EMAIL_SERVER_HOST: "127.0.0.1" };
+  const relay = await startMailServer();
+  cleanups.unshift(relay.close);
+  const relayed = { ...plain, EMAIL_SERVER_PORT: String(relay.port) };
+
+  // ── sslmode in the address, for a role that may only read and write ───────
+  await db.guest.empty(false);
+  await db.guest.ownTables();
+  const known = await serve({ ...plain, DATABASE_URL: db.guest.address("sslmode=require"), EMAIL_SERVER_PORT: String(open.port), EMAIL_SERVER_USER: login.user, EMAIL_SERVER_PASSWORD: login.password });
+  const refused = await browser(known.base).ask(open);
+  check("no mail and no login go to a mail server without STARTTLS", !!refused.problem && open.logins.length === 0, `${open.logins.length} logins`);
+  known.stop();
+  const kept = await serve({ ...relayed, DATABASE_URL: db.guest.address("sslmode=require") });
+  const b = browser(kept.base);
+  const old = await b.open(await b.ask(relay));
+  check("tables that are there stay as they are, and the person in them", old.user?.email === "person@example.org" && (await db.guest.users()).join() === "an-old-id person@example.org", `${old.problem}; ${await db.guest.users()}`);
+  check("without EMAIL_SERVER_USER the mail goes out and no login is sent", relay.mails.length > 0 && relay.logins.length === 0, `${relay.mails.length} mails, ${relay.logins.length} logins`);
+  const modes = await db.guest.encrypted();
+  check("sslmode=require is TLS", modes.length > 0 && modes.every(Boolean), `${modes}`);
+  check("a role that may not make tables is no problem then", !kept.out.includes("tables are not ready"), kept.out);
+  kept.stop();
+
+  // What a start on an empty database comes to.
+  async function tables(query) {
+    await db.guest.empty(true);
+    const s = await serve({ ...relayed, DATABASE_URL: db.guest.address(query) });
+    const problem = s.out.match(/the tables are not ready: (.*)/)?.[1];
+    const how = await db.guest.encrypted();
+    s.stop();
+    return { made: await db.guest.tables(), problem, how };
+  }
+  const ca = encodeURIComponent(db.guest.ca);
+  const trusted = await tables(`sslmode=verify-full&sslrootcert=${ca}`);
+  check("sslmode=verify-full with the CA of the server works", trusted.made === all && trusted.how.every(Boolean), trusted.problem);
+  const stranger = await tables("sslmode=verify-full");
+  check("sslmode=verify-full refuses a server of another CA", stranger.made === "" && !!stranger.problem, stranger.made);
+  await db.tls("off");
+  const strict = await tables("sslmode=require");
+  check("sslmode=require refuses a server without TLS", strict.made === "" && !!strict.problem, strict.made);
+  const easy = await tables("sslmode=prefer");
+  check("sslmode=prefer takes a server without TLS", easy.made === all && easy.how.length > 0 && !easy.how.some(Boolean), easy.problem);
+  await db.tls("on");
+
+  // ── Settings that cannot be right ─────────────────────────────────────────
+  const twice = start({ AUTH_SECRET: plain.AUTH_SECRET, AUTH_SECRET_FILE: file("twice", "x") });
   await eventually("the refusal", () => twice.code !== undefined);
   check("refuses a secret that is set twice", twice.code === 1 && twice.out.includes("AUTH_SECRET and AUTH_SECRET_FILE are both set"), twice.out);
   check("names no value then", quiet(twice).length === 0);
@@ -296,9 +414,11 @@ async function main() {
     const badPort = await freePort();
     const password = `${before}${secret(`half a password (${what})`)}/${secret(`the other half (${what})`)}`;
     const bad = start({ PORT: String(badPort), AUTH_URL: base, AUTH_SECRET: "x", DATABASE_URL: `postgres://user:${password}@localhost:1/x` });
-    await eventually("the server", () => fetch(`http://127.0.0.1:${badPort}/healthz`).then((r) => r.ok, () => false));
-    await fetch(`http://127.0.0.1:${badPort}/api/auth/session`);
     await eventually("a line about the address", () => bad.out.includes("DATABASE_URL is not a valid address"));
+    // Next.js goes on after an error in instrumentation.ts, but answers nothing:
+    // the new pod never gets ready and the old one stays.
+    const ready = await fetch(`http://127.0.0.1:${badPort}/readyz`).then((r) => r.status, () => "no answer");
+    check(`a server with an address that ${what} never gets ready`, ready !== 200, `${ready}`);
     check(`an address that ${what} is not in the output`, quiet(bad).length === 0, quiet(bad).join(", "));
   }
 }

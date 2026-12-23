@@ -14,16 +14,22 @@ app** at `admin.iogrid.org` and is no longer part of this codebase.
 | `/account`           | Account hub (sign-in, profile, sessions)             | no   |
 | `/account/wallets`   | Solana wallet bindings (SIWS handshake)              | yes  |
 | `/provider`          | Provider dashboard (earnings, schedule, audit)       | yes  |
-| `/provider/staking`  | $GRID staking + locked positions                     | yes  |
+| `/provider/staking`  | Lockup of the $GRID earnings, wallets                | yes  |
 | `/customer`          | Customer dashboard (workloads, billing)              | yes  |
 | `/install`           | Daemon installer landing (curl-pipe + double-click)  | no   |
 | `/vpn`               | Daemon download (macOS / Linux / Windows)            | no   |
-| `/token` · `/burn`   | $GRID token + public burn dashboard                  | no   |
+| `/token`             | $GRID token                                          | no   |
 
 `/provider` and `/customer` are gated by `src/middleware.ts`
 (`PROTECTED_PREFIXES`); unauthenticated hits redirect to `/account`. The
 merged-identity contract — single user = both provider and customer —
 lives in the coordinator; the JWT only carries the user id.
+
+Who a person is, is decided by identity-svc: every sign-in asks it for the user
+by the proven address (`src/lib/identity.ts`), and its id is the one in the
+session. When identity-svc does not answer, nobody can sign in; the link in the
+mail keeps working for the next attempt. The website's own tables only serve
+NextAuth and are made at start (`src/db/sign-in-tables.ts`).
 
 ## Solana wallet adapter
 
@@ -82,6 +88,7 @@ pnpm typecheck   # tsc --noEmit
 pnpm lint        # next lint
 pnpm test        # vitest run
 pnpm test:e2e    # playwright test
+pnpm test:journey # a new customer and an administrator, with the real services (tests/journey)
 pnpm build       # next build (standalone output)
 ```
 

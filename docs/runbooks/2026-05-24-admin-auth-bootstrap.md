@@ -132,7 +132,7 @@ kubectl -n iogrid logs deploy/admin --tail=20 | grep -iE 'error|warn'
 | `UntrustedHost` | AUTH_TRUST_HOST not set | Deployment env (hardcoded) |
 | `MissingAdapter` | DATABASE_URL not set OR points at wrong db | Step 2-3 |
 | `connect ECONNREFUSED` | `iogrid-pg-rw` Service not resolvable | Check `kubectl -n iogrid get svc iogrid-pg-rw` |
-| Drizzle migration error | Schema not initialised | `cd admin && pnpm drizzle-kit push` against the new DB |
+| `nobody can sign in, the tables are not ready` | admin/ makes its tables at start and tries again every 10 s; the rest of the line says why it cannot | Check the address, `sslmode`, and that the role may create tables |
 
 ## Refs
 

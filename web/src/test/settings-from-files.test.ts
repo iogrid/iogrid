@@ -208,6 +208,14 @@ describe("the app", () => {
   it.each([
     "settings-from-files.cjs",
     "src/db/client.ts",
+    "src/db/schema.ts",
+    "src/db/sign-in-tables.ts",
+    "src/db/tls.ts",
+    "src/instrumentation.ts",
+    "src/lib/api.ts",
+    "src/lib/google-oauth.ts",
+    "src/lib/mail-server.ts",
+    "src/lib/sign-in-message.ts",
     "src/test/settings-from-files.test.ts",
   ])("has the same %s in web and admin", (name) => {
     const [web, admin] = ["web", "admin"].map((a) =>
