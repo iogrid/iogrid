@@ -127,7 +127,7 @@ services:
         valueFrom:
           secretKeyRef:
             name: iogrid-solana-payout
-            key: grid_token_mint_address
+            key: GRID_TOKEN_MINT_ADDRESS
             optional: true
     volumes:
       - name: solana-keypair

@@ -115,7 +115,7 @@ spl-token balance "$GRID_MINT" \
 | Key                       | Type   | Read by billing-svc as                                          |
 |---------------------------|--------|-----------------------------------------------------------------|
 | `keypair_json`            | file   | `SOLANA_HOT_WALLET_KEYPAIR_PATH=/var/run/solana/keypair.json`   |
-| `grid_token_mint_address` | string | env `GRID_TOKEN_MINT_ADDRESS`                                   |
+| `GRID_TOKEN_MINT_ADDRESS` | string | env `GRID_TOKEN_MINT_ADDRESS`                                   |
 
 ```bash
 # Confirm the Secret doesn't already exist (delete & recreate if so).
@@ -124,7 +124,7 @@ kubectl -n iogrid get secret iogrid-solana-payout 2>/dev/null \
 
 kubectl -n iogrid create secret generic iogrid-solana-payout \
   --from-file=keypair_json=/tmp/iogrid-payout.json \
-  --from-literal=grid_token_mint_address="$GRID_MINT"
+  --from-literal=GRID_TOKEN_MINT_ADDRESS="$GRID_MINT"
 
 # Wipe the local keypair file.
 shred -u /tmp/iogrid-payout.json
@@ -132,8 +132,10 @@ shred -u /tmp/iogrid-payout.json
 # Verify both keys are present.
 kubectl -n iogrid get secret iogrid-solana-payout \
   -o jsonpath='{.data}' | jq 'keys'
-# expect: ["grid_token_mint_address", "keypair_json"]
+# expect: ["GRID_TOKEN_MINT_ADDRESS", "keypair_json"]
 ```
+
+> This procedure mints on **public devnet**, while `SOLANA_RPC_URL` in `billing-svc-config` points at the in-cluster test validator. Set it to `https://api.devnet.solana.com` before you continue, or every balance reads as zero. `settlement-worker` uses the same value and refuses to start if it differs from `billing-svc` (#820).
 
 **Step 6 — roll billing-svc + verify the logs.**
 
@@ -198,7 +200,7 @@ When the iogrid Foundation is ready for the TGE:
 
 1. Create the production mint under Token-2022 with the **Squads multisig** as both mint and freeze authority (NOT a single-sig keypair).
 2. Set `SQUADS_MULTISIG_PUBKEY` in `billing-svc-secrets` — the Go layer detects this and routes every write through the Squads vault (see `internal/solana/multisig.go`).
-3. Replace `SOLANA_RPC_URL` in `billing-svc-config` from `https://api.devnet.solana.com` to a paid mainnet RPC (Helius / Triton / your own).
+3. Replace `SOLANA_RPC_URL` in `billing-svc-config` (the test-network endpoint) with a paid mainnet RPC (Helius / Triton / your own), then restart `billing-svc` and `settlement-worker` in that order.
 4. Set `BURN_VIA_INCINERATOR=false` so the daily burn uses a real `BurnChecked` instruction (cheaper, on-chain accounting is exact).
 5. Audit the mint authority + freeze authority addresses match the multisig's vault PDA before anyone sends real funds.
 

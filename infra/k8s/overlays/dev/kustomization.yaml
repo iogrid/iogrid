@@ -192,6 +192,15 @@ patches:
         path: /spec/replicas
         value: 1
 
+  # ...except settlement-worker, which pays out tokens and stays off.
+  - target:
+      kind: Deployment
+      name: settlement-worker
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 0
+
   # Disable HPAs — they don't make sense at replicas=1 and clutter the
   # `kubectl get` output.
   - target:

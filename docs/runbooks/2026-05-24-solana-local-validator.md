@@ -24,17 +24,16 @@ validator pod (which carries the solana CLI). Steps:
 
 Re-runnable: the Job's first guard is `if Secret already exists → exit 0`, so subsequent applies are no-ops.
 
-Then point billing-svc at the new endpoints:
+`billing-svc` and `settlement-worker` both read the endpoint from
+`SOLANA_RPC_URL` in ConfigMap `billing-svc-config`, which already points at this
+validator, and the mint from the Secret above. Do not set either value on one
+Deployment by hand: `settlement-worker` exits when it differs from `billing-svc`
+(#820). Remove an old override, then restart both in this order:
 
 ```bash
-kubectl -n iogrid set env deploy/billing-svc \
-  SOLANA_RPC_URL=http://solana-validator:8899
-
-kubectl -n iogrid patch deploy/billing-svc --type=json -p='[
-  {"op":"add","path":"/spec/template/spec/containers/0/envFrom/-","value":{"secretRef":{"name":"iogrid-solana-payout"}}}
-]'
-
+kubectl -n iogrid set env deploy/billing-svc SOLANA_RPC_URL-
 kubectl -n iogrid rollout restart deploy/billing-svc
+kubectl -n iogrid set env deploy/settlement-worker SOLANA_RPC_URL-
 ```
 
 Verify the log flip:

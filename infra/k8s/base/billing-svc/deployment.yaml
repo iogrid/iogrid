@@ -97,7 +97,10 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: iogrid-solana-payout
-                  key: grid_token_mint_address
+                  # UPPERCASE, as the solana-validator bootstrap Job writes it
+                  # and settlement-worker reads it. The lowercase key resolved
+                  # to empty and left the balance API in stub mode (#748, #820).
+                  key: GRID_TOKEN_MINT_ADDRESS
                   optional: true
           envFrom:
             - configMapRef:

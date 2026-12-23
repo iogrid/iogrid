@@ -6,7 +6,7 @@
 # layered on top — Kubernetes' envFrom merges Secret values OVER
 # ConfigMap values, so a Secret key with the same name wins.
 #
-# Phase 0 wires Solana to **devnet** so the daily cron + Jupiter quote
+# Phase 0 wires Solana to a **test network** so the daily cron + Jupiter quote
 # code paths exercise on every billing-svc boot but no real $$ moves.
 # Mainnet flip lives in the prod overlay once the TGE multisig is set
 # up (EPIC #87).
@@ -31,10 +31,16 @@ data:
   # already in flight will still complete cleanly.
   WEB_BASE_URL: "https://iogrid.org"
 
-  # ---- Solana — devnet defaults (Phase 0) ----
-  # Public devnet RPC. For higher throughput plug a Helius/Triton devnet
-  # URL into billing-svc-secrets.SOLANA_RPC_URL (Secret value wins).
-  SOLANA_RPC_URL: "https://api.devnet.solana.com"
+  # ---- Solana — test network (Phase 0) ----
+  # The ONE RPC endpoint for $GRID: billing-svc reads balances from it and
+  # settlement-worker pays out on it. It must be the chain that holds the mint
+  # in the iogrid-solana-payout Secret. That is the in-cluster test validator
+  # (infra/k8s/base/solana-validator), whose bootstrap Job creates the mint and
+  # writes the Secret (#818, #820). There is no default in the code; a pod in
+  # live mode without this value does not start.
+  # To change it, change it here (or in billing-svc-secrets, which wins for
+  # both), restart billing-svc, then settlement-worker.
+  SOLANA_RPC_URL: "http://solana-validator.iogrid.svc.cluster.local:8899"
   # Where the iogrid-solana-payout Secret's keypair_json key is mounted
   # as a file (see deployment.yaml volumes section).
   SOLANA_HOT_WALLET_KEYPAIR_PATH: "/var/run/solana/keypair.json"
