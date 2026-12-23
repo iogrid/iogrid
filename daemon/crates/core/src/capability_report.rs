@@ -36,7 +36,7 @@ const POST_TIMEOUT: Duration = Duration::from_secs(10);
 /// the live capability probes at call time.
 #[derive(Debug, Clone)]
 pub struct CapabilityReport {
-    /// `coordinator_url` base (e.g. `https://coordinator.iogrid.org:443`).
+    /// `coordinator_url` base (e.g. `https://api.iogrid.org:443`).
     /// The providers-svc capability shim is reached through the same edge
     /// that serves `/api/v1/providers/pair`.
     pub coordinator_base_url: String,

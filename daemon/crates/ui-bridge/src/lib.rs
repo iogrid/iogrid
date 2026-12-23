@@ -136,7 +136,7 @@ pub struct PairRequest {
     /// One-time pairing token displayed in the web UI.
     pub pairing_token: String,
     /// Optional override of the coordinator URL (defaults to
-    /// `https://coordinator.iogrid.org:443`).
+    /// `https://api.iogrid.org:443`).
     pub coordinator_url: Option<String>,
 }
 

@@ -237,7 +237,7 @@ Route Table B (VPN-only):
   10.1.0.0/16 → wg0 (VPN interface)
   
 Coordinator traffic ALWAYS via Table A:
-  - DNS lookups for coordinator.iogrid.org
+  - DNS lookups for api.iogrid.org
   - TCP/IP to coordinator IP
   - Never enters Table B
   

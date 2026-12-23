@@ -852,7 +852,7 @@ On WireGuard interface down:
 **Done when:**
 ```
 1. Coordinator IP pinned in config (not DNS lookup)
-   Proof: grep config, no "coordinator.iogrid.org" hostname, only IP
+   Proof: grep config, no "api.iogrid.org" hostname, only IP
    
 2. Coordinator traffic routed via default gateway, not VPN
    Proof: ip rule show, ip route show table 100 (separate table)

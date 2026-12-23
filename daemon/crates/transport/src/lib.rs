@@ -112,10 +112,13 @@ pub enum TransportError {
     TlsError(String),
 }
 
+/// The address that serves providers in production.
+pub const DEFAULT_COORDINATOR_URL: &str = "https://api.iogrid.org:443";
+
 /// Configuration the supervisor hands to [`Channel::connect`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectConfig {
-    /// `https://coordinator.iogrid.org:443` style.
+    /// `https://api.iogrid.org:443` style.
     pub coordinator_url: String,
     /// PEM file containing the daemon's identity cert.
     pub cert_pem: PathBuf,
@@ -179,7 +182,7 @@ impl Default for ConnectConfig {
     fn default() -> Self {
         let home = dirs_home().unwrap_or_else(|| PathBuf::from("/var/lib/iogrid"));
         Self {
-            coordinator_url: "https://coordinator.iogrid.org:443".to_string(),
+            coordinator_url: DEFAULT_COORDINATOR_URL.to_string(),
             cert_pem: home.join(".iogrid/cert.pem"),
             key_pem: home.join(".iogrid/key.pem"),
             ca_pem: None,
@@ -2678,7 +2681,7 @@ mod tests {
         // doesn't make any Keychain calls).
         let _tls = ClientTlsConfig::new()
             .with_webpki_roots()
-            .domain_name("coordinator.iogrid.org");
+            .domain_name("api.iogrid.org");
         let elapsed = start.elapsed();
         assert!(
             elapsed < Duration::from_millis(50),

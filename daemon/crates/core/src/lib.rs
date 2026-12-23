@@ -174,6 +174,10 @@ pub struct VpnConfig {
     pub tun_ifname: String,
 }
 
+/// The default of earlier releases. No route serves this host, but their first
+/// start wrote it into `config.toml`.
+const RETIRED_COORDINATOR_URL: &str = "https://coordinator.iogrid.org:443";
+
 fn default_vpn_listen_addr() -> String {
     "0.0.0.0:51820".to_string()
 }
@@ -203,7 +207,7 @@ impl Default for DaemonConfig {
             .unwrap_or_else(|| PathBuf::from("/var/lib/iogrid"));
         Self {
             provider_id: String::new(),
-            coordinator_url: "https://coordinator.iogrid.org:443".to_string(),
+            coordinator_url: iogrid_transport::DEFAULT_COORDINATOR_URL.to_string(),
             state_dir: home.join(".iogrid"),
             ui_listen: "127.0.0.1:7777".parse().expect("static loopback"),
             socks_listen: "127.0.0.1:7878".parse().expect("static loopback"),
@@ -235,12 +239,20 @@ impl DaemonConfig {
     /// same machine pick up the correct profile even without re-setting the
     /// env var. Unrecognised values are ignored (laptop defaults stick).
     /// See iogrid#268.
+    ///
+    /// A saved [`RETIRED_COORDINATOR_URL`] counts as the present default. The
+    /// file is not rewritten for that, so a host where it is read-only starts as
+    /// before; the next save (pairing, for one) writes the new address. Any other
+    /// address is the operator's choice and stays.
     pub fn load_or_init(state_dir: &Path) -> anyhow::Result<Self> {
         std::fs::create_dir_all(state_dir)?;
         let path = state_dir.join("config.toml");
         let (mut cfg, existed) = if path.exists() {
             let body = std::fs::read_to_string(&path)?;
-            let cfg: DaemonConfig = toml::from_str(&body)?;
+            let mut cfg: DaemonConfig = toml::from_str(&body)?;
+            if cfg.coordinator_url.trim_end_matches('/') == RETIRED_COORDINATOR_URL {
+                cfg.coordinator_url = iogrid_transport::DEFAULT_COORDINATOR_URL.to_string();
+            }
             (cfg, true)
         } else {
             let cfg = DaemonConfig {
@@ -1344,6 +1356,41 @@ mod tests {
     }
 
     #[test]
+    fn saved_retired_address_becomes_the_default() {
+        let default = iogrid_transport::DEFAULT_COORDINATOR_URL;
+        let custom = "https://custom.example.com:443";
+        let other_port = "https://coordinator.iogrid.org:8443";
+        for (saved, want) in [
+            (RETIRED_COORDINATOR_URL, default),
+            ("https://coordinator.iogrid.org:443/", default),
+            (custom, custom),
+            (other_port, other_port),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let installed = DaemonConfig {
+                provider_id: "00000000-0000-0000-0000-000000000001".into(),
+                coordinator_url: saved.into(),
+                state_dir: dir.path().to_path_buf(),
+                bandwidth_cap_gb: 77,
+                ..DaemonConfig::default()
+            };
+            installed.save().unwrap();
+            let before = std::fs::read(installed.config_path()).unwrap();
+
+            let cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
+            assert_eq!(cfg.coordinator_url, want, "saved as {saved}");
+            // Nothing else of the installed daemon changes, on disk neither.
+            assert_eq!(cfg.provider_id, installed.provider_id);
+            assert_eq!(cfg.bandwidth_cap_gb, 77);
+            assert_eq!(std::fs::read(cfg.config_path()).unwrap(), before);
+
+            cfg.save().unwrap();
+            let body = std::fs::read_to_string(cfg.config_path()).unwrap();
+            assert!(body.contains(want), "the next save keeps {want}");
+        }
+    }
+
+    #[test]
     fn provider_token_is_made_with_the_pairing_key() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = DaemonConfig {
@@ -1369,7 +1416,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cfg = DaemonConfig {
             provider_id: String::new(),
-            coordinator_url: "https://coordinator.iogrid.org:443".into(),
+            coordinator_url: iogrid_transport::DEFAULT_COORDINATOR_URL.into(),
             state_dir: dir.path().to_path_buf(),
             ..DaemonConfig::default()
         };
@@ -1381,7 +1428,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cfg = DaemonConfig {
             provider_id: "00000000-0000-0000-0000-000000000001".into(),
-            coordinator_url: "https://coordinator.iogrid.org:443".into(),
+            coordinator_url: iogrid_transport::DEFAULT_COORDINATOR_URL.into(),
             state_dir: dir.path().to_path_buf(),
             ..DaemonConfig::default()
         };
@@ -1403,7 +1450,7 @@ mod tests {
         .unwrap();
         let cfg = DaemonConfig {
             provider_id: "00000000-0000-0000-0000-000000000001".into(),
-            coordinator_url: "https://coordinator.iogrid.org:443".into(),
+            coordinator_url: iogrid_transport::DEFAULT_COORDINATOR_URL.into(),
             state_dir: dir.path().to_path_buf(),
             ..DaemonConfig::default()
         };
