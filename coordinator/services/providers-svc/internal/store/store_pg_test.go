@@ -336,9 +336,15 @@ func TestPgStore_EarningsSummary(t *testing.T) {
 	p1 := uuid.NewString()
 	p2 := uuid.NewString()
 	now := time.Now().UTC()
-	_ = s.CreditEarnings(ctx, EarningsEntry{ProviderID: p1, WorkloadType: "bandwidth", OccurredAt: now, Currency: "GRID", Micros: 100})
-	_ = s.CreditEarnings(ctx, EarningsEntry{ProviderID: p1, WorkloadType: "docker", OccurredAt: now, Currency: "GRID", Micros: 250})
-	_ = s.CreditEarnings(ctx, EarningsEntry{ProviderID: p2, WorkloadType: "bandwidth", OccurredAt: now, Currency: "GRID", Micros: 999})
+	if err := s.CreditEarnings(ctx, EarningsEntry{ProviderID: p1, WorkloadType: "bandwidth", OccurredAt: now, Currency: "GRID", Micros: 100}); err != nil {
+		t.Fatalf("credit: %v", err)
+	}
+	if err := s.CreditEarnings(ctx, EarningsEntry{ProviderID: p1, WorkloadType: "docker", OccurredAt: now, Currency: "GRID", Micros: 250}); err != nil {
+		t.Fatalf("credit: %v", err)
+	}
+	if err := s.CreditEarnings(ctx, EarningsEntry{ProviderID: p2, WorkloadType: "bandwidth", OccurredAt: now, Currency: "GRID", Micros: 999}); err != nil {
+		t.Fatalf("credit: %v", err)
+	}
 
 	total, byType, currency, err := s.SumEarnings(ctx, p1, time.Time{}, time.Time{})
 	if err != nil {
@@ -374,7 +380,9 @@ func TestPgStore_EarningsSummary(t *testing.T) {
 	// as "GRID" (not "USD"); regression for the future when workloads-svc
 	// starts crediting earnings without explicitly setting currency.
 	pDefault := uuid.NewString()
-	_ = s.CreditEarnings(ctx, EarningsEntry{ProviderID: pDefault, WorkloadType: "gpu", OccurredAt: now, Currency: "", Micros: 7})
+	if err := s.CreditEarnings(ctx, EarningsEntry{ProviderID: pDefault, WorkloadType: "gpu", OccurredAt: now, Currency: "", Micros: 7}); err != nil {
+		t.Fatalf("credit: %v", err)
+	}
 	_, _, currency, err = s.SumEarnings(ctx, pDefault, time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("default sum: %v", err)
