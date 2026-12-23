@@ -101,7 +101,7 @@ function statusStyle(status: string | undefined) {
   );
 }
 
-export function StatusPageClient() {
+export function StatusPageClient({ apiUrl }: { apiUrl: string }) {
   const [posture, setPosture] = useState<PostureResponse | null>(null);
   const [failed, setFailed] = useState(false);
   // Uptime ledgers are day-granular: fetched once per service when the
@@ -169,8 +169,8 @@ export function StatusPageClient() {
       >
         The status feed is currently unreachable from this page. The raw API
         health check at{" "}
-        <a className="underline" href="https://api.iogrid.org/healthz">
-          api.iogrid.org/healthz
+        <a className="underline" href={`${apiUrl}/healthz`}>
+          {new URL(apiUrl).host}/healthz
         </a>{" "}
         may still answer.
       </div>
