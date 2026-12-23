@@ -32,7 +32,8 @@ on:
 # RUNNER PIN: macos-15 + Xcode 26.3 is what `macos-latest` + `latest-stable`
 # resolved to for the TestFlight builds up to 190 (2026-06-14). GitHub began
 # moving `macos-latest` to macOS 26 the day after, so both jobs name the image
-# and the Xcode version explicitly. Change them deliberately, in both jobs.
+# and the Xcode version explicitly. Change them deliberately, in both jobs and
+# in mirror-xcode-to-ghcr.yml.
 # (GitHub retires the macos-15 image in November 2027.)
 #
 # One run per ref; `cancel-in-progress: true` ensures only the latest
