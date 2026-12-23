@@ -1,0 +1,235 @@
+/**
+ * Starts the real services, web and admin together, each on an empty database.
+ *
+ * Needs Go, psql and curl; `pnpm build` done in web/ and admin/; a THROWAWAY
+ * PostgreSQL in DATABASE_URL, whose user may create databases (the databases
+ * `journey_*` there are dropped), and a throwaway Valkey in REDIS_URL.
+ */
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import postgres from "postgres";
+
+import { freePort, layOut, startMailServer } from "../../../scripts/built-app.mjs";
+
+const root = path.resolve(__dirname, "../../..");
+
+/** One process that can be stopped and started again at the same address. */
+class Service {
+  private child?: ChildProcess;
+  private out = "";
+
+  constructor(
+    readonly name: string,
+    readonly port: number,
+    private readonly command: { file: string; args: string[]; cwd: string },
+    private readonly env: Record<string, string>,
+    private readonly ready: string,
+  ) {}
+
+  get url() {
+    return `http://127.0.0.1:${this.port}`;
+  }
+
+  async start() {
+    const { file, args, cwd } = this.command;
+    const child = spawn(file, args, {
+      cwd,
+      env: { PATH: process.env.PATH ?? "", HOME: cwd, NODE_ENV: "production", ...this.env },
+    });
+    this.child = child;
+    child.stdout.on("data", (d) => (this.out += d));
+    child.stderr.on("data", (d) => (this.out += d));
+    for (const end = Date.now() + 60_000; ; await sleep(100)) {
+      const answer = await fetch(this.url + this.ready).catch(() => undefined);
+      if (answer?.ok) return;
+      if (child.exitCode !== null || Date.now() > end) {
+        throw new Error(`${this.name} did not get ready:\n${this.log()}`);
+      }
+    }
+  }
+
+  async stop() {
+    const child = this.child;
+    if (!child || child.exitCode !== null || child.signalCode) return;
+    const gone = new Promise((r) => child.once("exit", r));
+    child.kill("SIGKILL");
+    await gone;
+  }
+
+  log(lines = 40) {
+    return this.out.trimEnd().split("\n").slice(-lines).join("\n");
+  }
+}
+
+export type Installation = Awaited<ReturnType<typeof startInstallation>>;
+
+export async function startInstallation(administrator: string) {
+  const tmp = mkdtempSync(path.join(tmpdir(), "journey-"));
+  const bin = path.join(tmp, "bin");
+  const go = ["identity", "providers", "billing", "workloads", "vpn", "antiabuse"].map((s) => `${s}-svc`);
+  for (const name of [...go, "gateway-bff"]) {
+    execFileSync("go", ["build", "-o", path.join(bin, name), `./cmd/${name}`], {
+      cwd: path.join(root, "coordinator/services", name),
+      env: { ...process.env, GOWORK: "off" },
+      stdio: "inherit",
+    });
+  }
+
+  const server = new URL(process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/postgres");
+  const redis = process.env.REDIS_URL ?? "redis://localhost:6379/0";
+  const sql = postgres(server.href, { max: 1, onnotice: () => {} });
+  const databases: Record<string, string> = {};
+  for (const name of [...go.map((s) => s.replace("-svc", "")), "web", "admin"]) {
+    await sql.unsafe(`DROP DATABASE IF EXISTS journey_${name} WITH (FORCE)`);
+    await sql.unsafe(`CREATE DATABASE journey_${name}`);
+    const url = new URL(server.href);
+    url.pathname = `/journey_${name}`;
+    databases[name] = url.href;
+  }
+  await sql.end();
+  const db = (name: string) => databases[name]!;
+
+  const keys = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  writeFileSync(path.join(tmp, "jwt.key"), keys.privateKey, { mode: 0o600 });
+  writeFileSync(path.join(tmp, "jwt.pub"), keys.publicKey);
+
+  // It offers a login and refuses every one, like many a relay in a cluster.
+  const mail = await startMailServer();
+  const token = randomBytes(24).toString("hex");
+
+  const names = [...go, "gateway-bff", "web", "admin"] as const;
+  const ports: Record<string, number> = {};
+  for (const name of names) ports[name] = await freePort();
+  const at = (name: string) => `http://127.0.0.1:${ports[name]}`;
+  const site = (name: string) => `http://localhost:${ports[name]}`;
+
+  const service = (name: string, env: Record<string, string>) =>
+    new Service(
+      name,
+      ports[name]!,
+      { file: path.join(bin, name), args: [], cwd: tmp },
+      { LISTEN_ADDR: `127.0.0.1:${ports[name]}`, IOGRID_SERVICE_TOKEN: token, ...env },
+      "/readyz",
+    );
+  const app = (name: "web" | "admin", env: Record<string, string>) => {
+    const { site: cwd, args } = layOut(path.join(root, name), path.join(tmp, name));
+    return new Service(
+      name,
+      ports[name]!,
+      { file: process.execPath, args, cwd },
+      {
+        PORT: String(ports[name]),
+        HOSTNAME: "127.0.0.1",
+        AUTH_URL: site(name),
+        AUTH_TRUST_HOST: "true",
+        AUTH_SECRET: randomBytes(24).toString("hex"),
+        DATABASE_URL: db(name),
+        EMAIL_SERVER_HOST: "127.0.0.1",
+        EMAIL_SERVER_PORT: String(mail.port),
+        EMAIL_FROM: "no-reply@example.org",
+        IOGRID_SERVICE_TOKEN: token,
+        IOGRID_GATEWAY_BFF_URL: at("gateway-bff"),
+        ...env,
+      },
+      "/healthz",
+    );
+  };
+
+  const services = {
+    identity: service("identity-svc", {
+      BASE_URL: at("identity-svc"),
+      DATABASE_URL: db("identity"),
+      REDIS_URL: redis,
+      JWT_PRIVATE_KEY_PATH: path.join(tmp, "jwt.key"),
+      JWT_PUBLIC_KEY_PATH: path.join(tmp, "jwt.pub"),
+      SMTP_HOST: "127.0.0.1",
+      SMTP_PORT: String(mail.port),
+      SMTP_STARTTLS: "false",
+      GOOGLE_CLIENT_ID: "not-used",
+      GOOGLE_CLIENT_SECRET: "not-used",
+      ALLOWED_RETURN_HOSTS: "localhost",
+    }),
+    providers: service("providers-svc", { DATABASE_URL: db("providers") }),
+    billing: service("billing-svc", {
+      DATABASE_URL: db("billing"),
+      WEB_BASE_URL: site("web"),
+      DAILY_PAYOUT_ENABLED: "false",
+    }),
+    workloads: service("workloads-svc", {
+      DATABASE_URL: db("workloads"),
+      PROVIDERS_SVC_URL: at("providers-svc"),
+      FORWARDER_LISTEN_ADDR: `127.0.0.1:${await freePort()}`,
+    }),
+    vpn: service("vpn-svc", {
+      DATABASE_URL: db("vpn"),
+      BILLING_SVC_URL: at("billing-svc"),
+      PROVIDERS_SVC_URL: at("providers-svc"),
+      STUN_LISTEN_ADDR: "127.0.0.1:0",
+    }),
+    antiabuse: service("antiabuse-svc", {
+      AUDIT_POSTGRES_DSN: db("antiabuse"),
+      REDIS_URL: redis,
+      BLOCK_DOMAINS: "blocked.example.org",
+    }),
+    gateway: service("gateway-bff", {
+      IDENTITY_SVC_URL: at("identity-svc"),
+      PROVIDERS_SVC_URL: at("providers-svc"),
+      WORKLOADS_SVC_URL: at("workloads-svc"),
+      ANTIABUSE_SVC_URL: at("antiabuse-svc"),
+      BILLING_SVC_URL: at("billing-svc"),
+      VPN_SVC_URL: at("vpn-svc"),
+      JWKS_URL: `${at("identity-svc")}/v1/.well-known/jwks.json`,
+    }),
+    web: app("web", { IOGRID_IDENTITY_SVC_URL: at("identity-svc") }),
+    admin: app("admin", {
+      IOGRID_ADMIN_HOST: "localhost",
+      IOGRID_ADMIN_EMAILS: administrator,
+      IOGRID_PROVIDERS_RPC_URL: at("providers-svc"),
+    }),
+  };
+  const stop = async () => {
+    await Promise.all(Object.values(services).map((s) => s.stop()));
+    mail.close();
+    rmSync(tmp, { recursive: true, force: true });
+  };
+  try {
+    // identity-svc first: gateway-bff takes the public keys from it.
+    await services.identity.start();
+    await Promise.all(Object.values(services).filter((s) => s !== services.identity).map((s) => s.start()));
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+
+  return {
+    ...services,
+    /** The addresses that a browser uses. */
+    webUrl: site("web"),
+    adminUrl: site("admin"),
+    mail,
+    db,
+    stop,
+    /** What the services said last, for a test that failed. */
+    log: () => Object.values(services).map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
+    /** Waits for the next mail to this address and returns the link in it. */
+    async link(to: string, pattern: RegExp, after = 0): Promise<string> {
+      for (const end = Date.now() + 15_000; Date.now() < end; await sleep(100)) {
+        const found = mail.mails
+          .slice(after)
+          .find((m) => m.to.toLowerCase() === to.toLowerCase())
+          ?.text.match(pattern)?.[0];
+        if (found) return found.replaceAll("&amp;", "&");
+      }
+      throw new Error(`no mail to ${to} came`);
+    },
+  };
+}

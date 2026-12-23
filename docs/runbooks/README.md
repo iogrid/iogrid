@@ -16,6 +16,7 @@ If a playbook here gets re-used across 2+ incidents, **lift it into [`../RUNBOOK
 | Runbook | Covers |
 |---|---|
 | [`billing-squads-rollout.md`](./billing-squads-rollout.md) | Migrating billing-svc payouts to a Squads 2-of-3 multisig |
+| [`join-user-ids.md`](./join-user-ids.md) | Joining the two user ids of one person |
 | [`jwt-keypair-rotation.md`](./jwt-keypair-rotation.md) | Rotating the JWT signing keypair without logging users out |
 | [`macos-sequoia-tart-unblock.md`](./macos-sequoia-tart-unblock.md) | Unblocking Tart VMs on macOS Sequoia for iOS-build providers |
 | [`mobile-ios-testflight-bootstrap.md`](./mobile-ios-testflight-bootstrap.md) | Bootstrapping the mobile iOS app to TestFlight |
