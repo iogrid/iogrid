@@ -59,7 +59,7 @@ spec:
             - name: transparency-report
               # Rewritten to ghcr.io/iogrid/antiabuse-svc-transparency-report@sha256:<digest>
               # by .github/workflows/coordinator-ci.yml on every push to main. Refs #335.
-              image: harbor.openova.io/iogrid/antiabuse-svc-transparency-report@sha256:b4037f3a812e82d72ed94e9b25a446d94ff688f759a6b9c0184b14816c1d82bd
+              image: harbor.openova.io/iogrid/antiabuse-svc-transparency-report@sha256:cb6357f06b82f646f2cd0f488f36ad0378a09600462074c90ec6e19546b74adc
               imagePullPolicy: Always
               args:
                 - "-bucket"
@@ -72,18 +72,14 @@ spec:
               env:
                 - name: IOGRID_GATEWAY_BFF_URL
                   value: "http://gateway-bff.iogrid.svc.cluster.local:8080"
+                # gateway-bff compares it with its own IOGRID_SERVICE_TOKEN, so
+                # it comes from the same Secret. transparency_publish_token in
+                # antiabuse-svc-secrets is no longer read.
                 - name: IOGRID_SERVICE_TOKEN
                   valueFrom:
                     secretKeyRef:
-                      name: antiabuse-svc-secrets
-                      # Secret key is the operator's call (sealed-secret
-                      # value); we only standardise the in-pod env-var
-                      # spelling. The pre-#416 key was
-                      # transparency_publish_token and may still be in
-                      # the live sealed Secret — leaving it alone
-                      # avoids forcing a re-seal as part of this rename.
-                      key: transparency_publish_token
-                      optional: true
+                      name: identity-svc-secrets
+                      key: IOGRID_SERVICE_TOKEN
                 - name: AWS_REGION
                   value: us-east-1
               envFrom:

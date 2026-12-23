@@ -22,9 +22,80 @@ const inter = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "iogrid — Distributed compute mesh",
+  metadataBase: new URL("https://iogrid.org"),
+  title: {
+    default: "iogrid — Distributed compute mesh",
+    template: "%s — iogrid",
+  },
   description:
-    "iogrid is a distributed compute mesh that turns idle machines into a shared, schedulable fleet.",
+    "iogrid turns idle home PCs and Macs into a shared, schedulable fleet: residential proxy, Docker and GPU compute and iOS build CI for customers, and cash, a free VPN or $GRID for providers. A product of Manassa.",
+  applicationName: "iogrid",
+  publisher: "Manassa Technologies",
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "48x48" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    apple: "/logo.png",
+  },
+  openGraph: {
+    type: "website",
+    siteName: "iogrid",
+    locale: "en_US",
+    images: [{ url: "/og.png", width: 1200, height: 630, alt: "iogrid — idle machines, turned into a shared compute fleet" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    images: ["/og.png"],
+  },
+};
+
+/**
+ * Structured data — one graph. Manassa (the parent company) is referenced by
+ * the @id its own site uses, so search engines and AI assistants join them.
+ */
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://iogrid.org/#organization",
+      name: "ioGrid",
+      alternateName: "iogrid",
+      url: "https://iogrid.org",
+      logo: { "@type": "ImageObject", url: "https://iogrid.org/logo.png", width: 512, height: 512 },
+      description:
+        "A distributed compute and bandwidth mesh that turns idle machines into a shared, schedulable fleet.",
+      sameAs: ["https://github.com/iogrid"],
+      parentOrganization: {
+        "@type": "Organization",
+        "@id": "https://manassa.om/#organization",
+        name: "Manassa",
+        legalName: "Manassa Technologies LLC",
+        url: "https://manassa.om",
+      },
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://iogrid.org/#website",
+      url: "https://iogrid.org",
+      name: "iogrid",
+      inLanguage: "en",
+      publisher: { "@id": "https://iogrid.org/#organization" },
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://iogrid.org/#app",
+      name: "iogrid",
+      applicationCategory: "UtilitiesApplication",
+      operatingSystem: "macOS, Windows, Linux, iOS, Android",
+      url: "https://iogrid.org/install",
+      description:
+        "Provider app and VPN: share idle bandwidth and compute for cash, a free VPN or $GRID, and use the mesh VPN (free 2 GB a month).",
+      offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
+      publisher: { "@id": "https://iogrid.org/#organization" },
+    },
+  ],
 };
 
 export default function RootLayout({
@@ -39,6 +110,22 @@ export default function RootLayout({
     // resolved theme (system preference or persisted choice).
     <html lang="en" className={inter.variable} suppressHydrationWarning>
       <body className="min-h-screen bg-background text-foreground antialiased">
+        {/* Umami web analytics (Manassa): cookie-free, served first-party at
+            /_m (Traefik routes it to Umami). Query strings are not recorded,
+            so no token in an account or onboarding URL reaches the store.
+            A plain deferred tag: next/script's ScriptProps lose `src` under
+            this workspace's type resolution and fail the typecheck. */}
+        <script
+          defer
+          src="/_m/script.js"
+          data-website-id="e4ca1a15-85b0-446e-b3ad-4c0151d07212"
+          data-domains="iogrid.org"
+          data-exclude-search="true"
+        />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+        />
         {/* ThemeProvider thinly wraps next-themes so we can centralise
             its config (class-based strategy, `system` default,
             enableSystem). The Toaster and Solana provider sit inside

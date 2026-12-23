@@ -49,6 +49,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 const (
@@ -166,7 +167,8 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (*proxy.
 	// Workloads dispatcher.
 	var disp dispatch.Dispatcher
 	if cfg.WorkloadsSvcURL != "" {
-		hc := &http.Client{Timeout: cfg.DialTimeout}
+		// workloads-svc refuses callers without the service token.
+		hc := &http.Client{Timeout: cfg.DialTimeout, Transport: svcauth.Transport(svcauth.FromEnv(logger), nil)}
 		disp = dispatch.NewConnectDispatcher(cfg.WorkloadsSvcURL, hc)
 	} else {
 		logger.Warn("WORKLOADS_SVC_URL unset; using in-memory static provider pool (DEV ONLY)")

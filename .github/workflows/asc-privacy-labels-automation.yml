@@ -11,7 +11,9 @@ on:
 # valid ~24h, so this re-runs are needed if the secret expires.
 jobs:
   set-labels:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is now 26.04, which the installed Playwright
+    # has no Chromium build for.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       ASC_SESSION_COOKIE: ${{ secrets.ASC_SESSION_COOKIE }}

@@ -167,6 +167,12 @@ pub struct ConnectConfig {
     /// callers that don't need cross-loop coordination.
     #[serde(skip)]
     pub connect_semaphore: Option<Arc<Semaphore>>,
+
+    /// Credential from [`identity::provider_token`], sent when a stream is
+    /// opened. The coordinator refuses a stream without it: the TLS client
+    /// certificate ends at the edge proxy and never reaches the services.
+    #[serde(skip)]
+    pub provider_token: Option<String>,
 }
 
 impl Default for ConnectConfig {
@@ -181,8 +187,22 @@ impl Default for ConnectConfig {
             initial_backoff: Duration::from_secs(1),
             resolved_addr: None,
             connect_semaphore: None,
+            provider_token: None,
         }
     }
+}
+
+/// The request that opens a stream, with the provider credential on it.
+fn authorized<S>(stream: S, token: Option<&str>) -> tonic::Request<S> {
+    use tonic::metadata::{Ascii, MetadataValue};
+    let mut req = tonic::Request::new(stream);
+    let value: Option<MetadataValue<Ascii>> =
+        token.and_then(|t| format!("Bearer {t}").parse().ok());
+    if let Some(mut value) = value {
+        value.set_sensitive(true);
+        req.metadata_mut().insert("authorization", value);
+    }
+    req
 }
 
 fn dirs_home() -> Option<PathBuf> {
@@ -1255,7 +1275,7 @@ pub fn spawn_live_heartbeats(cfg: ConnectConfig) -> LiveHeartbeatHandle {
                     .inner()
                     .cloned()
                     .ok_or_else(|| TransportError::Unreachable("channel not bound".into()))?;
-                run_heartbeat_stream(channel, hb_rx, ack_tx).await
+                run_heartbeat_stream(channel, hb_rx, ack_tx, cfg.provider_token.as_deref()).await
             }
         })
         .await;
@@ -1275,6 +1295,7 @@ async fn run_heartbeat_stream(
     channel: TonicChannel,
     hb_rx: std::sync::Arc<tokio::sync::Mutex<mpsc::Receiver<Heartbeat>>>,
     ack_tx: std::sync::Arc<mpsc::Sender<HeartbeatAck>>,
+    token: Option<&str>,
 ) -> Result<(), TransportError> {
     use pb::providers::v1::scheduling_service_client::SchedulingServiceClient;
 
@@ -1326,7 +1347,8 @@ async fn run_heartbeat_stream(
     drop(req_tx);
 
     tracing::info!("heartbeat stream: opening SchedulingService.StreamHeartbeats RPC");
-    let resp = client.stream_heartbeats(req_stream).await.map_err(|s| {
+    let req = authorized(req_stream, token);
+    let resp = client.stream_heartbeats(req).await.map_err(|s| {
         tracing::warn!(
             grpc_code = ?s.code(),
             grpc_message = %s.message(),
@@ -1531,7 +1553,8 @@ pub fn spawn_live_dispatch(cfg: ConnectConfig, hello: DispatchHello) -> LiveDisp
                     .inner()
                     .cloned()
                     .ok_or_else(|| TransportError::Unreachable("channel not bound".into()))?;
-                let r = run_dispatch_stream(channel, hello, out_rx, in_tx).await;
+                let r =
+                    run_dispatch_stream(channel, hello, out_rx, in_tx, cfg.provider_token).await;
                 if let Err(ref e) = r {
                     tracing::warn!(
                         target: "dispatch_bridge",
@@ -1559,6 +1582,7 @@ async fn run_dispatch_stream(
     hello: DispatchHello,
     out_rx: std::sync::Arc<tokio::sync::Mutex<mpsc::Receiver<DispatchFrame>>>,
     in_tx: std::sync::Arc<mpsc::Sender<DispatchFrame>>,
+    token: Option<String>,
 ) -> Result<(), TransportError> {
     let mut client = WorkloadDispatchServiceClient::new(channel);
 
@@ -1585,7 +1609,8 @@ async fn run_dispatch_stream(
         max_concurrent = hello.max_concurrent,
         "dispatch stream: opening RPC + DaemonHello queued"
     );
-    let resp = client.dispatch(req_stream).await.map_err(|s| {
+    let req = authorized(req_stream, token.as_deref());
+    let resp = client.dispatch(req).await.map_err(|s| {
         // #271: log the actual gRPC status code/message so we can tell
         // a TLS / ALPN / Traefik issue apart from a server-side reject.
         tracing::warn!(
@@ -1979,6 +2004,7 @@ mod tests {
             initial_backoff: Duration::from_millis(5),
             resolved_addr: Some(arc),
             connect_semaphore: None,
+            provider_token: None,
         };
         let mut ch = Channel::new(cfg);
         let err = ch.connect().await.unwrap_err();
@@ -2038,6 +2064,7 @@ mod tests {
                 "127.0.0.1:1".parse::<SocketAddr>().unwrap(),
             ))),
             connect_semaphore: Some(sem.clone()),
+            provider_token: None,
         };
         // Spawn a connect attempt — it must block on the permit we hold.
         let mut ch = Channel::new(cfg);
@@ -2272,6 +2299,7 @@ mod tests {
             initial_backoff: Duration::from_millis(5),
             resolved_addr: None,
             connect_semaphore: None,
+            provider_token: None,
         };
         let hello = DispatchHello {
             provider_id: "00000000-0000-0000-0000-000000000001".into(),
@@ -2349,6 +2377,7 @@ mod tests {
     #[derive(Default, Clone)]
     struct StubDispatch {
         observed_hello: Arc<Mutex<Option<wlv1::DispatchFrame>>>,
+        observed_auth: Arc<Mutex<Option<String>>>,
         extra_frame: Arc<Mutex<Option<wlv1::DispatchFrame>>>,
     }
 
@@ -2380,6 +2409,8 @@ mod tests {
         ) -> Result<tonic::Response<Self::DispatchStream>, Status> {
             let (tx, rx) = tokio::sync::mpsc::channel(8);
             let observed = self.observed_hello.clone();
+            let auth = req.metadata().get("authorization").cloned();
+            *self.observed_auth.lock().await = auth.and_then(|v| v.to_str().ok().map(String::from));
             let extra = self.extra_frame.clone();
             tokio::spawn(async move {
                 let mut inbound = req.into_inner();
@@ -2485,6 +2516,7 @@ mod tests {
             hello.clone(),
             out_rx.clone(),
             in_tx.clone(),
+            Some("the-token".into()),
         ));
 
         // Daemon should receive the CoordinatorHello on the inbound side.
@@ -2511,6 +2543,11 @@ mod tests {
             }
             other => panic!("expected DaemonHello, got {other:?}"),
         }
+        // ... and the provider credential the stream was opened with.
+        assert_eq!(
+            stub.observed_auth.lock().await.as_deref(),
+            Some("Bearer the-token")
+        );
 
         // Tear down: drop the outbound sender to close the pump, then
         // shut the server down.
@@ -2558,6 +2595,7 @@ mod tests {
             hello,
             out_rx.clone(),
             in_tx.clone(),
+            None,
         ));
 
         // First inbound frame is the CoordinatorHello (handshake).

@@ -158,6 +158,30 @@ impl IdentityBundle {
     }
 }
 
+/// The credential this host sends to the coordinator with every request, as
+/// `Authorization: Bearer <token>`: the provider id, signed with the private
+/// key in `dir/key.pem`. The coordinator holds the public half since pairing.
+///
+/// Format and checks: `coordinator/shared/providerauth`. The token does not
+/// expire, so callers may build it once and keep it.
+pub fn provider_token(dir: &Path, provider_id: &str) -> Result<String, IdentityError> {
+    let path = dir.join("key.pem");
+    let pem = std::fs::read(&path).map_err(|source| IdentityError::Io { path, source })?;
+    let bad = |why: String| IdentityError::Malformed(format!("key.pem: {why}"));
+    let key = rustls_pemfile::private_key(&mut &pem[..])
+        .map_err(|e| bad(e.to_string()))?
+        .ok_or_else(|| bad("no private key in it".into()))?;
+    let key = rustls::crypto::ring::sign::any_ecdsa_type(&key).map_err(|e| bad(e.to_string()))?;
+    let signer = key
+        .choose_scheme(&[rustls::SignatureScheme::ECDSA_NISTP256_SHA256])
+        .ok_or_else(|| bad("not an ECDSA P-256 key".into()))?;
+    let signature = signer
+        .sign(format!("iogrid-provider-token:v1:{provider_id}").as_bytes())
+        .map_err(|e| bad(e.to_string()))?;
+    let hex: String = signature.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("iogridp1.{provider_id}.{hex}"))
+}
+
 fn atomic_write(path: &Path, data: &[u8]) -> Result<(), IdentityError> {
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
     std::fs::write(&tmp, data).map_err(|source| IdentityError::Io {
@@ -348,6 +372,22 @@ mod tests {
         std::fs::write(dir.path().join("key.pem"), b"not a pem either").unwrap();
         let err = IdentityBundle::load(dir.path()).unwrap_err();
         assert!(matches!(err, IdentityError::Malformed(_)));
+    }
+
+    #[test]
+    fn provider_token_needs_a_usable_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = provider_token(dir.path(), "p").unwrap_err();
+        assert!(matches!(err, IdentityError::Io { .. }));
+        for pem in [
+            "",
+            "not a pem",
+            "-----BEGIN PRIVATE KEY-----\nZmFrZQ==\n-----END PRIVATE KEY-----\n",
+        ] {
+            std::fs::write(dir.path().join("key.pem"), pem).unwrap();
+            let err = provider_token(dir.path(), "p").unwrap_err();
+            assert!(matches!(err, IdentityError::Malformed(_)), "{pem:?}: {err}");
+        }
     }
 
     #[test]

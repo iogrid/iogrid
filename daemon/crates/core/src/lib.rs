@@ -776,8 +776,8 @@ impl Supervisor {
                         supported_types: eligible_workload_types(),
                         host_macos_version: host_macos_major(),
                     };
+                    let http = coordinator_http(&self.config);
                     tokio::spawn(async move {
-                        let http = reqwest::Client::new();
                         if let Err(e) = capability_report::report_capabilities(&report, &http).await
                         {
                             tracing::warn!(
@@ -807,7 +807,7 @@ impl Supervisor {
                             provider_id: self.config.provider_id.clone(),
                             coordinator_base_url: self.config.coordinator_url.clone(),
                         },
-                        reqwest::Client::new(),
+                        coordinator_http(&self.config),
                         self.runners.ios.clone(),
                         rx,
                     );
@@ -1090,7 +1090,43 @@ pub fn live_transport_config(cfg: &DaemonConfig) -> Option<TransportConfig> {
         // first-boot path see the same shape as PR #251.
         resolved_addr: None,
         connect_semaphore: None,
+        provider_token: provider_token(cfg),
     })
+}
+
+/// The credential of this host, or `None` (with an error in the log) when it
+/// has not been paired: the coordinator then refuses everything it sends.
+fn provider_token(cfg: &DaemonConfig) -> Option<String> {
+    match iogrid_transport::identity::provider_token(&cfg.state_dir, &cfg.provider_id) {
+        Ok(token) => Some(token),
+        Err(e) => {
+            tracing::error!(
+                error = %e,
+                provider_id = %cfg.provider_id,
+                "no provider credential, the coordinator will refuse this host; \
+                 pair it with `iogridd pair <token>`"
+            );
+            None
+        }
+    }
+}
+
+/// HTTP client for the coordinator. It sends the provider credential with
+/// every request, so it must not be used for any other server.
+pub(crate) fn coordinator_http(cfg: &DaemonConfig) -> reqwest::Client {
+    use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
+    let mut headers = HeaderMap::new();
+    if let Some(token) = provider_token(cfg) {
+        if let Ok(mut value) = HeaderValue::from_str(&format!("Bearer {token}")) {
+            value.set_sensitive(true);
+            headers.insert(AUTHORIZATION, value);
+        }
+    }
+    reqwest::Client::builder()
+        .user_agent(format!("iogridd/{}", env!("CARGO_PKG_VERSION")))
+        .default_headers(headers)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 /// Park until any of the recognised shutdown triggers fires:
@@ -1305,6 +1341,27 @@ mod tests {
         let cfg2 = DaemonConfig::load_or_init(p).unwrap();
         assert_eq!(cfg1.bandwidth_cap_gb, cfg2.bandwidth_cap_gb);
         assert_eq!(cfg1.state_dir, p);
+    }
+
+    #[test]
+    fn provider_token_is_made_with_the_pairing_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = DaemonConfig {
+            provider_id: "00000000-0000-0000-0000-000000000001".into(),
+            state_dir: dir.path().to_path_buf(),
+            ..DaemonConfig::default()
+        };
+        assert!(provider_token(&cfg).is_none(), "not paired, no token");
+
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        std::fs::write(dir.path().join("key.pem"), key.serialize_pem()).unwrap();
+        let token = provider_token(&cfg).expect("a paired host has a token");
+        let signature = token
+            .strip_prefix("iogridp1.00000000-0000-0000-0000-000000000001.")
+            .expect("version and provider id come first");
+        // Hex of an ASN.1 SEQUENCE, which is what the coordinator verifies.
+        assert!(signature.starts_with("30") && signature.len() > 120);
+        assert!(signature.bytes().all(|b| b.is_ascii_hexdigit()));
     }
 
     #[test]

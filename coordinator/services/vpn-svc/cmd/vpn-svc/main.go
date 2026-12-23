@@ -28,7 +28,9 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 const (
@@ -108,20 +110,30 @@ func main() {
 	// --- API key validator (#531) ------------------------------------------
 	// When BILLING_SVC_URL is set, every POST /v1/vpn/sessions must carry
 	// a valid api_key (validated against billing-svc.ValidateApiKey with a
-	// 60s positive cache). Unset = dev/smoke mode (unauthenticated,
-	// boot WARN logs).
+	// 60s positive cache). Unset = no customer can connect.
+	//
+	// PROVIDERS_SVC_URL is where the keys of paired daemons are looked up;
+	// without it (or without IOGRID_SERVICE_TOKEN) no provider can connect.
+	serviceToken := svcauth.FromEnv(logger)
+	access := server.Access{
+		ServiceToken: serviceToken,
+		ProviderKeys: providerauth.RemoteKeys(os.Getenv("PROVIDERS_SVC_URL"), serviceToken),
+	}
 	var validator server.APIKeyValidator
 	billingURL := os.Getenv("BILLING_SVC_URL")
 	if billingURL != "" {
 		// #690 D1: register-on-first-use decorator — a fresh install's
 		// client-generated 16-digit account number self-registers (free
 		// tier) on its first connect instead of 401ing forever.
-		validator = server.NewConsumerRegisteringValidator(
-			server.NewBillingValidator(billingURL, nil), billingURL, nil)
+		billing := server.NewBillingValidator(billingURL, nil)
+		validator = server.NewConsumerRegisteringValidator(billing, billingURL, nil)
+		// An account that was never used owns nothing to look at, so the
+		// other routes do not register it.
+		access.Customers = billing
 		logger.Info("api key validation enabled (consumer register-on-first-use)", slog.String("billing_url", billingURL))
 	} else {
-		logger.Warn("api key validation DISABLED — set BILLING_SVC_URL to enable",
-			slog.String("impact", "every POST /v1/vpn/sessions is unauthenticated"))
+		logger.Error("BILLING_SVC_URL is not set: API keys cannot be checked",
+			slog.String("impact", "every customer call is refused"))
 	}
 
 	// --- $GRID escrow (#596 / Track 5) -------------------------------------
@@ -195,7 +207,7 @@ func main() {
 		Logger:      logger,
 		Health:      hr,
 		Mount: func(r chi.Router) {
-			if err := server.Mount(r, st, logger, validator, escrowDeps); err != nil {
+			if err := server.MountGuarded(r, st, logger, validator, escrowDeps, access); err != nil {
 				logger.Error("server mount failed", slog.String("error", err.Error()))
 				os.Exit(1)
 			}

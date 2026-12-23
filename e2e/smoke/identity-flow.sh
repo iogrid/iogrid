@@ -24,6 +24,8 @@ flow_log "starting identity flow smoke"
 flow_log "port-forwarding identity-svc 18082:8080"
 PF=$(port_forward identity-svc 18082:8080)
 add_pf_pid "$PF"
+PF=$(port_forward mailhog 18025:8025)
+add_pf_pid "$PF"
 
 EMAIL="e2e-test-$(date +%s)@example.com"
 flow_log "requesting magic link for $EMAIL"
@@ -39,7 +41,7 @@ flow_log "request response code=$http_code body=$(cat /tmp/ml-req.json | head -c
 flow_log "polling MailHog HTTP API for delivered mail"
 MAIL_JSON=""
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  MAIL_JSON=$(curl -fsS "http://127.0.0.1:30180/api/v2/messages?limit=10" 2>/dev/null \
+  MAIL_JSON=$(curl -fsS "http://127.0.0.1:18025/api/v2/messages?limit=10" 2>/dev/null \
     | jq -c ".items[] | select(.Content.Headers.To[0] | contains(\"$EMAIL\"))" 2>/dev/null | head -1 || true)
   [ -n "$MAIL_JSON" ] && break
   sleep 1
@@ -75,17 +77,20 @@ USER_ID=$(jq -r '.user.id // empty' /tmp/ml-complete.json)
 [ -n "$USER_ID" ] || fail "no user.id in bundle"
 flow_log "PASS: signed up as $USER_ID, access token len=${#ACCESS}"
 
-# --- Identifier row sanity check via /v1/users/{id} -----------------------
-flow_log "fetching /v1/users/$USER_ID"
-http_code=$(curl -s -o /tmp/user.json -w '%{http_code}' \
-  -H "Authorization: Bearer $ACCESS" \
-  http://127.0.0.1:18082/v1/users/$USER_ID)
-flow_log "user response code=$http_code"
-[ "$http_code" = "200" ] || fail "users/$USER_ID returned $http_code"
+# --- Identifier row sanity check via GetUser (what gateway-bff calls) -----
+GET_USER=http://127.0.0.1:18082/iogrid.identity.v1.IdentityService/GetUser
+http_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$GET_USER" \
+  -H 'Content-Type: application/json' --data '{}')
+assert_eq "$http_code" 401 "GetUser without a token"
 
-ID_COUNT=$(jq '.identifiers | length' /tmp/user.json)
-flow_log "identifiers attached: $ID_COUNT"
-[ "$ID_COUNT" -ge 1 ] || fail "expected at least 1 identifier row"
+http_code=$(curl -s -o /tmp/user.json -w '%{http_code}' -X POST "$GET_USER" \
+  -H "Authorization: Bearer $ACCESS" \
+  -H 'Content-Type: application/json' --data '{}')
+flow_log "GetUser code=$http_code"
+assert_eq "$http_code" 200 "GetUser with the access token"
+assert_eq "$(jq -r '.user.id.value' /tmp/user.json)" "$USER_ID" "GetUser returns the caller"
+jq -e --arg email "$EMAIL" 'any(.identifiers[]?; .verifiedEmail == $email)' /tmp/user.json >/dev/null \
+  || fail "no identifier for $EMAIL: $(head -c 320 /tmp/user.json)"
 
 # --- Google flow — only the start endpoint (no fake OIDC server) ----------
 flow_log "calling /v1/auth/google/start"
@@ -97,7 +102,7 @@ flow_log "start response code=$http_code"
 URL=$(jq -r '.authorize_url // empty' /tmp/google.json)
 case "$URL" in
   https://accounts.google.com/*) flow_log "PASS: authorize_url is Google" ;;
-  *) flow_log "WARN: authorize_url=$URL (expected accounts.google.com/...)" ;;
+  *) fail "authorize_url=$URL (expected accounts.google.com/...)" ;;
 esac
 
 flow_log "done"

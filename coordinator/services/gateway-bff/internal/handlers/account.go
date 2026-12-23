@@ -193,6 +193,10 @@ func (a *API) ListSessions(w http.ResponseWriter, r *http.Request) {
 // via magic link saw "No identifiers bound" because nothing in that path
 // ever told identity-svc about the email).
 //
+// identity-svc stores what we send as verified, and signs the owner of that
+// e-mail in to this account later on. So the route takes only the web's server,
+// which has checked the e-mail (serviceTokenOnly in server/routes.go).
+//
 //	POST /api/v1/me/identifiers  {kind:"IDENTIFIER_KIND_MAGIC_LINK", verified_email:"a@b.c"}
 //	  -> 200 {identifier, created}
 func (a *API) EnsureMyIdentifier(w http.ResponseWriter, r *http.Request) {

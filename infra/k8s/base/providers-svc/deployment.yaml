@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-06-24T14:01:49Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-23T09:42:19Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -137,7 +137,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: providers-svc
-          image: harbor.openova.io/iogrid/providers-svc@sha256:7f062b032c99f6a36ff4bdb8fc2b2fa491f72e8596112146a446e4698a378b72
+          image: harbor.openova.io/iogrid/providers-svc@sha256:6d66c46d76d8845b719f3071d1266d6e874c00d8beffc2a324fb60d7ea3fdb92
           imagePullPolicy: Always
           ports:
             - name: http
@@ -159,6 +159,15 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: providers-svc
+            # Token for calls between coordinator services: this service refuses
+            # callers without it, and sends it itself. One value for all of them,
+            # so it comes from the one Secret. Without the Secret the pod does
+            # not start and the old one keeps running.
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
             # #359: points providers-svc at the .mmdb the geoip-download
             # init container wrote. When the file is missing (init
             # container miss / private cluster blocked from db-ip.com)

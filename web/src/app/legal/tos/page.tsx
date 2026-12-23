@@ -4,6 +4,7 @@ import { LegalPage } from "@/components/marketing/legal-page";
 
 export const metadata: Metadata = {
   title: "Terms of service (placeholder)",
+  robots: { index: false, follow: true },
   description:
     "iogrid customer terms of service. Placeholder pending counsel drafting.",
 };

@@ -83,8 +83,12 @@ func (a *API) StartOffRamp(w http.ResponseWriter, r *http.Request) {
 }
 
 // GetOffRampStatus handles GET /api/v1/offramp/status/{request_id}.
+//
+// billing-svc returns any request by its id. The row holds a wallet address and
+// amounts, so only the user who started the request gets it.
 func (a *API) GetOffRampStatus(w http.ResponseWriter, r *http.Request) {
-	if _, ok := auth.FromContext(r.Context()); !ok {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
 		return
 	}
@@ -92,12 +96,31 @@ func (a *API) GetOffRampStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "off-ramp proxy not configured")
 		return
 	}
-	id := chi.URLParam(r, "requestID")
-	if id == "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "request_id required")
+	id, ok := parseUUIDParam(w, chi.URLParam(r, "requestID"), "request_id")
+	if !ok {
 		return
 	}
-	a.OffRamp.proxyJSON(w, r, http.MethodGet, "/v1/offramp/status/"+id, nil)
+	resp, ok := a.OffRamp.do(w, r, http.MethodGet, "/v1/offramp/status/"+id.String(), nil)
+	if !ok {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "upstream_error", err.Error())
+			return
+		}
+		var row struct {
+			UserID string `json:"user_id"`
+		}
+		if json.Unmarshal(body, &row) != nil || row.UserID != claims.UserID().String() {
+			writeError(w, http.StatusNotFound, "not_found", "off-ramp request not found")
+			return
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	copyResponse(w, resp)
 }
 
 // ListOffRampProviders handles GET /api/v1/offramp/providers.
@@ -156,32 +179,40 @@ func (a *API) HandleOffRampWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 // proxyJSON forwards a request to billing-svc and copies the upstream
-// JSON response verbatim. Used for /offramp/start, /status, /providers.
+// JSON response verbatim. Used for /offramp/start and /providers.
 func (p *OffRampProxy) proxyJSON(w http.ResponseWriter, r *http.Request, method, path string, body any) {
+	if resp, ok := p.do(w, r, method, path, body); ok {
+		defer resp.Body.Close()
+		copyResponse(w, resp)
+	}
+}
+
+// do sends a request to billing-svc. If that fails it answers w itself and
+// returns false; otherwise the caller closes the response's body.
+func (p *OffRampProxy) do(w http.ResponseWriter, r *http.Request, method, path string, body any) (*http.Response, bool) {
 	upstreamURL := p.BaseURL + path
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "encode_error", err.Error())
-			return
+			return nil, false
 		}
 		bodyReader = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(r.Context(), method, upstreamURL, bodyReader)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "upstream_error", err.Error())
-		return
+		return nil, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	resp, err := p.HTTP.Do(req)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "upstream_error", err.Error())
-		return
+		return nil, false
 	}
-	defer resp.Body.Close()
-	copyResponse(w, resp)
+	return resp, true
 }
 
 // copyResponse pipes an upstream response into our ResponseWriter.

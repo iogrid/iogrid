@@ -774,8 +774,9 @@ func TestGetProviderSchedule_QueryParam_NotOwned_403(t *testing.T) {
 }
 
 func TestUpdateProviderSchedule_RoundTrip(t *testing.T) {
-	called := false
+	called, pid := false, uuid.NewString()
 	set := &clients.Set{
+		ProvidersRegistration: staticRegistration(&providersv1.Provider{Id: &commonv1.UUID{Value: pid}}),
 		ProvidersScheduling: &mockScheduling{
 			updateConfig: func(_ context.Context, req *providersv1.UpdateSchedulingConfigRequest) (*providersv1.UpdateSchedulingConfigResponse, error) {
 				called = true
@@ -789,7 +790,8 @@ func TestUpdateProviderSchedule_RoundTrip(t *testing.T) {
 	api := newAPI(t, set)
 	body, _ := json.Marshal(map[string]any{
 		"config": map[string]any{
-			"caps": map[string]int{"bandwidth_cap_gb_per_month": 100},
+			"provider_id": map[string]string{"value": pid},
+			"caps":        map[string]int{"bandwidth_cap_gb_per_month": 100},
 		},
 	})
 	r := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/provide/schedule", bytes.NewReader(body)))
@@ -808,8 +810,9 @@ func TestUpdateProviderSchedule_RoundTrip(t *testing.T) {
 // which the old stdlib DisallowUnknownFields decode rejected with
 // `json: unknown field "bandwidthCapGbPerMonth"`. protojson must accept it.
 func TestUpdateProviderSchedule_CamelCasePayload(t *testing.T) {
-	called := false
+	called, pid := false, uuid.NewString()
 	set := &clients.Set{
+		ProvidersRegistration: staticRegistration(&providersv1.Provider{Id: &commonv1.UUID{Value: pid}}),
 		ProvidersScheduling: &mockScheduling{
 			updateConfig: func(_ context.Context, req *providersv1.UpdateSchedulingConfigRequest) (*providersv1.UpdateSchedulingConfigResponse, error) {
 				called = true
@@ -823,7 +826,8 @@ func TestUpdateProviderSchedule_CamelCasePayload(t *testing.T) {
 	api := newAPI(t, set)
 	body, _ := json.Marshal(map[string]any{
 		"config": map[string]any{
-			"caps": map[string]int{"bandwidthCapGbPerMonth": 100},
+			"providerId": map[string]string{"value": pid},
+			"caps":       map[string]int{"bandwidthCapGbPerMonth": 100},
 		},
 	})
 	r := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/provide/schedule", bytes.NewReader(body)))

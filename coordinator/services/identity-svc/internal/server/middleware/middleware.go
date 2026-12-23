@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 // devServiceTokenEnv names the env-var that, when set, enables the
@@ -77,7 +78,7 @@ func VerifyBearer(signer *tokens.Signer) func(http.Handler) http.Handler {
 			token := strings.TrimSpace(authz[len("bearer "):])
 
 			// BFF service-token short-circuit (Phase 0 stop-gap).
-			if svcTok := os.Getenv(devServiceTokenEnv); svcTok != "" && token == svcTok {
+			if svcauth.Equal(token, os.Getenv(devServiceTokenEnv)) {
 				rawUID := r.Header.Get(devUserHeader)
 				if rawUID == "" {
 					next.ServeHTTP(w, r)

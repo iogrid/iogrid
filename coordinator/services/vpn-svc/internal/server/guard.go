@@ -1,0 +1,165 @@
+package server
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+)
+
+// Access says who may call vpn-svc.
+type Access struct {
+	// ServiceToken lets coordinator services (gateway-bff) call every route.
+	ServiceToken string
+	// ProviderKeys checks the credential of a provider daemon.
+	ProviderKeys providerauth.KeyFunc
+	// Customers checks a customer's API key. nil refuses all customers.
+	Customers APIKeyValidator
+}
+
+// MountGuarded is Mount with access control in front; main uses only this one.
+//
+//	GET  regions                        anybody
+//	GET  regions/{region}/providers     anybody, but only the count
+//	POST sessions, sessions/mobile      API key in the body (checked there)
+//	*    sessions/{id}...               the customer the session belongs to
+//	POST sessions/{id}/bind-provider    the provider the session is assigned to
+//	*    providers/{id}/...             that provider
+//	*    customers/{id}/...             that customer
+//
+// Every other route, including ones added later, needs the service token.
+func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyValidator, escrow *EscrowDeps, access Access) error {
+	var err error
+	h.Group(func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if access.admit(w, r, st, validator != nil) {
+					next.ServeHTTP(w, r)
+				}
+			})
+		})
+		err = Mount(r, st, logger, validator, escrow)
+	})
+	return err
+}
+
+// admit reports whether the request may go on; if not, it has answered it.
+func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, keysChecked bool) bool {
+	if r.URL.RawPath != "" {
+		// chi routes on RawPath, the rules below read Path.
+		svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "bad path")
+		return false
+	}
+	if svcauth.Allowed(r, a.ServiceToken) {
+		return true
+	}
+	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/vpn/"), "/")
+	switch {
+	case len(p) == 1 && p[0] == "regions":
+		return true
+
+	case len(p) == 3 && p[0] == "regions" && p[2] == "providers":
+		// The list holds the ids, keys and home IP addresses of all our
+		// providers, and anybody can get an API key. A customer learns the
+		// address of the one provider his session is assigned to.
+		countProviders(w, r, st, p[1])
+		return false
+
+	case r.URL.Path == "/v1/vpn/sessions", r.URL.Path == "/v1/vpn/sessions/mobile":
+		if !keysChecked {
+			svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "API keys cannot be checked")
+		}
+		return keysChecked
+
+	case len(p) >= 2 && p[0] == "sessions":
+		id, err := uuid.Parse(p[1])
+		if err != nil {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "invalid session id")
+			return false
+		}
+		var mine func(*store.Session) bool
+		if len(p) == 3 && p[2] == "bind-provider" {
+			provider, ok := providerauth.Authenticate(w, r, a.ProviderKeys)
+			if !ok {
+				return false
+			}
+			mine = func(s *store.Session) bool { return s.CurrentProvider.String() == provider }
+		} else {
+			customer, ok := a.customer(w, r)
+			if !ok {
+				return false
+			}
+			mine = func(s *store.Session) bool { return s.CustomerID == customer }
+		}
+		s, err := st.GetSession(r.Context(), id)
+		if err != nil || !mine(s) {
+			// The same answer for both, so that nobody can probe for ids.
+			svcauth.Error(w, http.StatusNotFound, "not_found", "session not found")
+			return false
+		}
+		return true
+
+	case len(p) >= 2 && p[0] == "providers":
+		id, ok := providerauth.Authenticate(w, r, a.ProviderKeys)
+		if ok && p[1] != id {
+			svcauth.Error(w, http.StatusForbidden, "permission_denied", "not your provider")
+			return false
+		}
+		return ok
+
+	case len(p) >= 2 && p[0] == "customers":
+		id, ok := a.customer(w, r)
+		if named, _ := uuid.Parse(p[1]); ok && named != id {
+			svcauth.Error(w, http.StatusForbidden, "permission_denied", "not your account")
+			return false
+		}
+		return ok
+	}
+	svcauth.Refuse(w, a.ServiceToken)
+	return false
+}
+
+// customer returns the account the request's API key belongs to.
+func (a Access) customer(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	if a.Customers == nil {
+		svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "API keys cannot be checked")
+		return uuid.Nil, false
+	}
+	if key := apiKey(r); key != "" {
+		if _, customer, _, err := a.Customers.Validate(r.Context(), key); err == nil {
+			if id, err := uuid.Parse(customer); err == nil && id != uuid.Nil {
+				return id, true
+			}
+		}
+	}
+	svcauth.Error(w, http.StatusUnauthorized, "unauthenticated", "a valid API key is required")
+	return uuid.Nil, false
+}
+
+// apiKey reads the key from "Authorization: Bearer" (CLI, SDK) or X-API-Key
+// (iOS app).
+func apiKey(r *http.Request) string {
+	if k := svcauth.Bearer(r.Header); k != "" {
+		return k
+	}
+	return strings.TrimSpace(r.Header.Get("X-API-Key"))
+}
+
+// countProviders answers with the shape of ListProvidersInRegion, but says
+// only how many providers there are.
+func countProviders(w http.ResponseWriter, r *http.Request, st store.Store, region string) {
+	ps, err := st.GetProvidersInRegion(r.Context(), region)
+	if err != nil {
+		svcauth.Error(w, http.StatusInternalServerError, "internal", "failed to list providers")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"region": region, "providers": []any{}, "count": len(ps)})
+}
