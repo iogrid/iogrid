@@ -164,7 +164,7 @@ func main() {
 		}
 		logger.Info("$GRID escrow enabled",
 			slog.String("mint", mint),
-			slog.String("solana_rpc", rpcURL))
+			slog.String("solana_rpc", settings.Host(rpcURL))) // the rest can hold an API key
 	} else {
 		logger.Warn("$GRID escrow DISABLED — set GRID_TOKEN_MINT_ADDRESS to enable",
 			slog.String("impact", "payment_authorization in session requests is ignored; /heartbeat returns 503"))

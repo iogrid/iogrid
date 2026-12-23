@@ -46,7 +46,8 @@ type kind int
 const (
 	secret  kind = iota // all of it
 	address             // a URL: only the password in it
-	keyed               // a URL that carries an API key in its path or query: all after the host
+	servers             // URLs with a comma between them: the password, or a user without one, which is a token
+	keyed               // a URL that carries an API key somewhere: all but the host
 	open                // no secret, but kept in the same place as one
 )
 
@@ -72,7 +73,7 @@ var fileForm = map[string]kind{
 	"MIMIR_BASIC_AUTH":              secret,
 	"MOONPAY_API_KEY":               secret,
 	"MOONPAY_WEBHOOK_SECRET":        secret,
-	"NATS_URL":                      address,
+	"NATS_URL":                      servers,
 	"PHISHTANK_API_KEY":             secret,
 	"PHOTODNA_API_KEY":              secret,
 	"REDIS_URL":                     address,
@@ -182,7 +183,7 @@ func databaseURL(dir string) (string, error) {
 		User:     url.UserPassword(part["username"], part["password"]),
 		Host:     net.JoinHostPort(part["host"], part["port"]),
 		Path:     "/" + part["database"],
-		RawPath:  "/" + url.PathEscape(part["database"]),
+		RawPath:  "/" + strings.ReplaceAll(url.PathEscape(part["database"]), "@", "%40"), // see Misread
 		RawQuery: query.Encode(),
 	}
 	return u.String(), nil
@@ -199,7 +200,7 @@ func DatabasePassword(addr string) (password string, ok bool, err error) {
 	if err != nil {
 		return "", true, err
 	}
-	hide(password)
+	hideIn(":", password, "@")
 	return password, true, nil
 }
 

@@ -41,11 +41,19 @@ func TestMigrateUpFS_RejectsBadDSN(t *testing.T) {
 	}
 }
 
-// The driver's own message for the first address has "pa" and "ss%zz" in it, for
-// the others the whole address without the password.
+// The driver's own message for the first address has both halves of the password
+// in it. The next ones are valid URLs in which the password has become the host
+// or the name of the database, and the driver would have that in the error of the
+// first connection. For the others it has the whole address without the password.
 func TestAddressErrorHasNoPassword(t *testing.T) {
 	for addr, want := range map[string]string{
 		"postgres://user:s3cr3t/s3cr3t%zz@localhost:5432/db":                     "not a valid URL",
+		"postgres://user:/s3cr3t@localhost:5432/db":                              "not a valid URL",
+		"postgresql://user:12/s3cr3t@localhost:5432/db":                          "not a valid URL",
+		"postgres://user:?s3cr3t@localhost:5432/db":                              "not a valid URL",
+		"postgres://user:#s3cr3t@localhost:5432/db":                              "not a valid URL",
+		"postgres://user:pa@s3cr3t/x@localhost:5432/db":                          "not a valid URL",
+		"postgres://user:pa@s3cr3t?x@localhost:5432/db":                          "not a valid URL",
 		"postgres://user:s3cr3t@localhost:5432/db?sslmode=verify-everything":     "sslmode is invalid",
 		"postgres://user:s3cr3t@localhost/db?sslmode=require&sslrootcert=/gone":  "unable to read CA file",
 		`host=localhost password='it\'s s3cr3t' user=u dbname=db sslmode=surely`: "sslmode is invalid",
@@ -62,6 +70,28 @@ func TestAddressErrorHasNoPassword(t *testing.T) {
 				t.Errorf("%s has the password in its message", name)
 			}
 		}
+	}
+}
+
+func TestAddressesThatAreFine(t *testing.T) {
+	for _, addr := range []string{
+		"postgres://user:%2Fp%3F%23%40w@localhost:1/a%40b?application_name=x",
+		"postgres://user:p@w@localhost:1/db",
+		"postgres://localhost/db?user=u&password=p",
+		"host=localhost user=u password='a://b/c@d' dbname=db",
+	} {
+		pool, err := NewPool(context.Background(), Config{URL: addr})
+		if err != nil {
+			t.Errorf("NewPool %s: %v", addr, err)
+			continue
+		}
+		pool.Close()
+		handle, err := OpenSQL(addr)
+		if err != nil {
+			t.Errorf("OpenSQL %s: %v", addr, err)
+			continue
+		}
+		_ = handle.Close()
 	}
 }
 

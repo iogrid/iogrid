@@ -648,7 +648,8 @@ Every secret can come from a mounted file instead of an environment variable. Th
 - A named file that is missing, unreadable or empty stops the service. The message names the setting, never the value or the path.
 - One newline at the end of the file is removed, nothing else.
 - The container's user must be able to read the files (`fsGroup`).
-- The Go services blank these secrets out of their log as `[hidden]`, also inside an address in a library's error. A value shorter than 8 characters is not blanked out.
+- A password inside an address (`DATABASE_URL`, `REDIS_URL`, `NATS_URL`, `SOLANA_RPC_URL`) must be percent-encoded: `/` is `%2F`. The database, NATS and Solana connections refuse an address with an `@` after the host, because that is what an unescaped password looks like. A database called `a@b` is written `a%40b`. With `DATABASE_BINDING_DIR`, `REDIS_PASSWORD_FILE` and `NATS_CREDENTIALS_FILE` the service does the encoding.
+- The Go services blank these secrets out of their log as `[hidden]`, also inside an address in a library's error. A value shorter than 8 characters is not blanked out. A password that is that short, or an ordinary word such as `postgres`, is blanked out only inside its address.
 
 **Changing a secret.** Replace the file. What happens next:
 

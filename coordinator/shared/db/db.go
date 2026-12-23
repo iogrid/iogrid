@@ -45,9 +45,12 @@ func NewPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("no database url configured (set DATABASE_URL or Config.URL)")
 	}
 
+	if err := checkAddress(url); err != nil {
+		return nil, err
+	}
 	pgxCfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, addressError(url, err)
+		return nil, addressError(err)
 	}
 	pgxCfg.BeforeConnect = currentPassword(url)
 	if cfg.MaxConns > 0 {
@@ -74,9 +77,12 @@ func NewPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 
 // OpenSQL is NewPool for code that needs a database/sql handle.
 func OpenSQL(databaseURL string) (*sql.DB, error) {
+	if err := checkAddress(databaseURL); err != nil {
+		return nil, err
+	}
 	cfg, err := pgx.ParseConfig(databaseURL)
 	if err != nil {
-		return nil, addressError(databaseURL, err)
+		return nil, addressError(err)
 	}
 	return stdlib.OpenDB(*cfg, stdlib.OptionBeforeConnect(currentPassword(databaseURL))), nil
 }
@@ -94,13 +100,23 @@ func currentPassword(databaseURL string) func(context.Context, *pgx.ConnConfig) 
 	}
 }
 
-// addressError replaces the driver's error for an address it cannot parse. The
-// driver repeats the address and blanks out the password, but an unescaped
-// character such as "/" makes it take a part of the password for the port.
-func addressError(databaseURL string, err error) error {
-	if _, bad := url.Parse(databaseURL); bad != nil && strings.Contains(databaseURL, "://") {
+// checkAddress refuses an address whose password is not percent-encoded before
+// the driver sees it. The driver takes a part of such a password for the port or
+// the name of the database, and both are in its errors.
+func checkAddress(databaseURL string) error {
+	scheme, _, isURL := strings.Cut(databaseURL, "://")
+	if !isURL || strings.Contains(scheme, "=") { // the other form: host=... password=...
+		return nil
+	}
+	if _, err := url.Parse(databaseURL); err != nil || settings.Misread(databaseURL) {
 		return errors.New("the database address is not a valid URL (is the password percent-encoded?)")
 	}
+	return nil
+}
+
+// addressError is the driver's error for an address it cannot use, without the
+// address.
+func addressError(err error) error {
 	if reason := errors.Unwrap(err); reason != nil {
 		return fmt.Errorf("the database address cannot be used: %w", reason)
 	}
