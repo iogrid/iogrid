@@ -42,6 +42,7 @@ type BastionClient struct {
 	ifName          string
 	providerEndpoint string // last-known provider endpoint (host:port)
 	providerWgPubKey string
+	providerID       string // the provider that providerWgPubKey belongs to
 	// Verbose enables progress logging during Connect()/Disconnect().
 	// Default = terse (only errors). Customer CLI sets true on --verbose,
 	// quiet otherwise so users see a clean "Connecting…" → "Connected via
@@ -329,6 +330,7 @@ func (c *BastionClient) Connect(ctx context.Context, region string) error {
 	// Persist endpoint + public key for roaming reconnect
 	c.providerEndpoint = endpoint
 	c.providerWgPubKey = providerWgPubKey
+	c.providerID = providerID
 
 	// Step 8: Arm roaming detector (callback re-pins WG endpoint within <1s budget)
 	c.roamingDetector = NewRoamingDetector(endpoint, 500*time.Millisecond, func(oldIP, newIP net.IP) error {
@@ -384,6 +386,7 @@ func (c *BastionClient) Disconnect(ctx context.Context) error {
 	c.sessionID = ""
 	c.providerEndpoint = ""
 	c.providerWgPubKey = ""
+	c.providerID = ""
 	return nil
 }
 

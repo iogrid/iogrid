@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -156,8 +157,8 @@ func TestE2E_FailoverDoesNotTriggerRoaming(t *testing.T) {
 
 	// The new provider answers only to its own key: it must be the peer that
 	// carries the traffic, and the one later roaming and health checks use.
-	if client.providerWgPubKey != "new-prov-pubkey" {
-		t.Errorf("after failover providerWgPubKey = %q, want the new provider's", client.providerWgPubKey)
+	if client.providerWgPubKey != "new-prov-pubkey" || client.providerID != "new-prov" {
+		t.Errorf("after failover key = %q of provider %q, want the new provider's", client.providerWgPubKey, client.providerID)
 	}
 	peer := mock.peers["wg-test0"]["new-prov-pubkey"]
 	if peer.Endpoint != client.providerEndpoint || len(peer.AllowedIPs) != 1 || peer.AllowedIPs[0] != "0.0.0.0/0" {
@@ -206,6 +207,111 @@ func TestE2E_FailoverWithoutBindKeepsPeer(t *testing.T) {
 	}
 	if client.providerWgPubKey != "test-pubkey" || client.providerEndpoint != "192.0.2.50:51820" || len(mock.peers["wg-test0"]) != 0 {
 		t.Errorf("tunnel changed: key=%s endpoint=%s peers=%v", client.providerWgPubKey, client.providerEndpoint, mock.peers["wg-test0"])
+	}
+}
+
+// failoverCoordinator is a vpn-svc whose n-th /failover moves the session to
+// moves[min(n, len)-1]. GET /sessions/{id} then shows that provider with its
+// key, which is empty when its daemon never binds.
+type failoverCoordinator struct {
+	mu    sync.Mutex
+	moves []SessionSnapshot
+	at    []time.Time // of each /failover
+}
+
+func (f *failoverCoordinator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if strings.HasSuffix(r.URL.Path, "/failover") {
+		f.at = append(f.at, time.Now())
+	}
+	current := f.moves[min(max(len(f.at), 1), len(f.moves))-1]
+	if r.Method == http.MethodGet {
+		_ = json.NewEncoder(w).Encode(current)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(FailoverResponse{NewProviderID: current.ProviderID, ICECandidates: current.ICECandidates})
+}
+
+func (f *failoverCoordinator) failovers() []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]time.Time(nil), f.at...)
+}
+
+// clientOn returns a client whose tunnel runs through provider "a".
+func clientOn(t *testing.T, coordinator http.Handler) (*BastionClient, *MockTunnelManager) {
+	t.Helper()
+	server := httptest.NewServer(coordinator)
+	t.Cleanup(server.Close)
+	mock := NewMockTunnelManager()
+	_, _ = mock.CreateInterface(context.Background(), "wg-test0")
+	_ = mock.AddPeer(context.Background(), "wg-test0", WireGuardPeer{
+		PublicKey: "key-a", AllowedIPs: []string{"0.0.0.0/0"}, Endpoint: "192.0.2.50:51820",
+	})
+	return &BastionClient{
+		coordinatorAddr:  server.URL,
+		sessionID:        "test-session",
+		ifName:           "wg-test0",
+		providerEndpoint: "192.0.2.50:51820",
+		providerWgPubKey: "key-a",
+		providerID:       "a",
+		tunnelMgr:        mock,
+		httpClient:       &http.Client{Timeout: 2 * time.Second},
+	}, mock
+}
+
+func hostCandidate(addr string) []ICECandidate {
+	return []ICECandidate{{ConnectionAddress: addr, ConnectionPort: 51820, CandidateType: "host"}}
+}
+
+// TestE2E_FailoverMovesOnFromSilentProvider: provider b binds the session but
+// no packet of it ever arrives. The detector must give it HealthTimeout to
+// answer, and then fail over again.
+func TestE2E_FailoverMovesOnFromSilentProvider(t *testing.T) {
+	coordinator := &failoverCoordinator{moves: []SessionSnapshot{
+		{ProviderID: "b", ProviderWgPublicKey: "key-b", ICECandidates: hostCandidate("192.0.2.60")},
+		{ProviderID: "c", ProviderWgPublicKey: "key-c", ICECandidates: hostCandidate("192.0.2.70")},
+	}}
+	client, mock := clientOn(t, coordinator)
+	mock.PeerStatsSeed = MockPeerStats{"wg-test0/key-a": {RxBytes: 10000}} // stalled; b stays at 0
+
+	fd := NewFailoverDetector(client)
+	fd.HealthInterval, fd.HealthTimeout, fd.StrikesNeeded = 10*time.Millisecond, 200*time.Millisecond, 2
+	fd.bindPoll = 5 * time.Millisecond
+	fd.Start(context.Background())
+	for deadline := time.Now().Add(5 * time.Second); len(coordinator.failovers()) < 2 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	fd.Stop()
+
+	at := coordinator.failovers()
+	if len(at) < 2 {
+		t.Fatalf("%d failovers: the client stayed on a provider that never answered", len(at))
+	}
+	if waited := at[1].Sub(at[0]); waited < fd.HealthTimeout {
+		t.Errorf("gave the new provider only %v to answer, want %v", waited, fd.HealthTimeout)
+	}
+}
+
+// TestE2E_FailoverBackToTheSameProvider: b crashed and never binds, and by the
+// next attempt a is back under another address. Its key is the one the client
+// already has, which is right this time.
+func TestE2E_FailoverBackToTheSameProvider(t *testing.T) {
+	client, mock := clientOn(t, &failoverCoordinator{moves: []SessionSnapshot{
+		{ProviderID: "b", ICECandidates: hostCandidate("192.0.2.60")},
+		{ProviderID: "a", ProviderWgPublicKey: "key-a", ICECandidates: hostCandidate("192.0.2.51")},
+	}})
+	fd := NewFailoverDetector(client)
+	fd.bindPoll, fd.bindTimeout = 5*time.Millisecond, 50*time.Millisecond
+	if err := fd.triggerFailover(context.Background(), "test"); err == nil {
+		t.Fatal("failover to b reported success although b never bound the session")
+	}
+	if err := fd.triggerFailover(context.Background(), "test"); err != nil {
+		t.Fatalf("failover back to a: %v", err)
+	}
+	if got := mock.peers["wg-test0"]["key-a"].Endpoint; got != "192.0.2.51:51820" || client.providerEndpoint != got {
+		t.Errorf("peer a at %s, client endpoint %s, want a's new address", got, client.providerEndpoint)
 	}
 }
 

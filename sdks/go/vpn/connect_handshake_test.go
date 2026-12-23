@@ -112,5 +112,9 @@ func TestConnect_HandshakesWithAProvider(t *testing.T) {
 	if err := client.Connect(context.Background(), "us-east-1"); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	_ = client.Disconnect(context.Background())
+	defer func() { _ = client.Disconnect(context.Background()) }()
+	// The failover detector needs to know whose key this is.
+	if client.providerID != "prov" || client.providerWgPubKey != provPub {
+		t.Errorf("connected to key %q of provider %q", client.providerWgPubKey, client.providerID)
+	}
 }
