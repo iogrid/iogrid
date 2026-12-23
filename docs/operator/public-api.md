@@ -94,6 +94,7 @@ handlers take the user from the login and nothing else. Handlers are in
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream`, `/earnings`, `/earnings/summary` | provider id | one of the user's own providers |
 | `POST /provide/schedule` | provider id in `config` | **new:** one of the user's own providers |
 | `POST /provide/pairing-tokens` | nothing | the owner is the user from the login; ten per user and hour; the token works once, for 30 minutes |
+| `GET /provide/pairing-tokens/{id}` | id of a token, not the token | providers-svc answers only its owner (`GetPairing`), anybody else gets 404 |
 | `PUT /provide/primary-provider` | provider id | providers-svc changes it only for its owner (`SetPrimaryProvider`) |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
 | `POST /me/identifiers` | e-mail or account that is stored as verified | **new:** service token only. The web's server calls it after the sign-in; a user could claim somebody else's e-mail, and with it his later sign-ins |

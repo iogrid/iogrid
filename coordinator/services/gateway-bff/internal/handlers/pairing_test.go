@@ -39,6 +39,7 @@ func issuePairing(t *testing.T, userID string, answer error) (*httptest.Response
 			}
 			return &providersv1.IssuePairingTokenResponse{
 				PairingToken: "the-token",
+				PairingId:    "the-id",
 				ExpiresAt:    timestamppb.New(time.Now().Add(30 * time.Minute)),
 			}, nil
 		},
@@ -66,12 +67,13 @@ func TestIssuePairingToken_ForTheSignedInUserOnly(t *testing.T) {
 		t.Errorf("Cache-Control %q", got)
 	}
 	var out struct {
+		ID        string    `json:"id"`
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
 		ExpiresIn int       `json:"expires_in"`
 	}
 	mustReadJSON(t, w.Body, &out)
-	if out.Token != "the-token" || time.Until(out.ExpiresAt) < 29*time.Minute ||
+	if out.ID != "the-id" || out.Token != "the-token" || time.Until(out.ExpiresAt) < 29*time.Minute ||
 		out.ExpiresIn < 29*60 || out.ExpiresIn > 30*60 {
 		t.Errorf("answer %+v", out)
 	}
@@ -107,38 +109,65 @@ func TestIssuePairingToken_ProvidersSvcDown(t *testing.T) {
 	}
 }
 
-// TestMachineListShape pins what /onboard reads to find the new machine: names
-// in camelCase, enum names, RFC 3339 times, as in /provide/dashboard.
-func TestMachineListShape(t *testing.T) {
-	api := newAPI(t, &clients.Set{
-		ProvidersScheduling: &mockScheduling{
-			getConfig: func(context.Context, *providersv1.GetSchedulingConfigRequest) (*providersv1.GetSchedulingConfigResponse, error) {
-				return &providersv1.GetSchedulingConfigResponse{}, nil
-			},
-		},
-		ProvidersRegistration: staticRegistration(&providersv1.Provider{
-			Id:          &commonv1.UUID{Value: otherUserID},
-			DisplayName: "Studio Mac",
-			Status:      providersv1.ProviderStatus_PROVIDER_STATUS_ACTIVE,
-			LastSeenAt:  timestamppb.New(time.Date(2026, 12, 23, 10, 0, 5, 0, time.UTC)),
-		}),
-	})
-	w := httptest.NewRecorder()
-	api.GetProviderSchedule(w, withAuth(httptest.NewRequest(http.MethodGet, "/api/v1/provide/schedule", nil)))
-	var out struct {
-		Providers []map[string]any `json:"providers"`
-	}
-	mustReadJSON(t, w.Body, &out)
-	if len(out.Providers) != 1 {
-		t.Fatalf("status %d, providers %v", w.Code, out.Providers)
-	}
-	for name, want := range map[string]any{
-		"displayName": "Studio Mac",
-		"status":      "PROVIDER_STATUS_ACTIVE",
-		"lastSeenAt":  "2026-12-23T10:00:05Z",
+// PairingState is asked with the signed-in user and passes on what providers-svc
+// knows about the token.
+func TestPairingState(t *testing.T) {
+	machine := &providersv1.Provider{Id: &commonv1.UUID{Value: otherUserID}, DisplayName: "attic"}
+	soon, past := timestamppb.New(time.Now().Add(time.Minute)), timestamppb.New(time.Now().Add(-time.Minute))
+	for want, resp := range map[string]*providersv1.GetPairingResponse{
+		`{"state":"waiting"}`: {ExpiresAt: soon},
+		`{"state":"expired"}`: {ExpiresAt: past},
+		`{"machine":{"id":"` + otherUserID + `","name":"attic"},"state":"paired"}`: {ExpiresAt: past, Provider: machine},
+		`{"machine":{"id":"` + otherUserID + `","name":"attic"},"state":"online"}`: {ExpiresAt: soon, Provider: machine, Online: true},
 	} {
-		if got := out.Providers[0][name]; got != want {
-			t.Errorf("%s = %v, want %v", name, got, want)
+		var asked *providersv1.GetPairingRequest
+		api := newAPI(t, &clients.Set{ProvidersRegistration: &mockRegistration{
+			getPairing: func(_ context.Context, req *providersv1.GetPairingRequest) (*providersv1.GetPairingResponse, error) {
+				asked = req
+				return resp, nil
+			},
+		}})
+		w := httptest.NewRecorder()
+		api.PairingState(w, withAuth(httptest.NewRequest(http.MethodGet, "/?owner_user_id="+otherUserID, nil)))
+		if got := strings.TrimSpace(w.Body.String()); w.Code != http.StatusOK || got != want {
+			t.Errorf("%d %s, want %s", w.Code, got, want)
 		}
+		if w.Header().Get("Cache-Control") != "no-store" || asked.GetOwnerUserId().GetValue() != fakeUserID {
+			t.Errorf("Cache-Control %q, asked %v", w.Header().Get("Cache-Control"), asked)
+		}
+	}
+}
+
+func TestPairingState_NeedsAUser(t *testing.T) {
+	w := httptest.NewRecorder()
+	newAPI(t, &clients.Set{}).PairingState(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("status %d", w.Code)
+	}
+}
+
+// An owner with more machines than one page holds can still open the last one.
+func TestListOwnedProviders_ReadsEveryPage(t *testing.T) {
+	const pages = 3
+	calls := 0
+	api := newAPI(t, &clients.Set{ProvidersRegistration: &mockRegistration{
+		listProviders: func(_ context.Context, req *providersv1.ListProvidersRequest) (*providersv1.ListProvidersResponse, error) {
+			if req.GetOwnerUserId().GetValue() != fakeUserID || req.GetPage().GetPageToken() != strings.Repeat("n", calls) {
+				t.Errorf("call %d: %v", calls+1, req)
+			}
+			calls++
+			next := strings.Repeat("n", calls)
+			if calls == pages {
+				next = ""
+			}
+			return &providersv1.ListProvidersResponse{
+				Providers: []*providersv1.Provider{{DisplayName: next}},
+				Page:      &commonv1.PageResponse{NextPageToken: next},
+			}, nil
+		},
+	}})
+	owned, ok := api.listOwnedProviders(httptest.NewRecorder(), context.Background(), fakeUserID)
+	if !ok || len(owned) != pages || calls != pages {
+		t.Errorf("%d machines after %d calls, want %d", len(owned), calls, pages)
 	}
 }

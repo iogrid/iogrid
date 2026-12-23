@@ -9,7 +9,8 @@
 #      token + a CSR for its own key to POST /api/v1/providers/pair.
 #   3. providers-svc consumes the token, persists the Provider row and
 #      returns a signed client certificate + the CA bundle.
-#   4. The daemon shows up in ListProviders.
+#   4. The website asks what became of the token
+#      (GET /api/v1/provide/pairing-tokens/{id}) and shows the machine.
 #
 # We make the same calls with a throwaway key, and check that the token works
 # only once and is in no log. A daemon needs only its pairing token; the RPCs,
@@ -41,7 +42,7 @@ pair() {
 
 OWNER_ID="00000000-0000-0000-0000-0000bbbbbbbb"
 
-for method in IssuePairingToken PairDaemon ListProviders; do
+for method in IssuePairingToken GetPairing PairDaemon ListProviders; do
   http_code=$(curl -s -o /dev/null -w '%{http_code}' \
     -X POST "http://127.0.0.1:18080/iogrid.providers.v1.ProviderRegistrationService/$method" \
     -H 'Content-Type: application/json' --data '{}')
@@ -60,7 +61,18 @@ http_code=$(curl -s -o /tmp/pair-token.json -w '%{http_code}' -X POST "$PAIRING_
 assert_eq "$http_code" 201 "a pairing token for a signed-in user"
 TOKEN=$(jq -r '.token // empty' /tmp/pair-token.json)
 [ -n "$TOKEN" ] || fail "no pairing token in response"
+PAIRING_ID=$(jq -r '.id // empty' /tmp/pair-token.json)
+[ -n "$PAIRING_ID" ] || fail "no pairing id in response"
 flow_log "pairing token issued"
+
+# pairing_state <user id> — asks as that user; prints the HTTP status.
+pairing_state() {
+  curl -s -o /tmp/pair-state.json -w '%{http_code}' "$PAIRING_TOKENS/$PAIRING_ID" \
+    -H "$SERVICE_AUTH" -H "X-Iogrid-User-Id: $1"
+}
+assert_eq "$(pairing_state "$OWNER_ID")" 200 "state of the unused token"
+assert_eq "$(jq -c . /tmp/pair-state.json)" '{"state":"waiting"}' "state of the unused token"
+assert_eq "$(pairing_state 99999999-9999-4999-8999-999999999999)" 404 "somebody else's token"
 
 DAEMON_CSR=$(openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
   -keyout /dev/null -subj /CN=e2e-test-provider 2>/dev/null)
@@ -79,6 +91,10 @@ jq -e '(.cert_pem | length > 0) and (.server_ca_pem | length > 0)' /tmp/pair-res
 
 http_code=$(pair "$PAIR_REQ" /tmp/pair-again.json)
 assert_eq "$http_code" 403 "second use of the same pairing token"
+
+assert_eq "$(pairing_state "$OWNER_ID")" 200 "state of the used token"
+assert_eq "$(jq -r '"\(.state) \(.machine.id)"' /tmp/pair-state.json)" "paired $PROVIDER_ID" \
+  "the machine that used the token"
 
 http_code=$(rpc ListProviders "{\"owner_user_id\":{\"value\":\"$OWNER_ID\"}}" /tmp/list-resp.json)
 assert_eq "$http_code" 200 "ListProviders status"

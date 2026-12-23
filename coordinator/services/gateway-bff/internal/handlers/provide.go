@@ -546,14 +546,24 @@ func (a *API) listOwnedProviders(w http.ResponseWriter, ctx context.Context, cal
 	if !ok {
 		return nil, false
 	}
-	resp, err := a.Clients.ProvidersRegistration.ListProviders(ctx, &providersv1.ListProvidersRequest{
-		OwnerUserId: &commonv1.UUID{Value: uid.String()},
-	})
-	if err != nil {
-		writeUpstreamError(w, err)
-		return nil, false
+	var owned []*providersv1.Provider
+	page := &commonv1.PageRequest{PageSize: 200} // the most that providers-svc gives
+	for {
+		resp, err := a.Clients.ProvidersRegistration.ListProviders(ctx, &providersv1.ListProvidersRequest{
+			OwnerUserId: &commonv1.UUID{Value: uid.String()},
+			Page:        page,
+		})
+		if err != nil {
+			writeUpstreamError(w, err)
+			return nil, false
+		}
+		owned = append(owned, resp.GetProviders()...)
+		next := resp.GetPage().GetNextPageToken()
+		if next == "" {
+			return owned, true
+		}
+		page = &commonv1.PageRequest{PageSize: page.PageSize, PageToken: next}
 	}
-	return resp.GetProviders(), true
 }
 
 // parseTimeWindow reads ?start= and ?end= query params in RFC 3339

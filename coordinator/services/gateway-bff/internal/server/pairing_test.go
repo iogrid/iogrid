@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
@@ -36,6 +38,13 @@ func (f *fakeProviders) IssuePairingToken(_ context.Context, r *connect.Request[
 	return connect.NewResponse(&providersv1.IssuePairingTokenResponse{PairingToken: "t"}), nil
 }
 
+func (f *fakeProviders) GetPairing(_ context.Context, r *connect.Request[providersv1.GetPairingRequest]) (*connect.Response[providersv1.GetPairingResponse], error) {
+	if r.Msg.GetPairingId() != "id-1" || r.Msg.GetOwnerUserId().GetValue() != "11111111-1111-4111-8111-111111111111" {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("not found"))
+	}
+	return connect.NewResponse(&providersv1.GetPairingResponse{ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}), nil
+}
+
 // bffWithProviders is the whole router with the real client of providers-svc.
 func bffWithProviders(t *testing.T, f *fakeProviders) http.Handler {
 	t.Helper()
@@ -54,12 +63,42 @@ func bffWithProviders(t *testing.T, f *fakeProviders) http.Handler {
 }
 
 func issueAs(h http.Handler, user string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodPost, pairingPath, nil)
-	r.Header.Set("Authorization", "Bearer s3cret")
-	r.Header.Set(auth.ServiceUserIDHeader, user)
+	return askAs(h, user, http.MethodPost, pairingPath)
+}
+
+func askAs(h http.Handler, user, method, path string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, nil)
+	if user != "" {
+		r.Header.Set("Authorization", "Bearer s3cret")
+		r.Header.Set(auth.ServiceUserIDHeader, user)
+	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
+}
+
+// The page asks every few seconds, so the limit on new tokens must not count
+// these requests. Only the owner gets an answer.
+func TestPairingStateRoute(t *testing.T) {
+	const alice, bob = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	h := bffWithProviders(t, &fakeProviders{})
+	for i := 0; i < 30; i++ {
+		if w := askAs(h, alice, http.MethodGet, pairingPath+"/id-1"); w.Code != http.StatusOK {
+			t.Fatalf("request %d: %d %s", i+1, w.Code, w.Body)
+		}
+	}
+	for name, c := range map[string]struct {
+		user, id string
+		want     int
+	}{
+		"another user": {bob, "id-1", http.StatusNotFound},
+		"unknown id":   {alice, "id-2", http.StatusNotFound},
+		"signed out":   {"", "id-1", http.StatusUnauthorized},
+	} {
+		if w := askAs(h, c.user, http.MethodGet, pairingPath+"/"+c.id); w.Code != c.want {
+			t.Errorf("%s: %d, want %d", name, w.Code, c.want)
+		}
+	}
 }
 
 // One user who asks too often is refused; another one is not affected.
