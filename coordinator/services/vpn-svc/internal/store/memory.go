@@ -219,11 +219,21 @@ func (m *Memory) GetProvidersInRegion(ctx context.Context, region string) ([]*Pr
 	defer m.mu.RUnlock()
 	var result []*ProviderInfo
 	for _, provider := range m.providers {
-		if provider.Region == region && provider.Status != "offline" {
+		if provider.Region == region && provider.Status != "offline" && heardFrom(provider, time.Now()) {
 			result = append(result, provider)
 		}
 	}
 	return result, nil
+}
+
+// selectable mirrors the WHERE clause of the Postgres selection queries:
+// healthy, and heard from within ProviderStaleAfter.
+func selectable(p *ProviderInfo, now time.Time) bool {
+	return p.Status == "healthy" && heardFrom(p, now)
+}
+
+func heardFrom(p *ProviderInfo, now time.Time) bool {
+	return p.LastSeenAt.After(now.Add(-ProviderStaleAfter))
 }
 
 // live mirrors `terminated_at IS NULL AND (expires_at IS NULL OR
@@ -239,7 +249,7 @@ func (m *Memory) SelectProviderForSession(ctx context.Context, region string) (u
 	defer m.mu.Unlock()
 	var healthy []*ProviderInfo
 	for _, provider := range m.providers {
-		if provider.Region == region && provider.Status == "healthy" {
+		if provider.Region == region && selectable(provider, time.Now()) {
 			healthy = append(healthy, provider)
 		}
 	}
@@ -254,7 +264,6 @@ func (m *Memory) SelectProviderForSession(ctx context.Context, region string) (u
 		}
 	}
 	selected.SessionCount++
-	selected.LastSeenAt = time.Now()
 	return selected.ID, nil
 }
 
@@ -331,7 +340,7 @@ func (m *Memory) SelectTopProvidersInRegion(ctx context.Context, region string, 
 	// Snapshot healthy providers in region.
 	candidates := make([]*ProviderInfo, 0)
 	for _, p := range m.providers {
-		if p.Region == region && p.Status == "healthy" {
+		if p.Region == region && selectable(p, time.Now()) {
 			candidates = append(candidates, p)
 		}
 	}
@@ -385,7 +394,7 @@ func (m *Memory) SelectProviderAcrossRegions(ctx context.Context, clientIPHint s
 	defer m.mu.Unlock()
 	var selected *ProviderInfo
 	for _, p := range m.providers {
-		if p.Status != "healthy" {
+		if !selectable(p, time.Now()) {
 			continue
 		}
 		if selected == nil || p.SessionCount < selected.SessionCount {
@@ -396,7 +405,6 @@ func (m *Memory) SelectProviderAcrossRegions(ctx context.Context, clientIPHint s
 		return uuid.Nil, "", fmt.Errorf("no healthy providers across regions")
 	}
 	selected.SessionCount++
-	selected.LastSeenAt = time.Now()
 	return selected.ID, selected.Region, nil
 }
 
@@ -427,7 +435,7 @@ func (m *Memory) SelectAlternateProvider(ctx context.Context, region string, exc
 	}
 	var selected *ProviderInfo
 	for _, provider := range m.providers {
-		if provider.Region != region || provider.Status != "healthy" {
+		if provider.Region != region || !selectable(provider, time.Now()) {
 			continue
 		}
 		if excludeSet[provider.ID] {
@@ -441,7 +449,6 @@ func (m *Memory) SelectAlternateProvider(ctx context.Context, region string, exc
 		return uuid.Nil, fmt.Errorf("no alternate healthy provider in region %s (excluded %d)", region, len(exclude))
 	}
 	selected.SessionCount++
-	selected.LastSeenAt = time.Now()
 	return selected.ID, nil
 }
 
@@ -564,7 +571,7 @@ func (m *Memory) ListRegions(ctx context.Context) ([]*RegionSummary, error) {
 			byRegion[p.Region] = s
 		}
 		s.TotalProviders++
-		if p.Status == "healthy" {
+		if selectable(p, time.Now()) {
 			s.HealthyProviders++
 		}
 	}

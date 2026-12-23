@@ -1,6 +1,6 @@
 //go:build integration
 
-// Runs the shared bind contract (bind_contract_test.go)
+// Runs the shared bind + provider-selection contract (bind_contract_test.go)
 // against real Postgres. See inner_ip_postgres_integration_test.go for how to
 // point DATABASE_URL at a throwaway database.
 
@@ -16,4 +16,8 @@ func newPostgresStore(t *testing.T) Store {
 
 func TestPostgres_BindContract(t *testing.T) {
 	runBindContract(t, newPostgresStore)
+}
+
+func TestPostgres_ProviderSelectionContract(t *testing.T) {
+	runProviderSelectionContract(t, newPostgresStore)
 }

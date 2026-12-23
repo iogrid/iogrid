@@ -115,13 +115,13 @@ func TestMemoryStore_SelectProvider_RoundRobin(t *testing.T) {
 	providerA := uuid.New()
 	providerB := uuid.New()
 	providerC := uuid.New()
-	st.providers[providerA] = &ProviderInfo{ID: providerA, Region: "us-east-1", Status: "healthy", SessionCount: 0}
-	st.providers[providerB] = &ProviderInfo{ID: providerB, Region: "us-east-1", Status: "healthy", SessionCount: 0}
-	st.providers[providerC] = &ProviderInfo{ID: providerC, Region: "us-east-1", Status: "healthy", SessionCount: 0}
+	st.providers[providerA] = &ProviderInfo{ID: providerA, Region: "us-east-1", Status: "healthy", SessionCount: 0, LastSeenAt: time.Now()}
+	st.providers[providerB] = &ProviderInfo{ID: providerB, Region: "us-east-1", Status: "healthy", SessionCount: 0, LastSeenAt: time.Now()}
+	st.providers[providerC] = &ProviderInfo{ID: providerC, Region: "us-east-1", Status: "healthy", SessionCount: 0, LastSeenAt: time.Now()}
 
 	// One in different region — should NOT be selected
 	providerD := uuid.New()
-	st.providers[providerD] = &ProviderInfo{ID: providerD, Region: "us-west-2", Status: "healthy", SessionCount: 0}
+	st.providers[providerD] = &ProviderInfo{ID: providerD, Region: "us-west-2", Status: "healthy", SessionCount: 0, LastSeenAt: time.Now()}
 
 	// First 3 selections should hit each provider once (round-robin by session_count)
 	selections := make(map[uuid.UUID]int)
@@ -150,8 +150,8 @@ func TestMemoryStore_SelectProvider_SkipsOffline(t *testing.T) {
 
 	offlineProv := uuid.New()
 	healthyProv := uuid.New()
-	st.providers[offlineProv] = &ProviderInfo{ID: offlineProv, Region: "us-east-1", Status: "offline"}
-	st.providers[healthyProv] = &ProviderInfo{ID: healthyProv, Region: "us-east-1", Status: "healthy"}
+	st.providers[offlineProv] = &ProviderInfo{ID: offlineProv, Region: "us-east-1", Status: "offline", LastSeenAt: time.Now()}
+	st.providers[healthyProv] = &ProviderInfo{ID: healthyProv, Region: "us-east-1", Status: "healthy", LastSeenAt: time.Now()}
 
 	picked, err := st.SelectProviderForSession(ctx, "us-east-1")
 	if err != nil {
@@ -204,7 +204,7 @@ func TestMemoryStore_UpdateProviderHealth(t *testing.T) {
 	st := NewMemory().(*Memory)
 
 	providerID := uuid.New()
-	st.providers[providerID] = &ProviderInfo{ID: providerID, Region: "us-east-1", Status: "healthy"}
+	st.providers[providerID] = &ProviderInfo{ID: providerID, Region: "us-east-1", Status: "healthy", LastSeenAt: time.Now()}
 
 	now := time.Now()
 	if err := st.UpdateProviderHealth(ctx, providerID, "degraded", now); err != nil {
@@ -227,10 +227,10 @@ func TestMemoryStore_GetProvidersInRegion_SkipsOffline(t *testing.T) {
 	degradedB := uuid.New()
 	offlineC := uuid.New()
 	wrongRegion := uuid.New()
-	st.providers[healthyA] = &ProviderInfo{ID: healthyA, Region: "eu-west-1", Status: "healthy"}
-	st.providers[degradedB] = &ProviderInfo{ID: degradedB, Region: "eu-west-1", Status: "degraded"}
-	st.providers[offlineC] = &ProviderInfo{ID: offlineC, Region: "eu-west-1", Status: "offline"}
-	st.providers[wrongRegion] = &ProviderInfo{ID: wrongRegion, Region: "us-east-1", Status: "healthy"}
+	st.providers[healthyA] = &ProviderInfo{ID: healthyA, Region: "eu-west-1", Status: "healthy", LastSeenAt: time.Now()}
+	st.providers[degradedB] = &ProviderInfo{ID: degradedB, Region: "eu-west-1", Status: "degraded", LastSeenAt: time.Now()}
+	st.providers[offlineC] = &ProviderInfo{ID: offlineC, Region: "eu-west-1", Status: "offline", LastSeenAt: time.Now()}
+	st.providers[wrongRegion] = &ProviderInfo{ID: wrongRegion, Region: "us-east-1", Status: "healthy", LastSeenAt: time.Now()}
 
 	providers, err := st.GetProvidersInRegion(ctx, "eu-west-1")
 	if err != nil {

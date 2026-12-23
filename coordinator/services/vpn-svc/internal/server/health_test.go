@@ -30,7 +30,7 @@ func seedProvider(t *testing.T, st store.Store, region string) uuid.UUID {
 		ID:         providerID,
 		Region:     region,
 		Status:     "healthy",
-		LastSeenAt: time.Now().Add(-1 * time.Hour),
+		LastSeenAt: time.Now().Add(-1 * time.Minute),
 	}); err != nil {
 		t.Fatalf("seed provider: %v", err)
 	}

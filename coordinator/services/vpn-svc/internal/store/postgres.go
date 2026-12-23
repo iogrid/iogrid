@@ -307,6 +307,7 @@ func (p *Postgres) GetProvidersInRegion(ctx context.Context, region string) ([]*
 		SELECT id, region, status, last_seen_at, session_count, COALESCE(wg_public_key, '')
 		FROM vpn_providers
 		WHERE region = $1 AND status != 'offline'
+		  AND last_seen_at > NOW() - INTERVAL '5 minutes'
 		ORDER BY session_count ASC
 	`
 	rows, err := p.pool.Query(ctx, query, region)
@@ -331,6 +332,7 @@ func (p *Postgres) SelectProviderForSession(ctx context.Context, region string) 
 	query := `
 		SELECT id FROM vpn_providers
 		WHERE region = $1 AND status = 'healthy'
+		  AND last_seen_at > NOW() - INTERVAL '5 minutes'
 		ORDER BY session_count ASC
 		LIMIT 1
 	`
@@ -339,10 +341,13 @@ func (p *Postgres) SelectProviderForSession(ctx context.Context, region string) 
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("select provider: %w", err)
 	}
-	// Increment session count
+	// Increment session count. last_seen_at is NOT touched, here or in the
+	// other two selectors: only the daemon proves it is alive. Stamping it
+	// on selection kept a dead provider fresh, and selectable, for as long
+	// as customers were being routed to it (#817).
 	updateQuery := `
 		UPDATE vpn_providers
-		SET session_count = session_count + 1, last_seen_at = NOW()
+		SET session_count = session_count + 1
 		WHERE id = $1
 	`
 	_, _ = p.pool.Exec(ctx, updateQuery, providerID)
@@ -526,11 +531,11 @@ func (p *Postgres) SelectProviderAcrossRegions(ctx context.Context, clientIPHint
 	if err != nil {
 		return uuid.Nil, "", fmt.Errorf("select provider across regions: %w", err)
 	}
-	// Increment session count + bump last_seen_at (same bookkeeping as
+	// Increment session count (same bookkeeping as
 	// SelectProviderForSession).
 	updateQuery := `
 		UPDATE vpn_providers
-		SET session_count = session_count + 1, last_seen_at = NOW()
+		SET session_count = session_count + 1
 		WHERE id = $1
 	`
 	_, _ = p.pool.Exec(ctx, updateQuery, providerID)
@@ -559,6 +564,7 @@ func (p *Postgres) SelectAlternateProvider(ctx context.Context, region string, e
 	query := `
 		SELECT id FROM vpn_providers
 		WHERE region = $1 AND status = 'healthy' AND id <> ALL($2::uuid[])
+		  AND last_seen_at > NOW() - INTERVAL '5 minutes'
 		ORDER BY session_count ASC
 		LIMIT 1
 	`
@@ -572,7 +578,7 @@ func (p *Postgres) SelectAlternateProvider(ctx context.Context, region string, e
 	}
 	updateQuery := `
 		UPDATE vpn_providers
-		SET session_count = session_count + 1, last_seen_at = NOW()
+		SET session_count = session_count + 1
 		WHERE id = $1
 	`
 	_, _ = p.pool.Exec(ctx, updateQuery, providerID)
@@ -735,11 +741,11 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 func (p *Postgres) ListRegions(ctx context.Context) ([]*RegionSummary, error) {
 	query := `
 		SELECT region,
-		       COUNT(*) FILTER (WHERE status = 'healthy') AS healthy,
+		       COUNT(*) FILTER (WHERE status = 'healthy' AND last_seen_at > NOW() - INTERVAL '5 minutes') AS healthy,
 		       COUNT(*) AS total
 		FROM vpn_providers
 		GROUP BY region
-		HAVING COUNT(*) FILTER (WHERE status = 'healthy') > 0
+		HAVING COUNT(*) FILTER (WHERE status = 'healthy' AND last_seen_at > NOW() - INTERVAL '5 minutes') > 0
 		ORDER BY healthy DESC
 	`
 	rows, err := p.pool.Query(ctx, query)

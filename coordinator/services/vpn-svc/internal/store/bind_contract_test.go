@@ -10,13 +10,17 @@ import (
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
 )
 
-// The bind contract, run against BOTH stores: here for
+// The bind + provider-selection contract, run against BOTH stores: here for
 // Memory, in bind_contract_postgres_integration_test.go for Postgres. The two
 // drifted apart before, and the in-memory tests stayed green while real
 // sessions were never bound (#709, #816).
 
 func TestMemory_BindContract(t *testing.T) {
 	runBindContract(t, func(*testing.T) Store { return NewMemory() })
+}
+
+func TestMemory_ProviderSelectionContract(t *testing.T) {
+	runProviderSelectionContract(t, func(*testing.T) Store { return NewMemory() })
 }
 
 const (
@@ -202,6 +206,104 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 		}
 		if err := f.st.BindProviderToSession(f.ctx, uuid.New(), provKeyA); err == nil {
 			f.t.Error("BindProviderToSession reported success")
+		}
+	})
+}
+
+func runProviderSelectionContract(t *testing.T, newStore func(*testing.T) Store) {
+	ctx := context.Background()
+	const region = "us-east-1"
+
+	register := func(t *testing.T, st Store, status string, lastSeen time.Duration) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if err := st.RegisterProvider(ctx, &ProviderInfo{
+			ID: id, Region: region, Status: status,
+			LastSeenAt: time.Now().UTC().Add(-lastSeen), WgPublicKey: provKeyA,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// Every way a customer can be sent to a provider.
+	selectors := map[string]func(Store) (uuid.UUID, error){
+		"SelectProviderForSession": func(st Store) (uuid.UUID, error) {
+			return st.SelectProviderForSession(ctx, region)
+		},
+		"SelectAlternateProvider": func(st Store) (uuid.UUID, error) {
+			return st.SelectAlternateProvider(ctx, region, []uuid.UUID{uuid.New()})
+		},
+		"SelectProviderAcrossRegions": func(st Store) (uuid.UUID, error) {
+			id, _, err := st.SelectProviderAcrossRegions(ctx, "")
+			return id, err
+		},
+	}
+
+	for name, sel := range selectors {
+		// #817: the provider's daemon is gone, or is now one that withholds
+		// registration. Its old row says "healthy" and has the lowest load.
+		t.Run(name+" skips a provider that stopped heartbeating", func(t *testing.T) {
+			st := newStore(t)
+			register(t, st, "healthy", ProviderStaleAfter+time.Minute)
+			if id, err := sel(st); err == nil {
+				t.Fatalf("selected silent provider %s", id)
+			}
+			alive := register(t, st, "healthy", time.Second)
+			for i := 0; i < 3; i++ {
+				if id, err := sel(st); err != nil || id != alive {
+					t.Fatalf("got %s, %v; want the live provider %s", id, err, alive)
+				}
+			}
+		})
+
+		t.Run(name+" skips a provider that withdrew", func(t *testing.T) {
+			st := newStore(t)
+			id := register(t, st, "healthy", time.Second)
+			if err := st.UpdateProviderHealth(ctx, id, "offline", time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := sel(st); err == nil {
+				t.Fatalf("selected withdrawn provider %s", got)
+			}
+		})
+
+		// Being selected is not a sign of life. When it counted as one, a
+		// dead provider never went stale while customers were sent to it.
+		t.Run(name+" does not refresh last_seen_at", func(t *testing.T) {
+			st := newStore(t)
+			register(t, st, "healthy", ProviderStaleAfter-time.Minute)
+			if _, err := sel(st); err != nil {
+				t.Fatal(err)
+			}
+			got, err := st.GetProvidersInRegion(ctx, region)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("GetProvidersInRegion: %d rows, %v", len(got), err)
+			}
+			if age := time.Since(got[0].LastSeenAt); age < ProviderStaleAfter-2*time.Minute {
+				t.Errorf("last_seen_at is %s old after selection, want it untouched (~4m)", age)
+			}
+		})
+	}
+
+	t.Run("listings show no capacity from a silent provider", func(t *testing.T) {
+		st := newStore(t)
+		register(t, st, "healthy", ProviderStaleAfter+time.Minute)
+		probes, err := st.SelectTopProvidersInRegion(ctx, region, 10)
+		if err != nil || len(probes) != 0 {
+			t.Errorf("SelectTopProvidersInRegion: %d providers, %v; want 0", len(probes), err)
+		}
+		providers, err := st.GetProvidersInRegion(ctx, region)
+		if err != nil || len(providers) != 0 {
+			t.Errorf("GetProvidersInRegion: %d providers, %v; want 0", len(providers), err)
+		}
+		regions, err := st.ListRegions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range regions {
+			if r.HealthyProviders != 0 {
+				t.Errorf("region %s: %d healthy providers, want 0", r.Region, r.HealthyProviders)
+			}
 		}
 	})
 }

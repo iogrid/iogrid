@@ -20,6 +20,13 @@ import (
 // activity after creation, so for it the two are the same.
 const AssignedSessionMaxAge = 15 * time.Minute
 
+// ProviderStaleAfter is how long a provider stays selectable without a
+// daemon heartbeat (one is sent every 15 s). It is the only signal that
+// retires a provider whose daemon crashed, or was upgraded to one that no
+// longer registers because it cannot forward traffic (#817). Must match
+// the INTERVAL in the Postgres selection queries.
+const ProviderStaleAfter = 5 * time.Minute
+
 // Store defines the interface for VPN session and ICE candidate persistence.
 type Store interface {
 	// --- VPN Sessions ---
@@ -110,7 +117,9 @@ type Store interface {
 	// (legacy daemon — preserves the cached key), or the key is unchanged.
 	InvalidateSessionsOnProviderKeyChange(ctx context.Context, providerID uuid.UUID, newKey string) (terminated int, changed bool, err error)
 
-	// GetProvidersInRegion retrieves all healthy providers in a region for failover.
+	// GetProvidersInRegion lists the providers in a region that are not
+	// offline and have been heard from within ProviderStaleAfter, so it
+	// never shows capacity that ListRegions and the selectors ignore.
 	GetProvidersInRegion(ctx context.Context, region string) ([]*ProviderInfo, error)
 
 	// SelectProviderForSession picks a provider for a new session (round-robin or health-based).
