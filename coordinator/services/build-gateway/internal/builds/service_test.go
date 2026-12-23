@@ -13,6 +13,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/webhook"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
 )
 
 // newTestService stands up the entire dependency graph against the
@@ -23,17 +24,15 @@ func newTestService(t *testing.T) (*builds.Service, *fixture) {
 	clock := newClock(time.Date(2026, 5, 19, 12, 0, 0, 0, time.UTC))
 	st := store.NewInMemory(clock.Now)
 	disp := workloadclient.NewInMemory(clock.Now)
-	storage := s3artifact.NewInMemory(clock.Now, "")
+	storage := s3artifact.NewInMemory()
 	recorder := webhook.NewRecorder()
 	mete := metering.NewInMemory()
-	hub := builds.NewLogHub(64)
 	svc := builds.NewService(builds.Options{
 		Store:      st,
 		Dispatcher: disp,
 		Storage:    storage,
 		Webhooks:   recorder,
 		Metering:   mete,
-		Logs:       hub,
 		Now:        clock.Now,
 	})
 	return svc, &fixture{
@@ -43,7 +42,6 @@ func newTestService(t *testing.T) (*builds.Service, *fixture) {
 		storage:  storage,
 		webhook:  recorder,
 		metering: mete,
-		hub:      hub,
 	}
 }
 
@@ -54,7 +52,6 @@ type fixture struct {
 	storage  *s3artifact.InMemory
 	webhook  *webhook.Recorder
 	metering *metering.InMemory
-	hub      *builds.LogHub
 }
 
 type fakeClock struct {
@@ -143,8 +140,8 @@ func TestSubmit_HappyPath(t *testing.T) {
 	if subs[0].TartImage == "" || !strings.Contains(subs[0].TartImage, "macos") {
 		t.Fatalf("unexpected tart image: %s", subs[0].TartImage)
 	}
-	if subs[0].ArtifactBucket == "" || subs[0].ArtifactPrefix == "" {
-		t.Fatalf("expected artifact bucket+prefix, got %+v", subs[0])
+	if subs[0].NeedsProtocol2 || subs[0].NeedsTrustedMac || subs[0].Upload {
+		t.Fatalf("a build of public code that asks for nothing new must fit every Mac: %+v", subs[0])
 	}
 }
 
@@ -159,11 +156,11 @@ func TestSubmit_DefaultsXcodeVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Submit: %v", err)
 	}
-	if b.XcodeVersion != "latest" {
+	if b.XcodeVersion != xcode.Latest {
 		t.Fatalf("expected default xcode version, got %q", b.XcodeVersion)
 	}
 	subs := fx.disp.Submissions()
-	if !strings.Contains(subs[0].TartImage, "latest") {
+	if !strings.HasSuffix(subs[0].TartImage, ":"+xcode.Latest) {
 		t.Fatalf("expected latest tart image, got %s", subs[0].TartImage)
 	}
 }
@@ -225,8 +222,8 @@ func TestLifecycle_RunSucceed(t *testing.T) {
 		t.Fatalf("running update: %v", err)
 	}
 	// Append some log lines.
-	for i := 0; i < 3; i++ {
-		svc.AppendLog(b.ID, "stdout", "line")
+	if n, err := svc.AppendLog(ctx, b.ID, "stdout", []string{"line", "line", "line"}); n != 3 || err != nil {
+		t.Fatalf("log lines: %d, %v", n, err)
 	}
 	// Provider succeeds 7m later.
 	fx.clock.Advance(7 * time.Minute)
@@ -282,93 +279,6 @@ func TestCancel_BlocksOnceTerminal(t *testing.T) {
 	if _, err := svc.Cancel(ctx, "ws-1", b.ID, "test"); !errors.Is(err, workloadclient.ErrAlreadyTerminal) {
 		t.Fatalf("expected ErrAlreadyTerminal, got %v", err)
 	}
-}
-
-func TestArtifactUpload_RoundTrip(t *testing.T) {
-	t.Parallel()
-	svc, _ := newTestService(t)
-	ctx := context.Background()
-	b, err := svc.Submit(ctx, "ws-1", "u-1", "free", validSubmit())
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	updated, obj, err := svc.UploadArtifact(ctx, b.ID, "App.ipa", "application/octet-stream", strings.NewReader("BINARY-IPA-PAYLOAD"))
-	if err != nil {
-		t.Fatalf("UploadArtifact: %v", err)
-	}
-	if len(updated.Artifacts) != 1 {
-		t.Fatalf("expected 1 artifact, got %d", len(updated.Artifacts))
-	}
-	if updated.Artifacts[0].Name != "App.ipa" {
-		t.Fatalf("artifact name mismatch: %s", updated.Artifacts[0].Name)
-	}
-	if obj.Size != int64(len("BINARY-IPA-PAYLOAD")) {
-		t.Fatalf("size mismatch: %d", obj.Size)
-	}
-	url, err := svc.PresignArtifact(ctx, "ws-1", b.ID, "App.ipa")
-	if err != nil {
-		t.Fatalf("PresignArtifact: %v", err)
-	}
-	if !strings.HasPrefix(url, "https://") {
-		t.Fatalf("expected https url, got %q", url)
-	}
-	if !strings.Contains(url, "X-Amz-Signature=") {
-		t.Fatalf("expected pre-signed style url, got %q", url)
-	}
-}
-
-func TestArtifactPresign_TenancyEnforced(t *testing.T) {
-	t.Parallel()
-	svc, _ := newTestService(t)
-	ctx := context.Background()
-	b, err := svc.Submit(ctx, "ws-1", "u-1", "free", validSubmit())
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	_, _, err = svc.UploadArtifact(ctx, b.ID, "App.ipa", "", strings.NewReader("x"))
-	if err != nil {
-		t.Fatalf("UploadArtifact: %v", err)
-	}
-	if _, err := svc.PresignArtifact(ctx, "ws-OTHER", b.ID, "App.ipa"); err == nil {
-		t.Fatal("expected cross-tenant presign to fail")
-	}
-}
-
-func TestLogStream_SubscribeReplay(t *testing.T) {
-	t.Parallel()
-	svc, _ := newTestService(t)
-	ctx := context.Background()
-	b, err := svc.Submit(ctx, "ws-1", "u-1", "free", validSubmit())
-	if err != nil {
-		t.Fatalf("Submit: %v", err)
-	}
-	svc.AppendLog(b.ID, "stdout", "first")
-	svc.AppendLog(b.ID, "stdout", "second")
-	broker := svc.LogHub().For(b.ID)
-	snap := broker.Snapshot(0)
-	if len(snap) != 2 {
-		t.Fatalf("expected 2 buffered lines, got %d", len(snap))
-	}
-	if snap[0].Text != "first" || snap[1].Text != "second" {
-		t.Fatalf("snapshot order wrong: %+v", snap)
-	}
-	if snap[0].Seq+1 != snap[1].Seq {
-		t.Fatalf("seq not monotonic: %+v", snap)
-	}
-	// Subscribe and append a third.
-	ch := make(chan builds.LogLine, 4)
-	cancel := broker.Subscribe(ch)
-	defer cancel()
-	svc.AppendLog(b.ID, "stderr", "third")
-	select {
-	case line := <-ch:
-		if line.Text != "third" || line.Stream != "stderr" {
-			t.Fatalf("unexpected live line %+v", line)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("expected live line within 1s")
-	}
-	_ = ctx
 }
 
 func TestList_FiltersAndScopes(t *testing.T) {

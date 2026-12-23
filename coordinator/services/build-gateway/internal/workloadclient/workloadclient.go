@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -40,32 +41,17 @@ type SubmitRequest struct {
 	// TartImage is the Cirrus Labs macOS image slug the provider must
 	// spawn (e.g. "ghcr.io/cirruslabs/macos-sequoia-xcode:16.2").
 	TartImage string
-	// BuildCommands is the shell command list the VM runs after cloning
-	// source.
-	BuildCommands []string
-	// GitURL and GitRef drive the preferred git-based dispatch — the VM
-	// `git clone`s GitURL, checks out GitRef, then runs BuildCommand. This
-	// is what the daemon's Tart driver actually executes today (the legacy
-	// tarball mode via SourceBucket/SourceKey is kept for back-compat).
+	// GitURL and GitRef are what the VM clones and checks out. Empty with Upload.
 	GitURL string
 	GitRef string
-	// BuildCommand is the single shell/xcodebuild command run after
-	// clone+checkout in git mode (BuildCommands[0] when set).
+	// BuildCommand is the command the VM runs in the project folder.
 	BuildCommand string
-	// SourceBucket and SourceKey point at the customer-uploaded source
-	// tarball. Empty for git-clone-mode builds (rare; we still resolve
-	// the git checkout server-side and stage a tarball).
-	SourceBucket string
-	SourceKey    string
-	// ArtifactBucket and ArtifactPrefix tell the provider where to push
-	// build outputs.
-	ArtifactBucket string
-	ArtifactPrefix string
-	// EnvVars are exported into the VM before BuildCommands run.
-	EnvVars map[string]string
-	// SigningTeamID is the Apple Developer Program team to sign with.
-	// Empty for unsigned (CI-only) builds.
-	SigningTeamID string
+	// Upload: the customer has sent the source, the Mac fetches it from us.
+	Upload bool
+	// NeedsTrustedMac: only a Mac that an administrator marked may get the build.
+	NeedsTrustedMac bool
+	// NeedsProtocol2: only a Mac whose program knows ADR 0003 may get the build.
+	NeedsProtocol2 bool
 }
 
 // SubmitResponse carries back the workloads-svc-assigned attempt id.
@@ -73,6 +59,9 @@ type SubmitResponse struct {
 	// AttemptID is per-attempt, not per-workload. Retries on a different
 	// provider get a fresh AttemptID.
 	AttemptID string
+	// Understood: workloads-svc knows NeedsTrustedMac and NeedsProtocol2. One from
+	// before ADR 0003 would give the build to any Mac.
+	Understood bool
 }
 
 // State is what workloads-svc has on record for a build.
@@ -88,6 +77,13 @@ type State struct {
 	FinishedAt time.Time
 	// Abandoned: workloads-svc gave the build up, no provider reported it.
 	Abandoned bool
+	// QueuePosition is 1 for the build that is next, and 0 for one that a Mac has.
+	QueuePosition int
+	// WaitingReason says in words what a queued build waits for.
+	WaitingReason string
+	// GivenBack counts the Macs that disappeared with the build. StartedAt belongs
+	// to the last one.
+	GivenBack int
 }
 
 // Dispatcher is the seam against workloads-svc.
@@ -135,6 +131,7 @@ type InMemory struct {
 	onSubmit func(req SubmitRequest, attemptID string)
 	// shouldFail, if set, makes the next Submit fail with this error.
 	shouldFail error
+	outdated   bool
 	// states is what Lookup answers per build id; lookupErr overrides it.
 	states    map[string]State
 	lookupErr error
@@ -162,6 +159,13 @@ func (m *InMemory) FailNextSubmit(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.shouldFail = err
+}
+
+// Outdate makes it behave like a workloads-svc from before ADR 0003.
+func (m *InMemory) Outdate() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.outdated = true
 }
 
 // SetState makes Lookup return st for the build.
@@ -226,14 +230,14 @@ func (m *InMemory) Submit(_ context.Context, req SubmitRequest) (SubmitResponse,
 	attemptID := "attempt-stub-" + m.now().UTC().Format("20060102150405")
 	// Append a monotonically-rising counter so attempt ids are unique
 	// even when two submissions land in the same wallclock second.
-	attemptID += "-" + intToStr(m.nextAttemptID)
+	attemptID += "-" + strconv.Itoa(m.nextAttemptID)
 	m.submissions = append(m.submissions, req)
-	cb := m.onSubmit
+	cb, understood := m.onSubmit, !m.outdated
 	m.mu.Unlock()
 	if cb != nil {
 		cb(req, attemptID)
 	}
-	return SubmitResponse{AttemptID: attemptID}, nil
+	return SubmitResponse{AttemptID: attemptID, Understood: understood}, nil
 }
 
 // Cancel implements Dispatcher. It knows the builds that were submitted and
@@ -295,35 +299,33 @@ func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitRe
 		ctx = cc
 	}
 
-	// Prefer the git-based command (the daemon's Tart driver runs git
-	// clone+checkout+build); fall back to the legacy tarball command list.
-	buildCommand := req.BuildCommand
-	if buildCommand == "" && len(req.BuildCommands) > 0 {
-		buildCommand = req.BuildCommands[0]
+	labels := map[string]string{
+		// build_id is the routing key for the status forwarder.
+		"build_id": req.BuildID,
 	}
-
+	if req.Upload {
+		labels["source"] = "upload"
+	}
+	if req.NeedsTrustedMac {
+		labels["needs_trusted_mac"] = "true"
+	}
+	if req.NeedsProtocol2 {
+		labels["min_protocol"] = "2"
+	}
 	wl := &workloadsv1.Workload{
 		// The build id is also the workload id (#843): a second Submit finds
 		// the first one, and Lookup and Cancel can name the workload.
 		Id:       &commonv1.UUID{Value: workloadID(req.BuildID)},
 		Type:     commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD,
 		Priority: workloadsv1.WorkloadPriority_WORKLOAD_PRIORITY_NORMAL,
-		Labels: map[string]string{
-			// build_id is the routing key for the status forwarder.
-			"build_id": req.BuildID,
-		},
+		Labels:   labels,
 		Payload: &workloadsv1.Workload_IosBuild{
 			IosBuild: &workloadsv1.IosBuildRequest{
-				TartImage:        req.TartImage,
-				BuildCommands:    req.BuildCommands,
-				ArtifactS3Bucket: req.ArtifactBucket,
-				ArtifactS3Prefix: req.ArtifactPrefix,
-				// git-based dispatch (preferred path).
-				RepoUrl:      req.GitURL,
-				GitRef:       req.GitRef,
-				BuildCommand: buildCommand,
-				// legacy tarball mode (set only when no git URL given).
-				SourceTarballS3Key: tarballKey(req),
+				TartImage:     req.TartImage,
+				BuildCommands: []string{req.BuildCommand},
+				RepoUrl:       req.GitURL,
+				GitRef:        req.GitRef,
+				BuildCommand:  req.BuildCommand,
 			},
 		},
 	}
@@ -355,7 +357,7 @@ func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitRe
 			attemptID = out.Id.Value
 		}
 	}
-	return SubmitResponse{AttemptID: attemptID}, nil
+	return SubmitResponse{AttemptID: attemptID, Understood: out.Labels["understands_protocol"] == "2"}, nil
 }
 
 // workloadID is the build id in the canonical UUID form workloads-svc stores.
@@ -394,7 +396,12 @@ func (c *ConnectClient) Lookup(ctx context.Context, buildID string) (State, erro
 		Note:       w.GetLabels()["result_note"],
 		ExitCode:   resp.Msg.GetResult().GetExitCode(),
 		Abandoned:  w.GetLabels()["result_abandoned"] == "true",
+
+		WaitingReason: w.GetLabels()["waiting_reason"],
 	}
+	// Both are left out when they are 0, and by a workloads-svc from before ADR 0003.
+	st.QueuePosition, _ = strconv.Atoi(w.GetLabels()["queue_position"])
+	st.GivenBack, _ = strconv.Atoi(w.GetLabels()["given_back"])
 	if t := w.GetStartedAt(); t != nil {
 		st.StartedAt = t.AsTime()
 	}
@@ -433,31 +440,4 @@ func (c *ConnectClient) Cancel(ctx context.Context, buildID, reason string) erro
 		return fmt.Errorf("workloadclient: cancel workload: %w", err)
 	}
 	return nil
-}
-
-// tarballKey returns the legacy tarball source key only when no git URL is
-// set — git mode is preferred and the two source modes are mutually exclusive
-// on the wire.
-func tarballKey(req SubmitRequest) string {
-	if req.GitURL != "" {
-		return ""
-	}
-	if req.SourceKey == "" {
-		return ""
-	}
-	return req.SourceKey
-}
-
-// intToStr is a tiny stdlib-free int formatter so this package doesn't
-// drag strconv into a hot path.
-func intToStr(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	buf := make([]byte, 0, 10)
-	for n > 0 {
-		buf = append([]byte{byte('0' + n%10)}, buf...)
-		n /= 10
-	}
-	return string(buf)
 }

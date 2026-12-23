@@ -1,20 +1,21 @@
 # build-gateway
 
-Customer-facing iOS-build CI gateway. Receives build jobs, dispatches to Mac providers via `workloads-svc`, manages per-workspace S3 artifact storage, and surfaces live logs + signed-URL downloads back to the customer.
+Customer-facing iOS-build CI gateway. Receives build jobs and their source, dispatches to Mac providers via `workloads-svc`, keeps source, results and logs, and gives logs and results back to the customer. The contract with the customer and with the Macs is [ADR 0003](../../../docs/adr/0003-ios-build-delivery.md); the customer's guide is [submit-ios-build.md](../../../docs/how-to/submit-ios-build.md).
 
 This service is one of the two customer-facing entry points in the iogrid coordinator (the other is `proxy-gateway`). It runs as a standalone Go binary in front of `build.iogrid.org`.
 
 ## Bounded context
 
 - **Customer API** for iOS build submission, status, logs, cancel, and artifact retrieval.
-- **Internal upload API** that Mac providers (via `workloads-svc` dispatch) use to push completed `.ipa` / `.app` / `.zip` artifacts into the per-workspace S3 bucket.
+- **Files**: takes the customer's source, hands it to the Mac that has the build, takes the results, all as streams through `workloads-svc` into one S3 bucket.
+- **Secrets** of a build: encrypted at rest, handed over once, masked in the log, deleted at the end.
 - **Webhook fan-out** for premium-tier customers — HMAC-SHA256-signed events on every status transition.
 - **Build-time metering** — emits one event per terminal build to `iogrid.metering.build.v1` for `billing-svc` to aggregate.
 
 It does NOT:
 - run xcodebuild itself (that happens inside a Tart VM on a Mac provider, driven by the daemon's `workload-ios` crate);
 - choose the provider (that's `workloads-svc`);
-- store customer credentials (Apple Developer keys live in `secrets-svc`, fetched at dispatch time by the daemon).
+- keep credentials of customers beyond the end of a build.
 
 ## API
 
@@ -26,15 +27,19 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `GET` | `/v1/builds` | List recent builds for the calling workspace. Supports `?status=` and `?limit=`. |
 | `GET` | `/v1/builds/{id}` | Fetch the current state + artifact metadata. |
 | `DELETE` | `/v1/builds/{id}` | Request cancellation. Returns 202; the canonical `cancelled` status arrives once the provider acks. |
-| `GET` | `/v1/builds/{id}/logs` | Server-Sent Events stream of `stdout`/`stderr`. Supports `Last-Event-ID` for resume. |
-| `GET` | `/v1/builds/{id}/artifacts/{name}` | Returns a 15-minute pre-signed S3 URL for the named artifact. |
+| `PUT` | `/v1/builds/{id}/source` | Takes the source of a build with `"source": "upload"`, one `tar.gz`, with `X-Iogrid-Sha256`. |
+| `GET` | `/v1/builds/{id}/logs` | Server-Sent Events stream of `stdout`/`stderr`, also after the end. Supports `Last-Event-ID` for resume; ends with `event: end`. |
+| `GET` | `/v1/builds/{id}/artifacts/{name}` | The result itself. Supports `Range`. |
 | `GET` | `/v1/xcode-versions` | Discovery: approved Xcode versions + default. |
 
-Internal-only (called by `workloads-svc` / provider daemon, NOT by customers):
+Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never by customers or Macs):
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/v1/builds/{id}/artifacts?name=...` | Upload a build artifact. Requires `X-Iogrid-Dispatch-Token`. |
+| `GET` | `/internal/v1/builds/{id}/job` | What the Mac gets beyond the workload: settings, secrets, patterns of the results. |
+| `GET` | `/internal/v1/builds/{id}/source` | The source. |
+| `PUT` | `/internal/v1/builds/{id}/artifacts/{name}` | Takes a result. |
+| `POST` | `/internal/v1/builds/{id}/status`, `/logs` | What the Mac reports. |
 
 ### Submit body
 
@@ -42,22 +47,27 @@ Internal-only (called by `workloads-svc` / provider daemon, NOT by customers):
 {
   "git_url":        "https://github.com/example/ios-app.git",
   "git_ref":        "main",
-  "xcode_version":  "16.2",
+  "xcode_version":  "26.6",
   "build_command":  "xcodebuild -scheme App -destination 'generic/platform=iOS' archive",
   "signing_team_id": "ABCDEF1234",
   "env_vars": {
     "FASTLANE_USER":  "ci@example.com"
   },
+  "secrets": {
+    "NPM_TOKEN":      "..."
+  },
+  "artifact_paths": ["build/**/*.ipa"],
+  "timeout_secs":   3600,
   "webhook_url":    "https://customer.example.com/iogrid-webhook",
   "webhook_secret": "rotate-this-32-byte-secret"
 }
 ```
 
 Notes:
-- `git_url` must be `https://` or `ssh://...` / `git@host:org/repo.git`. Authentication for private repos is configured per-workspace; the gateway never sees the credential.
-- `xcode_version` is restricted to the approved list returned by `GET /v1/xcode-versions`. Pass `latest` to follow the Cirrus Labs upstream tag.
-- `signing_team_id` is optional; unsigned CI builds (test runs only) are allowed.
-- `env_vars` keys may NOT start with `IOGRID_` — that prefix is reserved for gateway-injected values.
+- `git_url` is for public repositories: `https://` without a login. Private code comes with `"source": "upload"` instead of `git_url` and `git_ref`.
+- `xcode_version` is restricted to the approved list returned by `GET /v1/xcode-versions` (`internal/xcode`). `latest` or nothing is the default named there.
+- `signing_team_id` is optional and reaches the build as `IOGRID_SIGNING_TEAM_ID`.
+- Names in `env_vars` and `secrets` may NOT start with `IOGRID_` — that prefix is reserved for gateway-injected values.
 - `webhook_url` requires the `pro` or `enterprise` plan; the secret must be at least 16 characters.
 
 ### Submit response (202 Accepted)
@@ -107,10 +117,12 @@ ok = hmac.compare_digest(expected, request.headers["X-Iogrid-Signature-256"])
 ## Status machine
 
 ```
-queued ──► dispatched ──► running ──► succeeded | failed | timed_out
-   │            │             │
-   └── rejected ┘             └─► cancelled
+awaiting_source ──► queued ──► dispatched ──► running ──► succeeded | failed | timed_out
+        │             │  ▲          │            │ │
+        └── rejected ─┘  └──────────┴────────────┘ └─► cancelled
 ```
+
+The way back to `queued` is for a build whose Mac disappeared or could not do its part, once. Every status before the end can also go to `cancelled` and `failed`.
 
 Terminal states (`succeeded`, `failed`, `timed_out`, `cancelled`, `rejected`) are sticky — subsequent updates are rejected with `409 invalid_transition`. The state machine is intentionally permissive so the gateway never has to model provider-side race conditions; the only invariant is monotonic.
 
@@ -134,16 +146,14 @@ Each finished build emits exactly one event to `iogrid.metering.build.v1`:
 
 ## Storage layout
 
-Each workspace gets its own bucket `iogrid-build-<workspace_compact>` on Hetzner Object Storage. Inside:
+One bucket, which has to exist:
 
 ```
-source/<build_id>/source.tar.gz       ← customer-uploaded source
-artifacts/<build_id>/App.ipa          ← provider-uploaded artifacts
-artifacts/<build_id>/dSYM.zip
-artifacts/<build_id>/logs.txt
+builds/<build_id>/source/<random>.tar.gz      ← from the customer, deleted at the end of the build
+builds/<build_id>/results/<random>/App.ipa    ← from the Mac, kept 30 days
 ```
 
-Buckets are created lazily on first submission. Server-side encryption is on by default (SSE-S3; SSE-C / SSE-KMS optional per plan). The lifecycle policy expires every artifact 30 days after upload (`enterprise` plans may raise to 365).
+The random part keeps a repeated upload from changing a file that is being read. Which file counts is written in the build's row. The log is in PostgreSQL and is kept as long as the results. Without a store the service runs and refuses the builds that need one.
 
 ## Configuration
 
@@ -155,7 +165,11 @@ Buckets are created lazily on first submission. Server-side encryption is on by 
 | `BUILD_GATEWAY_STATIC_API_KEY` | (empty) | One-off API key registered in the in-memory validator. Useful for smoke testing before `billing-svc` is wired in. |
 | `BUILD_GATEWAY_STATIC_WORKSPACE` | `default-workspace` | Workspace id bound to `BUILD_GATEWAY_STATIC_API_KEY`. |
 | `BUILD_GATEWAY_STATIC_PLAN` | `free` | Plan tier (`free` / `pro` / `enterprise`) bound to the static key. |
-| `BUILD_GATEWAY_S3_ENDPOINT` | (empty) | S3 endpoint host substituted into pre-signed URLs. |
+| `BUILD_GATEWAY_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_PATH_STYLE`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_CA_FILE` | (empty), path style `true` | The object store. |
+| `OBJECT_STORAGE_BINDING_DIR` | (empty) | The same as a folder of the platform's object-storage contract v1. |
+| `BUILD_GATEWAY_SECRETS_KEY` | (empty) | At least 32 random characters. Without it builds with secrets are refused. |
+| `BUILD_GATEWAY_MAX_SOURCE_MB`, `BUILD_GATEWAY_MAX_RESULT_MB` | `1024`, `2048` | Largest source and largest result. |
+| `BUILD_GATEWAY_RETENTION_DAYS` | `30` | How long results and logs are kept. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Standard OTel envvar for trace export. |
 
 ## Internal architecture
@@ -175,7 +189,7 @@ Buckets are created lazily on first submission. Server-side encryption is on by 
         v                          v                       v
 +-------------------+      +----------------+      +-------------------+
 |  auth.Validator   |      |  s3artifact    |      |  metering.Emitter |
-| (billing-svc API) |      |  (Hetzner S3)  |      |   (NATS subject)  |
+| (billing-svc API) |      |     (S3)       |      |   (NATS subject)  |
 +-------------------+      +----------------+      +-------------------+
 ```
 
@@ -208,13 +222,16 @@ curl -sS -X POST http://localhost:8080/v1/builds \
 
 ## Tests
 
-Two test layers:
+Three test layers:
 
 - **Unit (`internal/builds`)** — exercises the Service against in-memory fakes; covers submit validation, lifecycle transitions, terminal-stickiness, artifact upload, webhook emission, metering, and tenancy.
 - **Handler (`internal/server`)** — boots a real `httptest.Server` with the full chi mux and walks every endpoint with realistic HTTP bodies. Covers auth, dispatch-token gating, SSE log replay, cross-tenant 404, and webhook secret redaction.
 
+- **Integration** (`-tags=integration`) — the store on a real PostgreSQL and `internal/s3artifact` on a real S3 server (`scripts/with-s3.sh` starts SeaweedFS). `coordinator/tests/builds` runs the whole way: tool, services, and a stand-in for the Mac.
+
 Run everything:
 
 ```bash
-go test ./... -race -count=1
+go test ./... -race -count=1                                        # in this folder
+scripts/with-s3.sh scripts/go-integration.sh                        # in the repository's folder
 ```

@@ -54,6 +54,7 @@ type restartEnv struct {
 	clock *fakeClock
 	store builds.Store
 	disp  *workloadclient.InMemory
+	files *s3artifact.InMemory
 	mu    sync.Mutex
 	paid  []gridsettle.BuildSettleInput
 	meter *metering.InMemory
@@ -129,15 +130,15 @@ func newRestartEnv(t *testing.T) *restartEnv {
 	clock := newClock(time.Date(2026, 6, 24, 14, 0, 0, 0, time.UTC))
 	return &restartEnv{
 		clock: clock, store: newRestartStore(t, clock.Now),
-		disp: workloadclient.NewInMemory(clock.Now), meter: metering.NewInMemory(),
+		disp: workloadclient.NewInMemory(clock.Now), meter: metering.NewInMemory(), files: s3artifact.NewInMemory(),
 	}
 }
 
 func (e *restartEnv) gateway() *builds.Service {
 	return builds.NewService(builds.Options{
-		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: s3artifact.NewInMemory(e.clock.Now, ""),
+		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files,
 		Webhooks: webhook.NewRecorder(), Metering: e.meter, GridSettle: e, Now: e.clock.Now,
-		Wallets: e, ProviderWallets: e,
+		Wallets: e, ProviderWallets: e, Sealer: testSealer, MaxSource: 1 << 20, MaxResult: 1 << 20,
 	})
 }
 
@@ -326,7 +327,7 @@ func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 		b := &builds.Build{
 			ID: "0123456789abcdef0123456789abcdef", WorkspaceID: "ws-1", SubmittedByUserID: "u-1",
 			GitURL: "https://github.com/example/app.git", GitRef: "main", XcodeVersion: "16.2",
-			BuildCommand: "make", ArtifactBucket: "bkt", ArtifactPrefix: "pre/",
+			BuildCommand: "make",
 		}
 		if err := e.store.Create(ctx, b); err != nil {
 			t.Fatal(err)
@@ -344,7 +345,7 @@ func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 		}
 		subs := e.disp.Submissions()
 		if len(subs) != 1 || subs[0].BuildID != b.ID || subs[0].GitURL != b.GitURL || subs[0].GitRef != "main" ||
-			subs[0].BuildCommand != "make" || subs[0].TartImage == "" || subs[0].ArtifactPrefix != "pre/" {
+			subs[0].BuildCommand != "make" || subs[0].TartImage == "" {
 			t.Fatalf("known=%v: submissions = %+v", known, subs)
 		}
 	}
@@ -381,8 +382,12 @@ func TestRestart_LiveBuildIsNotReaped(t *testing.T) {
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusRunning {
 		t.Fatalf("ended because workloads-svc was away: %s (%s)", got.Status, got.StatusNote)
 	}
-	// Bounded all the same.
-	e.clock.Advance(3 * time.Hour)
+	// Bounded all the same, but only when workloads-svc has given it up too (8h).
+	e.clock.Advance(8 * time.Hour)
+	if got := e.reconcile(t, b.ID); got.Status != builds.StatusRunning {
+		t.Fatalf("ended before workloads-svc does: %s (%s)", got.Status, got.StatusNote)
+	}
+	e.clock.Advance(time.Hour)
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusFailed {
 		t.Fatalf("build = %s, want failed", got.Status)
 	}
@@ -431,7 +436,7 @@ func TestRestart_SchedulerPausedIsNotAdopted(t *testing.T) {
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusDispatched {
 		t.Fatalf("build = %s, want dispatched", got.Status)
 	}
-	e.clock.Advance(4 * time.Hour)
+	e.clock.Advance(11 * time.Hour)
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusFailed {
 		t.Fatalf("build = %s, want failed", got.Status)
 	}

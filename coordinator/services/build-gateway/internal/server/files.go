@@ -1,0 +1,188 @@
+package server
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+)
+
+// The routes that carry files (ADR 0003), and the log.
+
+const (
+	checksumHeader = "X-Iogrid-Sha256"
+	// givenBackHeader: how many Macs had disappeared with the build when the one
+	// that sends the file got it.
+	givenBackHeader = "X-Iogrid-Given-Back"
+)
+
+// idleLimit is how long the client may stand still. (The server has no time limit
+// for a request, because a file may take long.)
+var idleLimit = time.Minute // a test shortens it
+
+func checksum(r *http.Request) string {
+	return strings.ToLower(strings.TrimSpace(r.Header.Get(checksumHeader)))
+}
+
+// serveFile answers with f, or with the part of it that a Range header asks for.
+func serveFile(w http.ResponseWriter, r *http.Request, f io.ReadSeeker, name, sum string) {
+	h := w.Header()
+	// Never the type of the content: it comes from a build and is opened in a browser.
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	h.Set(checksumHeader, sum)
+	h.Set("ETag", `"`+sum+`"`) // for If-Range
+	http.ServeContent(w, r, "", time.Time{}, f)
+}
+
+// --- PUT /v1/builds/{id}/source ---------------------------------------------
+
+func (h *handlers) putSource(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.IdentityFrom(r.Context())
+	b, err := h.deps.Service.PutSource(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"), checksum(r), r.Body)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	h.writeBuild(w, r, http.StatusAccepted, b)
+}
+
+// --- GET /v1/builds/{id}/artifacts/{name} -----------------------------------
+
+func (h *handlers) getArtifact(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.IdentityFrom(r.Context())
+	art, f, err := h.deps.Service.OpenResult(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"), chi.URLParam(r, "name"))
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	defer f.Close()
+	serveFile(w, r, f, art.Name, art.SHA256)
+}
+
+// --- internal: what workloads-svc asks for on behalf of a Mac ----------------
+
+func (h *handlers) internalJob(w http.ResponseWriter, r *http.Request) {
+	job, err := h.deps.Service.Job(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (h *handlers) internalSource(w http.ResponseWriter, r *http.Request) {
+	b, f, err := h.deps.Service.OpenSource(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	defer f.Close()
+	serveFile(w, r, f, "source.tar.gz", b.SourceSHA256)
+}
+
+func (h *handlers) internalPutArtifact(w http.ResponseWriter, r *http.Request) {
+	round, err := strconv.Atoi(r.Header.Get(givenBackHeader))
+	if err != nil && r.Header.Get(givenBackHeader) != "" {
+		writeError(w, http.StatusBadRequest, "invalid_header", givenBackHeader+" must be a number")
+		return
+	}
+	art, err := h.deps.Service.PutResult(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "name"), checksum(r), round, r.Body)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, art)
+}
+
+// --- GET /v1/builds/{id}/logs (SSE) -----------------------------------------
+
+const (
+	logPoll      = time.Second
+	logKeepalive = 15 * time.Second
+	// logTail is how long the last lines of a build may still come in after its end.
+	logTail = 2 * time.Second
+)
+
+// streamLogs sends the log from its first line, or from the one after
+// Last-Event-ID, and goes on until the build has ended. It reads the store, so that
+// it does not matter which replica gets the lines, and an old log can be read too.
+func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, _ := auth.IdentityFrom(ctx)
+	buildID := chi.URLParam(r, "id")
+	// Tenancy check: 404 if the caller doesn't own the build.
+	b, err := h.deps.Service.Get(ctx, id.WorkspaceID, buildID)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	var after uint64
+	if lid := r.Header.Get("Last-Event-ID"); lid != "" {
+		after, _ = strconv.ParseUint(lid, 10, 63)
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	rc := http.NewResponseController(w)
+	tick := time.NewTicker(logPoll)
+	defer tick.Stop()
+	quietSince := time.Now()
+	for {
+		// b was read before the lines: if it has ended, they are complete but for
+		// those that a Mac sent at the same time as its final status.
+		lines, err := h.deps.Service.Logs(ctx, buildID, after)
+		for _, line := range lines {
+			if werr := writeSSE(w, line); werr != nil {
+				return
+			}
+			after = line.Seq
+		}
+		switch {
+		case err != nil: // the database is away for a moment: go on later
+			h.deps.Logger.Warn("log not read", "build_id", buildID, "error", err.Error())
+		case len(lines) > 0:
+			quietSince = time.Now()
+			if rc.Flush() != nil {
+				return
+			}
+			if len(lines) == builds.LogPage {
+				continue
+			}
+		case b.Status.Terminal() && (b.FinishedAt == nil || time.Since(*b.FinishedAt) > logTail):
+			_, _ = fmt.Fprintf(w, "event: end\ndata: {\"status\":%q,\"exit_code\":%d}\n\n", b.Status, b.ExitCode)
+			_ = rc.Flush()
+			return
+		}
+		if time.Since(quietSince) > logKeepalive {
+			// SSE comment line keeps intermediaries from closing the connection.
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			quietSince = time.Now()
+		}
+		if rc.Flush() != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if next, err := h.deps.Service.Get(ctx, id.WorkspaceID, buildID); err == nil {
+			b = next
+		}
+	}
+}

@@ -1,16 +1,12 @@
-// Package store defines the persistence interface for the build-gateway and
-// ships a goroutine-safe in-memory implementation.
-//
-// The interface is the seam we'll plug Postgres into once the schema lands
-// in iogrid/iogrid-ops (per docs/TECH.md "Postgres per service"). Until
-// then, the in-memory impl is what the service runs against — it survives
-// process restarts only insofar as the gateway is wired in front of a
-// dispatcher that re-enqueues lost jobs (workloads-svc).
+// Package store keeps the builds of the build-gateway, their logs and their
+// secrets: in PostgreSQL, and in memory for tests and local development.
 package store
 
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -22,40 +18,16 @@ import (
 // 404 — callers MUST treat it as a not-found, not a transient failure.
 var ErrNotFound = errors.New("build not found")
 
-// Store is the persistence abstraction. All methods are safe for concurrent
-// use. Mirrors the narrower builds.Store interface so an *InMemory can be
-// handed straight into builds.NewService.
-type Store interface {
-	// Create persists a brand-new build. b.SubmittedAt is filled in if zero.
-	Create(ctx context.Context, b *builds.Build) error
-	// Get returns the build by id, scoped to workspaceID for tenancy.
-	// Returns ErrNotFound if it doesn't exist OR belongs to a different
-	// workspace (we never disclose existence cross-tenant).
-	Get(ctx context.Context, workspaceID, id string) (*builds.Build, error)
-	// GetByIDInternal returns the build by id WITHOUT a workspace check —
-	// used only by internal handlers (provider artifact upload, dispatch
-	// callbacks) where the caller has already proved authority via
-	// dispatch token / mTLS.
-	GetByIDInternal(ctx context.Context, id string) (*builds.Build, error)
-	// Update applies mutator under the store's lock. The mutator MUST NOT
-	// retain references to b across the call boundary.
-	Update(ctx context.Context, id string, mutator func(*builds.Build) error) (*builds.Build, error)
-	// List returns builds for workspaceID matching the optional status,
-	// newest-first. limit<=0 means no cap.
-	List(ctx context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error)
-	// ListOpen returns every build across all workspaces that is not terminal, or
-	// has SettleDue or WithdrawDue set — consulted by the stale-build reaper
-	// (#811, #843).
-	ListOpen(ctx context.Context) ([]*builds.Build, error)
+// InMemory is a builds.Store for tests and local development.
+type InMemory struct {
+	mu      sync.RWMutex
+	items   map[string]*builds.Build
+	secrets map[string][]byte
+	logs    map[string][]builds.LogLine
+	now     func() time.Time
 }
 
-// InMemory is a goroutine-safe Store backed by a map. Suitable for
-// development, tests, and as the runtime impl until Postgres lands.
-type InMemory struct {
-	mu    sync.RWMutex
-	items map[string]*builds.Build
-	now   func() time.Time
-}
+var _ builds.Store = (*InMemory)(nil)
 
 // NewInMemory builds an empty in-memory store. now is the clock source —
 // pass nil for time.Now.
@@ -64,9 +36,24 @@ func NewInMemory(now func() time.Time) *InMemory {
 		now = time.Now
 	}
 	return &InMemory{
-		items: make(map[string]*builds.Build),
-		now:   now,
+		items:   make(map[string]*builds.Build),
+		secrets: make(map[string][]byte),
+		logs:    make(map[string][]builds.LogLine),
+		now:     now,
 	}
+}
+
+// clone returns a copy that shares nothing the store or a caller changes.
+func clone(b *builds.Build) *builds.Build {
+	c := *b
+	c.EnvVars = maps.Clone(b.EnvVars)
+	c.Artifacts = slices.Clone(b.Artifacts)
+	c.ArtifactPaths = slices.Clone(b.ArtifactPaths)
+	if b.Webhook != nil {
+		w := *b.Webhook
+		c.Webhook = &w
+	}
+	return &c
 }
 
 // Create implements Store.
@@ -88,23 +75,12 @@ func (s *InMemory) Create(_ context.Context, b *builds.Build) error {
 	if b.Status == "" {
 		b.Status = builds.StatusQueued
 	}
-	// Store a defensive clone so mutations to the caller's copy don't
-	// leak in.
-	stored := *b
-	if b.EnvVars != nil {
-		stored.EnvVars = make(map[string]string, len(b.EnvVars))
-		for k, v := range b.EnvVars {
-			stored.EnvVars[k] = v
-		}
+	stored := clone(b)
+	stored.SealedSecrets = nil
+	s.items[b.ID] = stored
+	if b.HasSecrets {
+		s.secrets[b.ID] = b.SealedSecrets
 	}
-	if b.Webhook != nil {
-		w := *b.Webhook
-		stored.Webhook = &w
-	}
-	if b.Artifacts != nil {
-		stored.Artifacts = append([]builds.Artifact(nil), b.Artifacts...)
-	}
-	s.items[b.ID] = &stored
 	return nil
 }
 
@@ -116,11 +92,7 @@ func (s *InMemory) Get(_ context.Context, workspaceID, id string) (*builds.Build
 	if !ok || b.WorkspaceID != workspaceID {
 		return nil, ErrNotFound
 	}
-	clone := *b
-	if b.Artifacts != nil {
-		clone.Artifacts = append([]builds.Artifact(nil), b.Artifacts...)
-	}
-	return &clone, nil
+	return clone(b), nil
 }
 
 // GetByIDInternal implements Store.
@@ -131,11 +103,7 @@ func (s *InMemory) GetByIDInternal(_ context.Context, id string) (*builds.Build,
 	if !ok {
 		return nil, ErrNotFound
 	}
-	clone := *b
-	if b.Artifacts != nil {
-		clone.Artifacts = append([]builds.Artifact(nil), b.Artifacts...)
-	}
-	return &clone, nil
+	return clone(b), nil
 }
 
 // Update implements Store.
@@ -146,14 +114,15 @@ func (s *InMemory) Update(_ context.Context, id string, mutator func(*builds.Bui
 	if !ok {
 		return nil, ErrNotFound
 	}
-	if err := mutator(b); err != nil {
+	next := clone(b)
+	if err := mutator(next); err != nil {
 		return nil, err
 	}
-	clone := *b
-	if b.Artifacts != nil {
-		clone.Artifacts = append([]builds.Artifact(nil), b.Artifacts...)
+	s.items[id] = next
+	if next.Status.Terminal() {
+		delete(s.secrets, id)
 	}
-	return &clone, nil
+	return clone(next), nil
 }
 
 // List implements Store.
@@ -168,8 +137,7 @@ func (s *InMemory) List(_ context.Context, workspaceID string, status builds.Sta
 		if status != "" && b.Status != status {
 			continue
 		}
-		clone := *b
-		out = append(out, &clone)
+		out = append(out, clone(b))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].SubmittedAt.After(out[j].SubmittedAt)
@@ -187,17 +155,64 @@ func (s *InMemory) ListOpen(_ context.Context) ([]*builds.Build, error) {
 	defer s.mu.RUnlock()
 	out := make([]*builds.Build, 0)
 	for _, b := range s.items {
-		if b.Status.Terminal() && b.SettleDue == nil && !b.WithdrawDue {
+		if b.Status.Terminal() && b.SettleDue == nil && !b.WithdrawDue && b.SourceKey == "" {
 			continue
 		}
-		clone := *b
-		if b.Artifacts != nil {
-			clone.Artifacts = append([]builds.Artifact(nil), b.Artifacts...)
-		}
-		out = append(out, &clone)
+		out = append(out, clone(b))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].SubmittedAt.Before(out[j].SubmittedAt)
 	})
 	return out, nil
+}
+
+// ListExpired implements Store.
+func (s *InMemory) ListExpired(_ context.Context, before time.Time, limit int) ([]*builds.Build, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*builds.Build
+	for _, b := range s.items {
+		if b.Status.Terminal() && b.PurgedAt == nil && b.FinishedAt != nil && b.FinishedAt.Before(before) && len(out) < limit {
+			out = append(out, clone(b))
+		}
+	}
+	return out, nil
+}
+
+// Secrets implements Store.
+func (s *InMemory) Secrets(_ context.Context, id string) ([]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.secrets[id], nil
+}
+
+// AppendLogs implements Store.
+func (s *InMemory) AppendLogs(_ context.Context, id string, lines []builds.LogLine) (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range lines {
+		l.Seq = uint64(len(s.logs[id])) + 1
+		s.logs[id] = append(s.logs[id], l)
+	}
+	return uint64(len(s.logs[id])), nil
+}
+
+// Logs implements Store.
+func (s *InMemory) Logs(_ context.Context, id string, after uint64, limit int) ([]builds.LogLine, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	all := s.logs[id]
+	if after >= uint64(len(all)) {
+		return nil, nil
+	}
+	all = all[after:]
+	return slices.Clone(all[:min(limit, len(all))]), nil
+}
+
+// DeleteLogs implements Store.
+func (s *InMemory) DeleteLogs(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.logs, id)
+	return nil
 }

@@ -1,7 +1,7 @@
 //go:build integration
 
-// Runs every test of restart_test.go on Postgres (#843). It empties the table
-// build_gateway_builds, so give it a database of its own:
+// Runs every test of restart_test.go on Postgres (#843). It empties the tables
+// build_gateway_*, so give it a database of its own:
 //
 //	docker run --rm -d -p 55434:5432 \
 //	    -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=build_gateway_test \
@@ -46,7 +46,7 @@ func init() {
 		if err := pg.EnsureSchema(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `TRUNCATE build_gateway_builds`); err != nil {
+		if _, err := pool.Exec(ctx, `TRUNCATE build_gateway_builds CASCADE`); err != nil {
 			t.Fatal(err)
 		}
 		return pg

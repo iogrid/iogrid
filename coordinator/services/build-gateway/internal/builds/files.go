@@ -1,0 +1,432 @@
+package builds
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"log/slog"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
+)
+
+// The files of a build: the source that the customer sends and the Mac fetches,
+// and the results the other way round (ADR 0003). They pass through as streams.
+
+var (
+	// ErrNoObjectStore: the service has no store, so it can take no files.
+	ErrNoObjectStore = errors.New("this installation has no object store configured, so it can neither take a source nor return results")
+	// ErrNoSecretsKey: secrets could not be encrypted.
+	ErrNoSecretsKey = errors.New("this installation has no key to encrypt secrets with, so it refuses them")
+	// ErrBusy: too many uploads at once.
+	ErrBusy = errors.New("too many files are being transferred at the moment, try again shortly")
+	// ErrTooLarge: a file is above its limit.
+	ErrTooLarge = errors.New("the file is too large")
+	// ErrChecksum: what arrived is not what was sent.
+	ErrChecksum = errors.New("the file does not match its checksum in X-Iogrid-Sha256")
+	// ErrBrokenOff: the sender went away, or stood still.
+	ErrBrokenOff = errors.New("the transfer broke off")
+	// ErrNoSuchFile: the build has no file of that name.
+	ErrNoSuchFile = errors.New("no such file")
+	// ErrOtherSource: the build has its source, and it is another one.
+	ErrOtherSource = errors.New("the build has another source already")
+)
+
+const (
+	// DefaultMaxSource and DefaultMaxResult limit one file.
+	DefaultMaxSource = 1 << 30
+	DefaultMaxResult = 2 << 30
+	// DefaultRetention is how long results and logs are kept.
+	DefaultRetention = 30 * 24 * time.Hour
+	// MaxResults is how many files a build may return.
+	MaxResults = 50
+
+	// sourceWait is how long a build waits for its source.
+	sourceWait = time.Hour
+	// transferLimit bounds one upload. It is shorter than sourceWait, so that a
+	// build does not expire while its source comes in.
+	transferLimit = 55 * time.Minute
+	// parallelUploads is how many sources, and how many results, one replica takes at
+	// a time. It bounds the memory: each upload holds a part of 8 MiB.
+	parallelUploads = 6
+)
+
+func objectPrefix(buildID string) string { return "builds/" + buildID + "/" }
+
+// checkedReader passes a file on while it checks size and checksum. It ends with
+// io.EOF only if both are right: any other error makes the store drop the upload.
+type checkedReader struct {
+	r     io.Reader
+	hash  hash.Hash
+	want  []byte
+	limit int64
+	n     int64
+	// end is what every Read returns from the first error on. The S3 client reads
+	// on after some errors.
+	end error
+}
+
+func (c *checkedReader) Read(p []byte) (int, error) {
+	if c.end != nil {
+		return 0, c.end
+	}
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	c.hash.Write(p[:n])
+	switch {
+	case c.n > c.limit:
+		c.end = ErrTooLarge
+	case errors.Is(err, io.EOF) && !bytes.Equal(c.hash.Sum(nil), c.want):
+		c.end = ErrChecksum
+	case errors.Is(err, io.EOF):
+		c.end = io.EOF
+		return n, io.EOF
+	case err != nil:
+		// Not err itself: a sender that goes away is an io.ErrUnexpectedEOF, which
+		// the S3 client takes for the regular end of a stream.
+		c.end = fmt.Errorf("%w: %s", ErrBrokenOff, err)
+	default:
+		return n, nil
+	}
+	return 0, c.end
+}
+
+// upload stores body under key, if it has the checksum sum (hex) and is not larger
+// than limit. It returns the size. slots is s.sources or s.results: customers who
+// send slowly must not keep the results of others waiting.
+func (s *Service) upload(ctx context.Context, slots chan struct{}, key, contentType, sum string, limit int64, body io.Reader) (int64, error) {
+	want, err := hex.DecodeString(sum)
+	if err != nil || len(want) != sha256.Size {
+		return 0, &ErrValidation{Field: "X-Iogrid-Sha256", Message: "must be the SHA-256 of the file in 64 hexadecimal digits"}
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	default:
+		return 0, ErrBusy
+	}
+	// If the sender goes away, the request's context ends, but the store has to be
+	// told to drop what it has got.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), transferLimit)
+	defer cancel()
+	r := &checkedReader{r: body, hash: sha256.New(), want: want, limit: limit}
+	err = s.storage.Put(ctx, key, contentType, r)
+	switch {
+	case r.end != nil && !errors.Is(r.end, io.EOF):
+		return 0, r.end
+	case err != nil:
+		return 0, err
+	case r.end == nil:
+		return 0, errors.New("the object store took only a part of the file")
+	}
+	return r.n, nil
+}
+
+// remove deletes an object that turned out not to be needed.
+func (s *Service) remove(ctx context.Context, key string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if err := s.storage.DeletePrefix(ctx, key); err != nil {
+		// Purge deletes everything of the build at the latest.
+		s.logger.Warn("object not deleted yet", slog.String("key", key), slog.String("error", err.Error()))
+	}
+}
+
+// PutSource takes the source of a build that waits for it, and queues the build.
+func (s *Service) PutSource(ctx context.Context, workspaceID, id, sum string, body io.Reader) (*Build, error) {
+	b, err := s.store.Get(ctx, workspaceID, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.storage == nil {
+		return nil, ErrNoObjectStore
+	}
+	if done, err := sourceTaken(b, sum); done {
+		return b, err
+	}
+	now := s.now()
+	if _, err := s.store.Update(ctx, id, func(curr *Build) error {
+		curr.SourceSeenAt = &now
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	key := objectPrefix(id) + "source/" + randomHexID() + ".tar.gz"
+	size, err := s.upload(ctx, s.sources, key, "application/gzip", sum, s.maxSource, body)
+	if err != nil {
+		return nil, err
+	}
+	// The source is here, so the build goes on even if the customer does not wait
+	// for the answer.
+	ctx = context.WithoutCancel(ctx)
+	var done bool
+	updated, err := s.store.Update(ctx, id, func(curr *Build) error {
+		var err error
+		if done, err = sourceTaken(curr, sum); done {
+			return err // sent twice at the same time, or ended meanwhile
+		}
+		now := s.now()
+		curr.SourceKey, curr.SourceSHA256, curr.SourceSize, curr.QueuedAt = key, sum, size, &now
+		curr.Status = StatusQueued
+		return nil
+	})
+	if err != nil || done {
+		s.remove(ctx, key)
+		return updated, err
+	}
+	s.fireWebhook(ctx, updated, "source received")
+	return s.dispatch(ctx, updated)
+}
+
+// sourceTaken reports whether b does not wait for a source any more. The error is
+// nil if it has the one with the checksum sum.
+func sourceTaken(b *Build, sum string) (bool, error) {
+	switch {
+	case b.Source != SourceUpload:
+		return true, ErrOtherSource
+	case b.SourceSHA256 != "" && b.SourceSHA256 != sum:
+		return true, ErrOtherSource
+	case b.Status == StatusAwaitingSource:
+		return false, nil
+	case b.SourceSHA256 == "":
+		return true, ErrInvalidTransition // it ended without one
+	}
+	return true, nil
+}
+
+// OpenSource returns the source for the Mac that has the build.
+func (s *Service) OpenSource(ctx context.Context, id string) (*Build, io.ReadSeekCloser, error) {
+	b, err := s.store.GetByIDInternal(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if b.Status.Terminal() {
+		return nil, nil, ErrInvalidTransition
+	}
+	if b.SourceKey == "" {
+		return nil, nil, ErrNoSuchFile
+	}
+	if s.storage == nil {
+		return nil, nil, ErrNoObjectStore
+	}
+	f, _, err := s.storage.Open(ctx, b.SourceKey)
+	return b, f, err
+}
+
+// resultName is a file name that is safe in a path, in a header and on any disk.
+var resultName = regexp.MustCompile(`^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}$`)
+
+// PutResult stores a file the build returns. A file of the same name is replaced.
+// round is how many Macs had disappeared with the build when this one got it.
+func (s *Service) PutResult(ctx context.Context, id, name, sum string, round int, body io.Reader) (*Artifact, error) {
+	if !resultName.MatchString(name) {
+		return nil, &ErrValidation{Field: "name", Message: "1 to 128 characters from A-Z a-z 0-9 . _ + -, not beginning with a dot"}
+	}
+	// Checked before the transfer, and again when it is over.
+	mayAdd := func(b *Build) error {
+		switch {
+		case b.Status.Terminal() || round < b.GivenBack:
+			return ErrInvalidTransition
+		case len(b.ArtifactPaths) == 0:
+			return &ErrValidation{Field: "artifact_paths", Message: "this build returns nothing"}
+		case len(b.Artifacts) >= MaxResults && !slices.ContainsFunc(b.Artifacts, func(a Artifact) bool { return a.Name == name }):
+			return &ErrValidation{Field: "artifact_paths", Message: fmt.Sprintf("a build returns at most %d files", MaxResults)}
+		}
+		return nil
+	}
+	b, err := s.store.GetByIDInternal(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := mayAdd(b); err != nil {
+		return nil, err
+	}
+	if s.storage == nil {
+		return nil, ErrNoObjectStore
+	}
+	contentType := "application/octet-stream"
+	if strings.HasSuffix(name, ".zip") {
+		contentType = "application/zip"
+	}
+	key := objectPrefix(id) + "results/" + randomHexID() + "/" + name
+	size, err := s.upload(ctx, s.results, key, contentType, sum, s.maxResult, body)
+	if err != nil {
+		return nil, err
+	}
+	ctx = context.WithoutCancel(ctx)
+	art := Artifact{Name: name, SizeBytes: size, Key: key, ContentType: contentType, SHA256: sum, UploadedAt: s.now(), Round: round}
+	var old []string
+	_, err = s.store.Update(ctx, id, func(curr *Build) error {
+		old = nil
+		if err := mayAdd(curr); err != nil {
+			return err
+		}
+		curr.Artifacts = slices.DeleteFunc(curr.Artifacts, func(a Artifact) bool {
+			drop := a.Name == name || a.Round < round
+			if drop {
+				old = append(old, a.Key)
+			}
+			return drop
+		})
+		curr.Artifacts = append(curr.Artifacts, art)
+		return nil
+	})
+	if err != nil {
+		s.remove(ctx, key)
+		return nil, err
+	}
+	for _, k := range old {
+		s.remove(ctx, k)
+	}
+	return &art, nil
+}
+
+// OpenResult returns a file for the customer.
+func (s *Service) OpenResult(ctx context.Context, workspaceID, id, name string) (*Artifact, io.ReadSeekCloser, error) {
+	b, err := s.store.Get(ctx, workspaceID, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	i := slices.IndexFunc(b.Artifacts, func(a Artifact) bool { return a.Name == name })
+	if i < 0 {
+		return nil, nil, ErrNoSuchFile
+	}
+	if s.storage == nil {
+		return nil, nil, ErrNoObjectStore
+	}
+	f, _, err := s.storage.Open(ctx, b.Artifacts[i].Key)
+	if errors.Is(err, s3artifact.ErrNotFound) {
+		err = ErrNoSuchFile // the bucket may have a rule of its own
+	}
+	return &b.Artifacts[i], f, err
+}
+
+// dropSource deletes the source of a build that has ended. ReapStale repeats it
+// until it succeeds.
+func (s *Service) dropSource(ctx context.Context, b *Build) {
+	err := ErrNoObjectStore
+	if s.storage != nil {
+		err = s.storage.DeletePrefix(ctx, objectPrefix(b.ID)+"source/")
+	}
+	if err == nil {
+		_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
+			curr.SourceKey = ""
+			return nil
+		})
+	}
+	if err != nil {
+		s.logger.Warn("source not deleted yet, will be tried again",
+			slog.String("build_id", b.ID), slog.String("error", err.Error()))
+	}
+}
+
+// Purge deletes results and logs that are older than the retention time.
+func (s *Service) Purge(ctx context.Context) error {
+	for {
+		expired, err := s.store.ListExpired(ctx, s.now().Add(-s.retention), 100)
+		if err != nil || len(expired) == 0 {
+			return err
+		}
+		for _, b := range expired {
+			if s.storage != nil {
+				err = s.storage.DeletePrefix(ctx, objectPrefix(b.ID))
+			} else if len(b.Artifacts) > 0 {
+				err = ErrNoObjectStore
+			}
+			if err == nil {
+				err = s.store.DeleteLogs(ctx, b.ID)
+			}
+			if err == nil {
+				_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
+					now := s.now()
+					curr.PurgedAt = &now
+					if len(curr.Artifacts) > 0 {
+						curr.Artifacts, curr.ResultsNote = nil, "the results were deleted after "+days(s.retention)
+					}
+					return nil
+				})
+			}
+			if err != nil {
+				return fmt.Errorf("purge build %s: %w", b.ID, err)
+			}
+		}
+	}
+}
+
+func days(d time.Duration) string {
+	return fmt.Sprintf("%d days", int(d.Hours()/24))
+}
+
+// JobDetails is what the Mac needs to know beyond what workloads-svc stores.
+type JobDetails struct {
+	Source        string            `json:"source"`
+	SourceSHA256  string            `json:"source_sha256,omitempty"`
+	SourceSize    int64             `json:"source_size_bytes,omitempty"`
+	Env           map[string]string `json:"env"`
+	Secrets       map[string]string `json:"secrets"`
+	ArtifactPaths []string          `json:"artifact_paths"`
+	TimeoutSecs   int               `json:"timeout_secs"`
+	XcodeVersion  string            `json:"xcode_version"`
+}
+
+// Job returns the details of a build for the Mac that is about to get it.
+// workloads-svc asks for them, and only for a Mac that may have them.
+func (s *Service) Job(ctx context.Context, id string) (*JobDetails, error) {
+	b, err := s.store.GetByIDInternal(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if b.Status.Terminal() {
+		return nil, ErrInvalidTransition
+	}
+	secrets, err := s.secrets(ctx, b)
+	if errors.Is(err, errSecretsUnreadable) {
+		s.logger.Error("build ended: its secrets cannot be decrypted; was the key changed?",
+			slog.String("build_id", id), slog.String("error", err.Error()))
+		updated, err := s.applyStatus(ctx, id, statusUpdate{
+			next: StatusFailed, exitCode: -1, abandoned: true, withdraw: true,
+			note: "the secrets of this build can no longer be read on our side; submit it again",
+		})
+		if err != nil {
+			return nil, err
+		}
+		s.withdraw(ctx, updated)
+		return nil, ErrInvalidTransition
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !b.Collected {
+		if _, err := s.store.Update(ctx, id, func(curr *Build) error {
+			curr.Collected = true
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	version, _, _ := xcode.Resolve(b.XcodeVersion)
+	job := &JobDetails{
+		Source: b.Source, SourceSHA256: b.SourceSHA256, SourceSize: b.SourceSize,
+		Env: map[string]string{}, Secrets: map[string]string{}, ArtifactPaths: append([]string{}, b.ArtifactPaths...),
+		TimeoutSecs: b.TimeoutSecs, XcodeVersion: version,
+	}
+	maps.Copy(job.Env, b.EnvVars)
+	maps.Copy(job.Secrets, secrets)
+	if b.SigningTeamID != "" {
+		job.Env["IOGRID_SIGNING_TEAM_ID"] = b.SigningTeamID
+	}
+	if job.TimeoutSecs == 0 { // submitted to a gateway from before ADR 0003
+		job.TimeoutSecs = DefaultTimeoutSecs
+	}
+	return job, nil
+}

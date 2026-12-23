@@ -3,6 +3,7 @@ package workloadclient
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -24,13 +25,19 @@ const (
 type fakeWorkloads struct {
 	workloadsv1connect.UnimplementedWorkloadSubmissionServiceHandler
 	submitted, cancelled string
+	labels               map[string]string // of the last submission
+	outdated             bool              // from before ADR 0003
 	started              time.Time
 	cancelErr            error
 }
 
 func (f *fakeWorkloads) SubmitWorkload(_ context.Context, r *connect.Request[workloadsv1.SubmitWorkloadRequest]) (*connect.Response[workloadsv1.SubmitWorkloadResponse], error) {
-	f.submitted = r.Msg.GetWorkload().GetId().GetValue()
-	return connect.NewResponse(&workloadsv1.SubmitWorkloadResponse{Workload: r.Msg.GetWorkload()}), nil
+	w := r.Msg.GetWorkload()
+	f.submitted, f.labels = w.GetId().GetValue(), maps.Clone(w.GetLabels())
+	if !f.outdated {
+		w.Labels["understands_protocol"] = "2"
+	}
+	return connect.NewResponse(&workloadsv1.SubmitWorkloadResponse{Workload: w}), nil
 }
 
 func (f *fakeWorkloads) CancelWorkload(_ context.Context, r *connect.Request[workloadsv1.CancelWorkloadRequest]) (*connect.Response[workloadsv1.CancelWorkloadResponse], error) {
@@ -45,7 +52,8 @@ func (f *fakeWorkloads) GetWorkload(_ context.Context, r *connect.Request[worklo
 	return connect.NewResponse(&workloadsv1.GetWorkloadResponse{
 		Workload: &workloadsv1.Workload{
 			Id: &commonv1.UUID{Value: testWorkloadID}, Status: "failed", StartedAt: timestamppb.New(f.started),
-			Labels: map[string]string{"dispatched_provider_id": "mac-1", "result_note": "why", "result_abandoned": "true"},
+			Labels: map[string]string{"dispatched_provider_id": "mac-1", "result_note": "why", "result_abandoned": "true",
+				"queue_position": "3", "waiting_reason": "busy", "given_back": "1"},
 		},
 		Result: &workloadsv1.WorkloadResult{ExitCode: -1},
 	}), nil
@@ -65,6 +73,14 @@ func TestConnectClient_AddressesTheBuildsWorkload(t *testing.T) {
 	if err != nil || f.submitted != testWorkloadID || resp.AttemptID != testWorkloadID {
 		t.Fatalf("Submit: id %q, attempt %q, err %v", f.submitted, resp.AttemptID, err)
 	}
+	if !resp.Understood || len(f.labels) != 1 || f.labels["build_id"] != testBuildID {
+		t.Fatalf("Submit of a plain build: %+v, labels %v", resp, f.labels)
+	}
+	f.outdated = true
+	resp, err = c.Submit(ctx, SubmitRequest{BuildID: testBuildID, BuildCommand: "make", Upload: true, NeedsTrustedMac: true, NeedsProtocol2: true})
+	if err != nil || resp.Understood || f.labels["source"] != "upload" || f.labels["needs_trusted_mac"] != "true" || f.labels["min_protocol"] != "2" {
+		t.Fatalf("Submit of private code: %+v, %v, labels %v", resp, err, f.labels)
+	}
 	if err := c.Cancel(ctx, testBuildID, "why"); err != nil || f.cancelled != testWorkloadID {
 		t.Fatalf("Cancel: id %q, err %v", f.cancelled, err)
 	}
@@ -77,7 +93,8 @@ func TestConnectClient_AddressesTheBuildsWorkload(t *testing.T) {
 		t.Fatalf("Cancel of an unknown build: %v, must not read as done", err)
 	}
 	st, err := c.Lookup(ctx, testBuildID)
-	want := State{Status: "failed", ProviderID: "mac-1", Note: "why", ExitCode: -1, StartedAt: f.started, Abandoned: true}
+	want := State{Status: "failed", ProviderID: "mac-1", Note: "why", ExitCode: -1, StartedAt: f.started, Abandoned: true,
+		QueuePosition: 3, WaitingReason: "busy", GivenBack: 1}
 	if err != nil || st != want {
 		t.Fatalf("Lookup = %+v, %v; want %+v", st, err, want)
 	}

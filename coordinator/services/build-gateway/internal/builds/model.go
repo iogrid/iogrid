@@ -19,14 +19,16 @@ import (
 type Status string
 
 const (
-	StatusQueued     Status = "queued"
-	StatusDispatched Status = "dispatched"
-	StatusRunning    Status = "running"
-	StatusSucceeded  Status = "succeeded"
-	StatusFailed     Status = "failed"
-	StatusTimedOut   Status = "timed_out"
-	StatusCancelled  Status = "cancelled"
-	StatusRejected   Status = "rejected"
+	// StatusAwaitingSource: the customer still has to send the source.
+	StatusAwaitingSource Status = "awaiting_source"
+	StatusQueued         Status = "queued"
+	StatusDispatched     Status = "dispatched"
+	StatusRunning        Status = "running"
+	StatusSucceeded      Status = "succeeded"
+	StatusFailed         Status = "failed"
+	StatusTimedOut       Status = "timed_out"
+	StatusCancelled      Status = "cancelled"
+	StatusRejected       Status = "rejected"
 )
 
 // Terminal reports whether the status is final (the gateway will stop
@@ -44,7 +46,7 @@ func (s Status) Terminal() bool {
 // Valid reports whether s is a known status value.
 func (s Status) Valid() bool {
 	switch s {
-	case StatusQueued, StatusDispatched, StatusRunning,
+	case StatusAwaitingSource, StatusQueued, StatusDispatched, StatusRunning,
 		StatusSucceeded, StatusFailed, StatusTimedOut,
 		StatusCancelled, StatusRejected:
 		return true
@@ -132,25 +134,27 @@ func AllowStatusUpdate(cur, next Status, note string) (allowed, downgrade bool) 
 	return AllowedTransition(cur, next), false
 }
 
-// Artifact describes a single file produced by a successful build.
+// Artifact is one file a build returned.
 type Artifact struct {
-	// Name is the basename the provider chose for the artifact (e.g.
-	// "MyApp.ipa"). Customer-supplied download paths reference this.
-	Name string `json:"name"`
-	// SizeBytes is the on-S3 object length. 0 if not yet known.
-	SizeBytes int64 `json:"size_bytes"`
-	// S3Key is the canonical object key inside the workspace bucket.
-	// Never exposed to the customer; used internally to mint pre-signed
-	// download URLs.
-	S3Key string `json:"-"`
-	// ContentType is the MIME type the provider claimed when uploading.
+	// Name is the last part of the download path.
+	Name      string `json:"name"`
+	SizeBytes int64  `json:"size_bytes"`
+	// Key is the object in the store. Never shown to the customer.
+	Key         string `json:"-"`
 	ContentType string `json:"content_type,omitempty"`
-	// SHA256 is the hex-encoded digest the provider attached so the
-	// customer can verify the download.
-	SHA256 string `json:"sha256,omitempty"`
-	// UploadedAt is when the artifact was registered with the gateway.
+	// SHA256 is hex. The gateway has compared it with the bytes it stored.
+	SHA256     string    `json:"sha256"`
 	UploadedAt time.Time `json:"uploaded_at"`
+	// Round is the value of GivenBack for the Mac that made the file. Files of a
+	// Mac that lost the build are not results.
+	Round int `json:"-"`
 }
+
+// Where the code of a build comes from (ADR 0003).
+const (
+	SourceGit    = "git"
+	SourceUpload = "upload"
+)
 
 // Webhook is a per-build delivery target customers register at submission
 // time. Triggered on every status transition.
@@ -174,8 +178,8 @@ type Build struct {
 	// (iogrid/iogrid#718); empty until then, which makes settlement a
 	// no-op rather than an error.
 	CustomerWallet string            `json:"customer_wallet,omitempty"`
-	GitURL         string            `json:"git_url"`
-	GitRef         string            `json:"git_ref"`
+	GitURL         string            `json:"git_url,omitempty"`
+	GitRef         string            `json:"git_ref,omitempty"`
 	XcodeVersion   string            `json:"xcode_version"`
 	BuildCommand   string            `json:"build_command"`
 	SigningTeamID  string            `json:"signing_team_id,omitempty"`
@@ -183,16 +187,14 @@ type Build struct {
 	Status         Status            `json:"status"`
 	StatusNote     string            `json:"status_note,omitempty"`
 	ExitCode       int32             `json:"exit_code"`
-	ArtifactBucket string            `json:"-"`
-	ArtifactPrefix string            `json:"-"`
-	Artifacts      []Artifact        `json:"artifacts,omitempty"`
 	Webhook        *Webhook          `json:"webhook,omitempty"`
 	SubmittedAt    time.Time         `json:"submitted_at"`
 	StartedAt      *time.Time        `json:"started_at,omitempty"`
 	FinishedAt     *time.Time        `json:"finished_at,omitempty"`
+	// Job is what ADR 0003 added to a build.
+	Job
 	// ProviderAttemptID is the attempt_id workloads-svc gave us when we
-	// dispatched. Embedded so /artifacts uploads can be tied back to the
-	// originating run.
+	// dispatched. billing-svc keeps one settlement per build and attempt id.
 	ProviderAttemptID string `json:"-"`
 	// ProviderID is the daemon that ran the build, learned from the
 	// workloads-svc status callback. Needed to attribute the build's metered
@@ -210,6 +212,55 @@ type Build struct {
 	// build the gateway ended on its own. Until then a provider could get it.
 	WithdrawDue bool `json:"-"`
 }
+
+// Job is the part of a build that the release before ADR 0003 does not know. The
+// store keeps it apart from the rest, because a pod of that release writes the
+// rest back without the fields it does not know.
+type Job struct {
+	Source string `json:"source"`
+	// SourceKey is the uploaded source in the store. Empty for a clone, before the
+	// upload, and once the object is deleted after the end of the build.
+	SourceKey    string `json:"-"`
+	SourceSHA256 string `json:"source_sha256,omitempty"`
+	SourceSize   int64  `json:"source_size_bytes,omitempty"`
+	// SourceSeenAt is when the customer last began to send the source.
+	SourceSeenAt *time.Time `json:"-"`
+	// QueuedAt is when the build could first be dispatched: at its submission, or
+	// when the source had arrived.
+	QueuedAt *time.Time `json:"-"`
+	// TimeoutSecs limits the build command.
+	TimeoutSecs int `json:"timeout_secs"`
+	// ArtifactPaths are the patterns of what the build returns; nil for nothing.
+	ArtifactPaths []string `json:"artifact_paths"`
+	// ImplicitPaths: the customer did not ask for results. They get the usual ones
+	// from a Mac that can return them, and the build may run on any other as well.
+	ImplicitPaths bool `json:"-"`
+	// ResultsNote says why nothing comes back.
+	ResultsNote string     `json:"results_note,omitempty"`
+	Artifacts   []Artifact `json:"artifacts,omitempty"`
+	// HasSecrets stays set when the secrets themselves are gone.
+	HasSecrets bool `json:"-"`
+	// SealedSecrets is only read by Store.Create. A build that comes from a store
+	// never has it: Store.Secrets does.
+	SealedSecrets []byte `json:"-"`
+	// Collected: a Mac that speaks protocol 2 has fetched the details of the build.
+	Collected bool `json:"-"`
+	// GivenBack counts the Macs that disappeared with the build.
+	GivenBack int `json:"-"`
+	// PurgedAt is when results and log were deleted.
+	PurgedAt *time.Time `json:"-"`
+}
+
+// NeedsProtocol2 reports whether a Mac with a program from before ADR 0003 would
+// build something else than the customer asked for.
+func (b *Build) NeedsProtocol2() bool {
+	return b.NeedsTrustedMac() || len(b.EnvVars) > 0 || b.SigningTeamID != "" ||
+		b.TimeoutSecs != 0 && b.TimeoutSecs != DefaultTimeoutSecs ||
+		len(b.ArtifactPaths) > 0 && !b.ImplicitPaths
+}
+
+// NeedsTrustedMac: private code and secrets go to trusted Macs only.
+func (b *Build) NeedsTrustedMac() bool { return b.Source == SourceUpload || b.HasSecrets }
 
 // BillableMinutes is the wall-clock duration the build occupied a provider,
 // rounded up to the nearest whole minute. Used by the metering hook.

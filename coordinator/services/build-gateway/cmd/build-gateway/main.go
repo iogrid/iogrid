@@ -34,10 +34,20 @@
 //	                                first key. One per line / ';'-separated;
 //	                                each entry is key=workspace:user:plan
 //	                                (user/plan optional). #806.
-//	BUILD_GATEWAY_S3_ENDPOINT       synthetic S3 endpoint used in
-//	                                pre-signed URL output (the real S3
-//	                                client is plugged in once Hetzner
-//	                                credentials are wired).
+//	BUILD_GATEWAY_S3_ENDPOINT, _REGION, _BUCKET, _PATH_STYLE (default true),
+//	_ACCESS_KEY_ID, _SECRET_ACCESS_KEY, _CA_FILE
+//	                                the object store for sources and results.
+//	                                Without it builds that need one are refused.
+//	OBJECT_STORAGE_BINDING_DIR      the same as a folder with the files of the
+//	                                platform's object-storage contract v1
+//	                                (coordinator/shared/settings).
+//	BUILD_GATEWAY_SECRETS_KEY       at least 32 random characters, to encrypt
+//	                                customers' secrets with. Without it builds
+//	                                with secrets are refused.
+//	BUILD_GATEWAY_MAX_SOURCE_MB     limit of an uploaded source, default 1024.
+//	BUILD_GATEWAY_MAX_RESULT_MB     limit of one result, default 2048.
+//	BUILD_GATEWAY_RETENTION_DAYS    how long results and logs are kept,
+//	                                default 30.
 //	WORKLOADS_SVC_URL               when set, the gateway dispatches builds
 //	                                to workloads-svc over Connect-Go (the
 //	                                REAL provider path) instead of the
@@ -64,7 +74,6 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/gridsettle"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/providerwallet"
-	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/webhook"
@@ -107,9 +116,8 @@ func main() {
 	hr := health.New()
 	hr.MarkReady()
 
-	// Wire dependencies. Every concrete impl here is the development
-	// default; production overrides land via env-driven config (S3
-	// credentials, billing-svc Connect-Go client, NATS publisher).
+	// Wire dependencies. The defaults are for development; production sets
+	// the environment variables above.
 
 	// Store: Postgres when DATABASE_URL is set (builds survive pod
 	// restarts), otherwise the in-memory default for unit tests / local dev.
@@ -119,8 +127,6 @@ func main() {
 	// WORKLOADS_SVC_URL is set, otherwise the in-memory test dispatcher.
 	disp := buildDispatcher(logger)
 
-	storage := s3artifact.NewInMemory(nil, os.Getenv("BUILD_GATEWAY_S3_ENDPOINT"))
-	hub := builds.NewLogHub(2048)
 	webhookDisp := webhook.NewAsyncDispatcher(ctx, logger, 4, 256)
 
 	// $GRID build settlement (#700/#712): POST /v1/grid/build-end to
@@ -158,13 +164,16 @@ func main() {
 	svc := builds.NewService(builds.Options{
 		Store:           st,
 		Dispatcher:      disp,
-		Storage:         storage,
+		Storage:         buildStorage(ctx, logger),
+		Sealer:          buildSealer(logger),
+		MaxSource:       numberEnv(logger, "BUILD_GATEWAY_MAX_SOURCE_MB") << 20,
+		MaxResult:       numberEnv(logger, "BUILD_GATEWAY_MAX_RESULT_MB") << 20,
+		Retention:       time.Duration(numberEnv(logger, "BUILD_GATEWAY_RETENTION_DAYS")) * 24 * time.Hour,
 		Webhooks:        webhookDisp,
 		GridSettle:      gridSettler,
 		Wallets:         walletResolver,
 		ProviderWallets: providerWalletResolver,
 		Metering:        buildMeteringEmitter(logger),
-		Logs:            hub,
 		Logger:          logger,
 	})
 
@@ -175,6 +184,7 @@ func main() {
 	// BUILD_GATEWAY_REAP_INTERVAL=0; the TTL is
 	// builds.DefaultStaleTTL (60m) unless BUILD_GATEWAY_STALE_TTL overrides it.
 	startReaper(ctx, svc, logger)
+	startPurge(ctx, svc, logger)
 
 	validator := buildValidator(logger)
 
@@ -190,6 +200,9 @@ func main() {
 		Logger:      logger,
 		Health:      hr,
 		Mount:       mount,
+		// Files and the live log take longer than the limits for a plain request;
+		// internal/server sets its own.
+		LongLivedStreams: true,
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)

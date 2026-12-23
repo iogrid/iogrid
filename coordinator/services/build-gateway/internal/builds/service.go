@@ -17,9 +17,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/url"
+	"path"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,12 +43,23 @@ type Store interface {
 	Update(ctx context.Context, id string, mutator func(*Build) error) (*Build, error)
 	List(ctx context.Context, workspaceID string, status Status, limit int) ([]*Build, error)
 	// ListOpen returns every build (across all workspaces) that is not finished
-	// with: its status is not terminal — i.e. still queued/dispatched/running —
-	// or it has ended and still has SettleDue or WithdrawDue set (#843). The
-	// stale-build reaper (#811) consults this to find rows stuck past their TTL
-	// with no daemon heartbeat so it can fail them rather than leak the slot
-	// forever.
+	// with: its status is not terminal, or it has ended and still has SettleDue
+	// or WithdrawDue (#843) or a SourceKey set. The stale-build reaper (#811)
+	// consults this to find rows stuck past their TTL with no daemon heartbeat so
+	// it can fail them rather than leak the slot forever.
 	ListOpen(ctx context.Context) ([]*Build, error)
+	// ListExpired returns up to limit builds that ended before the given time and
+	// have no PurgedAt.
+	ListExpired(ctx context.Context, before time.Time, limit int) ([]*Build, error)
+	// Secrets returns the SealedSecrets that Create got, nil if there are none (any
+	// more). Update deletes them in the step in which a build becomes terminal.
+	Secrets(ctx context.Context, id string) ([]byte, error)
+	// AppendLogs adds lines to the log of a build, numbers them, and returns the
+	// number of the last one.
+	AppendLogs(ctx context.Context, id string, lines []LogLine) (uint64, error)
+	// Logs returns up to limit lines that come after the line with number after.
+	Logs(ctx context.Context, id string, after uint64, limit int) ([]LogLine, error)
+	DeleteLogs(ctx context.Context, id string) error
 }
 
 // ListFilter is the public, handler-facing list filter. The Service
@@ -75,12 +88,21 @@ func (e *ErrValidation) Error() string {
 
 // SubmitRequest is the customer-supplied submission payload, post-decode.
 type SubmitRequest struct {
+	// Source is SourceGit (also if empty) or SourceUpload.
+	Source        string
 	GitURL        string
 	GitRef        string
 	XcodeVersion  string
 	BuildCommand  string
 	SigningTeamID string
 	EnvVars       map[string]string
+	// Secrets are given to the Mac and to nobody else.
+	Secrets map[string]string
+	// ArtifactPaths are the patterns of the results. nil means that the customer
+	// said nothing about them, an empty list that they want none.
+	ArtifactPaths []string
+	// TimeoutSecs limits the build command; 0 for DefaultTimeoutSecs.
+	TimeoutSecs int
 	// WebhookURL and WebhookSecret are optional; if either is set the
 	// other must also be set (we'll refuse partial config).
 	WebhookURL    string
@@ -99,38 +121,45 @@ type Service struct {
 	// providerWallets resolves a build's provider_id to the provider owner's
 	// $GRID payout wallet so settlement pays the provider on-chain (#748).
 	providerWallets gridsettle.ProviderWalletResolver
-	logs            *LogHub
+	sealer          *Sealer
 	logger          *slog.Logger
 	now             func() time.Time
 	// idGen produces a new opaque build id. Defaults to a 16-byte random
 	// hex string; overridden in tests for deterministic ids.
-	idGen func() string
-	// presignTTL is how long pre-signed artifact GET URLs live.
-	presignTTL time.Duration
+	idGen                func() string
+	maxSource, maxResult int64
+	retention            time.Duration
+	// sources and results hold one entry for each upload under way.
+	sources, results chan struct{}
 }
 
 // Options bundles dependencies for NewService.
 type Options struct {
-	Store           Store
-	Dispatcher      workloadclient.Dispatcher
+	Store      Store
+	Dispatcher workloadclient.Dispatcher
+	// Storage may be nil: then builds that need one are refused.
 	Storage         s3artifact.Storage
 	Webhooks        webhook.Dispatcher
 	Metering        metering.Emitter
 	GridSettle      gridsettle.Settler
 	Wallets         gridsettle.WalletResolver
 	ProviderWallets gridsettle.ProviderWalletResolver
-	Logs            *LogHub
-	Logger          *slog.Logger
-	Now             func() time.Time
-	IDGen           func() string
-	PresignTTL      time.Duration
+	// Sealer may be nil: then builds with secrets are refused.
+	Sealer *Sealer
+	Logger *slog.Logger
+	Now    func() time.Time
+	IDGen  func() string
+	// The limits of one file, and how long results and logs are kept. 0 means the
+	// default.
+	MaxSource, MaxResult int64
+	Retention            time.Duration
 }
 
-// NewService builds a Service. All required dependencies (store, dispatcher,
-// storage) MUST be non-nil — NewService panics otherwise to fail fast.
+// NewService builds a Service. Store and dispatcher MUST be non-nil — NewService
+// panics otherwise to fail fast.
 func NewService(opts Options) *Service {
-	if opts.Store == nil || opts.Dispatcher == nil || opts.Storage == nil {
-		panic("builds.NewService: store, dispatcher, and storage are required")
+	if opts.Store == nil || opts.Dispatcher == nil {
+		panic("builds.NewService: store and dispatcher are required")
 	}
 	if opts.Webhooks == nil {
 		opts.Webhooks = webhook.Noop{}
@@ -147,9 +176,6 @@ func NewService(opts Options) *Service {
 	if opts.ProviderWallets == nil {
 		opts.ProviderWallets = gridsettle.NoopProviderWalletResolver{}
 	}
-	if opts.Logs == nil {
-		opts.Logs = NewLogHub(0)
-	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
@@ -159,8 +185,14 @@ func NewService(opts Options) *Service {
 	if opts.IDGen == nil {
 		opts.IDGen = randomHexID
 	}
-	if opts.PresignTTL <= 0 {
-		opts.PresignTTL = 15 * time.Minute
+	if opts.MaxSource <= 0 {
+		opts.MaxSource = DefaultMaxSource
+	}
+	if opts.MaxResult <= 0 {
+		opts.MaxResult = DefaultMaxResult
+	}
+	if opts.Retention <= 0 {
+		opts.Retention = DefaultRetention
 	}
 	return &Service{
 		store:           opts.Store,
@@ -171,11 +203,15 @@ func NewService(opts Options) *Service {
 		gridSettle:      opts.GridSettle,
 		wallets:         opts.Wallets,
 		providerWallets: opts.ProviderWallets,
-		logs:            opts.Logs,
+		sealer:          opts.Sealer,
 		logger:          opts.Logger,
 		now:             opts.Now,
 		idGen:           opts.IDGen,
-		presignTTL:      opts.PresignTTL,
+		maxSource:       opts.MaxSource,
+		maxResult:       opts.MaxResult,
+		retention:       opts.Retention,
+		sources:         make(chan struct{}, parallelUploads),
+		results:         make(chan struct{}, parallelUploads),
 	}
 }
 
@@ -183,46 +219,53 @@ func NewService(opts Options) *Service {
 // take: record that, and withdraw it. ReapStale repeats the withdrawal.
 const rejectTimeout = 10 * time.Second
 
-// Submit validates the request, creates a Build, dispatches to workloads-svc,
-// and returns the persisted Build with status set to queued (or dispatched
-// once the synchronous Submit call returns).
+// Submit validates the request and creates a Build. One that needs no source from
+// the customer goes to workloads-svc at once.
 func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, req SubmitRequest) (*Build, error) {
-	if err := validateSubmit(req); err != nil {
+	if err := validateSubmit(&req); err != nil {
 		return nil, err
 	}
 	if workspaceID == "" {
 		return nil, &ErrValidation{Field: "workspace_id", Message: "missing workspace context"}
 	}
-
-	tartImage, _ := xcode.TartImage(req.XcodeVersion)
-	if tartImage == "" {
-		// Caller passed an empty version — apply the default.
-		req.XcodeVersion = xcode.DefaultVersion
-		tartImage, _ = xcode.TartImage(req.XcodeVersion)
-	}
-
-	bucket, err := s.storage.EnsureWorkspaceBucket(ctx, workspaceID)
-	if err != nil {
-		return nil, fmt.Errorf("ensure bucket: %w", err)
-	}
-	id := s.idGen()
-	artifactBucket, artifactPrefix := s.storage.ArtifactPrefixFor(workspaceID, id)
-	_ = bucket // reserved for future per-workspace overrides
-
+	version, _, _ := xcode.Resolve(req.XcodeVersion)
+	now := s.now()
 	b := &Build{
-		ID:                id,
+		ID:                s.idGen(),
 		WorkspaceID:       workspaceID,
 		SubmittedByUserID: userID,
 		GitURL:            req.GitURL,
 		GitRef:            req.GitRef,
-		XcodeVersion:      req.XcodeVersion,
+		XcodeVersion:      version,
 		BuildCommand:      req.BuildCommand,
 		SigningTeamID:     req.SigningTeamID,
 		EnvVars:           req.EnvVars,
 		Status:            StatusQueued,
-		ArtifactBucket:    artifactBucket,
-		ArtifactPrefix:    artifactPrefix,
-		SubmittedAt:       s.now(),
+		SubmittedAt:       now,
+		Job:               Job{Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, ArtifactPaths: req.ArtifactPaths},
+	}
+	if req.ArtifactPaths == nil {
+		if s.storage != nil {
+			b.ArtifactPaths, b.ImplicitPaths = defaultArtifactPaths, true
+		} else {
+			b.ResultsNote = ErrNoObjectStore.Error()
+		}
+	}
+	if b.Source == SourceUpload {
+		b.Status, b.QueuedAt = StatusAwaitingSource, nil
+	}
+	if s.storage == nil && (b.Source == SourceUpload || len(b.ArtifactPaths) > 0) {
+		return nil, ErrNoObjectStore
+	}
+	if len(req.Secrets) > 0 {
+		if s.sealer == nil {
+			return nil, ErrNoSecretsKey
+		}
+		sealed, err := s.sealer.seal(b.ID, req.Secrets)
+		if err != nil {
+			return nil, err
+		}
+		b.HasSecrets, b.SealedSecrets = true, sealed
 	}
 	if req.WebhookURL != "" {
 		b.Webhook = &Webhook{URL: req.WebhookURL, Secret: req.WebhookSecret}
@@ -233,7 +276,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 	if s.wallets != nil && userID != "" {
 		if wallet, werr := s.wallets.ResolveWallet(ctx, userID); werr != nil {
 			s.logger.Warn("wallet resolve failed; build will not settle",
-				slog.String("build_id", id), slog.String("error", werr.Error()))
+				slog.String("build_id", b.ID), slog.String("error", werr.Error()))
 		} else {
 			b.CustomerWallet = wallet
 		}
@@ -241,77 +284,78 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 	if err := s.store.Create(ctx, b); err != nil {
 		return nil, err
 	}
-
-	// Submission to workloads-svc — failure here transitions the build
-	// straight to rejected so the customer learns about it on the next
-	// GET. We deliberately return success to the caller (the build was
-	// persisted) and surface the rejection in the status field. This
-	// also matches the proxy-gateway pattern: 202-on-record, then status
-	// reveals dispatch outcome.
-	resp, err := s.dispatcher.Submit(ctx, s.dispatchRequest(b, tartImage))
-	if err != nil {
-		s.logger.Warn("submit: dispatcher rejected",
-			slog.String("build_id", id),
-			slog.String("error", err.Error()),
-		)
-		// The error may also be that the customer's connection has ended. That
-		// ends ctx, but the build must end all the same: left queued, it would
-		// be submitted by the next reconcile, run and be charged (#843).
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rejectTimeout)
-		defer cancel()
-		updated, uerr := s.store.Update(ctx, id, func(curr *Build) error {
-			if curr.Status != StatusQueued {
-				return ErrInvalidTransition // it did arrive and is under way
-			}
-			curr.Status = StatusRejected
-			curr.StatusNote = "dispatcher rejected: " + err.Error()
-			now := s.now()
-			curr.FinishedAt = &now
-			// The error may hide a submission that did arrive (a timeout, a
-			// restarting workloads-svc): do not let a provider run it (#843).
-			curr.WithdrawDue = true
-			return nil
-		})
-		if errors.Is(uerr, ErrInvalidTransition) {
-			return s.store.GetByIDInternal(ctx, id)
-		}
-		if uerr != nil {
-			return nil, uerr // still queued: the next reconcile takes it on
-		}
-		s.withdraw(ctx, updated)
-		s.fireWebhook(ctx, updated, "")
-		return updated, nil
-	}
-
-	updated, err := s.markDispatched(ctx, id, resp.AttemptID)
-	if err != nil {
-		return nil, err
-	}
+	b.SealedSecrets = nil
 	_ = plan // plan-based webhook gating is enforced by the handler
-	return updated, nil
+	if b.Status == StatusAwaitingSource {
+		return b, nil
+	}
+	return s.dispatch(ctx, b)
 }
 
-// dispatchRequest is the workloads-svc submission for b. It is built from the
-// stored record, so a gateway that restarted can send it again.
-func (s *Service) dispatchRequest(b *Build, tartImage string) workloadclient.SubmitRequest {
-	sourceBucket, sourceKey := s.storage.SourcePrefixFor(b.WorkspaceID, b.ID)
-	return workloadclient.SubmitRequest{
+// errOldDispatcher: a workloads-svc from before ADR 0003 has taken the build and
+// would give it to any Mac.
+var errOldDispatcher = errors.New("the coordinator is being updated; submit the build again in a few minutes")
+
+// submit gives the build to workloads-svc. The request is made from the stored
+// record, so a gateway that restarted can send it again.
+func (s *Service) submit(ctx context.Context, b *Build) (workloadclient.SubmitResponse, error) {
+	_, tartImage, _ := xcode.Resolve(b.XcodeVersion)
+	resp, err := s.dispatcher.Submit(ctx, workloadclient.SubmitRequest{
 		BuildID:           b.ID,
 		WorkspaceID:       b.WorkspaceID,
 		SubmittedByUserID: b.SubmittedByUserID,
 		TartImage:         tartImage,
-		BuildCommands:     []string{b.BuildCommand},
-		// git-based dispatch (preferred — drives the daemon Tart driver).
-		GitURL:         b.GitURL,
-		GitRef:         b.GitRef,
-		BuildCommand:   b.BuildCommand,
-		SourceBucket:   sourceBucket,
-		SourceKey:      sourceKey,
-		ArtifactBucket: b.ArtifactBucket,
-		ArtifactPrefix: b.ArtifactPrefix,
-		EnvVars:        b.EnvVars,
-		SigningTeamID:  b.SigningTeamID,
+		GitURL:            b.GitURL,
+		GitRef:            b.GitRef,
+		BuildCommand:      b.BuildCommand,
+		Upload:            b.Source == SourceUpload,
+		NeedsTrustedMac:   b.NeedsTrustedMac(),
+		NeedsProtocol2:    b.NeedsProtocol2(),
+	})
+	if err == nil && b.NeedsProtocol2() && !resp.Understood {
+		err = errOldDispatcher
 	}
+	return resp, err
+}
+
+// dispatch submits a queued build to workloads-svc. A failure here transitions the
+// build straight to rejected so the customer learns about it on the next GET. We
+// deliberately return success to the caller (the build was persisted) and surface
+// the rejection in the status field. This also matches the proxy-gateway pattern:
+// 202-on-record, then status reveals dispatch outcome.
+func (s *Service) dispatch(ctx context.Context, b *Build) (*Build, error) {
+	resp, err := s.submit(ctx, b)
+	if err != nil {
+		return s.reject(ctx, b.ID, err)
+	}
+	return s.markDispatched(ctx, b.ID, resp.AttemptID)
+}
+
+// reject ends a queued build that workloads-svc did not take.
+func (s *Service) reject(ctx context.Context, id string, cause error) (*Build, error) {
+	s.logger.Warn("submit: dispatcher rejected",
+		slog.String("build_id", id),
+		slog.String("error", cause.Error()),
+	)
+	// The error may also be that the customer's connection has ended. That
+	// ends ctx, but the build must end all the same: left queued, it would
+	// be submitted by the next reconcile, run and be charged (#843).
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rejectTimeout)
+	defer cancel()
+	updated, err := s.applyStatus(ctx, id, statusUpdate{
+		next: StatusRejected, note: "dispatcher rejected: " + cause.Error(), onlyFrom: StatusQueued,
+		// The error may hide a submission that did arrive (a timeout, a
+		// restarting workloads-svc): do not let a provider run it (#843).
+		withdraw: true,
+	})
+	if errors.Is(err, ErrInvalidTransition) {
+		return s.store.GetByIDInternal(ctx, id) // it did arrive and is under way
+	}
+	if err != nil {
+		return nil, err // still queued: the next reconcile takes it on
+	}
+	s.withdraw(ctx, updated)
+	return updated, nil
 }
 
 // markDispatched records that workloads-svc has the build. Status updates from
@@ -370,6 +414,51 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]*Build, error) {
 	return s.store.List(ctx, f.WorkspaceID, f.Status, f.Limit)
 }
 
+// View is a build as the customer sees it.
+type View struct {
+	*Build
+	// QueuePosition is 1 for the build that is next.
+	QueuePosition int `json:"queue_position,omitempty"`
+	// WaitingReason says why the build does not run yet.
+	WaitingReason string `json:"waiting_reason,omitempty"`
+	// ExpiresAt is when results and log are deleted.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// viewTimeout bounds what an answer waits for workloads-svc.
+const viewTimeout = 5 * time.Second
+
+// Views adds what only workloads-svc knows: whether a build still waits, and why.
+// Without an answer from there a build is shown as it was last seen.
+func (s *Service) Views(ctx context.Context, bs ...*Build) []*View {
+	ctx, cancel := context.WithTimeout(ctx, viewTimeout)
+	defer cancel()
+	away := false
+	out := make([]*View, len(bs))
+	for i, b := range bs {
+		c := *b
+		v := &View{Build: &c}
+		out[i] = v
+		switch {
+		case b.Status == StatusAwaitingSource:
+			v.WaitingReason = "the source has not been sent yet"
+		case b.Status.Terminal():
+			if b.FinishedAt != nil && b.PurgedAt == nil {
+				t := b.FinishedAt.Add(s.retention)
+				v.ExpiresAt = &t
+			}
+		case !away:
+			st, err := s.dispatcher.Lookup(ctx, b.ID)
+			away = err != nil && !errors.Is(err, workloadclient.ErrUnknownBuild)
+			if err == nil && Status(st.Status) == StatusQueued {
+				c.Status, c.StartedAt = StatusQueued, nil
+				v.QueuePosition, v.WaitingReason = st.QueuePosition, st.WaitingReason
+			}
+		}
+	}
+	return out
+}
+
 // Cancel asks workloads-svc to stop the build and records the request.
 // The actual Cancelled transition arrives later via UpdateStatus from the
 // dispatcher stream; we set StatusNote here so the customer sees the
@@ -385,7 +474,7 @@ func (s *Service) Cancel(ctx context.Context, workspaceID, id, reason string) (*
 	}
 	err = s.dispatcher.Cancel(ctx, id, reason)
 	if errors.Is(err, workloadclient.ErrUnknownBuild) {
-		if b.Status == StatusQueued {
+		if b.Status == StatusQueued || b.Status == StatusAwaitingSource {
 			updated, err := s.applyStatus(ctx, id, statusUpdate{
 				next: StatusCancelled, note: "cancelled: " + reason, exitCode: -1, withdraw: true,
 			})
@@ -427,6 +516,8 @@ type statusUpdate struct {
 	// withdraw: the gateway ended the build on its own, so workloads-svc has to
 	// be told.
 	withdraw bool
+	// onlyFrom, if set, is the only status the update applies to.
+	onlyFrom Status
 }
 
 // paysProvider is the payout policy: whether a build that has just ended is
@@ -439,8 +530,12 @@ type statusUpdate struct {
 // whether, or for how long, it really ran. Before #843 the provider was paid for
 // the whole time until the reaping. To return to that, drop the condition on
 // abandoned here.
+//
+// A build that failed with exit code -1 is not paid for either: with that the Mac
+// says that it could not do its part (ADR 0003).
 func paysProvider(b *Build, abandoned bool) bool {
-	return !abandoned && b.StartedAt != nil
+	ourFault := b.Status == StatusFailed && b.ExitCode < 0
+	return !abandoned && !ourFault && b.StartedAt != nil
 }
 
 // UpdateStatus applies a provider-reported status transition. Called by the
@@ -453,29 +548,33 @@ func (s *Service) UpdateStatus(ctx context.Context, id string, next Status, note
 	if !next.Valid() {
 		return nil, &ErrValidation{Field: "status", Message: "unknown status " + string(next)}
 	}
-	u := statusUpdate{next: next, note: note, providerID: providerID, exitCode: exitCode}
-	if next.Terminal() && next != StatusRejected { // a rejected build never started
-		// The "running" report may have been lost in a restart. workloads-svc
-		// knows when the build started; without that it could not be billed. If it
-		// cannot be asked now, the build stays open: the outcome is stored there,
-		// and ReapStale reads it back together with the start (#843).
-		b, err := s.store.GetByIDInternal(ctx, id)
-		if err != nil {
-			return nil, err
+	b, err := s.store.GetByIDInternal(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	u := statusUpdate{next: next, note: s.maskNote(ctx, b, note), providerID: providerID, exitCode: exitCode}
+	// A rejected build never started. For the others workloads-svc knows when the
+	// Mac started, also if the "running" report was lost in a restart, and whether
+	// it is still the first Mac; without that the build could not be billed. If it
+	// cannot be asked now, the build stays open: the report is stored there, and
+	// ReapStale reads it back together with the start (#843).
+	if !b.Status.Terminal() && (next == StatusRunning || next.Terminal() && next != StatusRejected) {
+		st, err := s.dispatcher.Lookup(ctx, id)
+		if err != nil && !errors.Is(err, workloadclient.ErrUnknownBuild) {
+			return nil, fmt.Errorf("start time of the build: %w", err)
 		}
-		if !b.Status.Terminal() && b.StartedAt == nil {
-			st, err := s.dispatcher.Lookup(ctx, id)
-			if err != nil && !errors.Is(err, workloadclient.ErrUnknownBuild) {
-				return nil, fmt.Errorf("start time of the build: %w", err)
+		if st.GivenBack > b.GivenBack {
+			if _, err := s.takeBack(ctx, b, st.GivenBack); err != nil {
+				return nil, err
 			}
-			u.startedAt = st.StartedAt
 		}
+		u.startedAt = st.StartedAt
 	}
 	return s.applyStatus(ctx, id, u)
 }
 
 func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*Build, error) {
-	next, note := u.next, u.note
+	next, note := u.next, storable(u.note)
 	// dropped flags the #811 split-brain case: a stream-origin scheduler_paused
 	// rejection that arrived while the poll path already advanced this build to
 	// running/dispatched. We must NOT downgrade it to rejected, and we must NOT
@@ -490,6 +589,9 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		if curr.Status == next && next.Terminal() {
 			repeated = true
 			return nil
+		}
+		if u.onlyFrom != "" && curr.Status != u.onlyFrom {
+			return ErrInvalidTransition
 		}
 		allowed, downgrade := AllowStatusUpdate(curr.Status, next, note)
 		if downgrade {
@@ -526,6 +628,14 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		if u.withdraw {
 			curr.WithdrawDue = true
 		}
+		if next.Terminal() && len(curr.ArtifactPaths) > 0 && len(curr.Artifacts) == 0 {
+			switch {
+			case curr.ImplicitPaths && !curr.Collected:
+				curr.ResultsNote = "the program on the Mac is too old to return files"
+			case next == StatusSucceeded:
+				curr.ResultsNote = "the build left no file that matches artifact_paths"
+			}
+		}
 		if next.Terminal() && paysProvider(curr, u.abandoned) {
 			due := now.Add(settleRetry)
 			curr.SettleDue = &due
@@ -558,19 +668,12 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 	}
 	s.fireWebhook(ctx, updated, note)
 	if next.Terminal() {
+		if updated.SourceKey != "" {
+			s.dropSource(ctx, updated)
+		}
 		if updated.SettleDue != nil {
 			s.settle(ctx, updated)
 		}
-		// Keep log buffer alive briefly so late tails can still read.
-		// Production has a reaper goroutine; tests use Drop() directly.
-		go func(id string) {
-			t := time.NewTimer(30 * time.Second)
-			defer t.Stop()
-			<-t.C
-			if hub := s.logs; hub != nil {
-				hub.Drop(id)
-			}
-		}(id)
 	}
 	return updated, nil
 }
@@ -584,9 +687,13 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 const DefaultStaleTTL = 60 * time.Minute
 
 // trackedTTLFactor stretches the TTL for builds workloads-svc does have on
-// record, or while it cannot be asked. It ends its builds itself (30m to place
-// one plus 75m to run it), so this only catches it failing to.
-const trackedTTLFactor = 3
+// record, or while it cannot be asked. It ends its builds itself (8h after a Mac
+// got them), so this only catches it failing to.
+const trackedTTLFactor = 10
+
+// queueLimit is the same for a build that waits in the queue of workloads-svc,
+// which ends it itself after 24h, or after 8h more if a Mac had it before.
+const queueLimit = 36 * time.Hour
 
 // resubmitAfter is how old a build must be, still queued here, before it is
 // submitted again: by then the Submit call that created it is gone.
@@ -606,7 +713,8 @@ const settleRetry = time.Minute
 //
 //   - it has a final outcome (or the build is running): record that, with its
 //     own timestamps;
-//   - it still works on the build: leave it alone;
+//   - it still works on the build, or has it in its queue: leave it alone;
+//   - the Mac disappeared and it gave the build back: start anew (takeBack);
 //   - the build is still queued here (the gateway stopped before it had
 //     dispatched it, or before it had noted that it did): submit it again,
 //     which changes nothing if workloads-svc has it already;
@@ -635,6 +743,10 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 			ended = append(ended, b)
 			continue
 		}
+		if b.Status == StatusAwaitingSource {
+			s.expireSource(ctx, b)
+			continue
+		}
 		var st workloadclient.State
 		err := lookupErr // once workloads-svc is down, don't wait for it per build
 		if err == nil {
@@ -643,6 +755,9 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 		// last-progress marker: a running build is timed from when it started;
 		// a build that never started is timed from submission.
 		last := b.SubmittedAt
+		if b.QueuedAt != nil {
+			last = *b.QueuedAt
+		}
 		if b.StartedAt != nil {
 			last = *b.StartedAt
 		}
@@ -653,6 +768,9 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 				continue
 			}
 			limit = ttl * trackedTTLFactor
+			if st := Status(st.Status); st == StatusQueued || st == StatusDispatched {
+				limit = queueLimit
+			}
 		case errors.Is(err, workloadclient.ErrUnknownBuild):
 		default:
 			if lookupErr == nil {
@@ -660,6 +778,9 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 			}
 			lookupErr = err
 			limit = ttl * trackedTTLFactor
+			if b.StartedAt == nil {
+				limit = queueLimit
+			}
 		}
 		if now.Sub(last) < limit {
 			if b.Status == StatusQueued && now.Sub(last) >= resubmitAfter && lookupErr == nil {
@@ -691,9 +812,27 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 	return reaped, nil
 }
 
+// expireSource ends a build whose source did not come.
+func (s *Service) expireSource(ctx context.Context, b *Build) {
+	last := b.SubmittedAt
+	if b.SourceSeenAt != nil {
+		last = *b.SourceSeenAt
+	}
+	if s.now().Sub(last) < sourceWait {
+		return
+	}
+	if _, err := s.applyStatus(ctx, b.ID, statusUpdate{
+		next: StatusRejected, exitCode: -1, note: "the source did not arrive within an hour", onlyFrom: StatusAwaitingSource,
+	}); err != nil {
+		s.logger.Warn("reap: build without a source not ended",
+			slog.String("build_id", b.ID), slog.String("error", err.Error()))
+	}
+}
+
 // finishEnded repeats, for builds that have ended, the withdrawal from
-// workloads-svc and the settlement until they succeed. One that does not answer
-// must not hold up the next round of ReapStale, so there is a limit for all.
+// workloads-svc, the deletion of the source and the settlement until they succeed.
+// A service that does not answer must not hold up the next round of ReapStale, so
+// there is a limit for all.
 func (s *Service) finishEnded(ctx context.Context, ended []*Build, workloadsUp bool) {
 	ctx, cancel := context.WithTimeout(ctx, settleRetry)
 	defer cancel()
@@ -703,6 +842,9 @@ func (s *Service) finishEnded(ctx context.Context, ended []*Build, workloadsUp b
 		}
 		if b.WithdrawDue && workloadsUp {
 			s.withdraw(ctx, b)
+		}
+		if b.SourceKey != "" {
+			s.dropSource(ctx, b)
 		}
 		if b.SettleDue == nil {
 			continue
@@ -729,14 +871,47 @@ func (s *Service) finishEnded(ctx context.Context, ended []*Build, workloadsUp b
 
 var errNotDue = errors.New("builds: settlement not due")
 
+// takeBack records that workloads-svc took the build from a Mac that disappeared:
+// what that one did neither counts nor costs anything.
+func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build, error) {
+	updated, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		if curr.Status.Terminal() || curr.GivenBack >= givenBack {
+			return ErrInvalidTransition
+		}
+		curr.GivenBack = givenBack
+		curr.StartedAt, curr.ProviderID = nil, ""
+		curr.StatusNote = "the Mac that had the build disappeared, another one starts it anew"
+		if curr.Status == StatusRunning {
+			curr.Status = StatusDispatched
+		}
+		curr.Artifacts = slices.DeleteFunc(curr.Artifacts, func(a Artifact) bool { return a.Round < givenBack })
+		return nil
+	})
+	if errors.Is(err, ErrInvalidTransition) { // another replica was faster
+		return s.store.GetByIDInternal(ctx, b.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.remark(ctx, b.ID, updated.StatusNote)
+	return updated, nil
+}
+
 // adopt records the state workloads-svc has for b, if it is ahead of ours.
 func (s *Service) adopt(ctx context.Context, b *Build, st workloadclient.State) bool {
+	if st.GivenBack > b.GivenBack {
+		var err error
+		if b, err = s.takeBack(ctx, b, st.GivenBack); err != nil {
+			s.logger.Warn("reconcile: build not taken back", slog.String("error", err.Error()))
+			return true // nothing else about it is right before that
+		}
+	}
 	next := Status(st.Status)
 	if !next.Terminal() && (next != StatusRunning || b.Status == StatusRunning) {
 		return false
 	}
 	updated, err := s.applyStatus(ctx, b.ID, statusUpdate{
-		next: next, note: st.Note, providerID: st.ProviderID, exitCode: st.ExitCode,
+		next: next, note: s.maskNote(ctx, b, st.Note), providerID: st.ProviderID, exitCode: st.ExitCode,
 		startedAt: st.StartedAt, finishedAt: st.FinishedAt, abandoned: st.Abandoned,
 	})
 	if err != nil {
@@ -755,21 +930,16 @@ func (s *Service) resubmit(ctx context.Context, b *Build) {
 	if err != nil || b.Status != StatusQueued {
 		return
 	}
-	tartImage, _ := xcode.TartImage(b.XcodeVersion)
-	resp, err := s.dispatcher.Submit(ctx, s.dispatchRequest(b, tartImage))
+	resp, err := s.submit(ctx, b)
 	if err == nil {
 		_, err = s.markDispatched(ctx, b.ID, resp.AttemptID)
+	} else if errors.Is(err, errOldDispatcher) {
+		_, err = s.reject(ctx, b.ID, err)
 	}
 	if err != nil {
 		s.logger.Warn("reconcile: resubmit failed",
 			slog.String("build_id", b.ID), slog.String("error", err.Error()))
 	}
-}
-
-// AppendLog records a single line from a running build's stdout/stderr.
-// Used by the workloads-svc stream listener and the internal upload path.
-func (s *Service) AppendLog(buildID, stream, text string) uint64 {
-	return s.logs.For(buildID).Append(stream, text, s.now())
 }
 
 // Heartbeat is the runner-liveness hook. The Mac provider's runner POSTs here
@@ -785,94 +955,12 @@ func (s *Service) AppendLog(buildID, stream, text string) uint64 {
 // authority for the internal caller.
 func (s *Service) Heartbeat(ctx context.Context, buildID string) (*Build, error) {
 	updated, err := s.store.Update(ctx, buildID, func(curr *Build) error {
-		// No state change — touch only the in-process last-seen marker via
-		// the log hub so a future reaper can tell "provider went silent"
-		// from "build never dispatched". We keep the record untouched so we
-		// don't churn the persisted row on every heartbeat.
-		return nil
+		return nil // no state change
 	})
 	if err != nil {
 		return nil, err
 	}
 	return updated, nil
-}
-
-// RegisterArtifact records an artifact upload completed by a Mac provider
-// and returns the resulting Build. Idempotent on (BuildID, Name) — repeat
-// uploads of the same name overwrite the prior entry.
-func (s *Service) RegisterArtifact(ctx context.Context, buildID string, art Artifact) (*Build, error) {
-	if art.Name == "" {
-		return nil, &ErrValidation{Field: "name", Message: "artifact name required"}
-	}
-	updated, err := s.store.Update(ctx, buildID, func(curr *Build) error {
-		// Replace any prior artifact with the same name; otherwise
-		// append.
-		for i, existing := range curr.Artifacts {
-			if existing.Name == art.Name {
-				art.UploadedAt = s.now()
-				curr.Artifacts[i] = art
-				return nil
-			}
-		}
-		art.UploadedAt = s.now()
-		curr.Artifacts = append(curr.Artifacts, art)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return updated, nil
-}
-
-// UploadArtifact handles the provider-side artifact PUT: reads body, writes
-// to S3, records the resulting Artifact on the build. Returns the stored
-// object so the caller can verify size/etag.
-func (s *Service) UploadArtifact(ctx context.Context, buildID, name, contentType string, body io.Reader) (*Build, s3artifact.Object, error) {
-	b, err := s.store.GetByIDInternal(ctx, buildID)
-	if err != nil {
-		return nil, s3artifact.Object{}, err
-	}
-	// We accept uploads on any non-cancelled build — the provider may
-	// still be uploading at the moment the workloads-svc stream emits
-	// the terminal Succeeded.
-	if b.Status == StatusCancelled || b.Status == StatusRejected {
-		return nil, s3artifact.Object{}, errors.New("build no longer accepts uploads")
-	}
-	key := b.ArtifactPrefix + name
-	obj, err := s.storage.Put(ctx, b.ArtifactBucket, key, contentType, body)
-	if err != nil {
-		return nil, s3artifact.Object{}, err
-	}
-	updated, err := s.RegisterArtifact(ctx, buildID, Artifact{
-		Name:        name,
-		SizeBytes:   obj.Size,
-		S3Key:       obj.Key,
-		ContentType: obj.ContentType,
-	})
-	if err != nil {
-		return nil, s3artifact.Object{}, err
-	}
-	return updated, obj, nil
-}
-
-// PresignArtifact returns a pre-signed download URL for the named artifact
-// on the given build (scoped to workspaceID for tenancy).
-func (s *Service) PresignArtifact(ctx context.Context, workspaceID, buildID, name string) (string, error) {
-	b, err := s.store.Get(ctx, workspaceID, buildID)
-	if err != nil {
-		return "", err
-	}
-	for _, a := range b.Artifacts {
-		if a.Name == name {
-			return s.storage.PresignGet(ctx, b.ArtifactBucket, a.S3Key, s.presignTTL)
-		}
-	}
-	return "", &ErrValidation{Field: "name", Message: "artifact not found"}
-}
-
-// LogHub returns the underlying log hub so handlers can subscribe.
-func (s *Service) LogHub() *LogHub {
-	return s.logs
 }
 
 // --- internal helpers -------------------------------------------------------
@@ -984,15 +1072,48 @@ func (s *Service) emitMetering(ctx context.Context, b *Build) error {
 	return nil
 }
 
-func validateSubmit(req SubmitRequest) error {
-	if strings.TrimSpace(req.GitURL) == "" {
-		return &ErrValidation{Field: "git_url", Message: "required"}
-	}
-	if !validGitURL(req.GitURL) {
-		return &ErrValidation{Field: "git_url", Message: "must be https:// or ssh://git@host:org/repo.git"}
-	}
-	if strings.TrimSpace(req.GitRef) == "" {
-		return &ErrValidation{Field: "git_ref", Message: "required (branch / tag / commit)"}
+const (
+	// DefaultTimeoutSecs is the limit for the build command, and the only one that a
+	// Mac with a program from before ADR 0003 knows.
+	DefaultTimeoutSecs = 3600
+	minTimeoutSecs     = 60
+	maxTimeoutSecs     = 7200
+
+	maxEnvBytes = 256 << 10
+)
+
+// defaultArtifactPaths is what a build returns if the customer did not say.
+var defaultArtifactPaths = []string{
+	"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app",
+}
+
+// envName is what a shell can export.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// validateSubmit checks req and fills in the defaults that need no other service.
+func validateSubmit(req *SubmitRequest) error {
+	switch req.Source {
+	case "", SourceGit:
+		req.Source = SourceGit
+		if strings.TrimSpace(req.GitURL) == "" {
+			return &ErrValidation{Field: "git_url", Message: "required"}
+		}
+		if !validGitURL(req.GitURL) {
+			return &ErrValidation{Field: "git_url",
+				Message: `must be https://host/path without a login; for private code send the source itself, with "source": "upload"`}
+		}
+		if strings.TrimSpace(req.GitRef) == "" {
+			return &ErrValidation{Field: "git_ref", Message: "required (branch / tag / commit)"}
+		}
+		if strings.HasPrefix(req.GitRef, "-") || strings.ContainsAny(req.GitRef, " \t\r\n\x00") {
+			return &ErrValidation{Field: "git_ref", Message: "is not the name of a branch, a tag or a commit"}
+		}
+	case SourceUpload:
+		if req.GitURL != "" || req.GitRef != "" {
+			return &ErrValidation{Field: "source", Message: `"upload" takes neither git_url nor git_ref`}
+		}
+	default:
+		return &ErrValidation{Field: "source", Message: `must be "git" or "upload"`}
 	}
 	if strings.TrimSpace(req.BuildCommand) == "" {
 		return &ErrValidation{Field: "build_command", Message: "required"}
@@ -1000,7 +1121,10 @@ func validateSubmit(req SubmitRequest) error {
 	if len(req.BuildCommand) > 8192 {
 		return &ErrValidation{Field: "build_command", Message: "exceeds 8192 char limit"}
 	}
-	if req.XcodeVersion != "" && !xcode.IsApproved(req.XcodeVersion) {
+	if strings.Contains(req.BuildCommand, "\x00") {
+		return &ErrValidation{Field: "build_command", Message: "contains a NUL character"}
+	}
+	if _, _, ok := xcode.Resolve(req.XcodeVersion); !ok {
 		return &ErrValidation{Field: "xcode_version",
 			Message: "not in approved list; see GET /v1/xcode-versions"}
 	}
@@ -1016,30 +1140,71 @@ func validateSubmit(req SubmitRequest) error {
 			return &ErrValidation{Field: "webhook_secret", Message: "min 16 chars"}
 		}
 	}
-	for k := range req.EnvVars {
-		if k == "" {
-			return &ErrValidation{Field: "env_vars", Message: "blank key"}
+	if strings.ContainsAny(req.SigningTeamID, "\r\n\x00") {
+		return &ErrValidation{Field: "signing_team_id", Message: "must be one line"}
+	}
+	if req.TimeoutSecs == 0 {
+		req.TimeoutSecs = DefaultTimeoutSecs
+	}
+	if req.TimeoutSecs < minTimeoutSecs || req.TimeoutSecs > maxTimeoutSecs {
+		return &ErrValidation{Field: "timeout_secs", Message: fmt.Sprintf("must be from %d to %d", minTimeoutSecs, maxTimeoutSecs)}
+	}
+	if err := validateEnv(req.EnvVars, req.Secrets); err != nil {
+		return err
+	}
+	return validateArtifactPaths(req.ArtifactPaths)
+}
+
+// validateEnv names the variable that is wrong, and never its value.
+func validateEnv(env, secrets map[string]string) error {
+	total := 0
+	for field, vars := range map[string]map[string]string{"env_vars": env, "secrets": secrets} {
+		for name, value := range vars {
+			total += len(value)
+			problem := ""
+			switch {
+			case !envName.MatchString(name):
+				problem = "is not a name for a variable (A-Z a-z 0-9 _, not beginning with a digit)"
+			case strings.HasPrefix(name, "IOGRID_"):
+				problem = "is reserved: IOGRID_-prefixed names are ours"
+			case strings.Contains(value, "\x00"):
+				problem = "contains a NUL character"
+			case field == "secrets" && len(strings.TrimSpace(value)) < minSecretLen:
+				problem = fmt.Sprintf("is too short: a secret needs at least %d characters, or it could not be hidden in the log", minSecretLen)
+			}
+			if _, both := env[name]; both && field == "secrets" {
+				problem = "is in env_vars as well"
+			}
+			if problem != "" {
+				return &ErrValidation{Field: field, Message: fmt.Sprintf("%.100q %s", name, problem)}
+			}
 		}
-		if strings.HasPrefix(k, "IOGRID_") {
-			return &ErrValidation{Field: "env_vars",
-				Message: "IOGRID_-prefixed names are reserved"}
+	}
+	if total > maxEnvBytes {
+		return &ErrValidation{Field: "env_vars", Message: "all values of env_vars and secrets together exceed 256 KiB"}
+	}
+	return nil
+}
+
+func validateArtifactPaths(patterns []string) error {
+	if len(patterns) > MaxResults {
+		return &ErrValidation{Field: "artifact_paths", Message: fmt.Sprintf("at most %d patterns", MaxResults)}
+	}
+	for _, p := range patterns {
+		if p == "" || len(p) > 512 || strings.ContainsAny(p, "\r\n\x00\\") || path.IsAbs(p) || path.Clean(p) != p ||
+			p == "." || p == ".." || strings.HasPrefix(p, "../") {
+			return &ErrValidation{Field: "artifact_paths",
+				Message: fmt.Sprintf("%.100q is not a pattern inside the project folder, such as build/**/*.ipa", p)}
 		}
 	}
 	return nil
 }
 
-func validGitURL(u string) bool {
-	if strings.HasPrefix(u, "https://") {
-		return true
-	}
-	// Accept "git@host:org/repo.git" and "ssh://git@host/...".
-	if strings.HasPrefix(u, "ssh://") {
-		return true
-	}
-	if strings.HasPrefix(u, "git@") && strings.Contains(u, ":") {
-		return true
-	}
-	return false
+// validGitURL accepts what a Mac can clone without a key or a login. None of
+// them may be on a Mac (ADR 0003).
+func validGitURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && !strings.ContainsAny(raw, " \t\r\n\x00")
 }
 
 func randomHexID() string {

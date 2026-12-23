@@ -6,17 +6,18 @@
 //
 // Routes:
 //
-//	POST   /v1/builds                      submit a new iOS build
-//	GET    /v1/builds                      list recent builds for caller's workspace
-//	GET    /v1/builds/{id}                 status + artifact metadata
-//	GET    /v1/builds/{id}/logs            SSE stream of stdout/stderr
-//	DELETE /v1/builds/{id}                 cancel a running build
-//	POST   /v1/builds/{id}/artifacts       INTERNAL — provider uploads an artifact
-//	GET    /v1/builds/{id}/artifacts/{name} pre-signed S3 download URL
-//	GET    /v1/xcode-versions              discovery — approved Xcode toolchains
+//	POST   /v1/builds                        submit a new iOS build
+//	GET    /v1/builds                        list recent builds for caller's workspace
+//	GET    /v1/builds/{id}                   status, place in the queue, results
+//	PUT    /v1/builds/{id}/source            send the source of a build with "source": "upload"
+//	GET    /v1/builds/{id}/logs              SSE stream of stdout/stderr
+//	DELETE /v1/builds/{id}                   cancel a build
+//	GET    /v1/builds/{id}/artifacts/{name}  download a result
+//	GET    /v1/xcode-versions                discovery — approved Xcode toolchains
 //
-// /v1/builds/{id}/artifacts (POST) is internal — see auth.go for the
-// dispatch-token check. Every other route requires a customer API key.
+// All but the last require a customer API key. The routes under /internal/v1 take
+// the dispatch token (dispatchTokenMiddleware); workloads-svc calls them, also on
+// behalf of the Macs. docs/adr/0003-ios-build-delivery.md is the contract.
 package server
 
 import (
@@ -27,16 +28,17 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -84,26 +86,21 @@ type handlers struct {
 
 func (h *handlers) mount(r chi.Router) {
 	r.Get("/v1/xcode-versions", h.listXcodeVersions)
+	idle := sharedserver.IdleLimit(idleLimit)
+	// The server itself has no limits (LongLivedStreams), because files and the live
+	// log need none: see files.go.
+	limit := middleware.Timeout(time.Minute)
 
 	// Customer-facing subtree under /v1/builds — wraps the auth middleware.
 	r.Route("/v1/builds", func(r chi.Router) {
-		// Internal upload route is mounted FIRST so its
-		// dispatch-token middleware sees the request before the
-		// customer API-key middleware would 401 it.
-		r.Group(func(r chi.Router) {
-			r.Use(h.dispatchTokenMiddleware)
-			r.Post("/{id}/artifacts", h.uploadArtifact)
-		})
-
-		r.Group(func(r chi.Router) {
-			r.Use(auth.Middleware(h.deps.Validator, writeError))
-			r.Post("/", h.submitBuild)
-			r.Get("/", h.listBuilds)
-			r.Get("/{id}", h.getBuild)
-			r.Delete("/{id}", h.cancelBuild)
-			r.Get("/{id}/logs", h.streamLogs)
-			r.Get("/{id}/artifacts/{name}", h.presignArtifact)
-		})
+		r.Use(auth.Middleware(h.deps.Validator, writeError))
+		r.With(limit).Post("/", h.submitBuild)
+		r.With(limit).Get("/", h.listBuilds)
+		r.With(limit).Get("/{id}", h.getBuild)
+		r.With(limit).Delete("/{id}", h.cancelBuild)
+		r.With(idle).Put("/{id}/source", h.putSource)
+		r.With(idle).Get("/{id}/logs", h.streamLogs)
+		r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
 	})
 
 	// Internal provider/runner-facing subtree — dispatch-token guarded, NEVER
@@ -112,11 +109,16 @@ func (h *handlers) mount(r chi.Router) {
 	//   - workloads-svc forwards each WorkloadStatusUpdate to .../status
 	//   - the runner streams stdout/stderr lines to .../logs
 	//   - the runner pings .../heartbeat for liveness
+	//   - workloads-svc fetches .../job for the Mac that gets the build, and passes
+	//     .../source and .../artifacts/{name} on between the Mac and us
 	r.Route("/internal/v1/builds", func(r chi.Router) {
 		r.Use(h.dispatchTokenMiddleware)
-		r.Post("/{id}/status", h.internalUpdateStatus)
-		r.Post("/{id}/logs", h.internalAppendLog)
-		r.Post("/{id}/heartbeat", h.internalHeartbeat)
+		r.With(limit).Post("/{id}/status", h.internalUpdateStatus)
+		r.With(limit).Post("/{id}/logs", h.internalAppendLog)
+		r.With(limit).Post("/{id}/heartbeat", h.internalHeartbeat)
+		r.With(limit).Get("/{id}/job", h.internalJob)
+		r.With(idle).Get("/{id}/source", h.internalSource)
+		r.With(idle).Put("/{id}/artifacts/{name}", h.internalPutArtifact)
 	})
 
 	// Bare /v1/ root: surface-area introspection for service-discovery
@@ -154,10 +156,10 @@ func (h *handlers) internalUpdateStatus(w http.ResponseWriter, r *http.Request) 
 	}
 	updated, err := h.deps.Service.UpdateStatus(r.Context(), buildID, builds.Status(body.Status), body.Note, body.ProviderID, body.ExitCode)
 	if err != nil {
-		writeServiceError(w, err)
+		h.serviceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, redact(updated))
+	writeJSON(w, http.StatusOK, updated)
 }
 
 // --- POST /internal/v1/builds/{id}/logs (internal) --------------------------
@@ -179,16 +181,14 @@ func (h *handlers) internalAppendLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
 		return
 	}
-	stream := body.Stream
-	if stream == "" {
-		stream = "stdout"
-	}
-	var lastSeq uint64
+	lines := body.Lines
 	if body.Text != "" {
-		lastSeq = h.deps.Service.AppendLog(buildID, stream, body.Text)
+		lines = append([]string{body.Text}, lines...)
 	}
-	for _, line := range body.Lines {
-		lastSeq = h.deps.Service.AppendLog(buildID, stream, line)
+	lastSeq, err := h.deps.Service.AppendLog(r.Context(), buildID, body.Stream, lines)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"build_id": buildID,
@@ -202,7 +202,7 @@ func (h *handlers) internalHeartbeat(w http.ResponseWriter, r *http.Request) {
 	buildID := chi.URLParam(r, "id")
 	b, err := h.deps.Service.Heartbeat(r.Context(), buildID)
 	if err != nil {
-		writeServiceError(w, err)
+		h.serviceError(w, r, err)
 		return
 	}
 	// The runner consults `status` to detect a server-side cancel.
@@ -215,12 +215,16 @@ func (h *handlers) internalHeartbeat(w http.ResponseWriter, r *http.Request) {
 // --- POST /v1/builds --------------------------------------------------------
 
 type submitBody struct {
+	Source        string            `json:"source,omitempty"`
 	GitURL        string            `json:"git_url"`
 	GitRef        string            `json:"git_ref"`
 	XcodeVersion  string            `json:"xcode_version,omitempty"`
 	BuildCommand  string            `json:"build_command"`
 	SigningTeamID string            `json:"signing_team_id,omitempty"`
 	EnvVars       map[string]string `json:"env_vars,omitempty"`
+	Secrets       map[string]string `json:"secrets,omitempty"`
+	ArtifactPaths []string          `json:"artifact_paths,omitempty"`
+	TimeoutSecs   int               `json:"timeout_secs,omitempty"`
 	WebhookURL    string            `json:"webhook_url,omitempty"`
 	WebhookSecret string            `json:"webhook_secret,omitempty"`
 }
@@ -230,7 +234,8 @@ type submitResponse struct {
 	Status    builds.Status `json:"status"`
 	StatusURL string        `json:"status_url"`
 	LogsURL   string        `json:"logs_url"`
-	Build     *builds.Build `json:"build"`
+	SourceURL string        `json:"source_url,omitempty"`
+	Build     *builds.View  `json:"build"`
 }
 
 func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
@@ -252,26 +257,34 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := builds.SubmitRequest{
+		Source:        body.Source,
 		GitURL:        body.GitURL,
 		GitRef:        body.GitRef,
 		XcodeVersion:  body.XcodeVersion,
 		BuildCommand:  body.BuildCommand,
 		SigningTeamID: body.SigningTeamID,
 		EnvVars:       body.EnvVars,
+		Secrets:       body.Secrets,
+		ArtifactPaths: body.ArtifactPaths,
+		TimeoutSecs:   body.TimeoutSecs,
 		WebhookURL:    body.WebhookURL,
 		WebhookSecret: body.WebhookSecret,
 	}
 	b, err := h.deps.Service.Submit(r.Context(), id.WorkspaceID, id.UserID, id.Plan, req)
 	if err != nil {
-		writeServiceError(w, err)
+		h.serviceError(w, r, err)
 		return
 	}
+	view := h.deps.Service.Views(r.Context(), b)[0]
 	resp := submitResponse{
 		BuildID:   b.ID,
-		Status:    b.Status,
+		Status:    view.Status,
 		StatusURL: fmt.Sprintf("/v1/builds/%s", b.ID),
 		LogsURL:   fmt.Sprintf("/v1/builds/%s/logs", b.ID),
-		Build:     redact(b),
+		Build:     view,
+	}
+	if b.Status == builds.StatusAwaitingSource {
+		resp.SourceURL = fmt.Sprintf("/v1/builds/%s/source", b.ID)
 	}
 	writeJSON(w, http.StatusAccepted, resp)
 }
@@ -279,8 +292,8 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 // --- GET /v1/builds (list) --------------------------------------------------
 
 type listResponse struct {
-	Builds []*builds.Build `json:"builds"`
-	Count  int             `json:"count"`
+	Builds []*builds.View `json:"builds"`
+	Count  int            `json:"count"`
 }
 
 func (h *handlers) listBuilds(w http.ResponseWriter, r *http.Request) {
@@ -296,14 +309,10 @@ func (h *handlers) listBuilds(w http.ResponseWriter, r *http.Request) {
 	}
 	bs, err := h.deps.Service.List(r.Context(), f)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "list_failed", err.Error())
+		h.serviceError(w, r, err)
 		return
 	}
-	out := make([]*builds.Build, 0, len(bs))
-	for _, b := range bs {
-		out = append(out, redact(b))
-	}
-	writeJSON(w, http.StatusOK, listResponse{Builds: out, Count: len(out)})
+	writeJSON(w, http.StatusOK, listResponse{Builds: h.deps.Service.Views(r.Context(), bs...), Count: len(bs)})
 }
 
 // --- GET /v1/builds/{id} ----------------------------------------------------
@@ -313,10 +322,10 @@ func (h *handlers) getBuild(w http.ResponseWriter, r *http.Request) {
 	buildID := chi.URLParam(r, "id")
 	b, err := h.deps.Service.Get(r.Context(), id.WorkspaceID, buildID)
 	if err != nil {
-		writeServiceError(w, err)
+		h.serviceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, redact(b))
+	h.writeBuild(w, r, http.StatusOK, b)
 }
 
 // --- DELETE /v1/builds/{id} -------------------------------------------------
@@ -330,143 +339,10 @@ func (h *handlers) cancelBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := h.deps.Service.Cancel(r.Context(), id.WorkspaceID, buildID, reason)
 	if err != nil {
-		writeServiceError(w, err)
+		h.serviceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, redact(b))
-}
-
-// --- GET /v1/builds/{id}/logs (SSE) -----------------------------------------
-
-func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
-	id, _ := auth.IdentityFrom(r.Context())
-	buildID := chi.URLParam(r, "id")
-	// Tenancy check: 404 if the caller doesn't own the build.
-	if _, err := h.deps.Service.Get(r.Context(), id.WorkspaceID, buildID); err != nil {
-		writeServiceError(w, err)
-		return
-	}
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, "no_flusher", "response writer cannot stream")
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-
-	// Determine resume point — clients use the standard Last-Event-ID
-	// header.
-	var fromSeq uint64
-	if lid := r.Header.Get("Last-Event-ID"); lid != "" {
-		if n, err := strconv.ParseUint(lid, 10, 64); err == nil {
-			fromSeq = n + 1
-		}
-	}
-	broker := h.deps.Service.LogHub().For(buildID)
-
-	// Replay history.
-	for _, line := range broker.Snapshot(fromSeq) {
-		writeSSE(w, line)
-	}
-	flusher.Flush()
-
-	// Tail live lines.
-	ch := make(chan builds.LogLine, 64)
-	cancel := broker.Subscribe(ch)
-	defer cancel()
-
-	heartbeat := time.NewTicker(15 * time.Second)
-	defer heartbeat.Stop()
-	notify := r.Context().Done()
-	for {
-		select {
-		case <-notify:
-			return
-		case <-heartbeat.C:
-			// SSE comment line keeps intermediaries from closing the
-			// connection.
-			_, _ = io.WriteString(w, ": keepalive\n\n")
-			flusher.Flush()
-		case line, ok := <-ch:
-			if !ok {
-				// Build terminal — write a final event so the
-				// client knows to stop, then exit.
-				_, _ = io.WriteString(w, "event: end\ndata: {}\n\n")
-				flusher.Flush()
-				return
-			}
-			writeSSE(w, line)
-			flusher.Flush()
-		}
-	}
-}
-
-// --- POST /v1/builds/{id}/artifacts (internal) ------------------------------
-
-type uploadResponse struct {
-	BuildID  string `json:"build_id"`
-	Name     string `json:"name"`
-	Size     int64  `json:"size"`
-	Bucket   string `json:"bucket"`
-	Key      string `json:"key"`
-	Recorded bool   `json:"recorded"`
-}
-
-func (h *handlers) uploadArtifact(w http.ResponseWriter, r *http.Request) {
-	buildID := chi.URLParam(r, "id")
-	name := r.URL.Query().Get("name")
-	if name == "" {
-		writeError(w, http.StatusBadRequest, "missing_name", "?name=... required")
-		return
-	}
-	contentType := r.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-	defer r.Body.Close()
-	updated, obj, err := h.deps.Service.UploadArtifact(r.Context(), buildID, name, contentType, r.Body)
-	if err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, uploadResponse{
-		BuildID:  updated.ID,
-		Name:     name,
-		Size:     obj.Size,
-		Bucket:   obj.Bucket,
-		Key:      obj.Key,
-		Recorded: true,
-	})
-}
-
-// --- GET /v1/builds/{id}/artifacts/{name} -----------------------------------
-
-type presignResponse struct {
-	BuildID   string    `json:"build_id"`
-	Name      string    `json:"name"`
-	URL       string    `json:"url"`
-	ExpiresAt time.Time `json:"expires_at"`
-}
-
-func (h *handlers) presignArtifact(w http.ResponseWriter, r *http.Request) {
-	id, _ := auth.IdentityFrom(r.Context())
-	buildID := chi.URLParam(r, "id")
-	name := chi.URLParam(r, "name")
-	url, err := h.deps.Service.PresignArtifact(r.Context(), id.WorkspaceID, buildID, name)
-	if err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, presignResponse{
-		BuildID:   buildID,
-		Name:      name,
-		URL:       url,
-		ExpiresAt: time.Now().Add(15 * time.Minute),
-	})
+	h.writeBuild(w, r, http.StatusAccepted, b)
 }
 
 // --- GET /v1/xcode-versions -------------------------------------------------
@@ -475,6 +351,8 @@ func (h *handlers) listXcodeVersions(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"versions": xcode.Approved(),
 		"default":  xcode.DefaultVersion,
+		// What a build gets that asks for the default.
+		"resolves_to": xcode.Latest,
 	})
 }
 
@@ -518,53 +396,61 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	})
 }
 
-// writeServiceError translates Service-layer errors into HTTP responses.
-func writeServiceError(w http.ResponseWriter, err error) {
+// writeBuild answers with b as the customer sees it.
+func (h *handlers) writeBuild(w http.ResponseWriter, r *http.Request, status int, b *builds.Build) {
+	writeJSON(w, status, h.deps.Service.Views(r.Context(), b)[0])
+}
+
+// serviceError translates Service-layer errors into HTTP responses.
+func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *builds.ErrValidation
 	switch {
 	case errors.As(err, &ve):
 		writeError(w, http.StatusBadRequest, "validation_failed", ve.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "build not found")
+	case errors.Is(err, builds.ErrNoSuchFile):
+		writeError(w, http.StatusNotFound, "no_such_file", err.Error())
 	case errors.Is(err, builds.ErrInvalidTransition):
 		writeError(w, http.StatusConflict, "invalid_transition", err.Error())
+	case errors.Is(err, builds.ErrOtherSource):
+		writeError(w, http.StatusConflict, "other_source", err.Error())
 	case errors.Is(err, workloadclient.ErrAlreadyTerminal):
 		writeError(w, http.StatusConflict, "already_terminal", "build already terminal")
+	case errors.Is(err, builds.ErrTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", err.Error())
+	case errors.Is(err, builds.ErrChecksum):
+		writeError(w, http.StatusBadRequest, "checksum_mismatch", err.Error())
+	case errors.Is(err, builds.ErrBrokenOff):
+		writeError(w, http.StatusBadRequest, "transfer_broke_off", err.Error())
+	case errors.Is(err, builds.ErrNoObjectStore):
+		writeError(w, http.StatusServiceUnavailable, "no_object_store", err.Error())
+	case errors.Is(err, builds.ErrNoSecretsKey):
+		writeError(w, http.StatusServiceUnavailable, "no_secrets_key", err.Error())
+	case errors.Is(err, builds.ErrBusy):
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusServiceUnavailable, "busy", err.Error())
 	default:
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		// The text may name hosts of ours: it is for our log.
+		h.deps.Logger.Error("request failed", slog.String("method", r.Method),
+			slog.String("path", r.URL.Path), slog.String("error", err.Error()))
+		writeError(w, http.StatusInternalServerError, "internal_error", "the request failed on our side, try again")
 	}
 }
 
 func decodeJSON(r *http.Request, into any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
 	dec.DisallowUnknownFields()
 	return dec.Decode(into)
 }
 
 // writeSSE emits a single LogLine as an SSE event. The Seq is used as the
 // SSE `id:` so reconnecting clients can resume via Last-Event-ID.
-func writeSSE(w http.ResponseWriter, line builds.LogLine) {
-	payload, err := json.Marshal(line)
+func writeSSE(w io.Writer, line builds.LogLine) error {
+	payload, err := json.Marshal(line) // has no line break
 	if err != nil {
-		return
+		return err
 	}
-	// Sanitise text — SSE forbids CR/LF in data: lines but JSON-encoded
-	// payloads can't contain a bare newline anyway.
-	body := strings.ReplaceAll(string(payload), "\n", " ")
-	_, _ = fmt.Fprintf(w, "id: %d\nevent: log\ndata: %s\n\n", line.Seq, body)
-}
-
-// redact returns a shallow copy of b with secret-bearing fields cleared so
-// they never leak back over JSON. Webhook.Secret is the canonical example.
-func redact(b *builds.Build) *builds.Build {
-	if b == nil {
-		return nil
-	}
-	clone := *b
-	if clone.Webhook != nil {
-		w := *clone.Webhook
-		w.Secret = ""
-		clone.Webhook = &w
-	}
-	return &clone
+	_, err = fmt.Fprintf(w, "id: %d\nevent: log\ndata: %s\n\n", line.Seq, payload)
+	return err
 }
