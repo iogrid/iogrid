@@ -37,10 +37,10 @@ With `"source": "upload"`, `POST /v1/builds` answers with the status
     X-Iogrid-Sha256: <SHA-256 of the body, hex>
 
 Only then the build is queued. The limit is 1 GB (setting). The answer is `202`
-with the build, `400` for a wrong checksum, `413` above the limit, `409` when the
-build has another source already or is over. The same archive can be sent again;
-that changes nothing. A build whose source does not come within an hour ends as
-`rejected`.
+with the build, `400` when the archive arrived damaged or broke off (send it
+again), `413` above the limit, `409` when the build has another source already or
+is over. The same archive can be sent again; that changes nothing. A build whose
+source does not come within an hour ends as `rejected`.
 
 The archive holds the project folder itself (`./App.xcodeproj`, not
 `./my-app/App.xcodeproj`). It is deleted when the build ends.
@@ -64,7 +64,8 @@ the log unreadable. Names are those of environment variables (`[A-Za-z_][A-Za-z0
 the prefix `IOGRID_` is reserved, and a name is either in `env_vars` or in
 `secrets`. All values together: 256 KiB.
 
-`signing_team_id` reaches the build as `IOGRID_SIGNING_TEAM_ID`.
+`signing_team_id` reaches the build as `IOGRID_SIGNING_TEAM_ID`. `timeout_secs`
+limits the build command: 60 to 7200, default 3600.
 
 ### 3. The Mac's calls
 
@@ -72,10 +73,17 @@ A Mac uses the paths it had, with its own provider credential. It gets no
 dispatch token and no address of the object store. `workloads-svc` checks the
 credential and the attempt, and passes files on to `build-gateway` as a stream.
 
-**The poll** `GET /v1/providers/{id}/assigned-workloads?protocol=2`. The parameter
-says what the program understands. Without it the answer is the one from before,
-and the Mac gets only builds that need nothing new. With it each assignment has
-these fields besides the old ones:
+**The poll** `GET /v1/providers/{id}/assigned-workloads?protocol=2`. With it a Mac
+tells what it can do, and gets the first builds of the queue that fit:
+
+| Parameter | Meaning |
+|---|---|
+| `protocol` | what the program understands. Without it the answer is the one from before, and the Mac gets only builds that need nothing new |
+| `runner` | `tart` (default) or `native`: it builds without a VM |
+| `max_builds` | how many builds it takes at a time (default 1); our own limit counts as well |
+| `cannot_build` | why it can take none now, in its own words. It then gets none |
+
+With `protocol=2` each assignment has these fields besides the old ones:
 
 | Field | Meaning |
 |---|---|
@@ -86,6 +94,9 @@ these fields besides the old ones:
 | `artifact_paths` | patterns of the results, already resolved. Empty: nothing is returned |
 | `timeout_secs` | limit for the build command |
 | `xcode_version` | the version, never `latest`. The image is in `tart_image`, as before |
+| `native_allowed` | whether the build may run without a VM: only on a trusted Mac, or if its owner submitted it. A Mac with `runner=native` gets no others |
+
+An assignment comes again with every poll until the Mac has reported on it.
 
 The answer also has `active`: the ids of all attempts this Mac still has. A Mac
 that runs an attempt which is not in it stops the VM (the build was cancelled, or
@@ -100,16 +111,18 @@ on.
 the same name again replaces it. A name has 1 to 128 characters from
 `A-Z a-z 0-9 . _ + -` and does not begin with a dot. A build has at most 50.
 
-**Order.** `running` as soon as the Mac has the assignment, then log lines, then
-the results, then the final status. The final status closes the build: what comes
-later is refused.
+**Order.** `running` when the VM is up, then the results, then the final status.
+Log lines may come before `running`, for example while the image is loaded. The
+customer pays from `running` on, so the Mac must not send it before it has loaded
+the image. The final status closes the build: what comes later is refused.
 
 **Answers a Mac acts on.** `409` on any of these calls: the attempt is over, stop
 the VM. `403` on the source: this Mac is not trusted any more, stop. `413`: the
 result is too large, report `failed` with a note. `429`, `5xx` or no answer: try
 again. `Retry-After` is set where we know it.
 
-**The final status** has `status`, `exit_code` and `note` (shown to the customer).
+**The final status** has `status`, `exit_code`, `note` (shown to the customer) and
+`retry`.
 
 | What happened | `status` | `exit_code` |
 |---|---|---|
@@ -117,7 +130,9 @@ again. `Retry-After` is set where we know it.
 | the command ran out of time | `timed_out` | 124 |
 | the Mac could not do its part: no VM, source not loaded, result not delivered | `failed` | -1 |
 
-`-1` means our side: the customer does not pay for it.
+`-1` means our side: the customer does not pay for it. `"retry": true` with it says
+that another Mac could do better (the VM did not start, the program was
+restarted): the build goes back to its place in the queue, once.
 
 ### 4. Results
 
@@ -135,10 +150,10 @@ The first line keeps old requests valid. `iogrid build` and the action always se
 a list.
 
 Results lie in an S3 bucket for 30 days (setting), as `builds/<id>/results/…`.
-`GET /v1/builds/{id}` lists them with size, SHA-256 and `expires_at`.
-`GET /v1/builds/{id}/artifacts/{name}` returns the **file itself**, with the
-customer's API key; `Range` works. Before, it answered with JSON and a pre-signed
-address that never worked.
+`GET /v1/builds/{id}` lists them with size and SHA-256; its `expires_at` says when
+they are deleted. `GET /v1/builds/{id}/artifacts/{name}` returns the **file
+itself**, with the customer's API key; `Range` works. Before, it answered with JSON
+and a pre-signed address that never worked.
 
 One client serves SeaweedFS and MinIO. The settings are `BUILD_GATEWAY_S3_*`, or
 the files of the platform's object-storage contract v1 in
@@ -146,34 +161,41 @@ the files of the platform's object-storage contract v1 in
 builds that need one with `503 no_object_store`. Nothing is kept in memory only.
 
 The log is kept in the database as long as the results, 64 MiB for a build. So it
-can be read after the end, and a restart loses no line.
+can be read after the end, and a restart loses no line. The stream of
+`GET /v1/builds/{id}/logs` ends with `event: end`. A stream that ends without it was
+interrupted: ask again with `Last-Event-ID`.
 
 ### 5. Trust
 
 Only an administrator marks a Mac as trusted:
 `PUT /api/v1/admin/providers/{id}/build-trust` with `trusted` and `reason`. The
-change is written to the provider's audit log, which its owner sees; the owner
-cannot set the mark. It belongs to the key the Mac had at that moment: a Mac that
+change is written to the provider's audit log with the administrator's id and the
+reason, which its owner sees; the owner cannot set the mark. It belongs to the key the Mac had at that moment: a Mac that
 is paired again with another key is not trusted until it is marked again.
 
 Builds with an uploaded source or with secrets go to trusted Macs only. The mark
-is checked when the build is placed, when it is handed over, and when the source
-is fetched. If it cannot be checked, nothing is handed over.
+is checked each time the build is handed over, and when the source is fetched. If
+it cannot be checked, nothing is handed over. A build that the Mac has not begun
+is taken back when the mark goes; one that runs there has its code already and goes
+on.
 
 ### 6. Queue
 
 One build at a time per Mac, at most two by setting (Apple's limit for macOS VMs).
-The others wait in order of arrival. A build that no free Mac can take does not
-hold up the ones behind it.
+The others wait in order of arrival, in one queue from which the Macs fetch them.
+A build that no free Mac can take does not hold up the ones behind it.
 
 While a build waits, its status is `queued`, with `queue_position` (1 is next) and
-`waiting_reason`: no Mac connected, macOS too old for this Xcode, program on the
-Macs too old, no trusted Mac, or all of them busy. It waits for 24 hours at most,
-then it ends as `rejected`.
+`waiting_reason`. It names the first thing that is in the way on all connected
+Macs: none is connected, their macOS is too old for this Xcode, none is trusted,
+their program is too old, they build without a VM, they have a problem at the
+moment, or all are busy. It waits for 24 hours at most, then it ends as `rejected`.
 
 A Mac that has the build and is silent for 15 minutes loses it. The build goes back
 to its place in the queue, once. If the second Mac disappears too, the build ends
-as `failed`. A Mac that comes back gets `409` and stops.
+as `failed`. A Mac that comes back gets `409` and stops. A Mac that keeps polling but
+never reports an end loses the build after 8 hours (`timed_out`, 75 minutes with an
+old program).
 
 The customer pays from the `running` report of the Mac that finished the build
 until its final status. Waiting, a Mac that disappeared, and `exit_code` -1 cost
@@ -215,7 +237,8 @@ upload the code.
 - **Services fail closed at the trust boundary**: no answer about trust, about the
   secrets or about the attempt means "no".
 - **Files are streams** from end to end, with 8 MiB buffers and a limit on parallel
-  uploads. Above the limit the caller gets `503` with `Retry-After`.
+  uploads, one for sources and one for results. Above the limit the caller gets
+  `503` with `Retry-After`. A transfer that stands still for a minute is ended.
 - **The object store is behind an interface** (`s3artifact.Storage`).
 - **The contract is tested** with a stand-in for the Mac against the real services,
   PostgreSQL and an S3 server (`coordinator/tests/builds`).

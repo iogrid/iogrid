@@ -668,3 +668,46 @@ Adding a new operator-facing env var to any coordinator service or to the Next.j
 4. If correctness depends on a non-empty value, fail-fast at startup. **No silent empty-string short-circuits.**
 5. Add a sealed-Secret mount in `infra/k8s/base/<svc>/deployment.yaml` (or values block) using the canonical name.
 6. If it is a secret, add it to `fileForm` or `names` (see "Secrets as files"). A test fails until it is there.
+
+---
+
+## 6. iOS builds — object store, keys, trusted Macs
+
+What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-delivery.md). Without these settings `build-gateway` starts, and refuses the builds that need them.
+
+### 6.1 Settings
+
+| Setting | Service | What it is |
+|---|---|---|
+| `OBJECT_STORAGE_BINDING_DIR` | build-gateway | A folder with the files `endpoint`, `region`, `bucket`, `path-style`, `access-key-id`, `secret-access-key`, and `ca.crt` when the certificate is not publicly trusted (the platform's object-storage contract v1). |
+| `BUILD_GATEWAY_S3_ENDPOINT` (with `http://` or `https://`), `_REGION`, `_BUCKET`, `_PATH_STYLE` (default `true`), `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_CA_FILE` | build-gateway | The same, one by one, instead of the folder. The two keys also as `…_FILE`. |
+| `BUILD_GATEWAY_SECRETS_KEY` | build-gateway | At least 32 random characters; customers' secrets are encrypted with it. All replicas have the same. After a change, builds with secrets that still wait end as `failed`, uncharged. |
+| `BUILD_GATEWAY_MAX_SOURCE_MB`, `BUILD_GATEWAY_MAX_RESULT_MB` | build-gateway | Largest source (1024) and largest result (2048). |
+| `BUILD_GATEWAY_RETENTION_DAYS` | build-gateway | How long results and logs are kept (30). |
+| `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time: 1 (default) or 2. |
+| `BUILD_GATEWAY_INTERNAL_URL`, `BUILD_GATEWAY_DISPATCH_TOKEN` | workloads-svc | Address of `build-gateway` in the cluster, and the token that both services have. Without them a build with uploaded source, settings, secrets or results is never handed to a Mac. |
+
+The access key needs read, write, list and delete in this one bucket, nothing else. Give the bucket a rule that removes unfinished multipart uploads after a day.
+
+### 6.2 The edge
+
+A source of 1 GB and a result of 2 GB pass the ingress as one request. Traefik 3 breaks a request off that takes longer than `entryPoints.websecure.transport.respondingTimeouts.readTimeout`, by default 60 seconds: set it to `3600s`. The services themselves end a transfer in which nothing moves for a minute.
+
+### 6.3 Order of an update
+
+1. `providers-svc` and `workloads-svc`: they keep serving the old `build-gateway` and Macs with an old program.
+2. `build-gateway`.
+3. The program on the Macs. Until then a Mac gets only builds of public code without settings, secrets or a list of results.
+4. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`.
+
+### 6.4 Mark a Mac as trusted
+
+Only for a Mac that ioGrid runs itself, or whose owner has signed for it: its owner could read customers' code and signing keys. With the login of an administrator:
+
+```bash
+curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/build-trust" \
+  -H "Authorization: Bearer $ADMIN_JWT" -H 'Content-Type: application/json' \
+  --data '{"trusted": true, "reason": "our own machine"}'
+```
+
+`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again.

@@ -19,9 +19,11 @@ customer-side step that follows `POST /v1/builds` — see
 ## 1. Build a *signed device* `.ipa` through the API
 A plain `xcodebuild build` yields a **simulator** `.app` — not TestFlight-eligible.
 For TestFlight you need a signed **device archive → export**. Submit a build whose
-`build_command` archives and exports a signed `.ipa`, supplying your signing
-material to the build (e.g. a committed `fastlane match` repo, or base64 cert +
-profile decoded in the command):
+`build_command` archives and exports a signed `.ipa`. The Mac needs your certificate
+and profile for that: pass them as `secrets`, see
+[Signing](./submit-ios-build.md#signing), which also says who could see them. The
+safer way is to build the archive unsigned and to do the export with your key on
+your own side.
 
 ```sh
 xcodebuild -workspace App.xcworkspace -scheme App \
@@ -37,8 +39,10 @@ xcodebuild -exportArchive -archivePath build/App.xcarchive \
 `ExportOptions.plist`: `method=app-store`, your `teamID`, `signingStyle=manual`.
 
 ## 2. Download the `.ipa` artifact
+`iogrid build` has put it into `iogrid-results/` already. With a plain request:
+
 ```sh
-curl -sS https://build.iogrid.org/v1/builds/<build_id>/artifact \
+curl -sS https://build.iogrid.org/v1/builds/<build_id>/artifacts/App.ipa \
   -H "Authorization: Bearer $IOGRID_API_KEY" -o App.ipa
 ```
 
@@ -60,11 +64,6 @@ App Store Connect → your app → **TestFlight** → wait for the build to reac
 the TestFlight app.
 
 ## Notes
-- The gateway artifact store is currently in-process — **download promptly**; a
-  gateway pod restart drops in-flight artifacts (durable object storage is a
-  tracked follow-up).
-- For a fully one-command turnkey path, bake signing + export into your repo
-  (committed `ExportOptions.plist`, `fastlane match`) so a single `build_command`
-  emits the `.ipa`.
+- Results are kept for 30 days.
 
 Refs: #700 (G2 EPIC), #770 (ping = first customer), #759/#764 (turnkey build-gateway).

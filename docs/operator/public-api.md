@@ -41,6 +41,8 @@ providers-svc makes a new CA at every start.
 | `WorkloadDispatchService/Dispatch` (stream) | daemon `transport/src/lib.rs` | provider credential; hello, status and tunnel frames only for its own attempts | nothing (`:78`): pose as any provider, end any workload |
 | `GET /v1/providers/{id}/assigned-workloads` | daemon `workload-ios/src/build_poller.rs` | that provider | nothing (`:54`): read a provider's jobs, upload URLs included |
 | `POST …/{attempt}/status`, `…/logs` | same | that provider, own attempts | nothing (`:60`, `:68`): report a build as succeeded, which leads to a payout |
+| `GET …/{attempt}/source` | same | that provider, own attempt that is not over; the provider is marked as trusted | new |
+| `PUT …/{attempt}/artifacts/{name}` | same | that provider, own attempt that is not over | new |
 | **providers-svc** | | `internal/server/guard.go` | `internal/server/routes.go` |
 | `POST /api/v1/providers/pair` | daemon `transport/src/identity.rs` | pairing token (single use, at most 1 h) | the same |
 | `POST /api/v1/providers/{id}/capabilities` | daemon `core/src/capability_report.rs` | that provider | nothing (`:65`): overwrite a provider's capabilities |
@@ -102,6 +104,7 @@ handlers take the user from the login and nothing else. Handlers are in
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | **new:** started by the user |
 | `GET /admin/providers/{id}/earnings`, `POST /admin/abuse/{id}/resolve` | any id | ADMIN role |
+| `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
 
 A member of a workspace may use its workloads, keys and upgrade whatever his role
 is: gateway-bff does not look at the role, so READ_ONLY members can write there.
@@ -122,9 +125,9 @@ is: gateway-bff does not look at the role, so READ_ONLY members can write there.
 
 | Host | Methods | Asks for |
 |---|---|---|
-| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `…/artifacts/{name}` | API key; builds of the key's workspace only |
+| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/artifacts/{name}` | API key; builds of the key's workspace only |
 | | `GET /v1/xcode-versions` | open: a static list |
-| | no longer published: `/internal/v1/builds/*`, `POST /v1/builds/{id}/artifacts` | dispatch token. Without one configured they were open (`routes.go:489`): a false "succeeded" leads to a payout |
+| | no longer published: `/internal/v1/builds/*` | dispatch token. Without one configured they were open (`routes.go:489`): a false "succeeded" leads to a payout |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |
