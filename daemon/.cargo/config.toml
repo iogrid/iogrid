@@ -23,7 +23,8 @@ color = "auto"
 linker = "aarch64-linux-gnu-gcc"
 
 [target.x86_64-pc-windows-msvc]
-# Cross-build only runs on Windows hosts in CI.
+# The C runtime goes into the program: a new Windows has no VCRUNTIME140.dll.
+rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.aarch64-apple-darwin]
 # Cross-build only runs on macOS hosts in CI.
