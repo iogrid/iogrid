@@ -18,6 +18,13 @@ name: vpn-stress-smoke
 # github-hosted runner with a 2-core 7GiB envelope. The 10-session
 # threshold catches the most common contention bugs while staying
 # cheap enough to run on every push to main.
+#
+# SWITCH: the repository variable IOGRID_CONTROL_PLANE. Set it to 'off' while
+# the control plane is deliberately down: the smoke is then skipped with a
+# visible notice. Unset, or any other value, means it must be up — the smoke
+# runs and fails when it is not.
+#   gh variable set IOGRID_CONTROL_PLANE --body off -R iogrid/iogrid
+#   gh variable delete IOGRID_CONTROL_PLANE -R iogrid/iogrid
 
 on:
   workflow_dispatch:
@@ -44,6 +51,7 @@ permissions:
 jobs:
   stress:
     name: N concurrent customer sessions
+    if: ${{ vars.IOGRID_CONTROL_PLANE != 'off' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
@@ -147,3 +155,17 @@ jobs:
           sleep 3
           kill -KILL "${pids[@]}" 2>/dev/null || true
           iogrid logout 2>/dev/null || true
+
+  # Runs INSTEAD of the smoke while the control plane is deliberately off, so
+  # that a red run always means "broken". See the switch in the header.
+  control-plane-off:
+    name: skipped — control plane deliberately off
+    if: ${{ vars.IOGRID_CONTROL_PLANE == 'off' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Say so
+        run: |
+          MSG="NOT TESTED: the repository variable IOGRID_CONTROL_PLANE is 'off', so $GITHUB_WORKFLOW did not run. Delete the variable when the control plane is back."
+          echo "::notice title=Control plane deliberately off::$MSG"
+          echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
