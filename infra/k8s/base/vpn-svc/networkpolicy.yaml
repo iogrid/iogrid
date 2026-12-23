@@ -45,9 +45,10 @@ spec:
           port: 8080
     # STUN — open to the world on UDP :3478. Provider daemons and
     # customer SDKs use this for srflx candidate discovery (RFC 5389).
-    # Source IP comes through the LoadBalancer so anyone on the Internet
-    # can send a BINDING REQUEST; the server only echoes the XOR-MAPPED-
-    # ADDRESS back, no state mutation possible.
+    # Traffic to the node's hostPort 3478 reaches the pod on the same port
+    # with the client's own source IP, so this rule must allow every source.
+    # Anyone on the Internet can send a BINDING REQUEST; the server only echoes
+    # the XOR-MAPPED-ADDRESS back, no state mutation possible.
     - from: []
       ports:
         - protocol: UDP

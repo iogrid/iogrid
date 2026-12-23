@@ -80,14 +80,16 @@ Use `overlays/dev/` to side-step every operator dependency.
    `$patch: delete` (CNPG Cluster, cert-manager Certificate/ClusterIssuer,
    Gateway-API Gateway/HTTPRoute/TLSRoute/ReferenceGrant, prometheus-operator
    ServiceMonitor/PrometheusRule)
-3. Strips the Cilium namespace label from `iogrid` and switches PSS to
-   `baseline` so workloads boot on kindnet without the Cilium agent
+3. Strips the Cilium namespace label from `iogrid` and lowers the PSS
+   `audit`/`warn` levels to `baseline`
 4. Adds plain-Postgres + per-service DB ConfigMap stand-in for the
    removed CNPG Cluster (`overlays/dev/data/postgres.yaml`)
 5. Adds static self-signed `*.iogrid.local` wildcard TLS Secrets in the
    `iogrid` namespace for each Certificate the base referenced
    (`overlays/dev/certs/wildcard-tls.yaml`) — covers app/api/build/proxy
-6. Collapses every Deployment to `replicas: 1` and forces every HPA to
+6. Adds dummy `identity-svc-secrets` and `iogrid-smtp` Secrets
+   (`overlays/dev/data/admin-stand-ins.yaml`), without which the admin pod does not start
+7. Collapses every Deployment to `replicas: 1` and forces every HPA to
    `min=max=1` (kind clusters have no spare capacity)
 
 The static keypair + Postgres passwords in the dev overlay are checked
@@ -150,41 +152,87 @@ at `s3://iogrid-backups/cnpg/iogrid-pg` on `minio.iogrid.svc.cluster.local:9000`
 (creds in the `iogrid-pg-backup-s3` SealedSecret). A logical `pg_dump` CronJob
 (`base/data/pg-dump-backup.yaml`) runs as a belt-and-braces stop-gap (#642).
 
-## Node ports
+## Public UDP ports (and no node ports)
 
-Node ports are forbidden, including the ones Kubernetes allocates by itself for
-`type: LoadBalancer`. The two LoadBalancer Services, `vpn-gateway-wireguard`
-(UDP 51820) and `vpn-svc-stun` (UDP 3478), set
-`allocateLoadBalancerNodePorts: false`. `scripts/check-no-nodeports.sh` enforces
-the rule in CI.
+Node ports are forbidden, including the ones Kubernetes allocates by itself. A
+`type: LoadBalancer` Service cannot avoid them on k3s:
+`allocateLoadBalancerNodePorts: false` leaves the `healthCheckNodePort` that
+`externalTrafficPolicy: Local` adds, and k3s ServiceLB forwards `Local` traffic
+*to* the node port, so without one the traffic is lost. `Cluster` instead hides
+the client address, which is the one thing STUN reports. So no Service here is a
+LoadBalancer, and `scripts/check-no-nodeports.sh` keeps it that way in CI.
 
-**The field alone does not free a port that is already allocated.** That needs an
-explicit removal on the live object:
+The two public UDP ports are `hostPort`s on the pods, served by the node itself:
+
+| Public port | Pod | In-cluster Service (ClusterIP) |
+|---|---|---|
+| UDP 3478 (STUN) | `vpn-svc` | `vpn-svc-stun` |
+| UDP 51820 (WireGuard) | `vpn-gateway` | `vpn-gateway-wireguard` |
+
+- **Address.** Clients connect to the node's address. The Services have no
+  external IP or LoadBalancer status to read. `infra/dynadot` has no record for
+  `vpn.iogrid.org` or `stun.iogrid.org`; both must point at the node.
+- **Client address.** Preserved, going by the source. k3s chains the CNI `portmap` plugin after
+  flannel (`pkg/agent/flannel/setup_linux.go`), and `portmap` only rewrites the
+  destination; it masquerades nothing but localhost and hairpin traffic
+  (`plugins/meta/portmap/portmap_iptables.go`). ServiceLB publishes its own ports
+  the same way (`pkg/cloudprovider/servicelb.go`, `HostPort: port.Port`). Read in
+  the source of k3s v1.34.4 and CNI plugins v1.9.0, **not tested on a cluster**.
+- **One pod per node.** Two pods cannot share a hostPort, so both Deployments use
+  `strategy: Recreate` and every overlay pins them and their HPA to 1. A roll of
+  either interrupts it until the new pod is Ready.
+- **Pod Security.** The `baseline` and `restricted` levels reject every hostPort,
+  so the `iogrid` namespace has `enforce: privileged`. `audit` and `warn` stay at
+  `restricted`, and CI fails if any workload misses `restricted` for another
+  reason (`scripts/server-dry-run.sh`).
+
+### Moving the live cluster over
+
+The image reroll does not do this. Do it in this order; the port is down from the
+Service patch until the new pod is Ready. Changing the Service type releases its
+node port and `healthCheckNodePort`. ServiceLB's own pod holds the same hostPort,
+so it must be gone before ours can start.
 
 ```bash
-kubectl -n iogrid patch svc vpn-svc-stun --type=json \
-  -p '[{"op":"replace","path":"/spec/allocateLoadBalancerNodePorts","value":false},
-       {"op":"remove","path":"/spec/ports/0/nodePort"}]'
+# 1. ON THE NODE: portmap must be configured (first command prints a file), and
+#    no process may own the ports (second prints nothing). Otherwise stop.
+grep -l '"portmap"' /var/lib/rancher/k3s/agent/etc/cni/net.d/*
+ss -lunp | grep -E ':(3478|51820) '
+
+# 2. Without this label the old pod is stopped and the new one is never created.
+kubectl label ns iogrid pod-security.kubernetes.io/enforce=privileged --overwrite
+
+# 3. One service at a time.
+move() { # <deployment> <service> <port>; stops at the first step that fails
+  kubectl -n iogrid patch hpa "$1" --type=merge -p '{"spec":{"minReplicas":1,"maxReplicas":1}}' &&
+  # A ClusterIP Service may not carry this LoadBalancer annotation.
+  kubectl -n iogrid patch svc "$2" -p '{"spec":{"type":"ClusterIP"},"metadata":{"annotations":{
+    "service.beta.kubernetes.io/load-balancer-source-ranges":null}}}' &&
+  kubectl -n kube-system wait --for=delete pod --timeout=90s \
+    -l "svccontroller.k3s.cattle.io/svcname=$2,svccontroller.k3s.cattle.io/svcnamespace=iogrid" &&
+  kubectl -n iogrid patch deploy "$1" -p '{"spec":{"replicas":1,
+    "strategy":{"type":"Recreate","rollingUpdate":null},
+    "template":{"spec":{"containers":[{"name":"'"$1"'",
+      "ports":[{"containerPort":'"$3"',"hostPort":'"$3"',"protocol":"UDP"}]}]}}}}' &&
+  kubectl -n iogrid rollout status "deploy/$1" --timeout=180s
+}
+move vpn-svc vpn-svc-stun 3478
+move vpn-gateway vpn-gateway-wireguard 51820
+
+# 4. No node port is left in the namespace: prints nothing.
+kubectl -n iogrid get svc -o json | jq -r '.items[]
+  | select(.spec.healthCheckNodePort or any(.spec.ports[]; .nodePort)) | .metadata.name'
 ```
 
-🔴 **Do not run that on prod before testing it on a throwaway k3s of the same
-version.** Read from the k3s source (`pkg/cloudprovider/servicelb.go`, the same
-in v1.34.1 and v1.34.13), not tested:
+Then, from a machine **outside** the cluster, run `stunclient <node address> 3478`.
+It must print that machine's own public address; a `10.42.x.x` address means the
+source is being rewritten. If a new pod does not start,
+`kubectl -n iogrid rollout undo deploy/<name>` brings the HTTP API back without
+the public UDP port.
 
-- `externalTrafficPolicy: Cluster`: ServiceLB forwards to the cluster IP and the
-  service port. No node port is involved.
-- `externalTrafficPolicy: Local`, which both Services use: ServiceLB forwards to
-  the node IP and `port.NodePort`. Without a node port that is port 0, so traffic
-  that goes through the ServiceLB pod is lost while the pod still looks healthy.
-- kube-proxy also sends traffic for a published load-balancer IP straight to the
-  pod, without ServiceLB or a node port. That may keep both Services working on
-  this single node. It is not confirmed.
-
-Changing to `Cluster` is not a fix for STUN: it hides the client address, which
-is the one thing STUN reports. `Local` also makes Kubernetes allocate a
-`healthCheckNodePort`, which `allocateLoadBalancerNodePorts` does not prevent. To
-have no node port at all, these two Services must stop using
-`type: LoadBalancer` with `Local`.
+The k3s Traefik Service in `kube-system` is a LoadBalancer with
+`externalTrafficPolicy: Local` (`traefik/README.md`), so it has node ports too. It
+is shared with other products and is not managed from this repo.
 
 ## Network policies
 
@@ -199,10 +247,12 @@ NATS / DNS / Traefik / monitoring / billing-svc.
 `.github/workflows/k8s-validate.yml` runs on every PR that touches
 `infra/**`:
 
-- `scripts/check-no-nodeports.sh`: no node ports in any manifest
+- `scripts/check-no-nodeports.sh`: no node ports or LoadBalancer Services in any
+  manifest, and no hostPort that cannot roll out
 - `kustomize build` for `base`, `overlays/staging`, `overlays/prod`,
   and `overlays/dev`
 - `kubeval --strict --ignore-missing-schemas` against each rendered
   manifest
-- `kubectl apply --dry-run=client` then `--dry-run=server` against a
-  kind cluster pre-loaded with every relevant CRD set
+- `kubectl apply --dry-run=client`, then for staging and prod
+  `scripts/server-dry-run.sh`, against a kind cluster pre-loaded with every
+  relevant CRD set

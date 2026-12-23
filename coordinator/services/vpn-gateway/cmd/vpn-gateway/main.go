@@ -2,8 +2,8 @@
 //
 // It exposes an HTTP control surface on $LISTEN_ADDR (default :8080)
 // for admin + service-discovery + DNS-policy queries, and (in a real
-// deployment) a WireGuard UDP listener on a SEPARATE LoadBalancer
-// service exposed on UDP :51820. The HTTP plane and WG plane share
+// deployment) a WireGuard UDP listener, published as hostPort :51820 of
+// the pod (never a LoadBalancer service). The HTTP plane and WG plane share
 // process state through the package-level types in internal/{customer,
 // blocklist, session, metering, wireguard}.
 //
@@ -88,7 +88,7 @@ func main() {
 
 	// --- optionally start the WG data plane. ---------------------------------
 	// Production deployments set WG_LISTEN_ENABLE=true; the WG_LISTEN_PORT
-	// is forwarded by a k8s LoadBalancer Service (UDP :51820 publicly).
+	// is also the hostPort of the pod (UDP :51820 publicly).
 	if strings.EqualFold(os.Getenv("WG_LISTEN_ENABLE"), "true") {
 		port := 51820
 		if s := os.Getenv("WG_LISTEN_PORT"); s != "" {

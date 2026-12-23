@@ -47,6 +47,14 @@ patches:
       - op: replace
         path: /spec/maxReplicas
         value: 4
+  # ...except the two that hold a hostPort: one pod per node, one node.
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: vpn-svc|vpn-gateway
+    patch: |-
+      - op: replace
+        path: /spec/maxReplicas
+        value: 1
   - target:
       kind: Cluster
       group: postgresql.cnpg.io

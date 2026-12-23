@@ -9,7 +9,7 @@ This runbook validates the Phase 1 P2P VPN end-to-end on the live mothership clu
 - Kubeconfig pointed at the iogrid mothership
 - `curl`, `jq`, `kubectl`
 - A paired provider daemon (any `iogridd` running on a real machine + paired with this Coordinator)
-- Public DNS or LB endpoint for `vpn-svc-stun` (UDP :3478)
+- The node's public address, reachable on UDP :3478 (STUN is a hostPort of the `vpn-svc` pod)
 
 ## 1. Health checks (10 seconds)
 
@@ -31,11 +31,12 @@ kill $PF_PID
 
 ## 2. STUN binding (UDP, public)
 
-The STUN server is exposed via the `vpn-svc-stun` LoadBalancer Service on UDP :3478. From any machine with public internet:
+The STUN server is a hostPort of the `vpn-svc` pod, so it answers on the node's own address on UDP :3478. The `vpn-svc-stun` Service is in-cluster only and has no external IP. From any machine **outside** the cluster:
 
 ```bash
-# Discover the LoadBalancer external IP
-STUN_IP=$(kubectl -n iogrid get svc vpn-svc-stun -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+# The address of the node that runs the pod. If the node only knows a private
+# address, use its public one (the A record of api.iogrid.org).
+STUN_IP=$(kubectl -n iogrid get pod -l app.kubernetes.io/name=vpn-svc -o jsonpath='{.items[0].status.hostIP}')
 echo "STUN at ${STUN_IP}:3478"
 
 # Use stunclient (apt install stuntman-client) or any STUN tool

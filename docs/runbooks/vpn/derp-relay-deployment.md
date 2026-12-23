@@ -65,12 +65,14 @@ then the relay is idle infrastructure cost.
      value: ":51821"
    ```
 
-   And a LoadBalancer Service exposing TCP :51821 to the public
-   internet. TLS is terminated at the LB (existing cert-manager
-   wildcard cert covers `*.iogrid.org`).
+   And a ClusterIP Service for TCP :51821 with a Traefik
+   `IngressRouteTCP` in front of it that terminates TLS (existing
+   cert-manager wildcard cert covers `*.iogrid.org`). Never a
+   LoadBalancer Service or a node port: see `infra/k8s/README.md`
+   §"Public UDP ports (and no node ports)".
 
-3. **DNS.** Publish `derp-<region>.iogrid.org` → LB IP via the
-   existing external-dns operator.
+3. **DNS.** Publish `derp-<region>.iogrid.org` → the node's public
+   address in `infra/dynadot/iogrid-org-records.json`.
 
 4. **/v1/vpn/regions discovery.** Add `derp_url` field on each
    region row in vpn-svc — clients pick it up automatically.

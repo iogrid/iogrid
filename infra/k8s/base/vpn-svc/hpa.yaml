@@ -12,7 +12,10 @@ spec:
     kind: Deployment
     name: vpn-svc
   minReplicas: 1
-  maxReplicas: 5
+  # The pod holds hostPort 3478, so there can be one per node and there is one
+  # node. The object stays (instead of being deleted) so that applying it also
+  # lowers the maximum of the live one.
+  maxReplicas: 1
   metrics:
     - type: Resource
       resource:
