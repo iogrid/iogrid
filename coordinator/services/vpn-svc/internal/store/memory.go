@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -19,23 +20,18 @@ type Memory struct {
 	candidates map[uuid.UUID][]*pb.IceCandidate // provider_id -> candidates
 	providers  map[uuid.UUID]*ProviderInfo      // provider_id -> info
 
-	// innerIPAlloc tracks the next free Y in 10.66.X.Y for each
-	// provider (#605). Keyed by (providerID, sessionID) for
-	// idempotency — a second AllocateInnerIP call with the same
-	// args returns the previously-allocated value instead of
-	// burning a new Y.
-	innerIPNext  map[uuid.UUID]uint8 // provider_id → next Y counter (2..253; 0/1/254/255 reserved)
-	innerIPAlloc map[string]string   // "provider:session" → "10.66.X.Y"
+	// innerIPLast is the last Y the search for a new address handed out
+	// in 10.66.X.Y for each provider (#605).
+	innerIPLast map[uuid.UUID]int // provider_id → last Y
 }
 
 // NewMemory creates a new in-memory store.
 func NewMemory() Store {
 	return &Memory{
-		sessions:     make(map[uuid.UUID]*Session),
-		candidates:   make(map[uuid.UUID][]*pb.IceCandidate),
-		providers:    make(map[uuid.UUID]*ProviderInfo),
-		innerIPNext:  make(map[uuid.UUID]uint8),
-		innerIPAlloc: make(map[string]string),
+		sessions:    make(map[uuid.UUID]*Session),
+		candidates:  make(map[uuid.UUID][]*pb.IceCandidate),
+		providers:   make(map[uuid.UUID]*ProviderInfo),
+		innerIPLast: make(map[uuid.UUID]int),
 	}
 }
 
@@ -43,8 +39,20 @@ func NewMemory() Store {
 func (m *Memory) CreateSession(ctx context.Context, session *Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.createSession(session)
+}
+
+func (m *Memory) createSession(session *Session) error {
 	if _, exists := m.sessions[session.ID]; exists {
 		return fmt.Errorf("session %s already exists", session.ID)
+	}
+	if session.InnerIP != "" {
+		// Parity with the unique index idx_vpn_sessions_provider_inner_ip.
+		for _, s := range m.sessions {
+			if s.TerminatedAt == nil && s.CurrentProvider == session.CurrentProvider && s.InnerIP == session.InnerIP {
+				return fmt.Errorf("inner IP %s is held by session %s", session.InnerIP, s.ID)
+			}
+		}
 	}
 	if session.CreatedAt.IsZero() {
 		// Parity with the Postgres schema's `created_at DEFAULT now()` —
@@ -219,11 +227,30 @@ func (m *Memory) GetProvidersInRegion(ctx context.Context, region string) ([]*Pr
 	defer m.mu.RUnlock()
 	var result []*ProviderInfo
 	for _, provider := range m.providers {
-		if provider.Region == region && provider.Status != "offline" {
+		if provider.Region == region && provider.Status != "offline" && heardFrom(provider, time.Now()) {
 			result = append(result, provider)
 		}
 	}
 	return result, nil
+}
+
+// selectable mirrors the WHERE clause of the Postgres selection queries:
+// healthy, and heard from within ProviderStaleAfter.
+func selectable(p *ProviderInfo, now time.Time) bool {
+	return p.Status == "healthy" && heardFrom(p, now)
+}
+
+func heardFrom(p *ProviderInfo, now time.Time) bool {
+	return p.LastSeenAt.After(now.Add(-ProviderStaleAfter))
+}
+
+// liveSession mirrors execLiveSession in the Postgres store.
+func (m *Memory) liveSession(sessionID uuid.UUID) (*Session, error) {
+	session, ok := m.sessions[sessionID]
+	if !ok || !session.Live(time.Now()) {
+		return nil, fmt.Errorf("session %s: %w", sessionID, ErrSessionNotLive)
+	}
+	return session, nil
 }
 
 // SelectProviderForSession implements Store.
@@ -233,7 +260,7 @@ func (m *Memory) SelectProviderForSession(ctx context.Context, region string) (u
 	defer m.mu.Unlock()
 	var healthy []*ProviderInfo
 	for _, provider := range m.providers {
-		if provider.Region == region && provider.Status == "healthy" {
+		if provider.Region == region && selectable(provider, time.Now()) {
 			healthy = append(healthy, provider)
 		}
 	}
@@ -248,7 +275,6 @@ func (m *Memory) SelectProviderForSession(ctx context.Context, region string) (u
 		}
 	}
 	selected.SessionCount++
-	selected.LastSeenAt = time.Now()
 	return selected.ID, nil
 }
 
@@ -325,7 +351,7 @@ func (m *Memory) SelectTopProvidersInRegion(ctx context.Context, region string, 
 	// Snapshot healthy providers in region.
 	candidates := make([]*ProviderInfo, 0)
 	for _, p := range m.providers {
-		if p.Region == region && p.Status == "healthy" {
+		if p.Region == region && selectable(p, time.Now()) {
 			candidates = append(candidates, p)
 		}
 	}
@@ -379,7 +405,7 @@ func (m *Memory) SelectProviderAcrossRegions(ctx context.Context, clientIPHint s
 	defer m.mu.Unlock()
 	var selected *ProviderInfo
 	for _, p := range m.providers {
-		if p.Status != "healthy" {
+		if !selectable(p, time.Now()) {
 			continue
 		}
 		if selected == nil || p.SessionCount < selected.SessionCount {
@@ -390,7 +416,6 @@ func (m *Memory) SelectProviderAcrossRegions(ctx context.Context, clientIPHint s
 		return uuid.Nil, "", fmt.Errorf("no healthy providers across regions")
 	}
 	selected.SessionCount++
-	selected.LastSeenAt = time.Now()
 	return selected.ID, selected.Region, nil
 }
 
@@ -421,7 +446,7 @@ func (m *Memory) SelectAlternateProvider(ctx context.Context, region string, exc
 	}
 	var selected *ProviderInfo
 	for _, provider := range m.providers {
-		if provider.Region != region || provider.Status != "healthy" {
+		if provider.Region != region || !selectable(provider, time.Now()) {
 			continue
 		}
 		if excludeSet[provider.ID] {
@@ -435,7 +460,6 @@ func (m *Memory) SelectAlternateProvider(ctx context.Context, region string, exc
 		return uuid.Nil, fmt.Errorf("no alternate healthy provider in region %s (excluded %d)", region, len(exclude))
 	}
 	selected.SessionCount++
-	selected.LastSeenAt = time.Now()
 	return selected.ID, nil
 }
 
@@ -453,12 +477,16 @@ func (m *Memory) UpdateProviderHealth(ctx context.Context, providerID uuid.UUID,
 }
 
 // BindProviderToSession implements Store.
-func (m *Memory) BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string) error {
+func (m *Memory) BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string, expect BindExpectation) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	session, ok := m.sessions[sessionID]
-	if !ok {
-		return fmt.Errorf("session %s not found", sessionID)
+	session, err := m.liveSession(sessionID)
+	if err != nil {
+		return err
+	}
+	if (expect.ProviderID != uuid.Nil && expect.ProviderID != session.CurrentProvider) ||
+		(expect.CustomerWgPublicKey != "" && expect.CustomerWgPublicKey != session.CustomerWgPublicKey) {
+		return fmt.Errorf("session %s: %w", sessionID, ErrSessionNotLive)
 	}
 	session.ProviderWgPublicKey = providerWgPubKey
 	session.LastActivityAt = time.Now()
@@ -469,9 +497,12 @@ func (m *Memory) BindProviderToSession(ctx context.Context, sessionID uuid.UUID,
 func (m *Memory) BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, customerWgPubKey string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	session, ok := m.sessions[sessionID]
-	if !ok {
-		return fmt.Errorf("session %s not found", sessionID)
+	session, err := m.liveSession(sessionID)
+	if err != nil {
+		return err
+	}
+	if session.CustomerWgPublicKey != customerWgPubKey {
+		session.ProviderWgPublicKey = "" // back to the bind poll (#816)
 	}
 	session.CustomerWgPublicKey = customerWgPubKey
 	session.LastActivityAt = time.Now()
@@ -555,7 +586,7 @@ func (m *Memory) ListRegions(ctx context.Context) ([]*RegionSummary, error) {
 			byRegion[p.Region] = s
 		}
 		s.TotalProviders++
-		if p.Status == "healthy" {
+		if selectable(p, time.Now()) {
 			s.HealthyProviders++
 		}
 	}
@@ -571,9 +602,10 @@ func (m *Memory) ListAssignedSessions(ctx context.Context, providerID uuid.UUID)
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var result []*Session
-	cutoff := time.Now().Add(-AssignedSessionMaxAge)
+	now := time.Now()
+	cutoff := now.Add(-AssignedSessionMaxAge)
 	for _, session := range m.sessions {
-		if session.TerminatedAt != nil {
+		if !session.Live(now) {
 			continue
 		}
 		if session.CurrentProvider != providerID {
@@ -582,7 +614,7 @@ func (m *Memory) ListAssignedSessions(ctx context.Context, providerID uuid.UUID)
 		if session.ProviderWgPublicKey != "" {
 			continue // already bound
 		}
-		if session.CreatedAt.Before(cutoff) {
+		if session.CreatedAt.Before(cutoff) && session.LastActivityAt.Before(cutoff) {
 			continue // abandoned bring-up — never bound, don't poll forever (#730)
 		}
 		result = append(result, session)
@@ -592,10 +624,11 @@ func (m *Memory) ListAssignedSessions(ctx context.Context, providerID uuid.UUID)
 
 // ListBoundSessions implements Store (#788 daemon-restart recovery).
 //
-// Mirrors the Postgres query: every non-terminated session on this
-// provider with a non-empty customer key, regardless of bind state or
-// age. No AssignedSessionMaxAge cutoff and no already-bound filter — the
-// already-bound rows are precisely the live peers a daemon restart lost.
+// Mirrors the Postgres query: every non-terminated session on this provider
+// with a non-empty customer key, regardless of bind state or age. No
+// AssignedSessionMaxAge cutoff, no ExpiresAt check and no already-bound
+// filter — the already-bound rows are precisely the live peers a daemon
+// restart lost.
 func (m *Memory) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([]*Session, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -619,55 +652,91 @@ func (m *Memory) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([
 func (m *Memory) TriggerFailover(ctx context.Context, sessionID uuid.UUID, currentProvider, altProvider uuid.UUID) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	session, exists := m.sessions[sessionID]
-	if !exists {
-		return fmt.Errorf("session %s not found", sessionID)
+	session, err := m.liveSession(sessionID)
+	if err != nil {
+		return err
 	}
 	session.CurrentProvider = altProvider
+	session.ProviderWgPublicKey = "" // the old provider's key (#816)
 	session.FailoverCount++
 	session.State = pb.VpnSessionState_VPN_SESSION_STATE_FAILING_OVER
 	session.LastActivityAt = time.Now()
 	return nil
 }
 
-// AllocateInnerIP implements Store. The in-memory variant is the
-// authoritative implementation for unit tests and dev mode; the
-// Postgres variant (postgres.go) uses an INSERT … ON CONFLICT DO
-// UPDATE … RETURNING against vpn_provider_inner_ip_alloc to get the
-// same atomicity across replicas. (#605)
-func (m *Memory) AllocateInnerIP(ctx context.Context, providerID, sessionID uuid.UUID) (string, error) {
+// CreateMobileSession implements Store. (#605, #816)
+func (m *Memory) CreateMobileSession(ctx context.Context, session *Session) (EndedSessions, error) {
+	if session.CustomerWgPublicKey == "" {
+		return EndedSessions{}, errors.New("create mobile session: no customer WireGuard key")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := providerID.String() + ":" + sessionID.String()
-	if existing, ok := m.innerIPAlloc[key]; ok {
-		return existing, nil
+	now := time.Now()
+	provider := session.CurrentProvider
+
+	var earlier []*Session
+	var own *Session // the newest earlier one with an address on this provider
+	held := make(map[string][]*Session)
+	for _, s := range m.sessions {
+		here := s.CurrentProvider == provider || s.PrimaryProvider == provider
+		switch {
+		case s.TerminatedAt != nil:
+		case s.CustomerID == session.CustomerID && s.CustomerWgPublicKey == session.CustomerWgPublicKey:
+			earlier = append(earlier, s)
+			if here && s.InnerIP != "" && (own == nil || s.CreatedAt.After(own.CreatedAt)) {
+				own = s
+			}
+		case here:
+			held[s.InnerIP] = append(held[s.InnerIP], s)
+		}
 	}
-	// X is the provider UUID's first byte, clamped to [2, 253] so we
-	// avoid 10.66.0.0/24 (reserved for tooling) and 10.66.255.0/24
-	// (broadcast space). Provider UUIDs are uniformly distributed so
-	// the X distribution across providers is also uniform.
-	x := providerID[0]
-	if x < 2 {
-		x = 2
+
+	last := max(m.innerIPLast[provider], innerIPFirstY-1)
+	const size = innerIPLastY - innerIPFirstY + 1
+	freeY, ownFree := 0, false
+	var victim *Session
+	for i := 0; i < size; i++ {
+		y := innerIPFirstY + (last+1-innerIPFirstY+i)%size
+		ip := fmt.Sprintf("%s%d", innerIPPrefix(provider), y)
+		holders := held[ip]
+		if len(holders) == 0 {
+			if freeY == 0 {
+				freeY = y
+			}
+			ownFree = ownFree || (own != nil && own.InnerIP == ip)
+		} else if s := holders[0]; len(holders) == 1 && s.ExpiresAt != nil &&
+			s.ExpiresAt.Before(now.Add(-InnerIPReclaimAfter)) &&
+			(victim == nil || s.ExpiresAt.Before(*victim.ExpiresAt)) {
+			victim = s
+		}
 	}
-	if x > 253 {
-		x = 253
+
+	var ended EndedSessions
+	switch {
+	case ownFree:
+		session.InnerIP = own.InnerIP // innerIPLast stays
+	case freeY != 0:
+		m.innerIPLast[provider] = freeY
+		session.InnerIP = fmt.Sprintf("%s%d", innerIPPrefix(provider), freeY)
+	case victim != nil:
+		session.InnerIP = victim.InnerIP
+		endSession(victim, ExitReasonInnerIPReclaimed, now)
+		ended.Reclaimed = 1
+	default:
+		return ended, fmt.Errorf("inner-IP space exhausted for provider %s", provider)
 	}
-	// Y is monotonic per provider; allocate from a counter that starts
-	// at 2 (we reserve .0 broadcast, .1 gateway).
-	y := m.innerIPNext[providerID]
-	if y < 2 {
-		y = 2
+	for _, s := range earlier {
+		endSession(s, ExitReasonReplaced, now)
 	}
-	if y >= 254 {
-		// Provider's /24 is exhausted. In production this signals
-		// "rotate to next provider"; in memory we just error.
-		return "", fmt.Errorf("inner-IP space exhausted for provider %s", providerID)
-	}
-	ip := fmt.Sprintf("10.66.%d.%d", x, y)
-	m.innerIPNext[providerID] = y + 1
-	m.innerIPAlloc[key] = ip
-	return ip, nil
+	ended.Replaced = len(earlier)
+	return ended, m.createSession(session)
+}
+
+func endSession(s *Session, exitReason string, now time.Time) {
+	s.TerminatedAt = &now
+	s.ExitReason = exitReason
+	s.State = pb.VpnSessionState_VPN_SESSION_STATE_TERMINATING
+	s.LastActivityAt = now
 }
 
 // PersistSessionPeerConfig implements Store. Writes the resolved peer

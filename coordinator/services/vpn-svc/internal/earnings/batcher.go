@@ -12,7 +12,9 @@
 //   - Publish one envelope per session to subject
 //     BILLING.metering.vpn_bytes — billing-svc's metering consumer
 //     persists it as a usage_event row keyed on session_id (UNIQUE
-//     dedupes at-least-once delivery).
+//     dedupes at-least-once delivery). A session that carried no bytes
+//     is not published: it would add a zero row to the customer's usage
+//     and count as a workload of the provider.
 //   - Stamp billed_at locally so we don't republish on the next tick.
 //
 // We intentionally bill on session terminate rather than streaming
@@ -152,8 +154,19 @@ func (b *Batcher) Tick(ctx context.Context) error {
 	if len(sessions) == 0 {
 		return nil
 	}
-	var published, failed int
+	var published, unused, failed int
 	for _, s := range sessions {
+		if s.BytesIn == 0 && s.BytesOut == 0 {
+			if err := b.cfg.Store.MarkSessionBilled(ctx, s.ID); err != nil {
+				b.cfg.Logger.Warn("mark unused session failed (will retry next tick)",
+					slog.String("session_id", s.ID.String()),
+					slog.String("err", err.Error()))
+				failed++
+				continue
+			}
+			unused++
+			continue
+		}
 		evt := buildEvent(s)
 		body, err := json.Marshal(evt)
 		if err != nil {
@@ -182,6 +195,7 @@ func (b *Batcher) Tick(ctx context.Context) error {
 	b.cfg.Logger.Info("earnings tick complete",
 		slog.Int("scanned", len(sessions)),
 		slog.Int("published", published),
+		slog.Int("unused", unused),
 		slog.Int("failed", failed))
 	return nil
 }

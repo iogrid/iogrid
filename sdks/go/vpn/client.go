@@ -19,6 +19,9 @@ type Client struct {
 type TunnelManager interface {
 	// CreateInterface creates a WireGuard interface and returns its name.
 	CreateInterface(ctx context.Context, name string) (string, error)
+	// PublicKey returns the interface's own WireGuard public key (base64),
+	// the one a provider must know to accept its handshakes.
+	PublicKey(ctx context.Context, ifName string) (string, error)
 	// AddPeer configures a WireGuard peer.
 	AddPeer(ctx context.Context, ifName string, peer WireGuardPeer) error
 	// SetEndpoint updates a peer's endpoint address.

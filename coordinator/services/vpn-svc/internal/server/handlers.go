@@ -638,6 +638,14 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// No daemon will serve a terminated or expired session, so a new provider
+	// would not help. Say so before one is selected, which would raise its
+	// session_count for nothing. The client must open a new session.
+	if !session.Live(time.Now()) {
+		respondError(w, http.StatusNotFound, "session terminated or expired")
+		return
+	}
+
 	// Capture old provider ID BEFORE failover. Memory store returns a live
 	// pointer and TriggerFailover mutates session.CurrentProvider in-place,
 	// so any later read of session.CurrentProvider would show the NEW value.
@@ -671,14 +679,18 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusServiceUnavailable, "no alternate provider available")
 		return
 	}
-	FailoversTriggered.WithLabelValues(region, "success").Inc()
 
 	// Trigger failover in store (updates session.CurrentProvider, increments FailoverCount, sets FAILING_OVER state)
 	if err := h.st.TriggerFailover(r.Context(), sessionID, failedProviderID, altProviderID); err != nil {
+		if errors.Is(err, store.ErrSessionNotLive) { // ended since the check above
+			respondError(w, http.StatusNotFound, "session terminated or expired")
+			return
+		}
 		h.logger.Error("failover failed", slog.String("error", err.Error()))
 		respondError(w, http.StatusInternalServerError, "failed to trigger failover")
 		return
 	}
+	FailoversTriggered.WithLabelValues(region, "success").Inc()
 
 	// Mark previous provider as degraded (if reason indicates unreachability)
 	if req.FailureReason != "" {
@@ -721,6 +733,10 @@ type offlineReport struct {
 	Reason     string `json:"reason"`
 }
 
+// maxClockSkew is how far a daemon's clock may be off before UpdateHealth
+// logs it. Only a hint for the operator; see UpdateHealth.
+const maxClockSkew = time.Minute
+
 // UpdateHealth handles POST /v1/vpn/providers/{providerID}/health.
 //
 // Daemons POST this every ~15s; vpn-svc updates the provider row's
@@ -728,6 +744,11 @@ type offlineReport struct {
 // LastSeenAt for staleness detection, so a daemon that crashes mid-
 // loop will be inferred-offline by the SelectProviderForSession path
 // even without an explicit offline POST.
+//
+// LastSeenAt is OUR receive time, not the daemon's at_unix_ms: a provider
+// is selectable for store.ProviderStaleAfter after it, so with the daemon's
+// clock a slow one would never be selected, and a fast one would stay
+// selectable long after it crashed.
 type UpdateHealth struct {
 	st     store.Store
 	logger *slog.Logger
@@ -759,12 +780,13 @@ func (h *UpdateHealth) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid status (must be healthy or degraded)")
 		return
 	}
-	lastSeen := time.UnixMilli(req.AtUnixMs)
-	if req.AtUnixMs == 0 {
-		// Daemon didn't send a timestamp — substitute server-side now.
-		lastSeen = time.Now()
+	now := time.Now()
+	if skew := time.UnixMilli(req.AtUnixMs).Sub(now); req.AtUnixMs != 0 && skew.Abs() > maxClockSkew {
+		h.logger.Warn("provider clock is off",
+			slog.String("provider_id", providerID.String()),
+			slog.Duration("skew", skew))
 	}
-	if err := h.st.UpdateProviderHealth(r.Context(), providerID, req.Status, lastSeen); err != nil {
+	if err := h.st.UpdateProviderHealth(r.Context(), providerID, req.Status, now); err != nil {
 		// Provider row not found is the common case for an unpaired
 		// daemon — that's a 404, not a 500.
 		h.logger.Warn("update health failed",
@@ -809,11 +831,8 @@ func (h *MarkOffline) Handle(w http.ResponseWriter, r *http.Request) {
 	if req.Reason == "" {
 		req.Reason = "unspecified"
 	}
-	at := time.UnixMilli(req.AtUnixMs)
-	if req.AtUnixMs == 0 {
-		at = time.Now()
-	}
-	if err := h.st.UpdateProviderHealth(r.Context(), providerID, "offline", at); err != nil {
+	// Our receive time, as in UpdateHealth.
+	if err := h.st.UpdateProviderHealth(r.Context(), providerID, "offline", time.Now()); err != nil {
 		h.logger.Warn("mark offline failed",
 			slog.String("provider_id", providerID.String()),
 			slog.String("reason", req.Reason),
@@ -1100,6 +1119,11 @@ func (h *ListBoundSessions) Handle(w http.ResponseWriter, r *http.Request) {
 
 type bindProviderReq struct {
 	ProviderWgPublicKey string `json:"provider_wg_public_key"`
+	// What the daemon bound: itself, and the customer key it added as a
+	// peer. The bind is refused when the session has moved on since (#816).
+	// Optional — daemons that predate the fields send neither.
+	ProviderID          string `json:"provider_id"`
+	CustomerWgPublicKey string `json:"customer_wg_public_key"`
 }
 
 // BindProvider handles POST /v1/vpn/sessions/{sessionID}/bind-provider
@@ -1127,7 +1151,14 @@ func (h *BindProvider) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "provider_wg_public_key required")
 		return
 	}
-	if err := h.st.BindProviderToSession(r.Context(), sessionID, req.ProviderWgPublicKey); err != nil {
+	expect := store.BindExpectation{CustomerWgPublicKey: req.CustomerWgPublicKey}
+	if req.ProviderID != "" {
+		if expect.ProviderID, err = uuid.Parse(req.ProviderID); err != nil {
+			respondError(w, http.StatusBadRequest, "invalid provider_id")
+			return
+		}
+	}
+	if err := h.st.BindProviderToSession(r.Context(), sessionID, req.ProviderWgPublicKey, expect); err != nil {
 		h.logger.Warn("bind provider failed",
 			slog.String("session_id", sessionID.String()),
 			slog.String("error", err.Error()))
@@ -1384,8 +1415,15 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusUnauthorized, "invalid api_key")
 			return
 		}
-		if custID != "" {
-			customerUUID = uuid.MustParse(custID)
+		// The customer decides whose earlier sessions are ended below, so
+		// it has to come from the key, never from the request body.
+		customerUUID, vErr = uuid.Parse(custID)
+		if vErr != nil {
+			MobileSessionRequests.WithLabelValues("unauthorized").Inc()
+			h.logger.Warn("mobile session: api key has no customer",
+				slog.String("customer_id", req.CustomerID))
+			respondError(w, http.StatusUnauthorized, "invalid api_key")
+			return
 		}
 		resolvedTier = tier
 
@@ -1444,23 +1482,6 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Allocate inner IPv4 from the peer's /24.
-	//
-	// We must pass the session UUID too — AllocateInnerIP is idempotent
-	// on (providerID, sessionID) so a transient retry reuses the same
-	// IP instead of burning a new Y. Generate sessionID up front and
-	// pass it through to CreateSession below.
-	sessionID := uuid.New()
-	innerIP, allocErr := h.st.AllocateInnerIP(r.Context(), providerID, sessionID)
-	if allocErr != nil {
-		MobileSessionRequests.WithLabelValues("internal_error").Inc()
-		h.logger.Error("mobile session: inner-ip alloc failed",
-			slog.String("provider_id", providerID.String()),
-			slog.String("error", allocErr.Error()))
-		respondError(w, http.StatusInternalServerError, "inner ip allocation failed")
-		return
-	}
-
 	// Look up the peer's WG public key + a probable endpoint. The
 	// endpoint comes from the provider's freshest ICE candidate set
 	// (preferring srflx > host > relay). If none is available we
@@ -1477,7 +1498,9 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Create the session row.
+	// Create the session row, with an inner IPv4 from the peer's /24. This
+	// also ends the device's earlier sessions, which the app never does.
+	sessionID := uuid.New()
 	expiresAt := time.Now().Add(h.defaults.SessionTTL)
 	session := &store.Session{
 		ID:              sessionID,
@@ -1498,16 +1521,21 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		// ClientPublicKey, so the binder saw an empty customer key and never
 		// added the peer → the mobile WG handshake silently failed.
 		CustomerWgPublicKey:  req.ClientPublicKey,
-		InnerIP:              innerIP,
 		ExpiresAt:            &expiresAt,
 		PaymentAuthorization: paymentAuth,
 	}
-	if err := h.st.CreateSession(r.Context(), session); err != nil {
+	ended, err := h.st.CreateMobileSession(r.Context(), session)
+	if err != nil {
 		MobileSessionRequests.WithLabelValues("internal_error").Inc()
-		h.logger.Error("mobile session: create failed", slog.String("error", err.Error()))
+		h.logger.Error("mobile session: create failed",
+			slog.String("provider_id", providerID.String()),
+			slog.String("error", err.Error()))
 		respondError(w, http.StatusInternalServerError, "failed to create session")
 		return
 	}
+	innerIP := session.InnerIP
+	SessionsTerminated.WithLabelValues(store.ExitReasonReplaced).Add(float64(ended.Replaced))
+	SessionsTerminated.WithLabelValues(store.ExitReasonInnerIPReclaimed).Add(float64(ended.Reclaimed))
 
 	// #698: deliberately do NOT pre-set the session's provider_wg_public_key
 	// here. The daemon's binder owns the data-plane bind: it polls
@@ -1535,7 +1563,9 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		slog.String("session_id", sessionID.String()),
 		slog.String("provider_id", providerID.String()),
 		slog.String("region", chosenRegion),
-		slog.String("inner_ip", innerIP))
+		slog.String("inner_ip", innerIP),
+		slog.Int("ended_same_device", ended.Replaced),
+		slog.Int("ended_for_address", ended.Reclaimed))
 
 	SessionsCreated.Inc()
 	MobileSessionRequests.WithLabelValues("created").Inc()

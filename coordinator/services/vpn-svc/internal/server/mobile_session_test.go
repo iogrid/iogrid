@@ -38,7 +38,7 @@ func outcomeCount(t *testing.T, outcome string) float64 {
 	return testutil.ToFloat64(MobileSessionRequests.WithLabelValues(outcome))
 }
 
-// failingStore embeds a real memory store but forces AllocateInnerIP to
+// failingStore embeds a real memory store but forces CreateMobileSession to
 // fail, exercising the handler's internal_error (500) path without needing
 // a live Postgres or a contrived schema-drift condition.
 type failingStore struct {
@@ -46,11 +46,11 @@ type failingStore struct {
 	allocErr error
 }
 
-func (f *failingStore) AllocateInnerIP(ctx context.Context, providerID, sessionID uuid.UUID) (string, error) {
+func (f *failingStore) CreateMobileSession(ctx context.Context, session *store.Session) (store.EndedSessions, error) {
 	if f.allocErr != nil {
-		return "", f.allocErr
+		return store.EndedSessions{}, f.allocErr
 	}
-	return f.Memory.AllocateInnerIP(ctx, providerID, sessionID)
+	return f.Memory.CreateMobileSession(ctx, session)
 }
 
 // mountMobile builds a vpn-svc test server around the supplied store +
@@ -290,6 +290,66 @@ func TestRequestMobileSession_BindableByDaemon(t *testing.T) {
 	if assigned[0].ProviderWgPublicKey != "" {
 		t.Errorf("mobile session pre-set ProviderWgPublicKey=%q — that re-excludes it from the binder (#698)",
 			assigned[0].ProviderWgPublicKey)
+	}
+}
+
+// TestRequestMobileSession_EndsOnlyTheCallersEarlierSession: a new session of
+// the same device ends the previous one (the app never does). Whose device it
+// is comes from the API key: a public key and a customer id are no secrets.
+func TestRequestMobileSession_EndsOnlyTheCallersEarlierSession(t *testing.T) {
+	mem := store.NewMemory().(*store.Memory)
+	seedReadyProvider(t, mem, "us-east-1")
+	alice, bob := uuid.New(), uuid.New()
+	srv := mountMobile(t, mem, &fakeValidator{valid: map[string]struct{ ws, cust, tier string }{
+		"alice":       {alice.String(), alice.String(), "SUBSCRIPTION_TIER_STARTER"},
+		"bob":         {bob.String(), bob.String(), "SUBSCRIPTION_TIER_STARTER"},
+		"no-customer": {"", "", "SUBSCRIPTION_TIER_STARTER"},
+	}})
+	const deviceKey = "ALICESPHONE1111AAAA2222BBBB3333CCCC4444DDD="
+	connect := func(apiKey string, wantStatus int) uuid.UUID {
+		t.Helper()
+		resp, body := postMobile(t, srv.URL, map[string]interface{}{
+			"api_key":           apiKey,
+			"customer_id":       alice.String(), // whoever is asking
+			"client_public_key": deviceKey,
+			"region":            "us-east-1",
+		}, nil)
+		if resp.StatusCode != wantStatus {
+			t.Fatalf("%s: status=%d body=%s, want %d", apiKey, resp.StatusCode, body, wantStatus)
+		}
+		var out struct {
+			SessionID uuid.UUID `json:"session_id"`
+		}
+		if wantStatus == http.StatusCreated {
+			if err := json.Unmarshal(body, &out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out.SessionID
+	}
+	live := func(id uuid.UUID) bool {
+		t.Helper()
+		s, err := mem.GetSession(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.TerminatedAt == nil
+	}
+
+	before := testutil.ToFloat64(SessionsTerminated.WithLabelValues(store.ExitReasonReplaced))
+	first := connect("alice", http.StatusCreated)
+	second := connect("alice", http.StatusCreated)
+	if live(first) || !live(second) {
+		t.Errorf("after a reconnect: first live=%v, second live=%v, want only the second", live(first), live(second))
+	}
+	if n := testutil.ToFloat64(SessionsTerminated.WithLabelValues(store.ExitReasonReplaced)) - before; n != 1 {
+		t.Errorf("sessions_terminated_total{replaced} went up by %v, want 1", n)
+	}
+	for apiKey, wantStatus := range map[string]int{"bob": http.StatusCreated, "no-customer": http.StatusUnauthorized} {
+		connect(apiKey, wantStatus)
+		if !live(second) {
+			t.Errorf("%s ended alice's session by naming her customer id and public key", apiKey)
+		}
 	}
 }
 

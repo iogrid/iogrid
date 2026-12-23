@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,7 +15,36 @@ import (
 // abandoned connect attempt (the mobile app's attempt lives ~30s), and
 // returning it forever floods the binder log + grows the poll unbounded
 // (#730). Generous so slow clients / retries still bind.
+//
+// Measured from the session's last activity, NOT its creation (#816): a
+// failover or a customer key change puts a session of any age back into
+// bring-up, and both stamp last_activity_at. An abandoned attempt has no
+// activity after creation, so for it the two are the same.
 const AssignedSessionMaxAge = 15 * time.Minute
+
+// ProviderStaleAfter is how long a provider stays selectable without a
+// daemon heartbeat (one is sent every 15 s). It is the only signal that
+// retires a provider whose daemon crashed, or was upgraded to one that no
+// longer registers because it cannot forward traffic (#817). Must match
+// the INTERVAL in the Postgres selection queries.
+const ProviderStaleAfter = 5 * time.Minute
+
+// InnerIPReclaimAfter is how long after its ExpiresAt a session keeps its
+// inner address when its provider has no free one left. Nothing ends a tunnel
+// at ExpiresAt, hence the margin.
+const InnerIPReclaimAfter = 7 * 24 * time.Hour
+
+// Exit reasons of the sessions CreateMobileSession ends.
+const (
+	ExitReasonReplaced         = "replaced_by_same_device"
+	ExitReasonInnerIPReclaimed = "inner_ip_reclaimed"
+)
+
+// ErrSessionNotLive is returned by the calls that hand a session to a
+// provider daemon when there is no live session to act on (see Session.Live),
+// or when it is no longer the one the caller meant. The caller must open a
+// new session, or poll again, instead of waiting for a peer.
+var ErrSessionNotLive = errors.New("not found, terminated, expired or reassigned")
 
 // Store defines the interface for VPN session and ICE candidate persistence.
 type Store interface {
@@ -105,7 +136,9 @@ type Store interface {
 	// (legacy daemon — preserves the cached key), or the key is unchanged.
 	InvalidateSessionsOnProviderKeyChange(ctx context.Context, providerID uuid.UUID, newKey string) (terminated int, changed bool, err error)
 
-	// GetProvidersInRegion retrieves all healthy providers in a region for failover.
+	// GetProvidersInRegion lists the providers in a region that are not
+	// offline and have been heard from within ProviderStaleAfter, so it
+	// never shows capacity that ListRegions and the selectors ignore.
 	GetProvidersInRegion(ctx context.Context, region string) ([]*ProviderInfo, error)
 
 	// SelectProviderForSession picks a provider for a new session (round-robin or health-based).
@@ -118,7 +151,12 @@ type Store interface {
 	// UpdateProviderHealth updates provider status (healthy/degraded/offline).
 	UpdateProviderHealth(ctx context.Context, providerID uuid.UUID, status string, lastSeen time.Time) error
 
-	// TriggerFailover switches a session to an alternate provider.
+	// TriggerFailover switches a session to an alternate provider. It
+	// also clears ProviderWgPublicKey: that key is the OLD provider's, and
+	// while it is set ListAssignedSessions hides the session from the new
+	// provider, which would then never bind it (#816). ErrSessionNotLive
+	// when the session is unknown, terminated or expired: no daemon would
+	// serve it.
 	TriggerFailover(ctx context.Context, sessionID uuid.UUID, currentProvider, altProvider uuid.UUID) error
 
 	// --- WG Peer Binding (#536) ---
@@ -127,29 +165,42 @@ type Store interface {
 	// a session. Called by the provider daemon after it allocates a
 	// peer slot for the customer. Customer SDK then reads this via
 	// GetSession to know which key to authenticate against.
-	BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string) error
+	// ErrSessionNotLive when the session is unknown, terminated, expired,
+	// or no longer matches `expect`.
+	BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string, expect BindExpectation) error
 
 	// BindCustomerWgKey records the customer's WG public key for a
 	// session. Called by the customer SDK before connect so the daemon
 	// can pre-allocate the peer ahead of the WG handshake.
+	//
+	// A CHANGED key clears ProviderWgPublicKey, so the session goes back
+	// through ListAssignedSessions and the daemon adds the new peer (#816);
+	// re-posting the same key leaves the binding alone. ErrSessionNotLive
+	// when the session is unknown, terminated or expired: no daemon will
+	// ever bind it.
 	BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, customerWgPubKey string) error
 
 	// ListAssignedSessions returns sessions assigned to a provider that
 	// don't yet have ProviderWgPublicKey set. Daemon polls this every
 	// ~5s to find new customers to allocate peer slots for. Sessions
-	// older than AssignedSessionMaxAge are excluded: a session that
-	// hasn't been bound within the bring-up window is an abandoned
+	// idle for longer than AssignedSessionMaxAge are excluded: a session
+	// that hasn't been bound within the bring-up window is an abandoned
 	// connect attempt, and without the cutoff the daemon polls it
 	// forever (#730 — 9 day-old zombies, every 5s, unbounded growth).
+	// Expired sessions (ExpiresAt in the past) are excluded too.
 	ListAssignedSessions(ctx context.Context, providerID uuid.UUID) ([]*Session, error)
 
-	// ListBoundSessions returns EVERY non-terminated session bound to
-	// this provider whose customer_wg_public_key is set — WITHOUT the
+	// ListBoundSessions returns EVERY non-terminated session on this
+	// provider whose customer_wg_public_key is set — WITHOUT the
 	// ListAssignedSessions exclusions (no already-keyed filter, no
-	// AssignedSessionMaxAge cutoff). It is the daemon's restart-recovery
-	// query (#788): the binder calls it on startup + on a slow reconcile
-	// tick to re-derive the live WG peer set after its in-memory boringtun
-	// peer map was wiped by a restart.
+	// AssignedSessionMaxAge cutoff, no ExpiresAt check). ExpiresAt is set
+	// to creation + 24 h and nothing renews it or ends the tunnel at that
+	// time, so filtering on it here would cut off a phone that is still
+	// connected, but only when the daemon happens to restart.
+	//
+	// It is the daemon's restart-recovery query (#788): the binder calls it
+	// on startup + on a slow reconcile tick to re-derive the live WG peer
+	// set after its in-memory boringtun peer map was wiped by a restart.
 	//
 	// Why this is separate from ListAssignedSessions: a daemon restart
 	// drops every per-customer peer Tunn out of boringtun's map. The
@@ -215,14 +266,48 @@ type Store interface {
 
 	// --- Mobile session bring-up (#588 / #605) ---
 
-	// AllocateInnerIP atomically allocates a per-session tunnel-inner
-	// IPv4 address in the 10.66.X.Y/16 space where X derives from the
-	// provider UUID's first byte and Y is drawn from a monotonic
-	// counter on the vpn_provider_inner_ip_alloc table. Idempotent
-	// on (providerID, sessionID): a second call with the same args
-	// returns the previously-allocated IP rather than burning a new Y.
-	// Returns the dotted-quad string (e.g. "10.66.42.3").
-	AllocateInnerIP(ctx context.Context, providerID, sessionID uuid.UUID) (string, error)
+	// CreateMobileSession picks a tunnel-inner IPv4 address on the session's
+	// CurrentProvider, sets session.InnerIP to it (e.g. "10.66.42.3") and
+	// creates the session. It is one transaction with the two things below,
+	// so when it fails no session has been ended.
+	//
+	// First it ends the earlier non-terminated sessions of the same
+	// customer AND the same CustomerWgPublicKey. That is the same device,
+	// which has one tunnel, and the iOS app never terminates a session
+	// itself (#816). A key alone never ends anything: public keys are not
+	// secret, so CustomerID must come from the caller's credentials.
+	//
+	// The device keeps its address: it gets that of the newest session just
+	// ended on this provider, unless another session holds the same one.
+	// Ending a session does not end its tunnel. After a relaunch the iOS app
+	// shows OFF while the tunnel is up, and a tap on Connect then opens a
+	// new session but leaves the tunnel running with the old address when
+	// keys and endpoint are unchanged. Given to another customer, that
+	// address would take the replies of one to the other.
+	//
+	// On another provider the device gets an address there, and its old one
+	// is free for others at once; coming back, it gets a new one. That is
+	// fine once the app has the answer: the server key differs, so it
+	// replaces the tunnel. If the answer is lost, the old tunnel runs on
+	// with the freed address until the device stops it or the old daemon
+	// restarts, since a running daemon drops no peer. All that protects it
+	// then is that the address is reused as late as possible.
+	//
+	// Any other address is in the 10.66.X.Y/16 space where X derives from
+	// the provider UUID's first byte and Y runs from innerIPFirstY to
+	// innerIPLastY. The search for Y starts after the last one it handed
+	// out and wraps around, skipping every address held by a session that
+	// is not terminated and has this provider as its current OR primary one
+	// (a session that failed over may come back). So the address of a
+	// terminated session goes to another device as late as possible.
+	//
+	// Only when no address is free, it ends the session that has been past
+	// its ExpiresAt the longest, if for more than InnerIPReclaimAfter, and
+	// takes its address.
+	//
+	// Ended sessions go to the earnings batch like any other terminated one:
+	// once each, with their own bytes.
+	CreateMobileSession(ctx context.Context, session *Session) (EndedSessions, error)
 
 	// PersistSessionPeerConfig writes the resolved peer endpoint +
 	// public key onto the session row so a subsequent GetSession can
@@ -230,6 +315,36 @@ type Store interface {
 	// selection. Called by the mobile session handler after it picks
 	// a provider via the geo-nearest picker.
 	PersistSessionPeerConfig(ctx context.Context, sessionID uuid.UUID, peerPubKey, peerEndpoint string) error
+}
+
+// EndedSessions counts the sessions CreateMobileSession ended.
+type EndedSessions struct {
+	Replaced  int // earlier sessions of the same device
+	Reclaimed int // expired session whose inner address was needed
+}
+
+// Range of the last octet CreateMobileSession hands out: .0, .1 (gateway), .254
+// and .255 are reserved.
+const (
+	innerIPFirstY = 2
+	innerIPLastY  = 253
+)
+
+// innerIPPrefix returns "10.66.X." for a provider. X is the UUID's first byte,
+// clamped to [2, 253] to stay clear of 10.66.0.0/24 (tooling) and
+// 10.66.255.0/24 (broadcast space).
+func innerIPPrefix(providerID uuid.UUID) string {
+	return fmt.Sprintf("10.66.%d.", min(max(providerID[0], 2), 253))
+}
+
+// BindExpectation is what a daemon saw when it decided to bind a session. The
+// bind is refused when the session has changed since: a late POST from the
+// previous provider, or for a previous customer key, would otherwise mark the
+// session as bound while its real peer is still missing (#816). A zero field
+// is not checked; daemons that predate the fields send neither.
+type BindExpectation struct {
+	ProviderID          uuid.UUID
+	CustomerWgPublicKey string
 }
 
 // RegionSummary is one row of the customer region picker.
@@ -267,9 +382,9 @@ type Session struct {
 	// handshake landing.
 	CustomerWgPublicKey string
 	// BilledAt is stamped by the earnings batcher (#547) once the
-	// session's bytes have been forwarded to billing-svc. Nil means
-	// the session is either still active OR terminated-but-unbilled
-	// (pending in the next batch tick).
+	// session's bytes have been forwarded to billing-svc, or when it
+	// carried none. Nil means the session is either still active OR
+	// terminated-but-unbilled (pending in the next batch tick).
 	BilledAt *time.Time
 
 	// ── Mobile session fields (#588 / #605) ──────────────────────
@@ -289,11 +404,7 @@ type Session struct {
 
 	// InnerIP is the per-session tunnel-inner IPv4 address the
 	// mobile client uses inside the VPN namespace. Allocated by
-	// vpn-svc atomically (AllocateInnerIP) at session-create time
-	// in the 10.66.X.Y/16 range where X derives from the provider
-	// UUID's first byte and Y comes from an atomic counter
-	// (vpn_provider_inner_ip_alloc table). Empty for non-mobile
-	// sessions.
+	// CreateMobileSession. Empty for non-mobile sessions.
 	InnerIP string
 
 	// ExpiresAt is the wall-clock deadline after which the mobile
@@ -308,6 +419,13 @@ type Session struct {
 	// receipt; vpn-svc stores it as opaque bytes for now so the
 	// handler contract is forward-compatible while #596 finishes.
 	PaymentAuthorization []byte
+}
+
+// Live reports whether the session can still be handed to a provider daemon:
+// neither terminated nor past ExpiresAt. The Postgres store applies the same
+// rule in SQL (execLiveSession).
+func (s *Session) Live(now time.Time) bool {
+	return s.TerminatedAt == nil && (s.ExpiresAt == nil || s.ExpiresAt.After(now))
 }
 
 // ProviderInfo represents a provider for regional failover selection.

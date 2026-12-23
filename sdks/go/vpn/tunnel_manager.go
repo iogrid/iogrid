@@ -2,6 +2,7 @@ package vpn
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -27,11 +28,11 @@ type RealTunnelManager struct {
 }
 
 // realDevice bundles the userspace WG device with metadata we need for
-// later operations (private key for re-configuration, list of peers).
+// later operations (its public key, list of peers).
 type realDevice struct {
-	dev        *device.Device
-	privateKey string // base64 — needed for IpcSet rewrites
-	peers      map[string]*realPeer
+	dev       *device.Device
+	publicKey string // base64 — of the private key installed on dev
+	peers     map[string]*realPeer
 }
 
 type realPeer struct {
@@ -61,7 +62,12 @@ func (m *RealTunnelManager) CreateInterface(ctx context.Context, name string) (s
 	if err != nil {
 		return "", fmt.Errorf("create tun (need CAP_NET_ADMIN / admin?): %w", err)
 	}
+	return m.addDevice(name, tunDevice)
+}
 
+// addDevice runs the WireGuard stack on tunDevice under a fresh key.
+// The caller holds m.mu.
+func (m *RealTunnelManager) addDevice(name string, tunDevice tun.Device) (string, error) {
 	// Wire the userspace WG stack on top of the TUN device.
 	logger := device.NewLogger(device.LogLevelError, fmt.Sprintf("(%s) ", name))
 	wgDevice := device.NewDevice(tunDevice, conn.NewDefaultBind(), logger)
@@ -71,9 +77,8 @@ func (m *RealTunnelManager) CreateInterface(ctx context.Context, name string) (s
 	}
 
 	// Generate + install a private key for this interface — wireguard-go
-	// rejects peers until the device has a private key. Persist in memory
-	// so AddPeer's IpcSet calls can re-assert the full config.
-	privKeyB64, _, err := GenerateKeyPair()
+	// rejects peers until the device has a private key.
+	privKeyB64, pubKeyB64, err := GenerateKeyPair()
 	if err != nil {
 		wgDevice.Close()
 		return "", fmt.Errorf("generate private key: %w", err)
@@ -86,14 +91,28 @@ func (m *RealTunnelManager) CreateInterface(ctx context.Context, name string) (s
 	}
 
 	m.devices[name] = &realDevice{
-		dev:        wgDevice,
-		privateKey: privKeyB64,
-		peers:      make(map[string]*realPeer),
+		dev:       wgDevice,
+		publicKey: pubKeyB64,
+		peers:     make(map[string]*realPeer),
 	}
 	return name, nil
 }
 
-// AddPeer installs a WireGuard peer on the named interface via UAPI.
+// PublicKey implements TunnelManager.
+func (m *RealTunnelManager) PublicKey(ctx context.Context, ifName string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rd, exists := m.devices[ifName]
+	if !exists {
+		return "", fmt.Errorf("interface %s not found", ifName)
+	}
+	return rd.publicKey, nil
+}
+
+// AddPeer installs a WireGuard peer on the named interface via UAPI. A peer
+// that is already there is set up anew, starting with a handshake: a provider
+// we come back to may have restarted, and drops packets of the old session
+// without an answer.
 func (m *RealTunnelManager) AddPeer(ctx context.Context, ifName string, peer WireGuardPeer) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -101,12 +120,15 @@ func (m *RealTunnelManager) AddPeer(ctx context.Context, ifName string, peer Wir
 	if !exists {
 		return fmt.Errorf("interface %s not found", ifName)
 	}
+	uapi := buildPeerUAPI(peer)
+	if _, known := rd.peers[peer.PublicKey]; known {
+		uapi = fmt.Sprintf("public_key=%s\nremove=true\n", base64ToHex(peer.PublicKey)) + uapi
+	}
 	rd.peers[peer.PublicKey] = &realPeer{
 		publicKey:  peer.PublicKey,
 		endpoint:   peer.Endpoint,
 		allowedIPs: peer.AllowedIPs,
 	}
-	uapi := buildPeerUAPI(peer)
 	if err := rd.dev.IpcSet(uapi); err != nil {
 		return fmt.Errorf("ipc set peer: %w", err)
 	}
@@ -207,7 +229,7 @@ func base64ToHex(b64 string) string {
 	return hex.EncodeToString(raw)
 }
 
-// GenerateKeyPair generates a WireGuard private/public key pair.
+// GenerateKeyPair generates a matching WireGuard private/public key pair.
 // Returns base64-encoded keys suitable for WireGuard configuration.
 func GenerateKeyPair() (privateKey, publicKey string, err error) {
 	// Generate a random 32-byte private key (Curve25519 scalar)
@@ -222,13 +244,11 @@ func GenerateKeyPair() (privateKey, publicKey string, err error) {
 
 	privKeyB64 := base64.StdEncoding.EncodeToString(privKeyBytes)
 
-	// Generate a matching public key by hashing (production would use x25519)
-	// This is sufficient for basic tunnel testing
-	pubKeyBytes := make([]byte, 32)
-	if _, err := rand.Read(pubKeyBytes); err != nil {
-		return "", "", fmt.Errorf("generate public key: %w", err)
+	privKey, err := ecdh.X25519().NewPrivateKey(privKeyBytes)
+	if err != nil {
+		return "", "", fmt.Errorf("derive public key: %w", err)
 	}
-	pubKeyB64 := base64.StdEncoding.EncodeToString(pubKeyBytes)
+	pubKeyB64 := base64.StdEncoding.EncodeToString(privKey.PublicKey().Bytes())
 
 	return privKeyB64, pubKeyB64, nil
 }
@@ -236,6 +256,7 @@ func GenerateKeyPair() (privateKey, publicKey string, err error) {
 // MockTunnelManager for testing (doesn't require Linux WireGuard).
 type MockTunnelManager struct {
 	interfaces map[string]bool
+	publicKeys map[string]string // per interface
 	peers      map[string]map[string]WireGuardPeer
 	// PeerStatsSeed pre-populates counters per (ifName + "/" + publicKey).
 	// Tests use this to simulate the "no inbound bytes" condition that
@@ -247,6 +268,7 @@ type MockTunnelManager struct {
 func NewMockTunnelManager() *MockTunnelManager {
 	return &MockTunnelManager{
 		interfaces: make(map[string]bool),
+		publicKeys: make(map[string]string),
 		peers:      make(map[string]map[string]WireGuardPeer),
 	}
 }
@@ -256,10 +278,23 @@ func (m *MockTunnelManager) CreateInterface(ctx context.Context, name string) (s
 	if m.interfaces[name] {
 		return "", fmt.Errorf("interface %s already exists", name)
 	}
+	_, publicKey, err := GenerateKeyPair()
+	if err != nil {
+		return "", err
+	}
 	m.interfaces[name] = true
+	m.publicKeys[name] = publicKey
 	m.peers[name] = make(map[string]WireGuardPeer)
 	fmt.Printf("[MOCK] Created WireGuard interface: %s\n", name)
 	return name, nil
+}
+
+// PublicKey implements TunnelManager.
+func (m *MockTunnelManager) PublicKey(ctx context.Context, ifName string) (string, error) {
+	if !m.interfaces[ifName] {
+		return "", fmt.Errorf("interface %s not found", ifName)
+	}
+	return m.publicKeys[ifName], nil
 }
 
 // AddPeer adds a mock peer.
