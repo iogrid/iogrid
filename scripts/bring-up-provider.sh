@@ -14,11 +14,15 @@
 # do NOT pass to child processes, so run as root), /dev/net/tun, a public IP, and the
 # `iogridd` binary (build: `cd daemon && cargo build --release --bin iogridd`).
 #
-# Usage (paired — recommended; get the token from the web UI -> Provider -> Pair):
+# Usage (first time; how to get a token: docs/runbooks/vpn/operator-paired-daemon.md):
 #   sudo PAIR_TOKEN=<token> ./scripts/bring-up-provider.sh
-# Usage (standalone/dev, no pairing — registers directly with vpn-svc):
-#   sudo VPN_SVC=https://api.iogrid.org REGION=us-east-1 ./scripts/bring-up-provider.sh
+# Usage (afterwards; the pairing is kept in STATE_DIR):
+#   sudo ./scripts/bring-up-provider.sh
 # Optional: IOGRIDD=/path/to/iogridd  WAN_IFACE=<iface>  STATE_DIR=/var/lib/iogridd
+#           VPN_SVC=https://api.iogrid.org  REGION=us-east-1
+#
+# An unpaired host cannot be a provider: vpn-svc accepts only the credential
+# that comes out of pairing (docs/operator/public-api.md).
 set -euo pipefail
 
 IOGRIDD="${IOGRIDD:-$(command -v iogridd || echo ./daemon/target/release/iogridd)}"
@@ -38,21 +42,17 @@ echo "  coordinator: $COORDINATOR   region: $REGION"
 mkdir -p "$STATE_DIR"
 
 if [ -n "${PAIR_TOKEN:-}" ]; then
-  echo "== pairing (exchanging token for the mTLS provider identity) =="
-  "$IOGRIDD" --state-dir "$STATE_DIR" pair "$PAIR_TOKEN"
-  echo "== launching paired provider (Ctrl-C to stop; rules persist by design for restart continuity) =="
-  exec env IOGRID_VERBOSE=1 "$IOGRIDD" --state-dir "$STATE_DIR"
-else
-  PROVIDER_ID="${PROVIDER_ID:-$(cat /proc/sys/kernel/random/uuid)}"
-  echo "  standalone provider-id: $PROVIDER_ID  (no pairing; registers directly)"
-  echo "== launching standalone provider =="
-  exec env IOGRID_VERBOSE=1 "$IOGRIDD" \
-    --vpn-svc "$COORDINATOR" \
-    --provider-id "$PROVIDER_ID" \
-    --region "$REGION" \
-    --wan-iface "$WAN_IFACE" \
-    --state-dir "$STATE_DIR"
+  echo "== pairing (exchanging the token for a provider id) =="
+  "$IOGRIDD" --state-dir "$STATE_DIR" pair "$PAIR_TOKEN" --coordinator-url "$COORDINATOR"
 fi
-# Verify after it is up (from any authed client):
-#   curl -s $COORDINATOR/v1/vpn/regions/$REGION/providers   # your provider, WgPublicKey non-empty
+grep -qE '^provider_id = "[0-9a-f-]{36}"' "$STATE_DIR/config.toml" 2>/dev/null && [ -s "$STATE_DIR/key.pem" ] \
+  || { echo "ERROR: this host is not paired — run again with PAIR_TOKEN=<token> (see docs/runbooks/vpn/operator-paired-daemon.md)"; exit 1; }
+echo "== launching provider (Ctrl-C to stop; rules persist by design for restart continuity) =="
+exec env IOGRID_VERBOSE=1 "$IOGRIDD" \
+  --vpn-svc "$COORDINATOR" \
+  --region "$REGION" \
+  --wan-iface "$WAN_IFACE" \
+  --state-dir "$STATE_DIR"
+# Verify after it is up, as a customer (without a key you only see the count):
+#   curl -s -H "X-API-Key: $API_KEY" $COORDINATOR/v1/vpn/regions/$REGION/providers   # your provider, WgPublicKey non-empty
 # then a customer session (iogrid vpn run / the mobile app) -> tunnel -> egress as this host's IP.

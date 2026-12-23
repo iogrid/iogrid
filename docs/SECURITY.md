@@ -20,7 +20,7 @@ iogrid's threat surfaces decompose into four classes. The per-workload analysis 
 | **Tampered image deployed** | Registry / CI | Cosign signature verification at admission (§6); SBOM + grype scan |
 | **Insider exfiltration** of provider audit logs | DB / log aggregator | Per-field redaction at log boundary (§5.3); audit-grant flow for raw access |
 | **Customer breach pivots to coordinator** | proxy-gateway / build-gateway | Customer-side TLS terminates at gateway, gateway holds no upstream credentials |
-| **Daemon impersonation** | Provider-coordinator transport | Per-daemon mTLS using one-time pairing + long-lived bearer (today) → SPIFFE-attested (target, §3.6) |
+| **Daemon impersonation** | Provider-coordinator transport | One-time pairing stores the daemon's public key; the daemon signs its provider id with the private key and sends that with every call (today, [`operator/public-api.md`](./operator/public-api.md)) → SPIFFE-attested (target, §3.6). The client certificate from pairing is not checked anywhere: TLS ends at the edge |
 | **Lateral movement provider → coordinator** | Daemon transport | Coordinator never trusts daemon-supplied identity claims; provider_id comes from the pairing record |
 
 ### 1.2 Zero-trust posture
