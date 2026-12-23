@@ -29,13 +29,14 @@ on:
       - '!mobile/ios/**/*.md'
   workflow_dispatch:
 
-# Concurrency group: ALL mobile-ios-ci runs serialize on a single
-# group. Apple's Distribution cert cap is ~2-3 per team. Each run now
-# REUSES the existing valid shared cert and only cleans up dead
-# (expired/revoked) ones — it never revokes a valid cert (2026-06-18
-# shared-cert incident; see the pre-clean step). The
-# `cancel-in-progress: true` policy ensures only the latest commit's
-# run survives — exactly what we want during rapid-fix iteration.
+# RUNNER PIN: macos-15 + Xcode 26.3 is what `macos-latest` + `latest-stable`
+# resolved to for the TestFlight builds up to 190 (2026-06-14). GitHub began
+# moving `macos-latest` to macOS 26 the day after, so both jobs name the image
+# and the Xcode version explicitly. Change them deliberately, in both jobs.
+# (GitHub retires the macos-15 image in November 2027.)
+#
+# One run per ref; `cancel-in-progress: true` ensures only the latest
+# commit's run survives — exactly what we want during rapid-fix iteration.
 concurrency:
   group: mobile-ios-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -50,7 +51,7 @@ jobs:
     # 191+) completely unchanged for pushes while preventing the
     # credential-touching steps from ever executing in a PR context.
     if: github.event_name != 'pull_request'
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     defaults:
       run:
@@ -66,6 +67,75 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # SHARED-CERT HARD INVARIANT — this workflow never creates and never
+      # revokes a certificate.
+      # ────────────────────────────────────────────────────────────────
+      # The team has ONE set of Apple Distribution certificates and every
+      # sibling app (iogrid, ping, vcard, cinova, the Bank Dhofar apps, …)
+      # signs with it. Apple expires a TestFlight build the moment its
+      # signing certificate is revoked, so revoking a valid one takes down
+      # every app at once (2026-06-18 incident).
+      #
+      # Creating one per run does not work either: `fastlane cert --force`
+      # did that, the private key died with the runner, and as soon as
+      # nothing was revoked any more the team hit Apple's certificate cap
+      # and every release failed (runs 28102930060 and 28104644069).
+      #
+      # So the certificate comes, with its private key, from the secrets
+      # IOS_DIST_CERT_P12 + IOS_DIST_P12_PASSWORD. This step checks it before
+      # any build work and names the secret to refresh when it is unusable.
+      # How to export one: docs/runbooks/mobile-ios-testflight-bootstrap.md.
+      - name: Verify the shared distribution certificate
+        # GATE: skip when Apple secrets aren't set (operator-action #575)
+        if: ${{ env.HAS_APPLE_SECRETS == 'true' }}
+        env:
+          IOS_DIST_CERT_P12:             ${{ secrets.IOS_DIST_CERT_P12 }}
+          IOS_DIST_P12_PASSWORD:         ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          APPLE_TEAM_ID:                 ${{ secrets.APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_KEY_ID:      ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID:   ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography
+          python3 scripts/ios_signing.py verify-cert "$RUNNER_TEMP/dist.p12"
+
+      - name: Import the distribution certificate into a temp keychain
+        # GATE: skip when Apple secrets aren't set (operator-action #575)
+        if: ${{ env.HAS_APPLE_SECRETS == 'true' }}
+        env:
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH=$RUNNER_TEMP/build.keychain-db
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 16)
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          # Replace the user keychain search list with ONLY our new
+          # keychain — do NOT append the existing ones. xcodebuild picks the
+          # FIRST certificate matching the generic name "Apple Distribution",
+          # so a stale one elsewhere in the list would win (run 26788950651).
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
+          # $(…) drops a trailing newline in the secret, as ios_signing.py does.
+          P12_PASSWORD=$(printf '%s' "$IOS_DIST_P12_PASSWORD")
+          if ! security import "$RUNNER_TEMP/dist.p12" -P "$P12_PASSWORD" \
+               -f pkcs12 -k "$KEYCHAIN_PATH" -T /usr/bin/codesign; then
+            echo "::error title=Refresh secret IOS_DIST_CERT_P12::The file opens with IOS_DIST_P12_PASSWORD, but macOS cannot import it. Export it from Keychain Access, or with 'openssl pkcs12 -export -legacy'."
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/dist.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" | tee "$RUNNER_TEMP/identities.txt"
+          if ! grep -q "$DIST_CERT_SHA1" "$RUNNER_TEMP/identities.txt"; then
+            echo "::error title=iOS signing::Certificate $DIST_CERT_ID was imported and is live in App Store Connect, but macOS does not accept it for code signing. All identities, with the reason:"
+            security find-identity -p codesigning "$KEYCHAIN_PATH"
+            exit 1
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -73,12 +143,11 @@ jobs:
           cache-dependency-path: mobile/ios/package-lock.json
 
       # Apple requires iOS 26 SDK (Xcode 26+) for App Store uploads as of
-      # 2026-04. Default macos-latest may still have an older Xcode pinned;
-      # explicitly select latest-stable.
-      - name: Select latest-stable Xcode
+      # 2026-04. The macos-15 image defaults to Xcode 16.4.
+      - name: Select Xcode 26.3
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: latest-stable
+          xcode-version: '26.3'
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -183,53 +252,17 @@ jobs:
             | base64 -d > ~/private_keys/AuthKey_${{ secrets.APP_STORE_CONNECT_KEY_ID }}.p8
           chmod 600 ~/private_keys/AuthKey_${{ secrets.APP_STORE_CONNECT_KEY_ID }}.p8
 
-      - name: Create temp keychain (cert comes from fastlane cert)
-        # GATE: skip when Apple secrets aren't set (operator-action #575)
-        if: ${{ env.HAS_APPLE_SECRETS == 'true' }}
-        # The IOS_DIST_CERT_P12 secret holds a REVOKED Distribution cert
-        # (HATICE YILDIZ BAYSAL, serial 1977D8398FBA7D19E244D688F2CB211D).
-        # Importing it caused xcodebuild to pick the revoked cert during
-        # archive even when fastlane cert had created a fresh one — the
-        # revoked one was listed first in the keychain.
-        #
-        # Don't import the secret. Create an empty keychain; fastlane
-        # cert in the next step creates a fresh cert in Apple's portal
-        # and imports it here.
-        run: |
-          set -euo pipefail
-          KEYCHAIN_PATH=$RUNNER_TEMP/build.keychain-db
-          KEYCHAIN_PASSWORD=$(openssl rand -hex 16)
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" || true
-          # Replace the user keychain search list with ONLY our new
-          # keychain — do NOT append the existing ones. The macOS runner
-          # may have stale "Apple Distribution: HATICE YILDIZ BAYSAL"
-          # certs in the login keychain from prior CI jobs on other
-          # team projects (vcard/cinova/ping all share the Dynolabs team).
-          # If the search list includes them, xcodebuild picks the FIRST
-          # matching cert by generic name "Apple Distribution" — which
-          # may be a stale/revoked cert from a prior job rather than our
-          # freshly-imported one. iter 10 (run 26788950651) failed at
-          # archive with serial 1CE647F4992DFD0CEAA4528443705912 (NOT
-          # the cert fastlane just created) for exactly this reason.
-          security list-keychains -d user -s "$KEYCHAIN_PATH"
-          security default-keychain -s "$KEYCHAIN_PATH"
-          # Persist for fastlane cert / sigh in the next step.
-          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> $GITHUB_ENV
-          echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> $GITHUB_ENV
-
-      - name: Fetch fresh App Store provisioning profile via fastlane sigh
+      - name: Fetch fresh App Store provisioning profiles via fastlane sigh
         # GATE: skip when Apple secrets aren't set (operator-action #575)
         if: ${{ env.HAS_APPLE_SECRETS == 'true' }}
         # fastlane sigh hits Apple Developer Portal via the ASC API key,
-        # regenerates the App Store profile for io.iogrid.app with
-        # whatever capabilities are CURRENTLY enabled on the App ID
-        # (SIWA / push / associated-domains / anything added later just
-        # works), downloads the fresh .mobileprovision, and installs it
-        # where Xcode reads it. Manual signing in the archive step picks
-        # it up by PROVISIONING_PROFILE_SPECIFIER name.
+        # regenerates the App Store profiles for io.iogrid.app and its
+        # PacketTunnelProvider extension with whatever capabilities are
+        # CURRENTLY enabled on the App IDs (SIWA / push /
+        # associated-domains / anything added later just works), bound to
+        # the certificate verified above, and installs them where Xcode
+        # reads them. Manual signing in the archive step picks them up by
+        # PROVISIONING_PROFILE_SPECIFIER name.
         #
         # sigh CLI doesn't read APP_STORE_CONNECT_API_KEY_* env vars
         # (those only work inside a Fastfile), so we materialise the
@@ -260,9 +293,6 @@ jobs:
           with open(os.environ['API_JSON'], 'w') as f:
             json.dump(obj, f)
           PY
-          # SKIP pre-revoke — we're NOT creating a new cert. We import
-          # the team's existing dist .p12 (exfil'd from vcard). The
-          # pre-revoke logic would kill the cert we're about to import.
           pip3 install --quiet --break-system-packages --user pyjwt cryptography 2>&1 | tail -2 || true
           python3 - <<'PY'
           import json, os, sys, time, base64, urllib.request, urllib.error, urllib.parse
@@ -395,11 +425,9 @@ jobs:
               print('::warning::io.iogrid.app bundle ID not found via ASC API — cannot ensure SIWA/AssociatedDomains; entitlements will be stripped')
 
           # Purge existing provisioning profiles for both the main app
-          # and the PacketTunnelProvider extension. If we don't, sigh sees
-          # a name collision and (without --force) may download a stale
-          # profile bound to a non-existent cert, breaking the archive
-          # step. (We no longer revoke certs here, but a profile can still
-          # reference a previously-cleaned dead cert, so re-mint it fresh.)
+          # and the PacketTunnelProvider extension, so sigh below mints
+          # them fresh, bound to the current certificate. Profiles are
+          # iogrid's own; certificates are shared and never touched.
           for PROFILE_NAME in ("iogrid App Store", "iogrid PacketTunnelProvider App Store"):
               preq = urllib.request.Request(
                   f'https://api.appstoreconnect.apple.com/v1/profiles?filter[name]={urllib.parse.quote(PROFILE_NAME)}&limit=200',
@@ -424,188 +452,32 @@ jobs:
                       print('  deleted OK')
                   except urllib.error.HTTPError as e:
                       print(f'  delete HTTP {e.code}: {e.read().decode()[:200]}')
-
-          # PRE-CLEAN: fastlane cert (below) reuses an existing VALID
-          # Distribution cert, or mints a fresh one if none exists.
-          # Here we only clean up certs that are ALREADY DEAD.
-          #
-          # SHARED-CERT HARD INVARIANT — NEVER revoke a VALID distribution cert.
-          # ────────────────────────────────────────────────────────────────
-          # There is exactly ONE set of TEAM-LEVEL distribution certs on this
-          # Apple Developer account. There is NO per-app distribution cert —
-          # the SAME cert signs every TestFlight build across the whole team
-          # (iogrid, ping, vcard, cinova, the Bank Dhofar apps, …). So
-          # `DELETE /v1/certificates/{id}` against a cert that is still VALID
-          # does NOT just affect iogrid: it FORCE-EXPIRES every sibling app's
-          # live TestFlight builds at the same instant, because Apple expires
-          # a build the moment its signing cert is revoked.
-          #
-          # 2026-06-18 INCIDENT: a "revoke all distribution certs" / age-window
-          # pre-revoke step (the 10/60-min heuristic whose tuning history is
-          # preserved in git blame) revoked a VALID shared cert. Every sibling
-          # app's TestFlight build expired simultaneously at
-          # 2026-06-18T06:19:10Z — the revocation instant — including all
-          # iogrid builds. The time-window heuristic was fundamentally
-          # unsound: a cert that is "old" (past the protection window) can
-          # still be VALID and in-use by a sibling. Age is NOT a proxy for
-          # safe-to-delete.
-          #
-          # The ONLY safe-to-delete certs are ones that are ALREADY dead:
-          #   (a) EXPIRED  — expirationDate < now. Apple already retired it;
-          #       no build can be signed by it, so cleanup is harmless.
-          #   (b) REVOKED  — a direct GET /v1/certificates/{id} returns 404/410
-          #       (Apple drops a revoked cert from the active set). Cleaning
-          #       up the dead record is harmless.
-          # A cert that is NOT expired AND whose GET returns 200 is VALID and
-          # MUST be left untouched. fastlane cert below will REUSE it
-          # ("Found the certificate …"), which is exactly the shared-cert
-          # behaviour we want — iogrid signs with the same valid team cert the
-          # siblings use, and nobody's build is expired.
-          #
-          # If Apple's per-team cert cap is hit and EVERY cert is valid
-          # (nothing dead to clean), we do NOT make room by revoking a valid
-          # one — we reuse an existing valid cert. Making room is never worth
-          # the cross-project outage.
-          import datetime
-          print('=== cleaning ONLY dead (expired/revoked) Distribution certs — never a valid shared cert ===')
-          now = datetime.datetime.now(datetime.timezone.utc)
-          creq = urllib.request.Request(
-              'https://api.appstoreconnect.apple.com/v1/certificates?filter[certificateType]=IOS_DISTRIBUTION,DISTRIBUTION&limit=200',
-              headers=hdrs,
-          )
-          try:
-              with urllib.request.urlopen(creq) as r:
-                  cdata = json.load(r)
-          except urllib.error.HTTPError as e:
-              print(f'  certs list HTTP {e.code}: {e.read().decode()[:200]}')
-              cdata = {'data': []}
-          valid_certs = []   # certs we confirmed are still live → DO NOT touch
-          for c in cdata.get('data', []):
-              cid = c['id']
-              cname = c.get('attributes', {}).get('name', '')
-              ctype = c.get('attributes', {}).get('certificateType', '')
-              exp_str = c.get('attributes', {}).get('expirationDate', '')
-              try:
-                  exp = datetime.datetime.fromisoformat(exp_str.replace('Z', '+00:00'))
-              except (ValueError, AttributeError):
-                  # Cannot prove it's dead → assume LIVE and leave it alone.
-                  print(f'  KEEP {cid} ({ctype} {cname}) — unparseable expirationDate {exp_str!r}; treating as valid (never revoke)')
-                  valid_certs.append(cid)
-                  continue
-              if exp < now:
-                  # (a) EXPIRED — already dead, safe to delete.
-                  print(f'  deleting EXPIRED cert {cid} ({ctype} {cname}) — expired {exp_str}')
-                  dreq = urllib.request.Request(
-                      f'https://api.appstoreconnect.apple.com/v1/certificates/{cid}',
-                      headers=hdrs, method='DELETE',
-                  )
-                  try: urllib.request.urlopen(dreq).read(); print('    deleted OK (was expired)')
-                  except urllib.error.HTTPError as e: print(f'    HTTP {e.code}: {e.read().decode()[:200]}')
-                  continue
-              # Not expired by date — confirm it is genuinely still valid
-              # before deciding. A revoked cert is dropped from Apple's
-              # active set, so a direct GET returns 404/410 → dead → cleanable.
-              greq = urllib.request.Request(
-                  f'https://api.appstoreconnect.apple.com/v1/certificates/{cid}', headers=hdrs)
-              try:
-                  urllib.request.urlopen(greq).read()
-                  # 200 → VALID and shared. NEVER revoke. Leave for fastlane reuse.
-                  print(f'  KEEP {cid} ({ctype} {cname}) — VALID shared cert (expires {exp_str}); leaving for fastlane to reuse')
-                  valid_certs.append(cid)
-              except urllib.error.HTTPError as e:
-                  if e.code in (404, 410):
-                      # (b) Already REVOKED — dead record, safe to delete.
-                      print(f'  deleting already-REVOKED cert {cid} ({ctype} {cname}) — GET returned {e.code}')
-                      dreq = urllib.request.Request(
-                          f'https://api.appstoreconnect.apple.com/v1/certificates/{cid}',
-                          headers=hdrs, method='DELETE',
-                      )
-                      try: urllib.request.urlopen(dreq).read(); print('    deleted OK (was revoked)')
-                      except urllib.error.HTTPError as de: print(f'    HTTP {de.code}: {de.read().decode()[:200]}')
-                  else:
-                      # Any other status (403/429/5xx) — cannot prove it's
-                      # dead → treat as LIVE and leave it alone (fail safe).
-                      print(f'  KEEP {cid} ({ctype} {cname}) — GET returned {e.code}, cannot prove dead; never revoke')
-                      valid_certs.append(cid)
-          print(f'valid shared certs left intact: {len(valid_certs)} {valid_certs}')
-          if not valid_certs:
-              # No valid cert survived cleanup. fastlane cert will try to
-              # MINT a new one below; if the team is at Apple's cert cap that
-              # mint will fail. We do NOT revoke a valid cert to make room
-              # (that is the cross-project outage). Warn loudly here; the
-              # real failure (if any) surfaces at fastlane cert with the
-              # quota error, which is the correct fail-closed behaviour.
-              print('::warning::No pre-existing VALID distribution cert to reuse. '
-                    'fastlane cert will attempt to mint a fresh one. If Apple reports '
-                    'the per-team cert cap, do NOT revoke a sibling cert to make room '
-                    '(shared team — revoking expires other apps TestFlight builds, '
-                    '2026-06-18 incident). Have a founder retire a genuinely-dead cert '
-                    'in App Store Connect, or wait for one to expire.')
           PY
-          # fastlane cert creates a fresh DISTRIBUTION cert + writes a
-          # .p12 the keychain can import. The pre-revoke block above
-          # freed all slots, so cert has room.
-          fastlane cert \
-            --api_key_path "$API_JSON" \
-            --team_id ${{ secrets.APPLE_TEAM_ID }} \
-            --output_path $RUNNER_TEMP \
-            --keychain_path "$KEYCHAIN_PATH" \
-            --keychain_password "$KEYCHAIN_PASSWORD" \
-            --force \
-            2>&1 | tee "$RUNNER_TEMP/cert.log"
-          NEW_CERT_ID=$(grep -oE 'Successfully generated [A-Z0-9]{10}|Found the certificate [A-Z0-9]{10}' "$RUNNER_TEMP/cert.log" \
-            | head -1 | awk '{print $NF}')
-          if [ -z "$NEW_CERT_ID" ]; then
-            echo "::error::Could not parse cert ID from fastlane cert output"
-            cat "$RUNNER_TEMP/cert.log"
-            exit 1
-          fi
-          echo "Pinning sigh to cert ID: $NEW_CERT_ID"
-          # Import any .p12 fastlane cert wrote.
-          for p12 in "$RUNNER_TEMP"/*.p12; do
-            [ -f "$p12" ] || continue
-            security import "$p12" -P "" \
-              -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH" || true
-          done
-          security set-key-partition-list -S apple-tool:,apple: \
-            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
-          echo "=== identities in keychain ==="
-          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
-
-          fastlane sigh renew \
-            --api_key_path "$API_JSON" \
-            --app_identifier io.iogrid.app.PacketTunnelProvider \
-            --team_id ${{ secrets.APPLE_TEAM_ID }} \
-            --provisioning_name "iogrid PacketTunnelProvider App Store" \
-            --output_path $RUNNER_TEMP \
-            --filename ext.mobileprovision \
-            --cert_id "$NEW_CERT_ID" \
-            --force
-          # Install the extension profile in the same dir Xcode reads
-          # from. (The next step installs the main profile but only one
-          # of them — we need both available.) Decode the CMS-signed
-          # .mobileprovision to extract its UUID, then copy keyed on
-          # that UUID — Xcode finds profiles by UUID, not filename.
+          # Both targets need their own profile, with these exact names
+          # (PROVISIONING_PROFILE_SPECIFIER in add-network-extension-target.rb).
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          security cms -D -i $RUNNER_TEMP/ext.mobileprovision \
-            > $RUNNER_TEMP/ext.plist 2>/dev/null
-          EXT_UUID=$(plutil -extract UUID raw -o - $RUNNER_TEMP/ext.plist)
-          echo "Extension profile UUID: $EXT_UUID"
-          cp $RUNNER_TEMP/ext.mobileprovision \
-            ~/Library/MobileDevice/Provisioning\ Profiles/$EXT_UUID.mobileprovision
-          fastlane sigh renew \
-            --api_key_path "$API_JSON" \
-            --app_identifier io.iogrid.app \
-            --team_id ${{ secrets.APPLE_TEAM_ID }} \
-            --provisioning_name "iogrid App Store" \
-            --output_path $RUNNER_TEMP \
-            --filename dist.mobileprovision \
-            --cert_id "$NEW_CERT_ID" \
-            --force
-          # Install the just-downloaded profile where Xcode reads it
-          UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<<"$(security cms -D -i $RUNNER_TEMP/dist.mobileprovision)")
-          echo "Fresh profile UUID: $UUID"
-          cp $RUNNER_TEMP/dist.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/$UUID.mobileprovision
+          for target in \
+            'ext|io.iogrid.app.PacketTunnelProvider|iogrid PacketTunnelProvider App Store' \
+            'dist|io.iogrid.app|iogrid App Store'; do
+            IFS='|' read -r FILE BUNDLE_ID PROFILE_NAME <<<"$target"
+            fastlane sigh renew \
+              --api_key_path "$API_JSON" \
+              --app_identifier "$BUNDLE_ID" \
+              --team_id ${{ secrets.APPLE_TEAM_ID }} \
+              --provisioning_name "$PROFILE_NAME" \
+              --output_path "$RUNNER_TEMP" \
+              --filename "$FILE.mobileprovision" \
+              --cert_id "$DIST_CERT_ID" \
+              --force
+            # Decode the CMS-signed profile, check it, and install it keyed
+            # on its UUID — Xcode finds profiles by UUID, not filename.
+            security cms -D -i "$RUNNER_TEMP/$FILE.mobileprovision" > "$RUNNER_TEMP/$FILE.plist"
+            python3 scripts/ios_signing.py verify-profile "$RUNNER_TEMP/$FILE.plist" "$BUNDLE_ID"
+            UUID=$(plutil -extract UUID raw -o - "$RUNNER_TEMP/$FILE.plist")
+            echo "$PROFILE_NAME UUID: $UUID"
+            cp "$RUNNER_TEMP/$FILE.mobileprovision" \
+              ~/Library/MobileDevice/Provisioning\ Profiles/"$UUID.mobileprovision"
+          done
 
       - name: Discover scheme
         id: scheme
@@ -1061,8 +933,8 @@ jobs:
         # extension). We avoid CODE_SIGN_STYLE=Automatic because it
         # requires Apple to ALSO issue an Apple Development certificate
         # for the build phase, and our dev account is already at the
-        # cert limit. Manual + fresh-profile-via-sigh gives us no
-        # static secrets and no automatic-signing certificate inflation.
+        # cert limit. Manual + fresh-profile-via-sigh avoids
+        # automatic-signing certificate inflation.
         #
         # Per-target signing settings (PROVISIONING_PROFILE_SPECIFIER,
         # CODE_SIGN_IDENTITY, CODE_SIGN_STYLE, DEVELOPMENT_TEAM) are now
@@ -1093,7 +965,7 @@ jobs:
             LIBRARY_SEARCH_PATHS="\$(inherited) $RUNNER_TEMP/wg-go-iphoneos"
 
       - name: Export IPA (manual zip from archive)
-        # Xcode 26 on macos-latest broke `xcodebuild -exportArchive`.
+        # Xcode 26 broke `xcodebuild -exportArchive`.
         # The .xcarchive already contains a fully-signed app bundle — wrap
         # it in an .ipa (just a Payload/<App>.app ZIP) directly.
         run: |
@@ -1510,7 +1382,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════
   pr-build-validation:
     if: github.event_name == 'pull_request'
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     defaults:
       run:
@@ -1524,11 +1396,18 @@ jobs:
           cache: 'npm'
           cache-dependency-path: mobile/ios/package-lock.json
 
+      - name: Test the signing preflight
+        # Release-only code path, so prove it here before it reaches main.
+        working-directory: mobile/ios/scripts
+        run: |
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography
+          python3 -m unittest test_ios_signing
+
       # Apple requires iOS 26 SDK (Xcode 26+); match the main job's Xcode.
-      - name: Select latest-stable Xcode
+      - name: Select Xcode 26.3
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: latest-stable
+          xcode-version: '26.3'
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -1696,18 +1575,21 @@ jobs:
 
       - name: Confirm app + NE built
         # Make the validation legible in the PR check log: assert both the
-        # app and the embedded .appex came out of the build.
+        # app and the embedded .appex came out of the build. `find -L`: the
+        # Podfile patch sets DEPLOYMENT_LOCATION=YES, and Xcode then leaves a
+        # symlink to the .app in the products dir, which plain `-type d`
+        # does not match (run 28104458235: "No .app produced").
         run: |
           set -euo pipefail
           PRODUCTS="$RUNNER_TEMP/sim-build/Build/Products/Release-iphonesimulator"
-          APP=$(find "$PRODUCTS" -maxdepth 1 -name "*.app" -type d | head -1 || true)
+          APP=$(find -L "$PRODUCTS" -maxdepth 1 -name "*.app" -type d | head -1 || true)
           if [ -z "$APP" ]; then
             echo "::error::No .app produced by the simulator build"
             find "$PRODUCTS" -maxdepth 2 2>/dev/null || true
             exit 1
           fi
           echo "App built: $APP"
-          APPEX=$(find "$APP/PlugIns" -maxdepth 1 -name "PacketTunnelProvider.appex" -type d 2>/dev/null | head -1 || true)
+          APPEX=$(find -L "$APP/PlugIns" -maxdepth 1 -name "PacketTunnelProvider.appex" -type d 2>/dev/null | head -1 || true)
           if [ -z "$APPEX" ]; then
             echo "::error::PacketTunnelProvider.appex not embedded in the app — NE did not build/link"
             ls -la "$APP/PlugIns" 2>/dev/null || true

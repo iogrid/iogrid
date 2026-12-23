@@ -286,8 +286,7 @@ list.
 If the workflow appends our fresh keychain to the existing user
 search list (`security list-keychains -d user -s "$KEYCHAIN_PATH"
 $(security list-keychains -d user)`), xcodebuild may pick a stale
-cert from the login keychain instead of the freshly fastlane-cert
-one. Archive then fails: `Signing certificate ... serial XXX is
+cert from the login keychain instead of the one CI imported. Archive then fails: `Signing certificate ... serial XXX is
 not valid for code signing. It may have been revoked or expired.`
 
 Fix: REPLACE the search list with only our new keychain:
@@ -311,49 +310,28 @@ fastest feedback loop:
 
 Average wall time per iteration: ~4-5 min once CocoaPods cache is warm.
 
-### 25. Age-based cert pre-revoke (cross-project safety)
+### 25. NEVER create or revoke a Distribution certificate in CI
 
-The Dynolabs Apple Developer team is shared across iogrid / vcard /
-cinova / ping. Each project's CI has its own pre-revoke loop that
-clears stale Distribution certs before fastlane cert mints a fresh
-one (Apple caps Distribution certs at 2 per team).
+The Apple Developer team is shared across iogrid / vcard / cinova / ping / …
+and all of them sign with the same Apple Distribution certificates. Apple
+expires a TestFlight build the moment its certificate is revoked.
 
-Naive pre-revoke deletes ALL distribution certs. That works in
-isolation but BREAKS when sibling project's CI is in-flight: their
-just-created cert gets revoked mid-archive, xcodebuild's manual
-signing then fails with "Signing certificate ... is not valid. It
-may have been revoked or expired" using a cert serial that doesn't
-match what fastlane cert just created (because Apple revoked it in
-between).
+What did not work:
 
-Concrete failure mode caught 2026-06-02 across iogrid iter 10/12
-runs `26788950651` + `26789892395` — three different cert serials
-across three iterations, each killed mid-archive by a sibling's
-pre-revoke step.
+- **Revoking old certificates before minting a new one** (even "only those
+  older than N minutes"): age says nothing about whether a sibling signs with
+  it. On 2026-06-18 this expired every sibling app's TestFlight build at once.
+- **Minting one per run without revoking**: the private key dies with the
+  runner, so every run burns a slot. After two or three runs Apple refuses
+  ("Could not create another Distribution certificate") and every release
+  fails (runs 28102930060 and 28104644069, 2026-06-24).
 
-Fix: filter pre-revoke by age. Apple's `certs.expirationDate` is
-set to creation + 1 year; recent in-flight certs have
-expirationDate close to (now + 365 days). Skip certs younger than
-60 minutes (expirationDate > now + 365d − 60min). Truly-stale
-certs (hours old) get cleaned up; sibling in-flights are spared.
-
-```python
-threshold = now + datetime.timedelta(days=365) - datetime.timedelta(minutes=60)
-for cert in dist_certs:
-    exp = datetime.datetime.fromisoformat(cert['attributes']['expirationDate'])
-    if exp >= threshold:
-        print(f"  SKIP {cert['id']} — sibling CI in-flight")
-        continue
-    revoke(cert['id'])
-```
-
-Cross-port the same logic to vcard / cinova / ping workflows
-(commits cae2af1, 1e5ff1e, 46406b5 on those repos).
-
-Trade-off: when 2 fresh certs already exist on the team (one per
-in-flight CI), a third project's CI hits Apple's 2-cert limit at
-fastlane cert. That's preferable to nuking each other's certs
-mid-archive. The 60-min window self-heals.
+What CI does now: it imports one long-lived certificate **with its private
+key** from `IOS_DIST_CERT_P12` + `IOS_DIST_P12_PASSWORD`, and
+`scripts/ios_signing.py` checks at the start of the job that it is live in App
+Store Connect. If not, the job fails and names the secret to refresh.
+`scripts/test_ios_signing.py` fails when a certificate call comes back into the
+workflow.
 
 ### 26. NEVER call DELETE /v1/betaTesters — cross-app blast radius
 

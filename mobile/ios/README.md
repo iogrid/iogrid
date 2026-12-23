@@ -55,12 +55,12 @@ Apple ID + Ping wallet IS the identity (the earlier Mullvad-style
 | External beta group | `vpn-beta` |
 | Public TestFlight invite | https://testflight.apple.com/join/jHPTNj9P |
 
-CI signs with a fresh fastlane-cert Distribution cert (regenerated each
-run) and a `iogrid App Store` provisioning profile regenerated via
-fastlane sigh. The four App Store Connect secrets
-(`APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`,
-`APP_STORE_CONNECT_PRIVATE_KEY`, `APPLE_TEAM_ID`) plus the signing
-secrets are set in the iogrid repo. When present, the credential-gated
+CI signs with the team's shared Apple Distribution certificate, imported from
+the secrets `IOS_DIST_CERT_P12` + `IOS_DIST_P12_PASSWORD`, and with
+provisioning profiles for the app and the extension regenerated via fastlane
+sigh. It never creates or revokes a certificate. The other four secrets are
+`APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`,
+`APP_STORE_CONNECT_PRIVATE_KEY` and `APPLE_TEAM_ID`. When present, the credential-gated
 CI steps fire automatically (`if: env.HAS_APPLE_SECRETS == 'true'`).
 
 The complete bootstrap runbook is at
