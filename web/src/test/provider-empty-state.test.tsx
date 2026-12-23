@@ -11,13 +11,13 @@ import {
 } from "@/components/dashboard/provider-empty-state";
 
 describe("ProviderEmptyState", () => {
-  it("renders the canonical headline + CTA link to /install", () => {
+  it("renders the canonical headline + CTA link to /onboard", () => {
     render(<ProviderEmptyState subtitle={PROVIDER_EMPTY_OVERVIEW_SUBTITLE} />);
     expect(
       screen.getByText(/You don['’]t have any provider machines paired yet\./),
     ).toBeInTheDocument();
-    const cta = screen.getByRole("link", { name: /Install daemon/i });
-    expect(cta).toHaveAttribute("href", "/install");
+    const cta = screen.getByRole("link", { name: /Add a machine/i });
+    expect(cta).toHaveAttribute("href", "/onboard");
   });
 
   it("renders the supplied subtitle verbatim", () => {
@@ -45,7 +45,7 @@ describe("ProviderEmptyState", () => {
   it("ships each surface's canonical subtitle constant", () => {
     // Pin the copy so an accidental change in one surface doesn't drift
     // away from the catalog (#313).
-    expect(PROVIDER_EMPTY_OVERVIEW_SUBTITLE).toMatch(/Install the iogrid daemon/);
+    expect(PROVIDER_EMPTY_OVERVIEW_SUBTITLE).toMatch(/Add a Mac, Linux or Windows machine/);
     expect(PROVIDER_EMPTY_EARNINGS_SUBTITLE).toMatch(/Earnings will appear/);
     expect(PROVIDER_EMPTY_SCHEDULE_SUBTITLE).toMatch(/Pair a provider first/);
     expect(PROVIDER_EMPTY_AUDIT_SUBTITLE).toMatch(/Audit events will appear/);

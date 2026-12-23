@@ -17,7 +17,7 @@ export default function ProvideSchedulePage() {
     <PortalShell
       badge="Provider"
       title="Schedule"
-      subtitle="Resource caps, calendar windows, accepted categories and blocked destinations."
+      subtitle="Resource caps, calendar windows, accepted categories and blocked destinations. They are saved here but not sent to your machines yet: until then, the limits in config.toml on the machine apply."
       nav={PROVIDER_NAV}
       activeHref="/provider/schedule"
     >

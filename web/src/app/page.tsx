@@ -6,7 +6,6 @@ import { FeatureGrid } from "@/components/marketing-rich/FeatureGrid";
 import { TransparencyDemoEmbed } from "@/components/marketing-rich/TransparencyDemoEmbed";
 import { ComparisonTable } from "@/components/marketing-rich/ComparisonTable";
 import { Stats } from "@/components/marketing-rich/Stats";
-import { InstallButton } from "@/components/marketing-rich/InstallButton";
 
 export default function LandingPage() {
   return (
@@ -21,9 +20,8 @@ export default function LandingPage() {
         }
         subtitle={
           <>
-            Share idle bandwidth, CPU, GPU, or a few hours of Mac time. See exactly
-            what your hardware is doing in real time. Get paid in cash, free VPN,
-            or $GRID — your choice.
+            Share idle bandwidth or a few hours of Mac time. See exactly what
+            your hardware is doing in real time. Get paid in $GRID.
           </>
         }
         primaryCta={{ href: "/providers", label: "Become a provider" }}
@@ -35,18 +33,18 @@ export default function LandingPage() {
 
       <FeatureGrid
         title="Four networks. One mesh."
-        subtitle="Same daemon runs all four workloads — and you choose which ones are on."
+        subtitle="One program on each machine. Today it shares bandwidth and, on a suitable Mac, builds iOS apps. Docker and GPU work are planned."
         features={[
           {
             title: "Bandwidth proxy",
             body: "Residential proxy with live per-byte category labels.",
           },
           {
-            title: "Docker compute",
+            title: "Docker compute (planned)",
             body: "Run OCI containers on home Linux + Mac providers. gVisor-isolated.",
           },
           {
-            title: "GPU inference",
+            title: "GPU inference (planned)",
             body: "Consumer GPUs (4090, 5090, Apple Silicon MLX) for batch inference + fine-tuning.",
           },
           {
@@ -152,20 +150,21 @@ export default function LandingPage() {
 
       <section className="container-page py-16">
         <div className="mx-auto max-w-3xl text-center">
-          <h2 className="h-section text-neutral-900">Install in two minutes.</h2>
+          <h2 className="h-section text-neutral-900">
+            Add a machine with one command.
+          </h2>
           <p className="mt-4 text-lead">
-            Signed installers for every desktop OS. Daemon footprint is 3 MB of
-            RAM. Battery impact on a laptop: negligible.
+            Sign in, copy the command, run it on your Mac, Linux or Windows
+            machine. The page shows the machine as soon as it is online.
           </p>
-        </div>
-        <div className="mx-auto mt-10 max-w-2xl">
-          <InstallButton />
-          <p className="mt-4 text-center text-xs text-neutral-600">
-            Prefer the terminal?{" "}
-            <code className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-neutral-700">
-              curl -fsSL https://iogrid.org/install/sh | sh
-            </code>
-          </p>
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <Link href="/onboard" className="btn-primary">
+              Add a machine
+            </Link>
+            <Link href="/install" className="btn-secondary">
+              How it works
+            </Link>
+          </div>
         </div>
       </section>
 

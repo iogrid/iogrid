@@ -7,14 +7,14 @@ import { PageHero } from "@/components/marketing/page-hero";
 export const metadata: Metadata = {
   title: "iogrid VPN — Free 2 GB / month, Plus $2.99, Pro $4.99",
   description:
-    "Mesh VPN funded by enterprise customers, not your data. Free 2 GB / month, $2.99 Plus, $4.99 Pro. No logs sold. Same daemon ships on iOS, Android, Mac, Windows, Linux.",
+    "Mesh VPN funded by enterprise customers, not your data. Free 2 GB / month, $2.99 Plus, $4.99 Pro. No logs sold. Command-line program for Mac and Linux.",
 };
 
 const STEPS = [
   {
     n: "1",
     title: "Install the CLI (one line)",
-    body: "On a Mac or Linux box, run: curl -fsSL https://iogrid.org/install-cli.sh | sh. Windows users grab the .msi from releases.iogrid.org. The iogrid CLI is a small static binary — no daemon, no system tray, no autostart. Mobile users install the iogrid app from the App Store / Play Store (consume-only by App Store policy).",
+    body: "On a Mac or Linux box, run: curl -fsSL https://iogrid.org/install-cli.sh | sh. The iogrid CLI is a small static binary — no daemon, no system tray, no autostart. There is no Windows version yet, and the phone apps are not in the App Store or the Play Store yet.",
   },
   {
     n: "2",
@@ -93,7 +93,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "Which platforms?",
-    a: "iOS (App Store, Network Extension), Android (Play Store), macOS, Windows, Linux. The PC/Mac daemon is the same binary the provider network uses — flip a flag and the same install becomes a consumer-only client. Mobile clients are consume-only by App Store policy.",
+    a: "macOS and Linux, with the command-line program. The iOS app is in a closed beta test. Windows and Android are planned. Phones only use the VPN; they never share bandwidth.",
   },
   {
     q: "Free tier cap — what happens at 2 GB?",
@@ -111,21 +111,15 @@ export default function VpnPage() {
       <PageHero
         eyebrow="VPN"
         title="Mesh VPN funded by enterprise customers, not your data."
-        subtitle="Free 2 GB / month. Plus $2.99 unlimited. Pro $4.99 with per-app exits and DNS-over-HTTPS. Same daemon, all platforms. The audit log is public — providers see exactly what they relay, and so do you."
+        subtitle="Free 2 GB / month. Plus $2.99 unlimited. Pro $4.99 with per-app exits and DNS-over-HTTPS. The audit log is public — providers see exactly what they relay, and so do you."
       />
 
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16 md:py-20">
           <div className="flex flex-wrap gap-3">
             <Link
-              href="/install"
-              className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
-            >
-              Install the app
-            </Link>
-            <Link
               href="/customer/vpn"
-              className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+              className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
             >
               Mint VPN key
             </Link>
@@ -273,20 +267,14 @@ export default function VpnPage() {
             Get started
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
-            Install the daemon on your PC or Mac, or the iogrid app on your
-            phone. The free tier needs no signup beyond an email; Plus and Pro
+            Sign in, mint a VPN key and install the command-line program on your
+            Mac or Linux machine. The free tier needs no signup beyond an email; Plus and Pro
             unlock through Stripe Checkout.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link
-              href="/install"
-              className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
-            >
-              Install the app
-            </Link>
-            <Link
               href="/customer/vpn"
-              className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+              className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
             >
               Mint VPN key
             </Link>

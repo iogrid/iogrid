@@ -8,9 +8,9 @@ import { test, expect } from "@playwright/test";
  * cannot run from inside a Playwright browser. What we *can* verify
  * from the web plane is:
  *
- *   1. /install lists every supported platform with a curl-pipe-sh
- *      snippet so customers can paste it into their terminal.
- *   2. /install lists signed-package URLs for non-curl users.
+ *   1. /install explains the command for every system and leads to the page
+ *      where a signed-in person gets it (/onboard).
+ *   2. /install links the packages of a release, and only those that exist.
  *   3. /vpn (the consumer-VPN landing) is reachable from the homepage
  *      nav — the SOCKS5 entry point is documented there.
  *
@@ -34,32 +34,32 @@ test.describe("/install + proxy onboarding surface", () => {
       ).toBeVisible();
     }
 
-    // Mac curl snippet — text is server-rendered inside a closed
-    // <details> element. Expand the "Prefer the terminal?" summary
-    // for the macOS section, then assert the snippet becomes visible.
-    const macSection = page.locator("#mac");
-    const macSummary = macSection.getByText(/prefer the terminal\?/i).first();
-    await macSummary.click();
     await expect(
-      macSection.getByText(
-        /curl -fsSL https:\/\/iogrid\.org\/install\/mac \| sh/,
+      page.locator("#mac").getByText(
+        "curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=YOUR-CODE sh",
       ),
     ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /sign in and get the command/i }),
+    ).toHaveAttribute("href", "/onboard");
   });
 
-  test("install page lists signed-package download links", async ({ page }) => {
+  test("install page links the packages that are built", async ({ page }) => {
     await page.goto("/install", { waitUntil: "domcontentloaded" });
-
-    // At least one .pkg, one .msi, and one .deb anchor exist.
-    await expect(
-      page.locator('a[href*=".pkg"]').first(),
-    ).toBeVisible();
-    await expect(
-      page.locator('a[href*=".msi"]').first(),
-    ).toBeVisible();
-    await expect(
-      page.locator('a[href*=".deb"]').first(),
-    ).toBeVisible();
+    const files = await page
+      .locator('a[href^="https://releases.iogrid.org/latest/"]')
+      .evaluateAll((links) =>
+        links.map((l) => (l as HTMLAnchorElement).href.split("/").pop()),
+      );
+    expect(files.sort()).toEqual([
+      "iogrid-darwin-amd64.pkg",
+      "iogrid-darwin-arm64.pkg",
+      "iogrid-linux-aarch64.rpm",
+      "iogrid-linux-amd64.deb",
+      "iogrid-linux-arm64.deb",
+      "iogrid-linux-x86_64.rpm",
+      "iogrid-windows-x64.msi",
+    ]);
   });
 
   test("homepage nav points at the /vpn marketing page", async ({

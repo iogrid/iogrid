@@ -1,145 +1,154 @@
 import Link from "next/link";
-import { PortalShell } from "@/components/layout/portal-shell";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
+import { PageHero } from "@/components/marketing/page-hero";
+import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
 
 /**
- * /install — the "grandma button" landing page.
- *
- * Pre-detected platform-appropriate installer link, plus the
- * `curl | sh` snippet for power users, plus links to every platform's
- * signed package.
- *
- * The page is a Server Component so we can read the User-Agent and pick
- * the default tab, but it falls back gracefully when JS is disabled.
- *
- * Wrapped in PortalShell so anyone landing here from the marketing
- * site (or from the legacy /vpn redirect, see #306) keeps the standard
- * Provide / Customer / VPN / Account top nav. The VPN tab is marked
- * active because /vpn redirects here and the daemon is the VPN client.
+ * /install — what the install command does, for people who are not signed in.
+ * The command itself, with its code, comes from /onboard.
  */
 export const metadata = {
   title: { absolute: "Install iogrid — Mac, Windows and Linux" },
   description:
-    "Grandma-proof installers for Mac, Windows, and Linux. Plus curl-pipe-sh for developers.",
+    "Add a Mac, Linux or Windows machine to iogrid with one command: sign in, copy the command, run it on the machine.",
 };
 
-// Order matters: shown left-to-right as tabs / left column.
-const PLATFORMS = [
-  {
-    id: "mac",
-    label: "macOS",
-    sub: "12.0+ (Apple Silicon + Intel)",
-    curl: "curl -fsSL https://iogrid.org/install/mac | sh",
-    pkgs: [
-      { arch: "Apple Silicon", url: "https://releases.iogrid.org/latest/iogrid-darwin-arm64.pkg" },
-      { arch: "Intel",         url: "https://releases.iogrid.org/latest/iogrid-darwin-amd64.pkg" },
+const RELEASES = "https://releases.iogrid.org/latest/";
+
+/** The packages of a release; nothing that is not built. */
+const DETAILS: Record<
+  SystemId,
+  { runsOn: string; packages: { label: string; file: string }[] }
+> = {
+  mac: {
+    runsOn: "macOS 13 or later, Apple Silicon and Intel",
+    packages: [
+      { label: "Apple Silicon (.pkg)", file: "iogrid-darwin-arm64.pkg" },
+      { label: "Intel (.pkg)", file: "iogrid-darwin-amd64.pkg" },
     ],
   },
-  {
-    id: "win",
-    label: "Windows",
-    sub: "Windows 10 / 11",
-    curl: "iwr -useb https://iogrid.org/install/win | iex",
-    pkgs: [
-      { arch: "x64",   url: "https://releases.iogrid.org/latest/iogrid-windows-x64.msi" },
-      { arch: "ARM64", url: "https://releases.iogrid.org/latest/iogrid-windows-arm64.msi" },
+  win: {
+    runsOn: "Windows 10 and 11, x64",
+    packages: [{ label: "x64 (.msi)", file: "iogrid-windows-x64.msi" }],
+  },
+  linux: {
+    runsOn: "amd64 and arm64, with systemd",
+    packages: [
+      { label: "amd64 (.deb)", file: "iogrid-linux-amd64.deb" },
+      { label: "arm64 (.deb)", file: "iogrid-linux-arm64.deb" },
+      { label: "x86_64 (.rpm)", file: "iogrid-linux-x86_64.rpm" },
+      { label: "aarch64 (.rpm)", file: "iogrid-linux-aarch64.rpm" },
     ],
   },
-  {
-    id: "linux",
-    label: "Linux",
-    sub: ".deb / .rpm / .apk + curl-pipe-sh",
-    curl: "curl -fsSL https://iogrid.org/install/linux | sudo sh",
-    pkgs: [
-      { arch: ".deb (amd64)",  url: "https://releases.iogrid.org/latest/iogrid-linux-amd64.deb" },
-      { arch: ".deb (arm64)",  url: "https://releases.iogrid.org/latest/iogrid-linux-arm64.deb" },
-      { arch: ".rpm (x86_64)", url: "https://releases.iogrid.org/latest/iogrid-linux-x86_64.rpm" },
-      { arch: ".rpm (arm64)",  url: "https://releases.iogrid.org/latest/iogrid-linux-aarch64.rpm" },
-      { arch: ".apk (x86_64)", url: "https://releases.iogrid.org/latest/iogrid-linux-x86_64.apk" },
-    ],
-  },
-] as const;
+};
 
 export default function InstallPage() {
   return (
     <MarketingShell>
-    <PortalShell
-      badge="VPN"
-      title="Install iogrid"
-      subtitle="Pick your platform. The installer drops the daemon, registers it to auto-start, and opens your browser to finish setup. Total time on a 100 Mbit connection: under 2 minutes. The same daemon powers both provider workloads and the iogrid VPN client."
-      nav={[]}
-      activeHref="/vpn"
-    >
-      <div className="space-y-8">
-        {PLATFORMS.map((p) => (
-          <section
-            key={p.id}
-            id={p.id}
-            className="rounded-lg border border-border p-6"
-            aria-labelledby={`install-${p.id}`}
+      <PageHero
+        eyebrow="Install"
+        title="Install iogrid"
+        subtitle="One command per machine. It downloads the program, checks it, connects it to your account and starts it."
+      />
+
+      <div className="mx-auto max-w-3xl space-y-12 px-4 py-12 sm:px-6">
+        <section aria-labelledby="add">
+          <h2 id="add" className="text-xl font-semibold tracking-tight">
+            Add a machine
+          </h2>
+          <ol className="mt-4 list-decimal space-y-2 pl-6 text-foreground">
+            <li>Sign in and choose the system. You get a command with a code in it that works once, for 30 minutes.</li>
+            <li>Run the command on the machine.</li>
+            <li>The page shows the machine as soon as it is online.</li>
+          </ol>
+          <Link
+            href="/onboard"
+            className="mt-6 inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
           >
-            <h2
-              id={`install-${p.id}`}
-              className="text-xl font-semibold tracking-tight"
+            Sign in and get the command
+          </Link>
+        </section>
+
+        <div className="space-y-6">
+          <p className="text-muted-foreground">
+            This is the command for each system. The page behind the button puts
+            your code in place of YOUR-CODE.
+          </p>
+          {SYSTEMS.map((s) => (
+            <section
+              key={s.id}
+              id={s.id}
+              aria-labelledby={`install-${s.id}`}
+              className="rounded-lg border border-border p-4 sm:p-6"
             >
-              {p.label}
-              <span className="ml-2 text-sm font-normal text-muted-foreground">
-                {p.sub}
-              </span>
-            </h2>
+              <h2
+                id={`install-${s.id}`}
+                className="text-xl font-semibold tracking-tight"
+              >
+                {s.label}
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {DETAILS[s.id].runsOn}. Paste the command into {s.shell}.{" "}
+                {s.rights}
+              </p>
+              <Command text={installCommand(s.id, "YOUR-CODE")} />
+              <h3 className="mt-4 text-sm font-semibold">Packages</h3>
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {DETAILS[s.id].packages.map((p) => (
+                  <li key={p.file}>
+                    <a
+                      href={RELEASES + p.file}
+                      className="inline-block rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
+                    >
+                      {p.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+          <p className="text-sm text-muted-foreground">
+            The command is the recommended way: macOS and Windows warn about the
+            packages, because they are not signed yet. A package installs the
+            program only; run the command on that machine afterwards to connect
+            it to your account.
+          </p>
+        </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {p.pkgs.map((pkg) => (
-                <a
-                  key={pkg.url}
-                  href={pkg.url}
-                  className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
-                >
-                  <span>{pkg.arch}</span>
-                  <span className="text-xs text-muted-foreground">Download ↓</span>
-                </a>
-              ))}
+        <section aria-labelledby="update">
+          <h2 id="update" className="text-xl font-semibold tracking-tight">
+            Update a machine
+          </h2>
+          <p className="mt-2 text-muted-foreground">
+            On a machine that is connected already, run the command without a
+            code. It updates the program and restarts it; the connection to your
+            account and the settings stay. On any other machine it installs
+            nothing.
+          </p>
+          {SYSTEMS.map((s) => (
+            <div key={s.id} className="mt-4">
+              <h3 className="text-sm font-semibold">{s.label}</h3>
+              <Command text={installCommand(s.id)} />
             </div>
+          ))}
+        </section>
 
-            <details className="mt-4 text-sm">
-              <summary className="cursor-pointer text-foreground">
-                Prefer the terminal?
-              </summary>
-              <pre className="mt-2 overflow-x-auto rounded-md bg-foreground px-3 py-2 font-mono text-xs text-background">
-                {p.curl}
-              </pre>
-            </details>
-          </section>
-        ))}
+        <p className="text-sm text-muted-foreground">
+          Looking for the VPN?{" "}
+          <Link href="/vpn" className="underline">
+            It has its own program
+          </Link>
+          .
+        </p>
       </div>
-
-      <section className="mt-12 rounded-lg bg-muted p-6">
-        <h2 className="text-lg font-semibold">After install</h2>
-        <ol className="mt-2 list-decimal space-y-1 pl-6 text-sm text-foreground">
-          <li>A browser tab opens with a 6-character pairing code in the URL.</li>
-          <li>Sign in with Google or email (we send a one-tap magic link).</li>
-          <li>Pick three sensible defaults — bandwidth cap, categories, payout.</li>
-          <li>Your machine starts contributing when it&apos;s idle.</li>
-        </ol>
-      </section>
-
-      <section className="mt-8 flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
-        <p>
-          Already have a pairing code?{" "}
-          <Link href="/onboard" className="underline">
-            Enter it manually
-          </Link>
-          .
-        </p>
-        <p>
-          Want a paid VPN tier?{" "}
-          <Link href="/vpn/upgrade" className="underline">
-            Compare plans
-          </Link>
-          .
-        </p>
-      </section>
-    </PortalShell>
     </MarketingShell>
+  );
+}
+
+function Command({ text }: { text: string }) {
+  return (
+    <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-muted px-3 py-2 font-mono text-sm text-foreground">
+      <code>{text}</code>
+    </pre>
   );
 }

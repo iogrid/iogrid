@@ -310,9 +310,8 @@ export function EarningsView() {
       <section>
         <h2 className="text-lg font-semibold">Payout method</h2>
         <p className="mt-1 text-sm text-muted-foreground dark:text-muted-foreground">
-          Earnings are paid in $GRID by default. The cash and charity
-          variants auto-swap $GRID via billing-svc&apos;s monthly off-ramp
-          cron — you can change this any time before the next payout date.
+          Earnings are paid in $GRID. Cash and charity are not available yet;
+          your choice is saved for when they are.
         </p>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <PayoutOption
@@ -324,15 +323,15 @@ export function EarningsView() {
           />
           <PayoutOption
             method="cash"
-            label="Cash (Stripe Connect)"
-            description="Auto-swap $GRID → USD via off-ramp on the 1st of each month."
+            label="Cash (not available yet)"
+            description="A bank transfer of what your $GRID are worth."
             selected={payout === "cash"}
             onSelect={setPayout}
           />
           <PayoutOption
             method="charity"
-            label="Donate to charity"
-            description="Auto-swap $GRID and forward proceeds to EFF / Wikimedia / Internet Archive."
+            label="Donate to charity (not available yet)"
+            description="A donation of what your $GRID are worth."
             selected={payout === "charity"}
             onSelect={setPayout}
           />

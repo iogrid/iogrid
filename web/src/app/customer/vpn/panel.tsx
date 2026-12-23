@@ -273,11 +273,7 @@ export function VpnPanel() {
           </Button>
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
-          Windows: download the .msi from{" "}
-          <a href="https://releases.iogrid.org" className="underline">
-            releases.iogrid.org
-          </a>
-          .
+          There is no Windows version yet.
         </p>
       </section>
     </div>

@@ -142,7 +142,7 @@ export function StakingView() {
 
   // Gate on ownership BEFORE rendering the wallet + stake form (#313).
   // Staking requires routing yield to a paired provider — without one,
-  // there's no provider to weight, so we point the operator at /install.
+  // there's no provider to weight, so we point the operator at /onboard.
   if (ownership.hasProvider === false) {
     return <ProviderEmptyState subtitle={PROVIDER_EMPTY_STAKING_SUBTITLE} />;
   }

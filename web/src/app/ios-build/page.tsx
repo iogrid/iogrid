@@ -32,7 +32,7 @@ export default function IosBuildPage() {
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link
-              href="/install"
+              href="/onboard"
               className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
             >
               Become a Mac provider

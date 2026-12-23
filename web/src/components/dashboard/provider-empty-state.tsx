@@ -5,7 +5,7 @@ import Link from "next/link";
  * surface when the gateway-bff replies with `has_provider: false`. We
  * deliberately do NOT render the skeleton dashboard with em-dash
  * placeholders in that case: an operator with zero paired daemons needs
- * to be pointed at /install, not handed a misleading "all caps zero"
+ * to be pointed at /onboard, not handed a misleading "all caps zero"
  * view that implies their machine is up but quiet. Issue #313.
  *
  * Surface-specific copy is supplied by the caller via `subtitle` so the
@@ -42,10 +42,10 @@ export function ProviderEmptyState({
       </p>
       <div className="mt-5">
         <Link
-          href="/install"
+          href="/onboard"
           className="inline-flex items-center gap-1 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:bg-foreground/80 dark:bg-foreground dark:text-background dark:hover:bg-muted"
         >
-          Install daemon
+          Add a machine
           <span aria-hidden>→</span>
         </Link>
       </div>
@@ -55,7 +55,7 @@ export function ProviderEmptyState({
 
 /** Canonical subtitle for the /provide overview page (issue #313). */
 export const PROVIDER_EMPTY_OVERVIEW_SUBTITLE =
-  "Install the iogrid daemon on a Mac, Linux, or Windows machine to start earning $GRID.";
+  "Add a Mac, Linux or Windows machine with one command to start earning $GRID.";
 
 /** Canonical subtitle for /provider/earnings (issue #313). */
 export const PROVIDER_EMPTY_EARNINGS_SUBTITLE =

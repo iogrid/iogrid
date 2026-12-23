@@ -28,7 +28,7 @@ export const metadata: Metadata = {
     template: "%s — iogrid",
   },
   description:
-    "iogrid turns idle home PCs and Macs into a shared, schedulable fleet: residential proxy, Docker and GPU compute and iOS build CI for customers, and cash, a free VPN or $GRID for providers. A product of Manassa.",
+    "iogrid turns idle home PCs and Macs into a shared, schedulable fleet: residential proxy and iOS build CI for customers, $GRID for providers, and a VPN. A product of Manassa.",
   applicationName: "iogrid",
   publisher: "Manassa Technologies",
   icons: {
@@ -88,10 +88,10 @@ const structuredData = {
       "@id": "https://iogrid.org/#app",
       name: "iogrid",
       applicationCategory: "UtilitiesApplication",
-      operatingSystem: "macOS, Windows, Linux, iOS, Android",
+      operatingSystem: "macOS, Windows, Linux",
       url: "https://iogrid.org/install",
       description:
-        "Provider app and VPN: share idle bandwidth and compute for cash, a free VPN or $GRID, and use the mesh VPN (free 2 GB a month).",
+        "Provider program: share the idle bandwidth of a Mac, Linux or Windows machine and earn $GRID.",
       offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
       publisher: { "@id": "https://iogrid.org/#organization" },
     },
