@@ -242,6 +242,13 @@ export function ScheduleEditor() {
       return;
     }
     setErrors({});
+    // An empty calendar means "always" to the backend, the opposite.
+    if (form.windows.every((day) => day === 0)) {
+      toast.error(
+        "Choose at least one hour. To stop a machine, stop the program on it.",
+      );
+      return;
+    }
     setSaving(true);
     try {
       const cfg: SchedulingConfig = {
@@ -278,7 +285,7 @@ export function ScheduleEditor() {
         },
       };
       await browserApi().post("/api/v1/provide/schedule", { config: cfg });
-      toast.success("Schedule saved. Daemon will sync within seconds.");
+      toast.success("Schedule saved. Your machines do not receive it yet.");
     } catch (err) {
       toast.error(`Save failed: ${(err as Error).message}`);
     } finally {
@@ -442,8 +449,7 @@ export function ScheduleEditor() {
         </h2>
         <p className="text-sm text-muted-foreground dark:text-muted-foreground">
           One pattern per line. Globs (<code>*.example.com</code>) and regex
-          (<code>/^api\\./</code>) are both accepted. Customers cannot relay
-          to anything matching a blocklist entry.
+          (<code>/^api\\./</code>) are both accepted.
         </p>
         <textarea
           value={form.blocklist}

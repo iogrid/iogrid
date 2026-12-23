@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - "web/**"
-      # onboard.spec.ts runs against these two.
+      # tests/e2e/with-backend.sh runs these two.
       - "coordinator/services/gateway-bff/**"
       - "coordinator/services/providers-svc/**"
       - ".github/workflows/web-e2e.yml"

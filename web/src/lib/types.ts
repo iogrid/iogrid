@@ -299,8 +299,8 @@ export interface ResourceCaps {
 }
 
 export interface CalendarWindow {
-  /** ISO weekday, 1=Mon..7=Sun. proto3 enum DAY_OF_WEEK_MON etc. */
-  dayOfWeek?: string;
+  /** ISO weekdays, 1 = Monday .. 7 = Sunday. */
+  daysOfWeek: number[];
   startLocalTime: string;
   endLocalTime: string;
   timezone: string;
@@ -381,12 +381,20 @@ export interface ProviderRef {
 
 /** Answer of POST /api/v1/provide/pairing-tokens (#859). */
 export interface PairingToken {
+  /** Names the token in PairingState requests. */
+  id: string;
   token: string;
   /** Server clock. */
   expires_at: string;
   /** Seconds from now, for a browser whose clock is wrong. */
   expires_in: number;
 }
+
+/** Answer of GET /api/v1/provide/pairing-tokens/{id}. */
+export type PairingState =
+  | { state: "waiting" | "expired" }
+  /** paired: the program on the machine has not reported in since. */
+  | { state: "paired" | "online"; machine: { id: string; name: string } };
 
 export interface ProviderDashboard {
   earnings?: GetEarningsSummaryResponse;

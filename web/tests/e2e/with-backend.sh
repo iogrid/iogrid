@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a command next to a real gateway-bff and providers-svc, for the browser
-# tests that need them (onboard.spec.ts). Needs Go; no database, no containers:
+# tests that need them. Needs Go; no database, no containers:
 # providers-svc keeps its data in memory without DATABASE_URL.
 #
 #   bash tests/e2e/with-backend.sh pnpm exec playwright test tests/e2e
@@ -22,10 +22,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
+free_port() {
+  node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });'
+}
+providers_port=$(free_port)
+gateway_port=$(free_port)
+
 # The website, both services and the test read these.
 export IOGRID_SERVICE_TOKEN=e2e-service-token-not-a-real-secret
-export PROVIDERS_SVC_URL=http://127.0.0.1:18091
-export IOGRID_GATEWAY_BFF_URL=http://127.0.0.1:18090
+export PROVIDERS_SVC_URL=http://127.0.0.1:$providers_port
+export IOGRID_GATEWAY_BFF_URL=http://127.0.0.1:$gateway_port
 # NextAuth reads no session on the server without a database adapter. Sessions
 # are signed cookies, so nothing ever connects to this address.
 export DATABASE_URL=postgres://nobody@127.0.0.1:9/none
@@ -35,8 +41,9 @@ start() { # <service> <port>
   env -u DATABASE_URL LISTEN_ADDR="127.0.0.1:$2" "$work/$1" >"$work/$1.log" 2>&1 &
   pids+=($!)
   curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$2/readyz"
+  kill -0 "${pids[-1]}" # what answered is this service, not somebody else's
 }
-start providers-svc 18091
-start gateway-bff 18090
+start providers-svc "$providers_port"
+start gateway-bff "$gateway_port"
 
 "$@"
