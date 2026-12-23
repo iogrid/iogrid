@@ -15,6 +15,7 @@ func TestPersistedBuild_CustomerWalletRoundTrips(t *testing.T) {
 	in := &builds.Build{
 		ID: "b1", WorkspaceID: "ws1", SubmittedByUserID: "u1",
 		CustomerWallet: "Wallet111111111111111111111111111111111111",
+		ProviderID:     "mac-1", // #843: dropped until then, so a restart lost who to pay
 		Status:         builds.StatusQueued,
 	}
 	raw, err := json.Marshal(toPersisted(in))
@@ -29,5 +30,8 @@ func TestPersistedBuild_CustomerWalletRoundTrips(t *testing.T) {
 	if out.CustomerWallet != in.CustomerWallet {
 		t.Fatalf("CustomerWallet dropped on persist: got %q want %q (Postgres would drop the $GRID settle wallet)",
 			out.CustomerWallet, in.CustomerWallet)
+	}
+	if out.ProviderID != in.ProviderID {
+		t.Fatalf("ProviderID dropped on persist: got %q want %q", out.ProviderID, in.ProviderID)
 	}
 }

@@ -67,6 +67,7 @@ type persistedBuild struct {
 	StartedAt         *time.Time          `json:"started_at"`
 	FinishedAt        *time.Time          `json:"finished_at"`
 	ProviderAttemptID string              `json:"provider_attempt_id"`
+	ProviderID        string              `json:"provider_id,omitempty"`
 }
 
 type persistedArtifact struct {
@@ -104,6 +105,7 @@ func toPersisted(b *builds.Build) *persistedBuild {
 		StartedAt:         b.StartedAt,
 		FinishedAt:        b.FinishedAt,
 		ProviderAttemptID: b.ProviderAttemptID,
+		ProviderID:        b.ProviderID,
 	}
 	for _, a := range b.Artifacts {
 		p.Artifacts = append(p.Artifacts, persistedArtifact{
@@ -142,6 +144,7 @@ func (p *persistedBuild) toBuild() *builds.Build {
 		StartedAt:         p.StartedAt,
 		FinishedAt:        p.FinishedAt,
 		ProviderAttemptID: p.ProviderAttemptID,
+		ProviderID:        p.ProviderID,
 	}
 	for _, a := range p.Artifacts {
 		b.Artifacts = append(b.Artifacts, builds.Artifact{

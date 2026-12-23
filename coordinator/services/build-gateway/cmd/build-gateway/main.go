@@ -160,9 +160,10 @@ func main() {
 		Logger:          logger,
 	})
 
-	// Stale-build reaper (#811): a build stuck in queued/dispatched/running
-	// past the TTL with no daemon heartbeat is failed so the row stops leaking
-	// the slot forever. Disabled with BUILD_GATEWAY_REAP_INTERVAL=0; the TTL is
+	// Build reconciler (#843) and stale-build reaper (#811): reads the state of
+	// unfinished builds back from workloads-svc, and fails a build stuck in
+	// queued/dispatched/running past the TTL so the row stops leaking the slot
+	// forever. Disabled with BUILD_GATEWAY_REAP_INTERVAL=0; the TTL is
 	// builds.DefaultStaleTTL (60m) unless BUILD_GATEWAY_STALE_TTL overrides it.
 	startReaper(ctx, svc, logger)
 
@@ -187,17 +188,18 @@ func main() {
 }
 
 // startReaper launches the stale-build reaper goroutine (#811). It calls
-// svc.ReapStale on a ticker so builds stuck in a non-terminal state past the
+// svc.ReapStale on a ticker, so status updates missed during a restart are
+// caught up on (#843) and builds stuck in a non-terminal state past the
 // TTL (a dead daemon, or a poll assignment never picked up) get failed instead
 // of leaking the slot forever. Interval and TTL are env-tunable:
 //
-//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 5m. "0" disables.
+//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 30s. "0" disables.
 //	BUILD_GATEWAY_STALE_TTL      a build's max non-terminal age, default 60m
 //	                             (builds.DefaultStaleTTL).
 //
 // The goroutine exits when ctx is cancelled (graceful shutdown).
 func startReaper(ctx context.Context, svc *builds.Service, logger *slog.Logger) {
-	interval := parseDurationEnv("BUILD_GATEWAY_REAP_INTERVAL", 5*time.Minute)
+	interval := parseDurationEnv("BUILD_GATEWAY_REAP_INTERVAL", 30*time.Second)
 	if interval <= 0 {
 		logger.Info("stale-build reaper disabled (BUILD_GATEWAY_REAP_INTERVAL=0)")
 		return
