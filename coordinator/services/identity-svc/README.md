@@ -115,8 +115,8 @@ BASE_URL=https://api.iogrid.org/identity   # public base for magic links
 DATABASE_URL=postgres://...                # required
 REDIS_URL=redis://localhost:6379/0         # optional (in-memory fallback)
 
-GOOGLE_CLIENT_ID=...                       # required for Google flow
-GOOGLE_CLIENT_SECRET=...                   # required for Google flow
+GOOGLE_CLIENT_ID=...                       # with neither, there is no sign-in with
+GOOGLE_CLIENT_SECRET=...                   # Google and the service never calls it
 GOOGLE_REDIRECT_URL=https://.../v1/auth/google/callback
 
 JWT_PRIVATE_KEY_PATH=/etc/identity/jwt/private.pem   # prod: SealedSecret mount

@@ -24,6 +24,7 @@ type Config struct {
 	RedisURL    string `env:"REDIS_URL" envDefault:"redis://localhost:6379/0"`
 
 	// --- Google OAuth ---------------------------------------------------
+	// Without client id and secret there is no sign-in with Google.
 	GoogleClientID     string `env:"GOOGLE_CLIENT_ID"`
 	GoogleClientSecret string `env:"GOOGLE_CLIENT_SECRET"`
 	GoogleRedirectURL  string `env:"GOOGLE_REDIRECT_URL" envDefault:"http://localhost:8080/v1/auth/google/callback"`

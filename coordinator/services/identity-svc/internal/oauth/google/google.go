@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -69,10 +70,23 @@ type stateStore interface {
 	pop(ctx context.Context, key string) (pendingState, error)
 }
 
+// ErrNotConfigured is what a nil Client answers: this installation has no
+// Google sign-in.
+var ErrNotConfigured = errors.New("google: sign-in with Google is not configured")
+
+// ErrUnavailable means that Google's addresses could not be read just now.
+var ErrUnavailable = errors.New("google: accounts.google.com cannot be reached, try again")
+
+const (
+	discoveryTries   = 3
+	discoveryTimeout = 5 * time.Second // of each try
+)
+
 // Client is the OAuth + OIDC wrapper.
 type Client struct {
 	oauthConfig *oauth2.Config
-	verifier    *oidc.IDTokenVerifier
+	issuer      string
+	verifier    atomic.Pointer[oidc.IDTokenVerifier] // set by the first sign-in, see idTokenVerifier
 	store       stateStore
 	stateTTL    time.Duration
 
@@ -81,9 +95,13 @@ type Client struct {
 	httpClient *http.Client
 }
 
-// New constructs a Client. The OIDC provider is loaded lazily so unit
-// tests can substitute a discovery URL.
-func New(ctx context.Context, cfg Config, redisClient *redis.Client) (*Client, error) {
+// New constructs a Client, or returns nil when cfg has neither client id nor
+// secret. It does not talk to Google: that would keep the other ways to sign in
+// from starting while Google cannot be reached.
+func New(cfg Config, redisClient *redis.Client) (*Client, error) {
+	if cfg.ClientID == "" && cfg.ClientSecret == "" {
+		return nil, nil
+	}
 	if cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.RedirectURL == "" {
 		return nil, errors.New("google: client id / secret / redirect url required")
 	}
@@ -93,18 +111,6 @@ func New(ctx context.Context, cfg Config, redisClient *redis.Client) (*Client, e
 	if cfg.StateTTL == 0 {
 		cfg.StateTTL = 5 * time.Minute
 	}
-	provider, err := oidc.NewProvider(ctx, "https://accounts.google.com")
-	if err != nil {
-		return nil, fmt.Errorf("google: oidc discovery: %w", err)
-	}
-	verifier := provider.Verifier(&oidc.Config{ClientID: cfg.ClientID})
-	oc := &oauth2.Config{
-		ClientID:     cfg.ClientID,
-		ClientSecret: cfg.ClientSecret,
-		RedirectURL:  cfg.RedirectURL,
-		Endpoint:     google.Endpoint,
-		Scopes:       cfg.Scopes,
-	}
 	var store stateStore
 	if redisClient != nil {
 		store = &redisStateStore{r: redisClient}
@@ -112,27 +118,46 @@ func New(ctx context.Context, cfg Config, redisClient *redis.Client) (*Client, e
 		store = newMemoryStateStore()
 	}
 	return &Client{
-		oauthConfig: oc,
-		verifier:    verifier,
-		store:       store,
-		stateTTL:    cfg.StateTTL,
-		httpClient:  http.DefaultClient,
+		oauthConfig: &oauth2.Config{
+			ClientID:     cfg.ClientID,
+			ClientSecret: cfg.ClientSecret,
+			RedirectURL:  cfg.RedirectURL,
+			Endpoint:     google.Endpoint,
+			Scopes:       cfg.Scopes,
+		},
+		issuer:     "https://accounts.google.com",
+		store:      store,
+		stateTTL:   cfg.StateTTL,
+		httpClient: http.DefaultClient,
 	}, nil
 }
 
-// NewForTest wires a Client with an explicit OIDC verifier — used so unit
-// tests don't need network access to accounts.google.com.
-func NewForTest(oc *oauth2.Config, verifier *oidc.IDTokenVerifier, store stateStore, ttl time.Duration, hc *http.Client) *Client {
-	if hc == nil {
-		hc = http.DefaultClient
+// idTokenVerifier asks Google where its keys are, once per process and not
+// before somebody signs in with Google.
+func (c *Client) idTokenVerifier(ctx context.Context) (*oidc.IDTokenVerifier, error) {
+	if v := c.verifier.Load(); v != nil {
+		return v, nil
 	}
-	return &Client{
-		oauthConfig: oc,
-		verifier:    verifier,
-		store:       store,
-		stateTTL:    ttl,
-		httpClient:  hc,
+	var err error
+	for try := range discoveryTries {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(try) * 300 * time.Millisecond):
+			}
+		}
+		var provider *oidc.Provider
+		tryCtx, cancel := context.WithTimeout(ctx, discoveryTimeout)
+		provider, err = oidc.NewProvider(tryCtx, c.issuer)
+		cancel()
+		if err == nil {
+			v := provider.Verifier(&oidc.Config{ClientID: c.oauthConfig.ClientID})
+			c.verifier.Store(v)
+			return v, nil
+		}
 	}
+	return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 }
 
 // --- Start ---------------------------------------------------------------
@@ -145,6 +170,9 @@ type StartResult struct {
 
 // Start generates state + PKCE, stores them, and returns the authorize URL.
 func (c *Client) Start(ctx context.Context, returnTo string) (StartResult, error) {
+	if c == nil {
+		return StartResult{}, ErrNotConfigured
+	}
 	state, err := randString(32)
 	if err != nil {
 		return StartResult{}, err
@@ -218,8 +246,16 @@ type peopleResponse struct {
 // consumed (single-use) inside this method — caller should treat any
 // error as terminal and force the user back to Start.
 func (c *Client) Complete(ctx context.Context, code, state string) (*Identity, error) {
+	if c == nil {
+		return nil, ErrNotConfigured
+	}
 	if code == "" || state == "" {
 		return nil, errors.New("google: code and state required")
+	}
+	// Before the state is used up, so that a reload of the page is a new try.
+	verifier, err := c.idTokenVerifier(ctx)
+	if err != nil {
+		return nil, err
 	}
 	pending, err := c.store.pop(ctx, state)
 	if err != nil {
@@ -235,7 +271,7 @@ func (c *Client) Complete(ctx context.Context, code, state string) (*Identity, e
 	if !ok || rawIDToken == "" {
 		return nil, errors.New("google: response missing id_token")
 	}
-	idTok, err := c.verifier.Verify(ctx, rawIDToken)
+	idTok, err := verifier.Verify(ctx, rawIDToken)
 	if err != nil {
 		return nil, fmt.Errorf("google: id_token verify: %w", err)
 	}

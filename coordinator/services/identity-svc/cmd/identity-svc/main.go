@@ -6,8 +6,8 @@
 //   2. Open the Postgres pool + run goose migrations
 //   3. Open Redis (best-effort — failure falls back to in-memory rate
 //      limiter and OAuth state store)
-//   4. Build the Google OIDC client + RS256 JWT signer + Stalwart SMTP
-//      sender
+//   4. Build the Google OIDC client (if configured) + JWT signer +
+//      Stalwart SMTP sender
 //   5. Wire the auth.Service + handlers.API + bearer middleware onto
 //      the shared chi router
 //   6. Mark ready and serve on $LISTEN_ADDR
@@ -151,7 +151,7 @@ func main() {
 	}
 
 	// --- Google OAuth client -----------------------------------------
-	googleClient, err := google.New(ctx, google.Config{
+	googleClient, err := google.New(google.Config{
 		ClientID:     cfg.GoogleClientID,
 		ClientSecret: cfg.GoogleClientSecret,
 		RedirectURL:  cfg.GoogleRedirectURL,
@@ -159,6 +159,9 @@ func main() {
 	if err != nil {
 		logger.Error("google client failed", slog.String("error", err.Error()))
 		os.Exit(1)
+	}
+	if googleClient == nil {
+		logger.Info("sign-in with Google is off (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not set)")
 	}
 
 	// --- rate limiter ------------------------------------------------
