@@ -121,6 +121,16 @@ def asc_token():
     return token.decode() if isinstance(token, bytes) else token
 
 
+def apple_errors(http_error):
+    """Apple's own 'CODE: detail' text for a refused request; '' if there is none."""
+    try:
+        errors = json.loads(http_error.read())["errors"]
+        text = "; ".join(f"{e.get('code')}: {e.get('detail') or e.get('title')}" for e in errors)
+    except Exception:  # an outage page or an empty body is not JSON
+        return ""
+    return " ".join(text.split())  # a line break would cut the ::error:: annotation
+
+
 def list_distribution_certs(token, attempts=4, pause=5):
     """The team's live distribution certificates. Apple leaves revoked ones out."""
     url = f"{ASC}/v1/certificates?filter[certificateType]=IOS_DISTRIBUTION,DISTRIBUTION&limit=200"
@@ -130,10 +140,15 @@ def list_distribution_certs(token, attempts=4, pause=5):
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)["data"]
         except urllib.error.HTTPError as e:
+            apple = apple_errors(e)
+            problem = f"HTTP {e.code}" + (f", Apple says: {apple}" if apple else "")
+            if "REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED" in apple:
+                raise SigningError("Apple wants an agreement accepted first. No secret is at fault: the "
+                                   "team's Account Holder must accept it at developer.apple.com/account or "
+                                   f"in App Store Connect under Business, then re-run the job ({problem}).")
             if e.code in (401, 403):
-                raise SigningError(f"App Store Connect refused the API key (HTTP {e.code}): it is "
-                                   "revoked, wrong, or lacks access to certificates.", *ASC_SECRETS)
-            problem = f"HTTP {e.code}"
+                raise SigningError("App Store Connect refused the API key: it is revoked, wrong, or lacks "
+                                   f"access to certificates ({problem}).", *ASC_SECRETS)
         except (urllib.error.URLError, TimeoutError) as e:
             problem = str(e)
         if attempt < attempts:

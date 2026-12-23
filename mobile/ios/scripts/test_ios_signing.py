@@ -49,6 +49,12 @@ def p12_b64(key, cert, password=PASSWORD):
     return base64.b64encode(data).decode()
 
 
+def refusal(status, code, detail):
+    """An App Store Connect error response."""
+    body = {"errors": [{"status": str(status), "code": code, "title": "t", "detail": detail}]}
+    return urllib.error.HTTPError("u", status, "Refused", None, io.BytesIO(json.dumps(body).encode()))
+
+
 def der(cert):
     return cert.public_bytes(serialization.Encoding.DER)
 
@@ -181,11 +187,25 @@ class VerifyCert(unittest.TestCase):
                             "Live ones: SIBLING001 (expires 2027-06-18)")
 
     def test_refused_api_key(self):
-        err = urllib.error.HTTPError("u", 401, "Unauthorized", None, None)
-        rc, out = self.run_main([err])
+        for err, says in (
+                (refusal(401, "NOT_AUTHORIZED", "Provide a properly\nsigned bearer token"),
+                 "(HTTP 401, Apple says: NOT_AUTHORIZED: Provide a properly signed bearer token)"),
+                (urllib.error.HTTPError("u", 403, "Forbidden", None, None), "(HTTP 403)"),
+                (urllib.error.HTTPError("u", 403, "Forbidden", None, io.BytesIO(b"<html>")), "(HTTP 403)")):
+            rc, out = self.run_main([err])
+            self.assertEqual(rc, 1)
+            self.assertIn("::error title=Refresh secret APP_STORE_CONNECT_KEY_ID + "
+                          "APP_STORE_CONNECT_ISSUER_ID + APP_STORE_CONNECT_PRIVATE_KEY::", out)
+            self.assertIn(says, out)
+
+    def test_missing_agreement_blames_no_secret(self):
+        rc, out = self.run_main([refusal(403, "FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED",
+                                         "This request requires an in-effect agreement.")])
         self.assertEqual(rc, 1)
-        self.assertIn("::error title=Refresh secret APP_STORE_CONNECT_KEY_ID + "
-                      "APP_STORE_CONNECT_ISSUER_ID + APP_STORE_CONNECT_PRIVATE_KEY::", out)
+        self.assertEqual(len(self.requests), 1)
+        self.assertIn("::error title=iOS signing::Apple wants an agreement accepted first", out)
+        self.assertIn("REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED: This request requires", out)
+        self.assertNotIn("Refresh", out)
 
     def test_broken_api_key(self):
         self.env["APP_STORE_CONNECT_PRIVATE_KEY"] = base64.b64encode(b"nope").decode()
