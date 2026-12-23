@@ -1,7 +1,7 @@
 name: coordinator-integration
 
-# Runs the coordinator's integration-tagged Go tests against a real Postgres and
-# a real Valkey.
+# Runs the coordinator's integration-tagged Go tests against a real Postgres, a
+# real Valkey and a real S3 server.
 # coordinator-ci runs `go test ./...` without the tag, so the Postgres stores,
 # their migrations and their row locks are only tested here.
 #
@@ -13,12 +13,19 @@ on:
     branches: [main]
     paths:
       - 'coordinator/**'
+      # coordinator/tests/builds runs the tool and the action.
+      - 'cmd/iogrid/**'
+      - '.github/actions/ios-build/**'
       - 'scripts/*go-integration*'
+      - 'scripts/with-s3.sh'
       - '.github/workflows/coordinator-integration.yml'
   pull_request:
     paths:
       - 'coordinator/**'
+      - 'cmd/iogrid/**'
+      - '.github/actions/ios-build/**'
       - 'scripts/*go-integration*'
+      - 'scripts/with-s3.sh'
       - '.github/workflows/coordinator-integration.yml'
 
 permissions:
@@ -32,7 +39,7 @@ jobs:
   integration:
     name: Go integration tests (Postgres, Valkey)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
@@ -74,4 +81,4 @@ jobs:
 
       # jq, psql and Docker are part of the runner image.
       - name: Integration tests
-        run: bash scripts/go-integration.sh
+        run: bash scripts/with-s3.sh bash scripts/go-integration.sh

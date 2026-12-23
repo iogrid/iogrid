@@ -167,7 +167,11 @@ func table(tmp string) []service {
 		{
 			name: "build-gateway", database: true, table: "build_gateway_builds", nats: true,
 			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "BUILD_GATEWAY_DISPATCH_TOKEN",
-				"BUILD_GATEWAY_STATIC_API_KEY", "BUILD_GATEWAY_STATIC_API_KEYS"},
+				"BUILD_GATEWAY_STATIC_API_KEY", "BUILD_GATEWAY_STATIC_API_KEYS",
+				"BUILD_GATEWAY_SECRETS_KEY", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY"},
+			// It starts without its object store, and says so.
+			env: map[string]string{"BUILD_GATEWAY_S3_ENDPOINT": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_REGION": "test",
+				"BUILD_GATEWAY_S3_BUCKET": "test", "BUILD_GATEWAY_S3_ACCESS_KEY_ID": "test"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "GET", "/v1/builds", "Authorization", "Bearer "+r.value["BUILD_GATEWAY_STATIC_API_KEY"], "")
 				r.guarded(t, "POST", "/internal/v1/builds/none/heartbeat", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"], "{}")
@@ -263,6 +267,8 @@ func newRun(t *testing.T, w *world, s service) *run {
 		switch name {
 		case "BUILD_GATEWAY_STATIC_API_KEYS", "DEV_API_KEYS":
 			value += "=workspace"
+		case "BUILD_GATEWAY_SECRETS_KEY":
+			value += value // at least 32 characters
 		case "MIMIR_BASIC_AUTH", "LOKI_BASIC_AUTH":
 			value = "user:" + value
 		case "SOLANA_RPC_URL":
