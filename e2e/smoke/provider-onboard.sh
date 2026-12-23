@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# provider-onboard.sh — daemon-style pairing against providers-svc.
+# provider-onboard.sh — a machine is added to an account, up to the pairing.
 #
 # Real prod flow:
-#   1. User clicks "Pair device" in web UI → gateway-bff calls
-#      IssuePairingToken for the signed-in user.
-#   2. User runs `iogridd pair <token>` on the home PC; the daemon sends the
+#   1. A signed-in user opens iogrid.org/onboard. The website asks gateway-bff
+#      for a pairing token (POST /api/v1/provide/pairing-tokens), which calls
+#      IssuePairingToken for that user, and shows it in the install command.
+#   2. The installer runs `iogridd pair <token>`; the daemon sends the
 #      token + a CSR for its own key to POST /api/v1/providers/pair.
 #   3. providers-svc consumes the token, persists the Provider row and
 #      returns a signed client certificate + the CA bundle.
 #   4. The daemon shows up in ListProviders.
 #
-# We make the same three calls with a throwaway key, and check that the token
-# works only once. A daemon needs only its pairing token; the RPCs, PairDaemon
-# included, are for in-cluster callers and refuse a call without the service
-# token.
+# We make the same calls with a throwaway key, and check that the token works
+# only once and is in no log. A daemon needs only its pairing token; the RPCs,
+# PairDaemon included, are for in-cluster callers and refuse a call without the
+# service token.
 
 FLOW_NAME=provider-onboard
 . "$(dirname "$0")/_lib.sh"
 
 flow_log "port-forwarding providers-svc 18080:8080"
 PF=$(port_forward providers-svc 18080:8080)
+add_pf_pid "$PF"
+flow_log "port-forwarding gateway-bff 18090:8080"
+PF=$(port_forward gateway-bff 18090:8080)
 add_pf_pid "$PF"
 
 # rpc <method> <json> <output-file> — prints the HTTP status.
@@ -44,9 +48,17 @@ for method in IssuePairingToken PairDaemon ListProviders; do
   assert_eq "$http_code" 401 "$method without the service token"
 done
 
-http_code=$(rpc IssuePairingToken "{\"owner_user_id\":{\"value\":\"$OWNER_ID\"}}" /tmp/pair-token.json)
-assert_eq "$http_code" 200 "IssuePairingToken status"
-TOKEN=$(jq -r '.pairingToken // empty' /tmp/pair-token.json)
+PAIRING_TOKENS=http://127.0.0.1:18090/api/v1/provide/pairing-tokens
+http_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$PAIRING_TOKENS")
+assert_eq "$http_code" 401 "a pairing token without a login"
+
+# The website's server sends the service token and the signed-in user. The body
+# names somebody else: it must not count.
+http_code=$(curl -s -o /tmp/pair-token.json -w '%{http_code}' -X POST "$PAIRING_TOKENS" \
+  -H "$SERVICE_AUTH" -H "X-Iogrid-User-Id: $OWNER_ID" -H 'Content-Type: application/json' \
+  --data '{"owner_user_id":{"value":"99999999-9999-4999-8999-999999999999"}}')
+assert_eq "$http_code" 201 "a pairing token for a signed-in user"
+TOKEN=$(jq -r '.token // empty' /tmp/pair-token.json)
 [ -n "$TOKEN" ] || fail "no pairing token in response"
 flow_log "pairing token issued"
 
@@ -72,5 +84,11 @@ http_code=$(rpc ListProviders "{\"owner_user_id\":{\"value\":\"$OWNER_ID\"}}" /t
 assert_eq "$http_code" 200 "ListProviders status"
 jq -e --arg id "$PROVIDER_ID" 'any(.providers[]?; .id.value == $id)' /tmp/list-resp.json >/dev/null \
   || fail "provider $PROVIDER_ID is not in ListProviders: $(head -c 320 /tmp/list-resp.json)"
+
+for svc in gateway-bff providers-svc; do
+  $KUBECTL logs -l "app.kubernetes.io/name=$svc" --tail=-1 >"/tmp/$svc.log"
+  grep -qF 'pairing token issued' "/tmp/$svc.log" || fail "$svc logged no pairing token event"
+  assert_eq "$(grep -cF "$TOKEN" "/tmp/$svc.log")" 0 "log lines of $svc with the token in them"
+done
 
 flow_log "PASS: provider $PROVIDER_ID paired and listed"

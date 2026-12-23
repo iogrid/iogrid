@@ -42,10 +42,10 @@ for run in 1 2; do
   BUILD_LOCAL=1 bash "$E2E/seed.sh" >"$TMP/seed.log" 2>&1 || cat "$TMP/seed.log"
   sort "$TMP/applied" >"$TMP/applied-$run"
   rc=0
-  [ "$(wc -l <"$TMP/applied-$run")" -eq 6 ] || rc=1
+  [ "$(wc -l <"$TMP/applied-$run")" -eq 7 ] || rc=1
   sort "$TMP/built" | cmp -s - "$TMP/applied-$run" || rc=1
   sort "$TMP/loaded" | cmp -s - "$TMP/applied-$run" || rc=1
-  result "seed $run deploys the six images it built and loaded" "$rc"
+  result "seed $run deploys the seven images it built and loaded" "$rc"
 done
 rc=0; [ -z "$(comm -12 "$TMP/applied-1" "$TMP/applied-2")" ] || rc=1
 result "a second seed deploys new images, so the pods restart" "$rc"
