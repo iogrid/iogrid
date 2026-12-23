@@ -117,10 +117,8 @@ const atomicGridPerMicro = 1_000 // 1e9 atomic / 1e6 micros
 // Pending-payout is intentionally derived as "lifetime credited" in
 // Phase 0: the off-ramp pipeline that actually moves $GRID → USD / VPN
 // burn / charity forward (#274 founder mint) hasn't shipped yet, so
-// every credited workload is by definition "pending payout". Once the
-// solana payout/burn loop settles rows it will subtract its own
-// settled-cents tally here. Until then we don't pretend a fictional
-// settlement happened.
+// every credited workload is by definition "pending payout". Nothing pays
+// out, so we don't pretend a fictional settlement happened.
 //
 // On top of usage_event we ADD the real on-chain $GRID provider_share
 // from the settlement ledgers (grid_build_settlement + grid_settlement,

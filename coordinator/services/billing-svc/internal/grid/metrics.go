@@ -10,7 +10,6 @@ type PromMetrics struct {
 	consumedTotal       prometheus.Counter
 	providerPayoutTotal prometheus.Counter
 	iogridCommission    prometheus.Counter
-	settledTotal        *prometheus.CounterVec
 }
 
 // NewPromMetrics registers the counters with the default registry.
@@ -28,10 +27,6 @@ func NewPromMetrics() *PromMetrics {
 			Name: "grid_iogrid_commission_total_atomic",
 			Help: "Total $GRID accrued as iogrid commission (15% of consumed).",
 		}),
-		settledTotal: promauto.NewCounterVec(prometheus.CounterOpts{
-			Name: "grid_settlement_total",
-			Help: "settlement-worker tick outcomes by status.",
-		}, []string{"status"}),
 	}
 }
 
@@ -43,13 +38,3 @@ func (p *PromMetrics) RecordProviderPayoutQueued(a uint64) { p.providerPayoutTot
 
 // RecordIogridCommission implements MetricsRecorder.
 func (p *PromMetrics) RecordIogridCommission(a uint64) { p.iogridCommission.Add(float64(a)) }
-
-// SettledOK records a successful settlement-worker tick.
-func (p *PromMetrics) SettledOK(n int) {
-	p.settledTotal.WithLabelValues("ok").Add(float64(n))
-}
-
-// SettledFailed records a failed settlement-worker tick.
-func (p *PromMetrics) SettledFailed(n int) {
-	p.settledTotal.WithLabelValues("failed").Add(float64(n))
-}

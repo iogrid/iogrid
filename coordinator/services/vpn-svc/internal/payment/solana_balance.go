@@ -48,8 +48,7 @@ func NewSolanaRPCBalance(rpcURL, mintB58, tokenProg string) *SolanaRPCBalance {
 	}
 }
 
-// LegacyTokenProgramID is the well-known legacy SPL Token program (matches
-// the constant in billing-svc/internal/solana/chain.go).
+// LegacyTokenProgramID is the well-known legacy SPL Token program.
 const LegacyTokenProgramID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 
 // AssociatedTokenProgramID is the Associated Token Account program id.

@@ -163,8 +163,8 @@ func (h *SettleSession) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.deps.SessionEnded != nil {
 		// Fire-and-forget — if billing-svc is unreachable, we still
-		// return success to the caller; the settlement-worker reconciles
-		// from the DB row in the next cron tick.
+		// return success to the caller, and billing-svc has no record of
+		// the session. Nobody is paid from that record.
 		go func(snap payment.Escrow) {
 			cb, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()

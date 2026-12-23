@@ -14,9 +14,6 @@ type fakeBackend struct {
 	customers map[string]*stripe.Customer
 	sessions  []*stripe.CheckoutSession
 	portals   []*stripe.BillingPortalSession
-	accounts  map[string]*stripe.Account
-	links     []*stripe.AccountLink
-	payouts   []*stripe.Payout
 
 	checkoutErr error
 	customerErr error
@@ -25,7 +22,6 @@ type fakeBackend struct {
 func newFakeBackend() *fakeBackend {
 	return &fakeBackend{
 		customers: map[string]*stripe.Customer{},
-		accounts:  map[string]*stripe.Account{},
 	}
 }
 
@@ -54,34 +50,6 @@ func (f *fakeBackend) NewCustomer(_ context.Context, p *stripe.CustomerParams) (
 	c := &stripe.Customer{ID: "cus_test_" + randID(), Metadata: p.Metadata}
 	f.customers[c.ID] = c
 	return c, nil
-}
-
-func (f *fakeBackend) NewConnectAccount(_ context.Context, p *stripe.AccountParams) (*stripe.Account, error) {
-	a := &stripe.Account{ID: "acct_test_" + randID(), Metadata: p.Metadata}
-	f.accounts[a.ID] = a
-	return a, nil
-}
-
-func (f *fakeBackend) NewAccountLink(_ context.Context, p *stripe.AccountLinkParams) (*stripe.AccountLink, error) {
-	l := &stripe.AccountLink{URL: "https://stripe.test/connect/" + *p.Account}
-	f.links = append(f.links, l)
-	return l, nil
-}
-
-func (f *fakeBackend) GetConnectAccount(_ context.Context, id string) (*stripe.Account, error) {
-	if a, ok := f.accounts[id]; ok {
-		return a, nil
-	}
-	return &stripe.Account{ID: id}, nil
-}
-
-func (f *fakeBackend) NewPayout(_ context.Context, p *stripe.PayoutParams) (*stripe.Payout, error) {
-	po := &stripe.Payout{ID: "po_test_" + randID(), Status: stripe.PayoutStatusPending}
-	if p.Amount != nil {
-		po.Amount = *p.Amount
-	}
-	f.payouts = append(f.payouts, po)
-	return po, nil
 }
 
 var counter int
@@ -132,25 +100,5 @@ func TestMetadataUUID(t *testing.T) {
 	}
 	if v.String() != id {
 		t.Errorf("uuid mismatch")
-	}
-}
-
-func TestMapConnectStatus(t *testing.T) {
-	cases := []struct {
-		name string
-		in   *stripe.Account
-		want string
-	}{
-		{"nil", nil, "PENDING_INFO"},
-		{"disabled", &stripe.Account{Requirements: &stripe.AccountRequirements{DisabledReason: "denied"}}, "RESTRICTED"},
-		{"active", &stripe.Account{PayoutsEnabled: true}, "ACTIVE"},
-		{"pending", &stripe.Account{PayoutsEnabled: false}, "PENDING_INFO"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := mapConnectStatus(c.in); got != c.want {
-				t.Errorf("got %q want %q", got, c.want)
-			}
-		})
 	}
 }

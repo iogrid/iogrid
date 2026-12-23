@@ -12,13 +12,11 @@
 //     refund         = max(0, escrowed - consumed)
 //     provider_share = consumed * ProviderSharePct / 100
 //     iogrid_share   = consumed - provider_share
-//     … and writes a grid_settlement row with status=PENDING and
-//     tx_signature=NULL.
-//  3. The settlement-worker cron (#598) selects unsettled rows GROUPed by
-//     provider_wallet and submits one batched SPL TransferChecked per
-//     wallet per tick.
-//  4. On a successful on-chain confirm, the worker stamps settled_at +
-//     tx_signature.
+//     … and writes a grid_settlement row with settled_at and
+//     tx_signature NULL.
+//
+// The row is a record. Nobody pays from it: what paid out is gone, and the
+// rows that have settled_at and tx_signature are from that time.
 //
 // Pure arithmetic + a Store interface — easy to unit-test without Postgres.
 package grid
@@ -41,24 +39,9 @@ const ProviderSharePct = 85
 // drift at the GB boundary.
 const IogridSharePct = 100 - ProviderSharePct
 
-// MinSettlementAtomic is the smallest consumed amount we bother queuing
-// for an on-chain transfer. Below this, both shares fall into the dust
-// bucket and we'd lose the entire share to Solana txn fees. The threshold
-// is 1_000_000 atomic units (= 0.001 GRID = 1 GB worth) — anything below
-// represents <1GB of traffic and we fold it into the next session's
-// settlement.
+// MinSettlementAtomic is the smallest provider share that counts as queued for a
+// payout in the metrics: 0.001 GRID.
 const MinSettlementAtomic = 1_000_000
-
-// GraceOverageCapAtomic is the founder-ruled prepaid-overage ceiling
-// (#632). The customer model is prepaid: they consume only the $GRID they
-// hold and must top up first. The balance MAY dip slightly negative — up
-// to this cap — to cover a single in-flight cycle's consumption that
-// outran the escrow, and that arrears MUST be cleared on the next top-up
-// before further consumption. It is NEVER unbounded negative.
-//
-// Set to 1 GRID (= 1e9 atomic) ≈ one cycle's worth of bandwidth. Surfaced
-// on /customer/billing so the user sees both the cap and any amount owed.
-const GraceOverageCapAtomic uint64 = 1_000_000_000
 
 // Settlement is one row of grid_settlement. Mirrors the Postgres schema in
 // migrations/0006_grid_settlement.sql.
@@ -66,7 +49,7 @@ type Settlement struct {
 	ID             uuid.UUID
 	SessionID      uuid.UUID
 	CustomerWallet string
-	ProviderWallet string // empty if vpn-svc didn't supply yet — worker re-resolves before submit
+	ProviderWallet string // empty if vpn-svc didn't supply it
 	ProviderID     uuid.UUID
 	BytesIn        uint64
 	BytesOut       uint64
@@ -82,9 +65,8 @@ type Settlement struct {
 	LastError      string
 }
 
-// ComputeShares is the pure-function arithmetic. Used by both the meter
-// (which writes the row) and the worker (which double-checks before
-// submitting). Always returns provider_share + iogrid_share == consumed.
+// ComputeShares is the pure-function arithmetic. Always returns
+// provider_share + iogrid_share == consumed.
 //
 // Rounding mode: iogrid_share is the residual (consumed - provider_share)
 // so the integer split is exact.
@@ -148,7 +130,6 @@ type SessionMeter struct {
 var ErrNoConsumption = errors.New("grid: session ended with zero consumption")
 
 // Settle creates (or fetches) the grid_settlement row for the given input.
-// The on-chain transfer is queued separately by the settlement-worker.
 func (m *SessionMeter) Settle(ctx context.Context, in Input) (*Settlement, error) {
 	if in.SessionID == uuid.Nil {
 		return nil, errors.New("grid: session_id required")
@@ -157,8 +138,8 @@ func (m *SessionMeter) Settle(ctx context.Context, in Input) (*Settlement, error
 		return nil, errors.New("grid: customer wallet required")
 	}
 	if in.ConsumedAtomic == 0 {
-		// Still record the row so we have an audit entry, but skip the
-		// on-chain queue. (provider+iogrid shares are zero.)
+		// Still record the row so we have an audit entry.
+		// (provider+iogrid shares are zero.)
 	}
 	existing, err := m.St.GetSettlementBySession(ctx, in.SessionID)
 	if err == nil && existing != nil {

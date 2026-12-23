@@ -1,9 +1,9 @@
 // Command billing-svc is the iogrid coordinator entrypoint for the
 // billing-svc microservice.
 //
-// Customer subscriptions (Stripe), provider payouts (Stripe Connect),
-// metering aggregation (NATS JetStream → Postgres), Solana payout/burn
-// loop (daily cron), quarterly 1099 generation.
+// Customer subscriptions (Stripe), metering aggregation (NATS JetStream →
+// Postgres), the $GRID record of sessions and builds, quarterly 1099
+// generation. Nothing in it pays out.
 //
 // The binary boots a chi router on $LISTEN_ADDR (default :8080) with
 // /healthz, /readyz, /metrics, and the service-specific routes mounted
@@ -25,7 +25,6 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp/moonpay"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp/sociable_cash"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/server"
-	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/solana"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/stripeapi"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/tax"
@@ -89,30 +88,6 @@ func main() {
 	// 503 with a clear message when the key is missing.
 	stripeSvc := stripeapi.New(cfg, st)
 
-	// Solana — stub mode when GRID_TOKEN_MINT_ADDRESS empty.
-	solSvc, err := solana.New(cfg, st, logger)
-	if err != nil {
-		logger.Error("solana setup failed (continuing in stub mode)",
-			slog.String("error", err.Error()))
-	}
-	// Record which chain + token the balance API reads. The
-	// settlement-worker pays nothing out unless it uses the same one
-	// (#820). Stub mode records the zero target, which matches no worker.
-	var reader config.SolanaTarget
-	if solSvc != nil && solSvc.Enabled() {
-		reader = cfg.SolanaTarget()
-	}
-	if err := st.RecordSolanaReader(ctx, reader); err != nil {
-		logger.Error("record solana reader failed", slog.String("error", err.Error()))
-		os.Exit(1)
-	}
-	// In-process daily cron (off by default; on when DAILY_PAYOUT_ENABLED=true).
-	// Production deployments typically use the k8s CronJob from the chart;
-	// the in-process loop is for single-binary dev / Phase-0 demos.
-	if solSvc != nil {
-		solSvc.StartDailyCron(ctx)
-	}
-
 	// Tax generator — always available; no external deps.
 	taxGen := tax.New(st)
 
@@ -144,27 +119,18 @@ func main() {
 	hr.AddProbe("db", db.PingProbe(pool))
 	hr.MarkReady()
 
-	// $GRID grid-store + session-meter (#597) + faucet (#595).
+	// $GRID grid-store + session-meter (#597).
 	gridStore := grid.NewPostgresStore(pool)
 	gridMetrics := grid.NewPromMetrics()
 	gridDeps := &server.GridDeps{
-		Meter:          &grid.SessionMeter{St: gridStore, Metrics: gridMetrics},
-		BuildMeter:     &grid.BuildMeter{St: gridStore, Metrics: gridMetrics},
-		Store:          gridStore,
-		Solana:         solSvc,
-		Logger:         logger.With(slog.String("subsystem", "grid")),
-		DevnetMode:     server.FaucetClusterFromEnv(),
-		FaucetAmount:   100_000_000_000, // 100 GRID
-		FaucetCooldown: 60 * time.Minute,
-	}
-	if gridDeps.DevnetMode {
-		logger.Info("$GRID devnet faucet ENABLED (IOGRID_CLUSTER=devnet)")
+		Meter:      &grid.SessionMeter{St: gridStore, Metrics: gridMetrics},
+		BuildMeter: &grid.BuildMeter{St: gridStore, Metrics: gridMetrics},
+		Logger:     logger.With(slog.String("subsystem", "grid")),
 	}
 
 	deps := server.Deps{
 		Store:   st,
 		Stripe:  stripeSvc,
-		Solana:  solSvc,
 		Tax:     taxGen,
 		OffRamp: offRampSvc,
 		Grid:    gridDeps,
@@ -189,7 +155,7 @@ func main() {
 // Adapter construction failures (e.g. MoonPay enabled but
 // MOONPAY_API_KEY missing) are logged and the adapter is skipped — the
 // rest of billing-svc continues to function so a misconfigured off-ramp
-// doesn't break Stripe/Solana paths.
+// doesn't break the Stripe paths.
 func buildOffRampService(cfg *config.Config, st *store.Store, logger *slog.Logger) *offramp.Service {
 	if len(cfg.OffRampProviders) == 0 {
 		logger.Info("offramp: OFFRAMP_PROVIDERS empty — routes return 503")
