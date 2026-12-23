@@ -30,13 +30,21 @@ impl Default for Tools {
     fn default() -> Self {
         let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
         let tart_home = std::env::var_os("TART_HOME").map(PathBuf::from);
+        // The stand-ins of a test are in its PATH.
+        let system = |folder: &str, name: &str| {
+            if cfg!(feature = "stand-in-mac") {
+                name.to_string()
+            } else {
+                format!("{folder}/{name}")
+            }
+        };
         Self {
             tart: "tart".into(),
             softnet: "softnet".into(),
-            sudo: "/usr/bin/sudo".into(),
-            ifconfig: "/sbin/ifconfig".into(),
-            df: "/bin/df".into(),
-            launchctl: "/bin/launchctl".into(),
+            sudo: system("/usr/bin", "sudo"),
+            ifconfig: system("/sbin", "ifconfig"),
+            df: system("/bin", "df"),
+            launchctl: system("/bin", "launchctl"),
             tart_home: tart_home.unwrap_or_else(|| home.join(".tart")),
         }
     }

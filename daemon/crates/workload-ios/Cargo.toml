@@ -12,6 +12,12 @@ description = "iogridd iOS builds: in a Tart virtual machine, or straight on the
 name = "iogrid_workload_ios"
 path = "src/lib.rs"
 
+[features]
+# For coordinator/tests/builds, which runs the whole program on Linux: this host
+# counts as a Mac, and the programs of macOS and Tart come from the PATH, where
+# `stand-in/mac` takes their place. It does not compile into a release.
+stand-in-mac = []
+
 [dependencies]
 tokio = { workspace = true }
 tracing = { workspace = true }

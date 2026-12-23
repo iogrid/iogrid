@@ -20,10 +20,14 @@
 //!   restarts, the next start does it.
 //!
 //! The crate compiles everywhere, so that its tests run on Linux with a
-//! stand-in for `tart`; only a Mac gets a [`Runner`].
+//! stand-in for `tart`; only a Mac gets a [`Runner`], and with the feature
+//! `stand-in-mac` the host of a test.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+
+#[cfg(all(feature = "stand-in-mac", not(debug_assertions)))]
+compile_error!("stand-in-mac is for tests, not for a release");
 
 mod api;
 mod build;
@@ -170,25 +174,33 @@ struct HostTools {
 
 impl HostTools {
     /// Look at this host.
-    #[cfg(target_os = "macos")]
     fn detect() -> Self {
-        let tart = std::process::Command::new("tart").arg("--version").output();
+        let macos_major = host_macos_major();
+        let tart = || std::process::Command::new("tart").arg("--version").output();
         Self {
-            macos_major: iogrid_platform_mac::macos_major_version().unwrap_or(0),
-            tart: tart.is_ok_and(|o| o.status.success()),
+            macos_major,
+            tart: macos_major > 0 && tart().is_ok_and(|o| o.status.success()),
+            #[cfg(target_os = "macos")]
             xcode: iogrid_platform_mac::xcode_present(),
-        }
-    }
-
-    /// Look at this host.
-    #[cfg(not(target_os = "macos"))]
-    fn detect() -> Self {
-        Self {
-            macos_major: 0,
-            tart: false,
+            #[cfg(not(target_os = "macos"))]
             xcode: false,
         }
     }
+}
+
+/// The major version of macOS on this host (14 = Sonoma). 0 when it is not a
+/// Mac, or when the Mac does not tell. The service needs it to choose a Mac: one
+/// with macOS 14 cannot run a VM with macOS 15 (#737, ADR 0001 Addendum 10).
+pub fn host_macos_major() -> u32 {
+    #[cfg(target_os = "macos")]
+    let version = iogrid_platform_mac::macos_major_version().unwrap_or(0);
+    #[cfg(not(target_os = "macos"))]
+    let version = if cfg!(feature = "stand-in-mac") {
+        26
+    } else {
+        0
+    };
+    version
 }
 
 /// The runner that takes the builds of this host.

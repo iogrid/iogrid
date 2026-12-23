@@ -1,6 +1,7 @@
 #!/bin/bash
-# Stands in for tart and for the programs of macOS in the tests of this crate. It
-# is called through a link; all it knows lies in the folder of that link:
+# Stands in for tart and for the programs of macOS in the tests of this crate and in
+# coordinator/tests/builds. It is called through a link; all it knows lies in the
+# folder of that link:
 #   calls        what tart was asked
 #   images       the images tart has
 #   vms/<name>   one folder for each VM, `home` in it is the guest's home folder

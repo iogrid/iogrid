@@ -142,7 +142,8 @@ signs it at home.
 ### What only a real Mac can show
 
 The tests of the crate run whole builds on Linux, with a stand-in for `tart`
-(`crates/workload-ios/stand-in`). The stand-in proves what the program asks Tart to do,
+(`crates/workload-ios/stand-in`). `coordinator/tests/builds` runs the whole program
+on the same stand-in, with the real services. The stand-in proves what the program asks Tart to do,
 not that Tart and macOS do it. Check that on a Mac with Apple Silicon before others build
 on it. `$IMAGE` is an image with Xcode that fits the Mac's macOS, for example
 `ghcr.io/cirruslabs/macos-sequoia-xcode:latest`.

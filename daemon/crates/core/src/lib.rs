@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use iogrid_workload_ios::host_macos_major;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
@@ -413,24 +414,6 @@ pub fn eligible_workload_types(builds_ios: bool) -> Vec<String> {
         types.push("IOS_BUILD".to_string());
     }
     types
-}
-
-/// Host macOS MAJOR version to advertise (e.g. 14 = Sonoma, 15 = Sequoia).
-/// Returns 0 on non-macOS hosts and on a macOS host where `sw_vers` can't
-/// be read. Carried in `DispatchHello`/the providers-svc capability upsert
-/// so workloads-svc can route iOS-build jobs by the required Xcode /
-/// guest-macOS image: Apple Virtualization.framework requires the host
-/// macOS to be at least the guest macOS, so a Sonoma (14) host can't run a
-/// Sequoia (15) image (#737, ADR 0001 Addendum 10).
-pub fn host_macos_major() -> u32 {
-    #[cfg(target_os = "macos")]
-    {
-        iogrid_platform_mac::macos_major_version().unwrap_or(0)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        0
-    }
 }
 
 /// Supervisor — owns the tokio runtime and subsystem joinset.
@@ -1082,7 +1065,7 @@ pub fn live_transport_config(cfg: &DaemonConfig) -> Option<TransportConfig> {
         coordinator_url: cfg.coordinator_url.clone(),
         cert_pem: cert,
         key_pem: key,
-        ca_pem: None,
+        ca_pem: test_ca(),
         max_backoff: Duration::from_secs(60),
         initial_backoff: Duration::from_secs(1),
         // `Supervisor::run` populates both of these after this builder
@@ -1093,6 +1076,12 @@ pub fn live_transport_config(cfg: &DaemonConfig) -> Option<TransportConfig> {
         connect_semaphore: None,
         provider_token: provider_token(cfg),
     })
+}
+
+/// The certificate authority of a test, whose services have no public name.
+fn test_ca() -> Option<PathBuf> {
+    let file = std::env::var_os("IOGRID_TEST_CA")?;
+    cfg!(feature = "stand-in-mac").then(|| file.into())
 }
 
 /// The credential of this host, or `None` (with an error in the log) when it
@@ -1123,11 +1112,15 @@ pub(crate) fn coordinator_http(cfg: &DaemonConfig) -> reqwest::Client {
             headers.insert(AUTHORIZATION, value);
         }
     }
-    reqwest::Client::builder()
+    let mut client = reqwest::Client::builder()
         .user_agent(format!("iogridd/{}", env!("CARGO_PKG_VERSION")))
-        .default_headers(headers)
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .default_headers(headers);
+    if let Some(pem) = test_ca().and_then(|file| std::fs::read(file).ok()) {
+        if let Ok(ca) = reqwest::Certificate::from_pem(&pem) {
+            client = client.add_root_certificate(ca);
+        }
+    }
+    client.build().unwrap_or_else(|_| reqwest::Client::new())
 }
 
 /// Park until any of the recognised shutdown triggers fires:
