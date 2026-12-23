@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -240,13 +241,23 @@ type Store interface {
 
 	// --- Mobile session bring-up (#588 / #605) ---
 
-	// AllocateInnerIP atomically allocates a per-session tunnel-inner
-	// IPv4 address in the 10.66.X.Y/16 space where X derives from the
-	// provider UUID's first byte and Y is drawn from a monotonic
-	// counter on the vpn_provider_inner_ip_alloc table. Idempotent
-	// on (providerID, sessionID): a second call with the same args
-	// returns the previously-allocated IP rather than burning a new Y.
-	// Returns the dotted-quad string (e.g. "10.66.42.3").
+	// AllocateInnerIP picks a tunnel-inner IPv4 address for a session, in
+	// the 10.66.X.Y/16 space where X derives from the provider UUID's
+	// first byte and Y runs from innerIPFirstY to innerIPLastY. Returns the
+	// dotted-quad string (e.g. "10.66.42.3"). Idempotent on (providerID,
+	// sessionID) once the session row exists.
+	//
+	// The search for Y starts after the last one handed out and wraps
+	// around, skipping every address held by a session that is not
+	// terminated and has this provider as its current OR primary one (a
+	// session that failed over may come back). So the address of a
+	// terminated session is reused, as late as possible, and concurrent
+	// calls get different addresses.
+	//
+	// The address is only reserved once CreateSession has stored it. When
+	// almost none are free, two concurrent calls can get the same one; the
+	// second CreateSession then fails, because no two non-terminated
+	// sessions of a provider can hold the same address.
 	AllocateInnerIP(ctx context.Context, providerID, sessionID uuid.UUID) (string, error)
 
 	// PersistSessionPeerConfig writes the resolved peer endpoint +
@@ -255,6 +266,20 @@ type Store interface {
 	// selection. Called by the mobile session handler after it picks
 	// a provider via the geo-nearest picker.
 	PersistSessionPeerConfig(ctx context.Context, sessionID uuid.UUID, peerPubKey, peerEndpoint string) error
+}
+
+// Range of the last octet AllocateInnerIP hands out: .0, .1 (gateway), .254
+// and .255 are reserved.
+const (
+	innerIPFirstY = 2
+	innerIPLastY  = 253
+)
+
+// innerIPPrefix returns "10.66.X." for a provider. X is the UUID's first byte,
+// clamped to [2, 253] to stay clear of 10.66.0.0/24 (tooling) and
+// 10.66.255.0/24 (broadcast space).
+func innerIPPrefix(providerID uuid.UUID) string {
+	return fmt.Sprintf("10.66.%d.", min(max(providerID[0], 2), 253))
 }
 
 // RegionSummary is one row of the customer region picker.

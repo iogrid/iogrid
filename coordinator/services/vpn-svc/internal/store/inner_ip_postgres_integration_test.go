@@ -29,6 +29,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -273,6 +274,126 @@ func TestPostgresAllocateInnerIP_IdempotentPerSession(t *testing.T) {
 	}
 	if nextSuffix != 2 {
 		t.Errorf("idempotent call should not bump next_suffix, got %d", nextSuffix)
+	}
+}
+
+func TestPostgres_InnerIPContract(t *testing.T) {
+	runInnerIPContract(t, newPostgresStore)
+}
+
+// TestPostgresAllocateInnerIP_StartsOverFromAnOldCounter: the counter used to
+// run past the end of the range for good, so providers in that state exist.
+func TestPostgresAllocateInnerIP_StartsOverFromAnOldCounter(t *testing.T) {
+	pool, cleanup := newPostgresFixture(t)
+	defer cleanup()
+	p := &Postgres{pool: pool}
+	ctx := context.Background()
+
+	provider := uuid.New()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO vpn_provider_inner_ip_alloc (provider_id, next_suffix) VALUES ($1, 412)`, provider); err != nil {
+		t.Fatal(err)
+	}
+	for _, y := range []string{"2", "3"} {
+		_, ip, err := connect(ctx, p, provider)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := innerIPPrefix(provider) + y; ip != want {
+			t.Errorf("got %s, want %s", ip, want)
+		}
+	}
+}
+
+// TestPostgresAllocateInnerIP_ConcurrentReuse has many clients connect and
+// disconnect at once, for several times the size of the range. `live` is kept
+// outside the store: an address enters it once its session is stored and
+// leaves it before the session is terminated, so it can never hold more than
+// the database does. Every connection must succeed, too: with few enough
+// clients an address is free for each.
+func TestPostgresAllocateInnerIP_ConcurrentReuse(t *testing.T) {
+	pool, cleanup := newPostgresFixture(t)
+	defer cleanup()
+	p := &Postgres{pool: pool}
+	ctx := context.Background()
+	provider := uuid.New()
+
+	const clients, rounds = 16, 4 * innerIPPoolSize / 16
+	var mu sync.Mutex
+	live := map[string]uuid.UUID{}
+	var wg sync.WaitGroup
+	for c := 0; c < clients; c++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for r := 0; r < rounds; r++ {
+				id, ip, err := connect(ctx, p, provider)
+				if err != nil {
+					t.Errorf("connect: %v", err)
+					return
+				}
+				mu.Lock()
+				if other, taken := live[ip]; taken {
+					t.Errorf("%s given to live sessions %s and %s", ip, other, id)
+				}
+				live[ip] = id
+				mu.Unlock()
+				time.Sleep(time.Millisecond) // connected
+				mu.Lock()
+				delete(live, ip)
+				mu.Unlock()
+				if err := p.TerminateSession(ctx, id, "client_disconnect"); err != nil {
+					t.Errorf("terminate: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// TestPostgresAllocateInnerIP_ConcurrentFill asks for more addresses at once
+// than there are. Whoever connects must hold an address of its own, the rest
+// must get an error, and no address may be lost.
+func TestPostgresAllocateInnerIP_ConcurrentFill(t *testing.T) {
+	pool, cleanup := newPostgresFixture(t)
+	defer cleanup()
+	p := &Postgres{pool: pool}
+	ctx := context.Background()
+	provider := uuid.New()
+
+	const requests = innerIPPoolSize + 48
+	var mu sync.Mutex
+	got := map[string]uuid.UUID{}
+	var wg sync.WaitGroup
+	for i := 0; i < requests; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id, ip, err := connect(ctx, p, provider)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if other, dup := got[ip]; dup {
+				t.Errorf("%s given to live sessions %s and %s", ip, other, id)
+			}
+			got[ip] = id
+		}()
+	}
+	wg.Wait()
+	if len(got) != innerIPPoolSize {
+		t.Errorf("%d sessions connected, want all %d addresses in use", len(got), innerIPPoolSize)
+	}
+	var stored, distinct int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*), COUNT(DISTINCT inner_ip) FROM vpn_sessions
+		 WHERE current_provider_id = $1 AND terminated_at IS NULL`, provider).Scan(&stored, &distinct); err != nil {
+		t.Fatal(err)
+	}
+	if stored != innerIPPoolSize || distinct != stored {
+		t.Errorf("stored %d live sessions with %d distinct addresses, want %d of each", stored, distinct, innerIPPoolSize)
 	}
 }
 

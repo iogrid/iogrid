@@ -3,12 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -889,22 +891,18 @@ func (p *Postgres) scanSession(row interface {
 	return session, nil
 }
 
-// AllocateInnerIP implements Store. Uses INSERT…ON CONFLICT DO UPDATE
-// …RETURNING against vpn_provider_inner_ip_alloc to atomically claim
-// the next Y suffix for the provider, then composes the dotted-quad
-// using X = first byte of providerID (clamped 2..253). Idempotent
-// at the (provider, session) level via a follow-up SELECT against
-// vpn_sessions.inner_ip: if a row already exists with the same
-// (provider, session) pair, return the previously-allocated IP
-// instead of burning a new suffix.
+// AllocateInnerIP implements Store.
 //
-// Migration 0008_session_peer_config.sql defines the table:
+// vpn_provider_inner_ip_alloc.next_suffix holds the last Y handed out per
+// provider (1 when none was). Rows written before addresses were reused may
+// hold a value above innerIPLastY; the search then simply starts from the
+// beginning of the range.
 //
-//	CREATE TABLE vpn_provider_inner_ip_alloc (
-//	    provider_id UUID PRIMARY KEY,
-//	    next_suffix INT NOT NULL DEFAULT 1,
-//	    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-//	);
+// Two layers keep an address from reaching two live sessions. The provider's
+// row lock serialises the calls, so each moves next_suffix on before the next
+// one looks. And idx_vpn_sessions_provider_inner_ip (migration 00008, unique
+// over the non-terminated sessions) makes CreateSession fail on an address
+// that was taken in between.
 //
 // Refs #605.
 func (p *Postgres) AllocateInnerIP(ctx context.Context, providerID, sessionID uuid.UUID) (string, error) {
@@ -919,34 +917,49 @@ func (p *Postgres) AllocateInnerIP(ctx context.Context, providerID, sessionID uu
 		return existing.String, nil
 	}
 
-	// 2. Atomic suffix bump.
-	const allocQuery = `
-		INSERT INTO vpn_provider_inner_ip_alloc (provider_id, next_suffix, updated_at)
-		VALUES ($1, 2, NOW())
-		ON CONFLICT (provider_id) DO UPDATE
-		SET next_suffix = vpn_provider_inner_ip_alloc.next_suffix + 1,
-		    updated_at = NOW()
+	// 2. Lock the provider's row, creating it on first use. This is a
+	// statement of its own so that the next one takes its snapshot after
+	// the lock was granted and sees what the previous holder left behind.
+	const lockQuery = `
+		INSERT INTO vpn_provider_inner_ip_alloc (provider_id) VALUES ($1)
+		ON CONFLICT (provider_id) DO UPDATE SET updated_at = NOW()
+	`
+	// 3. Take the first free Y after the last one, wrapping around.
+	const pickQuery = `
+		WITH held AS (
+			SELECT inner_ip FROM vpn_sessions
+			WHERE terminated_at IS NULL AND inner_ip IS NOT NULL
+			  AND (current_provider_id = $1 OR primary_provider_id = $1)
+		), free AS (
+			SELECT y
+			FROM vpn_provider_inner_ip_alloc, generate_series($3::int, $4::int) AS y
+			WHERE provider_id = $1
+			  AND NOT EXISTS (SELECT 1 FROM held WHERE inner_ip = ($2::text || y::text)::inet)
+			ORDER BY y <= next_suffix, y
+			LIMIT 1
+		)
+		UPDATE vpn_provider_inner_ip_alloc
+		SET next_suffix = free.y
+		FROM free
+		WHERE provider_id = $1
 		RETURNING next_suffix
 	`
-	var nextY int
-	if err := p.pool.QueryRow(ctx, allocQuery, providerID).Scan(&nextY); err != nil {
-		return "", fmt.Errorf("inner-ip alloc: %w", err)
-	}
-	if nextY >= 254 {
-		// Per-provider /24 exhausted; signal upstream.
+	prefix := innerIPPrefix(providerID)
+	var y int
+	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, lockQuery, providerID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, pickQuery, providerID, prefix, innerIPFirstY, innerIPLastY).Scan(&y)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Every address of the provider's /24 is held; signal upstream.
 		return "", fmt.Errorf("inner-ip space exhausted for provider %s", providerID)
 	}
-
-	// 3. Compose dotted-quad from providerID[0] (clamped to safe range)
-	// and the allocated Y.
-	x := providerID[0]
-	if x < 2 {
-		x = 2
+	if err != nil {
+		return "", fmt.Errorf("inner-ip alloc: %w", err)
 	}
-	if x > 253 {
-		x = 253
-	}
-	return fmt.Sprintf("10.66.%d.%d", x, nextY), nil
+	return fmt.Sprintf("%s%d", prefix, y), nil
 }
 
 // PersistSessionPeerConfig implements Store. Writes the resolved peer

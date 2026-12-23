@@ -3,9 +3,131 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+
+	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
 )
+
+// Address reuse, run against BOTH stores: here for Memory, in
+// inner_ip_postgres_integration_test.go for Postgres.
+func TestMemory_InnerIPContract(t *testing.T) {
+	runInnerIPContract(t, func(*testing.T) Store { return NewMemory() })
+}
+
+// innerIPPoolSize is how many sessions of one provider can hold an address.
+const innerIPPoolSize = innerIPLastY - innerIPFirstY + 1
+
+// connect does what the mobile handler does: allocate, then create the session
+// that holds the address.
+func connect(ctx context.Context, st Store, provider uuid.UUID) (id uuid.UUID, ip string, err error) {
+	id = uuid.New()
+	if ip, err = st.AllocateInnerIP(ctx, provider, id); err != nil {
+		return id, "", err
+	}
+	now := time.Now().UTC()
+	return id, ip, st.CreateSession(ctx, &Session{
+		ID: id, CustomerID: uuid.New(), Region: "us-east-1",
+		PrimaryProvider: provider, CurrentProvider: provider,
+		State:     pb.VpnSessionState_VPN_SESSION_STATE_CREATING,
+		CreatedAt: now, LastActivityAt: now, InnerIP: ip,
+	})
+}
+
+func runInnerIPContract(t *testing.T, newStore func(*testing.T) Store) {
+	ctx := context.Background()
+	mustConnect := func(t *testing.T, st Store, provider uuid.UUID) (uuid.UUID, string) {
+		t.Helper()
+		id, ip, err := connect(ctx, st, provider)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, ip
+	}
+	terminate := func(t *testing.T, st Store, id uuid.UUID) {
+		t.Helper()
+		if err := st.TerminateSession(ctx, id, "client_disconnect"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("a provider outlives its address range and never reuses a held address", func(t *testing.T) {
+		st, provider := newStore(t), uuid.New()
+		_, held := mustConnect(t, st, provider)
+		lastUse := map[string]int{}
+		for i := 0; i < 2*innerIPPoolSize; i++ {
+			id, ip := mustConnect(t, st, provider)
+			if ip == held {
+				t.Fatalf("connection %d got %s, which a live session holds", i, ip)
+			}
+			// As late as possible: every other free address goes first.
+			if prev, seen := lastUse[ip]; seen && i-prev != innerIPPoolSize-1 {
+				t.Fatalf("%s reused after %d connections, want %d", ip, i-prev, innerIPPoolSize-1)
+			}
+			lastUse[ip] = i
+			terminate(t, st, id)
+		}
+	})
+
+	t.Run("exhausted only while every address is held", func(t *testing.T) {
+		st, provider := newStore(t), uuid.New()
+		ids := map[string]uuid.UUID{}
+		for i := 0; i < innerIPPoolSize; i++ {
+			id, ip := mustConnect(t, st, provider)
+			if other, dup := ids[ip]; dup {
+				t.Fatalf("%s given to live sessions %s and %s", ip, other, id)
+			}
+			ids[ip] = id
+		}
+		if _, ip, err := connect(ctx, st, provider); err == nil {
+			t.Fatalf("connection %d got %s, want an error", innerIPPoolSize+1, ip)
+		}
+		freed := innerIPPrefix(provider) + "100"
+		terminate(t, st, ids[freed])
+		if _, ip := mustConnect(t, st, provider); ip != freed {
+			t.Errorf("got %s, want the freed %s", ip, freed)
+		}
+	})
+
+	t.Run("a session that failed over keeps its address for the way back", func(t *testing.T) {
+		st, a, b := newStore(t), uuid.New(), uuid.New()
+		id, moved := mustConnect(t, st, a)
+		if err := st.TriggerFailover(ctx, id, a, b); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < innerIPPoolSize+1; i++ {
+			other, ip := mustConnect(t, st, a)
+			if ip == moved {
+				t.Fatalf("%s given away while its session is on another provider", ip)
+			}
+			terminate(t, st, other)
+		}
+		if err := st.TriggerFailover(ctx, id, b, a); err != nil {
+			t.Errorf("failover back: %v", err)
+		}
+	})
+
+	t.Run("an address cannot be stored for two live sessions", func(t *testing.T) {
+		st, provider := newStore(t), uuid.New()
+		id, ip := mustConnect(t, st, provider)
+		dup := func() error {
+			now := time.Now().UTC()
+			return st.CreateSession(ctx, &Session{
+				ID: uuid.New(), CustomerID: uuid.New(), Region: "us-east-1",
+				PrimaryProvider: provider, CurrentProvider: provider,
+				CreatedAt: now, LastActivityAt: now, InnerIP: ip,
+			})
+		}
+		if err := dup(); err == nil {
+			t.Fatalf("second live session stored with %s", ip)
+		}
+		terminate(t, st, id)
+		if err := dup(); err != nil {
+			t.Errorf("address of a terminated session refused: %v", err)
+		}
+	})
+}
 
 func TestMemoryAllocateInnerIP_AssignsUniqueIPs(t *testing.T) {
 	m := NewMemory().(*Memory)

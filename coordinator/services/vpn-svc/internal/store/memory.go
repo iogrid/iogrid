@@ -19,13 +19,12 @@ type Memory struct {
 	candidates map[uuid.UUID][]*pb.IceCandidate // provider_id -> candidates
 	providers  map[uuid.UUID]*ProviderInfo      // provider_id -> info
 
-	// innerIPAlloc tracks the next free Y in 10.66.X.Y for each
-	// provider (#605). Keyed by (providerID, sessionID) for
-	// idempotency — a second AllocateInnerIP call with the same
-	// args returns the previously-allocated value instead of
-	// burning a new Y.
-	innerIPNext  map[uuid.UUID]uint8 // provider_id → next Y counter (2..253; 0/1/254/255 reserved)
-	innerIPAlloc map[string]string   // "provider:session" → "10.66.X.Y"
+	// innerIPLast is the last Y handed out in 10.66.X.Y for each
+	// provider (#605). innerIPAlloc is keyed by (providerID, sessionID)
+	// for idempotency — a second AllocateInnerIP call with the same
+	// args returns the previously-allocated value.
+	innerIPLast  map[uuid.UUID]int // provider_id → last Y
+	innerIPAlloc map[string]string // "provider:session" → "10.66.X.Y"
 }
 
 // NewMemory creates a new in-memory store.
@@ -34,7 +33,7 @@ func NewMemory() Store {
 		sessions:     make(map[uuid.UUID]*Session),
 		candidates:   make(map[uuid.UUID][]*pb.IceCandidate),
 		providers:    make(map[uuid.UUID]*ProviderInfo),
-		innerIPNext:  make(map[uuid.UUID]uint8),
+		innerIPLast:  make(map[uuid.UUID]int),
 		innerIPAlloc: make(map[string]string),
 	}
 }
@@ -45,6 +44,14 @@ func (m *Memory) CreateSession(ctx context.Context, session *Session) error {
 	defer m.mu.Unlock()
 	if _, exists := m.sessions[session.ID]; exists {
 		return fmt.Errorf("session %s already exists", session.ID)
+	}
+	if session.InnerIP != "" {
+		// Parity with the unique index idx_vpn_sessions_provider_inner_ip.
+		for _, s := range m.sessions {
+			if s.TerminatedAt == nil && s.CurrentProvider == session.CurrentProvider && s.InnerIP == session.InnerIP {
+				return fmt.Errorf("inner IP %s is held by session %s", session.InnerIP, s.ID)
+			}
+		}
 	}
 	if session.CreatedAt.IsZero() {
 		// Parity with the Postgres schema's `created_at DEFAULT now()` —
@@ -649,11 +656,7 @@ func (m *Memory) TriggerFailover(ctx context.Context, sessionID uuid.UUID, curre
 	return nil
 }
 
-// AllocateInnerIP implements Store. The in-memory variant is the
-// authoritative implementation for unit tests and dev mode; the
-// Postgres variant (postgres.go) uses an INSERT … ON CONFLICT DO
-// UPDATE … RETURNING against vpn_provider_inner_ip_alloc to get the
-// same atomicity across replicas. (#605)
+// AllocateInnerIP implements Store. (#605)
 func (m *Memory) AllocateInnerIP(ctx context.Context, providerID, sessionID uuid.UUID) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -661,32 +664,25 @@ func (m *Memory) AllocateInnerIP(ctx context.Context, providerID, sessionID uuid
 	if existing, ok := m.innerIPAlloc[key]; ok {
 		return existing, nil
 	}
-	// X is the provider UUID's first byte, clamped to [2, 253] so we
-	// avoid 10.66.0.0/24 (reserved for tooling) and 10.66.255.0/24
-	// (broadcast space). Provider UUIDs are uniformly distributed so
-	// the X distribution across providers is also uniform.
-	x := providerID[0]
-	if x < 2 {
-		x = 2
+	held := make(map[string]bool)
+	for _, s := range m.sessions {
+		if s.TerminatedAt == nil && (s.CurrentProvider == providerID || s.PrimaryProvider == providerID) {
+			held[s.InnerIP] = true
+		}
 	}
-	if x > 253 {
-		x = 253
+	last := max(m.innerIPLast[providerID], innerIPFirstY-1)
+	const size = innerIPLastY - innerIPFirstY + 1
+	for i := 0; i < size; i++ {
+		y := innerIPFirstY + (last+1-innerIPFirstY+i)%size
+		ip := fmt.Sprintf("%s%d", innerIPPrefix(providerID), y)
+		if held[ip] {
+			continue
+		}
+		m.innerIPLast[providerID] = y
+		m.innerIPAlloc[key] = ip
+		return ip, nil
 	}
-	// Y is monotonic per provider; allocate from a counter that starts
-	// at 2 (we reserve .0 broadcast, .1 gateway).
-	y := m.innerIPNext[providerID]
-	if y < 2 {
-		y = 2
-	}
-	if y >= 254 {
-		// Provider's /24 is exhausted. In production this signals
-		// "rotate to next provider"; in memory we just error.
-		return "", fmt.Errorf("inner-IP space exhausted for provider %s", providerID)
-	}
-	ip := fmt.Sprintf("10.66.%d.%d", x, y)
-	m.innerIPNext[providerID] = y + 1
-	m.innerIPAlloc[key] = ip
-	return ip, nil
+	return "", fmt.Errorf("inner-IP space exhausted for provider %s", providerID)
 }
 
 // PersistSessionPeerConfig implements Store. Writes the resolved peer
