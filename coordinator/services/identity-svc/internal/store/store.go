@@ -156,7 +156,8 @@ func isRetriable(err error) bool {
 
 // --- users ----------------------------------------------------------------
 
-// CreateUser inserts a new user row. roles may be nil.
+// CreateUser inserts a new user row. roles may be nil. The database gives the
+// id when u has none.
 func (s *Store) CreateUser(ctx context.Context, q Querier, u *User) error {
 	if q == nil {
 		q = s.Pool
@@ -166,10 +167,10 @@ func (s *Store) CreateUser(ctx context.Context, q Querier, u *User) error {
 		roles = []string{}
 	}
 	row := q.QueryRow(ctx, `
-		INSERT INTO users (primary_email, display_name, picture_url, roles)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO users (id, primary_email, display_name, picture_url, roles)
+		VALUES (COALESCE($5, gen_random_uuid()), $1, $2, $3, $4)
 		RETURNING id, created_at, updated_at`,
-		u.PrimaryEmail, u.DisplayName, u.PictureURL, roles)
+		u.PrimaryEmail, u.DisplayName, u.PictureURL, roles, uuid.NullUUID{UUID: u.ID, Valid: u.ID != uuid.Nil})
 	return row.Scan(&u.ID, &u.CreatedAt, &u.UpdatedAt)
 }
 

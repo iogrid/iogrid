@@ -56,6 +56,7 @@ Tokens:
 | POST   | `/v1/auth/siws/complete`              | bearer? *   | Verifies signature, binds wallet         |
 | GET    | `/v1/wallets/`                        | bearer      | Lists wallets bound to caller            |
 | DELETE | `/v1/wallets/{address}`               | bearer      | Removes one wallet binding               |
+| POST   | `/internal/v1/users/sign-in`          | service token | Finds or creates the user of a website sign-in |
 
 \* SIWS endpoints accept an optional bearer token. A `user_id` in the
 body must be the bearer's own; without a bearer no `user_id` is
@@ -254,32 +255,34 @@ The default CI workflow `.github/workflows/coordinator-ci.yml` runs only
 the unit suite. Integration tests run in the separate
 `identity-svc-integration.yml` workflow with a Postgres service container.
 
-## Auto-merge model
+## One person, one user
 
-```
-on Google sign-in (sub=X, email=Y, verified-secondaries=[Z1, Z2, ...]):
-  if identifier exists with (kind=google, subject=X):
-    use that user
-  else:
-    for each secondary in [Z1, Z2, ...]:
-      if identifier exists with (kind=magic_link, email=secondary, verified=true):
-        attach (google, X, Y) to that user
-        log merge_audit
-        notify both primary + secondary email
-        return that user
-    create fresh user with (google, X, Y)
+Every way to sign in ends in `userForSignIn` (`internal/auth/sign_in.go`): the
+e-mail link and Google on the API, and the website, which signs people in
+itself and asks `POST /internal/v1/users/sign-in` for the id (service token,
+never public). The first rule that fits decides:
 
-on magic-link redemption (email=W):
-  if identifier exists with (kind=magic_link, email=W):
-    use that user
-  else if identifier exists with (kind=google, email=W, verified=true):
-    -- this row is created if W was previously a Google-verified secondary
-    attach (magic_link, W) to that Google user
-    log merge_audit
-    return that user
-  else:
-    create fresh user with (magic_link, W)
-```
+1. The provider's own id of the person (Google `sub`) is known: that user.
+2. The proven address has a verified identifier:
+   - an e-mail link finds the user of the same address, else the user whose
+     Google account has it;
+   - Google finds the user of an e-mail link with its address or one of its
+     verified secondary addresses. An address of *another* Google account is
+     refused: Google gives an address of a closed account to a new one.
+   When the kind is new for the user, it is attached, a `merge_audit` row is
+   written and both addresses get a mail.
+3. The website knows the person under an id (`web_id`): a user with this id and
+   without any address gets the address. If the id is free, it becomes the id
+   of the new user, so that machines and payouts registered under it stay.
+4. A new user with a personal workspace; pending invites become memberships.
+
+Addresses are compared without regard to capital letters. Only verified
+identifiers count, never `users.primary_email`, which a person can write
+freely. The identifiers of a deleted account no longer count and are removed.
+Two first sign-ins at the same moment give one user (`store.ErrRetryTx`).
+
+Two users of one person from the time before this rule are joined by hand:
+`docs/runbooks/join-user-ids.md`.
 
 Audit row format: `merge_audit (primary_user_id, merged_user_id, reason,
 matched_email, matched_via, merged_at)`.

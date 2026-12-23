@@ -70,6 +70,7 @@ CLOSED = [
     (API, "/iogrid.identity.v1.AuthService/CompleteSiwsBinding"),
     (API, f"/internal/v1/providers/{U}/public-key"),
     (API, f"/internal/v1/users/{U}/wallet"),
+    (API, "/internal/v1/users/sign-in"),
     (API, f"/v1/users/{U}"),
     (API, "/v1/auth/siws/complete"),
     (API, f"/v1/vpn/sessions/{U}/settle"),
