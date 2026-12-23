@@ -19,20 +19,24 @@ func TestMemory_InnerIPContract(t *testing.T) {
 // innerIPPoolSize is how many sessions of one provider can hold an address.
 const innerIPPoolSize = innerIPLastY - innerIPFirstY + 1
 
-// connect does what the mobile handler does: allocate, then create the session
-// that holds the address.
-func connect(ctx context.Context, st Store, provider uuid.UUID) (id uuid.UUID, ip string, err error) {
-	id = uuid.New()
-	if ip, err = st.AllocateInnerIP(ctx, provider, id); err != nil {
-		return id, "", err
-	}
+// mobileSession is a session as the mobile handler builds it.
+func mobileSession(provider, customer uuid.UUID, key string) *Session {
 	now := time.Now().UTC()
-	return id, ip, st.CreateSession(ctx, &Session{
-		ID: id, CustomerID: uuid.New(), Region: "us-east-1",
+	expires := now.Add(24 * time.Hour)
+	return &Session{
+		ID: uuid.New(), CustomerID: customer, Region: "us-east-1",
 		PrimaryProvider: provider, CurrentProvider: provider,
 		State:     pb.VpnSessionState_VPN_SESSION_STATE_CREATING,
-		CreatedAt: now, LastActivityAt: now, InnerIP: ip,
-	})
+		CreatedAt: now, LastActivityAt: now, ExpiresAt: &expires,
+		ClientPublicKey: key, CustomerWgPublicKey: key,
+	}
+}
+
+// connect creates the mobile session of a device not seen before.
+func connect(ctx context.Context, st Store, provider uuid.UUID) (id uuid.UUID, ip string, err error) {
+	s := mobileSession(provider, uuid.New(), uuid.NewString())
+	_, err = st.CreateMobileSession(ctx, s)
+	return s.ID, s.InnerIP, err
 }
 
 func runInnerIPContract(t *testing.T, newStore func(*testing.T) Store) {
@@ -129,57 +133,18 @@ func runInnerIPContract(t *testing.T, newStore func(*testing.T) Store) {
 	})
 }
 
-func TestMemoryAllocateInnerIP_AssignsUniqueIPs(t *testing.T) {
-	m := NewMemory().(*Memory)
-	providerID := uuid.New()
-
-	ip1, err := m.AllocateInnerIP(context.Background(), providerID, uuid.New())
-	if err != nil {
-		t.Fatalf("AllocateInnerIP 1: %v", err)
-	}
-	ip2, err := m.AllocateInnerIP(context.Background(), providerID, uuid.New())
-	if err != nil {
-		t.Fatalf("AllocateInnerIP 2: %v", err)
-	}
-	if ip1 == ip2 {
-		t.Fatalf("expected distinct IPs, got %s and %s", ip1, ip2)
-	}
-	// Both share the same provider-derived X but differ on Y.
-	if ip1[:8] != "10.66." || ip2[:8] != "10.66." {
-		// guard against the test silently passing if format drifts
-	}
-}
-
-func TestMemoryAllocateInnerIP_Idempotent(t *testing.T) {
-	m := NewMemory().(*Memory)
-	providerID := uuid.New()
-	sessionID := uuid.New()
-
-	ip1, err := m.AllocateInnerIP(context.Background(), providerID, sessionID)
-	if err != nil {
-		t.Fatalf("AllocateInnerIP 1: %v", err)
-	}
-	ip2, err := m.AllocateInnerIP(context.Background(), providerID, sessionID)
-	if err != nil {
-		t.Fatalf("AllocateInnerIP 2: %v", err)
-	}
-	if ip1 != ip2 {
-		t.Fatalf("AllocateInnerIP should be idempotent for same (provider, session): got %s then %s", ip1, ip2)
-	}
-}
-
-func TestMemoryAllocateInnerIP_ProviderUsesItsOwnXOctet(t *testing.T) {
+func TestMemoryInnerIP_ProviderUsesItsOwnXOctet(t *testing.T) {
 	m := NewMemory().(*Memory)
 	// Construct two providers with distinct first bytes — they
 	// should land on distinct X octets.
 	p1 := uuid.UUID{42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 	p2 := uuid.UUID{99, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 
-	ip1, err := m.AllocateInnerIP(context.Background(), p1, uuid.New())
+	_, ip1, err := connect(context.Background(), m, p1)
 	if err != nil {
 		t.Fatalf("p1: %v", err)
 	}
-	ip2, err := m.AllocateInnerIP(context.Background(), p2, uuid.New())
+	_, ip2, err := connect(context.Background(), m, p2)
 	if err != nil {
 		t.Fatalf("p2: %v", err)
 	}

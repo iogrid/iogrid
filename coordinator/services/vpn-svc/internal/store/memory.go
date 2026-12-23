@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -20,21 +21,17 @@ type Memory struct {
 	providers  map[uuid.UUID]*ProviderInfo      // provider_id -> info
 
 	// innerIPLast is the last Y handed out in 10.66.X.Y for each
-	// provider (#605). innerIPAlloc is keyed by (providerID, sessionID)
-	// for idempotency — a second AllocateInnerIP call with the same
-	// args returns the previously-allocated value.
-	innerIPLast  map[uuid.UUID]int // provider_id → last Y
-	innerIPAlloc map[string]string // "provider:session" → "10.66.X.Y"
+	// provider (#605).
+	innerIPLast map[uuid.UUID]int // provider_id → last Y
 }
 
 // NewMemory creates a new in-memory store.
 func NewMemory() Store {
 	return &Memory{
-		sessions:     make(map[uuid.UUID]*Session),
-		candidates:   make(map[uuid.UUID][]*pb.IceCandidate),
-		providers:    make(map[uuid.UUID]*ProviderInfo),
-		innerIPLast:  make(map[uuid.UUID]int),
-		innerIPAlloc: make(map[string]string),
+		sessions:    make(map[uuid.UUID]*Session),
+		candidates:  make(map[uuid.UUID][]*pb.IceCandidate),
+		providers:   make(map[uuid.UUID]*ProviderInfo),
+		innerIPLast: make(map[uuid.UUID]int),
 	}
 }
 
@@ -42,6 +39,10 @@ func NewMemory() Store {
 func (m *Memory) CreateSession(ctx context.Context, session *Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.createSession(session)
+}
+
+func (m *Memory) createSession(session *Session) error {
 	if _, exists := m.sessions[session.ID]; exists {
 		return fmt.Errorf("session %s already exists", session.ID)
 	}
@@ -663,33 +664,68 @@ func (m *Memory) TriggerFailover(ctx context.Context, sessionID uuid.UUID, curre
 	return nil
 }
 
-// AllocateInnerIP implements Store. (#605)
-func (m *Memory) AllocateInnerIP(ctx context.Context, providerID, sessionID uuid.UUID) (string, error) {
+// CreateMobileSession implements Store. (#605, #816)
+func (m *Memory) CreateMobileSession(ctx context.Context, session *Session) (EndedSessions, error) {
+	if session.CustomerWgPublicKey == "" {
+		return EndedSessions{}, errors.New("create mobile session: no customer WireGuard key")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := providerID.String() + ":" + sessionID.String()
-	if existing, ok := m.innerIPAlloc[key]; ok {
-		return existing, nil
-	}
-	held := make(map[string]bool)
+	now := time.Now()
+	provider := session.CurrentProvider
+
+	var earlier []*Session
+	held := make(map[string][]*Session)
 	for _, s := range m.sessions {
-		if s.TerminatedAt == nil && (s.CurrentProvider == providerID || s.PrimaryProvider == providerID) {
-			held[s.InnerIP] = true
+		switch {
+		case s.TerminatedAt != nil:
+		case s.CustomerID == session.CustomerID && s.CustomerWgPublicKey == session.CustomerWgPublicKey:
+			earlier = append(earlier, s)
+		case s.CurrentProvider == provider || s.PrimaryProvider == provider:
+			held[s.InnerIP] = append(held[s.InnerIP], s)
 		}
 	}
-	last := max(m.innerIPLast[providerID], innerIPFirstY-1)
+
+	last := max(m.innerIPLast[provider], innerIPFirstY-1)
 	const size = innerIPLastY - innerIPFirstY + 1
-	for i := 0; i < size; i++ {
+	freeY := 0
+	var victim *Session
+	for i := 0; i < size && freeY == 0; i++ {
 		y := innerIPFirstY + (last+1-innerIPFirstY+i)%size
-		ip := fmt.Sprintf("%s%d", innerIPPrefix(providerID), y)
-		if held[ip] {
-			continue
+		holders := held[fmt.Sprintf("%s%d", innerIPPrefix(provider), y)]
+		if len(holders) == 0 {
+			freeY = y
+		} else if s := holders[0]; len(holders) == 1 && s.ExpiresAt != nil &&
+			s.ExpiresAt.Before(now.Add(-InnerIPReclaimAfter)) &&
+			(victim == nil || s.ExpiresAt.Before(*victim.ExpiresAt)) {
+			victim = s
 		}
-		m.innerIPLast[providerID] = y
-		m.innerIPAlloc[key] = ip
-		return ip, nil
 	}
-	return "", fmt.Errorf("inner-IP space exhausted for provider %s", providerID)
+
+	var ended EndedSessions
+	switch {
+	case freeY != 0:
+		m.innerIPLast[provider] = freeY
+		session.InnerIP = fmt.Sprintf("%s%d", innerIPPrefix(provider), freeY)
+	case victim != nil:
+		session.InnerIP = victim.InnerIP
+		endSession(victim, ExitReasonInnerIPReclaimed, now)
+		ended.Reclaimed = 1
+	default:
+		return ended, fmt.Errorf("inner-IP space exhausted for provider %s", provider)
+	}
+	for _, s := range earlier {
+		endSession(s, ExitReasonReplaced, now)
+	}
+	ended.Replaced = len(earlier)
+	return ended, m.createSession(session)
+}
+
+func endSession(s *Session, exitReason string, now time.Time) {
+	s.TerminatedAt = &now
+	s.ExitReason = exitReason
+	s.State = pb.VpnSessionState_VPN_SESSION_STATE_TERMINATING
+	s.LastActivityAt = now
 }
 
 // PersistSessionPeerConfig implements Store. Writes the resolved peer

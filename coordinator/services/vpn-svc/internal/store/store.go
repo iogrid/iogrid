@@ -29,6 +29,17 @@ const AssignedSessionMaxAge = 15 * time.Minute
 // the INTERVAL in the Postgres selection queries.
 const ProviderStaleAfter = 5 * time.Minute
 
+// InnerIPReclaimAfter is how long after its ExpiresAt a session keeps its
+// inner address when its provider has no free one left. Nothing ends a tunnel
+// at ExpiresAt, hence the margin.
+const InnerIPReclaimAfter = 7 * 24 * time.Hour
+
+// Exit reasons of the sessions CreateMobileSession ends.
+const (
+	ExitReasonReplaced         = "replaced_by_same_device"
+	ExitReasonInnerIPReclaimed = "inner_ip_reclaimed"
+)
+
 // ErrSessionNotLive is returned by the calls that hand a session to a
 // provider daemon when there is no live session to act on (see Session.Live),
 // or when it is no longer the one the caller meant. The caller must open a
@@ -255,24 +266,32 @@ type Store interface {
 
 	// --- Mobile session bring-up (#588 / #605) ---
 
-	// AllocateInnerIP picks a tunnel-inner IPv4 address for a session, in
-	// the 10.66.X.Y/16 space where X derives from the provider UUID's
-	// first byte and Y runs from innerIPFirstY to innerIPLastY. Returns the
-	// dotted-quad string (e.g. "10.66.42.3"). Idempotent on (providerID,
-	// sessionID) once the session row exists.
+	// CreateMobileSession picks a tunnel-inner IPv4 address on the session's
+	// CurrentProvider, sets session.InnerIP to it (e.g. "10.66.42.3") and
+	// creates the session. It is one transaction with the two things below,
+	// so when it fails no session has been ended.
 	//
-	// The search for Y starts after the last one handed out and wraps
-	// around, skipping every address held by a session that is not
-	// terminated and has this provider as its current OR primary one (a
+	// First it ends the earlier non-terminated sessions of the same
+	// customer AND the same CustomerWgPublicKey. That is the same device,
+	// which has one tunnel, and the iOS app never terminates a session
+	// itself (#816). A key alone never ends anything: public keys are not
+	// secret, so CustomerID must come from the caller's credentials.
+	//
+	// The address is in the 10.66.X.Y/16 space where X derives from the
+	// provider UUID's first byte and Y runs from innerIPFirstY to
+	// innerIPLastY. The search for Y starts after the last one handed out
+	// and wraps around, skipping every address held by a session that is
+	// not terminated and has this provider as its current OR primary one (a
 	// session that failed over may come back). So the address of a
-	// terminated session is reused, as late as possible, and concurrent
-	// calls get different addresses.
+	// terminated session is reused as late as possible.
 	//
-	// The address is only reserved once CreateSession has stored it. When
-	// almost none are free, two concurrent calls can get the same one; the
-	// second CreateSession then fails, because no two non-terminated
-	// sessions of a provider can hold the same address.
-	AllocateInnerIP(ctx context.Context, providerID, sessionID uuid.UUID) (string, error)
+	// Only when no address is free, it ends the session that has been past
+	// its ExpiresAt the longest, if for more than InnerIPReclaimAfter, and
+	// takes its address.
+	//
+	// Ended sessions go to the earnings batch like any other terminated one:
+	// once each, with their own bytes.
+	CreateMobileSession(ctx context.Context, session *Session) (EndedSessions, error)
 
 	// PersistSessionPeerConfig writes the resolved peer endpoint +
 	// public key onto the session row so a subsequent GetSession can
@@ -282,7 +301,13 @@ type Store interface {
 	PersistSessionPeerConfig(ctx context.Context, sessionID uuid.UUID, peerPubKey, peerEndpoint string) error
 }
 
-// Range of the last octet AllocateInnerIP hands out: .0, .1 (gateway), .254
+// EndedSessions counts the sessions CreateMobileSession ended.
+type EndedSessions struct {
+	Replaced  int // earlier sessions of the same device
+	Reclaimed int // expired session whose inner address was needed
+}
+
+// Range of the last octet CreateMobileSession hands out: .0, .1 (gateway), .254
 // and .255 are reserved.
 const (
 	innerIPFirstY = 2
@@ -341,9 +366,9 @@ type Session struct {
 	// handshake landing.
 	CustomerWgPublicKey string
 	// BilledAt is stamped by the earnings batcher (#547) once the
-	// session's bytes have been forwarded to billing-svc. Nil means
-	// the session is either still active OR terminated-but-unbilled
-	// (pending in the next batch tick).
+	// session's bytes have been forwarded to billing-svc, or when it
+	// carried none. Nil means the session is either still active OR
+	// terminated-but-unbilled (pending in the next batch tick).
 	BilledAt *time.Time
 
 	// ── Mobile session fields (#588 / #605) ──────────────────────
@@ -363,11 +388,7 @@ type Session struct {
 
 	// InnerIP is the per-session tunnel-inner IPv4 address the
 	// mobile client uses inside the VPN namespace. Allocated by
-	// vpn-svc atomically (AllocateInnerIP) at session-create time
-	// in the 10.66.X.Y/16 range where X derives from the provider
-	// UUID's first byte and Y comes from an atomic counter
-	// (vpn_provider_inner_ip_alloc table). Empty for non-mobile
-	// sessions.
+	// CreateMobileSession. Empty for non-mobile sessions.
 	InnerIP string
 
 	// ExpiresAt is the wall-clock deadline after which the mobile

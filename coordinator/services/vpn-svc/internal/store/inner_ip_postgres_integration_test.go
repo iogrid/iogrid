@@ -1,7 +1,7 @@
 //go:build integration
 
 // Postgres integration tests for the #605 mobile-session-bring-up store
-// methods: AllocateInnerIP + PersistSessionPeerConfig.
+// methods: CreateMobileSession + PersistSessionPeerConfig.
 //
 // The Memory impl tests live alongside in inner_ip_test.go and exercise
 // the same contract against the in-memory store. This file pins the
@@ -143,10 +143,10 @@ func seedSessionRow(t *testing.T, ctx context.Context, p *Postgres, providerID, 
 	return sessionID
 }
 
-// TestPostgresAllocateInnerIP_ReturnsClampedXAndMonotonicY verifies the
+// TestPostgresInnerIP_ReturnsClampedXAndMonotonicY verifies the
 // dotted-quad shape: X = providerID[0] clamped to [2, 253], Y monotonic
 // starting at the next_suffix bump (2 on first call per provider).
-func TestPostgresAllocateInnerIP_ReturnsClampedXAndMonotonicY(t *testing.T) {
+func TestPostgresInnerIP_ReturnsClampedXAndMonotonicY(t *testing.T) {
 	pool, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	p := &Postgres{pool: pool}
@@ -156,17 +156,13 @@ func TestPostgresAllocateInnerIP_ReturnsClampedXAndMonotonicY(t *testing.T) {
 	providerID := uuid.UUID{42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 	seedProviderRow(t, ctx, p, providerID)
 
-	customerID := uuid.New()
-	session1 := seedSessionRow(t, ctx, p, providerID, customerID)
-	session2 := seedSessionRow(t, ctx, p, providerID, customerID)
-
-	ip1, err := p.AllocateInnerIP(ctx, providerID, session1)
+	_, ip1, err := connect(ctx, p, providerID)
 	if err != nil {
-		t.Fatalf("AllocateInnerIP 1: %v", err)
+		t.Fatalf("connect 1: %v", err)
 	}
-	ip2, err := p.AllocateInnerIP(ctx, providerID, session2)
+	_, ip2, err := connect(ctx, p, providerID)
 	if err != nil {
-		t.Fatalf("AllocateInnerIP 2: %v", err)
+		t.Fatalf("connect 2: %v", err)
 	}
 
 	// Shape check.
@@ -191,10 +187,10 @@ func TestPostgresAllocateInnerIP_ReturnsClampedXAndMonotonicY(t *testing.T) {
 	}
 }
 
-// TestPostgresAllocateInnerIP_ClampsXOctet exercises the X clamping
+// TestPostgresInnerIP_ClampsXOctet exercises the X clamping
 // for providers whose UUID first byte falls below 2 or above 253. The
 // memory impl clamps to [2, 253]; the Postgres impl mirrors that.
-func TestPostgresAllocateInnerIP_ClampsXOctet(t *testing.T) {
+func TestPostgresInnerIP_ClampsXOctet(t *testing.T) {
 	pool, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	p := &Postgres{pool: pool}
@@ -203,8 +199,7 @@ func TestPostgresAllocateInnerIP_ClampsXOctet(t *testing.T) {
 	// providerID[0] = 0 → must clamp up to 2.
 	lowProvider := uuid.UUID{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
 	seedProviderRow(t, ctx, p, lowProvider)
-	lowSession := seedSessionRow(t, ctx, p, lowProvider, uuid.New())
-	lowIP, err := p.AllocateInnerIP(ctx, lowProvider, lowSession)
+	_, lowIP, err := connect(ctx, p, lowProvider)
 	if err != nil {
 		t.Fatalf("low: %v", err)
 	}
@@ -215,8 +210,7 @@ func TestPostgresAllocateInnerIP_ClampsXOctet(t *testing.T) {
 	// providerID[0] = 255 → must clamp down to 253.
 	highProvider := uuid.UUID{255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2}
 	seedProviderRow(t, ctx, p, highProvider)
-	highSession := seedSessionRow(t, ctx, p, highProvider, uuid.New())
-	highIP, err := p.AllocateInnerIP(ctx, highProvider, highSession)
+	_, highIP, err := connect(ctx, p, highProvider)
 	if err != nil {
 		t.Fatalf("high: %v", err)
 	}
@@ -225,65 +219,13 @@ func TestPostgresAllocateInnerIP_ClampsXOctet(t *testing.T) {
 	}
 }
 
-// TestPostgresAllocateInnerIP_IdempotentPerSession verifies that a
-// second call with the same (providerID, sessionID) returns the same
-// IP rather than burning a new Y suffix. This requires the session
-// row's inner_ip column to be set after the first allocation so the
-// SELECT short-circuit in the Postgres impl fires.
-func TestPostgresAllocateInnerIP_IdempotentPerSession(t *testing.T) {
-	pool, cleanup := newPostgresFixture(t)
-	defer cleanup()
-	p := &Postgres{pool: pool}
-	ctx := context.Background()
-
-	providerID := uuid.UUID{77, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
-	seedProviderRow(t, ctx, p, providerID)
-	sessionID := seedSessionRow(t, ctx, p, providerID, uuid.New())
-
-	ip1, err := p.AllocateInnerIP(ctx, providerID, sessionID)
-	if err != nil {
-		t.Fatalf("AllocateInnerIP 1: %v", err)
-	}
-	// Persist the allocation onto the session row so the
-	// idempotency-check SELECT in the Postgres impl
-	// (`SELECT host(inner_ip) FROM vpn_sessions WHERE id = $1`)
-	// returns a non-null row on the second call. In production the
-	// mobile handler stamps inner_ip onto vpn_sessions after a
-	// successful allocation; the test simulates that step.
-	if _, err := pool.Exec(ctx,
-		`UPDATE vpn_sessions SET inner_ip = $1::inet WHERE id = $2`,
-		ip1, sessionID); err != nil {
-		t.Fatalf("stamp inner_ip: %v", err)
-	}
-
-	ip2, err := p.AllocateInnerIP(ctx, providerID, sessionID)
-	if err != nil {
-		t.Fatalf("AllocateInnerIP 2: %v", err)
-	}
-	if ip1 != ip2 {
-		t.Errorf("AllocateInnerIP must be idempotent for same (provider, session): got %s then %s", ip1, ip2)
-	}
-
-	// And the next_suffix counter must NOT have been advanced by the
-	// second call — only the first allocation should have bumped it.
-	var nextSuffix int
-	if err := pool.QueryRow(ctx,
-		`SELECT next_suffix FROM vpn_provider_inner_ip_alloc WHERE provider_id = $1`,
-		providerID).Scan(&nextSuffix); err != nil {
-		t.Fatalf("query next_suffix: %v", err)
-	}
-	if nextSuffix != 2 {
-		t.Errorf("idempotent call should not bump next_suffix, got %d", nextSuffix)
-	}
-}
-
 func TestPostgres_InnerIPContract(t *testing.T) {
 	runInnerIPContract(t, newPostgresStore)
 }
 
-// TestPostgresAllocateInnerIP_StartsOverFromAnOldCounter: the counter used to
+// TestPostgresInnerIP_StartsOverFromAnOldCounter: the counter used to
 // run past the end of the range for good, so providers in that state exist.
-func TestPostgresAllocateInnerIP_StartsOverFromAnOldCounter(t *testing.T) {
+func TestPostgresInnerIP_StartsOverFromAnOldCounter(t *testing.T) {
 	pool, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	p := &Postgres{pool: pool}
@@ -305,13 +247,13 @@ func TestPostgresAllocateInnerIP_StartsOverFromAnOldCounter(t *testing.T) {
 	}
 }
 
-// TestPostgresAllocateInnerIP_ConcurrentReuse has many clients connect and
+// TestPostgresInnerIP_ConcurrentReuse has many clients connect and
 // disconnect at once, for several times the size of the range. `live` is kept
 // outside the store: an address enters it once its session is stored and
 // leaves it before the session is terminated, so it can never hold more than
 // the database does. Every connection must succeed, too: with few enough
 // clients an address is free for each.
-func TestPostgresAllocateInnerIP_ConcurrentReuse(t *testing.T) {
+func TestPostgresInnerIP_ConcurrentReuse(t *testing.T) {
 	pool, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	p := &Postgres{pool: pool}
@@ -352,10 +294,10 @@ func TestPostgresAllocateInnerIP_ConcurrentReuse(t *testing.T) {
 	wg.Wait()
 }
 
-// TestPostgresAllocateInnerIP_ConcurrentFill asks for more addresses at once
+// TestPostgresInnerIP_ConcurrentFill asks for more addresses at once
 // than there are. Whoever connects must hold an address of its own, the rest
 // must get an error, and no address may be lost.
-func TestPostgresAllocateInnerIP_ConcurrentFill(t *testing.T) {
+func TestPostgresInnerIP_ConcurrentFill(t *testing.T) {
 	pool, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	p := &Postgres{pool: pool}

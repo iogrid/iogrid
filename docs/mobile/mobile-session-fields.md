@@ -109,7 +109,12 @@ InnerIP string
 ```
 
 If the field needs an allocator (like `inner_ip`'s
-provider-scoped counter), also extend the `Store` interface:
+provider-scoped counter), also extend the `Store` interface.
+
+> The `AllocateInnerIP` snippets below show the original #605 version. The
+> allocation is now part of `CreateMobileSession`, one transaction that also
+> ends the device's earlier sessions (#816); see its comment in `store.go`.
+
 
 ```go
 // store.go (lines ~157-164)

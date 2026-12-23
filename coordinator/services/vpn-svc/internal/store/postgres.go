@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -26,6 +27,13 @@ func NewPostgres(pool *pgxpool.Pool) Store {
 
 // CreateSession implements Store.
 func (p *Postgres) CreateSession(ctx context.Context, session *Session) error {
+	return insertSession(ctx, p.pool, session)
+}
+
+// insertSession stores a new session through the pool or a transaction.
+func insertSession(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}, session *Session) error {
 	// #701: persist the peer-config columns AT CREATE time. The mobile
 	// flow (#698) sets CustomerWgPublicKey + InnerIP on the session at
 	// creation so the daemon's binder — which polls /assigned-sessions and
@@ -60,7 +68,7 @@ func (p *Postgres) CreateSession(ctx context.Context, session *Session) error {
 	if len(session.PaymentAuthorization) > 0 {
 		paymentAuth = session.PaymentAuthorization
 	}
-	_, err := p.pool.Exec(ctx, query,
+	_, err := db.Exec(ctx, query,
 		session.ID,
 		session.CustomerID,
 		session.Region,
@@ -899,40 +907,40 @@ func (p *Postgres) scanSession(row interface {
 	return session, nil
 }
 
-// AllocateInnerIP implements Store.
+// CreateMobileSession implements Store.
 //
 // vpn_provider_inner_ip_alloc.next_suffix holds the last Y handed out per
 // provider (1 when none was). Rows written before addresses were reused may
 // hold a value above innerIPLastY; the search then simply starts from the
 // beginning of the range.
 //
-// Two layers keep an address from reaching two live sessions. The provider's
-// row lock serialises the calls, so each moves next_suffix on before the next
-// one looks. And idx_vpn_sessions_provider_inner_ip (migration 00008, unique
-// over the non-terminated sessions) makes CreateSession fail on an address
-// that was taken in between.
+// Two locks make this safe under concurrency, both held until commit: one per
+// device, so that of two simultaneous requests the second sees and ends the
+// first one's session, and the provider's row, so that nobody else picks an
+// address until ours is stored. Each is taken in a statement of its own, for
+// the next one to have a snapshot that includes what the previous holder left
+// behind. As a last resort idx_vpn_sessions_provider_inner_ip (migration
+// 00008, unique over the non-terminated sessions) refuses a duplicate address.
 //
-// Refs #605.
-func (p *Postgres) AllocateInnerIP(ctx context.Context, providerID, sessionID uuid.UUID) (string, error) {
-	// 1. Idempotency check — return existing if already allocated.
-	var existing sql.NullString
-	const existingQuery = `
-		SELECT host(inner_ip) FROM vpn_sessions
-		WHERE id = $1 AND inner_ip IS NOT NULL
-	`
-	err := p.pool.QueryRow(ctx, existingQuery, sessionID).Scan(&existing)
-	if err == nil && existing.Valid && existing.String != "" {
-		return existing.String, nil
+// Refs #605, #816.
+func (p *Postgres) CreateMobileSession(ctx context.Context, session *Session) (EndedSessions, error) {
+	var ended EndedSessions
+	if session.CustomerWgPublicKey == "" {
+		// Other flows store '' until the key is known: it is not a device.
+		return ended, errors.New("create mobile session: no customer WireGuard key")
 	}
-
-	// 2. Lock the provider's row, creating it on first use. This is a
-	// statement of its own so that the next one takes its snapshot after
-	// the lock was granted and sees what the previous holder left behind.
-	const lockQuery = `
+	const lockDeviceQuery = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
+	const endEarlierQuery = `
+		UPDATE vpn_sessions
+		SET terminated_at = NOW(), exit_reason = $3, state = 'TERMINATING', last_activity_at = NOW()
+		WHERE customer_id = $1 AND customer_wg_public_key = $2 AND terminated_at IS NULL
+	`
+	// Creates the provider's row on first use.
+	const lockProviderQuery = `
 		INSERT INTO vpn_provider_inner_ip_alloc (provider_id) VALUES ($1)
 		ON CONFLICT (provider_id) DO UPDATE SET updated_at = NOW()
 	`
-	// 3. Take the first free Y after the last one, wrapping around.
+	// The first free Y after the last one, wrapping around.
 	const pickQuery = `
 		WITH held AS (
 			SELECT inner_ip FROM vpn_sessions
@@ -950,24 +958,68 @@ func (p *Postgres) AllocateInnerIP(ctx context.Context, providerID, sessionID uu
 		SET next_suffix = free.y
 		FROM free
 		WHERE provider_id = $1
-		RETURNING next_suffix
+		RETURNING $2::text || next_suffix::text
 	`
-	prefix := innerIPPrefix(providerID)
-	var y int
-	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, lockQuery, providerID); err != nil {
-			return err
+	// No free Y: end the session that expired first and take its address,
+	// unless a second session holds the same one (possible when two providers
+	// share X). SKIP LOCKED, because a transaction that is ending the row
+	// already may be waiting for one that we hold.
+	const reclaimQuery = `
+		WITH victim AS (
+			SELECT id FROM vpn_sessions v
+			WHERE terminated_at IS NULL
+			  AND (current_provider_id = $1 OR primary_provider_id = $1)
+			  AND inner_ip << ($2::text || '0/24')::inet
+			  AND expires_at < NOW() - make_interval(secs => $3)
+			  AND NOT EXISTS (
+				SELECT 1 FROM vpn_sessions o
+				WHERE o.terminated_at IS NULL AND o.inner_ip = v.inner_ip AND o.id <> v.id
+				  AND (o.current_provider_id = $1 OR o.primary_provider_id = $1)
+			  )
+			ORDER BY expires_at
+			LIMIT 1
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE vpn_sessions s
+		SET terminated_at = NOW(), exit_reason = $4, state = 'TERMINATING', last_activity_at = NOW()
+		FROM victim
+		WHERE s.id = victim.id
+		RETURNING host(s.inner_ip)
+	`
+	provider := session.CurrentProvider
+	prefix := innerIPPrefix(provider)
+	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		device := session.CustomerID.String() + "/" + session.CustomerWgPublicKey
+		if _, err := tx.Exec(ctx, lockDeviceQuery, device); err != nil {
+			return fmt.Errorf("lock device: %w", err)
 		}
-		return tx.QueryRow(ctx, pickQuery, providerID, prefix, innerIPFirstY, innerIPLastY).Scan(&y)
+		tag, err := tx.Exec(ctx, endEarlierQuery, session.CustomerID, session.CustomerWgPublicKey, ExitReasonReplaced)
+		if err != nil {
+			return fmt.Errorf("end earlier sessions: %w", err)
+		}
+		ended.Replaced = int(tag.RowsAffected())
+
+		if _, err := tx.Exec(ctx, lockProviderQuery, provider); err != nil {
+			return fmt.Errorf("lock provider: %w", err)
+		}
+		err = tx.QueryRow(ctx, pickQuery, provider, prefix, innerIPFirstY, innerIPLastY).Scan(&session.InnerIP)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, reclaimQuery, provider, prefix, InnerIPReclaimAfter.Seconds(),
+				ExitReasonInnerIPReclaimed).Scan(&session.InnerIP)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("inner-ip space exhausted for provider %s", provider)
+			}
+			ended.Reclaimed = 1
+		}
+		if err != nil {
+			return fmt.Errorf("inner-ip alloc: %w", err)
+		}
+		return insertSession(ctx, tx, session)
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		// Every address of the provider's /24 is held; signal upstream.
-		return "", fmt.Errorf("inner-ip space exhausted for provider %s", providerID)
-	}
 	if err != nil {
-		return "", fmt.Errorf("inner-ip alloc: %w", err)
+		return EndedSessions{}, err
 	}
-	return fmt.Sprintf("%s%d", prefix, y), nil
+	return ended, nil
 }
 
 // PersistSessionPeerConfig implements Store. Writes the resolved peer

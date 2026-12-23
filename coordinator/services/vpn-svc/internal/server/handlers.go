@@ -1410,8 +1410,15 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusUnauthorized, "invalid api_key")
 			return
 		}
-		if custID != "" {
-			customerUUID = uuid.MustParse(custID)
+		// The customer decides whose earlier sessions are ended below, so
+		// it has to come from the key, never from the request body.
+		customerUUID, vErr = uuid.Parse(custID)
+		if vErr != nil {
+			MobileSessionRequests.WithLabelValues("unauthorized").Inc()
+			h.logger.Warn("mobile session: api key has no customer",
+				slog.String("customer_id", req.CustomerID))
+			respondError(w, http.StatusUnauthorized, "invalid api_key")
+			return
 		}
 		resolvedTier = tier
 
@@ -1470,23 +1477,6 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Allocate inner IPv4 from the peer's /24.
-	//
-	// We must pass the session UUID too — AllocateInnerIP is idempotent
-	// on (providerID, sessionID) so a transient retry reuses the same
-	// IP instead of burning a new Y. Generate sessionID up front and
-	// pass it through to CreateSession below.
-	sessionID := uuid.New()
-	innerIP, allocErr := h.st.AllocateInnerIP(r.Context(), providerID, sessionID)
-	if allocErr != nil {
-		MobileSessionRequests.WithLabelValues("internal_error").Inc()
-		h.logger.Error("mobile session: inner-ip alloc failed",
-			slog.String("provider_id", providerID.String()),
-			slog.String("error", allocErr.Error()))
-		respondError(w, http.StatusInternalServerError, "inner ip allocation failed")
-		return
-	}
-
 	// Look up the peer's WG public key + a probable endpoint. The
 	// endpoint comes from the provider's freshest ICE candidate set
 	// (preferring srflx > host > relay). If none is available we
@@ -1503,7 +1493,9 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Create the session row.
+	// Create the session row, with an inner IPv4 from the peer's /24. This
+	// also ends the device's earlier sessions, which the app never does.
+	sessionID := uuid.New()
 	expiresAt := time.Now().Add(h.defaults.SessionTTL)
 	session := &store.Session{
 		ID:              sessionID,
@@ -1524,16 +1516,21 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		// ClientPublicKey, so the binder saw an empty customer key and never
 		// added the peer → the mobile WG handshake silently failed.
 		CustomerWgPublicKey:  req.ClientPublicKey,
-		InnerIP:              innerIP,
 		ExpiresAt:            &expiresAt,
 		PaymentAuthorization: paymentAuth,
 	}
-	if err := h.st.CreateSession(r.Context(), session); err != nil {
+	ended, err := h.st.CreateMobileSession(r.Context(), session)
+	if err != nil {
 		MobileSessionRequests.WithLabelValues("internal_error").Inc()
-		h.logger.Error("mobile session: create failed", slog.String("error", err.Error()))
+		h.logger.Error("mobile session: create failed",
+			slog.String("provider_id", providerID.String()),
+			slog.String("error", err.Error()))
 		respondError(w, http.StatusInternalServerError, "failed to create session")
 		return
 	}
+	innerIP := session.InnerIP
+	SessionsTerminated.WithLabelValues(store.ExitReasonReplaced).Add(float64(ended.Replaced))
+	SessionsTerminated.WithLabelValues(store.ExitReasonInnerIPReclaimed).Add(float64(ended.Reclaimed))
 
 	// #698: deliberately do NOT pre-set the session's provider_wg_public_key
 	// here. The daemon's binder owns the data-plane bind: it polls
@@ -1561,7 +1558,9 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		slog.String("session_id", sessionID.String()),
 		slog.String("provider_id", providerID.String()),
 		slog.String("region", chosenRegion),
-		slog.String("inner_ip", innerIP))
+		slog.String("inner_ip", innerIP),
+		slog.Int("ended_same_device", ended.Replaced),
+		slog.Int("ended_for_address", ended.Reclaimed))
 
 	SessionsCreated.Inc()
 	MobileSessionRequests.WithLabelValues("created").Inc()
