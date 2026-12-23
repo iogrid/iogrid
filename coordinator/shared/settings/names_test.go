@@ -125,15 +125,18 @@ func TestEveryServiceLoadsTheFilesFirst(t *testing.T) {
 	}
 }
 
-// A login file is only used by package natsconn.
+// A login file is only used by package natsconn, and a stream has one definition:
+// a service with its own took the subjects of the others out of it.
 func TestEveryNATSConnectionGoesThroughNatsconn(t *testing.T) {
 	err := filepath.WalkDir(services, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
 		}
 		src, err := os.ReadFile(path)
-		if err == nil && strings.Contains(string(src), "nats.Connect(") {
-			t.Errorf("%s: use natsconn.Connect", path)
+		for _, own := range []string{"nats.Connect(", "natsconn.Connect(", "StreamConfig{", "DeleteStream("} {
+			if err == nil && strings.Contains(string(src), own) {
+				t.Errorf("%s has %s: use natsconn.Open and the streams of natsconn", path, own)
+			}
 		}
 		return err
 	})

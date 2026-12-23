@@ -1,0 +1,516 @@
+//go:build integration
+
+package startup
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	connectrpc "connectrpc.com/connect"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	antiabusev1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/antiabuse/v1"
+	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/antiabuse/v1/antiabusev1connect"
+	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
+	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
+	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
+)
+
+// openNATS starts a server without logins at an address that the services
+// already have.
+func openNATS(t *testing.T, addr string) *broker {
+	t.Helper()
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, opts := &broker{}, &server.Options{}
+	if _, err := fmt.Sscan(port, &opts.Port); err != nil {
+		t.Fatal(err)
+	}
+	b.start(t, opts)
+	return b
+}
+
+func admin(t *testing.T, addr string) jetstream.JetStream {
+	t.Helper()
+	nc, err := nats.Connect("nats://" + addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return js
+}
+
+func open(t *testing.T, addr string, streams ...natsconn.Stream) *natsconn.Client {
+	t.Helper()
+	c, err := natsconn.Open("nats://"+addr, "test", slog.Default(), streams...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	return c
+}
+
+func streamConfig(t *testing.T, js jetstream.JetStream, name string) (cfg jetstream.StreamConfig) {
+	t.Helper()
+	eventually(t, "the stream "+name, func() bool {
+		s, err := js.Stream(context.Background(), name)
+		if err == nil {
+			cfg = s.CachedInfo().Config
+		}
+		return err == nil
+	})
+	return cfg
+}
+
+// NATS is away at the start, comes, goes, and comes back with an empty disk.
+func TestNATSComesAndGoes(t *testing.T) {
+	addr := freeAddr(t)
+	c := open(t, addr, natsconn.Billing)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := make(chan string, 10)
+	go c.Consume(ctx, natsconn.Billing, jetstream.ConsumerConfig{Durable: "test", AckPolicy: jetstream.AckExplicitPolicy},
+		func(_ context.Context, m jetstream.Msg) {
+			got <- string(m.Data())
+			_ = m.Ack()
+		})
+	for _, round := range []string{"first", "second"} {
+		start := time.Now()
+		if err := c.Publish(ctx, "BILLING.metering.test", []byte("lost")); err == nil {
+			t.Fatal("Publish says that the message is stored while NATS is away")
+		}
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("Publish took %s to notice that NATS is away", d)
+		}
+		b := openNATS(t, addr)
+		eventually(t, "a message to be stored", func() bool {
+			return c.Publish(ctx, "BILLING.metering.test", []byte(round)) == nil
+		})
+		select {
+		case m := <-got:
+			if m != round {
+				t.Errorf("got %q, want %q", m, round)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("the %s message was not consumed", round)
+		}
+		b.srv.Shutdown()
+		b.srv.WaitForShutdown()
+		eventually(t, "Publish to notice that NATS is away", func() bool {
+			return c.Publish(ctx, "BILLING.metering.test", []byte("lost")) != nil
+		})
+	}
+	if err := c.Publish(ctx, "iogrid.audit.proxy.x", nil); err == nil || !strings.Contains(err.Error(), "no stream of this service") {
+		t.Errorf("a subject outside its streams: %v", err)
+	}
+}
+
+func TestStreamsAreOnlyEverExtended(t *testing.T) {
+	addr := freeAddr(t)
+	openNATS(t, addr)
+	js, ctx := admin(t, addr), context.Background()
+
+	// Streams as releases before this one left them, and as an operator set them.
+	for _, cfg := range []jetstream.StreamConfig{
+		{Name: "BILLING", Subjects: []string{"iogrid.billing.>"}, MaxAge: 7 * 24 * time.Hour, MaxBytes: 1 << 20},
+		{Name: "AUDIT", Subjects: []string{"iogrid.audit.proxy.>"}, MaxAge: 7 * 24 * time.Hour, MaxBytes: 1 << 20},
+	} {
+		if _, err := js.CreateStream(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := open(t, addr, natsconn.Audit, natsconn.Billing)
+	for subject, stream := range map[string]string{
+		"BILLING.metering.x": "BILLING", "iogrid.audit.antiabuse.x": "AUDIT", "iogrid.audit.proxy.x": "AUDIT",
+	} {
+		eventually(t, subject+" to be stored", func() bool { return c.Publish(ctx, subject, nil) == nil })
+		if cfg := streamConfig(t, js, stream); cfg.MaxAge != 7*24*time.Hour || cfg.MaxBytes != 1<<20 {
+			t.Errorf("%s: the settings of the operator are gone: %v, %d bytes", stream, cfg.MaxAge, cfg.MaxBytes)
+		}
+	}
+	if got := streamConfig(t, js, "BILLING").Subjects; !slices.Contains(got, "iogrid.billing.>") {
+		t.Errorf("the subjects that were there are gone: %q", got)
+	}
+
+	// proxy-gateway of the release before replaced the subjects at its start.
+	if _, err := js.UpdateStream(ctx, jetstream.StreamConfig{
+		Name: "BILLING", Subjects: []string{"iogrid.billing.>"}, MaxAge: 7 * 24 * time.Hour,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Publish(ctx, "BILLING.metering.x", nil); err != nil {
+		t.Errorf("after an old service took the subject away: %v", err)
+	}
+
+	// Only the service with the setting for the retention changes it.
+	open(t, addr, natsconn.Audit.KeptFor(30*24*time.Hour))
+	eventually(t, "the retention of the setting", func() bool {
+		return streamConfig(t, js, "AUDIT").MaxAge == 30*24*time.Hour
+	})
+	if got := streamConfig(t, js, "AUDIT").Subjects; len(got) != 2 {
+		t.Errorf("AUDIT takes %q", got)
+	}
+}
+
+// peers is workloads-svc and antiabuse-svc for one proxy-gateway: every
+// connection goes to the same provider, which sends back what it gets.
+type peers struct {
+	workloadsv1connect.UnimplementedWorkloadSubmissionServiceHandler
+	antiabusev1connect.UnimplementedAbuseFilterServiceHandler
+	provider, workload, endpoint string
+	block                        atomic.Bool
+}
+
+func (p *peers) SubmitWorkload(context.Context, *connectrpc.Request[workloadsv1.SubmitWorkloadRequest]) (*connectrpc.Response[workloadsv1.SubmitWorkloadResponse], error) {
+	return connectrpc.NewResponse(&workloadsv1.SubmitWorkloadResponse{Workload: &workloadsv1.Workload{
+		Id:     &commonv1.UUID{Value: p.workload},
+		Labels: map[string]string{"dispatched_provider_id": p.provider, "dispatched_provider_endpoint": p.endpoint},
+	}}), nil
+}
+
+func (p *peers) CheckUrl(context.Context, *connectrpc.Request[antiabusev1.CheckUrlRequest]) (*connectrpc.Response[antiabusev1.CheckUrlResponse], error) {
+	v := &antiabusev1.FilterVerdict{Decision: antiabusev1.FilterDecision_FILTER_DECISION_ALLOW}
+	if p.block.Load() {
+		v = &antiabusev1.FilterVerdict{Decision: antiabusev1.FilterDecision_FILTER_DECISION_BLOCK, Reason: "phishing"}
+	}
+	return connectrpc.NewResponse(&antiabusev1.CheckUrlResponse{Verdict: v}), nil
+}
+
+func startPeers(t *testing.T) (p *peers, address string) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_, _ = io.Copy(c, c)
+			}()
+		}
+	}()
+	p = &peers{provider: uuid.NewString(), workload: uuid.NewString(), endpoint: l.Addr().String()}
+	mux := http.NewServeMux()
+	mux.Handle(workloadsv1connect.NewWorkloadSubmissionServiceHandler(p))
+	mux.Handle(antiabusev1connect.NewAbuseFilterServiceHandler(p))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return p, srv.URL
+}
+
+// throughProxy sends n bytes to the provider and back, and returns the status
+// that the proxy answered.
+func throughProxy(t *testing.T, r *run, key string, n int) string {
+	t.Helper()
+	c, err := net.DialTimeout("tcp", r.env["LISTEN_ADDR"], 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+	login := base64.StdEncoding.EncodeToString([]byte("user:" + key))
+	fmt.Fprintf(c, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic %s\r\n\r\n", login)
+	answer := make([]byte, 0, 512)
+	for one := make([]byte, 1); !strings.HasSuffix(string(answer), "\r\n\r\n"); answer = append(answer, one[0]) {
+		if _, err := io.ReadFull(c, one); err != nil {
+			t.Fatalf("the proxy answered %q, then: %v", answer, err)
+		}
+	}
+	_, rest, _ := strings.Cut(string(answer), " ")
+	status, _, _ := strings.Cut(rest, " ")
+	if status == "200" {
+		go func() { _, _ = c.Write(make([]byte, n)) }()
+		if _, err := io.CopyN(io.Discard, c, int64(n)); err != nil {
+			t.Fatalf("through the proxy: %v", err)
+		}
+	}
+	return status
+}
+
+// find returns a service of the table under a name of its own, so that tests
+// which run at the same time have their own databases. NATS is at addr.
+func find(t *testing.T, w *world, name, suffix, addr string) *run {
+	t.Helper()
+	for _, s := range table(t.TempDir()) {
+		if s.name == name {
+			s.name, s.nats, s.valkeyDB = name+"-"+suffix, false, 0
+			r := newRun(t, w, s)
+			r.env["NATS_URL"] = "nats://" + addr
+			return r
+		}
+	}
+	t.Fatalf("no service %s", name)
+	return nil
+}
+
+// query asks the database of a service.
+func (r *run) query(t *testing.T, sql string, args ...any) pgx.Rows {
+	t.Helper()
+	ctx := context.Background()
+	cfg := r.w.pg.admin.Config().Copy()
+	cfg.Database = r.db.database
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(ctx) })
+	rows, err := conn.Query(ctx, sql, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// startOrders has each of the names in each place, and each pair in both orders.
+func startOrders(names []string) (orders [][]string) {
+	for range 2 {
+		for i := range names {
+			orders = append(orders, slices.Concat(names[i:], names[:i]))
+		}
+		names = slices.Clone(names)
+		slices.Reverse(names)
+	}
+	return orders
+}
+
+// Usage is there before, between and after the start of each program, NATS
+// included. Every piece of it must become one row of billing-svc.
+func TestUsageReachesBillingInEveryStartOrder(t *testing.T) {
+	w := newWorld(t)
+	for i, order := range startOrders([]string{"nats", "billing-svc", "vpn-svc", "build-gateway", "proxy-gateway"}) {
+		t.Run(strings.Join(order, " "), func(t *testing.T) {
+			t.Parallel()
+			usageReachesBilling(t, w, fmt.Sprint(i), order)
+		})
+	}
+}
+
+func usageReachesBilling(t *testing.T, w *world, suffix string, order []string) {
+	const relayed, tunneled = 300_000, 5 << 30
+	addr := freeAddr(t)
+	billing, vpn := find(t, w, "billing-svc", suffix, addr), find(t, w, "vpn-svc", suffix, addr)
+	build, proxy := find(t, w, "build-gateway", suffix, addr), find(t, w, "proxy-gateway", suffix, addr)
+	workspace, session, vpnProvider, buildProvider := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	p, address := startPeers(t)
+	build.env["BUILD_GATEWAY_STATIC_WORKSPACE"], build.env["BUILD_GATEWAY_REAP_INTERVAL"] = workspace, "1s"
+	proxy.env["WORKLOADS_SVC_URL"], proxy.env["DEV_API_KEYS"] = address, "key="+workspace
+	delete(proxy.env, "DEV_API_KEYS_FILE")
+
+	// A session that ended while vpn-svc was down. The first start makes the table.
+	vpn.start(t, "vpn-svc")
+	vpn.ready(t)
+	vpn.stop(t)
+	inserted := vpn.query(t, `INSERT INTO vpn_sessions (id, customer_id, region, primary_provider_id, current_provider_id, state, bytes_in, bytes_out, terminated_at)
+		VALUES ($1, $2, 'eu', $3, $3, 'TERMINATING', $4, 1, now())`, session, workspace, vpnProvider, int64(tunneled))
+	inserted.Close()
+	if err := inserted.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]string{
+		session:    fmt.Sprintf("BANDWIDTH_VPN %s %s %d 140", workspace, vpnProvider, int64(tunneled)),
+		p.workload: fmt.Sprintf("BANDWIDTH %s %s %d 0", workspace, p.provider, relayed),
+	}
+	for _, name := range order {
+		switch name {
+		case "nats":
+			openNATS(t, addr)
+		case "billing-svc":
+			billing.start(t, name)
+			billing.ready(t)
+		case "vpn-svc":
+			vpn.start(t, name)
+			vpn.ready(t)
+		case "build-gateway":
+			build.start(t, name)
+			build.ready(t)
+			id := finishBuild(t, build, buildProvider)
+			want[id] = fmt.Sprintf("IOS_BUILD %s %s", workspace, buildProvider)
+		case "proxy-gateway":
+			proxy.start(t, name)
+			proxy.ready(t)
+			if got := throughProxy(t, proxy, "key", relayed); got != "200" {
+				t.Fatalf("the proxy answered %s:\n%s", got, &proxy.out)
+			}
+		}
+	}
+
+	var got map[string]string
+	for deadline := time.Now().Add(3 * time.Minute); len(got) < len(want) && time.Now().Before(deadline); time.Sleep(time.Second) {
+		got = map[string]string{}
+		rows := billing.query(t, `SELECT workload_id::text, concat_ws(' ', workload_type, workspace_id, provider_id, quantity, cost_cents) FROM usage_event`)
+		for rows.Next() {
+			var id, row string
+			if err := rows.Scan(&id, &row); err != nil {
+				t.Fatal(err)
+			}
+			got[id] = row
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		_ = rows.Conn().Close(context.Background())
+	}
+	for id, row := range want {
+		if !strings.HasPrefix(got[id], row) {
+			t.Errorf("usage_event of %s: got %q, want %q", id, got[id], row)
+		}
+	}
+	for _, r := range []*run{proxy, build, vpn, billing} {
+		r.stop(t)
+		if t.Failed() {
+			t.Logf("%s:\n%s", r.cmd.Path, &r.out)
+		}
+	}
+}
+
+// finishBuild has a build submitted, started and ended, and returns its id.
+func finishBuild(t *testing.T, r *run, provider string) string {
+	t.Helper()
+	var answer struct {
+		ID string `json:"build_id"`
+	}
+	body := r.post(t, "/v1/builds", "Authorization", "Bearer "+r.value["BUILD_GATEWAY_STATIC_API_KEY"],
+		`{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"xcodebuild"}`)
+	if err := json.Unmarshal(body, &answer); err != nil || answer.ID == "" {
+		t.Fatalf("no build id (%v) in %s", err, body)
+	}
+	for _, status := range []string{"running", "succeeded"} {
+		r.post(t, "/internal/v1/builds/"+answer.ID+"/status", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"],
+			fmt.Sprintf(`{"status":%q,"provider_id":%q}`, status, provider))
+	}
+	return uuid.MustParse(answer.ID).String() // as billing-svc writes it
+}
+
+// post makes a call that has to succeed and returns the answer.
+func (r *run) post(t *testing.T, path, header, value, body string) []byte {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, "http://"+r.health+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(header, value)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode/100 != 2 {
+		t.Fatalf("%s: %d %s (%v)", path, resp.StatusCode, b, err)
+	}
+	return b
+}
+
+// A connection that proxy-gateway refuses for abuse is in the feed of the
+// provider that would have carried it, also when providers-svc starts later.
+func TestAbuseBlockReachesTheActivityFeed(t *testing.T) {
+	w := newWorld(t)
+	for i, order := range []string{"providers-svc first", "proxy-gateway first"} {
+		t.Run(order, func(t *testing.T) {
+			addr := freeAddr(t)
+			providers, proxy := find(t, w, "providers-svc", fmt.Sprint(i), addr), find(t, w, "proxy-gateway", fmt.Sprint(i), addr)
+			p, address := startPeers(t)
+			proxy.env["WORKLOADS_SVC_URL"], proxy.env["ANTIABUSE_SVC_URL"] = address, address
+			proxy.env["DEV_API_KEYS"] = "key=" + uuid.NewString()
+			delete(proxy.env, "DEV_API_KEYS_FILE")
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("proxy-gateway:\n%s\nproviders-svc:\n%s", &proxy.out, &providers.out)
+				}
+			})
+			startProviders := func() {
+				providers.start(t, "providers-svc")
+				providers.ready(t)
+			}
+			if i == 0 {
+				startProviders()
+			}
+			proxy.start(t, "proxy-gateway")
+			proxy.ready(t)
+			openNATS(t, addr)
+			// Of these two only proxy-gateway has this stream. A block that it meets
+			// before it is connected is in its log and nowhere else.
+			streamConfig(t, admin(t, addr), "BILLING")
+			// The first connection ties the customer to a provider.
+			if got := throughProxy(t, proxy, "key", 10); got != "200" {
+				t.Fatalf("the proxy answered %s:\n%s", got, &proxy.out)
+			}
+			p.block.Store(true)
+			if got := throughProxy(t, proxy, "key", 10); got != "403" {
+				t.Fatalf("the proxy answered %s to a blocked connection:\n%s", got, &proxy.out)
+			}
+			if i == 1 {
+				startProviders()
+			}
+			ask := fmt.Sprintf(`{"providerId":{"value":%q}}`, p.provider)
+			var feed string
+			eventually(t, "the block in the feed", func() bool {
+				feed = string(providers.post(t, "/iogrid.providers.v1.DashboardService/ListAuditEvents",
+					"Authorization", "Bearer "+providers.value["IOGRID_SERVICE_TOKEN"], ask))
+				return strings.Contains(feed, "EVENT_KIND_ABUSE_FLAGGED")
+			})
+			if !strings.Contains(feed, "example.com") || strings.Count(feed, "EVENT_KIND_ABUSE_FLAGGED") != 1 {
+				t.Errorf("the feed is %s", feed)
+			}
+			proxy.stop(t)
+			providers.stop(t)
+		})
+	}
+}
+
+// NATS that nobody can reach must not keep a service from its other work.
+func TestReadyWithoutNATS(t *testing.T) {
+	w := newWorld(t)
+	for _, name := range []string{"antiabuse-svc", "providers-svc", "billing-svc", "vpn-svc", "build-gateway", "proxy-gateway"} {
+		t.Run(name, func(t *testing.T) {
+			addr := freeAddr(t)
+			r := find(t, w, name, "alone", addr)
+			r.start(t, name)
+			r.ready(t)
+			if !strings.Contains(r.out.String(), "NATS cannot be reached yet") {
+				t.Errorf("it does not say that NATS is away:\n%s", &r.out)
+			}
+			b := openNATS(t, addr)
+			eventually(t, "its connection", func() bool { return b.srv.NumClients() > 0 })
+			streams := admin(t, addr)
+			eventually(t, "its stream", func() bool {
+				for range streams.ListStreams(context.Background()).Info() {
+					return true
+				}
+				return false
+			})
+			r.stop(t)
+		})
+	}
+}

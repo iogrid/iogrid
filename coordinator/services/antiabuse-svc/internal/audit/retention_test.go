@@ -21,7 +21,7 @@ func TestPruner_DefaultsApplied(t *testing.T) {
 }
 
 func TestPruner_NoBackends_NoOp(t *testing.T) {
-	// No DB and no Stream — RunOnce must be a clean no-op.
+	// No DB — RunOnce must be a clean no-op.
 	p := NewPruner(PrunerOptions{})
 	if err := p.RunOnce(context.Background()); err != nil {
 		t.Fatalf("RunOnce with no backends should succeed: %v", err)

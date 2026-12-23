@@ -1,14 +1,18 @@
 package audit
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
+	"strings"
 	"testing"
 )
 
 // TestEmitter_SlogFallback verifies the emitter is usable even when
 // NATS_URL is unset (the local-dev / unit-test path).
 func TestEmitter_SlogFallback(t *testing.T) {
-	e := New(context.Background(), Options{})
+	e := New(Options{})
 	defer e.Close()
 	if err := e.EmitAudit(context.Background(), AuditEvent{
 		EventKind:   "accepted",
@@ -18,14 +22,6 @@ func TestEmitter_SlogFallback(t *testing.T) {
 		ProviderID:  "prov-1",
 	}); err != nil {
 		t.Fatalf("EmitAudit err: %v", err)
-	}
-	if err := e.EmitBilling(context.Background(), BillingEvent{
-		CustomerID: "cust-1",
-		ProviderID: "prov-1",
-		BytesIn:    1024,
-		BytesOut:   2048,
-	}); err != nil {
-		t.Fatalf("EmitBilling err: %v", err)
 	}
 }
 
@@ -44,14 +40,32 @@ func TestSanitiseSubjectToken(t *testing.T) {
 	}
 }
 
-func TestBillingEventDefaultsWorkloadType(t *testing.T) {
-	e := New(context.Background(), Options{})
+// A web page is many relays, and each of them is worth less than a cent.
+func TestUsagePaysSmallRelaysTogether(t *testing.T) {
+	var out bytes.Buffer
+	e := New(Options{Logger: slog.New(slog.NewJSONHandler(&out, nil))})
 	defer e.Close()
-	// We can't observe the mutation directly because EmitBilling takes
-	// a value receiver — but we can re-construct one to verify the
-	// default branch is exercised without panicking.
-	ev := BillingEvent{CustomerID: "x", ProviderID: "y"}
-	if err := e.EmitBilling(context.Background(), ev); err != nil {
-		t.Fatalf("err: %v", err)
+	const size, relays = 10 << 20, 100
+	for i := 0; i < relays; i++ {
+		e.EmitUsage(Relay{WorkloadID: "w", WorkspaceID: "ws", ProviderID: "p", BytesIn: size, BytesOut: 5})
+		e.EmitUsage(Relay{WorkloadID: "unused", WorkspaceID: "ws", ProviderID: "p"})
+	}
+	var n, bytes, cents int64
+	for _, line := range strings.Split(out.String(), "\n") {
+		var got struct {
+			Msg   string
+			Event usageEvent
+		}
+		if json.Unmarshal([]byte(line), &got) != nil || got.Msg != "proxy_usage" {
+			continue
+		}
+		if got.Event.WorkloadID != "w" || got.Event.WorkspaceID != "ws" || got.Event.ProviderID != "p" ||
+			got.Event.WorkloadType != "BANDWIDTH" || got.Event.Currency != "USD" || got.Event.RecordedAt == "" {
+			t.Fatalf("event %+v", got.Event)
+		}
+		n, bytes, cents = n+1, bytes+got.Event.Quantity, cents+got.Event.CostCents
+	}
+	if want := int64(size * relays * providerShareCentsPerGiB / bytesPerGiB); n != relays || bytes != size*relays || cents != want {
+		t.Errorf("%d events, %d bytes, %d cents; want %d, %d, %d", n, bytes, cents, relays, size*relays, want)
 	}
 }

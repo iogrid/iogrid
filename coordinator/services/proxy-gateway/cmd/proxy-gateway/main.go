@@ -80,7 +80,7 @@ func main() {
 	}()
 
 	cfg := config.Load()
-	srv, cleanup, err := build(rootCtx, cfg, logger)
+	srv, cleanup, err := build(cfg, logger)
 	if err != nil {
 		logger.Error("proxy-gateway build failed", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -122,7 +122,7 @@ func main() {
 }
 
 // build wires every dependency into a *proxy.Server.
-func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (*proxy.Server, func(), error) {
+func build(cfg config.Config, logger *slog.Logger) (*proxy.Server, func(), error) {
 	var cleanups []func()
 	addCleanup := func(f func()) { cleanups = append(cleanups, f) }
 	cleanup := func() {
@@ -132,7 +132,7 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (*proxy.
 	}
 
 	// Audit + billing emitter (NATS JetStream w/ slog fallback).
-	emitter := audit.New(ctx, audit.Options{
+	emitter := audit.New(audit.Options{
 		NATSURL: cfg.NATSURL,
 		Logger:  logger,
 	})

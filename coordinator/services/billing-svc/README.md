@@ -36,7 +36,7 @@ $GRID is an SPL **Token-2022** mint with **9 decimals** (never 6). The mainnet m
 |----------|----------|---------|-------|
 | `LISTEN_ADDR` | no | `:8080` | chi listener |
 | `DATABASE_URL` | **yes** | — | libpq DSN for billing-svc's logical database |
-| `NATS_URL` | no | — | When empty, metering consumer is disabled |
+| `NATS_URL` | no | — | When empty, metering consumer is disabled. The service starts without NATS and consumes when it is there |
 | `STRIPE_SECRET_KEY` | no* | — | When empty, Stripe routes return 503 |
 | `STRIPE_WEBHOOK_SECRET` | no* | — | Required for webhook signature validation |
 | `STRIPE_CONNECT_CLIENT_ID` | no | — | Reserved for OAuth Connect (not the Express flow) |

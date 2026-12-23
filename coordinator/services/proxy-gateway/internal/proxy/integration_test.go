@@ -61,7 +61,6 @@ func buildServer(t *testing.T, pool *dispatch.StaticPool, filter abuse.Filter) (
 	t.Helper()
 	cfg := config.Defaults()
 	cfg.ListenAddr = "127.0.0.1:0"
-	cfg.MeterBytesEvery = 1024
 	cfg.IdleTimeout = 0
 	cfg.DialTimeout = 2 * time.Second
 	cfg.MaxFailoverAttempts = 3
@@ -73,7 +72,7 @@ func buildServer(t *testing.T, pool *dispatch.StaticPool, filter abuse.Filter) (
 	srv.Filter = filter
 	srv.Dispatcher = pool
 	srv.Sessions = sessions.NewMemory(time.Minute)
-	srv.Emitter = audit.New(context.Background(), audit.Options{}) // slog fallback
+	srv.Emitter = audit.New(audit.Options{}) // slog fallback
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -7,12 +7,15 @@ go 1.23.0
 toolchain go1.23.4
 
 require (
+	connectrpc.com/connect v1.18.1
+	github.com/google/uuid v1.6.0
+	github.com/iogrid/iogrid/coordinator/internal/pb v0.0.0-00010101000000-000000000000
 	github.com/iogrid/iogrid/coordinator/shared v0.0.0-00010101000000-000000000000
 	github.com/jackc/pgx/v5 v5.7.1
 	github.com/nats-io/jwt/v2 v2.5.8
 	github.com/nats-io/nats-server/v2 v2.10.22
 	github.com/nats-io/nats.go v1.37.0
-	github.com/nats-io/nkeys v0.4.7
+	github.com/nats-io/nkeys v0.4.8
 	github.com/redis/go-redis/v9 v9.7.0
 )
 
@@ -34,6 +37,10 @@ require (
 	golang.org/x/sys v0.32.0 // indirect
 	golang.org/x/text v0.24.0 // indirect
 	golang.org/x/time v0.7.0 // indirect
+	google.golang.org/protobuf v1.35.1 // indirect
 )
 
-replace github.com/iogrid/iogrid/coordinator/shared => ../../shared
+replace (
+	github.com/iogrid/iogrid/coordinator/internal/pb => ../../internal/pb
+	github.com/iogrid/iogrid/coordinator/shared => ../../shared
+)

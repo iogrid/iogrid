@@ -13,9 +13,6 @@ func TestDefaults(t *testing.T) {
 	if c.SessionTTL != 30*time.Minute {
 		t.Fatalf("SessionTTL = %v", c.SessionTTL)
 	}
-	if c.MeterBytesEvery != 1<<20 {
-		t.Fatalf("MeterBytesEvery = %d", c.MeterBytesEvery)
-	}
 	if c.MaxFailoverAttempts != 3 {
 		t.Fatalf("MaxFailoverAttempts = %d", c.MaxFailoverAttempts)
 	}
@@ -43,7 +40,6 @@ func TestLoad_Env(t *testing.T) {
 	t.Setenv("NATS_URL", "nats://x:4222")
 	t.Setenv("REDIS_URL", "redis://x:6379/0")
 	t.Setenv("SESSION_TTL", "15m")
-	t.Setenv("METER_BYTES_EVERY", "524288")
 	t.Setenv("MAX_FAILOVER_ATTEMPTS", "5")
 	t.Setenv("ALLOW_PORTS", "80,443,8080")
 	t.Setenv("BLOCK_PORTS", "25,123")
@@ -59,9 +55,6 @@ func TestLoad_Env(t *testing.T) {
 	}
 	if c.SessionTTL != 15*time.Minute {
 		t.Fatalf("SessionTTL = %v", c.SessionTTL)
-	}
-	if c.MeterBytesEvery != 524288 {
-		t.Fatalf("MeterBytesEvery = %d", c.MeterBytesEvery)
 	}
 	if c.MaxFailoverAttempts != 5 {
 		t.Fatalf("MaxFailoverAttempts = %d", c.MaxFailoverAttempts)

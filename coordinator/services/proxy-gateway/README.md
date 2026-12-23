@@ -70,7 +70,7 @@ Other failure replies:
                                                                        |
 +------------------+    +-----------------+    +-------------------+   |
 | relay (bidir +   |<-- | dial provider   |<-- | dispatch          |<--+
-|  metering 1MiB)  |    | (failover x3)   |    | (workloads-svc +  |
+|  metering)       |    | (failover x3)   |    | (workloads-svc +  |
 +------------------+    +-----------------+    |  sticky-session)  |
         |                                      +-------------------+
         v
@@ -120,24 +120,16 @@ this looks like a single one-time connection reset followed by working relay.
 
 ### Metering
 
-Every `METER_BYTES_EVERY` bytes (default 1 MiB) the relay emits a
-`BillingEvent` to the JetStream `BILLING` stream on subject
-`iogrid.billing.bandwidth.bandwidth`. A terminal emission is forced when the
-relay ends.
+A relay that ends and has carried bytes becomes one usage event on the subject
+`BILLING.metering.bandwidth`, in the form that every service reports usage in and
+billing-svc stores (`coordinator/services/billing-svc/internal/metering`):
+workload type `BANDWIDTH`, the bytes of the larger direction, and what the provider
+earns for them, at the rate of vpn-svc. The parts of a cent are carried over to the
+provider's next relay.
 
-```json
-{
-  "timestamp": "2026-05-19T12:34:56.789Z",
-  "customer_id": "cust-...",
-  "workspace_id": "ws-...",
-  "provider_id": "prov-...",
-  "workload_type": "bandwidth",
-  "bytes_in": 1048576,
-  "bytes_out": 524288,
-  "session_id": "...",
-  "workload_id": "..."
-}
-```
+Up to 10,000 events wait in memory while NATS is away, and are sent when it is back.
+What does not fit, or is still waiting 5 seconds after the service was told to stop,
+is written to the log as lost.
 
 ### Audit emission
 
@@ -159,9 +151,8 @@ Retention: 90 days per `docs/BUSINESS-STRATEGY.md` §6.
 | `ANTIABUSE_SVC_URL` | (empty) | Base URL of `antiabuse-svc`. Empty bypasses anti-abuse (DEV ONLY — warns at startup). |
 | `BILLING_SVC_URL` | (empty) | Base URL of `billing-svc`. Empty falls back to `DEV_API_KEYS`. |
 | `REDIS_URL` | (empty) | Redis sticky-session ledger. Empty falls back to in-memory map. |
-| `NATS_URL` | (empty) | NATS JetStream for AUDIT + BILLING streams. Empty falls back to slog. |
+| `NATS_URL` | (empty) | NATS JetStream for AUDIT + BILLING streams. Empty: only the log has the events, and no provider earns anything. |
 | `SESSION_TTL` | `30m` | Sticky-session ledger TTL. |
-| `METER_BYTES_EVERY` | `1048576` (1 MiB) | Byte interval between BillingEvent emissions. |
 | `MAX_FAILOVER_ATTEMPTS` | `3` | Cap on dispatch + dial retries per accepted connection. |
 | `IDLE_TIMEOUT` | `5m` | Tear down the relay if no bytes flow in either direction. |
 | `DIAL_TIMEOUT` | `10s` | Per-provider dial deadline. |
@@ -229,10 +220,7 @@ dispatch → relay flow end-to-end, plus blocked-destination, blocked-port,
 - **Copy buffer.** 32 KiB per direction is the default — large enough to keep
   syscall overhead amortised, small enough that 10K concurrent sessions fit
   comfortably in 640 MiB of buffer memory.
-- **Metering granularity.** Default 1 MiB threshold gives ≤1 publish per MiB
-  per direction → ~1 NATS publish/sec/customer at 8 Mbps sustained. NATS
-  JetStream handles 100K msg/sec on a single 50 MiB pod, so we have ~5 orders
-  of magnitude of headroom before metering becomes the bottleneck.
+- **Metering granularity.** One NATS publish per relay, when it ends.
 - **Anti-abuse RPC.** One `CheckUrl` per accepted connection (NOT per byte).
   At antiabuse-svc's published budget of 1000 RPS per pod, a single
   proxy-gateway Pod can sustain ~1000 new-connection-per-second peak with one
@@ -264,7 +252,7 @@ dispatch → relay flow end-to-end, plus blocked-destination, blocked-port,
 | `internal/abuse/abuse.go` | antiabuse-svc Connect-RPC client wrapper. |
 | `internal/dispatch/dispatch.go` | workloads-svc Connect-RPC client + StaticPool failover dispatcher. |
 | `internal/sessions/sessions.go` | Redis + in-memory sticky-session ledger. |
-| `internal/relay/relay.go` | Bidirectional byte pump with periodic meter callback. |
+| `internal/relay/relay.go` | Bidirectional byte pump that counts. |
 | `internal/audit/audit.go` | JetStream AUDIT + BILLING emitter (slog fallback). |
 
 ---
@@ -283,9 +271,9 @@ dispatch → relay flow end-to-end, plus blocked-destination, blocked-port,
     the proxy uses an empty `StaticPool` and every dispatch returns
     `ErrNoEligibleProvider`. Set `DEV_PROVIDER_ENDPOINT` for local smoke tests.
 - **Bytes flow but no BILLING events show up in JetStream.**
-  - Check `NATS_URL` and that the `BILLING` stream was created at boot
-    (the binary logs `proxy audit/billing emitter using NATS JetStream` on
-    success). Without `NATS_URL` the events fall back to slog-only at DEBUG.
+  - Check `NATS_URL`. The binary logs `connected to NATS` once it is, and
+    `NATS cannot be reached yet` until then; it creates the streams itself.
+    An event is sent when its relay ends, not before.
 - **Sticky session keeps flipping providers.**
   - `REDIS_URL` is probably unset and the in-memory ledger doesn't survive
     pod restarts. In multi-replica deployments this also means each replica

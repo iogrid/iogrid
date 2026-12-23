@@ -32,7 +32,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
@@ -114,8 +113,6 @@ func table(tmp string) []service {
 		},
 		{
 			name: "providers-svc", database: true, table: "goose_db_version", nats: true, secrets: []string{token},
-			// It reads a stream that another service creates.
-			prepare: func(t *testing.T, r *run) { r.createStream(t, "AUDIT", "iogrid.audit.proxy.>") },
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "POST", "/iogrid.providers.v1.ProviderRegistrationService/ListProviders",
 					"Authorization", "Bearer "+r.value[token], "{}")
@@ -387,32 +384,6 @@ func (r *run) guarded(t *testing.T, method, path, header, secret, body string) {
 	}
 	if code := r.call(t, method, path, header, strings.TrimSuffix(secret, secret[len(secret)-1:])+"_", body); !refused(code) {
 		t.Errorf("%s %s with a wrong secret: %d", method, path, code)
-	}
-}
-
-func (r *run) createStream(t *testing.T, name, subject string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	login := nats.UserCredentials(r.env["NATS_CREDENTIALS_FILE"])
-	if r.user == "product" {
-		b, err := os.ReadFile(r.env["NATS_CREDENTIALS_FILE"])
-		if err != nil {
-			t.Fatal(err)
-		}
-		login = nats.UserInfo(r.user, string(b))
-	}
-	nc, err := nats.Connect(strings.Replace(r.env["NATS_URL"], "product@", "", 1), login)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer nc.Close()
-	js, err := jetstream.New(nc)
-	if err == nil {
-		_, err = js.CreateStream(ctx, jetstream.StreamConfig{Name: name, Subjects: []string{subject}})
-	}
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 

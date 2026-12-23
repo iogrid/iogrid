@@ -2,14 +2,12 @@
 // to be retained for 90 days, and the metering events the billing-svc
 // consumes to invoice customers + pay providers.
 //
-// Two JetStream streams are used:
+// Two JetStream streams are used, both defined in shared/natsconn:
 //
 //   - AUDIT — every customer auth, every abuse-filter decision, every
-//     connection accept/reject. Mirror of antiabuse-svc's stream so
-//     ops queries can join them. Subject prefix: iogrid.audit.proxy.
+//     connection accept/reject, on iogrid.audit.proxy.<event_kind>.
 //
-//   - BILLING — per-relay metering events. Subject prefix:
-//     iogrid.billing.bandwidth.
+//   - BILLING — the traffic of every finished relay, on UsageSubject.
 //
 // When NATS_URL is unset both emitters fall back to slog so unit tests
 // and local dev work offline.
@@ -23,24 +21,30 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
-
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
-
-// AuditStream is the JetStream stream name for legal-retention events.
-const AuditStream = "AUDIT"
 
 // AuditSubject is the subject prefix used by the proxy-gateway. A dotted
 // suffix (event_kind) is appended at publish time.
 const AuditSubject = "iogrid.audit.proxy"
 
-// BillingStream is the JetStream stream name for billing meter events.
-const BillingStream = "BILLING"
+// UsageSubject is where billing-svc finds the traffic of the relays: its
+// consumer takes BILLING.metering.> and nothing else.
+const UsageSubject = "BILLING.metering.bandwidth"
 
-// BillingSubject is the subject prefix for bandwidth metering events.
-const BillingSubject = "iogrid.billing.bandwidth"
+// UsageWorkloadType is the workload_type of the usage_event row.
+const UsageWorkloadType = "BANDWIDTH"
+
+// providerShareCentsPerGiB is what the provider earns for customer traffic, the
+// same as in vpn-svc (internal/earnings).
+const providerShareCentsPerGiB = 28
+
+const (
+	bytesPerGiB  = 1 << 30
+	usageQueue   = 10_000          // relays that ended while NATS was away
+	usageRetry   = 2 * time.Second // pause between two tries
+	usageLastTry = 5 * time.Second // for what is still queued at shutdown
+)
 
 // AuditEvent is the legal-retention audit payload. Mirrors the antiabuse
 // event shape so downstream consumers can use a single schema.
@@ -61,114 +65,90 @@ type AuditEvent struct {
 	Metadata    map[string]string `json:"metadata,omitempty"`
 }
 
-// BillingEvent is the metering payload. Schema matches the task spec.
-type BillingEvent struct {
-	Timestamp    time.Time `json:"timestamp"`
-	CustomerID   string    `json:"customer_id"`
-	WorkspaceID  string    `json:"workspace_id,omitempty"`
-	ProviderID   string    `json:"provider_id"`
-	WorkloadType string    `json:"workload_type"` // always "bandwidth" here.
-	BytesIn      uint64    `json:"bytes_in"`
-	BytesOut     uint64    `json:"bytes_out"`
-	SessionID    string    `json:"session_id,omitempty"`
-	WorkloadID   string    `json:"workload_id,omitempty"`
+// Relay is one finished relay.
+type Relay struct {
+	WorkloadID  string
+	WorkspaceID string
+	ProviderID  string
+	BytesIn     uint64
+	BytesOut    uint64
 }
 
-// Emitter publishes AuditEvent + BillingEvent records to JetStream.
+// usageEvent is the JSON envelope that billing-svc's metering consumer decodes.
+// Field tags MUST match its metering.Event verbatim.
+type usageEvent struct {
+	WorkloadID   string `json:"workload_id"`
+	WorkspaceID  string `json:"workspace_id"`
+	ProviderID   string `json:"provider_id,omitempty"`
+	WorkloadType string `json:"workload_type"`
+	Quantity     int64  `json:"quantity"`
+	CostCents    int64  `json:"cost_cents"`
+	Currency     string `json:"currency,omitempty"`
+	RecordedAt   string `json:"recorded_at"`
+}
+
+// Emitter publishes AuditEvent and usage records to JetStream.
 type Emitter struct {
 	logger *slog.Logger
+	nats   *natsconn.Client // nil without NATS_URL
+	usage  chan usageEvent
+	sent   chan struct{} // closed when nothing is left to send
+	quit   context.CancelFunc
 
-	mu sync.Mutex
-	nc *nats.Conn
-	js jetstream.JetStream
+	mu       sync.Mutex
+	closed   bool
+	fraction map[string]uint64 // by provider: what is not a whole cent yet
 }
 
 // Options configures the Emitter.
 type Options struct {
 	NATSURL string
 	Logger  *slog.Logger
-	// AuditRetentionDays for the AUDIT stream max-age (default 90).
-	AuditRetentionDays int
-	// BillingRetentionDays for the BILLING stream max-age (default 90).
-	BillingRetentionDays int
 }
 
-// New constructs an Emitter. NATS errors fall back to slog-only mode.
-func New(ctx context.Context, opts Options) *Emitter {
+// New constructs an Emitter. NATS may be away.
+func New(opts Options) *Emitter {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	e := &Emitter{logger: logger}
+	e := &Emitter{logger: logger, fraction: map[string]uint64{}}
 	if opts.NATSURL == "" {
 		logger.Info("proxy audit/billing emitter using slog fallback (NATS_URL unset)")
 		return e
 	}
-	nc, err := natsconn.Connect(opts.NATSURL,
-		nats.Name("iogrid-proxy-gateway"),
-		nats.MaxReconnects(-1),
-		nats.ReconnectWait(2*time.Second),
-	)
+	client, err := natsconn.Open(opts.NATSURL, "iogrid-proxy-gateway", logger, natsconn.Audit, natsconn.Billing)
 	if err != nil {
-		logger.Warn("proxy emitter NATS connect failed; falling back to slog",
+		logger.Error("proxy emitter NATS setup failed; falling back to slog",
 			slog.String("error", err.Error()))
 		return e
 	}
-	js, err := jetstream.New(nc)
-	if err != nil {
-		nc.Close()
-		logger.Warn("proxy emitter JetStream init failed; falling back to slog",
-			slog.String("error", err.Error()))
-		return e
-	}
-	auditRet := opts.AuditRetentionDays
-	if auditRet <= 0 {
-		auditRet = 90
-	}
-	billRet := opts.BillingRetentionDays
-	if billRet <= 0 {
-		billRet = 90
-	}
-	if _, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:      AuditStream,
-		Subjects:  []string{AuditSubject + ".>"},
-		Retention: jetstream.LimitsPolicy,
-		MaxAge:    time.Duration(auditRet) * 24 * time.Hour,
-		Storage:   jetstream.FileStorage,
-	}); err != nil {
-		nc.Close()
-		logger.Warn("proxy AUDIT stream init failed; falling back to slog",
-			slog.String("error", err.Error()))
-		return e
-	}
-	if _, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:      BillingStream,
-		Subjects:  []string{BillingSubject + ".>"},
-		Retention: jetstream.LimitsPolicy,
-		MaxAge:    time.Duration(billRet) * 24 * time.Hour,
-		Storage:   jetstream.FileStorage,
-	}); err != nil {
-		nc.Close()
-		logger.Warn("proxy BILLING stream init failed; falling back to slog",
-			slog.String("error", err.Error()))
-		return e
-	}
-	e.nc = nc
-	e.js = js
-	logger.Info("proxy audit/billing emitter using NATS JetStream",
-		slog.Int("audit_retention_days", auditRet),
-		slog.Int("billing_retention_days", billRet))
+	e.nats = client
+	e.usage = make(chan usageEvent, usageQueue)
+	e.sent = make(chan struct{})
+	var ctx context.Context
+	ctx, e.quit = context.WithCancel(context.Background())
+	go e.sendUsage(ctx)
 	return e
 }
 
-// Close releases the NATS connection.
+// Close sends what is still queued, if NATS is there, and ends the connection.
 func (e *Emitter) Close() {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.nc != nil {
-		e.nc.Drain() //nolint:errcheck
-		e.nc = nil
+	first := !e.closed
+	e.closed = true
+	e.mu.Unlock()
+	if e.nats == nil || !first {
+		return
 	}
+	close(e.usage)
+	select {
+	case <-e.sent:
+	case <-time.After(usageLastTry):
+	}
+	e.quit()
+	<-e.sent
+	e.nats.Close()
 }
 
 // EmitAudit publishes an AuditEvent. Always logs at INFO so even if
@@ -188,7 +168,7 @@ func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) error {
 		slog.String("session_id", ev.SessionID),
 		slog.String("trace_id", ev.TraceID),
 	)
-	if e.js == nil {
+	if e.nats == nil {
 		return nil
 	}
 	body, err := json.Marshal(ev)
@@ -196,7 +176,7 @@ func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) error {
 		return err
 	}
 	subj := AuditSubject + "." + sanitiseSubjectToken(ev.EventKind)
-	_, err = e.js.Publish(ctx, subj, body)
+	err = e.nats.Publish(ctx, subj, body)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		e.logger.Warn("proxy audit publish failed", slog.String("error", err.Error()))
 		return err
@@ -204,37 +184,69 @@ func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) error {
 	return nil
 }
 
-// EmitBilling publishes a BillingEvent. Bills are best-effort durable —
-// the relay loop continues forwarding bytes even on emit error so a
-// transient NATS hiccup never blocks customer traffic.
-func (e *Emitter) EmitBilling(ctx context.Context, ev BillingEvent) error {
-	if ev.Timestamp.IsZero() {
-		ev.Timestamp = time.Now()
+// EmitUsage reports the traffic of a finished relay. Nothing else has a record
+// of it, so it waits in memory while NATS is away.
+//
+// It is one event per relay, with the totals: billing-svc stores one row per
+// workload_id, so of several events only the first would count.
+func (e *Emitter) EmitUsage(r Relay) {
+	// As in vpn-svc, the larger direction is what the provider is paid for.
+	bytes := max(r.BytesIn, r.BytesOut)
+	if bytes == 0 {
+		return
 	}
-	if ev.WorkloadType == "" {
-		ev.WorkloadType = "bandwidth"
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	// Most relays are worth less than a cent. The rest counts for the next one.
+	worth := e.fraction[r.ProviderID] + bytes*providerShareCentsPerGiB
+	e.fraction[r.ProviderID] = worth % bytesPerGiB
+	ev := usageEvent{
+		WorkloadID:   r.WorkloadID,
+		WorkspaceID:  r.WorkspaceID,
+		ProviderID:   r.ProviderID,
+		WorkloadType: UsageWorkloadType,
+		Quantity:     int64(bytes),
+		CostCents:    int64(worth / bytesPerGiB),
+		Currency:     "USD",
+		RecordedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
-	e.logger.Debug("proxy_billing",
-		slog.String("customer_id", ev.CustomerID),
-		slog.String("provider_id", ev.ProviderID),
-		slog.Uint64("bytes_in", ev.BytesIn),
-		slog.Uint64("bytes_out", ev.BytesOut),
-		slog.String("session_id", ev.SessionID),
-	)
-	if e.js == nil {
-		return nil
+	if e.nats == nil {
+		e.logger.Info("proxy_usage", slog.Any("event", ev))
+		return
 	}
-	body, err := json.Marshal(ev)
-	if err != nil {
-		return err
+	if !e.closed {
+		select {
+		case e.usage <- ev:
+			return
+		default:
+		}
 	}
-	subj := BillingSubject + "." + sanitiseSubjectToken(ev.WorkloadType)
-	_, err = e.js.Publish(ctx, subj, body)
-	if err != nil && !errors.Is(err, context.Canceled) {
-		e.logger.Warn("proxy billing publish failed", slog.String("error", err.Error()))
-		return err
+	e.lost(ev)
+}
+
+// sendUsage publishes the queued events, each until it is stored.
+func (e *Emitter) sendUsage(ctx context.Context) {
+	defer close(e.sent)
+	for ev := range e.usage {
+		body, err := json.Marshal(ev)
+		for err == nil && ctx.Err() == nil {
+			if perr := e.nats.Publish(ctx, UsageSubject, body); perr == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(usageRetry):
+			}
+		}
+		if err != nil || ctx.Err() != nil {
+			e.lost(ev)
+		}
 	}
-	return nil
+}
+
+// lost leaves the only trace of an event that could not be stored.
+func (e *Emitter) lost(ev usageEvent) {
+	e.logger.Error("proxy usage was not stored; the provider is not paid for it", slog.Any("event", ev))
 }
 
 // sanitiseSubjectToken keeps NATS subject tokens lowercase and dot-free.

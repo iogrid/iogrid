@@ -60,10 +60,6 @@ type Config struct {
 	// event emission. Empty falls back to slog-only emission.
 	NATSURL string
 
-	// MeterBytesEvery is the byte interval at which the relay loop emits
-	// a billing event. Default 1 MiB (per task spec).
-	MeterBytesEvery uint64
-
 	// MaxFailoverAttempts caps how many providers a single connection
 	// will try before giving up. Default 3 (per task spec).
 	MaxFailoverAttempts int
@@ -95,7 +91,6 @@ func Defaults() Config {
 		ListenAddr:          ":443",
 		HealthAddr:          ":8080",
 		SessionTTL:          30 * time.Minute,
-		MeterBytesEvery:     1 << 20, // 1 MiB
 		MaxFailoverAttempts: 3,
 		IdleTimeout:         5 * time.Minute,
 		DialTimeout:         10 * time.Second,
@@ -118,7 +113,6 @@ func Load() Config {
 	c.RedisURL = os.Getenv("REDIS_URL")
 	c.SessionTTL = durationEnv("SESSION_TTL", c.SessionTTL)
 	c.NATSURL = os.Getenv("NATS_URL")
-	c.MeterBytesEvery = uint64(intEnv("METER_BYTES_EVERY", int(c.MeterBytesEvery)))
 	c.MaxFailoverAttempts = intEnv("MAX_FAILOVER_ATTEMPTS", c.MaxFailoverAttempts)
 	c.IdleTimeout = durationEnv("IDLE_TIMEOUT", c.IdleTimeout)
 	c.DialTimeout = durationEnv("DIAL_TIMEOUT", c.DialTimeout)
