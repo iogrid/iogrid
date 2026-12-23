@@ -4,6 +4,7 @@ import Nodemailer from "next-auth/providers/nodemailer";
 
 import { authConfig, keepSession } from "@/auth.config";
 import { db } from "@/db/client";
+import { plainAddress } from "@/lib/address";
 import { signInAdapter } from "@/lib/auth-adapter";
 import { addressIsProven } from "@/lib/google-oauth";
 import { signInAtIdentity } from "@/lib/identity";
@@ -40,7 +41,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       // only lets in an address that Google has verified.
       allowDangerousEmailAccountLinking: true,
     }),
-    Nodemailer({ server: mailServer(), from: process.env.EMAIL_FROM }),
+    Nodemailer({
+      server: mailServer(),
+      from: process.env.EMAIL_FROM,
+      normalizeIdentifier: plainAddress,
+    }),
   ],
   callbacks: {
     ...authConfig.callbacks,

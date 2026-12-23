@@ -9,7 +9,7 @@ export function signInMessage(error: string | undefined): string | undefined {
     case "Verification":
       return "This sign-in link was already used or is too old. Ask for a new one.";
     case "MailNotSent":
-      return "We could not send the mail. Please try again in a few minutes.";
+      return "We could not send you a sign-in link. Please check the address and try again in a few minutes.";
     case "AccessDenied":
     case "OAuthAccountNotLinked":
       return "We cannot sign you in with this Google account. Use a link by email instead.";
@@ -19,9 +19,9 @@ export function signInMessage(error: string | undefined): string | undefined {
 }
 
 /**
- * Asks for a sign-in link and returns the page to go to. NextAuth logs why a
- * mail was not sent, and either throws or answers with an address of ours that
- * has an `error` in it.
+ * Asks for a sign-in link and returns the page to go to. When there is none
+ * (the address, the database, the mail server), NextAuth logs why, and either
+ * throws or answers with an address of ours that has an `error` in it.
  */
 export async function afterMail(
   callbackUrl: string,

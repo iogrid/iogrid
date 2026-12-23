@@ -1,13 +1,15 @@
+import { getTableConfig } from "drizzle-orm/pg-core";
 import type { Sql } from "postgres";
+
+import * as schema from "./schema";
 
 // The tables of a sign-in (schema.ts), created when the server starts
 // (instrumentation.ts). web/ and admin/ have the same copy.
 //
 // Every statement may run again and again, on a database of any age: it only
 // adds what is missing. So a start never changes or removes what a newer
-// version has made, and tables that an operator created by hand stay as they
-// are. A later change is one more statement of that kind, and one more thing
-// that `complete` looks for.
+// version has made, and complete tables that an operator created by hand stay
+// as they are. A later change is one more statement of that kind.
 const statements = `
 CREATE TABLE IF NOT EXISTS "user" (
   "id" TEXT PRIMARY KEY NOT NULL,
@@ -44,22 +46,73 @@ CREATE TABLE IF NOT EXISTS "verificationToken" (
   "expires" TIMESTAMP NOT NULL,
   PRIMARY KEY ("identifier", "token")
 );
+
+ALTER TABLE "user"
+  ADD COLUMN IF NOT EXISTS "name" TEXT,
+  ADD COLUMN IF NOT EXISTS "email" TEXT,
+  ADD COLUMN IF NOT EXISTS "emailVerified" TIMESTAMP,
+  ADD COLUMN IF NOT EXISTS "image" TEXT;
+
+ALTER TABLE "account"
+  ADD COLUMN IF NOT EXISTS "refresh_token" TEXT,
+  ADD COLUMN IF NOT EXISTS "access_token" TEXT,
+  ADD COLUMN IF NOT EXISTS "expires_at" INTEGER,
+  ADD COLUMN IF NOT EXISTS "token_type" TEXT,
+  ADD COLUMN IF NOT EXISTS "scope" TEXT,
+  ADD COLUMN IF NOT EXISTS "id_token" TEXT,
+  ADD COLUMN IF NOT EXISTS "session_state" TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS "user_email_key" ON "user" ("email");
 `;
+
+// A sign-in reads and writes every column of schema.ts, and a new person is
+// added with ON CONFLICT ("email"), which needs the index.
+const UNIQUE_EMAIL = "a unique index on user.email";
+const needed = [
+  ...Object.values(schema)
+    .map(getTableConfig)
+    .flatMap((t) => t.columns.map((c) => `${t.name}.${c.name}`)),
+  UNIQUE_EMAIL,
+];
+
+async function missing(sql: Sql): Promise<string[]> {
+  const rows = await sql<{ what: string }[]>`
+    SELECT t.name || '.' || a.attname AS what
+      FROM (VALUES ('user'), ('account'), ('session'), ('verificationToken')) AS t (name)
+      JOIN pg_attribute a ON a.attrelid = to_regclass(quote_ident(t.name))
+     WHERE a.attnum > 0 AND NOT a.attisdropped
+    UNION ALL
+    SELECT ${UNIQUE_EMAIL}::text
+      FROM pg_index i
+      JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+     WHERE i.indrelid = to_regclass('"user"') AND a.attname = 'email'
+       AND i.indisunique AND i.indisvalid AND i.indimmediate
+       AND i.indnkeyatts = 1 AND i.indpred IS NULL`;
+  const there = new Set(rows.map((r) => r.what));
+  return needed.filter((what) => !there.has(what));
+}
 
 export async function createSignInTables(sql: Sql): Promise<void> {
   // Asked first, because a role that may only read and write the tables of an
   // installation is refused by CREATE TABLE even when the table exists.
-  const [{ complete }] = await sql<[{ complete: boolean }]>`
-    SELECT to_regclass('"user"') IS NOT NULL
-       AND to_regclass('"account"') IS NOT NULL
-       AND to_regclass('"session"') IS NOT NULL
-       AND to_regclass('"verificationToken"') IS NOT NULL AS complete`;
-  if (complete) return;
-  await sql.begin(async (tx) => {
-    // One start at a time: two at once would collide in the catalogue.
-    await tx`SELECT pg_advisory_xact_lock(hashtext('iogrid sign-in tables'))`;
-    await tx.unsafe(statements);
-  });
+  const lacks = await missing(sql);
+  if (lacks.length === 0) return;
+  try {
+    await sql.begin(async (tx) => {
+      // One start at a time: two at once would collide in the catalogue.
+      await tx`SELECT pg_advisory_xact_lock(hashtext('iogrid sign-in tables'))`;
+      // No line in the log for each thing that is there already.
+      await tx`SET LOCAL client_min_messages = warning`;
+      await tx.unsafe(statements);
+    });
+    if ((await missing(sql)).length > 0) {
+      throw new Error("the tables that are there are of another kind");
+    }
+  } catch (err) {
+    throw new Error(
+      `the database lacks ${lacks.join(", ")}, which cannot be added: ${(err as Error).message}`,
+    );
+  }
 }
 
 const RETRY_MS = 10_000;

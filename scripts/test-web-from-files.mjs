@@ -7,9 +7,10 @@
 // identity-svc is a stand-in here; web/tests/journey has the real one.
 //
 // Usage: node scripts/test-web-from-files.mjs web|admin
-//   needs `pnpm build` in that folder, and a THROWAWAY Postgres server: PGHOST,
-//   PGPORT, PGUSER and PGPASSWORD default to localhost, 5432, postgres and
-//   postgres. It changes the settings of that server and changes them back.
+//   needs `pnpm install --ignore-workspace` and `pnpm build` in that folder, and
+//   a THROWAWAY Postgres server: PGHOST, PGPORT, PGUSER and PGPASSWORD default to
+//   localhost, 5432, postgres and postgres. It changes the settings of that
+//   server and changes them back.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -180,6 +181,7 @@ async function database() {
             INSERT INTO "user" ("id", "email") VALUES ('an-old-id', 'person@example.org');
             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${guest};`);
         }),
+      change: (statement) => inside((sql) => sql.unsafe(statement)),
       users: () => inside(async (sql) => (await sql`SELECT "id", "email" FROM "user"`).map((r) => `${r.id} ${r.email}`)),
     },
     async tls(on) {
@@ -300,6 +302,10 @@ async function main() {
   };
 
   const all = "account,session,user,verificationToken";
+  // A server waits for its tables for some seconds only, and a busy machine may
+  // need more: they are there, or the log says why not.
+  const settled = (tables, ...servers) =>
+    eventually("the tables, or the reason", async () => (await tables()) === all || servers.some((s) => s.out.includes("tables are not ready")));
 
   // ── Everything in files; two servers start at once on the empty database ──
   const files = {
@@ -315,6 +321,7 @@ async function main() {
   };
   const [s, other] = await Promise.all([serve(files), serve(files)]);
   const { base } = s;
+  await settled(db.tables, s, other);
   check("two servers at once make the tables of the empty database", (await db.tables()) === all && !/tables are not ready/.test(s.out + other.out), s.out + other.out);
 
   const page = app === "web" ? "/provider" : "/providers";
@@ -340,6 +347,8 @@ async function main() {
     for (const b of two) links.push(await b.ask(mail, "New.Person@example.org"));
     const both = await Promise.all(two.map((b, i) => b.open(links[i])));
     check("two first sign-ins of a person at the same moment are one person", !!both[0].user?.id && both[0].user.id === both[1].user?.id, both.map((b) => b.problem).join("; "));
+    const odd = await browser(base).ask(mail, '"person"@example.org');
+    check("no link goes to an address that can be read in two ways", !!odd.problem);
   }
 
   // The image is built once for every installation.
@@ -382,10 +391,30 @@ async function main() {
   check("a role that may not make tables is no problem then", !kept.out.includes("tables are not ready"), kept.out);
   kept.stop();
 
+  // ── Tables made by hand that lack something ───────────────────────────────
+  const lacking = `ALTER TABLE "user" DROP COLUMN "image", DROP CONSTRAINT "user_email_key";`;
+  await db.guest.empty(false);
+  await db.guest.ownTables();
+  await db.guest.change(lacking);
+  const unable = await serve({ ...relayed, DATABASE_URL: db.guest.address("sslmode=require") });
+  check("the log says what the tables lack when it cannot be added", unable.out.includes("the tables are not ready: the database lacks user.image, a unique index on user.email, which cannot be added: "), unable.out);
+  unable.stop();
+  await db.guest.empty(true);
+  await db.guest.ownTables();
+  await db.guest.change(lacking + all.split(",").map((t) => `ALTER TABLE "${t}" OWNER TO guest_${app};`).join(""));
+  const mended = await serve({ ...relayed, DATABASE_URL: db.guest.address("sslmode=require") });
+  const m = browser(mended.base);
+  // Only web can take a new person here: admin has a list.
+  const somebody = app === "web" ? "somebody.new@example.org" : "person@example.org";
+  const after = await m.open(await m.ask(relay, somebody));
+  check("what the tables lack is added, and a person signs in", after.user?.email === somebody && !mended.out.includes("tables are not ready"), `${after.problem}; ${mended.out}`);
+  mended.stop();
+
   // What a start on an empty database comes to.
   async function tables(query) {
     await db.guest.empty(true);
     const s = await serve({ ...relayed, DATABASE_URL: db.guest.address(query) });
+    await settled(db.guest.tables, s);
     const problem = s.out.match(/the tables are not ready: (.*)/)?.[1];
     const how = await db.guest.encrypted();
     s.stop();
@@ -400,7 +429,7 @@ async function main() {
   const strict = await tables("sslmode=require");
   check("sslmode=require refuses a server without TLS", strict.made === "" && !!strict.problem, strict.made);
   const easy = await tables("sslmode=prefer");
-  check("sslmode=prefer takes a server without TLS", easy.made === all && easy.how.length > 0 && !easy.how.some(Boolean), easy.problem);
+  check("sslmode=prefer takes a server without TLS", easy.made === all && easy.how.length > 0 && !easy.how.some(Boolean), `${easy.problem}; tables ${easy.made}; encrypted ${easy.how}`);
   await db.tls("on");
 
   // ── Settings that cannot be right ─────────────────────────────────────────

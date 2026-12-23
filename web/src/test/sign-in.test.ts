@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { keepSession } from "@/auth.config";
+import { plainAddress } from "@/lib/address";
 import { addressIsProven } from "@/lib/google-oauth";
 import { apiUrl, proxyEndpoint, siteUrl } from "@/lib/hosts";
 import { SignInRefused, signInAtIdentity } from "@/lib/identity";
@@ -67,6 +68,35 @@ describe("the session", () => {
   });
 });
 
+describe("plainAddress", () => {
+  it("gives every spelling of an address the same form", () => {
+    expect(plainAddress(" Kate.O'Hara+x@Example.org ")).toBe("kate.o'hara+x@example.org");
+    expect(plainAddress("jürgen@bücher.example")).toBe("jürgen@bücher.example");
+  });
+
+  it("refuses what the mail server or identity-svc could read as another address", () => {
+    for (const typed of [
+      "",
+      "kate",
+      "kate@",
+      "@example.org",
+      // White space for Go, not for JavaScript.
+      "\u0085kate@example.org",
+      "kate@example.org\u0085",
+      "ka\u200bte@example.org",
+      "kate @example.org",
+      "kate@example.org\nother@example.org",
+      "kate@example.org,other@example.org",
+      "kate@example.org@other.example",
+      '"kate@example.org x"@other.example',
+      "Kate <kate@example.org>",
+    ]) {
+      expect(() => plainAddress(typed), JSON.stringify(typed)).toThrow();
+    }
+    expect(() => plainAddress(undefined as unknown as string)).toThrow();
+  });
+});
+
 describe("addressIsProven", () => {
   it("needs the word of Google for a Google account", () => {
     const google = { provider: "google" };
@@ -108,7 +138,7 @@ describe("afterMail", () => {
     await expect(afterMail("/customer", async () => page)).resolves.toBe(page);
   });
 
-  it("says that the mail was not sent", async () => {
+  it("says that there is no link", async () => {
     const page = "/account?callbackUrl=%2Fcustomer&error=MailNotSent";
     for (const send of [
       async () => "http://localhost/account?error=Configuration",
@@ -118,7 +148,7 @@ describe("afterMail", () => {
     ]) {
       await expect(afterMail("/customer", send)).resolves.toBe(page);
     }
-    expect(signInMessage("MailNotSent")).toContain("could not send the mail");
+    expect(signInMessage("MailNotSent")).toContain("could not send you a sign-in link");
     expect(signInMessage(undefined)).toBeUndefined();
   });
 });
