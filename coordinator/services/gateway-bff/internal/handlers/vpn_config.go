@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 )
 
 // VPNGatewayURL is the in-cluster base URL of the vpn-gateway service.
@@ -76,8 +78,22 @@ func (a *API) GetVPNConfigForPlatform(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The caller's own user id, or a workspace he is a member of.
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
+		return
+	}
+	id, ok := parseUUIDParam(w, customerID, "customer_id")
+	if !ok {
+		return
+	}
+	if id != claims.UserID() && !a.requireWorkspaceAccess(r.Context(), w, id) {
+		return
+	}
+
 	body, err := json.Marshal(map[string]string{
-		"customer_id": customerID,
+		"customer_id": id.String(),
 		"platform":    platform,
 	})
 	if err != nil {

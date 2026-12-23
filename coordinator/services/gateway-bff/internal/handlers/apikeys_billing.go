@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -59,18 +60,28 @@ func (s *BillingAPIKeyStore) Create(ctx context.Context, workspaceID uuid.UUID, 
 	return out, nil
 }
 
-// List proxies to billing-svc.ListApiKeys. Pagination is best-effort:
-// gateway-bff's existing handler doesn't expose page params, so we
-// request the first 200 keys and let the UI live with the cap until
-// a follow-up adds proper pagination.
-func (s *BillingAPIKeyStore) List(ctx context.Context, workspaceID uuid.UUID) ([]APIKey, error) {
+// listRaw returns the workspace's keys, revoked ones included, as billing-svc
+// has them. Pagination is best-effort: gateway-bff's existing handler doesn't
+// expose page params, so we request the newest 200 keys (billing-svc's
+// maximum) and let the UI live with the cap until a follow-up adds proper
+// pagination.
+func (s *BillingAPIKeyStore) listRaw(ctx context.Context, workspaceID uuid.UUID) ([]*billingv1.ApiKey, error) {
 	resp, err := s.client.ListApiKeys(ctx, connect.NewRequest(&billingv1.ListApiKeysRequest{
 		WorkspaceId: &commonv1.UUID{Value: workspaceID.String()},
+		Page:        &commonv1.PageRequest{PageSize: 200},
 	}))
 	if err != nil {
 		return nil, fmt.Errorf("billing.ListApiKeys: %w", err)
 	}
-	pbKeys := resp.Msg.GetApiKeys()
+	return resp.Msg.GetApiKeys(), nil
+}
+
+// List proxies to billing-svc.ListApiKeys; see listRaw for its limit.
+func (s *BillingAPIKeyStore) List(ctx context.Context, workspaceID uuid.UUID) ([]APIKey, error) {
+	pbKeys, err := s.listRaw(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]APIKey, 0, len(pbKeys))
 	for _, pb := range pbKeys {
 		// billing-svc deliberately returns revoked rows (revoked_at set),
@@ -98,11 +109,18 @@ func (s *BillingAPIKeyStore) List(ctx context.Context, workspaceID uuid.UUID) ([
 // "revokes" (sets revoked_at) rather than hard-deletes; for the
 // gateway-bff contract that returns ErrAPIKeyNotFound on miss this
 // difference doesn't matter — a revoked-but-existing row is treated
-// the same as deleted from the UI's perspective. The workspaceID
-// argument is enforced by billing-svc itself (the RPC rejects when
-// the caller's workspace doesn't own the key).
-func (s *BillingAPIKeyStore) Delete(ctx context.Context, _ uuid.UUID, id uuid.UUID) error {
-	_, err := s.client.RevokeApiKey(ctx, connect.NewRequest(&billingv1.RevokeApiKeyRequest{
+// the same as deleted from the UI's perspective. billing-svc revokes any
+// key by its id alone, so that the key belongs to the workspace is checked
+// here: anything not on the workspace's list is "not found".
+func (s *BillingAPIKeyStore) Delete(ctx context.Context, workspaceID, id uuid.UUID) error {
+	keys, err := s.listRaw(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(keys, func(k *billingv1.ApiKey) bool { return k.GetId().GetValue() == id.String() }) {
+		return ErrAPIKeyNotFound
+	}
+	_, err = s.client.RevokeApiKey(ctx, connect.NewRequest(&billingv1.RevokeApiKeyRequest{
 		Id: &commonv1.UUID{Value: id.String()},
 	}))
 	if err == nil {

@@ -29,6 +29,7 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 )
@@ -84,10 +85,10 @@ func PropagateClaimsMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// newHeaderForwarder returns a Connect UnaryInterceptorFunc that, on
-// every outbound (client-side) call, stamps the caller's identity onto
-// the request headers using the same shim pattern the web BFF uses to
-// reach gateway-bff:
+// headerForwarder is a Connect interceptor that, on every outbound call, sends
+// the service token (providers-svc, workloads-svc and vpn-svc refuse callers
+// without it) and, for a signed-in caller, his identity, using the same shim
+// pattern the web BFF uses to reach gateway-bff:
 //
 //	Authorization:        Bearer <serviceToken>
 //	X-Iogrid-User-Id:     <UUID>
@@ -95,39 +96,56 @@ func PropagateClaimsMiddleware(next http.Handler) http.Handler {
 //	X-Iogrid-User-Email:  primary email when known
 //	X-Iogrid-Session-Id:  <UUID> (the `jti` claim)
 //
-// When the context has no claims (e.g. a background reconciler ping)
-// the call goes through unchanged — downstream services treat that as
-// "anonymous" and reject anything that needs an authed user. We also
-// no-op when serviceToken is empty: tests / dev without the shim
-// rely on the upstream JSON path which doesn't need these headers.
-func newHeaderForwarder(serviceToken string) connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			// Only stamp on client-side calls — the same interceptor
-			// would otherwise be invoked on the server side and could
-			// leak the headers back into a reply. Connect models the
-			// direction on the request itself.
-			if req.Spec().IsClient {
-				if c, ok := CallerClaims(ctx); ok && c != nil && serviceToken != "" {
-					h := req.Header()
-					if uid := c.UserID(); uid.String() != "00000000-0000-0000-0000-000000000000" {
-						h.Set("Authorization", "Bearer "+serviceToken)
-						h.Set(headerUserID, uid.String())
-						if sid := c.SessionID(); sid != "" {
-							h.Set(headerSessionID, sid)
-						}
-						if email := c.PrimaryEmail; email != "" {
-							h.Set(headerUserEmail, email)
-						}
-						if len(c.Roles) > 0 {
-							h.Set(headerUserRoles, joinCSV(c.Roles))
-						}
-					}
-				}
-			}
-			return next(ctx, req)
-		}
+// When the context has no claims only the token goes out: identity-svc treats
+// that as "anonymous" and rejects anything that needs an authed user. We
+// no-op when serviceToken is empty: tests / dev without the shim rely on the
+// upstream JSON path which doesn't need these headers.
+type headerForwarder struct{ serviceToken string }
+
+func newHeaderForwarder(serviceToken string) connect.Interceptor {
+	return headerForwarder{serviceToken}
+}
+
+func (f headerForwarder) stamp(ctx context.Context, h http.Header) {
+	if f.serviceToken == "" {
+		return
 	}
+	h.Set("Authorization", "Bearer "+f.serviceToken)
+	c, ok := CallerClaims(ctx)
+	if !ok || c == nil || c.UserID() == uuid.Nil {
+		return
+	}
+	h.Set(headerUserID, c.UserID().String())
+	if sid := c.SessionID(); sid != "" {
+		h.Set(headerSessionID, sid)
+	}
+	if email := c.PrimaryEmail; email != "" {
+		h.Set(headerUserEmail, email)
+	}
+	if len(c.Roles) > 0 {
+		h.Set(headerUserRoles, joinCSV(c.Roles))
+	}
+}
+
+func (f headerForwarder) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
+	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+		if req.Spec().IsClient {
+			f.stamp(ctx, req.Header())
+		}
+		return next(ctx, req)
+	}
+}
+
+func (f headerForwarder) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
+	return func(ctx context.Context, spec connect.Spec) connect.StreamingClientConn {
+		conn := next(ctx, spec)
+		f.stamp(ctx, conn.RequestHeader())
+		return conn
+	}
+}
+
+func (headerForwarder) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
+	return next
 }
 
 // Header names mirror the ones identity-svc's middleware reads.

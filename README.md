@@ -151,6 +151,7 @@ iogrid/
 ### 🔧 Build + operate
 
 - [RUNBOOKS](./docs/RUNBOOKS.md) — operator how-tos (Solana devnet bootstrap, status-page incident handling)
+- [Public API](./docs/operator/public-api.md) — every method reachable from the internet, who may call it, and how to upgrade a provider daemon
 
 ### 🟢 Live state ([ledger/](./docs/ledger/))
 

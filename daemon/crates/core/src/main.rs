@@ -47,6 +47,9 @@ struct Cli {
     #[arg(long, env = "IOGRID_REGION")]
     region: Option<String>,
 
+    /// vpn-svc accepts only hosts paired with `iogridd pair`; do not set
+    /// this on such a host, it would replace the paired id.
+    ///
     /// Provider UUID for VPN-only standalone mode (no coordinator
     /// pairing — VPN-544 #544). When set, the daemon skips the
     /// providers-svc pairing handshake and registers directly with

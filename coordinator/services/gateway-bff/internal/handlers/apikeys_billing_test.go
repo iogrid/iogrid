@@ -277,35 +277,62 @@ func TestBillingAPIKeyStore_ListPropagatesError(t *testing.T) {
 
 // --- Delete -------------------------------------------------------------
 
+// listWith is billing-svc's answer for a workspace that has just this key.
+func listWith(id uuid.UUID) *billingv1.ListApiKeysResponse {
+	return &billingv1.ListApiKeysResponse{ApiKeys: []*billingv1.ApiKey{{Id: &commonv1.UUID{Value: id.String()}}}}
+}
+
 func TestBillingAPIKeyStore_DeleteHappyPath(t *testing.T) {
-	keyID := uuid.New()
-	fake := &fakeBillingClient{}
+	keyID, wsID := uuid.New(), uuid.New()
+	fake := &fakeBillingClient{listResp: listWith(keyID)}
 	store := NewBillingAPIKeyStore(fake)
-	if err := store.Delete(context.Background(), uuid.New(), keyID); err != nil {
+	if err := store.Delete(context.Background(), wsID, keyID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if fake.lastRevoke == nil || fake.lastRevoke.GetId().GetValue() != keyID.String() {
 		t.Fatalf("wire id mismatch: %v", fake.lastRevoke)
 	}
+	if ws, n := fake.lastList.GetWorkspaceId().GetValue(), fake.lastList.GetPage().GetPageSize(); ws != wsID.String() || n != 200 {
+		t.Fatalf("looked in workspace %s, %d keys", ws, n)
+	}
+}
+
+// billing-svc revokes any key by its id, so a key of another workspace must
+// not get that far.
+func TestBillingAPIKeyStore_DeleteOnlyOwnKeys(t *testing.T) {
+	fake := &fakeBillingClient{listResp: listWith(uuid.New())}
+	err := NewBillingAPIKeyStore(fake).Delete(context.Background(), uuid.New(), uuid.New())
+	if !errors.Is(err, ErrAPIKeyNotFound) || fake.lastRevoke != nil {
+		t.Fatalf("another workspace's key: %v, revoked %v", err, fake.lastRevoke)
+	}
+	fake.listErr = connect.NewError(connect.CodeUnavailable, errors.New("down"))
+	err = NewBillingAPIKeyStore(fake).Delete(context.Background(), uuid.New(), uuid.New())
+	if err == nil || errors.Is(err, ErrAPIKeyNotFound) || fake.lastRevoke != nil {
+		t.Fatalf("list not available: %v, revoked %v", err, fake.lastRevoke)
+	}
 }
 
 func TestBillingAPIKeyStore_DeleteNotFoundMapsToErrAPIKeyNotFound(t *testing.T) {
+	keyID := uuid.New()
 	fake := &fakeBillingClient{
+		listResp:  listWith(keyID),
 		revokeErr: connect.NewError(connect.CodeNotFound, errors.New("no such key")),
 	}
 	store := NewBillingAPIKeyStore(fake)
-	err := store.Delete(context.Background(), uuid.New(), uuid.New())
+	err := store.Delete(context.Background(), uuid.New(), keyID)
 	if !errors.Is(err, ErrAPIKeyNotFound) {
 		t.Fatalf("Delete: want ErrAPIKeyNotFound, got %v", err)
 	}
 }
 
 func TestBillingAPIKeyStore_DeleteOtherErrorsBubbleUp(t *testing.T) {
+	keyID := uuid.New()
 	fake := &fakeBillingClient{
+		listResp:  listWith(keyID),
 		revokeErr: connect.NewError(connect.CodeInternal, errors.New("db down")),
 	}
 	store := NewBillingAPIKeyStore(fake)
-	err := store.Delete(context.Background(), uuid.New(), uuid.New())
+	err := store.Delete(context.Background(), uuid.New(), keyID)
 	if err == nil {
 		t.Fatal("Delete: expected non-nil error for internal failure")
 	}

@@ -369,10 +369,7 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
     );
 
     // ---- HTTP client shared across all 4 tasks ----
-    let http = reqwest::Client::builder()
-        .user_agent(format!("iogridd/{}", env!("CARGO_PKG_VERSION")))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
+    let http = crate::coordinator_http(config);
 
     // ---- Shared shutdown signal ----
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);

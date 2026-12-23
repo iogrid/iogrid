@@ -10,6 +10,9 @@ set -euo pipefail
 NS=${NAMESPACE:-iogrid}
 KUBECTL="kubectl -n $NS"
 
+# IOGRID_SERVICE_TOKEN in manifests/services: what in-cluster callers send.
+SERVICE_AUTH='Authorization: Bearer e2e-service-token-not-a-real-secret'
+
 # When this flow began. --since-time counts whole seconds, so let the second
 # of the previous flow's last log line pass first.
 sleep 1

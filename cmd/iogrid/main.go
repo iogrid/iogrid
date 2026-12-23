@@ -455,7 +455,12 @@ func cmdVPNStatus(args []string) {
 		return
 	}
 	c := &http.Client{Timeout: 5 * time.Second}
-	resp, err := c.Get(creds.Coordinator + "/v1/vpn/sessions/" + state.SessionID)
+	req, err := http.NewRequest(http.MethodGet, creds.Coordinator+"/v1/vpn/sessions/"+state.SessionID, nil)
+	if err != nil {
+		die("status: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+creds.APIKey)
+	resp, err := c.Do(req)
 	if err != nil {
 		fmt.Printf("status: local view only (coordinator unreachable: %v)\n", err)
 		printLocalStatus(state)

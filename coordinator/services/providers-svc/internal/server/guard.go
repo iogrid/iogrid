@@ -1,0 +1,94 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+)
+
+var capabilitiesRe = regexp.MustCompile(`^/api/v1/providers/([^/]+)/capabilities$`)
+
+// MountGuarded is Mount with access control in front; main uses only this one.
+//
+//   - Pairing is open to anybody who has a pairing token.
+//   - A daemon's own two calls (capability report, heartbeat stream) need that
+//     provider's credential.
+//   - Everything else is for coordinator services and needs the service token.
+//     That includes every route added later.
+func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
+	keys := storedKeys(deps.Store)
+	guard := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path := r.URL.Path
+			own := capabilitiesRe.FindStringSubmatch(path)
+			switch {
+			case r.URL.RawPath != "":
+				// chi routes on RawPath, the rules below read Path.
+				svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "bad path")
+				return
+			case path == "/api/v1/providers/pair":
+			case own != nil || path == providersv1connect.SchedulingServiceStreamHeartbeatsProcedure:
+				id, ok := providerauth.Authenticate(w, r, keys)
+				if !ok {
+					return
+				}
+				if own != nil && own[1] != id {
+					svcauth.Error(w, http.StatusForbidden, "permission_denied", "not your provider")
+					return
+				}
+				r = r.WithContext(providerauth.WithProvider(r.Context(), id))
+			case !svcauth.Allowed(r, serviceToken):
+				svcauth.Refuse(w, serviceToken)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	return func(r chi.Router) {
+		r.Group(func(r chi.Router) {
+			r.Use(guard)
+			Mount(deps)(r)
+			// The other services check provider credentials with this key.
+			r.Get("/internal/v1/providers/{id}/public-key", func(w http.ResponseWriter, r *http.Request) {
+				key, err := keys(r.Context(), chi.URLParam(r, "id"))
+				if errors.Is(err, providerauth.ErrInvalid) {
+					svcauth.Error(w, http.StatusNotFound, "not_found", "no such active provider")
+					return
+				}
+				if err != nil {
+					svcauth.Error(w, http.StatusInternalServerError, "internal", "lookup failed")
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: key})
+			})
+		})
+	}
+}
+
+// storedKeys reads the key a daemon was paired with. A suspended or
+// deactivated provider has none.
+func storedKeys(st store.Store) providerauth.KeyFunc {
+	return func(ctx context.Context, id string) ([]byte, error) {
+		p, err := st.GetProvider(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, providerauth.ErrInvalid
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(p.PublicKey) == 0 || p.Status == store.StatusSuspended || p.Status == store.StatusDeactivated {
+			return nil, providerauth.ErrInvalid
+		}
+		return p.PublicKey, nil
+	}
+}

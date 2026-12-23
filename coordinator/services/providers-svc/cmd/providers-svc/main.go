@@ -34,6 +34,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 const (
@@ -158,12 +159,12 @@ func main() {
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
-		Mount: server.Mount(server.Deps{
+		Mount: server.MountGuarded(server.Deps{
 			Store: st,
 			CA:    internalCA,
 			GeoIP: geoLookuper,
 			Log:   logger,
-		}),
+		}, svcauth.FromEnv(logger)),
 		LongLivedStreams: true,
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))

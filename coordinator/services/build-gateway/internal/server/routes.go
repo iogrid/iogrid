@@ -37,6 +37,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 // Deps bundles the runtime dependencies the handlers need. Pre-wired
@@ -479,19 +480,18 @@ func (h *handlers) listXcodeVersions(w http.ResponseWriter, _ *http.Request) {
 
 // --- dispatch token guard ---------------------------------------------------
 
-// dispatchTokenMiddleware gates internal endpoints. Provider daemons /
-// workloads-svc reach these with the dispatch token configured at deploy
-// time (BUILD_GATEWAY_DISPATCH_TOKEN). If the gateway is started without a
-// token set, internal endpoints are exposed without auth — this is intended
-// only for local dev / unit tests.
+// dispatchTokenMiddleware gates internal endpoints. workloads-svc reaches
+// these with the dispatch token configured at deploy time
+// (BUILD_GATEWAY_DISPATCH_TOKEN). A final status posted here leads to a
+// payout, so a gateway without a token refuses every such call.
 func (h *handlers) dispatchTokenMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.deps.DispatchToken == "" {
-			next.ServeHTTP(w, r)
+			writeError(w, http.StatusServiceUnavailable, "no_dispatch_token",
+				"BUILD_GATEWAY_DISPATCH_TOKEN is not configured")
 			return
 		}
-		got := r.Header.Get("X-Iogrid-Dispatch-Token")
-		if got == "" || got != h.deps.DispatchToken {
+		if !svcauth.Equal(r.Header.Get("X-Iogrid-Dispatch-Token"), h.deps.DispatchToken) {
 			writeError(w, http.StatusUnauthorized, "bad_dispatch_token",
 				"missing or invalid X-Iogrid-Dispatch-Token")
 			return

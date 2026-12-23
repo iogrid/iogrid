@@ -1,0 +1,234 @@
+// Package providerauth verifies the credential a provider daemon sends.
+//
+// Pairing gives a daemon a provider id, and providers-svc stores the daemon's
+// ECDSA public key next to it; the private key never leaves the host. The
+// daemon proves who it is with a token that only this key can produce:
+//
+//	Authorization: Bearer iogridp1.<provider id>.<hex of the ASN.1 signature>
+//
+// where the signature is ECDSA over SHA-256 of
+// "iogrid-provider-token:v1:<provider id>". The daemon side is
+// daemon/crates/transport/src/identity.rs (provider_token).
+//
+// The token does not expire, like a customer's API key. It stops working when
+// the provider is suspended or deactivated, and when the host is paired again
+// with a new key.
+package providerauth
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+)
+
+const prefix = "iogridp1."
+
+// ErrInvalid means the credential is missing, malformed or wrong, or names a
+// provider that may not connect. Callers learn nothing more than that.
+var ErrInvalid = errors.New("providerauth: invalid provider credential")
+
+var idRe = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// KeyFunc returns the public key (SubjectPublicKeyInfo, DER) stored for a
+// provider. It returns ErrInvalid when the provider is unknown or may not
+// connect, and any other error when the key could not be looked up.
+type KeyFunc func(ctx context.Context, providerID string) ([]byte, error)
+
+func digest(providerID string) []byte {
+	d := sha256.Sum256([]byte("iogrid-provider-token:v1:" + providerID))
+	return d[:]
+}
+
+// Token produces the credential for a provider. Daemons do this in Rust; it is
+// here for tests.
+func Token(providerID string, key *ecdsa.PrivateKey) (string, error) {
+	sig, err := ecdsa.SignASN1(rand.Reader, key, digest(providerID))
+	if err != nil {
+		return "", err
+	}
+	return prefix + providerID + "." + hex.EncodeToString(sig), nil
+}
+
+// Verify checks a token and returns the id of the provider it belongs to.
+func Verify(ctx context.Context, token string, keys KeyFunc) (string, error) {
+	rest, ok := strings.CutPrefix(token, prefix)
+	if !ok {
+		return "", ErrInvalid
+	}
+	id, sigHex, ok := strings.Cut(rest, ".")
+	if !ok || !idRe.MatchString(id) {
+		return "", ErrInvalid
+	}
+	sig, err := hex.DecodeString(sigHex)
+	if err != nil {
+		return "", ErrInvalid
+	}
+	der, err := keys(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	pub, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return "", ErrInvalid
+	}
+	ec, ok := pub.(*ecdsa.PublicKey)
+	if !ok || !ecdsa.VerifyASN1(ec, digest(id), sig) {
+		return "", ErrInvalid
+	}
+	return id, nil
+}
+
+// Authenticate returns the provider that sent the request. If the credential
+// is not valid it answers the request itself (401, or 503 when the key could
+// not be looked up, so that the daemon tries again) and returns false.
+func Authenticate(w http.ResponseWriter, r *http.Request, keys KeyFunc) (string, bool) {
+	id, err := Verify(r.Context(), svcauth.Bearer(r.Header), keys)
+	switch {
+	case err == nil:
+		return id, true
+	case errors.Is(err, ErrInvalid):
+		svcauth.Error(w, http.StatusUnauthorized, "unauthenticated",
+			"a valid provider credential is required; upgrade iogridd and pair this host")
+	default:
+		svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "provider credential could not be checked")
+	}
+	return "", false
+}
+
+type ctxKey struct{}
+
+// WithProvider records the authenticated provider on the context.
+func WithProvider(ctx context.Context, providerID string) context.Context {
+	return context.WithValue(ctx, ctxKey{}, providerID)
+}
+
+// Provider returns the provider recorded by WithProvider.
+func Provider(ctx context.Context) (string, bool) {
+	id, ok := ctx.Value(ctxKey{}).(string)
+	return id, ok
+}
+
+const (
+	// keyTTL is how long RemoteKeys reuses a key without asking again, and so
+	// how long a suspended provider can go on.
+	keyTTL = time.Minute
+	// keyMaxAge is how long a key counts after providers-svc last confirmed it,
+	// while providers-svc cannot be reached. A build that ends during a restart
+	// of providers-svc can still be reported.
+	keyMaxAge = 15 * time.Minute
+	// keyRetry is how long RemoteKeys waits before it asks a providers-svc
+	// again that did not answer.
+	keyRetry = 10 * time.Second
+	// lookupTimeout must stay below the shortest limit of a caller, the 5 s of
+	// the daemon's VPN health report: a caller that gives up first is not
+	// served the last known key.
+	lookupTimeout = 2 * time.Second
+)
+
+// errOutage marks a lookup that providers-svc did not decide: it could not be
+// reached or answered with a 5xx.
+var errOutage = errors.New("providerauth: providers-svc is not available")
+
+// RemoteKeys looks keys up at providers-svc, for the services that do not own
+// the providers table.
+func RemoteKeys(providersURL, serviceToken string) KeyFunc {
+	return remoteKeys(providersURL, serviceToken, time.Now)
+}
+
+func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc {
+	type entry struct {
+		key       []byte
+		confirmed time.Time // when providers-svc last returned it
+		askAgain  time.Time
+	}
+	var (
+		mu     sync.Mutex
+		cache  = map[string]entry{}
+		client = &http.Client{Timeout: lookupTimeout, Transport: svcauth.Transport(serviceToken, nil)}
+	)
+	return func(ctx context.Context, id string) ([]byte, error) {
+		mu.Lock()
+		e, known := cache[id]
+		mu.Unlock()
+		if known && now().Before(e.askAgain) {
+			return e.key, nil
+		}
+		key, err := lookUp(ctx, client, providersURL, id)
+		mu.Lock()
+		defer mu.Unlock()
+		e, known = cache[id] // another request may have got a 404 meanwhile
+		switch t := now(); {
+		case err == nil:
+			cache[id] = entry{key: key, confirmed: t, askAgain: t.Add(keyTTL)}
+		case errors.Is(err, ErrInvalid):
+			delete(cache, id)
+		case errors.Is(err, errOutage) && known && t.Before(e.confirmed.Add(keyMaxAge)):
+			e.askAgain = t.Add(keyRetry)
+			cache[id] = e
+			return e.key, nil
+		}
+		return key, err
+	}
+}
+
+// lookUp asks providers-svc for the key of one provider.
+func lookUp(ctx context.Context, client *http.Client, providersURL, id string) ([]byte, error) {
+	if providersURL == "" {
+		return nil, errors.New("providerauth: PROVIDERS_SVC_URL is not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+id+"/public-key", nil)
+	if err != nil {
+		return nil, err
+	}
+	outage := func(err error) ([]byte, error) {
+		if ctx.Err() != nil {
+			// Our caller hung up, which says nothing about providers-svc. A
+			// suspended provider must not live on by doing that.
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%w: %v", errOutage, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return outage(err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, ErrInvalid
+	case resp.StatusCode >= 500:
+		return outage(errors.New("it answered " + resp.Status))
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("providerauth: key lookup answered %s", resp.Status)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if err != nil {
+		return outage(err)
+	}
+	var body PublicKey
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+	return body.PublicKey, nil
+}
+
+// PublicKey is what providers-svc answers on
+// GET /internal/v1/providers/{id}/public-key.
+type PublicKey struct {
+	PublicKey []byte `json:"public_key"`
+}
