@@ -11,7 +11,8 @@
 #   4. The daemon shows up in ListProviders.
 #
 # We make the same three calls with a throwaway key, and check that the token
-# works only once.
+# works only once. IssuePairingToken and ListProviders need the service token;
+# PairDaemon is what a daemon calls from outside, with its pairing token only.
 
 FLOW_NAME=provider-onboard
 . "$(dirname "$0")/_lib.sh"
@@ -22,12 +23,21 @@ add_pf_pid "$PF"
 
 # rpc <method> <json> <output-file> — prints the HTTP status.
 rpc() {
-  curl -s -o "$3" -w '%{http_code}' \
+  local auth=(-H "$SERVICE_AUTH")
+  [ "$1" != PairDaemon ] || auth=()
+  curl -s -o "$3" -w '%{http_code}' ${auth[@]+"${auth[@]}"} \
     -X POST "http://127.0.0.1:18080/iogrid.providers.v1.ProviderRegistrationService/$1" \
     -H 'Content-Type: application/json' --data "$2"
 }
 
 OWNER_ID="00000000-0000-0000-0000-0000bbbbbbbb"
+
+for method in IssuePairingToken ListProviders; do
+  http_code=$(curl -s -o /dev/null -w '%{http_code}' \
+    -X POST "http://127.0.0.1:18080/iogrid.providers.v1.ProviderRegistrationService/$method" \
+    -H 'Content-Type: application/json' --data '{}')
+  assert_eq "$http_code" 401 "$method without the service token"
+done
 
 http_code=$(rpc IssuePairingToken "{\"owner_user_id\":{\"value\":\"$OWNER_ID\"}}" /tmp/pair-token.json)
 assert_eq "$http_code" 200 "IssuePairingToken status"

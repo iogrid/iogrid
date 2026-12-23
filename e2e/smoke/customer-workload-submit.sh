@@ -13,6 +13,7 @@
 #   - SubmitWorkload accepts a Docker workload and returns its id
 #   - GetWorkload reads the same workload back from Postgres
 #   - its status is what "no provider connected" must give
+#   - without the service token, nobody can list or cancel a workload
 
 FLOW_NAME=customer-workload-submit
 . "$(dirname "$0")/_lib.sh"
@@ -26,10 +27,17 @@ rpc() {
   local code
   code=$(curl -s -o "$3" -w '%{http_code}' \
     -X POST "http://127.0.0.1:18081/iogrid.workloads.v1.WorkloadSubmissionService/$1" \
-    -H 'Content-Type: application/json' --data "$2")
+    -H "$SERVICE_AUTH" -H 'Content-Type: application/json' --data "$2")
   flow_log "$1 code=$code body=$(head -c 320 "$3")"
   assert_eq "$code" 200 "$1 status"
 }
+
+for method in ListWorkloads CancelWorkload; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' \
+    -X POST "http://127.0.0.1:18081/iogrid.workloads.v1.WorkloadSubmissionService/$method" \
+    -H 'Content-Type: application/json' --data '{}')
+  assert_eq "$code" 401 "$method without the service token"
+done
 
 rpc SubmitWorkload '{
   "workload": {
