@@ -21,7 +21,7 @@ const PROVIDER_TOS = [
   },
   {
     h: "P2. What you're providing",
-    body: "Bandwidth measured in bytes, optionally with a daily cap. Default cap: 50 GB / month / device. You can change it from /provide/schedule at any time. We never bill you; you bill us.",
+    body: "Bandwidth measured in bytes, optionally with a daily cap. Default cap: 50 GB / month / device. You can change it from /provide/schedule at any time. Idle computing time as well: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, which are in preparation. These terms apply to such work from its first job on, trials included. We never bill you; you bill us.",
   },
   {
     h: "P3. What you're paid",

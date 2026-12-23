@@ -23,6 +23,10 @@ export default function AUPPage() {
         web, threat intelligence research, brand-protection scanning,
         travel-fare aggregation, and similar use cases.
       </p>
+      <p>
+        A job you send us may contain only source code, data and models that
+        you own or are licensed to use.
+      </p>
 
       <h2>What is forbidden</h2>
       <ul className="list-disc space-y-2 pl-6">
