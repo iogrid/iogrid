@@ -141,8 +141,8 @@ This procedure mints on **public devnet**, while `SOLANA_RPC_URL` in `billing-sv
 
 ```bash
 # Stop settlement-worker as in "Stopping settlement-worker" of
-# docs/runbooks/2026-05-24-solana-local-validator.md. A payout that was sent but
-# not recorded would be sent again, so go on only when that check is clean.
+# docs/runbooks/2026-05-24-solana-local-validator.md. Go on only when no payout
+# is open: the new chain could not tell the worker what became of it.
 
 # Set SOLANA_RPC_URL to https://api.devnet.solana.com in
 # infra/k8s/base/billing-svc/configmap.yaml, then apply it and read it back.
@@ -213,7 +213,7 @@ When the iogrid Foundation is ready for the TGE:
 
 1. Create the production mint under Token-2022 with the **Squads multisig** as both mint and freeze authority (NOT a single-sig keypair).
 2. Set `SQUADS_MULTISIG_PUBKEY` in `billing-svc-secrets` — the Go layer detects this and routes every write through the Squads vault (see `internal/solana/multisig.go`).
-3. Replace `SOLANA_RPC_URL` in `billing-svc-config` (the test-network endpoint) with a paid mainnet RPC (Helius / Triton / your own), apply and check it, and restart both as in Step 6 above: stop the worker and check its last payout, `billing-svc`, then the worker.
+3. Replace `SOLANA_RPC_URL` in `billing-svc-config` (the test-network endpoint) with a paid mainnet RPC (Helius / Triton / your own), apply and check it, and restart both as in Step 6 above: stop the worker, check that no payout is open, restart `billing-svc`, then start the worker.
 4. Set `BURN_VIA_INCINERATOR=false` so the daily burn uses a real `BurnChecked` instruction (cheaper, on-chain accounting is exact).
 5. Audit the mint authority + freeze authority addresses match the multisig's vault PDA before anyone sends real funds.
 

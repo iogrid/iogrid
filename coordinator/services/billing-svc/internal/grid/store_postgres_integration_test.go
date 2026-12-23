@@ -1,9 +1,10 @@
 //go:build integration
 
 // Postgres integration tests for the Track 5 grid_settlement store
-// methods: InsertSettlement, GetSettlementBySession, ListUnsettledByWallet,
-// MarkSettled, MarkAttemptFailed (+ idempotency via the session_id
-// UNIQUE constraint).
+// methods: InsertSettlement, GetSettlementBySession (+ idempotency via the
+// session_id UNIQUE constraint), and the worker's list / settle / release.
+// Whether a payout can happen twice is tested in
+// settlement_exactly_once_integration_test.go.
 //
 // The unit suite in session_meter_test.go + settlement_cron_test.go
 // covers the pure arithmetic and the cron orchestration against
@@ -42,7 +43,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blocto/solana-go-sdk/common"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -51,8 +51,9 @@ import (
 	// sql.DB handle.
 	_ "github.com/jackc/pgx/v5/stdlib"
 
-	shareddb "github.com/iogrid/iogrid/coordinator/shared/db"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/solana"
 	billingstore "github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
+	shareddb "github.com/iogrid/iogrid/coordinator/shared/db"
 )
 
 const defaultPostgresDSN = "postgres://postgres:postgres@localhost:55433/billing_svc_test?sslmode=disable"
@@ -92,6 +93,10 @@ func newPostgresFixture(t *testing.T) (*pgxpool.Pool, *PostgresStore, func()) {
 	wipeCtx, wipeCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer wipeCancel()
 	dropStmts := []string{
+		`DROP TABLE IF EXISTS grid_payout_legacy_check CASCADE`,
+		`DROP TABLE IF EXISTS grid_payout_attempt_row CASCADE`,
+		`DROP TABLE IF EXISTS grid_payout_attempt CASCADE`,
+		`DROP TABLE IF EXISTS grid_build_settlement CASCADE`,
 		`DROP TABLE IF EXISTS grid_devnet_faucet_log CASCADE`,
 		`DROP TABLE IF EXISTS grid_settlement CASCADE`,
 		`DROP TABLE IF EXISTS offramp_request CASCADE`,
@@ -124,6 +129,48 @@ func newPostgresFixture(t *testing.T) (*pgxpool.Pool, *PostgresStore, func()) {
 	store := NewPostgresStore(pool)
 	cleanup := func() { pool.Close() }
 	return pool, store, cleanup
+}
+
+// unpaidSessions lists what the worker would pay, as the worker does.
+func unpaidSessions(t *testing.T, store *PostgresStore) map[string]walletBatch {
+	t.Helper()
+	ctx := context.Background()
+	db, err := store.lockPayouts(ctx)
+	if err != nil {
+		t.Fatalf("lockPayouts: %v", err)
+	}
+	defer db.close()
+	if _, err := db.legacyRows(ctx); err != nil {
+		t.Fatalf("legacyRows: %v", err)
+	}
+	got, err := db.unpaid(ctx, sessionLedger, 100)
+	if err != nil {
+		t.Fatalf("unpaid: %v", err)
+	}
+	return got
+}
+
+// settledWith stamps rows directly, where a test needs settled rows and does
+// not care how they got there.
+func settledWith(t *testing.T, pool *pgxpool.Pool, table, sig string, ids ...uuid.UUID) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE `+table+` SET settled_at = now(), tx_signature = $1 WHERE id = ANY($2::uuid[])`, sig, ids); err != nil {
+		t.Fatalf("settle rows: %v", err)
+	}
+}
+
+// recordFor records a payout for one session row.
+func recordFor(t *testing.T, db *payoutSession, s *Settlement, sig string) *payoutAttempt {
+	t.Helper()
+	a, err := db.record(context.Background(), sessionLedger, []uuid.UUID{s.ID}, &solana.SignedPayout{
+		Signature: sig, Tx: []byte{1}, Recipient: s.ProviderWallet, Amount: s.ProviderShare,
+		LastValidBlockHeight: 150, GenesisHash: "g", AnchorSlot: 1, AnchorBlockHeight: 1,
+	})
+	if err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	return a
 }
 
 // newSettlement returns a Settlement seeded with deterministic non-zero
@@ -239,154 +286,108 @@ func TestPostgresInsertSettlement_SplitMathAtGBBoundary(t *testing.T) {
 	}
 }
 
-// TestPostgresListUnsettledByWallet_ReturnsInsertedSkipsSettled exercises
-// the worker's query path: a fresh row is visible; once MarkSettled stamps
-// settled_at, the subsequent list call must exclude it. Also verifies the
-// MinSettlementAtomic floor — dust rows below 1_000_000 atomic are filtered.
-func TestPostgresListUnsettledByWallet_ReturnsInsertedSkipsSettled(t *testing.T) {
-	_, store, cleanup := newPostgresFixture(t)
+// TestPostgresUnpaid_GroupsByWalletSkipsDustAndSettled exercises the worker's
+// query: rows are grouped by wallet, and dust below MinSettlementAtomic, rows
+// where a provider served itself (#818) and settled rows are left out.
+func TestPostgresUnpaid_GroupsByWalletSkipsDustAndSettled(t *testing.T) {
+	pool, store, cleanup := newPostgresFixture(t)
 	defer cleanup()
-	ctx := context.Background()
-
-	// Two rows for the same wallet, one for a different wallet, plus
-	// one dust row that must be filtered by the MinSettlementAtomic
-	// floor in ListUnsettledByWallet.
 	const wallet1 = "PrvWalletAlpha1111111111111111111111111111"
 	const wallet2 = "PrvWalletBeta22222222222222222222222222222"
+	unpaidSessions(t, store) // on an empty database, so no row waits for the one-time check
 
-	a := newSettlement(10_000_000, 10_000_000)
-	a.ProviderWallet = wallet1
-	b := newSettlement(2_000_000, 2_000_000)
-	b.ProviderWallet = wallet1
-	c := newSettlement(5_000_000, 5_000_000)
-	c.ProviderWallet = wallet2
-	dust := newSettlement(100, 100) // provider_share=85 < MinSettlementAtomic
-	dust.ProviderWallet = wallet1
-
-	for _, s := range []*Settlement{a, b, c, dust} {
-		if err := store.InsertSettlement(ctx, s); err != nil {
-			t.Fatalf("seed %s: %v", s.SessionID, err)
+	add := func(consumed uint64, wallet string) *Settlement {
+		s := newSettlement(consumed, consumed)
+		s.ProviderWallet = wallet
+		if err := store.InsertSettlement(context.Background(), s); err != nil {
+			t.Fatalf("seed: %v", err)
 		}
+		return s
 	}
+	a, b := add(10_000_000, wallet1), add(2_000_000, wallet1)
+	add(5_000_000, wallet2)
+	add(100, wallet1) // provider_share=85 < MinSettlementAtomic
+	add(5_000_000, a.CustomerWallet)
 
-	groups, err := store.ListUnsettledByWallet(ctx, 100)
-	if err != nil {
-		t.Fatalf("ListUnsettledByWallet: %v", err)
+	got := unpaidSessions(t, store)
+	if len(got) != 2 || len(got[wallet1].ids) != 2 || len(got[wallet2].ids) != 1 {
+		t.Fatalf("got %+v, want 2 rows for %s and 1 for %s", got, wallet1, wallet2)
 	}
-	if len(groups[wallet1]) != 2 {
-		t.Errorf("wallet1 group should have 2 rows (dust filtered), got %d", len(groups[wallet1]))
+	if want := a.ProviderShare + b.ProviderShare; got[wallet1].sum != want {
+		t.Errorf("sum = %d, want %d", got[wallet1].sum, want)
 	}
-	if len(groups[wallet2]) != 1 {
-		t.Errorf("wallet2 group should have 1 row, got %d", len(groups[wallet2]))
-	}
-	// The dust row must NOT appear in either group.
-	for w, rows := range groups {
-		for _, r := range rows {
-			if r.SessionID == dust.SessionID {
-				t.Errorf("dust row leaked into group %q", w)
-			}
-		}
-	}
-
-	// Settle the wallet1 batch and re-list — they should disappear.
-	ids := []uuid.UUID{a.ID, b.ID}
-	if err := store.MarkSettled(ctx, ids, "TxSigForWallet1Batch11111111111111111"); err != nil {
-		t.Fatalf("MarkSettled: %v", err)
-	}
-	groups2, err := store.ListUnsettledByWallet(ctx, 100)
-	if err != nil {
-		t.Fatalf("ListUnsettledByWallet after settle: %v", err)
-	}
-	if got := len(groups2[wallet1]); got != 0 {
-		t.Errorf("wallet1 group must be empty after settle, got %d rows", got)
-	}
-	if got := len(groups2[wallet2]); got != 1 {
-		t.Errorf("wallet2 group still expected 1 row, got %d", got)
+	settledWith(t, pool, "grid_settlement", "TxSigForWallet1", a.ID, b.ID)
+	if got = unpaidSessions(t, store); len(got) != 1 || len(got[wallet2].ids) != 1 {
+		t.Errorf("got %+v after wallet1 was settled, want only wallet2", got)
 	}
 }
 
-// TestPostgresMarkSettled_StampsTxSignatureAndSettledAt verifies the
-// columns that MarkSettled writes. The cron uses these to expose
-// audit-trail info to the providers UI ("Last paid on <date>, tx
-// <sig>") and to gate the next tick.
-func TestPostgresMarkSettled_StampsTxSignatureAndSettledAt(t *testing.T) {
+// TestPostgresSettle_StampsRowsOnce: settle writes the signature and the time
+// that the providers UI shows ("Last paid on <date>, tx <sig>"), never
+// overwrites a row that is settled already, and says so.
+func TestPostgresSettle_StampsRowsOnce(t *testing.T) {
 	pool, store, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	ctx := context.Background()
-
-	s := newSettlement(10_000_000, 10_000_000)
-	if err := store.InsertSettlement(ctx, s); err != nil {
-		t.Fatalf("InsertSettlement: %v", err)
+	s, byHand := newSettlement(10_000_000, 10_000_000), newSettlement(10_000_000, 10_000_000)
+	for _, row := range []*Settlement{s, byHand} {
+		if err := store.InsertSettlement(ctx, row); err != nil {
+			t.Fatalf("InsertSettlement: %v", err)
+		}
 	}
+	db, err := store.lockPayouts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.close()
 
 	const txSig = "Sig1111111111111111111111111111111111111111Z"
+	a := recordFor(t, db, s, txSig)
 	before := time.Now().UTC().Add(-1 * time.Second)
-	if err := store.MarkSettled(ctx, []uuid.UUID{s.ID}, txSig); err != nil {
-		t.Fatalf("MarkSettled: %v", err)
+	if n, err := db.settle(ctx, a); err != nil || n != 0 {
+		t.Fatalf("settle: %d, %v", n, err)
 	}
-	after := time.Now().UTC().Add(1 * time.Second)
-
-	// Read directly so we can assert on the raw timestamp window.
-	var (
-		gotSig    string
-		settledAt *time.Time
-	)
-	row := pool.QueryRow(ctx, `SELECT COALESCE(tx_signature,''), settled_at FROM grid_settlement WHERE id=$1`, s.ID)
-	if err := row.Scan(&gotSig, &settledAt); err != nil {
-		t.Fatalf("scan: %v", err)
+	if _, err := db.settle(ctx, a); err == nil {
+		t.Error("a closed payout was settled again")
 	}
-	if gotSig != txSig {
-		t.Errorf("tx_signature = %q, want %q", gotSig, txSig)
-	}
-	if settledAt == nil {
-		t.Fatal("settled_at must not be NULL after MarkSettled")
-	}
-	if settledAt.Before(before) || settledAt.After(after) {
-		t.Errorf("settled_at %v out of expected window [%v, %v]", *settledAt, before, after)
-	}
-
-	// And the public reader must surface the same view.
 	got, err := store.GetSettlementBySession(ctx, s.SessionID)
 	if err != nil {
 		t.Fatalf("GetSettlementBySession: %v", err)
 	}
-	if got.TxSignature != txSig {
-		t.Errorf("public reader tx_signature = %q, want %q", got.TxSignature, txSig)
+	if got.TxSignature != txSig || got.SettledAt == nil ||
+		got.SettledAt.Before(before) || got.SettledAt.After(time.Now().UTC().Add(time.Second)) {
+		t.Errorf("tx_signature=%q settled_at=%v, want %q and now", got.TxSignature, got.SettledAt, txSig)
 	}
-	if got.SettledAt == nil {
-		t.Fatal("public reader settled_at must not be NULL after MarkSettled")
+
+	const handSig = "HandSig111111111111111111111111111111111111Z"
+	a = recordFor(t, db, byHand, "LateSig111111111111111111111111111111111111Z")
+	settledWith(t, pool, "grid_settlement", handSig, byHand.ID)
+	if n, err := db.settle(ctx, a); err != nil || n != 1 {
+		t.Errorf("settle after a person did: %d, %v; want 1 row reported", n, err)
+	}
+	if got, err = store.GetSettlementBySession(ctx, byHand.SessionID); err != nil || got.TxSignature != handSig {
+		t.Errorf("tx_signature = %q, %v; want the first one, %q", got.TxSignature, err, handSig)
 	}
 }
 
-// TestPostgresMarkSettled_IdempotentOnSecondCall verifies the cron-safe
-// property of MarkSettled: the `AND settled_at IS NULL` predicate
-// preserves the FIRST tx_signature even if a later tick re-stamps the
-// same row with a different sig.
-func TestPostgresMarkSettled_IdempotentOnSecondCall(t *testing.T) {
+// The lock's connection must not lose a recorded payout when Postgres crashes,
+// even where the database is set to commit without waiting for the disk.
+func TestPostgresLockPayouts_CommitsDurably(t *testing.T) {
 	pool, store, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	ctx := context.Background()
-
-	s := newSettlement(10_000_000, 10_000_000)
-	if err := store.InsertSettlement(ctx, s); err != nil {
-		t.Fatalf("InsertSettlement: %v", err)
+	if _, err := pool.Exec(ctx, `ALTER ROLE CURRENT_USER SET synchronous_commit = off`); err != nil {
+		t.Fatal(err)
 	}
-
-	const firstSig = "FirstSig1111111111111111111111111111111111Z"
-	const secondSig = "SecondSig222222222222222222222222222222222Z"
-	if err := store.MarkSettled(ctx, []uuid.UUID{s.ID}, firstSig); err != nil {
-		t.Fatalf("MarkSettled #1: %v", err)
+	defer pool.Exec(ctx, `ALTER ROLE CURRENT_USER RESET synchronous_commit`) //nolint:errcheck
+	db, err := store.lockPayouts(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := store.MarkSettled(ctx, []uuid.UUID{s.ID}, secondSig); err != nil {
-		t.Fatalf("MarkSettled #2: %v", err)
-	}
-
-	var gotSig string
-	if err := pool.QueryRow(ctx, `SELECT tx_signature FROM grid_settlement WHERE id=$1`, s.ID).Scan(&gotSig); err != nil {
-		t.Fatalf("scan: %v", err)
-	}
-	if gotSig != firstSig {
-		t.Errorf("tx_signature must remain %q after re-settle, got %q", firstSig, gotSig)
+	defer db.close()
+	var got string
+	if err := db.conn.QueryRow(ctx, `SHOW synchronous_commit`).Scan(&got); err != nil || got != "on" {
+		t.Fatalf("synchronous_commit = %q, %v; want on", got, err)
 	}
 }
 
@@ -494,37 +495,36 @@ func TestPostgresInsertSettlement_RejectsNegativeShares(t *testing.T) {
 	}
 }
 
-// TestPostgresMarkAttemptFailed_BumpsCounterAndStampsError verifies the
-// failure-bookkeeping path the cron uses after a failed Solana submit.
-func TestPostgresMarkAttemptFailed_BumpsCounterAndStampsError(t *testing.T) {
+// TestPostgresFailures_BumpCounterAndStampError verifies the bookkeeping of a
+// payout that could not be signed, and of one that did not land.
+func TestPostgresFailures_BumpCounterAndStampError(t *testing.T) {
 	_, store, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	ctx := context.Background()
-
 	s := newSettlement(10_000_000, 10_000_000)
 	if err := store.InsertSettlement(ctx, s); err != nil {
 		t.Fatalf("InsertSettlement: %v", err)
 	}
-
-	if err := store.MarkAttemptFailed(ctx, []uuid.UUID{s.ID}, "rpc node unreachable"); err != nil {
-		t.Fatalf("MarkAttemptFailed #1: %v", err)
+	db, err := store.lockPayouts(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := store.MarkAttemptFailed(ctx, []uuid.UUID{s.ID}, "tx simulation failed"); err != nil {
-		t.Fatalf("MarkAttemptFailed #2: %v", err)
+	defer db.close()
+	if err := db.noteFailure(ctx, sessionLedger, []uuid.UUID{s.ID}, "rpc node unreachable"); err != nil {
+		t.Fatalf("noteFailure: %v", err)
 	}
-
+	a := recordFor(t, db, s, "sig")
+	a.why = "never landed"
+	if err := db.release(ctx, a, "expired"); err != nil {
+		t.Fatalf("release: %v", err)
+	}
 	got, err := store.GetSettlementBySession(ctx, s.SessionID)
 	if err != nil {
 		t.Fatalf("GetSettlementBySession: %v", err)
 	}
-	if got.SettleAttempts != 2 {
-		t.Errorf("settle_attempts = %d, want 2", got.SettleAttempts)
-	}
-	if got.LastError != "tx simulation failed" {
-		t.Errorf("last_error = %q, want %q", got.LastError, "tx simulation failed")
-	}
-	if got.SettledAt != nil {
-		t.Error("settled_at must remain NULL after MarkAttemptFailed")
+	if got.SettleAttempts != 2 || got.LastError != "never landed" || got.SettledAt != nil {
+		t.Errorf("settle_attempts=%d last_error=%q settled_at=%v, want 2, the last error, NULL",
+			got.SettleAttempts, got.LastError, got.SettledAt)
 	}
 }
 
@@ -559,6 +559,7 @@ func TestPostgresInsertSettlement_HandlesNullableProviderWallet(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
+	unpaidSessions(t, store) // before the row, so it does not wait for the one-time check
 	s := newSettlement(10_000_000, 10_000_000)
 	s.ProviderWallet = "" // empty → must land as NULL in Postgres
 	if err := store.InsertSettlement(ctx, s); err != nil {
@@ -577,16 +578,8 @@ func TestPostgresInsertSettlement_HandlesNullableProviderWallet(t *testing.T) {
 	// And the row must NOT appear in the worker's batch — the
 	// `provider_wallet IS NOT NULL` predicate excludes it until the
 	// late-bind path stamps a real wallet.
-	groups, err := store.ListUnsettledByWallet(ctx, 100)
-	if err != nil {
-		t.Fatalf("ListUnsettledByWallet: %v", err)
-	}
-	for w, rows := range groups {
-		for _, r := range rows {
-			if r.SessionID == s.SessionID {
-				t.Errorf("row with NULL provider_wallet leaked into batch group %q", w)
-			}
-		}
+	if got := unpaidSessions(t, store); len(got) != 0 {
+		t.Errorf("row with NULL provider_wallet leaked into the batches: %+v", got)
 	}
 
 	// Public reader still returns the row (audit path), with empty wallet.
@@ -648,18 +641,14 @@ func TestSumProviderEarnings_FoldsSettledOnChainGrid(t *testing.T) {
 		}
 	}
 	// Mark both settled (stamps settled_at) — only settled rows count.
-	if err := gridStore.MarkBuildSettled(ctx, []uuid.UUID{b1.ID, b2.ID}, "TestTxSigBase58XXXXXXXXXXXXXXXXXXXXXXXXXXXXX"); err != nil {
-		t.Fatalf("MarkBuildSettled: %v", err)
-	}
+	settledWith(t, pool, "grid_build_settlement", "TestTxSigBase58XXXXXXXXXXXXXXXXXXXXXXXXXXXXX", b1.ID, b2.ID)
 
 	// A DIFFERENT provider's settled build must NOT leak into our totals.
 	other := newBuildSettlement(5_000_000_000, 5_000_000_000)
 	if err := gridStore.InsertBuildSettlement(ctx, other); err != nil {
 		t.Fatalf("InsertBuildSettlement(other): %v", err)
 	}
-	if err := gridStore.MarkBuildSettled(ctx, []uuid.UUID{other.ID}, "OtherSigXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"); err != nil {
-		t.Fatalf("MarkBuildSettled(other): %v", err)
-	}
+	settledWith(t, pool, "grid_build_settlement", "OtherSigXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", other.ID)
 
 	// SumProviderEarnings lives in the store package; it shares this pool.
 	bs := billingstore.New(pool)
@@ -724,132 +713,5 @@ func TestSumProviderEarnings_OnlyCountsSettled(t *testing.T) {
 	}
 	if tot.LifetimeMicros != 0 {
 		t.Errorf("LifetimeMicros = %d, want 0", tot.LifetimeMicros)
-	}
-}
-
-// TestPostgresRunOnce_PaysOnlyWhileChainIsVerified runs the real cron against
-// the real tables (#820): a skipped tick leaves the row unsettled, and the
-// first tick after the chain check passes again pays it exactly once.
-func TestPostgresRunOnce_PaysOnlyWhileChainIsVerified(t *testing.T) {
-	_, store, cleanup := newPostgresFixture(t)
-	defer cleanup()
-	ctx := context.Background()
-
-	s := newSettlement(10_000_000, 10_000_000)
-	s.ProviderWallet = "3TuRAZPs7YUpcigdjoZsyQ7f7iLf6ZGbjcpsMfwhxbmT"
-	if err := store.InsertSettlement(ctx, s); err != nil {
-		t.Fatalf("InsertSettlement: %v", err)
-	}
-
-	var chainErr error
-	sol := &stubTransferer{balance: 1_000_000_000}
-	cron := &SettlementCron{
-		Store:       store,
-		Solana:      sol,
-		VerifyChain: func(context.Context) error { return chainErr },
-	}
-
-	chainErr = errors.New("billing-svc reads another chain")
-	if err := cron.RunOnce(ctx); !errors.Is(err, chainErr) {
-		t.Fatalf("mismatch tick: got %v, want %v", err, chainErr)
-	}
-	got, err := store.GetSettlementBySession(ctx, s.SessionID)
-	if err != nil {
-		t.Fatalf("GetSettlementBySession: %v", err)
-	}
-	if got.SettledAt != nil || len(sol.calls) != 0 {
-		t.Fatalf("mismatch tick paid out: settled_at=%v transfers=%+v", got.SettledAt, sol.calls)
-	}
-
-	chainErr = nil
-	for i := 0; i < 2; i++ {
-		if err := cron.RunOnce(ctx); err != nil {
-			t.Fatalf("verified tick: %v", err)
-		}
-	}
-	if len(sol.calls) != 1 || sol.calls[0].amount != s.ProviderShare {
-		t.Fatalf("want one transfer of %d, got %+v", s.ProviderShare, sol.calls)
-	}
-}
-
-// TestPostgresRunOnce_StoppedMidTransferPaysOnce stops the worker while a
-// transfer is in flight and starts it again: the payout that was sent is not
-// sent twice, and the one that had not started is paid after the restart.
-func TestPostgresRunOnce_StoppedMidTransferPaysOnce(t *testing.T) {
-	_, store, cleanup := newPostgresFixture(t)
-	defer cleanup()
-
-	session := newSettlement(10_000_000, 10_000_000)
-	session.ProviderWallet = "3TuRAZPs7YUpcigdjoZsyQ7f7iLf6ZGbjcpsMfwhxbmT"
-	if err := store.InsertSettlement(context.Background(), session); err != nil {
-		t.Fatalf("InsertSettlement: %v", err)
-	}
-	share, iogridShare := ComputeShares(20_000_000)
-	build := &BuildSettlement{
-		ID: uuid.New(), BuildID: uuid.New(), AttemptID: uuid.New(),
-		CustomerWallet: session.CustomerWallet,
-		ProviderWallet: "5iaigRahctvgthUhUG5gaJTjfQXn9NQW7juAzWDQbE3Y",
-		EscrowedAtomic: 20_000_000, ConsumedAtomic: 20_000_000,
-		ProviderShare: share, IogridShare: iogridShare,
-	}
-	if err := store.InsertBuildSettlement(context.Background(), build); err != nil {
-		t.Fatalf("InsertBuildSettlement: %v", err)
-	}
-
-	verified := func(context.Context) error { return nil }
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	sol := &stoppingTransferer{stubTransferer: stubTransferer{balance: 1_000_000_000}, stop: stop}
-	if err := (&SettlementCron{Store: store, Solana: sol, VerifyChain: verified}).RunOnce(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("stopped tick: got %v, want %v", err, context.Canceled)
-	}
-	restarted := &SettlementCron{Store: store, Solana: sol, VerifyChain: verified}
-	if err := restarted.RunOnce(context.Background()); err != nil {
-		t.Fatalf("tick after the restart: %v", err)
-	}
-	want := []transferCall{
-		{dest: session.ProviderWallet, amount: session.ProviderShare},
-		{dest: build.ProviderWallet, amount: build.ProviderShare},
-	}
-	if len(sol.calls) != 2 || sol.calls[0] != want[0] || sol.calls[1] != want[1] {
-		t.Fatalf("transfers = %+v, want each payout once: %+v", sol.calls, want)
-	}
-}
-
-// slowTransferer keeps a payout in flight long enough for a second tick to
-// read the same rows.
-type slowTransferer struct{ stubTransferer }
-
-func (s *slowTransferer) TransferGRID(ctx context.Context, dest common.PublicKey, amount uint64) (string, error) {
-	time.Sleep(300 * time.Millisecond)
-	return s.stubTransferer.TransferGRID(ctx, dest, amount)
-}
-
-// The timer and /admin/settle-now may fire at the same moment.
-func TestPostgresRunOnce_ConcurrentTicksPayOnce(t *testing.T) {
-	_, store, cleanup := newPostgresFixture(t)
-	defer cleanup()
-
-	s := newSettlement(10_000_000, 10_000_000)
-	s.ProviderWallet = "3TuRAZPs7YUpcigdjoZsyQ7f7iLf6ZGbjcpsMfwhxbmT"
-	if err := store.InsertSettlement(context.Background(), s); err != nil {
-		t.Fatalf("InsertSettlement: %v", err)
-	}
-	sol := &slowTransferer{stubTransferer{balance: 1_000_000_000}}
-	cron := &SettlementCron{
-		Store: store, Solana: sol,
-		VerifyChain: func(context.Context) error { return nil },
-	}
-	errs := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		go func() { errs <- cron.RunOnce(context.Background()) }()
-	}
-	for i := 0; i < 2; i++ {
-		if err := <-errs; err != nil {
-			t.Errorf("RunOnce: %v", err)
-		}
-	}
-	if len(sol.calls) != 1 {
-		t.Fatalf("want one transfer for one row, got %+v", sol.calls)
 	}
 }

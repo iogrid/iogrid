@@ -9,7 +9,7 @@ $GRID is an SPL **Token-2022** mint with **9 decimals** (never 6). The mainnet m
 | Subsystem | Status | File |
 |-----------|--------|------|
 | $GRID session-settlement meter (`/v1/grid/session-end`, `/v1/grid/balance`) | Wired | `internal/grid/session_meter.go`, `internal/server/grid_handlers.go` |
-| $GRID settlement-worker cron (batched SPL `TransferChecked` per provider wallet) | Wired (PENDING rows until mint deployed) | `internal/grid/settlement_cron.go` |
+| $GRID settlement-worker cron (batched SPL `TransferChecked` per provider wallet; records each signed payout before it sends it, so no crash or lost answer pays a row twice) | Wired (PENDING rows until mint deployed) | `internal/grid/settlement_cron.go`, `internal/grid/payout_store.go`, `internal/solana/payout.go` |
 | Stripe Checkout (customer subscriptions / top-up) | Production-ready | `internal/stripeapi/stripe.go` |
 | Stripe Customer Portal | Production-ready | `internal/stripeapi/stripe.go` |
 | Stripe webhook router (`checkout.session.completed`, `customer.subscription.*`, `invoice.payment_*`) | Production-ready | `internal/stripeapi/stripe.go` |
@@ -102,8 +102,10 @@ $GRID is an SPL **Token-2022** mint with **9 decimals** (never 6). The mainnet m
 # Unit tests (fast, no network)
 go test ./...
 
-# Integration tests (httptest-faked Stripe + Jupiter; tagged)
-go test -tags integration ./...
+# Integration tests (httptest-faked Stripe + Jupiter; tagged). The ones in
+# internal/grid, internal/store and internal/server wipe the Postgres 16 that
+# DATABASE_URL points at and are skipped without one; -p 1 because they share it.
+DATABASE_URL=postgres://… go test -tags integration -p 1 ./...
 ```
 
 The Stripe handler unit tests use a `fakeBackend` implementing the `Backend` interface (no Stripe API calls). The Jupiter swap-decision tests use `httptest` to serve canned `/quote` responses. The PDF generator tests assert the resulting bytes carry the `%PDF-` magic header.

@@ -21,9 +21,10 @@
 // Lifecycle: starts a chi router on $LISTEN_ADDR (default :8080) exposing
 // /healthz + /readyz + /metrics; the actual settlement loop runs in a
 // background goroutine. SIGINT/SIGTERM trigger graceful shutdown: the process
-// exits only after the payout in flight, if any, is confirmed and recorded.
-// That can take grid.DrainTimeout, so the pod's terminationGracePeriodSeconds
-// must be longer.
+// waits for the outcome of the payouts in flight, if any. That can take
+// grid.DrainTimeout, so the pod's terminationGracePeriodSeconds must be longer.
+// A worker killed earlier pays nothing twice: its payouts are on record, and the
+// next start looks them up first.
 package main
 
 import (
@@ -80,9 +81,9 @@ func main() {
 	}
 	defer pool.Close()
 
-	// We don't run migrations here — billing-svc owns the schema. We
-	// trust it to have applied 0006_grid_settlement.sql before the worker
-	// boots (same release cycle).
+	// We don't run migrations here — billing-svc owns the schema. Until it
+	// has applied 0009_grid_payout_attempt.sql (same release cycle), every
+	// tick fails before it pays anything.
 	gridStore := grid.NewPostgresStore(pool)
 	billingStore := store.New(pool)
 
@@ -172,7 +173,7 @@ func main() {
 
 // runUntilStopped runs the settlement loop and the HTTP server until ctx is
 // canceled. It returns only after both are idle, because the process exits then
-// and a payout cut off between sending and recording is sent again later.
+// and a payout cut off in flight stays open until the next start.
 func runUntilStopped(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -198,7 +199,7 @@ func runUntilStopped(
 	}()
 
 	<-ctx.Done()
-	logger.Info("shutdown signal received; finishing the payout in flight, if any")
+	logger.Info("shutdown signal received; waiting for the payouts in flight, if any")
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), grid.DrainTimeout)
 	defer shutCancel()
 	_ = srv.Shutdown(shutCtx)

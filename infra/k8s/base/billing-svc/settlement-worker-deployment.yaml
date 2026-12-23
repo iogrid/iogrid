@@ -29,9 +29,8 @@ spec:
   # the worker keeps running. See
   # docs/runbooks/2026-05-24-solana-local-validator.md.
   #
-  # Never more than 1 — the cron is a critical-section workload (idempotency
-  # comes from MarkSettled's WHERE settled_at IS NULL clause, but two
-  # workers double-submitting transfers would waste fees + spam the chain).
+  # Never more than 1. A second worker pays nothing twice: a Postgres advisory
+  # lock lets one of them work at a time. It only raises an alert on every tick.
   replicas: 0
   revisionHistoryLimit: 3
   strategy:
@@ -52,9 +51,10 @@ spec:
         # Hand-bump the timestamp here when you intend to roll the pod.
         kubectl.kubernetes.io/restartedAt: "2026-06-02T00:00:00Z"
     spec:
-      # A stopped worker first finishes the payout in flight. Killed before that,
-      # it would send the same payout again after the restart. Must be longer than
-      # grid.DrainTimeout (195 s); the default is 30 s.
+      # A stopped worker first waits for the outcome of the payouts in flight.
+      # Killed before that, it pays nothing twice, but they stay open until the
+      # next start. Must be longer than grid.DrainTimeout (210 s); the default is
+      # 30 s.
       terminationGracePeriodSeconds: 240
       serviceAccountName: billing-svc
       automountServiceAccountToken: true

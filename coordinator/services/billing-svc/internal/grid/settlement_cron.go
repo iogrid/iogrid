@@ -9,13 +9,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blocto/solana-go-sdk/common"
 	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/solana"
 )
 
 // SettlementCron is the long-running tick loop used by the
 // settlement-worker binary. It selects unsettled rows GROUPed by
-// provider_wallet and submits one SPL TransferChecked per (wallet, tick).
+// provider_wallet and submits one SPL TransferChecked per (ledger, wallet,
+// tick).
 //
 // Refs iogrid/iogrid#598.
 //
@@ -24,18 +26,25 @@ import (
 //   - Defaults to a 5-minute tick (LOCKED MODEL).
 //   - VerifyChain runs first, on every tick: nothing is paid out unless
 //     billing-svc still reads the chain + mint this worker pays on (#820).
-//   - Pre-flight: query treasury $GRID balance; abort the tick if it's
-//     below the total to be paid out (manual top-up required).
 //   - Per wallet: sum provider_share atomic units, submit a single
 //     TransferChecked, then mark all rows settled with that signature.
 //   - On 3 consecutive failed ticks: emit a stuck alert via the
 //     Alerter callback (prometheus + chepherd hook).
-//   - Stopping (ctx canceled) never interrupts a payout: the current one is
-//     still confirmed and recorded, and no new one is started. A transfer that
-//     was sent but not recorded would be sent again after the restart.
+//
+// No row is paid twice, wherever the worker is killed and whatever the network
+// loses (#820):
+//
+//   - One worker at a time: a tick holds a Postgres advisory lock, and
+//     everything it records goes through the connection that holds it.
+//   - A payout is signed, then recorded with the rows it covers, then sent.
+//     Those rows cannot enter another payout while it is open or settled.
+//   - Only the recorded transaction is ever sent again. The rows are free for a
+//     new one only after the chain proved that the old one failed or can no
+//     longer land. If it cannot prove that, the rows wait for a person.
+//   - Every tick starts with the payouts that are still open.
 type SettlementCron struct {
 	Store      *PostgresStore
-	Solana     SolanaTransferer
+	Solana     PayoutChain
 	Metrics    SettlementMetrics
 	Logger     *slog.Logger
 	Tick       time.Duration
@@ -44,34 +53,45 @@ type SettlementCron struct {
 	// VerifyChain returns an error when this worker must not pay out now.
 	// Required: without it every tick is skipped.
 	VerifyChain func(ctx context.Context) error
-	// mu lets one tick run at a time. The timer and /admin/settle-now would
-	// otherwise read the same unsettled rows and both pay them.
+	// mu lets one tick run at a time in this process: the timer and
+	// /admin/settle-now. The advisory lock covers other processes.
 	mu sync.Mutex
 	// failuresInARow is shared across ticks; reset to 0 on the first
 	// success. Internal.
 	failuresInARow int
+	// Shorter in tests; zero means the constants below.
+	finalityTimeout, pollInterval time.Duration
 }
 
 const (
-	// payoutTimeout covers one transfer: submitting it, then the 90 s that
-	// internal/solana waits for its confirmation.
-	payoutTimeout = 3 * time.Minute
-	// recordTimeout covers writing its outcome to the database.
+	// rpcTimeout covers one step on the chain: signing a payout, sending it, or
+	// asking for its outcome.
+	rpcTimeout = 30 * time.Second
+	// recordTimeout covers one write to the database.
 	recordTimeout = 15 * time.Second
-	// DrainTimeout is how long a stopped worker may still need. The pod's
-	// terminationGracePeriodSeconds must be longer.
-	DrainTimeout = payoutTimeout + recordTimeout
+	// defaultFinalityTimeout is how long a tick waits for its payouts. A payout
+	// is final about 15 s after it landed; one that was lost is provably dead
+	// after 60 to 90 s. What takes longer is left to the next tick.
+	defaultFinalityTimeout = 2 * time.Minute
+	defaultPollInterval    = 2 * time.Second
+	// DrainTimeout is how long a stopped worker may still need to finish the
+	// payouts it has begun. The pod's terminationGracePeriodSeconds must be
+	// longer. A worker killed earlier pays nothing twice, but the payouts then
+	// stay open until the next start.
+	DrainTimeout = 2*rpcTimeout + recordTimeout + defaultFinalityTimeout + recordTimeout
 )
 
-// SolanaTransferer is the narrow slice of solana.Service the cron uses —
-// keeps unit tests simple (no Solana RPC needed).
-type SolanaTransferer interface {
+// PayoutChain is the narrow slice of solana.Service the cron uses.
+type PayoutChain interface {
 	Enabled() bool
-	WalletAddress() string
 	// GRIDAtomicTreasuryBalance returns the treasury ATA balance.
 	GRIDAtomicTreasuryBalance(ctx context.Context) (uint64, error)
-	// TransferGRID transfers `amount` atomic units to the recipient wallet.
-	TransferGRID(ctx context.Context, destWallet common.PublicKey, amount uint64) (string, error)
+	// SignPayout signs a transfer of `amount` atomic units and sends nothing.
+	SignPayout(ctx context.Context, wallet string, amount uint64) (*solana.SignedPayout, error)
+	// SendPayout sends exactly that transaction, any number of times.
+	SendPayout(ctx context.Context, p *solana.SignedPayout) error
+	// PayoutStatus asks the chain what became of it.
+	PayoutStatus(ctx context.Context, p *solana.SignedPayout) (solana.PayoutStatus, error)
 }
 
 // SettlementMetrics is a narrow recorder for the cron's per-tick
@@ -81,7 +101,8 @@ type SettlementMetrics interface {
 	SettledFailed(n int)
 }
 
-// AlertCallback fires when the cron has failed `n` consecutive ticks.
+// AlertCallback fires when somebody has to look: a payout whose outcome is not
+// known, a skipped tick or wallet, or `n` consecutive failed ticks.
 // Production wires this to chepherd.alert_human.
 type AlertCallback func(ctx context.Context, body string)
 
@@ -110,9 +131,25 @@ func (c *SettlementCron) Run(ctx context.Context) error {
 	}
 }
 
+// tally counts the ledger rows of one tick and keeps its first error.
+type tally struct {
+	settled, failed, skippedWallets int
+	err                             error
+}
+
+func (t *tally) fail(rows int, err error) {
+	t.failed += rows
+	if t.err == nil {
+		t.err = err
+	}
+}
+
 // RunOnce processes one tick. Exposed for tests + an /admin/settle-now
 // route. Returns the first error encountered (subsequent wallets in the
 // same tick still get attempted), or ctx.Err() when it was stopped early.
+//
+// Canceling ctx starts no new payout, but the ones already begun are still
+// followed to their end, for at most DrainTimeout.
 func (c *SettlementCron) RunOnce(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -127,33 +164,209 @@ func (c *SettlementCron) RunOnce(ctx context.Context) error {
 	// mint while this worker keeps running. The rows stay unsettled, so the
 	// first tick after the two agree again pays them.
 	if err := c.verifyChain(ctx); err != nil {
-		if c.Alerter != nil {
-			c.Alerter(ctx, "settlement-worker: tick skipped, nothing paid out — "+err.Error())
-		}
+		c.alert(ctx, "tick skipped, nothing paid out — "+err.Error())
 		return fmt.Errorf("tick skipped: %w", err)
 	}
+
+	work, cancel := outlive(ctx, DrainTimeout)
+	defer cancel()
+	db, err := c.Store.lockPayouts(work)
+	if errors.Is(err, errPayoutsLocked) {
+		c.alert(ctx, "tick skipped, nothing paid out — "+err.Error())
+		return fmt.Errorf("tick skipped: %w", err)
+	}
+	if err != nil {
+		c.bumpFailure(ctx, err.Error())
+		return err
+	}
+	defer db.close()
+
+	var sum tally
+	if err := c.settleUp(ctx, work, db, &sum); err != nil {
+		sum.fail(0, err)
+	}
+	if c.Metrics != nil {
+		if sum.settled > 0 {
+			c.Metrics.SettledOK(sum.settled)
+		}
+		if sum.failed > 0 {
+			c.Metrics.SettledFailed(sum.failed)
+		}
+	}
+	// A wallet we deliberately SKIPPED for insufficient funds is NOT a tick
+	// failure — it raised its own scoped alert inside drainBatches. Only a
+	// genuine error counts toward the consecutive-failure counter. This is what
+	// unwedges the worker: an underfunded oversized row no longer increments
+	// "1430 consecutive failures" forever (#818).
+	if sum.err != nil {
+		c.bumpFailure(ctx, "settlement tick had failures: "+sum.err.Error())
+		return sum.err
+	}
+	if err := ctx.Err(); err != nil {
+		c.logInfo("settlement tick stopped early; unpaid rows wait for the next start",
+			"settled_rows", sum.settled)
+		return err
+	}
+	if sum.skippedWallets > 0 {
+		c.logInfo("settlement tick made progress with skips",
+			"settled_rows", sum.settled, "skipped_wallets", sum.skippedWallets)
+	}
+	c.failuresInARow = 0
+	return nil
+}
+
+// settleUp does the work of one tick: first the payouts that are still open,
+// then new ones. ctx says whether to begin another payout; work is what every
+// step runs on. It returns an error when the tick cannot go on.
+func (c *SettlementCron) settleUp(ctx, work context.Context, db *payoutSession, sum *tally) error {
+	open, err := db.openAttempts(work)
+	if err != nil {
+		return err
+	}
+	open, _, err = c.resolve(work, db, open, sum)
+	if err != nil {
+		return err
+	}
+	for _, a := range open {
+		// The worker may have died before it sent this one.
+		c.send(work, a)
+	}
+	sent, payErr := c.payUnpaid(ctx, work, db, open, sum)
+	if db.lost() { // no outcome could be recorded any more
+		return payErr
+	}
+	if err := c.awaitFinality(work, db, append(open, sent...), sum); err != nil {
+		return err
+	}
+	return payErr
+}
+
+// resolve asks the chain about each payout and closes those with a final
+// outcome. It returns the ones that may still land and the ones it released.
+// A payout the chain cannot tell about is in neither: it stays open, raises an
+// alert, and waits for a person. An error means that the lock is lost.
+func (c *SettlementCron) resolve(ctx context.Context, db *payoutSession, open []*payoutAttempt, sum *tally) (pending, released []*payoutAttempt, err error) {
+	for _, a := range open {
+		askCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+		st, err := c.Solana.PayoutStatus(askCtx, &a.SignedPayout)
+		cancel()
+		a.why = ""
+		if errors.Is(err, solana.ErrOutcomeUnprovable) {
+			c.alert(ctx, fmt.Sprintf("%s: %v. It is NOT paid again; look it up elsewhere, then settle or release it by hand (runbook: Payouts with an unknown outcome)", a, err))
+			continue
+		}
+		if err != nil {
+			a.why = err.Error()
+			pending = append(pending, a)
+			continue
+		}
+		var dbErr error
+		switch st.Outcome {
+		case solana.PayoutLanded:
+			var settledBefore int
+			if settledBefore, dbErr = db.settle(ctx, a); dbErr != nil {
+				break
+			}
+			sum.settled += a.rows
+			c.logInfo("settlement batch confirmed",
+				"wallet", a.Recipient, "rows", a.rows, "sum_atomic", a.Amount, "sig", a.Signature)
+			if settledBefore > 0 {
+				c.alert(ctx, fmt.Sprintf("%s: %d of its rows had already been settled by hand; compare the two payments", a, settledBefore))
+			}
+		case solana.PayoutFailed:
+			a.why = "failed on chain: " + st.Detail
+			if dbErr = db.release(ctx, a, "failed"); dbErr == nil {
+				released = append(released, a)
+			}
+		case solana.PayoutExpired:
+			a.why = "never landed and no longer can"
+			if dbErr = db.release(ctx, a, "expired"); dbErr == nil {
+				released = append(released, a)
+			}
+		default:
+			pending = append(pending, a)
+		}
+		if dbErr != nil {
+			// It stays open, so the next tick finds the same outcome.
+			c.logErr("payout outcome not recorded", dbErr)
+			sum.fail(a.rows, dbErr)
+			if db.lost() {
+				return pending, released, fmt.Errorf("payout lock lost: %w", dbErr)
+			}
+		}
+	}
+	for _, a := range released {
+		c.logErr("payout did not happen; its rows can be paid again", fmt.Errorf("%s: %s", a, a.why))
+	}
+	return pending, released, nil
+}
+
+// awaitFinality follows payouts until each has a final outcome or the time is
+// up. What is left then stays open for the next tick.
+func (c *SettlementCron) awaitFinality(ctx context.Context, db *payoutSession, open []*payoutAttempt, sum *tally) error {
+	timeout, poll := c.finalityTimeout, c.pollInterval
+	if timeout == 0 {
+		timeout = defaultFinalityTimeout
+	}
+	if poll == 0 {
+		poll = defaultPollInterval
+	}
+	deadline := time.Now().Add(timeout)
+	for len(open) > 0 && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(poll):
+		}
+		var released []*payoutAttempt
+		var err error
+		open, released, err = c.resolve(ctx, db, open, sum)
+		for _, a := range released {
+			sum.fail(a.rows, fmt.Errorf("%s: %s", a, a.why))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for _, a := range open {
+		if a.why == "" {
+			a.why = "not final yet"
+		}
+		sum.fail(a.rows, fmt.Errorf("%s: outcome unknown: %s", a, a.why))
+		c.alert(ctx, fmt.Sprintf("%s: outcome still unknown after %s (%s). It is NOT paid again; the next tick asks again", a, timeout, a.why))
+	}
+	return nil
+}
+
+// payUnpaid begins a payout for every wallet that is owed something and
+// returns the ones that were sent.
+func (c *SettlementCron) payUnpaid(ctx, work context.Context, db *payoutSession, open []*payoutAttempt, sum *tally) ([]*payoutAttempt, error) {
 	limit := c.BatchLimit
 	if limit <= 0 {
 		limit = 500
+	}
+	legacy, err := db.legacyRows(work)
+	if err != nil {
+		return nil, err
+	}
+	if legacy > 0 {
+		c.alert(ctx, fmt.Sprintf("%d rows are from before payouts were recorded and may have been paid already. They are NOT paid until the one-time check is done (runbook: First start of a worker that records its payouts)", legacy))
 	}
 	// Drain BOTH ledgers: VPN-session settlements (grid_settlement) AND
 	// iOS-build settlements (grid_build_settlement). Before #748 only the
 	// session table was drained, so build provider-shares never reached the
 	// chain and providers' wallets stayed empty.
-	sessionGroups, err := c.Store.ListUnsettledByWallet(ctx, limit)
-	if err != nil {
-		return fmt.Errorf("list unsettled sessions: %w", err)
+	batches := make([]map[string]walletBatch, len(ledgers))
+	total := 0
+	for i, l := range ledgers {
+		if batches[i], err = db.unpaid(work, l, limit); err != nil {
+			return nil, err
+		}
+		total += len(batches[i])
 	}
-	buildGroups, err := c.Store.ListUnsettledBuildsByWallet(ctx, limit)
-	if err != nil {
-		return fmt.Errorf("list unsettled builds: %w", err)
-	}
-	sessionBatches := sessionBatchesByWallet(sessionGroups)
-	buildBatches := buildBatchesByWallet(buildGroups)
-	if len(sessionBatches) == 0 && len(buildBatches) == 0 {
+	if total == 0 {
 		c.logInfo("no unsettled rows")
-		c.failuresInARow = 0
-		return nil
+		return nil, nil
 	}
 	// Read the treasury balance ONCE per tick. We no longer abort the whole
 	// tick when the balance is below the GRAND total — that all-or-nothing
@@ -161,54 +374,26 @@ func (c *SettlementCron) RunOnce(ctx context.Context) error {
 	// dead-lock every affordable payout for days (#818). Instead drainBatches
 	// pays each wallet that fits the REMAINING balance and skips+alerts the
 	// ones that don't, so forward progress is never blocked by one row.
-	bal, err := c.Solana.GRIDAtomicTreasuryBalance(ctx)
+	balCtx, cancel := context.WithTimeout(work, rpcTimeout)
+	budget, err := c.Solana.GRIDAtomicTreasuryBalance(balCtx)
+	cancel()
 	if err != nil {
-		c.bumpFailure(ctx, "treasury balance fetch failed: "+err.Error())
-		return fmt.Errorf("treasury balance: %w", err)
+		return nil, fmt.Errorf("treasury balance: %w", err)
 	}
-
-	// budget is the running treasury balance the two drains share: session
-	// payouts first, then build payouts, each decrementing what's left.
-	budget := bal
-	sOK, sFail, sSkip, sErr := c.drainBatches(ctx, sessionBatches, &budget, c.Store.MarkSettled, c.Store.MarkAttemptFailed)
-	// Build settlements have no settle_attempts/last_error columns, so failures
-	// simply retry next tick (markFailed = nil).
-	bOK, bFail, bSkip, bErr := c.drainBatches(ctx, buildBatches, &budget, c.Store.MarkBuildSettled, nil)
-	totalOK := sOK + bOK
-	totalFail := sFail + bFail
-	totalSkip := sSkip + bSkip
-	firstErr := sErr
-	if firstErr == nil {
-		firstErr = bErr
+	// The balance does not show yet what the open payouts will take.
+	for _, a := range open {
+		budget -= min(budget, a.Amount)
 	}
-	if c.Metrics != nil {
-		if totalOK > 0 {
-			c.Metrics.SettledOK(totalOK)
-		}
-		if totalFail > 0 {
-			c.Metrics.SettledFailed(totalFail)
+	// budget is what the two drains share: session payouts first, then builds.
+	var sent []*payoutAttempt
+	for i, l := range ledgers {
+		more, err := c.drainBatches(ctx, work, db, l, batches[i], &budget, sum)
+		sent = append(sent, more...)
+		if err != nil {
+			return sent, err
 		}
 	}
-	// A wallet we deliberately SKIPPED for insufficient funds is NOT a tick
-	// failure — it raised its own scoped alert inside drainBatches. Only a
-	// genuine transfer/mark error (firstErr) counts toward the consecutive-
-	// failure counter. This is what unwedges the worker: an underfunded
-	// oversized row no longer increments "1430 consecutive failures" forever.
-	if firstErr != nil {
-		c.bumpFailure(ctx, "settlement tick had failures: "+firstErr.Error())
-		return firstErr
-	}
-	if err := ctx.Err(); err != nil {
-		c.logInfo("settlement tick stopped early; unpaid rows wait for the next start",
-			"settled_rows", totalOK)
-		return err
-	}
-	if totalSkip > 0 {
-		c.logInfo("settlement tick made progress with skips",
-			"settled_rows", totalOK, "skipped_wallets", totalSkip)
-	}
-	c.failuresInARow = 0
-	return nil
+	return sent, nil
 }
 
 func (c *SettlementCron) verifyChain(ctx context.Context) error {
@@ -224,59 +409,34 @@ type walletBatch struct {
 	sum uint64
 }
 
-// sessionBatchesByWallet aggregates session settlements into per-wallet
-// (ids, sum) batches, dropping zero-share groups.
-func sessionBatchesByWallet(groups map[string][]*Settlement) map[string]walletBatch {
-	out := make(map[string]walletBatch, len(groups))
-	for wallet, rows := range groups {
-		var b walletBatch
-		for _, r := range rows {
-			b.sum += r.ProviderShare
-			b.ids = append(b.ids, r.ID)
-		}
-		if b.sum > 0 {
-			out[wallet] = b
-		}
-	}
-	return out
+// recorder is the part of payoutSession that drainBatches needs.
+type recorder interface {
+	record(ctx context.Context, l ledger, ids []uuid.UUID, p *solana.SignedPayout) (*payoutAttempt, error)
+	noteFailure(ctx context.Context, l ledger, ids []uuid.UUID, why string) error
+	lost() bool
 }
 
-// buildBatchesByWallet is the build-settlement analogue (#748).
-func buildBatchesByWallet(groups map[string][]*BuildSettlement) map[string]walletBatch {
-	out := make(map[string]walletBatch, len(groups))
-	for wallet, rows := range groups {
-		var b walletBatch
-		for _, r := range rows {
-			b.sum += r.ProviderShare
-			b.ids = append(b.ids, r.ID)
-		}
-		if b.sum > 0 {
-			out[wallet] = b
-		}
-	}
-	return out
-}
-
-// drainBatches submits one TransferChecked per wallet and marks the rows
-// settled (or failed). markFailed may be nil (build-settlement rows have no
-// attempt-tracking columns — they simply retry on the next tick).
+// drainBatches signs, records and sends one payout per wallet, and returns
+// them. Whether they arrive is for awaitFinality to find out. An error means
+// that the lock is lost: no further payout may begin.
 //
 // budget is the REMAINING treasury balance (atomic $GRID). A wallet whose
 // batch exceeds the remaining budget is SKIPPED (not failed): its rows stay
 // unsettled for a future tick, it raises a scoped Alerter notification, and
 // the rest of the wallets keep settling. This is the #818 fix — one oversized
-// row no longer aborts the whole tick. budget is decremented by each settled
-// batch and never goes negative.
+// row no longer aborts the whole tick. budget is decremented by each payout
+// and never goes negative.
 //
-// When ctx is canceled the current wallet is still finished, on a context of
-// its own, and the remaining ones are left for the next tick.
+// When ctx is canceled the current wallet is still finished, and the remaining
+// ones are left for the next tick.
 func (c *SettlementCron) drainBatches(
-	ctx context.Context,
+	ctx, work context.Context,
+	db recorder,
+	l ledger,
 	batches map[string]walletBatch,
 	budget *uint64,
-	markSettled func(context.Context, []uuid.UUID, string) error,
-	markFailed func(context.Context, []uuid.UUID, string) error,
-) (okN int, failN int, skipN int, firstErr error) {
+	sum *tally,
+) (sent []*payoutAttempt, err error) {
 	// Settle smallest-first so a single oversized wallet can never starve the
 	// affordable backlog: we spend the budget on the cheapest payouts first.
 	for _, wallet := range walletsBySumAsc(batches) {
@@ -284,61 +444,63 @@ func (c *SettlementCron) drainBatches(
 			break
 		}
 		b := batches[wallet]
-		if b.sum == 0 {
-			continue
-		}
 		// Affordability: skip (don't fail) any batch that exceeds what's left.
 		if b.sum > *budget {
-			skipN++
-			c.logErr("settlement batch skipped — insufficient treasury",
-				fmt.Errorf("wallet=%s sum=%d > remaining_balance=%d — needs devnet top-up", wallet, b.sum, *budget))
-			if c.Alerter != nil {
-				c.Alerter(ctx, fmt.Sprintf(
-					"settlement-worker: skipped wallet %s — payout %d > remaining treasury %d; needs top-up (other wallets still settling)",
-					wallet, b.sum, *budget))
-			}
+			sum.skippedWallets++
+			c.alert(ctx, fmt.Sprintf(
+				"skipped wallet %s — payout %d > remaining treasury %d; needs top-up (other wallets still settling)",
+				wallet, b.sum, *budget))
 			continue
 		}
-		recipient := common.PublicKeyFromString(wallet)
-		sig, err := c.transfer(ctx, recipient, b.sum)
-		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-		if err != nil {
-			c.logErr("transfer failed",
-				fmt.Errorf("wallet=%s sum=%d: %w", wallet, b.sum, err))
-			if firstErr == nil {
-				firstErr = err
-			}
-			if markFailed != nil {
-				_ = markFailed(recordCtx, b.ids, err.Error())
-			}
-			cancel()
-			failN += len(b.ids)
-			continue
-		}
-		err = markSettled(recordCtx, b.ids, sig)
+		signCtx, cancel := context.WithTimeout(work, rpcTimeout)
+		p, err := c.Solana.SignPayout(signCtx, wallet, b.sum)
 		cancel()
 		if err != nil {
-			c.logErr("mark settled failed", fmt.Errorf("wallet=%s sig=%s: %w", wallet, sig, err))
-			if firstErr == nil {
-				firstErr = err
+			c.logErr("payout not signed", fmt.Errorf("wallet=%s sum=%d: %w", wallet, b.sum, err))
+			sum.fail(len(b.ids), err)
+			_ = db.noteFailure(work, l, b.ids, err.Error())
+			continue
+		}
+		// Record first, send second. In the other order a worker killed in
+		// between would not know that it had paid.
+		a, err := db.record(work, l, b.ids, p)
+		if err != nil {
+			c.logErr("payout not recorded, so not sent", fmt.Errorf("wallet=%s sum=%d: %w", wallet, b.sum, err))
+			sum.fail(len(b.ids), err)
+			if db.lost() {
+				return sent, fmt.Errorf("payout lock lost: %w", err)
 			}
-			failN += len(b.ids)
 			continue
 		}
 		*budget -= b.sum
-		okN += len(b.ids)
-		c.logInfo("settlement batch confirmed",
-			"wallet", wallet, "rows", len(b.ids), "sum_atomic", b.sum, "sig", sig, "remaining_balance", *budget)
+		c.send(work, a)
+		sent = append(sent, a)
 	}
-	return okN, failN, skipN, firstErr
+	return sent, nil
 }
 
-// transfer sends one payout. Canceling ctx does not interrupt it: the transfer
-// may already be on its way, and only its confirmation tells whether it is paid.
-func (c *SettlementCron) transfer(ctx context.Context, to common.PublicKey, amount uint64) (string, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), payoutTimeout)
+// send hands a recorded payout to the chain. An error changes nothing: the
+// payout may have got through, so only its status on chain counts.
+func (c *SettlementCron) send(ctx context.Context, a *payoutAttempt) {
+	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()
-	return c.Solana.TransferGRID(ctx, to, amount)
+	if err := c.Solana.SendPayout(ctx, &a.SignedPayout); err != nil {
+		c.logErr("payout sent with an error; the chain decides", fmt.Errorf("%s: %w", a, err))
+	}
+}
+
+// outlive returns a context that ends `grace` after ctx is canceled, instead
+// of at once.
+func outlive(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
+	work, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-time.After(grace):
+			cancel()
+		case <-work.Done():
+		}
+	})
+	return work, func() { stop(); cancel() }
 }
 
 // walletsBySumAsc returns the wallet keys ordered by ascending batch sum so
@@ -358,9 +520,14 @@ func walletsBySumAsc(batches map[string]walletBatch) []string {
 func (c *SettlementCron) bumpFailure(ctx context.Context, body string) {
 	c.failuresInARow++
 	c.logErr("settlement tick failed", errors.New(body))
-	if c.failuresInARow >= 3 && c.Alerter != nil {
-		c.Alerter(ctx, fmt.Sprintf("settlement-worker: %d consecutive failures — %s",
-			c.failuresInARow, body))
+	if c.failuresInARow >= 3 {
+		c.alert(ctx, fmt.Sprintf("%d consecutive failures — %s", c.failuresInARow, body))
+	}
+}
+
+func (c *SettlementCron) alert(ctx context.Context, body string) {
+	if c.Alerter != nil {
+		c.Alerter(ctx, "settlement-worker: "+body)
 	}
 }
 
