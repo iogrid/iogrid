@@ -29,7 +29,7 @@ infra/k8s/
 ├── overlays/
 │   ├── dev/              # kind / local-dev — ZERO operator prereqs
 │   ├── staging/          # *.staging.iogrid.org — LE staging, lower replicas
-│   └── prod/             # *.iogrid.org — full HPA, PDB, LE prod
+│   └── prod/             # *.iogrid.org — one replica each, LE prod
 ├── flux/                 # Flux GitRepository + Kustomization wiring
 ├── cert-manager/         # Out-of-band ClusterIssuer Helm-managed install
 ├── certificates/         # Out-of-band Certificate templates
@@ -233,6 +233,22 @@ the public UDP port.
 The k3s Traefik Service in `kube-system` is a LoadBalancer with
 `externalTrafficPolicy: Local` (`traefik/README.md`), so it has node ports too. It
 is shared with other products and is not managed from this repo.
+
+## Prod sizing
+
+Prod is one node with 6 CPUs and 12 GB, shared with other products, so
+`overlays/prod` runs one replica of every service and caps every HPA at 1. The
+image reroll does not apply this either:
+
+```bash
+# web first: with one replica it must start the new pod before stopping the old.
+kubectl -n iogrid patch deploy web -p \
+  '{"spec":{"strategy":{"rollingUpdate":{"maxSurge":1,"maxUnavailable":0}}}}'
+kubectl kustomize infra/k8s/overlays/prod \
+  | yq 'select(.kind == "HorizontalPodAutoscaler" or .kind == "PodDisruptionBudget")' \
+  | kubectl apply -f -
+kubectl -n iogrid scale deploy/releases --replicas=1   # the only one without an HPA
+```
 
 ## Network policies
 
