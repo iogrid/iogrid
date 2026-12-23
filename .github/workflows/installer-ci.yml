@@ -3,7 +3,7 @@ name: installer-ci
 on:
   push:
     # `v*` tags trigger the publish-repo job (signed GitHub Release upload).
-    branches: ["**"]
+    branches: [main] # a branch is checked through its pull request; both would run every Mac job twice
     tags: ["v*"]
     paths:
       - "installer/**"
