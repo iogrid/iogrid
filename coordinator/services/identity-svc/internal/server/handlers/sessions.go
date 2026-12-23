@@ -410,10 +410,11 @@ func (h *AuthHandler) CompleteSiwsBinding(
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("bad user_id: %w", err))
 		}
-		if ok && gotID != userID {
+		// Also when nobody is signed in: an anonymous caller (first sign-in
+		// with a wallet) must not bind his wallet to a user he names.
+		if !ok || gotID != userID {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("user_id does not match bearer"))
 		}
-		userID = gotID
 	}
 	// Connect-RPC server handlers don't see an *http.Request — pass nil
 	// to CompleteSiwsBinding; the bundle-issue path only uses it for IP
