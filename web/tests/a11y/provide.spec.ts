@@ -1,6 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+import { signIn } from "../session";
+
 /**
  * Accessibility — WCAG 2.2 AA scan of the publicly-reachable surfaces.
  *
@@ -11,16 +13,15 @@ import AxeBuilder from "@axe-core/playwright";
  * Routes covered:
  *   - / (marketing homepage — already in account.spec but kept here
  *     for fan-out parallelism)
- *   - /install (the grandma button — copy buttons, details/summary
- *     toggles, signed-package download links)
+ *   - /install (the commands and the package links)
  *   - /vpn (consumer SOCKS5 landing — many CTAs)
- *   - /onboard (the pairing-code paste-in landing)
+ *   - /onboard (signed in; before and after the command is made, light
+ *     and dark)
  *
- * Protected portal routes (/provide/*, /customer/*, /admin/*) require
- * an authenticated session — the middleware short-circuits them to
- * /account, so scanning them would just rescan the sign-in panel.
- * They get a dedicated a11y pass in the follow-up PR once the
- * mock-session-cookie helper is added.
+ * The other protected routes (/provider/*, /customer/*) require an
+ * authenticated session — the middleware short-circuits them to
+ * /account, so scanning them without one would just rescan the sign-in
+ * panel.
  */
 
 const SEVERE = new Set(["serious", "critical"]);
@@ -77,6 +78,60 @@ for (const route of ROUTES) {
   test(`WCAG 2.2 AA — ${route.path}`, async ({ page }) => {
     await page.goto(route.path, { waitUntil: "domcontentloaded" });
     await scan(page, route.label);
+  });
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`WCAG 2.2 AA — /onboard, ${colorScheme}`, async ({ page, context }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await signIn(context, {
+      id: "00000000-0000-4000-8000-0000000000aa",
+      email: "alice@example.com",
+    });
+    const machine = {
+      id: { value: "00000000-0000-4000-8000-0000000000bb" },
+      displayName: "Test machine",
+      registeredAt: "2026-01-01T10:00:00Z",
+      lastSeenAt: "2026-01-01T10:00:10Z",
+    };
+    let providers: object[] = [];
+    await page.route("**/api/v1/provide/schedule", (r) =>
+      r.fulfill({ json: { config: null, has_provider: false, providers } }),
+    );
+    await page.route("**/api/v1/provide/pairing-tokens", (r) =>
+      r.fulfill({
+        status: 201,
+        json: {
+          token: "0123456789abcdef0123456789abcdef",
+          expires_at: "2026-01-01T10:29:00Z",
+          expires_in: 1800,
+        },
+      }),
+    );
+    await page.goto("/onboard");
+    await scan(page, `onboard, ${colorScheme}`);
+
+    // By keyboard alone: choose the system, get the command, copy it.
+    await page.getByRole("radio", { name: "macOS" }).focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("radio", { name: "Linux" })).toBeChecked();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("heading", { name: /run this command/i }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(
+      page.getByRole("button", { name: "Copy the command" }),
+    ).toBeFocused();
+    await scan(page, `onboard with the command, ${colorScheme}`);
+
+    providers = [machine];
+    await expect(page.getByTestId("machine-status")).toHaveText(
+      "Test machine is online.",
+      { timeout: 10_000 },
+    );
+    await scan(page, `onboard with the machine, ${colorScheme}`);
   });
 }
 

@@ -5,10 +5,15 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      # onboard.spec.ts runs against these two.
+      - "coordinator/services/gateway-bff/**"
+      - "coordinator/services/providers-svc/**"
       - ".github/workflows/web-e2e.yml"
   pull_request:
     paths:
       - "web/**"
+      - "coordinator/services/gateway-bff/**"
+      - "coordinator/services/providers-svc/**"
       - ".github/workflows/web-e2e.yml"
 
 concurrency:
@@ -62,8 +67,14 @@ jobs:
       - name: Install Playwright browsers (chromium only)
         run: pnpm exec playwright install --with-deps chromium
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: coordinator/services/providers-svc/go.mod
+          cache-dependency-path: coordinator/services/*/go.sum
+
       - name: Run real E2E flows
-        run: pnpm exec playwright test --project=chromium tests/e2e
+        run: bash tests/e2e/with-backend.sh pnpm exec playwright test --project=chromium tests/e2e
 
       - name: Upload Playwright HTML report
         if: always()
