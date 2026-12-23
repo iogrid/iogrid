@@ -41,7 +41,7 @@ on:
     branches: [main]
     paths:
       - 'sdks/go/vpn/**'
-      - 'coordinator/vpn-svc/**'
+      - 'coordinator/services/vpn-svc/**'
       - 'daemon/crates/routing/**'
       - '.github/workflows/vpn-stress-smoke.yml'
 
