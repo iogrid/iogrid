@@ -22,9 +22,9 @@ var assignedRe = regexp.MustCompile(`^/v1/providers/([^/]+)/assigned-workloads(/
 
 // MountGuarded is Mount with access control in front; main uses only this one.
 //
-//   - A daemon's calls (the assigned-workloads poll with its status and log
-//     reports, and the Dispatch stream) need that provider's credential, and
-//     reach only what is assigned to that provider.
+//   - A daemon's calls (the assigned-workloads poll with the reports and files
+//     of its builds, and the Dispatch stream) need that provider's credential,
+//     and reach only what is assigned to that provider.
 //   - Everything else is for coordinator services and needs the service token.
 //     That includes every route added later.
 //   - Only build-gateway, which proves itself with the dispatch token, may

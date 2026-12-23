@@ -1,0 +1,276 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+)
+
+// The calls of a Mac about its iOS builds. The contract is in
+// docs/adr/0003-ios-build-delivery.md.
+
+// maxJSON limits the body of a status report or of a batch of log lines.
+const maxJSON = 4 << 20
+
+// macFromQuery reads what the Mac says about itself in its poll. A program from
+// before protocol 2 says nothing.
+func macFromQuery(providerID string, q url.Values) store.Mac {
+	m := store.Mac{ProviderID: providerID, Native: q.Get("runner") == "native"}
+	m.Protocol, _ = strconv.Atoi(q.Get("protocol"))
+	m.MaxBuilds, _ = strconv.Atoi(q.Get("max_builds"))
+	// Its own words, for the database.
+	why := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == unicode.ReplacementChar {
+			return ' '
+		}
+		return r
+	}, q.Get("cannot_build"))
+	if r := []rune(why); len(r) > 300 {
+		why = string(r[:300])
+	}
+	m.CannotBuild = why
+	// Whatever else it says must fit into the database too.
+	m.Protocol, m.MaxBuilds = min(max(m.Protocol, 0), 1000), min(max(m.MaxBuilds, 0), 1000)
+	return m
+}
+
+// assignedWorkloadsHandler answers the poll of a Mac (#705) with the builds it is
+// to begin.
+func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		m := macFromQuery(chi.URLParam(r, "providerID"), r.URL.Query())
+		active, handovers, err := deps.Dispatcher.Poll(r.Context(), m)
+		if err != nil {
+			deps.logger().Error("poll failed", slog.String("provider_id", m.ProviderID), slog.String("error", err.Error()))
+			http.Error(w, "list assignments failed", http.StatusInternalServerError)
+			return
+		}
+		out := make([]map[string]any, 0, len(handovers))
+		for _, h := range handovers {
+			b := h.Build.IOSBuild
+			if b == nil {
+				continue
+			}
+			a := map[string]any{
+				"attempt_id":          h.Attempt.ID,
+				"workload_id":         h.Build.ID,
+				"deadline":            h.Attempt.Deadline,
+				"repo_url":            b.RepoURL,
+				"git_ref":             b.GitRef,
+				"build_command":       b.BuildCommand,
+				"tart_image":          b.TartImage,
+				"upload_url":          b.UploadURL,
+				"artifact_guest_path": b.ArtifactGuestPath,
+				"artifact_bucket":     b.ArtifactBucket,
+				"artifact_prefix":     b.ArtifactPrefix,
+				"cpu":                 b.CPU,
+			}
+			if m.Protocol >= 2 {
+				a["native_allowed"] = h.NativeAllowed
+			}
+			if h.Job != nil {
+				a["protocol"] = 2
+				for k, v := range h.Job {
+					a[k] = v
+				}
+			}
+			out = append(out, a)
+		}
+		body := map[string]any{"provider_id": m.ProviderID, "count": len(out), "assignments": out}
+		if m.Protocol >= 2 {
+			body["active"] = append([]string{}, active...)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store") // it may hold secrets
+		_ = json.NewEncoder(w).Encode(body)
+	}
+}
+
+// ownAttempt returns the attempt in the path with its build. If it is not the
+// Mac's, or not live unless ended is allowed, it answers the request itself and
+// returns nil.
+func ownAttempt(deps Deps, w http.ResponseWriter, r *http.Request, ended bool) (*store.Assignment, *store.Workload) {
+	a, err := deps.Store.GetAssignment(r.Context(), chi.URLParam(r, "attemptID"))
+	var wl *store.Workload
+	if err == nil {
+		wl, err = deps.Store.GetWorkload(r.Context(), a.WorkloadID)
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		http.Error(w, "assignment not found", http.StatusNotFound)
+	case err != nil:
+		http.Error(w, "assignment lookup failed", http.StatusInternalServerError)
+	case a.ProviderID != chi.URLParam(r, "providerID"):
+		http.Error(w, "assignment belongs to another provider", http.StatusForbidden)
+	case !ended && (a.LatestStatus.Terminal() || wl.Status.Terminal()):
+		http.Error(w, "the build has already ended", http.StatusConflict)
+	default:
+		return a, wl
+	}
+	return nil, nil
+}
+
+// assignedWorkloadStatusHandler records what the Mac reports about a build, and
+// passes it on to the build-gateway.
+func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
+	type statusReq struct {
+		Status   string `json:"status"`
+		ExitCode int32  `json:"exit_code"`
+		Note     string `json:"note"`
+		// Retry comes with "failed": the Mac did not do its part, another one can.
+		Retry bool `json:"retry"`
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in statusReq
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSON)).Decode(&in); err != nil {
+			http.Error(w, "invalid body", http.StatusBadRequest)
+			return
+		}
+		st := store.Status(in.Status)
+		if st != store.StatusRunning && !st.Terminal() {
+			http.Error(w, "unknown status", http.StatusBadRequest)
+			return
+		}
+		a, wl := ownAttempt(deps, w, r, true)
+		if a == nil {
+			return
+		}
+		// #843: the report counts only once it is stored. A daemon retries a
+		// final report on a 5xx, so an error must not look like success; 409
+		// tells it that the build already ended differently.
+		var back bool
+		var err error
+		if in.Retry && st == store.StatusFailed {
+			back, err = deps.Dispatcher.GiveBack(r.Context(), a.WorkloadID, a.ID, in.Note)
+		}
+		if err == nil && !back {
+			err = deps.Dispatcher.Report(r.Context(), a.WorkloadID, a.ID, st, in.Note, &store.Result{ExitCode: in.ExitCode})
+		}
+		if errors.Is(err, store.ErrInvalidState) {
+			http.Error(w, "the build has already ended", http.StatusConflict)
+			return
+		}
+		if err != nil {
+			deps.logger().Error("status not stored", slog.String("attempt_id", a.ID), slog.String("error", err.Error()))
+			http.Error(w, "store status failed", http.StatusInternalServerError)
+			return
+		}
+		// Best effort: the build-gateway reads back what it misses (#843), also that
+		// a build is in the queue again. The routing key is the workload's
+		// "build_id" label, stamped by the gateway on submit.
+		if buildID := wl.Labels["build_id"]; buildID != "" && deps.BuildGateway != nil && !back {
+			if err := deps.BuildGateway.ForwardStatus(r.Context(), buildID, a.ProviderID, string(st), in.Note, in.ExitCode); err != nil {
+				deps.logger().Warn("poll status forward to build-gateway failed",
+					slog.String("build_id", buildID),
+					slog.String("attempt_id", a.ID),
+					slog.String("status", string(st)),
+					slog.String("error", err.Error()))
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"attempt_id": a.ID, "status": string(st), "drained": true})
+	}
+}
+
+// assignedWorkloadLogsHandler relays the output of a running build to the
+// build-gateway (#763): {stream,text?,lines?}. A Mac sends a batch again if it gets
+// a 5xx; one from before protocol 2 goes on without it.
+func assignedWorkloadLogsHandler(deps Deps) http.HandlerFunc {
+	type logReq struct {
+		Stream string   `json:"stream"`
+		Text   string   `json:"text"`
+		Lines  []string `json:"lines"`
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in logReq
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSON)).Decode(&in); err != nil {
+			http.Error(w, "invalid body", http.StatusBadRequest)
+			return
+		}
+		// Coalesce text + lines into one ordered batch.
+		lines := make([]string, 0, len(in.Lines)+1)
+		if in.Text != "" {
+			lines = append(lines, in.Text)
+		}
+		lines = append(lines, in.Lines...)
+		a, wl := ownAttempt(deps, w, r, false)
+		if a == nil {
+			return
+		}
+		forwarded := 0
+		if buildID := wl.Labels["build_id"]; buildID != "" && len(lines) > 0 && deps.BuildGateway != nil {
+			err := deps.BuildGateway.ForwardLogs(r.Context(), buildID, in.Stream, lines)
+			if errors.Is(err, handlers.ErrBuildOver) {
+				http.Error(w, "the build has already ended", http.StatusConflict)
+				return
+			}
+			if err != nil {
+				deps.logger().Warn("poll log forward to build-gateway failed",
+					slog.String("build_id", buildID),
+					slog.String("attempt_id", a.ID),
+					slog.String("error", err.Error()))
+				http.Error(w, "the build service is not available", http.StatusBadGateway)
+				return
+			}
+			forwarded = len(lines)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"attempt_id": a.ID, "forwarded": forwarded})
+	}
+}
+
+// assignedWorkloadSourceHandler gives the Mac the source that the customer sent.
+// Whether it is still trusted is checked once more.
+func assignedWorkloadSourceHandler(deps Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		a, wl := ownAttempt(deps, w, r, false)
+		if a == nil {
+			return
+		}
+		switch err := deps.Dispatcher.CheckTrust(r.Context(), wl, a.ProviderID); {
+		case errors.Is(err, store.ErrInvalidState):
+			http.Error(w, "this Mac is not trusted", http.StatusForbidden)
+		case err != nil:
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "it could not be checked whether this Mac is trusted", http.StatusServiceUnavailable)
+		default:
+			deps.serveFile(w, r, wl, "source")
+		}
+	}
+}
+
+// assignedWorkloadArtifactHandler takes one result of a build from the Mac.
+func assignedWorkloadArtifactHandler(deps Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a, wl := ownAttempt(deps, w, r, false); a != nil {
+			deps.serveFile(w, r, wl, "artifacts/"+url.PathEscape(chi.URLParam(r, "name")))
+		}
+	}
+}
+
+func (d Deps) serveFile(w http.ResponseWriter, r *http.Request, wl *store.Workload, file string) {
+	buildID := wl.Labels["build_id"]
+	if buildID == "" || d.BuildGateway == nil {
+		http.Error(w, "the build has no files", http.StatusNotFound)
+		return
+	}
+	d.BuildGateway.ServeFile(w, r, buildID, file, wl.GivenBack)
+}
+
+func (d Deps) logger() *slog.Logger {
+	if d.Log == nil {
+		return slog.Default()
+	}
+	return d.Log
+}

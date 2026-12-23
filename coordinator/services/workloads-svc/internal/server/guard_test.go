@@ -235,6 +235,8 @@ func TestGuard_PollRoutes(t *testing.T) {
 		listA  = "/v1/providers/" + provA + "/assigned-workloads"
 		doneA  = listA + "/" + attA + "/status"
 		logsA  = listA + "/" + attA + "/logs"
+		srcA   = listA + "/" + attA + "/source"
+		resA   = listA + "/" + attA + "/artifacts/App.ipa"
 		doneBA = "/v1/providers/" + provA + "/assigned-workloads/" + attB + "/status"
 		ok     = `{"status":"succeeded","exit_code":0}`
 		line   = `{"stream":"stdout","text":"x"}`
@@ -251,6 +253,12 @@ func TestGuard_PollRoutes(t *testing.T) {
 		{"status of another provider's build under the own id", "POST", doneBA, g.credA, ok, 403},
 		{"logs by nobody", "POST", logsA, "", line, 401},
 		{"logs by another provider", "POST", logsA, g.credB, line, 403},
+		{"source by nobody", "GET", srcA, "", "", 401},
+		{"source by another provider", "GET", srcA, g.credB, "", 403},
+		{"source of another provider's build under the own id", "GET", listA + "/" + attB + "/source", g.credA, "", 403},
+		{"result by nobody", "PUT", resA, "", "x", 401},
+		{"result by another provider", "PUT", resA, g.credB, "x", 403},
+		{"result of another provider's build under the own id", "PUT", listA + "/" + attB + "/artifacts/App.ipa", g.credA, "x", 403},
 		{"escaped slash in the path", "GET", "/v1/providers/" + provA + "%2F" + provB + "/assigned-workloads", g.credA, "", 400},
 	} {
 		if code, body := g.call(t, c.method, c.path, c.cred, c.body); code != c.want {
@@ -268,8 +276,19 @@ func TestGuard_PollRoutes(t *testing.T) {
 	if code, body := g.call(t, "POST", logsA, g.credA, line); code != 202 {
 		t.Errorf("own logs: %d %s", code, body)
 	}
+	if code, body := g.call(t, "GET", srcA, g.credA, ""); code != 200 || body != "GET build-a/source round 0: " {
+		t.Errorf("own source: %d %s", code, body)
+	}
+	if code, body := g.call(t, "PUT", resA, g.credA, "the app"); code != 200 || body != "PUT build-a/artifacts/App.ipa round 0: the app" {
+		t.Errorf("own result: %d %s", code, body)
+	}
 	if code, body := g.call(t, "POST", doneA, g.credA, ok); code != 200 {
 		t.Errorf("own status: %d %s", code, body)
+	}
+	for what, c := range map[string][3]string{"log": {"POST", logsA, line}, "source": {"GET", srcA, ""}, "result": {"PUT", resA, "x"}} {
+		if code, body := g.call(t, c[0], c[1], g.credA, c[2]); code != 409 {
+			t.Errorf("%s after the end: %d %s, want 409", what, code, body)
+		}
 	}
 	if got := g.fwd.forwarded(); len(got) != 1 || got[0].buildID != "build-a" || got[0].providerID != provA || got[0].status != "succeeded" {
 		t.Errorf("forwarded %+v", got)

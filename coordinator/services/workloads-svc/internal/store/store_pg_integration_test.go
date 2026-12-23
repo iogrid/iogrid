@@ -90,6 +90,7 @@ func wipeAndMigrate(t *testing.T, pool *pgxpool.Pool) {
 	for _, s := range []string{
 		`DROP TABLE IF EXISTS workload_assignments CASCADE`,
 		`DROP TABLE IF EXISTS workloads CASCADE`,
+		`DROP TABLE IF EXISTS build_macs CASCADE`,
 		`DROP TABLE IF EXISTS goose_db_version CASCADE`,
 	} {
 		if _, err := pool.Exec(ctx, s); err != nil {
@@ -385,7 +386,9 @@ func TestPostgres_MigrationMarksLiveAttemptsDelivered(t *testing.T) {
 	}
 	exec(`ALTER TABLE workload_assignments DROP COLUMN delivered_at, DROP COLUMN last_seen_at`)
 	exec(`DROP INDEX idx_workloads_live_ios_builds`)
-	exec(`DELETE FROM goose_db_version WHERE version_id = 2`)
+	exec(`DROP TABLE build_macs`)
+	exec(`ALTER TABLE workloads DROP COLUMN given_back`)
+	exec(`DELETE FROM goose_db_version WHERE version_id >= 2`)
 	add := func(typ, status string, age time.Duration, attempt string) (wid, aid string) {
 		wid, aid = uuid.NewString(), uuid.NewString()
 		exec(`INSERT INTO workloads (id, type, status, submitted_at) VALUES ($1, $2, $3, $4)`, wid, typ, status, time.Now().Add(-age))

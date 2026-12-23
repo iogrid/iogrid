@@ -246,22 +246,16 @@ func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
 	ctx := context.Background()
 	d := dispatcher.New(s, nil)
 	h := NewDispatchHandler(s, d, nil)
-	for _, id := range []string{mac1, mac2} {
-		d.Register(&dispatcher.Connection{ProviderID: id, Snapshot: scheduler.ProviderSnapshot{
-			ID: id, Status: "active", State: "SCHEDULER_STATE_ACTIVE",
-			SupportedTypes: []string{store.TypeIOSBuild}, IOSBuildEnabled: true, Platform: "macos",
-		}, Send: func(*dispatcher.Assignment) error { return nil }})
-	}
-	submit := func() (workloadID, attemptID string) {
+	submit := func(mac string) (workloadID, attemptID string) {
 		t.Helper()
 		w := &store.Workload{Type: store.TypeIOSBuild, Status: store.StatusQueued,
 			SubmittedAt: time.Now().Add(-time.Minute), IOSBuild: &store.IOSBuildSpec{RepoURL: "x"}}
 		_ = s.CreateWorkload(ctx, w)
-		a, err := d.TryAssign(ctx, w)
-		if err != nil {
-			t.Fatal(err)
+		_, got, err := d.Poll(ctx, store.Mac{ProviderID: mac})
+		if err != nil || len(got) != 1 || got[0].Build.ID != w.ID {
+			t.Fatalf("poll: %+v, %v", got, err)
 		}
-		return w.ID, a.ID
+		return w.ID, got[0].Attempt.ID
 	}
 	ack := func(attemptID string, accepted bool) error {
 		_, err := h.AckAssignment(ctx, connect.NewRequest(&workloadsv1.AckAssignmentRequest{
@@ -281,7 +275,7 @@ func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
 		}
 	}
 
-	w, a := submit()
+	w, a := submit(mac1)
 	if err := ack(a, true); err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +285,7 @@ func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
 	}
 	check(w, store.StatusRunning)
 
-	w, a = submit()
+	w, a = submit(mac2)
 	if err := ack(a, false); err != nil {
 		t.Fatal(err)
 	}

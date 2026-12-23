@@ -98,9 +98,9 @@ func TestMatchCapability_IOSBuildRoutesByHostMacosVersion(t *testing.T) {
 
 	// Exact-equal host satisfies the floor (>=, not >).
 	tahoe := iosProvider("tahoe")
-	tahoe.HostMacosVersion = 16
+	tahoe.HostMacosVersion = 26
 	if got := s.MatchCapability(tahoe, job); got != 1 {
-		t.Fatalf("Tahoe(16) host must accept a macOS>=15 job, got %v", got)
+		t.Fatalf("Tahoe(26) host must accept a macOS>=15 job, got %v", got)
 	}
 }
 
@@ -132,7 +132,8 @@ func TestRequiredMacosForTartImage(t *testing.T) {
 		"ghcr.io/cirruslabs/macos-sequoia-xcode:16.2": 15,
 		"ghcr.io/cirruslabs/macos-sequoia-xcode:latest": 15,
 		"ghcr.io/cirruslabs/macos-sonoma-xcode:15.4": 14,
-		"ghcr.io/cirruslabs/macos-tahoe-xcode:26.0": 16,
+		"ghcr.io/cirruslabs/macos-tahoe-xcode:26.0": 26,
+		"ghcr.io/cirruslabs/macos-golden-gate-xcode:27.3": 27,
 		"GHCR.IO/CIRRUSLABS/MACOS-SEQUOIA-XCODE:16.0": 15, // case-insensitive
 		"":                          0, // empty → no constraint
 		"iogrid-ios-builder-16.2":   0, // locally-baked native image → no guest-VM constraint

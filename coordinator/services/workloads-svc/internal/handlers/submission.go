@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"connectrpc.com/connect"
@@ -67,11 +68,10 @@ func (h *SubmissionHandler) SubmitWorkload(
 	// Best-effort dispatch attempt. If no candidates are available the
 	// dispatcher updates the workload to REJECTED but submission is still
 	// reported as successful — the caller already has the id and can
-	// resubmit when capacity returns. An iOS build stays QUEUED instead and
-	// the dispatcher's sweep places it (#843); submitting the same build id
-	// again returns the attempt it already has.
+	// resubmit when capacity returns. An iOS build stays QUEUED until a Mac
+	// fetches it; submitting the same build id again changes nothing (#843).
 	var attempt *dispatcher.Assignment
-	if h.Dispatcher != nil {
+	if h.Dispatcher != nil && w.Type != store.TypeIOSBuild {
 		a, err := h.Dispatcher.TryAssign(ctx, w)
 		if err != nil {
 			h.Log.Info("dispatcher could not place workload yet",
@@ -86,6 +86,14 @@ func (h *SubmissionHandler) SubmitWorkload(
 		w = got
 	}
 	out := workloadToProto(w)
+	if w.Type == store.TypeIOSBuild {
+		// The build-gateway has to know that the labels with which it demands
+		// something of the Mac are observed (ADR 0003).
+		if out.Labels == nil {
+			out.Labels = map[string]string{}
+		}
+		out.Labels["understands_protocol"] = "2"
+	}
 	// When dispatch picked a provider, mirror the choice onto the
 	// response Workload.Labels map — proxy-gateway's ConnectDispatcher
 	// reads these keys to build the *dispatch.Assignment* it returns to
@@ -145,6 +153,16 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 		SubmittedAt: full.SubmittedAt, StartedAt: full.StartedAt, FinishedAt: full.FinishedAt,
 		Labels: map[string]string{},
 	}}
+	if w.GivenBack > 0 {
+		out.Workload.Labels["given_back"] = strconv.Itoa(w.GivenBack)
+	}
+	if w.Status == store.StatusQueued && h.Dispatcher != nil {
+		place, reason, err := h.Dispatcher.Waiting(ctx, w)
+		if err != nil {
+			return nil, err
+		}
+		out.Workload.Labels["queue_position"], out.Workload.Labels["waiting_reason"] = strconv.Itoa(place), reason
+	}
 	if !w.Status.Terminal() {
 		return out, nil
 	}
@@ -308,9 +326,11 @@ func validateWorkload(w *store.Workload) error {
 		if w.IOSBuild == nil {
 			return errors.New("workload.type=ios_build requires ios_build payload")
 		}
-		// Two source modes: git-based (repo_url) or legacy tarball
-		// (source_tarball_s3_key). Exactly one source must be supplied.
-		if w.IOSBuild.RepoURL == "" && w.IOSBuild.SourceTarballS3Key == "" {
+		// Source modes: git-based (repo_url), legacy tarball
+		// (source_tarball_s3_key), or uploaded to the build-gateway, which
+		// says so with a label.
+		uploaded := w.Labels["source"] == "upload" && w.Labels["build_id"] != ""
+		if w.IOSBuild.RepoURL == "" && w.IOSBuild.SourceTarballS3Key == "" && !uploaded {
 			return errors.New("ios_build requires either repo_url or source_tarball_s3_key")
 		}
 		if w.IOSBuild.RepoURL != "" && w.IOSBuild.BuildCommand == "" && len(w.IOSBuild.BuildCommands) == 0 {

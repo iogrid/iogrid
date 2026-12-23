@@ -67,19 +67,21 @@ func execPG(t *testing.T, pool *pgxpool.Pool, q string, args ...any) {
 func emptyPG(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := openPG(t)
-	execPG(t, pool, `DROP TABLE IF EXISTS workload_assignments, workloads, goose_db_version CASCADE`)
+	execPG(t, pool, `DROP TABLE IF EXISTS workload_assignments, workloads, build_macs, goose_db_version CASCADE`)
 	if err := wdb.Apply(context.Background(), pgDSN()); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
 	return pool
 }
 
-// previousSchema takes the schema back to that of the previous release.
+// previousSchema takes the schema back to that of the release before 00002.
 func previousSchema(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
+	execPG(t, pool, `DROP TABLE build_macs`)
+	execPG(t, pool, `ALTER TABLE workloads DROP COLUMN given_back`)
 	execPG(t, pool, `ALTER TABLE workload_assignments DROP COLUMN delivered_at, DROP COLUMN last_seen_at`)
 	execPG(t, pool, `DROP INDEX idx_workloads_live_ios_builds`)
-	execPG(t, pool, `DELETE FROM goose_db_version WHERE version_id = 2`)
+	execPG(t, pool, `DELETE FROM goose_db_version WHERE version_id >= 2`)
 }
 
 func init() {
@@ -127,21 +129,21 @@ func TestPostgres_MigrationOnLegacyRows(t *testing.T) {
 		{name: "first attempt still looks live, second finished", status: "running", age: old,
 			attempts: []legacyAttempt{{"mac-1", "dispatched"}, {"mac-2", "succeeded"}}, want: "succeeded", later: "succeeded"},
 		{name: "two live attempts", status: "dispatched", age: fresh,
-			attempts: []legacyAttempt{{"mac-1", "dispatched"}, {"mac-2", "dispatched"}}, want: "dispatched", later: "failed"},
+			attempts: []legacyAttempt{{"mac-1", "dispatched"}, {"mac-2", "dispatched"}}, want: "dispatched", later: "rejected"},
 		{name: "running", status: "running", age: fresh, attempts: []legacyAttempt{{"mac-1", "running"}},
-			want: "running", later: "failed"},
+			want: "running", later: "rejected"},
 		{name: "running for two weeks", status: "running", age: old, attempts: []legacyAttempt{{"mac-1", "running"}},
 			want: "running", later: "timed_out"},
 		{name: "dispatched, build still queued", status: "queued", age: old, attempts: []legacyAttempt{{"mac-1", "dispatched"}},
 			want: "dispatched", later: "timed_out"},
 		{name: "running, build still queued", status: "queued", age: fresh, attempts: []legacyAttempt{{"mac-1", "running"}},
-			want: "running", later: "failed"},
+			want: "running", later: "rejected"},
 		{name: "cancelled, attempt still dispatched", status: "cancelled", age: fresh, attempts: []legacyAttempt{{"mac-1", "dispatched"}},
 			want: "cancelled", later: "cancelled"},
 		{name: "dispatched without an attempt", status: "dispatched", age: old, want: "rejected", later: "rejected"},
 		{name: "same, a minute ago", status: "dispatched", age: fresh, want: "dispatched", later: "rejected"},
 		{name: "queued long ago", status: "queued", age: old, want: "rejected", later: "rejected"},
-		{name: "queued just now", status: "queued", age: fresh, want: "queued", later: "failed", dispatch: true},
+		{name: "queued just now", status: "queued", age: fresh, want: "queued", later: "rejected", dispatch: true},
 		{name: "docker", typ: store.TypeDocker, status: "running", age: old, attempts: []legacyAttempt{{"mac-1", "failed"}},
 			want: "running", later: "running"},
 		{name: "docker queued", typ: store.TypeDocker, status: "queued", age: old, want: "queued", later: "queued"},
@@ -189,7 +191,7 @@ func TestPostgres_MigrationOnLegacyRows(t *testing.T) {
 	}
 	wg.Wait()
 
-	e := &buildEnv{t: t, st: store.NewPostgres(pool), open: func() store.Store { return store.NewPostgres(openPG(t)) }}
+	e := &buildEnv{t: t, st: store.NewPostgres(pool), open: func() store.Store { return store.NewPostgres(openPG(t)) }, trusted: map[string]Trust{}}
 	attempts := func(i int) []*store.Assignment {
 		t.Helper()
 		all, err := e.st.AssignmentsForWorkload(ctx, ids[i])
@@ -232,10 +234,11 @@ func TestPostgres_MigrationOnLegacyRows(t *testing.T) {
 		}
 	}
 
-	// Two replicas sweep for hours, with other Macs connected than those that had
-	// the builds. None of these ever polls again.
-	a, b := e.replica("mac-3"), e.replica("mac-4")
-	for ; e.elapsed < 3*time.Hour; e.elapsed += time.Minute {
+	// Two replicas sweep for a day, with other Macs connected than those that had
+	// the builds. None of these ever polls again, so what they had goes back to the
+	// queue, where nobody fetches it.
+	a, b := e.replica(), e.replica()
+	for ; e.elapsed < PlaceWithin+time.Hour; e.elapsed += 5 * time.Minute {
 		for _, d := range []*D{a, b} {
 			wg.Add(1)
 			go func() {
@@ -249,9 +252,9 @@ func TestPostgres_MigrationOnLegacyRows(t *testing.T) {
 		if e.elapsed == 0 {
 			// Only what nobody has had yet may be collected now.
 			for _, mac := range []string{"mac-3", "mac-4"} {
-				for _, got := range e.poll(mac) {
+				for _, got := range e.poll(a, store.Mac{ProviderID: mac}) {
 					for i, sh := range shapes {
-						if ids[i] == got.WorkloadID && !sh.dispatch {
+						if ids[i] == got.Build.ID && !sh.dispatch {
 							t.Errorf("%s: started on %s", sh.name, mac)
 						}
 					}
@@ -260,7 +263,7 @@ func TestPostgres_MigrationOnLegacyRows(t *testing.T) {
 		}
 	}
 	for _, mac := range []string{"mac-1", "mac-2", "mac-3", "mac-4"} {
-		if got := e.poll(mac); len(got) != 0 {
+		if got := e.poll(a, store.Mac{ProviderID: mac}); len(got) != 0 {
 			t.Errorf("%s still gets %d builds", mac, len(got))
 		}
 	}
@@ -284,14 +287,15 @@ func TestPostgres_MigrationWhileInService(t *testing.T) {
 	e := newBuildEnv(t)
 	ctx := context.Background()
 	pool := openPG(t)
-	d := e.replica("mac-1")
+	d := e.replica()
 	var builds []*store.Workload
 	for i := 0; i < 20; i++ {
-		builds = append(builds, e.submit(d))
+		w := e.submit(d)
+		e.take(d, "mac-"+w.ID, w)
+		builds = append(builds, w)
 	}
 	taken := e.submit(d) // taken back, so waiting for another Mac
-	a := e.wantOneLiveAttempt(taken)
-	if err := d.releaseBuild(ctx, taken.ID, a.ID, "test"); err != nil {
+	if _, err := d.GiveBack(ctx, taken.ID, e.take(d, "mac-1", taken).ID, "test"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -319,23 +323,20 @@ func TestPostgres_MigrationWhileInService(t *testing.T) {
 		}()
 	}
 	for i := 0; i < 10; i++ {
-		execPG(t, pool, `DELETE FROM goose_db_version WHERE version_id = 2`)
+		execPG(t, pool, `DELETE FROM goose_db_version WHERE version_id >= 2`)
 		if err := wdb.Apply(ctx, pgDSN()); err != nil {
 			t.Errorf("migrate: %v", err)
 		}
 	}
 	close(stop)
 	wg.Wait()
-	e.want(taken, store.StatusQueued)
+	if got := e.want(taken, store.StatusQueued); got.GivenBack != 1 {
+		t.Fatalf("given back %d times", got.GivenBack)
+	}
 	for _, w := range builds {
-		if a := e.wantOneLiveAttempt(w); !a.DeliveredAt.IsZero() {
-			t.Fatal("a build nobody collected counts as collected")
-		}
+		e.want(w, store.StatusDispatched)
 	}
-	if _, err := e.replica("mac-2").TryAssign(ctx, taken); err != nil && !errors.Is(err, ErrNotPlacedYet) {
-		t.Fatal(err)
-	}
-	e.want(taken, store.StatusDispatched)
+	e.take(e.replica(), "mac-2", taken)
 }
 
 // Pods of the previous release keep writing while the first new pod migrates.

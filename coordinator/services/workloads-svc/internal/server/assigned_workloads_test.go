@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +23,7 @@ import (
 type recordingForwarder struct {
 	calls    []fwdCall
 	logCalls []logCall
+	logErr   error
 }
 
 type fwdCall struct {
@@ -37,6 +40,11 @@ type logCall struct {
 	lines   []string
 }
 
+func (f *recordingForwarder) ServeFile(w http.ResponseWriter, r *http.Request, buildID, file string, givenBack int) {
+	body, _ := io.ReadAll(r.Body)
+	fmt.Fprintf(w, "%s %s/%s round %d: %s", r.Method, buildID, file, givenBack, body)
+}
+
 func (f *recordingForwarder) ForwardStatus(_ context.Context, buildID, providerID, status, note string, exitCode int32) error {
 	f.calls = append(f.calls, fwdCall{buildID, providerID, status, note, exitCode})
 	return nil
@@ -44,7 +52,7 @@ func (f *recordingForwarder) ForwardStatus(_ context.Context, buildID, providerI
 
 func (f *recordingForwarder) ForwardLogs(_ context.Context, buildID, stream string, lines []string) error {
 	f.logCalls = append(f.logCalls, logCall{buildID, stream, lines})
-	return nil
+	return f.logErr
 }
 
 // #740: the poll-dispatch status callback must forward to the build-gateway
@@ -241,6 +249,17 @@ func TestAssignedWorkloadsPoll(t *testing.T) {
 		_ = json.NewDecoder(r2.Body).Decode(&out)
 		if out.Count != 0 {
 			t.Fatalf("after status drain, count = %d, want 0", out.Count)
+		}
+	})
+
+	t.Run("the slash at the end changes nothing", func(t *testing.T) {
+		resp, err := http.Get(srv.URL + "/v1/providers/" + provB + "/assigned-workloads/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("got %d", resp.StatusCode)
 		}
 	})
 

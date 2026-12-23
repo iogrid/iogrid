@@ -13,6 +13,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"strconv"
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/db"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
@@ -93,8 +94,16 @@ func main() {
 	hr.MarkReady()
 
 	disp := dispatcher.New(st, logger)
-	// #843: carries every unfinished iOS build over a restart of any service.
-	go disp.RunSweeper(ctx)
+	// WORKLOADS_SVC_BUILDS_PER_MAC is how many iOS builds one Mac gets at a time:
+	// 1 (default) or 2, the most that Apple allows in VMs.
+	if v := os.Getenv("WORKLOADS_SVC_BUILDS_PER_MAC"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 2 {
+			logger.Error("WORKLOADS_SVC_BUILDS_PER_MAC must be 1 or 2", slog.String("value", v))
+			os.Exit(1)
+		}
+		disp.BuildsPerMac = n
+	}
 
 	// WORKLOADS_SVC_PROVIDER_ENDPOINT is the host:port the
 	// proxy-gateway should dial when forwarding customer bytes to any
@@ -116,14 +125,12 @@ func main() {
 	// the gateway's BUILD_GATEWAY_DISPATCH_TOKEN); build-gateway sends the
 	// same value with the builds it submits. Empty == forwarding off, and no
 	// builds are accepted.
-	buildGatewayURL := os.Getenv("BUILD_GATEWAY_INTERNAL_URL")
-	buildGatewayFwd := handlers.NewHTTPBuildGatewayForwarder(
-		buildGatewayURL,
-		os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
-	)
-	if buildGatewayURL != "" {
+	var buildGatewayFwd handlers.BuildGatewayForwarder
+	if u := os.Getenv("BUILD_GATEWAY_INTERNAL_URL"); u != "" {
+		fwd := handlers.NewHTTPBuildGatewayForwarder(u, os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"))
+		buildGatewayFwd, disp.Job = fwd, fwd.Job
 		logger.Info("build-gateway status forwarding enabled",
-			slog.String("build_gateway_url", buildGatewayURL))
+			slog.String("build_gateway_url", u))
 	}
 
 	// FORWARDER_LISTEN_ADDR controls the TCP-over-DispatchFrame
@@ -155,10 +162,14 @@ func main() {
 	}
 	defer func() { _ = fwd.Close() }()
 
-	// PROVIDERS_SVC_URL is where the keys of paired daemons are looked up;
-	// without it (or without IOGRID_SERVICE_TOKEN) no daemon can connect.
+	// PROVIDERS_SVC_URL is where the keys of paired daemons are looked up, and
+	// whether a Mac is trusted; without it (or without IOGRID_SERVICE_TOKEN) no
+	// daemon can connect.
 	serviceToken := svcauth.FromEnv(logger)
 	providerKeys := providerauth.RemoteKeys(os.Getenv("PROVIDERS_SVC_URL"), serviceToken)
+	disp.Trust = dispatcher.RemoteTrust(os.Getenv("PROVIDERS_SVC_URL"), serviceToken)
+	// #843: carries every unfinished iOS build over a restart of any service.
+	go disp.RunSweeper(ctx)
 
 	if err := sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
