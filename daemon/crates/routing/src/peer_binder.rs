@@ -13,10 +13,11 @@
 //!
 //! After the bind POST, the server-side `ListAssignedSessions` filter
 //! excludes the now-bound session from subsequent polls — that's the
-//! authoritative way we know a session is done. We still keep a
-//! local in-memory set of bound IDs as a defensive guard against
-//! a misbehaving coordinator returning the same session twice in one
-//! tick.
+//! authoritative way we know a session is done. The binder keeps no
+//! memory of its own of what it has bound: a session that shows up
+//! again (failover back to us, or a new customer key) needs binding
+//! again (#816), and re-binding an unchanged one is harmless because
+//! `upsert_peer` never replaces a peer it already has.
 //!
 //! Designed to live alongside [`crate::health`] in the daemon's
 //! supervisor — same `reqwest::Client` + `tokio::sync::watch` shutdown
@@ -58,6 +59,8 @@ pub const POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// bounded without adding meaningful Coordinator load. Crucially it does
 /// NOT POST `/bind-provider`: those sessions are already bound; we only
 /// rebuild local volatile state, so no session is disturbed.
+///
+/// A failed pass is retried after [`POLL_INTERVAL`] instead.
 pub const RECONCILE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Per-tick HTTP request timeout. Larger than the health loop's
@@ -189,10 +192,6 @@ async fn run_binder_loop(
         config.vpn_svc_base_url.trim_end_matches('/'),
         config.provider_id
     );
-    // Local dedup guard against the (unlikely) case where the
-    // Coordinator returns a session twice in the same tick before the
-    // server-side filter catches up.
-    let mut already_bound: HashSet<String> = HashSet::new();
     let mut ticker = tokio::time::interval(POLL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Reconcile ticker (#788). `interval` fires immediately on its first
@@ -219,7 +218,9 @@ async fn run_binder_loop(
                 // sessions are already bound; we only rebuild volatile
                 // local state. Idempotent, so overlap with the bind poll is
                 // harmless.
-                match reconcile_bound_peers(&http, &bound_url, tunnel.as_ref()).await {
+                let result = reconcile_bound_peers(&http, &bound_url, tunnel.as_ref()).await;
+                reconcile_ticker.reset_after(next_reconcile_in(result.is_ok()));
+                match result {
                     Ok(n) if n > 0 => {
                         tracing::info!(reconciled = n, "re-derived live WG peers from bound-sessions (restart recovery)");
                     }
@@ -227,7 +228,7 @@ async fn run_binder_loop(
                         tracing::debug!("reconcile: no bound peers to re-derive");
                     }
                     Err(e) => {
-                        tracing::warn!(error = %e, url = %bound_url, "reconcile bound-sessions failed; will retry next reconcile tick");
+                        tracing::warn!(error = %e, url = %bound_url, "reconcile bound-sessions failed; will retry shortly");
                     }
                 }
             }
@@ -239,34 +240,52 @@ async fn run_binder_loop(
                         continue;
                     }
                 };
-                for session in resp.sessions {
-                    if already_bound.contains(&session.session_id) {
-                        continue;
-                    }
-                    if session.customer_wg_public_key.trim().is_empty() {
-                        tracing::debug!(
-                            session_id = %session.session_id,
-                            "session has no customer_wg_public_key yet; waiting"
-                        );
-                        continue;
-                    }
+                for session in sessions_to_bind(resp.sessions) {
                     let session_id = session.session_id.clone();
-                    match bind_session(&config, &http, tunnel.as_ref(), session).await {
-                        Ok(()) => {
-                            already_bound.insert(session_id);
-                        }
-                        Err(e) => {
-                            tracing::warn!(
-                                session_id = %session_id,
-                                error = %e,
-                                "bind session failed; will retry next tick"
-                            );
-                        }
+                    if let Err(e) = bind_session(&config, &http, tunnel.as_ref(), session).await {
+                        tracing::warn!(
+                            session_id = %session_id,
+                            error = %e,
+                            "bind session failed; will retry next tick"
+                        );
                     }
                 }
             }
         }
     }
+}
+
+/// Delay before the next reconcile pass. A failed pass is retried at the
+/// poll cadence: right after a daemon restart the peer map is empty, so
+/// until one pass succeeds every bound customer's packets are dropped, and
+/// waiting a full [`RECONCILE_INTERVAL`] would add a minute to that (#816).
+fn next_reconcile_in(last_pass_ok: bool) -> Duration {
+    if last_pass_ok {
+        RECONCILE_INTERVAL
+    } else {
+        POLL_INTERVAL
+    }
+}
+
+/// The rows of one `/assigned-sessions` response that need binding: those
+/// with a customer key, each session once. Depends on that response only.
+/// Remembering bound session IDs across polls made the daemon ignore a
+/// session the Coordinator had put back in the list (#816).
+fn sessions_to_bind(listed: Vec<AssignedSession>) -> Vec<AssignedSession> {
+    let mut seen = HashSet::new();
+    listed
+        .into_iter()
+        .filter(|s| {
+            if s.customer_wg_public_key.trim().is_empty() {
+                tracing::debug!(
+                    session_id = %s.session_id,
+                    "session has no customer_wg_public_key yet; waiting"
+                );
+                return false;
+            }
+            seen.insert(s.session_id.clone())
+        })
+        .collect()
 }
 
 /// One GET + parse cycle. Capped at [`TICK_TIMEOUT`].
@@ -711,7 +730,7 @@ mod tests {
     async fn binder_dedupes_already_bound_sessions_in_same_tick() {
         // The server-side filter normally excludes bound sessions on
         // the next GET, but a transient coordinator could double-emit
-        // within a single tick. Our local HashSet guard prevents the
+        // within a single tick. `sessions_to_bind` prevents the
         // double-bind.
         let s = sample_session("s1", "Y3VzdF9rZXk=");
         let srv = FakeVpnSvc::spawn(vec![s.clone(), s.clone()]).await;
@@ -722,20 +741,40 @@ mod tests {
         let handle = spawn_binder(cfg, http, tunnel, rx);
 
         tokio::time::sleep(Duration::from_millis(400)).await;
-        // First entry: bind. Second entry: same id — bind_session
-        // upserts again (idempotent on the tunnel side), and we POST
-        // bind once because the in-loop guard inserts after the first
-        // success. NoopTunnel always returns Ok on upsert, so we
-        // expect 2 POSTs the first tick (no dedup state pre-existed)
-        // and 0 thereafter as the HashSet kicks in.
-        // The test asserts the post-shutdown total — should be 2
-        // (the first tick's two duplicate rows both POST), but after
-        // shutdown a second tick would not happen.
-        let posts = srv.bind_hits.load(AtomicOrdering::Relaxed);
-        assert!(posts >= 1, "at least one bind happened, got {posts}");
+        // One tick has fired (POLL_INTERVAL is 5 s): one POST for the two
+        // rows.
+        assert_eq!(srv.bind_hits.load(AtomicOrdering::Relaxed), 1);
 
         tx.send(true).unwrap();
         let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+    }
+
+    #[test]
+    fn a_session_listed_again_is_bound_again() {
+        // #816: failover back to us, or a new customer key on the same
+        // session. Both come back as the same session id in a later poll.
+        let first = sessions_to_bind(vec![sample_session("s1", "a2V5XzE=")]);
+        let later = sessions_to_bind(vec![sample_session("s1", "a2V5XzI=")]);
+        assert_eq!(first[0].customer_wg_public_key, "a2V5XzE=");
+        assert_eq!(later[0].customer_wg_public_key, "a2V5XzI=");
+    }
+
+    #[test]
+    fn sessions_to_bind_drops_keyless_and_duplicate_rows() {
+        let rows = sessions_to_bind(vec![
+            sample_session("s1", ""),
+            sample_session("s2", "a2V5XzI="),
+            sample_session("s2", "a2V5XzI="),
+            sample_session("s3", "a2V5XzM="),
+        ]);
+        let ids: Vec<_> = rows.iter().map(|s| s.session_id.as_str()).collect();
+        assert_eq!(ids, ["s2", "s3"]);
+    }
+
+    #[test]
+    fn failed_reconcile_is_retried_at_the_poll_cadence() {
+        assert_eq!(next_reconcile_in(true), RECONCILE_INTERVAL);
+        assert_eq!(next_reconcile_in(false), POLL_INTERVAL);
     }
 
     #[tokio::test]
