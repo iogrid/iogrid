@@ -1,0 +1,239 @@
+# ADR 0003 — How a build gets its source and secrets, and how its results come back
+
+Date: 2026-12-23. Builds on [ADR 0001](./0001-ios-build-isolation.md) (every
+customer build runs in a fresh VM, private code goes to trusted Macs only,
+signing keys stay with the customer).
+
+## Context
+
+A build ran on a Mac and showed its log, and that was all. The finished app never
+came back, because nothing told the Mac where to send it. `env_vars` and
+`signing_team_id` were accepted and lost. Private code could not be fetched,
+because no login may reach ioGrid or a Mac. Nobody could say which Macs are
+trusted.
+
+This ADR is the contract between the coordinator (`build-gateway`,
+`workloads-svc`, `providers-svc`), the program on the Mac (`iogridd`) and the
+customer's side (`iogrid build`, the GitHub action).
+
+## Decision
+
+### 1. Source
+
+| `source` | How the code gets to the Mac | Which Macs |
+|---|---|---|
+| `git` (default) | the Mac clones `git_url` without a login | any; trusted ones only if the build has secrets |
+| `upload` | the customer sends one `tar.gz`, the Mac fetches it from us | trusted only |
+
+`git_url` must be `https://` without a user name or password in it. `ssh://` and
+`git@` addresses are refused: they work only with a key on the Mac, and no login
+may be there.
+
+With `"source": "upload"`, `POST /v1/builds` answers with the status
+`awaiting_source` and a `source_url`. The customer sends the archive there:
+
+    PUT /v1/builds/{id}/source
+    Authorization: Bearer <API key>
+    X-Iogrid-Sha256: <SHA-256 of the body, hex>
+
+Only then the build is queued. The limit is 1 GB (setting). The answer is `202`
+with the build, `400` for a wrong checksum, `413` above the limit, `409` when the
+build has another source already or is over. The same archive can be sent again;
+that changes nothing. A build whose source does not come within an hour ends as
+`rejected`.
+
+The archive holds the project folder itself (`./App.xcodeproj`, not
+`./my-app/App.xcodeproj`). It is deleted when the build ends.
+
+### 2. Settings and secrets
+
+`env_vars` are settings: they are exported into the build and shown in answers.
+
+`secrets` is a map as well, and write-only. The values are
+
+- encrypted in our database (AES-256-GCM, bound to the build's id) with a key from
+  a setting. Without that key builds with secrets are refused;
+- never part of an answer or a log line of ours;
+- given to the one Mac that has the build, until it reports `running`;
+- deleted in the same database transaction that ends the build;
+- replaced by `***` in every log line and in every status note, on the Mac and
+  again here. A value of several lines is also replaced line by line.
+
+A value needs at least 4 characters: a shorter one cannot be masked without making
+the log unreadable. Names are those of environment variables (`[A-Za-z_][A-Za-z0-9_]*`),
+the prefix `IOGRID_` is reserved, and a name is either in `env_vars` or in
+`secrets`. All values together: 256 KiB.
+
+`signing_team_id` reaches the build as `IOGRID_SIGNING_TEAM_ID`.
+
+### 3. The Mac's calls
+
+A Mac uses the paths it had, with its own provider credential. It gets no
+dispatch token and no address of the object store. `workloads-svc` checks the
+credential and the attempt, and passes files on to `build-gateway` as a stream.
+
+**The poll** `GET /v1/providers/{id}/assigned-workloads?protocol=2`. The parameter
+says what the program understands. Without it the answer is the one from before,
+and the Mac gets only builds that need nothing new. With it each assignment has
+these fields besides the old ones:
+
+| Field | Meaning |
+|---|---|
+| `protocol` | `2`. An assignment without it comes from an older coordinator: only the old fields count |
+| `source` | `git` (`repo_url`, `git_ref`) or `upload` (fetch it, see below) |
+| `source_sha256`, `source_size_bytes` | of the archive, with `upload` |
+| `env`, `secrets` | maps, never `null`. Secrets stay in memory: not on the Mac's disk, not on a command line |
+| `artifact_paths` | patterns of the results, already resolved. Empty: nothing is returned |
+| `timeout_secs` | limit for the build command |
+| `xcode_version` | the version, never `latest`. The image is in `tart_image`, as before |
+
+The answer also has `active`: the ids of all attempts this Mac still has. A Mac
+that runs an attempt which is not in it stops the VM (the build was cancelled, or
+given to another Mac).
+
+**The source** `GET …/assigned-workloads/{attempt}/source`: the archive, with
+`Content-Length` and `X-Iogrid-Sha256`. `Range` works, so a broken download can go
+on.
+
+**A result** `PUT …/assigned-workloads/{attempt}/artifacts/{name}`, with
+`X-Iogrid-Sha256`. The limit is 2 GB (setting). `201` when it is stored; sending
+the same name again replaces it. A name has 1 to 128 characters from
+`A-Z a-z 0-9 . _ + -` and does not begin with a dot. A build has at most 50.
+
+**Order.** `running` as soon as the Mac has the assignment, then log lines, then
+the results, then the final status. The final status closes the build: what comes
+later is refused.
+
+**Answers a Mac acts on.** `409` on any of these calls: the attempt is over, stop
+the VM. `403` on the source: this Mac is not trusted any more, stop. `413`: the
+result is too large, report `failed` with a note. `429`, `5xx` or no answer: try
+again. `Retry-After` is set where we know it.
+
+**The final status** has `status`, `exit_code` and `note` (shown to the customer).
+
+| What happened | `status` | `exit_code` |
+|---|---|---|
+| the command ended | `succeeded` for 0, else `failed` | the command's |
+| the command ran out of time | `timed_out` | 124 |
+| the Mac could not do its part: no VM, source not loaded, result not delivered | `failed` | -1 |
+
+`-1` means our side: the customer does not pay for it.
+
+### 4. Results
+
+`artifact_paths` are patterns relative to the project folder. `*` matches inside
+one folder, `**` any number of folders. A folder that matches (`.app`,
+`.xcarchive`) is returned as `<name>.zip`, and nothing inside it again.
+
+| `artifact_paths` | What is returned |
+|---|---|
+| left out | `build/**/*.ipa`, `build/**/*.xcarchive`, `build/**/*-iphonesimulator/*.app`, if the Mac can and a store is configured. Otherwise the build runs as before, and `results_note` says that nothing comes back |
+| a list | exactly these. The build waits for a Mac that can return them. Without a store it is refused |
+| `[]` | nothing |
+
+The first line keeps old requests valid. `iogrid build` and the action always send
+a list.
+
+Results lie in an S3 bucket for 30 days (setting), as `builds/<id>/results/…`.
+`GET /v1/builds/{id}` lists them with size, SHA-256 and `expires_at`.
+`GET /v1/builds/{id}/artifacts/{name}` returns the **file itself**, with the
+customer's API key; `Range` works. Before, it answered with JSON and a pre-signed
+address that never worked.
+
+One client serves SeaweedFS and MinIO. The settings are `BUILD_GATEWAY_S3_*`, or
+the files of the platform's object-storage contract v1 in
+`OBJECT_STORAGE_BINDING_DIR`. Without a store the service starts and refuses
+builds that need one with `503 no_object_store`. Nothing is kept in memory only.
+
+The log is kept in the database as long as the results, 64 MiB for a build. So it
+can be read after the end, and a restart loses no line.
+
+### 5. Trust
+
+Only an administrator marks a Mac as trusted:
+`PUT /api/v1/admin/providers/{id}/build-trust` with `trusted` and `reason`. The
+change is written to the provider's audit log, which its owner sees; the owner
+cannot set the mark. It belongs to the key the Mac had at that moment: a Mac that
+is paired again with another key is not trusted until it is marked again.
+
+Builds with an uploaded source or with secrets go to trusted Macs only. The mark
+is checked when the build is placed, when it is handed over, and when the source
+is fetched. If it cannot be checked, nothing is handed over.
+
+### 6. Queue
+
+One build at a time per Mac, at most two by setting (Apple's limit for macOS VMs).
+The others wait in order of arrival. A build that no free Mac can take does not
+hold up the ones behind it.
+
+While a build waits, its status is `queued`, with `queue_position` (1 is next) and
+`waiting_reason`: no Mac connected, macOS too old for this Xcode, program on the
+Macs too old, no trusted Mac, or all of them busy. It waits for 24 hours at most,
+then it ends as `rejected`.
+
+A Mac that has the build and is silent for 15 minutes loses it. The build goes back
+to its place in the queue, once. If the second Mac disappears too, the build ends
+as `failed`. A Mac that comes back gets `409` and stops.
+
+The customer pays from the `running` report of the Mac that finished the build
+until its final status. Waiting, a Mac that disappeared, and `exit_code` -1 cost
+nothing.
+
+### 7. Signing
+
+**The normal way.** The build returns an unsigned archive, and the customer signs
+it where the key already is. No secret leaves the customer.
+
+**On trusted Macs only.** The customer passes the certificate and the profile as
+secrets with these names:
+
+| Name | Content |
+|---|---|
+| `IOS_CERTIFICATE_P12` | the certificate with its key, base64 |
+| `IOS_CERTIFICATE_PASSWORD` | its password |
+| `IOS_PROVISIONING_PROFILE` | the profile, base64 |
+
+The Mac puts them into a keychain inside the VM before the command runs. The
+keychain is deleted with the VM. The other secrets are only exported.
+
+**What the owner of a Mac could still see.** The VM runs on a machine that the
+owner controls. While a build runs, a determined owner can copy the VM's disk or
+memory and read the code and the secrets, the signing key included. Apple Silicon
+offers no protection against that (ADR 0001, addendum on confidentiality). "Trusted"
+means that ioGrid runs the Mac or has an agreement with its owner; it is not a
+technical guarantee. Who cannot accept that uses the normal way, and does not
+upload the code.
+
+## Patterns behind it
+
+- **Delivery to a Mac is at-least-once**, by polling: the attempt id makes it
+  idempotent, and only the first final report counts. A build may run twice when a
+  Mac disappears; it is never paid twice.
+- **The queue prefers consistency.** Every change locks the build's row in
+  PostgreSQL, and a lock per Mac keeps the limit per Mac across replicas. Without
+  the database nothing is handed out.
+- **Services fail closed at the trust boundary**: no answer about trust, about the
+  secrets or about the attempt means "no".
+- **Files are streams** from end to end, with 8 MiB buffers and a limit on parallel
+  uploads. Above the limit the caller gets `503` with `Retry-After`.
+- **The object store is behind an interface** (`s3artifact.Storage`).
+- **The contract is tested** with a stand-in for the Mac against the real services,
+  PostgreSQL and an S3 server (`coordinator/tests/builds`).
+
+## Consequences
+
+- `workloads-svc` must be updated before `build-gateway`. The other way round
+  `build-gateway` notices that its requirements were not understood, takes the
+  build back and ends it as `rejected`.
+- Macs with an old program go on building public code without settings, secrets or
+  results. Everything else waits for a new one.
+- Three things changed for customers: `git_url` with ssh is refused, a download
+  returns the file, and a build waits up to 24 hours for a Mac instead of 30
+  minutes.
+- A bucket and two secrets (the store's key, the key for the secrets) are needed
+  before customers can use it. The bucket should have a rule that removes
+  unfinished multipart uploads after a day.
+- Losing the key for the secrets loses only the secrets of builds that wait at that
+  moment. They end as `failed` and are not charged.
+
+**Status:** Accepted
