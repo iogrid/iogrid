@@ -87,6 +87,46 @@ spec:
             # logs "[auth][error] UntrustedHost". Closes #475.
             - name: AUTH_TRUST_HOST
               value: "true"
+            # The settings below used to exist only as live edits (#794). They
+            # are required on purpose: without them nobody can sign in or see
+            # provider earnings. If a Secret or key is missing the new pod does
+            # not start, and maxUnavailable: 0 keeps the working one serving.
+            #
+            # Shared token that gateway-bff and identity-svc also check. It is
+            # taken from the Secret this base ships (../sealed-secrets), so
+            # there is no second copy to keep in step.
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
+            # SMTP for the magic-link sign-in. Keys as documented in
+            # gitops/flux/iogrid-secrets-skeleton.yaml §2.
+            - name: EMAIL_SERVER_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: iogrid-smtp
+                  key: host
+            - name: EMAIL_SERVER_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: iogrid-smtp
+                  key: port
+            - name: EMAIL_SERVER_USER
+              valueFrom:
+                secretKeyRef:
+                  name: iogrid-smtp
+                  key: username
+            - name: EMAIL_SERVER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: iogrid-smtp
+                  key: password
+            - name: EMAIL_FROM
+              valueFrom:
+                secretKeyRef:
+                  name: iogrid-smtp
+                  key: from_address
           envFrom:
             - configMapRef:
                 name: admin-config

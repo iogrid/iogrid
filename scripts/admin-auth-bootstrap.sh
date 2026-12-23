@@ -116,6 +116,10 @@ GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO admin_user;
 SQL
 echo "  ✓ NextAuth tables present"
 
+if [ -n "${ADMIN_SEED_USER_ID:-}${ADMIN_SEED_USER_EMAIL:-}" ]; then
+  "$(dirname "$0")/admin-seed-user.sh"
+fi
+
 echo "→ admin-db-secrets (DATABASE_URL for DrizzleAdapter)"
 URL="postgres://admin_user:$PASS@iogrid-pg-rw.iogrid.svc.cluster.local:5432/admin?sslmode=require"
 kubectl -n "$NS" create secret generic admin-db-secrets \
