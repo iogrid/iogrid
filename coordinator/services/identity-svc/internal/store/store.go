@@ -19,6 +19,9 @@ import (
 // errors.Is(err, store.ErrNotFound) to detect.
 var ErrNotFound = errors.New("identity-svc: not found")
 
+// ErrLastIdentifier is returned instead of taking away the last way in.
+var ErrLastIdentifier = errors.New("identity-svc: cannot remove the last verified identifier")
+
 // ErrRetryTx is a sentinel that callers inside WithTx can return when
 // they detect a transient, idempotent-on-retry conflict (e.g. a unique
 // violation racing two concurrent first-launch sign-ins for the same
@@ -486,9 +489,33 @@ func (s *Store) ListIdentifiersForUserByKind(ctx context.Context, q Querier, use
 	return out, rows.Err()
 }
 
-// DeleteIdentifier removes a single identifier by primary key. Used by
-// SIWS Unbind. Returns ErrNotFound when the row does not exist (caller
-// converts to a 404 / "not bound").
+// RemoveIdentifier takes an identifier from a user, but not the last verified
+// one: nobody could sign in to the account any more, and its address may belong
+// to somebody else later. tx has to be serializable (WithTx), so that two calls
+// at the same time do not remove the last two.
+func (s *Store) RemoveIdentifier(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID) error {
+	current, err := s.GetIdentifierForUser(ctx, tx, id, userID)
+	if err != nil {
+		return err
+	}
+	all, err := s.ListIdentifiersForUser(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	verified := 0
+	for _, i := range all {
+		if i.Verified {
+			verified++
+		}
+	}
+	if current.Verified && verified <= 1 {
+		return ErrLastIdentifier
+	}
+	return s.DeleteIdentifier(ctx, tx, id)
+}
+
+// DeleteIdentifier removes a single identifier by primary key. Returns
+// ErrNotFound when the row does not exist.
 func (s *Store) DeleteIdentifier(ctx context.Context, q Querier, id uuid.UUID) error {
 	if q == nil {
 		q = s.Pool

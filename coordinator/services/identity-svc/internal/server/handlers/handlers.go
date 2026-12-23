@@ -805,6 +805,10 @@ func (a *API) unbindWallet(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "wallet not bound to caller")
 			return
 		}
+		if errors.Is(err, store.ErrLastIdentifier) {
+			writeStoreError(w, err)
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		return
 	}

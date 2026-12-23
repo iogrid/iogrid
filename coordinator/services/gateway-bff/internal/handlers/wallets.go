@@ -207,6 +207,10 @@ func (a *API) UnbindWallet(w http.ResponseWriter, r *http.Request) {
 	_, err := a.Clients.Auth.UnbindWallet(ctx, &identityv1.UnbindWalletRequest{
 		WalletAddress: address,
 	})
+	if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+		writeError(w, http.StatusConflict, "last_identifier", "this wallet is the only way to sign in to the account")
+		return
+	}
 	if err != nil {
 		writeWalletsUpstreamError(w, err)
 		return
