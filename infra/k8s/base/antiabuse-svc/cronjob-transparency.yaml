@@ -59,7 +59,7 @@ spec:
             - name: transparency-report
               # Rewritten to ghcr.io/iogrid/antiabuse-svc-transparency-report@sha256:<digest>
               # by .github/workflows/coordinator-ci.yml on every push to main. Refs #335.
-              image: harbor.openova.io/iogrid/antiabuse-svc-transparency-report@sha256:5f88330aa2f69f216333185db1cbbccf18387b551a838aca146e0db6b19d0ef7
+              image: harbor.openova.io/iogrid/antiabuse-svc-transparency-report@sha256:ab08b413c1c8e81bdfa380fa2e74be7979f8583b45dbcac46751b148dc89ad51
               imagePullPolicy: Always
               args:
                 - "-bucket"
