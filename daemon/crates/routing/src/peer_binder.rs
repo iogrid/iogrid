@@ -151,6 +151,12 @@ pub struct BindProviderRequest {
     /// Our daemon's base64 WG public key — the customer SDK uses this
     /// to address the WG handshake.
     pub provider_wg_public_key: String,
+    /// Our provider UUID. With `customer_wg_public_key` it says which
+    /// assignment this bind is for: vpn-svc refuses it when the session has
+    /// moved to another provider or customer key since our poll (#816).
+    pub provider_id: String,
+    /// The customer key we registered as a peer.
+    pub customer_wg_public_key: String,
 }
 
 /// Spawn the binder task. The task:
@@ -407,6 +413,8 @@ pub async fn bind_session(
     );
     let body = BindProviderRequest {
         provider_wg_public_key: our_pubkey,
+        provider_id: config.provider_id.clone(),
+        customer_wg_public_key: session.customer_wg_public_key.clone(),
     };
     let post = http.post(&url).json(&body).send();
     let resp = match tokio::time::timeout(TICK_TIMEOUT, post).await {
@@ -651,10 +659,15 @@ mod tests {
     #[test]
     fn bind_provider_request_uses_snake_case() {
         let r = BindProviderRequest {
-            provider_wg_public_key: "abc=".into(),
+            provider_wg_public_key: "a=".into(),
+            provider_id: "p".into(),
+            customer_wg_public_key: "c=".into(),
         };
         let json = serde_json::to_string(&r).unwrap();
-        assert_eq!(json, r#"{"provider_wg_public_key":"abc="}"#);
+        assert_eq!(
+            json,
+            r#"{"provider_wg_public_key":"a=","provider_id":"p","customer_wg_public_key":"c="}"#
+        );
     }
 
     #[test]
@@ -700,6 +713,9 @@ mod tests {
         assert_eq!(srv.bind_hits.load(AtomicOrdering::Relaxed), 1);
         let body = srv.last_bind_body.lock().unwrap().clone().unwrap();
         assert!(body.contains("\"provider_wg_public_key\""));
+        // What was bound, so that vpn-svc can refuse it if it is outdated.
+        assert!(body.contains(r#""provider_id":"11111111-2222-3333-4444-555555555555""#));
+        assert!(body.contains(r#""customer_wg_public_key":"Y3VzdG9tZXJfd2dfa2V5X2Jhc2U2NA==""#));
     }
 
     #[tokio::test]

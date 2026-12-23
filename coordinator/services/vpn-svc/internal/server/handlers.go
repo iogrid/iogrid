@@ -1114,6 +1114,11 @@ func (h *ListBoundSessions) Handle(w http.ResponseWriter, r *http.Request) {
 
 type bindProviderReq struct {
 	ProviderWgPublicKey string `json:"provider_wg_public_key"`
+	// What the daemon bound: itself, and the customer key it added as a
+	// peer. The bind is refused when the session has moved on since (#816).
+	// Optional — daemons that predate the fields send neither.
+	ProviderID          string `json:"provider_id"`
+	CustomerWgPublicKey string `json:"customer_wg_public_key"`
 }
 
 // BindProvider handles POST /v1/vpn/sessions/{sessionID}/bind-provider
@@ -1141,7 +1146,14 @@ func (h *BindProvider) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "provider_wg_public_key required")
 		return
 	}
-	if err := h.st.BindProviderToSession(r.Context(), sessionID, req.ProviderWgPublicKey); err != nil {
+	expect := store.BindExpectation{CustomerWgPublicKey: req.CustomerWgPublicKey}
+	if req.ProviderID != "" {
+		if expect.ProviderID, err = uuid.Parse(req.ProviderID); err != nil {
+			respondError(w, http.StatusBadRequest, "invalid provider_id")
+			return
+		}
+	}
+	if err := h.st.BindProviderToSession(r.Context(), sessionID, req.ProviderWgPublicKey, expect); err != nil {
 		h.logger.Warn("bind provider failed",
 			slog.String("session_id", sessionID.String()),
 			slog.String("error", err.Error()))

@@ -57,7 +57,7 @@ func seedBoundSessionRow(t *testing.T, ctx context.Context, p *Postgres, provide
 		t.Fatalf("seed bound session: %v", err)
 	}
 	if providerKey != "" {
-		if err := p.BindProviderToSession(ctx, id, providerKey); err != nil {
+		if err := p.BindProviderToSession(ctx, id, providerKey, BindExpectation{}); err != nil {
 			t.Fatalf("bind provider on seed: %v", err)
 		}
 	}

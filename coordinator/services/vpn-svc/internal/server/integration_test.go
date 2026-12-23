@@ -927,6 +927,22 @@ func TestIntegration_RebindAfterFailoverAndKeyChange(t *testing.T) {
 	if got := assignedKeys(provB); len(got) != 1 || got[0] != "customer-key-1" {
 		t.Fatalf("new provider's bind poll after failover = %v, want [customer-key-1]", got)
 	}
+	// Provider A's bind POST was still in flight during the failover.
+	bind := func(provider uuid.UUID, providerKey, customerKey string) int {
+		t.Helper()
+		return post("/bind-provider", map[string]string{
+			"provider_wg_public_key": providerKey,
+			"provider_id":            provider.String(),
+			"customer_wg_public_key": customerKey,
+		})
+	}
+	if code := bind(provA, "provider-key-A", "customer-key-1"); code != http.StatusNotFound {
+		t.Errorf("late bind from the previous provider: status=%d, want 404", code)
+	}
+	if got := providerKey(); got != "" {
+		t.Errorf("late bind stored the previous provider's key %q", got)
+	}
+	// A daemon that predates the two fields sends only its key.
 	if code := post("/bind-provider", map[string]string{"provider_wg_public_key": "provider-key-B"}); code != http.StatusOK {
 		t.Fatalf("bind-provider: status=%d", code)
 	}
@@ -942,6 +958,18 @@ func TestIntegration_RebindAfterFailoverAndKeyChange(t *testing.T) {
 	}
 	if got := assignedKeys(provB); len(got) != 1 || got[0] != "customer-key-2" {
 		t.Fatalf("bind poll after key change = %v, want [customer-key-2]", got)
+	}
+	if code := bind(provB, "provider-key-B", "customer-key-1"); code != http.StatusNotFound {
+		t.Errorf("late bind for the previous customer key: status=%d, want 404", code)
+	}
+	if code := post("/bind-provider", map[string]string{"provider_wg_public_key": "k", "provider_id": "x"}); code != http.StatusBadRequest {
+		t.Errorf("malformed provider_id: status=%d, want 400", code)
+	}
+	if code := bind(provB, "provider-key-B", "customer-key-2"); code != http.StatusOK {
+		t.Errorf("bind with the current key: status=%d", code)
+	}
+	if got := providerKey(); got != "provider-key-B" {
+		t.Errorf("provider key after rebind = %q, want provider-key-B", got)
 	}
 
 	// Once the session ends, a reconnect on it must be told so.

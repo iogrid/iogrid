@@ -113,7 +113,7 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 		a := uuid.New()
 		id := f.session(a, custKey1, time.Minute, 24*time.Hour)
 		f.polls("before bind", a, id, true, true)
-		f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA))
+		f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA, BindExpectation{}))
 		f.polls("after bind", a, id, false, true)
 	})
 
@@ -123,7 +123,7 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 		for _, age := range []time.Duration{time.Minute, AssignedSessionMaxAge + time.Hour} {
 			a, b := uuid.New(), uuid.New()
 			id := f.session(a, custKey1, age, 0)
-			f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA))
+			f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA, BindExpectation{}))
 			f.must(f.st.TriggerFailover(f.ctx, id, a, b))
 
 			if got := f.providerKey(id); got != "" {
@@ -131,7 +131,7 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 			}
 			f.polls("old provider after failover", a, id, false, false)
 			f.polls("new provider after failover", b, id, true, true)
-			f.must(f.st.BindProviderToSession(f.ctx, id, provKeyB))
+			f.must(f.st.BindProviderToSession(f.ctx, id, provKeyB, BindExpectation{}))
 			f.polls("new provider after bind", b, id, false, true)
 		}
 	})
@@ -142,10 +142,10 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 		for _, age := range []time.Duration{time.Minute, AssignedSessionMaxAge + time.Hour} {
 			a := uuid.New()
 			id := f.session(a, custKey1, age, 0)
-			f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA))
+			f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA, BindExpectation{}))
 			f.must(f.st.BindCustomerWgKey(f.ctx, id, custKey2))
 			f.polls("after key change", a, id, true, true)
-			f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA))
+			f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA, BindExpectation{}))
 			f.polls("after rebind", a, id, false, true)
 		}
 	})
@@ -153,7 +153,7 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 	run("same customer key again leaves the binding alone", func(f bindFixture) {
 		a := uuid.New()
 		id := f.session(a, custKey1, time.Minute, 0)
-		f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA))
+		f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA, BindExpectation{}))
 		f.must(f.st.BindCustomerWgKey(f.ctx, id, custKey1))
 		if got := f.providerKey(id); got != provKeyA {
 			f.t.Errorf("provider key = %q, want it unchanged", got)
@@ -199,6 +199,46 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 		f.polls("restarted daemon, session ended", a, id, false, false)
 	})
 
+	// The bind POST of a daemon can still be in flight when the session moves
+	// on. Accepting it would mark the session as bound, hide it from the bind
+	// poll and leave the real peer missing.
+	run("a late bind from the previous provider is refused", func(f bindFixture) {
+		a, b := uuid.New(), uuid.New()
+		id := f.session(a, custKey1, time.Minute, 24*time.Hour)
+		f.must(f.st.TriggerFailover(f.ctx, id, a, b))
+
+		late := BindExpectation{ProviderID: a, CustomerWgPublicKey: custKey1}
+		if err := f.st.BindProviderToSession(f.ctx, id, provKeyA, late); !errors.Is(err, ErrSessionNotLive) {
+			f.t.Errorf("late bind: err = %v, want ErrSessionNotLive", err)
+		}
+		if got := f.providerKey(id); got != "" {
+			f.t.Errorf("late bind stored the previous provider's key %q", got)
+		}
+		f.polls("new provider after the late bind", b, id, true, true)
+
+		f.must(f.st.BindProviderToSession(f.ctx, id, provKeyB, BindExpectation{ProviderID: b, CustomerWgPublicKey: custKey1}))
+		if err := f.st.BindProviderToSession(f.ctx, id, provKeyA, late); err == nil {
+			f.t.Error("late bind accepted after the new provider's bind")
+		}
+		if got := f.providerKey(id); got != provKeyB {
+			f.t.Errorf("provider key = %q, want the new provider's", got)
+		}
+	})
+
+	run("a late bind for a previous customer key is refused", func(f bindFixture) {
+		a := uuid.New()
+		id := f.session(a, custKey1, time.Minute, 24*time.Hour)
+		f.must(f.st.BindCustomerWgKey(f.ctx, id, custKey2))
+
+		late := BindExpectation{ProviderID: a, CustomerWgPublicKey: custKey1}
+		if err := f.st.BindProviderToSession(f.ctx, id, provKeyA, late); !errors.Is(err, ErrSessionNotLive) {
+			f.t.Errorf("late bind: err = %v, want ErrSessionNotLive", err)
+		}
+		f.polls("after the late bind", a, id, true, true)
+		f.must(f.st.BindProviderToSession(f.ctx, id, provKeyA, BindExpectation{ProviderID: a, CustomerWgPublicKey: custKey2}))
+		f.polls("after the current bind", a, id, false, true)
+	})
+
 	run("terminated and expired sessions are never offered or rebound", func(f bindFixture) {
 		a, b := uuid.New(), uuid.New()
 		ended := f.session(a, custKey1, time.Minute, 24*time.Hour)
@@ -222,7 +262,7 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 			if err := f.st.BindCustomerWgKey(f.ctx, id, custKey2); err == nil {
 				f.t.Errorf("%s: BindCustomerWgKey reported success", name)
 			}
-			if err := f.st.BindProviderToSession(f.ctx, id, provKeyA); err == nil {
+			if err := f.st.BindProviderToSession(f.ctx, id, provKeyA, BindExpectation{}); err == nil {
 				f.t.Errorf("%s: BindProviderToSession reported success", name)
 			}
 			if err := f.st.TriggerFailover(f.ctx, id, a, b); !errors.Is(err, ErrSessionNotLive) {
@@ -237,7 +277,7 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 		if err := f.st.BindCustomerWgKey(f.ctx, uuid.New(), custKey1); err == nil {
 			f.t.Error("BindCustomerWgKey reported success")
 		}
-		if err := f.st.BindProviderToSession(f.ctx, uuid.New(), provKeyA); err == nil {
+		if err := f.st.BindProviderToSession(f.ctx, uuid.New(), provKeyA, BindExpectation{}); err == nil {
 			f.t.Error("BindProviderToSession reported success")
 		}
 	})

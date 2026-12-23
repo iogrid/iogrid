@@ -613,17 +613,24 @@ func (p *Postgres) TriggerFailover(ctx context.Context, sessionID uuid.UUID, cur
 }
 
 // BindProviderToSession implements Store.
-func (p *Postgres) BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string) error {
+func (p *Postgres) BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string, expect BindExpectation) error {
 	// Note: provider_wg_public_key + customer_wg_public_key columns added
 	// in migration 00004_session_wg_keys.sql (alters vpn_sessions table).
+	var expectProvider any // NULL = not sent
+	if expect.ProviderID != uuid.Nil {
+		expectProvider = expect.ProviderID
+	}
 	query := `
 		UPDATE vpn_sessions
 		SET provider_wg_public_key = $1, last_activity_at = NOW()
 		WHERE id = $2
 		  AND terminated_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > NOW())
+		  AND ($3::uuid IS NULL OR current_provider_id = $3::uuid)
+		  AND ($4::text = '' OR customer_wg_public_key = $4::text)
 	`
-	return p.execLiveSession(ctx, sessionID, query, providerWgPubKey, sessionID)
+	return p.execLiveSession(ctx, sessionID, query, providerWgPubKey, sessionID,
+		expectProvider, expect.CustomerWgPublicKey)
 }
 
 // BindCustomerWgKey implements Store.

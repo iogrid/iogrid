@@ -476,12 +476,16 @@ func (m *Memory) UpdateProviderHealth(ctx context.Context, providerID uuid.UUID,
 }
 
 // BindProviderToSession implements Store.
-func (m *Memory) BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string) error {
+func (m *Memory) BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string, expect BindExpectation) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	session, err := m.liveSession(sessionID)
 	if err != nil {
 		return err
+	}
+	if (expect.ProviderID != uuid.Nil && expect.ProviderID != session.CurrentProvider) ||
+		(expect.CustomerWgPublicKey != "" && expect.CustomerWgPublicKey != session.CustomerWgPublicKey) {
+		return fmt.Errorf("session %s: %w", sessionID, ErrSessionNotLive)
 	}
 	session.ProviderWgPublicKey = providerWgPubKey
 	session.LastActivityAt = time.Now()

@@ -30,9 +30,10 @@ const AssignedSessionMaxAge = 15 * time.Minute
 const ProviderStaleAfter = 5 * time.Minute
 
 // ErrSessionNotLive is returned by the calls that hand a session to a
-// provider daemon when there is no live session to act on (see Session.Live).
-// The caller must open a new session instead of waiting for a peer.
-var ErrSessionNotLive = errors.New("not found, terminated or expired")
+// provider daemon when there is no live session to act on (see Session.Live),
+// or when it is no longer the one the caller meant. The caller must open a
+// new session, or poll again, instead of waiting for a peer.
+var ErrSessionNotLive = errors.New("not found, terminated, expired or reassigned")
 
 // Store defines the interface for VPN session and ICE candidate persistence.
 type Store interface {
@@ -152,9 +153,10 @@ type Store interface {
 	// BindProviderToSession records the provider's WG public key for
 	// a session. Called by the provider daemon after it allocates a
 	// peer slot for the customer. Customer SDK then reads this via
-	// GetSession to know which key to authenticate against. Errors when
-	// the session is unknown, terminated or expired.
-	BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string) error
+	// GetSession to know which key to authenticate against.
+	// ErrSessionNotLive when the session is unknown, terminated, expired,
+	// or no longer matches `expect`.
+	BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string, expect BindExpectation) error
 
 	// BindCustomerWgKey records the customer's WG public key for a
 	// session. Called by the customer SDK before connect so the daemon
@@ -292,6 +294,16 @@ const (
 // 10.66.255.0/24 (broadcast space).
 func innerIPPrefix(providerID uuid.UUID) string {
 	return fmt.Sprintf("10.66.%d.", min(max(providerID[0], 2), 253))
+}
+
+// BindExpectation is what a daemon saw when it decided to bind a session. The
+// bind is refused when the session has changed since: a late POST from the
+// previous provider, or for a previous customer key, would otherwise mark the
+// session as bound while its real peer is still missing (#816). A zero field
+// is not checked; daemons that predate the fields send neither.
+type BindExpectation struct {
+	ProviderID          uuid.UUID
+	CustomerWgPublicKey string
 }
 
 // RegionSummary is one row of the customer region picker.
