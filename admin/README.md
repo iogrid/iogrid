@@ -60,6 +60,8 @@ The admin app uses port `3001` in dev (web/ uses `3000`) so both can run side-by
 | `DATABASE_URL` | Postgres DSN for the NextAuth session/user store (same DB as web/; tables are shared). |
 | `PGSSLMODE` | `disable` to skip TLS (dev only); anything else uses `prefer`. |
 
+Every secret can also come from a file (`X_FILE`, `DATABASE_BINDING_DIR`): [`docs/RUNBOOKS.md` §5](../docs/RUNBOOKS.md#secrets-as-files).
+
 In the cluster these come from `infra/k8s/base/admin`. Which Secret holds which key: [`docs/runbooks/2026-05-24-admin-auth-bootstrap.md`](../docs/runbooks/2026-05-24-admin-auth-bootstrap.md).
 
 ## What lands in Phase 2.3

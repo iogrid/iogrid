@@ -1,0 +1,187 @@
+// @vitest-environment node
+import { spawnSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+
+// web/ and admin/ have the same copy of this test, too.
+const app = process.cwd();
+const preload = path.join(app, "settings-from-files.cjs");
+const { names } = createRequire(import.meta.url)(preload) as {
+  names: string[];
+};
+
+const nasty = `p@ss:w/o?r#d%41 &=+,;'"\\$[é]`;
+const dir = mkdtempSync(path.join(tmpdir(), "settings-"));
+afterAll(() => rmSync(dir, { recursive: true }));
+
+let n = 0;
+function file(content: string) {
+  const p = path.join(dir, `f${n++}`);
+  writeFileSync(p, content);
+  return p;
+}
+
+// Starts node as the image does. The script reads its environment while it is
+// loaded, like the modules of the app.
+function start(env: Record<string, string>, script = "process.env") {
+  const r = spawnSync(
+    process.execPath,
+    ["-r", preload, "-e", `console.log(JSON.stringify(${script}))`],
+    { env: { NODE_ENV: "test", ...env }, encoding: "utf8" },
+  );
+  return {
+    code: r.status,
+    env: r.status === 0 ? JSON.parse(r.stdout) : {},
+    err: r.stderr,
+  };
+}
+
+function refused(env: Record<string, string>, ...words: string[]) {
+  const r = start(env);
+  expect(r.code).toBe(1);
+  for (const w of words) expect(r.err).toContain(w);
+  expect(r.err).not.toContain("s3cr3t");
+  expect(r.err).not.toContain(nasty);
+}
+
+describe("X_FILE", () => {
+  it.each(names)("%s", (name) => {
+    expect(start({ [`${name}_FILE`]: file(`${nasty}\n`) }).env[name]).toBe(nasty);
+    expect(start({ [name]: "plain" }).env[name]).toBe("plain");
+    refused(
+      { [name]: "s3cr3t", [`${name}_FILE`]: file(nasty) },
+      `${name} and ${name}_FILE`,
+    );
+  });
+
+  it("removes one newline and nothing else", () => {
+    for (const [content, want] of [
+      ["v\n\n", "v\n"],
+      ["v\r\n", "v\r"],
+      [" v ", " v "],
+    ]) {
+      const { env } = start({ AUTH_SECRET_FILE: file(content!) });
+      expect(env.AUTH_SECRET).toBe(want);
+    }
+  });
+
+  it("stops for a file that cannot be used", () => {
+    for (const p of [
+      path.join(dir, "missing"),
+      dir,
+      file(""),
+      file("\n"),
+      file("s3cr3t\0"),
+      "/s3cr3t/instead/of/a/path",
+    ]) {
+      refused({ AUTH_SECRET_FILE: p }, "AUTH_SECRET_FILE");
+    }
+  });
+
+  it("works in a worker thread of the server as well", () => {
+    const script = `new (require("node:worker_threads").Worker)(
+      "console.log(JSON.stringify(process.env))", { eval: true }) && {}`;
+    const r = spawnSync(process.execPath, ["-r", preload, "-e", script], {
+      env: { NODE_ENV: "test", AUTH_SECRET_FILE: file("from-a-file") },
+      encoding: "utf8",
+    });
+    expect(r.stderr).toBe("");
+    expect(JSON.parse(r.stdout).AUTH_SECRET).toBe("from-a-file");
+  });
+});
+
+describe("DATABASE_BINDING_DIR", () => {
+  const parts = {
+    host: "db",
+    port: "5432",
+    database: "web",
+    username: "web",
+    password: nasty,
+    sslmode: "verify-full",
+    "ca.crt": "PEM",
+  };
+  function binding(change: Record<string, string | null> = {}) {
+    const d = mkdtempSync(path.join(dir, "binding-"));
+    for (const [name, v] of Object.entries({ ...parts, ...change })) {
+      if (v !== null) writeFileSync(path.join(d, name), `${v}\n`);
+    }
+    return d;
+  }
+
+  it("is accepted when it is complete", () => {
+    expect(start({ DATABASE_BINDING_DIR: binding() }).code).toBe(0);
+    const noCA = binding({ sslmode: "require", "ca.crt": null });
+    expect(start({ DATABASE_BINDING_DIR: noCA }).code).toBe(0);
+  });
+
+  it.each(Object.keys(parts))("is refused without %s", (name) => {
+    refused(
+      { DATABASE_BINDING_DIR: binding({ [name]: null }) },
+      "DATABASE_BINDING_DIR",
+      name,
+    );
+  });
+
+  it("is refused beside an address", () => {
+    for (const other of ["DATABASE_URL", "DATABASE_URL_FILE"]) {
+      refused(
+        { DATABASE_BINDING_DIR: binding(), [other]: "postgres://u:s3cr3t@h/d" },
+        other,
+        "DATABASE_BINDING_DIR",
+      );
+    }
+  });
+});
+
+describe("the app", () => {
+  // Named like a secret, and none.
+  const noSecret: Record<string, string> = {
+    IOGRID_API_KEY: "only in the code examples that the pages show",
+  };
+
+  it("has a file form for every secret it reads", () => {
+    const read = new Set<string>();
+    for (const f of readdirSync(path.join(app, "src"), { recursive: true })) {
+      const p = path.join(app, "src", String(f));
+      if (!/\.tsx?$/.test(p) || p.includes(`${path.sep}test${path.sep}`)) continue;
+      const source = readFileSync(p, "utf8");
+      for (const m of source.matchAll(/process\.env(?:\.|\[["'`])(\w+)/g)) read.add(m[1]!);
+    }
+    expect(read).toContain("IOGRID_SERVICE_TOKEN");
+    const secret = /SECRET|TOKEN|PASS|KEY|CREDENTIAL|DSN|USER|DATABASE_URL|PRIVATE_KEY/;
+    const forgotten = [...read].filter(
+      (name) =>
+        secret.test(name) &&
+        !name.startsWith("NEXT_PUBLIC_") && // in the pages, for everybody to see
+        !names.includes(name) &&
+        !noSecret[name],
+    );
+    expect(forgotten).toEqual([]);
+  });
+
+  it("is started with the preload in its image", () => {
+    const dockerfile = readFileSync(path.join(app, "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("COPY --from=build /app/settings-from-files.cjs ./");
+    expect(dockerfile).toContain('CMD ["node", "-r", "./settings-from-files.cjs", "server.js"]');
+  });
+
+  it.each([
+    "settings-from-files.cjs",
+    "src/db/client.ts",
+    "src/test/settings-from-files.test.ts",
+  ])("has the same %s in web and admin", (name) => {
+    const [web, admin] = ["web", "admin"].map((a) =>
+      readFileSync(path.join(app, "..", a, name), "utf8"),
+    );
+    expect(admin).toBe(web);
+  });
+});
