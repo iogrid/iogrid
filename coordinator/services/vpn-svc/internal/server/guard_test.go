@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
@@ -212,19 +213,39 @@ func TestGuard_LegitimateCallers(t *testing.T) {
 	}
 }
 
-func TestGuard_ProviderAddressesOnlyForCustomers(t *testing.T) {
+// The list says where our providers live. Any login gets an API key, so a key
+// must not open it either.
+func TestGuard_ProviderListIsNotPublic(t *testing.T) {
 	g := bootGuarded(t, twoKeys{}, svcToken)
+	if err := g.st.RegisterCandidates(context.Background(), g.provA, []*pb.IceCandidate{
+		{ConnectionAddress: "203.0.113.7", ConnectionPort: 51820, CandidateType: "srflx"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range []string{"/v1/vpn/regions/us-east-1/providers", "/v1/vpn/regions/us-east-1/providers?limit=3"} {
-		code, body := g.call(t, "GET", path, "", "", "")
-		if code != http.StatusOK || !strings.Contains(body, `"count":2`) || strings.Contains(body, g.provA.String()) {
-			t.Errorf("%s without a key: %d %s", path, code, body)
+		for _, key := range []string{"", "made-up", keyOne} {
+			code, body := g.call(t, "GET", path, "X-API-Key", key, "")
+			if code != http.StatusOK || !strings.Contains(body, `"count":2`) || strings.Contains(body, g.provA.String()) || strings.Contains(body, "203.0.113.7") {
+				t.Errorf("%s with key %q: %d %s", path, key, code, body)
+			}
 		}
 	}
-	if code, _ := g.call(t, "GET", "/v1/vpn/regions/us-east-1/providers", "X-API-Key", "made-up", ""); code != http.StatusUnauthorized {
-		t.Errorf("with an unknown key: %d, want 401", code)
+	if code, body := g.call(t, "GET", "/v1/vpn/regions/us-east-1/providers?limit=3", "Authorization", "Bearer "+svcToken, ""); code != http.StatusOK || !strings.Contains(body, "203.0.113.7") {
+		t.Errorf("a coordinator service: %d %s", code, body)
 	}
-	if code, body := g.call(t, "GET", "/v1/vpn/regions/us-east-1/providers", "X-API-Key", keyOne, ""); code != http.StatusOK || !strings.Contains(body, g.provA.String()) {
-		t.Errorf("with a key: %d %s", code, body)
+	// The customer still gets the address of his own session's provider, as
+	// long as the session lasts.
+	own := func() (int, string) {
+		return g.call(t, "GET", "/v1/vpn/sessions/"+g.session.String(), "X-API-Key", keyOne, "")
+	}
+	if code, body := own(); code != http.StatusOK || !strings.Contains(body, "203.0.113.7") {
+		t.Errorf("own session: %d %s", code, body)
+	}
+	if err := g.st.TerminateSession(context.Background(), g.session, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := own(); code != http.StatusOK || strings.Contains(body, "203.0.113.7") {
+		t.Errorf("own session after its end: %d %s", code, body)
 	}
 }
 

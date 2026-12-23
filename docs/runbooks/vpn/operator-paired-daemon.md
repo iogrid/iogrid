@@ -65,11 +65,13 @@ nohup ./daemon/target/release/iogridd \
   > /tmp/iogridd-vpn.log 2>&1 &
 disown
 
-# 3. Verify registration + candidate publication
+# 3. Verify registration + candidate publication. The list of providers holds
+#    home addresses and needs the service token ($SVC_TOKEN from above).
 sleep 5
 curl -s "https://api.iogrid.org/v1/vpn/regions" | jq '.regions'
-curl -s -H "X-API-Key: $API_KEY" \
-  "https://api.iogrid.org/v1/vpn/regions/us-east-1/providers?limit=50" | jq '.providers[].candidate_set'
+kubectl -n iogrid port-forward svc/vpn-svc 8082:8080 &
+curl -s -H "Authorization: Bearer $SVC_TOKEN" \
+  "localhost:8082/v1/vpn/regions/us-east-1/providers?limit=50" | jq '.providers[].candidate_set'
 ```
 
 Expected: at least one `candidate_type=host` entry with the public IPv4

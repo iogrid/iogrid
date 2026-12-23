@@ -60,7 +60,7 @@ func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyVa
 
 		// Regional provider listing — for debugging + the VPN-18 smoke
 		// test. Returns providers grouped by region with health status
-		// + session_count. Without an API key only the count (guard.go).
+		// + session_count. Outside callers get only the count (guard.go).
 		r.Get("/regions/{region}/providers", NewListProvidersInRegion(st, logger).Handle)
 
 		// Region picker for customer CLI / web UI (#545).

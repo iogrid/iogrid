@@ -27,7 +27,7 @@ type Access struct {
 // MountGuarded is Mount with access control in front; main uses only this one.
 //
 //	GET  regions                        anybody
-//	GET  regions/{region}/providers     customer; anybody else gets the count
+//	GET  regions/{region}/providers     anybody, but only the count
 //	POST sessions, sessions/mobile      API key in the body (checked there)
 //	*    sessions/{id}...               the customer the session belongs to
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
@@ -66,13 +66,11 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		return true
 
 	case len(p) == 3 && p[0] == "regions" && p[2] == "providers":
-		// The list holds the home IP addresses of our providers.
-		if apiKey(r) == "" {
-			countProviders(w, r, st, p[1])
-			return false
-		}
-		_, ok := a.customer(w, r)
-		return ok
+		// The list holds the ids, keys and home IP addresses of all our
+		// providers, and anybody can get an API key. A customer learns the
+		// address of the one provider his session is assigned to.
+		countProviders(w, r, st, p[1])
+		return false
 
 	case r.URL.Path == "/v1/vpn/sessions", r.URL.Path == "/v1/vpn/sessions/mobile":
 		if !keysChecked {

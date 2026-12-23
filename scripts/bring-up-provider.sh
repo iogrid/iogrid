@@ -53,6 +53,6 @@ exec env IOGRID_VERBOSE=1 "$IOGRIDD" \
   --region "$REGION" \
   --wan-iface "$WAN_IFACE" \
   --state-dir "$STATE_DIR"
-# Verify after it is up, as a customer (without a key you only see the count):
-#   curl -s -H "X-API-Key: $API_KEY" $COORDINATOR/v1/vpn/regions/$REGION/providers   # your provider, WgPublicKey non-empty
+# Verify after it is up:
+#   curl -s $COORDINATOR/v1/vpn/regions/$REGION/providers   # count is one higher (the list itself is not public)
 # then a customer session (iogrid vpn run / the mobile app) -> tunnel -> egress as this host's IP.
