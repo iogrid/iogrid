@@ -241,3 +241,30 @@ func TestRemoteKeys_Outage(t *testing.T) {
 		t.Errorf("suspended, after a call that hung up: %v", err)
 	}
 }
+
+// providers-svc accepts the connection but never answers. A caller with the
+// daemon's shortest limit, 5 s, is still served the last known key.
+func TestRemoteKeys_HangingProvidersSvc(t *testing.T) {
+	_, der := newKey(t)
+	var hang atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hang.Load() {
+			<-r.Context().Done()
+			return
+		}
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	keys := remoteKeys(srv.URL, "s3cret", func() time.Time { return clock })
+	if _, err := keys(context.Background(), provA); err != nil {
+		t.Fatal(err)
+	}
+	hang.Store(true)
+	clock = clock.Add(2 * time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if got, err := keys(ctx, provA); err != nil || string(got) != string(der) {
+		t.Errorf("a caller that waits 5 s: %v", err)
+	}
+}

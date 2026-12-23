@@ -133,6 +133,10 @@ const (
 	// keyRetry is how long RemoteKeys waits before it asks a providers-svc
 	// again that did not answer.
 	keyRetry = 10 * time.Second
+	// lookupTimeout must stay below the shortest limit of a caller, the 5 s of
+	// the daemon's VPN health report: a caller that gives up first is not
+	// served the last known key.
+	lookupTimeout = 2 * time.Second
 )
 
 // errOutage marks a lookup that providers-svc did not decide: it could not be
@@ -154,7 +158,7 @@ func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc
 	var (
 		mu     sync.Mutex
 		cache  = map[string]entry{}
-		client = &http.Client{Timeout: 5 * time.Second, Transport: svcauth.Transport(serviceToken, nil)}
+		client = &http.Client{Timeout: lookupTimeout, Transport: svcauth.Transport(serviceToken, nil)}
 	)
 	return func(ctx context.Context, id string) ([]byte, error) {
 		mu.Lock()
