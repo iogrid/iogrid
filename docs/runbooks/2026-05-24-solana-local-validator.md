@@ -138,7 +138,11 @@ SELECT COALESCE(sum(provider_share), 0) / 1e9 AS grid FROM (
 ```
 
 Then close it, one way or the other, and only after the second alert: a payout
-with the first one can still land. If you cannot tell, leave it open.
+with the first one can still land. The second alert can also come too early, when
+the endpoint is on another chain. So release a payout only if it was created more
+than 10 minutes ago and the chain it was signed for has produced blocks since. A
+payout that is on chain with an error is released too. If you cannot tell, leave
+it open.
 
 ```sql
 -- settle by hand: the payout IS on chain and succeeded

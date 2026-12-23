@@ -144,6 +144,7 @@ This procedure mints on **public devnet**, while `SOLANA_RPC_URL` in `billing-sv
 # docs/runbooks/2026-05-24-solana-local-validator.md. Go on only when no payout
 # is open: the new chain could not tell the worker what became of it.
 
+# The endpoint must be ONE node, or keep one client on one node: see 1.5, step 3.
 # Set SOLANA_RPC_URL to https://api.devnet.solana.com in
 # infra/k8s/base/billing-svc/configmap.yaml, then apply it and read it back.
 kubectl kustomize infra/k8s/base/billing-svc | yq 'select(.kind == "ConfigMap")' | kubectl apply -f -
@@ -213,7 +214,7 @@ When the iogrid Foundation is ready for the TGE:
 
 1. Create the production mint under Token-2022 with the **Squads multisig** as both mint and freeze authority (NOT a single-sig keypair).
 2. Set `SQUADS_MULTISIG_PUBKEY` in `billing-svc-secrets` — the Go layer detects this and routes every write through the Squads vault (see `internal/solana/multisig.go`).
-3. Replace `SOLANA_RPC_URL` in `billing-svc-config` (the test-network endpoint) with a paid mainnet RPC (Helius / Triton / your own), apply and check it, and restart both as in Step 6 above: stop the worker, check that no payout is open, restart `billing-svc`, then start the worker.
+3. Replace `SOLANA_RPC_URL` in `billing-svc-config` (the test-network endpoint) with a paid mainnet RPC (Helius / Triton / your own), apply and check it, and restart both as in Step 6 above: stop the worker, check that no payout is open, restart `billing-svc`, then start the worker. **The endpoint must be a single node or keep a client on one node (sticky sessions).** The worker proves that a payout did not land with several calls. If a balancer spreads them over nodes and one of them misses a block, a payout that landed can look expired and be paid again. Ask the provider before you switch.
 4. Set `BURN_VIA_INCINERATOR=false` so the daily burn uses a real `BurnChecked` instruction (cheaper, on-chain accounting is exact).
 5. Audit the mint authority + freeze authority addresses match the multisig's vault PDA before anyone sends real funds.
 

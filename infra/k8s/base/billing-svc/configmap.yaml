@@ -60,12 +60,11 @@ data:
   INCINERATOR_ADDRESS: "1nc1nerator11111111111111111111111111111111"
 
   # ---- Daily payout cron ----
-  # Enabled at boot so log evidence is present (`solana: daily cron
-  # starting`). In Phase 0 the cron ticks against an empty
-  # `usage_event` table → `RunDailySwapAndDistribute` short-circuits at
-  # `grand == 0 → return nil`. No on-chain calls happen until the
-  # mothership starts ingesting metering events.
-  DAILY_PAYOUT_ENABLED: "true"
+  # Off. This loop inside billing-svc pays yesterday's window again on every
+  # restart, and it does not record its transfers the way settlement-worker
+  # does. Do not turn it on before it has the same protection against paying
+  # twice.
+  DAILY_PAYOUT_ENABLED: "false"
   DAILY_PAYOUT_CRON: "5 0 * * *"
 
   # ---- NATS — internal mesh ----
