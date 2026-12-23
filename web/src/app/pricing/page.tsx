@@ -5,9 +5,9 @@ import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title:
-    "Pricing — bandwidth, compute, GPU, iOS builds at 30-60% under market",
+    "Pricing — residential proxy and iOS builds",
   description:
-    "Customer pricing: $0.40/GB proxy (vs Bright Data $4-$8), $0.018/vCPU-hour Docker, $0.20/GPU-hour, $0.04/Xcode-minute iOS CI (vs GitHub $0.08). USD, USDC, or $GRID.",
+    "Customer pricing: $0.40/GB residential proxy, $0.04/minute iOS builds. USD, USDC, or $GRID.",
 };
 
 /**
@@ -20,10 +20,11 @@ export const metadata: Metadata = {
 interface PricingTier {
   id: string;
   name: string;
-  price: string;
-  unit: string;
+  /** Without a price the tier cannot be ordered yet. */
+  price?: string;
+  unit?: string;
   description: string;
-  features: string[];
+  features?: string[];
   ctaHref: string;
   ctaLabel: string;
   highlight?: boolean;
@@ -50,58 +51,34 @@ const TIERS: PricingTier[] = [
   },
   {
     id: "ios-build",
-    name: "iOS build CI",
+    name: "iOS builds",
     price: "$0.04",
     unit: "per minute",
     description:
-      "Pay-per-minute Mac CI. No 24-hour leases. No idle waste. Bring your Xcode project.",
+      "In preparation. Your Xcode project, built on a real Mac and paid by the minute.",
     features: [
-      "Ephemeral macOS VMs via Tart",
-      "Latest 3 Xcode versions; older on request",
-      "Apple Silicon (M1, M2, M3) providers",
-      "S3 artifact bucket included",
-      "GitHub Actions runner image available",
+      "Macs with Apple chips",
+      "A virtual machine of its own for each build",
+      "The finished app comes back to you",
       "No minimum spend",
     ],
-    ctaHref: "/customer",
-    ctaLabel: "Run a build",
+    ctaHref: "/ios-build",
+    ctaLabel: "Read more",
     highlight: true,
   },
   {
     id: "compute",
-    name: "Docker compute",
-    price: "$0.018",
-    unit: "per vCPU-hour",
-    description:
-      "Linux Docker workloads on idle home + Mac hardware. gVisor-isolated. Cheaper than spot.",
-    features: [
-      "Any OCI image",
-      "x86_64 and ARM64 providers",
-      "gVisor or Kata Container isolation",
-      "Up to 16 GB RAM per container",
-      "Bandwidth included up to 50 GB / job",
-      "Bring-your-registry credentials",
-    ],
-    ctaHref: "/customer",
-    ctaLabel: "Submit a container",
+    name: "Containers",
+    description: "Your containers on home PCs and Macs.",
+    ctaHref: "/compute",
+    ctaLabel: "What we plan",
   },
   {
     id: "gpu",
-    name: "GPU inference",
-    price: "$0.20",
-    unit: "per GPU-hour",
-    description:
-      "Consumer GPUs (4090, 5090, Apple Silicon MLX). For batch inference and fine-tuning.",
-    features: [
-      "NVIDIA consumer cards (24 GB+ VRAM)",
-      "Apple Silicon MLX (M3 Max, M4)",
-      "Per-second billing after first minute",
-      "Hugging Face TGI / vLLM templates",
-      "Bring your own model weights",
-      "Pre-flight benchmark before charge",
-    ],
-    ctaHref: "/customer",
-    ctaLabel: "Run inference",
+    name: "GPU jobs",
+    description: "Your jobs on idle graphics cards and Apple chips.",
+    ctaHref: "/gpu",
+    ctaLabel: "What we plan",
   },
 ];
 
@@ -136,7 +113,7 @@ export default function PricingPage() {
     <MarketingShell>
       <PageHero
         eyebrow="Pricing"
-        title="Pay per byte, minute, or hour."
+        title="Pay per byte or minute."
         subtitle={
           <>
             No annual contracts. No SDR calls. The same per-unit price applies
@@ -236,7 +213,7 @@ function TierCard({ tier }: { tier: PricingTier }) {
       </div>
       <div className="flex items-baseline gap-2">
         <span className="text-3xl font-semibold tracking-tight text-foreground">
-          {tier.price}
+          {tier.price ?? "Not yet"}
         </span>
         <span className="text-sm text-muted-foreground">{tier.unit}</span>
       </div>
@@ -244,7 +221,7 @@ function TierCard({ tier }: { tier: PricingTier }) {
         {tier.description}
       </p>
       <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
-        {tier.features.map((f) => (
+        {tier.features?.map((f) => (
           <li key={f} className="flex items-start gap-2">
             <span aria-hidden className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-foreground/40" />
             <span>{f}</span>

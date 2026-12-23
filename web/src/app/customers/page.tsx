@@ -4,14 +4,14 @@ import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "For customers — residential proxy, GPU, iOS builds at 50% off",
+  title: "For customers — residential proxy by the byte",
   description:
-    "Buy residential SOCKS5 proxy by the byte, GPU inference by the second, or macOS-native iOS builds at half GitHub Actions pricing. Per-byte transparency. No long-term contracts.",
+    "Buy residential SOCKS5 proxy by the byte. iOS builds on real Macs are in preparation. Per-byte transparency. No long-term contracts.",
 };
 
 // /customers marketing page (Refs #460).
 // Sister surface to /providers (which targets people sharing their PC).
-// This targets the enterprise buyers — proxy, compute, GPU, iOS-build.
+// This targets the enterprise buyers. What cannot be ordered yet says so (#861, #864).
 // The shape mirrors /providers (Hero + 3 use-case sections + Get-started
 // + FAQ) so the marketing footprint is consistent.
 
@@ -23,20 +23,20 @@ const USE_CASES = [
   },
   {
     n: "2",
-    title: "Docker compute + GPU inference",
-    body: "Run any OCI-compliant container on our provider mesh. CPU-only jobs run on idle home PCs; GPU jobs route to RTX 30/40/50-class cards. Per-second billing, sandboxed namespaces, egress allow-listed per workload. ~30-50% of Lambda / Fly equivalents.",
+    title: "Containers and GPU jobs: not available yet",
+    body: "Planned: your containers on idle home PCs and Macs, later also on their graphics cards. You cannot order this today.",
   },
   {
     n: "3",
-    title: "iOS builds at ~50% of GitHub Actions",
-    body: "macOS-native build agents on real Apple Silicon hardware. Xcode 16, Tart-isolated per-build VMs, full Xcode toolchain pre-warmed. CI workflows that take 12 minutes on hosted GitHub runners finish in 5-8 minutes here, at roughly half the per-minute price.",
+    title: "iOS builds: in preparation",
+    body: "Your Xcode project is built on a real Mac with an Apple chip, each build in a virtual machine of its own, and the finished app comes back to you. Paid by the minute.",
   },
 ];
 
 const STEPS = [
   {
     title: "Mint an API key",
-    body: "Sign in, name your workspace, mint a key. Free \$5 of credit included to walk the docs end-to-end. No card required for first 1 GB / first 60 GPU-seconds.",
+    body: "Sign in, name your workspace, mint a key. Free \$5 of credit included to walk the docs end-to-end. No card required for first 1 GB.",
   },
   {
     title: "Wire one of four SDKs",
@@ -51,7 +51,7 @@ const STEPS = [
 const FAQ = [
   {
     q: "How is this not Bright Data / Oxylabs?",
-    a: "Three differences. (1) Per-byte transparency — every provider sees the bytes they relayed, you see the bytes you spent, the audit trail is on-chain. (2) Open SDKs, no salesperson — mint a key and start in 60 seconds. (3) Workloads beyond proxy: GPU, iOS-build, generic Docker — the same provider mesh, the same pricing model.",
+    a: "Three differences. (1) Per-byte transparency — every provider sees the bytes they relayed, you see the bytes you spent, the audit trail is on-chain. (2) Open SDKs, no salesperson — mint a key and start in 60 seconds. (3) One network for more than proxy: iOS builds are in preparation, containers and GPU jobs are planned.",
   },
   {
     q: "What about the abuse layer?",
@@ -59,11 +59,11 @@ const FAQ = [
   },
   {
     q: "Will my workload starve when providers go offline?",
-    a: "Workloads are scheduled across many providers in parallel; a single provider going offline triggers a sub-second re-route. Replicas-per-job are bid up automatically until your SLO is met. Bandwidth jobs replicate the request across N parents and reconcile responses; deterministic compute jobs use checkpoint-and-resume.",
+    a: "Workloads are scheduled across many providers in parallel; a single provider going offline triggers a sub-second re-route. Replicas-per-job are bid up automatically until your SLO is met. Bandwidth jobs replicate the request across N parents and reconcile responses.",
   },
   {
     q: "Pricing in one line?",
-    a: "\$0.50/GB for residential SOCKS5, \$0.0004/CPU-second, \$0.0012/GPU-second on RTX 4090-class, \$0.08/macOS-build-minute. First \$5 free.",
+    a: "\$0.40/GB for the residential proxy. iOS builds will cost \$0.04 per minute. First \$5 free.",
   },
 ];
 
@@ -72,8 +72,8 @@ export default function CustomersPage() {
     <MarketingShell>
       <PageHero
         eyebrow="For customers"
-        title="Residential proxy, GPU, iOS builds — by the byte, by the second, by the minute."
-        subtitle="One API key. Four SDKs. Pay only for what you ship. \$5 free credit to walk the docs end-to-end."
+        title="Residential proxy, paid by the byte."
+        subtitle="One API key. Four SDKs. Pay only for what you ship. $5 free credit to walk the docs end-to-end."
       />
 
       <section className="border-b border-border">
