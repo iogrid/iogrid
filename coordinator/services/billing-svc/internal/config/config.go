@@ -42,6 +42,8 @@ type Config struct {
 
 	// Solana hot-wallet + Jupiter swap config. When GRIDTokenMint is
 	// empty the Solana subsystem boots in stub mode (logs SKIP).
+	// SolanaRPCURL has no default: Load() fails when it is missing in live
+	// mode, so a process can never fall back to mainnet on its own (#820).
 	SolanaRPCURL        string
 	SolanaHotWalletPath string
 	GRIDTokenMint       string
@@ -98,7 +100,6 @@ const (
 	defaultBurnPercentage     = 2.0
 	defaultIncineratorAddress = "1nc1nerator11111111111111111111111111111111"
 	defaultDailyPayoutCron    = "5 0 * * *"
-	defaultSolanaRPCURL       = "https://mainnet.helius-rpc.com"
 )
 
 // Load reads env vars and produces a validated Config. Returns a non-nil
@@ -113,7 +114,7 @@ func Load() (*Config, error) {
 		StripeConnectClientID: os.Getenv("STRIPE_CONNECT_CLIENT_ID"),
 		StripePriceIDs:        loadPriceIDs(),
 		WebBaseURL:            getenv("WEB_BASE_URL", "https://app.iogrid.org"),
-		SolanaRPCURL:          getenv("SOLANA_RPC_URL", defaultSolanaRPCURL),
+		SolanaRPCURL:          strings.TrimSpace(os.Getenv("SOLANA_RPC_URL")),
 		SolanaHotWalletPath:   os.Getenv("SOLANA_HOT_WALLET_KEYPAIR_PATH"),
 		GRIDTokenMint:         os.Getenv("GRID_TOKEN_MINT_ADDRESS"),
 		GRIDTokenProgram:      getenv("GRID_TOKEN_PROGRAM", "token-2022"),
@@ -138,6 +139,10 @@ func Load() (*Config, error) {
 	// required because the BILLING stream needs an aggregate table).
 	if cfg.DatabaseURL == "" {
 		return nil, errors.New("DATABASE_URL is required")
+	}
+
+	if cfg.SolanaEnabled() && cfg.SolanaRPCURL == "" {
+		return nil, errors.New("SOLANA_RPC_URL is required when GRID_TOKEN_MINT_ADDRESS and SOLANA_HOT_WALLET_KEYPAIR_PATH are set")
 	}
 
 	if cfg.BurnPercentage < 0 || cfg.BurnPercentage > 100 {

@@ -71,6 +71,7 @@ func newMoneyFixture(t *testing.T) (*Store, func()) {
 		`DROP TABLE IF EXISTS payout_account CASCADE`,
 		`DROP TABLE IF EXISTS invoice CASCADE`,
 		`DROP TABLE IF EXISTS subscription CASCADE`,
+		`DROP TABLE IF EXISTS solana_reader CASCADE`,
 		`DROP TABLE IF EXISTS goose_db_version CASCADE`,
 	}
 	for _, s := range dropStmts {

@@ -7,11 +7,14 @@
 // =============
 //
 //   DATABASE_URL              required (same database as billing-svc)
-//   GRID_TOKEN_MINT_ADDRESS   required (must match billing-svc env)
-//   SOLANA_RPC_URL            required (Helius free-tier endpoint usually)
-//   TREASURY_PRIVATE_KEY_PATH required (path to Solana CLI keypair JSON)
+//   GRID_TOKEN_MINT_ADDRESS   required (must match billing-svc, checked at boot)
+//   SOLANA_RPC_URL            required (must match billing-svc, checked at boot)
+//   SOLANA_HOT_WALLET_KEYPAIR_PATH required (path to Solana CLI keypair JSON)
 //   SETTLEMENT_TICK           optional (default 5m, format: time.ParseDuration)
 //   SETTLEMENT_BATCH_LIMIT    optional (default 500)
+//
+// billing-svc records the chain + token its balance API reads; the worker
+// exits when its own differ, or when nothing is recorded yet (#820).
 //
 // Lifecycle: starts a chi router on $LISTEN_ADDR (default :8080) exposing
 // /healthz + /readyz + /metrics; the actual settlement loop runs in a
@@ -21,6 +24,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -84,6 +89,10 @@ func main() {
 	}
 	if !solSvc.Enabled() {
 		logger.Error("solana stub mode — settlement-worker has nothing to do; configure GRID_TOKEN_MINT_ADDRESS + SOLANA_HOT_WALLET_KEYPAIR_PATH")
+		os.Exit(1)
+	}
+	if err := checkReader(ctx, cfg.SolanaTarget(), billingStore.SolanaReader); err != nil {
+		logger.Error("refusing to pay out", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 	logger.Info("solana live",
@@ -169,4 +178,25 @@ func main() {
 	defer shutCancel()
 	_ = srv.Shutdown(shutCtx)
 	logger.Info("settlement-worker stopped")
+}
+
+// checkReader returns an error unless billing-svc reads balances from the same
+// RPC endpoint and token this worker pays out on. Otherwise payouts would be
+// confirmed on a chain the balance API never looks at (#820).
+func checkReader(
+	ctx context.Context,
+	own config.SolanaTarget,
+	lookup func(context.Context) (config.SolanaTarget, error),
+) error {
+	reader, err := lookup(ctx)
+	if errors.Is(err, store.ErrNotFound) {
+		return errors.New("billing-svc has not recorded its Solana target; start billing-svc from the same release first")
+	}
+	if err != nil {
+		return fmt.Errorf("read billing-svc's Solana target: %w", err)
+	}
+	if reader != own {
+		return fmt.Errorf("this worker pays out on %s but billing-svc reads %s; give both the same SOLANA_RPC_URL and GRID_TOKEN_MINT_ADDRESS, restart billing-svc, then this worker", own, reader)
+	}
+	return nil
 }
