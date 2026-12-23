@@ -97,7 +97,8 @@ assertion helpers.
 
 Flows reach services only through `port_forward`; the cluster publishes no
 ports on the host. `scripts/test-run-smoke.sh` checks, without a cluster, that
-a failing flow fails the run.
+a failing flow fails the run; `scripts/test-harness.sh` checks that a second
+`make seed smoke` on the same cluster tests the current code.
 
 ## Debugging a failing flow
 

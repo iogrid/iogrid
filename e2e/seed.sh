@@ -21,6 +21,9 @@ BUILD_LOCAL=${BUILD_LOCAL:-1}
 log() { printf '%s [seed] %s\n' "$(date -u +%FT%TZ)" "$*"; }
 
 if [ "$BUILD_LOCAL" = "1" ]; then
+  # A new tag per run: with a constant one, a second seed on the same cluster
+  # applies unchanged Deployments and the old pods keep running.
+  IMAGE_TAG="e2e-$(date +%s)-$$"
   log "BUILD_LOCAL=1 — building and loading local images"
   for svc in identity-svc providers-svc workloads-svc antiabuse-svc \
              billing-svc proxy-gateway; do
@@ -30,13 +33,12 @@ if [ "$BUILD_LOCAL" = "1" ]; then
       # COPY coordinator/shared and coordinator/internal.
       cd "$HERE/.."
       docker build -f "coordinator/services/$svc/Dockerfile" \
-        -t "ghcr.io/iogrid/$svc:e2e" \
+        -t "ghcr.io/iogrid/$svc:$IMAGE_TAG" \
         --build-arg TARGETOS=linux --build-arg TARGETARCH=amd64 \
         . >/dev/null
     )
-    kind load docker-image "ghcr.io/iogrid/$svc:e2e" --name iogrid-e2e
+    kind load docker-image "ghcr.io/iogrid/$svc:$IMAGE_TAG" --name iogrid-e2e
   done
-  IMAGE_TAG=e2e
 else
   IMAGE_TAG=${IMAGE_TAG:?BUILD_LOCAL=0 needs IMAGE_TAG=<published tag>}
 fi

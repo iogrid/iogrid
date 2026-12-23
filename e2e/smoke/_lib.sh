@@ -10,6 +10,11 @@ set -euo pipefail
 NS=${NAMESPACE:-iogrid}
 KUBECTL="kubectl -n $NS"
 
+# When this flow began. --since-time counts whole seconds, so let the second
+# of the previous flow's last log line pass first.
+sleep 1
+FLOW_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
 # Pretty logger.
 flow_log() {
   printf '%s [%s] %s\n' "$(date -u +%H:%M:%SZ)" "${FLOW_NAME:-flow}" "$*"
@@ -74,12 +79,14 @@ port_forward() {
 }
 
 # wait_for_log <app-label> <jq filter> — waits up to 15s for a structured
-# log line that matches the filter, and prints it.
+# log line of this flow that matches the filter, and prints it. Lines from
+# before the flow do not count: an earlier smoke run on the same cluster
+# leaves the same audit events behind.
 wait_for_log() {
   local line
   for _ in $(seq 1 15); do
     line=$($KUBECTL logs -l "app.kubernetes.io/name=$1" --tail=1000 \
-      | jq -cR "fromjson? | select($2)" | tail -1)
+      --since-time="$FLOW_START" | jq -cR "fromjson? | select($2)" | tail -1)
     if [ -n "$line" ]; then
       echo "$line"
       return 0
