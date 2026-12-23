@@ -11,9 +11,9 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -87,7 +87,8 @@ func Mount(deps Deps) func(chi.Router) {
 // running iOS-build assignments (#705 poll-based delivery). The daemon
 // polls this, runs each build, and reports RUNNING via the existing
 // dispatch status path — which moves the assignment off "dispatched" so
-// it stops being served here.
+// it stops being served here. Every poll is also recorded as the provider's
+// sign of life for the builds it holds (#843).
 func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		providerID := chi.URLParam(r, "providerID")
@@ -95,7 +96,7 @@ func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 			http.Error(w, "providerID required", http.StatusBadRequest)
 			return
 		}
-		assigns, err := deps.Store.ListPendingAssignments(r.Context(), providerID)
+		assigns, err := deps.Store.DeliverAssignments(r.Context(), providerID)
 		if err != nil {
 			http.Error(w, "list assignments failed", http.StatusInternalServerError)
 			return
@@ -141,11 +142,6 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 		ExitCode int    `json:"exit_code"`
 		Note     string `json:"note"`
 	}
-	// known terminal states (mirror handlers.isTerminal without the import).
-	terminal := map[store.Status]bool{
-		store.StatusSucceeded: true, store.StatusFailed: true,
-		store.StatusTimedOut: true, store.StatusCancelled: true, store.StatusRejected: true,
-	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		providerID := chi.URLParam(r, "providerID")
 		attemptID := chi.URLParam(r, "attemptID")
@@ -155,11 +151,15 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 		st := store.Status(in.Status)
-		if st != store.StatusRunning && !terminal[st] {
+		if st != store.StatusRunning && !st.Terminal() {
 			http.Error(w, "unknown status", http.StatusBadRequest)
 			return
 		}
 		a, err := deps.Store.GetAssignment(r.Context(), attemptID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			http.Error(w, "assignment lookup failed", http.StatusInternalServerError)
+			return
+		}
 		if err != nil || a == nil {
 			http.Error(w, "assignment not found", http.StatusNotFound)
 			return
@@ -168,15 +168,17 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 			http.Error(w, "assignment belongs to another provider", http.StatusForbidden)
 			return
 		}
-		a.LatestStatus = st // drops it from ListPendingAssignments (== dispatched)
-		_ = deps.Store.UpdateAssignment(r.Context(), a)
-		_ = deps.Store.UpdateWorkloadStatus(r.Context(), a.WorkloadID, st, in.Note)
-		if terminal[st] {
-			_ = deps.Store.SetWorkloadResult(r.Context(), a.WorkloadID, &store.Result{
-				TerminalStatus: string(st),
-				ExitCode:       int32(in.ExitCode),
-				CompletedAt:    time.Now().UTC(),
-			})
+		// #843: the report counts only once it is stored. A daemon retries a
+		// final report on a 5xx, so an error must not look like success; 409
+		// tells it that the build already ended differently.
+		err = deps.Dispatcher.Report(r.Context(), a.WorkloadID, attemptID, st, in.Note, &store.Result{ExitCode: int32(in.ExitCode)})
+		if errors.Is(err, store.ErrInvalidState) {
+			http.Error(w, "the build has already ended", http.StatusConflict)
+			return
+		}
+		if err != nil {
+			http.Error(w, "store status failed", http.StatusInternalServerError)
+			return
 		}
 		// Propagate to the build-gateway so the customer-facing build record
 		// advances — mirroring the dispatch-stream path (dispatch.go). Without

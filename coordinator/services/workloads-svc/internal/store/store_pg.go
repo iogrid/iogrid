@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -244,7 +245,7 @@ func (p *pgStore) SetWorkloadResult(ctx context.Context, id string, r *Result) e
 }
 
 func (p *pgStore) CancelWorkload(ctx context.Context, id, reason string) error {
-	return p.UpdateWorkloadStatus(ctx, id, StatusCancelled, reason)
+	return cancelWorkload(ctx, p, id, reason)
 }
 
 // --- assignments -------------------------------------------------------------
@@ -278,7 +279,7 @@ func (p *pgStore) CreateAssignment(ctx context.Context, a *Assignment) error {
 
 const assignmentCols = `
 	id, workload_id, provider_id, created_at, deadline,
-	accepted, latest_status, rejection_reason`
+	accepted, latest_status, rejection_reason, delivered_at, last_seen_at`
 
 func (p *pgStore) GetAssignment(ctx context.Context, id string) (*Assignment, error) {
 	aid, err := uuid.Parse(id)
@@ -327,21 +328,123 @@ func (p *pgStore) AssignmentsForWorkload(ctx context.Context, workloadID string)
 	return scanAssignments(rows)
 }
 
-func (p *pgStore) ListPendingAssignments(ctx context.Context, providerID string) ([]*Assignment, error) {
-	// Dispatched-but-not-yet-running: the daemon hasn't reported back. Once it
-	// polls + starts the work it reports RUNNING (latest_status off
-	// 'dispatched'), dropping the row from this list. Mirrors memStore.
-	rows, err := p.pool.Query(ctx,
-		`SELECT `+assignmentCols+`
-		   FROM workload_assignments
-		  WHERE provider_id = $1 AND latest_status = $2
-		  ORDER BY created_at ASC`,
-		providerID, string(StatusDispatched))
+func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string) ([]*Assignment, error) {
+	// One UPDATE both stamps and returns the rows, so an attempt is either
+	// delivered here or released by the sweep (UpdateAttempt), never both: the
+	// loser waits on the row lock and then no longer matches. Mirrors memStore.
+	rows, err := p.pool.Query(ctx, `
+		UPDATE workload_assignments
+		   SET last_seen_at = $2, delivered_at = COALESCE(delivered_at, $2)
+		 WHERE provider_id = $1
+		   AND latest_status IN ('dispatched', 'running')
+		   AND workload_id IN (
+		       SELECT id FROM workloads
+		        WHERE type = 'ios_build' AND status IN ('dispatched', 'running'))
+		RETURNING `+assignmentCols,
+		providerID, time.Now().UTC())
 	if err != nil {
-		return nil, fmt.Errorf("query pending assignments: %w", err)
+		return nil, fmt.Errorf("deliver assignments: %w", err)
 	}
 	defer rows.Close()
-	return scanAssignments(rows)
+	live, err := scanAssignments(rows)
+	if err != nil {
+		return nil, err
+	}
+	// Dispatched-but-not-yet-running: the daemon hasn't reported back. Once it
+	// polls + starts the work it reports RUNNING (latest_status off
+	// 'dispatched'), dropping the row from this list.
+	out := []*Assignment{}
+	for _, a := range live {
+		if a.LatestStatus == StatusDispatched {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID string,
+	fn func(w *Workload, a *Assignment) (*Assignment, error)) error {
+	wid, err := uuid.Parse(workloadID)
+	if err != nil {
+		return ErrNotFound
+	}
+	sel := `SELECT ` + assignmentCols + ` FROM workload_assignments WHERE workload_id = $1`
+	args := []any{wid}
+	if attemptID != "" {
+		aid, err := uuid.Parse(attemptID)
+		if err != nil {
+			return ErrNotFound
+		}
+		sel += ` AND id = $2`
+		args = append(args, aid)
+	}
+	sel += ` ORDER BY created_at DESC LIMIT 1 FOR UPDATE`
+
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		// The workload row is always locked first; it serialises every change
+		// to the build across replicas.
+		w, err := scanWorkload(tx.QueryRow(ctx, `SELECT `+workloadCols+` FROM workloads WHERE id = $1 FOR UPDATE`, wid))
+		if err != nil {
+			return err
+		}
+		a, err := scanAssignment(tx.QueryRow(ctx, sel, args...))
+		if errors.Is(err, ErrNotFound) && attemptID == "" {
+			a, err = nil, nil
+		}
+		if err != nil {
+			return err
+		}
+		next, err := fn(w, a)
+		if err != nil {
+			return err
+		}
+		res, err := marshalSpec(w.Result)
+		if err != nil {
+			return fmt.Errorf("marshal result: %w", err)
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5 WHERE id = $1`,
+			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res); err != nil {
+			return fmt.Errorf("update workload: %w", err)
+		}
+		if next == nil {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO workload_assignments (`+assignmentCols+`)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			ON CONFLICT (id) DO UPDATE
+			SET accepted = EXCLUDED.accepted, latest_status = EXCLUDED.latest_status,
+			    rejection_reason = EXCLUDED.rejection_reason,
+			    delivered_at = EXCLUDED.delivered_at, last_seen_at = EXCLUDED.last_seen_at`,
+			next.ID, next.WorkloadID, next.ProviderID, next.CreatedAt, nullTime(next.Deadline),
+			next.Accepted, string(next.LatestStatus), next.RejectionReason,
+			nullTime(next.DeliveredAt), nullTime(next.LastSeenAt)); err != nil {
+			return fmt.Errorf("write assignment: %w", err)
+		}
+		return nil
+	})
+}
+
+func (p *pgStore) ListLiveIOSBuilds(ctx context.Context) ([]*Workload, error) {
+	// The predicate matches the partial index idx_workloads_live_ios_builds.
+	rows, err := p.pool.Query(ctx, `SELECT `+workloadCols+` FROM workloads
+		 WHERE type = 'ios_build' AND status IN ('queued', 'dispatched', 'running')
+		 ORDER BY submitted_at ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("query live builds: %w", err)
+	}
+	defer rows.Close()
+	out := []*Workload{}
+	for rows.Next() {
+		w, err := scanWorkload(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
 }
 
 // --- events ------------------------------------------------------------------
@@ -445,12 +548,12 @@ func scanWorkload(row scannable) (*Workload, error) {
 func scanAssignment(row scannable) (*Assignment, error) {
 	a := &Assignment{}
 	var (
-		deadline  *time.Time
-		statusStr string
+		deadline, delivered, lastSeen *time.Time
+		statusStr                     string
 	)
 	err := row.Scan(
 		&a.ID, &a.WorkloadID, &a.ProviderID, &a.CreatedAt, &deadline,
-		&a.Accepted, &statusStr, &a.RejectionReason,
+		&a.Accepted, &statusStr, &a.RejectionReason, &delivered, &lastSeen,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -461,6 +564,12 @@ func scanAssignment(row scannable) (*Assignment, error) {
 	a.LatestStatus = Status(statusStr)
 	if deadline != nil {
 		a.Deadline = *deadline
+	}
+	if delivered != nil {
+		a.DeliveredAt = *delivered
+	}
+	if lastSeen != nil {
+		a.LastSeenAt = *lastSeen
 	}
 	return a, nil
 }

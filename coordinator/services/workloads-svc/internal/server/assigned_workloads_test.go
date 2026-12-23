@@ -259,3 +259,47 @@ func TestAssignedWorkloadsPoll(t *testing.T) {
 		}
 	})
 }
+
+// #843: a build that ended while its provider was away (here: cancelled) keeps
+// its outcome. The late report is refused and does not reach the build-gateway,
+// which would settle it.
+func TestAssignedWorkloadStatus_LateReportRefused(t *testing.T) {
+	st := store.NewInMemory()
+	ctx := context.Background()
+	const prov = "55555555-5555-5555-5555-555555555555"
+	if err := st.CreateWorkload(ctx, &store.Workload{
+		ID: "wl-late", Type: store.TypeIOSBuild, Status: store.StatusDispatched,
+		Labels: map[string]string{"build_id": "bld-late"}, IOSBuild: &store.IOSBuildSpec{RepoURL: "https://x/y.git"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateAssignment(ctx, &store.Assignment{
+		ID: "att-late", WorkloadID: "wl-late", ProviderID: prov, LatestStatus: store.StatusDispatched,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CancelWorkload(ctx, "wl-late", "customer"); err != nil {
+		t.Fatal(err)
+	}
+
+	fwd := &recordingForwarder{}
+	r := chi.NewRouter()
+	r.Group(Mount(Deps{Store: st, Dispatcher: dispatcher.New(st, nil), BuildGateway: fwd, Log: slog.Default()}))
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/v1/providers/"+prov+"/assigned-workloads/att-late/status",
+		"application/json", strings.NewReader(`{"status":"succeeded","exit_code":0}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("late report: got %d, want 409", resp.StatusCode)
+	}
+	if len(fwd.calls) != 0 {
+		t.Errorf("late report was forwarded: %+v", fwd.calls)
+	}
+	if w, _ := st.GetWorkload(ctx, "wl-late"); w.Status != store.StatusCancelled {
+		t.Errorf("build is %q, want cancelled", w.Status)
+	}
+}

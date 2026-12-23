@@ -186,3 +186,53 @@ func TestCancelWorkload(t *testing.T) {
 		t.Fatalf("expected cancelled, got %q", got)
 	}
 }
+
+// #843: the build-gateway reads a build back after a restart. The proto has no
+// field for the provider, the reason or "given up", so they travel as labels.
+func TestGetWorkload_BuildCarriesOutcomeLabels(t *testing.T) {
+	h, s := newTestSubmission()
+	ctx := context.Background()
+	w := &store.Workload{Type: store.TypeIOSBuild, IOSBuild: &store.IOSBuildSpec{RepoURL: "x"}, Status: store.StatusFailed,
+		Result: &store.Result{TerminalStatus: "failed", ExitCode: -1, Note: "lost contact", Abandoned: true}}
+	_ = s.CreateWorkload(ctx, w)
+	_ = s.CreateAssignment(ctx, &store.Assignment{ID: "att-1", WorkloadID: w.ID, ProviderID: "mac-1", LatestStatus: store.StatusFailed})
+	resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: w.ID}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{
+		"dispatched_provider_id": "mac-1", "dispatched_attempt_id": "att-1",
+		"result_note": "lost contact", "result_abandoned": "true",
+	} {
+		if got := resp.Msg.GetWorkload().GetLabels()[k]; got != want {
+			t.Errorf("label %s = %q, want %q", k, got, want)
+		}
+	}
+	if got := resp.Msg.GetResult().GetExitCode(); got != -1 {
+		t.Errorf("exit code = %d, want -1", got)
+	}
+}
+
+// #811 on the workloads-svc side: a daemon's stream declining a build that its
+// poller runs must not end the build in the durable record.
+func TestStreamSchedulerPausedDoesNotEndBuild(t *testing.T) {
+	s := store.NewInMemory()
+	ctx := context.Background()
+	h := NewDispatchHandler(s, dispatcher.New(s, nil), nil)
+	w := &store.Workload{Type: store.TypeIOSBuild, IOSBuild: &store.IOSBuildSpec{RepoURL: "x"}, Status: store.StatusRunning}
+	_ = s.CreateWorkload(ctx, w)
+	_ = s.CreateAssignment(ctx, &store.Assignment{ID: "att-1", WorkloadID: w.ID, ProviderID: "mac-1", LatestStatus: store.StatusRunning})
+
+	if h.reportBuild(ctx, w.ID, "att-1", "mac-1", store.StatusRejected, "scheduler_paused", nil) {
+		t.Error("scheduler_paused counts as a report")
+	}
+	if h.reportBuild(ctx, w.ID, "att-1", "mac-2", store.StatusFailed, "", nil) {
+		t.Error("another provider can report on the attempt")
+	}
+	if got, _ := s.GetWorkload(ctx, w.ID); got.Status != store.StatusRunning {
+		t.Fatalf("build is %q, want running", got.Status)
+	}
+	if !h.reportBuild(ctx, w.ID, "att-1", "mac-1", store.StatusSucceeded, "", nil) {
+		t.Error("the real outcome was not recorded")
+	}
+}

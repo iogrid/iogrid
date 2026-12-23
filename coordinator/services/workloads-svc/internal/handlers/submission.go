@@ -67,7 +67,9 @@ func (h *SubmissionHandler) SubmitWorkload(
 	// Best-effort dispatch attempt. If no candidates are available the
 	// dispatcher updates the workload to REJECTED but submission is still
 	// reported as successful — the caller already has the id and can
-	// resubmit when capacity returns.
+	// resubmit when capacity returns. An iOS build stays QUEUED instead and
+	// the dispatcher's sweep places it (#843); submitting the same build id
+	// again returns the attempt it already has.
 	var attempt *dispatcher.Assignment
 	if h.Dispatcher != nil {
 		a, err := h.Dispatcher.TryAssign(ctx, w)
@@ -117,10 +119,40 @@ func (h *SubmissionHandler) GetWorkload(
 	if err != nil {
 		return nil, mapStoreErr(err)
 	}
+	out := workloadToProto(w)
+	if w.Type == store.TypeIOSBuild {
+		if err := h.labelBuild(ctx, w, out); err != nil {
+			return nil, mapStoreErr(err)
+		}
+	}
 	return connect.NewResponse(&workloadsv1.GetWorkloadResponse{
-		Workload: workloadToProto(w),
+		Workload: out,
 		Result:   resultToProto(w),
 	}), nil
+}
+
+// labelBuild adds to the response what the build-gateway needs to bring its own
+// record up to date (#843) and the proto has no field for. The keys follow the
+// dispatched_* contract of SubmitWorkload.
+func (h *SubmissionHandler) labelBuild(ctx context.Context, w *store.Workload, out *workloadsv1.Workload) error {
+	if out.Labels == nil {
+		out.Labels = map[string]string{}
+	}
+	attempts, err := h.Store.AssignmentsForWorkload(ctx, w.ID)
+	if err != nil {
+		return err
+	}
+	if n := len(attempts); n > 0 {
+		out.Labels["dispatched_provider_id"] = attempts[n-1].ProviderID
+		out.Labels["dispatched_attempt_id"] = attempts[n-1].ID
+	}
+	if w.Result != nil {
+		out.Labels["result_note"] = w.Result.Note
+		if w.Result.Abandoned {
+			out.Labels["result_abandoned"] = "true"
+		}
+	}
+	return nil
 }
 
 func (h *SubmissionHandler) ListWorkloads(
