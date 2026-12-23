@@ -40,7 +40,8 @@ import (
 
 // stubs are local to integration tests; they're separate from
 // internal/handlers/handlers_test.go so we don't have to export mocks.
-type stubIdentity struct{}
+// The embedded interface stands for the methods these tests never call.
+type stubIdentity struct{ clients.IdentityClient }
 
 func (stubIdentity) GetUser(_ context.Context, req *identityv1.GetUserRequest) (*identityv1.GetUserResponse, error) {
 	return &identityv1.GetUserResponse{

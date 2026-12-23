@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-06-24T14:04:30Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-23T09:41:27Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -47,7 +47,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gateway-bff
-          image: harbor.openova.io/iogrid/gateway-bff@sha256:773a362470548021d5d74644e4ae3704fdf6363c76b21ca3e9378e312f54b094
+          image: harbor.openova.io/iogrid/gateway-bff@sha256:2087943ef463f2dea826001437150188297c9de441f8f74d1a2948c937b92f95
           imagePullPolicy: Always
           ports:
             - name: http
@@ -69,6 +69,15 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: gateway-bff
+            # Token for calls between coordinator services: providers-svc,
+            # workloads-svc and vpn-svc refuse callers without it. One value for
+            # all of them, so it comes from the one Secret. Without the Secret the pod does
+            # not start and the old one keeps running.
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
             # vpn-svc backend for /api/v1/customer/vpn/sessions proxy (#541).
             # Without this env the BFF returns an empty session list (200,
             # count=0) so the /customer/vpn page renders the empty state.

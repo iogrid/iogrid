@@ -32,7 +32,7 @@ https://appstoreconnect.apple.com → Users and Access → Keys (Integrations ta
 → Note the Key ID (e.g. XXXXXXXXXX) and Issuer ID (UUID at top of the page)
 ```
 
-## Step 2 — Push the 4 secrets to GitHub Actions (1 min)
+## Step 2 — Push the 6 secrets to GitHub Actions (5 min)
 
 ```bash
 cd ~/repos/iogrid
@@ -45,8 +45,44 @@ gh secret set APP_STORE_CONNECT_KEY_ID    --repo iogrid/iogrid --body "XXXXXXXXX
 gh secret set APP_STORE_CONNECT_ISSUER_ID --repo iogrid/iogrid --body "00000000-0000-0000-0000-000000000000"
 gh secret set APPLE_TEAM_ID               --repo iogrid/iogrid --body "XXXXXXXXXX"
 
-gh secret list --repo iogrid/iogrid | grep -E "APPLE|APP_STORE"   # ✓ 4 entries
 ```
+
+### The signing certificate (`IOS_DIST_CERT_P12` + `IOS_DIST_P12_PASSWORD`)
+
+CI signs with the team's shared **Apple Distribution** certificate. It never
+creates and never revokes one, so it needs the certificate **with its private
+key**:
+
+| Secret | Format |
+|---|---|
+| `IOS_DIST_CERT_P12` | base64 of a `.p12` (PKCS#12) file with one *Apple Distribution* certificate of team `APPLE_TEAM_ID` and its private key |
+| `IOS_DIST_P12_PASSWORD` | the password chosen when exporting that file, as plain text; must not be empty |
+
+1. On the Mac whose keychain holds the key: Keychain Access → login → **My
+   Certificates** → *Apple Distribution: …* → right-click → **Export** →
+   Personal Information Exchange (`.p12`). The entry must unfold to show a
+   private key; without it the export is useless.
+2. Set both secrets, then delete the file:
+
+```bash
+base64 -i dist.p12 | gh secret set IOS_DIST_CERT_P12 --repo iogrid/iogrid
+gh secret set IOS_DIST_P12_PASSWORD --repo iogrid/iogrid   # prompts for it
+rm dist.p12
+
+gh secret list --repo iogrid/iogrid | grep -E "APPLE|APP_STORE|IOS_DIST"   # ✓ 6 entries
+```
+
+If nobody holds the private key of a live certificate, create one once: Keychain
+Access → Certificate Assistant → *Request a Certificate From a Certificate
+Authority* → Apple Developer Portal → Certificates → + → *Apple Distribution* →
+install it → export as above. Apple caps these certificates per team. When the
+cap is reached, a certificate has to be revoked by hand first. **Revoking one
+expires every TestFlight build signed with it, in every app of the team**
+(2026-06-18 incident), so revoke only one that nobody signs with. The
+`asc-cert-diagnostic` workflow (read-only) lists the live ones.
+
+Refresh both secrets when the certificate expires (yearly) or is revoked. The
+release job checks this first and names the secret to refresh.
 
 ## Step 3 — EAS project init (one-time, 2 min)
 
@@ -65,8 +101,9 @@ Push any change to `mobile/ios/**` on `main`. The `mobile-ios-ci.yml` workflow:
 2. Runs the `add-network-extension-target.rb` Ruby script to add the
    PacketTunnelProvider NE target + WireGuardKit SwiftPM dep
 3. Runs Maestro smoke gate on the iOS simulator (4 flows)
-4. fastlane sigh fetches/renews the App Store provisioning profile
-5. fastlane cert refreshes the distribution cert if needed
+4. fastlane sigh mints the App Store provisioning profiles (app + extension)
+5. Signs with the shared distribution certificate from Step 2, checked at the
+   start of the job
 6. xcodebuild archives + exports the `.ipa`
 7. `xcrun altool` uploads to TestFlight
 

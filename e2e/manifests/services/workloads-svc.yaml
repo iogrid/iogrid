@@ -30,6 +30,8 @@ spec:
           env:
             - { name: LOG_LEVEL, value: debug }
             - { name: LISTEN_ADDR, value: ":8080" }
+            # Fixture value; the smoke scripts send it as a bearer token.
+            - { name: IOGRID_SERVICE_TOKEN, value: "e2e-service-token-not-a-real-secret" }
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef: { name: postgres-credentials, key: WORKLOADS_DSN }

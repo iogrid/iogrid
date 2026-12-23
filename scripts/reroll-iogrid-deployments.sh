@@ -60,8 +60,12 @@ cd "$REPO_ROOT"
 # the set of services whose CI emits those markers — a marker-emitting service
 # left off this list silently stays stale (the exact #636 failure). Audited
 # 2026-06-03 against `git log | grep 'infra(<svc>): deploy'` ∩ live Deployments.
+#
+# `web` is NOT here although web-ci writes markers for it: the website is applied
+# by its own Flux Kustomization from another repository. With both, this script
+# and Flux replaced each other's image on every run (seen live on 2026-12-23).
 SERVICES=(
-  web gateway-bff billing-svc identity-svc providers-svc vpn-svc
+  gateway-bff billing-svc identity-svc providers-svc vpn-svc
   workloads-svc vpn-gateway telemetry-svc proxy-gateway build-gateway antiabuse-svc
   admin releases settlement-worker
 )

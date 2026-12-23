@@ -33,6 +33,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 // ServiceTokenEnv names the env-var that, when set, enables the BFF
@@ -413,7 +415,7 @@ func Middleware(v Verifier, logger *slog.Logger) func(http.Handler) http.Handler
 			// X-Iogrid-User-Id / X-Iogrid-User-Roles / -Email headers.
 			// This lets the Next.js web-plane Route Handlers proxy
 			// browser fetches to /api/v1/* without a real JWT.
-			if svc := os.Getenv(ServiceTokenEnv); svc != "" && tok == svc {
+			if svcauth.Equal(tok, os.Getenv(ServiceTokenEnv)) {
 				if c, ok := claimsFromServiceHeaders(r); ok {
 					next.ServeHTTP(w, r.WithContext(withClaims(r.Context(), c)))
 					return

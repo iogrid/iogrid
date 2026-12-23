@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
 
 export const metadata: Metadata = {
-  title: "iogrid mobile — end-user license agreement",
+  title: { absolute: "iogrid mobile — end-user license agreement" },
   description:
     "iogrid mobile (iOS) EULA. Apple's standard Licensed Application End User License Agreement applies unless this document overrides specific clauses.",
 };

@@ -11,9 +11,8 @@
 #   - A self-signed test CA + a single wildcard *.svc cert mounted as a
 #     Secret (replaces cert-manager Issuer + Certificate resources)
 #
-# Once these pods are Ready the rest of the harness can deploy
-# scaffold-tagged iogrid service images and exercise the JSON / Connect-RPC
-# endpoints.
+# Once these pods are Ready, seed.sh deploys the iogrid services and the smoke
+# flows exercise their JSON / Connect-RPC endpoints.
 
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

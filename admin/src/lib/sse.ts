@@ -39,7 +39,23 @@ export interface UseSSEOptions<T> {
   paused?: boolean;
   /** Resume from a known event id (sent as the Last-Event-ID header). */
   initialLastEventId?: string;
+  /**
+   * SSE event names to subscribe to.
+   *
+   * EventSource fires the `message` handler ONLY for frames with no
+   * `event:` line. gateway-bff labels every frame it emits
+   * (`event: audit_event` in StreamProviderAudit, `event: workload_event`
+   * in StreamWorkloadEvents), so a `message`-only subscription receives
+   * the `:open` comment (status flips to "open") and then nothing —
+   * the transparency feed sat on "Live … hasn't received any workloads"
+   * forever while real frames were on the wire. Default therefore
+   * includes both shipped kinds; override for other producers.
+   */
+  eventNames?: string[];
 }
+
+/** Frame names gateway-bff emits today, plus the unnamed default. */
+const DEFAULT_EVENT_NAMES = ["message", "audit_event", "workload_event"];
 
 export interface UseSSEResult<T> {
   events: T[];
@@ -69,6 +85,11 @@ export function useSSE<T>(opts: UseSSEOptions<T>): UseSSEResult<T> {
   parseRef.current =
     opts.parse ?? (JSON.parse as (raw: string) => T);
   maxBufferRef.current = opts.maxBuffer ?? 500;
+  // Same stability contract as `parse`: callers pass an inline array
+  // literal whose identity changes every render, so it must not be an
+  // effect dependency or the EventSource re-tears (#292).
+  const eventNamesRef = useRef<string[]>(opts.eventNames ?? DEFAULT_EVENT_NAMES);
+  eventNamesRef.current = opts.eventNames ?? DEFAULT_EVENT_NAMES;
 
   useEffect(() => {
     if (!url || paused) {
@@ -103,7 +124,7 @@ export function useSSE<T>(opts: UseSSEOptions<T>): UseSSEResult<T> {
         backoffMs = 1000;
         fastReconnectCount = 0;
       });
-      es.addEventListener("message", (ev: MessageEvent<string>) => {
+      const onFrame = (ev: MessageEvent<string>) => {
         if (cancelled) return;
         try {
           const parsed = parseRef.current(ev.data);
@@ -118,7 +139,10 @@ export function useSSE<T>(opts: UseSSEOptions<T>): UseSSEResult<T> {
           // Drop malformed payloads — the BFF emits well-formed JSON,
           // anything else is most likely a heartbeat we should ignore.
         }
-      });
+      };
+      for (const name of eventNamesRef.current) {
+        es.addEventListener(name, onFrame as EventListener);
+      }
       es.addEventListener("error", () => {
         if (cancelled) return;
         const elapsed = Date.now() - openedAt;

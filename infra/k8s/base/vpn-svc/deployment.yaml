@@ -31,7 +31,7 @@ spec:
         # Bumped by .github/workflows/coordinator-ci.yml on every push to
         # main so the rolling update fires even when the image digest is
         # cache-identical.
-        kubectl.kubernetes.io/restartedAt: "2026-06-24T14:02:42Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-23T09:40:23Z"
     spec:
       priorityClassName: iogrid-serving
       serviceAccountName: vpn-svc
@@ -45,7 +45,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: vpn-svc
-          image: harbor.openova.io/iogrid/vpn-svc@sha256:96832fb2219f62fe34e880a74c5765dad21da7826c3bc03703825a0a572363d3
+          image: harbor.openova.io/iogrid/vpn-svc@sha256:9f3dd52e6cb1f73936a074c49d9ba57156276a90b0a8f2bd999ef2951afa1174
           imagePullPolicy: Always
           ports:
             - name: http
@@ -70,6 +70,19 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: vpn-svc
+            # Token for calls between coordinator services: this service refuses
+            # callers without it, and sends it itself. One value for all of them,
+            # so it comes from the one Secret. Without the Secret the pod does
+            # not start and the old one keeps running.
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
+            # Where the public keys of paired daemons are looked up. Without it no
+            # daemon can connect.
+            - name: PROVIDERS_SVC_URL
+              value: "http://providers-svc.iogrid.svc.cluster.local:8080"
             # DATABASE_URL points at the shared CNPG Postgres cluster
             # used by other coordinator services. The DB user is
             # provisioned by Atlas migration or, in dev, by the vpn-svc
@@ -81,7 +94,7 @@ spec:
             - name: LISTEN_ADDR
               value: ":8080"
             # API key validation against billing-svc (#531). Without this,
-            # every POST /v1/vpn/sessions is unauthenticated (boot WARN).
+            # every customer call is refused (boot ERROR).
             # Set to the in-cluster billing-svc Service URL — BillingValidator
             # caches positive ValidateApiKey results for 60s; fails closed
             # on RPC errors so a transient billing-svc outage doesn't

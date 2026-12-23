@@ -18,6 +18,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/geoip"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -187,6 +188,11 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		id := uuidString(hb.GetProviderId())
 		if id == "" {
 			return connect.NewError(connect.CodeInvalidArgument, errors.New("provider_id required"))
+		}
+		// A daemon speaks only for the provider it authenticated as
+		// (server.MountGuarded puts that id on the context).
+		if own, ok := providerauth.Provider(ctx); ok && own != id {
+			return connect.NewError(connect.CodePermissionDenied, errors.New("not your provider"))
 		}
 		now := time.Now().UTC()
 		h.stateMu.Lock()

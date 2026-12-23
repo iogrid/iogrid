@@ -138,11 +138,23 @@ func NewBastionClientWith(coordinatorAddr, customerID, apiKey string, tunnelMgr 
 		customerID:      customerID,
 		apiKey:          apiKey,
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout:   30 * time.Second,
+			Transport: withAPIKey(apiKey),
 		},
 		tunnelMgr:  tunnelMgr,
 		iceChecker: NewICEChecker(2 * time.Second),
 	}
+}
+
+// withAPIKey is a RoundTripper that sends the customer's API key with every
+// request. The coordinator shows and changes a session only for the customer it
+// belongs to.
+type withAPIKey string
+
+func (k withAPIKey) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+string(k))
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 // Connect establishes a VPN tunnel to a provider in the specified region.

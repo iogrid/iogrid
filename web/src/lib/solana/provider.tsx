@@ -39,7 +39,7 @@ import { SOLANA_RPC_URL } from "./config";
 // Wallet-adapter-react-ui ships its own stylesheet for the modal +
 // connect button. Import once at module scope so it's bundled into the
 // client chunk.
-import "@solana/wallet-adapter-react-ui/styles.css";
+import "./wallet-adapter.css";
 
 export interface SolanaWalletProviderProps {
   children: React.ReactNode;

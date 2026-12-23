@@ -13,8 +13,12 @@
 //	LISTEN_ADDR                     bind address, default :8080
 //	BUILD_GATEWAY_DISPATCH_TOKEN    shared secret required on internal
 //	                                provider-side endpoints (artifact
-//	                                upload, status callbacks). Empty
-//	                                disables the check (dev-only).
+//	                                upload, status callbacks). Without it
+//	                                those endpoints refuse every call.
+//	                                Also sent to workloads-svc, which takes
+//	                                builds only with it.
+//	IOGRID_SERVICE_TOKEN            sent to workloads-svc and providers-svc,
+//	                                which refuse callers without it.
 //	BUILD_GATEWAY_STATIC_API_KEY    when set, registers this single key
 //	                                in the in-memory validator. Stops
 //	                                the gateway from being a wide-open
@@ -71,6 +75,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 const (
@@ -141,7 +146,7 @@ func main() {
 	var providerWalletResolver gridsettle.ProviderWalletResolver = gridsettle.NoopProviderWalletResolver{}
 	if provURL := os.Getenv("PROVIDERS_SVC_URL"); provURL != "" {
 		providerWalletResolver = &providerwallet.Resolver{
-			Providers: providersv1connect.NewProviderRegistrationServiceClient(http.DefaultClient, provURL),
+			Providers: providersv1connect.NewProviderRegistrationServiceClient(serviceClient(), provURL),
 			Wallets:   walletResolver,
 		}
 		logger.Info("grid provider payout-wallet resolution enabled", slog.String("providers_svc", provURL))
@@ -273,7 +278,14 @@ func buildDispatcher(logger *slog.Logger) workloadclient.Dispatcher {
 	}
 	logger.Info("dispatching builds to workloads-svc over Connect-Go",
 		slog.String("workloads_svc_url", url))
-	return workloadclient.NewConnect(url, nil)
+	client := serviceClient()
+	client.Transport = workloadclient.WithDispatchToken(os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"), client.Transport)
+	return workloadclient.NewConnect(url, client)
+}
+
+// serviceClient is the HTTP client for calls to other coordinator services.
+func serviceClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, Transport: svcauth.Transport(os.Getenv(svcauth.EnvVar), nil)}
 }
 
 // natsMeteringPublisher adapts *nats.Conn to metering.Publisher. Publish +

@@ -446,6 +446,9 @@ func (a *API) getUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad user id")
 		return
 	}
+	if !requireSelf(w, r, id) {
+		return
+	}
 	user, err := a.Store.GetUser(r.Context(), nil, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -642,7 +645,7 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 // --- Sign-In-With-Solana ------------------------------------------------
 
 type startSiwsReq struct {
-	// Caller's user UUID. Empty when this is a first-time Solana
+	// The signed-in user's UUID. Empty when this is a first-time Solana
 	// sign-in (the user record will be minted by Complete when
 	// create_if_missing is true).
 	UserID string `json:"user_id"`
@@ -663,10 +666,7 @@ func (a *API) startSiws(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "bad user_id")
 			return
 		}
-		// When a bearer token is present, lock user_id to the authed
-		// principal — the caller cannot bind a wallet to someone else.
-		if authed, ok := authedUserID(r); ok && authed != id {
-			writeError(w, http.StatusForbidden, "permission_denied", "user_id does not match bearer")
+		if !requireSelf(w, r, id) {
 			return
 		}
 		userID = id
@@ -682,6 +682,23 @@ func (a *API) startSiws(w http.ResponseWriter, r *http.Request) {
 		"challenge":  res.Challenge,
 		"expires_at": res.ExpiresAt.UTC().Format(time.RFC3339Nano),
 	})
+}
+
+// requireSelf locks a user_id from the request body to the signed-in user.
+// These routes also take anonymous callers (a first sign-in with a wallet), but
+// an anonymous caller may not name a user: he would bind his own wallet to that
+// user's account.
+func requireSelf(w http.ResponseWriter, r *http.Request, id uuid.UUID) bool {
+	authed, ok := authedUserID(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
+		return false
+	}
+	if authed != id {
+		writeError(w, http.StatusForbidden, "permission_denied", "user_id does not match bearer")
+		return false
+	}
+	return true
 }
 
 type completeSiwsReq struct {
@@ -704,8 +721,7 @@ func (a *API) completeSiws(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "bad user_id")
 			return
 		}
-		if authed, ok := authedUserID(r); ok && authed != id {
-			writeError(w, http.StatusForbidden, "permission_denied", "user_id does not match bearer")
+		if !requireSelf(w, r, id) {
 			return
 		}
 		userID = id

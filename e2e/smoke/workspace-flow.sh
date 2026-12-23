@@ -19,6 +19,8 @@ flow_log "starting workspace flow smoke"
 flow_log "port-forwarding identity-svc 18082:8080"
 PF=$(port_forward identity-svc 18082:8080)
 add_pf_pid "$PF"
+PF=$(port_forward mailhog 18025:8025)
+add_pf_pid "$PF"
 
 # Helper: redeem a magic-link for the supplied email; return the access
 # token + user id via globals ACCESS / USER_ID.
@@ -34,7 +36,7 @@ sign_in() {
   flow_log "polling MailHog for delivered mail to $email"
   local mail_json=""
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    mail_json=$(curl -fsS "http://127.0.0.1:30180/api/v2/messages?limit=20" 2>/dev/null \
+    mail_json=$(curl -fsS "http://127.0.0.1:18025/api/v2/messages?limit=20" 2>/dev/null \
       | jq -c ".items[] | select(.Content.Headers.To[0] | contains(\"$email\"))" 2>/dev/null | head -1 || true)
     [ -n "$mail_json" ] && break
     sleep 1

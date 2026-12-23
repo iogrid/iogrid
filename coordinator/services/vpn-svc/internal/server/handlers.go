@@ -360,7 +360,12 @@ func (h *GetSession) Handle(w http.ResponseWriter, r *http.Request) {
 	// customer's initial-tunnel candidate list, plus the provider's
 	// WG public key (populated when the daemon BindProvider call lands
 	// — until then it's empty and the customer SDK should poll).
-	candidates, _ := h.st.GetProviderCandidates(r.Context(), session.CurrentProvider)
+	// They are the provider's home address as of now, so a session that has
+	// ended no longer shows them: nobody follows a provider around that way.
+	var candidates []*pb.IceCandidate
+	if session.TerminatedAt == nil && (session.ExpiresAt == nil || time.Now().Before(*session.ExpiresAt)) {
+		candidates, _ = h.st.GetProviderCandidates(r.Context(), session.CurrentProvider)
+	}
 	// quota_state (#573): compute against the customer's month-to-date
 	// bytes total. GET has no API key, so we can't ask billing-svc for
 	// the tier — we default to free-tier semantics, which is the
