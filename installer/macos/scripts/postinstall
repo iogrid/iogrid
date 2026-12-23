@@ -1,136 +1,39 @@
-#!/bin/bash
-# pkgbuild postinstall — runs as root after the payload has been laid
-# down at the install destination.
-#
-# Tasks:
-#   1. Re-template the LaunchAgent plist (substitute the installing
-#      user's HOME paths for log/config locations).
-#   2. Move the templated plist from /Library/LaunchAgents to the
-#      INSTALLING USER's ~/Library/LaunchAgents (so it runs as that
-#      user, NOT as root — per docs/TECH.md).
-#   3. Bootstrap + enable + kickstart the LaunchAgent under the user's
-#      gui domain.
-#   4. Mint a one-time pairing code and surface it via stdout so the
-#      installer's "Summary" pane can print it, and write it to
-#      ~/.iogrid/pairing-code.txt for the installer's "open browser"
-#      step.
-#
-# pkgbuild postinstall env vars we care about:
-#   $USER        — the installing user (set when invoked via Installer.app)
-#   $HOME        — that user's home
-#   $1           — full path to package being installed
-#   $2           — full path to install location
-#   $3           — install volume mount point ("/")
+#!/bin/sh
+# Runs as root after the files are in place. install.sh does the work, for the
+# person at the screen (or the one who called "sudo installer").
+set -eu
 
-set -euo pipefail
-
-LOG_TAG="iogrid-postinstall"
-
-log() { /usr/bin/logger -t "$LOG_TAG" "$@"; echo "[iogrid] $*"; }
-
-# pkgbuild sometimes drops $USER when invoked from command-line installer;
-# fall back to /usr/bin/stat on the mountpoint to recover it.
-USER_NAME="${USER:-$(/usr/bin/stat -f%Su /dev/console)}"
-USER_HOME=$(/usr/bin/dscl . -read "/Users/$USER_NAME" NFSHomeDirectory | /usr/bin/awk '{print $2}')
-USER_UID=$(/usr/bin/id -u "$USER_NAME")
-
-log "postinstall for user=$USER_NAME home=$USER_HOME uid=$USER_UID"
-
-# 1) Stage user-scoped LaunchAgent
-SRC_PLIST="/Library/LaunchAgents/org.iogrid.daemon.plist"
-SRC_SB_PLIST="/Library/LaunchAgents/io.iogrid.statusbar.plist"
-USER_LA_DIR="$USER_HOME/Library/LaunchAgents"
-USER_PLIST="$USER_LA_DIR/org.iogrid.daemon.plist"
-USER_SB_PLIST="$USER_LA_DIR/io.iogrid.statusbar.plist"
-
-mkdir -p "$USER_LA_DIR"
-mkdir -p "$USER_HOME/Library/Logs/iogrid"
-mkdir -p "$USER_HOME/Library/Application Support/iogrid"
-mkdir -p "$USER_HOME/.iogrid"
-# UDS dir for the status-bar <-> daemon IPC (issue #388). Pre-created
-# with the installing user's ownership so the daemon's bind() succeeds
-# the first time without a setuid dance.
-mkdir -p "$USER_HOME/.iogrid/run"
-
-# Substitute placeholders in the templates.
-/usr/bin/sed \
-    -e "s|@USER_HOME@|$USER_HOME|g" \
-    -e "s|@USER_NAME@|$USER_NAME|g" \
-    "$SRC_PLIST" > "$USER_PLIST"
-
-# Status-bar LaunchAgent template (issue #388). Uses __USER_HOME__
-# placeholder for the log paths; no @USER_NAME@ because the agent
-# inherits the GUI session's UID via launchctl bootstrap.
-if [ -f "$SRC_SB_PLIST" ]; then
-    /usr/bin/sed \
-        -e "s|__USER_HOME__|$USER_HOME|g" \
-        "$SRC_SB_PLIST" > "$USER_SB_PLIST"
-fi
-
-chown -R "$USER_NAME":staff "$USER_LA_DIR" "$USER_HOME/Library/Logs/iogrid" "$USER_HOME/Library/Application Support/iogrid" "$USER_HOME/.iogrid"
-
-# 2) Remove the root-owned copies under /Library/LaunchAgents (the
-# system location runs as root which is the WRONG behaviour for both
-# the daemon and the status-bar UI; we deliberately install per-user).
-rm -f "$SRC_PLIST" "$SRC_SB_PLIST" || true
-
-# 3) Bootstrap / enable / kickstart the daemon under the user's GUI domain.
-TARGET="gui/$USER_UID/org.iogrid.daemon"
-
-/bin/launchctl bootout "$TARGET" 2>/dev/null || true
-if ! /bin/launchctl bootstrap "gui/$USER_UID" "$USER_PLIST"; then
-    log "WARN: launchctl bootstrap returned non-zero (already loaded?)"
-fi
-/bin/launchctl enable "$TARGET" 2>/dev/null || true
-/bin/launchctl kickstart -k "$TARGET" 2>/dev/null \
-    || log "WARN: launchctl kickstart returned non-zero"
-
-# 3b) Bootstrap the status-bar UI (issue #388). Best-effort: if the
-# .app bundle wasn't laid down (older .pkg without the SwiftPM target)
-# the plist will reference a nonexistent binary; launchd will fail
-# silently and the user can still install future updates via Sparkle's
-# background-check path. We don't fail the install in that case.
-if [ -f "$USER_SB_PLIST" ]; then
-    SB_TARGET="gui/$USER_UID/io.iogrid.statusbar"
-    /bin/launchctl bootout "$SB_TARGET" 2>/dev/null || true
-    if ! /bin/launchctl bootstrap "gui/$USER_UID" "$USER_SB_PLIST"; then
-        log "WARN: launchctl bootstrap (statusbar) returned non-zero (already loaded?)"
-    fi
-    /bin/launchctl enable "$SB_TARGET" 2>/dev/null || true
-    /bin/launchctl kickstart -k "$SB_TARGET" 2>/dev/null \
-        || log "WARN: launchctl kickstart (statusbar) returned non-zero — menu-bar icon will appear on next login"
-fi
-
-# 4) Mint pairing code via daemon CLI. Daemon may not have come up yet
-# (kickstart is async), so retry briefly. The `_i` loop var is named with
-# a leading underscore so shellcheck doesn't flag it as unused (we only
-# use it as a retry counter).
-PAIR_CODE=""
-for _i in 1 2 3 4 5 6 7 8 9 10; do
-    if PAIR_CODE=$(/usr/local/iogrid/iogridd pair --request 2>/dev/null); then
-        if [ -n "$PAIR_CODE" ]; then
+here=$(cd "$(dirname "$0")" && pwd)
+person=
+for name in "$(stat -f %Su /dev/console)" "${SUDO_USER:-}" "${USER:-}"; do
+    case "$name" in
+        "" | root | _*) ;;
+        *)
+            person=$name
             break
-        fi
-    fi
-    sleep 0.5
+            ;;
+    esac
 done
-
-if [ -n "$PAIR_CODE" ]; then
-    echo -n "$PAIR_CODE" > "$USER_HOME/.iogrid/pairing-code.txt"
-    chown "$USER_NAME":staff "$USER_HOME/.iogrid/pairing-code.txt"
-    log "Pairing code minted: $PAIR_CODE"
-else
-    log "WARN: daemon did not produce a pairing code; user will need to run 'iogridd pair --request'"
+if [ -z "$person" ]; then
+    echo "[iogrid] Nobody is logged in, so there is no account to install iogrid for." >&2
+    exit 1
 fi
 
-# 5) Open the onboarding URL in the user's default browser. Using
-# `sudo -u` so the open(1) call lands in the user's GUI session, not
-# the installer's root session.
-ONBOARD_URL="${IOGRID_BASE_URL:-https://iogrid.org}/onboard/${PAIR_CODE:-}"
-if [ -n "$PAIR_CODE" ]; then
-    /usr/bin/sudo -u "$USER_NAME" /usr/bin/open "$ONBOARD_URL" || \
-        log "WARN: failed to open browser; user URL is $ONBOARD_URL"
-fi
+SUDO_USER=$person IOGRID_PROGRAM_FILE=/usr/local/iogrid/package/iogridd sh "$here/install.sh"
+rm -rf /usr/local/iogrid/package
 
-log "postinstall complete"
-exit 0
+home=$(dscl . -read "/Users/$person" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')
+domain=gui/$(id -u "$person")
+as_person() { sudo -u "$person" -H -- "$@"; }
+
+# The menu bar app. iogrid works without it, so it never stops the installation.
+agent=$home/Library/LaunchAgents/io.iogrid.statusbar.plist
+sed "s|__USER_HOME__|$home|g" "$here/io.iogrid.statusbar.plist" | as_person tee "$agent" >/dev/null
+as_person launchctl bootout "$domain/io.iogrid.statusbar" 2>/dev/null || true
+sleep 1
+as_person launchctl bootstrap "$domain" "$agent" \
+    || echo "[iogrid] The menu bar icon appears at the next login."
+
+if ! as_person test -s "$home/.iogrid/cert.pem"; then
+    as_person open https://iogrid.org/onboard || true
+fi

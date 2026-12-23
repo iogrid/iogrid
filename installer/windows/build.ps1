@@ -8,8 +8,10 @@
 # Inputs:
 #   -DaemonExe   path to a built iogridd.exe (e.g. from daemon-ci artifact)
 #   -Arch        x64 | arm64 (default x64)
-#   -Version     SemVer string; default 0.1.0
+#   -Version     version of the program, for example 0.1.4
 #   -OutDir      where to drop the .msi; default dist/
+#
+# Result: iogrid-windows-<arch>.msi
 #
 # Signing (optional — gated on $env:WINDOWS_CERT_PFX_BASE64 + PASS):
 #   $env:WINDOWS_CERT_PFX_BASE64   pfx file base64-encoded (CI secret)
@@ -26,7 +28,8 @@ param(
     [ValidateSet('x64','arm64')]
     [string]$Arch = 'x64',
 
-    [string]$Version = '0.1.0',
+    [Parameter(Mandatory=$true)]
+    [string]$Version,
 
     [string]$OutDir = 'dist'
 )
@@ -47,15 +50,6 @@ Set-Content -Path (Join-Path $stage 'LICENSE.txt') -Value @"
 iogrid client - Apache License 2.0
 https://github.com/iogrid/iogrid/blob/main/LICENSE
 "@
-
-# Phase 2 of EPIC #348 (Windows track #389): stage the Squirrel.Windows
-# Update.exe runtime so iogrid.wxs can lay it down at the install root.
-# Update.exe (~1 MB) is what the daemon supervisor invokes for subsequent
-# in-place side-by-side updates (`Update.exe --update <RELEASES-URL>`)
-# without re-running msiexec. SHA-256-verified against SQUIRREL_TARBALL_SHA256
-# env var when set; WARN-but-continue when unset (local dev).
-& (Join-Path $PSScriptRoot 'squirrel\fetch-squirrel.ps1') -OutDir $stage
-if ($LASTEXITCODE -ne 0) { throw "fetch-squirrel.ps1 failed (exit $LASTEXITCODE)" }
 
 # WiX needs RTF. Smallest valid RTF that renders in WixUI_Minimal.
 @"
@@ -110,7 +104,9 @@ $absOutDir = if ([System.IO.Path]::IsPathRooted($OutDir)) {
     Join-Path (Get-Location).Path $OutDir
 }
 New-Item -ItemType Directory -Path $absOutDir -Force | Out-Null
-$msi = Join-Path $absOutDir "iogrid-$Version-$Arch.msi"
+$msi = Join-Path $absOutDir "iogrid-windows-$Arch.msi"
+# Windows Installer knows only numbers: 0.2.0-rc1 becomes 0.2.0.
+$msiVersion = $Version -replace '[-+].*$'
 
 # WiX resolves File@Source paths relative to its CURRENT WORKING
 # DIRECTORY, not relative to the .wxs file. Our .wxs references
@@ -125,7 +121,7 @@ try {
     & $wixExe build 'iogrid.wxs' `
         -arch $Arch `
         -d "DaemonExeArch=$Arch" `
-        -d "Version=$Version" `
+        -d "Version=$msiVersion" `
         -ext WixToolset.UI.wixext/4.0.6 `
         -ext WixToolset.Util.wixext/4.0.6 `
         -out $msi

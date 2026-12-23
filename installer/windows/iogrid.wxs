@@ -1,54 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  WiX 4.x source for the iogrid Windows installer.
+  The Windows package (.msi), WiX 4. build.ps1 builds it.
 
-  Builds an .msi that:
-    - Lays down iogridd.exe under "Program Files\iogrid\"
-    - Registers a Windows service "iogridd" with auto-start
-    - Adds a Start Menu shortcut to the onboarding URL
-    - Runs the daemon's `pair` subcommand as a custom action and opens
-      the browser to the onboarding URL on first install
+  It installs iogridd.exe in "Program Files\iogrid", registers the service
+  "iogridd" and opens https://iogrid.org/onboard. It does not pair the machine:
+  the command on that page does.
 
-  ProductCode is a NEW GUID every build; UpgradeCode is FIXED so
-  major-upgrade detection works (uninstall old version, install new).
-  Update SHA-256 of the binary at signing time, never check in raw
-  binaries.
-
-  Build:
-    wix build iogrid.wxs -arch x64 -out iogrid.msi
-  Sign:
-    signtool sign /fd SHA256 /a /tr http://timestamp.digicert.com /td SHA256 iogrid.msi
-
-  Phase 2 of EPIC #348 (Windows track #389): when staging/Update.exe is
-  present (build.ps1 calls fetch-squirrel.ps1 to drop it there before
-  invoking wix), it is laid down at the install root so the Squirrel
-  side-by-side auto-update flow (Update.exe -update [RELEASES-URL]) is
-  wired on first install. Squirrel.Windows convention also creates
-  per-version app-X.Y.Z subdirs under INSTALLDIR at update time — those
-  are managed by Update.exe at runtime, not by the .msi.
+  install.ps1 sets up the same folder, service, account and state folder. A
+  change here belongs there too.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
     <Package Name="iogrid"
              Manufacturer="iogrid"
-             Version="0.1.0.0"
+             Version="$(var.Version)"
              UpgradeCode="d3f9a7b2-9c44-4f0e-8c91-3e6f7b8c1234"
              Scope="perMachine"
              InstallerVersion="500"
              Compressed="yes">
 
-        <!-- A.k.a. /qb-like behaviour: silent except for UAC. -->
         <MediaTemplate EmbedCab="yes"/>
 
-        <!-- Major-upgrade: any older version of the same UpgradeCode is
-             scheduled for removal at the very end of the install. -->
+        <!-- The old version goes only after the new one is in place. -->
         <MajorUpgrade
             Schedule="afterInstallExecute"
             DowngradeErrorMessage="A newer version of iogrid is already installed. Setup will now exit."
             AllowSameVersionUpgrades="yes"/>
 
-        <!-- Files + service registration. -->
         <StandardDirectory Id="ProgramFiles64Folder">
             <Directory Id="INSTALLDIR" Name="iogrid">
 
@@ -61,43 +40,25 @@
                         Id="iogriddService"
                         Type="ownProcess"
                         Name="iogridd"
-                        DisplayName="iogrid provider daemon"
-                        Description="Runs iogrid workloads + reports metrics to the coordinator."
+                        DisplayName="iogrid provider"
+                        Description="Shares what this computer does not use with iogrid."
                         Start="auto"
-                        Account="LocalSystem"
+                        Account="NT AUTHORITY\LocalService"
                         ErrorControl="normal"
                         Arguments="run"
                         Vital="yes">
-                        <!-- Restart on failure 3 times then give up. -->
                         <util:ServiceConfig
                             FirstFailureActionType="restart"
                             SecondFailureActionType="restart"
                             ThirdFailureActionType="restart"
-                            RestartServiceDelayInSeconds="5"
+                            RestartServiceDelayInSeconds="10"
                             ResetPeriodInDays="1"/>
+                        <!-- Restart also after an exit with an error, not only after a crash. -->
+                        <ServiceConfig
+                            FailureActionsWhen="failedToStopOrReturnedError"
+                            OnInstall="yes"
+                            OnReinstall="yes"/>
                     </ServiceInstall>
-
-                    <!-- Service-scoped env var. The Windows SCM reads a
-                         REG_MULTI_SZ value named "Environment" under
-                         the service's registry key and projects every
-                         line into the service process's environment
-                         block at start time. iogrid#399: the Rust
-                         supervisor's update_windows::feed_url() reads
-                         this so it knows which RELEASES manifest to
-                         hand to the Update.exe update invocation
-                         (note: XML comments cannot contain double-
-                         hyphen, so we describe the flag as 'update
-                         invocation' rather than spelling out the CLI
-                         switch). Hard-coded fallback in the binary
-                         keeps things working if a hand-rolled install
-                         misses this key. -->
-                    <RegistryValue
-                        Root="HKLM"
-                        Key="SYSTEM\CurrentControlSet\Services\iogridd"
-                        Name="Environment"
-                        Type="multiString"
-                        Value="IOGRID_UPDATE_FEED_URL=https://releases.iogrid.org/windows/"
-                        Action="write"/>
 
                     <ServiceControl
                         Id="StartiogriddService"
@@ -112,39 +73,28 @@
                     <File Id="LICENSE.txt" Source="staging/LICENSE.txt" KeyPath="yes"/>
                 </Component>
 
-                <!-- Phase 2 / Squirrel.Windows runtime. build.ps1 invokes
-                     squirrel/fetch-squirrel.ps1 before the wix build, which
-                     SHA-256-verifies + stages Update.exe under
-                     installer/windows/staging/Update.exe. Update.exe is what
-                     the daemon supervisor invokes (with the "update" CLI
-                     flag and the IOGRID_UPDATE_FEED_URL env var as the
-                     manifest URL) to apply subsequent side-by-side updates
-                     without re-running the .msi. iogrid#399 ships the
-                     daemon-side driver in daemon/crates/core/src/update_windows.rs.
-                     It probes for Update.exe next to iogridd.exe (install
-                     root resolved via std::env::current_exe) with a
-                     fallback to the literal install path the Directory
-                     element with Id INSTALLDIR above lays down.
-                     XML-comment-spec note: cannot use the double-hyphen
-                     CLI prefix inside a comment, so spelled out as "update"
-                     CLI flag. -->
-                <Component Id="SquirrelUpdate" Guid="*">
-                    <File Id="Update.exe"
-                          Source="staging/Update.exe"
-                          KeyPath="yes"/>
-                </Component>
-
             </Directory>
         </StandardDirectory>
 
-        <!-- Start menu shortcut to the onboarding page. -->
+        <!-- The state folder holds the key of the machine: only the service, the
+             system and administrators may read it. It stays after an uninstall. -->
+        <StandardDirectory Id="CommonAppDataFolder">
+            <Directory Id="STATEDIR" Name="iogrid">
+                <Component Id="StateFolder" Guid="6c1f1c58-6a0b-4a8e-9a55-0f0a3b0f7d21" Permanent="yes" KeyPath="yes">
+                    <CreateFolder>
+                        <PermissionEx Sddl="O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)"/>
+                    </CreateFolder>
+                </Component>
+            </Directory>
+        </StandardDirectory>
+
         <StandardDirectory Id="ProgramMenuFolder">
             <Directory Id="ProgramMenuDir" Name="iogrid">
                 <Component Id="OnboardShortcut" Guid="*">
                     <Shortcut Id="OnboardShortcutFile"
-                              Name="Finish iogrid setup"
+                              Name="Pair this computer with iogrid"
                               Target="https://iogrid.org/onboard"
-                              Description="Open the iogrid onboarding page in your browser"/>
+                              Description="Sign in and get the command that pairs this computer"/>
                     <RemoveFolder Id="RemoveOnboardMenuDir" On="uninstall"/>
                     <RegistryValue
                         Root="HKCU"
@@ -157,28 +107,24 @@
             </Directory>
         </StandardDirectory>
 
-        <Feature Id="Daemon" Title="iogrid daemon" Level="1">
+        <Feature Id="Daemon" Title="iogrid" Level="1">
             <ComponentRef Id="DaemonExe"/>
             <ComponentRef Id="LicenseTxt"/>
+            <ComponentRef Id="StateFolder"/>
             <ComponentRef Id="OnboardShortcut"/>
-            <ComponentRef Id="SquirrelUpdate"/>
         </Feature>
 
-        <!-- Custom action: open onboarding URL after install completes.
-             The pair (request) subcommand is deferred to first run by the
-             service itself; the launched browser will display a "waiting
-             for pairing" page until the daemon registers its code. -->
-        <Property Id="ONBOARD_URL" Value="https://iogrid.org/onboard"/>
-        <CustomAction Id="OpenOnboardBrowser"
-                      ExeCommand='[SystemFolder]cmd.exe /c start "" "[ONBOARD_URL]"'
+        <!-- After the first installation, open the page with the last step. -->
+        <CustomAction Id="OpenOnboardPage"
+                      ExeCommand='[SystemFolder]cmd.exe /c start "" "https://iogrid.org/onboard"'
                       Directory="INSTALLDIR"
                       Execute="immediate"
                       Impersonate="yes"
                       Return="ignore"/>
         <InstallExecuteSequence>
-            <Custom Action="OpenOnboardBrowser"
+            <Custom Action="OpenOnboardPage"
                     After="InstallFinalize"
-                    Condition="NOT Installed AND NOT REMOVE"/>
+                    Condition="NOT Installed AND NOT REMOVE AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 4"/>
         </InstallExecuteSequence>
 
         <!-- Minimal UI: license + progress + finish. -->
