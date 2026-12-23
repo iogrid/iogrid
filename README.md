@@ -55,8 +55,11 @@ iogrid vpn run --region us-east-1                          # 4. tunnel up (Ctrl-
 curl ifconfig.me                                           # 5. verify exit IP changed
 ```
 
-Windows users grab the `.msi` from [releases.iogrid.org](https://releases.iogrid.org). Mobile users install the
-iogrid app from the App Store / Play Store.
+There is no Windows version of this CLI yet. The iOS app is in a closed beta test; the phone apps are not in the
+App Store or the Play Store yet.
+
+To share a machine as a provider instead, sign in, open [iogrid.org/onboard](https://iogrid.org/onboard) and run the
+one command it shows on that machine ([iogrid.org/install](https://iogrid.org/install) explains it).
 
 `iogrid vpn doctor` runs a connectivity self-check; paste the output to a GitHub issue
 if anything fails. The control plane is at `https://api.iogrid.org/v1/vpn/*`; the WG

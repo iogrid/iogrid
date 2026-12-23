@@ -35,17 +35,9 @@ same by hand, for a program built from source.
 
 ## Getting a pairing token
 
-A host must be paired before the coordinator accepts anything from it. The web
-UI does not hand out pairing tokens yet, so an operator with cluster access
-issues one for the user who will own the host. It works once, for up to an hour:
-
-```bash
-kubectl -n iogrid port-forward svc/providers-svc 8081:8080 &
-SVC_TOKEN=$(kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d)
-curl -sS localhost:8081/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken \
-  -H "Authorization: Bearer $SVC_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"owner_user_id":{"value":"<user id of the owner>"},"ttl_seconds":3600}' | jq -r .pairingToken
-```
+A host must be paired before the coordinator accepts anything from it. The user who will own the host signs in, opens
+`https://iogrid.org/onboard` and copies the token out of the command (the value of `IOGRID_PAIR_CODE`). It works once,
+for 30 minutes.
 
 Pairing a host again keeps its provider id as long as `key.pem` in its state
 directory is the same.
@@ -84,8 +76,9 @@ nohup ./daemon/target/release/iogridd \
 disown
 
 # 3. Verify registration + candidate publication. The list of providers holds
-#    home addresses and needs the service token ($SVC_TOKEN from above).
+#    home addresses and needs the service token.
 sleep 5
+SVC_TOKEN=$(kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d)
 curl -s "https://api.iogrid.org/v1/vpn/regions" | jq '.regions'
 kubectl -n iogrid port-forward svc/vpn-svc 8082:8080 &
 curl -s -H "Authorization: Bearer $SVC_TOKEN" \

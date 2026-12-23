@@ -157,7 +157,7 @@ Daemon exposes a localhost-only HTTP+SSE API on `127.0.0.1:7777` (dynamic port i
 - Mutate configuration (caps, calendar, opt-ins).
 - Stream real-time events (every byte categorised, every container started).
 
-mTLS between daemon and management plane uses a one-time-displayed pairing code on first connection.
+The daemon gets its identity by pairing ([section 11](#11-installation-ux--grandma-proof)): it sends a certificate request for a key of its own together with a single-use token, and keeps the key.
 
 ### 2.6 Provider controls
 
@@ -791,52 +791,45 @@ curl -sI https://api.iogrid.org/ | head -5
 
 > Source: previously `docs/TECH.md` §"Installation UX" (merged here on 2026-05-20).
 
-### 11.1 Mac install
+### 11.1 Add a machine
+
+There is one flow. A signed-in person opens `https://iogrid.org/onboard`, and the page shows one command with a pairing
+token in it:
 
 ```bash
-# Single command, no dependencies pre-installed expected
-curl -fsSL https://iogrid.org/install/mac | sh
+# macOS
+curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=<token> sh
+# Linux
+curl -fsSL https://iogrid.org/install/linux | sudo IOGRID_PAIR_CODE=<token> sh
 ```
-
-What this runs:
-
-1. Detects macOS version, Apple Silicon vs Intel.
-2. Checks if Docker Desktop is installed; if not, downloads + auto-installs the signed `.dmg`.
-3. Checks if Tart is installed (only if user opts into iOS-build later); if not, `brew install cirruslabs/cli/tart` (installs Homebrew first if needed).
-4. Downloads signed daemon binary (Sparkle-style auto-update on subsequent runs).
-5. Installs daemon as a LaunchAgent (auto-start on login, runs as user not root).
-6. Opens browser to `https://iogrid.org/onboard/<token>` with a one-time pairing token.
-7. User signs in (email magic-link; Google OAuth once configured) → daemon pairs → user sees first dashboard.
-
-Time from `curl` to "your PC is earning": ~2 minutes (mostly Docker Desktop download).
-
-### 11.2 Windows install
 
 ```powershell
-iwr -useb https://iogrid.org/install/win | iex
+# Windows
+$env:IOGRID_PAIR_CODE='<token>'; iwr -useb https://iogrid.org/install/win | iex
 ```
 
-1. Detects Windows version, x64 vs ARM64.
-2. Installs Docker Desktop (with WSL2 backend) if missing.
-3. Installs signed daemon as a Windows Service.
-4. Opens browser to onboarding flow.
+1. The website asks gateway-bff (`POST /api/v1/provide/pairing-tokens`), which asks providers-svc
+   (`IssuePairingToken`) for a token bound to the signed-in user. It works once, for 30 minutes; ten per user and
+   hour. The database holds only its SHA-256 hash.
+2. The installer downloads the program, verifies it, runs `iogridd pair <token>` and starts the service.
+3. `iogridd pair` creates a key on the machine and redeems the token at `POST /api/v1/providers/pair` with a
+   certificate request for that key. The key never leaves the machine.
+4. The page reads the list of the user's machines every 5 seconds and shows the new one as soon as it reports in.
 
-### 11.3 Linux install
+### 11.2 Update a machine
 
-```bash
-curl -fsSL https://iogrid.org/install/linux | sudo sh
-```
+The same command without the token. On a machine with an identity it updates the program and restarts the service; the
+identity and the settings stay. On any other machine it installs nothing and says where to get the command.
 
-1. Detects distro (apt / dnf / pacman / apk).
-2. Installs Docker if missing (uses distro's official Docker package).
-3. Installs daemon as systemd user service.
-4. Prints URL for browser onboarding (since headless servers can't auto-open).
+### 11.3 Packages
 
-### 11.4 What grandma sees
+`https://releases.iogrid.org/latest/` serves `.pkg`, `.msi`, `.deb` and `.rpm`. They are not signed yet, so macOS and
+Windows warn about them; the command is the recommended way. A package does not pair the machine.
 
-She doesn't run `curl`. She visits **iogrid.org**, clicks "Install for Mac" / "Install for Windows" — a **signed installer** (`.dmg` / `.msi` / `.deb` / `.rpm`) downloads. Double-click. Click "Continue" 3 times. Browser opens. Sign in with an emailed magic link. Done.
+### 11.4 Settings of a machine
 
-The `curl | sh` is for developers / power users who prefer terminal. Same end state.
+The program reads its limits (idle time, GB per month, processor, memory) from its own `config.toml`. The choices saved
+on `/provider/schedule` are stored by providers-svc, but daemons do not fetch them yet.
 
 ### 11.5 What gets installed where
 

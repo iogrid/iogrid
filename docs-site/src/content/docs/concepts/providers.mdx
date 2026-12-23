@@ -108,13 +108,13 @@ category opt-ins instantly.
 
 <CardGrid>
   <Card title="Install" icon="rocket">
-    One-line `curl | bash`. Daemon installs as a system service (`launchd`,
-    `systemd`, or Windows service). Open source installer.
+    One command from [iogrid.org/onboard](https://iogrid.org/onboard). The
+    daemon runs as a service (`launchd`, `systemd`, or Windows service). Open
+    source installer.
   </Card>
   <Card title="Link" icon="approve-check-circle">
-    Local control UI shows a six-digit code. Paste it at
-    [link.iogrid.org](https://link.iogrid.org). mTLS keys provisioned via
-    Coordinator's CA.
+    The command holds a single-use code of the signed-in owner. The daemon
+    makes its own key and the Coordinator's CA signs it.
   </Card>
   <Card title="Heartbeat" icon="seti:lock">
     15-second heartbeats. Long-lived gRPC stream. Daemon dials out — never

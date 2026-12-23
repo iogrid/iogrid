@@ -16,11 +16,12 @@ app** at `admin.iogrid.org` and is no longer part of this codebase.
 | `/provider`          | Provider dashboard (earnings, schedule, audit)       | yes  |
 | `/provider/staking`  | $GRID staking + locked positions                     | yes  |
 | `/customer`          | Customer dashboard (workloads, billing)              | yes  |
-| `/install`           | Daemon installer landing (curl-pipe + double-click)  | no   |
-| `/vpn`               | Daemon download (macOS / Linux / Windows)            | no   |
+| `/onboard`           | Add a machine: one command, then the machine appears | yes  |
+| `/install`           | What the command does, updates, packages             | no   |
+| `/vpn`               | VPN landing                                          | no   |
 | `/token` · `/burn`   | $GRID token + public burn dashboard                  | no   |
 
-`/provider` and `/customer` are gated by `src/middleware.ts`
+`/provider`, `/customer` and `/onboard` are gated by `src/middleware.ts`
 (`PROTECTED_PREFIXES`); unauthenticated hits redirect to `/account`. The
 merged-identity contract — single user = both provider and customer —
 lives in the coordinator; the JWT only carries the user id.
