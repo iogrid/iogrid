@@ -51,18 +51,42 @@ wait_for_url() {
 }
 
 # port_forward <service> <local-port>:<remote-port> — backgrounds kubectl
-# port-forward and prints its pid. Caller is responsible for kill.
+# port-forward, waits until it listens, and prints its pid. Caller is
+# responsible for kill.
 port_forward() {
   local svc=$1
   local ports=$2
-  $KUBECTL port-forward "svc/$svc" "$ports" >/tmp/pf-$svc.log 2>&1 &
+  local log="/tmp/pf-$svc-${ports%%:*}.log"
+  : >"$log"
+  $KUBECTL port-forward "svc/$svc" "$ports" >"$log" 2>&1 &
   local pid=$!
-  sleep 2
-  if ! kill -0 "$pid" 2>/dev/null; then
-    cat /tmp/pf-$svc.log >&2
-    fail "port-forward $svc $ports failed to start"
-  fi
-  echo "$pid"
+  for _ in $(seq 1 75); do
+    if grep -q '^Forwarding from' "$log"; then
+      echo "$pid"
+      return 0
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  cat "$log" >&2
+  kill "$pid" 2>/dev/null || true
+  fail "port-forward $svc $ports failed to start"
+}
+
+# wait_for_log <app-label> <jq filter> — waits up to 15s for a structured
+# log line that matches the filter, and prints it.
+wait_for_log() {
+  local line
+  for _ in $(seq 1 15); do
+    line=$($KUBECTL logs -l "app.kubernetes.io/name=$1" --tail=1000 \
+      | jq -cR "fromjson? | select($2)" | tail -1)
+    if [ -n "$line" ]; then
+      echo "$line"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
 }
 
 # Cleanup all port-forwards on exit. Each flow registers its pids via

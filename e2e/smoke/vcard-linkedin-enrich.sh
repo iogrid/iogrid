@@ -97,7 +97,9 @@ fi
 
 # --- step 2: SOCKS5 handshake to the proxy gateway ------------------------
 PROXY_HOST=127.0.0.1
-PROXY_PORT=30080
+PROXY_PORT=18088
+pf_pid=$(port_forward proxy-gateway "$PROXY_PORT:1080")
+add_pf_pid "$pf_pid"
 flow_log "SOCKS5 greeting (5 01 02) to proxy-gateway @ $PROXY_HOST:$PROXY_PORT"
 resp=$(printf '\x05\x01\x02' | timeout 5 nc -w 3 "$PROXY_HOST" "$PROXY_PORT" | xxd -p | head -c 4 || true)
 if [ -z "$resp" ]; then
