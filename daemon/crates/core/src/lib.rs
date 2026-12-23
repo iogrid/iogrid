@@ -19,6 +19,7 @@
 #![deny(missing_docs)]
 
 pub mod capability_report;
+pub mod status;
 pub mod tunnel;
 pub mod vpn_wiring;
 pub mod workloads;
@@ -36,11 +37,9 @@ pub use iogrid_transport::ConnectConfig as TransportConfig;
 pub use iogrid_transport::DispatchFrame;
 pub use iogrid_ui_bridge::{
     AuditEvent, BridgeState, DaemonStateView, EarningsView, PairHandler, PairRequest, PairResponse,
-    UpdateCheckOutcome, UpdateHandler,
 };
 pub use workloads::{ActiveAssignment, ActiveRegistry, WorkloadRouter, WorkloadRouterRunners};
 
-pub mod pair;
 pub mod pair_handler;
 pub mod updater;
 
@@ -52,11 +51,6 @@ pub use pair_handler::SupervisorPairHandler;
 // zero extra deps.
 #[cfg(target_os = "macos")]
 pub mod ipc_mac;
-
-// Windows-only Update.exe driver (issue #399 / EPIC #348 Phase 2-win).
-// Compiled out elsewhere so non-Windows targets stay slim.
-#[cfg(windows)]
-pub mod update_windows;
 
 /// Top-level supervisor state. Mirrors the public dashboard chip in the web UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +112,13 @@ pub struct DaemonConfig {
     pub heartbeat_secs: u64,
     /// Anti-abuse filter refresh cadence (seconds).
     pub filter_refresh_secs: u64,
+    /// How this Mac builds iOS apps for others: `auto`, `native` or `tart`.
+    #[serde(default)]
+    pub ios_runner: iogrid_workload_ios::RunnerChoice,
+    /// Keep the machine awake while the daemon runs. macOS only, and only on
+    /// mains power.
+    #[serde(default)]
+    pub keep_awake: bool,
     /// Auto-update knobs. Disabled by default; provider opts in via
     /// config.toml or the `/account/updates` web UI.
     #[serde(default)]
@@ -218,6 +219,8 @@ impl Default for DaemonConfig {
             idle_only: true,
             heartbeat_secs: 5,
             filter_refresh_secs: 300,
+            ios_runner: iogrid_workload_ios::RunnerChoice::default(),
+            keep_awake: false,
             updater: updater::UpdateConfig::default(),
             vpn: VpnConfig::default(),
         }
@@ -261,6 +264,9 @@ impl DaemonConfig {
             };
             (cfg, false)
         };
+        // The folder the config lies in is the state folder, whatever an
+        // older config.toml says: a copied or moved folder must keep working.
+        cfg.state_dir = state_dir.to_path_buf();
 
         // Apply IOGRID_SCHEDULER_PROFILE override (if set + recognised).
         // We do this after the on-disk load so that a one-shot env-var run
@@ -367,25 +373,13 @@ impl iogrid_scheduler::IdleSource for PlatformIdleSource {
     }
 }
 
-/// Workload-type slugs this daemon advertises in its `DaemonHello`.
-///
-/// Every paired daemon advertises `BANDWIDTH` (Phase 0 proxy/bandwidth
-/// path). A macOS host additionally advertises `IOS_BUILD` when it can run
-/// either iOS-build runner: macOS 15+ for the Tart VM runner, or any macOS
-/// with a usable local Xcode for the native host-direct runner. The
-/// [`iogrid_platform_mac::supports_ios_build`] gate encodes that check; on
-/// non-macOS targets the platform-mac crate isn't even linked, so the
-/// `#[cfg]` arm below compiles to the bandwidth-only list.
-pub fn eligible_workload_types() -> Vec<String> {
-    // `mut` is only exercised on the macOS arm; suppress the Linux/Windows
-    // unused-mut warning rather than fork the whole body per-platform.
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+/// Workload-type slugs this daemon advertises in its `DaemonHello`: every
+/// paired daemon takes `BANDWIDTH`, and a Mac whose owner allows a runner that
+/// works there takes `IOS_BUILD` too (`iogrid_workload_ios::runner_for`).
+pub fn eligible_workload_types(builds_ios: bool) -> Vec<String> {
     let mut types = vec!["BANDWIDTH".to_string()];
-    #[cfg(target_os = "macos")]
-    {
-        if iogrid_platform_mac::supports_ios_build() {
-            types.push("IOS_BUILD".to_string());
-        }
+    if builds_ios {
+        types.push("IOS_BUILD".to_string());
     }
     types
 }
@@ -416,6 +410,8 @@ pub struct Supervisor {
     filter: Arc<InMemoryFilter>,
     bridge: BridgeState,
     runners: WorkloadRouterRunners,
+    builds_ios: bool,
+    shutdown: Arc<tokio::sync::Notify>,
     // Holds the dispatch-bridge watch sender for the lifetime of the
     // supervisor so the bridge's `run_with_reconnect` cancel-receiver
     // doesn't see a closed channel and spin-loop. See #482.
@@ -438,12 +434,9 @@ impl std::fmt::Debug for Supervisor {
 impl Supervisor {
     /// Build a supervisor with the supplied config.
     pub fn new(config: DaemonConfig) -> Self {
-        Self::with_runners(config, WorkloadRouterRunners::scaffold())
-    }
-
-    /// Build a supervisor wired against a specific runner trio (used by
-    /// tests + future `*-real` feature flags).
-    pub fn with_runners(config: DaemonConfig, runners: WorkloadRouterRunners) -> Self {
+        let ios = iogrid_workload_ios::runner_for(config.ios_runner);
+        let builds_ios = ios.is_some();
+        let runners = WorkloadRouterRunners::scaffold(ios);
         let scheduler = SchedulerHandle::new(config.scheduler());
         let filter = Arc::new(InMemoryFilter::new());
         let bridge = BridgeState::default()
@@ -460,7 +453,7 @@ impl Supervisor {
         // #438 piece 4 — re-arm bearer enforcement on startup. If a
         // previous pair persisted bearer.txt next to cert.pem / key.pem,
         // load it back into the BridgeState so /state /config /earnings
-        // /audit/* /updates/check enforce immediately instead of falling
+        // /audit/* enforce immediately instead of falling
         // back to pre-pair pass-through. I/O failures don't fail the
         // boot — they just leave enforcement off until the next pair.
         match iogrid_transport::identity::IdentityBundle::load_bearer(&config.state_dir) {
@@ -478,15 +471,10 @@ impl Supervisor {
                 tracing::warn!(error = %e, state_dir = %config.state_dir.display(), "failed to load persisted bearer; UI bridge runs pre-pair pass-through");
             }
         }
-        // Windows: wire the Squirrel `Update.exe` driver so the future
-        // tray UI's "Check for updates" verb (parallel to the macOS
-        // statusbar from PR #402) can drive the daily update path
-        // on-demand. iogrid#399.
-        #[cfg(windows)]
-        let bridge = bridge.with_update_handler(Arc::new(WindowsUpdateHandler));
         bridge.set(DaemonStateView {
             state: "starting".into(),
             version: env!("CARGO_PKG_VERSION").to_string(),
+            provider_id: config.provider_id.clone(),
             coordinator_url: config.coordinator_url.clone(),
             ..Default::default()
         });
@@ -497,6 +485,8 @@ impl Supervisor {
             filter,
             bridge,
             runners,
+            builds_ios,
+            shutdown: Arc::new(tokio::sync::Notify::new()),
             dispatch_cancel: None,
             build_poller_cancel: None,
         }
@@ -527,6 +517,12 @@ impl Supervisor {
         &self.bridge
     }
 
+    /// `notify_one` on this ends [`Self::run`]. For callers that get no
+    /// signal: the Windows service, the macOS menu bar.
+    pub fn shutdown_handle(&self) -> Arc<tokio::sync::Notify> {
+        self.shutdown.clone()
+    }
+
     /// Drive the supervisor to completion. Returns when shutdown is
     /// requested (SIGINT / SIGTERM on Unix, Ctrl+C on Windows, or the
     /// macOS status-bar UI's `Quit` action via the [`ipc_mac`] UDS
@@ -538,24 +534,32 @@ impl Supervisor {
             socks_listen = %self.config.socks_listen,
             "iogridd supervisor starting",
         );
+        // First of all, because it also keeps a second daemon from starting
+        // on the same machine.
+        let ui_listener = tokio::net::TcpListener::bind(self.config.ui_listen)
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "{} is taken ({e}); is another iogridd running?",
+                    self.config.ui_listen
+                )
+            })?;
         self.state = SupervisorState::Connected;
         let mut tasks: JoinSet<anyhow::Result<()>> = JoinSet::new();
 
-        // Status-bar IPC shutdown signal (macOS only). Built here even
-        // when the listener doesn't spawn so the macOS-only branch and
-        // the wait_for_shutdown call below share one Arc<Notify> — and
-        // so non-macOS builds don't need to feature-gate the call site.
-        let ipc_shutdown = Arc::new(tokio::sync::Notify::new());
+        if self.config.keep_awake {
+            keep_awake();
+        }
 
-        // Spawn the menu-bar IPC listener on macOS. The listener fires
-        // `ipc_shutdown.notify_waiters()` when the user picks Quit from
-        // the status-bar menu, which `wait_for_shutdown` awaits alongside
-        // SIGINT/SIGTERM. On every other platform this block compiles to
-        // nothing — there's no status-bar UI to host.
+        // Spawn the menu-bar IPC listener on macOS. The listener notifies
+        // `shutdown` when the user picks Quit from the status-bar menu,
+        // which `wait_for_shutdown` awaits alongside SIGINT/SIGTERM. On
+        // every other platform this block compiles to nothing — there's no
+        // status-bar UI to host.
         #[cfg(target_os = "macos")]
         {
             let sock = ipc_mac::socket_path(&self.config.state_dir);
-            let handle = ipc_mac::spawn_listener(sock, ipc_shutdown.clone());
+            let handle = ipc_mac::spawn_listener(sock, self.shutdown.clone());
             tasks.spawn(async move {
                 handle.await.map_err(anyhow::Error::from)??;
                 Ok(())
@@ -575,9 +579,8 @@ impl Supervisor {
 
         // UI bridge.
         let bridge = self.bridge.clone();
-        let ui_listen = self.config.ui_listen;
         tasks.spawn(async move {
-            iogrid_ui_bridge::serve(ui_listen, bridge)
+            iogrid_ui_bridge::serve(ui_listener, bridge)
                 .await
                 .map_err(anyhow::Error::from)
         });
@@ -753,15 +756,13 @@ impl Supervisor {
                     provider_id: self.config.provider_id.clone(),
                     // Phase 0: every paired daemon advertises BANDWIDTH so
                     // the proxy-gateway SOCKS5 path can route customer
-                    // traffic. IOS_BUILD is added here when the host is a
-                    // macOS 15 (Sequoia) or newer machine — the Tart-based
-                    // iOS-build runner needs the Xcode-26 / iOS-18 SDK that
-                    // only ships on Sequoia+. workloads-svc's scheduler hard-
+                    // traffic. IOS_BUILD is added when this Mac has a runner
+                    // its owner allows. workloads-svc's scheduler hard-
                     // filters `ios_build` to providers that both advertise the
                     // type AND report Platform=macos, so non-Macs that somehow
                     // advertised it would still be rejected. (DOCKER/GPU get
                     // added by their respective runner wires.)
-                    supported_types: eligible_workload_types(),
+                    supported_types: eligible_workload_types(self.builds_ios),
                     max_concurrent: 4,
                     // #737: advertise the host macOS major version so the
                     // scheduler can reject iOS-build jobs whose required
@@ -785,7 +786,7 @@ impl Supervisor {
                     let report = capability_report::CapabilityReport {
                         coordinator_base_url: self.config.coordinator_url.clone(),
                         provider_id: self.config.provider_id.clone(),
-                        supported_types: eligible_workload_types(),
+                        supported_types: eligible_workload_types(self.builds_ios),
                         host_macos_version: host_macos_major(),
                     };
                     let http = coordinator_http(&self.config);
@@ -807,9 +808,7 @@ impl Supervisor {
                 // runs them through the same iOS-build runner. Only spawned
                 // on a host that can actually build iOS (advertises the type)
                 // and that has a real provider id.
-                if eligible_workload_types().iter().any(|t| t == "IOS_BUILD")
-                    && !self.config.provider_id.trim().is_empty()
-                {
+                if self.builds_ios && !self.config.provider_id.trim().is_empty() {
                     let (tx, rx) = tokio::sync::watch::channel(false);
                     // The JoinHandle is intentionally dropped: the poll task
                     // runs detached for the daemon's lifetime and is stopped
@@ -908,73 +907,6 @@ impl Supervisor {
             Ok(())
         });
 
-        // Windows-only: daily Squirrel `Update.exe` tick.
-        //
-        // Phase 2 of EPIC #348 (Windows track #399). The legacy manifest
-        // poller below still runs, but on Windows we prefer the
-        // Squirrel-native side-by-side update path so providers get
-        // the same UAC-free, atomic-restart behaviour the macOS
-        // track (Sparkle) ships in PR #402. Update.exe terminates the
-        // parent process on a successful swap, so the supervisor's
-        // current JoinSet entries are drained naturally and SCM
-        // restarts the new `app-X.Y.Z\iogridd.exe`.
-        //
-        // Disabled by default. Provider opts in via the same
-        // `updater.disabled = false` flag used by the manifest poller —
-        // we don't want this path to fire without the same explicit
-        // opt-in the macOS Sparkle track requires.
-        #[cfg(windows)]
-        if !self.config.updater.disabled {
-            // 24h cadence with a small head-start so a freshly-paired
-            // daemon doesn't sit at the old version for a full day.
-            let initial_delay = Duration::from_secs(5 * 60);
-            let tick = Duration::from_secs(24 * 60 * 60);
-            tasks.spawn(async move {
-                tokio::time::sleep(initial_delay).await;
-                let mut ticker = tokio::time::interval(tick);
-                // First tick fires immediately after the sleep —
-                // skip it so we don't double-trigger right after the
-                // 5min warm-up.
-                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                ticker.tick().await;
-                loop {
-                    ticker.tick().await;
-                    // `apply_update` is synchronous + cheap (it just
-                    // shells out). We don't bother with
-                    // `spawn_blocking` because there's no I/O wait —
-                    // `Command::spawn` returns as soon as the child is
-                    // forked.
-                    match update_windows::apply_update() {
-                        update_windows::UpdateStatus::Spawned {
-                            update_exe,
-                            feed_url,
-                        } => {
-                            tracing::info!(
-                                update_exe = %update_exe.display(),
-                                feed_url,
-                                "Update.exe spawned (daily tick)"
-                            );
-                        }
-                        update_windows::UpdateStatus::UpdateExeMissing { probed } => {
-                            tracing::warn!(
-                                probed = ?probed,
-                                "Update.exe not found at any probed location; \
-                                 falling back to legacy manifest poller"
-                            );
-                        }
-                        update_windows::UpdateStatus::SpawnFailed { update_exe, error } => {
-                            tracing::warn!(
-                                update_exe = %update_exe.display(),
-                                error,
-                                "Update.exe spawn failed; will retry on next tick"
-                            );
-                        }
-                    }
-                }
-            });
-            tracing::info!("Windows Update.exe daily tick spawned (Phase 2 #348)");
-        }
-
         // Auto-update polling worker. Only spawned when the operator
         // opted in via config.toml. The default (disabled=true) makes
         // this a no-op — the worker task exits immediately. See #59.
@@ -994,8 +926,11 @@ impl Supervisor {
             tracing::info!(
                 channel = %self.config.updater.channel.as_str(),
                 manifest_url = %self.config.updater.manifest_url,
-                "auto-update polling enabled"
+                "automatic updates are switched on, but this program does not hold the key \
+                 of a published manifest and will not install one"
             );
+        } else {
+            tracing::info!("automatic updates are off; run the install command again to update");
         }
 
         // Scheduler-pause watcher — if scheduler flips to Paused, revoke
@@ -1033,7 +968,7 @@ impl Supervisor {
 
         // in-flight workloads — the JoinSet drains on drop and tasks
         // see the cancellation token.
-        wait_for_shutdown(ipc_shutdown.clone()).await;
+        wait_for_shutdown(self.shutdown.clone()).await;
         tracing::info!("iogridd shutdown requested");
         // Best-effort: cancel everything still in-flight.
         router.revoke_all("daemon_shutdown").await;
@@ -1144,13 +1079,12 @@ pub(crate) fn coordinator_http(cfg: &DaemonConfig) -> reqwest::Client {
 /// Park until any of the recognised shutdown triggers fires:
 ///   * SIGTERM / SIGINT (Unix, including macOS)
 ///   * Ctrl+C (Windows)
-///   * `ipc_shutdown.notify_waiters()` — fired by the macOS status-bar
-///     UI's `Quit` action via the `ipc_mac` UDS listener. On non-macOS
-///     targets nothing ever fires this Notify, so it stays a benign
-///     no-op branch in the `select!`.
-async fn wait_for_shutdown(ipc_shutdown: Arc<tokio::sync::Notify>) {
-    let ipc_notified = ipc_shutdown.notified();
-    tokio::pin!(ipc_notified);
+///   * [`Supervisor::shutdown_handle`] — fired by the Windows service
+///     control handler and by the macOS status-bar UI's `Quit` action via
+///     the `ipc_mac` UDS listener.
+async fn wait_for_shutdown(shutdown: Arc<tokio::sync::Notify>) {
+    let notified = shutdown.notified();
+    tokio::pin!(notified);
 
     #[cfg(unix)]
     {
@@ -1160,14 +1094,14 @@ async fn wait_for_shutdown(ipc_shutdown: Arc<tokio::sync::Notify>) {
         tokio::select! {
             _ = term.recv() => {}
             _ = intr.recv() => {}
-            _ = ipc_notified => {}
+            _ = notified => {}
         }
     }
     #[cfg(not(unix))]
     {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
-            _ = ipc_notified => {}
+            _ = notified => {}
         }
     }
 }
@@ -1249,50 +1183,19 @@ fn default_fallback_install_dir() -> PathBuf {
     }
 }
 
-/// Windows-only `UpdateHandler` impl that delegates straight to the
-/// Squirrel `Update.exe` driver in [`update_windows`]. Wired into
-/// [`BridgeState`] from [`Supervisor::with_runners`] so the future
-/// Windows tray UI's "Check for updates" verb (parallel to the macOS
-/// statusbar from PR #402) can trigger an on-demand update without
-/// waiting for the 24h daily tick. iogrid#399.
-#[cfg(windows)]
-pub struct WindowsUpdateHandler;
-
-#[cfg(windows)]
-#[async_trait::async_trait]
-impl iogrid_ui_bridge::UpdateHandler for WindowsUpdateHandler {
-    async fn check_for_updates(&self) -> UpdateCheckOutcome {
-        // `apply_update` shells out to `Command::spawn` and returns
-        // immediately; no I/O wait that warrants spawn_blocking.
-        match update_windows::apply_update() {
-            update_windows::UpdateStatus::Spawned {
-                update_exe,
-                feed_url,
-            } => UpdateCheckOutcome {
-                status: "spawned".into(),
-                message: format!(
-                    "Update.exe spawned at {} against {}",
-                    update_exe.display(),
-                    feed_url,
-                ),
-            },
-            update_windows::UpdateStatus::UpdateExeMissing { probed } => UpdateCheckOutcome {
-                status: "missing".into(),
-                message: format!(
-                    "Update.exe not found at any of: {}",
-                    probed
-                        .iter()
-                        .map(|p| p.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                ),
-            },
-            update_windows::UpdateStatus::SpawnFailed { update_exe, error } => UpdateCheckOutcome {
-                status: "spawn_failed".into(),
-                message: format!("spawn {} failed: {}", update_exe.display(), error),
-            },
-        }
+/// Keep a Mac awake for as long as this process lives. `caffeinate -s` only
+/// holds on mains power, so a laptop on battery still sleeps.
+fn keep_awake() {
+    #[cfg(target_os = "macos")]
+    match tokio::process::Command::new("/usr/bin/caffeinate")
+        .args(["-s", "-w", &std::process::id().to_string()])
+        .spawn()
+    {
+        Ok(_) => tracing::info!("this Mac stays awake while iogridd runs on mains power"),
+        Err(e) => tracing::warn!(error = %e, "keep_awake is set but caffeinate does not start"),
     }
+    #[cfg(not(target_os = "macos"))]
+    tracing::warn!("keep_awake only works on macOS; set the sleep mode in this system's settings");
 }
 
 /// Initialise structured logging from `RUST_LOG` (defaults to `info`).
@@ -1327,21 +1230,44 @@ mod tests {
     }
 
     #[test]
-    fn eligible_types_always_include_bandwidth() {
-        let t = eligible_workload_types();
-        assert!(t.contains(&"BANDWIDTH".to_string()));
-        // IOS_BUILD is added only on macOS 15+; on the Linux CI runner it
-        // must be absent. On a Sequoia+ Mac the platform gate adds it.
-        #[cfg(not(target_os = "macos"))]
-        assert!(
-            !t.contains(&"IOS_BUILD".to_string()),
-            "non-macOS hosts must not advertise IOS_BUILD"
-        );
-        #[cfg(target_os = "macos")]
-        assert_eq!(
-            t.contains(&"IOS_BUILD".to_string()),
-            iogrid_platform_mac::supports_ios_build()
-        );
+    fn eligible_types_follow_the_ios_runner() {
+        assert_eq!(eligible_workload_types(false), ["BANDWIDTH"]);
+        assert_eq!(eligible_workload_types(true), ["BANDWIDTH", "IOS_BUILD"]);
+    }
+
+    #[test]
+    fn a_moved_state_folder_is_used_where_it_lies() {
+        let old = tempfile::tempdir().unwrap();
+        let new = tempfile::tempdir().unwrap();
+        DaemonConfig::load_or_init(old.path()).unwrap();
+        std::fs::copy(
+            old.path().join("config.toml"),
+            new.path().join("config.toml"),
+        )
+        .unwrap();
+        let cfg = DaemonConfig::load_or_init(new.path()).unwrap();
+        assert_eq!(cfg.state_dir, new.path());
+    }
+
+    #[test]
+    fn a_config_from_before_the_new_settings_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
+        cfg.ios_runner = iogrid_workload_ios::RunnerChoice::Native;
+        cfg.keep_awake = true;
+        cfg.save().unwrap();
+        let path = dir.path().join("config.toml");
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(body.contains("ios_runner = \"native\"") && body.contains("keep_awake = true"));
+        let old: String = body
+            .lines()
+            .filter(|l| !l.starts_with("ios_runner") && !l.starts_with("keep_awake"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        std::fs::write(&path, old).unwrap();
+        let cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
+        assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Auto);
+        assert!(!cfg.keep_awake);
     }
 
     #[test]

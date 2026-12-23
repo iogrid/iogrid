@@ -45,11 +45,22 @@ make build        # debug build
 make build-release
 ```
 
-Run the daemon binary directly from source:
+Run the program from source:
 
 ```bash
-cargo run -p iogrid-core --bin iogridd
+cargo run -p iogrid-core --bin iogridd -- run
 ```
+
+| Command | What it does |
+|---|---|
+| `iogridd run` | runs in the foreground; launchd, systemd and the Windows service manager start this |
+| `iogridd pair <token>` | gets this machine its identity, with a token from <https://iogrid.org/onboard> |
+| `iogridd status` | says whether it is up and paired. Exit code 0: both, 3: not running, 4: running but not paired |
+| `iogridd [options] configure` | keeps the options in `config.toml` |
+| `iogridd uninstall` | removes the service, the identity and the settings |
+
+The state folder is `~/.iogrid`, on Windows `%ProgramData%\iogrid`; `--state-dir` or
+`IOGRID_STATE_DIR` names another one. How people install it: [`../installer/README.md`](../installer/README.md).
 
 ## Target matrix
 
@@ -93,20 +104,16 @@ The daemon ships three workload-execution engines (PRs #12, #13, #14):
     * Off-target builds (Linux, Windows, x86_64-apple-darwin) compile the `MlxStubGpuRunner` instead — every assignment returns `BackendUnimplemented`. The same stub is selected on `aarch64-apple-darwin` when the crate is built without `--features gpu-mlx`.
   * The supervisor must therefore filter eligible workload types it advertises based on the runner's `backend()` slug (`"nvidia"`, `"mlx"`, `"mlx-stub"`, `"noop"`).
 * **`iogrid-workload-ios`** — Tart subprocess driver. Spawns macOS VMs via the `tart` CLI (clone → set CPU/memory → run --no-graphics → poll `tart ip` → ssh `sshpass` → scp artifact out → curl PUT to coordinator-supplied URL → tart delete). Mac-only — every other target's `TartRunner::run` returns `IosBuildError::UnsupportedPlatform`.
-  * Requirement: **macOS 15 Sequoia** or newer on the provider machine. The supervisor uses `iogrid_platform_mac::supports_ios_build()` at startup; on older macOS it must NOT advertise `IOS_BUILD` as an eligible workload type. Build hosts also need `tart`, `sshpass`, and `curl` on `$PATH` (all `brew install`-able).
+  * Requirement: **macOS 15 Sequoia** or newer on the provider machine. `iogrid_workload_ios::runner_for` checks it at startup, together with the owner's setting `ios_runner` (`auto`, `tart`, `native`); without a runner the daemon does not advertise `IOS_BUILD`. Build hosts also need `tart`, `sshpass`, and `curl` on `$PATH` (all `brew install`-able).
   * Recommended base image: `ghcr.io/cirruslabs/macos-sequoia-xcode:latest`. The Tart default VM password is `admin` (already wired into the runner's defaults).
 
 The supervisor (`iogrid_core::WorkloadRouter`) decodes `DispatchFrame::NewAssignment` envelopes and routes them to the right runner. It tracks active assignments in `ActiveRegistry`, surfaces `running` → `succeeded` / `failed` / `timed_out` / `cancelled` `Update` frames back to the coordinator, and revokes every in-flight runner when the scheduler flips to `Paused` or when the daemon shuts down.
 
 ## Auto-update (issue #59)
 
-The daemon polls a signed manifest at `https://updates.iogrid.org/manifest.json`
-(override via `[updater].manifest_url`), picks the highest-semver release on
-its configured channel, verifies the manifest's Ed25519 signature against an
-embedded trust root, downloads + SHA-256-verifies the per-target binary,
-stages it at `<install-dir>/iogridd.new`, then on operator-confirmed restart
-atomic-renames it over `iogridd` while keeping the previous version at
-`iogridd.old` for one cycle.
+Not working yet and off by default: the program trusts only a placeholder key, and no
+signed manifest is published. `installer/auto-update/README.md` says what is missing.
+People update with the install command.
 
 CLI:
 
@@ -137,11 +144,6 @@ daemon/crates/core/src/updater/
 ├── binary.rs     — atomic-replace + rollback on disk
 └── worker.rs     — polling loop + Fetcher trait + UpdateHandle
 ```
-
-Rollback safety: if the new binary crashes within 30s of first launch, the
-pre-exec wrapper (in `iogrid-platform-{mac,linux,windows}`) restores
-`iogridd.old`. See `installer/auto-update/README.md` for the operator
-runbook and CI test harness.
 
 ## Adding a new crate
 

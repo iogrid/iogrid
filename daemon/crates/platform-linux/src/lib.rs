@@ -19,38 +19,11 @@ use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::time::{Duration, SystemTime};
 
-/// Path constants for the systemd user unit install.
-pub mod paths {
-    /// systemd user unit path relative to `$HOME`.
-    pub const SYSTEMD_USER_UNIT: &str = ".config/systemd/user/iogridd.service";
-    /// Daemon binary install location.
-    pub const BINARY: &str = "/usr/local/bin/iogridd";
-    /// Config file relative to `$HOME`.
-    pub const CONFIG: &str = ".config/iogrid/config.toml";
-    /// Logs dir relative to `$HOME`.
-    pub const LOG_DIR: &str = ".local/share/iogrid/logs";
-    /// Daemon state dir relative to `$HOME` (cert, key, ledger).
-    pub const STATE_DIR: &str = ".iogrid";
-}
+/// Name of the systemd unit. The same one as in `installer/install.sh`.
+pub const SYSTEMD_UNIT: &str = "iogridd.service";
 
-/// systemd user unit body for `iogridd`.
-pub const SYSTEMD_USER_UNIT_BODY: &str = r#"[Unit]
-Description=iogrid provider daemon
-Documentation=https://iogrid.org/docs/daemon
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-ExecStart=/usr/local/bin/iogridd
-Restart=on-failure
-RestartSec=5s
-NoNewPrivileges=true
-PrivateTmp=true
-
-[Install]
-WantedBy=default.target
-"#;
+/// Where the system unit of a VPN exit machine lies.
+pub const SYSTEM_UNIT_PATH: &str = "/etc/systemd/system/iogridd.service";
 
 /// Idle seconds — see crate docs.
 ///
@@ -151,26 +124,7 @@ pub const fn is_supported() -> bool {
 /// Resolve `$HOME` → systemd user unit absolute path.
 pub fn systemd_unit_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    Some(home.join(paths::SYSTEMD_USER_UNIT))
-}
-
-/// Install (write) the systemd user unit if not already present.
-///
-/// Returns `Ok(true)` if the unit was newly written, `Ok(false)` if it was
-/// already present and unchanged.
-pub fn install_systemd_unit() -> anyhow::Result<bool> {
-    let p = systemd_unit_path()
-        .ok_or_else(|| anyhow::anyhow!("HOME unset; cannot install systemd unit"))?;
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    if let Ok(existing) = std::fs::read_to_string(&p) {
-        if existing == SYSTEMD_USER_UNIT_BODY {
-            return Ok(false);
-        }
-    }
-    std::fs::write(&p, SYSTEMD_USER_UNIT_BODY)?;
-    Ok(true)
+    Some(home.join(".config/systemd/user").join(SYSTEMD_UNIT))
 }
 
 #[cfg(test)]
@@ -178,24 +132,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn paths_are_non_empty() {
-        assert!(!paths::SYSTEMD_USER_UNIT.is_empty());
-        assert!(!paths::BINARY.is_empty());
-        assert!(!paths::CONFIG.is_empty());
-        assert!(!paths::LOG_DIR.is_empty());
-    }
-
-    #[test]
     fn is_supported_matches_target() {
         assert_eq!(is_supported(), cfg!(target_os = "linux"));
-    }
-
-    #[test]
-    fn systemd_unit_body_has_required_sections() {
-        assert!(SYSTEMD_USER_UNIT_BODY.contains("[Unit]"));
-        assert!(SYSTEMD_USER_UNIT_BODY.contains("[Service]"));
-        assert!(SYSTEMD_USER_UNIT_BODY.contains("[Install]"));
-        assert!(SYSTEMD_USER_UNIT_BODY.contains("/usr/local/bin/iogridd"));
     }
 
     #[test]
