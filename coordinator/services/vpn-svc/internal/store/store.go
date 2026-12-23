@@ -13,6 +13,11 @@ import (
 // abandoned connect attempt (the mobile app's attempt lives ~30s), and
 // returning it forever floods the binder log + grows the poll unbounded
 // (#730). Generous so slow clients / retries still bind.
+//
+// Measured from the session's last activity, NOT its creation (#816): a
+// failover or a customer key change puts a session of any age back into
+// bring-up, and both stamp last_activity_at. An abandoned attempt has no
+// activity after creation, so for it the two are the same.
 const AssignedSessionMaxAge = 15 * time.Minute
 
 // Store defines the interface for VPN session and ICE candidate persistence.
@@ -118,7 +123,10 @@ type Store interface {
 	// UpdateProviderHealth updates provider status (healthy/degraded/offline).
 	UpdateProviderHealth(ctx context.Context, providerID uuid.UUID, status string, lastSeen time.Time) error
 
-	// TriggerFailover switches a session to an alternate provider.
+	// TriggerFailover switches a session to an alternate provider. It
+	// also clears ProviderWgPublicKey: that key is the OLD provider's, and
+	// while it is set ListAssignedSessions hides the session from the new
+	// provider, which would then never bind it (#816).
 	TriggerFailover(ctx context.Context, sessionID uuid.UUID, currentProvider, altProvider uuid.UUID) error
 
 	// --- WG Peer Binding (#536) ---
@@ -126,25 +134,33 @@ type Store interface {
 	// BindProviderToSession records the provider's WG public key for
 	// a session. Called by the provider daemon after it allocates a
 	// peer slot for the customer. Customer SDK then reads this via
-	// GetSession to know which key to authenticate against.
+	// GetSession to know which key to authenticate against. Errors when
+	// the session is unknown, terminated or expired.
 	BindProviderToSession(ctx context.Context, sessionID uuid.UUID, providerWgPubKey string) error
 
 	// BindCustomerWgKey records the customer's WG public key for a
 	// session. Called by the customer SDK before connect so the daemon
 	// can pre-allocate the peer ahead of the WG handshake.
+	//
+	// A CHANGED key clears ProviderWgPublicKey, so the session goes back
+	// through ListAssignedSessions and the daemon adds the new peer (#816);
+	// re-posting the same key leaves the binding alone. Errors when the
+	// session is unknown, terminated or expired: no daemon will ever bind
+	// it, so the customer must open a new session instead of waiting.
 	BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, customerWgPubKey string) error
 
 	// ListAssignedSessions returns sessions assigned to a provider that
 	// don't yet have ProviderWgPublicKey set. Daemon polls this every
 	// ~5s to find new customers to allocate peer slots for. Sessions
-	// older than AssignedSessionMaxAge are excluded: a session that
-	// hasn't been bound within the bring-up window is an abandoned
+	// idle for longer than AssignedSessionMaxAge are excluded: a session
+	// that hasn't been bound within the bring-up window is an abandoned
 	// connect attempt, and without the cutoff the daemon polls it
 	// forever (#730 — 9 day-old zombies, every 5s, unbounded growth).
+	// Expired sessions (ExpiresAt in the past) are excluded too.
 	ListAssignedSessions(ctx context.Context, providerID uuid.UUID) ([]*Session, error)
 
-	// ListBoundSessions returns EVERY non-terminated session bound to
-	// this provider whose customer_wg_public_key is set — WITHOUT the
+	// ListBoundSessions returns EVERY non-terminated, non-expired session
+	// on this provider whose customer_wg_public_key is set — WITHOUT the
 	// ListAssignedSessions exclusions (no already-keyed filter, no
 	// AssignedSessionMaxAge cutoff). It is the daemon's restart-recovery
 	// query (#788): the binder calls it on startup + on a slow reconcile

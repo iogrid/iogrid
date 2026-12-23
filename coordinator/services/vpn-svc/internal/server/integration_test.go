@@ -855,3 +855,103 @@ func TestIntegration_BoundSessionsEndpoint(t *testing.T) {
 		t.Errorf("invalid provider id: status=%d, want 400", badResp.StatusCode)
 	}
 }
+
+// TestIntegration_RebindAfterFailoverAndKeyChange (#816) walks one bound
+// session through a failover and then a client key change over the real
+// routes. Each time the serving daemon must see it in its 5 s bind poll, and
+// the customer must read back that daemon's key and never the previous one.
+func TestIntegration_RebindAfterFailoverAndKeyChange(t *testing.T) {
+	srv, st := boot(t)
+	mem := st.(*store.Memory)
+	provA, provB := uuid.New(), uuid.New()
+	mem.SeedProvider(provA, "us-east-1", "healthy")
+	mem.SeedProvider(provB, "us-east-1", "healthy")
+
+	sessionID := uuid.New()
+	old := time.Now().Add(-time.Hour) // well past the bring-up window
+	if err := st.CreateSession(context.Background(), &store.Session{
+		ID: sessionID, CustomerID: uuid.New(), Region: "us-east-1",
+		PrimaryProvider: provA, CurrentProvider: provA,
+		CreatedAt: old, LastActivityAt: old,
+		CustomerWgPublicKey: "customer-key-1", ProviderWgPublicKey: "provider-key-A",
+	}); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	sessionURL := srv.URL + "/v1/vpn/sessions/" + sessionID.String()
+
+	getJSON := func(url string, out any) {
+		t.Helper()
+		r, err := http.Get(url)
+		if err != nil {
+			t.Fatalf("GET %s: %v", url, err)
+		}
+		defer r.Body.Close()
+		if err := json.NewDecoder(r.Body).Decode(out); err != nil {
+			t.Fatalf("GET %s: decode: %v", url, err)
+		}
+	}
+	assignedKeys := func(provider uuid.UUID) []string {
+		t.Helper()
+		var out struct {
+			Sessions []struct {
+				CustomerWgPublicKey string `json:"customer_wg_public_key"`
+			} `json:"sessions"`
+		}
+		getJSON(srv.URL+"/v1/vpn/providers/"+provider.String()+"/assigned-sessions", &out)
+		keys := []string{}
+		for _, s := range out.Sessions {
+			keys = append(keys, s.CustomerWgPublicKey)
+		}
+		return keys
+	}
+	providerKey := func() string {
+		t.Helper()
+		var out struct {
+			ProviderWgPublicKey string `json:"provider_wg_public_key"`
+		}
+		getJSON(sessionURL, &out)
+		return out.ProviderWgPublicKey
+	}
+	post := func(path string, body any) int {
+		t.Helper()
+		resp, _ := postJSON(t, sessionURL+path, body)
+		return resp.StatusCode
+	}
+
+	if code := post("/failover", map[string]string{"failure_reason": "endpoint_unreachable"}); code != http.StatusOK {
+		t.Fatalf("failover: status=%d", code)
+	}
+	if got := providerKey(); got != "" {
+		t.Errorf("after failover the customer still reads the old provider's key %q", got)
+	}
+	if got := assignedKeys(provB); len(got) != 1 || got[0] != "customer-key-1" {
+		t.Fatalf("new provider's bind poll after failover = %v, want [customer-key-1]", got)
+	}
+	if code := post("/bind-provider", map[string]string{"provider_wg_public_key": "provider-key-B"}); code != http.StatusOK {
+		t.Fatalf("bind-provider: status=%d", code)
+	}
+	if got := providerKey(); got != "provider-key-B" {
+		t.Errorf("provider key after rebind = %q, want provider-key-B", got)
+	}
+	if got := assignedKeys(provB); len(got) != 0 {
+		t.Errorf("bound session still in the bind poll: %v", got)
+	}
+
+	if code := post("/bind-customer-wg-key", map[string]string{"customer_wg_public_key": "customer-key-2"}); code != http.StatusOK {
+		t.Fatalf("bind-customer-wg-key: status=%d", code)
+	}
+	if got := assignedKeys(provB); len(got) != 1 || got[0] != "customer-key-2" {
+		t.Fatalf("bind poll after key change = %v, want [customer-key-2]", got)
+	}
+
+	// Once the session ends, a reconnect on it must be told so.
+	if code := post("/terminate", map[string]string{"reason": "client_disconnect"}); code != http.StatusOK {
+		t.Fatalf("terminate: status=%d", code)
+	}
+	if code := post("/bind-customer-wg-key", map[string]string{"customer_wg_public_key": "customer-key-3"}); code != http.StatusNotFound {
+		t.Errorf("bind-customer-wg-key on a terminated session: status=%d, want 404", code)
+	}
+	if got := assignedKeys(provB); len(got) != 0 {
+		t.Errorf("terminated session offered to the daemon: %v", got)
+	}
+}

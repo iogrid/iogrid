@@ -595,7 +595,8 @@ func (p *Postgres) TriggerFailover(ctx context.Context, sessionID uuid.UUID, cur
 	query := `
 		UPDATE vpn_sessions
 		SET current_provider_id = $1, failover_count = failover_count + 1,
-		    state = $2, last_activity_at = NOW()
+		    state = $2, last_activity_at = NOW(),
+		    provider_wg_public_key = NULL
 		WHERE id = $3
 	`
 	_, err := p.pool.Exec(ctx, query, altProvider, pb.VpnSessionState_VPN_SESSION_STATE_FAILING_OVER.String(), sessionID)
@@ -610,20 +611,43 @@ func (p *Postgres) BindProviderToSession(ctx context.Context, sessionID uuid.UUI
 		UPDATE vpn_sessions
 		SET provider_wg_public_key = $1, last_activity_at = NOW()
 		WHERE id = $2
+		  AND terminated_at IS NULL
+		  AND (expires_at IS NULL OR expires_at > NOW())
 	`
-	_, err := p.pool.Exec(ctx, query, providerWgPubKey, sessionID)
-	return err
+	return p.execLiveSession(ctx, sessionID, query, providerWgPubKey, sessionID)
 }
 
 // BindCustomerWgKey implements Store.
 func (p *Postgres) BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, customerWgPubKey string) error {
+	// The casts are required: $1 is used in an assignment and a comparison,
+	// for which Postgres otherwise deduces two different types and errors.
 	query := `
 		UPDATE vpn_sessions
-		SET customer_wg_public_key = $1, last_activity_at = NOW()
+		SET customer_wg_public_key = $1::text, last_activity_at = NOW(),
+		    provider_wg_public_key = CASE
+		        WHEN customer_wg_public_key IS DISTINCT FROM $1::text THEN NULL
+		        ELSE provider_wg_public_key
+		    END
 		WHERE id = $2
+		  AND terminated_at IS NULL
+		  AND (expires_at IS NULL OR expires_at > NOW())
 	`
-	_, err := p.pool.Exec(ctx, query, customerWgPubKey, sessionID)
-	return err
+	return p.execLiveSession(ctx, sessionID, query, customerWgPubKey, sessionID)
+}
+
+// execLiveSession runs an UPDATE restricted to one live session and turns
+// "no row matched" into an error. pgx reports that case as success, so the
+// bind handlers answered 200 "bound" for a session no daemon will ever see
+// (the in-memory store always returned an error, which hid it).
+func (p *Postgres) execLiveSession(ctx context.Context, sessionID uuid.UUID, query string, args ...any) error {
+	tag, err := p.pool.Exec(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("session %s not found, terminated or expired", sessionID)
+	}
+	return nil
 }
 
 // ListAssignedSessions implements Store.
@@ -639,7 +663,8 @@ func (p *Postgres) ListAssignedSessions(ctx context.Context, providerID uuid.UUI
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
 		  AND (provider_wg_public_key IS NULL OR provider_wg_public_key = '')
-		  AND created_at > now() - make_interval(secs => $2)
+		  AND GREATEST(created_at, last_activity_at) > now() - make_interval(secs => $2)
+		  AND (expires_at IS NULL OR expires_at > now())
 		ORDER BY created_at ASC
 	`
 	rows, err := p.pool.Query(ctx, query, providerID, AssignedSessionMaxAge.Seconds())
@@ -670,9 +695,9 @@ func (p *Postgres) ListAssignedSessions(ctx context.Context, providerID uuid.UUI
 // It keeps the non-empty-customer-key predicate: a row with no customer
 // key has nothing to upsert as a WG peer (the binder skips empty-key rows
 // anyway), and the live ListAssignedSessions bring-up path still covers it.
-// Stale-session cleanup (CleanupStaleSessions) terminates truly-dead
-// sessions on its own tick, so `terminated_at IS NULL` keeps this set
-// bounded by the genuinely-live population.
+// Nothing sets terminated_at when a session's TTL runs out (no caller runs
+// CleanupStaleSessions), so expires_at is checked here: without it every
+// daemon restart brought back the peer of each session ever abandoned.
 func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([]*Session, error) {
 	query := `
 		SELECT id, customer_id, region, primary_provider_id, current_provider_id,
@@ -684,6 +709,7 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
+		  AND (expires_at IS NULL OR expires_at > now())
 		  AND customer_wg_public_key IS NOT NULL
 		  AND customer_wg_public_key <> ''
 		ORDER BY created_at ASC

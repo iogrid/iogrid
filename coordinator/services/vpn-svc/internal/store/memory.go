@@ -226,6 +226,12 @@ func (m *Memory) GetProvidersInRegion(ctx context.Context, region string) ([]*Pr
 	return result, nil
 }
 
+// live mirrors `terminated_at IS NULL AND (expires_at IS NULL OR
+// expires_at > now())` in the Postgres bind queries.
+func live(s *Session, now time.Time) bool {
+	return s.TerminatedAt == nil && (s.ExpiresAt == nil || s.ExpiresAt.After(now))
+}
+
 // SelectProviderForSession implements Store.
 // Round-robin selection among healthy providers in region.
 func (m *Memory) SelectProviderForSession(ctx context.Context, region string) (uuid.UUID, error) {
@@ -457,8 +463,8 @@ func (m *Memory) BindProviderToSession(ctx context.Context, sessionID uuid.UUID,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	session, ok := m.sessions[sessionID]
-	if !ok {
-		return fmt.Errorf("session %s not found", sessionID)
+	if !ok || !live(session, time.Now()) {
+		return fmt.Errorf("session %s not found, terminated or expired", sessionID)
 	}
 	session.ProviderWgPublicKey = providerWgPubKey
 	session.LastActivityAt = time.Now()
@@ -470,8 +476,11 @@ func (m *Memory) BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, cus
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	session, ok := m.sessions[sessionID]
-	if !ok {
-		return fmt.Errorf("session %s not found", sessionID)
+	if !ok || !live(session, time.Now()) {
+		return fmt.Errorf("session %s not found, terminated or expired", sessionID)
+	}
+	if session.CustomerWgPublicKey != customerWgPubKey {
+		session.ProviderWgPublicKey = "" // back to the bind poll (#816)
 	}
 	session.CustomerWgPublicKey = customerWgPubKey
 	session.LastActivityAt = time.Now()
@@ -571,9 +580,10 @@ func (m *Memory) ListAssignedSessions(ctx context.Context, providerID uuid.UUID)
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var result []*Session
-	cutoff := time.Now().Add(-AssignedSessionMaxAge)
+	now := time.Now()
+	cutoff := now.Add(-AssignedSessionMaxAge)
 	for _, session := range m.sessions {
-		if session.TerminatedAt != nil {
+		if !live(session, now) {
 			continue
 		}
 		if session.CurrentProvider != providerID {
@@ -582,7 +592,7 @@ func (m *Memory) ListAssignedSessions(ctx context.Context, providerID uuid.UUID)
 		if session.ProviderWgPublicKey != "" {
 			continue // already bound
 		}
-		if session.CreatedAt.Before(cutoff) {
+		if session.CreatedAt.Before(cutoff) && session.LastActivityAt.Before(cutoff) {
 			continue // abandoned bring-up — never bound, don't poll forever (#730)
 		}
 		result = append(result, session)
@@ -592,16 +602,17 @@ func (m *Memory) ListAssignedSessions(ctx context.Context, providerID uuid.UUID)
 
 // ListBoundSessions implements Store (#788 daemon-restart recovery).
 //
-// Mirrors the Postgres query: every non-terminated session on this
-// provider with a non-empty customer key, regardless of bind state or
+// Mirrors the Postgres query: every live session on this provider with a
+// non-empty customer key, regardless of bind state or
 // age. No AssignedSessionMaxAge cutoff and no already-bound filter — the
 // already-bound rows are precisely the live peers a daemon restart lost.
 func (m *Memory) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([]*Session, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var result []*Session
+	now := time.Now()
 	for _, session := range m.sessions {
-		if session.TerminatedAt != nil {
+		if !live(session, now) {
 			continue
 		}
 		if session.CurrentProvider != providerID {
@@ -624,6 +635,7 @@ func (m *Memory) TriggerFailover(ctx context.Context, sessionID uuid.UUID, curre
 		return fmt.Errorf("session %s not found", sessionID)
 	}
 	session.CurrentProvider = altProvider
+	session.ProviderWgPublicKey = "" // the old provider's key (#816)
 	session.FailoverCount++
 	session.State = pb.VpnSessionState_VPN_SESSION_STATE_FAILING_OVER
 	session.LastActivityAt = time.Now()
