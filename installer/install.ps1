@@ -1,300 +1,196 @@
-# install.ps1 — grandma-proof Windows installer for iogrid.
+# Installs or updates the iogrid provider program (iogridd) on Windows 10 and 11.
 #
-# Detects Windows version + arch, installs Docker Desktop if missing,
-# drops the daemon binary to Program Files, registers it as a Windows
-# Service, and opens the browser to the onboarding URL with a one-time
-# pairing code.
+#   first time   the command with your code, from https://iogrid.org/onboard:
+#                  $env:IOGRID_PAIR_CODE='<code>'; iwr -useb https://iogrid.org/install/win | iex
+#   update       iwr -useb https://iogrid.org/install/win | iex
 #
-# Two paths to identical end state:
-#   1. iwr -useb https://iogrid.org/install/win | iex
-#   2. Right-click install.ps1 -> Run with PowerShell
+# It downloads the program, checks it, pairs this machine and starts the Windows
+# service "iogridd". The state folder %ProgramData%\iogrid is used as it is. If
+# the new program does not come up, the old one is put back.
 #
-# Env knobs (all optional):
-#   $env:IOGRID_VERSION       pin release; default = "latest"
-#   $env:IOGRID_BASE_URL      onboarding host (default iogrid.org)
-#   $env:IOGRID_RELEASE_URL   binary CDN (default releases.iogrid.org)
-#   $env:IOGRID_NO_DOCKER=1   skip Docker install
-#   $env:IOGRID_NO_OPEN=1     don't auto-launch browser
+# Options, given like IOGRID_PAIR_CODE:
+#   IOGRID_VERSION          this version instead of the newest one
+#   IOGRID_RELEASE_URL      other download server
+#   IOGRID_COORDINATOR_URL  other iogrid server to pair with
 #
-# Requires: PowerShell 5.1+ (default on Win10+). Will self-elevate via
-# Start-Process -Verb RunAs if not running as Administrator. Service
-# registration and Program Files write require admin.
+# Plain ASCII and no "exit": the text runs inside the window of the person.
+# installer/README.md says how it is tested.
 
-#Requires -Version 5.1
+function Install-Iogrid {
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'    # Windows PowerShell downloads very slowly with it
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-[CmdletBinding()]
-param()
+    $onboard = 'https://iogrid.org/onboard'
+    $service = 'iogridd'
+    $account = 'NT AUTHORITY\LocalService'
+    $folder = Join-Path $env:ProgramFiles 'iogrid'
+    $program = Join-Path $folder 'iogridd.exe'
+    $new = Join-Path $folder 'iogridd.new.exe'
+    $old = Join-Path $folder 'iogridd.old.exe'
+    $state = Join-Path $env:ProgramData 'iogrid'
+    # The program used the profile of the person before it ran as a service.
+    $profileState = if ($env:IOGRID_PROFILE_STATE) { $env:IOGRID_PROFILE_STATE } else { Join-Path $env:USERPROFILE '.iogrid' }
+    $releases = if ($env:IOGRID_RELEASE_URL) { $env:IOGRID_RELEASE_URL } else { 'https://releases.iogrid.org' }
+    $version = if ($env:IOGRID_VERSION) { $env:IOGRID_VERSION } else { 'latest' }
+    $code = $env:IOGRID_PAIR_CODE
 
-$ErrorActionPreference = 'Stop'
-
-# ---------------------------------------------------------------------------
-# Constants + defaults
-# ---------------------------------------------------------------------------
-
-$Script:IOGRID_VERSION     = if ($env:IOGRID_VERSION)     { $env:IOGRID_VERSION }     else { 'latest' }
-$Script:IOGRID_BASE_URL    = if ($env:IOGRID_BASE_URL)    { $env:IOGRID_BASE_URL }    else { 'https://iogrid.org' }
-$Script:IOGRID_RELEASE_URL = if ($env:IOGRID_RELEASE_URL) { $env:IOGRID_RELEASE_URL } else { 'https://releases.iogrid.org' }
-$Script:IOGRID_NO_DOCKER   = if ($env:IOGRID_NO_DOCKER)   { [bool][int]$env:IOGRID_NO_DOCKER } else { $false }
-$Script:IOGRID_NO_OPEN     = if ($env:IOGRID_NO_OPEN)     { [bool][int]$env:IOGRID_NO_OPEN }   else { $false }
-$Script:IOGRID_PAIR_CODE   = $env:IOGRID_PAIR_CODE
-
-$Script:InstallDir = 'C:\Program Files\iogrid'
-$Script:ServiceName = 'iogridd'
-
-# ---------------------------------------------------------------------------
-# Logging
-# ---------------------------------------------------------------------------
-
-function Write-Log    { param([string]$m) Write-Host "[iogrid] $m" -ForegroundColor Blue }
-function Write-Ok     { param([string]$m) Write-Host "[iogrid] $m" -ForegroundColor Green }
-function Write-Warn   { param([string]$m) Write-Host "[iogrid] $m" -ForegroundColor Yellow }
-function Throw-Fatal  { param([string]$m) Write-Host "[iogrid] $m" -ForegroundColor Red; throw $m }
-
-function Write-Banner {
-    param([string]$Target)
-    Write-Host ''
-    Write-Host '================================================================' -ForegroundColor DarkGray
-    Write-Host '  iogrid — distributed compute mesh' -ForegroundColor White
-    Write-Host "  install path $Script:IOGRID_VERSION · target $Target" -ForegroundColor DarkGray
-    Write-Host '================================================================' -ForegroundColor DarkGray
-    Write-Host ''
-}
-
-# ---------------------------------------------------------------------------
-# Self-elevation
-# ---------------------------------------------------------------------------
-
-function Test-IsAdmin {
-    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $p = New-Object Security.Principal.WindowsPrincipal($id)
-    return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
-function Invoke-SelfElevate {
-    if (Test-IsAdmin) { return }
-    Write-Warn 'Restarting elevated (UAC prompt incoming)'
-    $scriptPath = $MyInvocation.PSCommandPath
-    if (-not $scriptPath) {
-        # Running via iwr|iex — re-execute from the same URL.
-        $reExec = "iwr -useb https://iogrid.org/install/win | iex"
-        Start-Process -FilePath 'powershell.exe' `
-            -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $reExec `
-            -Verb RunAs -Wait
-    } else {
-        Start-Process -FilePath 'powershell.exe' `
-            -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$scriptPath`"" `
-            -Verb RunAs -Wait
+    function Say([string]$text) { Write-Host "[iogrid] $text" }
+    function Test-Identity([string]$path) {
+        (Test-Path (Join-Path $path 'key.pem')) -and (Test-Path (Join-Path $path 'cert.pem'))
     }
-    exit 0
-}
-
-# ---------------------------------------------------------------------------
-# Host detection
-# ---------------------------------------------------------------------------
-
-function Get-Arch {
-    $a = (Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture
-    # 9 = x64, 12 = arm64 per Win32_Processor MSDN docs.
-    switch ($a) {
-        9  { 'amd64' }
-        12 { 'arm64' }
-        default { 'amd64' }
+    function Get-ServiceEntry { Get-CimInstance Win32_Service -Filter "Name='$service'" }
+    function Set-ServiceEntry([string]$path, [string]$startName) {
+        $result = Get-ServiceEntry | Invoke-CimMethod -MethodName Change -Arguments @{
+            PathName = $path; StartMode = 'Automatic'; StartName = $startName; StartPassword = ''
+        }
+        if ($result.ReturnValue -ne 0) { throw "Windows refused the service settings (code $($result.ReturnValue))." }
     }
-}
-
-function Get-WindowsVersion {
-    return [System.Environment]::OSVersion.Version.ToString()
-}
-
-# ---------------------------------------------------------------------------
-# Docker Desktop
-# ---------------------------------------------------------------------------
-
-function Test-DockerInstalled {
-    if (Get-Command docker -ErrorAction SilentlyContinue) { return $true }
-    if (Test-Path 'C:\Program Files\Docker\Docker\Docker Desktop.exe') { return $true }
-    return $false
-}
-
-function Install-DockerDesktop {
-    if ($Script:IOGRID_NO_DOCKER) {
-        Write-Log 'Skipping Docker install (IOGRID_NO_DOCKER set)'
-        return
+    function Stop-Iogridd {
+        if (Get-Service $service -ErrorAction SilentlyContinue) { Stop-Service $service -Force }
+        Get-Process iogridd -ErrorAction SilentlyContinue | ForEach-Object {
+            Stop-Process -Id $_.Id -Force
+            $_.WaitForExit(10000) | Out-Null
+        }
     }
-    if (Test-DockerInstalled) {
-        Write-Ok 'Docker Desktop already installed'
+
+    # --- before anything changes
+
+    if ($code -and $code -notmatch '^[A-Za-z0-9._-]+$') { throw "IOGRID_PAIR_CODE is not a code. Copy the whole command from $onboard" }
+    if ($version -notmatch '^(latest|v?[0-9][0-9A-Za-z.-]*)$') { throw "IOGRID_VERSION is a version like 0.1.4, not '$version'." }
+    if (-not [Environment]::Is64BitOperatingSystem) { throw 'iogrid needs a 64-bit Windows.' }
+
+    $user = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Say 'Windows asks for your permission now, because this installs a service.'
+        $env:IOGRID_PROFILE_STATE = $profileState
+        $lines = @(Get-ChildItem Env:IOGRID_* | ForEach-Object { "`$env:$($_.Name)='$($_.Value -replace "'", "''")'" })
+        $source = if ($PSCommandPath) { "& '$($PSCommandPath -replace "'", "''")'" } else { 'iwr -useb https://iogrid.org/install/win | iex' }
+        $lines += "`$failed = 0; try { $source } catch { Write-Host `$_ -ForegroundColor Red; `$failed = 1 }"
+        $lines += "Read-Host 'Press Enter to close this window'; exit `$failed"
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($lines -join "`n"))
+        $window = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
+        if ($window.ExitCode -ne 0) { throw 'iogrid was not installed. The other window said why.' }
+        Say 'Done.'
         return
     }
 
-    $arch = Get-Arch
-    $installerUrl = switch ($arch) {
-        'amd64' { 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe' }
-        'arm64' { 'https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe' }
+    $paired = (Test-Identity $state) -or (Test-Identity $profileState)
+    if (-not $paired -and -not $code) {
+        throw "This machine is not paired yet, and the command has no code. Nothing was installed. Sign in at $onboard and run the command it shows."
     }
 
-    Write-Log 'Downloading signed Docker Desktop installer ...'
-    $dest = Join-Path $env:TEMP 'DockerDesktopInstaller.exe'
+    # --- get the program
+
+    $release = if ($version -eq 'latest') { 'latest' } else { 'v' + $version.TrimStart('v') }
+    # There is one build for Windows. On an ARM machine Windows translates it.
+    $url = "$releases/$release/iogridd-windows-amd64.exe"
+    $sum = "$new.sha256"
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $changed = $false
+    $swapped = $false
+    $before = Get-ServiceEntry
+    $byHand = @()
     try {
-        Invoke-WebRequest -UseBasicParsing -Uri $installerUrl -OutFile $dest
-    } catch {
-        Throw-Fatal "Failed to download Docker Desktop: $_"
-    }
-
-    Write-Log 'Running Docker Desktop installer (silent + WSL2 backend) ...'
-    # --backend=wsl-2 is supported on Win10/11 amd64; arm64 also defaults
-    # to WSL2 on Windows 11. install --quiet exits 0 on success, 3010 on
-    # success-needs-reboot.
-    $p = Start-Process -FilePath $dest -ArgumentList 'install', '--quiet', '--accept-license' -Wait -PassThru
-    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
-        Throw-Fatal "Docker Desktop installer exited with code $($p.ExitCode)"
-    }
-    Write-Ok 'Docker Desktop installed (a reboot may be required to finish WSL2 setup)'
-}
-
-# ---------------------------------------------------------------------------
-# Daemon binary
-# ---------------------------------------------------------------------------
-
-function Install-DaemonBinary {
-    $arch = Get-Arch
-    $binUrl = "$Script:IOGRID_RELEASE_URL/$Script:IOGRID_VERSION/iogridd-windows-$arch.exe"
-    $sumUrl = "$binUrl.sha256"
-    $target = Join-Path $Script:InstallDir 'iogridd.exe'
-
-    if (-not (Test-Path $Script:InstallDir)) {
-        New-Item -ItemType Directory -Path $Script:InstallDir -Force | Out-Null
-    }
-
-    Write-Log "Downloading iogridd ($arch) ..."
-    $tmpBin = Join-Path $env:TEMP "iogridd-$([System.IO.Path]::GetRandomFileName()).exe"
-    try {
-        Invoke-WebRequest -UseBasicParsing -Uri $binUrl -OutFile $tmpBin
-    } catch {
-        Throw-Fatal "Failed to download iogridd binary: $_"
-    }
-
-    # Best-effort checksum verification.
-    try {
-        $sumResp = Invoke-WebRequest -UseBasicParsing -Uri $sumUrl -ErrorAction Stop
-        $expected = ($sumResp.Content -split '\s+')[0].Trim()
-        $got = (Get-FileHash -Algorithm SHA256 $tmpBin).Hash.ToLower()
-        if ($got -ne $expected.ToLower()) {
-            Throw-Fatal "Checksum mismatch for iogridd.exe: got $got, expected $expected"
+        Say "Downloading $url"
+        # Three times: "latest" may be replaced while this runs, and for a moment
+        # the program and its checksum are not from the same version.
+        for ($try = 1; ; $try++) {
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new
+                Invoke-WebRequest -UseBasicParsing -Uri "$url.sha256" -OutFile $sum
+                $want = "$(Get-Content $sum -TotalCount 1)".Split(' ')[0].Trim().ToLower()
+                $got = (Get-FileHash -Algorithm SHA256 $new).Hash.ToLower()
+                if ($want -eq $got) { break }
+                $problem = "The checksum is wrong: the file has $got, expected was $want."
+            } catch {
+                $problem = "The download or its checksum failed: $_"
+            }
+            if ($try -eq 3) { throw "$problem Nothing was changed." }
+            Start-Sleep -Seconds 3
         }
-        Write-Ok "Checksum verified"
-    } catch {
-        Write-Warn "No .sha256 published — skipping checksum (continuing)"
-    }
+        $answer = & $new version
+        if ($LASTEXITCODE -ne 0) { throw 'The program does not run on this system. Nothing was changed.' }
+        Say "Got $answer"
 
-    # If service running, stop it before replacement.
-    $svc = Get-Service -Name $Script:ServiceName -ErrorAction SilentlyContinue
-    if ($svc -and $svc.Status -eq 'Running') {
-        Write-Log 'Stopping running iogridd service to swap binary'
-        Stop-Service -Name $Script:ServiceName -Force
-    }
+        # --- identity
 
-    Move-Item -Path $tmpBin -Destination $target -Force
-    Write-Ok "Installed iogridd to $target"
-}
-
-# ---------------------------------------------------------------------------
-# Windows Service
-# ---------------------------------------------------------------------------
-
-function Register-Service {
-    $exe = Join-Path $Script:InstallDir 'iogridd.exe'
-    $cfgDir = Join-Path $env:ProgramData 'iogrid'
-    if (-not (Test-Path $cfgDir)) {
-        New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
-    }
-
-    $svc = Get-Service -Name $Script:ServiceName -ErrorAction SilentlyContinue
-    if ($svc) {
-        Write-Log 'Service already registered — updating binPath'
-        & sc.exe config $Script:ServiceName binPath= "`"$exe`" run" start= auto | Out-Null
-    } else {
-        Write-Log 'Registering Windows Service'
-        & sc.exe create $Script:ServiceName binPath= "`"$exe`" run" start= auto DisplayName= 'iogrid provider daemon' | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Throw-Fatal "sc.exe create failed with exit code $LASTEXITCODE"
+        # Only the service, the system and administrators may read the key.
+        New-Item -ItemType Directory -Force $state | Out-Null
+        & icacls.exe $state /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+        & icacls.exe $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "The rights of $state could not be set. Nothing was changed." }
+        if (-not (Test-Identity $state) -and (Test-Identity $profileState)) {
+            Say "Using the identity in $profileState"
+            Copy-Item (Join-Path $profileState '*') $state -Recurse -Force
         }
-        # Recovery: restart on failure 3 times then give up.
-        & sc.exe failure $Script:ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
-        & sc.exe description $Script:ServiceName 'iogrid provider daemon — runs workloads, reports metrics' | Out-Null
-    }
-
-    Write-Log 'Starting service ...'
-    Start-Service -Name $Script:ServiceName -ErrorAction Stop
-    Write-Ok "Service '$Script:ServiceName' running"
-}
-
-# ---------------------------------------------------------------------------
-# Pairing
-# ---------------------------------------------------------------------------
-
-function Get-PairingCode {
-    if ($Script:IOGRID_PAIR_CODE) { return $Script:IOGRID_PAIR_CODE }
-
-    $exe = Join-Path $Script:InstallDir 'iogridd.exe'
-    # Daemon may take a moment to come up after the service start.
-    for ($i = 0; $i -lt 20; $i++) {
-        try {
-            $code = & $exe pair --request 2>$null
-            $code = ($code | Out-String).Trim()
-            if ($code) { return $code }
-        } catch {
-            # ignore until retries exhausted
+        if ($code) {
+            $arguments = @('pair', $code)
+            if ($env:IOGRID_COORDINATOR_URL) { $arguments += @('--coordinator-url', $env:IOGRID_COORDINATOR_URL) }
+            & $new @arguments
+            if ($LASTEXITCODE -eq 0) {
+                $paired = $true
+            } elseif ($paired) {
+                Say 'The code was refused, but this machine is paired already: going on with the update.'
+            } else {
+                throw "Pairing failed. A code works once and only for some minutes: get a new command at $onboard"
+            }
         }
-        Start-Sleep -Milliseconds 500
-    }
-    # Fallback: read from disk.
-    $pairFile = Join-Path $env:USERPROFILE '.iogrid\pairing-code.txt'
-    if (Test-Path $pairFile) {
-        return (Get-Content $pairFile -Raw).Trim()
-    }
-    return $null
-}
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
+        # --- replace and start
 
-function Invoke-Main {
-    Invoke-SelfElevate
-    Write-Banner "Windows $(Get-WindowsVersion) / $(Get-Arch)"
+        $changed = $true
+        $byHand = @(Get-CimInstance Win32_Process -Filter "Name='iogridd.exe'" | Where-Object { -not $before -or $_.ProcessId -ne $before.ProcessId })
+        foreach ($process in $byHand) { Say "Stopping a program that somebody started by hand: $($process.CommandLine)" }
+        Stop-Iogridd
+        if (Test-Path $program) { Copy-Item $program $old -Force } elseif (Test-Path $old) { Remove-Item $old -Force }
+        $swapped = $true
+        Move-Item $new $program -Force
 
-    Install-DockerDesktop
-    Install-DaemonBinary
-    Register-Service
-
-    Write-Log 'Requesting pairing code from daemon ...'
-    $code = Get-PairingCode
-    if (-not $code) {
-        Write-Warn 'Daemon did not produce a pairing code yet.'
-        Write-Warn 'Run "iogridd.exe pair --request" once the service is up, then visit:'
-        Write-Host "    $Script:IOGRID_BASE_URL/onboard"
-        exit 4
-    }
-
-    $onboardUrl = "$Script:IOGRID_BASE_URL/onboard/$code"
-    Write-Host ''
-    Write-Ok "Your one-time pairing code: $code"
-    Write-Ok "Onboarding URL: $onboardUrl"
-    Write-Host ''
-
-    if (-not $Script:IOGRID_NO_OPEN) {
-        try {
-            Start-Process $onboardUrl
-            Write-Log 'Opened your browser. Complete sign-in there to finish setup.'
-        } catch {
-            Write-Log 'Could not auto-open browser. Visit this URL manually:'
-            Write-Host "    $onboardUrl"
+        $command = "`"$program`" run"
+        if (-not $before) {
+            New-Service -Name $service -BinaryPathName $command -DisplayName 'iogrid provider' -Description 'Shares what this computer does not use with iogrid.' -StartupType Automatic | Out-Null
         }
-    } else {
-        Write-Log 'Visit this URL on a device with a browser to finish setup:'
-        Write-Host "    $onboardUrl"
+        Set-ServiceEntry $command $account
+        & sc.exe failure $service reset= 86400 actions= restart/10000/restart/10000/restart/60000 | Out-Null
+        & sc.exe failureflag $service 1 | Out-Null
+        Start-Service $service
+
+        $good = 0
+        for ($i = 0; $i -lt 40 -and $good -lt 3; $i++) {
+            Start-Sleep -Seconds 1
+            $answer = & $program status
+            if ($LASTEXITCODE -eq 0 -and (Get-Service $service).Status -eq 'Running') { $good++ } else { $good = 0 }
+        }
+        if ($good -lt 3) {
+            Get-Content (Join-Path $state 'iogridd.log') -Tail 20 -ErrorAction SilentlyContinue | Write-Host
+            throw "The new program does not come up. $answer"
+        }
+        $changed = $false
+    } finally {
+        if ($changed) {
+            Say 'Going back to how it was.'
+            $ErrorActionPreference = 'Continue'
+            Stop-Iogridd
+            if ($swapped) {
+                if (Test-Path $old) { Move-Item $old $program -Force } else { Remove-Item $program -Force -ErrorAction SilentlyContinue }
+            }
+            if ($before) {
+                Set-ServiceEntry $before.PathName $before.StartName
+                if ($before.State -eq 'Running') { Start-Service $service }
+            } else {
+                & sc.exe delete $service | Out-Null
+            }
+            foreach ($process in $byHand) {
+                Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CommandLine = $process.CommandLine } | Out-Null
+            }
+        }
+        Remove-Item $new, $sum -Force -ErrorAction SilentlyContinue
     }
-    Write-Ok 'Install complete. The daemon will keep itself updated automatically.'
+
+    Say $answer
+    Say 'Done. It starts by itself from now on. To update it, run the same command without the code.'
+    Say "State, in an administrator window: & '$program' status    Log: $(Join-Path $state 'iogridd.log')"
 }
 
-Invoke-Main
+Install-Iogrid

@@ -1,6 +1,24 @@
-# iogrid auto-update (Sparkle-style)
+# Automatic updates: not working yet
 
-The daemon polls `https://updates.iogrid.org/manifest.json` once every 24 hours (with ~10% jitter). The manifest is signed (Ed25519) with a key whose public half is **embedded in every released binary** — so a compromised CDN cannot trick the daemon into installing a malicious release.
+**State:** off in every program (`[updater] disabled = true` is the default), and it
+says so in one line of its log. People update with the install command. To make it
+work, all of this is missing:
+
+1. A real signing key. The program trusts one placeholder key of 32 zero bytes
+   (`TRUSTED_KEYS` in `daemon/crates/core/src/updater/verify.rs`), so it refuses every
+   manifest.
+2. A job that writes and signs the manifest and each program at a release.
+3. Somebody who starts the new program. The program that finds an update only puts
+   it next to itself; it may not write its own folder, and nothing calls
+   `iogridd update --apply` as root.
+4. The way back when a new program does not come up. `install.sh` has one, the
+   updater does not.
+
+What follows is the plan. The checks in it are built and tested, the rest is not.
+
+The program asks `https://updates.iogrid.org/manifest.json` for a signed list of
+versions. The public half of the key is in the program, so a broken download server
+cannot make it install something else.
 
 ## Flow
 
@@ -125,23 +143,7 @@ On Windows: identical scheme via `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`. The s
 
 Before swapping, we keep `<install>/iogridd.prev`. If the new binary exits with code 78 (`EX_CONFIG`) or fails its first health-check within 30s, the daemon's pre-exec wrapper (a tiny shim provided by `iogrid-platform-{mac,linux,windows}`) restores the `.prev` copy and reports the failure to the coordinator.
 
-## CI / release wiring (TODO when we cut 0.1.0)
-
-A release tag (`v0.1.0`) triggers:
-1. installer-ci.yml builds .pkg/.msi/.deb/.rpm
-2. release-publish.yml uploads to releases.iogrid.org and updates manifest.json with the new release stanza + Ed25519 sig
-3. Flux updates `iogrid/iogrid-ops` repo to bump the served manifest
-
-## Phase 1 → 2 transition
-
-* **Phase 0 (PR #139)** — schema + signing scaffolding shipped. Daemons did
-  not poll.
-* **Phase 1 (this PR, issue #59)** — polling worker + atomic-replace +
-  Ed25519 verifier + web UI active. Defaults to `disabled = true` so existing
-  Phase-0 installations don't auto-update without operator opt-in.
-* **Phase 2** — operator UI flipped on by default at install time once the
-  release-signing HSM is provisioned and the first signed manifest is
-  published at `updates.iogrid.org`.
+## Trust root
 
 The Rust verifier's trust root is currently a placeholder (32 zero bytes) so
 production-style auto-updates fail closed until the build sets
