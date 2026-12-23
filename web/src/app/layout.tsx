@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
-import Script from "next/script";
 import { Toaster } from "sonner";
 import { SolanaWalletProvider } from "@/lib/solana/provider";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -113,13 +112,15 @@ export default function RootLayout({
       <body className="min-h-screen bg-background text-foreground antialiased">
         {/* Umami web analytics (Manassa): cookie-free, served first-party at
             /_m (Traefik routes it to Umami). Query strings are not recorded,
-            so no token in an account or onboarding URL reaches the store. */}
-        <Script
+            so no token in an account or onboarding URL reaches the store.
+            A plain deferred tag: next/script's ScriptProps lose `src` under
+            this workspace's type resolution and fail the typecheck. */}
+        <script
+          defer
           src="/_m/script.js"
           data-website-id="e4ca1a15-85b0-446e-b3ad-4c0151d07212"
           data-domains="iogrid.org"
           data-exclude-search="true"
-          strategy="afterInteractive"
         />
         <script
           type="application/ld+json"
