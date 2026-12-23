@@ -6,7 +6,8 @@ usage: check-public-routes.py <manifest.yaml>...
 Every method that callers outside the cluster need must reach its service, and
 nothing else of a service may be reachable. The table is the other half of
 docs/operator/public-api.md: whoever publishes a new method adds it in both
-places. Needs PyYAML. It also takes what a cluster really has:
+places. Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
+Secret that has it: a caller with another value is refused. Needs PyYAML. It also takes what a cluster really has:
 
     kubectl -n iogrid get ingressroute -o yaml > /dev/shm/live.yaml
     scripts/check-public-routes.py /dev/shm/live.yaml
@@ -93,12 +94,26 @@ def matches(rule, host, path):
     })
 
 
+def other_tokens(node):
+    """Yields every source of IOGRID_SERVICE_TOKEN that is not identity-svc-secrets."""
+    if isinstance(node, dict) and node.get("name") == "IOGRID_SERVICE_TOKEN":
+        ref = (node.get("valueFrom") or {}).get("secretKeyRef") or {}
+        if (ref.get("name"), ref.get("key")) != ("identity-svc-secrets", "IOGRID_SERVICE_TOKEN"):
+            yield f"Secret {ref['name']}, key {ref.get('key')}" if ref else "something else than a Secret"
+        return
+    for child in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
+        yield from other_tokens(child)
+
+
 def main(files):
-    rules = []
+    rules, bad = [], 0
     for f in files:
         with open(f) as fh:
             for doc in yaml.safe_load_all(fh):
                 for obj in (doc or {}).get("items") or [doc or {}]:
+                    for source in other_tokens(obj.get("spec")):
+                        bad += 1
+                        print(f"{obj['kind']} {obj['metadata']['name']} takes IOGRID_SERVICE_TOKEN from {source}")
                     if obj.get("kind") == "IngressRoute":
                         for r in obj["spec"]["routes"]:
                             rules.append((r.get("priority") or len(r["match"]), r["match"], r["services"][0]["name"]))
@@ -107,7 +122,6 @@ def main(files):
     def target(host, path):
         return next((svc for _, rule, svc in rules if matches(rule, host, path)), None)
 
-    bad = 0
     for (host, svc), paths in PUBLISHED.items():
         for path in paths:
             if (got := target(host, path)) != svc:

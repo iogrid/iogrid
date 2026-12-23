@@ -72,18 +72,14 @@ spec:
               env:
                 - name: IOGRID_GATEWAY_BFF_URL
                   value: "http://gateway-bff.iogrid.svc.cluster.local:8080"
+                # gateway-bff compares it with its own IOGRID_SERVICE_TOKEN, so
+                # it comes from the same Secret. transparency_publish_token in
+                # antiabuse-svc-secrets is no longer read.
                 - name: IOGRID_SERVICE_TOKEN
                   valueFrom:
                     secretKeyRef:
-                      name: antiabuse-svc-secrets
-                      # Secret key is the operator's call (sealed-secret
-                      # value); we only standardise the in-pod env-var
-                      # spelling. The pre-#416 key was
-                      # transparency_publish_token and may still be in
-                      # the live sealed Secret — leaving it alone
-                      # avoids forcing a re-seal as part of this rename.
-                      key: transparency_publish_token
-                      optional: true
+                      name: identity-svc-secrets
+                      key: IOGRID_SERVICE_TOKEN
                 - name: AWS_REGION
                   value: us-east-1
               envFrom:
