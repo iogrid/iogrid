@@ -3,8 +3,9 @@
 # provider. This is what makes "any Mac owner plugs in and earns" true WITHOUT
 # the owner ever installing Xcode by hand: builds run in ephemeral Tart VMs
 # from a pre-baked image (Xcode + SDK + simulators baked in), so the host only
-# needs Tart + disk. Invoked by the daemon on first iOS-build dispatch (or run
-# manually during onboarding). Idempotent — safe to re-run.
+# needs Tart + disk. Run it by hand to have the image before the first build; the
+# daemon also fetches it when a build needs it. The installer sets up Tart itself
+# and the protection of the home network. Idempotent — safe to re-run.
 #
 # Usage:
 #   provision-mac-provider.sh [--xcode <version>] [--check-only]
@@ -55,10 +56,10 @@ if [ "$(uname -m)" != "arm64" ]; then
 fi
 log "host: Apple Silicon Mac ✓"
 
-# ── 2. macOS 13+ (Virtualization.framework + recent Tart) ────────────────
+# ── 2. macOS 15+ (below it the daemon takes no builds in VMs) ────────────
 macos_major="$(sw_vers -productVersion | cut -d. -f1)"
-if [ "${macos_major:-0}" -lt 13 ]; then
-  die 11 "macOS $(sw_vers -productVersion) is too old; need macOS 13 (Ventura)+."
+if [ "${macos_major:-0}" -lt 15 ]; then
+  die 11 "macOS $(sw_vers -productVersion) is too old; need macOS 15 (Sequoia)+."
 fi
 log "host: macOS $(sw_vers -productVersion) ✓"
 
@@ -84,17 +85,13 @@ fi
 
 # ── 3b. Native-runner toolchain (#832) ───────────────────────────────────
 # When the host runs the NATIVE iOS-build runner (no Tart VM — the case for a
-# trusted dev Mac, e.g. Hatice's), builds use the HOST's CocoaPods + Ruby and
-# leak per-build scratch under $TMPDIR. Two recurring env regressions block all
-# builds unless provisioned durably:
-#   (a) `pod` resolves to a stale gem-installed CocoaPods 1.11.3 under system
-#       Ruby 2.6 in /usr/local/bin (ahead of Homebrew on /etc/paths). 1.11.3 on
-#       Ruby 2.6 crashes `pod install` on Enumerable#filter_map (Ruby ≥2.7).
-#   (b) the native runner's $TMPDIR/iogridd-ios-<uuid> scratch never gets
-#       cleaned → disk creeps to ENOSPC and every build fails.
+# trusted dev Mac), builds use the HOST's CocoaPods + Ruby. `pod` may resolve to a
+# stale gem-installed CocoaPods 1.11.3 under system Ruby 2.6 in /usr/local/bin
+# (ahead of Homebrew on /etc/paths). 1.11.3 on Ruby 2.6 crashes `pod install` on
+# Enumerable#filter_map (Ruby ≥2.7).
 # This block makes the host correct for native builds; idempotent.
 if command -v brew >/dev/null 2>&1; then
-  # (a) Ensure a Homebrew Ruby ≥2.7 + CocoaPods, and make brew's `pod` win.
+  # Ensure a Homebrew Ruby ≥2.7 + CocoaPods, and make brew's `pod` win.
   if ! brew list ruby >/dev/null 2>&1; then
     log "installing Homebrew Ruby (≥2.7, for CocoaPods)…"
     brew install ruby || warn "brew install ruby failed — CocoaPods may fall back to system Ruby 2.6"
@@ -125,37 +122,21 @@ else
   warn "Homebrew not found — native CocoaPods builds will use system Ruby 2.6 and break on filter_map."
 fi
 
-# (b) Install the scratch-prune cron so native-runner build dirs can't fill the
-# disk (rm $TMPDIR/iogridd-ios-* older than 60 min when no build is running).
-PRUNE="$HOME/bin/iogridd-scratch-prune.sh"
-mkdir -p "$HOME/bin"
-cat > "$PRUNE" <<'PRUNE_EOF'
-#!/bin/bash
-# iogrid #832: prune stale native iOS-build scratch the NativeRunner leaves in
-# $TMPDIR (iogridd-ios-<uuid>). Skips while a build is actively running.
-set -u
-TMP="${TMPDIR:-/tmp}"
-if pgrep -qf 'xcodebuild' || pgrep -qf 'pod install'; then exit 0; fi
-find "$TMP" -maxdepth 1 -type d -name 'iogridd-ios-*' -mmin +60 -prune -exec rm -rf {} + 2>/dev/null
-find "$TMP" -maxdepth 1 -type d -name 'iogrid-*-dd'   -mmin +120 -prune -exec rm -rf {} + 2>/dev/null
-exit 0
-PRUNE_EOF
-chmod +x "$PRUNE"
-if ! crontab -l 2>/dev/null | grep -q 'iogridd-scratch-prune'; then
-  log "installing scratch-prune cron (*/30)…"
-  ( crontab -l 2>/dev/null; echo '*/30 * * * * /bin/bash -lc "$HOME/bin/iogridd-scratch-prune.sh" >> /tmp/iogridd-scratch-prune.log 2>&1' ) | crontab - \
-    || warn "could not install scratch-prune cron — install it manually"
-else
-  log "scratch-prune cron already installed ✓"
+# A build removes its own folder now, in every case. Take away the cron job that an
+# older version of this script installed for that (#832).
+if crontab -l 2>/dev/null | grep -q 'iogridd-scratch-prune'; then
+  crontab -l | { grep -v 'iogridd-scratch-prune' || true; } | crontab -
+  rm -f "$HOME/bin/iogridd-scratch-prune.sh"
+  log "removed the scratch-prune cron job of an older version ✓"
 fi
 
 # ── 4. Tart — install if missing (the only host dependency) ──────────────
 if ! command -v tart >/dev/null 2>&1; then
-  log "installing Tart (cirruslabs/cli/tart) via Homebrew…"
+  log "installing Tart (openai/tools/tart) via Homebrew…"
   if ! command -v brew >/dev/null 2>&1; then
     die 13 "Homebrew not found. Install from https://brew.sh, then re-run (or install Tart from https://tart.run)."
   fi
-  brew install cirruslabs/cli/tart || die 13 "tart install failed"
+  brew install openai/tools/tart || die 13 "tart install failed"
 fi
 log "tart $(tart --version 2>/dev/null || echo present) ✓"
 
@@ -168,5 +149,5 @@ else
   log "image pulled ✓"
 fi
 
-log "DONE — this Mac is a ready iOS-build provider. Builds run in throwaway"
-log "Tart VMs from $IMAGE; the host never installs Xcode."
+log "DONE — builds run in throwaway Tart VMs from $IMAGE; the host never"
+log "installs Xcode. 'iogridd status' says whether something is still missing."
