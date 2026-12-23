@@ -159,6 +159,10 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: providers-svc
+            # Abuse blocks reach the provider's activity feed over NATS (#360).
+            # Without it the service runs, but the feed never shows a block.
+            - name: NATS_URL
+              value: "nats://nats.iogrid.svc.cluster.local:4222"
             # Token for calls between coordinator services: this service refuses
             # callers without it, and sends it itself. One value for all of them,
             # so it comes from the one Secret. Without the Secret the pod does
