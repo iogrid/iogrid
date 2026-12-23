@@ -21,6 +21,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
@@ -120,23 +121,29 @@ func main() {
 			os.Exit(1)
 		}
 		jwtPrivPath, jwtPubPath = p, pub
+		cfg.JWTKeyID = uuid.NewString() // a new key each time; gateway-bff remembers keys by their id
 		logger.Warn("JWT_KEYPAIR_AUTOGEN=1 — generated EPHEMERAL keypair",
 			slog.String("dir", cfg.JWTAutogenDir),
 			slog.String("impact", "tokens are invalidated on pod restart; NEVER set in prod"),
 		)
 	}
 	signer, err := tokens.NewSigner(tokens.SignerConfig{
-		PrivateKeyPath: jwtPrivPath,
-		PublicKeyPath:  jwtPubPath,
-		KeyID:          cfg.JWTKeyID,
-		Issuer:         cfg.JWTIssuer,
-		Audience:       cfg.JWTAudience,
-		AccessTokenTTL: cfg.AccessTokenTTL,
+		Secret:          cfg.JWTSigningSecret,
+		PrivateKeyPath:  jwtPrivPath,
+		PublicKeyPath:   jwtPubPath,
+		KeyID:           cfg.JWTKeyID,
+		PreviousSecret:  cfg.JWTPreviousSecret,
+		VerifyOnlyPaths: cfg.JWTVerifierKeyPaths,
+		Issuer:          cfg.JWTIssuer,
+		Audience:        cfg.JWTAudience,
+		AccessTokenTTL:  cfg.AccessTokenTTL,
 	})
 	if err != nil {
 		logger.Error("jwt signer failed", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+
+	logger.Info("access tokens are signed", slog.String("key_id", signer.KeyID()), slog.Int("keys_accepted", len(signer.Keys())))
 
 	// --- SMTP sender -------------------------------------------------
 	sender, err := mail.NewSMTP(mail.Config{

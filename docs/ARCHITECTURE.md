@@ -359,7 +359,7 @@ The Google verified-emails trick: Google APIs expose all emails verified on a Go
 
 ### 5.3 JWT issuance
 
-- Short-lived access token: 15 minutes, RS256-signed, includes user ID + active roles.
+- Short-lived access token: 15 minutes, signed (EdDSA or RS256), includes user ID + active roles.
 - Refresh token: 30 days, opaque, stored server-side (rotation on use).
 - Session revocation: users can revoke any session from `/account/sessions`.
 

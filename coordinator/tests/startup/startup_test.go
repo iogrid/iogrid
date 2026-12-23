@@ -103,10 +103,14 @@ func table(tmp string) []service {
 	return []service{
 		{
 			name: "identity-svc", database: true, table: "goose_db_version", valkeyDB: 1,
-			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "GOOGLE_CLIENT_SECRET", "SMTP_PASSWORD", "SMTP_USERNAME"},
-			// It asks accounts.google.com for its addresses at every start.
-			env: map[string]string{"GOOGLE_CLIENT_ID": "test", "JWT_KEYPAIR_AUTOGEN": "true", "JWT_AUTOGEN_DIR": filepath.Join(tmp, "jwt")},
+			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "GOOGLE_CLIENT_SECRET", "SMTP_PASSWORD", "SMTP_USERNAME",
+				"JWT_SIGNING_SECRET", "JWT_PREVIOUS_SIGNING_SECRET"},
+			// Google cannot be reached, whatever the machine of the test can reach.
+			env: map[string]string{"GOOGLE_CLIENT_ID": "test", "HTTPS_PROXY": "http://127.0.0.1:1"},
 			check: func(t *testing.T, r *run) {
+				if code := r.call(t, "POST", "/v1/auth/google/complete", "", "", `{"code":"c","state":"s"}`); code != 503 {
+					t.Errorf("a sign-in with Google while Google is away: %d", code)
+				}
 				path := "/internal/v1/users/11111111-1111-4111-8111-111111111111/wallet"
 				r.guarded(t, "GET", path, "X-Internal-Token", r.value["IDENTITY_INTERNAL_TOKEN"], "")
 			},
@@ -264,6 +268,8 @@ func newRun(t *testing.T, w *world, s service) *run {
 			value += "=workspace"
 		case "MIMIR_BASIC_AUTH", "LOKI_BASIC_AUTH":
 			value = "user:" + value
+		case "JWT_SIGNING_SECRET", "JWT_PREVIOUS_SIGNING_SECRET":
+			value += value // at least 32 characters
 		case "SOLANA_RPC_URL":
 			value = "http://" + freeAddr(t) + "/?api-key=" + value // nobody is there
 		}

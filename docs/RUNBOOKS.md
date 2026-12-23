@@ -642,7 +642,7 @@ Every secret can come from a mounted file instead of an environment variable. Th
 | `REDIS_PASSWORD_FILE` | A file with the password that goes with `REDIS_URL` | a password inside `REDIS_URL` |
 | `NATS_CREDENTIALS_FILE` | The login that goes with `NATS_URL`, in one of two forms. A password: then `NATS_URL` names its user, `nats://product@<host>:4222` (a product's own `bp-nats-jetstream` on the platform). Or a NATS credentials file (`.creds`: user JWT and NKey seed). The service sees by itself which one it is. | a password or a login inside `NATS_URL` |
 
-`JWT_PRIVATE_KEY_PATH`, `SOLANA_HOT_WALLET_KEYPAIR_PATH`, `TLS_CERT_PATH` and `TLS_KEY_PATH` have always been files.
+`JWT_PRIVATE_KEY_PATH`, `SOLANA_HOT_WALLET_KEYPAIR_PATH`, `TLS_CERT_PATH` and `TLS_KEY_PATH` have always been files. Where a secret can only be one random text, set `JWT_SIGNING_SECRET_FILE` instead of the two JWT key files ([`runbooks/jwt-keypair-rotation.md`](./runbooks/jwt-keypair-rotation.md)).
 
 - A plain variable works as before. When it is set together with its file, the service refuses to start and names both.
 - A named file that is missing, unreadable or empty stops the service. The message names the setting, never the value or the path.

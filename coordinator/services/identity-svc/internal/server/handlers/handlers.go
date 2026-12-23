@@ -18,6 +18,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
 )
 
 // authedUserID extracts the bearer-token user from the request context.
@@ -197,6 +198,13 @@ func (a *API) index(w http.ResponseWriter, _ *http.Request) {
 		"service": "identity-svc",
 		"status":  "ok",
 	})
+}
+
+// JWKS publishes the public keys of the access tokens (RFC 7517).
+func JWKS(signer *tokens.Signer) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"keys": signer.Keys()})
+	}
 }
 
 // --- Google -------------------------------------------------------------

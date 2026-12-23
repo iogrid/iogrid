@@ -93,8 +93,9 @@ data: <JSON payload>
 
 ## Authentication
 
-- Bearer JWTs (RS256), validated against the JWKS set fetched from
-  `identity-svc`. The JWKS set is cached and refreshed every
+- Bearer JWTs, validated against the JWKS set fetched from
+  `identity-svc`: RS256 with an RSA key, EdDSA with an Ed25519 key. The key
+  decides which one, not the token. The JWKS set is cached and refreshed every
   `JWKS_REFRESH_INTERVAL` (default 15 min); the resolver also re-polls
   on cache-miss to pick up freshly rotated `kid`s without waiting a
   full TTL.

@@ -19,7 +19,7 @@ identifier we **auto-merge silently** and audit the merge. See
 `docs/ARCHITECTURE.md` §"Authentication & identity model" for the model.
 
 Tokens:
-- **Access token** — RS256-signed, 15min, includes `sub` + `identifiers`
+- **Access token** — signed (EdDSA or RS256), 15min, includes `sub` + `identifiers`
   + `primary_email` + `roles` + `step_up` claim
 - **Refresh token** — opaque 32-byte random; SHA-256 hashed in DB;
   rotated on every refresh
@@ -28,7 +28,8 @@ Tokens:
 
 | Method | Path                                  | Auth        | Purpose                                  |
 |--------|---------------------------------------|-------------|------------------------------------------|
-| POST   | `/v1/auth/google/start`               | none        | Returns Google authorize URL + state     |
+| GET    | `/v1/.well-known/jwks.json`           | none        | The public keys of the access tokens; not published outside the cluster |
+| POST   | `/v1/auth/google/start`               | none        | Returns Google authorize URL + state; 501 without a Google client |
 | POST   | `/v1/auth/google/complete`            | none        | Exchanges code → AuthBundle              |
 | GET    | `/v1/auth/google/callback`            | none        | Browser-redirect form of Complete        |
 | POST   | `/v1/auth/magic-link/request`         | none        | Sends an emailed link                    |
@@ -119,9 +120,15 @@ GOOGLE_CLIENT_ID=...                       # with neither, there is no sign-in w
 GOOGLE_CLIENT_SECRET=...                   # Google and the service never calls it
 GOOGLE_REDIRECT_URL=https://.../v1/auth/google/callback
 
-JWT_PRIVATE_KEY_PATH=/etc/identity/jwt/private.pem   # prod: SealedSecret mount
+# The signing key, in one of two forms (docs/runbooks/jwt-keypair-rotation.md):
+JWT_SIGNING_SECRET=...                     # at least 32 random characters
+# or
+JWT_PRIVATE_KEY_PATH=/etc/identity/jwt/private.pem   # RSA
 JWT_PUBLIC_KEY_PATH=/etc/identity/jwt/public.pem
-JWT_KEY_ID=primary                         # for kid rotation
+JWT_KEY_ID=primary                         # of the key in the files
+# Keys that only verify, for 15 minutes after a change:
+JWT_PREVIOUS_SIGNING_SECRET=
+JWT_VERIFIER_PUBLIC_KEY_PATHS=             # <key id>=<path>, comma-separated
 JWT_ISSUER=https://api.iogrid.org/identity
 JWT_AUDIENCE=gateway-bff,proxy-gateway     # comma-separated
 
@@ -154,8 +161,8 @@ ALLOWED_RETURN_HOSTS=iogrid.org                  # open-redirect allowlist
 
 ## Local development
 
-Three ways to satisfy the RS256 JWT keypair requirement — pick whichever
-matches your environment.
+The shortest way to a signing key is `JWT_SIGNING_SECRET=$(openssl rand -hex 32)`.
+There are three ways to an RSA keypair instead.
 
 ### Option 1 — committed dev fixture (preferred for unit / integration tests)
 
@@ -206,8 +213,7 @@ volumes:
 ```
 
 The Secret carries two keys: `private.pem` + `public.pem` (PEM-encoded
-RS256). Rotation playbook lives in `docs/RUNBOOKS.md` (see "JWT
-key rotation"). For local docker-compose dev, manually generate the
+RS256). Changing the key: `docs/runbooks/jwt-keypair-rotation.md`. For local docker-compose dev, manually generate the
 keypair:
 
 ```bash

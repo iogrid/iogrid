@@ -28,6 +28,7 @@ var noSecret = map[string]string{
 	"JWT_KEY_ID":                     "the public name of a key",
 	"JWT_PRIVATE_KEY_PATH":           "a file already",
 	"JWT_PUBLIC_KEY_PATH":            "a file already",
+	"JWT_VERIFIER_PUBLIC_KEY_PATHS":  "public keys",
 	"REFRESH_TOKEN_TTL":              "a duration",
 	"SERVER_PUBLIC_KEY_B64":          "a public key",
 	"SOLANA_HOT_WALLET_KEYPAIR_PATH": "a file already",

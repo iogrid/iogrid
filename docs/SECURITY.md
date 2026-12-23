@@ -293,7 +293,7 @@ The full user-facing identity model (User → Identifier, magic-link, Google OAu
 
 ### 5.2 Session management
 
-- Short-lived access JWT (15 min, RS256). Public key published at `https://iogrid.org/.well-known/jwks.json` (the apex serves the app; `app.iogrid.org` was dropped — EPIC #422).
+- Short-lived access JWT (15 min), signed by identity-svc with an Ed25519 key (EdDSA) or an RSA key (RS256). A verifier takes the algorithm from the key, never from the token. identity-svc publishes the public keys at `/v1/.well-known/jwks.json`, inside the cluster only; gateway-bff reads them there. Changing the key: [`runbooks/jwt-keypair-rotation.md`](./runbooks/jwt-keypair-rotation.md).
 - Refresh token (30 d, opaque, server-side rotation on use).
 - `ListSessions` + `RevokeSession` RPCs (shipped PR #336): user sees every active session with IP/UA, can revoke any except their current one.
 - Step-up auth (re-auth within 5 min) required for payout changes, identity merging, wallet binding, account deletion.

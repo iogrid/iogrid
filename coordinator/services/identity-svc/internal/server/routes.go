@@ -58,6 +58,8 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 			// MountXxxJSON.
 			r.Route("/v1", func(r chi.Router) {
 				cfg.API.MountV1(r)
+				// The public keys for gateway-bff, which asks inside the cluster.
+				r.Get("/.well-known/jwks.json", handlers.JWKS(cfg.Signer))
 				if cfg.Workspace != nil {
 					cfg.Workspace.MountWorkspaceJSON(r)
 				}

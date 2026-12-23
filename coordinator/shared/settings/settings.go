@@ -69,6 +69,8 @@ var fileForm = map[string]kind{
 	"GSB_API_KEY":                   secret,
 	"IDENTITY_INTERNAL_TOKEN":       secret,
 	"IOGRID_SERVICE_TOKEN":          secret,
+	"JWT_PREVIOUS_SIGNING_SECRET":   secret,
+	"JWT_SIGNING_SECRET":            secret,
 	"LOKI_BASIC_AUTH":               secret,
 	"MIMIR_BASIC_AUTH":              secret,
 	"MOONPAY_API_KEY":               secret,
