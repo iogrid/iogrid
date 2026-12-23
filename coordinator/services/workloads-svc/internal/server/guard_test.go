@@ -26,6 +26,7 @@ import (
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
@@ -62,6 +63,7 @@ func (f *lockedForwarder) forwarded() []fwdCall {
 type guarded struct {
 	url          string
 	store        store.Store
+	disp         *dispatcher.D
 	fwd          *lockedForwarder
 	credA, credB string
 }
@@ -103,8 +105,9 @@ func startGuarded(t *testing.T, serviceToken string) guarded {
 			t.Fatal(err)
 		}
 	}
+	g.disp = dispatcher.New(g.store, nil)
 	r := chi.NewRouter()
-	MountGuarded(Deps{Store: g.store, Dispatcher: dispatcher.New(g.store, nil), BuildGateway: g.fwd}, serviceToken, dspToken,
+	MountGuarded(Deps{Store: g.store, Dispatcher: g.disp, BuildGateway: g.fwd}, serviceToken, dspToken,
 		func(_ context.Context, id string) ([]byte, error) {
 			if k, ok := keys[id]; ok {
 				return k, nil
@@ -191,40 +194,75 @@ func TestGuard_RPCsRefuseOutsiders(t *testing.T) {
 	}
 }
 
-// A provider's result goes to the build named in the workload's build_id label,
-// so only build-gateway may submit a workload with one.
-func TestGuard_BuildLabelOnlyFromBuildGateway(t *testing.T) {
+// An iOS build has one door, build-gateway (POST /v1/builds): from everybody
+// else it is refused and reaches no Mac. So is the build_id label on any
+// workload: a provider's result goes to the build named in it.
+func TestGuard_BuildsOnlyFromBuildGateway(t *testing.T) {
 	g := startGuarded(t, svcToken)
+	var onTheMac []string
+	g.disp.Register(&dispatcher.Connection{
+		ProviderID: "mac",
+		Snapshot: scheduler.ProviderSnapshot{
+			ID: "mac", Status: "active", State: "SCHEDULER_STATE_ACTIVE",
+			SupportedTypes: []string{store.TypeIOSBuild}, IOSBuildEnabled: true, Platform: "macos",
+		},
+		Send: func(a *dispatcher.Assignment) error { onTheMac = append(onTheMac, a.WorkloadID); return nil },
+	})
 	client := workloadsv1connect.NewWorkloadSubmissionServiceClient(http.DefaultClient, g.url)
+	const (
+		ios       = commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD
+		docker    = commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER
+		bandwidth = commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH
+	)
+	build := &workloadsv1.Workload_IosBuild{IosBuild: &workloadsv1.IosBuildRequest{RepoUrl: "https://example.org/x.git", BuildCommand: "true"}}
+	image := &workloadsv1.Workload_Docker{Docker: &workloadsv1.DockerRequest{Image: "example.org/x"}}
+	proxy := &workloadsv1.Workload_Bandwidth{Bandwidth: &workloadsv1.BandwidthRequest{TargetUrl: "https://example.org/"}}
 	for _, c := range []struct {
 		what, dispatchToken string
-		labels              map[string]string
-		want                connect.Code // 0: accepted
+		workload            *workloadsv1.Workload
+		refused             string // what the refusal names; "": accepted
 	}{
-		{"another service, victim's build", "", map[string]string{"build_id": "build-b"}, connect.CodePermissionDenied},
-		{"wrong dispatch token", "wrong", map[string]string{"build_id": "build-b"}, connect.CodePermissionDenied},
-		{"another service, empty label", "", map[string]string{"build_id": ""}, connect.CodePermissionDenied},
-		{"another service, other labels", "", map[string]string{"destination_country": "DE"}, 0},
-		{"build-gateway", dspToken, map[string]string{"build_id": "build-c"}, 0},
+		{"an iOS build", "", &workloadsv1.Workload{Type: ios, Payload: build}, "/v1/builds"},
+		{"an iOS build with a wrong dispatch token", "wrong", &workloadsv1.Workload{Type: ios, Payload: build}, "/v1/builds"},
+		{"an iOS build that says it is a container", "", &workloadsv1.Workload{Type: docker, Payload: build}, "/v1/builds"},
+		{"an iOS build without its payload", "", &workloadsv1.Workload{Type: ios, Payload: image}, "/v1/builds"},
+		{"a victim's build", "", &workloadsv1.Workload{Type: docker, Payload: image, Labels: map[string]string{"build_id": "build-b"}}, "build_id"},
+		{"an empty build_id", "", &workloadsv1.Workload{Type: docker, Payload: image, Labels: map[string]string{"build_id": ""}}, "build_id"},
+		{"a container", "", &workloadsv1.Workload{Type: docker, Payload: image, Labels: map[string]string{"team": "a"}}, ""},
+		{"bandwidth", "", &workloadsv1.Workload{Type: bandwidth, Payload: proxy, Labels: map[string]string{"destination_country": "DE"}}, ""},
 	} {
-		req := connect.NewRequest(&workloadsv1.SubmitWorkloadRequest{Workload: &workloadsv1.Workload{
-			Type: commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD, Labels: c.labels,
-			Payload: &workloadsv1.Workload_IosBuild{IosBuild: &workloadsv1.IosBuildRequest{RepoUrl: "https://example.org/x.git", BuildCommand: "true"}},
-		}})
-		req.Header().Set("Authorization", "Bearer "+svcToken)
-		req.Header().Set("X-Iogrid-Dispatch-Token", c.dispatchToken)
-		_, err := client.SubmitWorkload(context.Background(), req)
-		if (c.want == 0 && err != nil) || (c.want != 0 && connect.CodeOf(err) != c.want) {
-			t.Errorf("%s: %v, want code %v", c.what, err, c.want)
+		_, err := submit(client, c.dispatchToken, c.workload)
+		if c.refused == "" && err != nil {
+			t.Errorf("%s: %v, want it accepted", c.what, err)
 		}
+		if c.refused != "" && (connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), c.refused)) {
+			t.Errorf("%s: %v, want a refusal that names %s", c.what, err, c.refused)
+		}
+	}
+	if len(onTheMac) != 0 {
+		t.Errorf("the Mac got %v from somebody else than build-gateway", onTheMac)
+	}
+	resp, err := submit(client, dspToken, &workloadsv1.Workload{Type: ios, Payload: build, Labels: map[string]string{"build_id": "build-c"}})
+	if err != nil {
+		t.Fatalf("build-gateway: %v", err)
+	}
+	if id := resp.Msg.GetWorkload().GetId().GetValue(); len(onTheMac) != 1 || onTheMac[0] != id {
+		t.Errorf("the Mac got %v, want build-gateway's %s", onTheMac, id)
 	}
 	all, _, err := g.store.ListWorkloads(context.Background(), store.ListOptions{PageSize: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 4 { // two of startGuarded, two accepted here
-		t.Errorf("%d workloads stored, want 4", len(all))
+	if len(all) != 5 { // two of startGuarded, three accepted here
+		t.Errorf("%d workloads stored, want 5", len(all))
 	}
+}
+
+func submit(client workloadsv1connect.WorkloadSubmissionServiceClient, dispatchToken string, w *workloadsv1.Workload) (*connect.Response[workloadsv1.SubmitWorkloadResponse], error) {
+	req := connect.NewRequest(&workloadsv1.SubmitWorkloadRequest{Workload: w})
+	req.Header().Set("Authorization", "Bearer "+svcToken)
+	req.Header().Set("X-Iogrid-Dispatch-Token", dispatchToken)
+	return client.SubmitWorkload(context.Background(), req)
 }
 
 // The payout path: a final build status counts only from the provider that

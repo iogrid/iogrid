@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"google.golang.org/protobuf/proto"
 
+	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
@@ -28,7 +29,7 @@ var assignedRe = regexp.MustCompile(`^/v1/providers/([^/]+)/assigned-workloads(/
 //   - Everything else is for coordinator services and needs the service token.
 //     That includes every route added later.
 //   - Only build-gateway, which proves itself with the dispatch token, may
-//     submit a workload that belongs to a build (see buildLabel).
+//     submit an iOS build or a workload that belongs to one (see onlyBuildGateway).
 func MountGuarded(deps Deps, serviceToken, dispatchToken string, keys providerauth.KeyFunc) func(chi.Router) {
 	guard := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,17 +71,22 @@ func MountGuarded(deps Deps, serviceToken, dispatchToken string, keys providerau
 // submission comes from build-gateway.
 type fromBuildGateway struct{}
 
-// buildLabel is an interceptor for WorkloadSubmissionService. What a provider
-// reports for a workload is passed on to the build named in its "build_id"
-// label, and a "succeeded" there leads to a payout. Whoever could submit a
-// workload with that label could end somebody else's build, so it is refused
-// from everybody but build-gateway. It does nothing for a request that did not
-// come through MountGuarded.
-var buildLabel = connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+// onlyBuildGateway is an interceptor for WorkloadSubmissionService. An iOS build
+// has one door, build-gateway: the limits and the bill are there. And what a
+// provider reports for a workload is passed on to the build named in its
+// "build_id" label: whoever could submit a workload with that label could end
+// somebody else's build. Both are refused from everybody else. It does nothing
+// for a request that did not come through MountGuarded.
+var onlyBuildGateway = connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-		if in, ok := req.Any().(*workloadsv1.SubmitWorkloadRequest); ok {
-			_, labelled := in.GetWorkload().GetLabels()["build_id"]
-			if allowed, guarded := ctx.Value(fromBuildGateway{}).(bool); labelled && guarded && !allowed {
+		in, ok := req.Any().(*workloadsv1.SubmitWorkloadRequest)
+		if allowed, guarded := ctx.Value(fromBuildGateway{}).(bool); ok && guarded && !allowed {
+			w := in.GetWorkload()
+			if w.GetType() == commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD || w.GetIosBuild() != nil {
+				return nil, connect.NewError(connect.CodePermissionDenied,
+					errors.New("iOS builds enter only through build-gateway: POST /v1/builds"))
+			}
+			if _, labelled := w.GetLabels()["build_id"]; labelled {
 				return nil, connect.NewError(connect.CodePermissionDenied,
 					errors.New("the label build_id is for build-gateway only, which must send X-Iogrid-Dispatch-Token"))
 			}
