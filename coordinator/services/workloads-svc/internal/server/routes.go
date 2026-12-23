@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
@@ -75,7 +76,9 @@ func Mount(deps Deps) func(chi.Router) {
 
 		for _, mount := range []func() (string, http.Handler){
 			func() (string, http.Handler) { return workloadsv1connect.NewWorkloadSubmissionServiceHandler(sub) },
-			func() (string, http.Handler) { return workloadsv1connect.NewWorkloadDispatchServiceHandler(disp) },
+			func() (string, http.Handler) {
+				return workloadsv1connect.NewWorkloadDispatchServiceHandler(disp, connect.WithInterceptors(ownFrames{deps.Store, deps.Log}))
+			},
 		} {
 			path, h := mount()
 			r.Mount(path, h)

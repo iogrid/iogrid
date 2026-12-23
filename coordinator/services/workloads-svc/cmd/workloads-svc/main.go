@@ -24,7 +24,9 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 const (
@@ -147,17 +149,22 @@ func main() {
 	}
 	defer func() { _ = fwd.Close() }()
 
+	// PROVIDERS_SVC_URL is where the keys of paired daemons are looked up;
+	// without it (or without IOGRID_SERVICE_TOKEN) no daemon can connect.
+	serviceToken := svcauth.FromEnv(logger)
+	providerKeys := providerauth.RemoteKeys(os.Getenv("PROVIDERS_SVC_URL"), serviceToken)
+
 	if err := sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
-		Mount: server.Mount(server.Deps{
+		Mount: server.MountGuarded(server.Deps{
 			Store:                    st,
 			Dispatcher:               disp,
 			Log:                      logger,
 			ProviderEndpointTemplate: providerEndpoint,
 			BuildGateway:             buildGatewayFwd,
-		}),
+		}, serviceToken, providerKeys),
 		LongLivedStreams: true,
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
