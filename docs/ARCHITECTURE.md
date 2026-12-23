@@ -813,8 +813,12 @@ $env:IOGRID_PAIR_CODE='<token>'; iwr -useb https://iogrid.org/install/win | iex
    hour. The database holds only its SHA-256 hash.
 2. The installer downloads the program, verifies it, runs `iogridd pair <token>` and starts the service.
 3. `iogridd pair` creates a key on the machine and redeems the token at `POST /api/v1/providers/pair` with a
-   certificate request for that key. The key never leaves the machine.
-4. The page reads the list of the user's machines every 5 seconds and shows the new one as soon as it reports in.
+   certificate request for that key. The key never leaves the machine. It identifies the machine: the same key
+   again is the same machine, another key is another machine, also with the same host name (it is then called
+   "name (2)"). A machine that was suspended or deactivated is refused.
+4. In the same transaction providers-svc notes on the token which machine used it. The page asks for that every 5
+   seconds (`GET /api/v1/provide/pairing-tokens/{id}`) and shows the machine as soon as it reports in after the
+   pairing. The id is the hash of the token; it pairs nothing.
 
 ### 11.2 Update a machine
 
@@ -828,8 +832,9 @@ Windows warn about them; the command is the recommended way. A package does not 
 
 ### 11.4 Settings of a machine
 
-The program reads its limits (idle time, GB per month, processor, memory) from its own `config.toml`. The choices saved
-on `/provider/schedule` are stored by providers-svc, but daemons do not fetch them yet.
+The program passes on customer traffic as long as it runs. The limits in its `config.toml` (idle time, GB per month,
+processor, memory) do not apply to that traffic yet. The choices saved on `/provider/schedule` are stored by
+providers-svc, but daemons do not fetch them yet.
 
 ### 11.5 What gets installed where
 

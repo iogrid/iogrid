@@ -297,9 +297,10 @@ UUID, fresh public key, fresh display_name like
 `/admin/providers` — Hatice's Mac appeared as both `Hatice's Mac`
 (legacy, never re-heartbeated) and `provider-a7a93576-…` (the live row).
 
-After the fix, every fresh pair from the same host UPDATEs the existing
-(owner, hostname) row — but pre-existing duplicates need a one-off
-cleanup.
+Today the key of the machine decides (#502, #859): the same key is the same
+row, whatever the host name. A machine that lost its key, for example by
+`iogridd uninstall`, becomes a new row and the old one stays silent. Rows that
+stay silent need this cleanup.
 
 ### 3.2 Pre-flight (READ-ONLY)
 
@@ -326,20 +327,20 @@ For each owner, decide manually:
 - The row with the human-friendly name + most recent `last_seen_at` is
   the keeper.
 - The `provider-…` row with the stale `last_seen_at` is safe to drop.
-- If BOTH look stale (no daemon connected for >24h), do nothing — let
-  the next pair re-dedupe.
+- If BOTH look stale (no daemon connected for >24h), do nothing.
 
 ### 3.3 Cleanup (DESTRUCTIVE — paste into a transaction first)
 
 ```sql
 BEGIN;
 
--- Safety-net: only delete `provider-<short-id>` rows whose owner ALSO
--- has at least one human-named row that the new dedupe path will
--- reconverge on. NEVER deletes a row whose owner has zero replacement.
+-- Safety-net: only delete silent `provider-<short-id>` rows whose owner
+-- ALSO has at least one human-named row. A machine without a host name has
+-- such a name too, so never delete one that still reports in.
 DELETE FROM providers p
  WHERE p.display_name LIKE 'provider-%'
    AND p.is_primary = FALSE
+   AND p.last_seen_at < now() - interval '24 hours'
    AND EXISTS (
      SELECT 1 FROM providers q
       WHERE q.owner_user_id = p.owner_user_id
@@ -373,12 +374,8 @@ SELECT owner_user_id, COUNT(*) AS rows_remaining
 - The cleanup is **not** automated as a migration. Per founder rule
   (auto-DELETE on schema-migration could lose evidence of fraud /
   anti-abuse cases), one-off cleanups stay manual.
-- The dedupe lookup in the handler is keyed on
-  (`owner_user_id`, `display_name`) — owners with two genuinely distinct
-  machines that happen to share a hostname (`localhost`,
-  `Macbook-Pro.local`) will still collide. Recommend operators set a
-  unique hostname per machine; daemon strips `.local` / `.lan` suffixes
-  but does not deduplicate beyond that.
+- Two machines of one owner with the same host name are two rows; the second
+  is called "name (2)".
 
 ---
 
