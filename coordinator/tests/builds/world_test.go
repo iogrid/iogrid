@@ -149,6 +149,7 @@ func newWorld(t *testing.T) *world {
 	}, common...)
 	for _, s := range []*service{w.providers, w.workloads, w.gateway} {
 		s.database(t)
+		t.Cleanup(s.kill)
 		s.start(t, w.bin)
 	}
 	return w
@@ -190,8 +191,6 @@ func (s *service) start(t *testing.T, bin string) {
 	if err := s.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	cmd := s.cmd
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	eventually(t, s.name, func() bool {
 		resp, err := http.Get(s.url() + "/readyz")
 		if err != nil {
@@ -203,7 +202,12 @@ func (s *service) start(t *testing.T, bin string) {
 }
 
 // kill ends s without a word.
-func (s *service) kill() { _ = s.cmd.Process.Signal(syscall.SIGKILL); _ = s.cmd.Wait() }
+func (s *service) kill() {
+	if s.cmd != nil && s.cmd.Process != nil {
+		_ = s.cmd.Process.Signal(syscall.SIGKILL)
+		_ = s.cmd.Wait()
+	}
+}
 
 // peak is the most memory that s has had, in MB.
 func (s *service) peak(t *testing.T) int {

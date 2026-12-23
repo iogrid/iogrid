@@ -38,7 +38,7 @@ func TestIdleLimit(t *testing.T) {
 		}
 	})
 	srv := httptest.NewServer(IdleLimit(limit)(mux))
-	defer srv.Close()
+	t.Cleanup(srv.Close) // after the connections below are closed: it waits for them
 
 	// send returns the status line of the answer.
 	send := func(path string, parts ...string) string {

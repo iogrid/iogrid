@@ -238,6 +238,10 @@ func (m *mac) build(ctx context.Context, a *assignment, r *report) (int, error) 
 	if err := cmd.Wait(); err != nil && !errors.As(err, &ended) {
 		return 0, err
 	}
+	if code := cmd.ProcessState.ExitCode(); code != 0 {
+		r.ExitCode = code
+		return 0, nil
+	}
 	results, err := match(project, a.ArtifactPaths)
 	if err != nil {
 		return 0, err
@@ -247,10 +251,7 @@ func (m *mac) build(ctx context.Context, a *assignment, r *report) (int, error) 
 			return code, err
 		}
 	}
-	r.Status, r.ExitCode = "succeeded", cmd.ProcessState.ExitCode()
-	if r.ExitCode != 0 {
-		r.Status = "failed"
-	}
+	r.Status, r.ExitCode = "succeeded", 0
 	return 0, nil
 }
 

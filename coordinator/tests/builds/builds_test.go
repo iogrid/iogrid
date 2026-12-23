@@ -63,12 +63,12 @@ func TestBuilds(t *testing.T) {
 		{"GitHubAction", action},
 		{"LargeFiles", largeFiles},
 	} {
-		if !t.Run(c.name, func(t *testing.T) { c.test(t, w) }) {
-			for _, s := range []*service{w.providers, w.workloads, w.gateway} {
-				out := s.out.String()
-				t.Logf("--- %s\n%s", s.name, out[max(0, len(out)-20_000):])
-			}
-			return
+		t.Run(c.name, func(t *testing.T) { c.test(t, w) })
+	}
+	if t.Failed() {
+		for _, s := range []*service{w.providers, w.workloads, w.gateway} {
+			out := s.out.String()
+			t.Logf("--- %s\n%s", s.name, out[max(0, len(out)-20_000):])
 		}
 	}
 }
@@ -271,12 +271,15 @@ func queueAndCancel(t *testing.T, w *world) {
 		t.Fatal(err)
 	}
 	first.exits(t, 130)
-	if v := w.build(t, id); v.Status != "cancelled" {
+	if v := w.build(t, id); v.Status != "cancelled" && !strings.HasPrefix(v.StatusNote, "cancel requested") {
 		t.Fatalf("first build = %+v", v)
 	}
 	if jobs, active, err := m.poll(context.Background()); err != nil || strings.Contains(fmt.Sprint(active), m.got()[0].AttemptID) {
 		t.Fatalf("the Mac still has the cancelled build: %v %v %v", jobs, active, err)
 	}
+	eventually(t, "the end of the cancelled builds", func() bool {
+		return w.build(t, id).Status == "cancelled" && w.build(t, third).Status == "cancelled"
+	})
 	second.exits(t, 0)
 	w.trust(t, m, false)
 }
