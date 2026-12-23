@@ -84,6 +84,9 @@ type API struct {
 	// proxy feeding the iogrid.org/status dashboard (#674). Optional —
 	// when empty those endpoints respond 503 unavailable.
 	TelemetrySvcURL string
+	// ProxyEndpoint is the host:port that a new customer is given for the
+	// proxy. Empty: this installation offers none, and the answer says so.
+	ProxyEndpoint string
 }
 
 // New constructs an API. logger defaults to slog.Default(). store

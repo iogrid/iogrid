@@ -144,6 +144,7 @@ bounded under churn.
 | `DOWNSTREAM_TIMEOUT`      | `10s`                                                         | Per-call timeout for every Connect client.             |
 | `DOWNSTREAM_RETRIES`      | `2`                                                           | Retries on transient (Unavailable / DeadlineExceeded). |
 | `JWKS_URL`                | `http://identity-svc:8080/v1/.well-known/jwks.json`           | Identity-svc JWKS endpoint.                            |
+| `PROXY_ENDPOINT`          | `proxy.iogrid.org:443`                                        | Proxy address for a new customer. Empty: no proxy here. |
 | `JWT_ISSUER`              | `https://api.iogrid.org/identity`                             | Expected `iss` claim.                                  |
 | `JWT_AUDIENCE`            | `gateway-bff`                                                 | Expected entry in `aud`.                               |
 | `JWKS_REFRESH_INTERVAL`   | `15m`                                                         | How often to re-poll the JWKS.                         |

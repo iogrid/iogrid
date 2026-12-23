@@ -86,6 +86,7 @@ func Mount(deps Deps) func(chi.Router) {
 	api.OffRamp = deps.OffRamp
 	api.BillingSvcBaseURL = deps.BillingSvcBaseURL
 	api.TelemetrySvcURL = deps.TelemetrySvcURL
+	api.ProxyEndpoint = deps.Config.ProxyEndpoint
 	// Phase 0: default to an in-memory customer-onboard store so
 	// POST /api/v1/onboard/customer works end-to-end without further
 	// wiring. Phase 1 swaps this for the identity-svc-backed impl.
