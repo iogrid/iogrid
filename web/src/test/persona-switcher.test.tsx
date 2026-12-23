@@ -109,7 +109,7 @@ describe("PersonaSwitcher (#470 header dropdown)", () => {
     render(<PersonaSwitcher active="provider" />);
     fireEvent.click(screen.getByTestId("persona-switcher-trigger"));
     expect(screen.getByText(/Share idle hardware/i)).toBeInTheDocument();
-    expect(screen.getByText(/Buy compute, proxy/i)).toBeInTheDocument();
+    expect(screen.getByText(/Buy residential proxy/i)).toBeInTheDocument();
     expect(screen.getByText(/Unmetered private routing/i)).toBeInTheDocument();
     expect(screen.getByText(/Profile, billing/i)).toBeInTheDocument();
   });

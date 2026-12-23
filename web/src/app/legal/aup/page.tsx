@@ -21,9 +21,7 @@ export default function AUPPage() {
         Lawful B2B workloads: e-commerce price monitoring, SEO research,
         advertising verification, AI training data collection from the public
         web, threat intelligence research, brand-protection scanning,
-        travel-fare aggregation, and similar use cases. iOS / macOS build CI
-        on customer-owned source code. Docker workloads, GPU inference, and
-        fine-tuning on customer-owned data and models.
+        travel-fare aggregation, and similar use cases.
       </p>
 
       <h2>What is forbidden</h2>
@@ -44,9 +42,8 @@ export default function AUPPage() {
         </li>
         <li>Traffic to or from sanctioned countries or entities.</li>
         <li>
-          Cryptocurrency mining via Docker or GPU workloads &mdash;
-          economically unsound at our price points and disruptive to the
-          provider experience.
+          Cryptocurrency mining &mdash; economically unsound at our price
+          points and disruptive to the provider experience.
         </li>
         <li>
           Anything inconsistent with the categories a provider has opted into.

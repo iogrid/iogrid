@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ALL_PRODUCTS, PRODUCTS, type Product } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title:
-    "Pricing — residential proxy and iOS builds",
-  description:
-    "Customer pricing: $0.40/GB residential proxy, $0.04/minute iOS builds. USD, USDC, or $GRID.",
+  title: "Pricing — residential proxy by the gigabyte",
+  description: `Residential proxy at ${PRODUCTS.proxy.price}. Pay with USD, USDC, or $GRID.`,
 };
 
 /**
@@ -17,70 +16,15 @@ export const metadata: Metadata = {
  * here we render the tiers inline as a 4-column grid matching the
  * apex landing's Pillars rhythm.
  */
-interface PricingTier {
-  id: string;
-  name: string;
-  /** Without a price the tier cannot be ordered yet. */
-  price?: string;
-  unit?: string;
-  description: string;
-  features?: string[];
-  ctaHref: string;
-  ctaLabel: string;
-  highlight?: boolean;
-}
-
-const TIERS: PricingTier[] = [
-  {
-    id: "proxy",
-    name: "Bandwidth proxy",
-    price: "$0.40",
-    unit: "per GB",
-    description:
-      "Residential IPs with cryptographic audit. 95% pool average; geo-targeting on every request.",
-    features: [
-      "Residential IPs across 195+ countries",
-      "Per-byte category labels in audit log",
-      "Session stickiness up to 30 minutes",
-      "Geo-targeted at country and city level",
-      "SOCKS5 + HTTP CONNECT",
-      "Volume discounts above 500 GB / month",
-    ],
-    ctaHref: "/customer",
-    ctaLabel: "Start with proxy",
-  },
-  {
-    id: "ios-build",
-    name: "iOS builds",
-    price: "$0.04",
-    unit: "per minute",
-    description:
-      "In preparation. Your Xcode project, built on a real Mac and paid by the minute.",
-    features: [
-      "Macs with Apple chips",
-      "A virtual machine of its own for each build",
-      "The finished app comes back to you",
-      "No minimum spend",
-    ],
-    ctaHref: "/ios-build",
-    ctaLabel: "Read more",
-    highlight: true,
-  },
-  {
-    id: "compute",
-    name: "Containers",
-    description: "Your containers on home PCs and Macs.",
-    ctaHref: "/compute",
-    ctaLabel: "What we plan",
-  },
-  {
-    id: "gpu",
-    name: "GPU jobs",
-    description: "Your jobs on idle graphics cards and Apple chips.",
-    ctaHref: "/gpu",
-    ctaLabel: "What we plan",
-  },
-];
+const FEATURES: Record<string, string[]> = {
+  [PRODUCTS.proxy.page]: [
+    "Residential IPs across 195+ countries",
+    "Per-byte category labels in audit log",
+    "Session stickiness up to 30 minutes",
+    "Geo-targeted at country and city level",
+    "SOCKS5 + HTTP CONNECT",
+  ],
+};
 
 const VOLUME = [
   { spend: "$0 - $500", discount: "List price", includes: "Standard support, audit log" },
@@ -91,16 +35,8 @@ const VOLUME = [
 
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
-    q: "Is there a free tier?",
-    a: "Every new account gets $5 in credit. No card required to start; we ask for one when you exceed it.",
-  },
-  {
     q: "Do I need to KYC?",
     a: "Fiat payments through Stripe trigger Stripe's standard AML at high volume. On-chain USDC over $10K / month triggers Sumsub. $GRID-only customers face per-wallet limits.",
-  },
-  {
-    q: "What happens if a provider drops mid-job?",
-    a: "Jobs are restartable; the gateway re-dispatches to another provider within seconds. You're only charged for completed seconds.",
   },
   {
     q: "How does the $GRID 20% discount work?",
@@ -113,12 +49,12 @@ export default function PricingPage() {
     <MarketingShell>
       <PageHero
         eyebrow="Pricing"
-        title="Pay per byte or minute."
+        title="Pay per byte."
         subtitle={
           <>
-            No annual contracts. No SDR calls. The same per-unit price applies
-            to a $5 spend and a $5,000 spend, with volume discounts kicking in
-            on the way up. Pay with USD, USDC, or $GRID.
+            No annual contracts. No SDR calls. The list price applies from the
+            first byte, with volume discounts on the way up. Pay with USD, USDC,
+            or $GRID.
           </>
         }
       />
@@ -126,8 +62,8 @@ export default function PricingPage() {
       <section id="tiers" className="border-b border-border">
         <div className="mx-auto max-w-6xl px-6 py-16">
           <div className="grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-2 lg:grid-cols-4">
-            {TIERS.map((t) => (
-              <TierCard key={t.id} tier={t} />
+            {ALL_PRODUCTS.map((p) => (
+              <Card key={p.page} product={p} />
             ))}
           </div>
           <p className="mt-6 text-xs text-muted-foreground">
@@ -196,43 +132,38 @@ export default function PricingPage() {
   );
 }
 
-function TierCard({ tier }: { tier: PricingTier }) {
+function Card({ product }: { product: Product }) {
+  const onSale = product.state === "available";
+  const features = FEATURES[product.page];
   return (
-    <div
-      className={`flex flex-col gap-4 bg-background p-8 ${tier.highlight ? "ring-1 ring-inset ring-primary" : ""}`}
-    >
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-          {tier.name}
-        </span>
-        {tier.highlight ? (
-          <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
-            Differentiator
-          </span>
-        ) : null}
-      </div>
-      <div className="flex items-baseline gap-2">
-        <span className="text-3xl font-semibold tracking-tight text-foreground">
-          {tier.price ?? "Not yet"}
-        </span>
-        <span className="text-sm text-muted-foreground">{tier.unit}</span>
-      </div>
-      <p className="text-sm leading-relaxed text-muted-foreground">
-        {tier.description}
+    <div className="flex flex-col gap-4 bg-background p-8">
+      <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+        {product.name}
+      </h2>
+      <p className="text-2xl font-semibold tracking-tight text-foreground first-letter:uppercase">
+        {onSale ? product.price : product.state}
       </p>
-      <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
-        {tier.features?.map((f) => (
-          <li key={f} className="flex items-start gap-2">
-            <span aria-hidden className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-foreground/40" />
-            <span>{f}</span>
-          </li>
-        ))}
-      </ul>
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        {product.summary}
+        {product.state === "in preparation"
+          ? ` The planned price is ${product.plannedPrice}.`
+          : null}
+      </p>
+      {features ? (
+        <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
+          {features.map((f) => (
+            <li key={f} className="flex items-start gap-2">
+              <span aria-hidden className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-foreground/40" />
+              <span>{f}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <Link
-        href={tier.ctaHref}
+        href={onSale ? "/customer" : product.page}
         className="mt-auto inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:border-foreground/40 hover:bg-muted"
       >
-        {tier.ctaLabel}
+        {onSale ? "Get an API key" : `${product.name}: our plan`}
       </Link>
     </div>
   );

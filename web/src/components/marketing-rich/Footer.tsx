@@ -1,13 +1,11 @@
 import Link from "next/link";
+import { ALL_PRODUCTS, label } from "@/content/products";
 
 const cols = [
   {
     title: "Products",
     links: [
-      { href: "/proxy", label: "Bandwidth proxy" },
-      { href: "/compute", label: "Docker compute" },
-      { href: "/gpu", label: "GPU inference" },
-      { href: "/ios-build", label: "iOS build CI" },
+      ...ALL_PRODUCTS.map((p) => ({ href: p.page, label: label(p) })),
       { href: "/vpn", label: "Consumer VPN" },
     ],
   },
