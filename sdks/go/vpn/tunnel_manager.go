@@ -109,7 +109,10 @@ func (m *RealTunnelManager) PublicKey(ctx context.Context, ifName string) (strin
 	return rd.publicKey, nil
 }
 
-// AddPeer installs a WireGuard peer on the named interface via UAPI.
+// AddPeer installs a WireGuard peer on the named interface via UAPI. A peer
+// that is already there is set up anew, starting with a handshake: a provider
+// we come back to may have restarted, and drops packets of the old session
+// without an answer.
 func (m *RealTunnelManager) AddPeer(ctx context.Context, ifName string, peer WireGuardPeer) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -117,12 +120,15 @@ func (m *RealTunnelManager) AddPeer(ctx context.Context, ifName string, peer Wir
 	if !exists {
 		return fmt.Errorf("interface %s not found", ifName)
 	}
+	uapi := buildPeerUAPI(peer)
+	if _, known := rd.peers[peer.PublicKey]; known {
+		uapi = fmt.Sprintf("public_key=%s\nremove=true\n", base64ToHex(peer.PublicKey)) + uapi
+	}
 	rd.peers[peer.PublicKey] = &realPeer{
 		publicKey:  peer.PublicKey,
 		endpoint:   peer.Endpoint,
 		allowedIPs: peer.AllowedIPs,
 	}
-	uapi := buildPeerUAPI(peer)
 	if err := rd.dev.IpcSet(uapi); err != nil {
 		return fmt.Errorf("ipc set peer: %w", err)
 	}
