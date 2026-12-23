@@ -93,13 +93,9 @@ Installed on provider devices. One binary, OS-conditional behavior:
 | `linux/arm64` | bandwidth · docker (limited image availability) |
 | `windows/amd64` | bandwidth · docker (Docker Desktop / WSL2 backend) |
 
-Provider controls (via local CLI or web UI on `localhost:7777`):
-
-- Enable / disable individual workload types
-- Set bandwidth and compute caps
-- Block destinations (regex) and categories
-- Choose payout currency
-- View real-time + historical activity
+Provider controls today: stop or remove the program on the machine, and view
+real-time + historical activity on the website. Planned: workload types, caps,
+blocked destinations and categories, and other payout currencies than $GRID.
 
 Daemon establishes a single long-lived gRPC stream to the coordinator.
 Heartbeats every 15 s. Auto-reconnect with exponential backoff. WireGuard

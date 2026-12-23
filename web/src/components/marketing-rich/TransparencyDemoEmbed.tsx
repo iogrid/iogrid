@@ -78,26 +78,6 @@ export function TransparencyDemoEmbed() {
           </li>
         ))}
       </ul>
-      <div className="mt-4 flex flex-wrap gap-2 text-xs">
-        <button
-          type="button"
-          className="rounded border border-neutral-200 bg-white px-3 py-1.5 font-medium text-neutral-700 hover:border-primary-500"
-        >
-          Block category
-        </button>
-        <button
-          type="button"
-          className="rounded border border-neutral-200 bg-white px-3 py-1.5 font-medium text-neutral-700 hover:border-primary-500"
-        >
-          Block customer
-        </button>
-        <button
-          type="button"
-          className="rounded border border-neutral-200 bg-white px-3 py-1.5 font-medium text-neutral-700 hover:border-primary-500"
-        >
-          Block destination
-        </button>
-      </div>
     </div>
   );
 }

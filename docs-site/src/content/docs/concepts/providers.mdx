@@ -13,9 +13,9 @@ provider, and for people who want to understand how the supply side works.
 
 ## The four payout tiers
 
-When a provider installs iogrid, they pick how they want to be paid. They can
-switch tiers any time. Tier choice affects future earnings only — never
-retroactive.
+Today all earnings are paid in $GRID (tier 3). The other three tiers are planned:
+a provider will then pick one and can switch at any time, for future earnings
+only.
 
 ### Tier 1 — Cash
 
@@ -101,8 +101,9 @@ set:
 - ❌ CSAM hash matches — blocked unconditionally
 - ❌ SMTP / IRC / Tor exit ports — blocked at the protocol level
 
-Providers can also blocklist individual destinations (regex) and revoke
-category opt-ins instantly.
+Providers will also be able to blocklist individual destinations (regex) and to
+revoke category opt-ins. The website saves these choices today, but the machines
+do not receive them yet.
 
 ## Daemon lifecycle
 
@@ -120,14 +121,13 @@ category opt-ins instantly.
     15-second heartbeats. Long-lived gRPC stream. Daemon dials out — never
     accepts inbound public connections.
   </Card>
-  <Card title="Drain" icon="seti:powershell">
-    Provider clicks **Drain** or runs `iogridctl drain`. Coordinator stops
-    routing new workloads; in-flight workloads finish.
+  <Card title="Stop" icon="seti:powershell">
+    `iogridd stop`. The machine passes on nothing until the program starts
+    again, with the machine at the latest.
   </Card>
   <Card title="Uninstall" icon="error">
-    `iogridctl uninstall`. Cleans up all installed files, certificates,
-    cgroups, WireGuard interfaces. Audit log preserved on coordinator for
-    90 days.
+    `iogridd uninstall`. Removes the service, the identity and the settings.
+    Audit log preserved on coordinator for 90 days.
   </Card>
 </CardGrid>
 

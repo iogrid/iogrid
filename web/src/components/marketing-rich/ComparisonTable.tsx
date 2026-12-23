@@ -14,11 +14,11 @@ const headers = [
 
 const rows: Array<{
   player: string;
-  cells: Array<"yes" | "no" | "partial" | string>;
+  cells: Array<keyof typeof cellBadge>;
 }> = [
   {
     player: "iogrid",
-    cells: ["yes", "yes", "yes", "yes", "yes", "yes", "yes"],
+    cells: ["yes", "planned", "planned", "yes", "yes", "yes", "planned"],
   },
   {
     player: "Bright Data",
@@ -53,6 +53,7 @@ const rows: Array<{
 const cellBadge = {
   yes: { label: "Yes", classes: "bg-accent-700 text-white" },
   no: { label: "—", classes: "bg-neutral-200 text-neutral-700" },
+  planned: { label: "Planned", classes: "bg-warning-500 text-neutral-900" },
   partial: { label: "Partial", classes: "bg-warning-500 text-neutral-900" },
 };
 
@@ -64,8 +65,8 @@ export function ComparisonTable() {
           The only horizontally integrated mesh
         </h2>
         <p className="mt-4 text-lead">
-          Every incumbent occupies one quadrant. iogrid covers all of them, plus
-          the iOS-build wedge no one else has touched.
+          Every incumbent occupies one quadrant. iogrid is built to cover all
+          of them, plus the iOS-build wedge no one else has touched.
         </p>
       </div>
       <div className="mt-12 overflow-x-auto rounded-xl border border-neutral-200 bg-white">

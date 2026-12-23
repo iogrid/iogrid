@@ -16,10 +16,11 @@ You'll need a few prerequisites:
 - A free iogrid account ([signup at iogrid.org](https://iogrid.org/signup)), to which your device and your share of every job belong
 
 <Aside type="caution" title="What you're agreeing to">
-  By becoming a provider you're sharing **idle** bandwidth and compute with
-  paying customers. You can cap how much (default 50 GB/month) and stop the
-  program at any time. We show you every byte. See [Transparency](/concepts/transparency/)
-  for the full picture.
+  By becoming a provider you're sharing bandwidth and compute with paying
+  customers as long as the program runs, also while you use the machine. There
+  is no limit on the amount yet. You can stop the program at any time. We show
+  you every byte. See [Transparency](/concepts/transparency/) for the full
+  picture.
 </Aside>
 
 ## 1. Add your machine
@@ -75,11 +76,13 @@ You see, in real time:
 - Bytes by category, by customer (aggregated), by hour
 - Pre-flight blocks: anything iogrid refused to route through you
 
-<Aside type="tip" title="Limits">
-  Default: work only after 5 minutes without anybody at the machine, at most
-  50 GB a month, and a pause while 30% of the processor or 25% of the memory is
-  in use. The limits are in the program's `config.toml` on the machine; the
-  website cannot change them yet.
+<Aside type="tip" title="Stop or remove it">
+  `iogridd stop` stops the program until the machine starts again,
+  `iogridd uninstall` removes its service, identity and settings. On Windows, in
+  PowerShell as administrator: `sc.exe stop iogridd` and
+  `& "$env:ProgramFiles\iogrid\iogridd.exe" uninstall`. Limits on hours or
+  amount and blocked destinations can be saved on the website, but the machines
+  do not receive them yet.
 </Aside>
 
 ## 4. Earn

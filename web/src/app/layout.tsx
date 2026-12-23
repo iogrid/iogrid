@@ -91,7 +91,7 @@ const structuredData = {
       operatingSystem: "macOS, Windows, Linux",
       url: "https://iogrid.org/install",
       description:
-        "Provider program: share the idle bandwidth of a Mac, Linux or Windows machine and earn $GRID.",
+        "Provider program: share the bandwidth of a Mac, Linux or Windows machine and earn $GRID.",
       offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
       publisher: { "@id": "https://iogrid.org/#organization" },
     },

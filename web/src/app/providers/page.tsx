@@ -5,16 +5,16 @@ import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "For providers — earn $GRID with an idle machine",
+  title: "For providers — earn $GRID with your machine",
   description:
-    "One command on a Mac, Linux or Windows machine. It shares bandwidth while nobody uses it and earns $GRID. Per-byte transparency.",
+    "One command on a Mac, Linux or Windows machine. It shares bandwidth and earns $GRID. Per-byte transparency.",
 };
 
 const STEPS = [
   {
     n: "1",
     title: "Run one command",
-    body: "Sign in, copy the command, run it on the machine: macOS and Linux on Intel and ARM, Windows on x64. The program works only when nobody has used the machine for 5 minutes, and passes on at most 50 GB a month.",
+    body: "Sign in, copy the command, run it on the machine: macOS and Linux on Intel and ARM, Windows on x64. The program passes on customer traffic as long as it runs, also while you use the machine.",
   },
   {
     n: "2",
@@ -58,14 +58,14 @@ const HARDWARE = [
   },
   {
     title: "Homelab / always-on box",
-    body: "An always-on Linux box shares bandwidth around the clock, up to the monthly limit you set. Docker and GPU work are planned.",
+    body: "An always-on Linux box shares bandwidth around the clock. Docker and GPU work are planned.",
   },
 ];
 
 const CONTROLS = [
   {
-    title: "Limits on the machine",
-    body: "Idle time, GB per month, processor and memory limits are in the program's config.toml on your machine, and the program checks them before it takes work.",
+    title: "On or off",
+    body: "Stop the program and the machine passes on nothing. Limits on hours, amount or use of the processor are not applied to customer traffic yet.",
   },
   {
     title: "Every connection listed",
@@ -84,7 +84,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "Will this slow my computer down?",
-    a: "By default the daemon runs in idle-only mode (5-minute threshold), and it pauses while 30% of the processor or 25% of the memory is in use by any program. If you do notice an impact, tighten the limits in the program's config.toml.",
+    a: "It can: customer traffic takes a part of your internet connection, also while you use the machine, and the program has no limit for it yet. If you notice it, stop the program: iogridd stop on macOS and Linux, sc.exe stop iogridd in PowerShell as administrator on Windows. It starts again with the machine; iogridd uninstall removes it.",
   },
   {
     q: "What about my electricity bill?",
@@ -105,8 +105,8 @@ export default function ProvidersPage() {
     <MarketingShell>
       <PageHero
         eyebrow="Providers"
-        title="Earn from idle hardware."
-        subtitle="One command on a Mac, Linux or Windows machine. It shares bandwidth while nobody uses it and earns $GRID. Per-byte transparency."
+        title="Earn from hardware you own."
+        subtitle="One command on a Mac, Linux or Windows machine. It shares bandwidth and earns $GRID. Per-byte transparency."
       />
 
       <section className="border-b border-border">
@@ -134,15 +134,14 @@ export default function ProvidersPage() {
             What it is
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
-            iogrid pays you for idle bandwidth or Xcode hours on hardware you
+            iogrid pays you for bandwidth or Xcode hours on hardware you
             already own. The program is a single binary, audited per byte. You
             see exactly what your IP is doing, and you can stop the program at
             any time.
           </p>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground">
-            Power asymmetry favours the supplier. Providers can kick customers
-            off their hardware; customers cannot kick providers out of the
-            network.
+            Power asymmetry favours the supplier. Providers can leave at any
+            moment; customers cannot kick providers out of the network.
           </p>
         </div>
       </section>

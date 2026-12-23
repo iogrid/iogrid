@@ -11,10 +11,8 @@ export const metadata: Metadata = {
 
 /**
  * Customer pricing — folded from marketing/app/pricing/page.tsx into
- * web/'s design system during EPIC #422 Phase 3. The marketing
- * PricingTable component was custom-built for marketing's tokens;
- * here we render the tiers inline as a 4-column grid matching the
- * apex landing's Pillars rhythm.
+ * web/'s design system during EPIC #422 Phase 3. The tiers are a
+ * 4-column grid matching the apex landing's Pillars rhythm.
  */
 const FEATURES: Record<string, string[]> = {
   [PRODUCTS.proxy.page]: [

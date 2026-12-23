@@ -199,7 +199,7 @@ export function ProvideOverview() {
         />
       </div>
 
-      <BandwidthProgressBar
+      <BandwidthThisMonth
         usedBytes={usage?.bandwidthUsedBytesThisMonth ?? "0"}
       />
 
@@ -323,31 +323,11 @@ function stateHint(s: string): string {
   return "Will resume automatically when conditions clear";
 }
 
-function BandwidthProgressBar({ usedBytes }: { usedBytes: string }) {
-  const used = Number(usedBytes);
-  const cap = 50 * 1024 ** 3; // default 50 GB until real cap is fetched
-  const pct = Math.min(100, (used / cap) * 100);
+function BandwidthThisMonth({ usedBytes }: { usedBytes: string }) {
   return (
-    <div className="rounded-md border border-border bg-card p-4 dark:border-border">
-      <div className="flex items-baseline justify-between">
-        <p className="text-sm font-medium">Bandwidth this month</p>
-        <p className="text-xs text-muted-foreground">
-          {formatBytes(used)} / {formatBytes(cap)}
-        </p>
-      </div>
-      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted dark:bg-muted">
-        <div
-          className={cn(
-            "h-full transition-all",
-            pct < 70 ? "bg-success" : pct < 90 ? "bg-warning" : "bg-destructive",
-          )}
-          style={{ width: `${pct}%` }}
-          aria-valuenow={Math.round(pct)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          role="progressbar"
-        />
-      </div>
+    <div className="flex items-baseline justify-between rounded-md border border-border bg-card p-4 dark:border-border">
+      <p className="text-sm font-medium">Bandwidth this month</p>
+      <p className="text-sm">{formatBytes(Number(usedBytes))}</p>
     </div>
   );
 }

@@ -20,7 +20,7 @@ export default function LandingPage() {
         }
         subtitle={
           <>
-            Share idle bandwidth or a few hours of Mac time. See exactly what
+            Share your bandwidth or a few hours of Mac time. See exactly what
             your hardware is doing in real time. Get paid in $GRID.
           </>
         }
@@ -67,10 +67,10 @@ export default function LandingPage() {
               </h2>
               <p className="mt-4 text-lg text-primary-100">
                 Every byte that transits your IP is labeled, in real time, in
-                your provider dashboard. Block a category, a customer, or a
-                destination with one click. The same audit log is published to
-                the coordinator for cryptographic proof — what we tell you
-                is what we tell our customers.
+                your provider dashboard. You can stop at any time; blocking a
+                single category, customer or destination is planned. The same
+                audit log is published to the coordinator for cryptographic
+                proof — what we tell you is what we tell our customers.
               </p>
               <p className="mt-4 text-sm text-primary-200">
                 We exist because Hola sold its users&rsquo; bandwidth without

@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { Button } from "@/components/ui/button";
 import {
   categoryLabel,
   eventKindGlyph,
@@ -16,10 +15,6 @@ import type { AuditEvent } from "@/lib/types";
 /**
  * AuditEventCard — one row of the live transparency feed.
  *
- * Three one-click controls (block category / customer / destination) sit
- * on the right. The handlers are passed in so the parent screen can wire
- * them up to mutations against /api/v1/provide/schedule.
- *
  * Event-kind discrimination (issue #319): the body of the card is
  * rendered by a switch on the canonical proto kind name — not a single
  * fallback line. Customer-bearing kinds (WORKLOAD_*, ABUSE_FLAGGED,
@@ -32,9 +27,6 @@ export interface AuditEventCardProps {
   event: AuditEvent;
   /** Re-render trigger so relative timestamps tick. */
   nowMs?: number;
-  onBlockCategory?: (category: string) => void;
-  onBlockCustomer?: (name: string) => void;
-  onBlockDestination?: (host: string) => void;
 }
 
 /** The set of kinds whose semantic subject is a customer workload. */
@@ -46,13 +38,7 @@ const CUSTOMER_KINDS: ReadonlySet<string> = new Set([
   "EVENT_KIND_EARNINGS_CREDITED",
 ]);
 
-export function AuditEventCard({
-  event,
-  nowMs,
-  onBlockCategory,
-  onBlockCustomer,
-  onBlockDestination,
-}: AuditEventCardProps) {
+export function AuditEventCard({ event, nowMs }: AuditEventCardProps) {
   // gateway-bff emits proto enums as numeric tags via encoding/json, so
   // normalise to the canonical SCREAMING_SNAKE_CASE name once and branch
   // on the result. See #314.
@@ -97,46 +83,13 @@ export function AuditEventCard({
         </div>
         <AuditEventBody event={event} kindName={kindName} />
       </div>
-      <div className="flex flex-shrink-0 flex-col gap-1.5">
-        {isCustomerKind && event.category && onBlockCategory ? (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => onBlockCategory(event.category)}
-            aria-label={`Block category ${event.category}`}
-          >
-            Block category
-          </Button>
-        ) : null}
-        {isCustomerKind && event.customerDisplayName && onBlockCustomer ? (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => onBlockCustomer(event.customerDisplayName)}
-            aria-label={`Block customer ${event.customerDisplayName}`}
-          >
-            Block customer
-          </Button>
-        ) : null}
-        {isCustomerKind && event.destinationSummary && onBlockDestination ? (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => onBlockDestination(event.destinationSummary)}
-            aria-label={`Block destination ${event.destinationSummary}`}
-          >
-            Block destination
-          </Button>
-        ) : null}
-      </div>
     </article>
   );
 }
 
 /**
  * AuditEventBody renders the per-kind body of the card. Kept separate
- * so the parent card's chrome (icon, label, timestamp pill, action
- * column) can stay declarative while the body branches on event kind.
+ * so the parent card's chrome (icon, label, timestamp pill) can stay declarative while the body branches on event kind.
  */
 function AuditEventBody({
   event,

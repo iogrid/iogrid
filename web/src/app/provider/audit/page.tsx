@@ -9,15 +9,15 @@ export const metadata = {
 /**
  * /provider/audit — the killer feature. Renders the live SSE feed of
  * what the provider's machine is doing right now (which categories,
- * customers, destinations, bytes). Every row exposes three one-click
- * block controls.
+ * customers, destinations, bytes). It has no block buttons: machines do not
+ * receive such a choice yet.
  */
 export default function ProvideAuditPage() {
   return (
     <PortalShell
       badge="Provider"
       title="Transparency feed"
-      subtitle="Every workload your machine is handling, in real time. Block any row in one click — the change ships to the daemon within seconds."
+      subtitle="Every workload your machine is handling, in real time. You cannot block a customer, a category or a destination yet; to refuse all of them, stop the program on the machine."
       nav={PROVIDER_NAV}
       activeHref="/provider/audit"
     >

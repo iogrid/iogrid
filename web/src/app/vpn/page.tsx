@@ -85,7 +85,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "What is the difference vs Hola VPN?",
-    a: "Hola also runs on residential providers, but providers never see what is routed through them and they cannot block specific customers or categories. iogrid providers see a live audit log of every category running through their connection and can revoke access per-category, per-customer, per-destination with one click. We are the ethical Hola: same architecture, consensual.",
+    a: "Hola also runs on residential providers, but providers never see what is routed through them. iogrid providers see a live audit log of every category running through their connection and can stop at any time; blocking a single category, customer or destination is planned. We are the ethical Hola: same architecture, consensual.",
   },
   {
     q: "Do you keep logs?",
@@ -149,7 +149,7 @@ export default function VpnPage() {
             Unlike datacenter VPNs (NordVPN, ProtonVPN), the exit is a real
             residential IP — services that flag VPN ranges do not flag this.
             Unlike Hola, every provider on the network opted in, sees a
-            category-level audit of what they relay, and can revoke at any
+            category-level audit of what they relay, and can stop at any
             time. There is no hidden mining of your DNS to keep the lights on.
           </p>
         </div>
