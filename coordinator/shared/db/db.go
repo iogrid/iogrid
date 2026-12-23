@@ -7,14 +7,20 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 )
 
 // Config holds the parameters needed to connect to Postgres.
@@ -41,8 +47,9 @@ func NewPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 
 	pgxCfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, fmt.Errorf("parse db url: %w", err)
+		return nil, addressError(url, err)
 	}
+	pgxCfg.BeforeConnect = currentPassword(url)
 	if cfg.MaxConns > 0 {
 		pgxCfg.MaxConns = cfg.MaxConns
 	} else {
@@ -63,6 +70,41 @@ func NewPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("create pool: %w", err)
 	}
 	return pool, nil
+}
+
+// OpenSQL is NewPool for code that needs a database/sql handle.
+func OpenSQL(databaseURL string) (*sql.DB, error) {
+	cfg, err := pgx.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, addressError(databaseURL, err)
+	}
+	return stdlib.OpenDB(*cfg, stdlib.OptionBeforeConnect(currentPassword(databaseURL))), nil
+}
+
+// currentPassword returns the hook that gives a new connection the password
+// that the mounted file holds now. An address that was set as a plain variable
+// keeps the password in it.
+func currentPassword(databaseURL string) func(context.Context, *pgx.ConnConfig) error {
+	return func(_ context.Context, cc *pgx.ConnConfig) error {
+		password, ok, err := settings.DatabasePassword(databaseURL)
+		if ok && err == nil {
+			cc.Password = password
+		}
+		return err
+	}
+}
+
+// addressError replaces the driver's error for an address it cannot parse. The
+// driver repeats the address and blanks out the password, but an unescaped
+// character such as "/" makes it take a part of the password for the port.
+func addressError(databaseURL string, err error) error {
+	if _, bad := url.Parse(databaseURL); bad != nil && strings.Contains(databaseURL, "://") {
+		return errors.New("the database address is not a valid URL (is the password percent-encoded?)")
+	}
+	if reason := errors.Unwrap(err); reason != nil {
+		return fmt.Errorf("the database address cannot be used: %w", reason)
+	}
+	return errors.New("the database address cannot be used")
 }
 
 // PingProbe returns a ReadinessProbe-compatible function that pings the
@@ -88,9 +130,9 @@ func MigrateUp(ctx context.Context, databaseURL, migrationsDir string) error {
 	if databaseURL == "" {
 		return fmt.Errorf("no database url configured")
 	}
-	sqlDB, err := sql.Open("pgx", databaseURL)
+	sqlDB, err := OpenSQL(databaseURL)
 	if err != nil {
-		return fmt.Errorf("sql.Open: %w", err)
+		return err
 	}
 	defer sqlDB.Close()
 
@@ -122,9 +164,9 @@ func MigrateUpFS(ctx context.Context, databaseURL string, fsys fs.FS, dir string
 	if databaseURL == "" {
 		return fmt.Errorf("no database url configured")
 	}
-	sqlDB, err := sql.Open("pgx", databaseURL)
+	sqlDB, err := OpenSQL(databaseURL)
 	if err != nil {
-		return fmt.Errorf("sql.Open: %w", err)
+		return err
 	}
 	defer sqlDB.Close()
 
@@ -139,7 +181,3 @@ func MigrateUpFS(ctx context.Context, databaseURL string, fsys fs.FS, dir string
 	}
 	return nil
 }
-
-// Ensure pgx stdlib is linked so database/sql can find the "pgx" driver
-// when goose opens its sql.DB.
-var _ = stdlib.GetDefaultDriver

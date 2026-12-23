@@ -40,7 +40,7 @@ type RedisLimiter struct {
 func NewRedis(url string, prefix string) (*RedisLimiter, error) {
 	opts, err := redis.ParseURL(url)
 	if err != nil {
-		return nil, fmt.Errorf("parse redis url: %w", err)
+		return nil, errors.New("REDIS_URL is not a valid address") // err would quote it
 	}
 	return &RedisLimiter{Client: redis.NewClient(opts), Prefix: prefix}, nil
 }

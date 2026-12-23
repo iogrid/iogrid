@@ -35,6 +35,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
 // StreamName is the JetStream stream containing metering events.
@@ -117,7 +118,7 @@ func NewConsumer(ctx context.Context, url string, st *store.Store, logger *slog.
 	if logger == nil {
 		logger = slog.Default()
 	}
-	nc, err := nats.Connect(url)
+	nc, err := natsconn.Connect(url)
 	if err != nil {
 		return nil, fmt.Errorf("nats connect: %w", err)
 	}

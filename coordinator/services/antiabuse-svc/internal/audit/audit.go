@@ -18,6 +18,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
 // StreamName is the JetStream stream we publish to.
@@ -74,7 +76,7 @@ func New(ctx context.Context, opts Options) (*Emitter, error) {
 		logger.Info("audit emitter using slog fallback (NATS_URL unset)")
 		return e, nil
 	}
-	nc, err := nats.Connect(opts.NATSURL,
+	nc, err := natsconn.Connect(opts.NATSURL,
 		nats.Name("iogrid-antiabuse-svc"),
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(2*time.Second),

@@ -26,6 +26,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -36,6 +37,7 @@ const (
 
 func main() {
 	logger := log.Setup(serviceName)
+	settings.LoadOrExit(logger)
 	logger.Info("starting workloads-svc",
 		slog.String("version", serviceVersion),
 	)

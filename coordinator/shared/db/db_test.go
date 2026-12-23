@@ -41,6 +41,30 @@ func TestMigrateUpFS_RejectsBadDSN(t *testing.T) {
 	}
 }
 
+// The driver's own message for the first address has "pa" and "ss%zz" in it, for
+// the others the whole address without the password.
+func TestAddressErrorHasNoPassword(t *testing.T) {
+	for addr, want := range map[string]string{
+		"postgres://user:s3cr3t/s3cr3t%zz@localhost:5432/db":                     "not a valid URL",
+		"postgres://user:s3cr3t@localhost:5432/db?sslmode=verify-everything":     "sslmode is invalid",
+		"postgres://user:s3cr3t@localhost/db?sslmode=require&sslrootcert=/gone":  "unable to read CA file",
+		`host=localhost password='it\'s s3cr3t' user=u dbname=db sslmode=surely`: "sslmode is invalid",
+	} {
+		_, poolErr := NewPool(context.Background(), Config{URL: addr})
+		_, sqlErr := OpenSQL(addr)
+		for name, err := range map[string]error{
+			"NewPool": poolErr, "OpenSQL": sqlErr,
+			"MigrateUpFS": MigrateUpFS(context.Background(), addr, fstest.MapFS{}, "."),
+		} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: %v, want %q", name, err, want)
+			} else if strings.Contains(err.Error(), "s3cr3t") {
+				t.Errorf("%s has the password in its message", name)
+			}
+		}
+	}
+}
+
 func TestMigrateUp_RejectsEmptyURL(t *testing.T) {
 	// The original dir-based helper must keep working too — it's still
 	// exported for any caller that ships migrations as a real directory.

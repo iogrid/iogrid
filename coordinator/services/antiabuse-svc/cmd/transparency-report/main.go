@@ -36,6 +36,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/transparency"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 )
 
 const serviceName = "antiabuse-svc-transparency-report"
@@ -49,6 +50,7 @@ func (e *errMissingConfig) Error() string { return e.msg }
 
 func main() {
 	logger := log.Setup(serviceName)
+	settings.LoadOrExit(logger)
 	if err := run(logger); err != nil {
 		if _, ok := err.(*errMissingConfig); ok {
 			logger.Error("transparency report misconfigured", slog.String("error", err.Error()))
@@ -68,10 +70,13 @@ func run(logger *slog.Logger) error {
 		quarterFlag = flag.Int("quarter", envInt("REPORT_QUARTER", int(defaultQ)), "quarter to report on (1..4)")
 		bucket      = flag.String("bucket", os.Getenv("S3_BUCKET"), "destination S3 bucket")
 		bffURL      = flag.String("bff-url", os.Getenv("IOGRID_GATEWAY_BFF_URL"), "gateway-bff base URL for /api/v1/transparency/publish (env: IOGRID_GATEWAY_BFF_URL)")
-		bffToken    = flag.String("bff-token", os.Getenv("IOGRID_SERVICE_TOKEN"), "bearer token for the BFF publish endpoint (env: IOGRID_SERVICE_TOKEN)")
+		bffToken    = flag.String("bff-token", "", "bearer token for the BFF publish endpoint (env: IOGRID_SERVICE_TOKEN)")
 		dryRun      = flag.Bool("dry-run", envBool("DRY_RUN", false), "print the report to stdout instead of publishing")
 	)
 	flag.Parse()
+	if *bffToken == "" { // not the default of the flag: -h prints defaults
+		*bffToken = os.Getenv("IOGRID_SERVICE_TOKEN")
+	}
 
 	// Fail-fast on missing required config when we will actually publish.
 	// Without this, an operator who sets a pre-#416 spelling (GATEWAY_BFF_URL /

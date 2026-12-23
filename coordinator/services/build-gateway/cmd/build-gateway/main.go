@@ -56,7 +56,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
@@ -71,10 +70,13 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/webhook"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 
+	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -85,6 +87,7 @@ const (
 
 func main() {
 	logger := log.Setup(serviceName)
+	settings.LoadOrExit(logger)
 	logger.Info("starting build-gateway",
 		slog.String("version", serviceVersion),
 	)
@@ -255,7 +258,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) builds.Store {
 			slog.String("impact", "builds are LOST on pod restart; set DATABASE_URL for prod"))
 		return store.NewInMemory(nil)
 	}
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := db.NewPool(ctx, db.Config{URL: dsn})
 	if err != nil {
 		logger.Error("postgres pool create failed", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -323,7 +326,7 @@ func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 			slog.String("impact", "finished builds never write a usage_event → /provide earnings stay 0 for builds; set NATS_URL for prod"))
 		return metering.NewInMemory()
 	}
-	nc, err := nats.Connect(natsURL,
+	nc, err := natsconn.Connect(natsURL,
 		nats.Name("build-gateway-metering"),
 		nats.MaxReconnects(-1),
 		nats.RetryOnFailedConnect(true),
@@ -338,7 +341,7 @@ func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 		return &metering.NATSEmitter{Pub: failedPublisher{err: err}}
 	}
 	logger.Info("build metering → NATS enabled",
-		slog.String("nats_url", natsURL),
+		slog.String("nats_url", nc.ConnectedUrlRedacted()), // natsURL may carry a password; empty while NATS is away
 		slog.Bool("connected", nc.IsConnected()),
 		slog.String("subject", metering.Subject))
 	return &metering.NATSEmitter{Pub: &natsMeteringPublisher{nc: nc}}

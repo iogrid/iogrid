@@ -43,6 +43,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
 // AuditStream is the JetStream stream name proxy-gateway publishes to.
@@ -154,7 +155,7 @@ func Start(ctx context.Context, b *Bridge, opts Options) (Cleanup, error) {
 		return noop, nil
 	}
 
-	nc, err := nats.Connect(opts.NATSURL,
+	nc, err := natsconn.Connect(opts.NATSURL,
 		nats.Name("iogrid-providers-svc-abuse-bridge"),
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(2*time.Second),
