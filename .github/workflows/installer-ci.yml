@@ -67,6 +67,9 @@ jobs:
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
             installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh
 
+      - name: The protection of the home network from iOS builds is set up
+        run: installer/test/vm-tools.sh
+
       - name: PowerShell parses, and is plain ASCII
         shell: pwsh
         run: |

@@ -47,7 +47,12 @@ Good to know:
   launchd until the person logs in.
 - **Building iOS apps for others:** `auto` and `tart` use Tart virtual machines;
   `native` builds straight on the Mac, without isolation, and is never chosen by
-  itself ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)).
+  itself ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)). With `tart` the
+  installer gets Tart and Softnet with Homebrew. Softnet keeps a build away from the
+  Mac and the home network and gets administrator rights for that. After an update of
+  Softnet by Homebrew, run the install command again. `iogridd status` says whether
+  the Mac builds, and if not, why: too little space, nobody logged in on the screen,
+  or no protection of the network.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Docker** is not installed: container work is switched off in the program.
@@ -67,7 +72,7 @@ settings.
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; `vm-tools.sh`: what it sets up for iOS builds, with stand-ins |
 | `auto-update/` | a plan that does not work yet, see its README |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 

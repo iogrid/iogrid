@@ -15,8 +15,9 @@
 #   IOGRID_VERSION=0.1.4        this version instead of the newest one
 #   IOGRID_KEEP_AWAKE=1       * Mac: do not sleep while on mains power
 #   IOGRID_IOS_RUNNER=auto    * Mac: build iOS apps for others with Tart if it
-#                               is installed (auto), only with Tart (tart), or
-#                               straight on this Mac, without isolation (native)
+#                               is installed (auto), only with Tart, which gets
+#                               installed with Homebrew (tart), or straight on
+#                               this Mac, without isolation (native)
 #   IOGRID_VPN=1              * Linux: be a VPN exit. Installs a system service;
 #                               the machine needs a public address
 #   IOGRID_WAN_IFACE, IOGRID_PUBLIC_IP
@@ -50,6 +51,8 @@ UNIT=iogridd.service
 SYSTEM_UNIT=/etc/systemd/system/$UNIT
 SERVICE_USER=iogrid
 LABEL=org.iogrid.daemon
+# launchd gives a service a short PATH; Homebrew holds Tart.
+MAC_PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
 say() { printf '[iogrid] %s\n' "$*"; }
 warn() { printf '[iogrid] %s\n' "$*" >&2; }
@@ -233,10 +236,19 @@ check_machine() {
     fi
 
     command -v curl >/dev/null || die 1 "curl is missing. Install it and run this again."
+    # Before the password: Homebrew makes sudo forget it.
+    SOFTNET=
+    if wants_vms; then
+        has_vm_tools || get_vm_tools
+        if has_vm_tools; then SOFTNET=$(softnet_without_rights); fi
+    fi
     if [ -n "$SUDO" ]; then
         command -v sudo >/dev/null || die 1 "Writing $PROGRAM needs root. Run this as root."
         say "Your password may be needed to write $PROGRAM"
         sudo -v || die 1 "Nothing was installed. Over ssh, sudo needs a terminal: ssh -t"
+    elif [ -n "$SOFTNET" ] && [ "$(id -u)" != 0 ]; then
+        say "Your password may be needed to protect your home network from iOS builds"
+        sudo -v || SOFTNET=
     fi
 
     VPN=0
@@ -260,6 +272,67 @@ check_machine() {
         done
         [ -e /dev/net/tun ] || modprobe tun 2>/dev/null || true
         [ -e /dev/net/tun ] || die 1 "A VPN exit needs /dev/net/tun, and this machine does not have it."
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Virtual machines for iOS builds
+# ---------------------------------------------------------------------------
+
+# Builds of others run in a virtual machine (Tart) that reaches the internet, but
+# neither this Mac nor the home network (Softnet). Softnet needs administrator
+# rights for that. If something is missing, only the iOS builds stay off, and
+# 'iogridd status' says why. So nothing here ends the installation.
+
+wants_vms() {
+    [ "$OS-$ARCH" = darwin-arm64 ] || return 1
+    runner=${IOGRID_IOS_RUNNER:-}
+    if [ -z "$runner" ] && as_owner test -f "$STATE/config.toml"; then
+        runner=$(as_owner sed -n 's/^ios_runner = "\(.*\)"$/\1/p' "$STATE/config.toml")
+    fi
+    case "$runner" in
+        native) return 1 ;;
+        tart) return 0 ;;
+        *) [ -n "$(mac_program tart)" ] ;;
+    esac
+}
+
+# mac_program <name>: where the service will find it.
+mac_program() { (PATH=$MAC_PATH && command -v "$1") || true; }
+
+has_vm_tools() {
+    tart=$(mac_program tart)
+    softnet=$(mac_program softnet)
+    [ -n "$tart" ] && [ -n "$softnet" ] \
+        && as_owner "$tart" run --help 2>&1 | grep -q -e --net-softnet-block \
+        && as_owner "$softnet" --help 2>&1 | grep -q @host
+}
+
+get_vm_tools() {
+    brew=$(mac_program brew)
+    if [ -z "$brew" ]; then
+        warn "iOS builds need Tart, and Homebrew installs it. Get Homebrew from https://brew.sh and run this again."
+        return 0
+    fi
+    say "Installing Tart and Softnet for iOS builds with Homebrew"
+    as_owner env "PATH=$MAC_PATH" NONINTERACTIVE=1 "$brew" install openai/tools/softnet openai/tools/tart \
+        || warn "Homebrew could not install them (new versions of Softnet need macOS 26). iOS builds stay off."
+}
+
+# The file of Softnet, if it has no administrator rights yet. An update by
+# Homebrew takes them away again.
+softnet_without_rights() {
+    file=$(readlink -f "$(mac_program softnet)")
+    if [ ! -u "$file" ] || [ "$(stat -f %u "$file")" != 0 ]; then echo "$file"; fi
+}
+
+give_softnet_rights() {
+    [ -n "$SOFTNET" ] || return 0
+    say "Softnet gets administrator rights: it keeps iOS builds away from this Mac and your home network"
+    root=sudo
+    if [ "$(id -u)" = 0 ]; then root=; fi
+    if ! { $root chown root "$SOFTNET" && $root chmod u+s "$SOFTNET"; }; then
+        warn "That failed. iOS builds stay off."
     fi
 }
 
@@ -444,7 +517,8 @@ WantedBy=multi-user.target
 EOF
 }
 
-# launchd gives a service a short PATH; Homebrew holds Tart.
+# When it is stopped, the program first deletes the virtual machines of its
+# running builds; launchd would kill it after 20 seconds.
 launch_agent() {
     cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -460,13 +534,14 @@ launch_agent() {
   <key>EnvironmentVariables</key>
   <dict>
     <key>IOGRID_STATE_DIR</key><string>$STATE</string>
-    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PATH</key><string>$MAC_PATH</string>
   </dict>
   <key>WorkingDirectory</key><string>$PERSON_HOME</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key>
   <dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>30</integer>
+  <key>ExitTimeOut</key><integer>45</integer>
   <key>ProcessType</key><string>Background</string>
   <key>StandardOutPath</key><string>$LOG</string>
   <key>StandardErrorPath</key><string>$LOG</string>
@@ -529,7 +604,7 @@ launch_out() {
     pid=$(sed -n 's/^[[:space:]]*pid = \([0-9]*\)$/\1/p' "$WORK/job" | head -n 1)
     as_user "$PERSON" launchctl bootout "$DOMAIN/$1" 2>/dev/null || true
     i=0
-    while [ -n "$pid" ] && ps -p "$pid" >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
+    while [ -n "$pid" ] && ps -p "$pid" >/dev/null 2>&1 && [ "$i" -lt 50 ]; do
         i=$((i + 1))
         sleep 1
     done
@@ -784,6 +859,7 @@ main() {
     fetch
     pair
     configure
+    give_softnet_rights
 
     CHANGED=1
     stop_old
