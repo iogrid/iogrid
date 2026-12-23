@@ -34,7 +34,7 @@ service_token=only-for-this-test
 owner=00000000-0000-0000-0000-0000000e2e00
 
 work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true; sudo rm -rf "$work"' EXIT
 
 step() { printf '\n=== %s\n' "$*"; }
 fail() {
@@ -55,6 +55,14 @@ offer() { # <program file>: what the download server has from now on
     cp "$1" "$work/www/latest/$file"
     (cd "$work/www/latest" && { sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } >"$file.sha256")
 }
+# It pairs, but it does not come up.
+cat >"$work/broken" <<EOF
+#!/bin/sh
+case "\$1" in
+    version | pair | configure) exec "$iogridd" "\$@" ;;
+esac
+exit 1
+EOF
 offer "$iogridd"
 python3 -m http.server 18090 --bind 127.0.0.1 --directory "$work/www" >"$work/www.log" 2>&1 &
 LISTEN_ADDR=127.0.0.1:18080 IOGRID_SERVICE_TOKEN=$service_token "$providers_svc" >"$work/providers.log" 2>&1 &
@@ -80,14 +88,14 @@ hash_of() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -c1-64; 
 provider_id() { sed -n 's/^provider_id = "\(.*\)"/\1/p' "$state/config.toml"; }
 # No option and no variable: the command and the service must use the same folder.
 is_up() { "$program" status >"$work/status" 2>&1; }
-wait_up() {
+wait_up() { # <when> [state folder]
     for _ in $(seq 30); do
-        if is_up; then return 0; fi
+        if "$program" ${2:+--state-dir "$2"} status >"$work/status" 2>&1; then return 0; fi
         sleep 1
     done
     fail "$1: $(cat "$work/status")"
 }
-processes() { pgrep -x iogridd | tr '\n' ' ' | sed 's/ $//' || true; }
+processes() { pgrep -x 'iogridd(-(darwin|linux)-.*)?' | tr '\n' ' ' | sed 's/ $//' || true; }
 service_pid() {
     if [ "$os" = darwin ]; then
         launchctl print "$domain/$label" | sed -n 's/^[[:space:]]*pid = //p' | head -n 1
@@ -97,11 +105,21 @@ service_pid() {
 }
 stop_service() {
     if [ "$os" = darwin ]; then launchctl bootout "$domain/$label" || true; else systemctl --user stop iogridd; fi
+    nothing_runs
+}
+nothing_runs() {
     for _ in $(seq 20); do
         [ -n "$(processes)" ] || return 0
         sleep 1
     done
     fail "the program does not stop"
+}
+# As a person does it: the file of the release, in a folder of its own, with a
+# relative path and an open terminal.
+by_hand() { # <command...>
+    mkdir -p "$work/by hand"
+    cp "$iogridd" "$work/by hand/$file"
+    (cd "$work/by hand" && exec nohup "$@" </dev/null >"$work/hand.log" 2>&1) &
 }
 only_the_service() { same "$(processes)" "$(service_pid)" "$1: running programs"; }
 
@@ -115,7 +133,23 @@ if [ -e "$program" ] || [ -e "$state" ]; then fail "something was installed"; fi
 step "Wrong code: nothing is installed"
 install_with IOGRID_PAIR_CODE=0123456789abcdef
 same "$rc" 4 "exit code"
-if [ -e "$program" ] || [ -e "$state/key.pem" ]; then fail "something was installed"; fi
+if [ -e "$program" ] || [ -e "$state" ]; then fail "something was installed"; fi
+
+step "The first installation fails after the pairing: only the identity stays"
+offer "$work/broken"
+install_with "IOGRID_PAIR_CODE=$(code)"
+same "$rc" 3 "exit code"
+if [ -e "$program" ] || [ -n "$(processes)" ]; then fail "something was installed"; fi
+[ -s "$state/key.pem" ] || fail "the code is used up, and the identity is gone"
+grep -q "again without the code" "$work/out" || fail "it does not say how to go on"
+offer "$iogridd"
+install_with
+same "$rc" 0 "exit code of the second try"
+is_up || fail "status: $(cat "$work/status")"
+"$program" uninstall
+nothing_runs
+[ ! -e "$state" ] || fail "$state is still there"
+sudo rm "$program"
 
 step "First installation"
 token=$(code)
@@ -170,8 +204,6 @@ same "$(service_pid)" "$pid" "process of the service"
 is_up || fail "status: $(cat "$work/status")"
 
 step "New program does not come up: the old one is back"
-# shellcheck disable=SC2016 # it is the text of a script
-printf '#!/bin/sh\n[ "$1" = version ] && echo broken && exit 0\nexit 1\n' >"$work/broken"
 offer "$work/broken"
 install_with
 same "$rc" 3 "exit code"
@@ -179,16 +211,100 @@ wait_up "after going back"
 same "$(hash_of "$program")" "$(hash_of "$work/second")" "installed program"
 same "$(provider_id)" "$id" "provider id"
 only_the_service "after going back"
+
+step "Ctrl-C twice, and nobody reads the output any more: the old one is back"
+set -m # a process group of its own, as in a terminal
+curl -fsSL "$downloads/install" \
+    | ${sudo[@]+"${sudo[@]}"} env "IOGRID_RELEASE_URL=$downloads" sh 2>&1 | tee "$work/out" >/dev/null &
+group=$(jobs -p %%)
+set +m
+for _ in $(seq 60); do
+    if [ "$(hash_of "$program")" = "$(hash_of "$work/broken")" ]; then break; fi
+    sleep 0.5
+done
+same "$(hash_of "$program")" "$(hash_of "$work/broken")" "program before Ctrl-C"
+sudo kill -INT -- "-$group"
+sleep 0.5
+sudo kill -INT -- "-$group" 2>/dev/null || true
+# Without Ctrl-C it would wait 40 seconds for the new program before it goes back.
+for _ in $(seq 30); do
+    if ! sudo kill -0 -- "-$group" 2>/dev/null; then break; fi
+    sleep 1
+done
+if sudo kill -0 -- "-$group" 2>/dev/null; then fail "Ctrl-C does not stop it"; fi
+wait_up "after Ctrl-C"
+same "$(hash_of "$program")" "$(hash_of "$work/second")" "installed program"
+only_the_service "after Ctrl-C"
+
+step "Started by hand, and the new program does not come up: it runs again as before"
+stop_service
+by_hand env IOGRID_REGION=test-region "./$file" run
+wait_up "started by hand"
+install_with
+same "$rc" 3 "exit code"
+wait_up "after going back"
+pid=$(processes)
+case "$(ps -ww -o args= -p "$pid")" in
+    *"$file run") ;;
+    *) fail "this runs now: $(ps -ww -o args= -p "$pid")" ;;
+esac
+if [ "$os" = linux ]; then
+    tr '\0' '\n' <"/proc/$pid/environ" | grep -qx IOGRID_REGION=test-region || fail "its variables are gone"
+fi
 offer "$iogridd"
 
 step "A program that somebody started by hand is replaced"
-stop_service
-nohup "$program" run >"$work/hand.log" 2>&1 &
-wait_up "started by hand"
 install_with
 same "$rc" 0 "exit code"
 is_up || fail "status: $(cat "$work/status")"
 only_the_service "after a start by hand"
+
+step "Started by hand by root with another state folder: the machine stays the same"
+stop_service
+mkdir "$work/root"
+mv "$state" "$work/root/.iogrid"
+by_hand sudo env "HOME=$work/root" "./$file" run
+wait_up "started by hand" "$work/root/.iogrid"
+offer "$work/broken"
+install_with "IOGRID_PAIR_CODE=$(code)"
+same "$rc" 3 "exit code"
+[ ! -e "$state" ] || fail "$state is still there"
+wait_up "after going back" "$work/root/.iogrid"
+same "$(hash_of "$work/root/.iogrid/key.pem")" "$key" "key"
+offer "$iogridd"
+install_with "IOGRID_PAIR_CODE=$(code)"
+same "$rc" 0 "exit code"
+is_up || fail "status: $(cat "$work/status")"
+only_the_service "after a start by root"
+same "$(provider_id)" "$id" "provider id"
+same "$(hash_of "$state/key.pem")" "$key" "key"
+
+step "A VPN exit that somebody started by hand is not changed without a question"
+stop_service
+by_hand "./$file" --vpn-svc http://127.0.0.1:9 run
+wait_up "VPN exit started by hand"
+pid=$(processes)
+install_with
+same "$rc" 1 "exit code"
+grep -q IOGRID_VPN=1 "$work/out" || fail "it does not ask what the machine is"
+same "$(processes)" "$pid" "running programs"
+install_with IOGRID_VPN=0
+same "$rc" 0 "exit code with IOGRID_VPN=0"
+only_the_service "after the VPN exit"
+
+step "Another program on the port: nothing is changed"
+stop_service
+cp "$iogridd" "$work/my-provider"
+"$work/my-provider" run >"$work/hand.log" 2>&1 &
+pid=$!
+wait_up "under another name"
+install_with
+same "$rc" 1 "exit code"
+grep -q "Process $pid" "$work/out" || fail "it does not name the process"
+kill "$pid"
+wait "$pid" || true
+install_with
+same "$rc" 0 "exit code"
 
 if [ "$os" = darwin ]; then
     step "The service of an older installer is replaced"
@@ -208,6 +324,16 @@ fi
 if [ "$os" = linux ] && [ "$(sudo id -u)" != 0 ]; then
     step "SKIPPED, needs root: the VPN exit"
 elif [ "$os" = linux ]; then
+    step "The VPN exit does not come up: the machine is the provider that it was"
+    offer "$work/broken"
+    install_with IOGRID_VPN=1
+    same "$rc" 3 "exit code"
+    if sudo test -e /var/lib/iogrid; then fail "/var/lib/iogrid is still there"; fi
+    if systemctl cat iogridd >/dev/null 2>&1; then fail "the system service is still there"; fi
+    wait_up "after going back"
+    only_the_service "after going back"
+    offer "$iogridd"
+
     step "The provider becomes a VPN exit and stays the same machine"
     install_with IOGRID_VPN=1
     same "$rc" 0 "exit code"

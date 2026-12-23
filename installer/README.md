@@ -17,18 +17,25 @@ The same command without the token updates a paired machine.
 
 ## What an installer does
 
-1. It looks at the machine. Without a token and without an identity it stops
-   here and says where to get the command.
+1. It looks at the machine and at every `iogridd` that runs on it, before the token
+   is used. It stops here, changes nothing and says what to do when there is neither a
+   token nor an identity, when a running program has another identity than the state
+   folder, when a VPN exit was started by hand and the command does not say whether it
+   stays one, and when another program holds the port.
 2. It downloads the program and its `.sha256`. A wrong or missing checksum stops it.
 3. `iogridd pair <token>`: the program makes its key, and only a certificate
    request leaves the machine. The identity goes into the state folder.
-4. It stops the old service, the services of older installers and a program that
-   the same person started by hand; then it puts the new program in place and
-   starts the service.
-5. It waits until `iogridd status` says that the program is up and paired. If that
-   does not happen, the old program and the old service come back.
+4. It stops the old service, the services of older installers and programs that were
+   started by hand; then it puts the new program in place and starts the service.
+5. It waits until `iogridd status` says that the program is up and paired, and the
+   service keeps the same process.
 
-An existing state folder is used as it is. The options (`IOGRID_KEEP_AWAKE`,
+If a step fails or somebody presses Ctrl-C, the old program, its service, its settings
+and what was started by hand come back. A token that was accepted cannot be used
+again: then the machine stays paired, and the same command without the token goes on.
+
+An existing state folder is used as it is; the identity of a program that was started by
+hand with another state folder is taken over. The options (`IOGRID_KEEP_AWAKE`,
 `IOGRID_IOS_RUNNER`, `IOGRID_VPN` and others) and the exit codes are explained at the
 top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
@@ -98,6 +105,6 @@ about an unknown publisher; the command from the website does not run into that.
 `installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS and `test/e2e.ps1` on Windows,
 with the program built in the same run, a local download server and the real
 providers-svc. It checks the first installation, a restart, an update, a wrong
-checksum, a program that does not come up, a program started by hand, the service of
-an older installer, a VPN exit and the removal. The scripts install and remove the
+checksum, a program that does not come up, Ctrl-C, programs started by hand, the service
+of an older installer, a VPN exit and the removal. The scripts install and remove the
 program for real: run them only on a machine that can be thrown away.
