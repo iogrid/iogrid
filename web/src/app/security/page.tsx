@@ -3,7 +3,7 @@ import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "Security — iogrid",
+  title: "Security",
   description:
     "Threat model, secrets handling, supply-chain attestation, runtime defense, and responsible-disclosure for the iogrid distributed mesh.",
 };

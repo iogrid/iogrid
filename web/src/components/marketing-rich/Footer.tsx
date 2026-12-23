@@ -81,10 +81,18 @@ export function Footer() {
 
         <div className="mt-12 flex flex-col items-start justify-between gap-4 border-t border-neutral-200 pt-6 md:flex-row md:items-center">
           <p className="text-sm text-neutral-600">
-            &copy; {new Date().getFullYear()} iogrid. The network is yours.
+            &copy; {new Date().getFullYear()} Manassa Technologies. The network
+            is yours.
           </p>
-          <p className="text-xs text-neutral-600">
-            Always-on transparency. No hidden routing. No surprises.
+          <p className="text-sm text-neutral-600">
+            ioGrid is a product of{" "}
+            <a
+              href="https://manassa.om"
+              rel="noopener"
+              className="font-medium underline underline-offset-4 hover:text-primary-600"
+            >
+              Manassa
+            </a>
           </p>
         </div>
       </div>

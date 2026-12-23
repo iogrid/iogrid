@@ -18,7 +18,7 @@ import { MarketingShell } from "@/components/marketing/marketing-shell";
  * active because /vpn redirects here and the daemon is the VPN client.
  */
 export const metadata = {
-  title: "Install iogrid",
+  title: { absolute: "Install iogrid — Mac, Windows and Linux" },
   description:
     "Grandma-proof installers for Mac, Windows, and Linux. Plus curl-pipe-sh for developers.",
 };

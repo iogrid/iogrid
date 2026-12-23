@@ -91,6 +91,10 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: web
+            # The control plane is scaled to 0: app entry points lead to /beta
+            # (web/src/middleware.ts). Drop when the backends are back.
+            - name: IOGRID_PRIVATE_BETA
+              value: "true"
           envFrom:
             - configMapRef:
                 name: web-config

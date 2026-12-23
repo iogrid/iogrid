@@ -131,5 +131,9 @@ per service (intra-mesh + ingress only).
    (on `main`) `latest` tags, then the matching `infra/k8s/base/<svc>`
    manifest is rewritten with the fresh digest.
 
+`.github/workflows/coordinator-integration.yml` runs every test behind the
+`integration` build tag against a real Postgres (`scripts/go-integration.sh`).
+New ones are found automatically, and a skipped one fails the job.
+
 A separate `.github/workflows/k8s-validate.yml` provides the off-prod
 runtime-validation gate (it must be green in CI).

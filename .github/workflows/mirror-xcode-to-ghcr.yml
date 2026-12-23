@@ -1,4 +1,4 @@
-# Mirror the GitHub macOS runner's latest-stable Xcode into our ghcr as an
+# Mirror the Xcode that builds our TestFlight releases into our ghcr as an
 # OCI artifact, so a provider Mac (which can't fit the ~80 GB cirruslabs
 # full image, and has no Apple-ID to run `xcodes`) can pull Xcode into a
 # base Tart VM and bake an iOS-build image (#700, base-up path #734).
@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       xcode_version:
-        description: 'Exact Xcode version to select (blank = latest-stable on the runner)'
+        description: 'Exact Xcode version to select (26.3 = what mobile-ios-ci.yml builds with)'
         required: false
-        default: ''
+        default: '26.3'
 
 permissions:
   contents: read
@@ -22,16 +22,16 @@ permissions:
 
 jobs:
   mirror:
-    runs-on: macos-latest
+    # Same runner image and Xcode as both jobs of mobile-ios-ci.yml (see RUNNER
+    # PIN there), so the mirrored Xcode EXACTLY matches the one the real
+    # TestFlight build uses. Change them together. Never take the
+    # image's *default* xcode-select: it is a different version.
+    runs-on: macos-26
     steps:
-      # Use the SAME selector mobile-ios-ci.yml uses (latest-stable) so the
-      # mirrored Xcode EXACTLY matches what the real TestFlight build uses
-      # (Xcode 26.3 as of 2026-06). The runner's *default* xcode-select is an
-      # older pinned 16.4 — taking that produced the wrong major version.
-      - name: Select Xcode (latest-stable, matching production CI)
+      - name: Select Xcode (26.3 by default, matching mobile-ios-ci)
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: ${{ inputs.xcode_version != '' && inputs.xcode_version || 'latest-stable' }}
+          xcode-version: ${{ inputs.xcode_version || '26.3' }}
 
       - name: Resolve selected Xcode
         run: |

@@ -7,7 +7,8 @@
 # Usage:
 #   make up        — boot the kind cluster + install lightweight infra
 #   make seed      — apply the test overlay (services + secrets + DBs)
-#   make smoke     — run all smoke flows under e2e/smoke/, JUnit -> e2e/out/
+#   make smoke     — run the smoke flows under e2e/smoke/, JUnit -> e2e/out/
+#                    (exits non-zero when a flow fails)
 #   make full      — up + seed + smoke + down
 #   make down      — destroy the kind cluster
 #   make logs      — dump pod logs from iogrid namespace
@@ -31,10 +32,10 @@ KIND_VERSION ?= v0.24.0
 KUBECTL_VERSION ?= v1.31.0
 HELM_VERSION ?= v3.16.2
 
-# Whether to build local images (slow, ~5 min) or use the published scaffold
-# tags from ghcr.io. CI sets BUILD_LOCAL=0 by default; flip to 1 when
-# iterating locally on a service.
-BUILD_LOCAL ?= 0
+# 1 (default): build the service images from this checkout.
+# 0: use published images; then IMAGE_TAG must name an existing tag.
+export BUILD_LOCAL ?= 1
+export IMAGE_TAG
 
 .PHONY: help up down seed smoke full logs port-forward kill-port-forwards \
         check-tools build-local-images load-images wait-ready clean
@@ -43,7 +44,7 @@ help:
 	@echo "iogrid e2e harness — targets:"
 	@echo "  make up        Boot kind + namespaces + infra (postgres/nats/mailhog)"
 	@echo "  make seed      Apply service manifests + test secrets"
-	@echo "  make smoke     Run all smoke flows in e2e/smoke/"
+	@echo "  make smoke     Run the smoke flows in e2e/smoke/ (fails when one fails)"
 	@echo "  make full      up + seed + smoke (default e2e pipeline)"
 	@echo "  make down      Tear down the kind cluster"
 	@echo "  make logs      Tail logs from every iogrid pod"

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
 
 export const metadata: Metadata = {
-  title: "iogrid mobile — privacy policy",
+  title: { absolute: "iogrid mobile — privacy policy" },
   description:
     "iogrid mobile (iOS) privacy policy. Required for App Store Connect submission.",
 };
