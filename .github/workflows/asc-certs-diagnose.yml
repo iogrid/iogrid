@@ -36,14 +36,14 @@ jobs:
                   # Apple's own words; they hold no secret.
                   print(f'::error::HTTP {e.code} from Apple: ' + ' '.join(e.read().decode(errors='replace').split())[:900])
                   raise SystemExit(1)
-          r=api('/v1/certificates?limit=200&fields[certificates]=certificateType,displayName,serialNumber,expirationDate,name')
+          r=api('/v1/certificates?limit=200&fields[certificates]=certificateType,expirationDate')
           print(f'=== {len(r["data"])} certificates on the team ===')
           dist=0
-          for c in r['data']:
+          for c in r['data']:  # no display names: this log is public and they name people
               a=c['attributes']
               t=a.get('certificateType','')
               if 'DISTRIBUTION' in t or 'DIST' in t: dist+=1
-              print(f"  {t:<28} exp={a.get('expirationDate','')[:10]} serial={a.get('serialNumber','')} name={a.get('displayName','')}")
+              print(f"  {t:<28} exp={a.get('expirationDate','')[:10]} id={c['id']}")
           print(f'\nDistribution-type certs present: {dist}')
           print('NOTE: the ASC API only returns NON-revoked certs (revoked ones are removed).')
           print('So if the build-revoked serial 56394624642717538190425886816675181187 is NOT listed,')
