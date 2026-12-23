@@ -10,7 +10,8 @@
 #   4. Customer polls GetWorkload until it is terminal.
 #
 # What we exercise here (no gateway-bff in front, no provider connected):
-#   - SubmitWorkload accepts a Docker workload and returns its id
+#   - SubmitWorkload refuses a container, which no provider can run (#864)
+#   - SubmitWorkload accepts a bandwidth workload and returns its id
 #   - GetWorkload reads the same workload back from Postgres
 #   - its status is what "no provider connected" must give
 #   - without the service token, nobody can list or cancel a workload
@@ -39,16 +40,19 @@ for method in ListWorkloads CancelWorkload; do
   assert_eq "$code" 401 "$method without the service token"
 done
 
+code=$(curl -s -o /tmp/wl-docker.json -w '%{http_code}' \
+  -X POST "http://127.0.0.1:18081/iogrid.workloads.v1.WorkloadSubmissionService/SubmitWorkload" \
+  -H "$SERVICE_AUTH" -H 'Content-Type: application/json' \
+  --data '{"workload":{"type":"WORKLOAD_TYPE_DOCKER","docker":{"image":"docker.io/library/alpine:3.20"}}}')
+assert_eq "$code" 400 "a container is refused"
+
 rpc SubmitWorkload '{
   "workload": {
     "workspace_id": {"value": "00000000-0000-0000-0000-000000000001"},
-    "type": "WORKLOAD_TYPE_DOCKER",
-    "docker": {
-      "image": "docker.io/library/alpine:3.20",
-      "command": ["echo", "hello-e2e"],
-      "timeout": "30s",
-      "min_cpu_cores": 1,
-      "min_memory_mib": "64"
+    "type": "WORKLOAD_TYPE_BANDWIDTH",
+    "bandwidth": {
+      "target_url": "https://example.com/feed",
+      "category": "e_commerce"
     }
   }
 }' /tmp/wl-submit.json
@@ -57,7 +61,7 @@ WL_ID=$(jq -r '.workload.id.value // empty' /tmp/wl-submit.json)
 
 rpc GetWorkload "{\"id\":{\"value\":\"$WL_ID\"}}" /tmp/wl-get.json
 assert_eq "$(jq -r '.workload.id.value' /tmp/wl-get.json)" "$WL_ID" "id read back"
-assert_eq "$(jq -r '.workload.docker.image' /tmp/wl-get.json)" "docker.io/library/alpine:3.20" "image read back"
+assert_eq "$(jq -r '.workload.bandwidth.targetUrl' /tmp/wl-get.json)" "https://example.com/feed" "target read back"
 
 STATUS=$(jq -r '.workload.status // empty' /tmp/wl-get.json)
 case "$STATUS" in

@@ -67,7 +67,7 @@ const LOCKUP = [
 const USE_CASES = [
   {
     title: "Provider work-token",
-    body: "Earn $GRID by sharing bandwidth, CPU, GPU, or Mac minutes. Lockup-tier multiplier rewards long-term providers and protects the float from day-1 dumps.",
+    body: "Earn $GRID by sharing bandwidth. Lockup-tier multiplier rewards long-term providers and protects the float from day-1 dumps.",
   },
   {
     title: "Customer pay-with-discount",
@@ -139,8 +139,8 @@ export default function TokenPage() {
             $GRID is the native unit of account for iogrid: a Solana SPL token
             with a fixed 1 billion supply, halving emission every 2 years, and
             a 2%-of-revenue buyback-burn. Providers earn $GRID by contributing
-            bandwidth, compute, GPU, or Mac minutes; customers earn a 20%
-            discount by paying invoices in $GRID directly.
+            bandwidth; customers earn a 20% discount by paying invoices in
+            $GRID directly.
           </p>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground">
             The token is designed to be deflationary on three vectors at once:

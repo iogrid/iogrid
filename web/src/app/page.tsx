@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PRODUCTS, label } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { Hero } from "@/components/marketing-rich/Hero";
 import { FeatureGrid } from "@/components/marketing-rich/FeatureGrid";
@@ -38,7 +39,7 @@ export default function LandingPage() {
         features={[
           {
             title: "Bandwidth proxy",
-            body: "Residential proxy with live per-byte category labels. 30% cheaper than incumbents.",
+            body: "Residential proxy with live per-byte category labels.",
           },
           {
             title: "Docker compute",
@@ -49,8 +50,8 @@ export default function LandingPage() {
             body: "Consumer GPUs (4090, 5090, Apple Silicon MLX) for batch inference + fine-tuning.",
           },
           {
-            title: "iOS build CI",
-            body: "Pay-per-minute Mac CI. Half the price of GitHub Actions Mac. No 24-hour leases.",
+            title: label(PRODUCTS.iosBuild),
+            body: PRODUCTS.iosBuild.summary,
           },
         ]}
         columns={4}
@@ -114,7 +115,7 @@ export default function LandingPage() {
             </p>
             <ul className="mt-6 grid gap-4 text-sm text-neutral-700 md:grid-cols-3">
               <li className="rounded-lg bg-neutral-50 p-4">
-                <strong className="block text-neutral-900">~$0.30 / GB</strong>
+                <strong className="block text-neutral-900">{PRODUCTS.proxy.price}</strong>
                 vs. Proxycurl&rsquo;s $0.49 / call — roughly 10× cheaper at
                 vCard&rsquo;s expected volume.
               </li>
@@ -171,12 +172,11 @@ export default function LandingPage() {
       <section className="container-page py-16">
         <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-8 text-center md:p-12">
           <h2 className="h-section text-neutral-900">
-            Buying services? Start with $5.
+            Buying services? Start with the proxy.
           </h2>
           <p className="mx-auto mt-4 max-w-2xl text-lead">
-            No annual contract. No SDR call. Pay per byte, per minute, or per
-            hour. Bring USD, USDC, or $GRID. Audit log included on every
-            invoice.
+            No annual contract. No SDR call. Pay per byte. Bring USD, USDC, or
+            $GRID. Audit log included on every invoice.
           </p>
           <Link href="/pricing" className="btn-primary mt-8">
             See pricing

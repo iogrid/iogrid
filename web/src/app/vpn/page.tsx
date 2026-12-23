@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -80,7 +81,7 @@ const USE_CASES = [
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
     q: "How is this free? What is the catch?",
-    a: "iogrid VPN runs on the same residential mesh that enterprise customers pay $0.30–0.60 / GB to use for proxy traffic. The B2B revenue subsidises the consumer VPN. You are not the product — there is no logging or reselling of your traffic. The free tier exists to onboard providers and consumers into the same network; the bandwidth cap covers our marginal cost.",
+    a: `iogrid VPN runs on the same residential mesh that enterprise customers pay ${PRODUCTS.proxy.price} to use for proxy traffic. The B2B revenue subsidises the consumer VPN. You are not the product — there is no logging or reselling of your traffic. The free tier exists to onboard providers and consumers into the same network; the bandwidth cap covers our marginal cost.`,
   },
   {
     q: "What is the difference vs Hola VPN?",

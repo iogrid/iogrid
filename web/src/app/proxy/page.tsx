@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "Residential proxy — $0.30–$0.60 / GB with per-byte audit",
-  description:
-    "SOCKS5 + HTTP CONNECT proxy on opted-in residential IPs. Geo-targeted, session-sticky, with cryptographic audit. 10–30× cheaper than Bright Data.",
+  title: `Residential proxy — ${PRODUCTS.proxy.price} with per-byte audit`,
+  description: PRODUCTS.proxy.summary,
 };
 
 const STEPS = [
@@ -28,7 +28,7 @@ const STEPS = [
 ];
 
 const PRICING = [
-  { col: "Per GB", value: "$0.30 – $0.60" },
+  { col: "Price", value: PRODUCTS.proxy.price },
   { col: "Geo-targeting (country)", value: "Included" },
   { col: "Geo-targeting (city)", value: "Included" },
   { col: "Session stickiness", value: "Up to 30 minutes" },
@@ -104,7 +104,7 @@ export default function ProxyPage() {
       <PageHero
         eyebrow="Proxy"
         title="Residential IP proxy with full transparency."
-        subtitle="SOCKS5-over-TLS and HTTP CONNECT to providers who consented to bandwidth-share. Per-byte audit log, per-customer billing, per-provider opt-out, 10–30× cheaper than incumbents."
+        subtitle="SOCKS5-over-TLS and HTTP CONNECT to providers who consented to bandwidth-share. Per-byte audit log, per-customer billing, per-provider opt-out."
       />
 
       <section className="border-b border-border">

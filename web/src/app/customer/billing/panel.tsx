@@ -268,7 +268,7 @@ export function BillingPanel() {
         <h2 className="text-sm font-medium">Top up $GRID</h2>
         <p className="mt-1 text-xs text-muted-foreground">
           iogrid is prepaid — add $GRID to your bound wallet to keep
-          consuming bandwidth and compute. Per-byte consumption draws this
+          consuming bandwidth. Per-byte consumption draws this
           balance down{owed > 0 ? "; your next top-up first clears the grace overage above" : ""}.
         </p>
         <Button className="mt-3" onClick={onTopUp} data-testid="billing-topup">

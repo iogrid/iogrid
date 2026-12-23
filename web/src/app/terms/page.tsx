@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 // runs on. Source content seeded from legal/{provider,customer}-tos.md
 // + the abuse policy from antiabuse-svc operational docs.
 
-const LAST_UPDATED = "2026-05-23";
+const LAST_UPDATED = "2026-12-24";
 
 const PROVIDER_TOS = [
   {
@@ -21,7 +21,7 @@ const PROVIDER_TOS = [
   },
   {
     h: "P2. What you're providing",
-    body: "Idle CPU/GPU cycles + bandwidth measured in bytes, optionally with a daily cap. Default cap: 50 GB / month / device. You can change it from /provide/schedule at any time. We never bill you; you bill us.",
+    body: "Bandwidth measured in bytes, optionally with a daily cap. Default cap: 50 GB / month / device. You can change it from /provide/schedule at any time. Idle computing time as well: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, which are in preparation. These terms apply to such work from its first job on, trials included. We never bill you; you bill us.",
   },
   {
     h: "P3. What you're paid",
@@ -40,15 +40,15 @@ const PROVIDER_TOS = [
 const CUSTOMER_TOS = [
   {
     h: "C1. Acceptable use",
-    body: "Buy bandwidth, compute, GPU, iOS-build time. NOT for: NCMEC-flagged content, financial fraud, credential stuffing against accounts you don't own, copyright infringement at scale, DDoS, malware C2, weapons-of-mass-destruction research, election interference, CSAM. Per-byte audit applies — we WILL serve subpoenas attesting to your specific traffic.",
+    body: "Buy residential proxy bandwidth. NOT for: NCMEC-flagged content, financial fraud, credential stuffing against accounts you don't own, copyright infringement at scale, DDoS, malware C2, weapons-of-mass-destruction research, election interference, CSAM. Per-byte audit applies — we WILL serve subpoenas attesting to your specific traffic.",
   },
   {
     h: "C2. Billing",
-    body: "Per-byte / per-second / per-minute meter. Stripe (USD/EUR/GBP/JPY/AUD/CAD/SGD) or $GRID. First $5 free. Net-30 invoicing available for enterprises ≥$5k/month commit. Tax handled per jurisdiction; you supply VAT/GST/sales-tax IDs on /account/billing.",
+    body: "Per-byte meter. Stripe (USD/EUR/GBP/JPY/AUD/CAD/SGD) or $GRID. Net-30 invoicing available for enterprises ≥$5k/month commit. Tax handled per jurisdiction; you supply VAT/GST/sales-tax IDs on /account/billing.",
   },
   {
     h: "C3. SLA",
-    body: "Bandwidth: 99.5% monthly availability for residential SOCKS5 endpoints. Compute: 99.9% job-accept rate. iOS-build: 99% workflow-finish rate within stated wall-time budget. Credit refunded for each minute we missed the SLA, automatically.",
+    body: "Bandwidth: 99.5% monthly availability for residential SOCKS5 endpoints. Credit refunded for each minute we missed the SLA, automatically.",
   },
   {
     h: "C4. Data",

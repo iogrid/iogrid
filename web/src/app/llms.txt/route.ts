@@ -1,25 +1,31 @@
-# iogrid
+import { ALL_PRODUCTS, PRODUCTS, label } from "@/content/products";
+
+export const dynamic = "force-static";
+
+const products = ALL_PRODUCTS.map(
+  (p) => `- [${label(p)}](https://iogrid.org${p.page}): ${p.summary}`,
+).join("\n");
+
+/** The summary of the site for AI assistants (llmstxt.org). */
+const TEXT = `# iogrid
 
 > iogrid (ioGrid) is a distributed compute and bandwidth mesh that turns idle home PCs and Macs into a shared, schedulable fleet. Customers buy residential proxy, Docker and GPU compute and iOS build CI; providers earn cash, a free VPN, $GRID or a charity donation. iogrid is a product of Manassa (https://manassa.om), an Omani technology company.
 
 - Company: iogrid is a product of Manassa (Manassa Technologies LLC, Muscat, Oman).
 - Status: private beta. The marketing site and pricing are public; customer and provider accounts open with the beta.
-- Pricing (USD, USDC or $GRID): residential proxy $0.30-0.60 per GB, Docker compute $0.018 per vCPU-hour, GPU inference $0.20 per GPU-hour, iOS build CI $0.04 per Xcode-minute.
+- Pricing (USD, USDC or $GRID): ${PRODUCTS.proxy.price} for the residential proxy.
 - Transparency: per-byte audit for customers and providers; quarterly transparency reports.
 - Source code: https://github.com/iogrid
 
 ## Products
 
-- [Residential proxy](https://iogrid.org/proxy): SOCKS5 and HTTP CONNECT on opted-in residential IPs, geo-targeted, session-sticky, with cryptographic audit.
-- [Docker compute](https://iogrid.org/compute): any OCI container on idle home PCs and Macs, gVisor-isolated, x86_64 and ARM64, per-second billing.
-- [GPU inference](https://iogrid.org/gpu): LLM, vision and audio inference on NVIDIA consumer cards and Apple Silicon (MLX), per-second billing, bring your own weights.
-- [iOS build CI](https://iogrid.org/ios-build): per-minute Mac CI on home Apple Silicon, ephemeral Tart VMs reset between jobs, about half the price of GitHub Actions.
+${products}
 - [VPN](https://iogrid.org/vpn): mesh VPN funded by enterprise customers, not user data. Free 2 GB a month, Plus $2.99, Pro $4.99; iOS, Android, Mac, Windows and Linux.
 - [$GRID token](https://iogrid.org/token): work token on Solana; 1B supply, halving every 2 years, 2% of revenue burned.
 
 ## Pages
 
-- [For customers](https://iogrid.org/customers): proxy by the byte, GPU by the second, iOS builds at half GitHub Actions pricing.
+- [For customers](https://iogrid.org/customers): what is on sale, what is in preparation, how to start.
 - [For providers](https://iogrid.org/providers): one install on a Mac or PC; choose the payout; block any category, customer or destination.
 - [Pricing](https://iogrid.org/pricing)
 - [Install](https://iogrid.org/install): installers for Mac, Windows and Linux, and a shell installer for developers.
@@ -30,3 +36,10 @@
 
 - [Manassa](https://manassa.om/llms.txt): the parent company and its other products.
 - [agenity](https://agenity.org/llms.txt): AI-agent collaboration mesh that uses iogrid for discovery.
+`;
+
+export function GET() {
+  return new Response(TEXT, {
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });
+}

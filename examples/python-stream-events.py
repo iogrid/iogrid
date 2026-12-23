@@ -23,13 +23,10 @@ async def main() -> None:
     async with IogridClient(api_key=api_key) as iogrid:
         w = await iogrid.create_workload(
             {
-                "type": "DOCKER",
-                "docker": {
-                    "image": "ghcr.io/example/job:latest",
-                    "command": ["./entrypoint.sh"],
-                    "timeoutSeconds": 600,
-                    "minCpuCores": 2,
-                    "minMemoryMib": 1024,
+                "type": "BANDWIDTH",
+                "bandwidth": {
+                    "targetUrl": "https://www.example.com/product/42",
+                    "category": "e_commerce",
                 },
                 "labels": {"example": "stream-events-py"},
             }

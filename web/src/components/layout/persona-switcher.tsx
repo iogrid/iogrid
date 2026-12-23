@@ -25,7 +25,7 @@ const PERSONAS: {
   blurb: string;
 }[] = [
   { id: "provider", href: "/provider", label: "Provider", icon: Cpu,         blurb: "Share idle hardware + bandwidth" },
-  { id: "customer", href: "/customer", label: "Customer", icon: Boxes,       blurb: "Buy compute, proxy, iOS-build" },
+  { id: "customer", href: "/customer", label: "Customer", icon: Boxes,       blurb: "Buy residential proxy" },
   { id: "vpn",      href: "/vpn",      label: "VPN",      icon: ShieldCheck, blurb: "Unmetered private routing" },
   { id: "account",  href: "/account",  label: "Account",  icon: UserCircle2, blurb: "Profile, billing, sign out" },
 ];
