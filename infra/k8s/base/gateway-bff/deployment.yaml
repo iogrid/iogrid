@@ -69,6 +69,15 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: gateway-bff
+            # Token for calls between coordinator services: providers-svc,
+            # workloads-svc and vpn-svc refuse callers without it. One value for
+            # all of them, so it comes from the one Secret. Without the Secret the pod does
+            # not start and the old one keeps running.
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
             # vpn-svc backend for /api/v1/customer/vpn/sessions proxy (#541).
             # Without this env the BFF returns an empty session list (200,
             # count=0) so the /customer/vpn page renders the empty state.

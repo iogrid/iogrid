@@ -102,8 +102,11 @@ spec:
   rules:
     - matches:
         - path:
-            type: PathPrefix
-            value: /
+            type: RegularExpression
+            value: "/v1/builds(/[^/]+(/logs|/artifacts/[^/]+)?)?"
+        - path:
+            type: Exact
+            value: /v1/xcode-versions
       backendRefs:
         - name: build-gateway
           port: 8080

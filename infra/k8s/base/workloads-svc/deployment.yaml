@@ -77,6 +77,19 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: workloads-svc
+            # Token for calls between coordinator services: this service refuses
+            # callers without it, and sends it itself. One value for all of them,
+            # so it comes from the one Secret. Without the Secret the pod does
+            # not start and the old one keeps running.
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
+            # Where the public keys of paired daemons are looked up. Without it no
+            # daemon can connect.
+            - name: PROVIDERS_SVC_URL
+              value: "http://providers-svc.iogrid.svc.cluster.local:8080"
             # Forwarder listener address — see internal/forwarder.
             # 9091 (not 9090) so it doesn't collide with the
             # Prometheus /metrics listener. Issue #267.

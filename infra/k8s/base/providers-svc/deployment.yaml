@@ -159,6 +159,15 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: providers-svc
+            # Token for calls between coordinator services: this service refuses
+            # callers without it, and sends it itself. One value for all of them,
+            # so it comes from the one Secret. Without the Secret the pod does
+            # not start and the old one keeps running.
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
             # #359: points providers-svc at the .mmdb the geoip-download
             # init container wrote. When the file is missing (init
             # container miss / private cluster blocked from db-ip.com)

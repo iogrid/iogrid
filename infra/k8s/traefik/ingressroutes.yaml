@@ -7,6 +7,11 @@
 # middlewares.yaml + the cert-manager TLS secrets (iogrid-tls / iogrid-org-tls
 # / iogrid-releases-tls).
 #
+# Each route to a service other than gateway-bff names exactly the methods that
+# callers outside the cluster need. Who may call them, and with which
+# credential, is in docs/operator/public-api.md; scripts/check-public-routes.py holds the
+# list against this file in CI. Do not add a bare service prefix here.
+#
 # NOTE: deliberately NOT yet wired into base/kustomization until the #637
 # off-prod routing reconciliation (wiring changes apply output; manifests must
 # not be applied to prod until off-prod-validated). The build currently ships
@@ -43,7 +48,8 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`api.iogrid.org`)
+    match: Host(`api.iogrid.org`) && !PathPrefix(`/metrics`)
+    priority: 10
     middlewares:
     - name: cors-app-iogrid
     services:
@@ -63,7 +69,8 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`api.iogrid.org`) && PathPrefix(`/v1/auth`)
+    # Sign-in by e-mailed link. The mail links to /v1/auth/magic-link/complete.
+    match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/auth/magic-link/(request|complete)$`)
     middlewares:
     - name: cors-app-iogrid
     priority: 100
@@ -77,6 +84,8 @@ spec:
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
+  # Used to publish all of /iogrid.identity.v1. Keep the object: applying this
+  # file does not delete a route that is only missing from it.
   name: api-iogrid-org-identity
   namespace: iogrid
 spec:
@@ -84,7 +93,7 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`api.iogrid.org`) && PathPrefix(`/iogrid.identity.v1`)
+    match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/auth/(refresh|sign-out)$`)
     middlewares:
     - name: cors-app-iogrid
     priority: 100
@@ -105,7 +114,7 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`api.iogrid.org`) && PathPrefix(`/iogrid.providers.v1`)
+    match: Host(`api.iogrid.org`) && Path(`/iogrid.providers.v1.SchedulingService/StreamHeartbeats`)
     middlewares:
     - name: cors-app-iogrid
     priority: 100
@@ -117,7 +126,7 @@ spec:
       scheme: h2c
       serversTransport: long-lived-bidi
   - kind: Rule
-    match: Host(`api.iogrid.org`) && PathPrefix(`/api/v1/providers`)
+    match: Host(`api.iogrid.org`) && PathRegexp(`^/api/v1/providers/(pair|[^/]+/capabilities)$`)
     middlewares:
     - name: cors-app-iogrid
     priority: 100
@@ -145,7 +154,12 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`api.iogrid.org`) && PathPrefix(`/v1/vpn`)
+    match: >-
+      Host(`api.iogrid.org`) && (
+      PathRegexp(`^/v1/vpn/regions(/[^/]+/providers)?$`)
+      || PathRegexp(`^/v1/vpn/sessions(/[^/]+(/(confirm|refresh|terminate|failover|heartbeat|bind-provider|bind-customer-wg-key))?)?$`)
+      || PathRegexp(`^/v1/vpn/customers/[^/]+/sessions(/terminate-all)?$`)
+      || PathRegexp(`^/v1/vpn/providers/[^/]+/(register|candidates|health|offline|assigned-sessions|bound-sessions)$`))
     middlewares:
     - name: cors-app-iogrid
     priority: 100
@@ -172,7 +186,7 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`api.iogrid.org`) && PathPrefix(`/iogrid.workloads.v1`)
+    match: Host(`api.iogrid.org`) && Path(`/iogrid.workloads.v1.WorkloadDispatchService/Dispatch`)
     middlewares:
     - name: cors-app-iogrid
     priority: 100
@@ -344,7 +358,9 @@ spec:
 # <api_key> or X-Iogrid-Api-Key), GET /v1/builds/{id}, GET .../logs (SSE),
 # GET .../artifacts/{name}. No CORS middleware: this is a server-to-server /
 # curl / SDK / CI surface (ping submits from its CI), not a browser origin —
-# the API key is the credential. Default h1 scheme is correct; build-gateway
+# the API key is the credential. The provider-side routes (/internal/v1/builds/*
+# and the artifact upload) are called by workloads-svc inside the cluster and
+# are not published. Default h1 scheme is correct; build-gateway
 # speaks REST/JSON, not gRPC h2c.
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
@@ -358,7 +374,7 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`build.iogrid.org`)
+    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/builds(/[^/]+(/logs|/artifacts/[^/]+)?)?$`) || Path(`/v1/xcode-versions`))
     priority: 100
     services:
     - name: build-gateway
