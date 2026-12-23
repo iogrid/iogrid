@@ -32,6 +32,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -268,6 +269,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		lastSeenAt           time.Time
 		isPrimary            bool
 		hostMacosVersion     int32
+		trustedAt            *time.Time
+		trustedBy            *uuid.UUID
+		trust                BuildTrust
 	)
 	if err := row.Scan(
 		&id, &owner, &displayName, &status,
@@ -279,8 +283,12 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&supportedTypes, &gpuEnabled, &iosBuild,
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion,
+		&trustedAt, &trustedBy, &trust.Key,
 	); err != nil {
 		return nil, err
+	}
+	if trustedAt != nil && trustedBy != nil {
+		trust.At, trust.By = *trustedAt, trustedBy.String()
 	}
 	p := &Provider{
 		ID:           id.String(),
@@ -291,6 +299,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		RegisteredAt: registeredAt,
 		LastSeenAt:   lastSeenAt,
 		IsPrimary:    isPrimary,
+		BuildTrust:   trust,
 		HostInfo: HostInfo{
 			Platform:        Platform(strPtr(platform)),
 			Architecture:    strPtr(arch),
@@ -332,7 +341,8 @@ const selectProviderCols = `
 	region_slug, region_name, country_code,
 	supported_types, gpu_enabled, ios_build_enabled,
 	public_key, registered_at, last_seen_at,
-	is_primary, host_macos_version`
+	is_primary, host_macos_version,
+	build_trusted_at, build_trusted_by, build_trusted_key`
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
 	id, err := parseUUID("id", idStr)
@@ -777,6 +787,17 @@ func (p *pgStore) UpdateSchedulingConfig(ctx context.Context, cfg *SchedulingCon
 // --- audit + earnings ------------------------------------------------------
 
 func (p *pgStore) AppendAuditEvent(ctx context.Context, e AuditEvent) error {
+	if err := insertAuditEvent(ctx, p.pool, &e); err != nil {
+		return err
+	}
+	p.publishAuditEvent(e)
+	return nil
+}
+
+// insertAuditEvent writes e, with the pool or inside a transaction.
+func insertAuditEvent(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}, e *AuditEvent) error {
 	if e.ID == "" {
 		e.ID = uuid.NewString()
 	}
@@ -795,7 +816,7 @@ func (p *pgStore) AppendAuditEvent(ctx context.Context, e AuditEvent) error {
 	if err != nil {
 		return fmt.Errorf("marshal metadata: %w", err)
 	}
-	_, err = p.pool.Exec(ctx, `
+	_, err = db.Exec(ctx, `
 		INSERT INTO audit_events (
 			id, provider_id, kind, occurred_at,
 			workload_type, category, customer_display_name, destination_summary,
@@ -812,8 +833,12 @@ func (p *pgStore) AppendAuditEvent(ctx context.Context, e AuditEvent) error {
 	if err != nil {
 		return fmt.Errorf("insert audit event: %w", err)
 	}
+	return nil
+}
 
-	// Best-effort fan-out to in-process subscribers (mirrors memStore).
+// publishAuditEvent is the best-effort fan-out to in-process subscribers (mirrors
+// memStore).
+func (p *pgStore) publishAuditEvent(e AuditEvent) {
 	p.subsMu.Lock()
 	subs := append([]chan AuditEvent(nil), p.subs[e.ProviderID]...)
 	p.subsMu.Unlock()
@@ -823,7 +848,6 @@ func (p *pgStore) AppendAuditEvent(ctx context.Context, e AuditEvent) error {
 		default:
 		}
 	}
-	return nil
 }
 
 func (p *pgStore) ListAuditEvents(ctx context.Context, providerID string, q AuditQuery) ([]AuditEvent, string, error) {

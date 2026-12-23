@@ -280,6 +280,10 @@ func Mount(deps Deps) func(chi.Router) {
 				// ownership-gated; ADMIN is the gate. Reuses
 				// billing-svc.GetEarningsSummary.
 				r.Get("/providers/{id}/earnings", api.GetAdminProviderEarnings)
+				// Whether a Mac may get builds with private code or secrets
+				// (ADR 0003). Only here: its owner cannot change it.
+				r.Get("/providers/{id}/build-trust", api.BuildTrust)
+				r.Put("/providers/{id}/build-trust", api.BuildTrust)
 			})
 
 			// /transparency ----------------------------------------------

@@ -106,6 +106,8 @@ type Provider struct {
 	// an owner is promoted to primary; subsequent pairings stay false
 	// until the owner promotes them via SetPrimaryProvider. See #325.
 	IsPrimary bool
+	// BuildTrust is changed by SetBuildTrust only.
+	BuildTrust BuildTrust
 }
 
 // SchedulingConfig is the persisted desired-state for a single provider.
@@ -180,6 +182,9 @@ type Store interface {
 	GetProvider(ctx context.Context, id string) (*Provider, error)
 	ListProviders(ctx context.Context, opts ListOptions) (providers []*Provider, nextToken string, err error)
 	DeactivateProvider(ctx context.Context, id, reason string) error
+	// SetBuildTrust gives or takes the mark that Provider.Trusted reads, and
+	// writes an audit entry with it. by is the administrator's user id.
+	SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string) (*Provider, error)
 	// UpdateLastSeen bumps providers.last_seen_at for one row. Called on
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
@@ -345,6 +350,7 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 		return ErrNotFound
 	}
 	copy := *p
+	copy.BuildTrust = m.providers[p.ID].BuildTrust
 	m.providers[p.ID] = &copy
 	return nil
 }
