@@ -177,6 +177,28 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 		f.polls("idle", a, id, false, true)
 	})
 
+	// Decided: a daemon restart must not cut off a phone that is still
+	// connected. Its session outlives the 24 h ExpiresAt, because nothing
+	// renews that; the restarted daemon has only the reconcile query to
+	// learn the peer from.
+	run("a bound session older than 24 h survives a daemon restart", func(f bindFixture) {
+		a := uuid.New()
+		id := f.session(a, custKey1, 48*time.Hour, -24*time.Hour)
+		// Bound while it was live. PersistSessionPeerConfig because the
+		// bind call itself rightly refuses an expired session.
+		f.must(f.st.PersistSessionPeerConfig(f.ctx, id, provKeyA, ""))
+		f.polls("restarted daemon", a, id, false, true)
+
+		bound, err := f.st.ListBoundSessions(f.ctx, a)
+		f.must(err)
+		if len(bound) != 1 || bound[0].CustomerWgPublicKey != custKey1 {
+			f.t.Errorf("restarted daemon gets %d rows, want the one peer key it lost", len(bound))
+		}
+		// Only ending the session takes the peer away.
+		f.must(f.st.TerminateSession(f.ctx, id, "client_disconnect"))
+		f.polls("restarted daemon, session ended", a, id, false, false)
+	})
+
 	run("terminated and expired sessions are never offered or rebound", func(f bindFixture) {
 		a, b := uuid.New(), uuid.New()
 		ended := f.session(a, custKey1, time.Minute, 24*time.Hour)
@@ -187,7 +209,10 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 		for name, id := range map[string]uuid.UUID{
 			"terminated": ended, "expired": expired, "expired within the bind window": expiredFresh,
 		} {
-			f.polls(name, a, id, false, false)
+			// The reconcile query keeps an expired one: it may be a phone
+			// that is still connected (see the 24 h case above).
+			recoverable := id != ended
+			f.polls(name, a, id, false, recoverable)
 			s, err := f.st.GetSession(f.ctx, id)
 			f.must(err)
 			if s.Live(time.Now()) {
@@ -203,7 +228,7 @@ func runBindContract(t *testing.T, newStore func(*testing.T) Store) {
 			if err := f.st.TriggerFailover(f.ctx, id, a, b); !errors.Is(err, ErrSessionNotLive) {
 				f.t.Errorf("%s: TriggerFailover: err = %v, want ErrSessionNotLive", name, err)
 			}
-			f.polls(name+" after bind and failover attempts", a, id, false, false)
+			f.polls(name+" after bind and failover attempts", a, id, false, recoverable)
 			f.polls(name+" at the other provider", b, id, false, false)
 		}
 	})

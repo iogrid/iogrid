@@ -695,18 +695,18 @@ func (p *Postgres) ListAssignedSessions(ctx context.Context, providerID uuid.UUI
 
 // ListBoundSessions implements Store (#788 daemon-restart recovery).
 //
-// Deliberately OMITS the two ListAssignedSessions exclusions:
+// Deliberately OMITS the three ListAssignedSessions exclusions:
 //   - no `provider_wg_public_key IS NULL` filter (we WANT the already-bound
-//     ones — those are exactly the live peers a restart lost), and
+//     ones — those are exactly the live peers a restart lost),
 //   - no `created_at > now() - AssignedSessionMaxAge` cutoff (a session
-//     bound an hour ago is still live and must be re-derived).
+//     bound an hour ago is still live and must be re-derived), and
+//   - no `expires_at > now()` check. Nothing renews expires_at and nothing
+//     ends a tunnel when it passes, so a phone can be connected for longer
+//     than its 24 h; a daemon restart must not be what cuts it off.
 //
 // It keeps the non-empty-customer-key predicate: a row with no customer
 // key has nothing to upsert as a WG peer (the binder skips empty-key rows
 // anyway), and the live ListAssignedSessions bring-up path still covers it.
-// Nothing sets terminated_at when a session's TTL runs out (no caller runs
-// CleanupStaleSessions), so expires_at is checked here: without it every
-// daemon restart brought back the peer of each session ever abandoned.
 func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([]*Session, error) {
 	query := `
 		SELECT id, customer_id, region, primary_provider_id, current_provider_id,
@@ -718,7 +718,6 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
-		  AND (expires_at IS NULL OR expires_at > now())
 		  AND customer_wg_public_key IS NOT NULL
 		  AND customer_wg_public_key <> ''
 		ORDER BY created_at ASC

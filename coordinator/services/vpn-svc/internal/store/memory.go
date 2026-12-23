@@ -619,17 +619,17 @@ func (m *Memory) ListAssignedSessions(ctx context.Context, providerID uuid.UUID)
 
 // ListBoundSessions implements Store (#788 daemon-restart recovery).
 //
-// Mirrors the Postgres query: every live session on this provider with a
-// non-empty customer key, regardless of bind state or
-// age. No AssignedSessionMaxAge cutoff and no already-bound filter — the
-// already-bound rows are precisely the live peers a daemon restart lost.
+// Mirrors the Postgres query: every non-terminated session on this provider
+// with a non-empty customer key, regardless of bind state or age. No
+// AssignedSessionMaxAge cutoff, no ExpiresAt check and no already-bound
+// filter — the already-bound rows are precisely the live peers a daemon
+// restart lost.
 func (m *Memory) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([]*Session, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var result []*Session
-	now := time.Now()
 	for _, session := range m.sessions {
-		if !session.Live(now) {
+		if session.TerminatedAt != nil {
 			continue
 		}
 		if session.CurrentProvider != providerID {

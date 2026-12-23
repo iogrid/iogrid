@@ -177,13 +177,17 @@ type Store interface {
 	// Expired sessions (ExpiresAt in the past) are excluded too.
 	ListAssignedSessions(ctx context.Context, providerID uuid.UUID) ([]*Session, error)
 
-	// ListBoundSessions returns EVERY non-terminated, non-expired session
-	// on this provider whose customer_wg_public_key is set — WITHOUT the
+	// ListBoundSessions returns EVERY non-terminated session on this
+	// provider whose customer_wg_public_key is set — WITHOUT the
 	// ListAssignedSessions exclusions (no already-keyed filter, no
-	// AssignedSessionMaxAge cutoff). It is the daemon's restart-recovery
-	// query (#788): the binder calls it on startup + on a slow reconcile
-	// tick to re-derive the live WG peer set after its in-memory boringtun
-	// peer map was wiped by a restart.
+	// AssignedSessionMaxAge cutoff, no ExpiresAt check). ExpiresAt is set
+	// to creation + 24 h and nothing renews it or ends the tunnel at that
+	// time, so filtering on it here would cut off a phone that is still
+	// connected, but only when the daemon happens to restart.
+	//
+	// It is the daemon's restart-recovery query (#788): the binder calls it
+	// on startup + on a slow reconcile tick to re-derive the live WG peer
+	// set after its in-memory boringtun peer map was wiped by a restart.
 	//
 	// Why this is separate from ListAssignedSessions: a daemon restart
 	// drops every per-customer peer Tunn out of boringtun's map. The
