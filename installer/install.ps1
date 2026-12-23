@@ -6,7 +6,8 @@
 #
 # It downloads the program, checks it, pairs this machine and starts the Windows
 # service "iogridd". The state folder %ProgramData%\iogrid is used as it is. If
-# the new program does not come up, the old one is put back.
+# the new program does not come up, program, service, settings and what ran are put
+# back. Only a code that was accepted stays used; then the machine stays paired.
 #
 # Options, given like IOGRID_PAIR_CODE:
 #   IOGRID_VERSION          this version instead of the newest one
@@ -46,13 +47,24 @@ function Install-Iogrid {
         }
         if ($result.ReturnValue -ne 0) { throw "Windows refused the service settings (code $($result.ReturnValue))." }
     }
+    # Every iogridd, also under the file name of the download.
+    function Get-Running {
+        Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^iogridd(-windows-.*)?\.exe$' }
+    }
     function Stop-Iogridd {
         if (Get-Service $service -ErrorAction SilentlyContinue) { Stop-Service $service -Force }
-        Get-Process iogridd -ErrorAction SilentlyContinue | ForEach-Object {
-            Stop-Process -Id $_.Id -Force
-            $_.WaitForExit(10000) | Out-Null
+        for ($i = 0; $i -lt 20 -and (Get-Running); $i++) {
+            Get-Running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 1
         }
     }
+    # What a running program was told on its command line, or nothing.
+    function Get-Option($process, [string]$flag) {
+        if ($process.CommandLine -match "\s(?:`"$flag=([^`"]*)`"|$flag(?:=|\s+)(?:`"([^`"]*)`"|(\S+)))") {
+            "$($Matches[1])$($Matches[2])$($Matches[3])"
+        }
+    }
+    function Get-KeyHash([string]$path) { (Get-FileHash -Algorithm SHA256 (Join-Path $path 'key.pem')).Hash }
 
     # --- before anything changes
 
@@ -75,7 +87,42 @@ function Install-Iogrid {
         return
     }
 
-    $paired = (Test-Identity $state) -or (Test-Identity $profileState)
+    $paired = Test-Identity $state
+    $adopt = $null
+    if (-not $paired -and (Test-Identity $profileState)) {
+        $adopt = $profileState
+        $paired = $true
+    }
+
+    # The machine must stay the provider that it is. So each program that somebody
+    # started by hand is asked for its state folder before the code is used.
+    $before = Get-ServiceEntry
+    $byHand = @(Get-Running | Where-Object { -not $before -or $_.ProcessId -ne $before.ProcessId })
+    foreach ($process in $byHand) {
+        $number = $process.ProcessId
+        if (Get-Option $process '--vpn-svc') { throw "Process $number runs as a VPN exit, which needs Linux. Stop it, then run this again." }
+        $theirs = Get-Option $process '--state-dir'
+        if (-not $theirs) { $theirs = if (Test-Identity $profileState) { $profileState } else { $state } }
+        if (-not [IO.Path]::IsPathRooted($theirs)) { throw "The state folder of process $number is '$theirs', and Windows does not say where that is. Stop the process, then run this again." }
+        if (-not (Test-Identity $theirs)) { continue }
+        $ours = if ($adopt) { $adopt } else { $state }
+        if (-not $paired) {
+            $adopt = $theirs
+            $paired = $true
+        } elseif ((Get-KeyHash $theirs) -ne (Get-KeyHash $ours)) {
+            throw "This machine has two identities: process $number runs with the one in $theirs, and the other one is in $ours. Stop that process to keep the other one, or move $ours away to keep the one that runs. Then run this again."
+        }
+    }
+
+    # A program that this installer does not know would make the new one fail.
+    $port = 7777
+    $ours = Join-Path $(if ($adopt) { $adopt } else { $state }) 'config.toml'
+    if ((Test-Path $ours) -and (Get-Content -Raw $ours) -match '(?m)^ui_listen = ".*:(\d+)"') { $port = [int]$Matches[1] }
+    $holder = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($holder -and @(Get-Running | ForEach-Object ProcessId) -notcontains $holder.OwningProcess) {
+        throw "Process $($holder.OwningProcess) uses port $port, which iogridd needs. If it is an iogridd, stop it. Then run this again."
+    }
+
     if (-not $paired -and -not $code) {
         throw "This machine is not paired yet, and the command has no code. Nothing was installed. Sign in at $onboard and run the command it shows."
     }
@@ -89,8 +136,11 @@ function Install-Iogrid {
     New-Item -ItemType Directory -Force $folder | Out-Null
     $changed = $false
     $swapped = $false
-    $before = Get-ServiceEntry
-    $byHand = @()
+    $done = $false
+    $wasPaired = $paired
+    $hadState = Test-Path $state
+    $stateFiles = 'config.toml', 'cert.pem', 'key.pem'
+    $saved = $null    # what was in them; in memory, because key.pem is a secret
     try {
         Say "Downloading $url"
         # Three times: "latest" may be replaced while this runs, and for a moment
@@ -120,9 +170,14 @@ function Install-Iogrid {
         & icacls.exe $state /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
         & icacls.exe $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' /Q | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "The rights of $state could not be set. Nothing was changed." }
-        if (-not (Test-Identity $state) -and (Test-Identity $profileState)) {
-            Say "Using the identity in $profileState"
-            Copy-Item (Join-Path $profileState '*') $state -Recurse -Force
+        $saved = @{}
+        foreach ($name in $stateFiles) {
+            $path = Join-Path $state $name
+            if (Test-Path $path) { $saved[$name] = [IO.File]::ReadAllBytes($path) }
+        }
+        if ($adopt) {
+            Say "Using the identity in $adopt. That folder stays, and is not used any more."
+            Copy-Item (Join-Path $adopt '*') $state -Recurse -Force
         }
         if ($code) {
             $arguments = @('pair', $code)
@@ -140,9 +195,9 @@ function Install-Iogrid {
         # --- replace and start
 
         $changed = $true
-        $byHand = @(Get-CimInstance Win32_Process -Filter "Name='iogridd.exe'" | Where-Object { -not $before -or $_.ProcessId -ne $before.ProcessId })
         foreach ($process in $byHand) { Say "Stopping a program that somebody started by hand: $($process.CommandLine)" }
         Stop-Iogridd
+        if (Get-Running) { throw 'Another iogridd comes back whenever it is stopped. Stop what starts it, then run this again.' }
         if (Test-Path $program) { Copy-Item $program $old -Force } elseif (Test-Path $old) { Remove-Item $old -Force }
         $swapped = $true
         Move-Item $new $program -Force
@@ -156,25 +211,46 @@ function Install-Iogrid {
         & sc.exe failureflag $service 1 | Out-Null
         Start-Service $service
 
+        # The service must keep the same process for a moment: one that starts again
+        # and again is not up.
         $good = 0
+        $last = 0
         for ($i = 0; $i -lt 40 -and $good -lt 3; $i++) {
             Start-Sleep -Seconds 1
             $answer = & $program status
-            if ($LASTEXITCODE -eq 0 -and (Get-Service $service).Status -eq 'Running') { $good++ } else { $good = 0 }
+            $up = $LASTEXITCODE -eq 0
+            $entry = Get-ServiceEntry
+            if ($up -and $entry.State -eq 'Running' -and $entry.ProcessId -eq $last) { $good++ } else { $good = 0 }
+            $last = $entry.ProcessId
         }
         if ($good -lt 3) {
             Get-Content (Join-Path $state 'iogridd.log') -Tail 20 -ErrorAction SilentlyContinue | Write-Host
             throw "The new program does not come up. $answer"
         }
         $changed = $false
+        $done = $true
     } finally {
+        $ErrorActionPreference = 'Continue'
         if ($changed) {
             Say 'Going back to how it was.'
-            $ErrorActionPreference = 'Continue'
             Stop-Iogridd
             if ($swapped) {
                 if (Test-Path $old) { Move-Item $old $program -Force } else { Remove-Item $program -Force -ErrorAction SilentlyContinue }
             }
+        }
+        if (-not $done -and ($saved -or -not $hadState)) {
+            if (-not $wasPaired -and (Test-Identity $state)) {
+                Say 'The code was accepted, and this machine is paired now. When the reason is gone, run the same command again without the code.'
+            } elseif (-not $hadState) {
+                Remove-Item $state -Recurse -Force -ErrorAction SilentlyContinue
+            } else {
+                foreach ($name in $stateFiles) {
+                    $path = Join-Path $state $name
+                    if ($saved.ContainsKey($name)) { [IO.File]::WriteAllBytes($path, $saved[$name]) } else { Remove-Item $path -Force -ErrorAction SilentlyContinue }
+                }
+            }
+        }
+        if ($changed) {
             if ($before) {
                 Set-ServiceEntry $before.PathName $before.StartName
                 if ($before.State -eq 'Running') { Start-Service $service }
@@ -182,10 +258,22 @@ function Install-Iogrid {
                 & sc.exe delete $service | Out-Null
             }
             foreach ($process in $byHand) {
-                Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CommandLine = $process.CommandLine } | Out-Null
+                if (Get-Running) { break }
+                # The command line may name the program without its folder.
+                $arguments = $process.CommandLine -replace '^\s*("[^"]*"|\S+)\s*', ''
+                Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{
+                    CommandLine = "`"$($process.ExecutablePath)`" $arguments"; CurrentDirectory = Split-Path $process.ExecutablePath
+                } | Out-Null
+                Start-Sleep -Seconds 3
+            }
+            $ran = $byHand -or ($before -and $before.State -eq 'Running')
+            if ($ran -and -not (Get-Running)) {
+                Say 'The old program does not run again. Please start it yourself.'
+                foreach ($process in $byHand) { Say "It ran as: $($process.CommandLine)" }
             }
         }
         Remove-Item $new, $sum -Force -ErrorAction SilentlyContinue
+        if (-not (Get-ChildItem $folder -Force)) { Remove-Item $folder }
     }
 
     Say $answer

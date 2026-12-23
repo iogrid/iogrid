@@ -44,14 +44,27 @@ function Install-With([hashtable]$options = @{}) {
     $script:out = $text
 }
 function Get-ProviderId { (Select-String -Path (Join-Path $state 'config.toml') -Pattern '^provider_id = "(.*)"').Matches[0].Groups[1].Value }
-function Test-Up { & $program status | Write-Host; $LASTEXITCODE -eq 0 }
-function Wait-Up([string]$when) {
-    for ($i = 0; $i -lt 30; $i++) { if (Test-Up) { return }; Start-Sleep 1 }
+function Wait-Up([string]$when, [string]$folder = $state) {
+    for ($i = 0; $i -lt 30; $i++) {
+        & $program --state-dir $folder status | Write-Host
+        if ($LASTEXITCODE -eq 0) { return }
+        Start-Sleep 1
+    }
     Get-Content (Join-Path $state 'iogridd.log') -Tail 30 -ErrorAction SilentlyContinue | Write-Host
     throw "FAIL: the program is not up $when"
 }
+# As a person does it: the file of the release, in a folder of its own.
+function Start-ByHand([string[]]$arguments) {
+    Stop-Service iogridd
+    $script:hand = Join-Path $work "by hand\$file"
+    New-Item -ItemType Directory -Force (Split-Path $hand) | Out-Null
+    Copy-Item $Iogridd $hand -Force
+    Start-Process $hand -ArgumentList $arguments -WindowStyle Hidden
+    Wait-Up 'started by hand'
+}
+function Get-HandProcess { Get-CimInstance Win32_Process -Filter "Name='$file'" }
 function Test-OnlyTheService([string]$when) {
-    Same (@(Get-Process iogridd | ForEach-Object Id) -join ' ') (Get-CimInstance Win32_Service -Filter "Name='iogridd'").ProcessId "running programs $when"
+    Same (@(Get-Process iogridd, iogridd-windows-* -ErrorAction SilentlyContinue | ForEach-Object Id) -join ' ') (Get-CimInstance Win32_Service -Filter "Name='iogridd'").ProcessId "running programs $when"
 }
 
 if ((Test-Path $program) -or (Test-Path $state)) { throw 'This machine has iogrid already; the test would remove it.' }
@@ -80,7 +93,37 @@ try {
     Step 'Wrong code: no program, no service'
     Install-With @{ IOGRID_PAIR_CODE = '0123456789abcdef' }
     if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    if ((Test-Path $program) -or (Test-Path $state) -or (Get-Service iogridd -ErrorAction SilentlyContinue)) { throw 'FAIL: something was installed' }
+
+    Step 'The first installation fails after the pairing: only the identity stays'
+    # It pairs, but it does not come up.
+    $broken = Join-Path $work 'broken.exe'
+    $source = Join-Path $work 'broken.cs'
+    Set-Content $source @"
+using System.Diagnostics;
+class P {
+    static int Main(string[] a) {
+        if (a.Length == 0 || (a[0] != "version" && a[0] != "pair")) return 1;
+        var p = Process.Start(new ProcessStartInfo(@"$Iogridd", string.Join(" ", a)) { UseShellExecute = false });
+        p.WaitForExit();
+        return p.ExitCode;
+    }
+}
+"@
+    & (Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo "/out:$broken" $source
+    Offer $broken
+    Install-With @{ IOGRID_PAIR_CODE = Get-Code }
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
     if ((Test-Path $program) -or (Get-Service iogridd -ErrorAction SilentlyContinue)) { throw 'FAIL: something was installed' }
+    if (-not (Test-Path (Join-Path $state 'key.pem'))) { throw 'FAIL: the code is used up, and the identity is gone' }
+    if ($out -notmatch 'code was accepted') { throw 'FAIL: it does not say how to go on' }
+    Offer $Iogridd
+    Install-With
+    Same $rc 0 'exit code of the second try'
+    Wait-Up 'after the second try'
+    & $program uninstall
+    for ($i = 0; $i -lt 20 -and (Get-Process iogridd -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+    Remove-Item $program
 
     Step 'First installation'
     $code = Get-Code
@@ -125,26 +168,50 @@ try {
     Wait-Up 'after a wrong checksum'
 
     Step 'New program does not come up: the old one is back'
-    $broken = Join-Path $work 'broken.exe'
-    $source = Join-Path $work 'broken.cs'
-    Set-Content $source 'class P { static int Main(string[] a) { return a.Length > 0 && a[0] == "version" ? 0 : 1; } }'
-    & (Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo "/out:$broken" $source
     Offer $broken
     Install-With
     if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
     Wait-Up 'after going back'
     Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
     Same (Get-ProviderId) $id 'provider id'
+
+    Step 'Started by hand, and the new program does not come up: it runs again'
+    Start-ByHand 'run'
+    Install-With
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    Wait-Up 'after going back'
+    Same (Get-HandProcess).ExecutablePath $hand 'the program that runs'
     Offer $Iogridd
 
     Step 'A program that somebody started by hand is replaced'
-    Stop-Service iogridd
-    Start-Process $program -ArgumentList 'run' -WindowStyle Hidden
-    Wait-Up 'started by hand'
     Install-With
     Same $rc 0 'exit code'
     Wait-Up 'after a start by hand'
     Test-OnlyTheService 'after a start by hand'
+
+    Step 'Started by hand with another state folder: the machine stays the same'
+    Stop-Service iogridd
+    $other = Join-Path $work 'other state'
+    Copy-Item $state $other -Recurse
+    Remove-Item $state -Recurse -Force
+    Start-Process $program -ArgumentList '--state-dir', "`"$other`"", 'run' -WindowStyle Hidden
+    Wait-Up 'with another folder' $other
+    Install-With @{ IOGRID_PAIR_CODE = Get-Code }
+    Same $rc 0 'exit code'
+    Wait-Up 'after a start with another folder'
+    Test-OnlyTheService 'after a start with another folder'
+    Same (Get-ProviderId) $id 'provider id'
+    Same (Get-FileHash (Join-Path $state 'key.pem')).Hash $key 'key'
+
+    Step 'A VPN exit that somebody started by hand is not changed'
+    Start-ByHand '--vpn-svc', 'http://127.0.0.1:9', 'run'
+    Install-With
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    Same (@(Get-HandProcess).Count) 1 'programs that run'
+    Get-HandProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Start-Sleep 2
+    Start-Service iogridd
+    Wait-Up 'as a service again'
 
     Step 'Uninstall'
     & $program uninstall
