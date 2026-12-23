@@ -205,6 +205,8 @@ func table(tmp string) []service {
 		},
 		{
 			name: "vpn-gateway", // reads no secret
+			// The address starts the weekly refresh, which has to end with the service.
+			env: map[string]string{"BLOCKLIST_URL": "http://127.0.0.1:1/"},
 		},
 	}
 }

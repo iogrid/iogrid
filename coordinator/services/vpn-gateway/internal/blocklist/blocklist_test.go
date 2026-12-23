@@ -1,10 +1,12 @@
 package blocklist
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 const stevenBlackSample = `# Title: StevenBlack/hosts (sample)
@@ -158,6 +160,23 @@ func TestSizeAfterReload(t *testing.T) {
 	}
 	if s.Block("a.com") {
 		t.Error("a.com should be gone after reload")
+	}
+}
+
+// main stops the refresher before it ends the context that it started it with.
+func TestStopEndsTheLoop(t *testing.T) {
+	r := &Refresher{Set: New()}
+	r.Start(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		r.Stop()
+		r.Stop()
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop waits for a loop that nobody ends")
 	}
 }
 
