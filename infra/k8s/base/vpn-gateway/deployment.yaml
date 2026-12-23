@@ -19,11 +19,14 @@ spec:
   replicas: 1
   revisionHistoryLimit: 3
   strategy:
-    # Only one pod per node can hold hostPort 51820, so the old pod must be
-    # gone before the new one is scheduled. With maxSurge: 1 the new pod stays
-    # Pending forever. Every roll drops all tunnels, as it did before: the
-    # server key is generated at start, so clients need a new config anyway.
-    type: Recreate
+    # Rolling-update needs careful coordination here: every active WG
+    # tunnel is bound to a specific pod (UDP is hashed by Cilium's
+    # eBPF DSR). We keep maxUnavailable=0 so existing tunnels are
+    # never dropped during a roll.
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: vpn-gateway
@@ -64,9 +67,6 @@ spec:
               protocol: TCP
             - name: wireguard
               containerPort: 51820
-              # Public endpoint, served directly on the node and with the
-              # customer's source IP (infra/k8s/README.md §"Public UDP ports").
-              hostPort: 51820
               protocol: UDP
             - name: metrics
               containerPort: 9090
@@ -106,8 +106,10 @@ spec:
                 optional: true
           resources:
             requests:
-              # 100m (was 250m): actual steady-state usage is ~1m, and the node
-              # runs near 100% CPU *requests* (#637). Still ~100x real usage.
+              # 100m (was 250m): actual steady-state usage is ~1m; the node runs
+              # near 100% CPU *requests*, so the maxSurge:1 pod (kept for WG
+              # tunnel preservation, maxUnavailable:0) could not schedule and the
+              # rollout deadlocked (#637). 100m still ~100x real usage.
               cpu: 100m
               memory: 64Mi
             limits:

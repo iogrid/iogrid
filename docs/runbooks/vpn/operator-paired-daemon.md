@@ -37,7 +37,6 @@ nohup ./daemon/target/release/iogridd \
   --state-dir=/tmp/iogridd-vpn-state \
   --vpn-svc=https://api.iogrid.org \
   --vpn-listen-addr=0.0.0.0:51820 \
-  --stun-server=45.151.123.50:3478 \
   --region=us-east-1 \
   --public-ip="$PUBLIC_IP" \
   > /tmp/iogridd-vpn.log 2>&1 &
@@ -80,8 +79,10 @@ join the VPN data plane the operator pastes a pairing token from
 identity bundle bound to this device.
 
 **NAT traversal (when --public-ip isn't available):**
-1. Daemon STUNs `stun.iogrid.org:3478` on the same UDP socket
-   `vpn_listen_addr` binds to.
+1. Daemon STUNs on the same UDP socket `vpn_listen_addr` binds to. The
+   default `stun.iogrid.org` is not exposed and has no DNS record, so it falls
+   back to a public STUN server. Do not pass `--stun-server` with the address
+   of the cluster: an address that resolves but does not answer has no fallback.
 2. The mapped address from the STUN BINDING SUCCESS is published as a
    `srflx` ICE candidate (priority 4 per the SDK candidateScore).
 3. Customer SDK picks the highest-scoring candidate; for residential

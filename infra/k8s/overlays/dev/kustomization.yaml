@@ -175,8 +175,10 @@ patches:
       # PSS — kind's apiserver enforces `restricted` strictly. The
       # services pin runAsNonRoot etc. but the e2e/dev story is more
       # convenient with `baseline` since some sidecars (postgres
-      # init, etc.) don't ship the full pod-security profile. `enforce`
-      # keeps the base's `privileged`: `baseline` rejects hostPorts.
+      # init, etc.) don't ship the full pod-security profile.
+      - op: replace
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce
+        value: baseline
       - op: replace
         path: /metadata/labels/pod-security.kubernetes.io~1audit
         value: baseline

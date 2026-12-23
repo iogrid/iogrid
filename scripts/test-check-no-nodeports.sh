@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test-check-no-nodeports.sh — proves check-no-nodeports.sh catches each kind of
-# node port and each hostPort that cannot roll out, and passes clean manifests.
+# node port and passes clean manifests.
 # No cluster, no network.
 #
 # Run: scripts/test-check-no-nodeports.sh   (exit 0 = all pass)
@@ -63,39 +63,16 @@ patches:
 K
 expect fail "patch in an overlay" "(rendered): NodePort at spec.type" "$d"
 
-# hostPort: one pod per node, so nothing may ever need a second one.
-deploy() { # <replicas> <strategy, flow style>
-  printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: d, namespace: n}\n'
-  printf 'spec:\n  replicas: %s\n  strategy: %s\n' "$1" "$2"
-  printf '  template: {spec: {containers: [{name: c, ports: [{containerPort: 53, hostPort: 53, protocol: UDP}]}]}}\n'
+issuer() { # <http01 solver, flow style>
+  printf 'apiVersion: cert-manager.io/v1\nkind: ClusterIssuer\nmetadata: {name: i}\n'
+  printf 'spec: {acme: {solvers: [{dns01: {}}, {http01: %s}]}}\n' "$1"
 }
-one pass "hostPort with Recreate" "No node ports" "$(deploy 1 '{type: Recreate}')"
-one pass "hostPort without surge" "No node ports" \
-  "$(deploy 1 '{type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}')"
-one fail "hostPort with surge" "starts the new pod before" \
-  "$(deploy 1 '{type: RollingUpdate, rollingUpdate: {maxSurge: 1}}')"
-one fail "hostPort with the default strategy" "starts the new pod before" "$(deploy 1 '{}')"
-one fail "hostPort with two replicas" "more than one replica" "$(deploy 2 '{type: Recreate}')"
-
-with() { # <pass|fail> <name> <text> <second object>
-  local d
-  d="$(mktemp -d "$WORK/XXXX")"
-  { deploy 1 '{type: Recreate}'; echo ---; printf '%s\n' "$4"; } >"$d/a.yaml"
-  echo 'resources: [a.yaml]' >"$d/kustomization.yaml"
-  expect "$1" "$2" "$3" "$d"
-}
-hpa() { # <max replicas>
-  printf 'apiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata: {name: h, namespace: n}\n'
-  printf 'spec: {scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: d}, minReplicas: 1, maxReplicas: %s}\n' "$1"
-}
-ns() { # <enforce level>
-  printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: n, labels: {pod-security.kubernetes.io/enforce: %s}}\n' "$1"
-}
-with pass "hostPort with an HPA capped at 1" "No node ports" "$(hpa 1)"
-with fail "hostPort with an HPA above 1" "HorizontalPodAutoscaler/h may add" "$(hpa 2)"
-with pass "hostPort in a privileged namespace" "No node ports" "$(ns privileged)"
-with fail "hostPort in a baseline namespace" "level baseline of Namespace/n rejects" "$(ns baseline)"
-with fail "hostPort in a restricted namespace" "level restricted of Namespace/n rejects" "$(ns restricted)"
+missing="http01 solver without serviceType: ClusterIP at spec.acme.solvers.1.http01"
+one pass "gateway solver with ClusterIP" "No node ports" "$(issuer '{gatewayHTTPRoute: {serviceType: ClusterIP}}')"
+one pass "ingress solver with ClusterIP" "No node ports" "$(issuer '{ingress: {serviceType: ClusterIP, class: traefik}}')"
+one fail "gateway solver without serviceType" "$missing.gatewayHTTPRoute" "$(issuer '{gatewayHTTPRoute: {parentRefs: []}}')"
+one fail "ingress solver without serviceType" "$missing.ingress" "$(issuer '{ingress: {class: traefik}}')"
+one fail "empty ingress solver" "$missing.ingress" "$(issuer '{ingress: {}}')"
 
 echo 'resources: [missing.yaml]' >"$d/kustomization.yaml"
 expect fail "kustomization that does not render" "missing.yaml" "$d"

@@ -7,11 +7,7 @@ metadata:
     app.kubernetes.io/part-of: iogrid
     # Cilium / network-policy enforcement labels
     io.cilium.k8s.policy.cluster: mothership
-    # `privileged`, because the `baseline` and `restricted` levels reject every
-    # hostPort and vpn-svc + vpn-gateway serve UDP that way (infra/k8s/README.md
-    # §"Public UDP ports"). The workloads must still meet `restricted` otherwise:
-    # audit/warn report it, and CI fails on it (scripts/server-dry-run.sh).
-    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
     # Allow Cilium NetworkPolicy and Kubernetes NetworkPolicy

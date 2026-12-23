@@ -21,10 +21,8 @@ spec:
       targetPort: metrics
       protocol: TCP
 ---
-# STUN inside the cluster. The public endpoint is the hostPort on the pod
-# (UDP 3478 on the node's address), which keeps the client's source address:
-# STUN answers with exactly that address, so nothing on the path may rewrite it.
-# See infra/k8s/README.md §"Public UDP ports".
+# STUN, inside the cluster only. It is not exposed publicly: daemons use public
+# STUN servers instead (infra/k8s/README.md §"No public UDP, no node ports").
 apiVersion: v1
 kind: Service
 metadata:

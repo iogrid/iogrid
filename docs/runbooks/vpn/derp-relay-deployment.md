@@ -69,7 +69,7 @@ then the relay is idle infrastructure cost.
    `IngressRouteTCP` in front of it that terminates TLS (existing
    cert-manager wildcard cert covers `*.iogrid.org`). Never a
    LoadBalancer Service or a node port: see `infra/k8s/README.md`
-   §"Public UDP ports (and no node ports)".
+   §"No public UDP, no node ports".
 
 3. **DNS.** Publish `derp-<region>.iogrid.org` → the node's public
    address in `infra/dynadot/iogrid-org-records.json`.

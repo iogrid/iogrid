@@ -35,12 +35,11 @@ metadata:
     app.kubernetes.io/part-of: iogrid
     app.kubernetes.io/component: vpn
   annotations:
-    # In-cluster only. The public endpoint is the hostPort on the pod, so
-    # vpn.iogrid.org must resolve to the NODE's address. See
-    # infra/k8s/README.md §"Public UDP ports". The coordinator's mesh-internal
-    # iogrid-tunnel runs on its own private IPs and is unrelated.
+    # In-cluster only: vpn.iogrid.org:51820 is not exposed, and phones connect
+    # directly to provider hosts (infra/k8s/README.md §"No public UDP, no node
+    # ports"). The coordinator's mesh-internal iogrid-tunnel runs on its own
+    # private IPs and is unrelated.
     iogrid.org/role: "data-plane"
-    iogrid.org/public-endpoint: "vpn.iogrid.org:51820"
 spec:
   type: ClusterIP
   selector:

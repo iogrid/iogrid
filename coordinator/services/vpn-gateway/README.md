@@ -160,7 +160,7 @@ All routes return JSON. `LISTEN_ADDR` defaults to `:8080`.
 | Customer says "every site now broken on Pro tier" | StevenBlack list has been corrupted by an upstream commit; pin to a known-good SHA via `BLOCKLIST_URL` |
 | iOS profile install fails | check the rendered `.mobileconfig` is well-formed XML; the `WgQuickConfig` field must be XML-escaped |
 | Sticky session keeps rotating providers | `internal/session` TTL is per-pod; if customers traverse pods, enable Redis-backed bindings |
-| `/metrics` shows zero `vpn_active_peers` | the WG listener never came up — check `WG_LISTEN_ENABLE=true`, and that UDP 51820 on the node reaches the pod (it is a `hostPort`, see `infra/k8s/README.md`) |
+| `/metrics` shows zero `vpn_active_peers` | the WG listener never came up — check `WG_LISTEN_ENABLE=true`. Note that UDP 51820 is not exposed outside the cluster (`infra/k8s/README.md`) |
 
 ## Local development
 

@@ -11,11 +11,10 @@ spec:
   replicas: 1
   revisionHistoryLimit: 3
   strategy:
-    # Only one pod per node can hold hostPort 3478, so the old pod must be gone
-    # before the new one is scheduled. With maxSurge: 1 the new pod stays
-    # Pending forever. Every roll therefore stops STUN and the /v1/vpn API until
-    # the new pod is Ready.
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: vpn-svc
@@ -54,9 +53,6 @@ spec:
               protocol: TCP
             - name: stun
               containerPort: 3478
-              # Public endpoint, served directly on the node
-              # (infra/k8s/README.md §"Public UDP ports").
-              hostPort: 3478
               protocol: UDP
             - name: metrics
               containerPort: 9090

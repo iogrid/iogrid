@@ -30,8 +30,6 @@ check 1 "missing CRD" 1 "$ok"$'\nerror: resource mapping not found for name: "a"
 absent='Error from server (InternalError): error when creating "x.yaml": Internal error occurred: failed calling webhook "vcluster.cnpg.io": no endpoints available for service "cnpg-webhook-service"'
 check 0 "only an absent webhook" 1 "$ok"$'\n'"$absent"
 check 1 "absent webhook and a real error" 1 "$absent"$'\nThe Service "a" is invalid: spec.type: Unsupported value: "X"'
-check 0 "the two known hostPorts" 0 "$psa hostPort (container \"vpn-svc\" uses hostPort 3478)"$'\n'"$psa hostPort (container \"vpn-gateway\" uses hostPort 51820)"
-check 1 "another hostPort" 0 "$psa hostPort (container \"web\" uses hostPort 3478)"
-check 1 "known hostPort and another violation" 0 "$psa hostPort (container \"vpn-svc\" uses hostPort 3478), runAsNonRoot != true (pod or container \"vpn-svc\" must set securityContext.runAsNonRoot=true)"
+check 1 "Pod Security violation" 0 "$psa hostPort (container \"vpn-svc\" uses hostPort 3478)"
 
 exit "$fail"

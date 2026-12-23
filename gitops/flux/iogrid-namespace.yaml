@@ -32,9 +32,8 @@ metadata:
     app.kubernetes.io/managed-by: flux
     # Cilium cluster-mesh identity scope (matches #200 mTLS CNPs)
     io.cilium.k8s.policy.cluster: mothership
-    # Pod Security Standards (matches base namespaces/namespace.yaml, which says
-    # why `enforce` is not `restricted`)
-    pod-security.kubernetes.io/enforce: privileged
+    # Pod Security Standards — restricted (matches base namespaces/namespace.yaml)
+    pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
     # Marker for the cluster's network-policy controller
