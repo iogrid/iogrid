@@ -10,7 +10,8 @@
 # Its Solana settings come from the same places as billing-svc's:
 # SOLANA_RPC_URL from billing-svc-config, the mint from iogrid-solana-payout.
 # Never set either one on this Deployment alone: the worker compares them with
-# what billing-svc recorded at boot and exits when they differ (#820).
+# what billing-svc recorded, at start (it exits when they differ) and before
+# every tick (it skips the tick and raises an alert) (#820).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,7 +24,10 @@ metadata:
 spec:
   # OFF by default: this workload signs token transfers from the treasury.
   # Turning it on is a deliberate step, never a side effect of an apply.
-  # Applying this file also scales a running worker down to 0.
+  # Applying this file scales a running worker down to 0, unless the live
+  # Deployment still has a hand-set mint: then kubectl rejects the apply and
+  # the worker keeps running. See
+  # docs/runbooks/2026-05-24-solana-local-validator.md.
   #
   # Never more than 1 — the cron is a critical-section workload (idempotency
   # comes from MarkSettled's WHERE settled_at IS NULL clause, but two

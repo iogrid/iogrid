@@ -135,13 +135,24 @@ kubectl -n iogrid get secret iogrid-solana-payout \
 # expect: ["GRID_TOKEN_MINT_ADDRESS", "keypair_json"]
 ```
 
-> This procedure mints on **public devnet**, while `SOLANA_RPC_URL` in `billing-svc-config` points at the in-cluster test validator. Set it to `https://api.devnet.solana.com` before you continue, or every balance reads as zero. `settlement-worker` uses the same value and refuses to start if it differs from `billing-svc` (#820).
+**Step 6 — move billing-svc and settlement-worker to the new mint and chain.**
 
-**Step 6 — roll billing-svc + verify the logs.**
+This procedure mints on **public devnet**, while `SOLANA_RPC_URL` in `billing-svc-config` points at the in-cluster test validator. Both processes must change together. Stop the worker first: it reads its settings only at start, so a running one would keep the old keypair and mint. (If it does keep running, it skips every tick with an alert once billing-svc has moved, #820.) If it was already at 0 replicas, leave it there at the end.
 
 ```bash
+kubectl -n iogrid scale deploy/settlement-worker --replicas=0
+
+# Set SOLANA_RPC_URL to https://api.devnet.solana.com in
+# infra/k8s/base/billing-svc/configmap.yaml, then apply it and read it back.
+kubectl kustomize infra/k8s/base/billing-svc | yq 'select(.kind == "ConfigMap")' | kubectl apply -f -
+kubectl -n iogrid get cm billing-svc-config -o jsonpath='{.data.SOLANA_RPC_URL}{"\n"}'
+
+# Neither Deployment may carry its own SOLANA_RPC_URL or mint: steps 3 to 5 of
+# docs/runbooks/2026-05-24-solana-local-validator.md.
+
 kubectl -n iogrid rollout restart deploy/billing-svc
 kubectl -n iogrid rollout status  deploy/billing-svc --timeout=2m
+kubectl -n iogrid scale deploy/settlement-worker --replicas=1   # only after billing-svc is ready
 kubectl -n iogrid logs deploy/billing-svc --since=2m | grep -iE 'solana|cron'
 ```
 
@@ -200,7 +211,7 @@ When the iogrid Foundation is ready for the TGE:
 
 1. Create the production mint under Token-2022 with the **Squads multisig** as both mint and freeze authority (NOT a single-sig keypair).
 2. Set `SQUADS_MULTISIG_PUBKEY` in `billing-svc-secrets` — the Go layer detects this and routes every write through the Squads vault (see `internal/solana/multisig.go`).
-3. Replace `SOLANA_RPC_URL` in `billing-svc-config` (the test-network endpoint) with a paid mainnet RPC (Helius / Triton / your own), then restart `billing-svc` and `settlement-worker` in that order.
+3. Replace `SOLANA_RPC_URL` in `billing-svc-config` (the test-network endpoint) with a paid mainnet RPC (Helius / Triton / your own), apply and check it, and restart both as in Step 6 above: worker to 0, `billing-svc`, then the worker.
 4. Set `BURN_VIA_INCINERATOR=false` so the daily burn uses a real `BurnChecked` instruction (cheaper, on-chain accounting is exact).
 5. Audit the mint authority + freeze authority addresses match the multisig's vault PDA before anyone sends real funds.
 

@@ -24,17 +24,55 @@ validator pod (which carries the solana CLI). Steps:
 
 Re-runnable: the Job's first guard is `if Secret already exists → exit 0`, so subsequent applies are no-ops.
 
-`billing-svc` and `settlement-worker` both read the endpoint from
-`SOLANA_RPC_URL` in ConfigMap `billing-svc-config`, which already points at this
-validator, and the mint from the Secret above. Do not set either value on one
-Deployment by hand: `settlement-worker` exits when it differs from `billing-svc`
-(#820). Remove an old override, then restart both in this order:
+### Point billing-svc and settlement-worker at it
+
+In git, both read the endpoint from `SOLANA_RPC_URL` in ConfigMap
+`billing-svc-config`, which names this validator, and the mint from the Secret
+above. **A merge changes neither on the cluster**: nothing applies ConfigMaps,
+and the image reroll keeps hand-set values. The live ConfigMap may still say
+public devnet, and the live `settlement-worker` had both `SOLANA_RPC_URL` and
+`GRID_TOKEN_MINT_ADDRESS` set by hand (#748, #818). Removing those before the
+ConfigMap is applied moves both services to public devnet *together*, which the
+worker's chain check cannot notice. So, in this order:
 
 ```bash
-kubectl -n iogrid set env deploy/billing-svc SOLANA_RPC_URL-
+# 1. Stop payouts while the settings change.
+kubectl -n iogrid scale deploy/settlement-worker --replicas=0
+
+# 2. Apply ONLY this ConfigMap, then read back the live value.
+kubectl kustomize infra/k8s/base/billing-svc | yq 'select(.kind == "ConfigMap")' | kubectl apply -f -
+kubectl -n iogrid get cm billing-svc-config -o jsonpath='{.data.SOLANA_RPC_URL}{"\n"}'
+#    STOP unless it prints http://solana-validator.iogrid.svc.cluster.local:8899
+
+# 3. billing-svc-secrets wins over the ConfigMap, so it must not carry the URL.
+#    Prints key names only; STOP if SOLANA_RPC_URL is one of them.
+kubectl -n iogrid get secret billing-svc-secrets -o json | jq -r '.data // {} | keys[]'
+
+# 4. Compare the mint in the Secret with the one set by hand (a mint is public).
+kubectl -n iogrid get secret iogrid-solana-payout \
+  -o jsonpath='{.data.GRID_TOKEN_MINT_ADDRESS}' | base64 -d; echo
+kubectl -n iogrid get deploy settlement-worker \
+  -o jsonpath='{..env[?(@.name=="GRID_TOKEN_MINT_ADDRESS")].value}{"\n"}'
+#    An empty second line means it is not set by hand. If both print and differ,
+#    STOP: find out which mint holds the providers' balances, and correct the
+#    Secret first.
+
+# 5. Remove the hand-set URL and take the mint from the Secret, in both.
+#    (Do not remove the mint with `GRID_TOKEN_MINT_ADDRESS-`: that leaves none.)
+for d in billing-svc settlement-worker; do
+  kubectl -n iogrid set env "deploy/$d" SOLANA_RPC_URL-
+  kubectl -n iogrid set env "deploy/$d" --from=secret/iogrid-solana-payout --keys=GRID_TOKEN_MINT_ADDRESS
+done
+
+# 6. billing-svc first: it records the chain it reads, the worker compares.
 kubectl -n iogrid rollout restart deploy/billing-svc
-kubectl -n iogrid set env deploy/settlement-worker SOLANA_RPC_URL-
+kubectl -n iogrid rollout status deploy/billing-svc --timeout=2m
+kubectl -n iogrid scale deploy/settlement-worker --replicas=1
 ```
+
+Never set either value on one Deployment by hand. `settlement-worker` exits at
+start when it differs from `billing-svc`, and a running worker skips every tick
+with a `settlement alert` log line until the two agree (#820).
 
 Verify the log flip:
 
@@ -42,6 +80,8 @@ Verify the log flip:
 kubectl -n iogrid logs deploy/billing-svc --tail=20 | grep -i solana
 # Should show: INFO solana: live mode wallet=… mint=…
 # (Was: WARN solana: stub mode)
+kubectl -n iogrid logs deploy/settlement-worker --tail=20 | grep -iE 'solana live|refusing|alert'
+# Should show "solana live" with the same mint, and no refusal or alert.
 ```
 
 ## Cluster capacity note
