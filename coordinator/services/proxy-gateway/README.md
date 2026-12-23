@@ -127,9 +127,15 @@ workload type `BANDWIDTH`, the bytes of the larger direction, and what the provi
 earns for them, at the rate of vpn-svc. The parts of a cent are carried over to the
 provider's next relay.
 
-Up to 10,000 events wait in memory while NATS is away, and are sent when it is back.
-What does not fit, or is still waiting 5 seconds after the service was told to stop,
-is written to the log as lost.
+Until NATS has stored an event it waits in Valkey (`REDIS_URL`), in the hash
+`iogrid:proxy:usage`, about 0.4 KB for each relay. Every proxy-gateway sends what it
+finds there, also what one left behind that was stopped or has crashed. So this
+Valkey has to write to disk and must not evict keys that have no expiry
+(`maxmemory-policy` `noeviction` or `volatile-*`).
+
+Without `REDIS_URL`, or while Valkey does not answer, up to 10,000 events wait in
+memory. What does not fit, or is still waiting 15 seconds after the service was told
+to stop, is written to the log as lost.
 
 ### Audit emission
 
@@ -150,7 +156,7 @@ Retention: 90 days per `docs/BUSINESS-STRATEGY.md` §6.
 | `WORKLOADS_SVC_URL` | (empty) | Base URL of `workloads-svc` Connect-RPC. Empty enables in-memory static pool (DEV ONLY). |
 | `ANTIABUSE_SVC_URL` | (empty) | Base URL of `antiabuse-svc`. Empty bypasses anti-abuse (DEV ONLY — warns at startup). |
 | `BILLING_SVC_URL` | (empty) | Base URL of `billing-svc`. Empty falls back to `DEV_API_KEYS`. |
-| `REDIS_URL` | (empty) | Redis sticky-session ledger. Empty falls back to in-memory map. |
+| `REDIS_URL` | (empty) | Redis or Valkey for the sticky-session ledger and for usage that NATS has not stored yet. Empty: both are only in memory, and a stop while NATS is away loses that usage. |
 | `NATS_URL` | (empty) | NATS JetStream for AUDIT + BILLING streams. Empty: only the log has the events, and no provider earns anything. |
 | `SESSION_TTL` | `30m` | Sticky-session ledger TTL. |
 | `MAX_FAILOVER_ATTEMPTS` | `3` | Cap on dispatch + dial retries per accepted connection. |
@@ -273,7 +279,8 @@ dispatch → relay flow end-to-end, plus blocked-destination, blocked-port,
 - **Bytes flow but no BILLING events show up in JetStream.**
   - Check `NATS_URL`. The binary logs `connected to NATS` once it is, and
     `NATS cannot be reached yet` until then; it creates the streams itself.
-    An event is sent when its relay ends, not before.
+    An event is sent when its relay ends, not before. `HLEN iogrid:proxy:usage`
+    in Valkey is the number of events that still wait.
 - **Sticky session keeps flipping providers.**
   - `REDIS_URL` is probably unset and the in-memory ledger doesn't survive
     pod restarts. In multi-replica deployments this also means each replica

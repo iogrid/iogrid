@@ -17,9 +17,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
@@ -41,9 +45,12 @@ const providerShareCentsPerGiB = 28
 
 const (
 	bytesPerGiB  = 1 << 30
-	usageQueue   = 10_000          // relays that ended while NATS was away
-	usageRetry   = 2 * time.Second // pause between two tries
-	usageLastTry = 5 * time.Second // for what is still queued at shutdown
+	usageKey     = "iogrid:proxy:usage" // in Valkey: what NATS has not stored yet, by workload_id
+	usageMemory  = 10_000               // events that Valkey did not take either
+	usageLook    = 10 * time.Second     // for what another proxy-gateway left in Valkey
+	usageRetry   = 2 * time.Second      // pause after something did not work
+	usageLastTry = 15 * time.Second     // at shutdown, for what is only in memory
+	valkeyLimit  = 2 * time.Second
 )
 
 // AuditEvent is the legal-retention audit payload. Mirrors the antiabuse
@@ -91,28 +98,31 @@ type usageEvent struct {
 type Emitter struct {
 	logger *slog.Logger
 	nats   *natsconn.Client // nil without NATS_URL
-	usage  chan usageEvent
-	sent   chan struct{} // closed when nothing is left to send
+	valkey *redis.Client    // nil without REDIS_URL
+	wake   chan struct{}    // there is something to send
 	quit   context.CancelFunc
+	done   chan struct{} // closed when sendUsage has ended
 
 	mu       sync.Mutex
 	closed   bool
+	memory   map[string]string // usage that is not in Valkey, by workload_id
 	fraction map[string]uint64 // by provider: what is not a whole cent yet
 }
 
 // Options configures the Emitter.
 type Options struct {
 	NATSURL string
+	Valkey  *redis.Client // may be nil
 	Logger  *slog.Logger
 }
 
-// New constructs an Emitter. NATS may be away.
+// New constructs an Emitter. NATS and Valkey may be away.
 func New(opts Options) *Emitter {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	e := &Emitter{logger: logger, fraction: map[string]uint64{}}
+	e := &Emitter{logger: logger, valkey: opts.Valkey, memory: map[string]string{}, fraction: map[string]uint64{}}
 	if opts.NATSURL == "" {
 		logger.Info("proxy audit/billing emitter using slog fallback (NATS_URL unset)")
 		return e
@@ -124,15 +134,16 @@ func New(opts Options) *Emitter {
 		return e
 	}
 	e.nats = client
-	e.usage = make(chan usageEvent, usageQueue)
-	e.sent = make(chan struct{})
+	e.wake = make(chan struct{}, 1)
+	e.done = make(chan struct{})
 	var ctx context.Context
 	ctx, e.quit = context.WithCancel(context.Background())
 	go e.sendUsage(ctx)
 	return e
 }
 
-// Close sends what is still queued, if NATS is there, and ends the connection.
+// Close sends what waits, if NATS is there, and ends the connection. What is in
+// Valkey can stay there, only what is in nothing but memory gets more tries.
 func (e *Emitter) Close() {
 	e.mu.Lock()
 	first := !e.closed
@@ -141,14 +152,29 @@ func (e *Emitter) Close() {
 	if e.nats == nil || !first {
 		return
 	}
-	close(e.usage)
-	select {
-	case <-e.sent:
-	case <-time.After(usageLastTry):
-	}
+	defer e.nats.Close()
 	e.quit()
-	<-e.sent
-	e.nats.Close()
+	<-e.done
+	ctx, cancel := context.WithTimeout(context.Background(), usageLastTry)
+	defer cancel()
+	for {
+		err := e.sendWaiting(ctx)
+		left := e.inMemory()
+		if len(left) == 0 {
+			if err != nil {
+				e.logger.Info("proxy usage that is not sent yet stays in Valkey", slog.String("error", err.Error()))
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			for _, body := range left {
+				e.lost(body)
+			}
+			return
+		case <-time.After(usageRetry):
+		}
+	}
 }
 
 // EmitAudit publishes an AuditEvent. Always logs at INFO so even if
@@ -185,7 +211,7 @@ func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) error {
 }
 
 // EmitUsage reports the traffic of a finished relay. Nothing else has a record
-// of it, so it waits in memory while NATS is away.
+// of it, so it waits in Valkey until NATS has stored it.
 //
 // It is one event per relay, with the totals: billing-svc stores one row per
 // workload_id, so of several events only the first would count.
@@ -195,11 +221,11 @@ func (e *Emitter) EmitUsage(r Relay) {
 	if bytes == 0 {
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	// Most relays are worth less than a cent. The rest counts for the next one.
+	e.mu.Lock()
 	worth := e.fraction[r.ProviderID] + bytes*providerShareCentsPerGiB
 	e.fraction[r.ProviderID] = worth % bytesPerGiB
+	e.mu.Unlock()
 	ev := usageEvent{
 		WorkloadID:   r.WorkloadID,
 		WorkspaceID:  r.WorkspaceID,
@@ -214,39 +240,111 @@ func (e *Emitter) EmitUsage(r Relay) {
 		e.logger.Info("proxy_usage", slog.Any("event", ev))
 		return
 	}
-	if !e.closed {
-		select {
-		case e.usage <- ev:
-			return
-		default:
+	body, _ := json.Marshal(ev) // strings and numbers
+	kept := false
+	if e.valkey != nil {
+		err := e.keep(context.Background(), map[string]string{ev.WorkloadID: string(body)})
+		if kept = err == nil; !kept {
+			e.logger.Warn("Valkey did not take proxy usage, it waits in memory", slog.String("error", err.Error()))
 		}
 	}
-	e.lost(ev)
+	if !kept && !e.remember(ev.WorkloadID, string(body)) {
+		e.lost(string(body))
+	}
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
 }
 
-// sendUsage publishes the queued events, each until it is stored.
+// keep puts events into Valkey, where they outlast this process.
+func (e *Emitter) keep(ctx context.Context, events map[string]string) error {
+	ctx, cancel := context.WithTimeout(ctx, valkeyLimit)
+	defer cancel()
+	return e.valkey.HSet(ctx, usageKey, events).Err()
+}
+
+// remember puts an event into memory, if there is room and somebody to send it.
+func (e *Emitter) remember(id, body string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed || len(e.memory) >= usageMemory {
+		return false
+	}
+	e.memory[id] = body
+	return true
+}
+
+// sendUsage publishes what waits until ctx ends.
 func (e *Emitter) sendUsage(ctx context.Context) {
-	defer close(e.sent)
-	for ev := range e.usage {
-		body, err := json.Marshal(ev)
-		for err == nil && ctx.Err() == nil {
-			if perr := e.nats.Publish(ctx, UsageSubject, body); perr == nil {
-				break
-			}
-			select {
-			case <-ctx.Done():
-			case <-time.After(usageRetry):
+	defer close(e.done)
+	last := ""
+	for {
+		wait, cause := usageLook, ""
+		if err := e.sendWaiting(ctx); err != nil && ctx.Err() == nil {
+			wait, cause = usageRetry, err.Error()
+			if cause != last {
+				e.logger.Warn("sending proxy usage does not work yet, trying goes on", slog.String("error", cause))
 			}
 		}
-		if err != nil || ctx.Err() != nil {
-			e.lost(ev)
+		last = cause
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.wake:
+		case <-time.After(wait):
 		}
 	}
+}
+
+// sendWaiting publishes every event that waits, also those that a proxy-gateway
+// left in Valkey which is gone. An event can be sent twice, by two of them or
+// after an error: billing-svc stores it once.
+func (e *Emitter) sendWaiting(ctx context.Context) error {
+	memory := e.inMemory()
+	inValkey := len(memory) > 0 && e.valkey != nil && e.keep(ctx, memory) == nil
+	for id, body := range memory {
+		if !inValkey {
+			if err := e.nats.Publish(ctx, UsageSubject, []byte(body)); err != nil {
+				return fmt.Errorf("NATS: %w", err)
+			}
+		}
+		e.mu.Lock()
+		delete(e.memory, id)
+		e.mu.Unlock()
+	}
+	if e.valkey == nil {
+		return nil
+	}
+	for cursor := uint64(0); ; {
+		page, next, err := e.valkey.HScan(ctx, usageKey, cursor, "", 100).Result()
+		if err != nil {
+			return fmt.Errorf("read usage in Valkey: %w", err)
+		}
+		for i := 0; i+1 < len(page); i += 2 { // workload_id, event
+			if err := e.nats.Publish(ctx, UsageSubject, []byte(page[i+1])); err != nil {
+				return fmt.Errorf("NATS: %w", err)
+			}
+			if err := e.valkey.HDel(ctx, usageKey, page[i]).Err(); err != nil {
+				return fmt.Errorf("take sent usage out of Valkey: %w", err)
+			}
+		}
+		if next == 0 {
+			return nil
+		}
+		cursor = next
+	}
+}
+
+func (e *Emitter) inMemory() map[string]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return maps.Clone(e.memory)
 }
 
 // lost leaves the only trace of an event that could not be stored.
-func (e *Emitter) lost(ev usageEvent) {
-	e.logger.Error("proxy usage was not stored; the provider is not paid for it", slog.Any("event", ev))
+func (e *Emitter) lost(body string) {
+	e.logger.Error("proxy usage was not stored; the provider is not paid for it", slog.Any("event", json.RawMessage(body)))
 }
 
 // sanitiseSubjectToken keeps NATS subject tokens lowercase and dot-free.

@@ -26,6 +26,8 @@ func TestStop(t *testing.T) {
 	w := newWorld(t)
 	t.Run("while it starts", func(t *testing.T) { stopWhileItStarts(t, w) })
 	t.Run("with an open stream", func(t *testing.T) { stopWithAnOpenStream(t, w) })
+	t.Run("while NATS is away", func(t *testing.T) { stopWhileNATSIsAway(t, w) })
+	t.Run("while NATS is away, without Valkey", func(t *testing.T) { stopWithoutValkey(t, w) })
 }
 
 // NATS takes the connection and never says a word, as behind a broken network:
@@ -128,4 +130,112 @@ func stopWithAnOpenStream(t *testing.T, w *world) {
 			}
 		})
 	}
+}
+
+// What the relays have carried is paid for, also when proxy-gateway stops while
+// NATS is away, or crashes, and whoever sends it then.
+func stopWhileNATSIsAway(t *testing.T, w *world) {
+	const relayed = 300_000
+	for i, how := range []string{"it starts again", "it crashes and another one goes on"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			addr, workspace := freeAddr(t), uuid.NewString()
+			billing := find(t, w, "billing-svc", fmt.Sprint("stop", i), addr)
+			billing.start(t, "billing-svc")
+			billing.ready(t)
+			p, address := startPeers(t)
+			valkeyAddr := freeAddr(t) // at first Valkey is away too
+			proxy, other := findProxy(t, w, "stop", addr, address, workspace), findProxy(t, w, "other", addr, address, workspace)
+			valkey := proxy.withValkey(t, valkeyAddr, 9+i)
+			other.withValkey(t, valkeyAddr, 9+i)
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("proxy-gateway:\n%s\nthe other one:\n%s", &proxy.out, &other.out)
+				}
+			})
+
+			want := map[string]string{}
+			relay := func() net.Conn {
+				id := uuid.NewString()
+				p.workload.Store(id)
+				c, status := openTunnel(t, proxy, "key", relayed)
+				if status != "200" {
+					t.Fatalf("the proxy answered %s:\n%s", status, &proxy.out)
+				}
+				want[id] = fmt.Sprintf("BANDWIDTH %s %s %d 0", workspace, p.provider, relayed)
+				return c
+			}
+			waiting := func() int64 {
+				n, err := valkey.HLen(context.Background(), "iogrid:proxy:usage").Result()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			proxy.start(t, "proxy-gateway")
+			proxy.ready(t)
+			_ = relay().Close()
+			listen(t, valkeyAddr, func(c net.Conn) {
+				v, err := net.Dial("tcp", w.valkey.admin.Options().Addr)
+				if err != nil {
+					return
+				}
+				go func() { _, _ = io.Copy(v, c) }()
+				_, _ = io.Copy(c, v)
+				_ = v.Close()
+			})
+			eventually(t, "the usage from memory in Valkey", func() bool { return waiting() == 1 })
+			_ = relay().Close()
+			if i == 0 {
+				relay() // stays open: the stop ends it
+				start := time.Now()
+				proxy.stop(t)
+				if took := time.Since(start); took > 10*time.Second {
+					t.Errorf("it took %s to stop", took)
+				}
+			} else {
+				other.start(t, "proxy-gateway")
+				other.ready(t)
+				eventually(t, "the second usage in Valkey", func() bool { return waiting() == 2 })
+				_ = proxy.cmd.Process.Kill()
+				<-proxy.exited
+			}
+			if got := waiting(); got != int64(len(want)) {
+				t.Errorf("%d events wait in Valkey, want %d", got, len(want))
+			}
+
+			openNATS(t, addr)
+			if i == 0 {
+				proxy.start(t, "proxy-gateway")
+				proxy.ready(t)
+				other = proxy
+			}
+			usageArrives(t, billing, want)
+			eventually(t, "Valkey to be empty", func() bool { return waiting() == 0 })
+			other.stop(t)
+			billing.stop(t)
+		})
+	}
+}
+
+// Then the usage is only in memory, and the stop gives NATS a little time.
+func stopWithoutValkey(t *testing.T, w *world) {
+	addr, workspace := freeAddr(t), uuid.NewString()
+	p, address := startPeers(t)
+	billing, proxy := find(t, w, "billing-svc", "memory", addr), findProxy(t, w, "memory", addr, address, workspace)
+	billing.start(t, "billing-svc")
+	proxy.start(t, "proxy-gateway")
+	billing.ready(t)
+	proxy.ready(t)
+	if status := throughProxy(t, proxy, "key", 1000); status != "200" {
+		t.Fatalf("the proxy answered %s:\n%s", status, &proxy.out)
+	}
+	_ = proxy.cmd.Process.Signal(syscall.SIGTERM)
+	time.Sleep(time.Second)
+	openNATS(t, addr)
+	proxy.stop(t)
+	usageArrives(t, billing, map[string]string{
+		p.workload.Load().(string): fmt.Sprintf("BANDWIDTH %s %s 1000 0", workspace, p.provider),
+	})
+	billing.stop(t)
 }

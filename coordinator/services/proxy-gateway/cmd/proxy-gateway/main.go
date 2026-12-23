@@ -16,8 +16,9 @@
 //     tunnel endpoint + short-lived session token
 //   - billing-svc — ValidateApiKey (Static fallback until the RPC lands)
 //
-// Sticky-session state lives in Redis; NATS JetStream receives audit
-// (legal retention, AUDIT stream) + metering (BILLING stream) events.
+// Sticky-session state lives in Redis, and usage until NATS has stored it;
+// NATS JetStream receives audit (legal retention, AUDIT stream) + metering
+// (BILLING stream) events.
 //
 // All optional dependencies fall back to safe in-memory / slog
 // implementations so local-dev + unit tests need no infrastructure.
@@ -131,14 +132,8 @@ func build(cfg config.Config, logger *slog.Logger) (*proxy.Server, func(), error
 		}
 	}
 
-	// Audit + billing emitter (NATS JetStream w/ slog fallback).
-	emitter := audit.New(audit.Options{
-		NATSURL: cfg.NATSURL,
-		Logger:  logger,
-	})
-	addCleanup(emitter.Close)
-
 	// Session store: Redis if REDIS_URL set, else in-memory.
+	var rdb *redis.Client
 	var sessStore sessions.Store
 	if cfg.RedisURL != "" {
 		opt, err := redis.ParseURL(cfg.RedisURL)
@@ -146,14 +141,22 @@ func build(cfg config.Config, logger *slog.Logger) (*proxy.Server, func(), error
 			logger.Warn("REDIS_URL is not a valid address; falling back to in-memory sessions")
 			sessStore = sessions.NewMemory(cfg.SessionTTL)
 		} else {
-			rdb := redis.NewClient(opt)
+			rdb = redis.NewClient(opt)
 			addCleanup(func() { _ = rdb.Close() })
 			sessStore = sessions.NewRedis(rdb, cfg.SessionTTL)
 		}
 	} else {
-		logger.Info("REDIS_URL unset; using in-memory sticky-session store")
+		logger.Info("REDIS_URL unset; sticky sessions, and usage that NATS has not stored yet, are only in memory")
 		sessStore = sessions.NewMemory(cfg.SessionTTL)
 	}
+
+	// Audit + billing emitter (NATS JetStream w/ slog fallback).
+	emitter := audit.New(audit.Options{
+		NATSURL: cfg.NATSURL,
+		Valkey:  rdb,
+		Logger:  logger,
+	})
+	addCleanup(emitter.Close)
 
 	// Antiabuse client (allow-everything stub when ANTIABUSE_SVC_URL unset).
 	var filter abuse.Filter
