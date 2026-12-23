@@ -3,6 +3,7 @@ import { LegalPage } from "@/components/marketing/legal-page";
 
 export const metadata: Metadata = {
   title: "Acceptable use policy (placeholder)",
+  robots: { index: false, follow: true },
   description:
     "iogrid acceptable use policy. Placeholder pending counsel drafting.",
 };
