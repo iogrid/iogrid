@@ -104,22 +104,9 @@ NAT don't need the `--public-ip` override.
 
 ## Residential install (home PC or Mac, behind NAT)
 
-End-state install path the customer-facing README points at. Different
-binary (`installer/install.sh`, NOT the customer `install-cli.sh`):
-
-```bash
-curl -fsSL https://iogrid.org/installer/install.sh | sh
-```
-
-This installs the platform-specific package:
-- Linux: .deb / .rpm / .apk → systemd unit `iogridd.service`
-- macOS: signed .pkg → `LaunchAgent io.iogrid.daemon`
-- Windows: signed .msi → Windows service `IogridDaemon`
-
-After install, the daemon launches with defaults from `config.toml`. To
-join the VPN data plane the operator pastes a pairing token from
-`https://iogrid.org/provider` — that token mints a `provider_id` + mTLS
-identity bundle bound to this device.
+The owner opens `https://iogrid.org/onboard`, signs in and runs the command shown there on the machine. It installs the
+program, pairs it and starts the service; the page shows the machine as soon as it is online. The command without the
+token updates the program later.
 
 **NAT traversal (when --public-ip isn't available):**
 1. Daemon STUNs on the same UDP socket `vpn_listen_addr` binds to. The
