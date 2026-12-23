@@ -185,8 +185,31 @@ func substring(haystack, needle string) bool {
 	return false
 }
 
+// transferInstruction moves `amount` from the hot wallet's token account to the
+// recipient wallet's.
+func (s *Service) transferInstruction(destWallet common.PublicKey, amount uint64) (types.Instruction, error) {
+	cfg := TransferConfig{
+		HotWallet:    s.wallet,
+		MintAddress:  common.PublicKeyFromString(s.cfg.GRIDTokenMint),
+		TokenProgram: s.tokenProgramID,
+	}
+	sourceATA, err := findATA(s.wallet.PublicKey, cfg.MintAddress, cfg.TokenProgram)
+	if err != nil {
+		return types.Instruction{}, err
+	}
+	destATA, err := findATA(destWallet, cfg.MintAddress, cfg.TokenProgram)
+	if err != nil {
+		return types.Instruction{}, err
+	}
+	return buildTransferChecked(cfg, sourceATA, destATA, amount), nil
+}
+
 // TransferGRID transfers `amount` lamports of $GRID from the hot wallet's
-// ATA to the recipient wallet's ATA, signed by the hot wallet.
+// ATA to the recipient wallet's ATA, signed by the hot wallet, and waits for
+// the confirmation.
+//
+// On an error the transfer may have landed all the same, and nothing here
+// remembers it. Provider payouts therefore do not use it; see payout.go.
 //
 // Caller must have verified that the destination ATA exists (either created
 // upstream at provider-binding time, or via a separate
@@ -203,29 +226,14 @@ func (s *Service) TransferGRID(ctx context.Context, destWallet common.PublicKey,
 	if amount == 0 {
 		return "", errors.New("solana: amount=0")
 	}
-	cfg := TransferConfig{
-		HotWallet:    s.wallet,
-		MintAddress:  common.PublicKeyFromString(s.cfg.GRIDTokenMint),
-		TokenProgram: s.tokenProgramID,
-	}
-
-	sourceATA, err := findATA(s.wallet.PublicKey, cfg.MintAddress, cfg.TokenProgram)
+	ins, err := s.transferInstruction(destWallet, amount)
 	if err != nil {
 		return "", err
 	}
-	destATA, err := findATA(destWallet, cfg.MintAddress, cfg.TokenProgram)
-	if err != nil {
-		return "", err
-	}
-
-	ins := buildTransferChecked(cfg, sourceATA, destATA, amount)
-
 	s.logger.Info("solana: submitting $GRID transfer",
-		slog.String("source_ata", sourceATA.ToBase58()),
-		slog.String("dest_ata", destATA.ToBase58()),
 		slog.String("dest_wallet", destWallet.ToBase58()),
 		slog.Uint64("amount_lamports", amount),
-		slog.String("token_program", cfg.TokenProgram.ToBase58()),
+		slog.String("token_program", s.tokenProgramID.ToBase58()),
 	)
 	sig, err := s.chain.SubmitAndConfirm(ctx,
 		[]types.Instruction{ins},

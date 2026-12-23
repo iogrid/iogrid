@@ -2,7 +2,7 @@
 //
 // Centralises:
 //   - blockhash + transaction submission
-//   - submit-with-retry on ephemeral errors
+//   - submit-with-retry on ephemeral errors, always of the same signed bytes
 //   - polling-based confirmation against `confirmed`/`finalized` commitment
 //   - well-known program-id constants (Token-2022, SPL associated token)
 //
@@ -25,6 +25,7 @@ import (
 	"github.com/blocto/solana-go-sdk/common"
 	"github.com/blocto/solana-go-sdk/rpc"
 	"github.com/blocto/solana-go-sdk/types"
+	"github.com/mr-tron/base58"
 )
 
 // Token-2022 program id — the post-TGE $GRID mint will live under this
@@ -44,13 +45,14 @@ type chainClient struct {
 
 	// Tunables — exposed for tests.
 	maxSubmitAttempts int
+	sendTimeout       time.Duration // one sendTransaction call
 	confirmTimeout    time.Duration
 	confirmPoll       time.Duration
 	commitment        rpc.Commitment
 }
 
 // newChainClient constructs a chainClient pointed at `rpcURL`. A nil logger
-// becomes slog.Default. Defaults: 3 submit attempts, 90s confirm timeout,
+// becomes slog.Default. Defaults: 3 submit attempts of 8s, 90s confirm timeout,
 // 1s poll, `confirmed` commitment (matches Squads / Helius best-practice for
 // off-chain bookkeeping).
 func newChainClient(rpcURL string, logger *slog.Logger) *chainClient {
@@ -61,113 +63,151 @@ func newChainClient(rpcURL string, logger *slog.Logger) *chainClient {
 		rpc:               client.NewClient(rpcURL),
 		logger:            logger,
 		maxSubmitAttempts: 3,
+		sendTimeout:       8 * time.Second,
 		confirmTimeout:    90 * time.Second,
 		confirmPoll:       1 * time.Second,
 		commitment:        rpc.CommitmentConfirmed,
 	}
 }
 
-// LatestBlockhash returns the most recent blockhash + last-valid block height
-// at `confirmed` commitment.
-func (c *chainClient) LatestBlockhash(ctx context.Context) (string, error) {
-	res, err := c.rpc.GetLatestBlockhash(ctx)
+// LatestBlockhash returns the most recent blockhash at `confirmed` commitment
+// and the last block height at which a transaction carrying it can still land.
+func (c *chainClient) LatestBlockhash(ctx context.Context) (string, uint64, error) {
+	res, err := rpcResult(c.rpc.RpcClient.GetLatestBlockhashWithConfig(ctx,
+		rpc.GetLatestBlockhashConfig{Commitment: c.commitment}))
 	if err != nil {
-		return "", fmt.Errorf("solana: getLatestBlockhash: %w", err)
+		return "", 0, fmt.Errorf("solana: getLatestBlockhash: %w", err)
 	}
-	return res.Blockhash, nil
+	if res.Value.Blockhash == "" || res.Value.LatestValidBlockHeight == 0 {
+		return "", 0, errors.New("solana: getLatestBlockhash: incomplete answer")
+	}
+	return res.Value.Blockhash, res.Value.LatestValidBlockHeight, nil
 }
 
-// BuildAndSubmit builds a Transaction from the given instructions, signs it
-// with `signers` (first signer is the fee payer), and submits via
-// `sendTransaction` with retry on ephemeral RPC errors.
+// signedTx is a transaction ready to send. The chain executes one signature at
+// most once, so sending the same signedTx again can never pay twice. Signing
+// again with a newer blockhash gives a DIFFERENT transaction, and then both can
+// land.
+type signedTx struct {
+	signature            string // base58
+	raw                  []byte
+	lastValidBlockHeight uint64
+}
+
+// sign fetches a blockhash and signs a transaction with `signers` (the first
+// one pays the fee). It sends nothing.
+func (c *chainClient) sign(
+	ctx context.Context,
+	instructions []types.Instruction,
+	signers []types.Account,
+	feePayer common.PublicKey,
+) (*signedTx, error) {
+	if len(signers) == 0 {
+		return nil, errors.New("solana: sign: at least one signer required")
+	}
+	if len(instructions) == 0 {
+		return nil, errors.New("solana: sign: no instructions")
+	}
+	var (
+		blockhash string
+		lastValid uint64
+		err       error
+	)
+	// Nothing was sent yet, so asking for the blockhash again is harmless.
+	for attempt := 1; ; attempt++ {
+		blockhash, lastValid, err = c.LatestBlockhash(ctx)
+		if err == nil {
+			break
+		}
+		if !isEphemeralRPCErr(err) || attempt >= c.maxSubmitAttempts {
+			return nil, err
+		}
+		c.logger.Warn("solana: blockhash fetch failed, retrying",
+			slog.Int("attempt", attempt),
+			slog.String("error", err.Error()))
+		if !sleepCtx(ctx, backoff(attempt)) {
+			return nil, ctx.Err()
+		}
+	}
+	tx, err := types.NewTransaction(types.NewTransactionParam{
+		Message: types.NewMessage(types.NewMessageParam{
+			FeePayer:        feePayer,
+			RecentBlockhash: blockhash,
+			Instructions:    instructions,
+		}),
+		Signers: signers,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("solana: assemble tx: %w", err)
+	}
+	raw, err := tx.Serialize()
+	if err != nil {
+		return nil, fmt.Errorf("solana: serialize tx: %w", err)
+	}
+	return &signedTx{
+		signature:            base58.Encode(tx.Signatures[0]),
+		raw:                  raw,
+		lastValidBlockHeight: lastValid,
+	}, nil
+}
+
+// submit sends one signed transaction, and sends the same bytes again on
+// ephemeral RPC errors. An error does NOT mean that the transaction will not
+// land: a send that timed out may have reached the chain.
+func (c *chainClient) submit(ctx context.Context, tx *signedTx) error {
+	encoded := base64.StdEncoding.EncodeToString(tx.raw)
+	var lastErr error
+	for attempt := 1; attempt <= c.maxSubmitAttempts; attempt++ {
+		sendCtx, cancel := context.WithTimeout(ctx, c.sendTimeout)
+		_, err := rpcResult(c.rpc.RpcClient.SendTransactionWithConfig(sendCtx, encoded,
+			rpc.SendTransactionConfig{
+				Encoding:            rpc.SendTransactionConfigEncodingBase64,
+				SkipPreflight:       false,
+				PreflightCommitment: c.commitment,
+			}))
+		cancel()
+		if err == nil || isAlreadyProcessed(err) {
+			c.logger.Info("solana: tx submitted",
+				slog.String("signature", tx.signature),
+				slog.Int("attempt", attempt))
+			return nil
+		}
+		lastErr = fmt.Errorf("sendTransaction: %w", err)
+		if !isEphemeralRPCErr(err) {
+			return lastErr
+		}
+		if attempt == c.maxSubmitAttempts {
+			break
+		}
+		c.logger.Warn("solana: tx submit failed, sending the same transaction again",
+			slog.String("signature", tx.signature),
+			slog.Int("attempt", attempt),
+			slog.String("error", err.Error()))
+		if !sleepCtx(ctx, backoff(attempt)) {
+			return ctx.Err()
+		}
+	}
+	return fmt.Errorf("solana: tx submit gave up after %d attempts: %w",
+		c.maxSubmitAttempts, lastErr)
+}
+
+// BuildAndSubmit signs one Transaction from the given instructions and submits
+// it. It returns the signature also with a submit error, because the
+// transaction may land all the same.
 //
-// Returns the base58 transaction signature on success. The caller is
-// responsible for calling `ConfirmSignature` (or using `SubmitAndConfirm`)
-// to wait for inclusion.
+// The caller is responsible for calling `ConfirmSignature` (or using
+// `SubmitAndConfirm`) to wait for inclusion.
 func (c *chainClient) BuildAndSubmit(
 	ctx context.Context,
 	instructions []types.Instruction,
 	signers []types.Account,
 	feePayer common.PublicKey,
 ) (string, error) {
-	if len(signers) == 0 {
-		return "", errors.New("solana: BuildAndSubmit: at least one signer required")
+	tx, err := c.sign(ctx, instructions, signers, feePayer)
+	if err != nil {
+		return "", err
 	}
-	if len(instructions) == 0 {
-		return "", errors.New("solana: BuildAndSubmit: no instructions")
-	}
-
-	var lastErr error
-	for attempt := 1; attempt <= c.maxSubmitAttempts; attempt++ {
-		bh, err := c.LatestBlockhash(ctx)
-		if err != nil {
-			lastErr = err
-			if !isEphemeralRPCErr(err) {
-				return "", err
-			}
-			c.logger.Warn("solana: blockhash fetch failed, retrying",
-				slog.Int("attempt", attempt),
-				slog.String("error", err.Error()))
-			if !sleepCtx(ctx, backoff(attempt)) {
-				return "", ctx.Err()
-			}
-			continue
-		}
-
-		tx, err := types.NewTransaction(types.NewTransactionParam{
-			Message: types.NewMessage(types.NewMessageParam{
-				FeePayer:        feePayer,
-				RecentBlockhash: bh,
-				Instructions:    instructions,
-			}),
-			Signers: signers,
-		})
-		if err != nil {
-			// Build failures are programmer errors (e.g. signer not in
-			// account list); no retry.
-			return "", fmt.Errorf("solana: assemble tx: %w", err)
-		}
-		raw, err := tx.Serialize()
-		if err != nil {
-			return "", fmt.Errorf("solana: serialize tx: %w", err)
-		}
-		encoded := base64.StdEncoding.EncodeToString(raw)
-
-		resp, err := c.rpc.RpcClient.SendTransactionWithConfig(ctx, encoded,
-			rpc.SendTransactionConfig{
-				Encoding:            rpc.SendTransactionConfigEncodingBase64,
-				SkipPreflight:       false,
-				PreflightCommitment: c.commitment,
-			},
-		)
-		if err == nil && resp.Error == nil {
-			c.logger.Info("solana: tx submitted",
-				slog.String("signature", resp.Result),
-				slog.Int("attempt", attempt))
-			return resp.Result, nil
-		}
-		// `resp.Error` is an RPC-level error (e.g. "blockhash not found");
-		// `err` is a transport-level error (e.g. dial timeout).
-		var errMsg string
-		if err != nil {
-			errMsg = err.Error()
-		} else {
-			errMsg = fmt.Sprintf("rpc error: %v", resp.Error)
-		}
-		lastErr = fmt.Errorf("sendTransaction: %s", errMsg)
-
-		if !isEphemeralRPCErr(lastErr) {
-			return "", lastErr
-		}
-		c.logger.Warn("solana: tx submit failed, retrying",
-			slog.Int("attempt", attempt),
-			slog.String("error", errMsg))
-		if !sleepCtx(ctx, backoff(attempt)) {
-			return "", ctx.Err()
-		}
-	}
-	return "", fmt.Errorf("solana: tx submit gave up after %d attempts: %w",
-		c.maxSubmitAttempts, lastErr)
+	return tx.signature, c.submit(ctx, tx)
 }
 
 // ConfirmSignature polls `getSignatureStatuses` until the transaction is at
@@ -217,12 +257,28 @@ func (c *chainClient) SubmitAndConfirm(
 ) (string, error) {
 	sig, err := c.BuildAndSubmit(ctx, instructions, signers, feePayer)
 	if err != nil {
-		return "", err
+		return sig, err
 	}
 	if err := c.ConfirmSignature(ctx, sig); err != nil {
 		return sig, err
 	}
 	return sig, nil
+}
+
+// rpcResult folds the two ways a JSON-RPC call fails, transport and answer, into
+// one error.
+func rpcResult[T any](res rpc.JsonRpcResponse[T], err error) (T, error) {
+	if err == nil {
+		err = res.GetError()
+	}
+	return res.Result, err
+}
+
+// isAlreadyProcessed recognises the answer to a transaction that is already in
+// a block, for example because an earlier send that timed out got through.
+func isAlreadyProcessed(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, "already been processed") || strings.Contains(s, "AlreadyProcessed")
 }
 
 // isEphemeralRPCErr returns true for RPC errors that are worth retrying.
