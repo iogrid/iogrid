@@ -155,7 +155,7 @@ func (c *BastionClient) Connect(ctx context.Context, region string) error {
 	c.sessionID = sessionID
 	c.vlog("Session created: %s\n", sessionID)
 
-	// Step 2: Create WireGuard interface + generate our keypair
+	// Step 2: Create WireGuard interface (generates our keypair)
 	c.vlog("Creating WireGuard interface...\n")
 	ifName, err := c.tunnelMgr.CreateInterface(ctx, "wg-iogrid0")
 	if err != nil {
@@ -163,16 +163,16 @@ func (c *BastionClient) Connect(ctx context.Context, region string) error {
 	}
 	c.ifName = ifName
 
-	// Step 2a: Generate our customer WG keypair and post the public key to vpn-svc.
+	// Step 2a: Post the interface's public key to vpn-svc.
 	// The provider daemon's binder polls /assigned-sessions every 5s; once it sees
 	// our session it allocates a peer slot using THIS customer pubkey + replies
 	// with the daemon's own pubkey via /bind-provider. Without our key posted
-	// first, the daemon can't allocate the peer.
-	custPriv, custPub, err := GenerateKeyPair()
+	// first, the daemon can't allocate the peer. It has to be the key the
+	// interface really uses: the provider drops handshakes from any other.
+	custPub, err := c.tunnelMgr.PublicKey(ctx, ifName)
 	if err != nil {
-		return fmt.Errorf("generate customer keypair: %w", err)
+		return fmt.Errorf("customer wg key: %w", err)
 	}
-	_ = custPriv // installed inside the TunnelManager's interface key
 	if err := c.bindCustomerWgKey(ctx, sessionID, custPub); err != nil {
 		return fmt.Errorf("bind customer wg key: %w", err)
 	}
