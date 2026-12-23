@@ -7,7 +7,8 @@ this page is [ADR 0003](../adr/0003-ios-build-delivery.md).
 | Your code | How | Which Macs |
 |---|---|---|
 | private | `iogrid build`, or the GitHub action below: they send your checkout | trusted Macs only |
-| in a public repository | the same, or [one request](#a-public-repository-without-the-tool) with its address | any |
+| in a public repository | [one request](#a-public-repository-without-the-tool) with its address | any; trusted ones only if it has secrets |
+| | or the same as for private code | trusted Macs only |
 
 You need an API key: `iogrid login` stores one, or set `IOGRID_API_KEY`. Never commit
 it.
@@ -28,9 +29,9 @@ out of time, 125 that ioGrid could not do its part, 130 that the build was cance
 - **What is sent:** what Git would commit, so what `.gitignore` names stays with you.
   Files that look like a key (`.p12`, `.p8`, `.env`, SSH keys and others) stop the
   tool; `--allow-key-file PATH` sends one all the same. The limit is 1 GB.
-- **What comes back** when your command ends with 0: without `--result` every `.ipa`, `.xcarchive` and simulator
-  `.app` under `build/`. `--result 'out/**/*.ipa'` names others, `--no-results` wants
-  none. Folders come as `.zip`. We keep them for 30 days.
+- **What comes back** when your command ends with 0: without `--result` every `.ipa`,
+  `.xcarchive` and simulator `.app` under `build/`. `--result 'out/**/*.ipa'` names
+  others, `--no-results` wants none. Folders come as `.zip`. We keep them for 30 days.
 - **Settings and secrets:** `--env NAME=value` and `--secret NAME`. A secret's value
   comes from your environment. It is encrypted at our side, given to the one Mac that
   runs the build, deleted when the build ends, and shown as `***` in the log.
