@@ -487,6 +487,36 @@ func TestWriterHidesTheRPCAddress(t *testing.T) {
 	}
 }
 
+// A comma in a password that is not percent-encoded makes servers out of its
+// pieces, and the library names them when it cannot find them.
+func TestWriterHidesANATSPasswordWithAComma(t *testing.T) {
+	for _, password := range []string{
+		"a@S3cret-key-1,S3cret-key-2",
+		"a@S3cret-key-1:x/S3cret-key-2,S3cret-key-3",
+		"a@S3cret-key-1,S3cret-key-2,S3cret-key-3",
+		"S3cret-key-1,S3cret-key-2",
+	} {
+		t.Run(password, func(t *testing.T) {
+			start(t)
+			t.Setenv("NATS_URL", "nats://a.example.org:4222,nats://user:"+password+"@b.example.org:4222")
+			mustLoad(t)
+			for _, one := range strings.Split(os.Getenv("NATS_URL"), ",") {
+				_, host, _ := split(one)
+				for _, line := range []string{one, "dial tcp: lookup " + host + " on 127.0.0.53:53: server misbehaving"} {
+					if got := write(t, line); strings.Contains(got, "S3cret") {
+						t.Errorf("%s\n came out as %s", line, got)
+					}
+				}
+			}
+			for _, line := range []string{"lookup a.example.org", "lookup b.example.org"} {
+				if got := write(t, line); got != line {
+					t.Errorf("%s came out as %s", line, got)
+				}
+			}
+		})
+	}
+}
+
 // On a developer's machine the password is often a word that stands in every
 // other line of the log.
 func TestWriterLeavesOrdinaryWordsAlone(t *testing.T) {
