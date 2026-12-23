@@ -45,17 +45,9 @@ type pairingRESTRequest struct {
 	// DisplayName is the operator-visible label for the paired daemon
 	// in /admin/providers + /provide. Populated by the Rust daemon from
 	// the OS hostname (gethostname(3) / GetComputerNameExW) via
-	// `iogrid-transport::identity::local_display_name`. Doubles as the
-	// re-pair dedupe key: PairDaemon looks up the existing
-	// (owner_user_id, display_name) row before INSERTing a duplicate, so
-	// repeated installs on the same host UPDATE in place instead of
-	// accumulating ghost rows (#327).
-	//
-	// `omitempty` so daemons that fail to read the hostname (or are
-	// running a legacy build) still hit the documented server-side
-	// fallback (`provider-<short-id>`) rather than a confusing empty
-	// label. When the field is empty the dedupe lookup is skipped — see
-	// the PairDaemon handler for the safety rationale.
+	// `iogrid-transport::identity::local_display_name`. The key, not the
+	// name, says which machine it is. Empty when the daemon cannot read
+	// the hostname: the server then makes one (`provider-<short-id>`).
 	DisplayName string `json:"display_name,omitempty"`
 	// DaemonPublicKeyB64 is base64-std-encoded SPKI DER. RETAINED for
 	// back-compat with older test harnesses + the Connect-RPC path —

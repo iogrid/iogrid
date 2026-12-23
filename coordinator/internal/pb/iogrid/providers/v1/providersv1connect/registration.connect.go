@@ -41,6 +41,9 @@ const (
 	// ProviderRegistrationServiceIssuePairingTokenProcedure is the fully-qualified name of the
 	// ProviderRegistrationService's IssuePairingToken RPC.
 	ProviderRegistrationServiceIssuePairingTokenProcedure = "/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken"
+	// ProviderRegistrationServiceGetPairingProcedure is the fully-qualified name of the
+	// ProviderRegistrationService's GetPairing RPC.
+	ProviderRegistrationServiceGetPairingProcedure = "/iogrid.providers.v1.ProviderRegistrationService/GetPairing"
 	// ProviderRegistrationServicePairDaemonProcedure is the fully-qualified name of the
 	// ProviderRegistrationService's PairDaemon RPC.
 	ProviderRegistrationServicePairDaemonProcedure = "/iogrid.providers.v1.ProviderRegistrationService/PairDaemon"
@@ -68,6 +71,7 @@ const (
 var (
 	providerRegistrationServiceServiceDescriptor                         = v1.File_iogrid_providers_v1_registration_proto.Services().ByName("ProviderRegistrationService")
 	providerRegistrationServiceIssuePairingTokenMethodDescriptor         = providerRegistrationServiceServiceDescriptor.Methods().ByName("IssuePairingToken")
+	providerRegistrationServiceGetPairingMethodDescriptor                = providerRegistrationServiceServiceDescriptor.Methods().ByName("GetPairing")
 	providerRegistrationServicePairDaemonMethodDescriptor                = providerRegistrationServiceServiceDescriptor.Methods().ByName("PairDaemon")
 	providerRegistrationServiceUpdateHostInfoMethodDescriptor            = providerRegistrationServiceServiceDescriptor.Methods().ByName("UpdateHostInfo")
 	providerRegistrationServiceUpdateCapabilityInventoryMethodDescriptor = providerRegistrationServiceServiceDescriptor.Methods().ByName("UpdateCapabilityInventory")
@@ -81,6 +85,7 @@ var (
 // iogrid.providers.v1.ProviderRegistrationService service.
 type ProviderRegistrationServiceClient interface {
 	IssuePairingToken(context.Context, *connect.Request[v1.IssuePairingTokenRequest]) (*connect.Response[v1.IssuePairingTokenResponse], error)
+	GetPairing(context.Context, *connect.Request[v1.GetPairingRequest]) (*connect.Response[v1.GetPairingResponse], error)
 	PairDaemon(context.Context, *connect.Request[v1.PairDaemonRequest]) (*connect.Response[v1.PairDaemonResponse], error)
 	UpdateHostInfo(context.Context, *connect.Request[v1.UpdateHostInfoRequest]) (*connect.Response[v1.UpdateHostInfoResponse], error)
 	UpdateCapabilityInventory(context.Context, *connect.Request[v1.UpdateCapabilityInventoryRequest]) (*connect.Response[v1.UpdateCapabilityInventoryResponse], error)
@@ -107,6 +112,12 @@ func NewProviderRegistrationServiceClient(httpClient connect.HTTPClient, baseURL
 			httpClient,
 			baseURL+ProviderRegistrationServiceIssuePairingTokenProcedure,
 			connect.WithSchema(providerRegistrationServiceIssuePairingTokenMethodDescriptor),
+			connect.WithClientOptions(opts...),
+		),
+		getPairing: connect.NewClient[v1.GetPairingRequest, v1.GetPairingResponse](
+			httpClient,
+			baseURL+ProviderRegistrationServiceGetPairingProcedure,
+			connect.WithSchema(providerRegistrationServiceGetPairingMethodDescriptor),
 			connect.WithClientOptions(opts...),
 		),
 		pairDaemon: connect.NewClient[v1.PairDaemonRequest, v1.PairDaemonResponse](
@@ -157,6 +168,7 @@ func NewProviderRegistrationServiceClient(httpClient connect.HTTPClient, baseURL
 // providerRegistrationServiceClient implements ProviderRegistrationServiceClient.
 type providerRegistrationServiceClient struct {
 	issuePairingToken         *connect.Client[v1.IssuePairingTokenRequest, v1.IssuePairingTokenResponse]
+	getPairing                *connect.Client[v1.GetPairingRequest, v1.GetPairingResponse]
 	pairDaemon                *connect.Client[v1.PairDaemonRequest, v1.PairDaemonResponse]
 	updateHostInfo            *connect.Client[v1.UpdateHostInfoRequest, v1.UpdateHostInfoResponse]
 	updateCapabilityInventory *connect.Client[v1.UpdateCapabilityInventoryRequest, v1.UpdateCapabilityInventoryResponse]
@@ -169,6 +181,11 @@ type providerRegistrationServiceClient struct {
 // IssuePairingToken calls iogrid.providers.v1.ProviderRegistrationService.IssuePairingToken.
 func (c *providerRegistrationServiceClient) IssuePairingToken(ctx context.Context, req *connect.Request[v1.IssuePairingTokenRequest]) (*connect.Response[v1.IssuePairingTokenResponse], error) {
 	return c.issuePairingToken.CallUnary(ctx, req)
+}
+
+// GetPairing calls iogrid.providers.v1.ProviderRegistrationService.GetPairing.
+func (c *providerRegistrationServiceClient) GetPairing(ctx context.Context, req *connect.Request[v1.GetPairingRequest]) (*connect.Response[v1.GetPairingResponse], error) {
+	return c.getPairing.CallUnary(ctx, req)
 }
 
 // PairDaemon calls iogrid.providers.v1.ProviderRegistrationService.PairDaemon.
@@ -211,6 +228,7 @@ func (c *providerRegistrationServiceClient) SetPrimaryProvider(ctx context.Conte
 // iogrid.providers.v1.ProviderRegistrationService service.
 type ProviderRegistrationServiceHandler interface {
 	IssuePairingToken(context.Context, *connect.Request[v1.IssuePairingTokenRequest]) (*connect.Response[v1.IssuePairingTokenResponse], error)
+	GetPairing(context.Context, *connect.Request[v1.GetPairingRequest]) (*connect.Response[v1.GetPairingResponse], error)
 	PairDaemon(context.Context, *connect.Request[v1.PairDaemonRequest]) (*connect.Response[v1.PairDaemonResponse], error)
 	UpdateHostInfo(context.Context, *connect.Request[v1.UpdateHostInfoRequest]) (*connect.Response[v1.UpdateHostInfoResponse], error)
 	UpdateCapabilityInventory(context.Context, *connect.Request[v1.UpdateCapabilityInventoryRequest]) (*connect.Response[v1.UpdateCapabilityInventoryResponse], error)
@@ -232,6 +250,12 @@ func NewProviderRegistrationServiceHandler(svc ProviderRegistrationServiceHandle
 		ProviderRegistrationServiceIssuePairingTokenProcedure,
 		svc.IssuePairingToken,
 		connect.WithSchema(providerRegistrationServiceIssuePairingTokenMethodDescriptor),
+		connect.WithHandlerOptions(opts...),
+	)
+	providerRegistrationServiceGetPairingHandler := connect.NewUnaryHandler(
+		ProviderRegistrationServiceGetPairingProcedure,
+		svc.GetPairing,
+		connect.WithSchema(providerRegistrationServiceGetPairingMethodDescriptor),
 		connect.WithHandlerOptions(opts...),
 	)
 	providerRegistrationServicePairDaemonHandler := connect.NewUnaryHandler(
@@ -280,6 +304,8 @@ func NewProviderRegistrationServiceHandler(svc ProviderRegistrationServiceHandle
 		switch r.URL.Path {
 		case ProviderRegistrationServiceIssuePairingTokenProcedure:
 			providerRegistrationServiceIssuePairingTokenHandler.ServeHTTP(w, r)
+		case ProviderRegistrationServiceGetPairingProcedure:
+			providerRegistrationServiceGetPairingHandler.ServeHTTP(w, r)
 		case ProviderRegistrationServicePairDaemonProcedure:
 			providerRegistrationServicePairDaemonHandler.ServeHTTP(w, r)
 		case ProviderRegistrationServiceUpdateHostInfoProcedure:
@@ -305,6 +331,10 @@ type UnimplementedProviderRegistrationServiceHandler struct{}
 
 func (UnimplementedProviderRegistrationServiceHandler) IssuePairingToken(context.Context, *connect.Request[v1.IssuePairingTokenRequest]) (*connect.Response[v1.IssuePairingTokenResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("iogrid.providers.v1.ProviderRegistrationService.IssuePairingToken is not implemented"))
+}
+
+func (UnimplementedProviderRegistrationServiceHandler) GetPairing(context.Context, *connect.Request[v1.GetPairingRequest]) (*connect.Response[v1.GetPairingResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("iogrid.providers.v1.ProviderRegistrationService.GetPairing is not implemented"))
 }
 
 func (UnimplementedProviderRegistrationServiceHandler) PairDaemon(context.Context, *connect.Request[v1.PairDaemonRequest]) (*connect.Response[v1.PairDaemonResponse], error) {

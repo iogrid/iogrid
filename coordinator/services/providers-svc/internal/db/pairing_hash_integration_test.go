@@ -60,6 +60,16 @@ func TestPairingTokensAreHashed(t *testing.T) {
 	}
 	defer pool.Close()
 	s := store.NewPostgres(pool)
+	pair := func(token string) error {
+		p := &store.Provider{PublicKey: []byte(uuid.NewString())}
+		if err := s.Pair(ctx, token, p); err != nil {
+			return err
+		}
+		if p.OwnerUserID != owner {
+			t.Errorf("the machine went to %q", p.OwnerUserID)
+		}
+		return nil
+	}
 	fresh, err := s.IssuePairingToken(ctx, owner, time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +90,7 @@ func TestPairingTokensAreHashed(t *testing.T) {
 		if v == old || v == expired || v == fresh {
 			t.Error("a token is stored as it is")
 		}
-		if _, err := s.ConsumePairingToken(ctx, v); err == nil {
+		if pair(v) == nil {
 			t.Error("a stored value was accepted as a token")
 		}
 	}
@@ -89,14 +99,14 @@ func TestPairingTokensAreHashed(t *testing.T) {
 	}
 
 	for name, tok := range map[string]string{"issued before the migration": old, "issued after it": fresh} {
-		if got, err := s.ConsumePairingToken(ctx, tok); err != nil || got.OwnerUserID != owner {
-			t.Errorf("%s: owner %q, %v", name, got.OwnerUserID, err)
+		if err := pair(tok); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
-		if _, err := s.ConsumePairingToken(ctx, tok); err == nil {
+		if pair(tok) == nil {
 			t.Errorf("%s: accepted twice", name)
 		}
 	}
-	if _, err := s.ConsumePairingToken(ctx, expired); err == nil {
+	if pair(expired) == nil {
 		t.Error("an expired token was accepted")
 	}
 

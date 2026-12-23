@@ -1,0 +1,208 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// testPairing is the contract of Pair and GetPairing. The Postgres store runs
+// it too, see store_pg_test.go.
+func testPairing(t *testing.T, s Store) {
+	ctx := context.Background()
+	issue := func(t *testing.T, owner string) string {
+		t.Helper()
+		tok, err := s.IssuePairingToken(ctx, owner, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	pair := func(t *testing.T, owner, key, name string) *Provider {
+		t.Helper()
+		p := &Provider{DisplayName: name, PublicKey: []byte(key)}
+		if err := s.Pair(ctx, issue(t, owner), p); err != nil {
+			t.Fatalf("pair %s: %v", name, err)
+		}
+		return p
+	}
+	get := func(t *testing.T, id string) *Provider {
+		t.Helper()
+		p, err := s.GetProvider(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	count := func(t *testing.T, owner string, want int) {
+		t.Helper()
+		rows, _, err := s.ListProviders(ctx, ListOptions{OwnerUserID: owner})
+		if err != nil || len(rows) != want {
+			t.Errorf("the owner has %d machines, want %d (%v)", len(rows), want, err)
+		}
+	}
+
+	t.Run("a token pairs one machine and says which", func(t *testing.T) {
+		owner, tok := uuid.NewString(), ""
+		tok = issue(t, owner)
+		before, err := s.GetPairing(ctx, owner, PairingID(tok))
+		if err != nil || before.ConsumedAt != nil || before.ConsumedBy != "" || !before.ExpiresAt.After(time.Now()) {
+			t.Errorf("unused token: %+v, %v", before, err)
+		}
+		p := &Provider{DisplayName: "laptop", PublicKey: []byte("k1")}
+		if err := s.Pair(ctx, tok, p); err != nil {
+			t.Fatal(err)
+		}
+		if p.OwnerUserID != owner || p.Status != StatusActive || !p.IsPrimary {
+			t.Errorf("paired machine: %+v", p)
+		}
+		after, err := s.GetPairing(ctx, owner, PairingID(tok))
+		if err != nil || after.ConsumedBy != p.ID || after.ConsumedAt == nil {
+			t.Fatalf("used token: %+v, %v", after, err)
+		}
+		// Later than ConsumedAt means that the program has reported in.
+		if got := get(t, p.ID).LastSeenAt; !got.Equal(*after.ConsumedAt) {
+			t.Errorf("last seen %v, paired %v: want the same time", got, *after.ConsumedAt)
+		}
+		if err := s.Pair(ctx, tok, &Provider{PublicKey: []byte("k2")}); !errors.Is(err, ErrTokenInvalid) {
+			t.Errorf("second use: %v, want ErrTokenInvalid", err)
+		}
+		count(t, owner, 1)
+	})
+
+	t.Run("unknown, expired and stored values are no token", func(t *testing.T) {
+		owner := uuid.NewString()
+		expired, err := s.IssuePairingToken(ctx, owner, -time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, tok := range map[string]string{
+			"unknown": "does-not-exist", "expired": expired, "the stored id": PairingID(issue(t, owner)),
+		} {
+			if err := s.Pair(ctx, tok, &Provider{PublicKey: []byte("k")}); !errors.Is(err, ErrTokenInvalid) {
+				t.Errorf("%s: %v, want ErrTokenInvalid", name, err)
+			}
+		}
+		count(t, owner, 0)
+	})
+
+	t.Run("a pairing is its owner's", func(t *testing.T) {
+		id := PairingID(issue(t, uuid.NewString()))
+		for _, owner := range []string{uuid.NewString(), ""} {
+			if _, err := s.GetPairing(ctx, owner, id); !errors.Is(err, ErrNotFound) {
+				t.Errorf("owner %q: %v, want ErrNotFound", owner, err)
+			}
+		}
+	})
+
+	t.Run("the key identifies the machine", func(t *testing.T) {
+		owner := uuid.NewString()
+		first := pair(t, owner, "k1", "laptop")
+		again := pair(t, owner, "k1", "renamed")
+		if again.ID != first.ID || !again.IsPrimary || get(t, first.ID).DisplayName != "renamed" {
+			t.Errorf("paired again: %+v, first time %+v", again, first)
+		}
+		count(t, owner, 1)
+		if other := pair(t, uuid.NewString(), "k1", "laptop"); other.ID == first.ID {
+			t.Error("the machine of another owner was taken over")
+		}
+	})
+
+	t.Run("two machines with one name", func(t *testing.T) {
+		owner := uuid.NewString()
+		first := pair(t, owner, "k1", "raspberrypi")
+		second := pair(t, owner, "k2", "raspberrypi")
+		if first.ID == second.ID || string(get(t, first.ID).PublicKey) != "k1" {
+			t.Error("the second machine took the place of the first")
+		}
+		if second.IsPrimary {
+			t.Error("the second machine became the primary one")
+		}
+		if a, b := get(t, first.ID).DisplayName, get(t, second.ID).DisplayName; a != "raspberrypi" || b != "raspberrypi (2)" {
+			t.Errorf("names %q and %q", a, b)
+		}
+		if again := pair(t, owner, "k2", "raspberrypi"); again.DisplayName != "raspberrypi (2)" {
+			t.Errorf("paired again it is called %q", again.DisplayName)
+		}
+		if a, b := pair(t, owner, "k3", ""), pair(t, owner, "k4", ""); a.DisplayName == "" || a.DisplayName == b.DisplayName {
+			t.Errorf("without a host name: %q and %q", a.DisplayName, b.DisplayName)
+		}
+		count(t, owner, 4)
+	})
+
+	t.Run("a blocked machine stays blocked", func(t *testing.T) {
+		for _, status := range []Status{StatusSuspended, StatusDeactivated} {
+			owner := uuid.NewString()
+			p := pair(t, owner, "k1", "laptop")
+			p.Status = status
+			if err := s.UpdateProvider(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+			tok := issue(t, owner)
+			if err := s.Pair(ctx, tok, &Provider{PublicKey: []byte("k1")}); !errors.Is(err, ErrBlocked) {
+				t.Errorf("%s: %v, want ErrBlocked", status, err)
+			}
+			if got := get(t, p.ID).Status; got != status {
+				t.Errorf("%s: now %s", status, got)
+			}
+			// The token is left for another machine.
+			if err := s.Pair(ctx, tok, &Provider{PublicKey: []byte("k2")}); err != nil {
+				t.Errorf("%s: the token after the refusal: %v", status, err)
+			}
+		}
+	})
+
+	t.Run("at the same time", func(t *testing.T) {
+		owner := uuid.NewString()
+		const n = 8
+		var wg sync.WaitGroup
+		errs := make([]error, n)
+		tokens := make([]string, n)
+		for i := range n {
+			tokens[i] = issue(t, owner)
+		}
+		for i := range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = s.Pair(ctx, tokens[i], &Provider{DisplayName: "laptop", PublicKey: []byte{byte(i)}})
+			}()
+		}
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			t.Fatal(err)
+		}
+		rows, _, err := s.ListProviders(ctx, ListOptions{OwnerUserID: owner})
+		if err != nil || len(rows) != n {
+			t.Fatalf("%d machines, want %d (%v)", len(rows), n, err)
+		}
+		names, primary := map[string]bool{}, 0
+		for _, p := range rows {
+			names[p.DisplayName] = true
+			if p.IsPrimary {
+				primary++
+			}
+		}
+		if len(names) != n || primary != 1 {
+			t.Errorf("%d different names and %d primary machines, want %d and 1", len(names), primary, n)
+		}
+	})
+}
+
+func TestMemStore_Pairing(t *testing.T) { testPairing(t, NewInMemory()) }
+
+// Whoever can read the store must not be able to pair a machine with it.
+func TestMemStore_PairingTokenIsStoredHashed(t *testing.T) {
+	s := NewInMemory().(*memStore)
+	tok, err := s.IssuePairingToken(context.Background(), "owner", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.tokens[tok]; ok || s.tokens[PairingID(tok)] == nil {
+		t.Error("the store must hold the hash of the token, not the token")
+	}
+}
