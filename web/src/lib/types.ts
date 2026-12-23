@@ -355,78 +355,37 @@ export interface GetCurrentStateResponse {
 }
 
 /**
- * HostInfo mirrors `iogrid.providers.v1.HostInfo`. Fields use the
- * snake_case names emitted by `encoding/json` over the generated Go
- * struct tags (matching the existing #298 / #304 convention). The
- * daemon does not yet populate any of these — see #318's "card shape
- * must be ready from day 1" — so every field is optional.
- */
-export interface HostInfo {
-  platform?: string | number;
-  architecture?: string | number;
-  os_version?: string;
-  daemon_version?: string;
-  total_memory_mib?: string | number;
-  cpu_model?: string;
-  cpu_logical_cores?: number;
-  gpu_models?: string[];
-  docker_available?: boolean;
-  tart_available?: boolean;
-}
-
-/**
- * NetworkInfo mirrors `iogrid.providers.v1.NetworkInfo`.
- * inferred_region arrives as `{}` until the provider confirms.
- */
-export interface NetworkInfo {
-  public_ip?: string;
-  asn?: number;
-  isp?: string;
-  throughput_mbps?: number;
-  latency_ms?: number;
-  inferred_region?: Record<string, unknown>;
-}
-
-/**
- * CapabilityInventory mirrors `iogrid.providers.v1.CapabilityInventory`.
- */
-export interface CapabilityInventory {
-  supported_workload_types?: string[];
-  gpu_enabled?: boolean;
-  ios_build_enabled?: boolean;
-}
-
-/**
- * ProviderRef mirrors `iogrid.providers.v1.Provider` projected onto
- * the BFF /provider/dashboard envelope. Numeric `status` matches the
- * `ProviderStatus` enum on the wire (proto3 int32 → JSON number when
- * marshalled via `encoding/json`, NOT `protojson`). Supersedes the
- * minimal {id, status} shape introduced in #316 — same field names,
- * just additional optional metadata for #318's "Paired machines" card.
- *
- * Timestamp fields arrive as `{seconds, nanos}` per the same `ProtoTimestamp`
- * convention used by AbuseFilterRule (#304). `seconds === 0`
- * indicates "never observed" — the daemon never checked in.
+ * ProviderRef mirrors `iogrid.providers.v1.Provider` as gateway-bff sends it in
+ * the `providers` list of /provide/dashboard and /provide/schedule: protojson,
+ * so camelCase names, enum names as strings and RFC 3339 times.
  */
 export interface ProviderRef {
   id?: UUIDValue;
-  owner_user_id?: UUIDValue;
-  display_name?: string;
-  /** ProviderStatus enum value (1=ACTIVE, 2=OFFLINE, 3=SUSPENDED, 4=DEACTIVATED, 0=UNSPECIFIED). */
-  status?: number | string;
-  host_info?: HostInfo | null;
-  network_info?: NetworkInfo | null;
-  capabilities?: CapabilityInventory | null;
-  registered_at?: ProtoTimestamp | string | null;
-  last_seen_at?: ProtoTimestamp | string | null;
+  ownerUserId?: UUIDValue;
+  displayName?: string;
+  /** Such as "PROVIDER_STATUS_ACTIVE". */
+  status?: string;
+  hostInfo?: { platform?: string; architecture?: string } | null;
+  registeredAt?: string | null;
+  /** Pairing sets it, and every heartbeat (5 s) of the running daemon. */
+  lastSeenAt?: string | null;
   /**
    * Per-owner primary-daemon flag (#325). When the caller owns ≥2
    * paired daemons the schedule editor renders a picker that lets the
    * owner re-elect which is primary; non-primary rows show a "Set as
-   * primary" button. At most one row per owner has is_primary=true
+   * primary" button. At most one row per owner has isPrimary=true
    * (enforced by a partial unique index in providers-svc).
    */
-  is_primary?: boolean;
+  isPrimary?: boolean;
+}
+
+/** Answer of POST /api/v1/provide/pairing-tokens (#859). */
+export interface PairingToken {
+  token: string;
+  /** Server clock. */
+  expires_at: string;
+  /** Seconds from now, for a browser whose clock is wrong. */
+  expires_in: number;
 }
 
 export interface ProviderDashboard {

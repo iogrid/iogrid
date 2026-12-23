@@ -19,13 +19,13 @@ import type { ProviderRef } from "@/lib/types";
 
 const primary: ProviderRef = {
   id: { value: "11111111-1111-1111-1111-111111111111" },
-  display_name: "Hatice's Mac",
-  is_primary: true,
+  displayName: "Studio Mac",
+  isPrimary: true,
 };
 const secondary: ProviderRef = {
   id: { value: "22222222-2222-2222-2222-222222222222" },
-  display_name: "manual-test",
-  is_primary: false,
+  displayName: "manual-test",
+  isPrimary: false,
 };
 
 describe("PrimaryProviderPicker", () => {
@@ -51,7 +51,7 @@ describe("PrimaryProviderPicker", () => {
       />,
     );
     expect(screen.getByTestId("primary-provider-pill")).toBeInTheDocument();
-    expect(screen.getByText("Hatice's Mac")).toBeInTheDocument();
+    expect(screen.getByText("Studio Mac")).toBeInTheDocument();
     expect(screen.queryByTestId("primary-provider-select")).toBeNull();
     expect(
       screen.queryByTestId("primary-provider-promote"),
@@ -125,11 +125,11 @@ describe("PrimaryProviderPicker", () => {
     expect(screen.getByTestId("primary-provider-promote")).toBeDisabled();
   });
 
-  it("falls back to a daemon-id label when display_name is empty", () => {
+  it("falls back to a daemon-id label when displayName is empty", () => {
     const anon: ProviderRef = {
       id: { value: "abcdef12-3456-7890-abcd-ef1234567890" },
-      display_name: "",
-      is_primary: true,
+      displayName: "",
+      isPrimary: true,
     };
     render(
       <PrimaryProviderPicker

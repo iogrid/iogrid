@@ -51,16 +51,21 @@ type providerDashboard struct {
 // `json: unknown field "bandwidthCapGbPerMonth"` (#630). json.RawMessage lets
 // us splice the protojson-encoded config into this stdlib-encoded envelope.
 type providerSchedule struct {
-	Config      json.RawMessage         `json:"config"`
-	HasProvider bool                    `json:"has_provider"`
-	Providers   []*providersv1.Provider `json:"providers"`
+	Config      json.RawMessage `json:"config"`
+	HasProvider bool            `json:"has_provider"`
+	// Providers has the shape it has in providerDashboard.
+	Providers json.RawMessage `json:"providers"`
 }
 
 // scheduleEnvelope builds the GET /provide/schedule response, encoding the
-// SchedulingConfig with protojson so its field names match the web's
-// protobuf-es client. A nil cfg serialises as JSON null.
+// SchedulingConfig and the providers with protojson so their field names match
+// the web's protobuf-es client. A nil cfg serialises as JSON null.
 func scheduleEnvelope(cfg *providersv1.SchedulingConfig, hasProvider bool, providers []*providersv1.Provider) (providerSchedule, error) {
-	env := providerSchedule{Config: json.RawMessage("null"), HasProvider: hasProvider, Providers: providers}
+	list, err := protojsonMarshalSlice(providers)
+	env := providerSchedule{Config: jsonNull, HasProvider: hasProvider, Providers: list}
+	if err != nil {
+		return env, err
+	}
 	if cfg != nil {
 		raw, err := protojson.Marshal(cfg)
 		if err != nil {
