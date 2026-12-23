@@ -1420,13 +1420,16 @@ dependencies = [
 name = "iogrid-workload-ios"
 version = "0.1.3"
 dependencies = [
- "anyhow",
- "async-trait",
+ "axum",
+ "bytes",
+ "http-body",
  "iogrid-platform-mac",
+ "nix",
  "reqwest",
  "serde",
  "serde_json",
- "thiserror",
+ "sha2",
+ "tempfile",
  "tokio",
  "tracing",
  "uuid",

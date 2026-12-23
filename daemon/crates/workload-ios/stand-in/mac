@@ -1,0 +1,87 @@
+#!/bin/bash
+# Stands in for tart and for the programs of macOS in the tests of this crate. It
+# is called through a link; all it knows lies in the folder of that link:
+#   calls        what tart was asked
+#   images       the images tart has
+#   vms/<name>   one folder for each VM, `home` in it is the guest's home folder
+#   free-gb      the free space
+#   <a fault>    makes it fail or hang
+here="$(dirname "$0")"
+has() { [ -e "$here/$1" ]; }
+die() { echo "$1" >&2; exit 1; }
+hang() { exec sleep 600; }
+
+case "$(basename "$0")" in
+  softnet)
+    if has old-softnet; then echo "--block <nets>"; else echo "--block <nets, or @host>"; fi
+    exit ;;
+  sudo)
+    if has no-rights; then exit 1; fi
+    exit ;;
+  ifconfig)
+    printf 'en0: flags=8863<UP>\n\tinet 192.168.1.20 netmask 0xffffff00\n'
+    printf 'en1: flags=8863<UP>\n\tinet 203.0.113.77 netmask 0xffffffe0\n'
+    exit ;;
+  df)
+    echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+    echo "/dev/disk3s5 1 1 $(($(cat "$here/free-gb") * 1024 * 1024)) 1% /"
+    exit ;;
+  launchctl)
+    if has no-session; then exit 113; fi
+    exit ;;
+esac
+
+if [ "$*" = "run --help" ]; then
+  if has old-tart; then echo "--net-softnet"; else echo "--net-softnet-block <nets>"; fi
+  exit
+fi
+echo "$*" >> "$here/calls"
+verb="$1"
+shift
+case "$verb" in
+  list)
+    if [ "$2" = oci ]; then cat "$here/images"; else ls "$here/vms"; fi ;;
+  pull)
+    echo "$1" >> "$here/images" ;;
+  clone)
+    if has hang-clone; then hang; fi
+    grep -qxF -- "$1" "$here/images" || die "$1 is not here"
+    vm="$here/vms/$2"
+    mkdir -p "$vm/home/bin"
+    for name in git networksetup sudo ditto shasum security plutil uuidgen; do
+      ln -s "$(dirname "$(readlink "$0")")/guest" "$vm/home/bin/$name"
+    done
+    # A login shell sets its own PATH first.
+    echo "PATH=\"\$HOME/bin:\$PATH\"" > "$vm/home/.profile" ;;
+  run)
+    if has fail-run; then die "$(cat "$here/fail-run")"; fi
+    vm="$here/vms/${*: -1}"
+    [ -d "$vm" ] || die "no such VM"
+    echo $$ > "$vm/pid"
+    if ! has hang-boot; then touch "$vm/ready"; fi
+    hang ;;
+  exec)
+    interactive=
+    if [ "$1" = -i ]; then interactive=1; shift; fi
+    vm="$here/vms/$1"
+    shift
+    [ -e "$vm/ready" ] || die "Failed to connect to the VM"
+    if [ -z "$interactive" ]; then exec < /dev/null; fi
+    env -i HOME="$vm/home" PATH="$vm/home/bin:/usr/bin:/bin" TART_EXEC=$$ "$@" ;;
+  stop)
+    vm="$here/vms/$1"
+    [ -e "$vm/pid" ] || die "$1 is not running"
+    kill "$(cat "$vm/pid")"
+    rm -f "$vm/pid" "$vm/ready" ;;
+  delete)
+    if has refuse-delete; then die "cannot delete $1"; fi
+    vm="$here/vms/$1"
+    if [ -e "$vm/pid" ] && kill -0 "$(cat "$vm/pid")" 2> /dev/null; then die "$1 is running"; fi
+    if [ -d "$vm" ]; then
+      rm -rf "$vm"
+    else
+      grep -qxF -- "$1" "$here/images" || die "$1 is not here"
+      grep -vxF -- "$1" "$here/images" > "$here/images.new"
+      mv "$here/images.new" "$here/images"
+    fi ;;
+esac

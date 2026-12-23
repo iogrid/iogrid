@@ -245,7 +245,7 @@ pub fn frame_to_pb(f: &DispatchFrame) -> wlv1::DispatchFrame {
 /// Serialize the proto [`wlv1::Workload`]'s typed `payload` oneof into the
 /// JSON the daemon's runner crates deserialize (see
 /// `iogrid_core::WorkloadRouter::dispatch_assignment` →
-/// `serde_json::from_str::<{Docker,Gpu,IosBuild}Workload>`).
+/// `serde_json::from_str::<{Docker,Gpu}Workload>`).
 ///
 /// The transport crate deliberately does NOT depend on the `iogrid-workload-*`
 /// crates (that would create a dependency cycle, since `iogrid-core` depends on
@@ -292,25 +292,10 @@ fn serialize_workload_payload(w: &wlv1::Workload) -> String {
             "timeout_secs": duration_secs(&g.timeout),
             "mlx": serde_json::Value::Null,
         }),
-        Some(Payload::IosBuild(i)) => json!({
-            "id": id,
-            "tart_image": i.tart_image,
-            "repo_url": i.repo_url,
-            "git_ref": i.git_ref,
-            "build_command": i.build_command,
-            "artifact_guest_path": i.artifact_guest_path,
-            "upload_url": i.upload_url,
-            "cpu": i.cpu,
-            "memory_mib": i.memory_mib,
-            // The runner has no per-workload wall-clock field on the proto; reuse
-            // the boot timeout as a sane floor when the coordinator omits it.
-            "timeout_secs": i.boot_timeout_secs,
-            "boot_timeout_secs": i.boot_timeout_secs,
-        }),
         // Bandwidth is routed by the bandwidth crate (not the JSON-payload
-        // WorkloadRouter), and an unset oneof is a protocol violation — either
-        // way there is no daemon serde target, so emit nothing.
-        Some(Payload::Bandwidth(_)) | None => return String::new(),
+        // WorkloadRouter), iOS builds come over the poll, and an unset oneof is
+        // a protocol violation: there is no daemon serde target, so emit nothing.
+        Some(Payload::Bandwidth(_) | Payload::IosBuild(_)) | None => return String::new(),
     };
     serde_json::to_string(&value).unwrap_or_default()
 }
@@ -433,49 +418,6 @@ mod payload_tests {
             }
             other => panic!("expected Assignment, got {other:?}"),
         }
-    }
-
-    // The daemon's `iogrid_workload_ios::IosBuildWorkload` serde struct requires
-    // exactly these field names — assert convert produces them so the router's
-    // `serde_json::from_str::<IosBuildWorkload>` decode (which we can't call here
-    // without a dependency cycle) cannot silently regress.
-    #[test]
-    fn ios_build_payload_has_all_runner_fields() {
-        let w = wlv1::Workload {
-            id: Some(uuid("11111111-1111-1111-1111-111111111111")),
-            r#type: workload_type_from_slug("IOS_BUILD"),
-            payload: Some(wlv1::workload::Payload::IosBuild(wlv1::IosBuildRequest {
-                tart_image: "ghcr.io/cirruslabs/macos-sequoia-xcode:latest".into(),
-                repo_url: "https://github.com/iogrid/iogrid.git".into(),
-                git_ref: "main".into(),
-                build_command: "xcodebuild archive".into(),
-                upload_url: "https://s3/put".into(),
-                artifact_guest_path: "/Users/admin/build/app.ipa".into(),
-                cpu: 4,
-                memory_mib: 8192,
-                boot_timeout_secs: 300,
-                ..Default::default()
-            })),
-            ..Default::default()
-        };
-        let v = decoded_payload(w);
-        for k in [
-            "id",
-            "tart_image",
-            "repo_url",
-            "git_ref",
-            "build_command",
-            "artifact_guest_path",
-            "upload_url",
-            "cpu",
-            "memory_mib",
-            "timeout_secs",
-            "boot_timeout_secs",
-        ] {
-            assert!(v.get(k).is_some(), "ios payload missing field {k}");
-        }
-        assert_eq!(v["repo_url"], "https://github.com/iogrid/iogrid.git");
-        assert_eq!(v["cpu"], 4);
     }
 
     #[test]

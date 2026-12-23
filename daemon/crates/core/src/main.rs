@@ -99,6 +99,20 @@ struct Cli {
     #[arg(long, env = "IOGRID_IOS_RUNNER")]
     ios_runner: Option<RunnerChoice>,
 
+    /// How many iOS builds run on this Mac at the same time. Apple allows two
+    /// virtual machines.
+    #[arg(long, env = "IOGRID_IOS_MAX_BUILDS", value_parser = clap::value_parser!(u8).range(1..=2))]
+    ios_max_builds: Option<u8>,
+
+    /// How many virtual machine images to keep, about 50 GB each. Only images
+    /// that this program fetched are counted and deleted.
+    #[arg(long, env = "IOGRID_IOS_KEEP_IMAGES")]
+    ios_keep_images: Option<usize>,
+
+    /// Start no iOS build with less free disk space than this, in GB.
+    #[arg(long, env = "IOGRID_IOS_MIN_FREE_GB")]
+    ios_min_free_gb: Option<u64>,
+
     /// Keep this Mac awake while the daemon runs and the Mac is on mains
     /// power (true or false).
     #[arg(long, env = "IOGRID_KEEP_AWAKE", value_parser = BoolishValueParser::new())]
@@ -276,6 +290,15 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
     if let Some(runner) = cli.ios_runner {
         config.ios_runner = runner;
     }
+    if let Some(most) = cli.ios_max_builds {
+        config.ios_max_builds = most.into();
+    }
+    if let Some(keep) = cli.ios_keep_images {
+        config.ios_keep_images = keep;
+    }
+    if let Some(free) = cli.ios_min_free_gb {
+        config.ios_min_free_gb = free;
+    }
     if let Some(on) = cli.keep_awake {
         config.keep_awake = on;
     }
@@ -435,10 +458,15 @@ async fn run_status(state_dir: &Path) -> Result<()> {
     let cfg = read_config(state_dir)?;
     let health = status::check(&cfg).await;
     match &health {
-        Health::Ready(view) => println!(
-            "iogridd {} runs and is paired as provider {} ({})",
-            view.version, view.provider_id, view.state
-        ),
+        Health::Ready(view) => {
+            println!(
+                "iogridd {} runs and is paired as provider {} ({})",
+                view.version, view.provider_id, view.state
+            );
+            if !view.ios_builds.is_empty() {
+                println!("iOS builds: {}", view.ios_builds);
+            }
+        }
         Health::NotPaired(why) => println!("iogridd runs, but {why}"),
         Health::NotRunning(why) => println!("iogridd does not run: {why}"),
     }
@@ -805,13 +833,23 @@ mod cli_tests {
     fn configure_keeps_what_was_not_given() {
         let dir = tempfile::tempdir().unwrap();
         let args = ["iogridd", "--ios-runner", "native", "--wan-iface", "ens3"];
-        let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
+        let more = [
+            "--ios-max-builds",
+            "2",
+            "--ios-min-free-gb",
+            "70",
+            "configure",
+        ];
+        let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
         run_configure(dir.path(), &cli).unwrap();
         let args = ["iogridd", "--keep-awake", "1", "--provider-id", "x"];
         let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
         run_configure(dir.path(), &cli).unwrap();
         let cfg = read_config(dir.path()).unwrap();
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
+        assert_eq!((cfg.ios_max_builds, cfg.ios_min_free_gb), (2, 70));
+        assert_eq!(cfg.ios_keep_images, 2);
+        assert!(Cli::try_parse_from(["iogridd", "--ios-max-builds", "3", "run"]).is_err());
         assert_eq!(cfg.vpn.wan_iface, "ens3");
         assert!(cfg.keep_awake);
         // Only pairing may set the identity.

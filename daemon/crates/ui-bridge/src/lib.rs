@@ -87,6 +87,10 @@ pub struct DaemonStateView {
     pub provider_id: String,
     /// Coordinator URL the daemon is paired with.
     pub coordinator_url: String,
+    /// Whether this Mac builds iOS apps now, and if not, why. Empty where that
+    /// is no question.
+    #[serde(default)]
+    pub ios_builds: String,
     /// Number of workloads currently running.
     pub active_workloads: u32,
     /// Earnings today (micro-USD, integer to avoid float drift).
