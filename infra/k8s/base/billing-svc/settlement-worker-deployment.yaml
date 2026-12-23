@@ -52,6 +52,10 @@ spec:
         # Hand-bump the timestamp here when you intend to roll the pod.
         kubectl.kubernetes.io/restartedAt: "2026-06-02T00:00:00Z"
     spec:
+      # A stopped worker first finishes the payout in flight. Killed before that,
+      # it would send the same payout again after the restart. Must be longer than
+      # grid.DrainTimeout (195 s); the default is 30 s.
+      terminationGracePeriodSeconds: 240
       serviceAccountName: billing-svc
       automountServiceAccountToken: true
       securityContext:

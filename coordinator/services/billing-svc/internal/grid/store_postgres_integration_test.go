@@ -42,6 +42,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blocto/solana-go-sdk/common"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -768,5 +769,87 @@ func TestPostgresRunOnce_PaysOnlyWhileChainIsVerified(t *testing.T) {
 	}
 	if len(sol.calls) != 1 || sol.calls[0].amount != s.ProviderShare {
 		t.Fatalf("want one transfer of %d, got %+v", s.ProviderShare, sol.calls)
+	}
+}
+
+// TestPostgresRunOnce_StoppedMidTransferPaysOnce stops the worker while a
+// transfer is in flight and starts it again: the payout that was sent is not
+// sent twice, and the one that had not started is paid after the restart.
+func TestPostgresRunOnce_StoppedMidTransferPaysOnce(t *testing.T) {
+	_, store, cleanup := newPostgresFixture(t)
+	defer cleanup()
+
+	session := newSettlement(10_000_000, 10_000_000)
+	session.ProviderWallet = "3TuRAZPs7YUpcigdjoZsyQ7f7iLf6ZGbjcpsMfwhxbmT"
+	if err := store.InsertSettlement(context.Background(), session); err != nil {
+		t.Fatalf("InsertSettlement: %v", err)
+	}
+	share, iogridShare := ComputeShares(20_000_000)
+	build := &BuildSettlement{
+		ID: uuid.New(), BuildID: uuid.New(), AttemptID: uuid.New(),
+		CustomerWallet: session.CustomerWallet,
+		ProviderWallet: "5iaigRahctvgthUhUG5gaJTjfQXn9NQW7juAzWDQbE3Y",
+		EscrowedAtomic: 20_000_000, ConsumedAtomic: 20_000_000,
+		ProviderShare: share, IogridShare: iogridShare,
+	}
+	if err := store.InsertBuildSettlement(context.Background(), build); err != nil {
+		t.Fatalf("InsertBuildSettlement: %v", err)
+	}
+
+	verified := func(context.Context) error { return nil }
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	sol := &stoppingTransferer{stubTransferer: stubTransferer{balance: 1_000_000_000}, stop: stop}
+	if err := (&SettlementCron{Store: store, Solana: sol, VerifyChain: verified}).RunOnce(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stopped tick: got %v, want %v", err, context.Canceled)
+	}
+	restarted := &SettlementCron{Store: store, Solana: sol, VerifyChain: verified}
+	if err := restarted.RunOnce(context.Background()); err != nil {
+		t.Fatalf("tick after the restart: %v", err)
+	}
+	want := []transferCall{
+		{dest: session.ProviderWallet, amount: session.ProviderShare},
+		{dest: build.ProviderWallet, amount: build.ProviderShare},
+	}
+	if len(sol.calls) != 2 || sol.calls[0] != want[0] || sol.calls[1] != want[1] {
+		t.Fatalf("transfers = %+v, want each payout once: %+v", sol.calls, want)
+	}
+}
+
+// slowTransferer keeps a payout in flight long enough for a second tick to
+// read the same rows.
+type slowTransferer struct{ stubTransferer }
+
+func (s *slowTransferer) TransferGRID(ctx context.Context, dest common.PublicKey, amount uint64) (string, error) {
+	time.Sleep(300 * time.Millisecond)
+	return s.stubTransferer.TransferGRID(ctx, dest, amount)
+}
+
+// The timer and /admin/settle-now may fire at the same moment.
+func TestPostgresRunOnce_ConcurrentTicksPayOnce(t *testing.T) {
+	_, store, cleanup := newPostgresFixture(t)
+	defer cleanup()
+
+	s := newSettlement(10_000_000, 10_000_000)
+	s.ProviderWallet = "3TuRAZPs7YUpcigdjoZsyQ7f7iLf6ZGbjcpsMfwhxbmT"
+	if err := store.InsertSettlement(context.Background(), s); err != nil {
+		t.Fatalf("InsertSettlement: %v", err)
+	}
+	sol := &slowTransferer{stubTransferer{balance: 1_000_000_000}}
+	cron := &SettlementCron{
+		Store: store, Solana: sol,
+		VerifyChain: func(context.Context) error { return nil },
+	}
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() { errs <- cron.RunOnce(context.Background()) }()
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Errorf("RunOnce: %v", err)
+		}
+	}
+	if len(sol.calls) != 1 {
+		t.Fatalf("want one transfer for one row, got %+v", sol.calls)
 	}
 }

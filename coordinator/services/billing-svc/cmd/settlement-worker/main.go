@@ -20,8 +20,10 @@
 //
 // Lifecycle: starts a chi router on $LISTEN_ADDR (default :8080) exposing
 // /healthz + /readyz + /metrics; the actual settlement loop runs in a
-// background goroutine. SIGINT/SIGTERM trigger graceful shutdown — the
-// in-flight tick is allowed to complete.
+// background goroutine. SIGINT/SIGTERM trigger graceful shutdown: the process
+// exits only after the payout in flight, if any, is confirmed and recorded.
+// That can take grid.DrainTimeout, so the pod's terminationGracePeriodSeconds
+// must be longer.
 package main
 
 import (
@@ -29,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -138,13 +141,6 @@ func main() {
 		},
 	}
 
-	go func() {
-		if err := cron.Run(ctx); err != nil && err != context.Canceled {
-			logger.Error("settlement cron stopped",
-				slog.String("error", err.Error()))
-		}
-	}()
-
 	// Health surface — basic; not a full Connect-RPC server.
 	hr := health.New()
 	hr.AddProbe("db", db.PingProbe(pool))
@@ -166,24 +162,47 @@ func main() {
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := &http.Server{
+	runUntilStopped(ctx, logger, cron.Run, &http.Server{
 		Addr:              addr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
-	}
+	})
+	logger.Info("settlement-worker stopped")
+}
+
+// runUntilStopped runs the settlement loop and the HTTP server until ctx is
+// canceled. It returns only after both are idle, because the process exits then
+// and a payout cut off between sending and recording is sent again later.
+func runUntilStopped(
+	ctx context.Context,
+	logger *slog.Logger,
+	settle func(context.Context) error,
+	srv *http.Server,
+) {
+	settled := make(chan struct{})
 	go func() {
-		logger.Info("health/admin server listening", slog.String("addr", addr))
+		defer close(settled)
+		if err := settle(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("settlement cron stopped",
+				slog.String("error", err.Error()))
+		}
+	}()
+
+	// /admin/settle-now pays out too: tell it to stop like the loop.
+	srv.BaseContext = func(net.Listener) context.Context { return ctx }
+	go func() {
+		logger.Info("health/admin server listening", slog.String("addr", srv.Addr))
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Error("http server", slog.String("error", err.Error()))
 		}
 	}()
 
 	<-ctx.Done()
-	logger.Info("shutdown signal received")
-	shutCtx, shutCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	logger.Info("shutdown signal received; finishing the payout in flight, if any")
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), grid.DrainTimeout)
 	defer shutCancel()
 	_ = srv.Shutdown(shutCtx)
-	logger.Info("settlement-worker stopped")
+	<-settled
 }
 
 // checkReader returns an error unless billing-svc reads balances from the same

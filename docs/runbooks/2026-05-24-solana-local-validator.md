@@ -36,8 +36,8 @@ ConfigMap is applied moves both services to public devnet *together*, which the
 worker's chain check cannot notice. So, in this order:
 
 ```bash
-# 1. Stop payouts while the settings change.
-kubectl -n iogrid scale deploy/settlement-worker --replicas=0
+# 1. Stop payouts while the settings change: see "Stopping settlement-worker"
+#    below. Go on only when it shows no payout with an unknown outcome.
 
 # 2. Apply ONLY this ConfigMap, then read back the live value.
 kubectl kustomize infra/k8s/base/billing-svc | yq 'select(.kind == "ConfigMap")' | kubectl apply -f -
@@ -63,12 +63,68 @@ for d in billing-svc settlement-worker; do
   kubectl -n iogrid set env "deploy/$d" SOLANA_RPC_URL-
   kubectl -n iogrid set env "deploy/$d" --from=secret/iogrid-solana-payout --keys=GRID_TOKEN_MINT_ADDRESS
 done
+#    Let every later stop finish the payout in flight (the default is 30 s, and
+#    the image reroll does not set this). Do it while the worker is at 0.
+kubectl -n iogrid patch deploy settlement-worker \
+  -p '{"spec":{"template":{"spec":{"terminationGracePeriodSeconds":240}}}}'
 
 # 6. billing-svc first: it records the chain it reads, the worker compares.
 kubectl -n iogrid rollout restart deploy/billing-svc
 kubectl -n iogrid rollout status deploy/billing-svc --timeout=2m
 kubectl -n iogrid scale deploy/settlement-worker --replicas=1
 ```
+
+### Stopping settlement-worker
+
+A payout that was sent but not recorded in the database is sent **again** after
+the restart. A stopped worker therefore finishes the payout in flight before it
+exits, which takes up to 195 s. Two cases remain in which it cannot: a worker
+from before this change, or one without the 240 s grace period of step 5, is cut
+off; and the chain or the database may not answer. So keep its log and look at
+the last payout:
+
+```bash
+kubectl -n iogrid logs -f deploy/settlement-worker --since=15m > /tmp/settlement-worker.log &
+sleep 5
+kubectl -n iogrid scale deploy/settlement-worker --replicas=0
+kubectl -n iogrid wait --for=delete pod -l app.kubernetes.io/name=settlement-worker --timeout=300s
+wait
+jq -rR 'fromjson? | select(.msg | test("submitting .GRID|tx submitted|batch confirmed|transfer failed|mark settled failed"))
+  | [.time, .msg, (.signature // .sig // .error // "\(.dest_wallet) \(.amount_lamports)")] | @tsv' \
+  /tmp/settlement-worker.log | tail -5
+wc -l /tmp/settlement-worker.log   # not 0: the worker logs something on every tick
+```
+
+It is safe to start the worker again if this prints nothing, or if the last line
+is `settlement batch confirmed`, or `transfer failed` with a refusal by the chain
+(`reverted on-chain`, a failed simulation). After anything else (`context
+canceled`, a timeout, a connection error, `mark settled failed`, or no result at
+all) the payout may have been made. Leave the worker at 0 and look for the
+transfer, newest first, with the CLI in the validator pod (`-u` is the endpoint
+the worker paid on; its log names the treasury in the `solana live` line):
+
+```bash
+kubectl -n iogrid exec solana-validator-0 -- \
+  solana -u http://localhost:8899 transaction-history <treasury wallet> --limit 5
+kubectl -n iogrid exec solana-validator-0 -- \
+  solana -u http://localhost:8899 confirm -v <signature>
+```
+
+If it is there, record it before the worker starts again. The rows belong to one
+of two tables, `grid_settlement` (sessions) or `grid_build_settlement` (builds):
+
+```sql
+BEGIN;
+UPDATE grid_settlement SET settled_at = now(), tx_signature = '<signature>'
+ WHERE settled_at IS NULL AND provider_wallet = '<dest_wallet>'
+   AND provider_wallet <> customer_wallet
+   AND created_at < '<time of the "submitting" line>'
+RETURNING id, provider_share;
+-- COMMIT only if provider_share adds up to the amount of the transfer.
+-- Otherwise ROLLBACK and look at the other table.
+```
+
+### After the change
 
 Never set either value on one Deployment by hand. `settlement-worker` exits at
 start when it differs from `billing-svc`, and a running worker skips every tick

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/blocto/solana-go-sdk/common"
@@ -29,6 +30,9 @@ import (
 //     TransferChecked, then mark all rows settled with that signature.
 //   - On 3 consecutive failed ticks: emit a stuck alert via the
 //     Alerter callback (prometheus + chepherd hook).
+//   - Stopping (ctx canceled) never interrupts a payout: the current one is
+//     still confirmed and recorded, and no new one is started. A transfer that
+//     was sent but not recorded would be sent again after the restart.
 type SettlementCron struct {
 	Store      *PostgresStore
 	Solana     SolanaTransferer
@@ -40,10 +44,24 @@ type SettlementCron struct {
 	// VerifyChain returns an error when this worker must not pay out now.
 	// Required: without it every tick is skipped.
 	VerifyChain func(ctx context.Context) error
+	// mu lets one tick run at a time. The timer and /admin/settle-now would
+	// otherwise read the same unsettled rows and both pay them.
+	mu sync.Mutex
 	// failuresInARow is shared across ticks; reset to 0 on the first
 	// success. Internal.
 	failuresInARow int
 }
+
+const (
+	// payoutTimeout covers one transfer: submitting it, then the 90 s that
+	// internal/solana waits for its confirmation.
+	payoutTimeout = 3 * time.Minute
+	// recordTimeout covers writing its outcome to the database.
+	recordTimeout = 15 * time.Second
+	// DrainTimeout is how long a stopped worker may still need. The pod's
+	// terminationGracePeriodSeconds must be longer.
+	DrainTimeout = payoutTimeout + recordTimeout
+)
 
 // SolanaTransferer is the narrow slice of solana.Service the cron uses —
 // keeps unit tests simple (no Solana RPC needed).
@@ -75,7 +93,7 @@ func (c *SettlementCron) Run(ctx context.Context) error {
 	}
 	// Run once immediately so a freshly-deployed pod doesn't sit idle for
 	// 5 min before the first settlement.
-	if err := c.RunOnce(ctx); err != nil {
+	if err := c.RunOnce(ctx); err != nil && ctx.Err() == nil {
 		c.logErr("initial tick failed", err)
 	}
 	t := time.NewTicker(tick)
@@ -85,7 +103,7 @@ func (c *SettlementCron) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-t.C:
-			if err := c.RunOnce(ctx); err != nil {
+			if err := c.RunOnce(ctx); err != nil && ctx.Err() == nil {
 				c.logErr("tick failed", err)
 			}
 		}
@@ -94,8 +112,13 @@ func (c *SettlementCron) Run(ctx context.Context) error {
 
 // RunOnce processes one tick. Exposed for tests + an /admin/settle-now
 // route. Returns the first error encountered (subsequent wallets in the
-// same tick still get attempted).
+// same tick still get attempted), or ctx.Err() when it was stopped early.
 func (c *SettlementCron) RunOnce(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.Solana == nil || !c.Solana.Enabled() {
 		c.logInfo("solana stub mode — skipping settlement tick")
 		return nil
@@ -175,6 +198,11 @@ func (c *SettlementCron) RunOnce(ctx context.Context) error {
 		c.bumpFailure(ctx, "settlement tick had failures: "+firstErr.Error())
 		return firstErr
 	}
+	if err := ctx.Err(); err != nil {
+		c.logInfo("settlement tick stopped early; unpaid rows wait for the next start",
+			"settled_rows", totalOK)
+		return err
+	}
 	if totalSkip > 0 {
 		c.logInfo("settlement tick made progress with skips",
 			"settled_rows", totalOK, "skipped_wallets", totalSkip)
@@ -239,6 +267,9 @@ func buildBatchesByWallet(groups map[string][]*BuildSettlement) map[string]walle
 // the rest of the wallets keep settling. This is the #818 fix — one oversized
 // row no longer aborts the whole tick. budget is decremented by each settled
 // batch and never goes negative.
+//
+// When ctx is canceled the current wallet is still finished, on a context of
+// its own, and the remaining ones are left for the next tick.
 func (c *SettlementCron) drainBatches(
 	ctx context.Context,
 	batches map[string]walletBatch,
@@ -249,6 +280,9 @@ func (c *SettlementCron) drainBatches(
 	// Settle smallest-first so a single oversized wallet can never starve the
 	// affordable backlog: we spend the budget on the cheapest payouts first.
 	for _, wallet := range walletsBySumAsc(batches) {
+		if ctx.Err() != nil {
+			break
+		}
 		b := batches[wallet]
 		if b.sum == 0 {
 			continue
@@ -266,7 +300,8 @@ func (c *SettlementCron) drainBatches(
 			continue
 		}
 		recipient := common.PublicKeyFromString(wallet)
-		sig, err := c.Solana.TransferGRID(ctx, recipient, b.sum)
+		sig, err := c.transfer(ctx, recipient, b.sum)
+		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 		if err != nil {
 			c.logErr("transfer failed",
 				fmt.Errorf("wallet=%s sum=%d: %w", wallet, b.sum, err))
@@ -274,13 +309,16 @@ func (c *SettlementCron) drainBatches(
 				firstErr = err
 			}
 			if markFailed != nil {
-				_ = markFailed(ctx, b.ids, err.Error())
+				_ = markFailed(recordCtx, b.ids, err.Error())
 			}
+			cancel()
 			failN += len(b.ids)
 			continue
 		}
-		if err := markSettled(ctx, b.ids, sig); err != nil {
-			c.logErr("mark settled failed", err)
+		err = markSettled(recordCtx, b.ids, sig)
+		cancel()
+		if err != nil {
+			c.logErr("mark settled failed", fmt.Errorf("wallet=%s sig=%s: %w", wallet, sig, err))
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -293,6 +331,14 @@ func (c *SettlementCron) drainBatches(
 			"wallet", wallet, "rows", len(b.ids), "sum_atomic", b.sum, "sig", sig, "remaining_balance", *budget)
 	}
 	return okN, failN, skipN, firstErr
+}
+
+// transfer sends one payout. Canceling ctx does not interrupt it: the transfer
+// may already be on its way, and only its confirmation tells whether it is paid.
+func (c *SettlementCron) transfer(ctx context.Context, to common.PublicKey, amount uint64) (string, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), payoutTimeout)
+	defer cancel()
+	return c.Solana.TransferGRID(ctx, to, amount)
 }
 
 // walletsBySumAsc returns the wallet keys ordered by ascending batch sum so

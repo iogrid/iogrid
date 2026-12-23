@@ -164,6 +164,58 @@ func TestDrainBatches_SkipsOversizedPaysAffordable(t *testing.T) {
 	}
 }
 
+// stoppingTransferer stops the worker (SIGTERM cancels ctx) right after the
+// transfer went out. Like solana.Service, it then reports an error if its own
+// context is canceled, because it can no longer wait for the confirmation.
+type stoppingTransferer struct {
+	stubTransferer
+	stop context.CancelFunc
+}
+
+func (s *stoppingTransferer) TransferGRID(ctx context.Context, dest common.PublicKey, amount uint64) (string, error) {
+	sig, err := s.stubTransferer.TransferGRID(ctx, dest, amount)
+	s.stop()
+	if ctx.Err() != nil {
+		return sig, ctx.Err()
+	}
+	return sig, err
+}
+
+// A worker stopped while a transfer is in flight must still record it, or the
+// next start sends it again. It must not begin another one.
+func TestDrainBatches_StopFinishesOnlyThePayoutInFlight(t *testing.T) {
+	const (
+		first  = "3TuRAZPs7YUpcigdjoZsyQ7f7iLf6ZGbjcpsMfwhxbmT"
+		second = "5iaigRahctvgthUhUG5gaJTjfQXn9NQW7juAzWDQbE3Y"
+	)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	sol := &stoppingTransferer{stop: stop}
+	batches := map[string]walletBatch{
+		first:  {ids: []uuid.UUID{uuid.New()}, sum: 1_000_000_000},
+		second: {ids: []uuid.UUID{uuid.New()}, sum: 2_000_000_000},
+	}
+	var recorded []string
+	budget := uint64(10_000_000_000)
+	ok, fail, skip, err := (&SettlementCron{Solana: sol}).drainBatches(ctx, batches, &budget,
+		func(ctx context.Context, _ []uuid.UUID, sig string) error {
+			if ctx.Err() != nil { // what pgx does
+				return ctx.Err()
+			}
+			recorded = append(recorded, sig)
+			return nil
+		}, nil)
+	if err != nil || ok != 1 || fail != 0 || skip != 0 {
+		t.Fatalf("drainBatches: ok=%d fail=%d skip=%d err=%v", ok, fail, skip, err)
+	}
+	if len(sol.calls) != 1 || sol.calls[0].dest != first {
+		t.Fatalf("want only the payout in flight, got %+v", sol.calls)
+	}
+	if len(recorded) != 1 || recorded[0] != "sig-"+first {
+		t.Fatalf("the payout that was sent must be recorded, got %v", recorded)
+	}
+}
+
 // #820: billing-svc can move to another chain while the worker runs. The tick
 // must then stop before it reads a row or sends a transfer. Store is nil on
 // purpose: a tick that gets past the check panics here.
