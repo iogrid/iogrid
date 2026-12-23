@@ -44,10 +44,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # kubeval's default schema site is gone, and --ignore-missing-schemas then
-      # skips every object and still passes. These are maintained, one set per
-      # Kubernetes release; -v below is the version prod runs.
+      # kubeval's default schema site is gone. These are maintained, one set per
+      # Kubernetes release; -v is the version prod runs.
       KUBEVAL_SCHEMA_LOCATION: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master
+      # Never --ignore-missing-schemas: with it, an unreachable schema site skips
+      # every object and still passes. List a kind without a schema here instead;
+      # these come from operators, and the server-side dry-run validates them.
+      KUBEVAL_FLAGS: >-
+        -v 1.34.4 --strict --skip-kinds
+        Cluster,Certificate,ClusterIssuer,Gateway,HTTPRoute,TLSRoute,ReferenceGrant,GitRepository,Kustomization,PrometheusRule,ServiceMonitor,PodMonitor,CiliumNetworkPolicy,SealedSecret,IngressRoute,IngressRouteTCP,Middleware,ServersTransport
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -139,24 +144,20 @@ jobs:
 
       - name: kubeval dev
         run: |
-          # The dev overlay deletes every operator-coupled resource so
-          # kubeval doesn't need the --skip-kinds list (still keep
-          # --ignore-missing-schemas for safety).
-          kubeval -v 1.34.4 --strict --ignore-missing-schemas /tmp/dev.yaml
+          kubeval $KUBEVAL_FLAGS /tmp/dev.yaml
 
       - name: kubeval staging
-        run: |
-          # Ignore missing CRD schemas for CNPG / Gateway-API / cert-manager / Flux —
-          # those are validated via their own controllers at apply time.
-          kubeval -v 1.34.4 --strict --ignore-missing-schemas \
-            --skip-kinds Cluster,Certificate,ClusterIssuer,Gateway,HTTPRoute,TLSRoute,ReferenceGrant,GitRepository,Kustomization,PrometheusRule,ServiceMonitor,PodMonitor,CiliumNetworkPolicy \
-            /tmp/staging.yaml
+        run: kubeval $KUBEVAL_FLAGS /tmp/staging.yaml
 
       - name: kubeval prod
+        run: kubeval $KUBEVAL_FLAGS /tmp/prod.yaml
+
+      - name: kubeval fails when it cannot fetch the schemas
         run: |
-          kubeval -v 1.34.4 --strict --ignore-missing-schemas \
-            --skip-kinds Cluster,Certificate,ClusterIssuer,Gateway,HTTPRoute,TLSRoute,ReferenceGrant,GitRepository,Kustomization,PrometheusRule,ServiceMonitor,PodMonitor,CiliumNetworkPolicy \
-            /tmp/prod.yaml
+          if KUBEVAL_SCHEMA_LOCATION=http://127.0.0.1:9 kubeval $KUBEVAL_FLAGS /tmp/dev.yaml; then
+            echo "::error::kubeval passed without any schema"
+            exit 1
+          fi
 
       - name: kubectl dry-run dev
         run: |

@@ -251,8 +251,9 @@ NATS / DNS / Traefik / monitoring / billing-svc.
   manifest, and `serviceType: ClusterIP` on every HTTP-01 solver
 - `kustomize build` for `base`, `overlays/staging`, `overlays/prod`,
   and `overlays/dev`
-- `kubeval --strict --ignore-missing-schemas` against each rendered
-  manifest
+- `kubeval --strict` against each rendered manifest. A schema that cannot be
+  fetched fails the step; kinds without a published schema are listed in
+  `KUBEVAL_FLAGS`
 - `kubectl apply --dry-run=client`, then for staging and prod
   `scripts/server-dry-run.sh`, against a kind cluster pre-loaded with every
   relevant CRD set
