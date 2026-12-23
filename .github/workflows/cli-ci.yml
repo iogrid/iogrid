@@ -2,7 +2,8 @@ name: cli-ci
 
 # Builds the customer-facing `iogrid` CLI binary across all supported
 # platforms and uploads the artifacts. On tag pushes (v*) attaches the
-# binaries to a GitHub Release at releases.iogrid.org.
+# binaries and their checksums (SHA256SUMS) to a GitHub Release at
+# releases.iogrid.org. .github/actions/ios-build/tool is a copy of these checksums.
 #
 # This is the customer entry point — `curl -fsSL https://iogrid.org/install.sh | sh`
 # fetches the latest release for the user's OS+arch from these artifacts.
@@ -70,7 +71,7 @@ jobs:
       - name: Test iogrid CLI
         if: matrix.os == 'linux' && matrix.arch == 'amd64'
         working-directory: cmd/iogrid
-        run: go test ./...
+        run: go test -race ./...
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -109,6 +110,7 @@ jobs:
               --title "iogrid CLI ${GITHUB_REF_NAME}" \
               --generate-notes
           fi
+          (cd release-artifacts && sha256sum iogrid-* >SHA256SUMS)
           gh release upload "${GITHUB_REF_NAME}" \
             ./release-artifacts/* \
             --clobber

@@ -1,0 +1,3 @@
+# The release of the iogrid tool that this action uses: "version <tag>", then the
+# lines of the file SHA256SUMS in that release. The first release with "iogrid build"
+# has to be made before they can be filled in.

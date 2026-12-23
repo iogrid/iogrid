@@ -1,7 +1,8 @@
-// iogrid — customer-facing CLI for the iogrid P2P VPN.
+// iogrid — customer-facing CLI: iOS builds on Macs, and the P2P VPN.
 //
 // Customers download the binary (releases.iogrid.org), then:
 //
+//	iogrid build --command "xcodebuild ..."  # build the present folder, see build.go
 //	iogrid login                      # opens browser, magic-link auth
 //	iogrid vpn connect --region us-east-1   # bring tunnel up
 //	iogrid vpn status                       # show current session
@@ -29,6 +30,9 @@ import (
 	"github.com/iogrid/iogrid/sdks/go/vpn"
 )
 
+// Set by the release build (.github/workflows/cli-ci.yml).
+var version, commit = "dev", "unknown"
+
 const (
 	defaultCoordinator = "https://api.iogrid.org"
 	configDirName      = "iogrid"
@@ -55,6 +59,8 @@ func main() {
 	}
 
 	switch os.Args[1] {
+	case "build":
+		os.Exit(cmdBuild(os.Args[2:]))
 	case "login":
 		cmdLogin(os.Args[2:])
 	case "logout":
@@ -82,7 +88,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "version":
-		fmt.Println("iogrid CLI — P2P VPN for residential exit IPs")
+		fmt.Printf("iogrid %s (%s)\n", version, commit)
 		fmt.Println("Coordinator:", coordinatorFromEnvOrDefault())
 	case "--help", "-h", "help":
 		printUsage()
@@ -94,9 +100,10 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `iogrid — P2P VPN for residential exit IPs
+	fmt.Fprintln(os.Stderr, `iogrid — iOS builds on Macs, and a P2P VPN for residential exit IPs
 
 Usage:
+  iogrid build --command CMD      # build this folder on a Mac ("iogrid build --help")
   iogrid login [--api-key=KEY] [--customer-id=ID]
   iogrid vpn connect --region <r> [--coordinator=URL]
   iogrid vpn run --region <r>     # connect + heartbeat-loop (recommended)
