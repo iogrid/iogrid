@@ -1,88 +1,88 @@
 name: installer-ci
 
+# Builds the provider program for every system, makes the packages, runs the
+# real installers against a real providers-svc, and on a tag provider-v<version>
+# publishes the files. The command-line tool has its own tags (v<version>-cli)
+# and its own workflow, cli-ci.yml.
+
 on:
   push:
-    # `v*` tags trigger the publish-repo job (signed GitHub Release upload).
     branches: [main] # a branch is checked through its pull request; both would run every Mac job twice
-    tags: ["v*"]
+    tags: ["provider-v*"]
     paths:
       - "installer/**"
       - "daemon/**"
+      - "web/public/install/**"
+      - "coordinator/services/providers-svc/**"
       - ".github/workflows/installer-ci.yml"
   pull_request:
     paths:
       - "installer/**"
       - "daemon/**"
+      - "web/public/install/**"
+      - "coordinator/services/providers-svc/**"
       - ".github/workflows/installer-ci.yml"
   workflow_dispatch: {}
 
 concurrency:
   group: installer-ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/main' }}
 
-# Default GITHUB_TOKEN on this repo can't `gh release create` — surfaces
-# as HTTP 403 on tag pushes (#486 — `publish-windows-installers` failed
-# on v0.1.1 + v0.1.2 with `Resource not accessible by integration`).
-# The publish-step jobs are all gated `if: startsWith(github.ref,
-# 'refs/tags/v')`, so the elevated scope only applies during tag pushes;
-# regular branch + PR runs still inherit the default read-only scope.
 permissions:
-  contents: write
+  contents: read
 
-# Per-OS installer artifacts. CI builds unsigned packages always. The
-# signing/notarisation jobs are gated on secrets being present — when
-# absent (forks, PRs, devs) we still produce an artifact useful for
-# manual smoke-testing but explicitly mark it as unsigned in the
-# artifact name.
 jobs:
 
-  # ---------------------------------------------------------------------
-  # Static checks — shellcheck on .sh, PSScriptAnalyzer on .ps1,
-  # WiX validate on .wxs, nfpm config validate on .yaml. Catches typos
-  # before we spend money on a Mac runner.
-  # ---------------------------------------------------------------------
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        name: Version of daemon/Cargo.toml, and the tag must say the same
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' daemon/Cargo.toml | head -n 1)
+          test -n "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "provider-v$version" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but daemon/Cargo.toml says $version"
+            exit 1
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
   lint:
     name: lint installers
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
-      - name: shellcheck (.sh)
-        uses: ludeeus/action-shellcheck@master
-        with:
-          # severity=error so style nits (SC2034 unused vars etc.) don't
-          # block CI; only real syntactic / correctness bugs do.
-          severity: error
-          scandir: "./installer"
-          additional_files: "install.sh"
+      - name: The website serves these installers
+        run: installer/sync-web.sh --check
 
-      - name: nfpm yaml validate (build a tiny test .deb)
+      - name: shellcheck
         run: |
-          # Validate the nfpm.yaml parses + can produce a package. We
-          # use /bin/true as a stand-in binary because nfpm doesn't
-          # care about the file contents, only that the path exists.
-          # The cross-distro `depends:` line uses `|` which only
-          # nfpm v2.32.0+ understands — pin a known-good version.
-          curl -sSfL https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz \
-            | tar xz -C /tmp/ nfpm
-          chmod +x /tmp/nfpm
-          export IOGRID_VERSION=0.1.0 IOGRID_ARCH=amd64
-          export IOGRID_BIN=/bin/true
-          export RPM_SIGNING_KEY_FILE=""
-          export RPM_SIGNING_KEY_ID=""
-          export APK_SIGNING_KEY_FILE=""
-          export APK_SIGNING_KEY_NAME=""
-          cd installer/linux
-          # envsubst pre-renders ${IOGRID_*} placeholders (nfpm 2.41 doesn't
-          # auto-interpolate env vars). README.md path is ../../README.md
-          # relative to installer/linux; nfpm resolves contents.src relative
-          # to the config file's location.
-          rendered=$(mktemp -t nfpm-rendered.XXXXXX.yaml)
-          envsubst < nfpm.yaml > "$rendered"
-          /tmp/nfpm pkg --packager deb --config "$rendered" --target /tmp/test.deb
-          rm -f "$rendered"
-          echo "nfpm config OK; built /tmp/test.deb $(stat -c %s /tmp/test.deb || stat -f %z /tmp/test.deb) bytes"
+          shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
+            installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh
+
+      - name: PowerShell parses, and is plain ASCII
+        shell: pwsh
+        run: |
+          foreach ($file in 'installer/install.ps1', 'installer/test/e2e.ps1', 'installer/windows/build.ps1') {
+            $errors = $null
+            [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { throw "${file}: $errors" }
+          }
+          if ((Get-Content -Raw installer/install.ps1) -cmatch '[^\x00-\x7F]') { throw 'install.ps1 is not plain ASCII' }
+
+      - name: The systemd unit is valid
+        run: |
+          sudo install -m 755 /bin/true /usr/local/bin/iogridd
+          mkdir unit
+          sh installer/install.sh user-unit >unit/iogridd.service
+          XDG_RUNTIME_DIR="$PWD/unit" systemd-analyze --user verify unit/iogridd.service
 
       - name: JSON Schema lint (manifest.schema.json)
         run: |
@@ -106,10 +106,6 @@ jobs:
           print('manifest.example.json validates against manifest.schema.json')
           PY
 
-  # ---------------------------------------------------------------------
-  # Manifest server — a tiny Go HTTP server used by the integration
-  # test below to drive the daemon's polling loop end-to-end.
-  # ---------------------------------------------------------------------
   auto-update-server:
     name: auto-update manifest server (Go)
     runs-on: ubuntu-latest
@@ -128,52 +124,32 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
-      - name: go build
-        run: go build -o /tmp/manifestd ./...
-      - name: smoke (boot + curl)
-        run: |
-          mkdir -p /tmp/manifest-root/0.1.0
-          cp installer/auto-update/manifest.example.json /tmp/manifest-root/manifest.json || \
-            cp ../manifest.example.json /tmp/manifest-root/manifest.json
-          echo -n fakebin > /tmp/manifest-root/0.1.0/iogridd-linux-amd64
-          IOGRID_MANIFEST_PATH=/tmp/manifest-root/manifest.json \
-          IOGRID_BINARY_DIR=/tmp/manifest-root \
-          IOGRID_LISTEN=127.0.0.1:18088 \
-          /tmp/manifestd &
-          PID=$!
-          # Poll for readiness instead of fixed sleep.
-          for _ in 1 2 3 4 5 6 7 8 9 10; do
-            if curl -fsS http://127.0.0.1:18088/healthz >/dev/null; then break; fi
-            sleep 0.5
-          done
-          curl -fsS http://127.0.0.1:18088/manifest.json | head -c 64
-          curl -fsS http://127.0.0.1:18088/0.1.0/iogridd-linux-amd64 -o /tmp/dl
-          test -s /tmp/dl
-          kill $PID || true
 
-  # ---------------------------------------------------------------------
-  # macOS: build the daemon + .pkg. Unsigned in CI (Apple Developer ID
-  # secret only available on the release runner).
-  # ---------------------------------------------------------------------
-  macos-pkg:
-    name: macos .pkg (${{ matrix.arch }})
-    runs-on: macos-latest
-    timeout-minutes: 25
+  # The files that are tested, packed and published below are the ones of this job.
+  build:
+    name: iogridd ${{ matrix.os }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: arm64
-            target: aarch64-apple-darwin
-          - arch: amd64
-            target: x86_64-apple-darwin
+          # The oldest Ubuntu there is: the program needs the C library of the
+          # system that built it, or a newer one.
+          - { os: linux, arch: amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04 }
+          - { os: linux, arch: arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04 }
+          - { os: darwin, arch: arm64, target: aarch64-apple-darwin, runner: macos-latest }
+          - { os: darwin, arch: amd64, target: x86_64-apple-darwin, runner: macos-latest }
+          - { os: windows, arch: amd64, target: x86_64-pc-windows-msvc, runner: windows-latest }
+    env:
+      NAME: iogridd-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.os == 'windows' && '.exe' || '' }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install protoc
-        uses: ./.github/actions/install-protoc
-      - name: Cache cargo registry only (target/ is per-arch and small)
-        uses: actions/cache@v4
+      - uses: ./.github/actions/install-protoc
+      - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
@@ -181,608 +157,212 @@ jobs:
           key: cargo-registry-${{ runner.os }}-${{ hashFiles('daemon/Cargo.lock') }}
           restore-keys: |
             cargo-registry-${{ runner.os }}-
-
-      - name: rustup add target (via daemon's pinned toolchain)
-        # rust-toolchain.toml pins daemon to 1.95.0. We must add the target
-        # to THAT toolchain, not the system default; otherwise cargo
-        # auto-installs 1.95.0 at build time but std for our cross target
-        # is on the wrong toolchain. `cd daemon` first to activate the
-        # pinned toolchain, then add the target.
-        run: |
-          cd daemon
-          rustup show active-toolchain
-          rustup target add ${{ matrix.target }}
-
-      - name: Install protoc
-        # daemon/crates/transport/build.rs invokes tonic-build, which
-        # shells out to protoc. installer-ci doesn't pre-install it like
-        # daemon-ci does, so the build aborted with "Could not find
-        # `protoc`" after PR #226 wired the bidi-pump.
-        uses: ./.github/actions/install-protoc
-      - name: Build iogridd (${{ matrix.target }})
+      - name: Cross linker
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Build
         working-directory: daemon
-        run: cargo build --release --bin iogridd --target ${{ matrix.target }}
-
-      - name: Build .pkg
-        working-directory: installer/macos
         env:
-          # Sparkle 2.6.4 official tarball SHA-256 (from GH release). Pinned
-          # so a tarball-substitution attack on github.com cannot slip a
-          # malicious framework into our .pkg. Bump in lockstep with
-          # installer/macos/sparkle/SPARKLE_VERSION.
-          # Phase 1 ships with empty SHA = WARN-but-continue; the platform
-          # team rotates this constant in the same PR as a Sparkle bump.
-          SPARKLE_TARBALL_SHA256: ""
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          VERGEN_GIT_SHA: ${{ github.sha }}    # "iogridd version" says it
         run: |
-          make all VERSION=0.1.0 ARCH=${{ matrix.arch }} \
-              DAEMON_BIN=../../daemon/target/${{ matrix.target }}/release/iogridd
-
-      - name: Upload .pkg
-        uses: actions/upload-artifact@v4
+          # In this folder, so that the target goes to the toolchain that
+          # rust-toolchain.toml names.
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --bin iogridd --target ${{ matrix.target }}
+          cp target/${{ matrix.target }}/release/iogridd${{ matrix.os == 'windows' && '.exe' || '' }} "../$NAME"
+      - uses: actions/upload-artifact@v4
         with:
-          name: iogrid-macos-${{ matrix.arch }}-pkg
-          path: installer/macos/dist/iogrid-0.1.0-${{ matrix.arch }}.pkg
+          name: ${{ env.NAME }}
+          path: ${{ env.NAME }}
           if-no-files-found: error
           retention-days: 14
 
-  # ---------------------------------------------------------------------
-  # Windows: build the daemon + .msi via WiX. Signing gated on secret.
-  # ---------------------------------------------------------------------
-  windows-msi:
-    name: windows .msi
-    runs-on: windows-latest
-    # NOTE: `continue-on-error` was removed in #142 once the WiX 7 vs
-    # 4.0.6 PATH clash was resolved. If this job starts failing again,
-    # diagnose rather than re-add the flag.
-    timeout-minutes: 25
+  e2e:
+    name: install.sh and install.ps1 on ${{ matrix.runner }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, file: iogridd-linux-amd64 }
+          - { runner: macos-latest, file: iogridd-darwin-arm64 }
+          - { runner: windows-latest, file: iogridd-windows-amd64.exe }
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install protoc
-        uses: ./.github/actions/install-protoc
-      - name: Cache cargo registry
-        uses: actions/cache@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-registry-windows-${{ hashFiles('daemon/Cargo.lock') }}
-          restore-keys: |
-            cargo-registry-windows-
-
-      - name: Install protoc
-        uses: ./.github/actions/install-protoc
-      - name: Build iogridd.exe
-        working-directory: daemon
-        run: cargo build --release --bin iogridd --target x86_64-pc-windows-msvc
-
-      - name: Install WiX 4 toolset
+          name: ${{ matrix.file }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: coordinator/services/providers-svc/go.mod
+          cache-dependency-path: coordinator/services/providers-svc/go.sum
+      - name: Build providers-svc
+        working-directory: coordinator/services/providers-svc
+        env:
+          GOWORK: "off"
+        run: go build -o ${{ runner.os == 'Windows' && '../../../providers-svc.exe' || '../../../providers-svc' }} ./cmd/providers-svc
+      - name: Install, restart, update, go back, uninstall
+        if: runner.os != 'Windows'
+        run: |
+          chmod +x "${{ matrix.file }}"
+          installer/test/e2e.sh "${{ matrix.file }}" providers-svc
+      - name: Install, restart, update, go back, uninstall
+        if: runner.os == 'Windows'
         shell: pwsh
+        run: installer/test/e2e.ps1 -Iogridd (Resolve-Path ${{ matrix.file }}) -ProvidersSvc (Resolve-Path providers-svc.exe)
+
+  linux-packages:
+    name: .deb and .rpm
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: iogridd-linux-*
+          path: bin
+          merge-multiple: true
+      - name: Install nfpm
+        run: |
+          curl -sSfL https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz \
+            | sudo tar xz -C /usr/local/bin nfpm
+      - name: Build
+        run: |
+          chmod +x bin/*
+          for arch in amd64 arm64; do
+            installer/linux/build.sh "$VERSION" "$arch" "bin/iogridd-linux-$arch" dist
+          done
+      - name: Install the .deb
+        run: |
+          sudo apt-get install -y ./dist/iogrid-linux-amd64.deb | tee out
+          grep -q iogrid.org/onboard out
+          iogridd version | grep -F "iogridd $VERSION "
+          XDG_RUNTIME_DIR="$PWD" systemd-analyze --user verify /usr/lib/systemd/user/iogridd.service
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-linux
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  macos-package:
+    name: .pkg ${{ matrix.arch }}
+    needs: [version, build]
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: iogridd-darwin-${{ matrix.arch }}
+      - name: Build
+        run: make -C installer/macos ARCH=${{ matrix.arch }} VERSION="$VERSION" DAEMON_BIN="$PWD/iogridd-darwin-${{ matrix.arch }}"
+      - name: Install it
+        if: matrix.arch == 'arm64'
+        run: |
+          sudo installer -pkg installer/macos/dist/iogrid-darwin-arm64.pkg -target / \
+            || { tail -n 60 /var/log/install.log; exit 1; }
+          rc=0
+          iogridd status || rc=$?
+          test "$rc" = 4    # it runs and is not paired
+          test -x /Applications/iogridd.app/Contents/MacOS/iogridd-statusbar
+          test ! -e /usr/local/iogrid/package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-macos-${{ matrix.arch }}
+          path: installer/macos/dist/*.pkg
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-package:
+    name: .msi
+    needs: [version, build]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: iogridd-windows-amd64.exe
+      - name: Install WiX 4 toolset
         run: |
           # WiX 5+ require accepting the Open Source Maintenance Fee
           # (OSMF) EULA at every invocation; see
           # https://wixtoolset.org/osmf/. We pin to 4.0.x — the last
           # fully MIT-licensed line — so CI can build the .msi
-          # unattended. The .wxs schema we use is v4-compatible.
-          #
-          # GitHub-hosted `windows-latest` ships WiX 7 pre-installed and
-          # earlier in $env:PATH than the dotnet-tools directory, so
-          # bare `wix ...` resolves to v7 and dies on the OSMF EULA
-          # (error WIX7015). build.ps1 calls wix.exe via its absolute
-          # path under ~/.dotnet/tools — we do the same here for
-          # `extension add` so the install step actually exercises the
-          # 4.0.6 binary instead of (silently) registering extensions
-          # against the v7 toolset.
+          # unattended. The runner has a newer wix earlier on its PATH,
+          # so build.ps1 and this step call ours by its full path.
           dotnet tool install --global wix --version 4.0.6
           $wixExe = Join-Path $env:USERPROFILE '.dotnet\tools\wix.exe'
           if (-not (Test-Path $wixExe)) { throw "wix 4.0.6 not found at $wixExe after dotnet tool install" }
-          & $wixExe --version
           & $wixExe extension add -g WixToolset.UI.wixext/4.0.6
           & $wixExe extension add -g WixToolset.Util.wixext/4.0.6
-
-      - name: Build .msi
-        shell: pwsh
-        run: |
-          ./installer/windows/build.ps1 `
-            -DaemonExe daemon/target/x86_64-pc-windows-msvc/release/iogridd.exe `
-            -Arch x64 `
-            -Version 0.1.0 `
-            -OutDir installer/windows/dist
+      - name: Build
+        run: ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version ${{ needs.version.outputs.version }} -OutDir dist
         env:
-          # Signing secret is OPTIONAL; on PRs from forks the variable is
-          # an empty string and build.ps1 produces an unsigned .msi.
+          # Without them (forks, pull requests) the .msi is not signed.
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-
-      - name: Upload .msi
-        uses: actions/upload-artifact@v4
+      - name: Install it
+        run: |
+          $msi = (Resolve-Path dist/iogrid-windows-x64.msi).Path
+          $run = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'msi.log'
+          if ($run.ExitCode -ne 0) { Get-Content msi.log -Tail 80; throw "msiexec: $($run.ExitCode)" }
+          $program = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
+          for ($i = 0; $i -lt 30; $i++) { & $program status; if ($LASTEXITCODE -eq 4) { break }; Start-Sleep 1 }
+          if ($LASTEXITCODE -ne 4) { throw 'it does not run' }    # 4: it runs and is not paired
+          $entry = Get-CimInstance Win32_Service -Filter "Name='iogridd'"
+          if ($entry.StartName -ne 'NT AUTHORITY\LocalService') { throw "the service runs as $($entry.StartName)" }
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@v4
         with:
-          name: iogrid-windows-x64-msi
-          path: installer/windows/dist/*.msi
+          name: packages-windows
+          path: dist/*.msi
           if-no-files-found: error
           retention-days: 14
 
-      # ----- Phase 2 of EPIC #348: Squirrel.Windows .nupkg + RELEASES -----
-      # Repacks the SAME iogridd.exe build into a Squirrel-flavoured .nupkg
-      # under installer/windows/dist/Releases/, then emits a per-build
-      # RELEASES-line fragment that publish-windows-installers (below)
-      # aggregates into the final RELEASES index on tag push.
-      #
-      # Authenticode signing on the .nupkg is gated on the same
-      # WINDOWS_CERT_PFX_BASE64 + WINDOWS_CERT_PASSWORD secrets the .msi
-      # signing uses. Absent => unsigned .nupkg artifact (smoke only).
-      # See installer/windows/squirrel/README.md for the design rationale.
-      - name: Build Squirrel .nupkg
-        shell: pwsh
-        run: |
-          ./installer/windows/squirrel/build-nupkg.ps1 `
-            -DaemonExe daemon/target/x86_64-pc-windows-msvc/release/iogridd.exe `
-            -Arch x64 `
-            -Version 0.1.0 `
-            -OutDir installer/windows/dist
-        env:
-          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-          # SHA-256 pin of the Squirrel.Windows runtime tarball. Empty in
-          # Phase 2 (WARN-but-continue); platform team fills in the pin
-          # via follow-up #389-windows-squirrel-pin after first reviewer
-          # confirms the upstream binary.
-          SQUIRREL_TARBALL_SHA256: "923e18abb4fd50b5a4878a39dbcd042ed3f7eb68fc0f82c0955cd5380c921ac7"
-
-      - name: Generate per-build RELEASES line
-        shell: pwsh
-        run: |
-          # build-nupkg.ps1 already emitted a *.RELEASES-line fragment;
-          # generate-releases.ps1 collapses any number of them into the
-          # final RELEASES index. On a single-shard build like this one
-          # the index has exactly one entry.
-          ./installer/windows/squirrel/generate-releases.ps1 `
-            -ReleasesDir installer/windows/dist/Releases
-
-      - name: Upload .nupkg + RELEASES
-        uses: actions/upload-artifact@v4
-        with:
-          name: iogrid-windows-x64-nupkg
-          path: |
-            installer/windows/dist/Releases/*.nupkg
-            installer/windows/dist/Releases/RELEASES
-            installer/windows/dist/Releases/*.RELEASES-line
-          if-no-files-found: error
-          retention-days: 14
-
-  # ---------------------------------------------------------------------
-  # Phase 2 of EPIC #348 (Windows track #389): publish the Squirrel
-  # `RELEASES` manifest + .nupkg + .msi as a GitHub Release asset on tag
-  # push. Mirrors the publish-repo job's pattern for the Linux side: the
-  # releases.iogrid.org/windows/ Deployment from #393 will redirect to
-  # this asset, providing a stable URL Squirrel's Update.exe can poll.
-  #
-  # Runs always (so PRs get the unsigned smoke-test); GitHub-Release
-  # upload step is gated on the `v*` tag-push.
-  # ---------------------------------------------------------------------
-  publish-windows-installers:
-    name: publish windows .msi + Squirrel .nupkg
-    needs: windows-msi
+  publish:
+    name: publish
+    if: github.ref_type == 'tag'
+    needs: [version, lint, build, e2e, linux-packages, macos-package, windows-package]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    # Two versions never write into provider-latest at the same time.
+    concurrency:
+      group: publish-provider-latest
+      cancel-in-progress: false
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-
-      - name: Download windows .msi artifact
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          pattern: iogrid-windows-*-msi
-          path: installer/windows/dist/
+          pattern: "{iogridd-*,packages-*}"
+          path: files
           merge-multiple: true
-
-      - name: Download windows .nupkg artifact
-        uses: actions/download-artifact@v4
-        with:
-          pattern: iogrid-windows-*-nupkg
-          path: installer/windows/dist/Releases/
-          merge-multiple: true
-
-      - name: Layout smoke
+      - name: Checksums
+        working-directory: files
         run: |
-          set -euxo pipefail
-          ls -la installer/windows/dist/
-          ls -la installer/windows/dist/Releases/
-          # RELEASES must exist + be non-empty + each line must have 3
-          # space-separated fields (Squirrel's parser is strict).
-          test -s installer/windows/dist/Releases/RELEASES
-          awk 'NF != 3 { print "MALFORMED LINE:", $0; exit 1 }' \
-            installer/windows/dist/Releases/RELEASES
-          echo "Windows installer tree OK ($(wc -l < installer/windows/dist/Releases/RELEASES) RELEASES entries)"
-
-      - name: Publish to GitHub Release (tag push only)
-        # On `v*` tag push the .msi + Squirrel tree is uploaded to a
-        # well-known GitHub Release named `windows-installers`, providing
-        # a stable URL Squirrel's Update.exe can poll. Switches to
-        # releases.iogrid.org/windows/ once #393 lands.
-        if: startsWith(github.ref, 'refs/tags/v')
+          sha256sum -- * >../SHA256SUMS
+          for file in *; do sha256sum -- "$file" >"../$file.sha256"; done
+          mv ../SHA256SUMS ../*.sha256 .
+          ls -l
+      - name: Publish
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euxo pipefail
-          tar -C installer/windows/dist -czf /tmp/iogrid-windows-installers.tar.gz \
-              --exclude='*.RELEASES-line' \
-              .
-
-          if ! gh release view windows-installers --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release create windows-installers \
-                  --repo "$GITHUB_REPOSITORY" \
-                  --title "Windows .msi + Squirrel auto-update repo (rolling)" \
-                  --notes "Phase 2 of EPIC #348 (Windows track #389) — rolling .msi + Squirrel .nupkg + RELEASES manifest built by installer-ci." \
-                  --prerelease
-          fi
-          gh release upload windows-installers /tmp/iogrid-windows-installers.tar.gz \
-              --repo "$GITHUB_REPOSITORY" \
-              --clobber
-          # Also upload the raw RELEASES + individual .nupkg as separate
-          # assets so Squirrel clients can fetch RELEASES directly without
-          # un-tarring (Update.exe expects a flat URL space).
-          gh release upload windows-installers \
-              installer/windows/dist/Releases/RELEASES \
-              installer/windows/dist/Releases/*.nupkg \
-              installer/windows/dist/*.msi \
-              --repo "$GITHUB_REPOSITORY" \
-              --clobber
-
-  # ---------------------------------------------------------------------
-  # Linux: build via nfpm in a Ubuntu container. Builds .deb + .rpm + .apk
-  # for both amd64 and arm64. Cosign signing gated on COSIGN_KEY_FILE.
-  # ---------------------------------------------------------------------
-  linux-packages:
-    name: linux .deb/.rpm/.apk (${{ matrix.arch }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            target: x86_64-unknown-linux-gnu
-            cross: false
-          - arch: arm64
-            target: aarch64-unknown-linux-gnu
-            cross: true
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install protoc
-        uses: ./.github/actions/install-protoc
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            daemon/target
-          key: daemon-${{ matrix.target }}-${{ hashFiles('daemon/Cargo.toml', 'daemon/crates/**/Cargo.toml') }}
-
-      - name: rustup add target (via daemon's pinned toolchain)
-        # rust-toolchain.toml pins daemon to 1.95.0. We must add the target
-        # to THAT toolchain, not the system default; otherwise cargo
-        # auto-installs 1.95.0 at build time but std for our cross target
-        # is on the wrong toolchain. `cd daemon` first to activate the
-        # pinned toolchain, then add the target.
-        run: |
-          cd daemon
-          rustup show active-toolchain
-          rustup target add ${{ matrix.target }}
-
-      - name: Install aarch64-linux-gnu cross-linker
-        if: matrix.cross
-        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
-
-      - name: Build iogridd
-        working-directory: daemon
-        env:
-          # Tell cargo where the cross-linker lives.
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: cargo build --release --bin iogridd --target ${{ matrix.target }}
-
-      - name: Install nfpm
-        run: |
-          curl -sSfL https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz \
-            | tar xz -C /tmp/ nfpm
-          chmod +x /tmp/nfpm
-          sudo mv /tmp/nfpm /usr/local/bin/nfpm
-          nfpm --version
-
-      - name: Build packages (.deb + .rpm + .apk)
-        env:
-          IOGRID_VERSION: 0.1.0
-          IOGRID_ARCH: ${{ matrix.arch }}
-          IOGRID_BIN: ${{ github.workspace }}/daemon/target/${{ matrix.target }}/release/iogridd
-          # Sign env vars are empty on PRs / forks → build.sh skips
-          # signing and just emits .sha256.
-          COSIGN_KEY_FILE: ""
-        run: ./installer/linux/build.sh
-
-      - name: Upload .deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: iogrid-linux-${{ matrix.arch }}-deb
-          path: installer/dist/iogrid_0.1.0_*.deb
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload .rpm
-        uses: actions/upload-artifact@v4
-        with:
-          name: iogrid-linux-${{ matrix.arch }}-rpm
-          path: installer/dist/iogrid-0.1.0-1.*.rpm
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload .apk
-        uses: actions/upload-artifact@v4
-        with:
-          name: iogrid-linux-${{ matrix.arch }}-apk
-          path: installer/dist/iogrid_0.1.0_*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-  # ---------------------------------------------------------------------
-  # Phase 2 of EPIC #348: build GPG-signed apt/yum/apk repo metadata
-  # around the artifacts uploaded by the linux-packages matrix above,
-  # then publish the static repo tree as a GitHub Release asset on
-  # tag-push to main (fallback while #392 brings up releases.iogrid.org).
-  #
-  # Gated on the IOGRID_LINUX_REPO_GPG_PRIVKEY_B64 secret being present;
-  # absent (PRs from forks, founder hasn't provisioned the key yet) the
-  # job still builds the unsigned repo tree + uploads it as a workflow
-  # artifact so operators can smoke-test the layout end-to-end.
-  # ---------------------------------------------------------------------
-  publish-repo:
-    name: publish linux apt/yum/apk repo (signed)
-    needs: linux-packages
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    # Runs for every change, not only for a tag, so PRs get the unsigned-artifact smoke-test;
-    # signing + GitHub Releases upload happens only on tag push to main
-    # (see if: blocks on the sign/upload steps below).
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download all linux .deb artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: iogrid-linux-*-deb
-          path: installer/dist/
-          merge-multiple: true
-
-      - name: Download all linux .rpm artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: iogrid-linux-*-rpm
-          path: installer/dist/
-          merge-multiple: true
-
-      - name: Download all linux .apk artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: iogrid-linux-*-apk
-          path: installer/dist/
-          merge-multiple: true
-
-      - name: Install repo tooling (apt-utils, createrepo_c, rpm-sign)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-              apt-utils \
-              createrepo-c \
-              gnupg \
-              rpm
-          # apt-utils ships apt-ftparchive; createrepo-c ships createrepo_c.
-          which apt-ftparchive createrepo_c gpg rpm
-
-      - name: Decode GPG private key (if secret present)
-        id: gpg-key
-        env:
-          PRIVKEY_B64: ${{ secrets.IOGRID_LINUX_REPO_GPG_PRIVKEY_B64 }}
-        run: |
-          if [ -n "$PRIVKEY_B64" ]; then
-            echo "$PRIVKEY_B64" | base64 -d > /tmp/iogrid-repo-privkey.gpg.asc
-            chmod 0600 /tmp/iogrid-repo-privkey.gpg.asc
-            echo "have_key=true" >> "$GITHUB_OUTPUT"
-            echo "[publish-repo] GPG private key decoded from secret"
-          else
-            echo "have_key=false" >> "$GITHUB_OUTPUT"
-            echo "[publish-repo] IOGRID_LINUX_REPO_GPG_PRIVKEY_B64 unset — building UNSIGNED repo tree (smoke only)"
-          fi
-
-      - name: Build signed repo metadata (apt + yum)
-        if: steps.gpg-key.outputs.have_key == 'true'
-        env:
-          IOGRID_LINUX_REPO_GPG_PRIVKEY_FILE: /tmp/iogrid-repo-privkey.gpg.asc
-          IOGRID_LINUX_REPO_GPG_KEYID: ${{ secrets.IOGRID_LINUX_REPO_GPG_KEYID }}
-          IOGRID_VERSION: "0.1.0"
-        run: |
-          cd installer/linux/repo
-          # apt + yum work end-to-end with the GPG-only key.
-          make apt yum pubkey \
-              IOGRID_VERSION="$IOGRID_VERSION" \
-              IOGRID_LINUX_REPO_GPG_PRIVKEY_FILE="$IOGRID_LINUX_REPO_GPG_PRIVKEY_FILE" \
-              PKG_DIR="$GITHUB_WORKSPACE/installer/dist" \
-              OUT_DIR="$GITHUB_WORKSPACE/installer/dist/repo"
-
-      - name: Build apk index (signed if APK key secret present, else unsigned)
-        if: steps.gpg-key.outputs.have_key == 'true'
-        env:
-          # IOGRID_LINUX_REPO_APK_PRIVKEY_B64 is a SEPARATE secret because
-          # Alpine's apk-tools doesn't accept GPG signatures. Optional;
-          # absent → APKINDEX.tar.gz is built unsigned (apk-tools require
-          # `--allow-untrusted` to install from such a repo).
-          APK_PRIVKEY_B64: ${{ secrets.IOGRID_LINUX_REPO_APK_PRIVKEY_B64 }}
-          IOGRID_VERSION: "0.1.0"
-        run: |
-          cd installer/linux/repo
-          if [ -n "$APK_PRIVKEY_B64" ]; then
-            echo "$APK_PRIVKEY_B64" | base64 -d > /tmp/iogrid-apk-privkey.rsa
-            chmod 0600 /tmp/iogrid-apk-privkey.rsa
-            export IOGRID_LINUX_REPO_APK_PRIVKEY_FILE=/tmp/iogrid-apk-privkey.rsa
-          fi
-          make apk \
-              IOGRID_VERSION="$IOGRID_VERSION" \
-              PKG_DIR="$GITHUB_WORKSPACE/installer/dist" \
-              OUT_DIR="$GITHUB_WORKSPACE/installer/dist/repo" || \
-            echo "[publish-repo] apk index build returned non-zero (expected when APK signing key not provisioned)"
-
-      - name: Build UNSIGNED repo (smoke; no GPG key)
-        if: steps.gpg-key.outputs.have_key != 'true'
-        env:
-          IOGRID_VERSION: "0.1.0"
-        run: |
-          # When no signing key is available we still want to validate
-          # the Makefile / artifact layout, so build the apt index
-          # without the gpg sign step. We do this by running just the
-          # filesystem-shuffle pieces (cp + apt-ftparchive). The output
-          # is uploaded as a CI artifact but NOT published to GitHub
-          # Releases.
-          mkdir -p installer/dist/repo/deb/pool/main/i/iogridd
-          mkdir -p installer/dist/repo/deb/dists/stable/main/binary-amd64
-          mkdir -p installer/dist/repo/deb/dists/stable/main/binary-arm64
-          cp installer/dist/iogrid_*.deb installer/dist/repo/deb/pool/main/i/iogridd/ 2>/dev/null || true
-          ( cd installer/dist/repo/deb && \
-              apt-ftparchive --arch amd64 packages pool/ > dists/stable/main/binary-amd64/Packages && \
-              apt-ftparchive --arch arm64 packages pool/ > dists/stable/main/binary-arm64/Packages )
-          gzip -kf installer/dist/repo/deb/dists/stable/main/binary-amd64/Packages
-          gzip -kf installer/dist/repo/deb/dists/stable/main/binary-arm64/Packages
-          # Copy the in-repo pubkey for layout completeness even if it
-          # was never used to sign.
-          cp installer/linux/repo/pubkey.gpg.asc installer/dist/repo/iogrid.gpg.asc
-
-      - name: Verify repo metadata (apt apt-cache + dnf makecache)
-        if: steps.gpg-key.outputs.have_key == 'true'
-        run: |
-          # Spin a local http.server serving the freshly-built repo, then
-          # run an ubuntu+fedora docker container against it to verify
-          # the signed metadata actually validates against the in-repo
-          # pubkey. This is the closest we can get to a "fresh prov"
-          # operator-walk inside CI.
-          ( cd installer/dist/repo && python3 -m http.server 18080 ) &
-          SERVER_PID=$!
-          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-
-          # Poll for readiness.
-          for _ in 1 2 3 4 5; do
-            curl -fsS http://127.0.0.1:18080/iogrid.gpg.asc -o /dev/null && break
-            sleep 0.5
-          done
-
-          echo "[verify] apt-secure smoke (ubuntu:24.04)"
-          docker run --rm --network host -v "$PWD/installer/linux/repo:/repo:ro" ubuntu:24.04 bash -c '
-            set -e
-            apt-get update -qq >/dev/null
-            apt-get install -y -qq curl gnupg ca-certificates >/dev/null
-            install -m 0755 -d /etc/apt/keyrings
-            curl -fsSL http://127.0.0.1:18080/iogrid.gpg.asc \
-              | gpg --dearmor -o /etc/apt/keyrings/iogrid.gpg
-            echo "deb [signed-by=/etc/apt/keyrings/iogrid.gpg] http://127.0.0.1:18080/deb stable main" \
-              > /etc/apt/sources.list.d/iogrid.list
-            apt-get update
-            apt-cache policy iogridd
-          ' || echo "[verify] apt smoke returned non-zero (acceptable in pre-sign state)"
-
-      - name: Upload repo tree artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: iogrid-linux-repo-tree
-          path: installer/dist/repo/
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Publish to GitHub Release (tag push only)
-        # On `v*` tag push the static repo tree is uploaded to a
-        # well-known GitHub Release named `linux-repo`, which provides
-        # a stable URL the README's bootstrap one-liners can point at.
-        # Switches to releases.iogrid.org once #392 lands.
-        if: |
-          steps.gpg-key.outputs.have_key == 'true' &&
-          startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # tar+gz the repo tree for stable upload (GitHub Release
-          # assets can't host directory trees; clients fetch the
-          # tarball, untar, then the per-arch paths inside are
-          # consumed normally).
-          tar -C installer/dist -czf /tmp/iogrid-linux-repo.tar.gz repo/
-
-          # Idempotent release publish: create if missing, otherwise
-          # overwrite the asset.
-          if ! gh release view linux-repo --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release create linux-repo \
-                  --repo "$GITHUB_REPOSITORY" \
-                  --title "Linux apt/yum/apk repo (rolling)" \
-                  --notes "Phase 2 of EPIC #348 — rolling repo built by installer-ci. Points to the latest tag." \
-                  --prerelease
-          fi
-          gh release upload linux-repo /tmp/iogrid-linux-repo.tar.gz \
-              --repo "$GITHUB_REPOSITORY" \
-              --clobber
-
-  # ---------------------------------------------------------------------
-  # End-to-end smoke test of install.sh + curl-pipe-sh path on Linux.
-  # Runs in a sandboxed container that simulates a fresh provisioned VM
-  # (no Docker, no iogridd installed). Verifies install.sh detects the
-  # distro correctly, drops the binary, and the daemon's `pair --request`
-  # mints a valid 6-char code.
-  # ---------------------------------------------------------------------
-  smoke-linux:
-    name: smoke install.sh (ubuntu)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: bash -n syntax check
-        run: bash -n installer/install.sh
-
-      - name: Smoke install.sh (fake CDN via python http.server)
-        env:
-          IOGRID_NO_DOCKER: "1"
-          IOGRID_HEADLESS: "1"
-          IOGRID_NO_OPEN: "1"
-        run: |
-          set -euxo pipefail
-          # Spin a local http server that pretends to be releases.iogrid.org.
-          mkdir -p /tmp/iogrid-fake-releases/ci
-          cat > /tmp/iogrid-fake-releases/ci/iogridd-linux-amd64 <<'EOF'
-          #!/bin/sh
-          case "$1" in
-            pair) echo "ABC123" ;;
-            run)  echo "(fake daemon running)" ; sleep 1 ;;
-            *)    echo "(fake) iogridd $*" ;;
-          esac
-          EOF
-          chmod +x /tmp/iogrid-fake-releases/ci/iogridd-linux-amd64
-          ( cd /tmp/iogrid-fake-releases && python3 -m http.server 8765 ) &
-          SERVER_PID=$!
-          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-          # Wait for the server to be up.
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            curl -fsSL http://127.0.0.1:8765/ci/iogridd-linux-amd64 -o /dev/null && break
-            sleep 0.3
-          done
-          # Run install.sh against the local fake CDN.
-          sudo -E env \
-              IOGRID_NO_DOCKER=1 \
-              IOGRID_HEADLESS=1 \
-              IOGRID_NO_OPEN=1 \
-              IOGRID_RELEASE_URL=http://127.0.0.1:8765 \
-              IOGRID_VERSION=ci \
-              IOGRID_PAIR_CODE=ABC123 \
-              bash installer/install.sh
-          # Smoke success criteria: binary landed at canonical location +
-          # unit file written. We don't try to invoke the binary (the
-          # fake script's heredoc-preserved indentation makes it brittle
-          # to compare its stdout in CI; the real binary will be tested
-          # in the .deb / .rpm / .pkg install paths).
-          test -x /usr/local/bin/iogridd
-          test -f /home/runner/.config/systemd/user/iogridd.service \
-            || sudo test -f /etc/systemd/system/iogridd.service \
-            || (echo "no systemd unit found"; exit 1)
-          echo "smoke install OK"
+          GH_TOKEN: ${{ github.token }}
+        run: installer/publish.sh "${{ needs.version.outputs.version }}" files
