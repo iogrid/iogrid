@@ -29,12 +29,12 @@ on:
       - '!mobile/ios/**/*.md'
   workflow_dispatch:
 
-# RUNNER PIN: macos-15 + Xcode 26.3 is what `macos-latest` + `latest-stable`
-# resolved to for the TestFlight builds up to 190 (2026-06-14). GitHub began
-# moving `macos-latest` to macOS 26 the day after, so both jobs name the image
-# and the Xcode version explicitly. Change them deliberately, in both jobs and
-# in mirror-xcode-to-ghcr.yml.
-# (GitHub retires the macos-15 image in November 2027.)
+# RUNNER PIN: Xcode 26.3 (17C529) is what `macos-latest` + `latest-stable`
+# resolved to for the TestFlight builds up to 190 (2026-06-14), then on macOS 15.
+# The macos-26 image carries the same Xcode build. GitHub twice found no free
+# macos-15 machine for this workflow on 2026-12-23. Both jobs name the image and
+# the Xcode version explicitly: change them deliberately, in both jobs and in
+# mirror-xcode-to-ghcr.yml.
 #
 # One run per ref; `cancel-in-progress: true` ensures only the latest
 # commit's run survives — exactly what we want during rapid-fix iteration.
@@ -52,7 +52,7 @@ jobs:
     # 191+) completely unchanged for pushes while preventing the
     # credential-touching steps from ever executing in a PR context.
     if: github.event_name != 'pull_request'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     defaults:
       run:
@@ -144,7 +144,7 @@ jobs:
           cache-dependency-path: mobile/ios/package-lock.json
 
       # Apple requires iOS 26 SDK (Xcode 26+) for App Store uploads as of
-      # 2026-04. The macos-15 image defaults to Xcode 16.4.
+      # 2026-04. The macos-26 image defaults to Xcode 26.6.
       - name: Select Xcode 26.3
         uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -1383,7 +1383,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════
   pr-build-validation:
     if: github.event_name == 'pull_request'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     defaults:
       run:

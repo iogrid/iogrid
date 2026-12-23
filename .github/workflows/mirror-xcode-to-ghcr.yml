@@ -24,10 +24,9 @@ jobs:
   mirror:
     # Same runner image and Xcode as both jobs of mobile-ios-ci.yml (see RUNNER
     # PIN there), so the mirrored Xcode EXACTLY matches the one the real
-    # TestFlight build uses. Change them together. The image's *default*
-    # xcode-select is an older 16.4 — taking that produced the wrong major
-    # version.
-    runs-on: macos-15
+    # TestFlight build uses. Change them together. Never take the
+    # image's *default* xcode-select: it is a different version.
+    runs-on: macos-26
     steps:
       - name: Select Xcode (26.3 by default, matching mobile-ios-ci)
         uses: maxim-lobanov/setup-xcode@v1
