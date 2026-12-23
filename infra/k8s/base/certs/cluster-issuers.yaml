@@ -16,6 +16,12 @@ spec:
     solvers:
       - http01:
           gatewayHTTPRoute:
+            # §854 (OpenOva founder hard ban, openova-io/openova#5088):
+            # cert-manager defaults HTTP-01 solver Services to NodePort even
+            # for gateway solvers — every pending challenge leaked one
+            # (cm-acme-http-solver-* 8089:3xxxx). ClusterIP is all a
+            # Gateway-routed solver needs.
+            serviceType: ClusterIP
             parentRefs:
               - name: iogrid
                 namespace: gateway-system
@@ -38,6 +44,12 @@ spec:
     solvers:
       - http01:
           gatewayHTTPRoute:
+            # §854 (OpenOva founder hard ban, openova-io/openova#5088):
+            # cert-manager defaults HTTP-01 solver Services to NodePort even
+            # for gateway solvers — every pending challenge leaked one
+            # (cm-acme-http-solver-* 8089:3xxxx). ClusterIP is all a
+            # Gateway-routed solver needs.
+            serviceType: ClusterIP
             parentRefs:
               - name: iogrid
                 namespace: gateway-system
