@@ -7,14 +7,16 @@
 // =============
 //
 //   DATABASE_URL              required (same database as billing-svc)
-//   GRID_TOKEN_MINT_ADDRESS   required (must match billing-svc, checked at boot)
-//   SOLANA_RPC_URL            required (must match billing-svc, checked at boot)
+//   GRID_TOKEN_MINT_ADDRESS   required (must match billing-svc)
+//   SOLANA_RPC_URL            required (must match billing-svc)
 //   SOLANA_HOT_WALLET_KEYPAIR_PATH required (path to Solana CLI keypair JSON)
 //   SETTLEMENT_TICK           optional (default 5m, format: time.ParseDuration)
 //   SETTLEMENT_BATCH_LIMIT    optional (default 500)
 //
-// billing-svc records the chain + token its balance API reads; the worker
-// exits when its own differ, or when nothing is recorded yet (#820).
+// billing-svc records the chain + token its balance API reads. The worker
+// compares them with its own at boot, where a difference (or no record yet)
+// makes it exit, and again before every tick, where a difference skips the
+// tick and raises an alert (#820).
 //
 // Lifecycle: starts a chi router on $LISTEN_ADDR (default :8080) exposing
 // /healthz + /readyz + /metrics; the actual settlement loop runs in a
@@ -91,7 +93,10 @@ func main() {
 		logger.Error("solana stub mode — settlement-worker has nothing to do; configure GRID_TOKEN_MINT_ADDRESS + SOLANA_HOT_WALLET_KEYPAIR_PATH")
 		os.Exit(1)
 	}
-	if err := checkReader(ctx, cfg.SolanaTarget(), billingStore.SolanaReader); err != nil {
+	verifyChain := func(ctx context.Context) error {
+		return checkReader(ctx, cfg.SolanaTarget(), billingStore.SolanaReader)
+	}
+	if err := verifyChain(ctx); err != nil {
 		logger.Error("refusing to pay out", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
@@ -116,12 +121,13 @@ func main() {
 	}
 
 	cron := &grid.SettlementCron{
-		Store:      gridStore,
-		Solana:     solSvc,
-		Metrics:    grid.NewPromMetrics(),
-		Logger:     logger.With(slog.String("subsystem", "settlement-cron")),
-		Tick:       tick,
-		BatchLimit: batchLimit,
+		Store:       gridStore,
+		Solana:      solSvc,
+		Metrics:     grid.NewPromMetrics(),
+		Logger:      logger.With(slog.String("subsystem", "settlement-cron")),
+		Tick:        tick,
+		BatchLimit:  batchLimit,
+		VerifyChain: verifyChain,
 		Alerter: func(ctx context.Context, body string) {
 			// Production: chepherd.alert_human goes here. For now we just
 			// log at ERROR so the alertmanager rule on `level=ERROR

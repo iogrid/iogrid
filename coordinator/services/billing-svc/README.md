@@ -45,7 +45,7 @@ $GRID is an SPL **Token-2022** mint with **9 decimals** (never 6). The mainnet m
 | `STRIPE_PRICE_GROWTH` | no* | — | Stripe Price id for the Growth plan |
 | `STRIPE_PRICE_ENTERPRISE` | no* | — | Stripe Price id for Enterprise |
 | `WEB_BASE_URL` | no | `https://app.iogrid.org` † | Used to construct return URLs |
-| `SOLANA_RPC_URL` | in live mode | — | No default. Required once the mint and keypair path are set; boot fails without it. `settlement-worker` must use the same value and refuses to start otherwise (#820) |
+| `SOLANA_RPC_URL` | in live mode | — | No default. Required once the mint and keypair path are set; boot fails without it. `settlement-worker` must use the same value; otherwise it does not start, or skips every tick with an alert if it was already running (#820) |
 | `SOLANA_HOT_WALLET_KEYPAIR_PATH` | no | — | JSON array of 64 ints (Solana CLI format); mounted as a k8s secret |
 | `GRID_TOKEN_MINT_ADDRESS` | no | — | Empty during Phase 0/1; Solana subsystem boots in stub mode |
 | `JUPITER_API_URL` | no | `https://quote-api.jup.ag/v6` | DEX aggregator quote endpoint |

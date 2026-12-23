@@ -94,7 +94,7 @@ func main() {
 			slog.String("error", err.Error()))
 	}
 	// Record which chain + token the balance API reads. The
-	// settlement-worker refuses to start unless it pays out on the same one
+	// settlement-worker pays nothing out unless it uses the same one
 	// (#820). Stub mode records the zero target, which matches no worker.
 	var reader config.SolanaTarget
 	if solSvc != nil && solSvc.Enabled() {

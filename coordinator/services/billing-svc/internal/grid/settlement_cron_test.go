@@ -3,6 +3,7 @@ package grid
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -160,6 +161,45 @@ func TestDrainBatches_SkipsOversizedPaysAffordable(t *testing.T) {
 	// The skip must have raised exactly one scoped alert naming the wallet.
 	if len(alerts) != 1 {
 		t.Fatalf("expected 1 skip alert, got %d: %v", len(alerts), alerts)
+	}
+}
+
+// #820: billing-svc can move to another chain while the worker runs. The tick
+// must then stop before it reads a row or sends a transfer. Store is nil on
+// purpose: a tick that gets past the check panics here.
+func TestRunOnce_SkipsTickWhenChainNotVerified(t *testing.T) {
+	mismatch := errors.New("billing-svc reads another chain")
+	cases := []struct {
+		name    string
+		verify  func(context.Context) error
+		wantErr string
+	}{
+		{"mismatch", func(context.Context) error { return mismatch }, mismatch.Error()},
+		{"check not wired", nil, "no VerifyChain configured"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &stubTransferer{balance: 1_000_000_000}
+			var alerts []string
+			c := &SettlementCron{
+				Solana:      stub,
+				VerifyChain: tc.verify,
+				Alerter:     func(_ context.Context, body string) { alerts = append(alerts, body) },
+			}
+			// The alert must fire on the FIRST skipped tick and on each later one.
+			for tick := 1; tick <= 2; tick++ {
+				err := c.RunOnce(context.Background())
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("tick %d: got error %v, want %q", tick, err, tc.wantErr)
+				}
+				if len(alerts) != tick || !strings.Contains(alerts[tick-1], tc.wantErr) {
+					t.Fatalf("tick %d: want one alert per tick naming the reason, got %v", tick, alerts)
+				}
+			}
+			if len(stub.calls) != 0 {
+				t.Fatalf("paid out on an unverified chain: %+v", stub.calls)
+			}
+		})
 	}
 }
 

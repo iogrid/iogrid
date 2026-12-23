@@ -21,6 +21,8 @@ import (
 // Design notes:
 //
 //   - Defaults to a 5-minute tick (LOCKED MODEL).
+//   - VerifyChain runs first, on every tick: nothing is paid out unless
+//     billing-svc still reads the chain + mint this worker pays on (#820).
 //   - Pre-flight: query treasury $GRID balance; abort the tick if it's
 //     below the total to be paid out (manual top-up required).
 //   - Per wallet: sum provider_share atomic units, submit a single
@@ -35,6 +37,9 @@ type SettlementCron struct {
 	Tick       time.Duration
 	BatchLimit int
 	Alerter    AlertCallback
+	// VerifyChain returns an error when this worker must not pay out now.
+	// Required: without it every tick is skipped.
+	VerifyChain func(ctx context.Context) error
 	// failuresInARow is shared across ticks; reset to 0 on the first
 	// success. Internal.
 	failuresInARow int
@@ -94,6 +99,15 @@ func (c *SettlementCron) RunOnce(ctx context.Context) error {
 	if c.Solana == nil || !c.Solana.Enabled() {
 		c.logInfo("solana stub mode — skipping settlement tick")
 		return nil
+	}
+	// The check at boot is not enough: billing-svc can move to another chain or
+	// mint while this worker keeps running. The rows stay unsettled, so the
+	// first tick after the two agree again pays them.
+	if err := c.verifyChain(ctx); err != nil {
+		if c.Alerter != nil {
+			c.Alerter(ctx, "settlement-worker: tick skipped, nothing paid out — "+err.Error())
+		}
+		return fmt.Errorf("tick skipped: %w", err)
 	}
 	limit := c.BatchLimit
 	if limit <= 0 {
@@ -167,6 +181,13 @@ func (c *SettlementCron) RunOnce(ctx context.Context) error {
 	}
 	c.failuresInARow = 0
 	return nil
+}
+
+func (c *SettlementCron) verifyChain(ctx context.Context) error {
+	if c.VerifyChain == nil {
+		return errors.New("no VerifyChain configured")
+	}
+	return c.VerifyChain(ctx)
 }
 
 // walletBatch is the per-wallet aggregate the cron transfers in one tx.

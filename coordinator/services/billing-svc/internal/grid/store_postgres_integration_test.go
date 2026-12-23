@@ -725,3 +725,48 @@ func TestSumProviderEarnings_OnlyCountsSettled(t *testing.T) {
 		t.Errorf("LifetimeMicros = %d, want 0", tot.LifetimeMicros)
 	}
 }
+
+// TestPostgresRunOnce_PaysOnlyWhileChainIsVerified runs the real cron against
+// the real tables (#820): a skipped tick leaves the row unsettled, and the
+// first tick after the chain check passes again pays it exactly once.
+func TestPostgresRunOnce_PaysOnlyWhileChainIsVerified(t *testing.T) {
+	_, store, cleanup := newPostgresFixture(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	s := newSettlement(10_000_000, 10_000_000)
+	s.ProviderWallet = "3TuRAZPs7YUpcigdjoZsyQ7f7iLf6ZGbjcpsMfwhxbmT"
+	if err := store.InsertSettlement(ctx, s); err != nil {
+		t.Fatalf("InsertSettlement: %v", err)
+	}
+
+	var chainErr error
+	sol := &stubTransferer{balance: 1_000_000_000}
+	cron := &SettlementCron{
+		Store:       store,
+		Solana:      sol,
+		VerifyChain: func(context.Context) error { return chainErr },
+	}
+
+	chainErr = errors.New("billing-svc reads another chain")
+	if err := cron.RunOnce(ctx); !errors.Is(err, chainErr) {
+		t.Fatalf("mismatch tick: got %v, want %v", err, chainErr)
+	}
+	got, err := store.GetSettlementBySession(ctx, s.SessionID)
+	if err != nil {
+		t.Fatalf("GetSettlementBySession: %v", err)
+	}
+	if got.SettledAt != nil || len(sol.calls) != 0 {
+		t.Fatalf("mismatch tick paid out: settled_at=%v transfers=%+v", got.SettledAt, sol.calls)
+	}
+
+	chainErr = nil
+	for i := 0; i < 2; i++ {
+		if err := cron.RunOnce(ctx); err != nil {
+			t.Fatalf("verified tick: %v", err)
+		}
+	}
+	if len(sol.calls) != 1 || sol.calls[0].amount != s.ProviderShare {
+		t.Fatalf("want one transfer of %d, got %+v", s.ProviderShare, sol.calls)
+	}
+}
