@@ -29,8 +29,7 @@ import type { AuditEvent } from "@/lib/types";
  *     yet, with the provider's `registered_at` timestamp as context
  *
  * The SSE backend is reached via the admin app's same-origin proxy
- * `/api/v1/providers/audit/stream` (which fans out to gateway-bff's
- * upstream `/api/v1/provide/audit/stream` with ADMIN role asserted).
+ * `/api/v1/admin/providers/{id}/audit/stream`.
  * Staying same-origin lets EventSource inherit the host-scoped admin
  * cookie.
  */
@@ -56,7 +55,7 @@ export function ProviderAuditLookup() {
 
   const url = React.useMemo(() => {
     if (!streamFor) return null;
-    return `${browserApi().baseUrl}/api/v1/providers/audit/stream?provider_id=${streamFor}`;
+    return `${browserApi().baseUrl}/api/v1/admin/providers/${streamFor}/audit/stream`;
   }, [streamFor]);
 
   const { events, status } = useSSE<AuditEvent>({

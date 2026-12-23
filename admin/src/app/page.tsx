@@ -20,11 +20,11 @@ export default function AdminOverviewPage() {
     <AdminShell
       badge="Admin"
       title="Staff console"
-      subtitle="Provider pool, abuse review, billing audit, system health."
+      subtitle="Provider pool and abuse rules."
       nav={ADMIN_NAV}
       activeHref="/"
     >
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Tile
           href="/providers"
           title="Providers"
@@ -32,24 +32,13 @@ export default function AdminOverviewPage() {
         />
         <Tile
           href="/abuse"
-          title="Abuse queue"
-          description="Yellow-flagged events awaiting reviewer decision."
-        />
-        <Tile
-          href="/billing"
-          title="Billing"
-          description="Customer KYC, sanctions screening, payout audit."
-        />
-        <Tile
-          href="/health"
-          title="System health"
-          description="Cluster health, control-plane SLOs, deployment status."
+          title="Abuse rules"
+          description="What antiabuse-svc blocks now."
         />
       </div>
       <p className="mt-6 text-xs text-muted-foreground">
-        Access to these pages is gated by the <code>is_admin</code> claim and
-        the <code>IOGRID_ADMIN_EMAILS</code> allowlist — every action is
-        independently authorised by gateway-bff&apos;s RequireRole middleware.
+        Only the addresses in <code>IOGRID_ADMIN_EMAILS</code> can open these
+        pages.
       </p>
     </AdminShell>
   );

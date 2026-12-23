@@ -317,6 +317,11 @@ func (a *API) StreamProviderAudit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no_provider", "caller owns no paired provider")
 		return
 	}
+	a.streamAudit(w, r, pid)
+}
+
+// streamAudit sends the audit events of one provider until the caller leaves.
+func (a *API) streamAudit(w http.ResponseWriter, r *http.Request, pid string) {
 	sse.Handler(sse.ProducerFunc(func(ctx context.Context, lastEventID string, emit func(sse.Event) error) error {
 		stream, err := a.Clients.ProvidersDashboard.StreamAuditEvents(ctx, &providersv1.StreamAuditEventsRequest{
 			ProviderId: &commonv1.UUID{Value: pid},

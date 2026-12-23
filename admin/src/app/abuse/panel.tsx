@@ -37,18 +37,13 @@ function timestampToIso(value: unknown): string {
 
 /**
  * AbusePanel renders the antiabuse-svc filter ruleset that gateway-bff
- * exposes via GET /api/v1/abuse-queue. Three render states:
+ * exposes via GET /api/v1/admin/abuse-queue. Three render states:
  *
  *   - loading  → centred "Loading filter ruleset…" placeholder
  *   - error    → red-toned banner explaining the failure
- *   - loaded   → either the empty-state card (no events / no rules) or
- *                the live ruleset as a divided list of rule rows
+ *   - loaded   → the live ruleset as a divided list of rule rows
  *
- * The proto's "abuse queue" of yellow-flagged events is not yet defined
- * (see `iogrid.antiabuse.v1.AbuseFilterService` — no `ListEvents` RPC
- * exists in Phase 0). Until it does, the empty events queue is the
- * normal state and we surface that explicitly via the empty-state card
- * so on-call doesn't confuse it with a broken page (#298).
+ * antiabuse-svc keeps no queue of flagged events, so there is none to show.
  */
 export function AbusePanel() {
   const [data, setData] = React.useState<ListFiltersResponse | null>(null);
@@ -57,7 +52,7 @@ export function AbusePanel() {
 
   React.useEffect(() => {
     browserApi()
-      .get<ListFiltersResponse>("/api/v1/abuse-queue")
+      .get<ListFiltersResponse>("/api/v1/admin/abuse-queue")
       .then((d) => setData(d ?? { rules: [] }))
       .catch((e) => {
         const msg = (e as Error).message;
@@ -77,7 +72,7 @@ export function AbusePanel() {
   if (error || !data) {
     return (
       <div className="rounded-md border border-destructive/20 bg-destructive/10 p-4 text-sm text-destructive-foreground dark:border-destructive-foreground dark:bg-destructive/15dark:text-destructive/30">
-        Couldn&apos;t load — are you signed in with an admin token?
+        Couldn&apos;t load the rules: {error}
       </div>
     );
   }
@@ -85,7 +80,11 @@ export function AbusePanel() {
   const rules = data.rules ?? [];
 
   if (rules.length === 0) {
-    return <EmptyQueueCard />;
+    return (
+      <p className="rounded-md border border-border p-6 text-sm">
+        antiabuse-svc has no active rule: nothing is blocked.
+      </p>
+    );
   }
 
   return (
@@ -101,26 +100,6 @@ export function AbusePanel() {
           <RuleRow key={r.id || r.slug} rule={r} />
         ))}
       </ul>
-    </div>
-  );
-}
-
-/**
- * EmptyQueueCard is rendered when the BFF returns zero rules / events.
- * The copy is the one founder-approved on #298: explains what would
- * appear here, who flags it, and the 30-day retention boundary.
- */
-function EmptyQueueCard() {
-  return (
-    <div className="rounded-md border border-border bg-background p-6 text-sm dark:border-foreground dark:bg-foreground/40">
-      <p className="font-medium text-foreground dark:text-muted">
-        No abuse events in the queue.
-      </p>
-      <p className="mt-2 text-foreground dark:text-muted-foreground">
-        Events flagged by antiabuse-svc (CSAM hashes, phishing URLs,
-        sanctions list hits) land here for global-admin review.
-        Retention: 30 days.
-      </p>
     </div>
   );
 }

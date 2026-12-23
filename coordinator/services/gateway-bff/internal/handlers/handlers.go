@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -65,11 +64,6 @@ type API struct {
 	// installs a MemoryTransparencyStore so the BFF can accept the
 	// CronJob POST without extra configuration.
 	Transparency TransparencyStore
-	// updates is the in-memory backing store for the auto-update
-	// preferences + state surfaced at /api/v1/account/updates*. Lazy-
-	// initialised on first request via ensureUpdatesStore. Issue #59.
-	updates     *updatesStore
-	updatesOnce sync.Once
 	// OffRamp is the thin HTTP proxy to billing-svc's /v1/offramp/*
 	// surface. Optional — when nil the /api/v1/offramp/* + the
 	// /api/v1/webhooks/offramp/* routes respond 503.

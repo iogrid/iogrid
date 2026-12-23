@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { CheckoutSessionResponse } from "@/lib/types";
+import { useWorkspace } from "@/lib/use-workspace";
 
 interface Plan {
   tier: "starter" | "growth" | "enterprise";
@@ -67,16 +68,15 @@ const PLANS: Plan[] = [
 
 export function UpgradePanel() {
   const [busyTier, setBusyTier] = React.useState<string | null>(null);
+  const { id: wsId, error: wsError } = useWorkspace();
 
   const onUpgrade = async (tier: Plan["tier"]) => {
     setBusyTier(tier);
     try {
-      const wsId = localStorage.getItem("iogrid_workspace_id");
       if (!wsId) {
-        toast.error(
-          "Bind a workspace on /customer first — every Stripe subscription is scoped to a workspace.",
+        throw new Error(
+          wsError ?? "Your workspace is still loading. Please try again.",
         );
-        return;
       }
       const res = await browserApi().post<CheckoutSessionResponse>(
         "/api/v1/vpn/upgrade",

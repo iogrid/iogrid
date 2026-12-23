@@ -52,7 +52,8 @@ in `Authorization: Bearer <jwt>`.
 | Method | Path                                | Notes                                                |
 | ------ | ----------------------------------- | ---------------------------------------------------- |
 | GET    | `/admin/abuse-queue`                | Active anti-abuse rule set + ruleset hash.           |
-| POST   | `/admin/abuse/{id}/resolve`         | Records an allow/block decision for a flagged event. |
+| GET    | `/admin/providers/{id}/earnings`    | Earnings of any provider.                            |
+| GET    | `/admin/providers/{id}/audit/stream` | **SSE** — transparency feed of any provider.        |
 
 ### Consumer VPN (`/vpn`)
 

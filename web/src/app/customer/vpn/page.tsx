@@ -1,5 +1,6 @@
 import { PortalShell } from "@/components/layout/portal-shell";
 import { CUSTOMER_NAV } from "@/app/customer/nav";
+import { siteUrl } from "@/lib/hosts";
 import { VpnPanel } from "./panel";
 
 export const metadata = { title: "VPN — iogrid customer" };
@@ -22,7 +23,7 @@ export default function CustomerVpnPage() {
       nav={CUSTOMER_NAV}
       activeHref="/customer/vpn"
     >
-      <VpnPanel />
+      <VpnPanel siteUrl={siteUrl()} />
     </PortalShell>
   );
 }

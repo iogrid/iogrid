@@ -7,9 +7,7 @@ Independent Next.js 15 App Router for `admin.iogrid.org` (EPIC #422 Phase 1).
 Admin-only staff console. Surfaces:
 
 - `/providers` — paired daemon roster + per-provider transparency audit.
-- `/abuse` — antiabuse-svc filter ruleset and (soon) the pending review queue.
-- `/billing` — KYC review, sanctions screening, payout audit (stub in Phase 1).
-- `/health` — control-plane health and SLOs (stub in Phase 1).
+- `/abuse` — the filter rules of antiabuse-svc.
 
 This codebase is **deliberately separate** from `web/`. Strict-separation invariant: never renders `/provide` / `/customer` / `/vpn` — those live in the user-facing `web/` app on `iogrid.org` (Phase 3 will move user-facing from `iogrid.org` → `iogrid.org` apex).
 
@@ -48,17 +46,18 @@ The admin app uses port `3001` in dev (web/ uses `3000`) so both can run side-by
 
 | Var | Purpose |
 |---|---|
-| `IOGRID_ADMIN_EMAILS` | Comma-separated allowlist of admin email addresses. Required. |
+| `IOGRID_ADMIN_EMAILS` | Comma-separated allowlist of admin email addresses. Required: without it nobody gets in. Checked by the middleware and again by every route that sends a request on. |
 | `IOGRID_ADMIN_HOST` | The host this app is served from. Used for cookie-domain pinning. Default `admin.iogrid.org`. |
 | `IOGRID_GATEWAY_BFF_URL` | Internal URL for gateway-bff. Default `http://gateway-bff.iogrid.svc.cluster.local:8080`. |
 | `IOGRID_SERVICE_TOKEN` | Shared bearer token for the BFF identity-shim. |
-| `IOGRID_PROVIDERS_RPC_URL` | providers-svc RPC URL for the provider list. Required in a cluster: the fallback, gateway-bff, does not serve that RPC. |
+| `IOGRID_PROVIDERS_RPC_URL` | providers-svc RPC URL for the provider list. Default `http://providers-svc.iogrid.svc.cluster.local:8080`. |
+| `IOGRID_SITE_URL` | Address of the public website, linked from the sign-in page. Default `https://iogrid.org`. |
 | `AUTH_SECRET` | NextAuth JWT signing secret. |
 | `AUTH_URL` | Public origin of this app; magic links and sign-in redirects use it. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth credentials. |
-| `EMAIL_SERVER_HOST` / `EMAIL_SERVER_PORT` / `EMAIL_SERVER_USER` / `EMAIL_SERVER_PASSWORD` / `EMAIL_FROM` | Magic-link SMTP creds. |
-| `DATABASE_URL` | Postgres DSN for the NextAuth session/user store (same DB as web/; tables are shared). |
-| `PGSSLMODE` | `disable` to skip TLS (dev only); anything else uses `prefer`. |
+| `EMAIL_SERVER_HOST` / `EMAIL_SERVER_PORT` / `EMAIL_SERVER_USER` / `EMAIL_SERVER_PASSWORD` / `EMAIL_FROM` | The mail server for sign-in links. Without a user no login is sent; with one the server must offer STARTTLS (or listen with TLS on port 465). |
+| `DATABASE_URL` | Postgres DSN for the tables of NextAuth (users, linked accounts, sign-in links). Missing tables are created at start. May be the database of web/. |
+| `PGSSLMODE` / `PGSSLROOTCERT` | As in libpq, when the address has no `sslmode` / `sslrootcert`: `disable`, `prefer` (default), `require`, `verify-ca`, `verify-full`. |
 
 Every secret can also come from a file (`X_FILE`, `DATABASE_BINDING_DIR`): [`docs/RUNBOOKS.md` §5](../docs/RUNBOOKS.md#secrets-as-files).
 

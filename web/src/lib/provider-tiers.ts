@@ -11,9 +11,7 @@
  * `vesting` Anchor program. The cliff + vest below describe the SHAPE
  * of each rolling lockup clock — not a single account-wide balance.
  * There is no backend endpoint yet that returns a provider's live
- * vesting positions (gateway-bff /api/v1/staking/* is a Phase-0 empty
- * stub), so the page renders these as informational mechanics, gated by
- * the real opt-in / tier state when it exists.
+ * vesting positions, so the page renders these as informational mechanics.
  */
 
 /** A provider's chosen (or default) earnings-lockup tier. */
@@ -69,8 +67,3 @@ export const PROVIDER_TIERS: readonly ProviderTier[] = [
 
 /** Default tier every provider is on before opting up. */
 export const DEFAULT_TIER: ProviderTier = PROVIDER_TIERS[0];
-
-/** Look up a tier by name, falling back to Standard. */
-export function tierByName(name: string | null | undefined): ProviderTier {
-  return PROVIDER_TIERS.find((t) => t.name === name) ?? DEFAULT_TIER;
-}

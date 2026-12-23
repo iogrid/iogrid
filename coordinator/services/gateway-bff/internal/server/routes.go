@@ -178,16 +178,6 @@ func Mount(deps Deps) func(chi.Router) {
 					r.Delete("/{address}", api.UnbindWallet)
 				})
 
-				// Auto-update operator surface (#59).
-				r.Route("/updates", func(r chi.Router) {
-					r.Use(auth.RequireAuth)
-					r.Get("/", api.GetUpdates)
-					r.Post("/preferences", api.SaveUpdatePreferences)
-					r.Post("/check", api.TriggerUpdateCheck)
-					r.Post("/apply", api.ApplyPendingUpdate)
-					r.Post("/rollback", api.RollbackUpdate)
-				})
-
 				// Notification-preferences surface (#631). GET reads the
 				// caller's stored channel toggles; POST persists them.
 				// Both forward to identity-svc's notification-prefs routes
@@ -256,12 +246,6 @@ func Mount(deps Deps) func(chi.Router) {
 				// authenticated session (NOT a wire param) to prevent
 				// cross-customer reads.
 				r.Get("/vpn/sessions", api.ListCustomerVPNSessions)
-				// /customer/billing — Phase 0 empty-state snapshot so
-				// /customer/billing renders the FREE/trial tier card
-				// instead of a 404 banner. Phase 1 wires this to
-				// billing-svc's subscription read model + Stripe portal
-				// session generator.
-				r.Get("/billing", emptyCustomerBilling)
 				// /customer/billing/balance (#632) — prepaid $GRID balance
 				// + grace-overage owed. Resolves the caller's bound wallet
 				// then reads billing-svc /v1/grid/balance.
@@ -272,7 +256,6 @@ func Mount(deps Deps) func(chi.Router) {
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(auth.RequireRole("ADMIN"))
 				r.Get("/abuse-queue", api.ListAbuseQueue)
-				r.Post("/abuse/{id}/resolve", api.ResolveAbuseEvent)
 				// Operator earnings lookup (#758): the headline earnings
 				// + settled on-chain $GRID for ANY provider by UUID — the
 				// cross-provider visibility the founder needs to SEE a
@@ -281,6 +264,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// ownership-gated; ADMIN is the gate. Reuses
 				// billing-svc.GetEarningsSummary.
 				r.Get("/providers/{id}/earnings", api.GetAdminProviderEarnings)
+				r.Get("/providers/{id}/audit/stream", api.StreamAdminProviderAudit)
 			})
 
 			// /transparency ----------------------------------------------
@@ -336,45 +320,6 @@ func Mount(deps Deps) func(chi.Router) {
 				// payload) straight to the browser.
 				r.Get("/config-for-platform", api.GetVPNConfigForPlatform)
 			})
-
-			// /burn -------------------------------------------------------
-			// Burn-audit surface (#294). Phase 0 ships an empty summary
-			// snapshot so the /burn dashboard renders an "all zeros"
-			// empty state; daily + events lists return 501 until the
-			// billing-svc burn ledger ships.
-			r.Route("/burn", func(r chi.Router) {
-				r.Use(auth.RequireAuth)
-				r.Get("/daily", unimplemented("burn ledger"))
-				r.Get("/events", unimplemented("burn ledger"))
-				r.Get("/summary", emptyBurnSummary)
-			})
-
-			// /staking ----------------------------------------------------
-			// Staking surface (#294 + #296). GET / returns an
-			// "opted-out, zero stake" snapshot; GET /positions returns
-			// an empty list so /provide/staking renders the empty
-			// positions table. opt-in + stake/claim/early-unlock are
-			// Phase 1.
-			r.Route("/staking", func(r chi.Router) {
-				r.Use(auth.RequireAuth)
-				r.Get("/", emptyStakingState)
-				r.Get("/positions", emptyStakingPositions)
-				r.Post("/opt-in", unimplemented("staking opt-in"))
-				r.Post("/stake", unimplemented("staking stake"))
-				r.Post("/claim", unimplemented("staking claim"))
-				r.Post("/early-unlock", unimplemented("staking early-unlock"))
-			})
-
-			// /account/step-up --------------------------------------------
-			// Step-up verification surface (#294). Mounted as a child of
-			// the existing /account route group above is awkward because
-			// /account predates RequireAuth; mounting directly here keeps
-			// the auth gate tight without disturbing the sign-in routes.
-			r.Route("/account/step-up", func(r chi.Router) {
-				r.Use(auth.RequireAuth)
-				r.Post("/request", unimplemented("step-up verification"))
-				r.Post("/verify", unimplemented("step-up verification"))
-			})
 		})
 	}
 }
@@ -393,71 +338,6 @@ func serviceTokenOnly(tokens ...string) func(http.Handler) http.Handler {
 			svcauth.Error(w, http.StatusUnauthorized, "unauthenticated", "not callable with a user's login")
 		})
 	}
-}
-
-// unimplemented returns a handler that responds 501 with a stable JSON
-// envelope. The browser distinguishes 501 (feature deferred — show
-// "coming soon") from 404 (chi default — surface looks broken).
-func unimplemented(feature string) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotImplemented)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"code":    "unimplemented",
-			"message": feature + " backend deferred to Phase 1",
-		})
-	}
-}
-
-// emptyBurnSummary answers GET /api/v1/burn/summary with a zero-state
-// snapshot so the dashboard renders the "no burns yet" empty state.
-func emptyBurnSummary(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"total_burned": 0,
-		"period":       "all",
-	})
-}
-
-// emptyStakingState answers GET /api/v1/staking/ with a zero-state
-// "opted-out" snapshot so the provide/staking page renders the opt-in
-// CTA instead of a 404 banner.
-func emptyStakingState(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"stake_amount": 0,
-		"opted_in":     false,
-	})
-}
-
-// emptyStakingPositions answers GET /api/v1/staking/positions with an
-// empty positions list + zero total_grid so the /provide/staking
-// positions table renders the "no active stakes" empty state instead
-// of a 404 banner (#296).
-func emptyStakingPositions(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"positions":  []any{},
-		"total_grid": 0,
-	})
-}
-
-// emptyCustomerBilling answers GET /api/v1/customer/billing with a
-// FREE/trial Phase 0 snapshot so the /customer/billing page renders
-// the tier card instead of a 404 banner (#296). Phase 1 swaps this
-// for a billing-svc subscription read + Stripe portal URL mint.
-func emptyCustomerBilling(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"tier":               "FREE",
-		"status":             "trial",
-		"bandwidth_quota_gb": 50,
-		"stripe_portal_url":  "",
-	})
 }
 
 // indexHandler returns a stable JSON envelope identifying the service.

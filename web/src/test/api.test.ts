@@ -77,6 +77,20 @@ describe("ApiClient", () => {
     expect((out?.rows ?? []).length).toBe(0);
   });
 
+  it("throws on 501 for an action, which would look done otherwise", async () => {
+    const answer = () =>
+      new Response(JSON.stringify({ code: "unimplemented", message: "no" }), {
+        status: 501,
+      });
+    const c = new ApiClient({
+      baseUrl: "https://example.com",
+      fetcher: vi.fn(async () => answer()) as unknown as typeof fetch,
+    });
+    for (const call of [c.post("/x", {}), c.put("/x", {}), c.del("/x")]) {
+      await expect(call).rejects.toMatchObject({ status: 501 });
+    }
+  });
+
   it("still throws ApiError for 500 / 502 / 503 (genuine failures)", async () => {
     // 500-class failures must NOT be swallowed — those are real bugs
     // the operator needs to see. Only 501 + code:unimplemented gets
