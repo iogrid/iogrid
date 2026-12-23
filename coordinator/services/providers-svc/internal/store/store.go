@@ -12,6 +12,8 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"sort"
 	"strings"
@@ -137,9 +139,9 @@ type CalendarWindow struct {
 
 // PairingToken is a one-time secret minted by the management plane (or by
 // the test harness) and consumed by PairDaemon. Tokens are bound to a
-// specific owner user; the store enforces single-use semantics.
+// specific owner user; the store enforces single-use semantics and keeps only
+// a hash, so what it holds does not pair a machine.
 type PairingToken struct {
-	Token       string
 	OwnerUserID string
 	IssuedAt    time.Time
 	ExpiresAt   time.Time
@@ -554,15 +556,27 @@ func (m *memStore) DeactivateProvider(_ context.Context, id, reason string) erro
 	return nil
 }
 
+// newPairingToken returns a token of 122 random bits and the hash to store.
+func newPairingToken() (token, hash string) {
+	token = strings.ReplaceAll(uuid.NewString(), "-", "")
+	return token, hashPairingToken(token)
+}
+
+// hashPairingToken: the token is random, so SHA-256 without a salt is enough.
+// Migration 0005 computes the same in SQL.
+func hashPairingToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
 func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID string, ttl time.Duration) (string, error) {
 	if ttl == 0 {
 		ttl = 15 * time.Minute
 	}
-	tok := strings.ReplaceAll(uuid.NewString(), "-", "")
+	tok, hash := newPairingToken()
 	now := time.Now().UTC()
 	m.mu.Lock()
-	m.tokens[tok] = &PairingToken{
-		Token:       tok,
+	m.tokens[hash] = &PairingToken{
 		OwnerUserID: ownerUserID,
 		IssuedAt:    now,
 		ExpiresAt:   now.Add(ttl),
@@ -574,7 +588,7 @@ func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID string, ttl 
 func (m *memStore) ConsumePairingToken(_ context.Context, token string) (PairingToken, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	pt, ok := m.tokens[token]
+	pt, ok := m.tokens[hashPairingToken(token)]
 	if !ok {
 		return PairingToken{}, ErrTokenInvalid
 	}

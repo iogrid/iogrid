@@ -605,12 +605,12 @@ func (p *pgStore) IssuePairingToken(ctx context.Context, ownerUserID string, ttl
 	if ttl == 0 {
 		ttl = 15 * time.Minute
 	}
-	tok := strings.ReplaceAll(uuid.NewString(), "-", "")
+	tok, hash := newPairingToken()
 	now := time.Now().UTC()
 	_, err = p.pool.Exec(ctx, `
 		INSERT INTO pairing_tokens (token, owner_user_id, issued_at, expires_at)
 		VALUES ($1, $2, $3, $4)`,
-		tok, owner, now, now.Add(ttl))
+		hash, owner, now, now.Add(ttl))
 	if err != nil {
 		return "", fmt.Errorf("insert pairing token: %w", err)
 	}
@@ -634,7 +634,7 @@ func (p *pgStore) ConsumePairingToken(ctx context.Context, token string) (Pairin
 		   AND consumed_at IS NULL
 		   AND expires_at > $2
 		RETURNING owner_user_id, issued_at, expires_at, consumed_at`,
-		token, now,
+		hashPairingToken(token), now,
 	).Scan(&ownerID, &issued, &expires, &consumed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PairingToken{}, ErrTokenInvalid
@@ -643,7 +643,6 @@ func (p *pgStore) ConsumePairingToken(ctx context.Context, token string) (Pairin
 		return PairingToken{}, fmt.Errorf("consume pairing token: %w", err)
 	}
 	return PairingToken{
-		Token:       token,
 		OwnerUserID: ownerID.String(),
 		IssuedAt:    issued,
 		ExpiresAt:   expires,

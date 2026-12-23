@@ -508,3 +508,24 @@ func TestMemStore_GetProviderByOwnerAndPublicKey_EmptyKeyNotFound(t *testing.T) 
 		t.Fatalf("expected ErrNotFound for empty public_key, got %v", err)
 	}
 }
+
+// Whoever can read the store must not be able to pair a machine with it.
+func TestMemStore_PairingTokenIsStoredHashed(t *testing.T) {
+	ctx := context.Background()
+	s := NewInMemory().(*memStore)
+	tok, err := s.IssuePairingToken(ctx, "owner", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for stored := range s.tokens {
+		if stored == tok {
+			t.Error("the token itself is stored")
+		}
+		if _, err := s.ConsumePairingToken(ctx, stored); err == nil {
+			t.Error("the stored value was accepted as a token")
+		}
+	}
+	if _, err := s.ConsumePairingToken(ctx, tok); err != nil {
+		t.Errorf("the token itself: %v", err)
+	}
+}
