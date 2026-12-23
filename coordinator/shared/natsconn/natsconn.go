@@ -14,8 +14,10 @@ import (
 // Connect is nats.Connect, signed in with the credentials file when there is one.
 func Connect(servers string, opts ...nats.Option) (*nats.Conn, error) {
 	errAddress := errors.New("NATS_URL is not a valid address")
-	for _, one := range strings.Split(servers, ",") {
-		if settings.Misread(one) { // the library would take a part of the password for the host
+	list := strings.Split(servers, ",")
+	for _, one := range list {
+		// The library would take a part of the password for a host.
+		if settings.Misread(one) || len(list) > 1 && bareLogin(one) {
 			return nil, errAddress
 		}
 	}
@@ -36,4 +38,19 @@ func Connect(servers string, opts ...nats.Option) (*nats.Conn, error) {
 		return nil, errAddress
 	}
 	return nc, err
+}
+
+// bareLogin reports whether a server has a login, but no scheme in front of it.
+// In a list that is also what the rest of a password looks like when it has a
+// comma that is not percent-encoded, so there a login needs its scheme.
+func bareLogin(server string) bool {
+	if !strings.Contains(server, "@") {
+		return false
+	}
+	scheme, _, _ := strings.Cut(strings.TrimSpace(server), "://")
+	switch strings.ToLower(scheme) {
+	case "nats", "tls", "ws", "wss":
+		return false
+	}
+	return true
 }

@@ -50,32 +50,12 @@ func hideSetting(k kind, value string) {
 	case secret:
 		hide(value)
 	case servers:
-		all := strings.Split(value, ",")
-		for i, one := range all {
+		for _, one := range strings.Split(value, ",") {
 			hideAddress(k, one)
-			if inPassword(all[i+1:]) {
-				_, host, rest := split(one)
-				hidePieces(host + rest)
-			}
 		}
 	case address, keyed:
 		hideAddress(k, value)
 	}
-}
-
-// inPassword reports whether a server is followed by the rest of its password.
-// A comma in a password that is not percent-encoded cuts the list there, and
-// what stands before the comma is then read as a host.
-func inPassword(next []string) bool {
-	for _, one := range next {
-		if strings.Contains(one, "://") {
-			return false
-		}
-		if strings.Contains(one, "@") {
-			return true
-		}
-	}
-	return false
 }
 
 // hideAddress works on the text of the address and not on what url.Parse makes

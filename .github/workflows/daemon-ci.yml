@@ -136,7 +136,7 @@ jobs:
     needs: build-release
     runs-on: macos-latest
     timeout-minutes: 15
-    # Run on every push so PR diff lint still happens, but the upload + GH
+    # Runs for every change, not only for a tag, so PR diff lint still happens, but the upload + GH
     # Release publish steps are tag-gated below.
     permissions:
       # contents:write is required for `gh release upload` on tag push —

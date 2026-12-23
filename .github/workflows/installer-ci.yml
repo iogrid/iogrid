@@ -540,7 +540,7 @@ jobs:
     needs: linux-packages
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # Run on every push so PRs get the unsigned-artifact smoke-test;
+    # Runs for every change, not only for a tag, so PRs get the unsigned-artifact smoke-test;
     # signing + GitHub Releases upload happens only on tag push to main
     # (see if: blocks on the sign/upload steps below).
     steps:
