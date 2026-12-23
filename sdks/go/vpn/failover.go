@@ -33,6 +33,8 @@ type FailoverDetector struct {
 	client          *BastionClient
 	strikes         int
 	lastByteCount   uint64
+	bindTimeout     time.Duration // how long the new provider may take to bind
+	bindPoll        time.Duration
 	stopCh          chan struct{}
 	stoppedCh       chan struct{}
 }
@@ -46,6 +48,8 @@ func NewFailoverDetector(client *BastionClient) *FailoverDetector {
 		HealthTimeout:  6 * time.Second,
 		StrikesNeeded:  3,
 		client:         client,
+		bindTimeout:    15 * time.Second, // three polls of the provider daemon
+		bindPoll:       500 * time.Millisecond,
 		stopCh:         make(chan struct{}),
 		stoppedCh:      make(chan struct{}),
 	}
@@ -120,9 +124,9 @@ func (f *FailoverDetector) detectUnreachable() bool {
 	return true
 }
 
-// triggerFailover calls vpn-svc to switch sessions to an alternate
-// provider and re-establishes the WireGuard endpoint on the existing
-// interface. <2s wall-clock target per VPN DoD.
+// triggerFailover calls vpn-svc to switch the session to an alternate
+// provider and points the existing interface at it. It takes as long as that
+// provider's daemon needs to bind the session, which it polls for every 5s.
 func (f *FailoverDetector) triggerFailover(ctx context.Context, reason string) error {
 	start := time.Now()
 	fmt.Printf("[FAILOVER] triggering failover for session %s (reason: %s)\n", f.client.sessionID, reason)
@@ -138,7 +142,7 @@ func (f *FailoverDetector) triggerFailover(ctx context.Context, reason string) e
 	mockCandidates := make([]*MockIceCandidate, 0, len(resp.ICECandidates))
 	for _, c := range resp.ICECandidates {
 		mockCandidates = append(mockCandidates, &MockIceCandidate{
-			ConnectionAddress: c.ConnectionAddress,
+			ConnectionAddress: stripCIDR(c.ConnectionAddress),
 			ConnectionPort:    c.ConnectionPort,
 			CandidateType:     c.CandidateType,
 			LatencyMs:         c.LatencyMs,
@@ -160,16 +164,54 @@ func (f *FailoverDetector) triggerFailover(ctx context.Context, reason string) e
 		}
 	}
 
-	// Re-pin WireGuard endpoint
+	newKey, err := f.waitForProviderKey(ctx, resp.NewProviderID)
+	if err != nil {
+		return fmt.Errorf("get new provider key: %w", err)
+	}
+
+	// The new provider has a key of its own, so to WireGuard it is another
+	// peer, not a new endpoint of the old one. Its AllowedIPs take the
+	// traffic over from the old peer: a range belongs to one peer only.
 	newEndpoint := fmt.Sprintf("%s:%d", workingCandidate.ConnectionAddress, workingCandidate.ConnectionPort)
-	if err := f.client.tunnelMgr.SetEndpoint(ctx, f.client.ifName, f.client.providerWgPubKey, newEndpoint); err != nil {
-		return fmt.Errorf("set new endpoint: %w", err)
+	if err := f.client.tunnelMgr.AddPeer(ctx, f.client.ifName, WireGuardPeer{
+		PublicKey:  newKey,
+		AllowedIPs: []string{"0.0.0.0/0"},
+		Endpoint:   newEndpoint,
+	}); err != nil {
+		return fmt.Errorf("add new provider as peer: %w", err)
 	}
 	f.client.providerEndpoint = newEndpoint
+	f.client.providerWgPubKey = newKey
+	f.lastByteCount = 0 // byte counters are per peer
 
 	elapsed := time.Since(start)
-	fmt.Printf("[FAILOVER] ✓ failover complete in %v (DoD: <2s)\n", elapsed)
+	fmt.Printf("[FAILOVER] ✓ failover complete in %v\n", elapsed)
 	return nil
+}
+
+// waitForProviderKey polls the session until providerID has bound it, and
+// returns that provider's WireGuard public key. The failover response does not
+// carry the key: vpn-svc clears the old one, and the new provider's daemon
+// posts its own once it has added us as a peer. A vpn-svc that predates the
+// clearing keeps returning the old key, which is therefore never accepted.
+func (f *FailoverDetector) waitForProviderKey(ctx context.Context, providerID string) (string, error) {
+	deadline := time.Now().Add(f.bindTimeout)
+	for {
+		current, key, _, err := f.client.getProviderInfo(ctx, f.client.sessionID)
+		if err == nil && current == providerID && key != "" && key != f.client.providerWgPubKey {
+			return key, nil
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("provider %s did not bind the session within %s (last request error: %v)", providerID, f.bindTimeout, err)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-f.stopCh:
+			return "", fmt.Errorf("failover detector stopped")
+		case <-time.After(f.bindPoll):
+		}
+	}
 }
 
 // callFailoverEndpoint posts to POST /v1/vpn/sessions/{id}/failover on vpn-svc.

@@ -70,7 +70,20 @@ func TestE2E_RoamingDoesNotTriggerFailover(t *testing.T) {
 // triggered failover updates providerEndpoint, but the roaming
 // detector treats it as the new baseline and doesn't double-fire.
 func TestE2E_FailoverDoesNotTriggerRoaming(t *testing.T) {
+	var sessionReads int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sessions/test-session") {
+			// The new provider's daemon binds on its next poll. Until then
+			// vpn-svc has no key, or (an older one) still the old provider's.
+			snapshots := []SessionSnapshot{
+				{ProviderID: "new-prov", ProviderWgPublicKey: ""},
+				{ProviderID: "new-prov", ProviderWgPublicKey: "test-pubkey"},
+				{ProviderID: "new-prov", ProviderWgPublicKey: "new-prov-pubkey"},
+			}
+			n := min(int(atomic.AddInt32(&sessionReads, 1)), len(snapshots))
+			_ = json.NewEncoder(w).Encode(snapshots[n-1])
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/failover") {
 			resp := FailoverResponse{
 				Status:        "failover_complete",
@@ -78,7 +91,8 @@ func TestE2E_FailoverDoesNotTriggerRoaming(t *testing.T) {
 				OldProviderID: "old-prov",
 				NewProviderID: "new-prov",
 				ICECandidates: []ICECandidate{
-					{ConnectionAddress: "127.0.0.1", ConnectionPort: 50000, CandidateType: "host", LatencyMs: 5},
+					// Postgres renders an inet column with its mask.
+					{ConnectionAddress: "127.0.0.1/32", ConnectionPort: 50000, CandidateType: "host", LatencyMs: 5},
 				},
 			}
 			_ = json.NewEncoder(w).Encode(resp)
@@ -129,18 +143,69 @@ func TestE2E_FailoverDoesNotTriggerRoaming(t *testing.T) {
 	}()
 
 	fd := NewFailoverDetector(client)
+	fd.bindPoll = 10 * time.Millisecond
+	fd.lastByteCount = 10000 // what the old provider had sent
 	if err := fd.triggerFailover(context.Background(), "test"); err != nil {
 		t.Fatalf("triggerFailover: %v", err)
 	}
 
 	// After failover, providerEndpoint must reflect the new alt provider's address
-	if !strings.HasPrefix(client.providerEndpoint, "127.0.0.1:") {
-		t.Errorf("after failover providerEndpoint = %q, expected 127.0.0.1:*", client.providerEndpoint)
+	if client.providerEndpoint != "127.0.0.1:50000" {
+		t.Errorf("after failover providerEndpoint = %q, expected 127.0.0.1:50000", client.providerEndpoint)
 	}
 
-	// Verify the WireGuard interface received the new endpoint
-	if mock.peers["wg-test0"]["test-pubkey"].Endpoint != client.providerEndpoint {
-		t.Errorf("wg peer endpoint not updated to %s", client.providerEndpoint)
+	// The new provider answers only to its own key: it must be the peer that
+	// carries the traffic, and the one later roaming and health checks use.
+	if client.providerWgPubKey != "new-prov-pubkey" {
+		t.Errorf("after failover providerWgPubKey = %q, want the new provider's", client.providerWgPubKey)
+	}
+	peer := mock.peers["wg-test0"]["new-prov-pubkey"]
+	if peer.Endpoint != client.providerEndpoint || len(peer.AllowedIPs) != 1 || peer.AllowedIPs[0] != "0.0.0.0/0" {
+		t.Errorf("wg peer for the new provider = %+v", peer)
+	}
+	if got := mock.peers["wg-test0"]["test-pubkey"].Endpoint; got != "192.0.2.50:51820" {
+		t.Errorf("the old provider's key was pointed at %s", got)
+	}
+	// Its counters start at zero; that is not a stalled tunnel.
+	if fd.detectUnreachable() {
+		t.Error("the new provider is reported unreachable right after the failover")
+	}
+}
+
+// TestE2E_FailoverWithoutBindKeepsPeer: when the new provider never binds the
+// session there is no key to use. The failover must fail, so that the detector
+// tries again, and must not touch the tunnel.
+func TestE2E_FailoverWithoutBindKeepsPeer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/failover") {
+			_ = json.NewEncoder(w).Encode(FailoverResponse{
+				NewProviderID: "new-prov",
+				ICECandidates: []ICECandidate{{ConnectionAddress: "192.0.2.60", ConnectionPort: 51820, CandidateType: "host"}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(SessionSnapshot{ProviderID: "new-prov"})
+	}))
+	defer server.Close()
+
+	mock := NewMockTunnelManager()
+	_, _ = mock.CreateInterface(context.Background(), "wg-test0")
+	client := &BastionClient{
+		coordinatorAddr:  server.URL,
+		sessionID:        "test-session",
+		ifName:           "wg-test0",
+		providerEndpoint: "192.0.2.50:51820",
+		providerWgPubKey: "test-pubkey",
+		tunnelMgr:        mock,
+		httpClient:       &http.Client{Timeout: 2 * time.Second},
+	}
+	fd := NewFailoverDetector(client)
+	fd.bindPoll, fd.bindTimeout = 5*time.Millisecond, 50*time.Millisecond
+	if err := fd.triggerFailover(context.Background(), "test"); err == nil {
+		t.Fatal("failover reported success without the new provider's key")
+	}
+	if client.providerWgPubKey != "test-pubkey" || client.providerEndpoint != "192.0.2.50:51820" || len(mock.peers["wg-test0"]) != 0 {
+		t.Errorf("tunnel changed: key=%s endpoint=%s peers=%v", client.providerWgPubKey, client.providerEndpoint, mock.peers["wg-test0"])
 	}
 }
 
