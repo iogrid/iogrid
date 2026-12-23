@@ -157,3 +157,27 @@ func TestMiddleware_InventedAddressesAreOneClient(t *testing.T) {
 		t.Fatalf("%d of 10 requests passed a limit of 3, %d clients counted", passed, anon.Size())
 	}
 }
+
+func TestNewPer_RefillsOverThePeriod(t *testing.T) {
+	l := NewPer(2, time.Hour)
+	now := time.Unix(0, 0)
+	l.now = func() time.Time { return now }
+
+	for i := 0; i < 2; i++ {
+		if ok, _ := l.Allow("k"); !ok {
+			t.Fatalf("request %d refused", i+1)
+		}
+	}
+	if ok, retry := l.Allow("k"); ok || retry.Round(time.Minute) != 30*time.Minute {
+		t.Fatalf("third request: %v, retry after %s, want 30m", ok, retry)
+	}
+	now = now.Add(31 * time.Minute)
+	if ok, _ := l.Allow("k"); !ok {
+		t.Fatal("refused after half the period")
+	}
+	// A bucket idle for longer than the period is full, so it may go.
+	now = now.Add(61 * time.Minute)
+	if l.Reap(); l.Size() != 0 {
+		t.Fatalf("%d buckets left", l.Size())
+	}
+}

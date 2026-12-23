@@ -96,7 +96,10 @@ type ProvidersSchedulingClient interface {
 // SetPrimaryProvider is the multi-daemon picker write-side: lets the
 // owner re-elect which paired daemon answers for /provide/* by default
 // (#325). Atomic swap server-side.
+//
+// IssuePairingToken mints the single-use token of the install command (#859).
 type ProvidersRegistrationClient interface {
+	IssuePairingToken(ctx context.Context, req *providersv1.IssuePairingTokenRequest) (*providersv1.IssuePairingTokenResponse, error)
 	ListProviders(ctx context.Context, req *providersv1.ListProvidersRequest) (*providersv1.ListProvidersResponse, error)
 	SetPrimaryProvider(ctx context.Context, req *providersv1.SetPrimaryProviderRequest) (*providersv1.SetPrimaryProviderResponse, error)
 }
@@ -530,12 +533,20 @@ func (a *schedAdapter) GetCurrentState(ctx context.Context, req *providersv1.Get
 	})
 }
 
-// regAdapter wraps the ProviderRegistrationService client. Only the
-// read-side (ListProviders) is exposed to the BFF; mutating RPCs go
-// through dedicated onboarding handlers.
+// regAdapter wraps the ProviderRegistrationService client.
 type regAdapter struct {
 	c       providersv1connect.ProviderRegistrationServiceClient
 	retries int
+}
+
+// IssuePairingToken is not retried: a second try could leave a valid token
+// behind that nobody sees.
+func (a *regAdapter) IssuePairingToken(ctx context.Context, req *providersv1.IssuePairingTokenRequest) (*providersv1.IssuePairingTokenResponse, error) {
+	r, err := a.c.IssuePairingToken(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
+	return r.Msg, nil
 }
 
 func (a *regAdapter) ListProviders(ctx context.Context, req *providersv1.ListProvidersRequest) (*providersv1.ListProvidersResponse, error) {

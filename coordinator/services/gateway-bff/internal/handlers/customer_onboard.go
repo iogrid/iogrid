@@ -108,7 +108,7 @@ func (s *MemoryCustomerOnboardStore) LookupByHandle(handle string) (uuid.UUID, b
 }
 
 // WithCustomerOnboardStore overrides the default in-memory customer
-// onboard store. Mirror of WithOnboardStore (daemon-pairing flow).
+// onboard store.
 func (a *API) WithCustomerOnboardStore(s CustomerOnboardStore) *API {
 	a.CustomerOnboardStore = s
 	return a

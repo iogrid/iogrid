@@ -71,7 +71,8 @@ PUBLISHED = {
     (API, "identity-svc"): [
         "/v1/auth/magic-link/request", "/v1/auth/magic-link/complete", "/v1/auth/refresh", "/v1/auth/sign-out",
     ],
-    (API, "gateway-bff"): ["/healthz", "/api/v1/me", "/status/transparency/2026/4"],
+    (API, "gateway-bff"): [
+        "/healthz", "/api/v1/me", "/api/v1/provide/pairing-tokens", "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/b1", "/v1/builds/b1/logs", "/v1/builds/b1/artifacts/App.ipa",
     ],
