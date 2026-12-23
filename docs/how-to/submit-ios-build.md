@@ -166,6 +166,8 @@ You never touch the Mac. The whole interaction is the four HTTP calls above.
   `failed`; if it reports nothing within 75 minutes of the start, as `timed_out`.
   `status_note` says why, and such a build is not charged. It is never started
   again by itself, because the provider might still be running it.
+- **Cancelling:** a build no provider has picked up yet is never run or charged. For
+  one that is running, its result is dropped and the minutes so far are charged.
 - **Xcode version match:** the build runs against the provider's installed
   Xcode. Pin `xcode_version` from `GET /v1/xcode-versions`; routing by host
   Xcode version is tracked in #737.

@@ -72,6 +72,10 @@ func TestConnectClient_AddressesTheBuildsWorkload(t *testing.T) {
 	if err := c.Cancel(ctx, testBuildID, "why"); !errors.Is(err, ErrAlreadyTerminal) {
 		t.Fatalf("Cancel of an ended build: %v", err)
 	}
+	f.cancelErr = connect.NewError(connect.CodeNotFound, errors.New("no such workload"))
+	if err := c.Cancel(ctx, testBuildID, "why"); !errors.Is(err, ErrUnknownBuild) {
+		t.Fatalf("Cancel of an unknown build: %v, must not read as done", err)
+	}
 	st, err := c.Lookup(ctx, testBuildID)
 	want := State{Status: "failed", ProviderID: "mac-1", Note: "why", ExitCode: -1, StartedAt: f.started, Abandoned: true}
 	if err != nil || st != want {

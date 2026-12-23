@@ -161,9 +161,10 @@ func main() {
 	})
 
 	// Build reconciler (#843) and stale-build reaper (#811): reads the state of
-	// unfinished builds back from workloads-svc, and fails a build stuck in
-	// queued/dispatched/running past the TTL so the row stops leaking the slot
-	// forever. Disabled with BUILD_GATEWAY_REAP_INTERVAL=0; the TTL is
+	// unfinished builds back from workloads-svc, repeats settlements that failed,
+	// and fails a build stuck in queued/dispatched/running past the TTL so the
+	// row stops leaking the slot forever. All of it is disabled with
+	// BUILD_GATEWAY_REAP_INTERVAL=0; the TTL is
 	// builds.DefaultStaleTTL (60m) unless BUILD_GATEWAY_STALE_TTL overrides it.
 	startReaper(ctx, svc, logger)
 
@@ -188,8 +189,8 @@ func main() {
 }
 
 // startReaper launches the stale-build reaper goroutine (#811). It calls
-// svc.ReapStale on a ticker, so status updates missed during a restart are
-// caught up on (#843) and builds stuck in a non-terminal state past the
+// svc.ReapStale on a ticker, so status updates and settlements missed during a
+// restart are caught up on (#843) and builds stuck in a non-terminal state past the
 // TTL (a dead daemon, or a poll assignment never picked up) get failed instead
 // of leaking the slot forever. Interval and TTL are env-tunable:
 //

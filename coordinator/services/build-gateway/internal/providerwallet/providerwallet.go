@@ -48,6 +48,9 @@ func (r *Resolver) ResolveProviderWallet(ctx context.Context, providerID string)
 	resp, err := r.Providers.GetProvider(ctx, connect.NewRequest(&providersv1.GetProviderRequest{
 		ProviderId: &commonv1.UUID{Value: providerID},
 	}))
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		return "", nil // gone for good; an error would be retried for ever (#843)
+	}
 	if err != nil {
 		return "", err
 	}

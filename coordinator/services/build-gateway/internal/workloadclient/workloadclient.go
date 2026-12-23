@@ -98,7 +98,9 @@ type Dispatcher interface {
 	Submit(ctx context.Context, req SubmitRequest) (SubmitResponse, error)
 	// Cancel asks workloads-svc to terminate the build. Returns nil if
 	// the request was accepted (the build will then transition through
-	// Cancelled once the provider acks).
+	// Cancelled once the provider acks), ErrAlreadyTerminal if it has ended,
+	// and ErrUnknownBuild if there is nothing to terminate, because
+	// workloads-svc never got the build.
 	Cancel(ctx context.Context, buildID, reason string) error
 	// Lookup reads the build's state from workloads-svc, which keeps it in
 	// its database. ErrUnknownBuild means workloads-svc never got the build
@@ -106,8 +108,8 @@ type Dispatcher interface {
 	Lookup(ctx context.Context, buildID string) (State, error)
 }
 
-// ErrUnknownBuild is what Lookup returns for a build workloads-svc has no
-// record of.
+// ErrUnknownBuild is what Lookup and Cancel return for a build workloads-svc
+// has no record of.
 var ErrUnknownBuild = errors.New("workloadclient: build unknown to workloads-svc")
 
 // ErrAlreadyTerminal is what Cancel returns if the build has already
@@ -234,12 +236,21 @@ func (m *InMemory) Submit(_ context.Context, req SubmitRequest) (SubmitResponse,
 	return SubmitResponse{AttemptID: attemptID}, nil
 }
 
-// Cancel implements Dispatcher.
+// Cancel implements Dispatcher. It knows the builds that were submitted and
+// those SetState was called for.
 func (m *InMemory) Cancel(_ context.Context, buildID, _ string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.cancels = append(m.cancels, buildID)
-	return nil
+	if _, ok := m.states[buildID]; ok {
+		return nil
+	}
+	for _, sub := range m.submissions {
+		if sub.BuildID == buildID {
+			return nil
+		}
+	}
+	return ErrUnknownBuild
 }
 
 // --- ConnectClient implementation -------------------------------------------
@@ -410,10 +421,10 @@ func (c *ConnectClient) Cancel(ctx context.Context, buildID, reason string) erro
 		Reason: reason,
 	}))
 	if err != nil {
-		// A not-found cancel is benign — the build may already be terminal
-		// on the workloads-svc side. Don't fail the gateway request on it.
+		// Nothing there to stop. The caller has to know: a build that is still
+		// queued in the gateway would otherwise be submitted later on.
 		if connect.CodeOf(err) == connect.CodeNotFound {
-			return nil
+			return ErrUnknownBuild
 		}
 		// Ended under the caller's feet: the next reconcile brings the outcome.
 		if connect.CodeOf(err) == connect.CodeFailedPrecondition {

@@ -68,6 +68,9 @@ type persistedBuild struct {
 	FinishedAt        *time.Time          `json:"finished_at"`
 	ProviderAttemptID string              `json:"provider_attempt_id"`
 	ProviderID        string              `json:"provider_id,omitempty"`
+	SettleDue         *time.Time          `json:"settle_due,omitempty"`
+	SettledAt         *time.Time          `json:"settled_at,omitempty"`
+	WithdrawDue       bool                `json:"withdraw_due,omitempty"`
 }
 
 type persistedArtifact struct {
@@ -106,6 +109,9 @@ func toPersisted(b *builds.Build) *persistedBuild {
 		FinishedAt:        b.FinishedAt,
 		ProviderAttemptID: b.ProviderAttemptID,
 		ProviderID:        b.ProviderID,
+		SettleDue:         b.SettleDue,
+		SettledAt:         b.SettledAt,
+		WithdrawDue:       b.WithdrawDue,
 	}
 	for _, a := range b.Artifacts {
 		p.Artifacts = append(p.Artifacts, persistedArtifact{
@@ -145,6 +151,9 @@ func (p *persistedBuild) toBuild() *builds.Build {
 		FinishedAt:        p.FinishedAt,
 		ProviderAttemptID: p.ProviderAttemptID,
 		ProviderID:        p.ProviderID,
+		SettleDue:         p.SettleDue,
+		SettledAt:         p.SettledAt,
+		WithdrawDue:       p.WithdrawDue,
 	}
 	for _, a := range p.Artifacts {
 		b.Artifacts = append(b.Artifacts, builds.Artifact{
@@ -313,17 +322,18 @@ func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.S
 	return out, nil
 }
 
-// ListNonTerminal implements Store — every non-terminal build across all
-// workspaces (the projected `status` column lets us filter in SQL), oldest-first
-// so the reaper handles the longest-stuck rows first (#811).
-func (s *Postgres) ListNonTerminal(ctx context.Context) ([]*builds.Build, error) {
+// ListOpen implements Store — every build across all workspaces the reaper has
+// work with, oldest-first so it handles the longest-stuck rows first (#811). The
+// keys of persistedBuild it asks for are left out of the record when not set.
+func (s *Postgres) ListOpen(ctx context.Context) ([]*builds.Build, error) {
 	const q = `
 SELECT record FROM build_gateway_builds
  WHERE status NOT IN ('succeeded','failed','timed_out','cancelled','rejected')
+    OR record ? 'settle_due' OR record ? 'withdraw_due'
  ORDER BY submitted_at ASC`
 	rows, err := s.pool.Query(ctx, q)
 	if err != nil {
-		return nil, fmt.Errorf("build: list non-terminal: %w", err)
+		return nil, fmt.Errorf("build: list open: %w", err)
 	}
 	defer rows.Close()
 	out := make([]*builds.Build, 0)
@@ -335,7 +345,7 @@ SELECT record FROM build_gateway_builds
 		out = append(out, b)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("build: list non-terminal rows: %w", err)
+		return nil, fmt.Errorf("build: list open rows: %w", err)
 	}
 	return out, nil
 }

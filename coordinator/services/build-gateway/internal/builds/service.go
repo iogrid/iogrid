@@ -40,11 +40,13 @@ type Store interface {
 	GetByIDInternal(ctx context.Context, id string) (*Build, error)
 	Update(ctx context.Context, id string, mutator func(*Build) error) (*Build, error)
 	List(ctx context.Context, workspaceID string, status Status, limit int) ([]*Build, error)
-	// ListNonTerminal returns every build (across all workspaces) whose status
-	// is not terminal — i.e. still queued/dispatched/running. The stale-build
-	// reaper (#811) consults this to find rows stuck past their TTL with no
-	// daemon heartbeat so it can fail them rather than leak the slot forever.
-	ListNonTerminal(ctx context.Context) ([]*Build, error)
+	// ListOpen returns every build (across all workspaces) that is not finished
+	// with: its status is not terminal — i.e. still queued/dispatched/running —
+	// or it has ended and still has SettleDue or WithdrawDue set (#843). The
+	// stale-build reaper (#811) consults this to find rows stuck past their TTL
+	// with no daemon heartbeat so it can fail them rather than leak the slot
+	// forever.
+	ListOpen(ctx context.Context) ([]*Build, error)
 }
 
 // ListFilter is the public, handler-facing list filter. The Service
@@ -256,6 +258,9 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			curr.StatusNote = "dispatcher rejected: " + err.Error()
 			now := s.now()
 			curr.FinishedAt = &now
+			// The error may hide a submission that did arrive (a timeout, a
+			// restarting workloads-svc): do not let a provider run it (#843).
+			curr.WithdrawDue = true
 			return nil
 		})
 		if errors.Is(uerr, ErrInvalidTransition) {
@@ -264,9 +269,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		if uerr != nil {
 			return nil, uerr // still queued: the next reconcile takes it on
 		}
-		// The error may hide a submission that did arrive (a timeout, a
-		// restarting workloads-svc): do not let a provider run it (#843).
-		s.withdraw(ctx, id)
+		s.withdraw(ctx, updated)
 		s.fireWebhook(ctx, updated, "")
 		return updated, nil
 	}
@@ -304,7 +307,8 @@ func (s *Service) dispatchRequest(b *Build, tartImage string) workloadclient.Sub
 
 // markDispatched records that workloads-svc has the build. Status updates from
 // the provider (running / terminal) arrive on a separate channel and drive
-// subsequent transitions; one that was faster than this call stays.
+// subsequent transitions; one that was faster than this call stays. So does a
+// cancellation, and then workloads-svc must drop what it has just got.
 func (s *Service) markDispatched(ctx context.Context, id, attemptID string) (*Build, error) {
 	var advanced bool
 	updated, err := s.store.Update(ctx, id, func(curr *Build) error {
@@ -319,16 +323,31 @@ func (s *Service) markDispatched(ctx context.Context, id, attemptID string) (*Bu
 	if err == nil && advanced {
 		s.fireWebhook(ctx, updated, "dispatched to workloads-svc")
 	}
+	if err == nil && updated.WithdrawDue {
+		s.withdraw(ctx, updated)
+	}
 	return updated, err
 }
 
-// withdraw tells workloads-svc, as far as it can be reached, to drop a build
-// the gateway has ended on its own.
-func (s *Service) withdraw(ctx context.Context, id string) {
-	err := s.dispatcher.Cancel(ctx, id, "ended by build-gateway")
-	if err != nil && !errors.Is(err, workloadclient.ErrAlreadyTerminal) {
-		s.logger.Warn("withdraw from workloads-svc failed",
-			slog.String("build_id", id), slog.String("error", err.Error()))
+// withdraw tells workloads-svc to drop a build the gateway has ended on its own.
+// WithdrawDue stays set, and ReapStale repeats this, until that is certain.
+func (s *Service) withdraw(ctx context.Context, b *Build) {
+	err := s.dispatcher.Cancel(ctx, b.ID, "ended by build-gateway")
+	if errors.Is(err, workloadclient.ErrUnknownBuild) {
+		if b.FinishedAt != nil && s.now().Sub(*b.FinishedAt) < resubmitAfter {
+			return // a Submit that was under way when it ended may still arrive
+		}
+		err = nil
+	}
+	if err == nil || errors.Is(err, workloadclient.ErrAlreadyTerminal) {
+		_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
+			curr.WithdrawDue = false
+			return nil
+		})
+	}
+	if err != nil {
+		s.logger.Warn("withdraw from workloads-svc failed, will be tried again",
+			slog.String("build_id", b.ID), slog.String("error", err.Error()))
 	}
 }
 
@@ -345,7 +364,8 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]*Build, error) {
 // Cancel asks workloads-svc to stop the build and records the request.
 // The actual Cancelled transition arrives later via UpdateStatus from the
 // dispatcher stream; we set StatusNote here so the customer sees the
-// "cancel requested" intent immediately.
+// "cancel requested" intent immediately. A build that workloads-svc never got
+// ends right here, or ReapStale would submit it (#843).
 func (s *Service) Cancel(ctx context.Context, workspaceID, id, reason string) (*Build, error) {
 	b, err := s.store.Get(ctx, workspaceID, id)
 	if err != nil {
@@ -354,7 +374,20 @@ func (s *Service) Cancel(ctx context.Context, workspaceID, id, reason string) (*
 	if b.Status.Terminal() {
 		return nil, workloadclient.ErrAlreadyTerminal
 	}
-	if err := s.dispatcher.Cancel(ctx, id, reason); err != nil {
+	err = s.dispatcher.Cancel(ctx, id, reason)
+	if errors.Is(err, workloadclient.ErrUnknownBuild) {
+		if b.Status == StatusQueued {
+			updated, err := s.applyStatus(ctx, id, statusUpdate{
+				next: StatusCancelled, note: "cancelled: " + reason, exitCode: -1, withdraw: true,
+			})
+			if err == nil {
+				s.withdraw(ctx, updated) // a Submit may have arrived just now
+			}
+			return updated, err
+		}
+		err = nil // dispatched by the previous release, under another id
+	}
+	if err != nil {
 		return nil, err
 	}
 	updated, err := s.store.Update(ctx, id, func(curr *Build) error {
@@ -380,8 +413,25 @@ type statusUpdate struct {
 	// startedAt / finishedAt are used where the record has none yet; zero
 	// means now (startedAt only when the build goes running).
 	startedAt, finishedAt time.Time
-	// abandoned: no provider reported this outcome, so nobody is paid for it.
+	// abandoned: no provider reported this outcome (see paysProvider).
 	abandoned bool
+	// withdraw: the gateway ended the build on its own, so workloads-svc has to
+	// be told.
+	withdraw bool
+}
+
+// paysProvider is the payout policy: whether a build that has just ended is
+// metered and settled, i.e. whether its provider is paid (and its customer
+// charged) for the time from StartedAt to FinishedAt.
+//
+// OWNER DECISION (#843): a build nobody reported the end of is not paid for.
+// That is a build workloads-svc gave up (its provider silent for 15 minutes, or
+// no result 75 minutes after the start) or ReapStale failed: nobody knows
+// whether, or for how long, it really ran. Before #843 the provider was paid for
+// the whole time until the reaping. To return to that, drop the condition on
+// abandoned here.
+func paysProvider(b *Build, abandoned bool) bool {
+	return !abandoned && b.StartedAt != nil
 }
 
 // UpdateStatus applies a provider-reported status transition. Called by the
@@ -455,6 +505,20 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 			}
 			curr.FinishedAt = &finished
 		}
+		if u.withdraw {
+			curr.WithdrawDue = true
+		}
+		if next.Terminal() && paysProvider(curr, u.abandoned) {
+			due := now.Add(settleRetry)
+			curr.SettleDue = &due
+			// billing-svc keeps one settlement per build and attempt id, so the
+			// attempt id must not change any more. It is unknown if the gateway
+			// stopped right after dispatching; a build is settled only once, so
+			// its own id serves as well.
+			if curr.ProviderAttemptID == "" {
+				curr.ProviderAttemptID = curr.ID
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -476,9 +540,8 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 	}
 	s.fireWebhook(ctx, updated, note)
 	if next.Terminal() {
-		if !u.abandoned {
-			s.emitMetering(ctx, updated)
-			s.settleGrid(ctx, updated)
+		if updated.SettleDue != nil {
+			s.settle(ctx, updated)
 		}
 		// Keep log buffer alive briefly so late tails can still read.
 		// Production has a reaper goroutine; tests use Drop() directly.
@@ -511,8 +574,13 @@ const trackedTTLFactor = 3
 // submitted again: by then the Submit call that created it is gone.
 const resubmitAfter = time.Minute
 
+// settleRetry is the pause between two attempts to settle a build, and the most
+// one of them may take, so that they do not overlap.
+const settleRetry = time.Minute
+
 // ReapStale brings every non-terminal build up to date with workloads-svc and
-// fails the ones nothing will ever finish. Returns the ids it failed.
+// fails the ones nothing will ever finish. Returns the ids it failed. For builds
+// that have ended it repeats what did not succeed at that moment (finishEnded).
 //
 // This is what carries builds over a restart (#843). Status pushes from
 // workloads-svc are best-effort and are lost while the gateway is away, so the
@@ -536,15 +604,17 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 	if ttl <= 0 {
 		ttl = DefaultStaleTTL
 	}
-	stale, err := s.store.ListNonTerminal(ctx)
+	open, err := s.store.ListOpen(ctx)
 	if err != nil {
 		return nil, err
 	}
 	now := s.now()
 	var reaped []string
+	var ended []*Build
 	var lookupErr error
-	for _, b := range stale {
+	for _, b := range open {
 		if b.Status.Terminal() {
+			ended = append(ended, b)
 			continue
 		}
 		var st workloadclient.State
@@ -580,7 +650,7 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 			continue
 		}
 		updated, uerr := s.applyStatus(ctx, b.ID, statusUpdate{
-			next: StatusFailed, exitCode: -1, abandoned: true,
+			next: StatusFailed, exitCode: -1, abandoned: true, withdraw: true,
 			note: "reaped: no provider heartbeat within " + limit.String(),
 		})
 		if uerr != nil {
@@ -591,9 +661,10 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 				slog.String("error", uerr.Error()))
 			continue
 		}
-		s.withdraw(ctx, b.ID)
+		s.withdraw(ctx, updated)
 		reaped = append(reaped, updated.ID)
 	}
+	s.finishEnded(ctx, ended, lookupErr == nil)
 	if len(reaped) > 0 {
 		s.logger.Info("reaped stale builds",
 			slog.Int("count", len(reaped)),
@@ -601,6 +672,44 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 	}
 	return reaped, nil
 }
+
+// finishEnded repeats, for builds that have ended, the withdrawal from
+// workloads-svc and the settlement until they succeed. One that does not answer
+// must not hold up the next round of ReapStale, so there is a limit for all.
+func (s *Service) finishEnded(ctx context.Context, ended []*Build, workloadsUp bool) {
+	ctx, cancel := context.WithTimeout(ctx, settleRetry)
+	defer cancel()
+	for _, b := range ended {
+		if ctx.Err() != nil {
+			return
+		}
+		if b.WithdrawDue && workloadsUp {
+			s.withdraw(ctx, b)
+		}
+		if b.SettleDue == nil {
+			continue
+		}
+		// Moving SettleDue on claims the attempt, so that of several replicas
+		// only one makes it.
+		claimed, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+			now := s.now()
+			if curr.SettleDue == nil || now.Before(*curr.SettleDue) {
+				return errNotDue
+			}
+			due := now.Add(settleRetry)
+			curr.SettleDue = &due
+			return nil
+		})
+		if err == nil {
+			s.settle(ctx, claimed)
+		} else if !errors.Is(err, errNotDue) {
+			s.logger.Warn("reconcile: settlement not retried",
+				slog.String("build_id", b.ID), slog.String("error", err.Error()))
+		}
+	}
+}
+
+var errNotDue = errors.New("builds: settlement not due")
 
 // adopt records the state workloads-svc has for b, if it is ahead of ours.
 func (s *Service) adopt(ctx context.Context, b *Build, st workloadclient.State) bool {
@@ -623,6 +732,11 @@ func (s *Service) adopt(ctx context.Context, b *Build, st workloadclient.State) 
 
 // resubmit dispatches a stored build again. A failure is left to the next round.
 func (s *Service) resubmit(ctx context.Context, b *Build) {
+	// b was read at the start of the round; it may have been cancelled since.
+	b, err := s.store.GetByIDInternal(ctx, b.ID)
+	if err != nil || b.Status != StatusQueued {
+		return
+	}
 	tartImage, _ := xcode.TartImage(b.XcodeVersion)
 	resp, err := s.dispatcher.Submit(ctx, s.dispatchRequest(b, tartImage))
 	if err == nil {
@@ -761,62 +875,80 @@ func (s *Service) fireWebhook(ctx context.Context, b *Build, note string) {
 	s.webhooks.Enqueue(ctx, b.Webhook.URL, b.Webhook.Secret, ev)
 }
 
+// settle meters and settles a finished build, and records that once billing has
+// accepted both. If anything fails, SettleDue stays set and ReapStale tries again
+// (#843). Repeating it does not pay twice: billing-svc keeps one usage event per
+// build, and one settlement per build and attempt id.
+func (s *Service) settle(ctx context.Context, b *Build) {
+	ctx, cancel := context.WithTimeout(ctx, settleRetry)
+	defer cancel()
+	err := errors.Join(s.emitMetering(ctx, b), s.settleGrid(ctx, b))
+	if err == nil {
+		_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
+			now := s.now()
+			curr.SettleDue, curr.SettledAt = nil, &now
+			return nil
+		})
+	}
+	if err != nil {
+		s.logger.Warn("build not settled yet, will be tried again",
+			slog.String("build_id", b.ID), slog.String("error", err.Error()))
+	}
+}
+
 // settleGrid pays the provider's devnet $GRID for a finished build (#700/
 // #712). It computes consumed = billable-minutes × rate and POSTs it to
 // billing-svc. The customer wallet isn't resolvable from a build yet (it
 // carries a WorkspaceID, not a wallet) — the HTTPSettler treats an empty
 // wallet as a no-op, so this is wired + exercised ahead of the
 // workspace→wallet binding + build escrow tracked in #718.
-func (s *Service) settleGrid(ctx context.Context, b *Build) {
+func (s *Service) settleGrid(ctx context.Context, b *Build) error {
 	if s.gridSettle == nil || b == nil || b.StartedAt == nil || b.FinishedAt == nil {
-		return
+		return nil
+	}
+	// identity-svc may have been away when the build was submitted.
+	customerWallet := b.CustomerWallet
+	if customerWallet == "" && b.SubmittedByUserID != "" {
+		w, err := s.wallets.ResolveWallet(ctx, b.SubmittedByUserID)
+		if err != nil {
+			return fmt.Errorf("customer wallet: %w", err)
+		}
+		customerWallet = w
 	}
 	consumed := gridsettle.BillableToAtomic(b.BillableMinutes(s.now()), gridsettle.DefaultRatePerMinuteAtomic)
 	// Resolve the provider's payout wallet (provider_id → owner user → bound
 	// $GRID wallet) so the settlement row carries a non-empty provider_wallet.
 	// The settlement-worker only drains rows WHERE provider_wallet <> '', so
-	// without this the provider is never paid on-chain (#748). Best-effort: an
-	// unresolved wallet stays empty (logged) and settlement still records the
-	// row for later reconciliation.
+	// without this the provider is never paid on-chain (#748). An owner without
+	// a wallet stays empty and settlement still records the row for later
+	// reconciliation. A failed lookup is not that: the row can be written only
+	// once, so without the wallet it would cost the provider the payout.
 	var providerWallet string
 	if s.providerWallets != nil && b.ProviderID != "" {
-		if w, err := s.providerWallets.ResolveProviderWallet(ctx, b.ProviderID); err != nil {
-			s.logger.Warn("provider wallet resolve failed; build settles without provider payout",
-				slog.String("build_id", b.ID),
-				slog.String("provider_id", b.ProviderID),
-				slog.String("error", err.Error()),
-			)
-		} else {
-			providerWallet = w
+		w, err := s.providerWallets.ResolveProviderWallet(ctx, b.ProviderID)
+		if err != nil {
+			return fmt.Errorf("provider wallet: %w", err)
 		}
-	}
-	// The attempt id is unknown if the gateway stopped right after dispatching.
-	// billing-svc refuses an empty one; a build settles only once, so its own id
-	// serves as well.
-	attemptID := b.ProviderAttemptID
-	if attemptID == "" {
-		attemptID = b.ID
+		providerWallet = w
 	}
 	in := gridsettle.BuildSettleInput{
 		BuildID:        b.ID,
-		AttemptID:      attemptID,
-		CustomerWallet: b.CustomerWallet, // empty until #718 — no-op then
+		AttemptID:      b.ProviderAttemptID,
+		CustomerWallet: customerWallet, // empty until #718 — no-op then
 		ProviderWallet: providerWallet,
 		ProviderID:     b.ProviderID,
 		EscrowedAtomic: consumed,
 		ConsumedAtomic: consumed,
 	}
 	if err := s.gridSettle.SettleBuild(ctx, in); err != nil {
-		s.logger.Warn("grid settle failed",
-			slog.String("build_id", b.ID),
-			slog.String("error", err.Error()),
-		)
+		return fmt.Errorf("grid settle: %w", err)
 	}
+	return nil
 }
 
-func (s *Service) emitMetering(ctx context.Context, b *Build) {
+func (s *Service) emitMetering(ctx context.Context, b *Build) error {
 	if b == nil || b.StartedAt == nil || b.FinishedAt == nil {
-		return
+		return nil
 	}
 	ev := metering.Event{
 		BuildID:         b.ID,
@@ -829,11 +961,9 @@ func (s *Service) emitMetering(ctx context.Context, b *Build) {
 		BillableMinutes: b.BillableMinutes(s.now()),
 	}
 	if err := s.metering.Emit(ctx, ev); err != nil {
-		s.logger.Warn("metering: emit failed",
-			slog.String("build_id", b.ID),
-			slog.String("error", err.Error()),
-		)
+		return fmt.Errorf("metering: %w", err)
 	}
+	return nil
 }
 
 func validateSubmit(req SubmitRequest) error {

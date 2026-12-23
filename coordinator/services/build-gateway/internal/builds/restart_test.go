@@ -17,38 +17,122 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
 
+// newRestartStore returns an empty store. With the integration tag it is
+// Postgres, so that every test here also runs on that
+// (restart_pg_integration_test.go).
+var newRestartStore = func(_ *testing.T, now func() time.Time) builds.Store { return store.NewInMemory(now) }
+
 // restartEnv is what outlives a gateway pod: the database, workloads-svc, and
 // billing. gateway() is a freshly started pod.
 type restartEnv struct {
 	clock *fakeClock
-	store *store.InMemory
+	store builds.Store
 	disp  *workloadclient.InMemory
 	mu    sync.Mutex
 	paid  []gridsettle.BuildSettleInput
 	meter *metering.InMemory
+	// Called once, just before or after workloads-svc gets the next such call.
+	beforeSubmit, beforeLookup, afterCancel func()
+	cancelErr                               error
+	// What billing-svc and the wallet lookups answer. A settlement counts as
+	// received (paid) even with an error: the answer may be all that got lost.
+	settleErr, customerWalletErr, providerWalletErr error
 }
 
 func (e *restartEnv) SettleBuild(_ context.Context, in gridsettle.BuildSettleInput) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.paid = append(e.paid, in)
-	return nil
+	return e.settleErr
 }
 
-func newRestartEnv() *restartEnv {
+func (e *restartEnv) ResolveWallet(context.Context, string) (string, error) {
+	if e.customerWalletErr != nil {
+		return "", e.customerWalletErr
+	}
+	return "customer", nil
+}
+
+func (e *restartEnv) ResolveProviderWallet(_ context.Context, id string) (string, error) {
+	if id == "" || e.providerWalletErr != nil {
+		return "", e.providerWalletErr
+	}
+	return "provider", nil
+}
+
+// restartDispatcher is workloads-svc with the hooks of restartEnv.
+type restartDispatcher struct {
+	*workloadclient.InMemory
+	e *restartEnv
+}
+
+func hook(f *func()) {
+	if h := *f; h != nil {
+		*f = nil // once
+		h()
+	}
+}
+
+func (d restartDispatcher) Submit(ctx context.Context, req workloadclient.SubmitRequest) (workloadclient.SubmitResponse, error) {
+	hook(&d.e.beforeSubmit)
+	return d.InMemory.Submit(ctx, req)
+}
+
+func (d restartDispatcher) Lookup(ctx context.Context, id string) (workloadclient.State, error) {
+	hook(&d.e.beforeLookup)
+	return d.InMemory.Lookup(ctx, id)
+}
+
+func (d restartDispatcher) Cancel(ctx context.Context, id, reason string) error {
+	if d.e.cancelErr != nil {
+		return d.e.cancelErr
+	}
+	defer hook(&d.e.afterCancel)
+	return d.InMemory.Cancel(ctx, id, reason)
+}
+
+func newRestartEnv(t *testing.T) *restartEnv {
 	clock := newClock(time.Date(2026, 6, 24, 14, 0, 0, 0, time.UTC))
 	return &restartEnv{
-		clock: clock, store: store.NewInMemory(clock.Now),
+		clock: clock, store: newRestartStore(t, clock.Now),
 		disp: workloadclient.NewInMemory(clock.Now), meter: metering.NewInMemory(),
 	}
 }
 
 func (e *restartEnv) gateway() *builds.Service {
 	return builds.NewService(builds.Options{
-		Store: e.store, Dispatcher: e.disp, Storage: s3artifact.NewInMemory(e.clock.Now, ""),
+		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: s3artifact.NewInMemory(e.clock.Now, ""),
 		Webhooks: webhook.NewRecorder(), Metering: e.meter, GridSettle: e, Now: e.clock.Now,
-		Wallets: fixedWallet{"customer"}, ProviderWallets: fixedProviderWallet{"provider"},
+		Wallets: e, ProviderWallets: e,
 	})
+}
+
+const queuedID = "0123456789abcdef0123456789abcdef"
+
+// queued stores a build that no gateway got to dispatch.
+func (e *restartEnv) queued(t *testing.T) {
+	t.Helper()
+	if err := e.store.Create(context.Background(), &builds.Build{
+		ID: queuedID, WorkspaceID: "ws-1", SubmittedByUserID: "u-1", CustomerWallet: "customer",
+		GitURL: "https://github.com/example/app.git", GitRef: "main", XcodeVersion: "16.2", BuildCommand: "make",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// finished runs a build of 7 minutes on mac-1 to its end.
+func (e *restartEnv) finished(t *testing.T) *builds.Build {
+	t.Helper()
+	b := e.submit(t)
+	for _, st := range []builds.Status{builds.StatusRunning, builds.StatusSucceeded} {
+		if _, err := e.gateway().UpdateStatus(context.Background(), b.ID, st, "", "mac-1", 0); err != nil {
+			t.Fatal(err)
+		}
+		if st == builds.StatusRunning {
+			e.clock.Advance(7 * time.Minute)
+		}
+	}
+	return b
 }
 
 func (e *restartEnv) submit(t *testing.T) *builds.Build {
@@ -76,7 +160,7 @@ func (e *restartEnv) reconcile(t *testing.T, id string) *builds.Build {
 // The whole build happened while the gateway was away: it is caught up on and
 // paid by the time it really ran, once, however many pods and pushes report it.
 func TestRestart_MissedOutcomeSettlesOnce(t *testing.T) {
-	e := newRestartEnv()
+	e := newRestartEnv(t)
 	b := e.submit(t)
 	started := e.clock.Now().Add(time.Minute)
 	e.clock.Advance(20 * time.Minute)
@@ -109,7 +193,7 @@ func TestRestart_MissedOutcomeSettlesOnce(t *testing.T) {
 }
 
 func TestRestart_MissedOutcomeIsBilledByProviderTime(t *testing.T) {
-	e := newRestartEnv()
+	e := newRestartEnv(t)
 	b := e.submit(t)
 	started := e.clock.Now().Add(time.Minute)
 	e.clock.Advance(50 * time.Minute)
@@ -125,7 +209,7 @@ func TestRestart_MissedOutcomeIsBilledByProviderTime(t *testing.T) {
 
 // Only the "running" report got lost; the final one is pushed as usual.
 func TestRestart_FinalPushWithoutRunningIsStillBilled(t *testing.T) {
-	e := newRestartEnv()
+	e := newRestartEnv(t)
 	b := e.submit(t)
 	started := e.clock.Now()
 	e.clock.Advance(5 * time.Minute)
@@ -142,7 +226,7 @@ func TestRestart_FinalPushWithoutRunningIsStillBilled(t *testing.T) {
 // The gateway stopped after storing the build, before or after dispatching it.
 func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 	for _, known := range []bool{false, true} {
-		e := newRestartEnv()
+		e := newRestartEnv(t)
 		ctx := context.Background()
 		b := &builds.Build{
 			ID: "0123456789abcdef0123456789abcdef", WorkspaceID: "ws-1", SubmittedByUserID: "u-1",
@@ -173,7 +257,7 @@ func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 
 // billing-svc refuses an empty attempt id, so it must never be sent.
 func TestRestart_SettlesWithoutAttemptID(t *testing.T) {
-	e := newRestartEnv()
+	e := newRestartEnv(t)
 	const id = "0123456789abcdef0123456789abcdef"
 	if err := e.store.Create(context.Background(), &builds.Build{ID: id, WorkspaceID: "ws-1", CustomerWallet: "customer"}); err != nil {
 		t.Fatal(err)
@@ -188,7 +272,7 @@ func TestRestart_SettlesWithoutAttemptID(t *testing.T) {
 // workloads-svc is still on the build, or cannot be asked: the gateway's own
 // TTL (60m, less than a build may take) must not fail it.
 func TestRestart_LiveBuildIsNotReaped(t *testing.T) {
-	e := newRestartEnv()
+	e := newRestartEnv(t)
 	b := e.submit(t)
 	e.disp.SetState(b.ID, workloadclient.State{Status: "running", ProviderID: "mac-1", StartedAt: e.clock.Now()})
 	e.clock.Advance(70 * time.Minute)
@@ -214,7 +298,7 @@ func TestRestart_LiveBuildIsNotReaped(t *testing.T) {
 func TestRestart_AbandonedBuildIsNeverPaid(t *testing.T) {
 	tracked := workloadclient.State{Status: "failed", Note: "lost contact with the provider", ExitCode: -1, Abandoned: true}
 	for name, state := range map[string]*workloadclient.State{"by workloads-svc": &tracked, "by the gateway": nil} {
-		e := newRestartEnv()
+		e := newRestartEnv(t)
 		ctx := context.Background()
 		b := e.submit(t)
 		if _, err := e.gateway().UpdateStatus(ctx, b.ID, builds.StatusRunning, "", "mac-1", 0); err != nil {
@@ -234,6 +318,10 @@ func TestRestart_AbandonedBuildIsNeverPaid(t *testing.T) {
 		if _, err := e.gateway().UpdateStatus(ctx, b.ID, builds.StatusSucceeded, "", "mac-1", 0); !errors.Is(err, builds.ErrInvalidTransition) {
 			t.Fatalf("%s: late report: err = %v, want ErrInvalidTransition", name, err)
 		}
+		e.clock.Advance(time.Hour)
+		if got := e.reconcile(t, b.ID); got.SettleDue != nil || got.SettledAt != nil || got.WithdrawDue {
+			t.Fatalf("%s: not finished with: %+v", name, got)
+		}
 		if len(e.paid) != 0 || len(e.meter.Events()) != 0 {
 			t.Fatalf("%s: paid %+v, metered %+v", name, e.paid, e.meter.Events())
 		}
@@ -242,7 +330,7 @@ func TestRestart_AbandonedBuildIsNeverPaid(t *testing.T) {
 
 // #811 holds for the read-back too, and such a build still ends.
 func TestRestart_SchedulerPausedIsNotAdopted(t *testing.T) {
-	e := newRestartEnv()
+	e := newRestartEnv(t)
 	b := e.submit(t)
 	e.disp.SetState(b.ID, workloadclient.State{Status: "rejected", Note: "scheduler_paused", ExitCode: -1})
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusDispatched {
@@ -257,7 +345,7 @@ func TestRestart_SchedulerPausedIsNotAdopted(t *testing.T) {
 // A Submit that failed may have arrived. The customer is told "rejected", so no
 // provider may pick it up.
 func TestSubmit_RejectedBuildIsWithdrawn(t *testing.T) {
-	e := newRestartEnv()
+	e := newRestartEnv(t)
 	e.disp.FailNextSubmit(context.DeadlineExceeded)
 	b := e.submit(t)
 	if b.Status != builds.StatusRejected {
@@ -265,5 +353,225 @@ func TestSubmit_RejectedBuildIsWithdrawn(t *testing.T) {
 	}
 	if c := e.disp.Cancels(); len(c) != 1 || c[0] != b.ID {
 		t.Fatalf("cancels = %v, want %s", c, b.ID)
+	}
+}
+
+// wantCancelled checks that the build is cancelled for good: whatever happens
+// from here on, no provider gets it and nobody is paid.
+func (e *restartEnv) wantCancelled(t *testing.T, submissions int) {
+	t.Helper()
+	for i := 0; i < 4; i++ {
+		got := e.reconcile(t, queuedID)
+		if got.Status != builds.StatusCancelled || got.FinishedAt == nil {
+			t.Fatalf("build = %s (%s), want cancelled", got.Status, got.StatusNote)
+		}
+		if n := len(e.disp.Submissions()); n != submissions {
+			t.Fatalf("%d submissions, want %d", n, submissions)
+		}
+		e.clock.Advance(2 * time.Minute)
+	}
+	if len(e.paid) != 0 || len(e.meter.Events()) != 0 {
+		t.Fatalf("paid %+v, metered %+v", e.paid, e.meter.Events())
+	}
+	if open, err := e.store.ListOpen(context.Background()); err != nil || len(open) != 0 {
+		t.Fatalf("still open: %+v, %v", open, err)
+	}
+}
+
+// The customer cancels a build that no gateway has dispatched yet. Before, the
+// next reconcile submitted it, and it was run and settled.
+func TestCancel_QueuedBuildIsNeverSubmitted(t *testing.T) {
+	e := newRestartEnv(t)
+	e.queued(t)
+	b, err := e.gateway().Cancel(context.Background(), "ws-1", queuedID, "customer")
+	if err != nil || b.Status != builds.StatusCancelled || !strings.Contains(b.StatusNote, "customer") {
+		t.Fatalf("cancel: %+v, %v", b, err)
+	}
+	if _, err := e.gateway().Cancel(context.Background(), "ws-1", queuedID, "customer"); !errors.Is(err, workloadclient.ErrAlreadyTerminal) {
+		t.Fatalf("second cancel: %v, want ErrAlreadyTerminal", err)
+	}
+	if got := e.reconcile(t, queuedID); !got.WithdrawDue {
+		t.Fatal("a submission that is still under way would go unnoticed")
+	}
+	e.clock.Advance(2 * time.Minute)
+	e.wantCancelled(t, 0)
+}
+
+// The cancellation comes after the reconcile has read the build and before it
+// submits it.
+func TestCancel_DuringReconcile(t *testing.T) {
+	e := newRestartEnv(t)
+	e.queued(t)
+	e.clock.Advance(2 * time.Minute)
+	e.beforeLookup = func() {
+		if _, err := e.gateway().Cancel(context.Background(), "ws-1", queuedID, "customer"); err != nil {
+			t.Error(err)
+		}
+	}
+	e.wantCancelled(t, 0)
+}
+
+// The cancellation overtakes a submission that is already on its way to
+// workloads-svc. It arrives there, so it has to be taken back, also if
+// workloads-svc cannot be reached just then.
+func TestCancel_OvertakesSubmission(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		e := newRestartEnv(t)
+		e.queued(t)
+		e.clock.Advance(2 * time.Minute)
+		e.beforeSubmit = func() {
+			if _, err := e.gateway().Cancel(context.Background(), "ws-1", queuedID, "customer"); err != nil {
+				t.Error(err)
+			}
+			if down {
+				e.cancelErr = errors.New("unavailable")
+			}
+		}
+		if got := e.reconcile(t, queuedID); got.Status != builds.StatusCancelled || got.WithdrawDue != down {
+			t.Fatalf("down=%v: build = %s, withdrawal outstanding = %v", down, got.Status, got.WithdrawDue)
+		}
+		e.cancelErr = nil
+		e.wantCancelled(t, 1)
+		// Twice before the submission arrived, once after.
+		if n := len(e.disp.Cancels()); n != 3 {
+			t.Fatalf("down=%v: workloads-svc was told %d times, want 3", down, n)
+		}
+	}
+}
+
+// The submission arrives, and is noted, between the two steps of Cancel.
+func TestCancel_SubmissionArrivesMeanwhile(t *testing.T) {
+	e := newRestartEnv(t)
+	e.queued(t)
+	e.clock.Advance(2 * time.Minute)
+	e.afterCancel = func() { e.reconcile(t, queuedID) }
+	b, err := e.gateway().Cancel(context.Background(), "ws-1", queuedID, "customer")
+	if err != nil || b.Status != builds.StatusCancelled {
+		t.Fatalf("cancel: %+v, %v", b, err)
+	}
+	if n := len(e.disp.Cancels()); n != 2 {
+		t.Fatalf("workloads-svc was told %d times by now, want 2: a Mac could start the build", n)
+	}
+	e.wantCancelled(t, 1)
+}
+
+// A submission that failed may have arrived. The build is withdrawn, however
+// long that takes.
+func TestSubmit_WithdrawalIsRetried(t *testing.T) {
+	e := newRestartEnv(t)
+	e.disp.FailNextSubmit(context.DeadlineExceeded)
+	e.cancelErr = errors.New("unavailable")
+	b := e.submit(t)
+	for i := 0; i < 3; i++ {
+		e.clock.Advance(time.Hour)
+		if got := e.reconcile(t, b.ID); got.Status != builds.StatusRejected || !got.WithdrawDue {
+			t.Fatalf("build = %s, withdrawal outstanding = %v", got.Status, got.WithdrawDue)
+		}
+	}
+	e.cancelErr = nil
+	if got := e.reconcile(t, b.ID); got.WithdrawDue || len(e.disp.Cancels()) != 1 {
+		t.Fatalf("withdrawal outstanding = %v, cancels = %v", got.WithdrawDue, e.disp.Cancels())
+	}
+}
+
+// billing-svc is away when the build ends. The settlement is repeated until it
+// is accepted, and always with the same key and amount, by which billing-svc
+// recognises one that it had received already.
+func TestSettlement_IsRetriedUntilAccepted(t *testing.T) {
+	e := newRestartEnv(t)
+	e.settleErr = errors.New("connection reset")
+	b := e.finished(t)
+	if len(e.paid) != 1 {
+		t.Fatalf("settled %d times at the end of the build, want 1", len(e.paid))
+	}
+	e.reconcile(t, b.ID)
+	if len(e.paid) != 1 {
+		t.Fatal("tried again at once")
+	}
+	for i := 2; i <= 4; i++ {
+		e.clock.Advance(time.Minute)
+		if got := e.reconcile(t, b.ID); got.SettleDue == nil || got.SettledAt != nil || len(e.paid) != i {
+			t.Fatalf("round %d: due %v, settled %v, %d tries", i, got.SettleDue, got.SettledAt, len(e.paid))
+		}
+	}
+	e.settleErr = nil
+	e.clock.Advance(time.Minute)
+
+	// Several replicas do this at once: one of them settles.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		pod := e.gateway()
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = pod.ReapStale(context.Background(), 0) }()
+	}
+	wg.Wait()
+	for i := 0; i < 3; i++ {
+		if got := e.reconcile(t, b.ID); got.SettleDue != nil || got.SettledAt == nil || got.Status != builds.StatusSucceeded {
+			t.Fatalf("build = %+v", got)
+		}
+		e.clock.Advance(time.Hour)
+	}
+	if len(e.paid) != 5 {
+		t.Fatalf("%d tries, want 5", len(e.paid))
+	}
+	want := gridsettle.BuildSettleInput{
+		BuildID: b.ID, AttemptID: b.ProviderAttemptID, CustomerWallet: "customer", ProviderWallet: "provider", ProviderID: "mac-1",
+		EscrowedAtomic: gridsettle.BillableToAtomic(7, gridsettle.DefaultRatePerMinuteAtomic),
+		ConsumedAtomic: gridsettle.BillableToAtomic(7, gridsettle.DefaultRatePerMinuteAtomic),
+	}
+	for i, got := range e.paid {
+		if got != want {
+			t.Errorf("try %d: %+v, want %+v", i+1, got, want)
+		}
+	}
+}
+
+// The outcome is read back and settled before the gateway has noted the attempt
+// id. When that comes in late, the settlement keeps the key it was sent with, or
+// billing-svc would take the repetition for a second one.
+func TestSettlement_KeyDoesNotChange(t *testing.T) {
+	e := newRestartEnv(t)
+	e.queued(t)
+	e.clock.Advance(2 * time.Minute)
+	e.settleErr = errors.New("timeout")
+	e.disp.OnSubmit(func(workloadclient.SubmitRequest, string) {
+		if _, err := e.gateway().UpdateStatus(context.Background(), queuedID, builds.StatusRunning, "", "mac-1", 0); err != nil {
+			t.Error(err)
+		}
+		e.clock.Advance(time.Minute)
+		if _, err := e.gateway().UpdateStatus(context.Background(), queuedID, builds.StatusSucceeded, "", "mac-1", 0); err != nil {
+			t.Error(err)
+		}
+	})
+	e.reconcile(t, queuedID)
+	e.settleErr = nil
+	e.clock.Advance(time.Minute)
+	e.reconcile(t, queuedID)
+	if len(e.paid) != 2 || e.paid[0] != e.paid[1] || e.paid[0].AttemptID == "" {
+		t.Fatalf("settled %+v", e.paid)
+	}
+}
+
+// Everything restarts together. Without the wallets a settlement would be
+// accepted all the same, but nobody would be paid by it.
+func TestSettlement_WaitsForWallets(t *testing.T) {
+	for _, provider := range []bool{false, true} {
+		e := newRestartEnv(t)
+		if away := errors.New("unavailable"); provider {
+			e.providerWalletErr = away
+		} else {
+			e.customerWalletErr = away // already when the build is submitted
+		}
+		b := e.finished(t)
+		e.clock.Advance(time.Minute)
+		if got := e.reconcile(t, b.ID); len(e.paid) != 0 || got.SettleDue == nil {
+			t.Fatalf("provider=%v: settled without a wallet: %+v", provider, e.paid)
+		}
+		e.providerWalletErr, e.customerWalletErr = nil, nil
+		e.clock.Advance(time.Minute)
+		e.reconcile(t, b.ID)
+		if len(e.paid) != 1 || e.paid[0].ProviderWallet != "provider" || e.paid[0].CustomerWallet != "customer" {
+			t.Fatalf("provider=%v: settled %+v", provider, e.paid)
+		}
 	}
 }
