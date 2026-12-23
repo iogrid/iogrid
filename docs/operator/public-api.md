@@ -128,7 +128,7 @@ is: gateway-bff does not look at the role, so READ_ONLY members can write there.
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |
-| `releases.iogrid.org` | installer downloads | open: static files and redirects |
+| `releases.iogrid.org` | installer downloads | open: redirects to the GitHub releases, no server behind it |
 | UDP 3478 (`vpn-svc-stun`), 51820 (`vpn-gateway-wireguard`) | STUN, WireGuard | STUN is open by design; WireGuard needs a registered key |
 
 ## Upgrading daemons
