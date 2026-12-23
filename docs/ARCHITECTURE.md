@@ -786,7 +786,7 @@ What this runs:
 
 1. Detects macOS version, Apple Silicon vs Intel.
 2. Checks if Docker Desktop is installed; if not, downloads + auto-installs the signed `.dmg`.
-3. Checks if Tart is installed (only if user opts into iOS-build later); if not, `brew install cirruslabs/cli/tart` (installs Homebrew first if needed).
+3. Only if the owner opts into iOS builds (`IOGRID_IOS_RUNNER=tart`): installs Tart and Softnet with Homebrew if they are missing, and gives Softnet the rights to keep builds away from the home network ([ADR 0001](adr/0001-ios-build-isolation.md), addendum 12).
 4. Downloads signed daemon binary (Sparkle-style auto-update on subsequent runs).
 5. Installs daemon as a LaunchAgent (auto-start on login, runs as user not root).
 6. Opens browser to `https://iogrid.org/onboard/<token>` with a one-time pairing token.
