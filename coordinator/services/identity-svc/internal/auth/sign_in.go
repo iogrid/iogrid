@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -30,7 +29,7 @@ type SignIn struct {
 }
 
 // ErrInvalidSignIn is a SignIn that names no person.
-var ErrInvalidSignIn = errors.New("auth: a sign-in needs a kind and an e-mail address")
+var ErrInvalidSignIn = errors.New("auth: a sign-in needs a kind and an e-mail address in small letters, without spaces around it")
 
 // ErrAddressTaken is a Google account whose address came from another Google
 // account before. Google gives an address of a closed account to a new one, so
@@ -49,7 +48,11 @@ type signedIn struct {
 // SignInUser finds or creates the user of a person whom the website has signed
 // in. It issues no token: the website keeps its own session.
 func (s *Service) SignInUser(ctx context.Context, in SignIn) (*store.User, bool, error) {
-	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+	// The website has proven this very address. Changed into another one, it
+	// would sign in the owner of that one.
+	if in.Email != strings.ToLower(strings.TrimSpace(in.Email)) {
+		return nil, false, ErrInvalidSignIn
+	}
 	if !strings.Contains(in.Email, "@") || (in.Kind != store.KindMagicLink && (in.Kind != store.KindGoogle || in.Subject == "")) {
 		return nil, false, ErrInvalidSignIn
 	}
@@ -139,9 +142,9 @@ func (s *Service) userForSignIn(ctx context.Context, tx pgx.Tx, in SignIn) (sign
 			if err != nil {
 				return signedIn{}, err
 			}
-			// A user who has an address and not this one has given this one up.
-			// Whoever owns it now is somebody else.
-			if !slices.ContainsFunc(identifiers, func(i store.Identifier) bool { return i.Email != "" }) {
+			// A user who can sign in another way, also only with a wallet, may
+			// have given this address up. Whoever owns it now is somebody else.
+			if len(identifiers) == 0 {
 				user = byID
 			}
 		}

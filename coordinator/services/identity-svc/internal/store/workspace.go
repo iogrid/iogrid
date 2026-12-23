@@ -200,8 +200,9 @@ func (s *Store) EnsurePersonalWorkspace(ctx context.Context, q Querier, user *Us
 	if name == "" {
 		name = "Personal workspace"
 	}
-	if len(name) > 90 {
-		name = name[:90]
+	// The column takes 100 characters, and the suffix has 11.
+	if r := []rune(name); len(r) > 89 {
+		name = string(r[:89])
 	}
 	w := &Workspace{
 		OwnerUserID: user.ID,

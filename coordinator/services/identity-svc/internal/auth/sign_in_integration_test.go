@@ -5,8 +5,10 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -87,7 +89,7 @@ func (p people) same(what string, want, got *store.User) {
 // One address is one user, wherever and however the person signs in.
 func TestOnePersonIsOneUser(t *testing.T) {
 	p := newPeople(t)
-	first := p.webLink("Ann.Example@Example.org")
+	first := p.webLink("ann.example@example.org")
 	p.same("again at the website", first, p.webLink("ann.example@example.org"))
 	p.same("at the API", first, p.apiLink("ANN.example@example.org"))
 	p.same("Google at the website", first, p.web(SignIn{Kind: store.KindGoogle, Subject: "ann", Email: "ann.example@example.org"}))
@@ -157,6 +159,15 @@ func TestNobodyTakesOverAnAccount(t *testing.T) {
 		t.Error("the next owner of an address got the account of the last one")
 	}
 
+	// The same with nothing left but a wallet.
+	saver := p.webLink("saver@example.org")
+	if _, err := p.db.Exec(ctx, `UPDATE identifiers SET kind = 'solana', subject = 'wallet', email = NULL WHERE user_id = $1`, saver.ID); err != nil {
+		t.Fatal(err)
+	}
+	if u := p.web(SignIn{Kind: store.KindMagicLink, Email: "saver@example.org", WebID: saver.ID}); u.ID == saver.ID {
+		t.Error("the next owner of an address got the account and the wallet of the last one")
+	}
+
 	// Google gives an address of a closed account to a new one.
 	p.apiGoogle("first", "reused@example.org")
 	_, _, err := p.svc.SignInUser(ctx, SignIn{Kind: store.KindGoogle, Subject: "second", Email: "reused@example.org"})
@@ -169,9 +180,27 @@ func TestNobodyTakesOverAnAccount(t *testing.T) {
 		{Kind: store.KindMagicLink, Email: "no address"},
 		{Kind: store.KindGoogle, Email: "a@example.org"},
 		{Kind: store.KindSolana, Email: "a@example.org", Subject: "x"},
+		// The website mailed the link to exactly this address, which is another
+		// one than victim@example.org. Go cuts U+0085 off, JavaScript does not.
+		{Kind: store.KindMagicLink, Email: "\u0085victim@example.org"},
+		{Kind: store.KindMagicLink, Email: "victim@example.org "},
+		{Kind: store.KindMagicLink, Email: "Victim@example.org"},
 	} {
 		if _, _, err := p.svc.SignInUser(ctx, in); !errors.Is(err, ErrInvalidSignIn) {
 			t.Errorf("%+v: %v, want ErrInvalidSignIn", in, err)
+		}
+	}
+}
+
+// The name of the personal workspace is made of the person's name, and has at
+// most 100 characters.
+func TestLongNames(t *testing.T) {
+	p := newPeople(t)
+	for i, name := range []string{strings.Repeat("я", 120), "n" + strings.Repeat("я", 120), strings.Repeat("n", 120), strings.Repeat("n", 90)} {
+		subject := fmt.Sprintf("long-%d", i)
+		u := p.web(SignIn{Kind: store.KindGoogle, Subject: subject, Email: subject + "@example.org", Name: name})
+		if n := p.count(`SELECT count(*) FROM workspaces WHERE owner_user_id = $1 AND length(name) = 100`, u.ID); n != 1 {
+			t.Errorf("%s: %d workspaces with a name of 100 characters, want 1", name, n)
 		}
 	}
 }

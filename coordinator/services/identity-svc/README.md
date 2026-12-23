@@ -272,11 +272,15 @@ never public). The first rule that fits decides:
    When the kind is new for the user, it is attached, a `merge_audit` row is
    written and both addresses get a mail.
 3. The website knows the person under an id (`web_id`): a user with this id and
-   without any address gets the address. If the id is free, it becomes the id
-   of the new user, so that machines and payouts registered under it stay.
+   without any identifier gets the address. A user who has only a wallet does
+   not: they may have given the address up, and it may be somebody else's now.
+   If the id is free, it becomes the id of the new user, so that machines and
+   payouts registered under it stay.
 4. A new user with a personal workspace; pending invites become memberships.
 
-Addresses are compared without regard to capital letters. Only verified
+Addresses are compared without regard to capital letters. The website must
+send the address as it was proven, in small letters and without spaces around
+it; another one is refused and never changed into one that fits. Only verified
 identifiers count, never `users.primary_email`, which a person can write
 freely. The identifiers of a deleted account no longer count and are removed.
 Two first sign-ins at the same moment give one user (`store.ErrRetryTx`).
