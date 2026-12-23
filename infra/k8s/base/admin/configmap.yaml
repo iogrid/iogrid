@@ -3,7 +3,9 @@
 # Deployment. Values captured from the live prod admin Deployment
 # (2026-06-03, #640) — they previously lived only as hardcoded literal env
 # on the running Pod, so a declarative apply without this ConfigMap would
-# strip them. Secrets (if any) belong in admin-secrets, not here.
+# strip them. Secrets do not belong here: deployment.yaml references them by
+# name, and docs/runbooks/2026-05-24-admin-auth-bootstrap.md lists every
+# Secret with the keys it must hold.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -17,3 +19,10 @@ data:
   IOGRID_ADMIN_HOST: "admin.iogrid.org"
   IOGRID_ADMIN_EMAILS: "emrah.baysal@openova.io,hatice.yildiz@openova.io"
   AUTH_TRUST_HOST: "true"
+  # Public origin of this app. NextAuth builds the magic link and the sign-in
+  # redirects from it. (NEXTAUTH_URL is the old name and is only read when
+  # AUTH_URL is unset.)
+  AUTH_URL: "https://admin.iogrid.org"
+  # The /providers page calls providers-svc's ListProviders RPC. The code falls
+  # back to gateway-bff, which does not serve that RPC, so this must be set.
+  IOGRID_PROVIDERS_RPC_URL: "http://providers-svc.iogrid.svc.cluster.local:8080"

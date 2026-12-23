@@ -41,6 +41,9 @@ spec:
       # path during the validation window.
       - http01:
           gatewayHTTPRoute:
+            # Without this, cert-manager creates the solver Service as a
+            # NodePort, also for gateway solvers.
+            serviceType: ClusterIP
             parentRefs:
               - name: iogrid-gateway
                 namespace: iogrid
@@ -61,4 +64,5 @@ spec:
       # iogrid traffic flows through the Cilium Gateway.
       - http01:
           ingress:
+            serviceType: ClusterIP
             ingressClassName: traefik

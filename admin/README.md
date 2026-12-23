@@ -52,12 +52,15 @@ The admin app uses port `3001` in dev (web/ uses `3000`) so both can run side-by
 | `IOGRID_ADMIN_HOST` | The host this app is served from. Used for cookie-domain pinning. Default `admin.iogrid.org`. |
 | `IOGRID_GATEWAY_BFF_URL` | Internal URL for gateway-bff. Default `http://gateway-bff.iogrid.svc.cluster.local:8080`. |
 | `IOGRID_SERVICE_TOKEN` | Shared bearer token for the BFF identity-shim. |
-| `IOGRID_PROVIDERS_RPC_URL` | (optional) Direct providers-svc RPC URL; otherwise falls back to gateway-bff. |
+| `IOGRID_PROVIDERS_RPC_URL` | providers-svc RPC URL for the provider list. Required in a cluster: the fallback, gateway-bff, does not serve that RPC. |
 | `AUTH_SECRET` | NextAuth JWT signing secret. |
+| `AUTH_URL` | Public origin of this app; magic links and sign-in redirects use it. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth credentials. |
 | `EMAIL_SERVER_HOST` / `EMAIL_SERVER_PORT` / `EMAIL_SERVER_USER` / `EMAIL_SERVER_PASSWORD` / `EMAIL_FROM` | Magic-link SMTP creds. |
 | `DATABASE_URL` | Postgres DSN for the NextAuth session/user store (same DB as web/; tables are shared). |
 | `PGSSLMODE` | `disable` to skip TLS (dev only); anything else uses `prefer`. |
+
+In the cluster these come from `infra/k8s/base/admin`. Which Secret holds which key: [`docs/runbooks/2026-05-24-admin-auth-bootstrap.md`](../docs/runbooks/2026-05-24-admin-auth-bootstrap.md).
 
 ## What lands in Phase 2.3
 

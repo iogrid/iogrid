@@ -21,10 +21,8 @@ spec:
       targetPort: metrics
       protocol: TCP
 ---
-# Separate Service for the STUN UDP port. NLB-style routing requires
-# UDP-only services for STUN to work properly behind a LoadBalancer
-# (TCP and UDP cannot share a Service port in earlier K8s; even where
-# they can, the LB controller often only forwards TCP).
+# STUN, inside the cluster only. It is not exposed publicly: daemons use public
+# STUN servers instead (infra/k8s/README.md §"No public UDP, no node ports").
 apiVersion: v1
 kind: Service
 metadata:
@@ -35,7 +33,7 @@ metadata:
     app.kubernetes.io/part-of: iogrid
     app.kubernetes.io/component: stun
 spec:
-  type: LoadBalancer
+  type: ClusterIP
   selector:
     app.kubernetes.io/name: vpn-svc
   ports:
@@ -43,12 +41,3 @@ spec:
       port: 3478
       targetPort: stun
       protocol: UDP
-  # externalTrafficPolicy: Local preserves client source IP through the
-  # Hetzner LB → node → Pod hop, which is REQUIRED for STUN: the
-  # XOR-MAPPED-ADDRESS attribute echoes the client's apparent IP back.
-  # With Cluster mode the Hetzner LB CCM SNATs to the node IP and STUN
-  # returns 0.0.0.0 (provider/customer can't discover their srflx). Local
-  # mode + healthCheckNodePort gates per-node LB forwarding to nodes
-  # with healthy vpn-svc pods (need replicas ≥ 2 to avoid flap during
-  # rollout — HPA min is 1; bumped to maintain availability).
-  externalTrafficPolicy: Local

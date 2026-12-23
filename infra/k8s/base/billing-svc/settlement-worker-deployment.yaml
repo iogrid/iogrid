@@ -6,6 +6,12 @@
 # (`/app/settlement-worker` vs the default `/app/billing-svc`). Reuses the
 # same `iogrid-billing-db` + `iogrid-solana-payout` Secrets so there's no
 # extra credential surface to manage.
+#
+# Its Solana settings come from the same places as billing-svc's:
+# SOLANA_RPC_URL from billing-svc-config, the mint from iogrid-solana-payout.
+# Never set either one on this Deployment alone: the worker compares them with
+# what billing-svc recorded, at start (it exits when they differ) and before
+# every tick (it skips the tick and raises an alert) (#820).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -16,10 +22,16 @@ metadata:
     app.kubernetes.io/part-of: iogrid
     app.kubernetes.io/component: backend
 spec:
-  # Single replica — the cron is a critical-section workload (idempotency
-  # comes from MarkSettled's WHERE settled_at IS NULL clause, but two
-  # workers double-submitting transfers would waste fees + spam the chain).
-  replicas: 1
+  # OFF by default: this workload signs token transfers from the treasury.
+  # Turning it on is a deliberate step, never a side effect of an apply.
+  # Applying this file scales a running worker down to 0, unless the live
+  # Deployment still has a hand-set mint: then kubectl rejects the apply and
+  # the worker keeps running. See
+  # docs/runbooks/2026-05-24-solana-local-validator.md.
+  #
+  # Never more than 1. A second worker pays nothing twice: a Postgres advisory
+  # lock lets one of them work at a time. It only raises an alert on every tick.
+  replicas: 0
   revisionHistoryLimit: 3
   strategy:
     type: Recreate
@@ -36,11 +48,14 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
-        # Hand-bump the timestamp here when you intend to roll the pod;
-        # the coordinator-ci workflow bumps it automatically on every
-        # push to main (same pattern as the billing-svc Deployment).
+        # Hand-bump the timestamp here when you intend to roll the pod.
         kubectl.kubernetes.io/restartedAt: "2026-06-02T00:00:00Z"
     spec:
+      # A stopped worker first waits for the outcome of the payouts in flight.
+      # Killed before that, it pays nothing twice, but they stay open until the
+      # next start. Must be longer than grid.DrainTimeout (210 s); the default is
+      # 30 s.
+      terminationGracePeriodSeconds: 240
       serviceAccountName: billing-svc
       automountServiceAccountToken: true
       securityContext:
@@ -53,9 +68,9 @@ spec:
       containers:
         - name: settlement-worker
           # Image is the SAME as billing-svc (Dockerfile builds both
-          # binaries into the same layer) — coordinator-ci rewrites the
-          # digest in lockstep with the billing-svc deployment.
-          image: harbor.openova.io/iogrid/billing-svc@sha256:7f4c85b761b00481b86064041ad4879f9b3445f5fcec5f1840496d2f9a3b2cb6
+          # binaries into the same layer). coordinator-ci only rewrites the
+          # digest in deployment.yaml; kustomization.yaml copies it here.
+          image: harbor.openova.io/iogrid/billing-svc:set-by-kustomization
           imagePullPolicy: Always
           # The image's entrypoint is /usr/local/bin/billing-svc by default;
           # for this Deployment we override to the settlement-worker binary

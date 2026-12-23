@@ -35,18 +35,13 @@ metadata:
     app.kubernetes.io/part-of: iogrid
     app.kubernetes.io/component: vpn
   annotations:
-    # The WireGuard data-plane is a SEPARATE LoadBalancer service so it
-    # binds a distinct public IP (not the same one as proxy.iogrid.org).
-    # vpn.iogrid.org resolves to this LB; coordinator's mesh-internal
-    # iogrid-tunnel runs on its own private IPs and is unrelated.
+    # In-cluster only: vpn.iogrid.org:51820 is not exposed, and phones connect
+    # directly to provider hosts (infra/k8s/README.md §"No public UDP, no node
+    # ports"). The coordinator's mesh-internal iogrid-tunnel runs on its own
+    # private IPs and is unrelated.
     iogrid.org/role: "data-plane"
-    iogrid.org/public-endpoint: "vpn.iogrid.org:51820"
-    # externalTrafficPolicy=Local preserves the customer's source IP
-    # so per-session metering and abuse pipelines can geo-locate them.
-    service.beta.kubernetes.io/load-balancer-source-ranges: "0.0.0.0/0"
 spec:
-  type: LoadBalancer
-  externalTrafficPolicy: Local
+  type: ClusterIP
   selector:
     app.kubernetes.io/name: vpn-gateway
   ports:

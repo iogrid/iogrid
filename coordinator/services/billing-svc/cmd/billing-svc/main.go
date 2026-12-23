@@ -93,6 +93,17 @@ func main() {
 		logger.Error("solana setup failed (continuing in stub mode)",
 			slog.String("error", err.Error()))
 	}
+	// Record which chain + token the balance API reads. The
+	// settlement-worker pays nothing out unless it uses the same one
+	// (#820). Stub mode records the zero target, which matches no worker.
+	var reader config.SolanaTarget
+	if solSvc != nil && solSvc.Enabled() {
+		reader = cfg.SolanaTarget()
+	}
+	if err := st.RecordSolanaReader(ctx, reader); err != nil {
+		logger.Error("record solana reader failed", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
 	// In-process daily cron (off by default; on when DAILY_PAYOUT_ENABLED=true).
 	// Production deployments typically use the k8s CronJob from the chart;
 	// the in-process loop is for single-binary dev / Phase-0 demos.

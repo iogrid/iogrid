@@ -9,7 +9,6 @@ This runbook validates the Phase 1 P2P VPN end-to-end on the live mothership clu
 - Kubeconfig pointed at the iogrid mothership
 - `curl`, `jq`, `kubectl`
 - A paired provider daemon (any `iogridd` running on a real machine + paired with this Coordinator)
-- Public DNS or LB endpoint for `vpn-svc-stun` (UDP :3478)
 
 vpn-svc refuses callers without a credential. The service token opens every
 route; let `curl` send it in this shell:
@@ -37,18 +36,17 @@ curl -fsS -X GET http://localhost:8080/v1/vpn/regions/us-east-1/providers | jq .
 kill $PF_PID
 ```
 
-## 2. STUN binding (UDP, public)
+## 2. STUN binding (UDP, in-cluster)
 
-The STUN server is exposed via the `vpn-svc-stun` LoadBalancer Service on UDP :3478. From any machine with public internet:
+The STUN server of `vpn-svc` is not exposed outside the cluster (`infra/k8s/README.md` §"No public UDP, no node ports"); daemons use public STUN servers. To test the server itself, run this **on the node**:
 
 ```bash
-# Discover the LoadBalancer external IP
-STUN_IP=$(kubectl -n iogrid get svc vpn-svc-stun -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+STUN_IP=$(kubectl -n iogrid get svc vpn-svc-stun -o jsonpath='{.spec.clusterIP}')
 echo "STUN at ${STUN_IP}:3478"
 
 # Use stunclient (apt install stuntman-client) or any STUN tool
 stunclient ${STUN_IP} 3478
-# expect: "Mapped address" matching your external IP
+# expect: "Mapped address" with a cluster-internal address of the node
 ```
 
 If `stunclient` is not available, the `tools/proxy/get-ip` Go binary can be patched to do a STUN BINDING REQUEST roundtrip against `${STUN_IP}:3478` — the format is in `coordinator/services/vpn-svc/internal/ice/stun_test.go`.

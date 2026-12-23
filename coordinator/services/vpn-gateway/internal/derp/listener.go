@@ -31,7 +31,7 @@ type ListenConfig struct {
 // unrecoverable error.
 //
 // The Phase-4 deploy posture is to run one Listener per region (same
-// regions as vpn-gateway), expose via a regional UDP/TCP LoadBalancer,
+// regions as vpn-gateway), expose via the region's ingress on its node,
 // publish the regional URLs via /v1/vpn/regions, and let the
 // coordinator hand them out to clients when ICE fails repeatedly.
 func (r *Relay) ListenAndServe(ctx context.Context, cfg ListenConfig) error {

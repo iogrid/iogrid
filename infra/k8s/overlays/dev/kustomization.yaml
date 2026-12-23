@@ -27,6 +27,8 @@ kind: Kustomization
 #          wildcard Secret for each Certificate the base referenced
 #          (placed in the iogrid namespace so an ingress-nginx Ingress
 #           in dev can mount them without a separate gateway-system NS)
+#        - data/admin-stand-ins.yaml — dummy values for the two Secrets the
+#          admin pod cannot start without
 #
 # Bring-up:
 #   kind create cluster --name iogrid-dev
@@ -42,6 +44,7 @@ resources:
   - ../../base
   - data/postgres.yaml
   - certs/wildcard-tls.yaml
+  - data/admin-stand-ins.yaml
 
 namespace: iogrid
 
@@ -191,6 +194,15 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 1
+
+  # ...except settlement-worker, which pays out tokens and stays off.
+  - target:
+      kind: Deployment
+      name: settlement-worker
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 0
 
   # Disable HPAs — they don't make sense at replicas=1 and clutter the
   # `kubectl get` output.

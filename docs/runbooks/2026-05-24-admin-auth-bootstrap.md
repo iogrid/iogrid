@@ -58,6 +58,59 @@ debug.
 Secret) — it's a constant for any cluster behind a reverse proxy
 that terminates TLS (Traefik does).
 
+## What admin/ reads, and where it comes from (#794)
+
+`infra/k8s/base/admin` declares all of it. Values never go in the repo.
+
+| Source | Key | Env var in the pod | If missing |
+|---|---|---|---|
+| ConfigMap `admin-config` | same as the env var | `AUTH_URL`, `AUTH_TRUST_HOST`, `IOGRID_ADMIN_HOST`, `IOGRID_ADMIN_EMAILS`, `IOGRID_PROVIDERS_RPC_URL` | in git |
+| Secret `identity-svc-secrets` (`infra/k8s/sealed-secrets`) | `IOGRID_SERVICE_TOKEN` | `IOGRID_SERVICE_TOKEN` | pod does not start |
+| Secret `iogrid-smtp` (`gitops/flux/iogrid-secrets-skeleton.yaml` §2) | `host`, `port`, `username`, `password`, `from_address` | `EMAIL_SERVER_HOST`, `EMAIL_SERVER_PORT`, `EMAIL_SERVER_USER`, `EMAIL_SERVER_PASSWORD`, `EMAIL_FROM` | pod does not start |
+| Secret `admin-auth-secrets` (this script) | `AUTH_SECRET` | `AUTH_SECRET` | `MissingSecret` |
+| Secret `admin-db-secrets` (this script) | `DATABASE_URL` | `DATABASE_URL` | `MissingAdapter` |
+| Secret `admin-secrets` (optional) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | same | Google sign-in does not work |
+
+### Moving a live Deployment off hand-set values
+
+If the live Deployment has literal values for these names (`kubectl set env`),
+`kubectl apply` is rejected: one entry cannot have both `value` and `valueFrom`.
+First check that both Secrets exist and hold every key (this prints names only):
+
+```bash
+for s in identity-svc-secrets iogrid-smtp; do
+  kubectl -n iogrid get secret "$s" -o json | jq -r '.metadata.name, (.data | keys[])'
+done
+```
+
+Then replace this one Deployment, keeping the image that runs now (the manifest
+may carry a placeholder tag). Removing the literals first would roll a pod
+without them.
+
+```bash
+kubectl kustomize infra/k8s/base/admin | yq 'select(.kind == "ConfigMap")' | kubectl apply -f -
+export IMG=$(kubectl -n iogrid get deploy admin -o jsonpath='{.spec.template.spec.containers[0].image}')
+kubectl kustomize infra/k8s/base/admin \
+  | yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image = strenv(IMG)' \
+  | kubectl replace -f -
+```
+
+### Seeding an operator
+
+Signing in creates the operator's row by itself, with a random id. Seed it only
+when the id must be known in advance, for example to match the person's
+identity-svc user id, which admin/ sends to gateway-bff as `X-Iogrid-User-Id`:
+
+```bash
+ADMIN_SEED_USER_ID=<uuid> ADMIN_SEED_USER_EMAIL=<email> ./scripts/admin-seed-user.sh
+```
+
+Running it again changes nothing. It stops with an error if that email already
+has another id, or that id another email. The email must also be listed in
+`IOGRID_ADMIN_EMAILS`. `admin-auth-bootstrap.sh` runs the same seed when either
+variable is set: it checks both values before it changes anything, and seeds at
+the very end, so a conflict there exits 1 but leaves a working sign-in.
+
 ## Verification
 
 ```bash

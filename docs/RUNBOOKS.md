@@ -115,7 +115,7 @@ spl-token balance "$GRID_MINT" \
 | Key                       | Type   | Read by billing-svc as                                          |
 |---------------------------|--------|-----------------------------------------------------------------|
 | `keypair_json`            | file   | `SOLANA_HOT_WALLET_KEYPAIR_PATH=/var/run/solana/keypair.json`   |
-| `grid_token_mint_address` | string | env `GRID_TOKEN_MINT_ADDRESS`                                   |
+| `GRID_TOKEN_MINT_ADDRESS` | string | env `GRID_TOKEN_MINT_ADDRESS`                                   |
 
 ```bash
 # Confirm the Secret doesn't already exist (delete & recreate if so).
@@ -124,7 +124,7 @@ kubectl -n iogrid get secret iogrid-solana-payout 2>/dev/null \
 
 kubectl -n iogrid create secret generic iogrid-solana-payout \
   --from-file=keypair_json=/tmp/iogrid-payout.json \
-  --from-literal=grid_token_mint_address="$GRID_MINT"
+  --from-literal=GRID_TOKEN_MINT_ADDRESS="$GRID_MINT"
 
 # Wipe the local keypair file.
 shred -u /tmp/iogrid-payout.json
@@ -132,14 +132,30 @@ shred -u /tmp/iogrid-payout.json
 # Verify both keys are present.
 kubectl -n iogrid get secret iogrid-solana-payout \
   -o jsonpath='{.data}' | jq 'keys'
-# expect: ["grid_token_mint_address", "keypair_json"]
+# expect: ["GRID_TOKEN_MINT_ADDRESS", "keypair_json"]
 ```
 
-**Step 6 — roll billing-svc + verify the logs.**
+**Step 6 — move billing-svc and settlement-worker to the new mint and chain.**
+
+This procedure mints on **public devnet**, while `SOLANA_RPC_URL` in `billing-svc-config` points at the in-cluster test validator. Both processes must change together. Stop the worker first: it reads its settings only at start, so a running one would keep the old keypair and mint. (If it does keep running, it skips every tick with an alert once billing-svc has moved, #820.) If it was already at 0 replicas, leave it there at the end.
 
 ```bash
+# Stop settlement-worker as in "Stopping settlement-worker" of
+# docs/runbooks/2026-05-24-solana-local-validator.md. Go on only when no payout
+# is open: the new chain could not tell the worker what became of it.
+
+# The endpoint must be ONE node, or keep one client on one node: see 1.5, step 3.
+# Set SOLANA_RPC_URL to https://api.devnet.solana.com in
+# infra/k8s/base/billing-svc/configmap.yaml, then apply it and read it back.
+kubectl kustomize infra/k8s/base/billing-svc | yq 'select(.kind == "ConfigMap")' | kubectl apply -f -
+kubectl -n iogrid get cm billing-svc-config -o jsonpath='{.data.SOLANA_RPC_URL}{"\n"}'
+
+# Neither Deployment may carry its own SOLANA_RPC_URL or mint: steps 3 to 5 of
+# docs/runbooks/2026-05-24-solana-local-validator.md.
+
 kubectl -n iogrid rollout restart deploy/billing-svc
 kubectl -n iogrid rollout status  deploy/billing-svc --timeout=2m
+kubectl -n iogrid scale deploy/settlement-worker --replicas=1   # only after billing-svc is ready
 kubectl -n iogrid logs deploy/billing-svc --since=2m | grep -iE 'solana|cron'
 ```
 
@@ -198,7 +214,7 @@ When the iogrid Foundation is ready for the TGE:
 
 1. Create the production mint under Token-2022 with the **Squads multisig** as both mint and freeze authority (NOT a single-sig keypair).
 2. Set `SQUADS_MULTISIG_PUBKEY` in `billing-svc-secrets` — the Go layer detects this and routes every write through the Squads vault (see `internal/solana/multisig.go`).
-3. Replace `SOLANA_RPC_URL` in `billing-svc-config` from `https://api.devnet.solana.com` to a paid mainnet RPC (Helius / Triton / your own).
+3. Replace `SOLANA_RPC_URL` in `billing-svc-config` (the test-network endpoint) with a paid mainnet RPC (Helius / Triton / your own), apply and check it, and restart both as in Step 6 above: stop the worker, check that no payout is open, restart `billing-svc`, then start the worker. **The endpoint must be a single node or keep a client on one node (sticky sessions).** The worker proves that a payout did not land with several calls. If a balancer spreads them over nodes and one of them misses a block, a payout that landed can look expired and be paid again. Ask the provider before you switch.
 4. Set `BURN_VIA_INCINERATOR=false` so the daily burn uses a real `BurnChecked` instruction (cheaper, on-chain accounting is exact).
 5. Audit the mint authority + freeze authority addresses match the multisig's vault PDA before anyone sends real funds.
 
@@ -602,7 +618,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | gateway-bff base URL (browser bundle) | `NEXT_PUBLIC_GATEWAY_URL` | Browser-side `ApiClient` + the `/provide/audit` SSE feed only | Next.js requires the `NEXT_PUBLIC_` prefix to expose any env var to the browser bundle. This is the **only** legal browser-visible spelling — it is the browser-bundle mirror of `IOGRID_GATEWAY_BFF_URL`. Leave it unset in production so all `/api/v1/*` traffic stays same-origin (the BFF proxy bridges to gateway-bff). |
 | Shared inter-service bearer token | `IOGRID_SERVICE_TOKEN` | Next.js Route Handlers, gateway-bff auth middleware, identity-svc auth middleware, antiabuse-svc transparency-report; providers-svc, workloads-svc, vpn-svc (refuse other services without it), build-gateway, proxy-gateway (send it) | Sealed-Secret material; same value mounted in every pod that calls another iogrid service with the `Authorization: Bearer <tok>` + `X-Iogrid-User-Id` shim. |
 | identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | Next.js Route Handlers that need workspace ops | Falls back to `IOGRID_GATEWAY_BFF_URL` when unset (because gateway-bff proxies identity RPCs in Phase 0). |
-| providers-svc base URL (server-side dial) | `IOGRID_PROVIDERS_RPC_URL` | `/api/v1/admin/providers/list` only | Optional override; defaults to `IOGRID_GATEWAY_BFF_URL`. |
+| providers-svc base URL (server-side dial) | `IOGRID_PROVIDERS_RPC_URL` | `/api/v1/admin/providers/list` only | Set in `admin-config`. The code falls back to `IOGRID_GATEWAY_BFF_URL`, but gateway-bff does not serve this RPC. |
 | Documentation site base URL | `IOGRID_DOCS_BASE_URL` | `telemetry-svc` (alert `runbook_url` annotations), `gateway-bff` (customer onboarding JSON response), every future operator-facing docs link | Default: `https://docs.iogrid.org`. Private Sovereigns set this to their mirrored docs site (e.g. `https://docs.mygrid.example`) so alert payloads + onboarding responses do not leak the public URL. Read via `coordinator/shared/config.RunbookURL(slug)` / `config.DocsURL(...)` — **never** with hand-rolled `fmt.Sprintf("https://docs.iogrid.org/…", …)`. Refs #418. **Caveat:** alert `runbook_url` values are baked into the committed `infra/k8s/base/telemetry-svc/prometheusrules.yaml` at chart-build time, NOT read by the live pod, so a private Sovereign must re-run the generator with the env var set: `cd coordinator/services/telemetry-svc && IOGRID_DOCS_BASE_URL=https://docs.mygrid.example go run -tags=genrules ./scripts/gen-prometheus-rules.go > ../../../infra/k8s/base/telemetry-svc/prometheusrules.yaml`. |
 
 ### Retired spellings (removed in #416)

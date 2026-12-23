@@ -29,7 +29,7 @@ infra/k8s/
 ├── overlays/
 │   ├── dev/              # kind / local-dev — ZERO operator prereqs
 │   ├── staging/          # *.staging.iogrid.org — LE staging, lower replicas
-│   └── prod/             # *.iogrid.org — full HPA, PDB, LE prod
+│   └── prod/             # *.iogrid.org — one replica each, LE prod
 ├── flux/                 # Flux GitRepository + Kustomization wiring
 ├── cert-manager/         # Out-of-band ClusterIssuer Helm-managed install
 ├── certificates/         # Out-of-band Certificate templates
@@ -87,7 +87,9 @@ Use `overlays/dev/` to side-step every operator dependency.
 5. Adds static self-signed `*.iogrid.local` wildcard TLS Secrets in the
    `iogrid` namespace for each Certificate the base referenced
    (`overlays/dev/certs/wildcard-tls.yaml`) — covers app/api/build/proxy
-6. Collapses every Deployment to `replicas: 1` and forces every HPA to
+6. Adds dummy `identity-svc-secrets` and `iogrid-smtp` Secrets
+   (`overlays/dev/data/admin-stand-ins.yaml`), without which the admin pod does not start
+7. Collapses every Deployment to `replicas: 1` and forces every HPA to
    `min=max=1` (kind clusters have no spare capacity)
 
 The static keypair + Postgres passwords in the dev overlay are checked
@@ -150,6 +152,88 @@ at `s3://iogrid-backups/cnpg/iogrid-pg` on `minio.iogrid.svc.cluster.local:9000`
 (creds in the `iogrid-pg-backup-s3` SealedSecret). A logical `pg_dump` CronJob
 (`base/data/pg-dump-backup.yaml`) runs as a belt-and-braces stop-gap (#642).
 
+## No public UDP, no node ports
+
+Node ports are forbidden, including the ones Kubernetes allocates by itself. It
+does that for every LoadBalancer Service by default, so there is none here, and
+`scripts/check-no-nodeports.sh` keeps it that way in CI.
+
+STUN (`vpn-svc-stun`, UDP 3478) and WireGuard (`vpn-gateway-wireguard`, UDP
+51820) are ClusterIP Services and **not reachable from outside the cluster**.
+Nothing needs them to be: `stun.iogrid.org` and `vpn.iogrid.org` have no DNS
+record, daemons and `iogrid vpn doctor` fall back to public STUN servers, and
+phones connect directly to provider hosts.
+The one thing that does not work without them is a config from
+`/api/v1/vpn/config-for-platform`: it names `vpn.iogrid.org:51820`.
+
+To add them later without a node port:
+
+- Publish the port as a `hostPort` of the pod, so that the client's source
+  address arrives unchanged (it is what STUN answers with). Only one pod per node
+  can hold the port, so use `strategy: Recreate`, one replica and an HPA maximum
+  of 1. Every roll then interrupts the service.
+- Pod Security `restricted` and `baseline` reject every hostPort. Move the
+  workload to a namespace of its own; do not lower the level of `iogrid`.
+- Create the DNS record last, once the port answers from outside. The fallback
+  of the daemon only starts when the name does not resolve.
+
+### Moving the live cluster over
+
+A merge or the image reroll does not change the live Services. Changing the type
+releases their node ports and `healthCheckNodePort`:
+
+```bash
+kubectl -n iogrid patch svc vpn-svc-stun -p '{"spec":{"type":"ClusterIP"}}'
+# A ClusterIP Service may not carry this LoadBalancer annotation.
+kubectl -n iogrid patch svc vpn-gateway-wireguard -p '{"spec":{"type":"ClusterIP"},
+  "metadata":{"annotations":{"service.beta.kubernetes.io/load-balancer-source-ranges":null}}}'
+```
+
+cert-manager creates the Service for an HTTP-01 challenge as a NodePort unless
+the issuer's solver says `serviceType: ClusterIP`. All solvers here do, but the
+live issuers must be updated too. `letsencrypt-prod` is normally managed by the
+OpenOva repo (see the header of `cert-manager/cluster-issuer-letsencrypt.yaml`),
+so change it there; the second command shows what it says now:
+
+```bash
+kubectl apply -f infra/k8s/base/certs/cluster-issuers.yaml
+kubectl get clusterissuer -o json | jq -r '.items[] | .metadata.name as $n
+  | .spec.acme.solvers[]?.http01 // empty | to_entries[] | "\($n) \(.key) \(.value.serviceType)"'
+
+# A pending challenge keeps the Service it already has. Delete the challenge;
+# cert-manager creates it again from the updated issuer.
+kubectl get challenges -A
+kubectl -n <namespace> delete challenge <name>
+```
+
+Then check that no node port is left. In `iogrid` this must print nothing:
+
+```bash
+kubectl get svc -A -o json | jq -r '.items[]
+  | select(.spec.healthCheckNodePort or any(.spec.ports[]?; .nodePort))
+  | "\(.metadata.namespace)/\(.metadata.name)"'
+```
+
+The k3s Traefik Service in `kube-system` is a LoadBalancer with
+`externalTrafficPolicy: Local` (`traefik/README.md`), so it has node ports too. It
+is shared with other products and is not managed from this repo.
+
+## Prod sizing
+
+Prod is one node with 6 CPUs and 12 GB, shared with other products, so
+`overlays/prod` runs one replica of every service and caps every HPA at 1. The
+image reroll does not apply this either:
+
+```bash
+# web first: with one replica it must start the new pod before stopping the old.
+kubectl -n iogrid patch deploy web -p \
+  '{"spec":{"strategy":{"rollingUpdate":{"maxSurge":1,"maxUnavailable":0}}}}'
+kubectl kustomize infra/k8s/overlays/prod \
+  | yq 'select(.kind == "HorizontalPodAutoscaler" or .kind == "PodDisruptionBudget")' \
+  | kubectl apply -f -
+kubectl -n iogrid scale deploy/releases --replicas=1   # the only one without an HPA
+```
+
 ## Network policies
 
 Default-deny NetworkPolicies were **removed** — they are not applied in the
@@ -163,9 +247,13 @@ NATS / DNS / Traefik / monitoring / billing-svc.
 `.github/workflows/k8s-validate.yml` runs on every PR that touches
 `infra/**`:
 
+- `scripts/check-no-nodeports.sh`: no node ports or LoadBalancer Services in any
+  manifest, and `serviceType: ClusterIP` on every HTTP-01 solver
 - `kustomize build` for `base`, `overlays/staging`, `overlays/prod`,
   and `overlays/dev`
-- `kubeval --strict --ignore-missing-schemas` against each rendered
-  manifest
-- `kubectl apply --dry-run=client` then `--dry-run=server` against a
-  kind cluster pre-loaded with every relevant CRD set
+- `kubeval --strict` against each rendered manifest. A schema that cannot be
+  fetched fails the step; kinds without a published schema are listed in
+  `KUBEVAL_FLAGS`
+- `kubectl apply --dry-run=client`, then for staging and prod
+  `scripts/server-dry-run.sh`, against a kind cluster pre-loaded with every
+  relevant CRD set

@@ -1,18 +1,51 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# Production overlay — `*.iogrid.org`, full HPA range, LE prod issuer.
+# Production overlay — `*.iogrid.org`, one replica per service, LE prod issuer.
 resources:
   - ../../base
 namespace: iogrid
 commonAnnotations:
   iogrid.org/environment: prod
+
+# Prod is ONE node with 6 CPUs and 12 GB, shared with other products. A second
+# replica there is no redundancy, only memory, so every service runs one and no
+# autoscaler may add more. The rest already have 1 in base; telemetry-svc,
+# updates and settlement-worker are off (0) and stay off.
+# Raise these, and the HPA maximum below, when there is a second node.
+replicas:
+  - name: gateway-bff
+    count: 1
+  - name: releases
+    count: 1
+  - name: web
+    count: 1
 patches:
-  # Production gets PodDisruptionBudgets via overlay (kept out of base because
-  # PDBs interfere with small staging environments).
+  # The HPAs would scale up without real load: their memory target is a
+  # percentage of requests as small as 64Mi, and flapping metrics have inflated
+  # web before (#682).
   - target:
-      kind: Deployment
-      labelSelector: app.kubernetes.io/component=gateway
+      kind: HorizontalPodAutoscaler
     patch: |-
       - op: replace
-        path: /spec/replicas
-        value: 4
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 1
+  # web rolls with maxUnavailable: 1 in base, which is only safe with two
+  # replicas (see base/web). With one, start the new pod before stopping the old.
+  - target:
+      kind: Deployment
+      name: web
+    patch: |-
+      - op: replace
+        path: /spec/strategy/rollingUpdate/maxUnavailable
+        value: 0
+  # minAvailable: 1 with one replica would block every node drain.
+  - target:
+      kind: PodDisruptionBudget
+      name: web
+    patch: |-
+      - op: replace
+        path: /spec/minAvailable
+        value: 0

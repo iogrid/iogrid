@@ -43,11 +43,9 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
-    # STUN — open to the world on UDP :3478. Provider daemons and
-    # customer SDKs use this for srflx candidate discovery (RFC 5389).
-    # Source IP comes through the LoadBalancer so anyone on the Internet
-    # can send a BINDING REQUEST; the server only echoes the XOR-MAPPED-
-    # ADDRESS back, no state mutation possible.
+    # STUN on UDP :3478 (RFC 5389), from any source. Nothing exposes the port
+    # outside the cluster today (infra/k8s/README.md). The server only echoes
+    # the XOR-MAPPED-ADDRESS back, no state mutation possible.
     - from: []
       ports:
         - protocol: UDP

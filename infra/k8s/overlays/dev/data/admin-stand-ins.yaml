@@ -1,0 +1,32 @@
+# Dummy stand-ins for the Secrets the admin Deployment requires (#794). In prod
+# identity-svc-secrets comes from a SealedSecret only the prod controller can
+# open, and iogrid-smtp is created by hand. With these the pod starts; sending
+# a sign-in mail fails until you point iogrid-smtp at a real SMTP server.
+#
+# Checked in to git: never use these values outside a kind / local-dev cluster.
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: identity-svc-secrets
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/part-of: iogrid
+type: Opaque
+stringData:
+  IOGRID_SERVICE_TOKEN: dev-service-token
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: iogrid-smtp
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/part-of: iogrid
+type: Opaque
+stringData:
+  host: smtp.invalid
+  port: "1025"
+  username: dev
+  password: dev
+  from_address: noreply@iogrid.local
