@@ -67,6 +67,14 @@ ensure_user_with_password() {
     >/dev/null
 }
 
+# Optional operator seed. Check its inputs before anything is changed.
+SEED="$(dirname "$0")/admin-seed-user.sh"
+if [ -n "${ADMIN_SEED_USER_ID:-}${ADMIN_SEED_USER_EMAIL:-}" ]; then
+  "$SEED" --check
+else
+  SEED=""
+fi
+
 echo "→ admin-auth-secrets (NextAuth signer)"
 ensure_secret_with_random admin-auth-secrets AUTH_SECRET \
   'openssl rand -base64 32'
@@ -116,10 +124,6 @@ GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO admin_user;
 SQL
 echo "  ✓ NextAuth tables present"
 
-if [ -n "${ADMIN_SEED_USER_ID:-}${ADMIN_SEED_USER_EMAIL:-}" ]; then
-  "$(dirname "$0")/admin-seed-user.sh"
-fi
-
 echo "→ admin-db-secrets (DATABASE_URL for DrizzleAdapter)"
 URL="postgres://admin_user:$PASS@iogrid-pg-rw.iogrid.svc.cluster.local:5432/admin?sslmode=require"
 kubectl -n "$NS" create secret generic admin-db-secrets \
@@ -164,3 +168,11 @@ for i in 1 2 3; do
 done
 echo
 echo "✓ admin NextAuth bootstrap complete. Sign-in flow ready."
+
+# Last on purpose. The seed exits 1 when the email or the id is already taken.
+# The password was rotated above, so stopping any earlier would leave the Secret
+# or the running pods with the old one and break sign-in.
+if [ -n "$SEED" ]; then
+  echo "→ Seeding the operator"
+  "$SEED"
+fi

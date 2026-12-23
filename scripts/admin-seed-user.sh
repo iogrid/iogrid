@@ -3,6 +3,8 @@
 #
 #   ADMIN_SEED_USER_ID=<uuid> ADMIN_SEED_USER_EMAIL=<email> scripts/admin-seed-user.sh
 #
+# With --check it only validates the two values and touches nothing.
+#
 # Replaces the one-off SQL INSERT behind the operator view (#794). Signing in
 # already creates the row with a random id; seed only to fix the id in advance.
 # Safe to re-run. Never changes an existing row: if the email or the id is
@@ -22,6 +24,11 @@ if [[ ! "$id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
   echo "::error::ADMIN_SEED_USER_ID is not a UUID (gateway-bff rejects any other id)" >&2
   exit 1
 fi
+if [[ ! "$email" =~ ^[^@[:space:]]+@[^@[:space:]]+$ ]]; then
+  echo "::error::ADMIN_SEED_USER_EMAIL is not an email address" >&2
+  exit 1
+fi
+if [[ "${1:-}" == "--check" ]]; then exit 0; fi
 
 found="$(kubectl -n "$NS" exec -i "$PG_POD" -c postgres -- \
   psql -U postgres -d admin -qtA -v ON_ERROR_STOP=1 -v id="$id" -v email="$email" <<'SQL'

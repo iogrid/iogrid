@@ -107,8 +107,9 @@ ADMIN_SEED_USER_ID=<uuid> ADMIN_SEED_USER_EMAIL=<email> ./scripts/admin-seed-use
 
 Running it again changes nothing. It stops with an error if that email already
 has another id, or that id another email. The email must also be listed in
-`IOGRID_ADMIN_EMAILS`. `admin-auth-bootstrap.sh` runs the same seed when both
-variables are set.
+`IOGRID_ADMIN_EMAILS`. `admin-auth-bootstrap.sh` runs the same seed when either
+variable is set: it checks both values before it changes anything, and seeds at
+the very end, so a conflict there exits 1 but leaves a working sign-in.
 
 ## Verification
 
