@@ -1236,7 +1236,6 @@ dependencies = [
  "iogrid-workload-gpu",
  "iogrid-workload-ios",
  "parking_lot",
- "rand 0.8.6",
  "rcgen",
  "reqwest",
  "rustls",
@@ -1253,6 +1252,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "uuid",
+ "windows-service",
 ]
 
 [[package]]
@@ -1271,7 +1271,6 @@ version = "0.1.3"
 dependencies = [
  "anyhow",
  "serde",
- "sha2",
  "thiserror",
  "tracing",
 ]
@@ -1421,13 +1420,16 @@ dependencies = [
 name = "iogrid-workload-ios"
 version = "0.1.3"
 dependencies = [
- "anyhow",
- "async-trait",
+ "axum",
+ "bytes",
+ "http-body",
  "iogrid-platform-mac",
+ "nix",
  "reqwest",
  "serde",
  "serde_json",
- "thiserror",
+ "sha2",
+ "tempfile",
  "tokio",
  "tracing",
  "uuid",
@@ -3162,6 +3164,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "widestring"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3284,6 +3292,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

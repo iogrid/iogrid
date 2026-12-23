@@ -67,7 +67,7 @@ cd "$REPO_ROOT"
 SERVICES=(
   gateway-bff billing-svc identity-svc providers-svc vpn-svc
   workloads-svc vpn-gateway telemetry-svc proxy-gateway build-gateway antiabuse-svc
-  admin releases settlement-worker
+  admin settlement-worker
 )
 
 # Image-source aliases (#818): a Deployment that runs ANOTHER service's image

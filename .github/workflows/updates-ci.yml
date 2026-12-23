@@ -1,21 +1,18 @@
 name: updates-ci
 
-# Build + push the `updates.iogrid.org` manifestd image and keep the
-# ConfigMap manifest.json up-to-date when a new v* tag is pushed.
+# Build + push the `updates.iogrid.org` manifestd image. Nothing writes the
+# manifest that it serves: installer/auto-update/README.md says what is missing.
 #
 # Jobs:
 #   build    — compile + smoke-test manifestd (all PRs + main pushes)
 #   docker   — build + push ghcr.io/iogrid/updates-server (main only)
 #   deploy   — rewrite deployment.yaml digest + restartedAt (main only)
-#   manifest — regenerate configmap.yaml from GH Release assets (v* tags)
 #
 # Refs #485.
 
 on:
   push:
     branches: [main]
-    tags:
-      - "v*"
     paths:
       - "installer/auto-update/server/**"
       - "infra/k8s/base/updates/**"
@@ -169,163 +166,3 @@ jobs:
             git fetch origin main && git rebase origin/main
             ATTEMPT=$((ATTEMPT + 1))
           done
-
-  manifest-publish:
-    name: manifest · update configmap.yaml from GH Release
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout main
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Wait for release assets to be available
-        env:
-          TAG: ${{ github.ref_name }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          echo "Waiting for GH Release ${TAG} to exist..."
-          for i in $(seq 1 20); do
-            if gh release view "${TAG}" --json tagName -q .tagName 2>/dev/null; then
-              echo "Release ${TAG} found."
-              break
-            fi
-            echo "  attempt ${i}/20 — not yet. sleeping 15s..."
-            sleep 15
-          done
-
-      - name: Compute SHA256 + sizes for daemon binaries
-        id: artifacts
-        env:
-          TAG: ${{ github.ref_name }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          VERSION="${TAG#v}"   # strip leading 'v'
-          TMPDIR="$(mktemp -d)"
-
-          # Target → GH asset name mapping (matches daemon-ci.yml artifact names).
-          declare -A TARGETS=(
-            ["aarch64-apple-darwin"]="iogridd-${VERSION}-aarch64-apple-darwin"
-            ["x86_64-apple-darwin"]="iogridd-${VERSION}-x86_64-apple-darwin"
-            ["x86_64-unknown-linux-gnu"]="iogridd-${VERSION}-x86_64-unknown-linux-gnu"
-            ["aarch64-unknown-linux-gnu"]="iogridd-${VERSION}-aarch64-unknown-linux-gnu"
-            ["x86_64-pc-windows-msvc"]="iogridd-${VERSION}-x86_64-pc-windows-msvc.exe"
-          )
-
-          ARTIFACTS_JSON="["
-          FIRST=1
-          for TARGET in "${!TARGETS[@]}"; do
-            ASSET="${TARGETS[$TARGET]}"
-            DEST="${TMPDIR}/${ASSET}"
-            URL="https://github.com/iogrid/iogrid/releases/download/${TAG}/${ASSET}"
-
-            if ! gh release download "${TAG}" --pattern "${ASSET}" --dir "${TMPDIR}" 2>/dev/null; then
-              echo "WARNING: asset ${ASSET} not found in release ${TAG}, skipping"
-              continue
-            fi
-
-            SHA256="$(sha256sum "${DEST}" | awk '{print $1}')"
-            SIZE="$(stat -c%s "${DEST}")"
-
-            [ $FIRST -eq 0 ] && ARTIFACTS_JSON="${ARTIFACTS_JSON},"
-            ARTIFACTS_JSON="${ARTIFACTS_JSON}
-              {
-                \"target\": \"${TARGET}\",
-                \"url\": \"${URL}\",
-                \"sha256\": \"${SHA256}\",
-                \"size_bytes\": ${SIZE}
-              }"
-            FIRST=0
-          done
-          ARTIFACTS_JSON="${ARTIFACTS_JSON}
-            ]"
-
-          # Write a JSON snippet for use in the next step.
-          cat > "${TMPDIR}/artifacts.json" <<EOF
-          ${ARTIFACTS_JSON}
-          EOF
-          echo "version=${VERSION}" | tee -a "$GITHUB_OUTPUT"
-          echo "artifactsFile=${TMPDIR}/artifacts.json" | tee -a "$GITHUB_OUTPUT"
-
-      - name: Generate updated configmap.yaml
-        env:
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ steps.artifacts.outputs.version }}
-          ARTIFACTS_FILE: ${{ steps.artifacts.outputs.artifactsFile }}
-        run: |
-          set -euo pipefail
-          ISSUED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          ARTIFACTS="$(cat "${ARTIFACTS_FILE}")"
-
-          python3 - <<PYEOF
-          import json, sys, textwrap
-
-          with open("${ARTIFACTS_FILE}") as f:
-              artifacts = json.load(f)
-
-          manifest = {
-              "version": 1,
-              "channel": "stable",
-              "issued_at": "${ISSUED_AT}",
-              "releases": [
-                  {
-                      "version": "${VERSION}",
-                      "min_supported_from": "0.0.1",
-                      "release_notes_url": f"https://iogrid.org/releases/${VERSION}",
-                      "artifacts": artifacts,
-                  }
-              ],
-          }
-
-          manifest_json = json.dumps(manifest, indent=2)
-          # Indent each line of manifest.json to fit inside the ConfigMap data: | block.
-          indented = "\n".join("    " + l for l in manifest_json.splitlines())
-
-          configmap = f"""---
-          # AUTO-GENERATED by updates-ci.yml manifest-publish job on tag ${TAG}.
-          # Do not edit manually — the next tag push will overwrite this file.
-          # Refs #485.
-          apiVersion: v1
-          kind: ConfigMap
-          metadata:
-            name: updates-manifest
-            namespace: iogrid
-            labels:
-              app.kubernetes.io/name: updates
-              app.kubernetes.io/part-of: iogrid
-              app.kubernetes.io/component: updates
-          data:
-            manifest.json: |
-          {indented}
-          """
-          with open("infra/k8s/base/updates/configmap.yaml", "w") as f:
-              f.write(textwrap.dedent(configmap))
-          print("configmap.yaml written.")
-          PYEOF
-
-      - name: Commit + push updated configmap.yaml
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add infra/k8s/base/updates/configmap.yaml
-          git diff --cached --quiet && echo "no changes, skip commit" && exit 0
-
-          MAX=5; ATTEMPT=0
-          while [ $ATTEMPT -lt $MAX ]; do
-            git commit -m "ci(updates): publish manifest for ${TAG} [skip ci]"
-            git push origin main && break
-            git fetch origin main && git rebase origin/main
-            ATTEMPT=$((ATTEMPT + 1))
-          done
-          echo "configmap.yaml pushed to main — Flux will reconcile within ~1 min."

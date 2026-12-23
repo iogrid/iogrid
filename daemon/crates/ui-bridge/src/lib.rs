@@ -11,8 +11,8 @@
 //!
 //! Binds to `127.0.0.1:7777` by default (loopback only). The pairing
 //! endpoint enforces a one-shot token; every subsequent call to a
-//! protected route (`/state`, `/config`, `/earnings`, `/audit/*`,
-//! `/updates/check`) requires `Authorization: Bearer <token>` where
+//! protected route (`/state`, `/config`, `/earnings`, `/audit/*`)
+//! requires `Authorization: Bearer <token>` where
 //! `<token>` is the pairing-derived bearer the supervisor generates +
 //! persists at pair time. Pre-pair the layer is pass-through (the
 //! daemon has no identity to bind requests to yet). `/healthz` and
@@ -24,7 +24,6 @@
 #![deny(missing_docs)]
 
 use std::convert::Infallible;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -83,8 +82,15 @@ pub struct DaemonStateView {
     pub pause_reason: Option<String>,
     /// Daemon version (`CARGO_PKG_VERSION`).
     pub version: String,
+    /// The identity this process runs with; empty while it is not paired.
+    #[serde(default)]
+    pub provider_id: String,
     /// Coordinator URL the daemon is paired with.
     pub coordinator_url: String,
+    /// Whether this Mac builds iOS apps now, and if not, why. Empty where that
+    /// is no question.
+    #[serde(default)]
+    pub ios_builds: String,
     /// Number of workloads currently running.
     pub active_workloads: u32,
     /// Earnings today (micro-USD, integer to avoid float drift).
@@ -153,7 +159,7 @@ pub struct PairResponse {
     /// or on legacy daemons that didn't generate one. Web stores this
     /// locally + sends it as `Authorization: Bearer <token>` on every
     /// subsequent loopback call (`/state`, `/config`, `/earnings`,
-    /// `/audit/*`, `/updates/check`). See the BridgeState doc block
+    /// `/audit/*`). See the BridgeState doc block
     /// for the enforcement contract.
     ///
     /// `serde` skips the field if empty so existing web clients that
@@ -181,13 +187,9 @@ pub struct BridgeState {
     /// Pairing handler — the supervisor wires this in. When `None`, POST
     /// /pair returns 503 (daemon not ready for pairing).
     pub pair_handler: Option<Arc<dyn PairHandler>>,
-    /// Update-check handler. Triggered by `POST /updates/check` from a
-    /// future Windows tray UI (parallel to the macOS statusbar IPC in
-    /// PR #402). When `None`, the route returns 503. iogrid#399.
-    pub update_handler: Option<Arc<dyn UpdateHandler>>,
     /// Pairing-derived bearer token (#438). When `Some(token)`, every
-    /// protected route (`/state`, `/config`, `/earnings`, `/audit/*`,
-    /// `/updates/check`) requires `Authorization: Bearer <token>` and
+    /// protected route (`/state`, `/config`, `/earnings`, `/audit/*`)
+    /// requires `Authorization: Bearer <token>` and
     /// returns 401 otherwise. When `None`, requests pass through
     /// unauthenticated — the pre-pair state, while the daemon has no
     /// identity to bind requests to.
@@ -214,7 +216,6 @@ impl Default for BridgeState {
             scheduler: None,
             filter: None,
             pair_handler: None,
-            update_handler: None,
             bearer_token: Arc::new(Mutex::new(None)),
         }
     }
@@ -252,12 +253,6 @@ impl BridgeState {
     /// Wire in the pair handler.
     pub fn with_pair_handler(mut self, h: Arc<dyn PairHandler>) -> Self {
         self.pair_handler = Some(h);
-        self
-    }
-    /// Wire in the update handler (Windows-only Squirrel `Update.exe`
-    /// driver in PR #399, macOS Sparkle driver in PR #402).
-    pub fn with_update_handler(mut self, h: Arc<dyn UpdateHandler>) -> Self {
-        self.update_handler = Some(h);
         self
     }
     /// Replace the earnings ledger.
@@ -301,36 +296,6 @@ impl BridgeState {
 pub trait PairHandler: Send + Sync {
     /// Perform the pair RPC + persist the returned identity bundle.
     async fn pair(&self, req: PairRequest) -> Result<PairResponse, String>;
-}
-
-/// Result returned by [`UpdateHandler::check_for_updates`] back to the
-/// HTTP client. Carried verbatim to the future tray-UI / statusbar
-/// front-ends so they can surface a toast — the daemon doesn't pretend
-/// to interpret the result (Update.exe / Sparkle is the source of
-/// truth).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpdateCheckOutcome {
-    /// Free-form short status — one of `"spawned"`, `"missing"`,
-    /// `"spawn_failed"`, `"unsupported"`. Tray UIs render this as a
-    /// pill; the human-readable detail is in `message`.
-    pub status: String,
-    /// Free-form detail for the operator (Update.exe path,
-    /// RELEASES URL, error string, …).
-    pub message: String,
-}
-
-/// Update-check handler trait — the supervisor implements this on
-/// Windows + macOS to drive the platform-native auto-update runtime
-/// (Squirrel `Update.exe` on Windows per iogrid#399, Sparkle on macOS
-/// per PR #402). The HTTP `POST /updates/check` route in this crate
-/// just forwards to it.
-#[async_trait::async_trait]
-pub trait UpdateHandler: Send + Sync {
-    /// Trigger a check-for-updates pass. Implementations MUST return
-    /// quickly (spawn-and-forget) — the underlying updaters terminate
-    /// the parent process on a successful swap, so blocking on the
-    /// child would never return.
-    async fn check_for_updates(&self) -> UpdateCheckOutcome;
 }
 
 /// Bearer-auth middleware (#438). Pulls the current token snapshot
@@ -398,7 +363,6 @@ pub fn router(state: BridgeState) -> Router {
         .route("/audit/filters", get(get_audit_filters))
         .route("/config", post(post_config))
         .route("/earnings", get(get_earnings))
-        .route("/updates/check", post(post_updates_check))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             require_bearer,
@@ -416,10 +380,9 @@ pub fn router(state: BridgeState) -> Router {
         .with_state(state)
 }
 
-/// Bind + serve on `addr`. Loops until the task is dropped.
-pub async fn serve(addr: SocketAddr, state: BridgeState) -> std::io::Result<()> {
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!(%addr, "ui bridge listening");
+/// Serve on `listener`. Loops until the task is dropped.
+pub async fn serve(listener: tokio::net::TcpListener, state: BridgeState) -> std::io::Result<()> {
+    tracing::info!(addr = ?listener.local_addr()?, "ui bridge listening");
     axum::serve(listener, router(state))
         .await
         .map_err(std::io::Error::other)
@@ -545,25 +508,6 @@ async fn post_pair(
                 }),
             ),
         },
-    }
-}
-
-async fn post_updates_check(
-    State(state): State<BridgeState>,
-) -> (StatusCode, Json<UpdateCheckOutcome>) {
-    match &state.update_handler {
-        None => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(UpdateCheckOutcome {
-                status: "unsupported".into(),
-                message: "auto-update handler not wired on this platform".into(),
-            }),
-        ),
-        Some(h) => {
-            let outcome = h.check_for_updates().await;
-            state.publish_audit(AuditEvent::now("update.check", outcome.message.clone()));
-            (StatusCode::ACCEPTED, Json(outcome))
-        }
     }
 }
 
@@ -695,33 +639,6 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    }
-
-    #[tokio::test]
-    async fn updates_check_returns_503_when_not_wired() {
-        let s = BridgeState::default();
-        let (status, Json(body)) = post_updates_check(State(s)).await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body.status, "unsupported");
-    }
-
-    #[tokio::test]
-    async fn updates_check_dispatches_to_handler_when_wired() {
-        struct StubHandler;
-        #[async_trait::async_trait]
-        impl UpdateHandler for StubHandler {
-            async fn check_for_updates(&self) -> UpdateCheckOutcome {
-                UpdateCheckOutcome {
-                    status: "spawned".into(),
-                    message: "Update.exe at C:\\Program Files\\iogrid\\Update.exe".into(),
-                }
-            }
-        }
-        let s = BridgeState::default().with_update_handler(Arc::new(StubHandler));
-        let (status, Json(body)) = post_updates_check(State(s)).await;
-        assert_eq!(status, StatusCode::ACCEPTED);
-        assert_eq!(body.status, "spawned");
-        assert!(body.message.contains("Update.exe"));
     }
 
     // -------- bearer-auth middleware (#438) ---------------------------

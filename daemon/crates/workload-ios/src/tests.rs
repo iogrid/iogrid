@@ -1,0 +1,1035 @@
+//! Whole builds against a stand-in for `tart` (`stand-in/mac`) and one for the
+//! service. What only a real Mac can show is listed in `daemon/README.md`.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::io;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Path as UrlPath, RawQuery, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use super::build_poller::{spawn_build_poller, BuildPollerConfig};
+use super::*;
+
+const IMAGE: &str = "ghcr.io/example/macos-xcode:26.5";
+const ONE: &str = "11111111-1111-4111-8111-111111111111";
+const TWO: &str = "22222222-2222-4222-8222-222222222222";
+const THREE: &str = "33333333-3333-4333-8333-333333333333";
+
+// ---- the Mac ----
+
+struct Mac(tempfile::TempDir);
+
+impl Mac {
+    fn new() -> Self {
+        let mac = Self(tempfile::tempdir().unwrap());
+        let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("stand-in/mac");
+        for name in ["tart", "softnet", "sudo", "ifconfig", "df", "launchctl"] {
+            symlink(&program, mac.path(name)).unwrap();
+        }
+        std::fs::create_dir_all(mac.path("vms")).unwrap();
+        std::fs::create_dir_all(mac.path("state")).unwrap();
+        mac.write("images", &format!("{IMAGE}\n"));
+        mac.write("free-gb", "500");
+        mac.write("calls", "");
+        mac
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.path(name), text).unwrap();
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.path(name)).unwrap()
+    }
+
+    /// The VMs and folders of builds that are there.
+    fn left(&self) -> Vec<String> {
+        let folders = ["vms", "state/ios-builds"].map(|d| std::fs::read_dir(self.path(d)));
+        let entries = folders.into_iter().flatten().flatten().flatten();
+        let mut names: Vec<String> = entries
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn settings(&self) -> Settings {
+        let program = |name| self.path(name).to_str().unwrap().to_string();
+        let mut settings = Settings::new(self.path("state"), 1, 2, 40);
+        settings.tools = mac::Tools {
+            tart: program("tart"),
+            softnet: program("softnet"),
+            sudo: program("sudo"),
+            ifconfig: program("ifconfig"),
+            df: program("df"),
+            launchctl: program("launchctl"),
+            tart_home: self.path(".tart"),
+        };
+        settings.limits = Limits {
+            boot: Duration::from_secs(20),
+            pause: Duration::from_millis(50),
+            poll: Duration::from_millis(100),
+        };
+        settings
+    }
+
+    fn start(&self, kind: RunnerKind, service: &Service) -> Program {
+        self.start_with(kind, &self.settings(), service)
+    }
+
+    fn start_with(&self, kind: RunnerKind, settings: &Settings, service: &Service) -> Program {
+        let state = Arc::new(Mutex::new(String::new()));
+        let seen = Arc::clone(&state);
+        let (shutdown, end) = watch::channel(false);
+        let task = spawn_build_poller(
+            BuildPollerConfig {
+                provider_id: "p".into(),
+                coordinator_base_url: service.url.clone(),
+            },
+            reqwest::Client::new(),
+            Runner::new(kind, settings),
+            move |s| *seen.lock().unwrap() = s,
+            end,
+        );
+        Program {
+            state,
+            shutdown,
+            task,
+        }
+    }
+}
+
+struct Program {
+    state: Arc<Mutex<String>>,
+    shutdown: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+// ---- the service ----
+
+#[derive(Default)]
+struct Seen {
+    assignments: Vec<Value>,
+    /// `None`: a coordinator that does not know it.
+    active: Option<Vec<String>>,
+    polls: Vec<String>,
+    /// Attempt and body of each report that was taken.
+    statuses: Vec<(String, Value)>,
+    status_answers: VecDeque<u16>,
+    log: String,
+    log_answer: u16,
+    source: Vec<u8>,
+    /// Break the first download off after so many bytes.
+    source_breaks_at: Option<usize>,
+    source_answer: u16,
+    source_ranges: Vec<String>,
+    results: BTreeMap<String, Vec<u8>>,
+    result_answers: VecDeque<u16>,
+}
+
+#[derive(Clone)]
+struct Service {
+    seen: Arc<Mutex<Seen>>,
+    url: String,
+}
+
+impl Service {
+    async fn new(assignments: Vec<Value>) -> Self {
+        let active = assignments
+            .iter()
+            .map(|a| a["attempt_id"].as_str().unwrap().to_string());
+        let seen = Seen {
+            active: Some(active.collect()),
+            assignments,
+            log_answer: 202,
+            source_answer: 200,
+            ..Default::default()
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let service = Self {
+            seen: Arc::new(Mutex::new(seen)),
+            url: format!("http://{}", listener.local_addr().unwrap()),
+        };
+        let base = "/v1/providers/p/assigned-workloads";
+        let app = Router::new()
+            .route(base, get(answer_poll))
+            .route(&format!("{base}/:attempt/status"), post(take_status))
+            .route(&format!("{base}/:attempt/logs"), post(take_log))
+            .route(&format!("{base}/:attempt/source"), get(give_source))
+            .route(
+                &format!("{base}/:attempt/artifacts/:name"),
+                put(take_result),
+            )
+            .with_state(service.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        service
+    }
+
+    fn seen(&self) -> MutexGuard<'_, Seen> {
+        self.seen.lock().unwrap()
+    }
+
+    /// No build was reported as over.
+    fn running_only(&self) -> bool {
+        let seen = self.seen();
+        seen.statuses.iter().all(|(_, b)| b["status"] == "running")
+    }
+
+    async fn more_polls(&self, n: usize) {
+        let until = self.seen().polls.len() + n;
+        wait_for("the polls", || self.seen().polls.len() >= until).await;
+    }
+
+    /// The final report of an attempt.
+    async fn end_of(&self, attempt: &str) -> Value {
+        let find = || {
+            for (of, body) in &self.seen().statuses {
+                if of == attempt && body["status"] != "running" {
+                    return Some(body.clone());
+                }
+            }
+            None
+        };
+        wait_for("the final report", || find().is_some()).await;
+        find().unwrap()
+    }
+}
+
+async fn answer_poll(State(s): State<Service>, RawQuery(query): RawQuery) -> Json<Value> {
+    let mut seen = s.seen();
+    seen.polls.push(query.unwrap_or_default());
+    Json(json!({ "assignments": seen.assignments, "active": seen.active }))
+}
+
+async fn take_status(
+    State(s): State<Service>,
+    UrlPath(attempt): UrlPath<String>,
+    Json(body): Json<Value>,
+) -> (StatusCode, [(&'static str, &'static str); 1]) {
+    let mut seen = s.seen();
+    let answer = seen.status_answers.pop_front().unwrap_or(200);
+    if answer == 200 {
+        seen.statuses.push((attempt, body));
+    }
+    (
+        StatusCode::from_u16(answer).unwrap(),
+        [("Retry-After", "0")],
+    )
+}
+
+async fn take_log(State(s): State<Service>, Json(body): Json<Value>) -> StatusCode {
+    let mut seen = s.seen();
+    for line in body["lines"].as_array().unwrap() {
+        let line = format!(
+            "{}: {}\n",
+            body["stream"].as_str().unwrap(),
+            line.as_str().unwrap()
+        );
+        seen.log += &line;
+    }
+    StatusCode::from_u16(seen.log_answer).unwrap()
+}
+
+async fn give_source(State(s): State<Service>, headers: HeaderMap) -> Response {
+    let mut seen = s.seen();
+    let range = headers
+        .get("range")
+        .map_or("", |r| r.to_str().unwrap())
+        .to_string();
+    let from = range.trim_start_matches("bytes=").trim_end_matches('-');
+    let from: usize = from.parse().unwrap_or(0);
+    let status = match seen.source_answer {
+        200 if from > 0 => 206,
+        other => other,
+    };
+    seen.source_ranges.push(range);
+    let rest = seen.source[from..].to_vec();
+    let answer = Response::builder()
+        .status(status)
+        .header("X-Iogrid-Sha256", sha256(&seen.source))
+        .header("Content-Length", rest.len());
+    let body = match seen.source_breaks_at.take() {
+        None => Body::from(rest),
+        Some(n) => {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            tx.try_send(Ok(Bytes::copy_from_slice(&rest[..n]))).unwrap();
+            tokio::spawn(async move {
+                // The first part has to be on its way.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let _ = tx.send(Err(io::Error::other("broken off"))).await;
+            });
+            Body::new(api::Content(rx))
+        }
+    };
+    answer.body(body).unwrap()
+}
+
+async fn take_result(
+    State(s): State<Service>,
+    UrlPath((_, name)): UrlPath<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> (StatusCode, [(&'static str, &'static str); 1]) {
+    let mut seen = s.seen();
+    let answer = seen.result_answers.pop_front().unwrap_or(201);
+    if answer == 201 {
+        assert_eq!(headers["X-Iogrid-Sha256"], sha256(&body).as_str());
+        assert_eq!(headers["Content-Length"], body.len().to_string().as_str());
+        seen.results.insert(name, body.to_vec());
+    }
+    (
+        StatusCode::from_u16(answer).unwrap(),
+        [("Retry-After", "0")],
+    )
+}
+
+fn sha256(data: &[u8]) -> String {
+    let sum = Sha256::digest(data);
+    sum.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// ---- helpers ----
+
+/// Takes away the shell that ends a script on this Mac when nobody wants it any
+/// more: on a busy Mac it comes late. (Not with STOP: when the first program of a
+/// group with a stopped one ends, the system sends HUP to all of them.)
+pub(crate) const NO_GUARD: &str = "me=$(exec sh -c 'echo $PPID'); \
+     for p in $(pgrep -P $$); do [ $p = $me ] || kill -KILL $p; done;";
+
+async fn wait_for(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..1500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("waited too long for {what}");
+}
+
+fn build(attempt: &str, command: &str) -> Value {
+    json!({
+        "attempt_id": attempt,
+        "protocol": 2,
+        "source": "git",
+        "repo_url": "https://example.org/app.git",
+        "git_ref": "main",
+        "build_command": command,
+        "tart_image": IMAGE,
+        "env": {},
+        "secrets": {},
+        "artifact_paths": [],
+        "timeout_secs": 60,
+    })
+}
+
+fn upload(attempt: &str, command: &str) -> Value {
+    let mut a = build(attempt, command);
+    a["source"] = "upload".into();
+    a
+}
+
+/// An archive as `tar` makes it, with these files in it.
+fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, content) in files {
+        std::fs::write(dir.path().join(name), content).unwrap();
+    }
+    let tar = Command::new("tar")
+        .args(["-czf", "-", "-C"])
+        .arg(dir.path())
+        .arg(".")
+        .output();
+    tar.unwrap().stdout
+}
+
+/// Every file below `dir` that holds `text`.
+fn files_with(dir: &Path, text: &str) -> Vec<PathBuf> {
+    let found = Command::new("grep")
+        .args(["-rlF", "--", text])
+        .arg(dir)
+        .output()
+        .unwrap();
+    let list = String::from_utf8(found.stdout).unwrap();
+    list.lines().map(PathBuf::from).collect()
+}
+
+// ---- builds in a VM ----
+
+#[tokio::test]
+async fn an_uploaded_build_returns_its_results_and_leaves_nothing() {
+    let mac = Mac::new();
+    let mut a = upload(
+        ONE,
+        r#"test "$(cat hello.txt)" = hi
+echo "colour $COLOUR, token $TOKEN"; echo "$KEY"
+mkdir -p build/x build/App.xcarchive
+echo the-app > build/x/App.ipa; echo plist > build/App.xcarchive/Info.plist"#,
+    );
+    a["env"] = json!({ "COLOUR": "blue" });
+    a["secrets"] = json!({ "TOKEN": "s3cret-value", "KEY": "first-key-line\nsecond-key-line\n" });
+    a["artifact_paths"] = json!(["build/**/*.ipa", "build/**/*.xcarchive"]);
+    let service = Service::new(vec![a]).await;
+    service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+    let program = mac.start(RunnerKind::Tart, &service);
+
+    let end = service.end_of(ONE).await;
+    assert_eq!(
+        end,
+        json!({ "status": "succeeded", "exit_code": 0, "note": "" })
+    );
+    assert_eq!(mac.left(), [""; 0]);
+    {
+        let seen = service.seen();
+        assert_eq!(seen.statuses[0].1, json!({ "status": "running" }));
+        assert_eq!(seen.results["App.ipa"], b"the-app\n");
+        assert!(seen.results.contains_key("App.xcarchive.zip"));
+        assert_eq!(seen.results.len(), 2);
+        assert!(seen.polls[0].contains("protocol=2&runner=tart&max_builds=1"));
+        assert!(!seen.polls[0].contains("cannot_build"));
+        for line in ["stdout: colour blue, token ***\n", "stdout: ***\n"] {
+            assert!(seen.log.contains(line), "{line} in {}", seen.log);
+        }
+    }
+
+    // The network: neither the Mac nor the public network it is in.
+    let calls = mac.read("calls");
+    let run = calls.lines().find(|c| c.starts_with("run ")).unwrap();
+    assert!(
+        run.contains(" --net-softnet-block=@host,203.0.113.64/27 "),
+        "{run}"
+    );
+    // Secrets and source: in no command line, in no file.
+    for text in ["s3cret-value", "key-line", "COLOUR"] {
+        assert!(!service.seen().log.contains(text), "{text} in the log");
+        assert_eq!(files_with(mac.0.path(), text), [""; 0].map(PathBuf::from));
+    }
+    program.shutdown.send(true).unwrap();
+    program.task.await.unwrap();
+}
+
+#[tokio::test]
+async fn the_exit_code_of_the_command_is_the_result() {
+    let mac = Mac::new();
+    let mut a = build(ONE, "cat how-it-was-cloned; echo no luck >&2; exit 7");
+    a["artifact_paths"] = json!(["**"]);
+    let service = Service::new(vec![a]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(
+        end,
+        json!({ "status": "failed", "exit_code": 7, "note": "" })
+    );
+    assert_eq!(mac.left(), [""; 0]);
+    let seen = service.seen();
+    assert!(seen.results.is_empty());
+    assert!(
+        seen.log.contains("stdout: prompt=0 protocol=https\n"),
+        "{}",
+        seen.log
+    );
+    assert!(seen.log.contains("stderr: no luck\n"));
+}
+
+#[tokio::test]
+async fn a_build_that_takes_too_long_is_stopped() {
+    let mac = Mac::new();
+    let mut a = build(ONE, "sleep 60");
+    a["timeout_secs"] = 1.into();
+    let service = Service::new(vec![a]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(
+        (&end["status"], &end["exit_code"]),
+        (&json!("timed_out"), &json!(124))
+    );
+    assert_eq!(mac.left(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_cancelled_build_is_stopped() {
+    // The service tells it in the poll, or with 409 for a line of the log.
+    for by_poll in [true, false] {
+        let mac = Mac::new();
+        let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
+        let program = mac.start(RunnerKind::Tart, &service);
+        if by_poll {
+            wait_for("the build", || service.seen().log.contains("begins")).await;
+            assert_eq!(mac.left().len(), 1);
+            service.seen().active = Some(vec![]);
+        } else {
+            service.seen().log_answer = 409;
+            wait_for("the VM", || !mac.left().is_empty()).await;
+        }
+        wait_for("the clean-up", || mac.left().is_empty()).await;
+        program.shutdown.send(true).unwrap();
+        program.task.await.unwrap();
+        assert!(service.running_only(), "no final report");
+    }
+}
+
+#[tokio::test]
+async fn a_build_can_be_cancelled_at_every_step() {
+    for fault in ["hang-clone", "hang-boot"] {
+        let mac = Mac::new();
+        mac.write(fault, "");
+        let service = Service::new(vec![build(ONE, "true")]).await;
+        let _program = mac.start(RunnerKind::Tart, &service);
+        let verb = fault
+            .replace("hang-boot", "run ")
+            .replace("hang-clone", "clone ");
+        wait_for(fault, || mac.read("calls").contains(&verb)).await;
+        service.seen().active = Some(vec![]);
+        let stopped = || mac.read("calls").contains("delete iogridd-ios-");
+        wait_for("the clean-up", || stopped() && mac.left().is_empty()).await;
+    }
+}
+
+#[tokio::test]
+async fn the_program_ends_only_after_its_builds_are_gone() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
+    let program = mac.start(RunnerKind::Tart, &service);
+    wait_for("the build", || service.seen().log.contains("begins")).await;
+    program.shutdown.send(true).unwrap();
+    program.task.await.unwrap();
+    assert_eq!(mac.left(), [""; 0]);
+    let end = service.end_of(ONE).await;
+    assert_eq!(
+        (&end["exit_code"], &end["retry"]),
+        (&json!(-1), &json!(true))
+    );
+}
+
+#[tokio::test]
+async fn the_next_start_deletes_what_a_killed_program_left() {
+    let mac = Mac::new();
+    let tart = |args: &[&str]| {
+        let mut c = Command::new(mac.path("tart"));
+        c.args(args).stdout(Stdio::null()).stderr(Stdio::null());
+        c.spawn().unwrap()
+    };
+    let old = format!("iogridd-ios-{ONE}");
+    let owners = ["iogridd-ios-of-mine", "sequoia"];
+    for name in [old.as_str(), owners[0], owners[1]] {
+        assert!(tart(&["clone", IMAGE, name]).wait().unwrap().success());
+    }
+    let mut running = tart(&["run", &old]);
+    wait_for("the VM", || mac.path(&format!("vms/{old}/ready")).exists()).await;
+    let folder = format!("state/ios-builds/iogridd-ios-{TWO}/repo");
+    std::fs::create_dir_all(mac.path(&folder)).unwrap();
+    std::fs::create_dir_all(mac.path("state/ios-builds/notes")).unwrap();
+
+    let service = Service::new(vec![]).await;
+    // Of a third one nothing is left on the Mac.
+    service.seen().active = Some([ONE, TWO, THREE].map(String::from).to_vec());
+    let _program = mac.start(RunnerKind::Tart, &service);
+    for attempt in [ONE, TWO, THREE] {
+        let end = service.end_of(attempt).await;
+        assert_eq!(
+            (&end["exit_code"], &end["retry"]),
+            (&json!(-1), &json!(true))
+        );
+    }
+    assert_eq!(mac.left(), ["iogridd-ios-of-mine", "notes", "sequoia"]);
+    assert!(!running.wait().unwrap().success());
+}
+
+#[tokio::test]
+async fn a_build_that_cannot_be_handed_over_yet_is_not_given_back() {
+    let mac = Mac::new();
+    let service = Service::new(vec![]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    service.more_polls(2).await;
+    service.seen().active = Some(vec![ONE.into()]);
+    service.more_polls(3).await;
+    assert!(service.seen().statuses.is_empty());
+    service.seen().assignments = vec![build(ONE, "true")];
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+}
+
+#[tokio::test]
+async fn a_lost_vm_is_not_an_exit_code_of_the_customer() {
+    let mac = Mac::new();
+    // Kills `tart exec` and the shell that would tell the exit code.
+    let command = "echo \"last words, $TOKEN\" >&2; sleep 1; kill -KILL $TART_EXEC $$; exit";
+    let mut a = build(ONE, command);
+    a["secrets"] = json!({ "TOKEN": "s3cret-value" });
+    let service = Service::new(vec![a]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(
+        (&end["status"], &end["exit_code"]),
+        (&json!("failed"), &json!(-1))
+    );
+    let note = end["note"].as_str().unwrap();
+    assert!(note.contains("connection to the build was lost"), "{note}");
+    assert!(note.ends_with("last words, ***"), "{note}");
+    assert_eq!(mac.left(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_vm_that_does_not_start_is_the_fault_of_the_mac() {
+    let limit = "The number of VMs exceeds the maximum supported number of active virtual machines";
+    for (fault, text, expected) in [
+        ("fail-run", limit, "two virtual machines"),
+        (
+            "fail-run",
+            "Failed to generate keypair",
+            "log in on the screen",
+        ),
+        (
+            "fail-run",
+            "softnet: operation not permitted",
+            "protection of the home network",
+        ),
+        ("hang-boot", "", "did not answer within 1 s"),
+    ] {
+        let mac = Mac::new();
+        mac.write(fault, text);
+        let service = Service::new(vec![build(ONE, "true")]).await;
+        let mut settings = mac.settings();
+        settings.limits.boot = Duration::from_secs(1);
+        let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        let end = service.end_of(ONE).await;
+        assert_eq!(
+            (&end["exit_code"], &end["retry"]),
+            (&json!(-1), &json!(true))
+        );
+        let note = end["note"].as_str().unwrap();
+        assert!(note.contains(expected), "{note}");
+        // The customer pays from `running` on.
+        assert_eq!(service.seen().statuses.len(), 1);
+        assert_eq!(mac.left(), [""; 0]);
+    }
+}
+
+#[tokio::test]
+async fn a_mac_that_cannot_build_says_so_and_does_not_begin() {
+    for (name, text, expected) in [
+        (
+            "free-gb",
+            "39",
+            "too little space: 39 GB free, 40 GB needed",
+        ),
+        ("images", "", "too little space: 80 GB free, 90 GB needed"),
+        ("no-session", "", "nobody is logged in on the screen"),
+        ("no-rights", "", "has no administrator rights"),
+        ("old-softnet", "", "Softnet is older than 0.19"),
+        ("old-tart", "", "Tart is older than 2.30"),
+    ] {
+        let mac = Mac::new();
+        mac.write("free-gb", "80");
+        mac.write(name, text);
+        let service = Service::new(vec![]).await;
+        let program = mac.start(RunnerKind::Tart, &service);
+        wait_for("the state", || {
+            program.state.lock().unwrap().contains(expected)
+        })
+        .await;
+        assert!(service.seen().polls[0].contains("&cannot_build="));
+        // A service that does not know this yet gives it a build all the same.
+        service.seen().active = Some(vec![ONE.into()]);
+        service.seen().assignments = vec![build(ONE, "true")];
+        let end = service.end_of(ONE).await;
+        assert_eq!(
+            (&end["exit_code"], &end["retry"]),
+            (&json!(-1), &json!(true))
+        );
+        let note = end["note"].as_str().unwrap();
+        assert!(note.contains(expected), "{note}");
+        assert!(!mac.read("calls").contains("clone"));
+    }
+}
+
+#[tokio::test]
+async fn a_vm_that_cannot_be_deleted_stops_further_builds() {
+    let mac = Mac::new();
+    mac.write("refuse-delete", "");
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    let cannot = || program.state.lock().unwrap().contains("cannot be deleted");
+    wait_for("the state", cannot).await;
+    // It is deleted as soon as that works.
+    std::fs::remove_file(mac.path("refuse-delete")).unwrap();
+    service.seen().active = Some(vec![TWO.into()]);
+    service.seen().assignments = vec![build(TWO, "true")];
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    assert_eq!(mac.left(), [""; 0]);
+}
+
+// Deleting an old VM must leave the VM of the other build alone.
+#[tokio::test]
+async fn two_builds_at_a_time_do_not_touch_each_other() {
+    let mac = Mac::new();
+    let mut settings = mac.settings();
+    settings.max_builds = 2;
+    let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
+    let service = Service::new(vec![build(ONE, command)]).await;
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the build", || service.seen().log.contains("begins")).await;
+    mac.write("refuse-delete", "");
+    let give = |attempt: &str| {
+        service.seen().active = Some(vec![ONE.into(), attempt.into()]);
+        service.seen().assignments = vec![build(attempt, "true")];
+    };
+    give(TWO);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    std::fs::remove_file(mac.path("refuse-delete")).unwrap();
+    give(THREE);
+    assert_eq!(service.end_of(THREE).await["status"], "succeeded");
+    let first = format!("vms/iogridd-ios-{ONE}");
+    assert!(
+        mac.path(&format!("{first}/ready")).exists(),
+        "it was stopped"
+    );
+    mac.write(&format!("{first}/home/build/repo/go"), "");
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(mac.left(), [""; 0]);
+}
+
+#[tokio::test]
+async fn one_build_at_a_time() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "sleep 1"), build(TWO, "sleep 1")]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    service.end_of(ONE).await;
+    service.end_of(TWO).await;
+    let calls = mac.read("calls");
+    let own = |c: &&str| c.contains("iogridd-ios-") && !c.starts_with("exec");
+    let verbs: Vec<&str> = calls
+        .lines()
+        .filter(own)
+        .filter_map(|c| c.split(' ').next())
+        .collect();
+    let once = ["clone", "set", "run", "stop", "delete"];
+    assert_eq!(verbs, [once, once].concat());
+}
+
+#[tokio::test]
+async fn a_broken_download_goes_on_where_it_stopped() {
+    let mac = Mac::new();
+    // Something that does not get small in the archive.
+    let noise: Vec<u8> = (0..20_000_u32)
+        .flat_map(|n| Sha256::digest(n.to_le_bytes()))
+        .collect();
+    let command = format!("[ \"$(shasum < noise)\" = '{}  -' ]", sha256(&noise));
+    let service = Service::new(vec![upload(ONE, &command)]).await;
+    {
+        let mut seen = service.seen();
+        seen.source = archive(&[("noise", &noise)]);
+        seen.source_breaks_at = Some(100_000);
+    }
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(service.seen().source_ranges, ["", "bytes=100000-"]);
+}
+
+#[tokio::test]
+async fn a_source_that_may_not_be_had_or_is_wrong_ends_the_build() {
+    for (answer, source, exit_code, expected) in [
+        (403, archive(&[]), -1, "may not have the source"),
+        (404, archive(&[]), -1, "does not give the source: 404"),
+        (200, b"no archive".to_vec(), 1, "is not a tar.gz"),
+    ] {
+        let mac = Mac::new();
+        let service = Service::new(vec![upload(ONE, "true")]).await;
+        service.seen().source_answer = answer;
+        service.seen().source = source;
+        let _program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        assert_eq!(end["exit_code"], exit_code);
+        let note = end["note"].as_str().unwrap();
+        assert!(note.contains(expected), "{note}");
+        assert_eq!(mac.left(), [""; 0]);
+    }
+}
+
+#[tokio::test]
+async fn a_damaged_source_is_not_built() {
+    let mac = Mac::new();
+    let mut a = upload(ONE, "true");
+    a["source_sha256"] = "0".repeat(64).into();
+    let service = Service::new(vec![a]).await;
+    service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["exit_code"], -1);
+    let note = end["note"].as_str().unwrap();
+    assert!(note.contains("did not arrive whole"), "{note}");
+}
+
+#[tokio::test]
+async fn a_result_is_sent_again_until_the_service_has_it() {
+    let mac = Mac::new();
+    let mut a = build(ONE, "echo the-app > App.ipa");
+    a["artifact_paths"] = json!(["*.ipa"]);
+    let service = Service::new(vec![a.clone()]).await;
+    service.seen().result_answers = VecDeque::from([503, 429, 400]);
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(service.seen().results["App.ipa"], b"the-app\n");
+
+    let service = Service::new(vec![a]).await;
+    service.seen().result_answers = VecDeque::from([413]);
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["exit_code"], -1);
+    assert!(end["note"]
+        .as_str()
+        .unwrap()
+        .contains("larger than a result may be"));
+}
+
+#[tokio::test]
+async fn results_that_do_not_fit_the_patterns_are_explained() {
+    let many = "for n in $(seq 51); do echo > $n.txt; done";
+    for (command, status, expected) in [
+        ("true", "succeeded", "no file matches"),
+        (many, "failed", "51 files match"),
+    ] {
+        let mac = Mac::new();
+        let mut a = build(ONE, command);
+        a["artifact_paths"] = json!(["*.txt"]);
+        let service = Service::new(vec![a]).await;
+        let _program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        assert_eq!(end["status"], status);
+        assert!(end["note"].as_str().unwrap().contains(expected), "{end}");
+    }
+}
+
+// #843: nobody else knows how a build ended.
+#[tokio::test]
+async fn the_final_report_is_sent_again_until_it_is_answered() {
+    for (last, taken) in [(200, 2), (409, 1)] {
+        let mac = Mac::new();
+        let service = Service::new(vec![build(ONE, "true")]).await;
+        service.seen().status_answers = VecDeque::from([200, 503, 503, last]);
+        let _program = mac.start(RunnerKind::Tart, &service);
+        wait_for("the reports", || service.seen().status_answers.is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(service.seen().statuses.len(), taken);
+    }
+}
+
+#[tokio::test]
+async fn only_images_that_this_program_fetched_are_deleted() {
+    let mac = Mac::new();
+    let (own, old, older) = ("ghcr.io/a/own:1", "ghcr.io/a/old:1", "ghcr.io/a/older:1");
+    mac.write("images", &format!("{own}\n{old}\n{older}\n"));
+    mac.write("state/ios-images", &format!("200 {old}\n100 {older}\n"));
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(mac.read("images"), format!("{own}\n{old}\n{IMAGE}\n"));
+    let fetched = mac.read("state/ios-images");
+    assert!(fetched.contains(old) && fetched.contains(IMAGE) && !fetched.contains(older));
+}
+
+#[tokio::test]
+async fn a_vm_of_the_owner_is_not_an_image() {
+    let mac = Mac::new();
+    mac.write("images", "sequoia\n");
+    let mut a = build(ONE, "true");
+    a["tart_image"] = "sequoia".into();
+    let service = Service::new(vec![a]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert!(
+        end["note"]
+            .as_str()
+            .unwrap()
+            .contains("not the name of an image"),
+        "{end}"
+    );
+}
+
+#[tokio::test]
+async fn the_signing_key_goes_into_a_keychain_of_the_vm() {
+    let mac = Mac::new();
+    // "the certificate" and "the profile" in base64.
+    let mut a = build(
+        ONE,
+        r#"cat ~/guest-calls; [ "$(cat ~/imported)" = "the certificate" ]
+ls ~/Library/*/"Provisioning Profiles"; env"#,
+    );
+    a["secrets"] = json!({
+        "IOS_CERTIFICATE_P12": "dGhlIGNlcnRpZmljYXRl",
+        "IOS_CERTIFICATE_PASSWORD": "pass-of-certificate",
+        "IOS_PROVISIONING_PROFILE": "dGhlIHByb2ZpbGU=",
+    });
+    let service = Service::new(vec![a]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    let seen = service.seen();
+    assert!(
+        seen.log
+            .contains("security import certificate.p12 -P *** -A"),
+        "{}",
+        seen.log
+    );
+    assert!(seen.log.contains("the-uuid-of-the-profile.mobileprovision"));
+    assert!(!seen.log.contains("pass-of-certificate") && !seen.log.contains("IOS_CERT"));
+}
+
+#[tokio::test]
+async fn an_older_coordinator_still_gets_its_builds() {
+    let mac = Mac::new();
+    let old = json!({
+        "attempt_id": ONE, "workload_id": "wl-1", "repo_url": "https://example.org/app.git",
+        "git_ref": "main", "build_command": "echo built", "tart_image": IMAGE, "cpu": 4,
+    });
+    let service = Service::new(vec![old]).await;
+    service.seen().active = None;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert!(service.seen().log.contains("stdout: built\n"));
+}
+
+// ---- builds without a VM ----
+
+#[tokio::test]
+async fn a_native_build_has_its_own_folder_and_it_is_removed() {
+    let mac = Mac::new();
+    let command = "echo begins; echo x > \"$TMPDIR/scratch\"; echo the-app > App.ipa; \
+                   mkdir locked; touch locked/file; chmod -w locked; sleep 1";
+    let mut a = upload(ONE, command);
+    a["artifact_paths"] = json!(["*.ipa"]);
+    let service = Service::new(vec![a]).await;
+    service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+    let program = mac.start(RunnerKind::Native, &service);
+    wait_for("the build", || service.seen().log.contains("begins")).await;
+    let folder = mac.path(&format!("state/ios-builds/iogridd-ios-{ONE}"));
+    for dir in [mac.path("state/ios-builds"), folder] {
+        let mode = std::fs::metadata(dir).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["status"], "succeeded", "{end}");
+    assert_eq!(service.seen().results["App.ipa"], b"the-app\n");
+    assert_eq!(mac.left(), [""; 0]);
+    assert!(service.seen().polls[0].contains("runner=native"));
+    let ready = || program.state.lock().unwrap().contains("ready, straight on");
+    wait_for("the state", ready).await;
+    assert!(!mac.read("calls").contains("clone"));
+}
+
+#[tokio::test]
+async fn a_native_build_ends_with_everything_it_started() {
+    let mac = Mac::new();
+    let alive = mac.path("alive");
+    let command = format!(
+        "{NO_GUARD} date > '{0}'; echo begins; \
+         for n in $(seq 400); do date +%s%N > '{0}'; sleep 0.05; done",
+        alive.display()
+    );
+    let mut a = build(ONE, &command);
+    a["source"] = "upload".into();
+    let service = Service::new(vec![a]).await;
+    service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+    let program = mac.start(RunnerKind::Native, &service);
+    wait_for("the build", || service.seen().log.contains("begins")).await;
+    program.shutdown.send(true).unwrap();
+    program.task.await.unwrap();
+    assert_eq!(mac.left(), [""; 0]);
+    let before = std::fs::read_to_string(&alive).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(std::fs::read_to_string(&alive).unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_native_mac_takes_no_build_of_a_stranger() {
+    let mac = Mac::new();
+    let mut signed = upload(TWO, "true");
+    signed["secrets"] = json!({ "IOS_CERTIFICATE_P12": "dGhlIGNlcnRpZmljYXRl" });
+    let service = Service::new(vec![build(ONE, "true"), signed]).await;
+    let _program = mac.start(RunnerKind::Native, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["exit_code"], -1);
+    assert!(end["note"]
+        .as_str()
+        .unwrap()
+        .contains("only builds of its owner"));
+    // And no signing key either: there is no VM that it could die with.
+    let end = service.end_of(TWO).await;
+    assert!(
+        end["note"]
+            .as_str()
+            .unwrap()
+            .contains("only into a virtual machine"),
+        "{end}"
+    );
+    assert_eq!(mac.left(), [""; 0]);
+}
+
+// ---- which runner ----
+
+#[test]
+fn native_runs_only_when_the_owner_chose_it() {
+    let host = |macos_major, tart, xcode| HostTools {
+        macos_major,
+        tart,
+        xcode,
+    };
+    // Xcode alone never makes a Mac take builds: not with auto, not with tart.
+    assert!(RunnerChoice::Auto.resolve(host(15, false, true)).is_err());
+    assert!(RunnerChoice::Tart.resolve(host(15, false, true)).is_err());
+    assert_eq!(
+        RunnerChoice::Native.resolve(host(14, false, true)),
+        Ok(RunnerKind::Native)
+    );
+    // A chosen native stays native when Tart is there too, and the other way round.
+    assert_eq!(
+        RunnerChoice::Native.resolve(host(15, true, true)),
+        Ok(RunnerKind::Native)
+    );
+    assert_eq!(
+        RunnerChoice::Auto.resolve(host(15, true, true)),
+        Ok(RunnerKind::Tart)
+    );
+    assert_eq!(
+        RunnerChoice::Tart.resolve(host(26, true, false)),
+        Ok(RunnerKind::Tart)
+    );
+    assert!(RunnerChoice::Auto.resolve(host(14, true, true)).is_err());
+    assert!(RunnerChoice::Native.resolve(host(15, true, false)).is_err());
+    assert!(RunnerChoice::Native.resolve(host(0, true, true)).is_err());
+}
+
+#[test]
+fn runner_choice_reads_what_the_installer_passes() {
+    assert_eq!("native".parse(), Ok(RunnerChoice::Native));
+    assert_eq!(" Tart ".parse(), Ok(RunnerChoice::Tart));
+    assert_eq!("auto".parse(), Ok(RunnerChoice::Auto));
+    assert!("docker".parse::<RunnerChoice>().is_err());
+    assert_eq!(RunnerChoice::default(), RunnerChoice::Auto);
+}
+
+#[test]
+fn apple_allows_two_vms() {
+    let dir = PathBuf::from("/nowhere");
+    for (wanted, allowed) in [(0, 1), (1, 1), (2, 2), (9, 2)] {
+        assert_eq!(
+            Settings::new(dir.clone(), wanted, 2, 40).max_builds,
+            allowed
+        );
+    }
+}

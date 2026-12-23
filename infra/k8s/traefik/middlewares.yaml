@@ -1,9 +1,8 @@
 # Traefik Middlewares for iogrid routing — EXPORTED FROM LIVE prod 2026-06-03 (#637).
 #
 # These existed ONLY in the live cluster (applied out-of-band, never in git):
-# 5 of 6 were missing from version control entirely — the releases-gh-* set
-# drives the GitHub-fallback redirects for installer downloads, and
-# redirect-app-to-apex does the app.iogrid.org -> iogrid.org 301.
+# redirect-app-to-apex does the app.iogrid.org -> iogrid.org 301, the releases-*
+# pair sends the installer downloads to GitHub (#859).
 # Captured here so the config survives a cluster rebuild.
 #
 # NOTE: deliberately NOT yet wired into base/kustomization (kept out of the
@@ -59,49 +58,27 @@ spec:
     replacement: https://iogrid.org${1}
 
 ---
+# The two redirects of releases.iogrid.org. "provider-latest" is a release whose
+# files installer-ci.yml replaces with every new version.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
-  name: releases-gh-fallback
+  name: releases-latest
   namespace: iogrid
 spec:
   redirectRegex:
     permanent: false
-    regex: ^https://releases\.iogrid\.org/.*$
-    replacement: https://github.com/iogrid/iogrid/releases/latest
+    regex: ^https://releases\.iogrid\.org/latest/([A-Za-z0-9._-]+)$
+    replacement: https://github.com/iogrid/iogrid/releases/download/provider-latest/${1}
 
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
-  name: releases-gh-redirect
+  name: releases-version
   namespace: iogrid
 spec:
   redirectRegex:
     permanent: false
-    regex: ^https://releases\.iogrid\.org/latest/iogrid-darwin-arm64\.pkg$
-    replacement: https://github.com/iogrid/iogrid/releases/download/v0.1.0-phase0/iogrid-0.1.0-arm64.pkg
-
----
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: releases-gh-redirect-amd64-pkg
-  namespace: iogrid
-spec:
-  redirectRegex:
-    permanent: false
-    regex: ^https://releases\.iogrid\.org/latest/iogrid-darwin-amd64\.pkg$
-    replacement: https://github.com/iogrid/iogrid/releases/download/v0.1.0-phase0/iogrid-0.1.0-amd64.pkg
-
----
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: releases-gh-redirect-win-msi
-  namespace: iogrid
-spec:
-  redirectRegex:
-    permanent: false
-    regex: ^https://releases\.iogrid\.org/latest/iogrid-windows-x64\.msi$
-    replacement: https://github.com/iogrid/iogrid/releases/download/v0.1.0-phase0/iogrid-0.1.0-x64.msi
+    regex: ^https://releases\.iogrid\.org/v([0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*)/([A-Za-z0-9._-]+)$
+    replacement: https://github.com/iogrid/iogrid/releases/download/provider-v${1}/${2}

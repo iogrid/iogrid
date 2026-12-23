@@ -1,6 +1,7 @@
 // iogrid — customer-facing CLI: iOS builds on Macs, and the P2P VPN.
 //
-// Customers download the binary (releases.iogrid.org), then:
+// Customers download the binary (installer/install-cli.sh, or the newest
+// GitHub release), then:
 //
 //	iogrid build --command "xcodebuild ..."  # build the present folder, see build.go
 //	iogrid login                      # opens browser, magic-link auth

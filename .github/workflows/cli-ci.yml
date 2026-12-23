@@ -1,12 +1,12 @@
 name: cli-ci
 
 # Builds the customer-facing `iogrid` CLI binary across all supported
-# platforms and uploads the artifacts. On tag pushes (v*) attaches the
-# binaries and their checksums (SHA256SUMS) to a GitHub Release at
-# releases.iogrid.org. .github/actions/ios-build/tool is a copy of these checksums.
-#
-# This is the customer entry point — `curl -fsSL https://iogrid.org/install.sh | sh`
-# fetches the latest release for the user's OS+arch from these artifacts.
+# platforms and uploads the artifacts. A tag v<version>-cli attaches them and
+# their checksums (SHA256SUMS) to the GitHub release of that tag.
+# installer/install-cli.sh takes them from the newest one, and
+# .github/actions/ios-build/tool holds a copy of the checksums. The provider
+# program has its own tags (provider-v<version>) and its own workflow,
+# installer-ci.yml.
 #
 # Refs #527.
 

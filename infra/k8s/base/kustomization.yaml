@@ -43,7 +43,6 @@ resources:
   # marketing/ was removed in EPIC #422 Phase 3 — the static-export
   # Deployment + Service no longer ship; the apex (iogrid.org) is
   # served by the `web` Service instead.
-  - releases
   - updates
   # gateway/ = the Gateway-API HTTPRoutes. INERT on this cluster — the cilium
   # Gateway is never Programmed (no Cilium Gateway controller), so these route
@@ -57,4 +56,3 @@ resources:
   # reconcile is a no-op on live (these IngressRoutes already exist out-of-band).
   # Now the manifest reproduces working prod end-to-end — the core #637 goal.
   - ../traefik
-  - sparkle

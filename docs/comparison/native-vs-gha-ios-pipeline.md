@@ -64,7 +64,7 @@ the real iogrid app **built natively to `BUILD EXIT 0`** on Hatice's M1 Mac unde
 `/Applications/Xcode-26.5.0.app` (iOS 26.5 SDK), then launched on the iOS-26
 simulator (iPhone 17 Pro, sim `F29A421F`) → **PID 57870**, real onboarding UI
 rendered. Dispatched via the iogrid build-gateway → daemon **native runner**
-(`auto_runner()` picks `NativeRunner` when Tart is off PATH; daemon crate
+(`NativeRunner` runs only where the owner chose `ios_runner = "native"`; daemon crate
 `daemon/crates/workload-ios/`).
 
 **Honesty note on native build minutes:** a *full cold* native `xcodebuild` has
@@ -277,7 +277,7 @@ native simulator does not change that, and we do not claim it does.
 | Maestro ⟂ Xcode 26 (`DeviceCtlResponse missing result`) | Discovered on the native dog-food; Maestro is a cloud-CI workaround obsolete on the native stack |
 | Maestro gate decoupled to best-effort | `.github/workflows/mobile-ios-ci.yml` "Run Maestro flows" step (#575/#599 `exit 0` on flow failure) + `docs/ledger/TRACKER.md` stale-XCTest-handle entries |
 | Native dog-food `BUILD EXIT 0`, PID 57870, iOS-26 sim | `docs/ledger/TRACKER.md` 2026-06-13T15:00Z |
-| Native build dispatched via build-gateway → native runner | `docs/how-to/submit-ios-build.md`; daemon `daemon/crates/workload-ios/` (`build_poller`, `auto_runner`) |
+| Native build dispatched via build-gateway → native runner | `docs/how-to/submit-ios-build.md`; daemon `daemon/crates/workload-ios/` (`build_poller`, `runner_for`) |
 | GHA macOS price $0.08/min (10× Linux) | Public GitHub Actions hosted-runner pricing |
 | ~50% of GHA thesis | `docs/how-to/submit-ios-build.md`, `docs/ROADMAP.md`, `docs/runbooks/macos-sequoia-tart-unblock.md` |
 | On-chain $GRID settlement proven | `docs/ledger/TRACKER.md` (tx `4Zrmyw8oT97…` Finalized) |

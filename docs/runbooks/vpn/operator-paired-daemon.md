@@ -8,9 +8,28 @@ with vpn-svc, publishes ICE candidates, and accepts customer WireGuard
 peer bindings — so the customer's `curl ifconfig.me` returns the
 provider's exit IP.
 
-For the demo bastion (one operator, one machine that's both provider
-AND customer-tester), see "Bastion smoke pair" below. For a residential
-provider running at someone's home, see "Residential install".
+## Install a VPN exit (Linux)
+
+A VPN exit is a Linux machine that the internet reaches on UDP port 51820. Its
+owner signs in at `https://iogrid.org/onboard`, copies the command for Linux and
+adds `IOGRID_VPN=1`:
+
+```bash
+curl -fsSL https://iogrid.org/install/linux | sudo IOGRID_PAIR_CODE=<token> IOGRID_VPN=1 sh
+```
+
+The installer writes the system service `iogridd` (account `iogrid`, state in
+`/var/lib/iogrid`, only the rights to manage the network), and the program keeps
+the VPN settings in its `config.toml`. Then open UDP 51820 in the firewall of the
+machine and of the hoster, and forward it if there is a router.
+
+If the installer finds the wrong ones, give the network interface with
+`IOGRID_WAN_IFACE` and the public address with `IOGRID_PUBLIC_IP`. Without a
+public address of its own, the machine publishes the one that a STUN server sees.
+
+A machine that is a provider already becomes a VPN exit with the same command
+without the code; it stays the same machine for iogrid. What follows below is the
+same by hand, for a program built from source.
 
 ---
 
@@ -123,7 +142,7 @@ hairpin), the daemon should fall back to a DERP relay — that's
 
 ## Health + bind diagnostics
 
-The daemon logs to stderr (Linux: `journalctl -u iogridd`). Look for:
+The log is in the journal (`journalctl -u iogridd`). Look for:
 
 | Line | What it means |
 |---|---|
@@ -138,17 +157,9 @@ The daemon logs to stderr (Linux: `journalctl -u iogridd`). Look for:
 ## Stopping / restarting
 
 ```bash
-# Bastion / hand-run
-pkill -f 'iogridd --vpn-svc'
-
-# Linux systemd
+sudo systemctl stop iogridd
 sudo systemctl restart iogridd
-
-# macOS LaunchAgent
-launchctl kickstart -k gui/$(id -u)/io.iogrid.daemon
-
-# Windows
-sc.exe stop IogridDaemon && sc.exe start IogridDaemon
+sudo iogridd --state-dir /var/lib/iogrid status    # exit code 0: up and paired
 ```
 
 The provider auto-marks itself offline in vpn-svc 90s after the last

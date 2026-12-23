@@ -1,31 +1,22 @@
 name: winget-submit
 
-# Auto-submit a PR to microsoft/winget-pkgs whenever a `v*` tag lands
-# with a Windows .msi artifact. Closes #398 — bypasses the Authenticode
-# EV cert procurement requirement because WinGet-installed packages
-# inherit Microsoft's curation chain of trust and don't trip
-# SmartScreen "unverified publisher" warnings the way a directly-run
-# unsigned .msi does.
+# Sends a new version of the Windows package to microsoft/winget-pkgs (#398). A
+# package from WinGet does not trip the "unverified publisher" warning that
+# Windows shows for a directly downloaded unsigned .msi.
 #
-# The manifests in `installer/windows/winget/manifests/...` are the
-# checked-in source-of-truth. This workflow:
-#   1. Reads the version from the tag (e.g. `v0.1.4` → `0.1.4`).
-#   2. Downloads the corresponding .msi from the GitHub Release.
-#   3. Recomputes the SHA256 + InstallerUrl + ProductCode.
-#   4. Submits / updates the PR via `wingetcreate submit`.
+# Started by hand after a release: GitHub starts no workflow for a release that
+# another workflow made. It takes the .msi of the release provider-v<version>,
+# and `wingetcreate` works out the checksum and product code and opens the pull
+# request.
 #
 # Requires repo secret WINGET_GITHUB_TOKEN — a PAT scoped to
-# `public_repo` on microsoft/winget-pkgs (the PR-bot will open the
-# PR from a fork named `microsoft/winget-pkgs` via the iogrid
-# org's bot account, no founder action per-release).
+# `public_repo` on microsoft/winget-pkgs.
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to submit (no v-prefix, e.g. 0.1.4)"
+        description: "Version to submit, for example 0.1.4"
         type: string
         required: true
 
@@ -36,22 +27,8 @@ jobs:
   submit:
     runs-on: windows-2022
     timeout-minutes: 10
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && !github.event.release.prerelease)
     steps:
       - uses: actions/checkout@v4
-
-      - name: Resolve version
-        id: ver
-        shell: pwsh
-        run: |
-          if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
-            $v = '${{ inputs.version }}'
-          } else {
-            # Strip the leading "v" from the release tag.
-            $v = '${{ github.event.release.tag_name }}' -replace '^v',''
-          }
-          "version=$v" >> $env:GITHUB_OUTPUT
-          "msi_url=https://github.com/iogrid/iogrid/releases/download/v$v/iogrid-windows-x64.msi" >> $env:GITHUB_OUTPUT
 
       - name: Install wingetcreate
         shell: pwsh
@@ -64,10 +41,11 @@ jobs:
         if: env.WINGET_GITHUB_TOKEN != ''
         env:
           WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
         shell: pwsh
         run: |
-          $v = '${{ steps.ver.outputs.version }}'
-          $url = '${{ steps.ver.outputs.msi_url }}'
+          $v = $env:VERSION
+          $url = "https://github.com/iogrid/iogrid/releases/download/provider-v$v/iogrid-windows-x64.msi"
           # `update` re-hashes the .msi at $url, rewrites the manifest
           # YAMLs, and opens a PR against microsoft/winget-pkgs. The
           # --submit flag does the PR submission in one shot.

@@ -145,10 +145,10 @@ of the Phase 0 blocker need separate work:
   Traefik → Cilium Gateway migration. This is mothership-side work; see
   the Layer 3 section of [`docs/PHASE0-UNBLOCK.md`](../docs/archive/2026-05-21-phase0-unblock.md).
 
-- **Layer 1** (Mac daemon not installed) — solved by
-  [`installer/macos/install-iogridd.sh`](../installer/macos/install-iogridd.sh).
-  Run that AFTER Layers 2 and 3 are green, so the daemon has a working
-  coordinator to pair against.
+- **Layer 1** (daemon not installed) — the owner of the machine runs the command
+  from `https://iogrid.org/onboard` ([`installer/README.md`](../installer/README.md)),
+  AFTER Layers 2 and 3 are green, so the daemon has a working coordinator to
+  pair against.
 
 See [`docs/PHASE0-UNBLOCK.md`](../docs/archive/2026-05-21-phase0-unblock.md) for the full
 step-by-step runbook.
