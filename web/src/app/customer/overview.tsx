@@ -8,7 +8,7 @@ import { browserApi } from "@/lib/api";
 import { formatBytes, formatMoney } from "@/lib/format";
 import { WorkloadTypeNames, protoEnumName } from "@/lib/proto-enum";
 import type { ListUsageResponse } from "@/lib/types";
-import { useWorkspace } from "@/lib/use-workspace";
+import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 
 /**
  * Customer overview pulls aggregate usage from the BFF and renders the
@@ -148,9 +148,10 @@ function QuickLink({
   label: string;
   description: string;
 }) {
+  const link = useWorkspaceLink();
   return (
     <Link
-      href={href}
+      href={link(href)}
       className="rounded-md border border-border bg-card p-4 transition-colors hover:border-foreground/40 dark:border-border"
     >
       <p className="text-sm font-medium">{label}</p>

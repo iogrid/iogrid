@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { WorkspaceChoice } from "@/components/dashboard/workspace-choice";
 import { UpgradePanel } from "./panel";
 
 export const metadata = { title: "iogrid VPN — Upgrade" };
@@ -19,7 +20,9 @@ export default function VpnUpgradePage() {
         bandwidth, more devices, and per-app exit selection. Pricing matches
         the /vpn marketing page — canonical numbers from docs/BUSINESS-STRATEGY.md.
       </p>
-      <UpgradePanel />
+      <WorkspaceChoice>
+        <UpgradePanel />
+      </WorkspaceChoice>
     </main>
   );
 }

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { CheckoutSessionResponse } from "@/lib/types";
-import { useWorkspace } from "@/lib/use-workspace";
+import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 
 interface Plan {
   tier: "starter" | "growth" | "enterprise";
@@ -69,6 +69,7 @@ const PLANS: Plan[] = [
 export function UpgradePanel() {
   const [busyTier, setBusyTier] = React.useState<string | null>(null);
   const { id: wsId, error: wsError } = useWorkspace();
+  const link = useWorkspaceLink();
 
   const onUpgrade = async (tier: Plan["tier"]) => {
     setBusyTier(tier);
@@ -83,8 +84,8 @@ export function UpgradePanel() {
         {
           workspace_id: wsId,
           tier,
-          success_url: `${window.location.origin}/customer/billing?status=success`,
-          cancel_url: `${window.location.origin}/vpn/upgrade`,
+          success_url: `${window.location.origin}${link("/customer/billing?status=success")}`,
+          cancel_url: `${window.location.origin}${link("/vpn/upgrade")}`,
         },
       );
       // #686: ApiClient translates 501-unimplemented into {} (the #300

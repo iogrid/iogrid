@@ -4,11 +4,11 @@ import { auth } from "@/lib/auth";
 import { identityUrl } from "@/lib/identity";
 
 /**
- * POST /api/customer/workspaces/init — the workspace of whoever is signed in
- * (#232). identity-svc makes one at the first sign-in; a person who has none
- * any more gets a new one here.
+ * POST /api/customer/workspaces/init — the workspaces of whoever is signed in
+ * (#232), and the one to begin with. identity-svc makes one at the first
+ * sign-in; a person who has none any more gets a new one here.
  *
- *   200 {workspace_id, name, created}
+ *   200 {workspace_id, name, created, workspaces: [{id, name, created_at}]}
  *   503 when web has no service token, 502 when identity-svc does not answer
  */
 export async function POST() {
@@ -78,7 +78,7 @@ export async function POST() {
     );
   }
   const listBody = (await listRes.json()) as {
-    workspaces?: Array<{ id: string; name: string; owner_user_id?: string }>;
+    workspaces?: Array<Workspace & { owner_user_id?: string }>;
   };
   const existing = listBody.workspaces ?? [];
   if (existing.length > 0) {
@@ -90,6 +90,7 @@ export async function POST() {
       workspace_id: w.id,
       name: w.name,
       created: false,
+      workspaces: existing.map(shown).reverse(),
     });
   }
 
@@ -120,13 +121,22 @@ export async function POST() {
       { status: 502 },
     );
   }
-  const created = (await createRes.json()) as { id: string; name: string };
+  const created = (await createRes.json()) as Workspace;
   return NextResponse.json({
     workspace_id: created.id,
     name: created.name,
     created: true,
+    workspaces: [shown(created)],
   });
 }
+
+type Workspace = { id: string; name: string; created_at?: string };
+
+const shown = ({ id, name, created_at }: Workspace): Workspace => ({
+  id,
+  name,
+  created_at,
+});
 
 async function safeText(res: Response): Promise<string> {
   try {

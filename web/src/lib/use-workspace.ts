@@ -1,44 +1,77 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 
-let asked: Promise<string> | undefined;
+export type Workspace = { id: string; name: string; created_at?: string };
+type Mine = { first: string; all: Workspace[] };
+
+/** What the hook says when the address names a workspace of somebody else. */
+export const NOT_YOURS = "This workspace is not one of yours.";
+
+let asked: Promise<Mine> | undefined;
 
 /**
- * The id of the workspace of whoever is signed in, from the server, which makes
- * one when there is none. Kept until the page is loaded again, never in the
- * browser's storage: the next person on this computer would work with it.
+ * The workspaces of whoever is signed in, from the server, which makes one when
+ * there is none. Kept until the page is loaded again, never in the browser's
+ * storage: the next person on this computer would work with them.
  */
-function askForWorkspace(): Promise<string> {
+function askForWorkspaces(): Promise<Mine> {
   asked ??= (async () => {
     const res = await fetch("/api/customer/workspaces/init", { method: "POST" });
     const body = (await res.json().catch(() => ({}))) as {
       workspace_id?: string;
+      workspaces?: Workspace[];
       message?: string;
     };
     if (!res.ok || !body.workspace_id) {
       throw new Error(body.message ?? `HTTP ${res.status}`);
     }
-    return body.workspace_id;
+    return { first: body.workspace_id, all: body.workspaces ?? [] };
   })();
   asked.catch(() => (asked = undefined));
   return asked;
 }
 
-export function useWorkspace(): { id: string | null; error: string | null } {
-  const [state, setState] = React.useState<{
-    id: string | null;
-    error: string | null;
-  }>({ id: null, error: null });
+/** The workspace that the address of the page names (`?workspace=<id>`). */
+export function useChosenWorkspace(): string {
+  return useSearchParams()?.get("workspace") ?? "";
+}
+
+/** Makes an address of this site keep the chosen workspace. */
+export function useWorkspaceLink(): (href: string) => string {
+  const chosen = useChosenWorkspace();
+  return (href) =>
+    chosen
+      ? `${href}${href.includes("?") ? "&" : "?"}${new URLSearchParams({ workspace: chosen })}`
+      : href;
+}
+
+/**
+ * The workspace that the page is about: the chosen one, else the person's first
+ * one. The services check on every call that the person belongs to it.
+ */
+export function useWorkspace(): {
+  id: string | null;
+  error: string | null;
+  all: Workspace[];
+} {
+  const chosen = useChosenWorkspace();
+  const [mine, setMine] = React.useState<Mine | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
   React.useEffect(() => {
     let gone = false;
-    askForWorkspace().then(
-      (id) => !gone && setState({ id, error: null }),
-      (err: Error) => !gone && setState({ id: null, error: err.message }),
+    askForWorkspaces().then(
+      (mine) => !gone && setMine(mine),
+      (err: Error) => !gone && setError(err.message),
     );
     return () => {
       gone = true;
     };
   }, []);
-  return state;
+  if (!mine) return { id: null, error, all: [] };
+  if (chosen && !mine.all.some((w) => w.id === chosen)) {
+    return { id: null, error: NOT_YOURS, all: mine.all };
+  }
+  return { id: chosen || mine.first, error: null, all: mine.all };
 }

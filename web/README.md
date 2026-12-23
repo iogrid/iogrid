@@ -31,6 +31,11 @@ session. When identity-svc does not answer, nobody can sign in; the link in the
 mail keeps working for the next attempt. The website's own tables only serve
 NextAuth and are made at start (`src/db/sign-in-tables.ts`).
 
+The customer pages show one workspace: the one that the address names
+(`?workspace=<id>`), else the first one of the person. Who has more than one
+chooses above the page. `src/lib/use-workspace.ts` only takes an id that the
+server has listed for this person, and the services check it again.
+
 ## Solana wallet adapter
 
 The app mounts `@solana/wallet-adapter-react` once at the root layout
