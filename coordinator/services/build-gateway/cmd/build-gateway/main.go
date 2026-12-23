@@ -15,6 +15,8 @@
 //	                                provider-side endpoints (artifact
 //	                                upload, status callbacks). Without it
 //	                                those endpoints refuse every call.
+//	                                Also sent to workloads-svc, which takes
+//	                                builds only with it.
 //	IOGRID_SERVICE_TOKEN            sent to workloads-svc and providers-svc,
 //	                                which refuse callers without it.
 //	BUILD_GATEWAY_STATIC_API_KEY    when set, registers this single key
@@ -276,7 +278,9 @@ func buildDispatcher(logger *slog.Logger) workloadclient.Dispatcher {
 	}
 	logger.Info("dispatching builds to workloads-svc over Connect-Go",
 		slog.String("workloads_svc_url", url))
-	return workloadclient.NewConnect(url, serviceClient())
+	client := serviceClient()
+	client.Transport = workloadclient.WithDispatchToken(os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"), client.Transport)
+	return workloadclient.NewConnect(url, client)
 }
 
 // serviceClient is the HTTP client for calls to other coordinator services.

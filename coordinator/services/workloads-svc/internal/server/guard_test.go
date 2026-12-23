@@ -32,6 +32,7 @@ import (
 
 const (
 	svcToken = "test-service-token"
+	dspToken = "test-dispatch-token"
 	provA    = "11111111-1111-4111-8111-111111111111"
 	provB    = "22222222-2222-4222-8222-222222222222"
 	workA    = "aaaaaaaa-0000-4000-8000-00000000000a"
@@ -103,7 +104,7 @@ func startGuarded(t *testing.T, serviceToken string) guarded {
 		}
 	}
 	r := chi.NewRouter()
-	MountGuarded(Deps{Store: g.store, Dispatcher: dispatcher.New(g.store, nil), BuildGateway: g.fwd}, serviceToken,
+	MountGuarded(Deps{Store: g.store, Dispatcher: dispatcher.New(g.store, nil), BuildGateway: g.fwd}, serviceToken, dspToken,
 		func(_ context.Context, id string) ([]byte, error) {
 			if k, ok := keys[id]; ok {
 				return k, nil
@@ -187,6 +188,42 @@ func TestGuard_RPCsRefuseOutsiders(t *testing.T) {
 	}
 	if code, b := g.call(t, http.MethodPost, cancel, svcToken, body); code != http.StatusOK || g.status(t, workA) != store.StatusCancelled {
 		t.Errorf("cancel by a coordinator service: %d %s, build is %s", code, b, g.status(t, workA))
+	}
+}
+
+// A provider's result goes to the build named in the workload's build_id label,
+// so only build-gateway may submit a workload with one.
+func TestGuard_BuildLabelOnlyFromBuildGateway(t *testing.T) {
+	g := startGuarded(t, svcToken)
+	client := workloadsv1connect.NewWorkloadSubmissionServiceClient(http.DefaultClient, g.url)
+	for _, c := range []struct {
+		what, dispatchToken string
+		labels              map[string]string
+		want                connect.Code // 0: accepted
+	}{
+		{"another service, victim's build", "", map[string]string{"build_id": "build-b"}, connect.CodePermissionDenied},
+		{"wrong dispatch token", "wrong", map[string]string{"build_id": "build-b"}, connect.CodePermissionDenied},
+		{"another service, empty label", "", map[string]string{"build_id": ""}, connect.CodePermissionDenied},
+		{"another service, other labels", "", map[string]string{"destination_country": "DE"}, 0},
+		{"build-gateway", dspToken, map[string]string{"build_id": "build-c"}, 0},
+	} {
+		req := connect.NewRequest(&workloadsv1.SubmitWorkloadRequest{Workload: &workloadsv1.Workload{
+			Type: commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD, Labels: c.labels,
+			Payload: &workloadsv1.Workload_IosBuild{IosBuild: &workloadsv1.IosBuildRequest{RepoUrl: "https://example.org/x.git", BuildCommand: "true"}},
+		}})
+		req.Header().Set("Authorization", "Bearer "+svcToken)
+		req.Header().Set("X-Iogrid-Dispatch-Token", c.dispatchToken)
+		_, err := client.SubmitWorkload(context.Background(), req)
+		if (c.want == 0 && err != nil) || (c.want != 0 && connect.CodeOf(err) != c.want) {
+			t.Errorf("%s: %v, want code %v", c.what, err, c.want)
+		}
+	}
+	all, _, err := g.store.ListWorkloads(context.Background(), store.ListOptions{PageSize: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 4 { // two of startGuarded, two accepted here
+		t.Errorf("%d workloads stored, want 4", len(all))
 	}
 }
 

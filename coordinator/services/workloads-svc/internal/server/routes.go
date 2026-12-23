@@ -75,7 +75,9 @@ func Mount(deps Deps) func(chi.Router) {
 		disp.BuildGateway = deps.BuildGateway
 
 		for _, mount := range []func() (string, http.Handler){
-			func() (string, http.Handler) { return workloadsv1connect.NewWorkloadSubmissionServiceHandler(sub) },
+			func() (string, http.Handler) {
+				return workloadsv1connect.NewWorkloadSubmissionServiceHandler(sub, connect.WithInterceptors(buildLabel))
+			},
 			func() (string, http.Handler) {
 				return workloadsv1connect.NewWorkloadDispatchServiceHandler(disp, connect.WithInterceptors(ownFrames{deps.Store, deps.Log}))
 			},

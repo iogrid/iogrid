@@ -27,7 +27,9 @@ var assignedRe = regexp.MustCompile(`^/v1/providers/([^/]+)/assigned-workloads(/
 //     reach only what is assigned to that provider.
 //   - Everything else is for coordinator services and needs the service token.
 //     That includes every route added later.
-func MountGuarded(deps Deps, serviceToken string, keys providerauth.KeyFunc) func(chi.Router) {
+//   - Only build-gateway, which proves itself with the dispatch token, may
+//     submit a workload that belongs to a build (see buildLabel).
+func MountGuarded(deps Deps, serviceToken, dispatchToken string, keys providerauth.KeyFunc) func(chi.Router) {
 	guard := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			own := assignedRe.FindStringSubmatch(r.URL.Path)
@@ -49,6 +51,9 @@ func MountGuarded(deps Deps, serviceToken string, keys providerauth.KeyFunc) fun
 			case !svcauth.Allowed(r, serviceToken):
 				svcauth.Refuse(w, serviceToken)
 				return
+			case r.URL.Path == workloadsv1connect.WorkloadSubmissionServiceSubmitWorkloadProcedure:
+				r = r.WithContext(context.WithValue(r.Context(), fromBuildGateway{},
+					svcauth.Equal(r.Header.Get("X-Iogrid-Dispatch-Token"), dispatchToken)))
 			}
 			next.ServeHTTP(w, r)
 		})
@@ -60,6 +65,29 @@ func MountGuarded(deps Deps, serviceToken string, keys providerauth.KeyFunc) fun
 		})
 	}
 }
+
+// fromBuildGateway is the context key under which MountGuarded says whether a
+// submission comes from build-gateway.
+type fromBuildGateway struct{}
+
+// buildLabel is an interceptor for WorkloadSubmissionService. What a provider
+// reports for a workload is passed on to the build named in its "build_id"
+// label, and a "succeeded" there leads to a payout. Whoever could submit a
+// workload with that label could end somebody else's build, so it is refused
+// from everybody but build-gateway. It does nothing for a request that did not
+// come through MountGuarded.
+var buildLabel = connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+		if in, ok := req.Any().(*workloadsv1.SubmitWorkloadRequest); ok {
+			_, labelled := in.GetWorkload().GetLabels()["build_id"]
+			if allowed, guarded := ctx.Value(fromBuildGateway{}).(bool); labelled && guarded && !allowed {
+				return nil, connect.NewError(connect.CodePermissionDenied,
+					errors.New("the label build_id is for build-gateway only, which must send X-Iogrid-Dispatch-Token"))
+			}
+		}
+		return next(ctx, req)
+	}
+})
 
 // ownFrames is an interceptor for the Dispatch stream. A daemon names the
 // provider, the workload and the attempt in every frame it sends; this holds

@@ -109,7 +109,9 @@ func main() {
 	// the daemon reports are forwarded to the build-gateway so the
 	// customer-facing build record advances. BUILD_GATEWAY_DISPATCH_TOKEN is
 	// the shared secret guarding the gateway's internal routes (must match
-	// the gateway's BUILD_GATEWAY_DISPATCH_TOKEN). Empty == forwarding off.
+	// the gateway's BUILD_GATEWAY_DISPATCH_TOKEN); build-gateway sends the
+	// same value with the builds it submits. Empty == forwarding off, and no
+	// builds are accepted.
 	buildGatewayURL := os.Getenv("BUILD_GATEWAY_INTERNAL_URL")
 	buildGatewayFwd := handlers.NewHTTPBuildGatewayForwarder(
 		buildGatewayURL,
@@ -164,7 +166,7 @@ func main() {
 			Log:                      logger,
 			ProviderEndpointTemplate: providerEndpoint,
 			BuildGateway:             buildGatewayFwd,
-		}, serviceToken, providerKeys),
+		}, serviceToken, os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"), providerKeys),
 		LongLivedStreams: true,
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
