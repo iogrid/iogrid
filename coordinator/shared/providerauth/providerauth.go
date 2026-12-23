@@ -122,16 +122,34 @@ func Provider(ctx context.Context) (string, bool) {
 	return id, ok
 }
 
-// keyTTL is how long RemoteKeys reuses a key, and so the longest a suspended
-// provider can go on.
-const keyTTL = time.Minute
+const (
+	// keyTTL is how long RemoteKeys reuses a key without asking again, and so
+	// how long a suspended provider can go on.
+	keyTTL = time.Minute
+	// keyMaxAge is how long a key counts after providers-svc last confirmed it,
+	// while providers-svc cannot be reached. A build that ends during a restart
+	// of providers-svc can still be reported.
+	keyMaxAge = 15 * time.Minute
+	// keyRetry is how long RemoteKeys waits before it asks a providers-svc
+	// again that did not answer.
+	keyRetry = 10 * time.Second
+)
+
+// errOutage marks a lookup that providers-svc did not decide: it could not be
+// reached or answered with a 5xx.
+var errOutage = errors.New("providerauth: providers-svc is not available")
 
 // RemoteKeys looks keys up at providers-svc, for the services that do not own
 // the providers table.
 func RemoteKeys(providersURL, serviceToken string) KeyFunc {
+	return remoteKeys(providersURL, serviceToken, time.Now)
+}
+
+func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc {
 	type entry struct {
-		key     []byte
-		expires time.Time
+		key       []byte
+		confirmed time.Time // when providers-svc last returned it
+		askAgain  time.Time
 	}
 	var (
 		mu     sync.Mutex
@@ -140,42 +158,69 @@ func RemoteKeys(providersURL, serviceToken string) KeyFunc {
 	)
 	return func(ctx context.Context, id string) ([]byte, error) {
 		mu.Lock()
-		e, ok := cache[id]
+		e, known := cache[id]
 		mu.Unlock()
-		if ok && time.Now().Before(e.expires) {
+		if known && now().Before(e.askAgain) {
 			return e.key, nil
 		}
-		if providersURL == "" {
-			return nil, errors.New("providerauth: PROVIDERS_SVC_URL is not configured")
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-			strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+id+"/public-key", nil)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusNotFound {
-			mu.Lock()
-			delete(cache, id)
-			mu.Unlock()
-			return nil, ErrInvalid
-		}
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("providerauth: key lookup answered %s", resp.Status)
-		}
-		var body PublicKey
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body); err != nil {
-			return nil, err
-		}
+		key, err := lookUp(ctx, client, providersURL, id)
 		mu.Lock()
-		cache[id] = entry{key: body.PublicKey, expires: time.Now().Add(keyTTL)}
-		mu.Unlock()
-		return body.PublicKey, nil
+		defer mu.Unlock()
+		e, known = cache[id] // another request may have got a 404 meanwhile
+		switch t := now(); {
+		case err == nil:
+			cache[id] = entry{key: key, confirmed: t, askAgain: t.Add(keyTTL)}
+		case errors.Is(err, ErrInvalid):
+			delete(cache, id)
+		case errors.Is(err, errOutage) && known && t.Before(e.confirmed.Add(keyMaxAge)):
+			e.askAgain = t.Add(keyRetry)
+			cache[id] = e
+			return e.key, nil
+		}
+		return key, err
 	}
+}
+
+// lookUp asks providers-svc for the key of one provider.
+func lookUp(ctx context.Context, client *http.Client, providersURL, id string) ([]byte, error) {
+	if providersURL == "" {
+		return nil, errors.New("providerauth: PROVIDERS_SVC_URL is not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+id+"/public-key", nil)
+	if err != nil {
+		return nil, err
+	}
+	outage := func(err error) ([]byte, error) {
+		if ctx.Err() != nil {
+			// Our caller hung up, which says nothing about providers-svc. A
+			// suspended provider must not live on by doing that.
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%w: %v", errOutage, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return outage(err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, ErrInvalid
+	case resp.StatusCode >= 500:
+		return outage(errors.New("it answered " + resp.Status))
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("providerauth: key lookup answered %s", resp.Status)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if err != nil {
+		return outage(err)
+	}
+	var body PublicKey
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+	return body.PublicKey, nil
 }
 
 // PublicKey is what providers-svc answers on

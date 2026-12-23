@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
@@ -146,5 +148,96 @@ func TestRemoteKeys(t *testing.T) {
 	status = http.StatusBadGateway
 	if _, err := RemoteKeys(srv.URL, "s3cret")(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("providers-svc in trouble: %v", err)
+	}
+}
+
+// While providers-svc is away, a provider it knew a moment ago can still report
+// its build. What providers-svc does answer counts at once.
+func TestRemoteKeys_Outage(t *testing.T) {
+	_, der := newKey(t)
+	const cut, hangUp = 0, 1 // besides a real status: what happens to the call
+	var (
+		answer atomic.Int64
+		clock  = time.Now()
+		leave  context.CancelFunc
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		status := int(answer.Load())
+		switch status {
+		case cut:
+			panic(http.ErrAbortHandler)
+		case hangUp:
+			leave()
+			time.Sleep(50 * time.Millisecond)
+			status = http.StatusNotFound
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	next := func(status int, later time.Duration) {
+		answer.Store(int64(status))
+		clock = clock.Add(later)
+	}
+	start := func() KeyFunc {
+		t.Helper()
+		next(http.StatusOK, 0)
+		keys := remoteKeys(srv.URL, "s3cret", func() time.Time { return clock })
+		if _, err := keys(ctx, provA); err != nil {
+			t.Fatal(err)
+		}
+		return keys
+	}
+
+	for name, down := range map[string]int{"answers 503": http.StatusServiceUnavailable, "cuts the connection": cut} {
+		keys := start()
+		next(down, 2*time.Minute)
+		if got, err := keys(ctx, provA); err != nil || string(got) != string(der) {
+			t.Errorf("%s for 2 minutes: %v", name, err)
+		}
+		if _, err := keys(ctx, provB); err == nil || errors.Is(err, ErrInvalid) {
+			t.Errorf("%s, a provider not seen before: %v", name, err)
+		}
+		next(down, keyMaxAge)
+		if _, err := keys(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+			t.Errorf("%s for longer than keyMaxAge: %v", name, err)
+		}
+	}
+
+	// It comes back and has suspended the provider meanwhile.
+	keys := start()
+	next(http.StatusServiceUnavailable, 2*time.Minute)
+	if _, err := keys(ctx, provA); err != nil {
+		t.Fatal(err)
+	}
+	next(http.StatusNotFound, keyRetry)
+	if _, err := keys(ctx, provA); !errors.Is(err, ErrInvalid) {
+		t.Errorf("suspended after an outage: %v", err)
+	}
+	next(http.StatusServiceUnavailable, 0)
+	if _, err := keys(ctx, provA); err == nil {
+		t.Error("the key of a suspended provider came back in the next outage")
+	}
+
+	// A wrong service token is a mistake of ours, not an outage.
+	keys = start()
+	next(http.StatusUnauthorized, 2*time.Minute)
+	if _, err := keys(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+		t.Errorf("401: %v", err)
+	}
+
+	// A suspended provider that hangs up during the lookup gains nothing.
+	keys = start()
+	gone, cancel := context.WithCancel(ctx)
+	defer cancel()
+	leave = cancel
+	next(hangUp, 2*time.Minute)
+	if _, err := keys(gone, provA); err == nil {
+		t.Error("the caller hung up and was let in")
+	}
+	next(http.StatusNotFound, 0)
+	if _, err := keys(ctx, provA); !errors.Is(err, ErrInvalid) {
+		t.Errorf("suspended, after a call that hung up: %v", err)
 	}
 }
