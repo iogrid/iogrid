@@ -18,13 +18,16 @@ const (
 )
 
 // The two websites. A route.ts of theirs answers the browser and sends the call
-// on to this service, with the same method and path (src/lib/bff-proxy.ts).
+// on to this service, with the same method and path (src/lib/bff-proxy.ts). A few
+// call this service themselves, with the address in IOGRID_GATEWAY_BFF_URL.
 var (
 	exportedMethod = regexp.MustCompile(`(?m)^export async function (GET|POST|PUT|PATCH|DELETE)\b`)
 	folderParam    = regexp.MustCompile(`\[[^\]]+\]`)
 	comment        = regexp.MustCompile(`(?s:/\*.*?\*/)|(?m:^\s*//.*$)`)
 	apiPath        = regexp.MustCompile("/api/(?:v1|customer|onboard)(?:/(?:\\$\\{[^}]*\\}|[\\w-]+))+/?")
 	pathExpression = regexp.MustCompile(`\$\{[^}]*\}`)
+	// A path of this service: "/status/posture", `${upstream}/api/v1/onboard/start`.
+	upstreamPath = regexp.MustCompile("[\"`](?:\\$\\{[^}]*\\})?((?:/(?:\\$\\{[^}]*\\}|[\\w-]+))+)")
 	// A call that names its method: browserApi().get("/api/…").
 	apiCall = regexp.MustCompile("\\.(get|post|put|del)\\b(?:<[^()]*>)?\\(\\s*[\"`](/api/[^\"`?]*)")
 )
@@ -60,6 +63,20 @@ func TestEveryCallOfTheWebsitesHasARoute(t *testing.T) {
 			folder, isRoute := strings.CutSuffix(filepath.ToSlash(path), "/route.ts")
 			if !isRoute {
 				return
+			}
+			if strings.Contains(source, "IOGRID_GATEWAY_BFF_URL") {
+				paths := upstreamPath.FindAllStringSubmatch(source, -1)
+				if len(paths) == 0 {
+					t.Errorf("%s calls gateway-bff, and this test does not see which path", path)
+				}
+				for _, p := range paths {
+					asked := pathExpression.ReplaceAllString(p[1], anyID)
+					for _, m := range exportedMethod.FindAllStringSubmatch(source, -1) {
+						if !hasRoute(bff, m[1], asked) {
+							t.Errorf("%s calls %s %s, and gateway-bff has no such route", path, m[1], asked)
+						}
+					}
+				}
 			}
 			_, folderRoute, isAPI := strings.Cut(folder, "/src/app/api/")
 			if !isAPI || strings.HasPrefix(folderRoute, "auth/") {
