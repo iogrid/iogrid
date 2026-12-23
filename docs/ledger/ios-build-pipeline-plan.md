@@ -84,11 +84,15 @@ DOGFOOD: .github/workflows/mobile-ios-dogfood.yml submits iogrid's OWN app build
 curl -sS -X POST https://build.iogrid.org/v1/builds \
   -H "X-Iogrid-Api-Key: ${IOGRID_API_KEY}" -H "Content-Type: application/json" \
   -d '{"git_url":"https://github.com/iogrid/iogrid.git","git_ref":"main","xcode_version":"latest",
-       "build_command":"cd mobile/ios && npm install --legacy-peer-deps && npx expo prebuild --platform ios --no-install --clean && ruby scripts/add-network-extension-target.rb && cd ios && pod install && xcodebuild -workspace *.xcworkspace -scheme iogrid -configuration Release -destination generic/platform=iOS -archivePath /tmp/app.xcarchive archive"}' \
+       "build_command":"cd mobile/ios && npm install --legacy-peer-deps && npx expo prebuild --platform ios --no-install --clean && ruby scripts/add-network-extension-target.rb && (cd ios && pod install) && make -C vendor/wireguard-apple-swift6/Sources/WireGuardKitGo PLATFORM_NAME=iphonesimulator ARCHS=arm64 CONFIGURATION_BUILD_DIR=\"$PWD/build/Build/Products/Release-iphonesimulator\" CONFIGURATION_TEMP_DIR=\"$PWD/build/wg-go-tmp\" && xcodebuild build -workspace ios/iogrid.xcworkspace -scheme iogrid -configuration Release -sdk iphonesimulator -destination \"generic/platform=iOS Simulator\" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO"}' \
   | tee /tmp/sub.json
 BUILD_ID=$(jq -r .build_id /tmp/sub.json)
 curl -sN https://build.iogrid.org/v1/builds/$BUILD_ID/logs -H "X-Iogrid-Api-Key: ${IOGRID_API_KEY}"
 ```
+The `make` step is required: nothing else builds `libwg-go.a`, and without it the
+link fails with `ld: library 'wg-go' not found` (#839). The build is an unsigned
+simulator build on purpose — see "Building iogrid's own app" in
+[`docs/how-to/submit-ios-build.md`](../how-to/submit-ios-build.md).
 
 ## 3. Smallest First Deliverable Demonstrable on Devnet TODAY
 
