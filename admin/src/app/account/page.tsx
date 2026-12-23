@@ -3,6 +3,7 @@ import type { Route } from "next";
 import { redirect } from "next/navigation";
 import { auth, signIn } from "@/lib/auth";
 import { googleSignInEnabled } from "@/lib/google-oauth";
+import { ownPath } from "@/lib/own-path";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +34,7 @@ export default async function AdminAccountPage({
 }) {
   const session = await auth();
   const { callbackUrl, error } = await searchParams;
+  const next = ownPath(callbackUrl);
   const message = signInMessage(error);
   const site = process.env.IOGRID_SITE_URL || "https://iogrid.org";
 
@@ -45,7 +47,7 @@ export default async function AdminAccountPage({
         </p>
         <p className="mt-4">
           <Link
-            href={callbackUrl ?? "/"}
+            href={next as Route}
             className="text-sm font-medium underline"
           >
             Continue to admin console →
@@ -57,13 +59,12 @@ export default async function AdminAccountPage({
 
   async function signInWithGoogle() {
     "use server";
-    await signIn("google", { redirectTo: callbackUrl ?? "/" });
+    await signIn("google", { redirectTo: next });
   }
   async function signInWithEmail(formData: FormData) {
     "use server";
     const email = String(formData.get("email") ?? "");
     if (!email) return;
-    const next = callbackUrl ?? "/";
     const url = await afterMail(next, () =>
       signIn("nodemailer", { email, redirectTo: next, redirect: false }),
     );
@@ -112,9 +113,9 @@ export default async function AdminAccountPage({
         </form>
       </div>
 
-      {callbackUrl ? (
+      {next !== "/" ? (
         <p className="mt-4 text-xs text-muted-foreground">
-          You&apos;ll return to <code className="font-mono">{callbackUrl}</code>{" "}
+          You&apos;ll return to <code className="font-mono">{next}</code>{" "}
           after sign-in.
         </p>
       ) : null}
