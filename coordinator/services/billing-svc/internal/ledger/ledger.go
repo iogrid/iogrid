@@ -1,0 +1,513 @@
+// Package ledger keeps the credit that a workspace pays its iOS builds from
+// (docs/adr/0004-paying-for-builds.md).
+//
+// Each posting locks the row of the workspace, checks, and writes the entry, the
+// balance and the hold in one transaction. A call may come twice, late or in the
+// wrong order: the id of the build or of the grant makes it work once.
+package ledger
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Grid is one GRID. Every amount here is a whole number of 0.000000001 GRID.
+const Grid int64 = 1_000_000_000
+
+// The codes of a Refusal.
+const (
+	InsufficientCredit = "insufficient_credit"
+	AccountFrozen      = "account_frozen"
+	DailyLimitReached  = "daily_limit_reached"
+	TryAgainLater      = "try_again_later"
+	HoldClosed         = "hold_closed"
+	OtherContent       = "other_content"
+	UnknownBuild       = "unknown_build"
+	UnknownAlarm       = "unknown_alarm"
+	GrantTooLarge      = "grant_too_large"
+	GrantsUsedUp       = "grants_used_up"
+)
+
+// What a customer waits for when the answer is TryAgainLater: it fits once the
+// open builds have ended, or once an hour has passed.
+var waitFor = map[string]string{
+	"credit":      "the open builds hold the credit",
+	"minutes":     "the open builds hold the minutes of this key for 24 hours",
+	"open_builds": "too many open builds",
+	"submissions": "too many builds in one hour",
+}
+
+// Refusal is a "no" that stays a "no" when the same call is repeated. Any other
+// error of this package means that nobody knows: repeat the call.
+type Refusal struct {
+	Code, Message string
+	Reason        string // with TryAgainLater: a key of waitFor
+	Needed        int64  // with InsufficientCredit
+	Available     int64
+}
+
+func (r *Refusal) Error() string { return r.Message }
+
+// ErrNoPrice means that the table price has no row for a minute of an iOS build.
+var ErrNoPrice = errors.New("ledger: an iOS build has no price")
+
+// Limits hold what a key, a workspace and the operators may do.
+type Limits struct {
+	MinutesPerDay       int // per key, in 24 hours
+	OpenBuilds          int // per key
+	BuildsPerHour       int // per key
+	WorkspaceOpenBuilds int
+	GrantMax            int64
+	GrantsPerDay        int64 // of all workspaces, in 24 hours
+}
+
+// Ledger is the only writer of the tables of migration 0011.
+type Ledger struct {
+	pool   *pgxpool.Pool
+	limits Limits
+}
+
+func New(pool *pgxpool.Pool, limits Limits) *Ledger { return &Ledger{pool: pool, limits: limits} }
+
+// Hold is the credit that one build holds, or held.
+type Hold struct {
+	BuildID         string
+	WorkspaceID     uuid.UUID
+	APIKey          string
+	Price           int64 // of one minute
+	ReservedMinutes int
+	ChargedMinutes  int
+	ProviderID      *uuid.UUID // the Mac that is paid for
+	Reason          string     // why reserve said no
+	CreatedAt       time.Time
+	ClosedAt        *time.Time
+	Refunded        bool
+}
+
+func (h Hold) Reserved() int64 { return h.Price * int64(h.ReservedMinutes) }
+func (h Hold) Charged() int64  { return h.Price * int64(h.ChargedMinutes) }
+
+type account struct {
+	available, reserved int64
+	frozen              bool
+}
+
+// locked runs fn in a transaction that holds the row of the workspace. What fn
+// wrote stays also when it refuses; it goes when fn returns an error.
+func (l *Ledger) locked(ctx context.Context, workspace uuid.UUID, fn func(pgx.Tx, account) (*Refusal, error)) error {
+	var no *Refusal
+	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO credit_account (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING`, workspace); err != nil {
+			return err
+		}
+		var a account
+		if err := tx.QueryRow(ctx,
+			`SELECT available, reserved, frozen_at IS NOT NULL FROM credit_account WHERE workspace_id = $1 FOR UPDATE`,
+			workspace).Scan(&a.available, &a.reserved, &a.frozen); err != nil {
+			return err
+		}
+		var err error
+		no, err = fn(tx, a)
+		return err
+	})
+	if err == nil && no != nil {
+		return no
+	}
+	return err
+}
+
+type entry struct {
+	workspace           uuid.UUID
+	kind, reference     string
+	available, reserved int64
+	who, why            string
+}
+
+// post writes an entry and the balance after it. The row of the workspace is locked.
+func post(ctx context.Context, tx pgx.Tx, e entry) error {
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who, why)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		e.workspace, e.kind, e.reference, e.available, e.reserved, e.who, e.why); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx,
+		`UPDATE credit_account SET available = available + $2, reserved = reserved + $3, updated_at = now()
+		 WHERE workspace_id = $1`, e.workspace, e.available, e.reserved)
+	return err
+}
+
+const holdColumns = `h.build_id, h.workspace_id, h.api_key, h.price, h.reserved_minutes, h.charged_minutes,
+	h.provider_id, h.reason, h.created_at, h.closed_at,
+	EXISTS (SELECT 1 FROM credit_entry e WHERE e.kind = 'refund' AND e.reference = h.build_id)`
+
+func (h *Hold) columns() []any {
+	return []any{&h.BuildID, &h.WorkspaceID, &h.APIKey, &h.Price, &h.ReservedMinutes, &h.ChargedMinutes,
+		&h.ProviderID, &h.Reason, &h.CreatedAt, &h.ClosedAt, &h.Refunded}
+}
+
+type querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// find returns nil when nobody knows the build.
+func find(ctx context.Context, q querier, build string) (*Hold, error) {
+	var h Hold
+	err := q.QueryRow(ctx, `SELECT `+holdColumns+` FROM credit_hold h WHERE h.build_id = $1`, build).Scan(h.columns()...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return &h, err
+}
+
+// Order is what a build asks for.
+type Order struct {
+	BuildID     string
+	WorkspaceID uuid.UUID
+	APIKey      string
+	Minutes     int
+}
+
+// Reserve moves the credit for the longest time that the build may take from the
+// workspace into a hold. A "no" stays too, so that a repeated or a late call for
+// the same build gets the same answer.
+func (l *Ledger) Reserve(ctx context.Context, o Order) (Hold, error) {
+	var out Hold
+	err := l.locked(ctx, o.WorkspaceID, func(tx pgx.Tx, a account) (*Refusal, error) {
+		var price int64
+		err := tx.QueryRow(ctx, `SELECT amount FROM price WHERE item = 'ios_build_minute'`).Scan(&price)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNoPrice
+		}
+		if err != nil {
+			return nil, err
+		}
+		needed := price * int64(o.Minutes)
+
+		h, err := find(ctx, tx, o.BuildID)
+		if err != nil {
+			return nil, err
+		}
+		if h != nil {
+			switch {
+			case h.WorkspaceID != o.WorkspaceID:
+				return &Refusal{Code: OtherContent, Message: "this build belongs to another workspace"}, nil
+			case h.Reason != "":
+				return refuse(h.Reason, needed, a.available), nil
+			case h.ClosedAt != nil:
+				return &Refusal{Code: HoldClosed, Message: "the hold of this build is closed"}, nil
+			case h.APIKey != o.APIKey || h.ReservedMinutes != o.Minutes:
+				return &Refusal{Code: OtherContent, Message: "this build has a hold for another time or key"}, nil
+			}
+			out = *h
+			return nil, nil
+		}
+
+		reason, err := l.reasonAgainst(ctx, tx, o, a, needed)
+		if err != nil {
+			return nil, err
+		}
+		if reason != "" {
+			_, err := tx.Exec(ctx,
+				`INSERT INTO credit_hold (build_id, workspace_id, api_key, reason, closed_at)
+				 VALUES ($1, $2, $3, $4, clock_timestamp())`, o.BuildID, o.WorkspaceID, o.APIKey, reason)
+			return refuse(reason, needed, a.available), err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO credit_hold (build_id, workspace_id, api_key, price, reserved_minutes)
+			 VALUES ($1, $2, $3, $4, $5)`, o.BuildID, o.WorkspaceID, o.APIKey, price, o.Minutes); err != nil {
+			return nil, err
+		}
+		if err := post(ctx, tx, entry{o.WorkspaceID, "reserve", o.BuildID, -needed, needed, buildGateway, ""}); err != nil {
+			return nil, err
+		}
+		h, err = find(ctx, tx, o.BuildID)
+		if err != nil {
+			return nil, err
+		}
+		out = *h
+		return nil, nil
+	})
+	return out, err
+}
+
+// who, for what no operator did.
+const buildGateway = "build-gateway"
+
+// reasonAgainst returns why the order is refused, or "". First what stays true
+// when the open builds have ended, then what changes with them.
+func (l *Ledger) reasonAgainst(ctx context.Context, tx pgx.Tx, o Order, a account, needed int64) (string, error) {
+	var all, open, inHour, held, charged int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE closed_at IS NULL),
+		       count(*) FILTER (WHERE closed_at IS NULL AND api_key = $2),
+		       count(*) FILTER (WHERE created_at > now() - interval '1 hour' AND api_key = $2),
+		       coalesce(sum(reserved_minutes) FILTER (WHERE closed_at IS NULL AND api_key = $2), 0),
+		       coalesce(sum(charged_minutes) FILTER (WHERE api_key = $2), 0)
+		  FROM credit_hold
+		 WHERE workspace_id = $1 AND reserved_minutes > 0
+		   AND (closed_at IS NULL OR closed_at > now() - interval '24 hours')`,
+		o.WorkspaceID, o.APIKey).Scan(&all, &open, &inHour, &held, &charged); err != nil {
+		return "", err
+	}
+	switch {
+	case a.frozen:
+		return AccountFrozen, nil
+	case a.available+a.reserved < needed:
+		return InsufficientCredit, nil
+	case charged+o.Minutes > l.limits.MinutesPerDay:
+		return DailyLimitReached, nil
+	case inHour >= l.limits.BuildsPerHour:
+		return "submissions", nil
+	case open >= l.limits.OpenBuilds || all >= l.limits.WorkspaceOpenBuilds:
+		return "open_builds", nil
+	case charged+held+o.Minutes > l.limits.MinutesPerDay:
+		return "minutes", nil
+	case a.available < needed:
+		return "credit", nil
+	}
+	return "", nil
+}
+
+func refuse(reason string, needed, available int64) *Refusal {
+	switch reason {
+	case InsufficientCredit:
+		return &Refusal{Code: reason, Message: "not enough credit", Needed: needed, Available: available}
+	case AccountFrozen:
+		return &Refusal{Code: reason, Message: "an operator has frozen this workspace"}
+	case DailyLimitReached:
+		return &Refusal{Code: reason, Message: "this key has used up its minutes for 24 hours"}
+	}
+	return &Refusal{Code: TryAgainLater, Reason: reason, Message: waitFor[reason]}
+}
+
+// Good reports whether the build may still be handed to a Mac: "" if so, else why not.
+func (l *Ledger) Good(ctx context.Context, build string) (*Hold, string, error) {
+	h, err := find(ctx, l.pool, build)
+	if err != nil || h == nil {
+		return nil, UnknownBuild, err
+	}
+	if h.ClosedAt != nil {
+		return h, HoldClosed, nil
+	}
+	var frozen, revoked bool
+	// A key without an id comes from the settings of build-gateway, which has checked it.
+	key, noID := uuid.Parse(h.APIKey)
+	if err := l.pool.QueryRow(ctx, `
+		SELECT frozen_at IS NOT NULL,
+		       $2 AND NOT EXISTS (SELECT 1 FROM api_key WHERE id = $3 AND revoked_at IS NULL)
+		  FROM credit_account WHERE workspace_id = $1`,
+		h.WorkspaceID, noID == nil, key).Scan(&frozen, &revoked); err != nil {
+		return nil, "", err
+	}
+	switch {
+	case frozen:
+		return h, AccountFrozen, nil
+	case revoked:
+		return h, "key_revoked", nil
+	}
+	return h, "", nil
+}
+
+// Run is what is charged for: a started minute from Started to Finished, on one Mac.
+type Run struct {
+	Started, Finished time.Time
+	ProviderID        uuid.UUID
+}
+
+func (r *Run) minutes(reserved int) int {
+	return min(max(StartedMinutes(r.Finished.Sub(r.Started)), 1), reserved)
+}
+
+// StartedMinutes is how many minutes began in d.
+func StartedMinutes(d time.Duration) int { return int((d + time.Minute - 1) / time.Minute) }
+
+// Close ends the hold of a build: without a run the workspace gets everything
+// back, with one all but the charge.
+func (l *Ledger) Close(ctx context.Context, build string, workspace uuid.UUID, run *Run) (Hold, error) {
+	var out Hold
+	err := l.locked(ctx, workspace, func(tx pgx.Tx, _ account) (*Refusal, error) {
+		h, err := find(ctx, tx, build)
+		if err != nil {
+			return nil, err
+		}
+		if h == nil {
+			if run != nil {
+				return &Refusal{Code: UnknownBuild, Message: "no hold for this build"},
+					raise(ctx, tx, "charge_without_hold", build,
+						"Build "+build+" has run, but no credit was held for it: it is not charged.")
+			}
+			// Keeps out a reserve that is still on its way.
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO credit_hold (build_id, workspace_id, closed_at) VALUES ($1, $2, clock_timestamp())`,
+				build, workspace); err != nil {
+				return nil, err
+			}
+			h, err = find(ctx, tx, build)
+			if err != nil {
+				return nil, err
+			}
+			out = *h
+			return nil, nil
+		}
+
+		minutes, mac := 0, (*uuid.UUID)(nil)
+		if run != nil {
+			minutes, mac = run.minutes(h.ReservedMinutes), &run.ProviderID
+		}
+		switch {
+		case h.WorkspaceID == workspace && h.ClosedAt == nil:
+			if h, err = end(ctx, tx, *h, minutes, mac, buildGateway, ""); err != nil {
+				return nil, err
+			}
+		case h.WorkspaceID != workspace || h.ChargedMinutes != minutes ||
+			(h.ProviderID == nil) != (mac == nil) || (mac != nil && *h.ProviderID != *mac):
+			return &Refusal{Code: OtherContent, Message: "the hold of this build was closed with other numbers"},
+				raise(ctx, tx, "close_with_other_numbers", build, fmt.Sprintf(
+					"Build %s was charged %d minutes when it was closed. A later call said something else (%d minutes) and changed nothing.",
+					build, h.ChargedMinutes, minutes))
+		}
+		out = *h
+		return nil, nil
+	})
+	return out, err
+}
+
+// end closes an open hold and charges the minutes.
+func end(ctx context.Context, tx pgx.Tx, h Hold, minutes int, mac *uuid.UUID, who, why string) (*Hold, error) {
+	if _, err := tx.Exec(ctx,
+		`UPDATE credit_hold SET closed_at = clock_timestamp(), charged_minutes = $2, provider_id = $3 WHERE build_id = $1`,
+		h.BuildID, minutes, mac); err != nil {
+		return nil, err
+	}
+	back := h.Reserved() - h.Price*int64(minutes)
+	if err := post(ctx, tx, entry{h.WorkspaceID, "close", h.BuildID, back, -h.Reserved(), who, why}); err != nil {
+		return nil, err
+	}
+	return find(ctx, tx, h.BuildID)
+}
+
+// Refund gives the whole charge of a build back. An open hold it closes with
+// nothing; for a build that cost nothing there is nothing to do.
+func (l *Ledger) Refund(ctx context.Context, build, who, why string) (Hold, error) {
+	h, err := find(ctx, l.pool, build)
+	if err != nil {
+		return Hold{}, err
+	}
+	if h == nil {
+		return Hold{}, &Refusal{Code: UnknownBuild, Message: "no hold for this build"}
+	}
+	err = l.locked(ctx, h.WorkspaceID, func(tx pgx.Tx, _ account) (_ *Refusal, err error) {
+		if h, err = find(ctx, tx, build); err != nil {
+			return nil, err
+		}
+		switch {
+		case h == nil: // a hold of 0 that was just deleted
+			return &Refusal{Code: UnknownBuild, Message: "no hold for this build"}, nil
+		case h.ClosedAt == nil:
+			h, err = end(ctx, tx, *h, 0, nil, who, why)
+		case h.ChargedMinutes > 0 && !h.Refunded:
+			err = post(ctx, tx, entry{h.WorkspaceID, "refund", build, h.Charged(), 0, who, why})
+			h.Refunded = true
+		}
+		return nil, err
+	})
+	if err != nil {
+		return Hold{}, err
+	}
+	return *h, nil
+}
+
+// Grant gives credit to a workspace, once per id.
+func (l *Ledger) Grant(ctx context.Context, id, workspace uuid.UUID, amount int64, who, why string) error {
+	return l.locked(ctx, workspace, func(tx pgx.Tx, _ account) (*Refusal, error) {
+		var same bool
+		err := tx.QueryRow(ctx,
+			`SELECT workspace_id = $2 AND available = $3 AND why = $4 FROM credit_entry WHERE kind = 'grant' AND reference = $1`,
+			id.String(), workspace, amount, why).Scan(&same)
+		switch {
+		case err == nil && same:
+			return nil, nil
+		case err == nil:
+			return &Refusal{Code: OtherContent, Message: "this grant was made with other content"}, nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return nil, err
+		}
+
+		if amount > l.limits.GrantMax {
+			return &Refusal{Code: GrantTooLarge, Message: "one grant may not be that large"}, nil
+		}
+		// The limit of the day is over all workspaces, so grants come one after another.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('credit_entry grant'))`); err != nil {
+			return nil, err
+		}
+		var inLimit bool
+		if err := tx.QueryRow(ctx,
+			`SELECT coalesce(sum(available), 0) + $1::bigint <= $2::bigint FROM credit_entry
+			  WHERE kind = 'grant' AND created_at > clock_timestamp() - interval '24 hours'`,
+			amount, l.limits.GrantsPerDay).Scan(&inLimit); err != nil {
+			return nil, err
+		}
+		if !inLimit {
+			return &Refusal{Code: GrantsUsedUp, Message: "the grants of the last 24 hours reach the limit"}, nil
+		}
+		return nil, post(ctx, tx, entry{workspace, "grant", id.String(), amount, 0, who, why})
+	})
+}
+
+// Freeze stops a workspace from getting builds accepted or handed out, or ends that.
+// A build that runs goes on and is charged.
+func (l *Ledger) Freeze(ctx context.Context, workspace uuid.UUID, frozen bool, who, why string) error {
+	return l.locked(ctx, workspace, func(tx pgx.Tx, _ account) (*Refusal, error) {
+		_, err := tx.Exec(ctx, `
+			UPDATE credit_account
+			   SET frozen_at = CASE WHEN $2 THEN now() END, frozen_by = $3, frozen_why = $4, updated_at = now()
+			 WHERE workspace_id = $1`, workspace, frozen, who, why)
+		return nil, err
+	})
+}
+
+// Account is the credit of one workspace.
+type Account struct {
+	WorkspaceID         uuid.UUID
+	Available, Reserved int64
+	FrozenAt            *time.Time
+	FrozenWhy           string
+	UpdatedAt           time.Time
+}
+
+// Accounts returns the frozen workspaces, then the 200 that changed last.
+func (l *Ledger) Accounts(ctx context.Context) ([]Account, error) {
+	rows, err := l.pool.Query(ctx, `
+		SELECT workspace_id, available, reserved, frozen_at, frozen_why, updated_at
+		  FROM credit_account ORDER BY frozen_at IS NULL, updated_at DESC LIMIT 200`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Account, error) {
+		var a Account
+		err := row.Scan(&a.WorkspaceID, &a.Available, &a.Reserved, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt)
+		return a, err
+	})
+}
+
+// OpenHolds returns the 100 oldest holds that nobody has closed.
+func (l *Ledger) OpenHolds(ctx context.Context) ([]Hold, error) {
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+holdColumns+` FROM credit_hold h WHERE h.closed_at IS NULL ORDER BY h.created_at LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Hold, error) {
+		var h Hold
+		err := row.Scan(h.columns()...)
+		return h, err
+	})
+}

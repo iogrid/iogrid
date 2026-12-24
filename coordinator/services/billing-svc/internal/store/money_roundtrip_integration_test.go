@@ -55,30 +55,9 @@ func newMoneyFixture(t *testing.T) (*Store, func()) {
 
 	wipeCtx, wipeCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer wipeCancel()
-	dropStmts := []string{
-		`DROP TABLE IF EXISTS grid_build_settlement CASCADE`,
-		`DROP TABLE IF EXISTS grid_devnet_faucet_log CASCADE`,
-		`DROP TABLE IF EXISTS grid_settlement CASCADE`,
-		`DROP TABLE IF EXISTS offramp_request CASCADE`,
-		`DROP TABLE IF EXISTS api_key CASCADE`,
-		`DROP TABLE IF EXISTS payout_methods CASCADE`,
-		`DROP TABLE IF EXISTS tax_report CASCADE`,
-		`DROP TABLE IF EXISTS solana_burn CASCADE`,
-		`DROP TABLE IF EXISTS solana_payout CASCADE`,
-		`DROP TABLE IF EXISTS usage_aggregate_daily CASCADE`,
-		`DROP TABLE IF EXISTS usage_event CASCADE`,
-		`DROP TABLE IF EXISTS payout CASCADE`,
-		`DROP TABLE IF EXISTS payout_account CASCADE`,
-		`DROP TABLE IF EXISTS invoice CASCADE`,
-		`DROP TABLE IF EXISTS subscription CASCADE`,
-		`DROP TABLE IF EXISTS solana_reader CASCADE`,
-		`DROP TABLE IF EXISTS goose_db_version CASCADE`,
-	}
-	for _, s := range dropStmts {
-		if _, err := pool.Exec(wipeCtx, s); err != nil {
-			pool.Close()
-			t.Fatalf("wipe (%s): %v", s, err)
-		}
+	if _, err := pool.Exec(wipeCtx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
+		pool.Close()
+		t.Fatalf("wipe: %v", err)
 	}
 	if err := shareddb.MigrateUpFS(context.Background(), dsn, Migrations, "migrations"); err != nil {
 		pool.Close()
