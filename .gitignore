@@ -48,6 +48,14 @@ secrets/
 !e2e/manifests/secrets/
 !e2e/manifests/secrets/test-secrets.yaml
 
+# What cmd/adhoc reads and writes names people's iPhones. The program refuses a folder inside
+# of a Git work tree; this is the second lock (docs/how-to/sign-ad-hoc.md).
+*.mobileprovision
+*.provisionprofile
+apple-says.txt
+*adhoc-plan*.json
+/cmd/adhoc/adhoc
+
 # Tart / VM images (large, don't commit)
 *.qcow2
 *.vmdk
