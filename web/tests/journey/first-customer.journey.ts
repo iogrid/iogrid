@@ -356,6 +356,25 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
   await page.goto(`${grid.adminUrl}/abuse`);
   await expect(page.getByText("ports.default")).toBeVisible();
 
+  await page.goto(`${grid.adminUrl}/credit`);
+  const give = page.getByRole("form", { name: "Give credit" });
+  await give.getByLabel("Workspace").fill(first.workspace);
+  await give.getByLabel("Amount in GRID").fill("12.5");
+  await give.getByLabel("Reason").fill("a trial");
+  await give.getByRole("button").click();
+  await expect(page.getByRole("region", { name: "Balances" })).toContainText("12.5 GRID");
+  const entries = await inside("billing", (sql) => sql`SELECT available, who, why FROM credit_entry`);
+  expect([...entries]).toEqual([{ available: "12500000000", who: await userId(page), why: "a trial" }]);
+
+  await inside("billing", async (sql) => {
+    await sql`INSERT INTO alarm (kind, reference, text) VALUES ('test', '1', 'Something to look at.')`;
+  });
+  await page.goto(grid.adminUrl);
+  const alarms = page.getByRole("region", { name: "Alarms" });
+  await expect(alarms).toContainText("Something to look at.");
+  await alarms.getByRole("button", { name: "Close" }).click();
+  await expect(alarms).toContainText("No open alarms.");
+
   const stranger = await (await browser.newContext()).newPage();
   const link = await askForLink(stranger, `${grid.adminUrl}/providers`, SECOND);
   expect((await stranger.goto(link))?.status()).toBe(403);

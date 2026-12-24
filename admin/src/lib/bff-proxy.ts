@@ -89,6 +89,15 @@ export async function proxyToBff(
       { status: 403 },
     );
   }
+  // A page of another host may send a form with this cookie, but no JSON: for that
+  // the browser first asks here, and gets no permission.
+  const changes = req.method !== "GET" && req.method !== "HEAD";
+  if (changes && !/^application\/json\b/i.test(req.headers.get("content-type") ?? "")) {
+    return NextResponse.json(
+      { code: "unsupported_media_type", message: "send application/json" },
+      { status: 415 },
+    );
+  }
   const userId = (session.user as { id?: string }).id ?? "";
   if (!userId) {
     return NextResponse.json(
