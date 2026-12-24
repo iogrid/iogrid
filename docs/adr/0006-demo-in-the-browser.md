@@ -204,7 +204,7 @@ mode. The page makes touches of them, so the relay and the device know nothing o
 picture and rests for 0.1 s before the finger goes up: a page turns from its half on, and without the rest a list would run on past
 what was not read (INFERRED from how iOS scrolls, not tried with a real app). It helps people who see the picture.
 
-**The keyboard on the glass.** What the visitor types comes to the simulated phone as from a keyboard at a cable, so the one on the glass may
+**The keyboard in the picture.** What the visitor types comes to the simulated phone as from a keyboard at a cable, so the one on the glass may
 go away, as on a real iPhone. A tap on a field shows it again (measured on a Mac), so there is no button and no message for it. The page
 says it in one sentence under its field for text.
 

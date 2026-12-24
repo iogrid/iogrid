@@ -475,7 +475,7 @@ function TypeField({ tell, wanted }: { tell(m: ToServer): void; wanted: boolean 
         {wanted ? "The app waits for a text." : ""}
       </p>
       <p className="text-sm text-muted-foreground">
-        When you type on your own keyboard, the one on the phone may go away. Tap the field in the app to see it again.
+        When you type on your own keyboard, the one in the picture may go away. Tap the field in the app to see it again.
       </p>
     </div>
   );

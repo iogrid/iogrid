@@ -87,6 +87,7 @@ describe("a link to a demo", () => {
   it("starts nothing by itself, and leaves the address at once", async () => {
     open(`#${REFERENCE}`);
     expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
+    expect(screen.getByText(/see how many people and builds are before you/)).toBeVisible();
     expect(window.location.href).not.toContain(REFERENCE);
     expect(fetched).not.toHaveBeenCalled();
     expect(Socket.all).toHaveLength(0);
@@ -180,7 +181,7 @@ describe("a demo", () => {
 
   it("says what becomes of the keyboard on the phone", async () => {
     await picture();
-    expect(screen.getByText(/the one on the phone may go away\. Tap the field in the app to see it again\./)).toBeVisible();
+    expect(screen.getByText(/the one in the picture may go away\. Tap the field in the app to see it again\./)).toBeVisible();
   });
 
   it("the warning has a button that keeps it", async () => {
