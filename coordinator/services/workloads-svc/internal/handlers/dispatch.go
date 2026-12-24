@@ -17,6 +17,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -72,18 +73,13 @@ func (h *DispatchHandler) Dispatch(
 	// #271: surface the lifecycle of every bidi stream so we can tell
 	// apart "daemon never sent a frame" (edge dropped the request body)
 	// from "DaemonHello arrived but registration failed" (handler bug).
-	// `peer` is best-effort — Connect-Go exposes Headers; the X-Forwarded-For
-	// chain Traefik sets is what's actually identifying here.
-	xff := stream.RequestHeader().Get("X-Forwarded-For")
-	if xff == "" {
-		xff = stream.RequestHeader().Get("X-Real-Ip")
-	}
+	remote := server.ClientIP(stream.RequestHeader(), stream.Peer().Addr)
 	h.Log.Info("dispatch stream opened",
-		slog.String("remote_addr", xff),
+		slog.String("remote_addr", remote),
 		slog.String("user_agent", stream.RequestHeader().Get("User-Agent")),
 	)
 	defer h.Log.Info("dispatch stream closing",
-		slog.String("remote_addr", xff),
+		slog.String("remote_addr", remote),
 	)
 
 	// Reception loop runs in this goroutine; sending lives on the
@@ -92,12 +88,12 @@ func (h *DispatchHandler) Dispatch(
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			h.Log.Warn("dispatch stream: client EOF before DaemonHello — edge dropped the request body or client gave up",
-				slog.String("remote_addr", xff),
+				slog.String("remote_addr", remote),
 			)
 			return nil
 		}
 		h.Log.Warn("dispatch stream: recv error before DaemonHello",
-			slog.String("remote_addr", xff),
+			slog.String("remote_addr", remote),
 			slog.String("error", err.Error()),
 		)
 		return err
@@ -105,20 +101,20 @@ func (h *DispatchHandler) Dispatch(
 	dh := hello.GetDaemonHello()
 	if dh == nil {
 		h.Log.Warn("dispatch stream: first frame was not DaemonHello",
-			slog.String("remote_addr", xff),
+			slog.String("remote_addr", remote),
 		)
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("first frame must be daemon_hello"))
 	}
 	providerID := uuidString(dh.GetProviderId())
 	if providerID == "" {
 		h.Log.Warn("dispatch stream: DaemonHello.provider_id was empty",
-			slog.String("remote_addr", xff),
+			slog.String("remote_addr", remote),
 		)
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("daemon_hello.provider_id required"))
 	}
 	h.Log.Info("daemon hello received",
 		slog.String("provider_id", providerID),
-		slog.String("remote_addr", xff),
+		slog.String("remote_addr", remote),
 		slog.Int("eligible_types", len(dh.GetEligibleTypes())),
 		slog.Int("max_concurrent", int(dh.GetMaxConcurrent())),
 	)

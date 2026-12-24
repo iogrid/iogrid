@@ -9,10 +9,15 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -70,7 +75,6 @@ func Run(ctx context.Context, opts Options) error {
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	if !opts.LongLivedStreams {
 		r.Use(middleware.Timeout(60 * time.Second))
@@ -149,4 +153,42 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	log.Info("http server stopped cleanly")
 	return nil
+}
+
+// trustedHops is the number of our own proxies between the internet and a
+// service: TRUSTED_PROXY_HOPS, 1 unless it is set. Each of them adds the address
+// it saw at the end of X-Forwarded-For.
+var trustedHops = mustHops(os.Getenv("TRUSTED_PROXY_HOPS"))
+
+func mustHops(s string) int {
+	if s == "" {
+		return 1
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 {
+		panic(fmt.Sprintf("TRUSTED_PROXY_HOPS=%q is not a number of proxies", s))
+	}
+	return n
+}
+
+// ClientIP is the address of the client behind our proxies: what the outermost
+// of them added to X-Forwarded-For, else the peer (host:port). It is the only
+// place that decides this. The entries before that one, X-Real-IP, Forwarded and
+// the headers of a CDN hold whatever the client sent.
+func ClientIP(h http.Header, peer string) string {
+	return clientIP(h, peer, trustedHops)
+}
+
+func clientIP(h http.Header, peer string, hops int) string {
+	xff := strings.Split(strings.Join(h.Values("X-Forwarded-For"), ","), ",")
+	if hops > 0 && hops <= len(xff) {
+		if ip, err := netip.ParseAddr(strings.TrimSpace(xff[len(xff)-hops])); err == nil {
+			return ip.String()
+		}
+	}
+	host, _, err := net.SplitHostPort(peer)
+	if err != nil {
+		return peer
+	}
+	return host
 }

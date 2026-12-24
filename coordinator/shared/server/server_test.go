@@ -11,6 +11,50 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+func TestClientIP(t *testing.T) {
+	const peer = "192.0.2.1:1234"
+	xff := func(v ...string) http.Header { return http.Header{"X-Forwarded-For": v} }
+	for name, tc := range map[string]struct {
+		header http.Header
+		hops   int
+		want   string
+	}{
+		"added by the proxy":         {xff("203.0.113.7"), 1, "203.0.113.7"},
+		"after what the client sent": {xff("198.51.100.1, 203.0.113.7"), 1, "203.0.113.7"},
+		"in a header of its own":     {xff("198.51.100.1", "203.0.113.7"), 1, "203.0.113.7"},
+		"IPv6":                       {xff("2001:db8::7"), 1, "2001:db8::7"},
+		"two proxies":                {xff("198.51.100.1, 203.0.113.7, 10.0.0.5"), 2, "203.0.113.7"},
+		"fewer entries than proxies": {xff("198.51.100.1"), 2, "192.0.2.1"},
+		"no proxy":                   {xff("198.51.100.1"), 0, "192.0.2.1"},
+		"no address":                 {xff("198.51.100.1, x"), 1, "192.0.2.1"},
+		"headers only a client sets": {http.Header{
+			"X-Real-Ip": {"198.51.100.1"}, "Forwarded": {"for=198.51.100.2"},
+			"True-Client-Ip": {"198.51.100.3"}, "Cf-Connecting-Ip": {"198.51.100.4"},
+		}, 1, "192.0.2.1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := clientIP(tc.header, peer, tc.hops); got != tc.want {
+				t.Errorf("clientIP = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if got := ClientIP(xff("198.51.100.1, 203.0.113.7"), peer); got != "203.0.113.7" {
+		t.Errorf("without the setting: %q, want the last entry", got)
+	}
+}
+
+func TestTrustedHops(t *testing.T) {
+	if mustHops("") != 1 || mustHops("0") != 0 || mustHops("2") != 2 {
+		t.Error("TRUSTED_PROXY_HOPS is not read as a number, 1 by default")
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("a setting that is no number must stop the start")
+		}
+	}()
+	mustHops("one")
+}
+
 // One port answers HTTP/1.1 and HTTP/2 without TLS, and an open stream does not
 // keep the process from stopping.
 func TestRun(t *testing.T) {
