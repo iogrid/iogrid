@@ -203,7 +203,7 @@ end
 # Track 3 (#587) split the implementation across three files:
 #   - PacketTunnelProvider.swift (lifecycle)
 #   - WGTunnel.swift (providerConfig → WireGuardKit.TunnelConfiguration)
-#   - Stats.swift (codable + App Group UserDefaults bridge)
+#   - Stats.swift (the counters the app asks for)
 #
 # All three MUST be added to the extension target, else the build
 # fails with "Cannot find 'WGTunnel' / 'StatsParser' in scope" once

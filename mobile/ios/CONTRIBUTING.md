@@ -236,16 +236,19 @@ Resolution: PREFER testID assertions for any Pressable-wrapped
 content. Text assertions for nav header titles, screen titles, or
 standalone Text without a Pressable parent.
 
-### 22. CONNECTING state visibility for the smoke gate
+### 22. The VPN states and the simulator
 
-The PacketTunnelProvider start() rejects fast on simulator (no NE
-host). The JS try/catch reverts state OFF→CONNECTING→OFF in <50ms
-— faster than Maestro's polling. Hold CONNECTING visible 3000ms
-in the catch path (src/app/index.tsx `holdConnectingVisible`).
-Real UX improvement (Mullvad does the same) and the smoke gate's
-`assertVisible: "CONNECTING"` becomes deterministic. The 3000ms
-margin also covers `takeScreenshot` latency + the second tap that
-toggles back through DISCONNECTING.
+The simulator has no VPN, so a real tunnel never comes up there. Two ways
+to see the screen anyway:
+
+- A tap on Connect: the request runs, and after 1.5 s at the earliest the
+  "Could not connect" alert covers the failed step (`FAILURE_VISIBLE_MS` in
+  src/app/index.tsx). A flow that asserts the step list needs
+  `optional: true`: Maestro may settle later than that.
+- The launch argument `-playTunnel YES`: the native module plays a tunnel
+  with made-up counters whose answers stop and return (`PlayedTunnel` in
+  modules/TunnelControl). It is compiled for the simulator only.
+  scripts/build-for-simulator.sh takes the pictures.
 
 ### 23. Maestro `- back` is unreliable on iOS for Expo Router stacks
 

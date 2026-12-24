@@ -3,7 +3,11 @@
 # Unsigned, so it needs no Apple account. Runs on any Mac with Apple silicon, Xcode, Node,
 # CocoaPods and Go or Homebrew; .github/workflows/own-app.yml runs it on a Mac of ioGrid.
 #
-# Leaves in build/: ioGrid.app.tar.gz, screenshot.png.
+# Leaves in build/: ioGrid.app.tar.gz, and pictures of
+#   screenshot.png      the first start
+#   vpn-off.png         the main screen, with what the live server says about homes
+#   vpn-connected.png, vpn-no-connection.png, vpn-connected-again.png
+#                       one run of a made-up tunnel (PlayedTunnel in modules/TunnelControl)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export CI=1 LANG=en_US.UTF-8 HOMEBREW_NO_AUTO_UPDATE=1
@@ -45,10 +49,33 @@ print(next(d["udid"] for all in devices.values() for d in all if "iPhone" in d["
 xcrun simctl bootstatus "$phone" -b >/dev/null
 part "simulator"
 xcrun simctl install "$phone" "$app"
-# "<bundle id>: <process id>". The app is a process of this Mac, so an app that ends
-# after its start is seen, and not only a picture of the home screen.
-started="$(xcrun simctl launch "$phone" "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")")"
-sleep 25
-xcrun simctl io "$phone" screenshot build/screenshot.png
-kill -0 "${started##*: }" || { echo "the app ended after its start: $started"; exit 1; }
+id="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")"
+# launch <YES to play a tunnel, or NO>. simctl answers "<bundle id>: <process id>". The app
+# is a process of this Mac, so an app that ends after its start is seen, and not only a
+# picture of the home screen.
+launch() {
+  started="$(xcrun simctl launch --terminate-running-process "$phone" "$id" -playTunnel "$1")"
+}
+picture() { # <seconds to wait> <name>
+  sleep "$1"
+  xcrun simctl io "$phone" screenshot "build/$2.png"
+  kill -0 "${started##*: }" || { echo "the app ended after its start: $started"; exit 1; }
+}
+launch NO
+picture 25 screenshot
 part "app started, picture taken"
+
+# The main screen comes after the welcome pages. Note that they were seen, where the app
+# keeps such notes (AsyncStorage's file; the key is ONBOARDED_FLAG_KEY in src/app/_layout.tsx).
+xcrun simctl terminate "$phone" "$id"
+notes="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/$id"
+mkdir -p "$notes/RCTAsyncLocalStorage_V1"
+echo '{"iogrid.onboarded":"1"}' >"$notes/RCTAsyncLocalStorage_V1/manifest.json"
+launch NO
+picture 15 vpn-off
+# The tunnel answers for 12 s, is silent until second 46 and answers again.
+launch YES
+picture 8 vpn-connected
+picture 28 vpn-no-connection
+picture 20 vpn-connected-again
+part "pictures of the VPN"

@@ -6,7 +6,7 @@
  * handshake progresses. iogrid maps this to three coordinator
  * events: peer resolution (vpn-svc returns peer config), tunnel
  * establishment (WireGuardAdapter.start completion), and egress
- * verification (first packet round-trips through the peer).
+ * verification (first answer from the internet through the peer).
  *
  * Refs #580, #591.
  *
@@ -53,7 +53,7 @@ interface Props {
 export const DEFAULT_CONNECTING_STEPS: ConnectionStep[] = [
   { id: 'resolve-peer', label: 'Resolving peer', state: 'active' },
   { id: 'establish-tunnel', label: 'Establishing tunnel', state: 'pending' },
-  { id: 'verify-egress', label: 'Verifying egress IP', state: 'pending' },
+  { id: 'verify-egress', label: 'Checking that answers come back', state: 'pending' },
 ];
 
 export function ConnectionStatus({ steps, testIDPrefix = 'connection-step' }: Props) {

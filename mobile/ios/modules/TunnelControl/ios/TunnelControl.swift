@@ -15,6 +15,7 @@
 
 import CryptoKit
 import ExpoModulesCore
+import Network
 import NetworkExtension
 
 public class TunnelControlModule: Module {
@@ -36,21 +37,27 @@ public class TunnelControlModule: Module {
   /// (CONTRIBUTING gotcha #17 / #22.)
   private var statusObserver: NSObjectProtocol?
 
-  /// Stats poll timer — when JS has at least one onStatsUpdate listener
-  /// we poll the App Group UserDefaults every `statsPollIntervalMs` and
-  /// emit each new tick. nil when no JS listeners (saves battery during
-  /// idle screens that don't render stats).
+  /// The VPN configuration as last read. Kept, because iOS reports status changes
+  /// only for a connection that somebody holds, and the stats poll needs its session.
+  private var manager: NETunnelProviderManager?
+
+  /// Asks the extension for WireGuard's counters while JS listens. iOS stops the
+  /// timer with the app, so nothing is asked in the background.
   private var statsTimer: DispatchSourceTimer?
-  private var lastStatsCapturedAtUnixMs: Int64 = 0
-  private static let statsAppGroup    = "group.io.iogrid.app"
-  private static let statsDefaultsKey = "io.iogrid.PacketTunnelProvider.stats.latest"
   private static let statsPollIntervalMs: Int = 1_000
 
-  /// App-Group UserDefaults keys for the device's persistent WireGuard
-  /// keypair. The keypair is generated ONCE per install (here, in the
-  /// app process) and shared with the PacketTunnelProvider extension via
-  /// the App Group, so the device's public key is stable across sessions
-  /// and the app can hand it to vpn-svc at session-request time. (#701:
+  /// The question of `ask`, as a DNS message (RFC 1035): the address of iogrid.org.
+  private static let dnsQuestion: [UInt8] = [
+    0x10, 0x9D, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0,  // header: one question
+    6, 0x69, 0x6F, 0x67, 0x72, 0x69, 0x64, 3, 0x6F, 0x72, 0x67, 0,  // iogrid.org
+    0, 1, 0, 1,  // an IPv4 address
+  ]
+
+  /// UserDefaults keys for the device's persistent WireGuard keypair. The
+  /// keypair is generated ONCE per install (here, in the app process) and
+  /// reaches the PacketTunnelProvider extension in providerConfiguration,
+  /// so the device's public key is stable across sessions and the app can
+  /// hand it to vpn-svc at session-request time. (#701:
   /// before this, the app sent a stub public key and started the tunnel
   /// with an EMPTY peerPublicKey — the extension's WGTunnel build then
   /// threw `missingField("peerPublicKey")`, so the tunnel never resolved
@@ -66,8 +73,8 @@ public class TunnelControlModule: Module {
 
     // Ensure a stable device WireGuard keypair exists and return its
     // base64 PUBLIC key. The private key never leaves native code: it is
-    // persisted in the App Group and injected into the tunnel config by
-    // `startTunnel` below. WireGuard keys are raw 32-byte Curve25519,
+    // persisted in the app's own UserDefaults and injected into the tunnel
+    // config by `startTunnel` below. WireGuard keys are raw 32-byte Curve25519,
     // base64-encoded — exactly CryptoKit's Curve25519.KeyAgreement raw
     // representation, so no WireGuardKit dependency is needed here.
     AsyncFunction("ensureDeviceKeypair") { (promise: Promise) in
@@ -118,7 +125,10 @@ public class TunnelControlModule: Module {
     // MARK: - status -----------------------------------------------------------
 
     AsyncFunction("getStatus") { (promise: Promise) in
-      Self.loadManager { manager, error in
+      #if targetEnvironment(simulator)
+      if PlayedTunnel.isOn { return promise.resolve("connected") }
+      #endif
+      self.loadManager { manager, error in
         if let error = error {
           promise.reject("LOAD_FAILED", error.localizedDescription)
           return
@@ -134,7 +144,7 @@ public class TunnelControlModule: Module {
     // MARK: - startTunnel ------------------------------------------------------
 
     AsyncFunction("startTunnel") { (config: TunnelConfig, promise: Promise) in
-      Self.loadManager { manager, _ in
+      self.loadManager { manager, _ in
         // ── G1 root cause (#701, proven 2026-06-14 via on-wire decrypt) ──
         //
         // The Network Extension handshakes using ONLY the values baked into
@@ -206,6 +216,7 @@ public class TunnelControlModule: Module {
 
         // Configure + save + start a (possibly fresh) manager.
         let configureAndStart: (NETunnelProviderManager) -> Void = { mgr in
+          self.manager = mgr
           let proto = NETunnelProviderProtocol()
           proto.providerBundleIdentifier = TunnelControlModule.extensionBundleIdentifier
           proto.serverAddress = config.peerEndpoint  // arbitrary display string for system VPN list
@@ -286,7 +297,14 @@ public class TunnelControlModule: Module {
     // MARK: - stopTunnel ------------------------------------------------------
 
     AsyncFunction("stopTunnel") { (promise: Promise) in
-      Self.loadManager { manager, error in
+      #if targetEnvironment(simulator)
+      if PlayedTunnel.isOn {
+        PlayedTunnel.isOn = false
+        self.sendEvent("status", ["status": "disconnected"])
+        return promise.resolve(nil)
+      }
+      #endif
+      self.loadManager { manager, error in
         if let error = error {
           promise.reject("LOAD_FAILED", error.localizedDescription)
           return
@@ -308,7 +326,7 @@ public class TunnelControlModule: Module {
     // extension's handleAppMessage receives.
 
     AsyncFunction("sendProviderMessage") { (command: String, promise: Promise) in
-      Self.loadManager { manager, _ in
+      self.loadManager { manager, _ in
         // #577 MINOR 3 fix: previously assembled JSON via string
         // interpolation — one careless caller with a quote or
         // backslash in `command` produced invalid JSON. Use
@@ -336,16 +354,27 @@ public class TunnelControlModule: Module {
       }
     }
 
+    // MARK: - ask -------------------------------------------------------------
+    //
+    // Sends one question to the name server the tunnel uses, as every app on the
+    // phone does before anything else. The answer is not read here: it shows in the
+    // counters, like any other data that comes back.
+
+    Function("ask") { () -> Void in
+      let connection = NWConnection(host: "1.1.1.1", port: 53, using: .udp)
+      connection.start(queue: .global())
+      connection.send(content: Data(Self.dnsQuestion), completion: .contentProcessed { _ in })
+      DispatchQueue.global().asyncAfter(deadline: .now() + 5) { connection.cancel() }
+    }
+
     // MARK: - status change events --------------------------------------------
     //
     // Emit "status" events whenever NETunnelProviderManager's
     // connection changes state. JS subscribes via the Expo module
     // event API.
     //
-    // ALSO emit "stats" events every ~1s with the latest WireGuard
-    // stats from the PacketTunnelProvider extension (#587). The
-    // extension writes to App Group UserDefaults; we poll + diff on
-    // capturedAtUnixMs so we only emit when there's a new tick.
+    // ALSO emit "stats" events every ~1s with WireGuard's counters, as
+    // the PacketTunnelProvider extension answers them (#587).
 
     Events("status", "stats")
 
@@ -364,9 +393,6 @@ public class TunnelControlModule: Module {
         self.sendEvent("status", ["status": statusString(connection.status)])
       }
 
-      // Stats poll — every statsPollIntervalMs, read latest extension
-      // tick from App Group UserDefaults + emit if its
-      // capturedAtUnixMs is newer than what we last emitted.
       self.startStatsPolling()
     }
 
@@ -396,35 +422,41 @@ public class TunnelControlModule: Module {
   private func stopStatsPolling() {
     statsTimer?.cancel()
     statsTimer = nil
-    lastStatsCapturedAtUnixMs = 0
   }
 
   private func pollStats() {
-    guard let defaults = UserDefaults(suiteName: Self.statsAppGroup),
-          let str = defaults.string(forKey: Self.statsDefaultsKey),
-          let data = str.data(using: .utf8),
-          let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-          let captured = (dict["captured_at_unix_ms"] as? NSNumber)?.int64Value
+    #if targetEnvironment(simulator)
+    if PlayedTunnel.isOn { return sendEvent("stats", PlayedTunnel.stats()) }
+    #endif
+    guard let session = manager?.connection as? NETunnelProviderSession,
+          session.status == .connected || session.status == .reasserting,
+          let question = try? JSONSerialization.data(withJSONObject: ["command": "getStats"])
     else {
       return
     }
-    if captured <= lastStatsCapturedAtUnixMs { return }
-    lastStatsCapturedAtUnixMs = captured
-    // Forward the parsed dict as-is — JS layer's index.ts types it as
-    // { sessionId, sent, received, latency, handshakeAge, ... }.
-    sendEvent("stats", dict)
+    // It throws when the extension has just ended; the status event says so.
+    try? session.sendProviderMessage(question) { [weak self] answer in
+      guard let answer = answer,
+            let stats = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any]
+      else {
+        return
+      }
+      // JS types it as { session_id, bytes_sent, ... } (src/index.ts).
+      self?.sendEvent("stats", stats)
+    }
   }
 
   // ── Helpers ─────────────────────────────────────────────────────
 
-  private static func loadManager(completion: @escaping (NETunnelProviderManager?, Error?) -> Void) {
+  private func loadManager(completion: @escaping (NETunnelProviderManager?, Error?) -> Void) {
     NETunnelProviderManager.loadAllFromPreferences { managers, error in
       if let error = error {
         completion(nil, error)
         return
       }
       // Single-VPN-config-per-app pattern: take the first if any.
-      completion(managers?.first, nil)
+      self.manager = managers?.first
+      completion(self.manager, nil)
     }
   }
 
@@ -477,6 +509,36 @@ public class TunnelControlModule: Module {
     return canReuse ? .reuse : .recreate
   }
 }
+
+#if targetEnvironment(simulator)
+// ── A tunnel for pictures ──────────────────────────────────────────
+
+/// The simulator has no VPN. Started with `-playTunnel YES`, the app gets the counters of
+/// a made-up tunnel here instead: answers come back, stop, and return. What the screen
+/// makes of them is the app's own code. Compiled for the simulator only, so no build for a
+/// phone holds it. scripts/build-for-simulator.sh takes the pictures.
+enum PlayedTunnel {
+  static var isOn = UserDefaults.standard.bool(forKey: "playTunnel")
+  private static let began = Date()
+  /// Seconds without answers. The home still takes packets and keeps WireGuard alive.
+  private static let silence = 12...45
+
+  static func stats() -> [String: Any] {
+    let now = Date()
+    let seconds = Int(now.timeIntervalSince(began))
+    let silent = min(max(seconds - silence.lowerBound, 0), silence.count)
+    let answering = seconds - silent
+    return [
+      "session_id": "played",
+      "bytes_sent": 48_200 + answering * 2_310 + silent * 96,
+      "bytes_received": 731_500 + answering * 18_640 + silent / 10 * 32,
+      "handshake_age_seconds": 20 + seconds % 100,
+      "path_latency_ms": -1,
+      "captured_at_unix_ms": Int(now.timeIntervalSince1970 * 1000),
+    ]
+  }
+}
+#endif
 
 // ── Record types ───────────────────────────────────────────────────
 

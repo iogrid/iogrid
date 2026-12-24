@@ -1,30 +1,16 @@
-// Stats.swift — wire shape for the per-second stats loop that flows
-// from the PacketTunnelProvider extension → main app via NE IPC.
+// Stats.swift — WireGuard's counters as the app gets them.
 //
-// PacketTunnelProvider runs in a SEPARATE PROCESS from the main Expo
-// app (iOS sandboxes NE processes hard — see PacketTunnelProvider.swift
-// header). The only IPC channels are:
-//   - NEVPNProtocol.providerConfiguration (configured BEFORE start)
-//   - NETunnelProviderSession.sendProviderMessage / handleAppMessage
-//   - NEProvider.displayMessage(_:) for one-off OS-level toasts
+// The app asks for them (`getStats`, PacketTunnelProvider.handleAppMessage) and
+// reads from them whether answers come back (src/lib/tunnel-watch.ts). The answer
+// to a provider message is the only way between the two processes that needs no
+// App Group, which neither target has.
 //
-// For continuously-streaming stats we use the
-// NETunnelProvider.setTunnelNetworkSettings + a separate JSON-over-
-// sendProviderMessage callback. The main app subscribes via TunnelControl
-// JS module's `onStatsUpdate(...)` event (src/index.ts) — the JS
-// module emits each parsed Stats payload to JS listeners.
-//
-// Wire shape is intentionally narrow: bytes_sent, bytes_received,
-// handshake_age_seconds, path_latency_ms. Track 4 (#591) will surface
-// these in the UI.
-//
-// Refs #587. Pairs with WGTunnel.swift + PacketTunnelProvider.swift.
+// Refs #587. Pairs with PacketTunnelProvider.swift + TunnelControl.swift.
 
 import Foundation
 import WireGuardKit
 
-/// Stats is the per-tick snapshot the stats loop emits to the main app.
-/// Codable so the JS bridge gets a stable JSON shape.
+/// One reading of the counters. Codable so the JS bridge gets a stable JSON shape.
 struct Stats: Codable {
     let sessionID: String
     let bytesSent: UInt64
