@@ -327,7 +327,13 @@ func (r *Run) minutes(reserved int) int {
 }
 
 // StartedMinutes is how many minutes began in d.
-func StartedMinutes(d time.Duration) int { return int((d + time.Minute - 1) / time.Minute) }
+func StartedMinutes(d time.Duration) int {
+	n := int(d / time.Minute)
+	if d%time.Minute > 0 {
+		n++
+	}
+	return n
+}
 
 // Close ends the hold of a build: without a run the workspace gets everything
 // back, with one all but the charge.
@@ -463,13 +469,22 @@ func (l *Ledger) Grant(ctx context.Context, id, workspace uuid.UUID, amount int6
 }
 
 // Freeze stops a workspace from getting builds accepted or handed out, or ends that.
-// A build that runs goes on and is charged.
+// A build that runs goes on and is charged. Each change is an entry of 0 with who and why.
 func (l *Ledger) Freeze(ctx context.Context, workspace uuid.UUID, frozen bool, who, why string) error {
-	return l.locked(ctx, workspace, func(tx pgx.Tx, _ account) (*Refusal, error) {
+	return l.locked(ctx, workspace, func(tx pgx.Tx, a account) (*Refusal, error) {
+		if a.frozen == frozen {
+			return nil, nil
+		}
+		kind := "freeze"
+		if !frozen {
+			kind = "unfreeze"
+		}
+		if err := post(ctx, tx, entry{workspace, kind, uuid.NewString(), 0, 0, who, why}); err != nil {
+			return nil, err
+		}
 		_, err := tx.Exec(ctx, `
-			UPDATE credit_account
-			   SET frozen_at = CASE WHEN $2 THEN now() END, frozen_by = $3, frozen_why = $4, updated_at = now()
-			 WHERE workspace_id = $1`, workspace, frozen, who, why)
+			UPDATE credit_account SET frozen_at = CASE WHEN $2 THEN now() END, frozen_why = CASE WHEN $2 THEN $3 ELSE '' END
+			 WHERE workspace_id = $1`, workspace, frozen, why)
 		return nil, err
 	})
 }

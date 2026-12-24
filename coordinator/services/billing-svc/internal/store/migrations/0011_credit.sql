@@ -19,7 +19,6 @@ CREATE TABLE IF NOT EXISTS credit_account (
     available    BIGINT NOT NULL DEFAULT 0 CHECK (available >= 0),
     reserved     BIGINT NOT NULL DEFAULT 0 CHECK (reserved >= 0),
     frozen_at    TIMESTAMPTZ,
-    frozen_by    TEXT NOT NULL DEFAULT '',
     frozen_why   TEXT NOT NULL DEFAULT '',
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -28,8 +27,8 @@ CREATE TABLE IF NOT EXISTS credit_account (
 CREATE TABLE IF NOT EXISTS credit_entry (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     workspace_id UUID NOT NULL REFERENCES credit_account (workspace_id),
-    kind         TEXT NOT NULL CHECK (kind IN ('grant', 'reserve', 'close', 'refund')),
-    reference    TEXT NOT NULL, -- the id of the grant, or of the build
+    kind         TEXT NOT NULL CHECK (kind IN ('grant', 'reserve', 'close', 'refund', 'freeze', 'unfreeze')),
+    reference    TEXT NOT NULL, -- the id of the grant, or of the build; of a freeze a new one
     available    BIGINT NOT NULL,
     reserved     BIGINT NOT NULL,
     who          TEXT NOT NULL,
@@ -71,14 +70,16 @@ CREATE INDEX IF NOT EXISTS credit_hold_workspace ON credit_hold (workspace_id, c
 
 -- What an operator has to look at. One row for one thing, however often it is reported.
 CREATE TABLE IF NOT EXISTS alarm (
-    id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    kind       TEXT NOT NULL,
-    reference  TEXT NOT NULL,
-    text       TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    mailed_at  TIMESTAMPTZ,
-    closed_at  TIMESTAMPTZ,
-    closed_by  TEXT NOT NULL DEFAULT '',
+    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    kind         TEXT NOT NULL,
+    reference    TEXT NOT NULL,
+    text         TEXT NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    mailed_at    TIMESTAMPTZ,
+    mail_tries   INTEGER NOT NULL DEFAULT 0,
+    mail_next_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    closed_at    TIMESTAMPTZ,
+    closed_by    TEXT NOT NULL DEFAULT '',
     UNIQUE (kind, reference)
 );
 CREATE INDEX IF NOT EXISTS alarm_open ON alarm (id) WHERE closed_at IS NULL;

@@ -553,6 +553,34 @@ func TestLimits(t *testing.T) {
 	try(ws, "a", 1, "", "")
 }
 
+func TestAFreezeSaysWhoAndWhy(t *testing.T) {
+	l := fresh(t, wide)
+	ws := l.funded(t, 100)
+	for _, err := range l.atOnce(t, 20, func(int) error {
+		return l.Freeze(context.Background(), ws, true, "first", "abuse")
+	}) {
+		refused(t, err, "", "")
+	}
+	for _, step := range []struct {
+		frozen   bool
+		who, why string
+	}{{true, "second", "other words"}, {false, "third", "a mistake"}, {false, "fourth", "again"}, {true, "fifth", "abuse after all"}} {
+		if err := l.Freeze(t.Context(), ws, step.frozen, step.who, step.why); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var trail string
+	if err := l.pool.QueryRow(t.Context(), `
+		SELECT string_agg(concat_ws(' ', kind, available, reserved, who, why), '; ' ORDER BY id)
+		  FROM credit_entry WHERE workspace_id = $1 AND kind <> 'grant'`, ws).Scan(&trail); err != nil {
+		t.Fatal(err)
+	}
+	if want := "freeze 0 0 first abuse; unfreeze 0 0 third a mistake; freeze 0 0 fifth abuse after all"; trail != want {
+		t.Errorf("the entries say %q, want %q", trail, want)
+	}
+	l.has(t, ws, 100, 0)
+}
+
 func TestIsTheHoldGood(t *testing.T) {
 	l := fresh(t, wide)
 	ws := l.funded(t, 100)

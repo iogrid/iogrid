@@ -5,8 +5,9 @@ package ledger
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 )
@@ -47,24 +48,23 @@ func TestAnAlarmStaysUntilItIsClosed(t *testing.T) {
 
 	// While no mail can be sent, both stand there and say that nobody was told.
 	mail := &inbox{fail: errors.New("the mail server is away")}
-	for range 2 {
-		if err := l.mailAlarms(t.Context(), mail.send); !errors.Is(err, mail.fail) {
-			t.Errorf("the mail failed and the answer is %v", err)
-		}
+	if err := l.mailAlarms(t.Context(), mail.send); !errors.Is(err, mail.fail) {
+		t.Errorf("the mail failed and the answer is %v", err)
 	}
 	alarms := l.open(t)
 	if len(alarms) != 2 || alarms[0].Reference != "b2" || alarms[0].MailedAt != nil || alarms[1].MailedAt != nil {
 		t.Fatalf("open: %+v", alarms)
 	}
 
-	// The server is back: one mail with both, and no second one.
+	// The server is back: each is mailed once.
 	mail.fail = nil
+	l.minuteLater(t)
 	for range 2 {
 		if err := l.mailAlarms(t.Context(), mail.send); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(mail.texts) != 1 || !strings.Contains(mail.texts[0], "b1 has no answer") || !strings.Contains(mail.texts[0], "b2 has no answer") {
+	if all := strings.Join(mail.texts, ""); len(mail.texts) != 2 || !strings.Contains(all, "b1 has no answer") || !strings.Contains(all, "b2 has no answer") {
 		t.Errorf("mails: %q", mail.texts)
 	}
 	if alarms = l.open(t); len(alarms) != 2 || alarms[0].MailedAt == nil {
@@ -88,25 +88,98 @@ func TestAnAlarmStaysUntilItIsClosed(t *testing.T) {
 	}
 }
 
+// minuteLater lets a minute pass for the mails.
+func (l *Ledger) minuteLater(t *testing.T) {
+	t.Helper()
+	if _, err := l.pool.Exec(t.Context(), `UPDATE alarm SET mail_next_at = mail_next_at - interval '1 minute'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSeveralReplicasMailAnAlarmOnce(t *testing.T) {
 	l := fresh(t, wide)
-	for _, b := range []string{"b1", "b2", "b3"} {
+	names := []string{"b1", "b2", "b3"}
+	for _, b := range names {
 		if err := l.Raise(t.Context(), "x", b, "about "+b); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var mails atomic.Int64
+	var mu sync.Mutex
+	var all strings.Builder
 	for _, err := range l.atOnce(t, 10, func(int) error {
-		return l.mailAlarms(context.Background(), func(context.Context, string, string) error {
-			mails.Add(1)
+		return l.mailAlarms(context.Background(), func(_ context.Context, _, text string) error {
+			mu.Lock()
+			all.WriteString(text)
+			mu.Unlock()
 			time.Sleep(200 * time.Millisecond)
 			return nil
 		})
 	}) {
 		refused(t, err, "", "")
 	}
-	if n := mails.Load(); n != 1 {
-		t.Errorf("%d mails, want 1", n)
+	for _, b := range names {
+		if n := strings.Count(all.String(), "about "+b); n != 1 {
+			t.Errorf("%d mails about %s, want 1", n, b)
+		}
+	}
+}
+
+// A server that takes each mail and says yes too late looks like one that is away.
+func TestAMailWithoutAYesComesLessAndLess(t *testing.T) {
+	l := fresh(t, wide)
+	if err := l.Raise(t.Context(), "x", "b1", "about b1"); err != nil {
+		t.Fatal(err)
+	}
+	var at []int
+	for minute := range 130 {
+		_ = l.mailAlarms(t.Context(), func(context.Context, string, string) error {
+			at = append(at, minute)
+			return errors.New("no answer in time")
+		})
+		l.minuteLater(t)
+	}
+	if want := []int{0, 1, 3, 7, 15, 31, 63, 123}; !slices.Equal(at, want) {
+		t.Errorf("mailed in the minutes %v, want %v", at, want)
+	}
+}
+
+func TestOneRefusedTextHoldsBackNoOther(t *testing.T) {
+	l := fresh(t, wide)
+	for _, text := range []string{"refused", "second", "third"} {
+		if err := l.Raise(t.Context(), "x", text, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mail := &inbox{}
+	for range 4 {
+		_ = l.mailAlarms(t.Context(), func(ctx context.Context, subject, text string) error {
+			if strings.Contains(text, "refused") {
+				return errors.New("554 not this text")
+			}
+			return mail.send(ctx, subject, text)
+		})
+		l.minuteLater(t)
+	}
+	if n := l.count(t, `alarm WHERE mailed_at IS NOT NULL`); len(mail.texts) != 2 || n != 2 {
+		t.Errorf("%d alarms are mailed, want the 2 that the server takes: %q", n, mail.texts)
+	}
+}
+
+func TestClosingDoesNotWaitForAMail(t *testing.T) {
+	l := fresh(t, wide)
+	if err := l.Raise(t.Context(), "x", "b1", "about b1"); err != nil {
+		t.Fatal(err)
+	}
+	id := l.open(t)[0].ID
+	if err := l.mailAlarms(t.Context(), func(ctx context.Context, _, _ string) error {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return l.CloseAlarm(ctx, id, who)
+	}); err != nil {
+		t.Errorf("closed while the mail is on its way: %v", err)
+	}
+	if alarms := l.open(t); len(alarms) != 0 {
+		t.Errorf("open: %+v", alarms)
 	}
 }
 

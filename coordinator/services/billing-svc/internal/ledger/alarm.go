@@ -1,9 +1,12 @@
 package ledger
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,36 +108,55 @@ func (l *Ledger) lookAtHolds(ctx context.Context) error {
 	return err
 }
 
-// mailAlarms sends what was not mailed yet as one mail. The rows are marked only
-// after the server has taken it: a crash between the two mails them again.
+// mailAlarms sends what is due: the new alarms together in one mail, and each that failed
+// before alone, so that a text which the mail server refuses holds back no other. An
+// alarm is mailed again when the server's yes did not arrive.
 func (l *Ledger) mailAlarms(ctx context.Context, mail Mail) error {
-	return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT id, text, created_at FROM alarm WHERE mailed_at IS NULL AND closed_at IS NULL
-			 ORDER BY id LIMIT 50 FOR UPDATE SKIP LOCKED`)
-		if err != nil {
+	return errors.Join(l.mailDue(ctx, mail, false), l.mailDue(ctx, mail, true))
+}
+
+// mailDue goes on until nothing is due or a mail fails.
+func (l *Ledger) mailDue(ctx context.Context, mail Mail, again bool) error {
+	for {
+		alarms, err := l.claim(ctx, again)
+		if err != nil || len(alarms) == 0 {
 			return err
 		}
 		var ids []int64
 		var text strings.Builder
-		for rows.Next() {
-			var id int64
-			var line string
-			var at time.Time
-			if err := rows.Scan(&id, &line, &at); err != nil {
-				return err
-			}
-			ids = append(ids, id)
-			fmt.Fprintf(&text, "%s  %s\r\n\r\n", at.UTC().Format("2006-01-02 15:04 UTC"), line)
-		}
-		if err := rows.Err(); err != nil || len(ids) == 0 {
-			return err
+		for _, a := range alarms {
+			ids = append(ids, a.ID)
+			fmt.Fprintf(&text, "%s  %s\r\n\r\n", a.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"), a.Text)
 		}
 		text.WriteString("Each one stands on the first page of the admin console until somebody closes it.\r\n")
 		if err := mail(ctx, fmt.Sprintf("ioGrid: %d new alarm(s)", len(ids)), text.String()); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE alarm SET mailed_at = now() WHERE id = ANY($1)`, ids)
-		return err
+		if _, err := l.pool.Exec(ctx, `UPDATE alarm SET mailed_at = now() WHERE id = ANY($1)`, ids); err != nil {
+			return err
+		}
+	}
+}
+
+// claim takes the new alarms, or one that failed before, and sets when their mail is due
+// again should it fail: after 1, 2, 4 and at most 60 minutes, longer than a mail may take.
+// So no row is locked while a mail is on its way.
+func (l *Ledger) claim(ctx context.Context, again bool) ([]Alarm, error) {
+	rows, err := l.pool.Query(ctx, `
+		WITH due AS (
+			SELECT id FROM alarm
+			 WHERE mailed_at IS NULL AND closed_at IS NULL AND mail_next_at <= now() AND (mail_tries > 0) = $1
+			 ORDER BY mail_next_at, id LIMIT CASE WHEN $1 THEN 1 ELSE 50 END FOR UPDATE SKIP LOCKED)
+		UPDATE alarm
+		   SET mail_tries = mail_tries + 1, mail_next_at = now() + least(60, 1 << least(mail_tries, 6)) * interval '1 minute'
+		  FROM due WHERE alarm.id = due.id
+		RETURNING alarm.id, alarm.text, alarm.created_at`, again)
+	if err != nil {
+		return nil, err
+	}
+	alarms, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (a Alarm, err error) {
+		return a, row.Scan(&a.ID, &a.Text, &a.CreatedAt)
 	})
+	slices.SortFunc(alarms, func(a, b Alarm) int { return cmp.Compare(a.ID, b.ID) })
+	return alarms, err
 }
