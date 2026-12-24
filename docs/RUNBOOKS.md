@@ -43,9 +43,10 @@ kubectl -n iogrid rollout status deploy/billing-svc --timeout=2m
 What must be seen afterwards:
 
 ```bash
-# "0 wrong": no workload can pay out, no public path is missing or too many.
-# A value set by hand survives an apply; then this names the Deployment.
-kubectl -n iogrid get ingressroute,deployment -o yaml > /dev/shm/live.yaml
+# "0 wrong": no workload can pay out, only its callers get into billing-svc, no
+# public path is missing or too many. A value set by hand survives an apply; then
+# this names the Deployment.
+kubectl -n iogrid get ingressroute,deployment,networkpolicy -o yaml > /dev/shm/live.yaml
 python3 scripts/check-public-routes.py /dev/shm/live.yaml
 
 # The routes.
@@ -57,7 +58,7 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:18080/v1/grid/balance     # 5
 kubectl -n iogrid exec deploy/web -- node -e 'fetch("http://billing-svc:8080/healthz", {signal: AbortSignal.timeout(5000)}).then(() => console.log("OPEN"), () => console.log("closed"))'
 ```
 
-A new caller of `billing-svc` must be added to `infra/k8s/base/billing-svc/networkpolicy.yaml`, or it gets no connection.
+A new caller of `billing-svc` must be added to `infra/k8s/base/billing-svc/networkpolicy.yaml`, or it gets no connection. The chart (`allowFrom`) and `scripts/check-public-routes.py` have the same list; CI fails when they differ.
 
 ---
 

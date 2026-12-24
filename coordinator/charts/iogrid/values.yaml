@@ -93,7 +93,10 @@ services:
     image:
       repository: billing-svc
       tag: latest
-    # The only services that may call billing-svc.
+    # The only services of this release that may call billing-svc. Its metrics are
+    # on the same port, so a collector is shut out too. To let one in, install a
+    # NetworkPolicy for it next to this one: policies add up. It can then call
+    # the API as well.
     allowFrom: [gateway-bff, build-gateway, proxy-gateway, vpn-svc]
   telemetry-svc:
     image:

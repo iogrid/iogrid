@@ -244,7 +244,8 @@ base. Two **scoped allow** policies remain:
   NATS / DNS / Traefik / monitoring / billing-svc.
 - `billing-svc-allow` (`base/billing-svc/networkpolicy.yaml`): ingress on 8080
   from gateway-bff / build-gateway / proxy-gateway / vpn-svc only. A new caller
-  of `billing-svc` must be added there.
+  of `billing-svc` must be added there, in `allowFrom` of the chart and in
+  `scripts/check-public-routes.py`, which holds both against its own list in CI.
 
 ## CI validation
 
