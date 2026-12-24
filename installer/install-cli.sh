@@ -35,7 +35,7 @@ case "$uname_s" in
   Linux)   OS="linux" ;;
   Darwin)  OS="darwin" ;;
   MINGW*|MSYS*|CYGWIN*)
-    echo "Detected Windows-like shell. Use the .msi installer from releases instead." >&2
+    echo "There is no Windows version of this tool yet." >&2
     exit 1
     ;;
   *)

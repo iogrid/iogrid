@@ -287,10 +287,13 @@ spec:
     secretName: iogrid-org-tls
 
 ---
+# releases.iogrid.org has no server behind it. It sends /latest/<file> and
+# /v<version>/<file> to the GitHub release that installer-ci.yml filled, and
+# answers nothing else (noop@internal: 418).
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
-  name: iogrid-releases
+  name: releases-iogrid-org
   namespace: iogrid
   labels:
     app.kubernetes.io/part-of: iogrid
@@ -301,54 +304,12 @@ spec:
   - kind: Rule
     match: Host(`releases.iogrid.org`)
     priority: 100
-    services:
-    - name: releases
-      port: 8080
-  tls:
-    secretName: iogrid-org-tls
-
----
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
-metadata:
-  name: releases-iogrid-org
-  namespace: iogrid
-spec:
-  entryPoints:
-  - websecure
-  routes:
-  - kind: Rule
-    match: Host(`releases.iogrid.org`) && Path(`/latest/iogrid-darwin-arm64.pkg`)
     middlewares:
-    - name: releases-gh-redirect
-    priority: 200
+    - name: releases-latest
+    - name: releases-version
     services:
-    - name: web
-      port: 3000
-  - kind: Rule
-    match: Host(`releases.iogrid.org`) && Path(`/latest/iogrid-darwin-amd64.pkg`)
-    middlewares:
-    - name: releases-gh-redirect-amd64-pkg
-    priority: 200
-    services:
-    - name: web
-      port: 3000
-  - kind: Rule
-    match: Host(`releases.iogrid.org`) && Path(`/latest/iogrid-windows-x64.msi`)
-    middlewares:
-    - name: releases-gh-redirect-win-msi
-    priority: 200
-    services:
-    - name: web
-      port: 3000
-  - kind: Rule
-    match: Host(`releases.iogrid.org`)
-    middlewares:
-    - name: releases-gh-fallback
-    priority: 100
-    services:
-    - name: web
-      port: 3000
+    - kind: TraefikService
+      name: noop@internal
   tls:
     secretName: iogrid-releases-tls
 

@@ -231,7 +231,6 @@ kubectl -n iogrid patch deploy web -p \
 kubectl kustomize infra/k8s/overlays/prod \
   | yq 'select(.kind == "HorizontalPodAutoscaler" or .kind == "PodDisruptionBudget")' \
   | kubectl apply -f -
-kubectl -n iogrid scale deploy/releases --replicas=1   # the only one without an HPA
 ```
 
 ## Network policies

@@ -23,12 +23,8 @@ const Q2_SECTIONS = [
     body: "Target ≥2% of monthly revenue routed through Jupiter into the well-known incinerator address. Live dashboard at burn.iogrid.org once TGE lands. Top 5 burn transactions surfaced per quarter.",
   },
   {
-    title: "Staking participation",
-    body: "Total $GRID staked, % of circulating and total supply, distinct stakers, active provider nodes. Mandatory provider lockup pool sits inside this number.",
-  },
-  {
     title: "Liquidity health",
-    body: "Raydium CLMM $GRID/USDC pool — active liquidity (USD-equivalent), 30-day volume, concentration within ±5% of mid, foundation-owned LP position (locked 4 years via Streamflow). Slippage benchmark for a $10k market buy.",
+    body: "Raydium CLMM $GRID/USDC pool — active liquidity (USD-equivalent), 30-day volume, concentration within ±5% of mid, foundation-owned LP position. Slippage benchmark for a $10k market buy.",
   },
   {
     title: "Foundation activity",
@@ -148,8 +144,7 @@ export default function TransparencyPage() {
             <code className="rounded bg-muted px-1.5 py-0.5 text-xs">
               spl-token accounts
             </code>{" "}
-            against the multisig, a Raydium SDK decode of the pool account,
-            and a custom RPC against the iogrid staking program state).
+            against the multisig and a Raydium SDK decode of the pool account).
             Corrections are appended to the report after publication; the
             original numbers stay visible for audit.
           </p>

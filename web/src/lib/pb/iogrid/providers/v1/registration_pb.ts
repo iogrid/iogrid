@@ -561,6 +561,13 @@ export class IssuePairingTokenResponse extends Message<IssuePairingTokenResponse
    */
   expiresAt?: Timestamp;
 
+  /**
+   * Names the token in GetPairing. It is not a secret and pairs no machine.
+   *
+   * @generated from field: string pairing_id = 3;
+   */
+  pairingId = "";
+
   constructor(data?: PartialMessage<IssuePairingTokenResponse>) {
     super();
     proto3.util.initPartial(data, this);
@@ -571,6 +578,7 @@ export class IssuePairingTokenResponse extends Message<IssuePairingTokenResponse
   static readonly fields: FieldList = proto3.util.newFieldList(() => [
     { no: 1, name: "pairing_token", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 2, name: "expires_at", kind: "message", T: Timestamp },
+    { no: 3, name: "pairing_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): IssuePairingTokenResponse {
@@ -587,6 +595,107 @@ export class IssuePairingTokenResponse extends Message<IssuePairingTokenResponse
 
   static equals(a: IssuePairingTokenResponse | PlainMessage<IssuePairingTokenResponse> | undefined, b: IssuePairingTokenResponse | PlainMessage<IssuePairingTokenResponse> | undefined): boolean {
     return proto3.util.equals(IssuePairingTokenResponse, a, b);
+  }
+}
+
+/**
+ * GetPairingRequest asks what became of one pairing token (#859).
+ *
+ * @generated from message iogrid.providers.v1.GetPairingRequest
+ */
+export class GetPairingRequest extends Message<GetPairingRequest> {
+  /**
+   * gateway-bff sets this to the authenticated principal. Somebody else's
+   * pairing_id is NOT_FOUND.
+   *
+   * @generated from field: iogrid.common.v1.UUID owner_user_id = 1;
+   */
+  ownerUserId?: UUID;
+
+  /**
+   * @generated from field: string pairing_id = 2;
+   */
+  pairingId = "";
+
+  constructor(data?: PartialMessage<GetPairingRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "iogrid.providers.v1.GetPairingRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "owner_user_id", kind: "message", T: UUID },
+    { no: 2, name: "pairing_id", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetPairingRequest {
+    return new GetPairingRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetPairingRequest {
+    return new GetPairingRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetPairingRequest {
+    return new GetPairingRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetPairingRequest | PlainMessage<GetPairingRequest> | undefined, b: GetPairingRequest | PlainMessage<GetPairingRequest> | undefined): boolean {
+    return proto3.util.equals(GetPairingRequest, a, b);
+  }
+}
+
+/**
+ * @generated from message iogrid.providers.v1.GetPairingResponse
+ */
+export class GetPairingResponse extends Message<GetPairingResponse> {
+  /**
+   * @generated from field: google.protobuf.Timestamp expires_at = 1;
+   */
+  expiresAt?: Timestamp;
+
+  /**
+   * The machine that used the token. Unset as long as none did.
+   *
+   * @generated from field: iogrid.providers.v1.Provider provider = 2;
+   */
+  provider?: Provider;
+
+  /**
+   * The program on that machine has reported in since it was paired.
+   *
+   * @generated from field: bool online = 3;
+   */
+  online = false;
+
+  constructor(data?: PartialMessage<GetPairingResponse>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "iogrid.providers.v1.GetPairingResponse";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "expires_at", kind: "message", T: Timestamp },
+    { no: 2, name: "provider", kind: "message", T: Provider },
+    { no: 3, name: "online", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): GetPairingResponse {
+    return new GetPairingResponse().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): GetPairingResponse {
+    return new GetPairingResponse().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): GetPairingResponse {
+    return new GetPairingResponse().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: GetPairingResponse | PlainMessage<GetPairingResponse> | undefined, b: GetPairingResponse | PlainMessage<GetPairingResponse> | undefined): boolean {
+    return proto3.util.equals(GetPairingResponse, a, b);
   }
 }
 
@@ -620,7 +729,9 @@ export class PairDaemonRequest extends Message<PairDaemonRequest> {
   daemonPublicKey = new Uint8Array(0);
 
   /**
-   * Provider-chosen display name; if empty, server derives from hostname.
+   * The name to show, normally the host name; if empty, the server makes one
+   * up. The key identifies the machine, not the name: a name that another
+   * machine of the owner has gets a number.
    *
    * @generated from field: string display_name = 5;
    */

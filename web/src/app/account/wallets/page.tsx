@@ -6,9 +6,7 @@ export const metadata = { title: "Wallets — iogrid" };
 
 /**
  * /account/wallets — manages the Solana wallets bound to the user's
- * identity. Providers MUST bind a wallet before they can receive
- * $GRID payouts (see docs/TOKENOMICS.md). Customers may optionally
- * bind to pay in $GRID for the 20% discount.
+ * identity. Customers may bind one to pay in $GRID for the 20% discount.
  *
  * The page is a thin shell that delegates to a client component for
  * the wallet-adapter interactivity (signMessage, connection state).
@@ -18,7 +16,7 @@ export default function WalletsPage() {
     <PortalShell
       badge="Account"
       title="Wallets"
-      subtitle="Bind one or more Solana wallets to your iogrid identity. Providers receive $GRID payouts to a bound wallet; customers paying in $GRID get a 20% discount."
+      subtitle="Bind one or more Solana wallets to your iogrid identity. Customers who pay in $GRID get a 20% discount. Paying out to providers is not open yet."
       nav={ACCOUNT_NAV}
       activeHref="/account/wallets"
     >

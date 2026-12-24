@@ -6,7 +6,7 @@ import { PageHero } from "@/components/marketing/page-hero";
 export const metadata: Metadata = {
   title: "About",
   description:
-    "iogrid is a transparent mesh network. Our mission is to make participation in distributed infrastructure honest, fair, and well-paid.",
+    "iogrid is a transparent mesh network. Our mission is to make participation in distributed infrastructure honest and fair.",
 };
 
 /**
@@ -43,27 +43,28 @@ export default function AboutPage() {
                 1. Transparency is a feature, not a slogan.
               </strong>{" "}
               Every byte that transits a provider&rsquo;s IP is labeled by
-              category, customer, and destination. Providers can block any of
-              those three at any time. The audit log is cryptographically
-              signed and replicated to customer invoices.
+              category, customer, and destination. Blocking any of those three
+              is planned; today a provider can stop altogether at any time. The
+              audit log is cryptographically signed and replicated to customer
+              invoices.
             </li>
             <li>
               <strong className="text-foreground">
                 2. Provider consent is granular.
               </strong>{" "}
               Coarse opt-ins like &ldquo;allow proxy traffic&rdquo; aren&rsquo;t
-              enough. Providers choose which workload categories are eligible
-              for their hardware &mdash; and switch them on or off without
-              uninstalling anything.
+              enough. Providers will choose which workload categories are
+              eligible for their hardware. The choice can be saved on the
+              website today; the machines do not receive it yet.
             </li>
             <li>
               <strong className="text-foreground">
-                3. Multi-currency payouts.
+                3. Several ways to be paid (planned).
               </strong>{" "}
-              Cash via USDC + bank off-ramp, free VPN minutes, $GRID tokens
-              with optional long-term vesting, or charity match. Pick the one
-              that maps to your goals. We never force providers into a currency
-              we control.
+              A provider&rsquo;s share of each job is recorded and shown, in
+              $GRID on a test network, without value. Paying out is not open
+              yet. In $GRID, cash, a free VPN or a donation: all four are
+              planned, so that nobody is forced into a currency we control.
             </li>
             <li>
               <strong className="text-foreground">
@@ -80,8 +81,8 @@ export default function AboutPage() {
               </strong>{" "}
               Almost every network in this category is structured to benefit
               its customers over its providers. We invert that. Providers can
-              kick customers off their hardware. Customers can&rsquo;t kick
-              providers out of the network.
+              leave at any moment. Customers can&rsquo;t kick providers out of
+              the network.
             </li>
             <li>
               <strong className="text-foreground">

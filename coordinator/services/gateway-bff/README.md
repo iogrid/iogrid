@@ -33,6 +33,8 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/provide/dashboard?provider_id=`             | Fan-out: earnings + state + recent audit page.                            |
 | GET    | `/provide/schedule?provider_id=`              | Current scheduling config.                                                |
 | POST   | `/provide/schedule`                           | Replaces the scheduling config (read-modify-write).                       |
+| POST   | `/provide/pairing-tokens`                     | Single-use token (30 min) for the install command; 10 per user and hour.  |
+| GET    | `/provide/pairing-tokens/{id}`                | What became of it: `waiting`, `expired`, `paired` or `online` + machine.  |
 | GET    | `/provide/audit/stream?provider_id=`          | **SSE** — live transparency feed from providers-svc.                      |
 | GET    | `/provide/earnings?provider_id=&start=&end=`  | Earnings summary only.                                                    |
 

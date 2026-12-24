@@ -22,8 +22,7 @@ proxy; the difference from incumbents is the **transparency + pricing**.
 | Enterprise | $0.30 | custom | unlimited |
 
 10× to 30× cheaper than enterprise residential proxy incumbents at the same
-geo coverage. The price difference comes from non-cash provider payouts (free
-VPN tier provides 98% margin).
+geo coverage.
 
 ## Concepts
 
@@ -58,8 +57,8 @@ with quality score weighting.
 
 ### Categories (anti-abuse)
 
-Every session carries a declared workload category. The scheduler matches
-sessions to providers who have opted into that category. Common categories:
+Every session carries a declared workload category. Providers see it, but they
+cannot choose or block categories yet. Common categories:
 
 - `ecommerce-monitor` — price tracking on public storefronts
 - `seo-serp` — search engine result page scraping
@@ -67,8 +66,8 @@ sessions to providers who have opted into that category. Common categories:
 - `travel-aggregate` — flight, hotel, car-rental price aggregation
 - `lead-gen` — public business contact info
 - `ai-training-data` — public-web crawling
-- `social-intel` — social media platform scraping (opt-in providers only)
-- `other` — generic; lowest opt-in count
+- `social-intel` — social media platform scraping
+- `other` — generic
 
 The category is also surfaced on the provider audit dashboard, byte by byte.
 

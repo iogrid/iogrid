@@ -42,7 +42,7 @@ footprint so onboarding a Mac is easy.
   mandatory; the host's Xcode version becomes irrelevant because the image
   carries a pinned one — so the version mismatch can never surface again.
 - **First-party/trusted builds → native** is acceptable as a lighter fast path
-  (`auto_runner()` already prefers Tart, falls back to native).
+  (only when the owner says so: `ios_runner = "native"`, Addendum 11).
 - **Apple Silicon required.** Intel Macs can't virtualize macOS → not supported
   as iOS-build providers.
 
@@ -291,7 +291,8 @@ has a real one. You cannot harden native into having a boundary.
 
 Consequence: `auto_runner()`'s native fallback (#727 warns on it) should be
 gated to trusted providers only; the open pool requires a provisioned Tart
-toolchain (provision-mac-provider.sh / provision::ensure_provisioned).
+toolchain (provision-mac-provider.sh / provision::ensure_provisioned). Done for
+the program in Addendum 11.
 
 ## Addendum 9 — consolidated "can the Mac owner access X?" comparison
 
@@ -355,3 +356,18 @@ Xcode 16.2 but needs a host OS upgrade for production parity.
 - **Security note:** none of this changes the isolation model (Addenda 5–9);
   it constrains WHICH providers can take WHICH jobs. The sealed-VM guarantees
   are identical across host versions.
+
+## Addendum 11 — the runner is a setting of the owner (#859)
+
+Until now the program took Tart if it was on PATH and otherwise built natively. A
+Mac without Tart so built the code of strangers in its owner's account, and nobody
+had decided that. Addendum 8 is now in the program: `ios_runner` in `config.toml`
+(`IOGRID_IOS_RUNNER` of the installer) is
+
+- `auto` (default): Tart if it is installed, otherwise no iOS builds;
+- `tart`: only Tart;
+- `native`: straight on the Mac, without isolation. Only an explicit choice of the
+  owner, for a Mac of the trusted tier.
+
+What this does not solve: the coordinator does not know which runner a Mac has, so
+it cannot keep the builds of strangers away from a native one.

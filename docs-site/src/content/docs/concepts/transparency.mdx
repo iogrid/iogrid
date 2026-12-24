@@ -56,14 +56,11 @@ The category is decided **pre-flight** by the coordinator (so blocking happens
 before the byte ever leaves the provider). Providers see the category label
 on every entry of their audit stream.
 
-### One-click controls
+### Controls
 
-- **Block this destination forever** — adds a regex match to the provider's
-  personal blocklist. Scoped to the provider, doesn't affect anyone else.
-- **Block this category** — opts the provider out of that whole category.
-- **Block this customer** — refuses any future scheduling to that customer ID.
-- **Drain me now** — stops new workloads immediately. In-flight workloads
-  finish naturally.
+A provider can stop the program on the machine at any time, and nothing passes
+through it any more. Blocking a single destination, category or customer is
+planned.
 
 ### Historical export
 
@@ -76,7 +73,7 @@ on every entry of their audit stream.
 Several alerts fire automatically and surface in the dashboard + via email:
 
 - "Your IP just served LinkedIn for 8 minutes" — happens when a customer
-  session lingers on a hot destination. One-click block destination.
+  session lingers on a hot destination.
 - "Unusual destination diversity" — when a new customer pattern is detected.
 - "Pre-flight blocks elevated" — when more than the usual share of requests
   are being refused (could indicate a malicious customer trying to abuse you).
@@ -110,8 +107,8 @@ For privacy reasons (and to honor customer contracts), some things are
     to what iogrid offers, but crypto-native UX limits adoption.
   </Card>
   <Card title="iogrid" icon="rocket">
-    Live audit dashboard with per-byte category labels, one-click destination
-    and category blocklists, 90-day historical export, anomaly alerts.
+    Live audit dashboard with per-byte category labels, 90-day historical
+    export, anomaly alerts. Destination and category blocklists are planned.
   </Card>
 </CardGrid>
 

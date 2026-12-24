@@ -1,6 +1,6 @@
 ---
 title: Provider quickstart
-description: Install the iogrid daemon and watch every byte that flows.
+description: Add a machine with one command and watch every byte that flows.
 sidebar:
   label: Quickstart (providers)
   order: 2
@@ -16,79 +16,58 @@ You'll need a few prerequisites:
 - A free iogrid account ([signup at iogrid.org](https://iogrid.org/signup)), to which your device and your share of every job belong
 
 <Aside type="caution" title="What you're agreeing to">
-  By becoming a provider you're sharing **idle** bandwidth and compute with
-  paying customers. You can cap how much (default 50 GB/month bandwidth + 25%
-  CPU), block destinations and categories, and shut everything off with one
-  command. We show you every byte. See [Transparency](/concepts/transparency/)
-  for the full picture.
+  By becoming a provider you're sharing bandwidth and compute with paying
+  customers as long as the program runs, also while you use the machine. There
+  is no limit on the amount yet. You can stop the program at any time. We show
+  you every byte. See [Transparency](/concepts/transparency/) for the full
+  picture.
 </Aside>
 
-## 1. Install the daemon
+## 1. Add your machine
+
+1. Sign in and open [iogrid.org/onboard](https://iogrid.org/onboard).
+2. Choose the system and copy the command. It holds a code that works once, for
+   30 minutes. It looks like this:
 
 <Tabs>
-  <TabItem label="macOS (Apple Silicon)">
+  <TabItem label="macOS">
 
 ```bash
-curl -fsSL https://install.iogrid.org | bash
+curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=<code> sh
 ```
-
-The script downloads the signed universal binary, installs it as a
-`launchd` agent in user scope, and opens the local control UI at
-[http://localhost:7777](http://localhost:7777).
-
-  </TabItem>
-  <TabItem label="macOS (Intel)">
-
-```bash
-curl -fsSL https://install.iogrid.org | bash
-```
-
-Same one-liner — the installer detects the architecture.
-Bandwidth + Docker + iOS-build (Tart Intel mode) enabled; GPU disabled
-(MLX requires Apple Silicon).
 
   </TabItem>
   <TabItem label="Linux">
 
 ```bash
-curl -fsSL https://install.iogrid.org | sudo bash
+curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<code> sh
 ```
-
-Installs as a systemd unit (`iogridd.service`). On Debian / Ubuntu / Fedora /
-Arch the package manager-native paths are used. NVIDIA GPUs are detected
-automatically and the CUDA workload toggle becomes available.
 
   </TabItem>
-  <TabItem label="Windows">
+  <TabItem label="Windows (PowerShell)">
 
 ```powershell
-iwr https://install.iogrid.org/install.ps1 -UseBasicParsing | iex
+$env:IOGRID_PAIR_CODE='<code>'; iwr -useb https://iogrid.org/install/win | iex
 ```
-
-PowerShell as Administrator. The daemon registers as a Windows service.
-Docker Desktop or WSL2 backend required for the compute workloads.
 
   </TabItem>
 </Tabs>
 
-The installer is open source: see
-[install/install.sh](https://github.com/iogrid/iogrid/blob/main/infra/install/install.sh).
-Verify the checksums before piping to `bash` if you're security-paranoid.
+3. Run it on the machine. It downloads and verifies the program, connects it to
+   your account and starts it. The page shows the machine as soon as it is online.
 
-## 2. Link your account
+No port forwarding is needed for this: the program **dials out**.
 
-The first time the daemon starts, the control UI shows a six-digit code.
-Open [link.iogrid.org](https://link.iogrid.org), sign in, paste the code, done.
+## 2. Update it later
 
-The link establishes a mTLS-authenticated long-lived gRPC stream from your
-daemon to the coordinator. No port forwarding required — the daemon
-**dials out**, never accepts inbound connections from the public internet.
+Run the same command without the code. The connection to your account and the
+settings stay.
 
 ## 3. Watch the dashboard
 
 Open the local control UI at [http://localhost:7777](http://localhost:7777) or
 the hosted view at
-[dashboard.iogrid.org/provide](https://dashboard.iogrid.org/provide).
+[iogrid.org/provider](https://iogrid.org/provider).
 
 You see, in real time:
 
@@ -96,33 +75,20 @@ You see, in real time:
   (e-commerce / SEO / ad-verify / lead-gen / AI-training-data / other)
 - Bytes by category, by customer (aggregated), by hour
 - Pre-flight blocks: anything iogrid refused to route through you
-- Per-destination one-click blocklist: "don't ever route LinkedIn through me again"
 
-<Aside type="tip" title="Set caps that make sense">
-  Default: 50 GB bandwidth/month, 25% CPU, GPU off when game-detector triggers,
-  iOS-build VMs paused when battery is below 30% on laptops. Tune in
-  **Settings → Resource caps** — the daemon respects them at the cgroup /
-  scheduler level, not advisory.
+<Aside type="tip" title="Stop or remove it">
+  `iogridd stop` stops the program until the machine starts again,
+  `iogridd uninstall` removes its service, identity and settings. On Windows, in
+  PowerShell as administrator: `sc.exe stop iogridd` and
+  `& "$env:ProgramFiles\iogrid\iogridd.exe" uninstall`. Limits on hours or
+  amount and blocked destinations can be saved on the website, but the machines
+  do not receive them yet.
 </Aside>
 
 ## 4. Earn
 
 Your share of every job is recorded and shown on your dashboard. Paying out is
 [not open yet](/billing/payouts/).
-
-Realistic monthly earnings for a typical provider (numbers are projections,
-not guarantees — see [provider economics](/concepts/providers/)):
-
-| Device profile | Bandwidth-only | All workloads |
-|---|---|---|
-| Home desktop (Linux, no GPU) | $9 | $25 |
-| Home desktop (Linux, RTX 4070) | $9 | $80 |
-| Apple Silicon Mac Mini | $9 | **$145** |
-| Idle datacenter Linux server | $30 | $200 |
-
-The Mac Mini number is where the iOS-build wedge kicks in: 4 hours/day of
-Xcode-minutes at $0.04/minute = ~$145/month with the host computer 99% idle the
-rest of the time.
 
 ## What can go wrong (real talk)
 

@@ -139,6 +139,23 @@ message IssuePairingTokenResponse {
   string pairing_token = 1;
   // When the token expires (UTC, server clock).
   google.protobuf.Timestamp expires_at = 2;
+  // Names the token in GetPairing. It is not a secret and pairs no machine.
+  string pairing_id = 3;
+}
+
+// GetPairingRequest asks what became of one pairing token (#859).
+message GetPairingRequest {
+  // gateway-bff sets this to the authenticated principal. Somebody else's
+  // pairing_id is NOT_FOUND.
+  iogrid.common.v1.UUID owner_user_id = 1;
+  string pairing_id = 2;
+}
+message GetPairingResponse {
+  google.protobuf.Timestamp expires_at = 1;
+  // The machine that used the token. Unset as long as none did.
+  Provider provider = 2;
+  // The program on that machine has reported in since it was paired.
+  bool online = 3;
 }
 
 message PairDaemonRequest {
@@ -149,7 +166,9 @@ message PairDaemonRequest {
   // Daemon-generated keypair: server stores the public key, daemon keeps
   // the private key. Used for mTLS on subsequent connections.
   bytes daemon_public_key = 4;
-  // Provider-chosen display name; if empty, server derives from hostname.
+  // The name to show, normally the host name; if empty, the server makes one
+  // up. The key identifies the machine, not the name: a name that another
+  // machine of the owner has gets a number.
   string display_name = 5;
 }
 message PairDaemonResponse {
@@ -223,6 +242,7 @@ message SetPrimaryProviderResponse {
 // and by the management plane (token issuance, read, deactivate).
 service ProviderRegistrationService {
   rpc IssuePairingToken(IssuePairingTokenRequest) returns (IssuePairingTokenResponse);
+  rpc GetPairing(GetPairingRequest) returns (GetPairingResponse);
   rpc PairDaemon(PairDaemonRequest) returns (PairDaemonResponse);
   rpc UpdateHostInfo(UpdateHostInfoRequest) returns (UpdateHostInfoResponse);
   rpc UpdateCapabilityInventory(UpdateCapabilityInventoryRequest) returns (UpdateCapabilityInventoryResponse);

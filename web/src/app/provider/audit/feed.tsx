@@ -1,9 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { toast } from "sonner";
 import { useSSE } from "@/lib/sse";
-import { browserApi } from "@/lib/api";
 import { AuditEventCard } from "@/components/dashboard/audit-event-card";
 import {
   ProviderEmptyState,
@@ -12,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useProviderOwnership } from "@/lib/use-provider-ownership";
 import { cn } from "@/lib/utils";
-import type { AuditEvent, SchedulingConfig } from "@/lib/types";
+import type { AuditEvent } from "@/lib/types";
 
 /** Range chip choices. Filtering happens client-side for simplicity. */
 const FILTERS = [
@@ -87,57 +85,6 @@ export function AuditFeed() {
       .reverse(); // newest first
   }, [liveEvents, filter, nowMs]);
 
-  const blockMutation = React.useCallback(
-    async (kind: "category" | "customer" | "destination", value: string) => {
-      try {
-        const api = browserApi();
-        const current = await api.get<{ config: SchedulingConfig }>(
-          "/api/v1/provide/schedule",
-        );
-        const cfg = current.config ?? {};
-        const next: SchedulingConfig = { ...cfg };
-        if (kind === "category") {
-          const dis = new Set(next.categoryOptIn?.disallowedCategories ?? []);
-          dis.add(value);
-          const allowed = (next.categoryOptIn?.allowedCategories ?? []).filter(
-            (c) => c !== value,
-          );
-          next.categoryOptIn = {
-            allowedCategories: allowed,
-            disallowedCategories: Array.from(dis),
-          };
-        }
-        if (kind === "destination") {
-          const blk = new Set(next.destinationPolicy?.destinationBlocklist ?? []);
-          blk.add(value);
-          next.destinationPolicy = {
-            destinationBlocklist: Array.from(blk),
-            perCustomerMinutesCap:
-              next.destinationPolicy?.perCustomerMinutesCap ?? 0,
-          };
-        }
-        if (kind === "customer") {
-          // Customer-level blocks are stored as a metadata blocklist on
-          // destination_policy with a `customer:` prefix; the daemon
-          // enforces this client-side until a dedicated proto field
-          // exists.
-          const blk = new Set(next.destinationPolicy?.destinationBlocklist ?? []);
-          blk.add(`customer:${value}`);
-          next.destinationPolicy = {
-            destinationBlocklist: Array.from(blk),
-            perCustomerMinutesCap:
-              next.destinationPolicy?.perCustomerMinutesCap ?? 0,
-          };
-        }
-        await api.post("/api/v1/provide/schedule", { config: next });
-        toast.success(`Blocked ${kind}: ${value}`);
-      } catch (err) {
-        toast.error(`Failed to block ${kind}: ${(err as Error).message}`);
-      }
-    },
-    [],
-  );
-
   // Gate on ownership BEFORE rendering the SSE controls (#313). The
   // transparency feed is meaningless without a paired daemon producing
   // events; show the "Install daemon" CTA so the user knows what to do.
@@ -210,13 +157,7 @@ export function AuditFeed() {
         ) : (
           filtered.map((ev, idx) => (
             <li key={ev.id?.value ?? `${ev.occurredAtMs}-${idx}`}>
-              <AuditEventCard
-                event={ev}
-                nowMs={nowMs}
-                onBlockCategory={(c) => blockMutation("category", c)}
-                onBlockCustomer={(c) => blockMutation("customer", c)}
-                onBlockDestination={(c) => blockMutation("destination", c)}
-              />
+              <AuditEventCard event={ev} nowMs={nowMs} />
             </li>
           ))
         )}

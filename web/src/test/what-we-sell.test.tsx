@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import robots from "@/app/robots";
 import { PRODUCTS, type Product } from "@/content/products";
-import { UNTIL_PROVIDER_PAIRING } from "./until-provider-pairing";
 
 /**
  * Nobody may be sold work that cannot be ordered. What can be ordered stands in
@@ -19,6 +18,12 @@ import { UNTIL_PROVIDER_PAIRING } from "./until-provider-pairing";
  *    above it or as a badge in the same card.
  *
  * And the proxy has one price everywhere.
+ *
+ * Nor may a provider be promised what does not exist yet: a cap on the traffic,
+ * blocking a customer, a category or a destination, being paid in any form or at
+ * any time, or more for locking tokens up. Whoever names one of these says in the
+ * same place that it is planned. And a page that speaks of earning says that
+ * paying out is not open yet.
  */
 
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
@@ -73,6 +78,24 @@ const sentences = (text: string) => text.split(/(?<=[.!?])\s+/);
 /** "We sell A, with B planned" says nothing about the state of A. */
 const clauses = (sentence: string) =>
   sentence.split(/;\s+|,\s+(?=(?:with|while|but|and)\b)/);
+
+/** What a provider cannot have or do yet. */
+const NOT_YET_FOR_PROVIDERS = [
+  /\bcharity\b|\bStripe Connect\b|\b(?:default|daily|current) cap\b/i,
+  /\bopted into\b[^.]*\bcategor(?:y|ies)\b/i,
+  /^(?!Customers can).*\b(?:block|refuse|revoke)\b[^.]*\b(?:categor(?:y|ies)|customers?(?!-)|destinations?)\b/i,
+  // being paid
+  /\b(?:get|getting|be(?<!can be)|being|is|are|was|were|you[’']re|well)[\s-]paid\b/i,
+  /\bpays? (?:you|providers?)\b|\bpay(?:s|ing)?[\s-]?outs?\b|\b(?:is|are|remains?) payable\b/i,
+  /(?:\bgoes?\b|\bflows?\b|\bsent\b|%)[^.]*\bto providers\b|\bworth \$|\$\d\S* (?:a|per|\/) month in \$GRID/i,
+  // more for locking tokens up
+  /\block(?:ed)?[\s-]?ups?\b|\bvest(?:s|ed|ing)?\b|\bmultipliers?\b|\bstak(?:es?|ed|ing|ers?)\b/i,
+];
+const NOT_YET = /\b(?:cannot|not)\b.*\byet\b/i;
+
+/** Earning is recorded today. Whoever speaks of it says so. */
+const EARNING = /\bearnings\b|\bearn(?:s|ed|ing)?\b(?! (?:the trust|trust|a per-destination ban))/i;
+const NOT_PAID_OUT = /\bpaying out (?:\S+ ){0,3}not open yet\b/i;
 
 // ------------------------------------------------------- a page as its reader
 
@@ -201,6 +224,40 @@ function findings(body: Element, route = ""): Finding[] {
   return out;
 }
 
+/** The headings of the sections around an element. */
+function sectionsOf(el: Element): string[] {
+  const section = el.closest("section");
+  if (!section) return [];
+  const heading = section.querySelector("h1,h2")?.textContent ?? "";
+  return [heading, ...(section.parentElement ? sectionsOf(section.parentElement) : [])];
+}
+
+/** Promises to providers without their state: in the sentence, in a heading above, or at the start of a text beside it. */
+function emptyPromises(body: Element): Finding[] {
+  return blocks(body).flatMap(({ el, text }) =>
+    sentences(text)
+      .filter(
+        (s) =>
+          NOT_YET_FOR_PROVIDERS.some((r) => r.test(s)) && !STATE.test(s) && !NOT_YET.test(s),
+      )
+      .filter(
+        () =>
+          !sectionsOf(el).some((h) => STATE.test(h)) &&
+          !blocks(cardOf(el)).some((b) => /^(?:planned|not available yet)\b/i.test(b.text)),
+      )
+      .map((s) => ({ text: s, why: "promises a provider what does not exist yet" })),
+  );
+}
+
+/** A page that speaks of earning without saying that nothing is paid out. */
+function silentEarnings(bodies: Element[]): Finding[] {
+  const page = bodies.map(textOf).join(" ");
+  const said = EARNING.exec(page);
+  return said && !NOT_PAID_OUT.test(page)
+    ? [{ text: said[0], why: "does not say that paying out is not open yet" }]
+    : [];
+}
+
 function isPlannedPrice(sentence: string, about: Key[]): boolean {
   const [p, ...others] = about.map(product);
   return (
@@ -260,12 +317,15 @@ const files = (root: string, name: RegExp) =>
     .sort()
     .map((f) => ({ name: f, file: path.join(root, f) }));
 
-const PUBLIC = files(APP, /(?:^|\/)page\.[jt]sx?$/)
-  .filter(({ file }) => !isBehindSignIn(path.dirname(file)))
-  .map(({ name, file }) => ({
-    file,
-    route: `/${name}`.replace(/\/\([^)]*\)/g, "").replace(/\/page\.\w+$/, "") || "/",
-  }));
+const PAGES = files(APP, /(?:^|\/)page\.[jt]sx?$/).map(({ name, file }) => ({
+  file,
+  route: `/${name}`.replace(/\/\([^)]*\)/g, "").replace(/\/page\.\w+$/, "") || "/",
+}));
+const PUBLIC = PAGES.filter(({ file }) => !isBehindSignIn(path.dirname(file)));
+/** What a provider sees after signing in, before the numbers arrive. */
+const SIGNED_IN = PAGES.filter(
+  (p) => !PUBLIC.includes(p) && /^\/(?:provider|account)\b/.test(p.route),
+);
 
 const parse = (html: string) =>
   new DOMParser().parseFromString(html, "text/html").body;
@@ -307,15 +367,11 @@ async function render(file: string, route: string): Promise<Element[]> {
   return [parse(html), ...strings(mod.metadata ?? (await mod.generateMetadata?.(props)))];
 }
 
-/** All findings are new, and what is left to the other branch is still there. */
 function expectHonest(where: string, bodies: Element[]) {
-  const all = bodies.flatMap((b) => findings(b, where));
-  const known = UNTIL_PROVIDER_PAIRING[where] ?? [];
-  expect(all.filter((f) => !known.includes(f.text)), where).toEqual([]);
-  expect(
-    known.filter((text) => !all.some((f) => f.text === text)),
-    "gone from the page: take them out of until-provider-pairing.ts",
-  ).toEqual([]);
+  // The privacy policy names all that we may store, also for what is planned.
+  const promises =
+    where === "/privacy" ? [] : [...bodies.flatMap(emptyPromises), ...silentEarnings(bodies)];
+  expect([...bodies.flatMap((b) => findings(b, where)), ...promises], where).toEqual([]);
 }
 
 // ----------------------------------------------------------------- the tests
@@ -345,13 +401,22 @@ describe("work that cannot be ordered is not sold", () => {
     expectHonest(`/${name}`, markdown(fs.readFileSync(file, "utf8")));
   });
 
-  it("finds the pages, and leaves nothing to a page that does not exist", () => {
-    const routes = PUBLIC.map((p) => p.route);
-    expect(routes).toEqual(
-      expect.arrayContaining(["/", ...KEYS.map((k) => product(k).page)]),
+  it("nor promised to a provider in the README", () => {
+    const readme = fs.readFileSync(path.resolve(SRC, "../../README.md"), "utf8");
+    const lines = markdown(readme);
+    expect([...lines.flatMap(emptyPromises), ...silentEarnings(lines)]).toEqual([]);
+  });
+
+  it.each(SIGNED_IN)("nor promised to a provider on $route", async ({ file, route }) => {
+    expect((await render(file, route)).flatMap(emptyPromises), route).toEqual([]);
+  }, 60_000);
+
+  it("finds the pages", () => {
+    expect(SIGNED_IN.map((p) => p.route)).toEqual(
+      expect.arrayContaining(["/provider", "/provider/earnings", "/account/wallets"]),
     );
-    expect([...routes, "layout", "/llms.txt"]).toEqual(
-      expect.arrayContaining(Object.keys(UNTIL_PROVIDER_PAIRING)),
+    expect(PUBLIC.map((p) => p.route)).toEqual(
+      expect.arrayContaining(["/", ...KEYS.map((k) => product(k).page)]),
     );
   });
 });
@@ -402,5 +467,47 @@ describe("the rules themselves", () => {
     "<p>No more than 10 requests/second.</p>",
   ])("leave %s alone", (html) => {
     expect(found(html)).toEqual([]);
+  });
+
+  it.each([
+    "<p>Default cap: 50 GB / month / device.</p>",
+    "<p>Choose: USD via Stripe Connect or $GRID.</p>",
+    "<p>You can block any destination / category / customer at any time.</p>",
+    "<p>Providers can revoke consent for any category at any time.</p>",
+    "<p>Your work goes only to providers who have opted into its category.</p>",
+    "<dl><dt>Containers</dt><dd>They are planned. You block any customer.</dd></dl>",
+    "<p>You are paid in $GRID.</p>",
+    "<p>See what your hardware does. Get paid in $GRID.</p>",
+    "<p>Providers are paid every Monday.</p>",
+    "<p>iogrid pays you for your bandwidth.</p>",
+    "<p>Payouts are processed weekly.</p>",
+    "<p>Your earnings remain payable.</p>",
+    "<p>98% of the revenue goes to providers.</p>",
+    "<p>30 GB: roughly $9 / month in $GRID.</p>",
+    "<p>With an optional 2× lockup multiplier.</p>",
+    "<p>Providers staking $GRID get more work.</p>",
+    "<section><h2>How it works</h2><h3>Lock-up</h3><p>Tokens vest over 90 days.</p></section>",
+  ])("find the promise in %s", (html) => {
+    expect(emptyPromises(parse(html))).not.toEqual([]);
+  });
+
+  it.each([
+    "<p>Cash and a donation to a charity are planned.</p>",
+    "<p>You cannot block a category or a customer yet.</p>",
+    "<div><h3>Charity</h3><p>Not available yet: a donation of your earnings.</p></div>",
+    "<p>Paying out is not open yet.</p>",
+    "<section><h2>What we plan</h2><div><h3>Step 2</h3><p>98% goes to providers.</p></div></section>",
+    "<p>Customers who pay in $GRID get a 20% discount.</p>",
+    "<p>The Plus plan can be paid in $GRID.</p>",
+    "<p>We route your workloads to providers.</p>",
+  ])("leave the honest %s alone", (html) => {
+    expect(emptyPromises(parse(html))).toEqual([]);
+  });
+
+  it("find a page that speaks of earning only", () => {
+    const earn = "<p>It shares bandwidth and earns $GRID.</p>";
+    expect(silentEarnings([parse(earn)])).not.toEqual([]);
+    expect(silentEarnings([parse(`${earn}<p>Paying out is not open yet.</p>`)])).toEqual([]);
+    expect(silentEarnings([parse("<p>How we earn the trust.</p>")])).toEqual([]);
   });
 });

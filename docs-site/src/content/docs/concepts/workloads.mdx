@@ -14,12 +14,12 @@ module on the provider.
 
 ## Comparison at a glance
 
-| Workload | Customer price | Provider payout (cash tier) | Provider hardware | Latency-sensitive? |
-|---|---|---|---|---|
-| Bandwidth proxy | $0.30–0.60 / GB | $0.30 / GB | Any | Yes (live HTTP) |
-| Docker compute | $0.02–0.10 / CPU-hr | ~half of revenue | Any with CPU/RAM headroom | No (batch / job) |
-| GPU inference | $0.20–2.00 / GPU-hr | ~half of revenue | NVIDIA Linux OR Apple Silicon | Mixed |
-| iOS build CI | **$0.04 / Xcode-minute** | ~half of revenue | Mac with Xcode | No (single-shot build) |
+| Workload | Customer price | Provider hardware | Latency-sensitive? |
+|---|---|---|---|
+| Bandwidth proxy | $0.30–0.60 / GB | Any | Yes (live HTTP) |
+| Docker compute | $0.02–0.10 / CPU-hr | Any with CPU/RAM headroom | No (batch / job) |
+| GPU inference | $0.20–2.00 / GPU-hr | NVIDIA Linux OR Apple Silicon | Mixed |
+| iOS build CI | **$0.04 / Xcode-minute** | Mac with Xcode | No (single-shot build) |
 
 ## Bandwidth proxy
 
@@ -36,7 +36,8 @@ How a request flows:
 5. Anti-abuse pre-flight: destination domain checked against CSAM hash, fraud
    blocklist, customer's allowed-categories.
 6. Bandwidth metered at coordinator (out + in), attributed to customer (for
-   billing) and provider (for payout).
+   billing) and provider (whose share is recorded;
+   [paying out](/billing/payouts/) is not open yet).
 7. Session sticky to same provider for up to 30 minutes (configurable).
 
 See [bandwidth proxy guide](/workloads/proxy/) for API details and code.

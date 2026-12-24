@@ -171,6 +171,16 @@ func (m *mockScheduling) GetCurrentState(ctx context.Context, req *providersv1.G
 type mockRegistration struct {
 	listProviders      func(context.Context, *providersv1.ListProvidersRequest) (*providersv1.ListProvidersResponse, error)
 	setPrimaryProvider func(context.Context, *providersv1.SetPrimaryProviderRequest) (*providersv1.SetPrimaryProviderResponse, error)
+	issuePairingToken  func(context.Context, *providersv1.IssuePairingTokenRequest) (*providersv1.IssuePairingTokenResponse, error)
+	getPairing         func(context.Context, *providersv1.GetPairingRequest) (*providersv1.GetPairingResponse, error)
+}
+
+func (m *mockRegistration) GetPairing(ctx context.Context, req *providersv1.GetPairingRequest) (*providersv1.GetPairingResponse, error) {
+	return m.getPairing(ctx, req)
+}
+
+func (m *mockRegistration) IssuePairingToken(ctx context.Context, req *providersv1.IssuePairingTokenRequest) (*providersv1.IssuePairingTokenResponse, error) {
+	return m.issuePairingToken(ctx, req)
 }
 
 func (m *mockRegistration) ListProviders(ctx context.Context, req *providersv1.ListProvidersRequest) (*providersv1.ListProvidersResponse, error) {

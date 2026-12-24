@@ -22,10 +22,10 @@ export default function ProvideDashboardPage() {
       activeHref="/provider"
       actions={
         <Link
-          href="/install"
+          href="/onboard"
           className="rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:bg-foreground/80 dark:bg-foreground dark:text-background dark:hover:bg-muted"
         >
-          Install the daemon
+          Add a machine
         </Link>
       }
     >

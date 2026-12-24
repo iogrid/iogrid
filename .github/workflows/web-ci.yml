@@ -18,6 +18,7 @@ on:
   pull_request:
     paths:
       - "web/**"
+      - "README.md" # what-we-sell.test.tsx reads it
       - "scripts/test-web-from-files.mjs"
       - "scripts/built-app.mjs"
       - ".github/workflows/web-ci.yml"

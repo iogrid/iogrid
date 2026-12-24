@@ -14,13 +14,13 @@ app** at `admin.iogrid.org` and is no longer part of this codebase.
 | `/account`           | Account hub (sign-in, profile, sessions)             | no   |
 | `/account/wallets`   | Solana wallet bindings (SIWS handshake)              | yes  |
 | `/provider`          | Provider dashboard (earnings, schedule, audit)       | yes  |
-| `/provider/staking`  | Lockup of the $GRID earnings, wallets                | yes  |
 | `/customer`          | Customer dashboard (workloads, billing)              | yes  |
-| `/install`           | Daemon installer landing (curl-pipe + double-click)  | no   |
-| `/vpn`               | Daemon download (macOS / Linux / Windows)            | no   |
+| `/onboard`           | Add a machine: one command, then the machine appears | yes  |
+| `/install`           | What the command does, updates, packages             | no   |
+| `/vpn`               | VPN landing                                          | no   |
 | `/token`             | $GRID token                                          | no   |
 
-`/provider` and `/customer` are gated by `src/middleware.ts`
+`/provider`, `/customer` and `/onboard` are gated by `src/middleware.ts`
 (`PROTECTED_PREFIXES`); unauthenticated hits redirect to `/account`. The
 merged-identity contract — single user = both provider and customer —
 lives in the coordinator; the JWT only carries the user id.
@@ -53,7 +53,7 @@ Configuration:
   reports zero until a real mint is configured. The devnet mint is
   `BaQvWwb1wUGvWJXPEUbLEwPeeYMd4sKvp2S7obzTWorR`.
 
-See `docs/BUSINESS-STRATEGY.md` §4 (Currency model — $GRID + fiat hybrid) for the full token + staking + burn model.
+See `docs/BUSINESS-STRATEGY.md` §4 (Currency model — $GRID + fiat hybrid) for the planned token model.
 
 ## i18n
 

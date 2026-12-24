@@ -35,7 +35,8 @@ OUTSIDE = {
     "X-Iogrid-From-Outside": "1",
 }
 # They build their own requests to the services and pass on no header of a client.
-SITES = {"web", "admin", "releases", "docs-site"}
+# noop@internal is Traefik itself: releases.iogrid.org only redirects.
+SITES = {"web", "admin", "docs-site", "noop@internal"}
 # The services behind the public hosts. proxy-gateway is not one: it speaks TLS and SOCKS5 itself.
 COORDINATOR = {f"{s}-svc" for s in ("antiabuse", "billing", "identity", "providers", "telemetry", "vpn", "workloads")} | {
     "gateway-bff", "build-gateway"}
@@ -71,7 +72,9 @@ PUBLISHED = {
     (API, "identity-svc"): [
         "/v1/auth/magic-link/request", "/v1/auth/magic-link/complete", "/v1/auth/refresh", "/v1/auth/sign-out",
     ],
-    (API, "gateway-bff"): ["/healthz", "/api/v1/me", "/status/transparency/2026/4"],
+    (API, "gateway-bff"): [
+        "/healthz", "/api/v1/me", "/api/v1/provide/pairing-tokens", "/api/v1/provide/pairing-tokens/x",
+        "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/b1", "/v1/builds/b1/logs", "/v1/builds/b1/artifacts/App.ipa",
     ],
@@ -84,7 +87,7 @@ CLOSED = [
         "SubmitWorkload", "GetWorkload", "ListWorkloads", "CancelWorkload", "StreamWorkloadEvents")),
     *((API, f"/iogrid.workloads.v1.WorkloadDispatchService/{m}") for m in ("AckAssignment", "GetAssignment")),
     *((API, f"/iogrid.providers.v1.ProviderRegistrationService/{m}") for m in (
-        "IssuePairingToken", "PairDaemon", "GetProvider", "ListProviders", "DeactivateProvider",
+        "IssuePairingToken", "GetPairing", "PairDaemon", "GetProvider", "ListProviders", "DeactivateProvider",
         "SetPrimaryProvider", "UpdateHostInfo", "UpdateCapabilityInventory")),
     *((API, f"/iogrid.providers.v1.SchedulingService/{m}") for m in (
         "GetSchedulingConfig", "UpdateSchedulingConfig", "GetCurrentState", "StreamHeartbeats/x")),

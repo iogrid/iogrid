@@ -44,6 +44,7 @@ Required tools on your PATH:
                 │  └──────────────┘  │ ─ antiabuse-svc      │  │
                 │                    │ ─ billing-svc        │  │
                 │                    │ ─ proxy-gateway      │  │
+                │                    │ ─ gateway-bff        │  │
                 │                    └──────────────────────┘  │
                 └──────────────────────────────────────────────┘
 ```
@@ -72,7 +73,7 @@ kustomize-build` instead — that's covered by `.github/workflows/k8s-validate.y
 
 | # | Flow                              | What it exercises                                                |
 |---|-----------------------------------|------------------------------------------------------------------|
-| 1 | `provider-onboard.sh`             | providers-svc IssuePairingToken + PairDaemon + ListProviders     |
+| 1 | `provider-onboard.sh`             | gateway-bff pairing token → providers-svc pairing + ListProviders |
 | 2 | `customer-workload-submit.sh`     | workloads-svc SubmitWorkload + GetWorkload                       |
 | 3 | `bandwidth-proxy.sh`              | proxy-gateway SOCKS5 auth → antiabuse-svc verdict → dispatcher   |
 | 4 | `identity-flow.sh`                | identity-svc magic-link round-trip via MailHog + Google start    |

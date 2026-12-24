@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { AuditEventCard } from "@/components/dashboard/audit-event-card";
 import type { AuditEvent } from "@/lib/types";
@@ -24,24 +24,10 @@ describe("AuditEventCard", () => {
     expect(screen.getByText(/transferred/)).toBeInTheDocument();
   });
 
-  it("fires all three block handlers", () => {
-    const blockCat = vi.fn();
-    const blockCust = vi.fn();
-    const blockDest = vi.fn();
-    render(
-      <AuditEventCard
-        event={baseEvent}
-        onBlockCategory={blockCat}
-        onBlockCustomer={blockCust}
-        onBlockDestination={blockDest}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: /block category/i }));
-    fireEvent.click(screen.getByRole("button", { name: /block customer/i }));
-    fireEvent.click(screen.getByRole("button", { name: /block destination/i }));
-    expect(blockCat).toHaveBeenCalledWith("e_commerce");
-    expect(blockCust).toHaveBeenCalledWith("Acme Inc.");
-    expect(blockDest).toHaveBeenCalledWith("api.example.com");
+  // Machines do not receive a block, so the card must not offer one.
+  it("has no block buttons", () => {
+    render(<AuditEventCard event={baseEvent} />);
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("applies the destructive accent on blocked events", () => {
@@ -150,32 +136,6 @@ describe("AuditEventCard", () => {
       );
       expect(container.textContent ?? "").not.toContain("Customer-X");
       expect(screen.getByText(/stream keep-alive/i)).toBeInTheDocument();
-    });
-
-    it("hides the per-customer action buttons on non-customer events", () => {
-      render(
-        <AuditEventCard
-          event={{
-            ...baseEvent,
-            kind: "EVENT_KIND_SCHEDULER_TRANSITION",
-            customerDisplayName: "",
-            destinationSummary: "",
-            category: "",
-          }}
-          onBlockCategory={() => {}}
-          onBlockCustomer={() => {}}
-          onBlockDestination={() => {}}
-        />,
-      );
-      expect(
-        screen.queryByRole("button", { name: /block category/i }),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: /block customer/i }),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: /block destination/i }),
-      ).not.toBeInTheDocument();
     });
 
     it("renders an honest fallback for an unknown numeric kind without inventing a customer", () => {

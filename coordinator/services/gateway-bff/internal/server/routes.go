@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -93,6 +94,8 @@ func Mount(deps Deps) func(chi.Router) {
 	if api.CustomerOnboardStore == nil {
 		api.CustomerOnboardStore = handlers.NewMemoryCustomerOnboardStore()
 	}
+	// Ten install commands per user and hour, on each replica.
+	pairingLimiter := ratelimit.NewPer(10, time.Hour)
 
 	return func(r chi.Router) {
 		// Index lives under /v1 for symmetry with the other services
@@ -190,24 +193,12 @@ func Mount(deps Deps) func(chi.Router) {
 			})
 
 			// /onboard ----------------------------------------------------
-			// Daemon-pairing handshake. /start + /complete require the
-			// browser user to be signed in; /poll is called by the daemon
-			// itself (no Bearer token — proof-of-liveness via the daemon
-			// pubkey it includes in the body). EPIC #5.
-			//
 			// /customer is the self-service B2B customer signup endpoint —
 			// docs/ROADMAP.md Phase 0 deliverable B. Reserves a workspace
 			// handle + mints the first API key + returns the proxy entry
 			// point. Plaintext API key returned ONCE.
-			r.Route("/onboard", func(r chi.Router) {
-				r.Group(func(r chi.Router) {
-					r.Use(auth.RequireAuth)
-					r.Post("/start", api.StartOnboard)
-					r.Post("/complete", api.CompleteOnboard)
-					r.Post("/customer", api.OnboardCustomer)
-				})
-				r.Post("/poll", api.PollOnboard)
-			})
+			// A provider's machine is added with /provide/pairing-tokens.
+			r.With(auth.RequireAuth).Post("/onboard/customer", api.OnboardCustomer)
 
 			// /provide ----------------------------------------------------
 			r.Route("/provide", func(r chi.Router) {
@@ -229,6 +220,11 @@ func Mount(deps Deps) func(chi.Router) {
 				// daemons. PUT body: {"provider_id":"<UUID>"} —
 				// providers-svc validates ownership in SQL.
 				r.Put("/primary-provider", api.SetPrimaryProvider)
+				// The token inside the install command on /onboard, and what
+				// became of it (#859).
+				r.With(ratelimit.PerUser(pairingLimiter)).
+					Post("/pairing-tokens", api.IssuePairingToken)
+				r.Get("/pairing-tokens/{id}", api.PairingState)
 			})
 
 			// /customer ---------------------------------------------------

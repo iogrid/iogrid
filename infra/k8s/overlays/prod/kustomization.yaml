@@ -15,8 +15,6 @@ commonAnnotations:
 replicas:
   - name: gateway-bff
     count: 1
-  - name: releases
-    count: 1
   - name: web
     count: 1
 patches:

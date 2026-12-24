@@ -1,35 +1,14 @@
-// iogridd-statusbar — macOS menu-bar UI for the iogridd daemon.
+// iogridd-statusbar: the menu bar icon of iogrid on macOS.
 //
-// Issue #388 / Phase 2 of EPIC #348. Phase 1 (PR #387) shipped
-// Sparkle 2.x background polling; this binary adds the user-facing
-// "Check for updates…" trigger plus a graceful "Quit" path.
+// The LaunchAgent io.iogrid.statusbar starts it in the desktop session. "Quit"
+// asks the iogridd program over ~/.iogrid/run/iogridd.sock to stop (IPC.swift)
+// and then ends this app; launchd leaves both stopped until the next login.
 //
-// Lifecycle:
-//   1. LaunchAgent `io.iogrid.statusbar.plist` (user/GUI session)
-//      execs us on login.
-//   2. `NSApplication.shared.run()` enters the Cocoa runloop. We carry
-//      `LSUIElement=true` in the host Info.plist (see
-//      `installer/macos/app/Contents/Info.plist`), so no Dock icon
-//      and no menu bar appears — just our `NSStatusItem`.
-//   3. Sparkle's `SPUStandardUpdaterController` is constructed eagerly
-//      so the framework's background-check scheduler starts. The same
-//      controller's `checkForUpdates(_:)` is wired to the menu item.
-//   4. Quit posts a JSON-line `{"cmd":"quit"}` to `~/.iogrid/run/iogridd.sock`
-//      (best-effort; see IPC.swift), then terminates ourselves so launchd
-//      doesn't keep relaunching the menu-bar UI for a daemon the user
-//      explicitly stopped.
-//
-// SAFETY: All NSStatusItem / NSMenu mutations happen on the main thread
-// (Cocoa requirement). The IPC client uses Darwin `socket(2)` syscalls
-// from a background DispatchQueue to keep the UI responsive even if the
-// daemon's UDS listener is wedged.
+// NSStatusItem and NSMenu are used on the main thread only. The socket call
+// runs on a background queue, so a stuck program does not freeze the menu.
 
 import Cocoa
-import Sparkle
 
-// Resolve the displayed version from CFBundleShortVersionString. Falls
-// back to "dev" if we're running outside an .app bundle (e.g. raw
-// `swift run` from the package dir during development).
 private func bundleVersionString() -> String {
     let info = Bundle.main.infoDictionary ?? [:]
     if let v = info["CFBundleShortVersionString"] as? String, !v.isEmpty {
@@ -38,32 +17,8 @@ private func bundleVersionString() -> String {
     return "dev"
 }
 
-// AppDelegate owns the NSStatusItem + the Sparkle controller. We use an
-// explicit delegate (rather than top-level statements) so the Sparkle
-// controller lives for the lifetime of the application — otherwise its
-// background-check timers would be deallocated immediately.
 final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
-    // Sparkle 2's SPUStandardUpdaterController is the recommended entry
-    // point when you don't need fine-grained delegate customisation. It
-    // owns an SPUUpdater + an SPUStandardUserDriver and handles the
-    // full update prompt UX out of the box, reading SUFeedURL +
-    // SUPublicEDKey from the bundle's Info.plist.
-    private let updaterController: SPUStandardUpdaterController
-
     private var statusItem: NSStatusItem!
-
-    override init() {
-        // `startingUpdater: true` schedules the first background check
-        // immediately (subject to SUScheduledCheckInterval). This matches
-        // the headless Phase 1 behaviour — Phase 2's only additive change
-        // is the menu-driven manual trigger.
-        self.updaterController = SPUStandardUpdaterController(
-            startingUpdater: true,
-            updaterDelegate: nil,
-            userDriverDelegate: nil
-        )
-        super.init()
-    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Status item with variable length so the icon's intrinsic width
@@ -71,10 +26,6 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
         if let button = statusItem.button {
-            // Template image: SF Symbol "bolt.horizontal.circle" renders
-            // as a hollow lightning bolt — a reasonable visual proxy for
-            // "compute mesh provider running". Falls back to a unicode
-            // glyph if the symbol isn't available on the host OS.
             if let image = NSImage(systemSymbolName: "bolt.horizontal.circle",
                                    accessibilityDescription: "iogrid")
             {
@@ -83,39 +34,25 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 button.title = "io"
             }
-            button.toolTip = "iogrid daemon — click for menu"
+            button.toolTip = "iogrid"
         }
 
         statusItem.menu = buildMenu()
     }
 
-    /// Build the menu. Three actionable items + a disabled header that
-    /// shows the version so support can read it back without copy/paste.
     private func buildMenu() -> NSMenu {
         let menu = NSMenu()
 
-        // Disabled header: "iogrid is running" + version.
-        let header = NSMenuItem(
-            title: "iogrid is running",
-            action: nil,
+        let openItem = NSMenuItem(
+            title: "Open iogrid.org",
+            action: #selector(openWebsite(_:)),
             keyEquivalent: ""
         )
-        header.isEnabled = false
-        menu.addItem(header)
-        menu.addItem(NSMenuItem.separator())
+        openItem.target = self
+        menu.addItem(openItem)
 
-        // Check for updates… — drives Sparkle's manual-check flow.
-        let checkItem = NSMenuItem(
-            title: "Check for updates…",
-            action: #selector(checkForUpdates(_:)),
-            keyEquivalent: ""
-        )
-        checkItem.target = self
-        menu.addItem(checkItem)
-
-        // About iogridd vX.Y.Z — Cocoa's standard about panel.
         let aboutItem = NSMenuItem(
-            title: "About iogridd \(bundleVersionString())",
+            title: "About iogrid \(bundleVersionString())",
             action: #selector(showAboutPanel(_:)),
             keyEquivalent: ""
         )
@@ -124,11 +61,8 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
-        // Quit — graceful shutdown of the daemon via UDS, then ourselves.
-        // We don't use the default `NSApp.terminate(_:)` selector here
-        // because that quits only the menu-bar process; the user
-        // expectation when clicking Quit on the iogrid menu is "shut the
-        // whole thing down".
+        // Not `NSApp.terminate(_:)`: that would only quit the menu bar app,
+        // and who clicks "Quit iogrid" means the whole thing.
         let quitItem = NSMenuItem(
             title: "Quit iogrid",
             action: #selector(quitDaemon(_:)),
@@ -140,11 +74,8 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
 
-    @objc private func checkForUpdates(_ sender: Any?) {
-        // SPUStandardUpdaterController validates that we're allowed to
-        // check (not currently downloading, not in offline mode, etc.)
-        // and shows the standard Sparkle modal. Logged via the framework.
-        updaterController.checkForUpdates(sender)
+    @objc private func openWebsite(_ sender: Any?) {
+        NSWorkspace.shared.open(URL(string: "https://iogrid.org/provider")!)
     }
 
     @objc private func showAboutPanel(_ sender: Any?) {
@@ -176,15 +107,10 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-// Entry point. We avoid the `@main` attribute because some Sparkle 2.6
-// builds emit a duplicate-symbol warning under SwiftPM when @main is
-// combined with `NSApplication.shared`. Manual `NSApplicationMain`
-// equivalent below is bulletproof across Swift 5.9 and 5.10.
 let app = NSApplication.shared
 let delegate = IogriddStatusbarAppDelegate()
 app.delegate = delegate
 // Accessory activation policy: menu-bar item, no Dock icon, no app
-// switcher entry. Combined with `LSUIElement=true` in Info.plist this
-// gives the standard "menulet" appearance.
+// switcher entry. Same as `LSUIElement` in Info.plist.
 app.setActivationPolicy(.accessory)
 app.run()

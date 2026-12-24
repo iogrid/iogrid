@@ -58,6 +58,15 @@ func New(ratePerSec, burst int, idleTTL time.Duration) *Limiter {
 	}
 }
 
+// NewPer returns a Limiter for rare actions: n per period, all of them at once
+// if the caller likes. A bucket that was idle for the period is full again, so
+// it is dropped then.
+func NewPer(n int, period time.Duration) *Limiter {
+	l := New(0, n, period)
+	l.ratePerSec = float64(n) / period.Seconds()
+	return l
+}
+
 // Allow consumes one token from the bucket keyed by `key`. Returns
 // (allowed, retryAfter). retryAfter is the duration the caller should
 // wait before the next attempt has a chance to succeed.
@@ -140,19 +149,38 @@ func Middleware(authed, anon *Limiter) func(http.Handler) http.Handler {
 				limiter = anon
 				key = "ip:" + server.ClientIP(r.Header, r.RemoteAddr)
 			}
-			ok, retry := limiter.Allow(key)
-			if !ok {
-				w.Header().Set("Retry-After", strconv.Itoa(int(retry.Round(time.Second).Seconds())+1))
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusTooManyRequests)
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"code":         "rate_limited",
-					"message":      "too many requests",
-					"retry_after_s": int(retry.Round(time.Second).Seconds()) + 1,
-				})
-				return
-			}
-			next.ServeHTTP(w, r)
+			serve(limiter, key, next, w, r)
 		})
 	}
+}
+
+// PerUser limits one route by the signed-in user, on top of Middleware. It
+// belongs behind auth.RequireAuth. The reaper loop of main does not know this
+// limiter, so it reaps by itself.
+func PerUser(l *Limiter) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			l.Reap()
+			c, _ := auth.FromContext(r.Context())
+			serve(l, "user:"+c.UserID().String(), next, w, r)
+		})
+	}
+}
+
+// serve passes the request on, or answers 429 when the key is over its budget.
+func serve(l *Limiter, key string, next http.Handler, w http.ResponseWriter, r *http.Request) {
+	ok, retry := l.Allow(key)
+	if ok {
+		next.ServeHTTP(w, r)
+		return
+	}
+	after := int(retry.Round(time.Second).Seconds()) + 1
+	w.Header().Set("Retry-After", strconv.Itoa(after))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusTooManyRequests)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"code":          "rate_limited",
+		"message":       "too many requests",
+		"retry_after_s": after,
+	})
 }

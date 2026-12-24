@@ -33,7 +33,7 @@ export const generateMetadata = (): Metadata => ({
     template: "%s — iogrid",
   },
   description:
-    "iogrid turns idle home PCs and Macs into a shared, schedulable fleet: residential proxy, Docker and GPU compute and iOS build CI for customers, and cash, a free VPN or $GRID for providers. A product of Manassa.",
+    "iogrid turns idle home PCs and Macs into a shared, schedulable fleet: a residential proxy for customers, $GRID for providers, and a VPN. A product of Manassa.",
   applicationName: "iogrid",
   publisher: "Manassa Technologies",
   icons: {
@@ -93,10 +93,10 @@ const structuredData = (site: string) => ({
       "@id": `${site}/#app`,
       name: "iogrid",
       applicationCategory: "UtilitiesApplication",
-      operatingSystem: "macOS, Windows, Linux, iOS, Android",
+      operatingSystem: "macOS, Windows, Linux",
       url: `${site}/install`,
       description:
-        "Provider app and VPN: share idle bandwidth and compute for cash, a free VPN or $GRID, and use the mesh VPN (free 2 GB a month).",
+        "Provider program: share the bandwidth of a Mac, Linux or Windows machine. Your share of each job is recorded in $GRID; paying out is not open yet.",
       offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
       publisher: { "@id": `${site}/#organization` },
     },

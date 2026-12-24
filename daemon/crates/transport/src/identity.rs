@@ -10,7 +10,7 @@
 //!
 //! * [`IdentityBundle::load`] — read cert.pem + key.pem from disk.
 //! * [`IdentityBundle::save`] — atomically write them.
-//! * [`PairingClient`] — issue the pair RPC + persist the returned identity.
+//! * [`PairingClient`] — issue the pair RPC.
 
 use std::path::{Path, PathBuf};
 
@@ -32,9 +32,21 @@ pub enum IdentityError {
     /// Bundle is empty or malformed.
     #[error("identity bundle malformed: {0}")]
     Malformed(String),
-    /// Pairing call to coordinator failed.
-    #[error("pairing failed: {0}")]
-    PairingFailed(String),
+    /// The coordinator did not answer, or not in a way that makes sense. It
+    /// may have paired this machine all the same.
+    #[error("no answer from the server: {0}")]
+    NoAnswer(String),
+    /// The coordinator refuses to pair this machine and says why.
+    #[error("{reason}")]
+    Refused {
+        /// HTTP status, see `connectCodeToHTTP` in providers-svc.
+        status: u16,
+        /// The reason, for the person at the machine.
+        reason: String,
+        /// An earlier try got no answer, so the coordinator may have paired
+        /// this machine all the same.
+        after_silence: bool,
+    },
 }
 
 /// PEM-encoded cert + key bundle.
@@ -75,34 +87,11 @@ impl IdentityBundle {
         Ok(Self { cert_pem, key_pem })
     }
 
-    /// Write cert + key to `dir/cert.pem` and `dir/key.pem` with `0600`
-    /// permissions on Unix (no special mode on Windows — file system ACLs
-    /// govern). Creates `dir` if missing.
+    /// Write cert + key to `dir/cert.pem` and `dir/key.pem`, see
+    /// [`write_private`].
     pub fn save(&self, dir: &Path) -> Result<(), IdentityError> {
-        std::fs::create_dir_all(dir).map_err(|source| IdentityError::Io {
-            path: dir.to_path_buf(),
-            source,
-        })?;
-        let cert_path = dir.join("cert.pem");
-        let key_path = dir.join("key.pem");
-        atomic_write(&cert_path, &self.cert_pem)?;
-        atomic_write(&key_path, &self.key_pem)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode_600 = std::fs::Permissions::from_mode(0o600);
-            std::fs::set_permissions(&cert_path, mode_600.clone()).map_err(|source| {
-                IdentityError::Io {
-                    path: cert_path.clone(),
-                    source,
-                }
-            })?;
-            std::fs::set_permissions(&key_path, mode_600).map_err(|source| IdentityError::Io {
-                path: key_path.clone(),
-                source,
-            })?;
-        }
-        Ok(())
+        write_private(&dir.join("cert.pem"), &self.cert_pem)?;
+        write_private(&dir.join("key.pem"), &self.key_pem)
     }
 
     /// Write the pairing-derived UI-bridge bearer token to
@@ -115,22 +104,7 @@ impl IdentityBundle {
     /// re-arm `BridgeState::set_bearer_token(Some(load_bearer()?))`
     /// without re-pairing. iogrid#438.
     pub fn save_bearer(dir: &Path, bearer: &str) -> Result<(), IdentityError> {
-        std::fs::create_dir_all(dir).map_err(|source| IdentityError::Io {
-            path: dir.to_path_buf(),
-            source,
-        })?;
-        let bearer_path = dir.join("bearer.txt");
-        atomic_write(&bearer_path, bearer.as_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&bearer_path, std::fs::Permissions::from_mode(0o600))
-                .map_err(|source| IdentityError::Io {
-                    path: bearer_path.clone(),
-                    source,
-                })?;
-        }
-        Ok(())
+        write_private(&dir.join("bearer.txt"), bearer.as_bytes())
     }
 
     /// Load the pairing-derived UI-bridge bearer token from
@@ -182,21 +156,53 @@ pub fn provider_token(dir: &Path, provider_id: &str) -> Result<String, IdentityE
     Ok(format!("iogridp1.{provider_id}.{hex}"))
 }
 
-fn atomic_write(path: &Path, data: &[u8]) -> Result<(), IdentityError> {
+/// Write a file of the state folder that nobody but its owner may read, and
+/// make the folder if it is missing. The file is there whole or not at all, a
+/// file that holds `data` already is not written again, and on Unix it has the
+/// mode 0600 from its first moment on. On Windows the folder's rights count.
+pub fn write_private(path: &Path, data: &[u8]) -> Result<(), IdentityError> {
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| IdentityError::Io { path, source }
+    };
+    if std::fs::read(path).is_ok_and(|old| old == data) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .map_err(io(path))?;
+        }
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(io(dir))?;
+    }
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    std::fs::write(&tmp, data).map_err(|source| IdentityError::Io {
-        path: tmp.clone(),
-        source,
-    })?;
-    std::fs::rename(&tmp, path).map_err(|source| IdentityError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    Ok(())
+    let _ = std::fs::remove_file(&tmp);
+    let written = write_new(&tmp, data).and_then(|()| std::fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written.map_err(io(path))
+}
+
+/// Create a file that is not there yet, for its owner only, down to the disk.
+fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(data)?;
+    file.sync_all()
 }
 
 /// Pairing-request body — POST'd to `coordinator/api/v1/providers/pair`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PairingRequest {
     /// One-time pairing token displayed in the web UI during signup.
     pub pairing_token: String,
@@ -223,6 +229,13 @@ pub struct PairingRequest {
     /// know my hostname; please derive one for me".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub display_name: String,
+    /// The id that this machine has already. The coordinator does not take it
+    /// out of the account it is in, unless `change_account` says so.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider_id: String,
+    /// The person wants the machine in the account of the code.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub change_account: bool,
 }
 
 /// Read the OS hostname and normalise it for use as a provider
@@ -271,73 +284,109 @@ pub struct PairingClient {
     pub pair_endpoint: String,
 }
 
+/// How often a pairing is tried when no answer comes. Asking again is safe: the
+/// coordinator gives the same machine to the same code and key.
+const PAIRING_TRIES: u32 = 3;
+
 impl PairingClient {
-    /// Perform pairing.
-    ///
-    /// `key_pem` is the daemon's locally-generated private key (PEM). The
-    /// CSR is built from it; the coordinator returns the signed leaf.
-    ///
-    /// NOTE: In this minimal-viable implementation, key generation and CSR
-    /// production are delegated to the caller (or a follow-up PR that
-    /// brings in `rcgen`). This method is the network round-trip plus
-    /// disk-write part — already meaningful.
-    pub async fn pair(
+    /// Send the request until there is an answer.
+    pub async fn pair(&self, req: &PairingRequest) -> Result<PairingResponse, IdentityError> {
+        let body = self.ask(serde_json::to_value(req)).await?;
+        serde_json::from_slice(&body)
+            .map_err(|e| IdentityError::NoAnswer(format!("unexpected answer: {e}")))
+    }
+
+    /// Ask if [`PairingClient::pair`] would be accepted. This changes nothing.
+    pub async fn check(&self, req: &PairingRequest) -> Result<(), IdentityError> {
+        let mut req = serde_json::to_value(req);
+        if let Ok(serde_json::Value::Object(fields)) = &mut req {
+            fields.insert("check".into(), true.into());
+        }
+        self.ask(req).await.map(|_| ())
+    }
+
+    async fn ask(
         &self,
-        req: PairingRequest,
-        _state_dir: &Path,
-    ) -> Result<PairingResponse, IdentityError> {
-        let body = serde_json::to_vec(&req)
-            .map_err(|e| IdentityError::PairingFailed(format!("serialize: {e}")))?;
-        // Use plain reqwest? Avoid heavy dep. Use hyper-util? We use a tiny
-        // async POST via tokio + tcp would still need TLS. For the minimal
-        // version we shell out to `curl` if present, else return an error
-        // surfaced to the operator. A follow-up PR replaces this with a
-        // proper `reqwest`-or-`hyper` impl.
-        if let Ok(out) = tokio::process::Command::new("curl")
-            .args([
-                "-fsSL",
-                "-X",
-                "POST",
-                "-H",
-                "content-type: application/json",
-                "--data-binary",
-                "@-",
-                &self.pair_endpoint,
-            ])
+        req: serde_json::Result<serde_json::Value>,
+    ) -> Result<Vec<u8>, IdentityError> {
+        let body = req
+            .map_err(|e| IdentityError::Malformed(e.to_string()))?
+            .to_string();
+        let mut tries = 1;
+        loop {
+            match self.post(&body).await {
+                Err(IdentityError::NoAnswer(why)) if tries < PAIRING_TRIES => {
+                    tracing::debug!(why, "no answer to the pairing, asking again");
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                }
+                Err(IdentityError::Refused { status, reason, .. }) => {
+                    return Err(IdentityError::Refused {
+                        status,
+                        reason,
+                        after_silence: tries > 1,
+                    });
+                }
+                answer => return answer,
+            }
+        }
+    }
+
+    /// One HTTP request. `curl` is on every macOS, Windows and Linux that the
+    /// installer runs on. The code goes to it over its standard input.
+    async fn post(&self, body: &str) -> Result<Vec<u8>, IdentityError> {
+        use tokio::io::AsyncWriteExt;
+        let no_answer = |why: String| IdentityError::NoAnswer(why);
+        let mut child = tokio::process::Command::new("curl")
+            .args(["-sSL", "--connect-timeout", "15", "--max-time", "60"])
+            .args(["-X", "POST", "-H", "content-type: application/json"])
+            .args(["--data-binary", "@-", "-w", "\n%{http_code}"])
+            .arg(&self.pair_endpoint)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .spawn()
-            .and_then(|mut child| {
-                let mut stdin = child
-                    .stdin
-                    .take()
-                    .ok_or_else(|| std::io::Error::other("stdin not captured"))?;
-                let body = body.clone();
-                tokio::spawn(async move {
-                    use tokio::io::AsyncWriteExt;
-                    let _ = stdin.write_all(&body).await;
-                });
-                Ok(child)
-            })
-        {
-            let out = out
-                .wait_with_output()
-                .await
-                .map_err(|e| IdentityError::PairingFailed(format!("curl: {e}")))?;
-            if !out.status.success() {
-                return Err(IdentityError::PairingFailed(format!(
-                    "curl exit {:?}: {}",
-                    out.status.code(),
-                    String::from_utf8_lossy(&out.stderr)
-                )));
-            }
-            let resp: PairingResponse = serde_json::from_slice(&out.stdout)
-                .map_err(|e| IdentityError::PairingFailed(format!("parse response: {e}")))?;
-            return Ok(resp);
+            .map_err(|e| no_answer(format!("curl does not start: {e}")))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // A curl that has ended already says below why.
+            let _ = stdin.write_all(body.as_bytes()).await;
         }
-        Err(IdentityError::PairingFailed(
-            "no HTTP client available (curl not on PATH)".into(),
-        ))
+        let out = child
+            .wait_with_output()
+            .await
+            .map_err(|e| no_answer(format!("curl: {e}")))?;
+        if !out.status.success() {
+            return Err(no_answer(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ));
+        }
+        let end = out.stdout.iter().rposition(|b| *b == b'\n').unwrap_or(0);
+        let status = String::from_utf8_lossy(&out.stdout[end..]).trim().parse();
+        let answer = &out.stdout[..end];
+        match status.unwrap_or(0) {
+            200..=299 => Ok(answer.to_vec()),
+            // Too slow and too many are no decision about this machine.
+            status @ 400..=499 if ![408, 425, 429].contains(&status) => {
+                Err(IdentityError::Refused {
+                    status,
+                    reason: reason_in(answer),
+                    after_silence: false,
+                })
+            }
+            status => Err(no_answer(format!("HTTP {status}: {}", reason_in(answer)))),
+        }
+    }
+}
+
+/// The text of `{"error": "..."}`, or else the start of what came.
+fn reason_in(answer: &[u8]) -> String {
+    #[derive(Deserialize)]
+    struct Refusal {
+        error: String,
+    }
+    match serde_json::from_slice::<Refusal>(answer) {
+        Ok(refusal) => refusal.error,
+        Err(_) => String::from_utf8_lossy(answer).chars().take(200).collect(),
     }
 }
 
@@ -356,6 +405,34 @@ mod tests {
         let r = IdentityBundle::load(dir.path()).unwrap();
         assert_eq!(r.cert_pem, b.cert_pem);
         assert_eq!(r.key_pem, b.key_pem);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_secret_file_is_never_readable_by_others() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        // write_new makes the file; nothing comes between that and its mode.
+        let new = dir.path().join("new");
+        write_new(&new, b"secret").unwrap();
+        assert_eq!(std::fs::metadata(&new).unwrap().mode() & 0o777, 0o600);
+
+        let key = dir.path().join("state/key.pem");
+        write_private(&key, b"one").unwrap();
+        assert_eq!(std::fs::metadata(&key).unwrap().mode() & 0o777, 0o600);
+        // The same content again: the same file, and a wrong mode is put right.
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let before = std::fs::metadata(&key).unwrap().ino();
+        write_private(&key, b"one").unwrap();
+        let after = std::fs::metadata(&key).unwrap();
+        assert_eq!((after.ino(), after.mode() & 0o777), (before, 0o600));
+        write_private(&key, b"two").unwrap();
+        assert_eq!(std::fs::read(&key).unwrap(), b"two");
+        assert_eq!(
+            std::fs::read_dir(key.parent().unwrap()).unwrap().count(),
+            1,
+            "nothing is left beside it"
+        );
     }
 
     #[test]
@@ -398,7 +475,7 @@ mod tests {
         let req = PairingRequest {
             pairing_token: "tok".into(),
             csr_pem: "csr".into(),
-            display_name: String::new(),
+            ..PairingRequest::default()
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(
@@ -416,6 +493,7 @@ mod tests {
             pairing_token: "tok".into(),
             csr_pem: "csr".into(),
             display_name: "Hatices-Mac-mini-2".into(),
+            ..PairingRequest::default()
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(

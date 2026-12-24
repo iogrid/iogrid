@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 /**
- * E2E — middleware gate on /provide, /customer.
+ * E2E — middleware gate on /provider, /customer, /onboard.
  *
  * Regression test for #204: previously, `src/middleware.ts` imported
  * `@/lib/auth`, which transitively pulled `nodemailer`. The edge runtime
@@ -26,7 +26,7 @@ import { test, expect } from "@playwright/test";
  * own equivalent middleware-protected e2e in a follow-up.
  */
 test.describe("middleware — protected route gate (no edge crash)", () => {
-  for (const target of ["/provider", "/customer"]) {
+  for (const target of ["/provider", "/customer", "/onboard"]) {
     test(`unauthenticated GET ${target} redirects to /account`, async ({
       page,
     }) => {
