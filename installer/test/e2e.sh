@@ -349,13 +349,18 @@ only_the_service "after a start by hand"
 step "An iogridd that has ended, and that its parent never collected, is not running"
 mkdir "$work/ended"
 cp "$iogridd" "$work/ended/iogridd"
-python3 -c 'import subprocess, sys, time; subprocess.Popen([sys.argv[1], "version"]); time.sleep(600)' "$work/ended/iogridd" &
+python3 -c 'import subprocess, sys, time
+print(subprocess.Popen([sys.argv[1], "version"], stdout=subprocess.DEVNULL).pid, flush=True)
+time.sleep(600)' "$work/ended/iogridd" >"$work/ended/pid" &
 parent=$!
+has_ended() {
+    case "$(ps -o stat= -p "$(cat "$work/ended/pid")" 2>/dev/null)" in Z*) ;; *) return 1 ;; esac
+}
 for _ in $(seq 50); do
-    if ps -ax -o ppid=,stat= | grep -q "^ *$parent  *Z"; then break; fi
+    if has_ended; then break; fi
     sleep 0.2
 done
-ps -ax -o ppid=,stat= | grep -q "^ *$parent  *Z" || fail "there is no such process"
+has_ended || fail "there is no such process"
 install_with
 same "$rc" 0 "exit code"
 is_up || fail "status: $(cat "$work/status")"
