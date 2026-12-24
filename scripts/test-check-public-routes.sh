@@ -141,6 +141,8 @@ expect pass "a redirect that leads nowhere" ", 0 wrong" "$(route 'Host(`releases
 expect pass "a rule without a service" ", 0 wrong" "$(route 'Host(`old.iogrid.org`)' '')"
 expect pass "a site" ", 0 wrong" "$(route 'Host(`www.iogrid.org`)' '{name: web, port: 3000}')"
 expect pass "a rule with the middleware" ", 0 wrong" "$(route 'Host(`api.iogrid.org`) && Path(`/healthz`)' "$bff" '{name: from-outside}')"
+expect fail "a plain call over h2c" "has no limit for a pod that does not answer" \
+  "$(route 'Host(`api.iogrid.org`) && Path(`/v1/vpn/regions`)' '{name: vpn-svc, scheme: h2c}' '{name: from-outside}')"
 expect fail "a service as a whole on a new host" "publishes antiabuse-svc" "$(route 'Host(`x.iogrid.org`)' '{name: antiabuse-svc}' '{name: from-outside}')"
 expect fail "a path of a service that is not published" "publishes telemetry-svc" \
   "$(route 'Host(`api.iogrid.org`) && PathPrefix(`/admin/`)' '{name: telemetry-svc}' '{name: from-outside}')"

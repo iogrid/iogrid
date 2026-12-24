@@ -31,7 +31,9 @@ type Config struct {
 	URL string
 	// MaxConns caps the pool size. Defaults to 10.
 	MaxConns int32
-	// ConnectTimeout caps how long Connect() will block. Defaults to 10s.
+	// ConnectTimeout caps how long one connection may take to open, whenever the
+	// pool needs one: a call waits for it. Defaults to 10s (the driver's own
+	// limit is 2 minutes). A connect_timeout in the URL wins.
 	ConnectTimeout time.Duration
 }
 
@@ -83,6 +85,9 @@ func NewPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 	timeout := cfg.ConnectTimeout
 	if timeout == 0 {
 		timeout = 10 * time.Second
+	}
+	if pgxCfg.ConnConfig.ConnectTimeout == 0 {
+		pgxCfg.ConnConfig.ConnectTimeout = timeout
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

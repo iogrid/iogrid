@@ -215,9 +215,10 @@ type MagicLinkResponse struct {
 // RequestMagicLink generates a fresh token, stores its hash, and sends
 // the raw token via SMTP.
 func (s *Service) RequestMagicLink(ctx context.Context, email, returnTo, sourceIP string, intent store.MagicLinkIntent) (MagicLinkResponse, error) {
-	email = strings.TrimSpace(strings.ToLower(email))
-	if email == "" || !strings.Contains(email, "@") {
-		return MagicLinkResponse{}, errors.New("auth: invalid email")
+	// Read once: the count, the table, the mail and the log all have this value.
+	email, err := sharedmail.Address(strings.ToLower(email))
+	if err != nil {
+		return MagicLinkResponse{}, fmt.Errorf("auth: %w", err)
 	}
 	if err := s.checkReturnTo(returnTo); err != nil {
 		return MagicLinkResponse{}, err

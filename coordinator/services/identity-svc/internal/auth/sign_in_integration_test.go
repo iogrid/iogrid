@@ -284,3 +284,32 @@ func TestManyFirstSignInsAtOnce(t *testing.T) {
 		t.Errorf("%d workspaces, want 1", got)
 	}
 }
+
+// Whoever has proven an address signs in with it, however it is written. We send
+// mails only to what Address reads.
+func TestAnOddAddressSignsInAndGetsNoMail(t *testing.T) {
+	p := newPeople(t)
+	ctx := context.Background()
+	for _, email := range []string{"kate.@example.org", "ann..b@example.org", "kate@xn--bcher-kva.example"} {
+		first := p.webLink(email)
+		if again := p.webLink(email); again.ID != first.ID {
+			t.Errorf("%s: another user by link", email)
+		}
+		google := SignIn{Kind: store.KindGoogle, Subject: email, Email: email}
+		if again := p.web(google); again.ID != first.ID {
+			t.Errorf("%s: another user by Google", email)
+		}
+		if again := p.web(google); again.ID != first.ID {
+			t.Errorf("%s: another user by Google the second time", email)
+		}
+		if _, err := p.svc.RequestMagicLink(ctx, email, "", "203.0.113.7", store.IntentSignIn); !errors.Is(err, mail.ErrNotOneAddress) {
+			t.Errorf("%s asks for a link: %v", email, err)
+		}
+		if err := p.svc.RequestStepUp(ctx, first.ID, "203.0.113.7"); !errors.Is(err, mail.ErrNotOneAddress) {
+			t.Errorf("%s asks for a step-up: %v", email, err)
+		}
+	}
+	if n := p.count(`SELECT count(*) FROM magic_link_tokens`); n != 0 || len(p.sender.Inbox) != 0 {
+		t.Errorf("%d links and %d mails, want none", n, len(p.sender.Inbox))
+	}
+}

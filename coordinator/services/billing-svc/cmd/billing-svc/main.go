@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	netmail "net/mail"
 	"os"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/config"
@@ -156,13 +157,18 @@ func alarmMail(cfg *config.Config, logger *slog.Logger) ledger.Mail {
 		logger.Error("IOGRID_ALARM_MAIL_TO is not set: nobody gets a mail about an alarm")
 		return nil
 	}
+	to, err := netmail.ParseAddress(cfg.AlarmMailTo) // the operators may have written a name with it
+	if err != nil {
+		logger.Error("nobody gets a mail about an alarm: IOGRID_ALARM_MAIL_TO is not one e-mail address")
+		return nil
+	}
 	sender, err := mail.NewSMTP(cfg.SMTP)
 	if err = errors.Join(cfg.SMTPError, err); err != nil {
 		logger.Error("nobody gets a mail about an alarm", slog.String("error", err.Error()))
 		return nil
 	}
 	return func(ctx context.Context, subject, text string) error {
-		return sender.Send(ctx, mail.Message{To: cfg.AlarmMailTo, Subject: subject, TextBody: text})
+		return sender.Send(ctx, mail.Message{To: to.Address, Subject: subject, TextBody: text})
 	}
 }
 

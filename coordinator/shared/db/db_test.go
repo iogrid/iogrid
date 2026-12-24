@@ -6,9 +6,11 @@ package db
 
 import (
 	"context"
+	"net"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 func TestMigrateUpFS_RejectsEmptyURL(t *testing.T) {
@@ -92,6 +94,42 @@ func TestAddressesThatAreFine(t *testing.T) {
 			continue
 		}
 		_ = handle.Close()
+	}
+}
+
+// A database that takes the connection and says nothing, as one that is being
+// moved. Every call that needs a new connection waits for it.
+func TestPoolGivesUpOnASilentDatabase(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	pool, err := NewPool(context.Background(), Config{
+		URL: "postgres://u:p@" + l.Addr().String() + "/db?sslmode=disable", ConnectTimeout: 200 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := pool.Ping(ctx); err == nil || time.Since(start) > 3*time.Second {
+		t.Errorf("after %s: %v, want an error after 200 ms", time.Since(start), err)
+	}
+
+	for addr, want := range map[string]time.Duration{
+		"postgres://localhost/db":                   10 * time.Second,
+		"postgres://localhost/db?connect_timeout=3": 3 * time.Second,
+	} {
+		pool, err := NewPool(context.Background(), Config{URL: addr})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := pool.Config().ConnConfig.ConnectTimeout; got != want {
+			t.Errorf("%s: a connection may take %s, want %s", addr, got, want)
+		}
+		pool.Close()
 	}
 }
 

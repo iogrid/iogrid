@@ -207,7 +207,9 @@ func (f *fakeSink) OnTunnelClose(r string) { f.closed = r }
 func TestTunnelRegistry_DeliverAndUnregister(t *testing.T) {
 	d := New(store.NewInMemory(), nil)
 	sink := &fakeSink{}
-	d.RegisterTunnel("att-1", sink)
+	if !d.RegisterTunnel(&Connection{}, "att-1", sink) {
+		t.Fatal("RegisterTunnel refused")
+	}
 
 	if ok := d.DeliverTunnelData("att-1", []byte("hello")); !ok {
 		t.Fatalf("DeliverTunnelData returned false for registered attempt")

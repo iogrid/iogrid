@@ -199,6 +199,12 @@ func table(tmp string) []service {
 			name: "vpn-gateway", // reads no secret
 			// The address starts the weekly refresh, which has to end with the service.
 			env: map[string]string{"BLOCKLIST_URL": "http://127.0.0.1:1/"},
+			check: func(t *testing.T, r *run) {
+				// It is told no address of a server, and makes none up.
+				if code := r.call(t, "POST", "/v1/config/render", "", "", `{"customer_id":"c","platform":"linux"}`); code != 503 {
+					t.Errorf("a configuration for a server that nobody has: %d", code)
+				}
+			},
 		},
 	}
 }
@@ -314,6 +320,10 @@ func (r *run) ready(t *testing.T) {
 	t.Fatalf("not ready after 60 s:\n%s", &r.out)
 }
 
+// stopLimit is for how long a service may take to end, whatever goes on. Then
+// Kubernetes kills it: TestPodsWaitForTheStop.
+const stopLimit = 30 * time.Second
+
 func (r *run) stop(t *testing.T) {
 	t.Helper()
 	_ = r.cmd.Process.Signal(syscall.SIGTERM)
@@ -322,8 +332,8 @@ func (r *run) stop(t *testing.T) {
 		if err != nil {
 			t.Errorf("it ended with %v:\n%s", err, &r.out)
 		}
-	case <-time.After(40 * time.Second):
-		t.Error("it did not stop")
+	case <-time.After(stopLimit):
+		t.Errorf("it goes on %s after the signal", stopLimit)
 	}
 }
 

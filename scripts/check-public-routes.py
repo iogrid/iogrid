@@ -331,6 +331,8 @@ def main(files):
                 for r in spec["routes"]:
                     to = [s["name"] if s.get("kind", "Service") == "Service" else f"{s['kind']} {s['name']}"
                           for s in r.get("services") or () if s["name"] != "noop@internal"]
+                    if any(s.get("scheme") == "h2c" for s in r.get("services") or ()) and "/iogrid." not in r["match"]:
+                        wrong(f"has no limit for a pod that does not answer (h2c is for the streams) at {r['match']}")
                     rules.append((r.get("priority") or len(r["match"]), r["match"], to[0] if to else None))
                     if set(to) - SITES and ("from-outside", "iogrid") not in [
                             (m["name"], m.get("namespace", obj["metadata"].get("namespace")))

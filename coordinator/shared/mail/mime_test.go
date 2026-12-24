@@ -205,7 +205,7 @@ func TestSMTPSender_HowLongAServerMayTake(t *testing.T) {
 					}
 				}
 			})
-			err = sender.talk(ours, Message{To: "y@y.y", TextBody: "hi"})
+			err = sender.talk(ours, "y@y.y", []byte("hi"))
 			_ = ours.Close()
 			server.Wait()
 			if (err == nil) != want {
