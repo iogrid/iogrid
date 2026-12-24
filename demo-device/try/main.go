@@ -3,9 +3,10 @@
 // Stands for the relay and for a visitor, on the same Mac as the device, and measures what the
 // visitor would see: how long the start takes, how long a touch takes until the picture has changed,
 // how many pictures a second come, whether text arrives and whether a touch hits its place after a
-// turn. The app is the small one in probe/, which writes down what has arrived in it. Everything is
-// in results.json; the exit code is 1 when something did not do what it should. With TRY=start it ends
-// when the visitor has the phone.
+// turn. The app is the small one in probe/, which writes down what has arrived in it, and starts afresh
+// for each test. Everything is in results.json; the exit code is 1 when something did not do what it
+// should. Where an answer is missing for 5 s, look/ says what the app and the phone did then. With
+// TRY=start only the first seconds, touches and text are tried. film.txt has the times for film.h264.
 package main
 
 import (
@@ -53,7 +54,9 @@ type visitor struct {
 	conns  chan *websocket.Conn
 	conn   *websocket.Conn
 	film   *os.File
-	heard  string // the file of the probe
+	times  *os.File // of the pictures in it
+	heard  string   // the file of the probe
+	looks  int
 
 	mu       sync.Mutex
 	pictures []picture
@@ -101,6 +104,12 @@ func (v *visitor) run(app string, command []string) error {
 	}
 	defer func() { _ = film.Close() }()
 	v.film = film
+	times, err := os.Create(filepath.Join(v.folder, "film.txt"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = times.Close() }()
+	v.times = times
 
 	// A small memory for what arrives, as if the visitor were far away: then a stop of him is felt.
 	listen := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
@@ -133,6 +142,7 @@ func (v *visitor) run(app string, command []string) error {
 	device.Env = append(os.Environ(), "DEMO_ID=try", "DEMO_URL=ws://"+l.Addr().String()+"/device", "DEMO_DEVICE_KEY="+key, "DEMO_APP="+app, "DEMO_SECONDS=1500")
 	device.Stdout, device.Stderr = os.Stderr, os.Stderr
 	v.from = time.Now()
+	fmt.Fprintf(os.Stderr, "try: begins at %s\n", v.from.Format(time.TimeOnly))
 	if err := device.Start(); err != nil {
 		return err
 	}
@@ -166,18 +176,29 @@ func (v *visitor) run(app string, command []string) error {
 		name string
 		do   func() (any, error)
 	}
-	parts := []part{
-		{"touch", v.touches}, {"text", v.texts}, {"two_fingers", v.twoFingers}, {"turn", v.turns}, {"moving", v.moving},
-		{"slow_visitor", v.slow}, {"jpeg", v.jpeg}, {"home_and_again", v.again}, {"app_ends", v.appEnds},
+	parts := []part{{"first_seconds", v.firstSeconds}, {"touch", v.touches}, {"keys", v.keys}, {"paste", v.paste}}
+	if os.Getenv("TRY") != "start" {
+		parts = append(parts, []part{{"two_fingers", v.twoFingers}, {"turn", v.turns}, {"moving", v.moving},
+			{"slow_visitor", v.slow}, {"jpeg", v.jpeg}, {"home_and_again", v.again}, {"app_ends", v.appEnds}}...)
 	}
-	if os.Getenv("TRY") == "start" {
-		parts = []part{{"touch", v.touches}}
-	}
+	frozen := map[string][]float64{}
 	for _, part := range parts {
 		from := time.Now()
-		answer, err := part.do()
+		var answer any
+		var err error
+		if part.name != "first_seconds" {
+			err = v.fresh()
+		}
+		if err == nil {
+			answer, err = part.do()
+		}
 		if err != nil {
 			v.wrong = append(v.wrong, part.name+": "+err.Error())
+		}
+		if list := v.frozen(from); len(list) > 0 {
+			frozen[part.name] = list
+			v.results["the_app_was_frozen_ms"] = frozen
+			fmt.Fprintf(os.Stderr, "try: %s: the app was frozen: %v ms\n", part.name, list)
 		}
 		v.results[part.name] = answer
 		raw, _ := json.Marshal(answer)
@@ -220,6 +241,7 @@ func (v *visitor) read() {
 			v.pictures = append(v.pictures, picture{at, raw[0], raw[1] == 1, binary.BigEndian.Uint64(raw[8:]), len(raw) - 16})
 			if raw[0] == wire.H264 {
 				_, _ = v.film.Write(raw[16:])
+				_, _ = fmt.Fprintln(v.times, at.Sub(v.from).Milliseconds(), len(raw)-16, raw[1])
 			}
 		} else {
 			var m map[string]any
@@ -320,6 +342,50 @@ func (v *visitor) events(after time.Time, what string) (list []event) {
 	return list
 }
 
+// frozen says how long the main thread of the probe did not answer, each time.
+func (v *visitor) frozen(after time.Time) (list []float64) {
+	for _, e := range v.events(after, "free") {
+		var long float64
+		_ = json.Unmarshal(e.V, &long)
+		list = append(list, math.Round(long))
+	}
+	if begun := v.events(after, "frozen"); len(begun) > len(list) {
+		list = append(list, ms(time.Since(begun[len(begun)-1].time()))) // and still is
+	}
+	return list
+}
+
+// fresh starts the probe from its beginning, as the visitor does.
+func (v *visitor) fresh() error {
+	at := v.send(`{"t":"restart"}`)
+	if !v.until(time.Minute, v.seen(at, "launching")) || !v.until(time.Minute, v.seen(at, "running")) {
+		return errors.New("the app does not start again")
+	}
+	if err := v.find(); err != nil {
+		return err
+	}
+	if _, ok := v.waits(at, "drawn"); !ok {
+		return errors.New("the app shows nothing after its start")
+	}
+	return nil
+}
+
+// seen: a state that came after a moment; with the lock.
+func (v *visitor) seen(after time.Time, state string) func() bool {
+	return func() bool {
+		return slices.ContainsFunc(v.messages, func(s said) bool { return s.at.After(after) && s.m["state"] == state })
+	}
+}
+
+// waits is hears for what has to come. After 5 s without it somebody looks why, and it may still come.
+func (v *visitor) waits(after time.Time, what string) (event, bool) {
+	if e, ok := v.hears(after, what, 5*time.Second); ok {
+		return e, true
+	}
+	v.look(what)
+	return v.hears(after, what, 20*time.Second)
+}
+
 func (v *visitor) hears(after time.Time, what string, most time.Duration) (event, bool) {
 	for end := time.Now().Add(most); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		if list := v.events(after, what); len(list) > 0 {
@@ -346,10 +412,10 @@ func (v *visitor) start() {
 			name = fmt.Sprint(s.m["state"])
 		}
 		if times[name] == nil {
-			times[name] = math.Round(s.at.Sub(v.from).Seconds()*10) / 10
+			times[name] = v.second(s.at)
 		}
 	}
-	times["picture"] = math.Round(v.pictures[0].at.Sub(v.from).Seconds()*10) / 10
+	times["picture"] = v.second(v.pictures[0].at)
 	if !v.pictures[0].key {
 		v.wrong = append(v.wrong, "the first picture is no key frame")
 	}
@@ -357,6 +423,9 @@ func (v *visitor) start() {
 	v.results["start_seconds"] = times
 	if err := v.find(); err != nil {
 		v.wrong = append(v.wrong, "the probe is not in the phone: "+err.Error())
+	}
+	if e, ok := v.waits(time.Time{}, "drawn"); ok {
+		times["the_app_has_drawn"] = v.second(e.time())
 	}
 	var keychain struct{ Add, Read int }
 	var same struct{ Same bool }
@@ -367,6 +436,49 @@ func (v *visitor) start() {
 		v.wrong = append(v.wrong, "the keychain does not work")
 	}
 	fmt.Fprintf(os.Stderr, "try: start: %v, keychain: %v\n", times, same.Same)
+}
+
+func (v *visitor) second(at time.Time) float64 { return math.Round(at.Sub(v.from).Seconds()*10) / 10 }
+
+// firstSeconds: the visitor touches at once when he has the phone, twice a second, for half a minute.
+// How much slower is it in the beginning?
+func (v *visitor) firstSeconds() (any, error) {
+	type five struct{ toApp, toPicture []float64 }
+	parts := make([]five, 6)
+	from := time.Now()
+	lost := 0
+	answer := map[string]any{}
+	for {
+		since := time.Since(from)
+		if since >= 30*time.Second {
+			break
+		}
+		part := &parts[int(since.Seconds())/5]
+		at := v.tap(0.5, 0.6)
+		e, ok := v.hears(at, "down", 3*time.Second)
+		if !ok {
+			lost++
+			continue
+		}
+		if answer["first_touch_heard"] == nil {
+			answer["first_touch_heard"] = v.second(e.time())
+		}
+		part.toApp = append(part.toApp, ms(e.time().Sub(at)))
+		var p *picture
+		v.until(3*time.Second, func() bool { p = v.first(e.time(), func(picture) bool { return true }); return p != nil })
+		if p != nil {
+			part.toPicture = append(part.toPicture, ms(p.at.Sub(at)))
+		}
+		time.Sleep(500*time.Millisecond - min(time.Since(at), 500*time.Millisecond))
+	}
+	for i, part := range parts {
+		answer[fmt.Sprintf("from_%02d_s", i*5)] = map[string]any{"touch_to_app_ms": of(part.toApp), "touch_to_picture_ms": of(part.toPicture)}
+	}
+	answer["lost"] = lost
+	if lost > 0 {
+		return answer, fmt.Errorf("%d touches were lost", lost)
+	}
+	return answer, nil
 }
 
 type spread struct {
@@ -389,7 +501,10 @@ func of(list []float64) spread {
 // touches: the pad changes its colour when a finger comes down. Before each touch nothing moves, so
 // the next picture is the answer.
 func (v *visitor) touches() (any, error) {
-	const tries = 40
+	tries := 40
+	if os.Getenv("TRY") == "start" {
+		tries = 20
+	}
 	var toApp, toPicture []float64
 	for i := range tries {
 		if !v.still() {
@@ -418,41 +533,57 @@ func (v *visitor) touches() (any, error) {
 	return answer, nil
 }
 
-func (v *visitor) texts() (any, error) {
+// begin taps on the field and waits for the keyboard.
+func (v *visitor) begin(answers map[string]any) error {
 	var place [2]float64
 	v.last("field", &place)
 	at := v.tap(place[0], place[1])
-	if _, ok := v.hears(at, "focus", 5*time.Second); !ok {
-		return nil, errors.New("a tap on the field does not begin the typing")
+	e, ok := v.waits(at, "focus")
+	if !ok {
+		return errors.New("a tap on the field does not begin the typing")
 	}
-	answers := map[string]any{}
-	if e, ok := v.hears(at, "keyboard", 5*time.Second); ok {
-		answers["height_of_the_keyboard"] = e.V
+	answers["focus_ms"] = ms(e.time().Sub(at))
+	if e, ok = v.waits(at, "keyboard"); !ok {
+		return errors.New("no keyboard")
 	}
-	time.Sleep(time.Second)
-	var wrong error
-	have := 0
-	for _, text := range []string{"Hello iPhone 17", ` a-b_c@d.e, f! g? (h) "i" #1`, " Grüße aus Köln: Straße, Öl", " مرحبا بالعالم، كيف الحال؟", " 你好 🙂", " and keys again"} {
+	answers["keyboard_ms"], answers["keyboard_height"] = ms(e.time().Sub(at)), e.V
+	return nil
+}
+
+// enter gives one text after the other to the app and compares what it has then in its field. A text
+// that does not arrive at all ends it: more of them would only show the same.
+func (v *visitor) enter(answers map[string]any, texts ...string) (wrong error) {
+	for _, text := range texts {
+		var before, all string
+		v.last("text", &before)
 		at := v.send(`{"t":"text","text":%s}`, quote(text))
-		arrived := ""
 		took := time.Duration(0)
-		for end := time.Now().Add(8 * time.Second); time.Now().Before(end) && arrived != text; time.Sleep(20 * time.Millisecond) {
+		looked := false
+		for end := at.Add(20 * time.Second); time.Now().Before(end) && all != before+text; time.Sleep(20 * time.Millisecond) {
 			if list := v.events(at, "text"); len(list) > 0 {
-				var all string
 				_ = json.Unmarshal(list[len(list)-1].V, &all)
-				arrived = string([]rune(all)[min(have, len([]rune(all))):])
 				took = list[len(list)-1].time().Sub(at)
 			}
+			if !looked && time.Since(at) > 5*time.Second {
+				looked = true
+				v.look("text")
+			}
 		}
+		arrived := strings.TrimPrefix(all, before)
 		answers[strings.TrimSpace(text)] = map[string]any{"right": arrived == text, "ms": ms(took)}
 		if arrived != text {
 			wrong = errors.Join(wrong, fmt.Errorf("%q arrived as %q", text, arrived))
 		}
-		have += len([]rune(arrived))
+		if arrived == "" {
+			return wrong
+		}
 	}
-	// Many short ones, as from somebody who types: they have to stay in their order.
-	at = time.Now()
-	word := " straße für zwölf"
+	return wrong
+}
+
+// slowly is a word of somebody who types: each letter for itself, and they have to stay in their order.
+func (v *visitor) slowly(answers map[string]any, word string) error {
+	at := time.Now()
 	for _, r := range word {
 		v.send(`{"t":"text","text":%s}`, quote(string(r)))
 		time.Sleep(90 * time.Millisecond)
@@ -463,16 +594,44 @@ func (v *visitor) texts() (any, error) {
 		v.last("text", &all)
 		ok = strings.HasSuffix(all, word)
 	}
-	answers["letter_by_letter"] = map[string]any{"right": ok, "ms": ms(time.Since(at))}
+	answers["letter by letter: "+strings.TrimSpace(word)] = map[string]any{"right": ok, "ms": ms(time.Since(at))}
 	if !ok {
-		wrong = errors.Join(wrong, fmt.Errorf("letter by letter: %q", all))
+		return fmt.Errorf("letter by letter: %q", all)
 	}
-	// Delete, one letter.
-	at = v.send(`{"t":"key","key":"delete"}`)
-	if e, heard := v.hears(at, "text", 2*time.Second); !heard || strings.HasSuffix(string(e.V), `f"`) {
-		wrong = errors.Join(wrong, errors.New("delete does not delete"))
+	return nil
+}
+
+func (v *visitor) keys() (any, error) {
+	answers := map[string]any{}
+	if err := v.begin(answers); err != nil {
+		return answers, err
 	}
-	return answers, wrong
+	v.shot("keyboard")
+	if err := v.enter(answers, "Hello iPhone 17", " a-b_c@d.e, f! g? (h) #1", " THE quick brown fox 0123456789"); err != nil {
+		return answers, err
+	}
+	if err := v.slowly(answers, " one at a time"); err != nil {
+		return answers, err
+	}
+	at := v.send(`{"t":"key","key":"delete"}`)
+	if e, heard := v.waits(at, "text"); !heard || !strings.HasSuffix(string(e.V), ` tim"`) {
+		return answers, errors.New("delete does not delete")
+	}
+	return answers, nil
+}
+
+// paste: the first text of an app that has just started is one that has no keys.
+func (v *visitor) paste() (any, error) {
+	answers := map[string]any{}
+	if err := v.begin(answers); err != nil {
+		return answers, err
+	}
+	err := v.enter(answers, "Grüße aus Köln: Straße, Öl", ` "it's" -- 1`, " مرحبا بالعالم، كيف الحال؟", " 你好 🙂", " and keys again")
+	if err == nil {
+		err = v.slowly(answers, " straße für zwölf")
+	}
+	v.shot("paste")
+	return answers, err
 }
 
 func quote(s string) string {
@@ -565,21 +724,18 @@ func (v *visitor) shot(name string) {
 	_ = exec.Command("xcrun", "simctl", "io", "booted", "screenshot", filepath.Join(v.folder, name+".png")).Run()
 }
 
-func (v *visitor) moving() (any, error) {
-	// All that is in the field goes: Cmd+A does not exist in the contract, so letter by letter.
-	var all string
-	v.last("text", &all)
-	for range []rune(all) {
-		v.send(`{"t":"key","key":"delete"}`)
-		time.Sleep(5 * time.Millisecond)
+// scroll makes the page of the probe move by itself.
+func (v *visitor) scroll() error {
+	at := v.tap(0.05, 0.95)
+	if _, ok := v.waits(at, "fps"); !ok {
+		return errors.New("the page does not move")
 	}
-	var place [2]float64
-	v.last("field", &place)
-	v.tap(place[0], place[1])
-	time.Sleep(500 * time.Millisecond)
-	at := v.send(`{"t":"text","text":"moving"}`)
-	if _, ok := v.hears(at, "fps", 5*time.Second); !ok {
-		return nil, errors.New("the page does not move")
+	return nil
+}
+
+func (v *visitor) moving() (any, error) {
+	if err := v.scroll(); err != nil {
+		return nil, err
 	}
 	time.Sleep(time.Second)
 	from := time.Now()
@@ -623,6 +779,9 @@ func (v *visitor) flow(from, to time.Time) map[string]any {
 // slow: the visitor takes nothing for three seconds while the page moves. After that he must not see
 // the past, but a key frame and what is now.
 func (v *visitor) slow() (any, error) {
+	if err := v.scroll(); err != nil {
+		return nil, err
+	}
 	stop := func(pause bool) { v.mu.Lock(); v.pause = pause; v.mu.Unlock() }
 	stop(true)
 	time.Sleep(3 * time.Second)
@@ -631,12 +790,18 @@ func (v *visitor) slow() (any, error) {
 	time.Sleep(2 * time.Second)
 	v.mu.Lock()
 	key := v.first(at, func(p picture) bool { return p.key })
+	old := 0
+	for _, p := range v.pictures {
+		if p.at.After(at) && (key == nil || p.at.Before(key.at)) {
+			old++ // they waited on their way, where nobody can drop them
+		}
+	}
 	v.mu.Unlock()
 	answer := v.flow(at.Add(time.Second), time.Now())
 	if key == nil {
 		return answer, errors.New("no key frame after a visitor who was slow")
 	}
-	answer["key_frame_after_ms"] = ms(key.at.Sub(at))
+	answer["key_frame_after_ms"], answer["old_pictures_before_it"] = ms(key.at.Sub(at)), old
 	if late := answer["older_than_the_first_was_ms"].(spread); late.P50 > 300 {
 		return answer, errors.New("the visitor stays behind")
 	}
@@ -644,6 +809,9 @@ func (v *visitor) slow() (any, error) {
 }
 
 func (v *visitor) jpeg() (any, error) {
+	if err := v.scroll(); err != nil {
+		return nil, err
+	}
 	at := v.send(`{"t":"codec","want":"jpeg"}`)
 	if !v.until(3*time.Second, func() bool {
 		return slices.ContainsFunc(v.messages, func(s said) bool { return s.at.After(at) && s.m["codec"] == "jpeg" })
@@ -673,21 +841,11 @@ func (v *visitor) again() (any, error) {
 	v.mu.Lock()
 	changed := v.first(at, func(picture) bool { return true }) != nil
 	v.mu.Unlock()
-	at = v.send(`{"t":"restart"}`)
-	seen := func(state string) func() bool {
-		return func() bool {
-			return slices.ContainsFunc(v.messages, func(s said) bool { return s.at.After(at) && s.m["state"] == state })
-		}
-	}
-	if !v.until(5*time.Second, seen("launching")) || !v.until(time.Minute, seen("running")) {
-		return nil, errors.New("the app does not start again")
-	}
-	took := ms(time.Since(at))
-	// A new start of the probe begins a new file, perhaps at a new place.
-	time.Sleep(2 * time.Second)
-	if err := v.find(); err != nil {
+	at = time.Now()
+	if err := v.fresh(); err != nil {
 		return nil, err
 	}
+	took := ms(time.Since(at))
 	_, err := v.places()
 	if !changed {
 		err = errors.Join(err, errors.New("home changes nothing"))

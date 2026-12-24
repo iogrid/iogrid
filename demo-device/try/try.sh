@@ -29,6 +29,19 @@ xcrun --sdk iphonesimulator swiftc -O -parse-as-library -target arm64-apple-ios1
 cp probe/Info.plist work/probe/Probe.app/
 ditto -c -k --keepParent work/probe/Probe.app work/app.zip || exit 1
 
+# What the machine does meanwhile: a line every few seconds with the programs that take most of it.
+busy() {
+  while :; do
+    top -l 2 -s 2 -n 6 -o cpu -stats cpu,command | awk -v now="$(date +%H:%M:%S)" '
+      /^Processes:/ { n++ } n < 2 { next } /^CPU usage/ { idle = $7 } /^%CPU/ { f = 1; next } f { line = line "  " $1 " " $2 }
+      END { print now, "idle", idle line }'
+    sleep 1
+  done
+}
+busy > build/busy.txt 2>&1 &
+looking=$!
+trap 'kill "$looking"' EXIT
+
 ./try work/app.zip build bash demo/run.sh 2>&1 | tee build/log.txt
 [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
 xcrun simctl shutdown all

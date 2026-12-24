@@ -1,6 +1,7 @@
 // A small app that says what has arrived in it: touches, text, its size, the answers of the
-// keychain. One line of JSON each in Documents/heard.jsonl, with the time; the driver reads
-// that file from outside. Type "moving" into it, and a list scrolls by itself.
+// keychain, its first picture, and when its main thread does not answer. One line of JSON each in
+// Documents/heard.jsonl, with the time; the driver reads that file from outside. A finger in the lower
+// left corner makes a list scroll by itself.
 import Security
 import UIKit
 
@@ -17,6 +18,23 @@ enum Heard {
         let line: [String: Any] = ["at": Date().timeIntervalSince1970 * 1000, "what": what, "v": value]
         guard let data = try? JSONSerialization.data(withJSONObject: line) else { return }
         file?.write(data + Data([10]))
+    }
+}
+
+/// Asks the main thread twice a second whether it is there. An app that is frozen cannot say so itself.
+func watchTheMainThread() {
+    Thread.detachNewThread {
+        while true {
+            let answered = DispatchSemaphore(value: 0)
+            let asked = Date()
+            DispatchQueue.main.async { answered.signal() }
+            if answered.wait(timeout: .now() + 0.5) == .timedOut {
+                Heard.tell("frozen", 500)
+                answered.wait()
+                Heard.tell("free", Date().timeIntervalSince(asked) * 1000)
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
     }
 }
 
@@ -41,6 +59,7 @@ func keychain() -> [String: Any] {
 
 /// Changes its colour at once when a finger comes down.
 final class Pad: UIView {
+    var corner: () -> Void = {}
     private var on = false
 
     override init(frame: CGRect) {
@@ -66,6 +85,7 @@ final class Pad: UIView {
         on.toggle()
         backgroundColor = on ? .systemIndigo : .systemYellow
         say("down", event)
+        if let place = touches.first?.location(in: self), place.x < bounds.width * 0.1, place.y > bounds.height * 0.88 { corner() }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { say("move", event) }
@@ -79,6 +99,7 @@ final class Page: UIViewController {
     private let list = UIScrollView()
     private var link: CADisplayLink?
     private var drawn = 0
+    private var looks = 0
     private var since = CACurrentMediaTime()
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return .allButUpsideDown }
@@ -96,14 +117,27 @@ final class Page: UIViewController {
         field.addTarget(self, action: #selector(begun), for: .editingDidBegin)
         view.addSubview(pad)
         view.addSubview(field)
+        pad.corner = { [weak self] in self?.move() }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        CADisplayLink(target: self, selector: #selector(shown(_:))).add(to: .main, forMode: .common)
+    }
+
+    /// The second one is after the first picture.
+    @objc private func shown(_ link: CADisplayLink) {
+        looks += 1
+        guard looks == 2 else { return }
+        link.invalidate()
+        Heard.tell("drawn", true)
+    }
+
     private func move() {
         guard link == nil else { return }
-        field.resignFirstResponder()
         let colours: [UIColor] = [.systemTeal, .systemOrange, .systemGray5, .systemPink, .systemGreen]
         for row in 0..<60 {
             let label = UILabel(frame: CGRect(x: 12, y: row * 84 + 6, width: 378, height: 72))
@@ -132,10 +166,7 @@ final class Page: UIViewController {
         Heard.tell("field", [Double(field.frame.midX / size.width), Double(field.frame.midY / size.height)])
     }
 
-    @objc private func typed() {
-        Heard.tell("text", field.text ?? "")
-        if field.text == "moving" { move() }
-    }
+    @objc private func typed() { Heard.tell("text", field.text ?? "") }
 
     @objc private func begun() { Heard.tell("focus", true) }
 
@@ -172,6 +203,7 @@ final class Program: UIResponder, UIApplicationDelegate {
         window.rootViewController = Page()
         window.makeKeyAndVisible()
         self.window = window
+        watchTheMainThread()
         Heard.tell("keychain", keychain())
         return true
     }
