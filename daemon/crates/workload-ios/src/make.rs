@@ -108,11 +108,23 @@ struct Step {
     loads: bool,
 }
 
+/// Before a step that loads something: else the owner would read what a program makes of
+/// an empty answer, such as "No matching downloadable found for platform: iOS".
+const INTERNET: &str = "for host in www.apple.com github.com; do\n\
+    curl -sS -o /dev/null --connect-timeout 20 --max-time 60 \"https://$host/\" || {\n\
+      echo \"no internet in the virtual machine: $host does not answer\"; exit 1\n\
+    }\n\
+  done\n";
+
 fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
     let step = |id, what: &str, loads, script: String| Step {
         id,
         what: what.to_string(),
-        script,
+        script: if loads {
+            INTERNET.to_string() + &script
+        } else {
+            script
+        },
         loads,
     };
     let guest = &images.guest;
@@ -308,7 +320,7 @@ async fn in_the_vm(
                 Err(words) => words,
             };
             if n >= tries {
-                return Err(Broken::ForGood(format!("{} failed: {words}", step.what)));
+                return Err(Broken::Off(format!("{} failed: {words}", step.what)));
             }
             report.say(&format!("{} failed, trying again: {words}", step.what));
             tokio::time::sleep(images.limits.again).await;
@@ -336,7 +348,9 @@ async fn in_the_vm(
         record.write(&images.vm(MAKING))?;
     }
     // Not `tart stop`: what is written has to be on the disk.
-    let _ = images.step(&place, "sudo -n shutdown -h now", report).await;
+    let _ = images
+        .step(&place, "sudo -n /sbin/shutdown -h now", report)
+        .await;
     images.ends(MAKING, run).await;
     Ok(())
 }
@@ -414,6 +428,6 @@ async fn prove(
         Ok(words) => Err(Broken::ForGood(format!(
             "a build would find another Xcode: {words}"
         ))),
-        Err(words) => Err(Broken::ForGood(format!("a build would not work: {words}"))),
+        Err(words) => Err(Broken::Off(format!("a build would not work: {words}"))),
     }
 }

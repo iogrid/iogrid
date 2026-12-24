@@ -478,8 +478,12 @@ Flutter apps use them.
 - **It is written down** what it was made of: digest of the base, build of Xcode, runtime,
   macOS (`iogrid.json` beside the disk, `iogridd ios-image list`).
 - **One making or download at a time,** and it belongs to the program, not to a build. A
-  cancelled build does not end it. It ends only when nothing has moved for ten minutes, goes
-  on after a pause, and gives its space back when it fails for good.
+  cancelled build does not end it. It ends only when nothing has moved for ten minutes, and
+  goes on after a pause. A step that fails costs nothing that is there: the base is a big
+  download for a home. The space is given back only when no new try can help, such as a
+  wrong signature, or after two days without a step forward.
+- **It has name servers of its own,** like every VM: the Mac would be its name server, and
+  Softnet closes the Mac to it. Before a step loads something, two hosts have to answer.
 - **Ready-made images** stay possible: pinned by digest, counted with their real size, and
   only where they fit. A Mac without Xcode, or with macOS 15, uses them.
 - **Which versions a Mac can build** the service learns with each poll: the images that are

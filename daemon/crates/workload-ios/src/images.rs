@@ -37,6 +37,9 @@ const FILES: [&str; 3] = ["config.json", "disk.img", "nvram.bin"];
 
 /// Tries in a row that bring nothing, before a job gives its space back.
 const MOST_TRIES: u32 = 10;
+/// The same once an image is begun: two days. What it lacks may be in the hands of Apple
+/// or of the home's line, and its base is a big download.
+const MOST_TRIES_BEGUN: u32 = 48;
 const LONGEST_PAUSE: Duration = Duration::from_secs(3600);
 /// After a job that has failed for good. It may have cost the home a big download.
 const DAY: Duration = Duration::from_secs(24 * 3600);
@@ -184,6 +187,15 @@ impl Job {
     }
 }
 
+/// A pause, for a person.
+pub(crate) fn in_words(pause: Duration) -> String {
+    match pause.as_secs().div_ceil(60) {
+        0 | 1 => "a minute".into(),
+        minutes @ 2..=119 => format!("{minutes} minutes"),
+        minutes => format!("{} hours", minutes.div_ceil(60)),
+    }
+}
+
 /// How a job ended that did not bring an image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Broken {
@@ -244,8 +256,10 @@ struct Failure {
     for_good: u32,
     /// Seconds since 1970.
     again: u64,
-    /// What the broken-off job had on the disk.
+    /// What the broken-off job had on the disk, and how far its image was.
     bytes: u64,
+    #[serde(default)]
+    steps: usize,
     /// See [`Settings::program`].
     #[serde(default)]
     program: u64,
@@ -549,11 +563,10 @@ impl Images {
         self.failure().filter(|f| now() < f.again).map(|f| f.why)
     }
 
-    /// How long that pause still is, in seconds, to the next hour.
-    #[cfg(test)]
-    pub(crate) fn pause_left(&self) -> u64 {
-        let left = self.failure().map_or(0, |f| f.again - now());
-        left.div_ceil(3600) * 3600
+    /// How long that pause still is.
+    pub(crate) fn pause_left(&self) -> Duration {
+        let again = self.failure().map_or(0, |f| f.again);
+        Duration::from_secs(again.saturating_sub(now()))
     }
 
     fn failure(&self) -> Option<Failure> {
@@ -563,9 +576,13 @@ impl Images {
 
     async fn failed(&self, broken: &Broken) {
         let bytes = self.half().await;
+        let steps = self.steps_done();
         let last = self.failure().unwrap_or_default();
+        // A virtual machine writes to its disk whenever it starts, so bytes say something
+        // only as long as no image is begun.
+        let further = steps > last.steps || (steps == 0 && bytes > last.bytes);
         let (times, for_good) = match broken {
-            Broken::Off(_) if bytes > last.bytes => (1, 0),
+            Broken::Off(_) if further => (1, 0),
             Broken::Off(_) => (last.times + 1, last.for_good),
             Broken::ForGood(_) => (0, last.for_good + 1),
         };
@@ -580,9 +597,15 @@ impl Images {
             for_good,
             again: now() + pause.as_secs(),
             bytes,
+            steps,
             program: self.program,
         };
         self.remember(&failure);
+    }
+
+    /// How far the image in the making is. Its base counts too.
+    fn steps_done(&self) -> usize {
+        Record::read(&self.vm(MAKING)).map_or(0, |r| 1 + r.done.len())
     }
 
     fn remember(&self, failure: &Failure) {
@@ -655,10 +678,24 @@ impl Images {
         if let Err(broken) = &done {
             self.failed(broken).await;
             let tries = self.failure().map_or(0, |f| f.times);
-            if let (Broken::Off(why), MOST_TRIES..) = (broken, tries) {
-                let broken = Broken::ForGood(format!("{why} ({tries} tries brought nothing)"));
-                self.failed(&broken).await;
-                done = Err(broken);
+            let most = if self.steps_done() > 0 {
+                MOST_TRIES_BEGUN
+            } else {
+                MOST_TRIES
+            };
+            match broken {
+                Broken::Off(why) if tries >= most => {
+                    let broken = Broken::ForGood(format!("{why} ({tries} tries brought nothing)"));
+                    self.failed(&broken).await;
+                    done = Err(broken);
+                }
+                Broken::Off(why) => {
+                    report.say(&format!(
+                        "{why}; it goes on in {}",
+                        in_words(self.pause_left())
+                    ));
+                }
+                Broken::ForGood(_) => {}
             }
         }
         match &done {

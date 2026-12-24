@@ -19,20 +19,31 @@ if [ -e "$HOME/fail-$name" ]; then
   fi
 fi
 last="${*: -1}"
+# Its name server would be the Mac, and Softnet closes the Mac to it.
+finds() { [ -e "$HOME/name-servers" ]; }
 # What `xcode-select -s` has chosen.
 plist() { sed -n "s/^$1=//p" "$(cat "$HOME/selected")/../version.plist"; }
 case "$name" in
   git)
     if [ "$1" = clone ]; then
+      finds || { echo "fatal: unable to access: Could not resolve host" >&2; exit 128; }
       mkdir "$last"
       echo "prompt=$GIT_TERMINAL_PROMPT protocol=$GIT_ALLOW_PROTOCOL" > "$last/how-it-was-cloned"
     fi ;;
   networksetup)
-    if [ "$1" = -listallnetworkservices ]; then
-      printf 'An asterisk (*) denotes that a network service is disabled.\nEthernet\n*Wi-Fi\n'
-    fi ;;
+    case "$1" in
+      -listallnetworkservices)
+        printf 'An asterisk (*) denotes that a network service is disabled.\nEthernet\n*Wi-Fi\n' ;;
+      -setdnsservers) echo "$3" > "$HOME/name-servers" ;;
+    esac ;;
+  curl)
+    finds || { echo "curl: (6) Could not resolve host" >&2; exit 6; } ;;
   sudo)
     shift
+    case "$1" in
+      shutdown) echo "sudo: shutdown: command not found" >&2; exit 1 ;;
+      /sbin/*) set -- "$(basename "$1")" "${@:2}" ;;
+    esac
     exec "$@" ;;
   tar)
     for option in "$@"; do
@@ -68,6 +79,7 @@ case "$name" in
         echo "Xcode $(plist CFBundleShortVersionString)"
         echo "Build version $(plist ProductBuildVersion)" ;;
       -downloadPlatform)
+        finds || { echo "No matching downloadable found for platform: iOS"; exit 70; }
         printf 'Downloading iOS 26.5 Simulator (23F77): 10.0%%\rDownloading iOS 26.5 Simulator (23F77): Done.\n'
         touch "$HOME/runtime" ;;
     esac ;;
@@ -83,6 +95,7 @@ case "$name" in
         if [ -e "$HOME/runtime" ]; then echo "    iPhone 17 (0-0) (Shutdown)"; fi ;;
     esac ;;
   gem)
+    finds || { echo "ERROR:  Could not find a valid gem 'cocoapods'" >&2; exit 2; }
     touch "$HOME/pod" ;;
   pod)
     [ -e "$HOME/pod" ] && echo 1.16.2 ;;

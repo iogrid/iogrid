@@ -75,7 +75,7 @@ new_vm() {
   else
     mkdir -p "$tart/vms/$1/home/bin"
     for name in git networksetup sudo ditto tar shasum security plutil uuidgen df chown \
-      codesign xcode-select xcodebuild xcrun gem pod node brew sw_vers shutdown; do
+      codesign xcode-select xcodebuild xcrun gem pod node brew sw_vers shutdown curl; do
       ln -s "$programs/guest" "$tart/vms/$1/home/bin/$name"
     done
     if has faults; then cp "$here"/faults/* "$tart/vms/$1/home"; fi

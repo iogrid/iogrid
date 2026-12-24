@@ -21,7 +21,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::build_poller::{spawn_build_poller, BuildPollerConfig};
-use super::images::{Broken, Images, Job, Ready, Record};
+use super::images::{in_words, Broken, Images, Job, Ready, Record};
 use super::make::Xcode;
 use super::*;
 
@@ -1365,10 +1365,7 @@ async fn a_result_is_sent_again_until_the_service_has_it() {
 
     // The store of the service is full or stays away: that is not his fault, and ten
     // minutes of tries would only keep this Mac from the next build.
-    for (answer, why, tries) in [
-        (507, "the store is full", 1),
-        (500, "the store is away", 9),
-    ] {
+    for (answer, why, tries) in [(507, "the store is full", 1), (500, "the store is away", 9)] {
         let service = Service::new(vec![a.clone()]).await;
         service.seen().result_answers = VecDeque::from([answer; 20]);
         let program = mac.start(RunnerKind::Tart, &service);
@@ -1907,32 +1904,62 @@ async fn making_goes_on_with_the_step_at_which_it_broke_off() {
 }
 
 #[tokio::test]
-async fn apple_may_be_busy_and_a_step_that_never_works_gives_the_space_back() {
-    // -license, -runFirstLaunch and -version come before the download.
-    for (faults, works) in [("0 0 0 1", true), ("0 0 0 9", false)] {
-        let mac = Mac::without_image();
-        mac.has_xcode("26.5", "17F42");
-        std::fs::create_dir_all(mac.path("faults")).unwrap();
-        mac.write("faults/fail-xcodebuild", faults);
-        let mut settings = mac.settings();
-        settings.limits.again = Duration::from_millis(50);
-        let images = Images::new(&settings);
-        let job = xcode_of(&images).await;
-        let done = images.run(&job, |_| {}).await;
-        if works {
-            done.unwrap();
-            continue;
-        }
-        let Err(Broken::ForGood(why)) = done else {
-            panic!("{done:?}")
-        };
-        assert!(why.contains("the iOS platform from Apple failed"), "{why}");
-        assert_eq!(mac.left(), [""; 0]);
-        assert_eq!(mac.images(), [""; 0]);
-        // Long enough that the next download does not annoy anybody.
-        assert!(images.pausing().is_some());
-        assert_eq!(images.pause_left(), 24 * 3600);
-    }
+async fn a_step_that_loads_and_fails_costs_nothing_that_is_there() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    // -license, -runFirstLaunch and -version come before the download. Three tries are
+    // made at once, and one more fails in the next turn.
+    mac.write("faults/fail-xcodebuild", "0 0 0 4");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(50);
+    let images = Images::new(&settings);
+    let job = xcode_of(&images).await;
+    let (said, say) = listener();
+    let broken = images.run(&job, say).await.unwrap_err();
+    assert!(
+        matches!(&broken, Broken::Off(why) if why.contains("the iOS platform from Apple failed")),
+        "{broken:?}"
+    );
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("; it goes on in a minute"), "{said}");
+    let image = images.run(&job, |_| {}).await.unwrap();
+    let calls = format!("state/tart/vms/{}/home/guest-calls", image.name);
+    let calls = mac.read(&calls);
+    assert_eq!(calls.matches("sudo -n tar -xpf -").count(), 1, "{calls}");
+    assert_eq!(calls.matches("-downloadPlatform").count(), 5, "{calls}");
+    assert_eq!(mac.count("pull"), 1);
+}
+
+#[tokio::test]
+async fn an_image_that_is_not_done_after_two_days_gives_its_space_back() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/fail-xcodebuild", "0 0 0 999");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(1);
+    let images = Images::new(&settings);
+    let job = xcode_of(&images).await;
+    let failure = mac.path("state/ios-image/failure.json");
+    images.run(&job, |_| {}).await.unwrap_err();
+    // As after a night of tries.
+    let text = std::fs::read_to_string(&failure).unwrap();
+    let mut seen: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(seen["times"], 1);
+    seen["times"] = 46.into();
+    std::fs::write(&failure, seen.to_string()).unwrap();
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(broken, Broken::Off(_)), "{broken:?}");
+    assert!(mac.path("state/tart/vms/iogridd-making").exists());
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(broken, Broken::ForGood(_)), "{broken:?}");
+    assert_eq!(mac.left(), [""; 0]);
+    assert_eq!(mac.images(), [""; 0]);
+    assert!(!mac.path("state/tart/vms/iogridd-making").exists());
+    // Long enough that the next download does not annoy anybody.
+    assert!(images.pausing().is_some());
+    assert_eq!(in_words(images.pause_left()), "24 hours");
 }
 
 #[tokio::test]

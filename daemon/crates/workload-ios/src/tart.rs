@@ -10,7 +10,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::images::{vms_of_builds, Image, Images, Job, MAKING};
-use crate::logs::Logs;
+use crate::logs::{Logs, Masker};
 use crate::mac::{self, Blocked};
 use crate::place::Place;
 use crate::vm_host::{Order, Running};
@@ -336,15 +336,7 @@ impl Tart {
 
         logs.say("starting the virtual machine");
         let run = vm.run.insert(images.run_vm(&vm.name, blocked, None).await?);
-        let place = images.boots(&vm.name, run).await?;
-        let line = |stream, l: &[u8]| logs.line(stream, l);
-        let set_up = place.run(scripts::name_servers(), logs.masker(), line);
-        match tokio::time::timeout(COMMAND_LIMIT, set_up).await {
-            Ok(Ok(0)) => Ok(place),
-            Ok(Ok(code)) => Err(format!("the network of the virtual machine: exit {code}")),
-            Ok(Err(e)) => Err(format!("the network of the virtual machine: {e}")),
-            Err(_) => Err("the network of the virtual machine was not ready in time".into()),
-        }
+        images.boots(&vm.name, run).await
     }
 
     /// Delete the VM of a build that is over, however it ended.
@@ -413,8 +405,23 @@ impl Images {
         self.starter.start(&Order::new(name, blocked, xcode)).await
     }
 
-    /// Wait until a VM answers.
+    /// Wait until a VM answers, and give it name servers: without them it finds nothing.
     pub(crate) async fn boots(&self, name: &str, run: &mut Running) -> Result<Place, String> {
+        let place = self.answers(name, run).await?;
+        let mut last = String::new();
+        let no_secrets = Masker::default();
+        let line = |_, l: &[u8]| last = String::from_utf8_lossy(l).trim().to_string();
+        let set_up = place.run(scripts::name_servers(), &no_secrets, line);
+        let why = match tokio::time::timeout(COMMAND_LIMIT, set_up).await {
+            Ok(Ok(0)) => return Ok(place),
+            Ok(Ok(code)) => format!("exit {code}, {last}"),
+            Ok(Err(e)) => e,
+            Err(_) => "it was not ready in time".into(),
+        };
+        Err(format!("the network of the virtual machine: {why}"))
+    }
+
+    async fn answers(&self, name: &str, run: &mut Running) -> Result<Place, String> {
         let until = Instant::now() + self.limits.boot;
         loop {
             if run.has_ended() {

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::images::{Broken, Image, Images, Job};
+use crate::images::{in_words, Broken, Image, Images, Job};
 use crate::make::Xcode;
 use crate::Settings;
 
@@ -54,9 +54,9 @@ async fn run(
                 say(&line(images, &image));
                 return Ok(());
             }
-            Err(Broken::Off(why)) if images.pausing().is_some() => {
-                say(&format!("{why}; trying again"));
-                tokio::time::sleep(images.limits.again).await;
+            // It has said why, and how long this is.
+            Err(Broken::Off(_)) if images.pausing().is_some() => {
+                tokio::time::sleep(images.pause_left()).await;
             }
             Err(broken) => return Err(broken.why().to_string()),
         }
@@ -72,7 +72,10 @@ pub async fn list(settings: &Settings) -> Vec<String> {
     }
     match (images.job(), images.pausing()) {
         (Some(job), _) => lines.push(format!("now: {job}")),
-        (None, Some(why)) => lines.push(format!("the last try: {why}")),
+        (None, Some(why)) => {
+            let pause = in_words(images.pause_left());
+            lines.push(format!("the last try: {why}; the next one is in {pause}"));
+        }
         (None, None) => {}
     }
     lines
