@@ -584,7 +584,8 @@ wants_vms() {
 }
 
 # mac_program <name>: where the service will find it.
-mac_program() { (PATH=$MAC_PATH && command -v "$1") || true; }
+# shellcheck disable=SC2016 # expanded by the inner shell
+mac_program() { env "PATH=$MAC_PATH" /bin/sh -c 'command -v "$1"' - "$1" || true; }
 
 has_vm_tools() {
     tart=$(mac_program tart)
