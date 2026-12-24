@@ -51,11 +51,18 @@ func (a *API) CreateInstallLink(w http.ResponseWriter, r *http.Request) {
 
 // InstallLinks lists the links for a build, or takes back all that a build has on iPhones.
 func (a *API) InstallLinks(w http.ResponseWriter, r *http.Request) {
-	query := ""
-	if file := r.URL.Query().Get("file"); file != "" {
-		query = "?file=" + url.QueryEscape(file)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid query")
+		return
 	}
-	a.installLinks(w, r, r.URL.Query().Get("workspace_id"), query, nil)
+	// All the rest goes on as it is: build-gateway refuses what it does not know, and a slip in
+	// "file" must not become "all results".
+	workspace, rest := query.Get("workspace_id"), ""
+	if query.Del("workspace_id"); len(query) > 0 {
+		rest = "?" + query.Encode()
+	}
+	a.installLinks(w, r, workspace, rest, nil)
 }
 
 // WithdrawInstallLink takes one link back, or ends the installation from it.

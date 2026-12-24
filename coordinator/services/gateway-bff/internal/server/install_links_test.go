@@ -60,7 +60,11 @@ func TestInstallLinksForASignedInCustomer(t *testing.T) {
 	}{
 		"the links":               {"GET " + path + in, "a login", "", membership{of: mine}, 202, "GET " + at + " Bearer s3cret"},
 		"take all back":           {"DELETE " + path + in, "a login", "", membership{of: mine}, 202, "DELETE " + at + " Bearer s3cret"},
-		"take one file back":      {"DELETE " + path + in + "&file=A%26b.ipa&x=y", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?file=A%26b.ipa Bearer s3cret"},
+		"take one file back":      {"DELETE " + path + in + "&file=A%26b.ipa", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?file=A%26b.ipa Bearer s3cret"},
+		"a slip in the word":      {"DELETE " + path + in + "&flie=A.ipa", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?flie=A.ipa Bearer s3cret"},
+		"no name":                 {"DELETE " + path + in + "&file=", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?file= Bearer s3cret"},
+		"two names":               {"DELETE " + path + in + "&file=A.ipa&file=B.ipa", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?file=A.ipa&file=B.ipa Bearer s3cret"},
+		"no query at all":         {"DELETE " + path + in + "&file=%zz", "a login", "", membership{of: mine}, 400, ""},
 		"take one link back":      {"DELETE " + path + one + in, "a login", "", membership{of: mine}, 202, "DELETE " + at + one + " Bearer s3cret"},
 		"the links of others":     {"GET " + path + "?workspace_id=" + other, "a login", "", membership{of: mine}, 403, ""},
 		"take back from others":   {"DELETE " + path + "?workspace_id=" + other, "a login", "", membership{of: mine}, 403, ""},
