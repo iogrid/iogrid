@@ -12,13 +12,13 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::sync::{watch, Semaphore};
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::{self, JoinHandle, JoinSet};
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::api::{Assignment, Assignments, Attempt, PROTOCOL, REQUEST_TIMEOUT};
 use crate::build::End;
-use crate::images::Job;
+use crate::images::{Broken, Job};
 use crate::logs::{Logs, Masker};
 use crate::tart::Offer;
 use crate::{Runner, RunnerKind, Stop, StopReason};
@@ -72,7 +72,9 @@ pub fn spawn_build_poller(
         trial: None,
         job: None,
         paused: None,
+        home_known: false,
         tasks: JoinSet::new(),
+        work: HashMap::new(),
         problem: None,
         offer: Offer::default(),
         check_at: Instant::now(),
@@ -99,17 +101,21 @@ struct Poller {
     job: Option<Stop>,
     /// Why the owner wants no builds now.
     paused: Option<String>,
-    tasks: JoinSet<Done>,
+    /// See [`crate::mac::Outside::for_a_build`].
+    home_known: bool,
+    /// A build ends with its final report, if there is one.
+    tasks: JoinSet<Option<Value>>,
+    /// What each task does. One that breaks off cannot say it.
+    work: HashMap<task::Id, Work>,
     /// Why this Mac cannot build now.
     problem: Option<String>,
     offer: Offer,
     check_at: Instant,
 }
 
-/// A task has ended.
-enum Done {
-    /// The build is over here. With its final report, if there is one.
-    Build(Uuid, Option<Value>),
+/// What a task does.
+enum Work {
+    Build(Uuid),
     Trial,
     Job,
 }
@@ -158,20 +164,37 @@ impl Poller {
 
     /// Look again whether this Mac can build, now and then and after each build.
     async fn check(&mut self) {
-        while let Some(done) = self.tasks.try_join_next() {
-            match done {
-                Ok(Done::Build(build, report)) => {
+        while let Some(done) = self.tasks.try_join_next_with_id() {
+            let (id, report, fault) = match done {
+                Ok((id, report)) => (id, report, None),
+                Err(e) => (e.id(), None, Some(e)),
+            };
+            if let Some(e) = &fault {
+                tracing::error!(error = %e, "a fault of this program");
+            }
+            match self.work.remove(&id) {
+                // Without a report the service hears that it was interrupted.
+                Some(Work::Build(build)) => {
                     self.running.remove(&build);
                     self.reports.extend(report.map(|r| (build, r)));
                 }
-                Ok(Done::Job) => self.job = None,
-                Ok(Done::Trial) | Err(_) => self.trial = None,
+                Some(Work::Trial) => self.trial = None,
+                Some(Work::Job) => {
+                    self.job = None;
+                    if fault.is_some() {
+                        // The next try has its pause, as after every fault.
+                        let broken = Broken::Off("a fault of this program".into());
+                        self.runner.tart.images.failed(&broken).await;
+                    }
+                }
+                None => {}
             }
             self.check_at = Instant::now();
         }
         let paused = (self.runner.paused)();
-        if paused != self.paused {
-            self.paused = paused;
+        let home_known = self.runner.tart.images.outside.for_a_build().is_ok();
+        if (&paused, home_known) != (&self.paused, self.home_known) {
+            (self.paused, self.home_known) = (paused, home_known);
             self.check_at = Instant::now();
         }
         if Instant::now() < self.check_at {
@@ -198,10 +221,10 @@ impl Poller {
                 let stop = Stop::default();
                 self.trial = Some(stop.clone());
                 let (runner, free) = (Arc::clone(&self.runner), Arc::clone(&self.free));
-                self.tasks.spawn(async move {
+                self.spawn(Work::Trial, async move {
                     let _place = free.acquire().await;
                     runner.trial(&image, &stop).await;
-                    Done::Trial
+                    None
                 });
             }
         }
@@ -210,9 +233,9 @@ impl Poller {
                 let stop = Stop::default();
                 self.job = Some(stop.clone());
                 let runner = Arc::clone(&self.runner);
-                self.tasks.spawn(async move {
+                self.spawn(Work::Job, async move {
                     get_an_image(&runner, &job, &stop).await;
-                    Done::Job
+                    None
                 });
             }
         }
@@ -337,8 +360,12 @@ impl Poller {
         let work = work(stop.clone());
         self.begun.insert(build);
         self.running.insert(build, stop);
-        self.tasks
-            .spawn(async move { Done::Build(build, work.await) });
+        self.spawn(Work::Build(build), work);
+    }
+
+    fn spawn(&mut self, work: Work, task: impl Future<Output = Option<Value>> + Send + 'static) {
+        let id = self.tasks.spawn(task).id();
+        self.work.insert(id, work);
     }
 
     fn state(&self) -> String {
@@ -355,6 +382,9 @@ impl Poller {
                 if !self.offer.cannot_start.is_empty() {
                     let images = self.offer.cannot_start.join(", ");
                     ready += &format!("; none starts with {images}");
+                }
+                if let Err(why) = self.runner.tart.images.outside.addresses() {
+                    ready += &format!("; {why}. Builds could reach it, and the owner allows that");
                 }
                 ready
             }
@@ -380,6 +410,10 @@ async fn get_an_image(runner: &Runner, job: &Job, stop: &Stop) {
             Ok(image) => tracing::info!(image = image.name, "{what}: done"),
             Err(broken) => tracing::warn!(?broken, "{what}: not done"),
         },
+    }
+    // The copy in which it was tried takes no space while the owner has a pause.
+    if let Err(why) = runner.tart.sweep().await {
+        tracing::warn!(why, "cannot delete what it has left");
     }
 }
 

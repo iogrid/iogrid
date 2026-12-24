@@ -60,6 +60,8 @@ verb="$1"
 shift
 tart="${TART_HOME:-$here/.tart}"
 mkdir -p "$tart/vms" "$tart/tmp"
+# The real one deletes images when it finds too little space.
+if [ -z "$TART_NO_AUTO_PRUNE" ]; then die "nobody has told it to leave the images"; fi
 # So does the real one, whatever lies there.
 case "$verb" in
   pull | clone) ;;

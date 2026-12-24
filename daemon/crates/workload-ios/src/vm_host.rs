@@ -22,9 +22,10 @@ use crate::images::MAKING;
 use crate::mac::{Blocked, Tools};
 use crate::tart::lock;
 
-/// Where launchd listens, below the state folder. `installer/install.sh` has it too.
+/// Where launchd listens. The folder belongs to root, and the socket to the account of the
+/// service. `installer/install.sh` has it too.
 #[cfg_attr(feature = "stand-in-mac", allow(dead_code))]
-pub(crate) const SOCKET: &str = "vm.sock";
+pub(crate) const SOCKET: &str = "/Library/Application Support/iogrid/vm.sock";
 
 /// Which VM is to start, and with what. Nothing in it is a word for a command line: the
 /// one that reads it makes that itself, and always with the protection of the home.

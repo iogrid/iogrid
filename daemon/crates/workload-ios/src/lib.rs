@@ -50,7 +50,10 @@ mod vm_host;
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::net::Ipv4Addr;
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -65,7 +68,7 @@ use logs::Logs;
 pub use mac::TOOLS;
 use native::Native;
 use place::Place;
-use tart::{Limits, Offer, Tart, Vm, FEWEST_CPUS};
+use tart::{Limits, Offer, Tart, FEWEST_CPUS};
 use vm_host::Starter;
 
 /// Every VM and folder of a build is called this and the attempt's id.
@@ -291,7 +294,7 @@ pub struct Settings {
     host: Host,
     /// See [`host_macos_major`].
     macos: u32,
-    coordinator_url: Option<String>,
+    outside: mac::Outside,
     tools: mac::Tools,
     starter: Arc<dyn Starter>,
     limits: Limits,
@@ -312,7 +315,6 @@ impl Settings {
         keep_images: usize,
         min_free_gb: u64,
         host: Host,
-        coordinator_url: Option<String>,
     ) -> Self {
         let host = if cfg!(feature = "stand-in-mac") {
             Host {
@@ -323,7 +325,7 @@ impl Settings {
             host
         };
         #[cfg(not(feature = "stand-in-mac"))]
-        let starter = vm_host::Launchd(state_dir.join(vm_host::SOCKET));
+        let starter = vm_host::Launchd(vm_host::SOCKET.into());
         #[cfg(feature = "stand-in-mac")]
         let starter = vm_host::Child {
             program: std::env::current_exe().unwrap_or_default(),
@@ -338,13 +340,34 @@ impl Settings {
             min_free_gb,
             host,
             macos: host_macos_major(),
-            coordinator_url,
+            // The host of a test has a home that nobody asks for.
+            outside: mac::Outside::new(|| {
+                if cfg!(feature = "stand-in-mac") {
+                    return Ok(vec![Ipv4Addr::new(203, 0, 113, 9)]);
+                }
+                Err("nobody has asked it".into())
+            }),
             tools: mac::Tools::default(),
             limits: Limits::default(),
             catalog: images::CATALOG,
             guest: images::Guest::default(),
             program: made_at(std::env::current_exe()).unwrap_or(0),
         }
+    }
+
+    /// `ask` tells under which addresses the internet sees this home, or why that is not
+    /// known. Without an address no build begins in a VM, unless it is not `needed`.
+    #[must_use]
+    pub fn seen_from_outside(
+        mut self,
+        ask: impl Fn() -> Result<Vec<Ipv4Addr>, String> + Send + Sync + 'static,
+        needed: bool,
+    ) -> Self {
+        if !cfg!(feature = "stand-in-mac") {
+            self.outside = mac::Outside::new(ask);
+            self.outside.needed = needed;
+        }
+        self
     }
 
     /// How many VMs run at the same time.
@@ -482,7 +505,7 @@ impl Runner {
             image = image.name,
             "a trial start, because the last virtual machine failed"
         );
-        let mut vm = Vm::new(Uuid::new_v4());
+        let mut vm = self.tart.vm(Uuid::new_v4());
         let logs = Logs::nowhere();
         let work = async {
             self.tart.ready().await?;
@@ -545,13 +568,16 @@ impl Runner {
                     let why = format!("this Mac cannot build with {name}: {why}");
                     return End::NotBegun(why);
                 }
-                let mut vm = Vm::new(a.attempt_id);
+                let mut vm = self.tart.vm(a.attempt_id);
                 let end = {
                     let work = async {
                         let start = self.tart.start(&image, a.cpu, &mut vm, logs);
                         let place = start.await.map_err(End::NotBegun)?;
                         let steps = build::steps(&place, a, attempt, logs);
-                        self.while_there_is_space(&mut full, steps).await
+                        tokio::select! {
+                            end = self.while_there_is_space(&mut full, steps) => end,
+                            why = self.tart.home_moves(&vm) => Err(End::Fault(why)),
+                        }
                     };
                     until_stopped(stop, work).await
                 };

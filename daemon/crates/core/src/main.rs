@@ -115,6 +115,12 @@ struct Cli {
     #[arg(long, env = "IOGRID_IOS_KEEP_IMAGES")]
     ios_keep_images: Option<usize>,
 
+    /// Build also while the ioGrid server does not tell the address of this home on the
+    /// internet (true or false). A build can then reach what the router of this home has
+    /// opened there. For an owner who knows whose apps his Mac builds.
+    #[arg(long, env = "IOGRID_IOS_WITHOUT_HOME_ADDRESS", value_parser = BoolishValueParser::new())]
+    ios_without_home_address: Option<bool>,
+
     /// Start no iOS build with less free disk space than this, in GB.
     #[arg(long, env = "IOGRID_IOS_MIN_FREE_GB")]
     ios_min_free_gb: Option<u64>,
@@ -465,6 +471,9 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
     if let Some(most) = cli.ios_max_builds {
         config.ios_max_builds = most.into();
     }
+    if let Some(on) = cli.ios_without_home_address {
+        config.ios_without_home_address = on;
+    }
     if let Some(keep) = cli.ios_keep_images {
         config.ios_keep_images = keep;
     }
@@ -686,7 +695,6 @@ async fn run_pair(
 /// `iogridd pair` ends with this when the machine is in another account.
 const EXIT_OTHER_ACCOUNT: i32 = 5;
 /// The one of macOS itself: a name alone could be another program.
-#[cfg(unix)]
 const PGREP: &str = if cfg!(target_os = "macos") {
     "/usr/bin/pgrep"
 } else {
@@ -1277,6 +1285,8 @@ mod cli_tests {
             "2",
             "--ios-min-free-gb",
             "70",
+            "--ios-without-home-address",
+            "true",
             "configure",
         ];
         let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
@@ -1288,6 +1298,7 @@ mod cli_tests {
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
         assert_eq!((cfg.ios_max_builds, cfg.ios_min_free_gb), (2, 70));
         assert_eq!(cfg.ios_keep_images, 2);
+        assert!(cfg.ios_without_home_address);
         assert!(Cli::try_parse_from(["iogridd", "--ios-max-builds", "3", "run"]).is_err());
         assert_eq!(cfg.vpn.wan_iface, "ens3");
         assert!(cfg.keep_awake);

@@ -4,13 +4,12 @@
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
-use tokio::time::Instant;
 
 use crate::place::last_line;
 
@@ -33,8 +32,6 @@ const SOFTNET_WITH_PORTS: Version = (0, 25, 0);
 const NO_MAIL: &str = "out proto tcp port 25";
 /// Devices of the home listen to these groups.
 const MULTICAST: &str = "224.0.0.0/4";
-/// How long the home's own address counts, and the pause after a question that failed.
-const ADDRESS_LASTS: Duration = Duration::from_secs(600);
 
 /// More than this is no answer to a question.
 const MOST_OUTPUT: usize = 1024 * 1024;
@@ -107,6 +104,7 @@ impl Tools {
     /// throw a half download away. A process that launchd has started leads a session and
     /// can form no group, so what becomes Tart itself takes [`Self::tart`].
     pub(crate) fn tart_child(&self, home: &Path) -> Command {
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut command = self.tart(home);
         #[cfg(unix)]
         command.process_group(0);
@@ -370,6 +368,10 @@ impl std::fmt::Display for Blocked {
 }
 
 impl Blocked {
+    pub(crate) fn covers(&self, address: Ipv4Addr) -> bool {
+        self.networks.iter().any(|n| network(address, n.1) == *n)
+    }
+
     /// For one that comes from outside.
     pub(crate) fn check(&self) -> Result<(), String> {
         match self.networks.iter().find(|n| n.1 > 32) {
@@ -382,14 +384,14 @@ impl Blocked {
 /// What a VM may not reach from this Mac now.
 pub(crate) async fn blocked(
     ifconfig: &str,
-    outside: Option<Ipv4Addr>,
+    outside: &[Ipv4Addr],
     ports: bool,
 ) -> Result<Blocked, String> {
     let text = output(&mut Command::new(ifconfig), ASK).await?;
     let mut networks = public_networks(&text);
     // The router answers there, and what is open on it. The neighbours too: some lines
     // have a small network of their own.
-    networks.extend(outside.map(|a| network(a, 24)));
+    networks.extend(outside.iter().map(|a| network(*a, 24)));
     networks.sort();
     networks.dedup();
     Ok(Blocked { networks, ports })
@@ -431,68 +433,44 @@ fn is_public(address: Ipv4Addr) -> bool {
         || shared)
 }
 
-/// Asks the service under which address it sees this home. A VM could reach the
-/// home's router there, and what its owner has opened on it.
-#[derive(Debug)]
+/// The addresses, or why they are not known.
+type Known = Result<Vec<Ipv4Addr>, String>;
+
+/// Tells under which addresses the internet sees this home. A VM could reach the home's
+/// router there, and what its owner has opened on it.
+#[derive(Clone)]
 pub(crate) struct Outside {
-    /// `None` for a program that does not know the service.
-    question: Option<String>,
-    http: Option<reqwest::Client>,
-    known: Mutex<(Option<Ipv4Addr>, Option<Instant>)>,
+    ask: Arc<dyn Fn() -> Known + Send + Sync>,
+    /// No build runs while they are not known.
+    pub(crate) needed: bool,
 }
 
 impl Outside {
-    pub(crate) fn new(coordinator_url: Option<&str>) -> Self {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("iogridd/", env!("CARGO_PKG_VERSION")))
-            // The way the traffic of a VM goes: IPv4, no proxy, a new connection.
-            .local_address(std::net::IpAddr::from(Ipv4Addr::UNSPECIFIED))
-            .no_proxy()
-            .pool_max_idle_per_host(0)
-            .timeout(ASK);
-        let question = |url: &str| {
-            let url = url.trim_end_matches('/');
-            format!("{url}/api/v1/providers/address")
-        };
+    pub(crate) fn new(ask: impl Fn() -> Known + Send + Sync + 'static) -> Self {
         Self {
-            question: coordinator_url.map(question),
-            http: http.build().ok(),
-            known: Mutex::default(),
+            ask: Arc::new(ask),
+            needed: true,
         }
     }
 
-    /// The last address that is known. An older service does not know the question.
-    pub(crate) async fn address(&self) -> Option<Ipv4Addr> {
-        let known = || self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        let (address, asked) = *known();
-        if asked.is_some_and(|at| at.elapsed() < ADDRESS_LASTS) {
-            return address;
-        }
-        let answer = self.ask().await;
-        if let Err(why) = &answer {
-            tracing::warn!(why, ?address, "cannot ask for the address of this home");
-        }
-        let address = answer.ok().or(address);
-        *known() = (address, Some(Instant::now()));
-        address
+    pub(crate) fn addresses(&self) -> Known {
+        (self.ask)().map_err(|why| {
+            format!("the ioGrid server does not tell the address of this home on the internet: {why}")
+        })
     }
 
-    async fn ask(&self) -> Result<Ipv4Addr, String> {
-        #[derive(Deserialize)]
-        struct Answer {
-            address: Ipv4Addr,
+    /// What is closed to a build that begins now.
+    pub(crate) fn for_a_build(&self) -> Known {
+        match self.addresses() {
+            Err(why) if self.needed => Err(format!("a build must not reach this home, and {why}")),
+            known => Ok(known.unwrap_or_default()),
         }
-        let (Some(question), Some(http)) = (&self.question, &self.http) else {
-            return Err("the service is not known".into());
-        };
-        let answer = http.get(question).send().await;
-        let answer = answer.and_then(reqwest::Response::error_for_status);
-        let answer = answer.map_err(|e| e.to_string())?.json::<Answer>().await;
-        let address = answer.map_err(|e| e.to_string())?.address;
-        // Behind another router the service may see a private one.
-        is_public(address)
-            .then_some(address)
-            .ok_or_else(|| format!("{address} is not a public address"))
+    }
+}
+
+impl std::fmt::Debug for Outside {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.addresses().fmt(f)
     }
 }
 

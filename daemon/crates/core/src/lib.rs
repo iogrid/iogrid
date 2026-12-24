@@ -23,6 +23,8 @@ pub mod capability_report;
 pub mod control;
 pub mod host;
 pub mod ios_image;
+#[cfg(unix)]
+mod log_file;
 pub mod status;
 pub mod tunnel;
 pub mod vpn_wiring;
@@ -119,6 +121,10 @@ pub struct DaemonConfig {
     /// How many VM images the daemon keeps, 50 to 85 GB each.
     #[serde(default = "default_ios_keep_images")]
     pub ios_keep_images: usize,
+    /// Builds also run while nobody has told the address of this home, which they could
+    /// reach then. For an owner who knows whose apps his Mac builds.
+    #[serde(default)]
+    pub ios_without_home_address: bool,
     /// No iOS build starts with less free disk space than this, in GB.
     #[serde(default = "default_ios_min_free_gb")]
     pub ios_min_free_gb: u64,
@@ -230,6 +236,7 @@ impl Default for DaemonConfig {
             ios_runner: iogrid_workload_ios::RunnerChoice::default(),
             ios_max_builds: default_ios_max_builds(),
             ios_keep_images: default_ios_keep_images(),
+            ios_without_home_address: false,
             ios_min_free_gb: default_ios_min_free_gb(),
             keep_awake: false,
             updater: updater::UpdateConfig::default(),
@@ -265,7 +272,6 @@ impl DaemonConfig {
             self.ios_keep_images,
             self.ios_min_free_gb,
             host::HostFacts::read().for_builds(),
-            Some(self.coordinator_url.clone()),
         )
     }
 
@@ -426,6 +432,9 @@ pub struct Supervisor {
     state: SupervisorState,
     scheduler: SchedulerHandle,
     filter: Arc<InMemoryFilter>,
+    /// The one guard that every path of customer traffic asks: the proxy tunnels, the VPN
+    /// exit and the virtual machines of iOS builds.
+    guard: Arc<iogrid_routing::EgressGuard>,
     bridge: BridgeState,
     runners: WorkloadRouterRunners,
     /// The runner for iOS builds, until the poller takes it.
@@ -456,10 +465,15 @@ impl std::fmt::Debug for Supervisor {
 impl Supervisor {
     /// Build a supervisor with the supplied config.
     pub fn new(config: DaemonConfig) -> Self {
-        let ios = iogrid_workload_ios::runner_for(config.ios_runner, &config.ios_settings());
+        let public_ip = config.vpn.public_ip.trim().parse().ok();
+        let guard = iogrid_routing::EgressGuard::new(&config.coordinator_url, public_ip);
+        let guard = Arc::new(guard);
+        let settings = settings_for_builds(&config, &guard);
+        let ios = iogrid_workload_ios::runner_for(config.ios_runner, &settings);
         let ios_builds = match &ios {
-            Err(why) if host_macos_major() > 0 => format!("none: {why}"),
-            Err(_) => String::new(),
+            Err(_) if host_macos_major() == 0 => String::new(),
+            Err(why) if config.ios_runner == RunnerChoice::Off => why.to_string(),
+            Err(why) => format!("none: {why}"),
             Ok(_) => "not asked for any yet".into(),
         };
         let runners = WorkloadRouterRunners::scaffold();
@@ -514,6 +528,7 @@ impl Supervisor {
             state: SupervisorState::Starting,
             scheduler,
             filter,
+            guard,
             bridge,
             runners,
             ios,
@@ -626,6 +641,12 @@ impl Supervisor {
                 ),
             }
         }
+
+        #[cfg(target_os = "macos")]
+        tasks.spawn(async {
+            log_file::keep_short(iogrid_platform_mac::service::LOG_FILE.as_ref()).await;
+            Ok(())
+        });
 
         // Idle + sysinfo poller.
         let h_poll = iogrid_scheduler::spawn_poller(
@@ -744,14 +765,9 @@ impl Supervisor {
             Ok(())
         });
 
-        // The one guard every path of customer traffic asks: the proxy
-        // tunnels and the VPN exit. Customers only come once this daemon is
-        // paired, so only then does it have to know its outside address.
-        let public_ip = self.config.vpn.public_ip.trim().parse().ok();
-        let guard = Arc::new(iogrid_routing::EgressGuard::new(
-            &self.config.coordinator_url,
-            public_ip,
-        ));
+        // Customers only come once this daemon is paired, so only then does it
+        // have to know its outside address.
+        let guard = self.guard.clone();
         if !self.config.provider_id.trim().is_empty() {
             let guard = guard.clone();
             tasks.spawn(async move {
@@ -1141,6 +1157,18 @@ pub(crate) fn coordinator_http(cfg: &DaemonConfig) -> reqwest::Client {
     client.build().unwrap_or_else(|_| reqwest::Client::new())
 }
 
+/// What iOS builds get here. They begin only while `guard` knows the address of this home,
+/// unless the owner has said that he does not need that.
+fn settings_for_builds(
+    config: &DaemonConfig,
+    guard: &Arc<iogrid_routing::EgressGuard>,
+) -> iogrid_workload_ios::Settings {
+    let guard = guard.clone();
+    let settings = config.ios_settings();
+    let needed = !config.ios_without_home_address;
+    settings.seen_from_outside(move || guard.own_addresses(), needed)
+}
+
 /// The workload types on offer: all this machine `runs`, but the proxy only
 /// while the address of its home is known. Until then the egress guard refuses
 /// every customer.
@@ -1399,7 +1427,7 @@ mod tests {
         assert_eq!(why_paused(start().scheduler()), None);
     }
 
-    // `POST /pair` gave everybody on the machine the key of the interface.
+    // The service of a Mac is asked through its socket, which knows who asks.
     #[tokio::test]
     async fn the_local_port_of_a_service_is_closed() {
         use iogrid_transport::identity::IdentityBundle;
@@ -1598,6 +1626,26 @@ mod tests {
                 assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn builds_know_the_home_by_the_same_guard() {
+        let (url, _) = address_service().await;
+        let by_hand = [80, 5, 6, 7].into();
+        let guard = Arc::new(iogrid_routing::EgressGuard::new(&url, Some(by_hand)));
+        let settings = settings_for_builds(&DaemonConfig::default(), &guard);
+        // The address set by hand does not stand for the answer of our server.
+        assert!(format!("{settings:?}").contains("has not answered"));
+        assert!(format!("{settings:?}").contains("needed: true"));
+        assert!(guard.refresh().await);
+        let known = "Ok([93.184.215.14, 80.5.6.7])";
+        let now = format!("{settings:?}");
+        assert!(now.contains(known), "{now}");
+        let said = DaemonConfig {
+            ios_without_home_address: true,
+            ..DaemonConfig::default()
+        };
+        assert!(format!("{:?}", settings_for_builds(&said, &guard)).contains("needed: false"));
     }
 
     /// The line may have reconnected, with another address.

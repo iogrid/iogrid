@@ -5,6 +5,7 @@
 //! the builds. Everything below [`Images::home`] belongs to this program, so a Tart of
 //! the owner and his VMs are not touched.
 
+use std::collections::BTreeSet;
 use std::fs::{File, TryLockError};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::mac::{self, Outside, Tools};
-use crate::make::Xcode;
+use crate::make::{NoXcode, Xcode};
 use crate::place::{last_line, spawn};
 use crate::tart::{lock, Limits};
 use crate::vm_host::Starter;
@@ -41,6 +42,8 @@ const MOST_TRIES: u32 = 10;
 /// The same once an image is begun: two days. What it lacks may be in the hands of Apple
 /// or of the home's line, and its base is a big download.
 const MOST_TRIES_BEGUN: u32 = 48;
+/// How long an image that was begun waits for the next step, if its Xcode is gone.
+const BEGUN_WAITS: Duration = Duration::from_secs(2 * 24 * 3600);
 const LONGEST_PAUSE: Duration = Duration::from_secs(3600);
 /// After a job that has failed for good. It may have cost the home a big download.
 const DAY: Duration = Duration::from_secs(24 * 3600);
@@ -296,6 +299,8 @@ pub(crate) struct Images {
     keep: usize,
     pub(crate) min_free_gb: u64,
     program: u64,
+    /// VMs of which nobody takes care any more. See [`crate::tart::VmName`].
+    pub(crate) left: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// Folders in a VM. A test has others.
@@ -345,10 +350,11 @@ impl Images {
             macos: settings.macos,
             cpus: settings.cpus_of_a_vm(),
             guest: settings.guest.clone(),
-            outside: Outside::new(settings.coordinator_url.as_deref()),
+            outside: settings.outside.clone(),
             keep: settings.keep_images,
             min_free_gb: settings.min_free_gb,
             program: settings.program,
+            left: Arc::default(),
         }
     }
 
@@ -425,21 +431,22 @@ impl Images {
     /// The job that this Mac needs now. An error says why it cannot be done.
     pub(crate) async fn wanted(&self) -> Result<Option<Job>, String> {
         let here = self.here();
-        let xcode = Xcode::of_this_mac(self, &self.tools.xcode).await;
-        if let Ok(xcode) = xcode {
-            if here.iter().any(|i| i.record.build == xcode.build) {
-                return Ok(None);
+        match Xcode::of_this_mac(self, &self.tools.xcode).await {
+            Ok(xcode) => {
+                if here.iter().any(|i| i.record.build == xcode.build) {
+                    return Ok(None);
+                }
+                let job = Job::Make(xcode);
+                return match self.room_for(&job).await {
+                    Ok(()) => Ok(Some(job)),
+                    // It goes on with what it has.
+                    Err(_) if !here.is_empty() => Ok(None),
+                    Err(why) => Err(why),
+                };
             }
-            let job = Job::Make(xcode);
-            return match self.room_for(&job).await {
-                Ok(()) => Ok(Some(job)),
-                // It goes on with what it has.
-                Err(_) if !here.is_empty() => Ok(None),
-                Err(why) => Err(why),
-            };
-        }
-        if !here.is_empty() {
-            return Ok(None);
+            Err(_) if !here.is_empty() => return Ok(None),
+            Err(NoXcode::Unknown(why)) => return Err(why),
+            Err(NoXcode::None(_)) => self.nothing_begun()?,
         }
         let fits = |r: &&Ready| r.macos <= self.macos;
         let usual = self.entry(USUAL).filter(fits);
@@ -466,7 +473,27 @@ impl Images {
             ));
         }
         let is_it = |i: &Image| i.record.from == entry.pinned();
-        Ok((!self.here().iter().any(is_it)).then_some(Job::Fetch(*entry)))
+        if self.here().iter().any(is_it) {
+            return Ok(None);
+        }
+        self.nothing_begun()?;
+        Ok(Some(Job::Fetch(*entry)))
+    }
+
+    /// Fetching another image would throw away the one that is being made here, which has
+    /// cost the home a download and its Mac an hour.
+    fn nothing_begun(&self) -> Result<(), String> {
+        let folder = self.vm(MAKING);
+        let last = folder.join(RECORD).metadata().and_then(|m| m.modified());
+        // A clock that was put back says nothing.
+        let waits = last.is_ok_and(|t| t.elapsed().is_ok_and(|age| age < BEGUN_WAITS));
+        match Record::read(&folder) {
+            Some(r) if waits => Err(format!(
+                "the image for Xcode {} ({}) is begun and waits two days for that Xcode",
+                r.xcode, r.build
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Is there enough space for a job and, afterwards, for a build?
@@ -585,7 +612,7 @@ impl Images {
         serde_json::from_slice(&text).ok()
     }
 
-    async fn failed(&self, broken: &Broken) {
+    pub(crate) async fn failed(&self, broken: &Broken) {
         let bytes = self.half().await;
         let steps = self.steps_done();
         let last = self.failure().unwrap_or_default();
@@ -666,6 +693,9 @@ impl Images {
         });
         if let Some(image) = there {
             return Ok(image);
+        }
+        if matches!(job, Job::Fetch(_)) {
+            self.nothing_begun()?;
         }
         let report = Report {
             say: Box::new(say),
@@ -1089,6 +1119,27 @@ mod tests {
         let ours = CATALOG.iter().map(|r| (r.xcode.to_string(), r.pinned()));
         assert_eq!(ours.collect::<Vec<_>>(), rows);
         assert!(rows.len() > 10);
+    }
+
+    #[test]
+    fn the_installer_knows_the_same() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../installer/install.sh");
+        let script = std::fs::read_to_string(file).unwrap();
+        let after = |begin: &str| {
+            let line = script.lines().find_map(|l| l.trim().strip_prefix(begin));
+            line.unwrap_or_else(|| panic!("no {begin}")).to_string()
+        };
+        // The versions with which a Mac makes its image itself.
+        let ours: Vec<&str> = CATALOG.iter().map(|r| r.xcode).collect();
+        assert_eq!(after("XCODES='").trim_end_matches('\''), ours.join(" "));
+        // The socket for virtual machines.
+        let folder = after("PUBLIC=\"");
+        let name = after("<key>SockPathName</key><string>$PUBLIC");
+        let socket = [
+            folder.trim_end_matches('"'),
+            name.trim_end_matches("</string>"),
+        ];
+        assert_eq!(socket.concat(), crate::vm_host::SOCKET);
     }
 
     // Every program that is being started has such a copy until it runs.

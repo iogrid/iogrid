@@ -23,7 +23,8 @@ use tokio::task::JoinHandle;
 
 use super::build_poller::{spawn_build_poller, BuildPollerConfig};
 use super::images::{in_words, Broken, Images, Job, Ready, Record};
-use super::make::Xcode;
+use super::mac::Outside;
+use super::make::{NoXcode, Xcode};
 use super::*;
 
 const NAME: &str = "ghcr.io/example/macos-tahoe-xcode";
@@ -214,8 +215,9 @@ impl Mac {
             memory_gb: 32,
             cpus: 10,
         };
-        let mut settings = Settings::new(self.path("state"), 1, 2, 40, host, None);
+        let mut settings = Settings::new(self.path("state"), 1, 2, 40, host);
         settings.host = host;
+        settings.outside = Outside::new(|| Ok(vec![]));
         settings.macos = 26;
         settings.catalog = IMAGES;
         settings.guest = images::Guest {
@@ -312,8 +314,6 @@ struct Seen {
     results: BTreeMap<String, Vec<u8>>,
     result_answers: VecDeque<u16>,
     result_tries: usize,
-    /// Where the service sees this home.
-    address: Option<&'static str>,
 }
 
 impl Seen {
@@ -359,7 +359,6 @@ impl Service {
                 &format!("{base}/:attempt/artifacts/:name"),
                 put(take_result),
             )
-            .route("/api/v1/providers/address", get(tell_address))
             .with_state(service.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         service
@@ -413,11 +412,6 @@ async fn answer_poll(State(s): State<Service>, RawQuery(query): RawQuery) -> Jso
     let mut seen = s.seen();
     seen.polls.push(query.unwrap_or_default());
     Json(json!({ "assignments": seen.assignments, "active": seen.active }))
-}
-
-async fn tell_address(State(s): State<Service>) -> Result<Json<Value>, StatusCode> {
-    let address = s.seen().address.ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Json(json!({ "address": address })))
 }
 
 async fn take_status(
@@ -773,6 +767,7 @@ async fn the_next_start_deletes_what_a_killed_program_left() {
     let tart = |home: &str, args: &[&str]| {
         let mut c = Command::new(mac.path("tools/tart"));
         c.env("TART_HOME", mac.path(home))
+            .env("TART_NO_AUTO_PRUNE", "1")
             .args(args)
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -2099,13 +2094,96 @@ async fn no_image_is_made_from_what_does_not_fit() {
 
     mac.has_xcode("26.7", "17H1");
     let why = Xcode::of_this_mac(&images, &app).await.unwrap_err();
-    assert!(why.contains("no builds for Xcode 26.7"), "{why}");
-    mac.has_xcode("26.5", "17F42; reboot");
-    assert!(Xcode::of_this_mac(&images, &app).await.is_err());
+    assert!(
+        matches!(&why, NoXcode::None(why) if why.contains("no builds for Xcode 26.7")),
+        "{why:?}"
+    );
     let mut settings = mac.settings();
     settings.macos = 15;
     let why = Xcode::of_this_mac(&Images::new(&settings), &app).await;
-    assert!(why.unwrap_err().contains("only macOS 15"));
+    let why = why.unwrap_err();
+    assert!(
+        matches!(&why, NoXcode::None(why) if why.contains("only macOS 15")),
+        "{why:?}"
+    );
+}
+
+// macOS updates it, or answers late. Another image is a big download, and would take the
+// place of the one that is half done.
+#[tokio::test]
+async fn a_mac_that_cannot_look_at_its_xcode_waits() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    let settings = mac.settings();
+    let images = Images::new(&settings);
+    let plist = mac.path("Xcode.app/Contents/version.plist");
+    let whole = mac.read("Xcode.app/Contents/version.plist");
+    for text in [
+        None,
+        Some(""),
+        Some("CFBundleShortVersionString=26.5\n"),
+        Some("CFBundleShortVersionString=26.5\nProductBuildVersion=17F42; reboot\n"),
+    ] {
+        std::fs::remove_file(&plist).unwrap();
+        if let Some(text) = text {
+            std::fs::write(&plist, text).unwrap();
+        }
+        let why = images.wanted().await.unwrap_err();
+        assert!(why.contains("cannot see which Xcode is in"), "{why}");
+        std::fs::write(&plist, &whole).unwrap();
+    }
+
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/fail-gem", "999");
+    let mut short = mac.settings();
+    short.limits.again = Duration::from_millis(50);
+    let making = Images::new(&short);
+    let job = xcode_of(&making).await;
+    let broken = making.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(broken, Broken::Off(_)), "{broken:?}");
+    let (app, away) = (mac.path("Xcode.app"), mac.path("away"));
+    std::fs::rename(&app, &away).unwrap();
+    let begun = "the image for Xcode 26.5 (17F42) is begun and waits";
+    let why = images.wanted().await.unwrap_err();
+    assert!(why.contains(begun), "{why}");
+    let why = images.fetch("26.5").unwrap_err();
+    assert!(why.contains(begun), "{why}");
+    let failure = mac.read("state/ios-image/failure.json");
+    let ready = Job::Fetch(settings.catalog[0]);
+    let broken = images.run(&ready, |_| {}).await.unwrap_err();
+    assert!(broken.why().contains(begun), "{broken:?}");
+    assert_eq!(mac.read("state/ios-image/failure.json"), failure);
+
+    std::fs::rename(&away, &app).unwrap();
+    std::fs::remove_file(mac.path("state/tart/vms/iogridd-making/home/fail-gem")).unwrap();
+    making.run(&job, |_| {}).await.unwrap();
+    assert_eq!(mac.count("pull"), 1);
+}
+
+#[tokio::test]
+async fn a_begun_image_without_its_xcode_waits_two_days() {
+    let mac = Mac::without_image();
+    let making = mac.path("state/tart/vms/iogridd-making");
+    std::fs::create_dir_all(&making).unwrap();
+    let record = Record {
+        xcode: "26.5".into(),
+        build: "17F42".into(),
+        ..Record::default()
+    };
+    record.write(&making).unwrap();
+    let images = Images::new(&mac.settings());
+    images.wanted().await.unwrap_err();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(making.join("iogrid.json"));
+    let days = Duration::from_secs(49 * 3600);
+    file.unwrap()
+        .set_modified(std::time::SystemTime::now() - days)
+        .unwrap();
+    let job = images.wanted().await.unwrap();
+    assert!(matches!(job, Some(Job::Fetch(_))), "{job:?}");
+    images.run(&job.unwrap(), |_| {}).await.unwrap();
+    assert!(!making.exists());
 }
 
 // A Mac with 16 GB cannot run the VM of a build and that one.
@@ -2149,7 +2227,149 @@ async fn an_image_is_made_only_while_no_build_runs() {
     images.place_for_a_build().unwrap();
 }
 
+#[tokio::test]
+async fn an_image_of_which_a_file_is_missing_is_none() {
+    for file in ["config.json", "disk.img", "nvram.bin"] {
+        let mac = Mac::new();
+        std::fs::remove_file(mac.path("state/tart/vms").join(HAS).join(file)).unwrap();
+        let images = Images::new(&mac.settings());
+        assert!(images.here().is_empty(), "{file}");
+        let job = images.wanted().await.unwrap().unwrap();
+        let image = images.run(&job, |_| {}).await.unwrap();
+        assert_eq!(mac.images(), [image.name]);
+    }
+}
+
+#[tokio::test]
+async fn an_image_does_not_go_on_with_another_xcode() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/hang-gem", "");
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    let begun = || images.job().is_some_and(|j| j.contains("CocoaPods"));
+    tokio::select! {
+        done = images.run(&job, |_| {}) => panic!("{done:?}"),
+        () = wait_for("CocoaPods", begun) => {}
+    }
+    std::fs::remove_dir_all(mac.path("faults")).unwrap();
+    std::fs::remove_dir_all(mac.path("apps")).unwrap();
+    // The App Store has brought another one meanwhile.
+    mac.has_xcode("26.5", "17F99");
+    let image = images.run(&xcode_of(&images).await, |_| {}).await.unwrap();
+    assert_eq!(image.record.build, "17F99");
+    assert_eq!(mac.count("pull"), 2);
+}
+
 // ---- the owner ----
+
+/// A virtual machine and what runs in it take his memory.
+#[tokio::test]
+async fn a_pause_ends_the_virtual_machines_of_an_image() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/hang-gem", "");
+    let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let is = Arc::clone(&paused);
+    let set = |on| paused.store(on, std::sync::atomic::Ordering::Relaxed);
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(move || {
+        let is = is.load(std::sync::atomic::Ordering::Relaxed);
+        is.then(|| "you have paused this machine".to_string())
+    });
+    let service = Service::new(vec![]).await;
+    let program = mac.start_runner(runner, &service);
+    let vm = |name: &str| mac.path("state/tart/vms").join(name);
+    let process = |name: &str| std::fs::read_to_string(vm(name).join("pid")).unwrap_or_default();
+    let runs = |pid: &str| {
+        let mut kill = Command::new("kill");
+        kill.args(["-0", pid.trim()]).stderr(Stdio::null());
+        kill.status().unwrap().success()
+    };
+    let images = Images::new(&mac.settings());
+    let does = |what: &'static str| images.job().is_some_and(|j| j.contains(what));
+
+    wait_for("CocoaPods", || does("CocoaPods")).await;
+    let making = process("iogridd-making");
+    assert!(runs(&making));
+    set(true);
+    wait_for("the end of its process", || !runs(&making)).await;
+
+    // The copy in which the image is tried ends too, and it is not there any more.
+    std::fs::remove_file(vm("iogridd-making").join("home/hang-gem")).unwrap();
+    set(false);
+    let again =
+        || vm("iogridd-making").join("ready").exists() && process("iogridd-making") != making;
+    wait_for("the next machine", again).await;
+    mac.write("hang-boot", "");
+    let copies = || {
+        let mut names = mac.folders("state/tart/vms");
+        names.retain(|n| n.starts_with(PREFIX));
+        names
+    };
+    let copy = || copies().first().map(|n| vm(n).join("pid"));
+    wait_for("the copy", || copy().is_some_and(|p| p.exists())).await;
+    let copy = std::fs::read_to_string(copy().unwrap()).unwrap();
+    set(true);
+    wait_for("the end of the copy", || !runs(&copy)).await;
+    wait_for("its space", || copies().is_empty()).await;
+    std::fs::remove_file(mac.path("hang-boot")).unwrap();
+    set(false);
+    program.says("ready").await;
+    assert_eq!(mac.count("pull"), 1);
+}
+
+/// Panics once, in the first task that is not the poller's own.
+fn fault() -> impl Fn() + Send + Sync + 'static {
+    let poller = std::sync::OnceLock::new();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    move || {
+        let Some(me) = tokio::task::try_id() else {
+            return;
+        };
+        if *poller.get_or_init(|| me) != me {
+            let again = done.swap(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(again, "a fault of the program");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_build_that_breaks_off_in_the_program_is_over() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let fault = fault();
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(move || {
+        fault();
+        None
+    });
+    let program = mac.start_runner(runner, &service);
+    assert_eq!(service.end_of(ONE).await["retry"], true);
+    program.says("ready").await;
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+}
+
+#[tokio::test]
+async fn an_image_that_breaks_off_in_the_program_goes_on() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_secs(2);
+    let fault = fault();
+    settings.outside = Outside::new(move || {
+        fault();
+        Ok(vec![])
+    });
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program
+        .says("a fault of this program; the next try is at")
+        .await;
+    program.says("ready").await;
+    assert_eq!(mac.count("pull"), 1);
+}
 
 #[tokio::test]
 async fn a_pause_stops_the_taking_of_builds_and_a_download() {
@@ -2218,14 +2438,124 @@ async fn a_pause_stops_the_taking_of_builds_and_a_download() {
 async fn the_address_of_the_home_is_closed_to_a_build() {
     let mac = Mac::new();
     let service = Service::new(vec![build(ONE, "true")]).await;
-    service.seen().address = Some("198.51.100.9");
     let mut settings = mac.settings();
-    settings.coordinator_url = Some(service.url.clone());
+    settings.outside = Outside::new(|| Ok(vec![[198, 51, 100, 9].into(), [80, 5, 6, 7].into()]));
     let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
     let calls = mac.read("calls");
     let run = calls.lines().find(|c| c.starts_with("run ")).unwrap();
-    assert!(run.contains(",198.51.100.0/24,203.0.113.64/27,"), "{run}");
+    let blocked = ",80.5.6.0/24,198.51.100.0/24,203.0.113.64/27,";
+    assert!(run.contains(blocked), "{run}");
+}
+
+/// The home as the program knows it, and a way to change that.
+fn home(settings: &mut Settings) -> Arc<Mutex<Option<Vec<Ipv4Addr>>>> {
+    let known = Arc::new(Mutex::new(None));
+    let now = Arc::clone(&known);
+    settings.outside = Outside::new(move || {
+        let now = now.lock().unwrap().clone();
+        now.ok_or_else(|| "it sees 10.42.0.1, which is not this home's".into())
+    });
+    known
+}
+
+#[tokio::test]
+async fn no_build_begins_before_the_address_of_the_home_is_known() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let mut settings = mac.settings();
+    // It looks again as soon as the address is known.
+    settings.limits.check = Duration::from_secs(3600);
+    let known = home(&mut settings);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let why = "cannot build: a build must not reach this home, and the ioGrid server does \
+               not tell the address of this home on the internet: it sees 10.42.0.1";
+    program.says(why).await;
+    assert!(service.seen().polls[0].contains("&cannot_build=a+build+must+not+reach+this+home"));
+    let end = service.end_of(ONE).await;
+    assert_eq!(
+        (&end["exit_code"], &end["retry"]),
+        (&json!(-1), &json!(true))
+    );
+    let tart = Tart::new(&settings);
+    let (image, mut vm) = (tart.images.here().remove(0), tart.vm(Uuid::new_v4()));
+    let why = tart.start(&image, 4, &mut vm, &Logs::nowhere()).await;
+    assert!(why.unwrap_err().contains("must not reach this home"));
+    assert_eq!(mac.count("clone"), 0);
+
+    *known.lock().unwrap() = Some(vec![[198, 51, 100, 9].into()]);
+    program.says("ready").await;
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+
+    // An image has no programs of strangers in it, so it does not wait.
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    let mut settings = mac.settings();
+    let _unknown = home(&mut settings);
+    let images = Images::new(&settings);
+    images.run(&xcode_of(&images).await, |_| {}).await.unwrap();
+}
+
+// He knows whose apps his Mac builds.
+#[tokio::test]
+async fn an_owner_can_do_without_the_address_of_his_home() {
+    let mac = Mac::new();
+    let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
+    let service = Service::new(vec![build(ONE, command)]).await;
+    let mut settings = mac.settings();
+    let known = home(&mut settings);
+    settings.outside.needed = false;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("Builds could reach it, and the owner allows").await;
+    wait_for("the build", || service.seen().log.contains("begins")).await;
+    // Now it is told. This build has rules without it.
+    *known.lock().unwrap() = Some(vec![[80, 5, 6, 7].into()]);
+    tokio::time::sleep(settings.limits.space * 3).await;
+    assert!(service.running_only());
+    mac.write(
+        &format!("state/tart/vms/iogridd-ios-{ONE}/home/build/repo/go"),
+        "",
+    );
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    // The next one gets them.
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    let calls = mac.read("calls");
+    let runs: Vec<_> = calls.lines().filter(|c| c.starts_with("run ")).collect();
+    let closed = runs.iter().map(|run| run.contains(",80.5.6.0/24,"));
+    assert_eq!(closed.collect::<Vec<_>>(), [false, true], "{runs:?}");
+}
+
+#[tokio::test]
+async fn a_build_ends_when_the_home_gets_another_address() {
+    let mac = Mac::new();
+    let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
+    let service = Service::new(vec![build(ONE, command)]).await;
+    let mut settings = mac.settings();
+    let known = home(&mut settings);
+    *known.lock().unwrap() = Some(vec![[198, 51, 100, 9].into()]);
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the build", || service.seen().log.contains("begins")).await;
+    // The service is silent, and then the line has a neighbouring address.
+    for now in [None, Some(vec![[198, 51, 100, 200].into()])] {
+        *known.lock().unwrap() = now;
+        tokio::time::sleep(settings.limits.space * 3).await;
+        assert!(service.running_only());
+    }
+    *known.lock().unwrap() = Some(vec![[198, 51, 100, 9].into(), [80, 5, 6, 7].into()]);
+    let end = service.end_of(ONE).await;
+    // It had begun, so nobody else begins it again without being asked.
+    assert_eq!(
+        (&end["exit_code"], &end["retry"]),
+        (&json!(-1), &Value::Null)
+    );
+    let note = end["note"].as_str().unwrap();
+    assert!(
+        note.contains("got another address on the internet"),
+        "{note}"
+    );
+    assert_eq!(mac.left(), [""; 0]);
 }
 
 #[tokio::test]
@@ -2417,7 +2747,7 @@ fn runner_choice_reads_what_the_installer_passes() {
 fn a_mac_carries_as_many_vms_as_its_memory_allows() {
     let settings = |wanted, memory_gb, cpus| {
         let host = Host { memory_gb, cpus };
-        let mut settings = Settings::new("/nowhere".into(), wanted, 2, 40, host, None);
+        let mut settings = Settings::new("/nowhere".into(), wanted, 2, 40, host);
         settings.host = host;
         settings
     };

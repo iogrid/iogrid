@@ -11,6 +11,7 @@
 //! `{"ok":false,"error":"..."}`. For `quit` it is the last one alone, which is all that
 //! `installer/macos/statusbar` reads.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -21,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{mpsc, Notify, Semaphore};
+use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
 use crate::ios_image::{self, ImageCmd};
@@ -31,8 +32,9 @@ use crate::{status, DaemonConfig, SchedulerHandle};
 const LONGEST: u64 = 8 * 1024;
 /// How long somebody may take to ask, or to read a line.
 const PATIENCE: Duration = Duration::from_secs(20);
-/// More people do not ask at the same time.
-const MOST: usize = 16;
+/// So many questions of one account are answered at the same time. The others have places
+/// of their own, so nobody can keep the owner from a pause.
+const MOST: usize = 8;
 
 /// A question.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,9 +121,21 @@ pub fn listen(socket: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// The places of each account.
+#[derive(Default)]
+struct Places(HashMap<u32, Arc<Semaphore>>);
+
+impl Places {
+    fn take(&mut self, who: u32) -> Option<OwnedSemaphorePermit> {
+        let its = self.0.entry(who);
+        let its = its.or_insert_with(|| Arc::new(Semaphore::new(MOST)));
+        Arc::clone(its).try_acquire_owned().ok()
+    }
+}
+
 /// Answer until this future is dropped.
 pub async fn serve(listener: UnixListener, control: Arc<Control>) {
-    let places = Arc::new(Semaphore::new(MOST));
+    let mut places = Places::default();
     loop {
         let connection = match listener.accept().await {
             Ok((connection, _)) => connection,
@@ -131,13 +145,16 @@ pub async fn serve(listener: UnixListener, control: Arc<Control>) {
                 continue;
             }
         };
-        let Ok(place) = Arc::clone(&places).try_acquire_owned() else {
+        let Ok(who) = connection.peer_cred().map(|c| c.uid()) else {
+            continue;
+        };
+        let Some(place) = places.take(who) else {
             continue;
         };
         let control = Arc::clone(&control);
         tokio::spawn(async move {
             let _place = place;
-            if let Err(e) = control.answer(connection).await {
+            if let Err(e) = control.answer(connection, who).await {
                 tracing::debug!(error = %e, "somebody asked and did not hear the answer");
             }
         });
@@ -145,8 +162,7 @@ pub async fn serve(listener: UnixListener, control: Arc<Control>) {
 }
 
 impl Control {
-    async fn answer(&self, connection: UnixStream) -> io::Result<()> {
-        let who = connection.peer_cred()?.uid();
+    async fn answer(&self, connection: UnixStream, who: u32) -> io::Result<()> {
         let (question, mut to) = connection.into_split();
         let mut question = BufReader::new(question);
         let mut line = String::new();
@@ -430,6 +446,29 @@ mod tests {
         };
         let (answer, _) = service.ask(delete).await;
         assert_eq!(answer, Answer::No("there is no such image here".into()));
+    }
+
+    #[test]
+    fn nobody_takes_the_place_of_another_account() {
+        let mut places = Places::default();
+        let mut taken: Vec<_> = std::iter::from_fn(|| places.take(501)).collect();
+        assert_eq!(taken.len(), MOST);
+        assert!(places.take(502).is_some());
+        taken.pop();
+        assert!(places.take(501).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn who_says_nothing_or_too_much_is_not_waited_for() {
+        let service = Service::new(true);
+        let ends = |question: String| {
+            let service = &service;
+            async move { timeout(PATIENCE * 2, service.raw(&question)).await }
+        };
+        assert_eq!(ends(String::new()).await.unwrap(), "");
+        // It has no end of the line.
+        let long = "x".repeat(usize::try_from(LONGEST).unwrap());
+        assert!(ends(long).await.unwrap().contains("does not know"));
     }
 
     #[tokio::test]

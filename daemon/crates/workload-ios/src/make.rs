@@ -21,7 +21,6 @@ use crate::logs::Masker;
 use crate::mac::{self, output};
 use crate::place::Place;
 use crate::tart::lock;
-use crate::PREFIX;
 
 /// The base: macOS 26 with the program that `tart exec` talks to, Homebrew, Node and
 /// Ruby.
@@ -60,36 +59,70 @@ pub(crate) struct Xcode {
     pub(crate) build: String,
 }
 
+/// Why no image can be made with the Xcode of this Mac.
+#[derive(Debug)]
+pub(crate) enum NoXcode {
+    /// There is none, or it is one of which no image can be made. A ready-made image can
+    /// take its place.
+    None(String),
+    /// That cannot be said now, for example while macOS updates it.
+    Unknown(String),
+}
+
+impl From<NoXcode> for String {
+    fn from(why: NoXcode) -> Self {
+        match why {
+            NoXcode::None(why) | NoXcode::Unknown(why) => why,
+        }
+    }
+}
+
 impl Xcode {
-    /// An error says why no image can be made with it.
-    pub(crate) async fn of_this_mac(images: &Images, app: &Path) -> Result<Self, String> {
+    pub(crate) async fn of_this_mac(images: &Images, app: &Path) -> Result<Self, NoXcode> {
         if images.macos < MACOS {
-            return Err(format!(
+            return Err(NoXcode::None(format!(
                 "the image has macOS {MACOS}, and this Mac has only macOS {}",
                 images.macos
-            ));
+            )));
         }
+        if let Err(e) = app.symlink_metadata() {
+            return Err(if e.kind() == std::io::ErrorKind::NotFound {
+                NoXcode::None(format!("there is no Xcode in {}", app.display()))
+            } else {
+                NoXcode::Unknown(format!("{}: {e}", app.display()))
+            });
+        }
+        let unknown = |why| {
+            NoXcode::Unknown(format!(
+                "cannot see which Xcode is in {}: {why}",
+                app.display()
+            ))
+        };
         let plist = app.join("Contents/version.plist");
         if !plist.exists() {
-            return Err(format!("there is no Xcode in {}", app.display()));
+            return Err(unknown("a part of it is missing".into()));
         }
         let read = |key: &str| {
             let mut command = Command::new(&images.tools.plutil);
             command.args(["-extract", key, "raw"]).arg(&plist);
             async move { output(&mut command, mac::ASK).await }
         };
-        let version = read("CFBundleShortVersionString").await?;
-        let build = read("ProductBuildVersion").await?;
+        let version = read("CFBundleShortVersionString").await.map_err(unknown)?;
+        let build = read("ProductBuildVersion").await.map_err(unknown)?;
         let (version, build) = (version.trim(), build.trim());
+        let plain = |c: char| c.is_ascii_alphanumeric();
+        if version.is_empty() || build.is_empty() || !build.chars().all(plain) {
+            let why = format!("it says version {version:?}, build {build:?}");
+            return Err(unknown(why));
+        }
         // The service writes 26 for 26.0.
         let short = version.strip_suffix(".0").unwrap_or(version);
         let offered = images.catalog.iter().find(|r| r.xcode == short);
-        let offered = offered
-            .ok_or_else(|| format!("iogrid has no builds for Xcode {version}, which is here"))?;
-        let plain = |c: char| c.is_ascii_alphanumeric();
-        if build.is_empty() || !build.chars().all(plain) {
-            return Err(format!("{build:?} is not the build number of an Xcode"));
-        }
+        let offered = offered.ok_or_else(|| {
+            NoXcode::None(format!(
+                "iogrid has no builds for Xcode {version}, which is here"
+            ))
+        })?;
         Ok(Self {
             app: app.to_path_buf(),
             version: offered.xcode.to_string(),
@@ -298,7 +331,9 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
         let grace = crate::tart::STOP_GRACE;
         images.delete_vm(&images.home, &name, None, grace).await?;
     }
-    let blocked = mac::blocked(&tools.ifconfig, images.outside.address().await, ports).await?;
+    // It may be unknown: no stranger's program runs in this machine.
+    let outside = images.outside.addresses().unwrap_or_default();
+    let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
     in_the_vm(images, xcode, &blocked, &mut record, report).await?;
     prove(images, xcode, &blocked, report).await?;
     record.gb = gb(taken(folder.clone()).await);
@@ -431,22 +466,24 @@ async fn prove(
 ) -> Result<(), Broken> {
     report.now("the image: trying it in a copy");
     // The next start deletes it if this program is killed here.
-    let name = format!("{PREFIX}{}", Uuid::new_v4());
+    let copy = images.vm_name(Uuid::new_v4());
+    let name = copy.as_str();
     images
-        .call(&["clone", MAKING, &name], crate::tart::CLONE_LIMIT)
+        .call(&["clone", MAKING, name], crate::tart::CLONE_LIMIT)
         .await?;
     let begun = Instant::now();
-    let mut run = images.run_vm(&name, blocked, None).await?;
+    let mut run = images.run_vm(name, blocked, None).await?;
     let tried = async {
-        let place = images.boots(&name, &mut run).await?;
+        let place = images.boots(name, &mut run).await?;
         report.say(&format!("a copy of it answers after {}", since(begun)));
         images.step(&place, PROOF, report).await
     };
     let tried = tried.await;
     let grace = crate::tart::STOP_GRACE;
     images
-        .delete_vm(&images.home, &name, Some(run), grace)
+        .delete_vm(&images.home, name, Some(run), grace)
         .await?;
+    copy.forget();
     match tried? {
         Ok(words) if words.contains(&xcode.build) => Ok(()),
         Ok(words) => Err(Broken::ForGood(format!(

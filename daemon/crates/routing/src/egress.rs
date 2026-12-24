@@ -385,6 +385,8 @@ pub struct EgressGuard {
     /// Wakes [`EgressGuard::keep_current`].
     ask_now: Notify,
     known: watch::Sender<Option<Ipv4Addr>>,
+    /// Why the last question brought no answer that counts.
+    failed: RwLock<Option<String>>,
 }
 
 impl EgressGuard {
@@ -404,6 +406,7 @@ impl EgressGuard {
             asking: Mutex::default(),
             ask_now: Notify::new(),
             known: watch::Sender::new(None),
+            failed: RwLock::default(),
         };
         guard.read_interfaces();
         guard
@@ -563,6 +566,17 @@ impl EgressGuard {
         self.known.subscribe()
     }
 
+    /// All addresses that this home has been seen under, and the one set by hand, while
+    /// [`EgressGuard::known`] knows one; otherwise why not. A virtual machine gets its
+    /// rules when it starts.
+    pub fn own_addresses(&self) -> Result<Vec<Ipv4Addr>, String> {
+        if self.known.borrow().is_none() {
+            let failed = self.failed.read().unwrap_or_else(PoisonError::into_inner);
+            return Err(failed.clone().unwrap_or_else(|| "it has not answered".into()));
+        }
+        Ok(self.with_home(|home| home.outside.iter().chain(&self.by_hand).copied().collect()))
+    }
+
     /// The interface that customers' traffic leaves by, if that is known.
     pub fn leaves_by(&self) -> Option<String> {
         let way = self.with_home(|home| home.answered)?.way;
@@ -689,6 +703,8 @@ impl EgressGuard {
         if let Err(reason) = &answer {
             tracing::debug!(reason, "asking for this home's address failed");
         }
+        let failed = answer.as_ref().err().cloned();
+        *self.failed.write().unwrap_or_else(PoisonError::into_inner) = failed;
         let now = self.address();
         self.known.send_if_modified(|known| {
             let changed = *known != now;
@@ -1693,6 +1709,7 @@ mod tests {
             let told = log();
             assert_eq!(told.len(), 1, "{told:?}");
             assert!(told[0].contains(reason), "{told:?}");
+            assert!(guard.own_addresses().unwrap_err().contains(reason));
             tokio::time::sleep(Duration::from_secs(600)).await;
             assert_eq!(log().len(), 1, "told once");
         }
