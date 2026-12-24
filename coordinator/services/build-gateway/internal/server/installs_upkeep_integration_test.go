@@ -341,7 +341,7 @@ func TestInstalls_WithdrawTheFile(t *testing.T) {
 
 	// The build has no results any more, and what was made of one of them is still here.
 	p.wants("one more", 201, "", "POST", linksOf(other), "key-of-ada", "")
-	p.exec(`UPDATE build_gateway_builds SET record = record - 'artifacts'`)
+	p.exec(`UPDATE build_gateway_builds SET job = job - 'artifacts'`)
 	p.wants("a slip", 400, "unknown_result", "DELETE", linksOf(other)+"?file=Other.ipa", "key-of-ada", "")
 	for range 2 {
 		p.wants("without the results", 204, "", "DELETE", linksOf(other)+"?file=Demo.xcarchive.zip", "key-of-ada", "")
