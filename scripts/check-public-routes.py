@@ -7,7 +7,8 @@ Every method that callers outside the cluster need must reach its service, and
 nothing else of a service may be reachable. The table is the other half of
 docs/operator/public-api.md: whoever publishes a new method adds it in both
 places. Every rule that leads to a coordinator service, on whatever host, must have
-the middleware `from-outside`, and that must be there and set exactly OUTSIDE. Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
+the middleware `from-outside`, and that must be there and set exactly OUTSIDE; an
+HTTPRoute has a filter for it. Which paths an HTTPRoute publishes is not checked. Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. Needs PyYAML. It also takes what a cluster really has:
 
     kubectl -n iogrid get ingressroute,middleware -o yaml > /dev/shm/live.yaml
@@ -28,7 +29,7 @@ OUTSIDE = {
     "X-Iogrid-From-Outside": "1",
 }
 # They build their own requests to the services and pass on no header of a client.
-SITES = {"web", "admin", "releases"}
+SITES = {"web", "admin", "releases", "docs-site"}
 
 PUBLISHED = {
     (API, "providers-svc"): [
@@ -116,6 +117,16 @@ def other_tokens(node):
         yield from other_tokens(child)
 
 
+def marks(rule):
+    """Does this rule of an HTTPRoute do what the middleware from-outside does?"""
+    for f in rule.get("filters", ()):
+        h = f.get("requestHeaderModifier") or {}
+        done = {**dict.fromkeys(h.get("remove", ()), ""), **{s["name"]: s["value"] for s in h.get("set", ())}}
+        if done == OUTSIDE:
+            return True
+    return False
+
+
 def main(files):
     rules, bad, outside = [], 0, None
     for f in files:
@@ -133,8 +144,10 @@ def main(files):
                                 bad += 1
                                 print(f"{obj['metadata']['name']}: {r['match']} has no middleware from-outside")
                     if obj.get("kind") == "HTTPRoute":
-                        bad += 1
-                        print(f"HTTPRoute {obj['metadata']['name']}: this check reads only IngressRoutes")
+                        for r in obj["spec"]["rules"]:
+                            if {b["name"] for b in r.get("backendRefs", ())} - SITES and not marks(r):
+                                bad += 1
+                                print(f"HTTPRoute {obj['metadata']['name']}: a rule without the headers of from-outside")
                     if obj.get("kind") == "Middleware" and obj["metadata"]["name"] == "from-outside":
                         outside = obj["spec"].get("headers", {}).get("customRequestHeaders")
     if outside != OUTSIDE:

@@ -143,7 +143,7 @@ jobs:
           wc -l /tmp/prod.yaml
 
       - name: Public routes
-        run: python3 scripts/check-public-routes.py /tmp/prod.yaml
+        run: python3 scripts/check-public-routes.py /tmp/prod.yaml infra/k8s/gateways/httproute-*.yaml
 
       - name: kubeval dev
         run: |
