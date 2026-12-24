@@ -48,13 +48,15 @@ export function isPlainAddress(address: string): boolean {
 }
 
 /**
- * Whether the address of a sign-in is proven. A link by e-mail proves it;
- * everybody else has to say so, or somebody could take over the account of the
- * person whose address they typed in there.
+ * Whether the address of a sign-in is proven, or the page that says why not. A
+ * link by e-mail proves it; everybody else (Google, the organization's issuer)
+ * has to say so, or somebody could take over the account of the person whose
+ * address they typed in there.
  */
-export function addressIsProven({ account, profile }: SignIn): boolean {
+export function addressIsProven({ account, profile }: SignIn): boolean | string {
   if (account?.provider === "nodemailer") return true;
-  return profile?.email_verified === true && isPlainAddress(profile.email ?? "");
+  if (profile?.email_verified === true && isPlainAddress(profile.email ?? "")) return true;
+  return account?.provider === "organization" && "/account?error=AddressNotProven";
 }
 
 /**

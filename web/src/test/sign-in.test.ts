@@ -8,6 +8,7 @@ import { addressIsProven, provenPerson } from "@/lib/google-oauth";
 import { apiUrl, proxyEndpoint, siteUrl } from "@/lib/hosts";
 import { SignInRefused, signInAtIdentity } from "@/lib/identity";
 import { mailServer } from "@/lib/mail-server";
+import { organizationButton, organizationProviders } from "@/lib/organization";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 
 afterEach(() => {
@@ -103,6 +104,7 @@ describe("addressIsProven", () => {
 
   it.each([
     ["google", false],
+    ["organization", "/account?error=AddressNotProven"],
     ["one that somebody adds later", false],
   ])("needs the word of the provider: %s", (provider, no) => {
     const says = (profile?: object) => addressIsProven({ account: { provider }, profile });
@@ -120,13 +122,17 @@ describe("addressIsProven", () => {
   it("is always so for a link by email", () => {
     expect(addressIsProven({ account: { provider: "nodemailer" } })).toBe(true);
   });
+
+  it("has a message for the person", () => {
+    expect(signInMessage("AddressNotProven")).toContain("has not given us a verified email address");
+  });
 });
 
 describe("provenPerson", () => {
   it("is who the provider says now, not who the website's table has", () => {
     const user = { email: "a@example.org", name: "Who had it before", image: "https://old.example" };
     const nobody = { email: "", name: null, picture: null };
-    for (const provider of ["google"]) {
+    for (const provider of ["google", "organization"]) {
       const says = (profile?: object) => provenPerson({ account: { provider }, profile, user });
       expect(says({ email: "A@Example.org", name: "A Person", picture: "https://new.example", sub: "1" })).toEqual({
         email: "a@example.org",
@@ -191,6 +197,27 @@ describe("the log of NextAuth", () => {
     for (const secret of [...Object.values(claims).slice(1), ...Object.values(body)]) {
       expect(line).not.toContain(secret);
     }
+  });
+});
+
+describe("the organization's issuer", () => {
+  it("is not there without a setting", () => {
+    vi.stubEnv("IOGRID_OIDC_ISSUER", "");
+    expect(organizationProviders()).toEqual([]);
+    expect(organizationButton()).toBeUndefined();
+  });
+
+  it("is a way to sign in when there is one", () => {
+    vi.stubEnv("IOGRID_OIDC_ISSUER", "https://sign-in.example.org/realms/grid");
+    expect(organizationProviders()).toMatchObject([
+      {
+        id: "organization",
+        name: "Sign in with your organization",
+        checks: ["pkce", "state", "nonce"],
+      },
+    ]);
+    vi.stubEnv("IOGRID_OIDC_NAME", "Sign in with Example");
+    expect(organizationButton()).toBe("Sign in with Example");
   });
 });
 

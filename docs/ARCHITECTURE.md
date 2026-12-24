@@ -271,7 +271,7 @@ The user-facing web management plane serves provider, customer, account, and con
 
 iogrid **staff/admin tooling** (abuse review, customer KYC, financial ops) lives in a **separate, independent admin app** served from `admin.iogrid.org` — its own codebase, Deployment, CI, and auth session. The admin app never renders provider/customer surfaces, and the user app never renders admin surfaces; the same human needs two distinct sessions.
 
-Sign-in is email **magic-link** (working) plus **Google OAuth** (the button is hidden until a real OAuth client is configured). The user lands on a context-appropriate dashboard based on their primary role. Role-switching is available in nav (a provider who is also a customer can toggle).
+Sign-in is email **magic-link** (working) plus **Google OAuth** (the button is hidden until a real OAuth client is configured), plus the installation's own **OpenID Connect issuer** where one is set ([`RUNBOOKS.md` §5](./RUNBOOKS.md#sign-in-at-the-organizations-own-issuer)). The user lands on a context-appropriate dashboard based on their primary role. Role-switching is available in nav (a provider who is also a customer can toggle).
 
 > **Note on `app.iogrid.org`:** the `app.` subdomain was **dropped** (EPIC #422). It now 301-redirects to the apex; the product app serves `iogrid.org` directly. Do not treat `app.iogrid.org` as a live surface.
 

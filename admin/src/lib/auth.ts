@@ -8,6 +8,7 @@ import { accounts, sessions, users, verificationTokens } from "@/db/schema";
 import { findByAddress } from "@/lib/find-by-address";
 import { addressIsProven } from "@/lib/google-oauth";
 import { mailServer } from "@/lib/mail-server";
+import { organizationProviders } from "@/lib/organization";
 
 /**
  * iogrid admin identity — NextAuth.js v5 (node-only configuration).
@@ -35,6 +36,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     : undefined,
   providers: [
     ...authConfig.providers,
+    ...organizationProviders(),
     Nodemailer({ server: mailServer(), from: process.env.EMAIL_FROM }),
   ],
   callbacks: {

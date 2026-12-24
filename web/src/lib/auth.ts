@@ -9,6 +9,7 @@ import { signInAdapter } from "@/lib/auth-adapter";
 import { addressIsProven, provenPerson } from "@/lib/google-oauth";
 import { signInAtIdentity } from "@/lib/identity";
 import { mailServer } from "@/lib/mail-server";
+import { organizationProviders } from "@/lib/organization";
 
 /**
  * iogrid identity — NextAuth.js v5 (node-only configuration).
@@ -41,6 +42,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       // only lets in an address that Google has verified.
       allowDangerousEmailAccountLinking: true,
     }),
+    ...organizationProviders(),
     Nodemailer({
       server: mailServer(),
       from: process.env.EMAIL_FROM,
@@ -56,6 +58,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       const person = provenPerson({ account, profile, user });
       const uid = await signInAtIdentity({
         ...person,
+        // An address that the organization's issuer has verified is as good as
+        // one proven by a link: the same user, whichever way is used.
         kind: google ? "google" : "magic_link",
         subject: google ? account.providerAccountId : undefined,
         webId: user.id,

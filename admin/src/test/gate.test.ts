@@ -49,6 +49,7 @@ describe("the address that the list is asked about", () => {
   const user = { id: "1", email: "first@example.org", name: "First" };
 
   it.each([
+    ["organization", "Third@example.org", "third@example.org", null],
     ["google", "Third@example.org", "third@example.org", null],
     ["nodemailer", undefined, "first@example.org", "First"],
   ])("is the one that this sign-in has proven: %s", async (provider, email, want, name) => {
