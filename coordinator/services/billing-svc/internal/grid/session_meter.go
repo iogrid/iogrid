@@ -39,8 +39,8 @@ const ProviderSharePct = 85
 // drift at the GB boundary.
 const IogridSharePct = 100 - ProviderSharePct
 
-// MinSettlementAtomic is the smallest provider share that counts as queued for a
-// payout in the metrics: 0.001 GRID.
+// MinSettlementAtomic is the smallest provider share that the metrics count:
+// 0.001 GRID.
 const MinSettlementAtomic = 1_000_000
 
 // Settlement is one row of grid_settlement. Mirrors the Postgres schema in

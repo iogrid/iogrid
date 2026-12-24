@@ -56,9 +56,8 @@ type AuthClient interface {
 	// (issue #322). Identity-svc validates ownership in the WHERE
 	// clause of the UPDATE; the BFF only forwards.
 	RevokeSession(ctx context.Context, req *identityv1.RevokeSessionRequest) (*identityv1.RevokeSessionResponse, error)
-	// SIWS wallet binding (issue #326). The /account/wallets surface
-	// backs the $GRID payout promise — every provider must bind a
-	// Solana wallet before billing-svc can route a $GRID payout.
+	// SIWS wallet binding (issue #326), behind /account/wallets: the Solana
+	// wallet a provider's share of $GRID is recorded for.
 	StartSiwsBinding(ctx context.Context, req *identityv1.StartSiwsBindingRequest) (*identityv1.StartSiwsBindingResponse, error)
 	CompleteSiwsBinding(ctx context.Context, req *identityv1.CompleteSiwsBindingRequest) (*identityv1.CompleteSiwsBindingResponse, error)
 	ListBoundWallets(ctx context.Context, req *identityv1.ListBoundWalletsRequest) (*identityv1.ListBoundWalletsResponse, error)

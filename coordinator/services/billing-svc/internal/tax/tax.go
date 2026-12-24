@@ -2,8 +2,7 @@
 //
 // US providers earning >$600/year in cash payouts receive a 1099-NEC.
 // US providers earning $GRID receive a 1099-equivalent PDF stating the
-// USD fair-value at receipt (computed from the SolanaPayout rows that
-// recorded the swap-time USD value).
+// USD fair-value at receipt.
 //
 // PDF generation uses github.com/jung-kurt/gofpdf. The PDF is a simple
 // rendering — final IRS-compliant forms are produced by the partner
@@ -120,7 +119,7 @@ func (g *Generator) Generate1099NEC(userID uuid.UUID, period Period, cashCents i
 }
 
 // GenerateGRID1099Equivalent renders a 1099-equivalent PDF for $GRID earnings.
-// The USD column uses fair-value at receipt (the SolanaPayout's USDValueCents).
+// The USD column is tokenCents, the fair-value at receipt.
 func (g *Generator) GenerateGRID1099Equivalent(userID uuid.UUID, period Period, tokenCents int64) ([]byte, error) {
 	pdf := gofpdf.New("P", "mm", "A4", "")
 	pdf.SetTitle("$GRID 1099 Equivalent — iogrid Provider Earnings", false)

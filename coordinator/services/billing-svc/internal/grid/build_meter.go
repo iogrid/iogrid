@@ -1,6 +1,6 @@
 // build_meter.go implements the $GRID earnings meter for iOS-BUILD
 // workloads — the provider-earnings half of G2/G3 (iOS builds through
-// iogrid, paid in devnet $GRID).
+// iogrid, recorded in devnet $GRID).
 //
 // Mirrors session_meter.go (the VPN-bandwidth meter) but keyed on a
 // (build_id, attempt_id) pair instead of a session_id. The economics are

@@ -98,8 +98,8 @@ var onlyBuildGateway = connect.UnaryInterceptorFunc(func(next connect.UnaryFunc)
 // ownFrames is an interceptor for the Dispatch stream. A daemon names the
 // provider, the workload and the attempt in every frame it sends; this holds
 // each of them against the provider the stream was opened with, because a
-// "succeeded" for a build leads to a payout. It does nothing for a stream that
-// did not come through MountGuarded.
+// "succeeded" for a build is recorded as the provider's share. It does nothing
+// for a stream that did not come through MountGuarded.
 type ownFrames struct {
 	store store.Store
 	log   *slog.Logger

@@ -18,9 +18,9 @@ import (
 // EscrowDeps wires the payment service + a session-end callback into
 // the escrow handler set. The callback is fired by /heartbeat when the
 // escrow exhausts AND by /terminate when the session ends — billing-svc
-// then computes refund + provider/iogrid shares (#597) and queues the
-// on-chain settlement (#598). When nil, the session ends without a
-// settlement (dev-mode + tests with no billing-svc wired).
+// then computes refund + provider/iogrid shares (#597) and records them.
+// When nil, the session ends without a record (dev-mode + tests with no
+// billing-svc wired).
 type EscrowDeps struct {
 	Svc          *payment.Service
 	SessionEnded SessionEndedCallback

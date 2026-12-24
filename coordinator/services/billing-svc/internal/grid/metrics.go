@@ -21,7 +21,7 @@ func NewPromMetrics() *PromMetrics {
 		}),
 		providerPayoutTotal: promauto.NewCounter(prometheus.CounterOpts{
 			Name: "grid_provider_payout_total_atomic",
-			Help: "Total $GRID queued for provider payouts (85% of consumed).",
+			Help: "Total $GRID recorded as the providers' share (85% of consumed). Nothing is paid out.",
 		}),
 		iogridCommission: promauto.NewCounter(prometheus.CounterOpts{
 			Name: "grid_iogrid_commission_total_atomic",
