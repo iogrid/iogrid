@@ -462,7 +462,10 @@ func TestBuild_NotAllowed(t *testing.T) {
 		{507, "store_full", exitService}, {413, "too_much_stored", exitUsage}} {
 		var n atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			n.Add(1)
+			if n.Add(1) > 1 { // it tries again: wrong, and it would do so for long
+				w.WriteHeader(400)
+				return
+			}
 			w.WriteHeader(c.status)
 			fmt.Fprintf(w, `{"error":%q,"message":"because"}`, c.code)
 		}))
