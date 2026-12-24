@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
  *
  * Step 1: Resource caps (bandwidth + CPU).
  * Step 2: Categories the provider accepts.
- * Step 3: Payout method.
+ * Step 3: what happens with the earnings.
  *
  * On mount, calls /api/v1/onboard/start to link the pairing token to
  * the authenticated user. On submit, calls /api/v1/onboard/complete
@@ -37,7 +37,7 @@ type Defaults = {
   idle_only: boolean;
   calendar: string;
   categories: string[];
-  payout_tier: "defer" | "stripe_connect" | "iogrid_credit";
+  payout_tier: "defer";
 };
 
 const INITIAL: Defaults = {
@@ -190,7 +190,7 @@ export function OnboardingWizard({ token }: { token: string }) {
 }
 
 function ProgressBar({ step }: { step: WizardStep }) {
-  const labels = ["Resources", "Categories", "Payout"];
+  const labels = ["Resources", "Categories", "Earnings"];
   return (
     <ol className="grid grid-cols-3 gap-2 text-xs">
       {labels.map((label, i) => {
@@ -385,56 +385,12 @@ function StepPayout({
   return (
     <fieldset className="space-y-4 rounded-lg border border-border p-6">
       <legend className="px-2 text-sm font-medium text-foreground">
-        Step 3 of 3 — How would you like to be paid?
+        Step 3 of 3 — Your earnings
       </legend>
-      <p className="text-sm text-muted-foreground dark:text-muted-foreground">
-        Pick now or pick later from your dashboard.
+      <p className="text-sm text-muted-foreground">
+        Your share of every job is recorded on your account and shown on your
+        dashboard. Paying out is not open yet.
       </p>
-      <div className="space-y-2">
-        {(
-          [
-            {
-              id: "defer",
-              label: "Decide later",
-              hint: "Earnings accumulate on your account; pick a payout method any time.",
-            },
-            {
-              id: "stripe_connect",
-              label: "Direct deposit (Stripe Connect)",
-              hint: "Bank account or debit card; ~3 day delay; minimum $25.",
-            },
-            {
-              id: "iogrid_credit",
-              label: "iogrid credit",
-              hint: "Use earnings to pay for iogrid services (proxies, builds). 5% bonus.",
-            },
-          ] as const
-        ).map((opt) => (
-          <label
-            key={opt.id}
-            className={`flex cursor-pointer items-start gap-3 rounded-md border px-3 py-3 ${
-              defaults.payout_tier === opt.id
-                ? "border-foreground bg-muted"
-                : "border-border hover:bg-muted"
-            }`}
-          >
-            <input
-              type="radio"
-              name="payout_tier"
-              value={opt.id}
-              checked={defaults.payout_tier === opt.id}
-              onChange={() =>
-                setDefaults((d) => ({ ...d, payout_tier: opt.id }))
-              }
-              className="mt-1 h-4 w-4"
-            />
-            <span>
-              <span className="block text-sm font-medium">{opt.label}</span>
-              <span className="block text-xs text-muted-foreground">{opt.hint}</span>
-            </span>
-          </label>
-        ))}
-      </div>
 
       {!linked && (
         <p className="text-xs text-warning">

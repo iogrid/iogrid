@@ -87,13 +87,8 @@ from iogrid import AsyncIogridClient
 
 async def main():
     async with AsyncIogridClient(api_key=os.environ["IOGRID_API_KEY"]) as client:
-        job = await client.workloads.create(
-            type="docker",
-            image="ghcr.io/myorg/etl:v1.4.2",
-            command=["python", "-m", "etl"],
-        )
-        result = await client.workloads.wait(job.id)
-        print(f"exited with code {result.exit_code}")
+        session = await client.proxy.sessions.create(geo={"country": "DE"})
+        print(f"proxy.iogrid.org:443 user={session.username} pass={session.password}")
 
 asyncio.run(main())
 ```

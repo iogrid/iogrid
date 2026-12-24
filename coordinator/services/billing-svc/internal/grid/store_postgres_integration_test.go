@@ -430,16 +430,10 @@ func newBuildSettlement(consumed, escrowed uint64) *BuildSettlement {
 	}
 }
 
-// TestSumProviderEarnings_FoldsSettledOnChainGrid is the #758 regression:
-// before the fix, SumProviderEarnings summed only usage_event.cost_cents, so
-// a provider whose entire earnings were real on-chain build settlements (the
-// prod reality — Hatice's Mac earned 4.675 $GRID across 4 settled builds while
-// usage_event.cost_cents summed to ~0) saw "0 $GRID" on the dashboard. This
-// test inserts settled build-settlement rows for a provider with ZERO
-// usage_event rows and asserts the on-chain provider_share surfaces as
-// non-zero TotalEarned (in micros), with the settled-build count + the
-// SettledGrid micros populated and currency flipped to GRID.
-func TestSumProviderEarnings_FoldsSettledOnChainGrid(t *testing.T) {
+// TestSumProviderEarnings_CountsPaidShares: shares that were paid in test tokens,
+// for a provider without any usage_event row, are earned and no longer pending.
+// See #758.
+func TestSumProviderEarnings_CountsPaidShares(t *testing.T) {
 	pool, gridStore, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -456,7 +450,6 @@ func TestSumProviderEarnings_FoldsSettledOnChainGrid(t *testing.T) {
 			t.Fatalf("InsertBuildSettlement: %v", err)
 		}
 	}
-	// Mark both settled (stamps settled_at) — only settled rows count.
 	settledWith(t, pool, "grid_build_settlement", "TestTxSigBase58XXXXXXXXXXXXXXXXXXXXXXXXXXXXX", b1.ID, b2.ID)
 
 	// A DIFFERENT provider's settled build must NOT leak into our totals.
@@ -482,8 +475,8 @@ func TestSumProviderEarnings_FoldsSettledOnChainGrid(t *testing.T) {
 	if tot.LifetimeMicros != wantMicros {
 		t.Errorf("LifetimeMicros = %d, want %d (no usage_event rows, so == settled)", tot.LifetimeMicros, wantMicros)
 	}
-	if tot.PendingPayoutMicros != wantMicros {
-		t.Errorf("PendingPayoutMicros = %d, want %d", tot.PendingPayoutMicros, wantMicros)
+	if tot.PendingPayoutMicros != 0 {
+		t.Errorf("PendingPayoutMicros = %d, want 0 (all paid)", tot.PendingPayoutMicros)
 	}
 	if tot.Last30DMicros != wantMicros {
 		t.Errorf("Last30DMicros = %d, want %d (settled now)", tot.Last30DMicros, wantMicros)
@@ -499,35 +492,41 @@ func TestSumProviderEarnings_FoldsSettledOnChainGrid(t *testing.T) {
 	}
 }
 
-// TestSumProviderEarnings_OnlyCountsSettled asserts an UNSETTLED build
-// settlement (settled_at IS NULL — queued but not yet on-chain) does NOT
-// inflate the headline. The dashboard figure must be "confirmed on-chain",
-// not "pending". See #758.
-func TestSumProviderEarnings_OnlyCountsSettled(t *testing.T) {
+// TestSumProviderEarnings_CountsRecordedShares: nothing is paid any more, so a
+// new share is earned and pending, and none of it counts as paid.
+func TestSumProviderEarnings_CountsRecordedShares(t *testing.T) {
 	pool, gridStore, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	ctx := context.Background()
 
 	providerID := uuid.New()
-	b := newBuildSettlement(2_000_000_000, 2_000_000_000)
+	b := newBuildSettlement(2_000_000_000, 2_000_000_000) // share 1_700_000_000
 	b.ProviderID = providerID
 	if err := gridStore.InsertBuildSettlement(ctx, b); err != nil {
 		t.Fatalf("InsertBuildSettlement: %v", err)
 	}
-	// Deliberately NOT marked settled.
+	s := newSettlement(1_000_000_000, 1_000_000_000) // share 850_000_000
+	s.ProviderID = providerID
+	if err := gridStore.InsertSettlement(ctx, s); err != nil {
+		t.Fatalf("InsertSettlement: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE grid_settlement SET created_at = now() - interval '10 days' WHERE id = $1`, s.ID); err != nil {
+		t.Fatalf("ten days ago: %v", err)
+	}
 
-	bs := billingstore.New(pool)
-	tot, err := bs.SumProviderEarnings(ctx, providerID, time.Now().UTC())
+	got, err := billingstore.New(pool).SumProviderEarnings(ctx, providerID, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("SumProviderEarnings: %v", err)
 	}
-	if tot.SettledGridMicros != 0 {
-		t.Errorf("SettledGridMicros = %d, want 0 (row not settled)", tot.SettledGridMicros)
+	want := billingstore.EarningsTotals{
+		LifetimeMicros:      2_550_000,
+		Last30DMicros:       2_550_000,
+		Last7DMicros:        1_700_000,
+		PendingPayoutMicros: 2_550_000,
+		LifetimeWorkloads:   1,
+		Currency:            "GRID",
 	}
-	if tot.SettledBuilds != 0 {
-		t.Errorf("SettledBuilds = %d, want 0 (row not settled)", tot.SettledBuilds)
-	}
-	if tot.LifetimeMicros != 0 {
-		t.Errorf("LifetimeMicros = %d, want 0", tot.LifetimeMicros)
+	if got != want {
+		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
 }

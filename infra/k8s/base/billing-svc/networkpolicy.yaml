@@ -1,6 +1,8 @@
 # Who may call billing-svc. Most of its routes check no caller themselves, so
 # only the services that call it get in; scripts/check-public-routes.py has the
-# same list. Ingress only: what the pod reaches is not limited here.
+# same list. Ingress only: what the pod reaches is not limited here. Its /metrics are
+# on the same port, so a collector is shut out too: to let one in, add it here. It can
+# then call the API as well.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -32,10 +34,3 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
-    # The metrics port, from the whole cluster. Nothing listens there yet:
-    # billing-svc serves /metrics on 8080, like the other services.
-    - from:
-        - namespaceSelector: {}
-      ports:
-        - protocol: TCP
-          port: 9090

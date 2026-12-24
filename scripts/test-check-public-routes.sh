@@ -44,7 +44,8 @@ expect() { # <pass|fail> <name> <text the output must contain> <manifest>...
   fi
 }
 
-billing="$(deployment billing-svc billing-svc)"
+its_callers="$(for s in gateway-bff build-gateway proxy-gateway vpn-svc; do deployment "$s" "$s"; done)"
+billing="$(deployment billing-svc billing-svc)"$'\n'"$its_callers"
 pods='{matchLabels: {app.kubernetes.io/name: billing-svc}}'
 four="$(peers gateway-bff build-gateway proxy-gateway vpn-svc)"
 api='ports: [{protocol: TCP, port: 8080}]'
@@ -54,12 +55,12 @@ must='must let in build-gateway, gateway-bff, proxy-gateway, vpn-svc'
 
 expect pass "the four callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
 expect pass "the same in the chart, for all ports" ", 0 wrong" \
-  "$(deployment iogrid-billing-svc billing-svc)"$'\n'"$(policy "$pods" "{from: [$four]}")"
+  "$(deployment iogrid-billing-svc billing-svc)"$'\n'"$its_callers"$'\n'"$(policy "$pods" "{from: [$four]}")"
 expect pass "a policy that says nothing about who comes in" ", 0 wrong" \
   "$billing"$'\n'"$good"$'\n'"$(policy '{}' '' Egress)"
 expect pass "a policy for other pods" ", 0 wrong" "$billing"$'\n'"$good"$'\n'"$(policy \
   '{matchExpressions: [{key: app.kubernetes.io/name, operator: NotIn, values: [billing-svc]}]}' '{}')"
-expect pass "no billing-svc" ", 0 wrong" "$(deployment web web)"
+expect fail "no billing-svc" "has workloads and no billing-svc" "$(deployment web web)"
 
 expect fail "no policy" "billing-svc lets in everybody, $must" "$billing"
 expect fail "no policy in the chart" "iogrid-billing-svc lets in everybody" \
@@ -72,7 +73,7 @@ expect fail "a policy for what goes out only" "lets in everybody" \
 expect fail "a caller too few" "lets in build-gateway, gateway-bff, proxy-gateway, $must" \
   "$billing"$'\n'"$(policy "$pods" "{from: [$(peers gateway-bff build-gateway proxy-gateway)], $api}")"
 expect fail "web in place of vpn-svc" "lets in build-gateway, gateway-bff, proxy-gateway, web, $must" \
-  "$billing"$'\n'"$(policy "$pods" "{from: [$(peers gateway-bff build-gateway proxy-gateway web)], $api}")"
+  "$billing"$'\n'"$(deployment web web)"$'\n'"$(policy "$pods" "{from: [$(peers gateway-bff build-gateway proxy-gateway web)], $api}")"
 expect fail "nobody" "lets in nobody" "$billing"$'\n'"$(policy "$pods" "$metrics")"
 expect fail "every pod of the namespace" "lets in {'podSelector': {}}" \
   "$billing"$'\n'"$(policy "$pods" '{from: [{podSelector: {}}]}')"
@@ -84,6 +85,17 @@ expect fail "a range of ports" "everybody" \
   "$billing"$'\n'"$good"$'\n'"$(policy "$pods" '{ports: [{port: 8000, endPort: 9000}]}')"
 expect fail "the callers in another namespace" "namespaceSelector" "$billing"$'\n'"$good"$'\n'"$(policy "$pods" \
   '{from: [{namespaceSelector: {}, podSelector: {matchLabels: {app.kubernetes.io/name: vpn-svc}}}]}')"
+
+expect fail "billing-svc as a StatefulSet without a policy" "StatefulSet billing-svc lets in everybody" \
+  "${billing/kind: Deployment/kind: StatefulSet}"
+expect fail "a caller that asks for a label no pod has" "vpn-svc (no such pod)" \
+  "$billing"$'\n'"${good/name: vpn-svc/name: vpn-svc, release: x}"
+expect fail "a caller whose pods have another name" "vpn-svc (no such pod)" \
+  "${billing/name: vpn-svc, tier/name: vpn, tier}"$'\n'"$good"
+expect fail "a CiliumNetworkPolicy for billing-svc" "CiliumNetworkPolicy c may let others into billing-svc" "$billing"$'\n'"$good"$'\n---\n'\
+"{kind: CiliumNetworkPolicy, metadata: {name: c}, spec: {endpointSelector: $pods, ingress: [{fromEntities: [all]}]}}"
+expect fail "a CiliumNetworkPolicy for all pods" "CiliumNetworkPolicy c may let others into billing-svc" "$billing"$'\n'"$good"$'\n---\n'\
+'{kind: CiliumNetworkPolicy, metadata: {name: c}, spec: {endpointSelector: {}, ingress: [{fromEntities: [all]}]}}'
 
 expect fail "the worker" "Deployment settlement-worker can pay out" \
   "$(deployment settlement-worker settlement-worker)"
@@ -105,12 +117,19 @@ none='has no middleware from-outside'
 expect pass "a redirect that leads nowhere" ", 0 wrong" "$(route 'Host(`releases.iogrid.org`)' '{name: noop@internal, kind: TraefikService}')"
 expect pass "a rule without a service" ", 0 wrong" "$(route 'Host(`old.iogrid.org`)' '')"
 expect pass "a site" ", 0 wrong" "$(route 'Host(`www.iogrid.org`)' '{name: web, port: 3000}')"
-expect pass "a rule with the middleware" ", 0 wrong" "$(route 'Host(`x.iogrid.org`)' "$bff" '{name: from-outside}')"
+expect pass "a rule with the middleware" ", 0 wrong" "$(route 'Host(`api.iogrid.org`) && Path(`/healthz`)' "$bff" '{name: from-outside}')"
+expect fail "a service as a whole on a new host" "publishes antiabuse-svc" "$(route 'Host(`x.iogrid.org`)' '{name: antiabuse-svc}' '{name: from-outside}')"
+expect fail "a path of a service that is not published" "publishes telemetry-svc" \
+  "$(route 'Host(`api.iogrid.org`) && PathPrefix(`/admin/`)' '{name: telemetry-svc}' '{name: from-outside}')"
+expect fail "a second service behind a published path" "publishes workloads-svc" \
+  "$(route 'Host(`api.iogrid.org`) && Path(`/healthz`)' "$bff, {name: workloads-svc}" '{name: from-outside}')"
 expect fail "a rule without a host" "$none" "$(route 'PathPrefix(`/api/v1/admin`)' "$bff")"
 expect fail "a service behind the host of the site" "$none" "$(route 'Host(`iogrid.org`) && PathPrefix(`/api/v1`)' "$bff")"
 expect fail "a service beside a site" "$none" "$(route 'Host(`iogrid.org`) && Path(`/x`)' "{name: web}, $bff")"
 expect fail "a TraefikService with the name of a site" "$none" "$(route 'Host(`x.iogrid.org`)' '{name: web, kind: TraefikService}')"
 expect fail "the middleware of another namespace" "$none" "$(route 'Host(`x.iogrid.org`)' "$bff" '{name: from-outside, namespace: other}')"
+elsewhere="$(route 'Host(`api.iogrid.org`) && Path(`/healthz`)' '{name: gateway-bff, namespace: iogrid}' '{name: from-outside}')"
+expect fail "a route in another namespace, with a middleware of there" "$none" "${elsewhere/extra, namespace: iogrid/extra, namespace: other}"
 
 while read -r rc text name line; do
   MIDDLEWARES="$WORK/middlewares.yaml"
@@ -132,6 +151,16 @@ expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"
 expect fail "an HTTPRoute without it" "without the headers of from-outside" "$(http_route '')"
 expect fail "an HTTPRoute whose backend undoes it" "without the headers of from-outside" \
   "$(http_route "$mark" '{requestHeaderModifier: {remove: [X-Iogrid-From-Outside]}}')"
+expect fail "an HTTPRoute that sets the mark and removes it" "without the headers of from-outside" \
+  "$(http_route "${mark/Cf-Connecting-Ip/Cf-Connecting-Ip, X-Iogrid-From-Outside}")"
+expect fail "an HTTPRoute that adds a header beside the mark" "without the headers of from-outside" \
+  "$(http_route "${mark/remove:/add: [{name: X-Iogrid-User-Id, value: x\}], remove:}")"
+expect fail "an HTTPRoute of a site that mirrors to a service" "without the headers of from-outside" \
+  '{kind: HTTPRoute, metadata: {name: extra}, spec: {rules: [{filters: [{requestMirror: {backendRef: {name: billing-svc}}}], backendRefs: [{name: web}]}]}}'
+expect fail "an HTTPRoute with filters: null" "without the headers of from-outside" \
+  '{kind: HTTPRoute, metadata: {name: extra}, spec: {rules: [{filters: null, backendRefs: [{name: gateway-bff}]}]}}'
+expect fail "a TLSRoute to the name in the chart" "TLSRoute extra leads to a service" \
+  '{kind: TLSRoute, metadata: {name: extra}, spec: {rules: [{backendRefs: [{name: iogrid-gateway-bff}]}]}}'
 expect fail "an Ingress" "Ingress extra leads to a service" \
   '{kind: Ingress, metadata: {name: extra}, spec: {rules: [{http: {paths: [{backend: {service: {name: gateway-bff}}}]}}]}}'
 expect fail "an IngressRouteTCP" "IngressRouteTCP extra leads to a service" \

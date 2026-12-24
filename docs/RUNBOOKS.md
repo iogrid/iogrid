@@ -18,19 +18,22 @@ What is still there:
 |---|---|
 | `grid_settlement`, `grid_build_settlement` in the database `billing` | A record of VPN sessions and iOS builds. Nobody pays from it. Rows with `settled_at` were paid in test tokens before the removal |
 | `grid_payout_attempt`, `grid_payout_attempt_row`, `solana_payout`, `solana_burn`, `payout_account`, `payout`, `solana_reader`, `grid_devnet_faucet_log` | What was paid before. No code reads them |
-| `infra/k8s/base/solana-validator` and the Secret `iogrid-solana-payout` | The test chain and its token ([runbook](./runbooks/2026-05-24-solana-local-validator.md)). No service may mount the Secret: `scripts/check-public-routes.py` fails when one does |
+| `infra/k8s/base/solana-validator` and the Secret `iogrid-solana-payout` | The test chain and its token ([runbook](./runbooks/2026-05-24-solana-local-validator.md)); the chain's own set-up Job makes the Secret. No service may mount it: `scripts/check-public-routes.py` fails when one does |
 | `GRID_TOKEN_MINT_ADDRESS` and `SOLANA_RPC_URL` of `vpn-svc` | The escrow check reads a customer's token balance. Off while the mint is not set |
 
 ### 1.1 Bringing the removal to a running system
 
-A merge does not do it: the image reroll changes images only, so the worker's Deployment and the mounted key stay. Do this after the reroll has brought the new image of `billing-svc`.
+A merge does not do it. The image reroll changes images only, so the worker keeps its old image with the payout program in it, and both Deployments keep the key.
+
+**1. The worker, at once.** It waits for nothing: no other service calls it.
 
 ```bash
-# 1. The worker. Its image has no such program any more.
 kubectl -n iogrid delete deployment/settlement-worker service/settlement-worker --ignore-not-found
+```
 
-# 2. billing-svc without the key, and the network policy. Read the difference
-#    first: the image must be the one that runs.
+**2. `billing-svc` without the key, and who may call it.** After the reroll has brought its new image. Read the difference first: the image must not be in it.
+
+```bash
 kubectl kustomize infra/k8s/overlays/prod | yq '
   select((.kind == "ConfigMap" and .metadata.name == "billing-svc-config")
       or (.kind == "Deployment" and .metadata.name == "billing-svc")
@@ -40,13 +43,14 @@ kubectl apply -f /dev/shm/billing.yaml
 kubectl -n iogrid rollout status deploy/billing-svc --timeout=2m
 ```
 
-What must be seen afterwards:
+**3. What must be seen afterwards.**
 
 ```bash
-# "0 wrong": no workload can pay out, only its callers get into billing-svc, no
-# public path is missing or too many. A value set by hand survives an apply; then
-# this names the Deployment.
-kubectl -n iogrid get ingressroute,deployment,networkpolicy -o yaml > /dev/shm/live.yaml
+# "0 wrong": no workload can pay out, only its callers get into billing-svc, every
+# way in from outside has the middleware from-outside (infra/k8s/traefik), no public
+# path is missing or too many. A value set by hand survives an apply; then this
+# names the Deployment.
+kubectl -n iogrid get ingressroute,ingressroutetcp,ingress,middleware,deployment,statefulset,networkpolicy -o yaml > /dev/shm/live.yaml
 python3 scripts/check-public-routes.py /dev/shm/live.yaml
 
 # The routes.
@@ -54,8 +58,15 @@ kubectl -n iogrid port-forward deploy/billing-svc 18080:8080 &
 curl -s -o /dev/null -w '%{http_code}\n' localhost:18080/v1/solana/wallet    # 404
 curl -s -o /dev/null -w '%{http_code}\n' localhost:18080/v1/grid/balance     # 503
 
-# From a service that may not call it: "closed".
-kubectl -n iogrid exec deploy/web -- node -e 'fetch("http://billing-svc:8080/healthz", {signal: AbortSignal.timeout(5000)}).then(() => console.log("OPEN"), () => console.log("closed"))'
+# From a pod that may not call it: "closed". Take one that may go anywhere itself
+# (web and admin may not, they say "closed" also when billing-svc is open), and
+# show that with a service that is open.
+kubectl -n iogrid exec iogrid-pg-1 -c postgres -- timeout 5 bash -c '</dev/tcp/gateway-bff/8080' && echo open || echo closed    # open
+kubectl -n iogrid exec iogrid-pg-1 -c postgres -- timeout 5 bash -c '</dev/tcp/billing-svc/8080' && echo open || echo closed    # closed
+
+# A caller still gets in: gateway-bff passes this on and returns the answer of
+# billing-svc: 503 "offramp disabled". 502 = it is shut out.
+curl -s -w '\n%{http_code}\n' -X POST https://api.iogrid.org/api/v1/webhooks/offramp/none
 ```
 
 A new caller of `billing-svc` must be added to `infra/k8s/base/billing-svc/networkpolicy.yaml`, or it gets no connection. The chart (`allowFrom`) and `scripts/check-public-routes.py` have the same list; CI fails when they differ.

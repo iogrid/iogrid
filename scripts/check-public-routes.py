@@ -13,10 +13,11 @@ HTTPRoute publishes is not checked; no other kind of route may lead to a service
 Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. That no workload
 names the Secret with the key of the test chain's payer: no service pays out. And
-that the NetworkPolicies in the same file let exactly its callers into billing-svc.
+that the NetworkPolicies in the same file let exactly its callers into billing-svc:
+a file with workloads must have billing-svc and its callers.
 Needs PyYAML. It also takes what a cluster really has:
 
-    kubectl -n iogrid get ingressroute,ingressroutetcp,ingress,middleware,deployment,networkpolicy -o yaml > /dev/shm/live.yaml
+    kubectl -n iogrid get ingressroute,ingressroutetcp,ingress,middleware,deployment,statefulset,networkpolicy -o yaml > /dev/shm/live.yaml
     scripts/check-public-routes.py /dev/shm/live.yaml
 """
 import re
@@ -38,6 +39,9 @@ SITES = {"web", "admin", "releases", "docs-site"}
 # The services behind the public hosts. proxy-gateway is not one: it speaks TLS and SOCKS5 itself.
 COORDINATOR = {f"{s}-svc" for s in ("antiabuse", "billing", "identity", "providers", "telemetry", "vpn", "workloads")} | {
     "gateway-bff", "build-gateway"}
+
+# They cannot carry the headers.
+OTHER_ROUTES = {"Ingress", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute", "IngressRouteTCP", "IngressRouteUDP"}
 
 PUBLISHED = {
     (API, "providers-svc"): [
@@ -134,9 +138,12 @@ def other_tokens(node):
 
 def marks(rule):
     """Does this rule of an HTTPRoute do what the middleware from-outside does?"""
-    for f in rule.get("filters", ()):
+    for f in rule.get("filters") or ():
         h = f.get("requestHeaderModifier") or {}
-        done = {**dict.fromkeys(h.get("remove", ()), ""), **{s["name"]: s["value"] for s in h.get("set", ())}}
+        if h.get("add"):
+            return False
+        # Traefik removes last.
+        done = {**{s["name"]: s["value"] for s in h.get("set", ())}, **dict.fromkeys(h.get("remove", ()), "")}
         if done == OUTSIDE:
             return True
     return False
@@ -151,8 +158,13 @@ def strings(node):
 
 
 def is_service(obj, service):
-    """Goes by the name. The chart puts its release in front: iogrid-billing-svc."""
-    return f"-{obj['metadata'].get('name')}".endswith(f"-{service}")
+    """Goes by the name."""
+    return is_name(obj["metadata"].get("name"), service)
+
+
+def is_name(name, service):
+    """The chart puts its release in front: iogrid-billing-svc."""
+    return f"-{name}".endswith(f"-{service}")
 
 
 def selects(selector, labels):
@@ -174,25 +186,29 @@ def opens_api(port):
         first in (8080, "http") or isinstance(first, int) and first <= 8080 <= port.get("endPort", first))
 
 
-def source(peer):
+def pod_labels(workload):
+    return workload["spec"]["template"]["metadata"].get("labels") or {}
+
+
+def source(peer, workloads):
     """The service a peer of a NetworkPolicy stands for, or the peer as it is written."""
     selector = peer.get("podSelector") or {}
     name = (selector.get("matchLabels") or {}).get("app.kubernetes.io/name")
     if name and set(peer) == {"podSelector"} and set(selector) == {"matchLabels"}:
-        return name
+        return name if any(selects(selector, pod_labels(w)) for w in workloads) else f"{name} (no such pod)"
     return str(peer) if peer else "everybody"
 
 
-def callers(deployment, policies):
-    """Who gets a connection to the API of a Deployment. Policies add up; without one it is everybody."""
-    labels = deployment["spec"]["template"]["metadata"]["labels"]
+def callers(workload, policies, workloads):
+    """Who gets a connection to the API of a workload. Policies add up; without one it is everybody."""
+    labels = pod_labels(workload)
     specs = [p["spec"] for p in policies
-             if p["metadata"].get("namespace") == deployment["metadata"].get("namespace")
+             if p["metadata"].get("namespace") == workload["metadata"].get("namespace")
              and "Ingress" in (p["spec"].get("policyTypes") or ["Ingress"])
              and selects(p["spec"].get("podSelector") or {}, labels)]
     if not specs:
         return {"everybody"}
-    return {source(peer) for spec in specs for rule in spec.get("ingress") or ()
+    return {source(peer, workloads) for spec in specs for rule in spec.get("ingress") or ()
             if any(map(opens_api, rule.get("ports") or [{}]))
             for peer in rule.get("from") or [{}]}
 
@@ -203,6 +219,10 @@ def main(files):
         with open(f) as fh:
             objs = [obj for doc in yaml.safe_load_all(fh) if doc for obj in doc.get("items") or [doc]]
         policies = [obj for obj in objs if obj["kind"] == "NetworkPolicy"]
+        workloads = [obj for obj in objs if obj["kind"] in ("Deployment", "StatefulSet", "DaemonSet")]
+        if workloads and not any(is_service(w, "billing-svc") for w in workloads):
+            bad += 1
+            print(f"{f} has workloads and no billing-svc: who may call it is not checked")
         for obj in objs:
             kind, name, spec = obj["kind"], obj["metadata"].get("name"), obj.get("spec") or {}
 
@@ -215,24 +235,37 @@ def main(files):
                 wrong(f"takes IOGRID_SERVICE_TOKEN from {token}")
             if PAYER_SECRET in strings(spec) or is_service(obj, PAYER):
                 wrong("can pay out")
-            if kind == "Deployment" and is_service(obj, "billing-svc"):
-                if (got := callers(obj, policies)) != BILLING_CALLERS:
+            if obj in workloads and is_service(obj, "billing-svc"):
+                if (got := callers(obj, policies, workloads)) != BILLING_CALLERS:
                     wrong(f"lets in {', '.join(sorted(got)) or 'nobody'}, "
                           f"must let in {', '.join(sorted(BILLING_CALLERS))}")
+            # They add up with the others, and this check does not read them.
+            if kind.startswith("Cilium") and kind.endswith("NetworkPolicy") and "ingress" in str(obj):
+                if any(is_name(s, "billing-svc") for s in strings(obj)) or not (
+                        spec.get("endpointSelector") or {}).get("matchLabels"):
+                    wrong("may let others into billing-svc")
             if kind == "IngressRoute":
                 for r in spec["routes"]:
                     to = [s["name"] if s.get("kind", "Service") == "Service" else f"{s['kind']} {s['name']}"
                           for s in r.get("services") or () if s["name"] != "noop@internal"]
                     rules.append((r.get("priority") or len(r["match"]), r["match"], to[0] if to else None))
                     if set(to) - SITES and ("from-outside", "iogrid") not in [
-                            (m["name"], m.get("namespace", "iogrid")) for m in r.get("middlewares") or ()]:
+                            (m["name"], m.get("namespace", obj["metadata"].get("namespace")))
+                            for m in r.get("middlewares") or ()]:
                         wrong(f"has no middleware from-outside at {r['match']}")
+                    # The mark helps only where a service looks at it, so no service is
+                    # let out as a whole: the rule must be there for a path of PUBLISHED.
+                    for svc in set(to) - SITES:
+                        if not any(svc == s and matches(r["match"], host, path)
+                                   for (host, s), paths in PUBLISHED.items() for path in paths):
+                            wrong(f"publishes {svc} at {r['match']}, where nothing of it is published")
             if kind == "HTTPRoute":
                 for r in spec["rules"]:
-                    to = r.get("backendRefs") or ()
+                    to = [*(r.get("backendRefs") or ()),
+                          *(f["requestMirror"]["backendRef"] for f in r.get("filters") or () if f.get("requestMirror"))]
                     if {b["name"] for b in to} - SITES and (not marks(r) or any(b.get("filters") for b in to)):
                         wrong("has a rule without the headers of from-outside")
-            if kind in ("Ingress", "GRPCRoute", "IngressRouteTCP") and set(strings(spec)) & COORDINATOR:
+            if kind in OTHER_ROUTES and any(is_name(s, c) for s in strings(spec) for c in COORDINATOR):
                 wrong("leads to a service past the headers of from-outside")
             if kind == "Middleware":
                 sets = (spec.get("headers") or {}).get("customRequestHeaders") or {}

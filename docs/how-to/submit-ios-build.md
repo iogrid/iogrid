@@ -34,9 +34,9 @@ downloads the artifact via a pre-signed URL.
 - **Base URL:** `https://build.iogrid.org`
 - **Auth header:** `Authorization: Bearer <api_key>` (or `X-Iogrid-Api-Key: <api_key>`)
 
-Keys for iOS builds are given out on request: write to support@iogrid.org. The
-operator adds the key to the settings of build-gateway. A key made on the website
-does not work here yet and gets `401` (#868). **Never commit your key.**
+iOS builds cannot be ordered yet. Only our own projects have a key: the operator adds
+it to the settings of build-gateway. A key made on the website does not work here
+and gets `401` (#868). **Never commit your key.**
 
 ## The API
 
