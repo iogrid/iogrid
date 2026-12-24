@@ -193,7 +193,9 @@ mod unix {
     impl Child {
         fn connect(&self) -> io::Result<UnixStream> {
             let (ours, theirs) = UnixStream::pair()?;
-            let mut child = std::process::Command::new(&self.program)
+            // It leads a session of its own there.
+            let mut child = std::process::Command::new("setsid")
+                .arg(&self.program)
                 .args(&self.args)
                 .env("IOGRID_STATE_DIR", &self.state_dir)
                 .stdin(OwnedFd::from(theirs))

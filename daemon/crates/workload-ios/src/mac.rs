@@ -92,9 +92,6 @@ impl Tools {
     pub(crate) fn tart(&self, home: &Path) -> Command {
         let mut command = Command::new(&self.tart);
         command.env("TART_HOME", home);
-        // Ctrl-C is for this program only: Tart would throw a half download away.
-        #[cfg(unix)]
-        command.process_group(0);
         // Else Tart deletes images when it needs space.
         command.env("TART_NO_AUTO_PRUNE", "1");
         if let Some(folder) = Path::new(&self.softnet).parent().filter(|f| f.is_dir()) {
@@ -104,6 +101,16 @@ impl Tools {
                 command.env("PATH", path);
             }
         }
+        command
+    }
+
+    /// The same as a child of this program. Ctrl-C is for this program only: Tart would
+    /// throw a half download away. A process that launchd has started leads a session and
+    /// can form no group, so what becomes Tart itself takes [`Self::tart`].
+    pub(crate) fn tart_child(&self, home: &Path) -> Command {
+        let mut command = self.tart(home);
+        #[cfg(unix)]
+        command.process_group(0);
         command
     }
 }

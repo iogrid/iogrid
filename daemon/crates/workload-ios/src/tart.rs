@@ -398,7 +398,7 @@ impl Images {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = self.tools.tart(&self.home);
+        let mut command = self.tools.tart_child(&self.home);
         command.args(args);
         command
     }
@@ -481,7 +481,7 @@ impl Images {
                         let _ = tokio::time::timeout(Duration::from_secs(5), run.ended()).await;
                     }
                 }
-                let mut command = self.tools.tart(home);
+                let mut command = self.tools.tart_child(home);
                 let done = mac::output(command.args(args), COMMAND_LIMIT).await;
                 tracing::debug!(vm = name, ?done, "{}", args[0]);
             }

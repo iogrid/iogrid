@@ -1153,8 +1153,9 @@ async fn launchd_starts_the_vm() {
     let launchd = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     std::thread::spawn(move || {
         for connection in launchd.incoming() {
-            let mut vm_host = Command::new(std::env::current_exe().unwrap());
-            vm_host.args(args).env("IOGRID_STATE_DIR", &state);
+            let mut vm_host = Command::new("setsid");
+            vm_host.arg(std::env::current_exe().unwrap()).args(args);
+            vm_host.env("IOGRID_STATE_DIR", &state);
             vm_host.stdin(std::os::fd::OwnedFd::from(connection.unwrap()));
             let mut vm_host = vm_host.stdout(Stdio::null()).spawn().unwrap();
             std::thread::spawn(move || vm_host.wait());

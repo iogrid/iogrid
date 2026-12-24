@@ -814,7 +814,7 @@ impl Images {
         }
         report.say(&format!("fetching {what}: {name}"));
         let begun = Instant::now();
-        let mut command = self.tools.tart(&self.incoming);
+        let mut command = self.tools.tart_child(&self.incoming);
         command.args(["pull", name]).stdin(Stdio::null());
         let mut child = spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
         let watch = Watch {

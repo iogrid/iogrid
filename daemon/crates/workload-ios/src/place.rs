@@ -82,7 +82,7 @@ impl Place {
         let marker = format!("iogrid-exit-{}", Uuid::new_v4().simple());
         let mut command = match self {
             Self::Vm { tools, home, name } => {
-                let mut c = tools.tart(home);
+                let mut c = tools.tart_child(home);
                 c.args(["exec", "-i", name, "/bin/bash", "-lc", VM_SHELL, &marker]);
                 c
             }
@@ -131,7 +131,7 @@ impl Place {
         let Self::Vm { tools, home, name } = self else {
             return true;
         };
-        let mut command = tools.tart(home);
+        let mut command = tools.tart_child(home);
         // The program that answers is in the hands of the customer.
         mac::succeeds(command.args(["exec", name, "true"]), limit).await
     }
@@ -223,7 +223,7 @@ impl Place {
     fn plain(&self, text: &str, stdin: bool) -> Command {
         match self {
             Self::Vm { tools, home, name } => {
-                let mut c = tools.tart(home);
+                let mut c = tools.tart_child(home);
                 c.arg("exec");
                 if stdin {
                     c.arg("-i");
