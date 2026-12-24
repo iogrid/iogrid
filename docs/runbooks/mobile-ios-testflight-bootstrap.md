@@ -164,13 +164,13 @@ look before you give anything.
 Then invite the tester, in App Store Connect. No script or workflow does it:
 
 ```
-https://appstoreconnect.apple.com → TestFlight → iogrid → Internal Testing
-→ "+" → Add Tester
+https://appstoreconnect.apple.com → TestFlight → iogrid → External Testing
+→ vpn-beta → "+" next to Testers
   Email: <address of the tester's Apple ID>
-  First name: <first name>
-  Last name: <last name>
-→ "Add"
 ```
+
+Somebody of the team is not invited by an address: under Internal Testing, in the
+group, you tick people who are users of the team in App Store Connect already.
 
 Tester gets the TestFlight invite email; tap the link, install the
 TestFlight app, install iogrid.

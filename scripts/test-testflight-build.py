@@ -116,7 +116,7 @@ class TestFlightBuild(unittest.TestCase):
             self.assertIn(f"no new review: {state}", out)
 
     def test_a_second_start_after_a_refused_review_sends_only_the_review(self):
-        code, out, orders = self.call("190", "vpn-beta", builds=[build("190")])
+        code, out, orders = self.call("190", "vpn-beta", builds=[build("190", outside="BETA_REJECTED")])
         self.assertEqual((code, [path for _, path, _ in orders]), (0, ["betaAppReviewSubmissions"]))
         self.assertIn("vpn-beta has build 190 already", out)
 
@@ -135,6 +135,7 @@ class TestFlightBuild(unittest.TestCase):
         code, out, orders = self.call("213", "vpn-internal", more=[group("vpn-internal", False)])
         self.assertEqual((code, orders), (1, []))
         self.assertIn("Apple has 2 groups with the name vpn-internal", out)
+        self.assertEqual(out.count("group vpn-internal: "), 2)
 
     def test_a_wrong_call_does_not_ask_apple(self):
         for args in (("213",), ("213", "nobody"), ("213", "friends of Jane Doe"), ("latest", "vpn-beta"),
@@ -174,11 +175,12 @@ class TheWorkflow(unittest.TestCase):
     def test_a_change_of_the_script_runs_these_tests(self):
         self.assertEqual(re.findall(r"^  (\w+):", self.triggers, re.M), ["workflow_dispatch", "pull_request"])
         for path in ("scripts/testflight-build.py", "scripts/test-testflight-build.py",
-                     "mobile/ios/scripts/ios_signing.py", "mobile/ios/scripts/requirements.txt",
-                     ".github/workflows/testflight-build.yml"):
+                     "mobile/ios/scripts/ios_signing.py", "mobile/ios/scripts/test_ios_signing.py",
+                     "mobile/ios/scripts/requirements.txt", ".github/workflows/testflight-build.yml"):
             self.assertIn(f"\n      - {path}\n", self.triggers)
             self.assertTrue((SCRIPTS.parent / path).is_file(), path)
-        self.assertIn("scripts/test-testflight-build.py", self.tests)
+        self.assertIn("python3 scripts/test-testflight-build.py\n", self.tests)
+        self.assertIn("cd mobile/ios/scripts && python3 -m unittest test_ios_signing\n", self.tests)
         self.assertNotIn("\n    if:", self.tests)
 
     def test_only_on_main_and_by_hand_it_gets_the_key(self):
@@ -186,6 +188,7 @@ class TheWorkflow(unittest.TestCase):
                       self.build)
         self.assertIn("\n    needs: test\n", "\n" + self.build)
         self.assertEqual(self.rights.strip(), "contents: read")
+        self.assertEqual(self.text.count("permissions:"), 1)  # no job gives itself more
         *before, last = self.build.split("\n      - ")
         self.assertNotIn("secrets", self.triggers + self.tests + "".join(before))
         self.assertEqual(len(re.findall(r"\$\{\{ secrets\.APP_STORE_CONNECT_\w+ \}\}", last)), 3)

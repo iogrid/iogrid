@@ -1,5 +1,6 @@
 # What ios_signing.py needs, each file by its hash, so that nobody can put another one in its place
-# under the same version. testflight-build.yml installs it. New versions:
+# under the same version. mobile-ios-ci.yml and testflight-build.yml install it. dependency-review.yml
+# looks for known holes when this file changes; the daily known-holes.yml does not read it. New versions:
 #   printf 'pyjwt\ncryptography\n' > in.txt
 #   pip-compile --generate-hashes --strip-extras --no-header --output-file=- in.txt    (pip-tools)
 cffi==2.1.1 \
