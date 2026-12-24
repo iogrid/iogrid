@@ -675,7 +675,7 @@ If a new subdomain is needed, edit `infra/dynadot/iogrid-org-records.json` + the
 
 ### 10.3 Independence from OpenOva DNS
 
-OpenOva runs a central PowerDNS in `openova-system` and delegates `omani.works` etc. to `ns1.openova.io`/`ns2.openova.io`. We deliberately do NOT do this for iogrid:
+OpenOva runs a central PowerDNS for its own domains. We deliberately do NOT use it for iogrid:
 
 - Per the end-state lock (commit `f49fe50` in this repo), iogrid is an independent brand. Its DNS resolution path must not transit OpenOva control.
 - Outages on the OpenOva PowerDNS pods should not blacken iogrid.

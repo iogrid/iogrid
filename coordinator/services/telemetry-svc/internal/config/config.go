@@ -27,7 +27,7 @@ type Config struct {
 
 	// ClusterID identifies the coordinator cluster (default "iogrid-prod").
 	// Stamped on every metric / log / trace via the OTel attributes
-	// processor so the mothership Grafana stack can multi-tenant by
+	// processor so the platform's Grafana stack can multi-tenant by
 	// cluster.
 	ClusterID string
 	// Region identifies the geographic region (default "eu-central-1").
@@ -40,7 +40,7 @@ type Config struct {
 	CollectorHTTPAddr string
 
 	// MimirURL is the Mimir / VictoriaMetrics remote-write endpoint
-	// (e.g. https://mimir.openova.io/api/v1/push). Empty disables
+	// (e.g. https://mimir.example.org/api/v1/push). Empty disables
 	// metric export — the collector still receives metrics so local
 	// /metrics scrape works.
 	MimirURL string
@@ -51,7 +51,7 @@ type Config struct {
 	MimirBasicAuth string
 
 	// LokiURL is the Loki push endpoint
-	// (e.g. https://loki.openova.io/loki/api/v1/push). Empty disables
+	// (e.g. https://loki.example.org/loki/api/v1/push). Empty disables
 	// log export.
 	LokiURL string
 	// LokiTenant is the X-Scope-OrgID header for Loki.
@@ -60,7 +60,7 @@ type Config struct {
 	LokiBasicAuth string
 
 	// TempoURL is the Tempo OTLP/gRPC endpoint
-	// (e.g. tempo.openova.io:4317). Empty disables trace export.
+	// (e.g. tempo.example.org:4317). Empty disables trace export.
 	TempoURL string
 	// TempoTenant is the X-Scope-OrgID header for Tempo.
 	TempoTenant string

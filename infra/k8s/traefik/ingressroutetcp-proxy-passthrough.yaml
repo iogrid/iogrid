@@ -1,6 +1,6 @@
 # proxy.iogrid.org:443 → proxy-gateway:443 (TLS passthrough).
 #
-# This is the Phase-0/Contabo materialisation of the canonical Gateway
+# This is the Phase 0 materialisation of the canonical Gateway
 # API intent declared in `infra/k8s/gateways/gateway.yaml` (listener
 # `tls-proxy`) + `infra/k8s/gateways/tlsroute-proxy.yaml`. The Gateway
 # objects describe the end-state; until Cilium Gateway replaces Traefik

@@ -116,7 +116,7 @@ func TestStreamHeartbeats_BumpsLastSeenAt(t *testing.T) {
 	// Seed a paired provider; capture the "before" timestamp.
 	p := &store.Provider{
 		OwnerUserID:  "owner-x",
-		DisplayName:  "hatice mbp",
+		DisplayName:  "studio mbp",
 		RegisteredAt: time.Now().Add(-24 * time.Hour).UTC(),
 	}
 	if err := s.CreateProvider(ctx, p); err != nil {

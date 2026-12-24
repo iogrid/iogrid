@@ -6,14 +6,14 @@
 // coordinator microservice (and the Rust daemon, via egress NetworkPolicy)
 // pushes OTLP to a single ClusterIP Service on :4317 (gRPC) / :4318 (HTTP).
 // The gateway aggregates, attributes, filters, tail-samples, and fans out
-// to the existing OpenOva mothership Grafana stack (Mimir for metrics,
+// to the existing Grafana stack of the platform (Mimir for metrics,
 // Loki for logs, Tempo for traces).
 //
 // Why a gateway, not a sidecar:
 //   - Tail-sampling needs the full trace assembled in one process.
 //   - Per-flow attribute enrichment (cluster_id / region tags) lives in
 //     ONE place — no chance of drift between services.
-//   - Single egress point to the mothership = single NetworkPolicy rule.
+//   - Single egress point to that stack = single NetworkPolicy rule.
 //
 // The config is generated from a Go text/template at boot, written to
 // the path in config.CollectorConfigPath, and watched by the otelcol

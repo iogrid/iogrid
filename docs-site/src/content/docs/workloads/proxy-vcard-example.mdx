@@ -1,8 +1,8 @@
 ---
-title: "Example: vCard LinkedIn enrichment"
-description: "Runnable Phase 0 customer demo — fetch LinkedIn profile pages from a residential IP via iogrid bandwidth proxy, parse name / title / company without a headless browser."
+title: "Example: completing a contact card"
+description: "Runnable example customer — fetch a public LinkedIn profile page from a residential IP via iogrid's bandwidth proxy, parse name / title / company without a headless browser."
 sidebar:
-  label: vCard enrichment (Phase 0 demo)
+  label: Contact card (example)
   order: 5
 ---
 
@@ -10,36 +10,26 @@ import { Aside } from '@astrojs/starlight/components';
 
 This page is the docs-site companion to the
 [`examples/phase0-vcard-customer/`](https://github.com/iogrid/iogrid/tree/main/examples/phase0-vcard-customer)
-demo, the canonical Phase 0 customer integration per
+example, for Phase 0 of
 [`docs/ROADMAP.md`](https://github.com/iogrid/iogrid/blob/main/docs/ROADMAP.md#phase-0--internal-pilot-2-weeks).
+What works today stands in the
+[tracker](https://github.com/iogrid/iogrid/blob/main/docs/ledger/TRACKER.md).
 
 ## The scenario
 
-[Dynolabs vCard](https://dynolabs.io/vcard) is OpenOva's contacts app. Its
-`/v1/enrich/email` handler used to call Apollo, which returns an empty payload
-without a paid plan — so titles, companies, and photos never reached imported
-contacts. Phase 0 makes vCard route a LinkedIn-profile-page fetch through
-iogrid's bandwidth proxy. The TLS handshake is end-to-end between the customer
-and LinkedIn; the proxy and the provider daemon see encrypted bytes only.
+An app keeps contact cards. A user adds a contact, and the app completes the
+card with name, title and company from a public LinkedIn profile page. It
+fetches that page through iogrid's bandwidth proxy. The TLS handshake is
+end-to-end between the customer and LinkedIn; the proxy and the provider daemon
+see encrypted bytes only.
 
-This validates three things at once:
+This exercises three things:
 
 1. **Routing works** end-to-end — API key → proxy-gateway → provider daemon → destination.
 2. **Anti-abuse is sound** — `social-intel` is an opt-in category. Only providers
    who consented to it receive LinkedIn traffic.
-3. **Latency is acceptable** — p95 ≈ 600 ms, ~half of Proxycurl's.
-
-## Pricing comparison
-
-| Provider | Per-call price | Per-GB equivalent |
-|---|---|---|
-| Proxycurl (LinkedIn-enrichment SaaS) | $0.49 / profile | ~$1900 / GB |
-| ScrapingBee (proxy + JS render) | $0.005 / call | ~$20 / GB |
-| Bright Data (residential proxy line) | n/a per-call | $4–8 / GB |
-| **iogrid (Phase 0)** | n/a per-call | **$0.30 / GB** |
-
-At the volumes a typical B2B sales tool pulls (hundreds of profiles a day),
-iogrid is roughly an order of magnitude cheaper than Proxycurl.
+3. **Latency is acceptable** — the target is a p95 under 600 ms. It has not
+   been measured.
 
 ## Quick start
 
@@ -49,19 +39,19 @@ cd iogrid/examples/phase0-vcard-customer
 
 # Sign up via POST /api/v1/onboard/customer first (see below)
 export IOGRID_API_KEY=ig_live_...
-export IOGRID_WORKSPACE=vcard-prod
+export IOGRID_WORKSPACE=my-workspace
 
-go run . -vanity satyanadella -timeout 10s
+go run . -vanity jane-doe -timeout 10s
 ```
 
-Output:
+Example output:
 
 ```json
 {
-  "vanity":           "satyanadella",
-  "name":             "Satya Nadella",
-  "title":            "Chairman and CEO at Microsoft",
-  "company":          "Microsoft",
+  "vanity":           "jane-doe",
+  "name":             "Jane Doe",
+  "title":            "Head of Research at Example Corp",
+  "company":          "Example Corp",
   "latency_ms":       542,
   "proxy_used":       true,
   "provider_country": "US"
@@ -78,16 +68,15 @@ curl -X POST https://api.iogrid.org/api/v1/onboard/customer \
   -H "Authorization: Bearer <user-token>" \
   -H "Content-Type: application/json" \
   -d '{
-    "handle":                "vcard-prod",
-    "display_name":          "Dynolabs vCard — Production",
-    "billing_email":         "billing@dynolabs.io",
+    "handle":                "my-workspace",
+    "display_name":          "Example Corp",
+    "billing_email":         "billing@example.org",
     "initial_api_key_label": "linkedin-enrich-cronjob"
   }'
 ```
 
 Returns `201` with `workspace_id`, `api_key.plaintext`, and
-`proxy_endpoint: "proxy.iogrid.org:443"`. See the full walkthrough in
-[`docs/PHASE0_FIRST_CUSTOMER.md`](https://github.com/iogrid/iogrid/blob/main/docs/PHASE0_FIRST_CUSTOMER.md).
+`proxy_endpoint: "proxy.iogrid.org:443"`.
 
 ## Why no headless browser?
 
@@ -113,14 +102,11 @@ iogrid does NOT enforce destination ToS.
 The [hiQ Labs v. LinkedIn](https://en.wikipedia.org/wiki/HiQ_Labs_v._LinkedIn)
 case held that scraping publicly-accessible LinkedIn data does not violate the
 CFAA, but does not immunize the scraper from breach-of-contract claims under
-LinkedIn's ToS. For Phase 0 specifically — Dynolabs vCard as the customer, the
-OpenOva founder as the operator, the use case is enriching the founder's own
-contacts on their own product, and the volume is low — this is the same risk
-profile every other LinkedIn-enrichment tool operates under.
+LinkedIn's ToS. In Phase 0 an operator enriches their own contacts in their own
+product, at a low volume: the risk of every other LinkedIn-enrichment tool.
 
 ## Where next
 
 - [Bandwidth proxy reference](../proxy/) — the canonical reference for the workload type.
-- [Phase 0 first-customer walkthrough](https://github.com/iogrid/iogrid/blob/main/docs/PHASE0_FIRST_CUSTOMER.md) — full operator guide.
 - [Demo source](https://github.com/iogrid/iogrid/tree/main/examples/phase0-vcard-customer) — runnable Go client + Dockerfile + Kustomize overlay.
 - [`docs/ROADMAP.md`](https://github.com/iogrid/iogrid/blob/main/docs/ROADMAP.md) — Phase 0 success criteria.

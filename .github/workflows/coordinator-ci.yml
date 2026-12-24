@@ -108,7 +108,7 @@ jobs:
       - name: Build dev-stub-daemon multi-arch binaries
         # Phase 0 unblock binary — see iogrid#215 (vCard smoke) and
         # iogrid#273 (Rust daemon TCP-RST). Produces a static-ish Go
-        # binary the bastion can scp + run against api.iogrid.org with
+        # binary an operator can copy + run against api.iogrid.org with
         # the paired ~/.iogrid/cert.pem.
         working-directory: coordinator/cmd/dev-stub-daemon
         run: |

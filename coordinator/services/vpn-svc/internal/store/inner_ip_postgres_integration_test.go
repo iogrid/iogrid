@@ -378,7 +378,7 @@ func TestPostgresPersistSessionPeerConfig_NotFound(t *testing.T) {
 	ctx := context.Background()
 
 	missing := uuid.New()
-	err := p.PersistSessionPeerConfig(ctx, missing, "key=", "1.2.3.4:5678")
+	err := p.PersistSessionPeerConfig(ctx, missing, "key=", "203.0.113.4:5678")
 	if err == nil {
 		t.Fatal("expected error for unknown session id, got nil")
 	}

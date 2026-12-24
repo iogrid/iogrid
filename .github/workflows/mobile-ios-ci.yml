@@ -72,8 +72,7 @@ jobs:
       # revokes a certificate.
       # ────────────────────────────────────────────────────────────────
       # The team has ONE set of Apple Distribution certificates and every
-      # sibling app (iogrid, ping, vcard, cinova, the Bank Dhofar apps, …)
-      # signs with it. Apple expires a TestFlight build the moment its
+      # app of the team signs with it. Apple expires a TestFlight build the moment its
       # signing certificate is revoked, so revoking a valid one takes down
       # every app at once (2026-06-18 incident).
       #
@@ -1087,13 +1086,22 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           BETA_GROUP_NAME: vpn-beta
 
-      - name: Invite emrahbaysal@gmail.com to vpn-beta group
+      # Who the tester is stands in secrets: this repository and its logs are
+      # public, and GitHub masks the value of a secret in the log.
+      - name: Invite the tester to vpn-beta group
         if: ${{ env.HAS_APPLE_SECRETS == 'true' }}
         env:
           ASC_KEY_ID:    ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          TESTER_EMAIL:  ${{ secrets.TESTFLIGHT_TESTER_EMAIL }}
+          TESTER_FIRST:  ${{ secrets.TESTFLIGHT_TESTER_FIRST_NAME }}
+          TESTER_LAST:   ${{ secrets.TESTFLIGHT_TESTER_LAST_NAME }}
         run: |
           set -uo pipefail
+          if [ -z "$TESTER_EMAIL" ]; then
+            echo "::notice::TESTFLIGHT_TESTER_EMAIL is not set: nobody new is invited, the testers already in the group stay"
+            exit 0
+          fi
           export KEY_FILE=$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8
           python3 - <<'PY'
           import os, time, requests, jwt, sys
@@ -1105,8 +1113,9 @@ jobs:
           H = {'Authorization': f'Bearer {tok}', 'Content-Type': 'application/json'}
           BASE = 'https://api.appstoreconnect.apple.com'
           BUNDLE = 'io.iogrid.app'
-          EMAIL = 'emrahbaysal@gmail.com'
-          FIRST = 'Emrah'; LAST = 'Baysal'
+          EMAIL = os.environ['TESTER_EMAIL']
+          FIRST = os.environ['TESTER_FIRST'] or 'Beta'
+          LAST = os.environ['TESTER_LAST'] or 'Tester'
 
           app_id = requests.get(f'{BASE}/v1/apps?filter[bundleId]={BUNDLE}',
                                 headers=H, timeout=15).json()['data'][0]['id']
@@ -1189,6 +1198,9 @@ jobs:
           ASC_KEY_ID:    ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           RUN_NUMBER:    ${{ github.run_number }}
+          CONTACT_EMAIL: ${{ secrets.TESTFLIGHT_TESTER_EMAIL }}
+          CONTACT_FIRST: ${{ secrets.TESTFLIGHT_TESTER_FIRST_NAME }}
+          CONTACT_LAST:  ${{ secrets.TESTFLIGHT_TESTER_LAST_NAME }}
         run: |
           set -uo pipefail
           export KEY_FILE=$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8
@@ -1203,7 +1215,7 @@ jobs:
           BASE = 'https://api.appstoreconnect.apple.com'
           BUNDLE = 'io.iogrid.app'
           RUN_NUMBER = os.environ['RUN_NUMBER']
-          EMAIL = 'emrahbaysal@gmail.com'
+          CONTACT = [os.environ[k] for k in ('CONTACT_EMAIL', 'CONTACT_FIRST', 'CONTACT_LAST')]
           PRIVACY_URL = 'https://iogrid.org/legal/mobile-privacy'
 
           app_id = requests.get(f'{BASE}/v1/apps?filter[bundleId]={BUNDLE}',
@@ -1262,9 +1274,9 @@ jobs:
               'type': 'betaAppReviewDetails',
               'id': rad_id,
               'attributes': {
-                  'contactEmail': EMAIL,
-                  'contactFirstName': 'Emrah',
-                  'contactLastName': 'Baysal',
+                  'contactEmail': CONTACT[0],
+                  'contactFirstName': CONTACT[1],
+                  'contactLastName': CONTACT[2],
                   'contactPhone': '+1 415 555 0100',
                   'demoAccountRequired': False,
                   'demoAccountName': '',
@@ -1272,9 +1284,14 @@ jobs:
                   'notes': 'iogrid is a community-powered VPN with residential exit IPs and a Mullvad-style anonymous account ID generated on first launch. No sign-in. Tap the big switch to test the connection state machine; pick a region or let the coordinator auto-select.',
               },
           }}
-          r = requests.patch(f'{BASE}/v1/betaAppReviewDetails/{rad_id}',
-                             headers=H, json=payload, timeout=20)
-          print(f'PATCH betaAppReviewDetails → HTTP {r.status_code}: {r.text[:300]}')
+          # Without the contact there is no PATCH at all (a partial one is a
+          # silent no-op); App Store Connect keeps the contact it has.
+          if all(CONTACT):
+              r = requests.patch(f'{BASE}/v1/betaAppReviewDetails/{rad_id}',
+                                 headers=H, json=payload, timeout=20)
+              print(f'PATCH betaAppReviewDetails → HTTP {r.status_code}')
+          else:
+              print('::notice::TESTFLIGHT_TESTER_* not set: the review contact stays as it is')
 
           # ── (c) Verify fields read back. If they don't, the most likely
           # cause is still the privacyPolicyUrl gate — log + exit 0
@@ -1286,7 +1303,6 @@ jobs:
                      if not attrs.get(k)]
           if missing:
               print(f'::warning::betaAppReviewDetails fields still null after PATCH: {missing}')
-              print(f'  current attrs: {json.dumps(attrs, indent=2)[:800]}')
               print('  most likely cause: privacyPolicyUrl not yet propagated; next run will retry')
               sys.exit(0)
           print('  ✓ betaAppReviewDetails persists all required fields')

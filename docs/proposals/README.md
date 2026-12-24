@@ -11,7 +11,7 @@ Filename convention: `<short-slug>.md`. Open with the problem statement, options
 
 ```
 proposals/<slug>.md  →  adr/NNNN-<slug>.md   (Accepted)
-                    \→  archive/<date>-<slug>.md (Rejected — keep history)
+                    \→  removed                  (Rejected — Git keeps the history)
 ```
 
 ## Index

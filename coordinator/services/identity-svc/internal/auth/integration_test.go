@@ -219,8 +219,8 @@ func TestAutoMergeFromMagicLinkToGoogle(t *testing.T) {
 	defer cleanup()
 	svc, sender := newTestService(t, pool)
 
-	// 1) Seed a magic-link user for alice@company.com.
-	_, err := svc.RequestMagicLink(context.Background(), "alice@company.com", "", "", store.IntentSignIn)
+	// 1) Seed a magic-link user for alice@work.example.
+	_, err := svc.RequestMagicLink(context.Background(), "alice@work.example", "", "", store.IntentSignIn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,14 +233,14 @@ func TestAutoMergeFromMagicLinkToGoogle(t *testing.T) {
 	originalUserID := mlBundle.User.ID
 
 	// 2) Inject a Google identity whose verified secondaries include
-	//    alice@company.com.
+	//    alice@work.example.
 	googleID := &google.Identity{
 		Subject:             "google-sub-12345",
-		Email:               "alice@gmail.com",
+		Email:               "alice@example.com",
 		EmailVerified:       true,
 		Name:                "Alice A",
 		Picture:             "https://x/p.png",
-		VerifiedSecondaries: []string{"alice@company.com"},
+		VerifiedSecondaries: []string{"alice@work.example"},
 	}
 	bundle, err := svc.signInWithGoogle(context.Background(), googleID, req)
 	if err != nil {

@@ -1,6 +1,5 @@
 # Operator runbook — pair a real provider daemon for VPN
 
-> Source: live verification 2026-06-01 by iogrid-lead.
 > Companion to `docs/runbooks/vpn/customer-onboarding.md`.
 
 End-state: a residential PC or Mac runs the `iogridd` daemon, registers
@@ -44,15 +43,15 @@ directory is the same.
 
 ---
 
-## Bastion smoke pair (Linux host on a public IP)
+## Smoke pair on a Linux host with a public address
 
 Use this when you want a paired provider running on the same Linux box
-you're testing from. The bastion provider isn't "residential" — it's
+you're testing from. Such a provider isn't "residential" — it's
 a stand-in so the data plane has a real target.
 
 ```bash
 # 1. Build the daemon (one-shot; release binary cached).
-cd /home/openova/repos/iogrid
+cd ~/iogrid   # your checkout
 cargo build --release --bin iogridd
 
 # 2. Run with --public-ip pinned to the bastion's externally-reachable

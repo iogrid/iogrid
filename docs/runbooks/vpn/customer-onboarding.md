@@ -1,6 +1,6 @@
 # Customer VPN onboarding — operator + end-user runbook
 
-> Source: live verification 2026-06-01 by iogrid-lead. Pairs with
+> Pairs with
 > `e2e/smoke/vpn-customer-connect.sh` (control plane) and
 > `.github/workflows/vpn-e2e-smoke.yml` (data plane).
 
@@ -13,6 +13,8 @@ iogrid vpn regions
 iogrid vpn connect --region us-east-1
 curl ifconfig.me      # exit IP changed
 ```
+
+This works on Linux only so far. On macOS and Windows `iogrid vpn connect` refuses: it sets no routes there yet.
 
 This runbook documents what each step actually does in production, what
 fails when each step is broken, and how operators fix it.
@@ -91,9 +93,7 @@ Confirming working candidate to Coordinator...
 **Required local capabilities:**
 
 ```bash
-sudo setcap cap_net_admin+eip "$(command -v iogrid)"   # Linux
-# macOS: no setcap; utun creation works as the invoking user
-# Windows: needs WinTun installed (bundled by the MSI)
+sudo setcap cap_net_admin+eip "$(command -v iogrid)"
 ```
 
 **Common failures**

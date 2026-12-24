@@ -57,9 +57,9 @@ function gridFromMicros(m: Money | undefined): string {
  * fetch `/api/v1/admin/providers/{id}/earnings` (gateway-bff
  * GetAdminProviderEarnings → billing-svc.GetEarningsSummary, ADMIN-
  * gated, NOT ownership-gated) so the operator SEES the real settled
- * on-chain $GRID + build count for ANY provider — the founder's own
- * account owns a different daemon than the one that ran the builds, so
- * this is the only UI path to e.g. Hatice's 11.05 $GRID / 14 builds.
+ * on-chain $GRID + build count for ANY provider — an operator's own
+ * account owns other machines than the ones that run the builds, so
+ * this is the only UI path to another provider's numbers.
  */
 export function ProviderList() {
   const [providers, setProviders] = React.useState<Provider[] | null>(null);

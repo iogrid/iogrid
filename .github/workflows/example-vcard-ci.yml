@@ -1,7 +1,6 @@
 name: example-vcard-ci
 
-# CI for the Phase 0 vCard LinkedIn-enrichment customer demo.
-# See docs/PHASE0_FIRST_CUSTOMER.md + examples/phase0-vcard-customer/README.md.
+# CI for the example customer. See examples/phase0-vcard-customer/README.md.
 #
 # - vet + test + build the Go client
 # - build the demo Docker image (no push — Phase 1 will push to ghcr.io)
@@ -59,8 +58,8 @@ jobs:
       - name: dry-run smoke
         working-directory: examples/phase0-vcard-customer
         run: |
-          /tmp/vcard-enrich -dry-run -vanity satyanadella | tee /tmp/result.json
-          grep -q '"name":"Satya Nadella"' /tmp/result.json
+          /tmp/vcard-enrich -dry-run -vanity jane-doe | tee /tmp/result.json
+          grep -q '"name":"Jane Doe"' /tmp/result.json
           grep -q '"proxy_used":false' /tmp/result.json
           grep -q '"provider_country":"FIXTURE"' /tmp/result.json
 

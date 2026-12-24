@@ -13,8 +13,7 @@
  *   (same pattern as PR #233's `/api/customer/workspaces/init`).
  *
  *   The shared service token is mounted from a sealed Secret into BOTH
- *   the `web` Deployment and `gateway-bff` Deployment. See
- *   `docs/PHASE0-UNBLOCK.md` step 4c.
+ *   the `web` Deployment and `gateway-bff` Deployment.
  *
  * Auth model:
  *   - The Next.js BFF reads the NextAuth cookie and trusts it.

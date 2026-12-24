@@ -38,7 +38,7 @@ func TestEnsureIdentifier_Integration(t *testing.T) {
 
 	// A user that exists with ZERO identifier rows — exactly the #685
 	// shape (created lazily by workspace bootstrap, never registered).
-	u := &store.User{PrimaryEmail: "bare@openova.io", DisplayName: "bare"}
+	u := &store.User{PrimaryEmail: "bare@example.org", DisplayName: "bare"}
 	if err := st.CreateUser(ctx, nil, u); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestEnsureIdentifier_Integration(t *testing.T) {
 	resp, err := h.EnsureIdentifier(callerCtx, connect.NewRequest(&identityv1.EnsureIdentifierRequest{
 		UserId:        &commonv1.UUID{Value: u.ID.String()},
 		Kind:          identityv1.IdentifierKind_IDENTIFIER_KIND_MAGIC_LINK,
-		VerifiedEmail: "Bare@OpenOva.io", // mixed case on purpose
+		VerifiedEmail: "Bare@Example.org", // mixed case on purpose
 	}))
 	if err != nil {
 		t.Fatalf("first ensure: %v", err)
@@ -60,7 +60,7 @@ func TestEnsureIdentifier_Integration(t *testing.T) {
 	if firstID == "" {
 		t.Fatalf("first ensure: empty identifier id")
 	}
-	if got := resp.Msg.GetIdentifier().GetVerifiedEmail(); got != "bare@openova.io" {
+	if got := resp.Msg.GetIdentifier().GetVerifiedEmail(); got != "bare@example.org" {
 		t.Fatalf("first ensure: email not normalised lowercase, got %q", got)
 	}
 
@@ -68,7 +68,7 @@ func TestEnsureIdentifier_Integration(t *testing.T) {
 	resp, err = h.EnsureIdentifier(callerCtx, connect.NewRequest(&identityv1.EnsureIdentifierRequest{
 		UserId:        &commonv1.UUID{Value: u.ID.String()},
 		Kind:          identityv1.IdentifierKind_IDENTIFIER_KIND_MAGIC_LINK,
-		VerifiedEmail: "BARE@openova.IO",
+		VerifiedEmail: "BARE@example.ORG",
 	}))
 	if err != nil {
 		t.Fatalf("repeat ensure: %v", err)
@@ -97,7 +97,7 @@ func TestEnsureIdentifier_Integration(t *testing.T) {
 	g1, err := h.EnsureIdentifier(callerCtx, connect.NewRequest(&identityv1.EnsureIdentifierRequest{
 		UserId:        &commonv1.UUID{Value: u.ID.String()},
 		Kind:          identityv1.IdentifierKind_IDENTIFIER_KIND_GOOGLE,
-		VerifiedEmail: "bare@openova.io",
+		VerifiedEmail: "bare@example.org",
 		Subject:       "google-sub-123",
 	}))
 	if err != nil {
@@ -109,7 +109,7 @@ func TestEnsureIdentifier_Integration(t *testing.T) {
 	g2, err := h.EnsureIdentifier(callerCtx, connect.NewRequest(&identityv1.EnsureIdentifierRequest{
 		UserId:        &commonv1.UUID{Value: u.ID.String()},
 		Kind:          identityv1.IdentifierKind_IDENTIFIER_KIND_GOOGLE,
-		VerifiedEmail: "changed-email@openova.io", // email differs; subject is the key
+		VerifiedEmail: "changed-email@example.org", // email differs; subject is the key
 		Subject:       "google-sub-123",
 	}))
 	if err != nil {
@@ -123,14 +123,14 @@ func TestEnsureIdentifier_Integration(t *testing.T) {
 	}
 
 	// 5. Cross-user remains denied with a real store too.
-	other := &store.User{PrimaryEmail: "other@openova.io", DisplayName: "other"}
+	other := &store.User{PrimaryEmail: "other@example.org", DisplayName: "other"}
 	if err := st.CreateUser(ctx, nil, other); err != nil {
 		t.Fatalf("seed other: %v", err)
 	}
 	_, err = h.EnsureIdentifier(callerCtx, connect.NewRequest(&identityv1.EnsureIdentifierRequest{
 		UserId:        &commonv1.UUID{Value: other.ID.String()},
 		Kind:          identityv1.IdentifierKind_IDENTIFIER_KIND_MAGIC_LINK,
-		VerifiedEmail: "other@openova.io",
+		VerifiedEmail: "other@example.org",
 	}))
 	if got := connect.CodeOf(err); got != connect.CodePermissionDenied {
 		t.Fatalf("cross-user: expected CodePermissionDenied, got %v", got)

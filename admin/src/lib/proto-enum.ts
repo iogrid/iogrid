@@ -101,7 +101,7 @@ export function schedulerStateShortName(
  * `iogrid.identity.v1.IdentifierKind` — mirrors
  * `proto/iogrid/identity/v1/identity.proto::IdentifierKind`.
  *
- * `EMAIL_MAGIC_LINK` is the only kind hatice has today (#371). Adding
+ * An address proven by a sign-in link has `EMAIL_MAGIC_LINK` (#371). Adding
  * a new IdentifierKind value in the .proto requires bumping this map.
  */
 export const IdentifierKindNames: Record<number, string> = {

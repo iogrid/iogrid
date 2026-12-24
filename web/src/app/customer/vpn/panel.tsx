@@ -245,7 +245,7 @@ export function VpnPanel({ siteUrl }: { siteUrl: string }) {
       <section className="rounded-md border border-border bg-card p-4">
         <h2 className="mb-3 text-lg font-semibold">Install the CLI</h2>
         <p className="mb-3 text-sm text-muted-foreground">
-          One-line installer for macOS / Linux:
+          One-line installer for Linux:
         </p>
         <div className="flex items-center gap-2">
           <code className="flex-1 break-all rounded bg-muted px-2 py-1.5 font-mono text-xs">
@@ -256,7 +256,7 @@ export function VpnPanel({ siteUrl }: { siteUrl: string }) {
           </Button>
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
-          There is no Windows version yet.
+          There is no version for macOS or Windows yet.
         </p>
       </section>
     </div>

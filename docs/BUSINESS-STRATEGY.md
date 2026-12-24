@@ -194,7 +194,6 @@ The token model puts iogrid into a sub-category of crypto-native mesh networks:
 | **iOS-build workload** | Requires Apple Silicon Macs in network. None of the proxy networks have Mac-disproportionate provider mix. |
 | **DEX-first $GRID launch** | Established networks already raised in private rounds with VCs who want exit liquidity → forced into CEX listings → SEC exposure. We launch fresh, no legacy lockup. |
 | **Anti-Hola brand positioning** | Bright Data IS Hola's lineage. They can't credibly claim transparency-first. |
-| **OpenOva ecosystem cross-sell** (deferred, not advertised) | Behind-the-scenes synergy for provider acquisition. Founders/freelancers respond to "earn free email + storage" pitch even if we publicly emphasise cash. |
 | **Mesh-VPN economics** | A "free VPN" funded by B2B revenue is the Mysterium / Hola model. Incumbents either don't have a VPN (Honeygain) or have lost trust (Hola). |
 
 ### 2.5 Strategic risks (competitive scenario)
@@ -235,7 +234,7 @@ Providers can be paid three different ways, but customers only pay one way (USD 
 
 ### 3.2 Provider payout tiers
 
-When a provider installs iogrid, they pick how they want to be paid. They can switch between tiers any time. Most providers will pick the **highest face-value tier** they're eligible for, which is typically **OpenOva premium** or **free VPN** — both of which cost us pennies but feel like real value.
+When a provider installs iogrid, they pick how they want to be paid. They can switch between tiers any time. Most providers will pick the **highest face-value tier** they're eligible for, which is typically the **free VPN**, which costs us pennies but feels like real value.
 
 #### Tier 1 — Cash (Honeygain-equivalent)
 
@@ -279,7 +278,7 @@ The native payout currency for the network. Tier 4 supersedes the deferred-crypt
 Customer rates are deliberately ~30% under market for B2B workloads — gives us a clean wedge against Bright Data and Honeygain who charge $0.50–1.50/GB. We can underprice because:
 
 1. Provider payouts are partially in non-cash currency (Tier 2/3 → 95%+ margin).
-2. Marginal infrastructure cost is low (k8s on Contabo / Hetzner, no per-customer dedicated infra).
+2. Marginal infrastructure cost is low (one Kubernetes cluster, no per-customer dedicated infra).
 3. Anti-abuse and support are amortised across all customers.
 
 ### 3.4 Per-provider unit economics
@@ -331,27 +330,24 @@ Provider-side:
 - **YouTube passive-income sponsor:** $2–3 per install (Honeygain benchmark).
 - **Reddit organic / SEO:** $0 per install but slow.
 - **Referral program (30 days free VPN per referral):** ~$0.40/install (viral coefficient ~1.4 in this market).
-- **OpenOva ecosystem cross-sell:** $0 (organic, our existing audience).
 
 Customer-side (B2B):
 
 - **Direct outbound to scraping companies:** $200–800 per signed customer.
 - **Content marketing (technical blog: "iOS CI 50% cheaper"):** SEO play, slow ramp.
-- **OpenOva ecosystem cross-sell:** $0.
 - **HackerNews launch + ProductHunt:** spike, then taper.
 
 LTV target:
 
 - B2B customer LTV (3-year retention): $3K–30K depending on segment.
-- Provider LTV: depends on payout tier (low for cash, high for OpenOva premium since they're tied to ecosystem).
+- Provider LTV: depends on payout tier (low for cash, high for the free VPN).
 
 ### 3.6 Pricing strategy summary
 
 1. **Underprice the market on customer side** — $0.30/GB vs Bright Data's $1+/GB, $0.04/Xcode-min vs GitHub's $0.08.
 2. **Pay providers in non-cash currency where possible** — Tier 2/3 give them more perceived value, give us more margin.
-3. **Lock in OpenOva ecosystem incentive** — competitors can't match this; provider stickiness is the moat.
-4. **iOS-build workload is the secret weapon** — 50% under market in an undersupplied segment; Mac providers earn 15× bandwidth-only economics.
-5. **Free consumer VPN is a feature, not a product** — it acquires providers (mesh-swap) and acquires users (free clients); B2B revenue subsidises both.
+3. **iOS-build workload is the secret weapon** — 50% under market in an undersupplied segment; Mac providers earn 15× bandwidth-only economics.
+4. **Free consumer VPN is a feature, not a product** — it acquires providers (mesh-swap) and acquires users (free clients); B2B revenue subsidises both.
 
 ---
 
@@ -369,8 +365,8 @@ Founder intent: providers benefit from token value appreciation as the network g
 > **devnet** mint exists for integration testing
 > (`BaQvWwb1wUGvWJXPEUbLEwPeeYMd4sKvp2S7obzTWorR`, **SPL Token-2022, 9
 > decimals**, freeze-authority null — see [`SOLANA-ADDRESSES.md`](./SOLANA-ADDRESSES.md)).
-> Until mainnet TGE, provider payouts in practice settle in fiat (Stripe);
-> the $GRID columns in the competitive tables above describe the intended
+> Nothing pays out today, in tokens or in money
+> ([RUNBOOKS §1](./RUNBOOKS.md#1-grid-nothing-pays-out)); the $GRID columns in the competitive tables above describe the intended
 > end state.
 
 ### 4.1 $GRID vs $CASH — token positioning
@@ -456,7 +452,7 @@ This keeps three properties intact:
 
 To prove on-chain that the pool is locked:
 
-1. Open `raydium.io/pools/<pool-id>` — pool-id published in `docs/ledger/TRACKER.md` at TGE.
+1. Open `raydium.io/pools/<pool-id>` — pool-id published in [`SOLANA-ADDRESSES.md`](./SOLANA-ADDRESSES.md) at TGE.
 2. Click "LP tokens" → "Holders". The Streamflow vesting contract should be the sole non-trivial holder.
 3. Open Streamflow at `app.streamflow.finance/contract/<stream-id>` — stream-id published alongside pool-id.
 4. Verify: recipient = iogrid Foundation Squads multisig; cliff/vest = 0/4 years from TGE; cancellable = false; transferable-by-sender = false.
