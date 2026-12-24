@@ -5,7 +5,8 @@ databases of accounts, billing and machines through the services, reads those of
 abuse check arrive in the event store. It shows that calls without the service token are refused, and calls
 with it too when they carry the mark that the public routes write. Two things it cannot show from inside:
 a sign-in by mail, and the way through the public gateway (README.md).
-The two policies let it reach what it tests; like the pod, they exist only while helm test runs.
+The two policies let it reach what it tests. They and its account belong to the release, only the pod is a test hook:
+who runs the test for an Organization may start a pod, and nothing else (RAN: other hooks are refused).
 */ -}}
 {{- if include "iogrid.bound" . }}
 {{- $me := dict "root" . "name" "function-test" }}
@@ -18,10 +19,6 @@ metadata:
   name: {{ .Release.Name }}-function-test
   namespace: {{ .Release.Namespace }}
   labels: {{- include "iogrid.labels" $me | nindent 4 }}
-  annotations:
-    helm.sh/hook: test
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
-    helm.sh/hook-weight: "-1"
 automountServiceAccountToken: false
 ---
 apiVersion: networking.k8s.io/v1
@@ -30,10 +27,6 @@ metadata:
   name: {{ .Release.Name }}-function-test
   namespace: {{ .Release.Namespace }}
   labels: {{- include "iogrid.labels" $me | nindent 4 }}
-  annotations:
-    helm.sh/hook: test
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
-    helm.sh/hook-weight: "-1"
 spec:
   podSelector:
     matchLabels: {{- include "iogrid.selector" $me | nindent 6 }}
@@ -68,10 +61,6 @@ metadata:
   name: {{ .Release.Name }}-function-test-in
   namespace: {{ .Release.Namespace }}
   labels: {{- include "iogrid.labels" $me | nindent 4 }}
-  annotations:
-    helm.sh/hook: test
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
-    helm.sh/hook-weight: "-1"
 spec:
   podSelector:
     matchLabels:
