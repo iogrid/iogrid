@@ -8,25 +8,36 @@ with vpn-svc, publishes ICE candidates, and accepts customer WireGuard
 peer bindings — so the customer's `curl ifconfig.me` returns the
 provider's exit IP.
 
-For the demo bastion (one operator, one machine that's both provider
-AND customer-tester), see "Bastion smoke pair" below. For a residential
-provider running at someone's home, see "Residential install".
+## Install a VPN exit (Linux)
+
+A VPN exit is a Linux machine that the internet reaches on UDP port 51820. Its
+owner signs in at `https://iogrid.org/onboard`, copies the command for Linux and
+adds `IOGRID_VPN=1`:
+
+```bash
+curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<token> IOGRID_VPN=1 sh
+```
+
+The installer writes the system service `iogridd` (account `iogrid`, state in
+`/var/lib/iogrid`, only the rights to manage the network), and the program keeps
+the VPN settings in its `config.toml`. Then open UDP 51820 in the firewall of the
+machine and of the hoster, and forward it if there is a router.
+
+If the installer finds the wrong ones, give the network interface with
+`IOGRID_WAN_IFACE` and the public address with `IOGRID_PUBLIC_IP`. Without a
+public address of its own, the machine publishes the one that a STUN server sees.
+
+A machine that is a provider already becomes a VPN exit with the same command
+without the code; it stays the same machine for iogrid. What follows below is the
+same by hand, for a program built from source.
 
 ---
 
 ## Getting a pairing token
 
-A host must be paired before the coordinator accepts anything from it. The web
-UI does not hand out pairing tokens yet, so an operator with cluster access
-issues one for the user who will own the host. It works once, for up to an hour:
-
-```bash
-kubectl -n iogrid port-forward svc/providers-svc 8081:8080 &
-SVC_TOKEN=$(kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d)
-curl -sS localhost:8081/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken \
-  -H "Authorization: Bearer $SVC_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"owner_user_id":{"value":"<user id of the owner>"},"ttl_seconds":3600}' | jq -r .pairingToken
-```
+A host must be paired before the coordinator accepts anything from it. The user who will own the host signs in, opens
+`https://iogrid.org/onboard` and copies the token out of the command (the value of `IOGRID_PAIR_CODE`). It works for one
+machine, for 30 minutes. `iogridd pair` asks for it.
 
 Pairing a host again keeps its provider id as long as `key.pem` in its state
 directory is the same.
@@ -65,8 +76,9 @@ nohup ./daemon/target/release/iogridd \
 disown
 
 # 3. Verify registration + candidate publication. The list of providers holds
-#    home addresses and needs the service token ($SVC_TOKEN from above).
+#    home addresses and needs the service token.
 sleep 5
+SVC_TOKEN=$(kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d)
 curl -s "https://api.iogrid.org/v1/vpn/regions" | jq '.regions'
 kubectl -n iogrid port-forward svc/vpn-svc 8082:8080 &
 curl -s -H "Authorization: Bearer $SVC_TOKEN" \
@@ -85,22 +97,9 @@ NAT don't need the `--public-ip` override.
 
 ## Residential install (home PC or Mac, behind NAT)
 
-End-state install path the customer-facing README points at. Different
-binary (`installer/install.sh`, NOT the customer `install-cli.sh`):
-
-```bash
-curl -fsSL https://iogrid.org/installer/install.sh | sh
-```
-
-This installs the platform-specific package:
-- Linux: .deb / .rpm / .apk → systemd unit `iogridd.service`
-- macOS: signed .pkg → `LaunchAgent io.iogrid.daemon`
-- Windows: signed .msi → Windows service `IogridDaemon`
-
-After install, the daemon launches with defaults from `config.toml`. To
-join the VPN data plane the operator pastes a pairing token from
-`https://iogrid.org/provider` — that token mints a `provider_id` + mTLS
-identity bundle bound to this device.
+The owner opens `https://iogrid.org/onboard`, signs in and runs the command shown there on the machine. It installs the
+program, pairs it and starts the service; the page shows the machine as soon as it is online. The command without the
+token updates the program later.
 
 **NAT traversal (when --public-ip isn't available):**
 1. Daemon STUNs on the same UDP socket `vpn_listen_addr` binds to. The
@@ -123,7 +122,7 @@ hairpin), the daemon should fall back to a DERP relay — that's
 
 ## Health + bind diagnostics
 
-The daemon logs to stderr (Linux: `journalctl -u iogridd`). Look for:
+The log is in the journal (`journalctl -u iogridd`). Look for:
 
 | Line | What it means |
 |---|---|
@@ -138,17 +137,9 @@ The daemon logs to stderr (Linux: `journalctl -u iogridd`). Look for:
 ## Stopping / restarting
 
 ```bash
-# Bastion / hand-run
-pkill -f 'iogridd --vpn-svc'
-
-# Linux systemd
+sudo systemctl stop iogridd
 sudo systemctl restart iogridd
-
-# macOS LaunchAgent
-launchctl kickstart -k gui/$(id -u)/io.iogrid.daemon
-
-# Windows
-sc.exe stop IogridDaemon && sc.exe start IogridDaemon
+sudo iogridd --state-dir /var/lib/iogrid status    # exit code 0: up and paired
 ```
 
 The provider auto-marks itself offline in vpn-svc 90s after the last

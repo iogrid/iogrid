@@ -86,9 +86,7 @@ export default function MobilePrivacyPage() {
       <p>
         Payments are made on the Solana blockchain. Transaction signatures are
         public by nature; your wallet address is visible to anyone inspecting
-        the chain. iogrid&apos;s billing service settles provider payouts on a
-        5-minute cron; aggregated transfer amounts are also public on-chain.
-        We do not link your Apple identity to your wallet on any public
+        the chain. We do not link your Apple identity to your wallet on any public
         record — the binding lives only in iogrid&apos;s internal database.
       </p>
 

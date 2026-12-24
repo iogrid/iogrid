@@ -6,7 +6,7 @@ import type { Category } from "@/lib/categories";
 
 /**
  * CategoryGrid — opt-in checklist of workload categories the provider
- * accepts. Used in the schedule editor + onboarding wizard.
+ * accepts. Used in the schedule editor.
  *
  * Selected state is owned by the parent so it can submit the diff via
  * the /provider/schedule endpoint.

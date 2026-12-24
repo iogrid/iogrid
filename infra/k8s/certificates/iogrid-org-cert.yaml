@@ -40,9 +40,9 @@ spec:
   # SAN list. Apex + www + 7 service subdomains. Adding a new subdomain
   # later = append here, commit, Flux reconciles, cert-manager re-issues.
   #
-  # releases / updates appended per #392 — Sparkle (macOS) + the future
-  # Linux/Windows manifestd auto-update channels need a publicly-routed
-  # TLS-terminated hostname; both A-records are already at the
+  # releases / updates appended per #392 — the installer downloads and the
+  # future auto-update channel need a publicly-routed TLS-terminated
+  # hostname; both A-records are already at the
   # mothership LB IP (see infra/dynadot/iogrid-org-records.json).
   #
   # admin appended per #407 — admin.iogrid.org runs an INDEPENDENT

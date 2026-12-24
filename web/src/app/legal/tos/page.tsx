@@ -40,8 +40,7 @@ export default function ToSPage() {
 
       <h2>4. Provider relationship</h2>
       <p>
-        iogrid routes your workloads to providers who have opted into your
-        workload&rsquo;s category. We are not the operator of the
+        iogrid routes your workloads to the machines of providers. We are not the operator of the
         provider&rsquo;s hardware; we are the routing layer between you and
         providers. We disclose the categorical breakdown of routing in real
         time in your audit log.

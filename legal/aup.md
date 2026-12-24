@@ -13,7 +13,7 @@
 ## 1. Scope and binding effect
 
 This AUP applies to:
-- **Providers** — anyone who has accepted the [Provider Terms of Service](./provider-tos.md), regardless of how they receive compensation (cash, VPN, charity, $GRID);
+- **Providers** — anyone who has accepted the [Provider Terms of Service](./provider-tos.md);
 - **Customers** — anyone who has accepted the [Customer Terms of Service](./customer-tos.md);
 - **Any third party** using or attempting to use the iogrid network through any means.
 
@@ -122,7 +122,7 @@ Destinations on PhishTank, OpenPhish, Google Safe Browsing, or other phishing-li
 
 ### 4.3 Adult content
 
-Adult-content domains may be accessed by Customers, but only via Providers who have explicitly opted in to receive adult-content Workloads. Default Provider posture is opt-out. Customers cannot direct adult-content Workloads to Providers who have not opted in; the Coordinator routes around them.
+Adult-content domains may be accessed by Customers only via Providers who have explicitly opted in. Providers cannot opt in yet.
 
 Adult content directed at minors, or any content involving non-consenting adults, falls under Sections 2.1 / 2.2 and is absolutely prohibited.
 
@@ -180,7 +180,7 @@ If the Customer's contract with a third party (e.g., a SaaS-platform ToS) prohib
 
 ### 5.7 No bypass of geographic restrictions on regulated content
 
-iogrid Bandwidth Workloads route through residential IPs, which by their nature alter the apparent geographic origin of a request. iogrid is not a VPN-for-end-users service (although individual Providers can opt in to free-VPN as their compensation). Customers may NOT use iogrid to:
+iogrid Bandwidth Workloads route through residential IPs, which by their nature alter the apparent geographic origin of a request. iogrid is not a VPN-for-end-users service. Customers may NOT use iogrid to:
 - Circumvent geo-blocks imposed by regulators on regulated content (e.g., online-gambling licensing restrictions, regulated-securities offerings, prescription-drug import controls);
 - Circumvent geo-blocks on copyright-licensed content (e.g., region-locked streaming) at industrial scale.
 

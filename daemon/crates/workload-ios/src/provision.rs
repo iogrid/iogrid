@@ -1,9 +1,7 @@
 //! Automatic iOS-build toolchain provisioning (#700).
 //!
-//! `auto_runner()` silently falls back to the native host-direct runner when
-//! `tart` isn't on PATH — which is exactly how a fresh provider Mac ends up
-//! building against whatever Xcode the host happens to have (the version
-//! mismatch). This module makes provisioning AUTOMATIC: before an iOS build
+//! A Mac without Tart takes no iOS builds unless its owner allows them without
+//! isolation. This module makes provisioning AUTOMATIC: before an iOS build
 //! runs, the daemon checks whether the Tart toolchain (the CLI + the pinned
 //! Xcode image) is ready and, if not, invokes `provision-mac-provider.sh`
 //! (which installs Tart + pulls the image). The host never installs Xcode by
@@ -116,7 +114,8 @@ fn is_apple_silicon_macos() -> bool {
     cfg!(all(target_os = "macos", target_arch = "aarch64"))
 }
 
-fn tart_present() -> bool {
+/// `tart` is on the PATH and runs.
+pub(crate) fn tart_present() -> bool {
     Command::new("tart")
         .arg("--version")
         .stdout(std::process::Stdio::null())

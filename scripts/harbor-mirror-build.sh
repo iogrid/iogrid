@@ -31,7 +31,6 @@ ALL_COORD=(
   identity-svc providers-svc workloads-svc antiabuse-svc billing-svc
   telemetry-svc gateway-bff proxy-gateway build-gateway vpn-gateway
 )
-TOP_LEVEL=(releases)            # repo-root context, services/releases/
 FRONTEND=(web admin)             # dir-context Dockerfiles
 
 NO_REPOINT=false
@@ -47,7 +46,7 @@ for arg in "$@"; do
 done
 
 if [ ${#TARGETS[@]} -eq 0 ]; then
-  TARGETS=("${ALL_COORD[@]}" "${TOP_LEVEL[@]}" "${FRONTEND[@]}")
+  TARGETS=("${ALL_COORD[@]}" "${FRONTEND[@]}")
 fi
 
 echo "→ Logging into harbor via in-cluster admin secret"
@@ -63,9 +62,6 @@ build_and_push() {
     context="$svc"
   elif [[ " ${ALL_COORD[*]} " =~ " $svc " ]]; then
     dockerfile="coordinator/services/$svc/Dockerfile"
-    context="."
-  elif [[ " ${TOP_LEVEL[*]} " =~ " $svc " ]]; then
-    dockerfile="$svc/Dockerfile"
     context="."
   else
     echo "× unknown service: $svc" >&2

@@ -11,10 +11,8 @@ export const metadata: Metadata = {
 
 /**
  * Customer pricing — folded from marketing/app/pricing/page.tsx into
- * web/'s design system during EPIC #422 Phase 3. The marketing
- * PricingTable component was custom-built for marketing's tokens;
- * here we render the tiers inline as a 4-column grid matching the
- * apex landing's Pillars rhythm.
+ * web/'s design system during EPIC #422 Phase 3. The tiers are a
+ * 4-column grid matching the apex landing's Pillars rhythm.
  */
 const FEATURES: Record<string, string[]> = {
   [PRODUCTS.proxy.page]: [
@@ -40,7 +38,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "How does the $GRID 20% discount work?",
-    a: "Pay invoices in $GRID rather than USDC, and the gateway applies a 20% discount. The $GRID flows through to providers + the burn wallet.",
+    a: "Pay invoices in $GRID rather than USDC, and the gateway applies a 20% discount.",
   },
 ];
 

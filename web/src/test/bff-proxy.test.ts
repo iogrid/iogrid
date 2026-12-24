@@ -175,6 +175,20 @@ describe("proxyToBff (#237)", () => {
     );
   });
 
+  it("passes no-store on, so that a secret stays out of every cache", async () => {
+    setSession({ id: "00000000-0000-0000-0000-0000000000cc" });
+    globalThis.fetch = (async () =>
+      new Response("{}", {
+        status: 201,
+        headers: { "cache-control": "no-store" },
+      })) as typeof fetch;
+    const resp = await proxyToBff(
+      fakeReq("POST", "/api/v1/provide/pairing-tokens"),
+    );
+    expect(resp.status).toBe(201);
+    expect(resp.headers.get("cache-control")).toBe("no-store");
+  });
+
   it("returns 502 when the upstream fetch throws", async () => {
     setSession({ id: "00000000-0000-0000-0000-0000000000dd" });
     globalThis.fetch = (async () => {

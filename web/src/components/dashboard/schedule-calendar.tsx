@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import type { CalendarWindow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /**
@@ -120,112 +121,71 @@ export function ScheduleCalendar({
   );
 }
 
+const FULL_DAY = 0xffffff;
+
 /**
- * Helper used by the schedule page to translate a list of
- * CalendarWindow entries (proto wire format) into the 7×24 bitmask the
- * calendar component renders.
- *
- * The proto stores windows as half-open intervals (start inclusive, end
- * exclusive) of local-time strings ("09:00"..."17:00") plus a
- * day-of-week enum. We collapse them into a per-day 24-bit mask.
+ * The windows of the contract (scheduling.proto) as the 7×24 bitmask the
+ * calendar renders. Weekdays are 1 = Monday .. 7 = Sunday, the end hour is not
+ * part of the window, and a window that ends before it starts runs into the next
+ * day. No windows at all means always.
  */
 export function calendarWindowsToBitmasks(
-  windows: Array<{
-    dayOfWeek?: string;
-    startLocalTime: string;
-    endLocalTime: string;
-  }>,
+  windows: Array<Omit<CalendarWindow, "timezone">>,
 ): number[] {
-  const masks = new Array<number>(7).fill(0);
   if (!windows || windows.length === 0) {
-    // Default: all hours allowed (full availability).
-    return masks.map(() => 0xffffff);
+    return new Array<number>(7).fill(FULL_DAY);
   }
+  const masks = new Array<number>(7).fill(0);
   for (const w of windows) {
-    const day = dayOfWeekIndex(w.dayOfWeek);
-    if (day < 0) continue;
     const start = hourFromLocalTime(w.startLocalTime);
     const end = hourFromLocalTime(w.endLocalTime);
     if (start === null || end === null) continue;
-    for (let h = start; h < end; h++) {
-      masks[day] |= 1 << h;
+    const hours = (end - start + 24) % 24;
+    for (const weekday of w.daysOfWeek ?? []) {
+      for (let h = start; h < start + hours; h++) {
+        masks[(weekday - 1 + Math.floor(h / 24)) % 7] |= 1 << h % 24;
+      }
     }
   }
   return masks;
 }
 
+/**
+ * The other way round. The backend takes hours up to 23, so a window until
+ * midnight ends at "00:00"; a whole day is two windows, because one from
+ * "00:00" to "00:00" would be empty. The full week is no windows at all.
+ */
 export function bitmasksToCalendarWindows(
   masks: number[],
   timezone: string,
-): Array<{ dayOfWeek: string; startLocalTime: string; endLocalTime: string; timezone: string }> {
-  const days = [
-    "DAY_OF_WEEK_MONDAY",
-    "DAY_OF_WEEK_TUESDAY",
-    "DAY_OF_WEEK_WEDNESDAY",
-    "DAY_OF_WEEK_THURSDAY",
-    "DAY_OF_WEEK_FRIDAY",
-    "DAY_OF_WEEK_SATURDAY",
-    "DAY_OF_WEEK_SUNDAY",
-  ];
-  const out: Array<{
-    dayOfWeek: string;
-    startLocalTime: string;
-    endLocalTime: string;
-    timezone: string;
-  }> = [];
-  for (let d = 0; d < 7; d++) {
-    let h = 0;
-    while (h < 24) {
-      const on = ((masks[d] >> h) & 1) === 1;
-      if (!on) {
-        h += 1;
-        continue;
+): CalendarWindow[] {
+  if (masks.every((m) => m === FULL_DAY)) return [];
+  const time = (h: number) => `${String(h % 24).padStart(2, "0")}:00`;
+  const out: CalendarWindow[] = [];
+  masks.forEach((mask, day) => {
+    let start = -1;
+    for (let h = 0; h <= 24; h++) {
+      const on = h < 24 && ((mask >> h) & 1) === 1;
+      const wholeDay = start === 0 && h === 23;
+      if (start >= 0 && (!on || wholeDay)) {
+        out.push({
+          daysOfWeek: [day + 1],
+          startLocalTime: time(start),
+          endLocalTime: time(h),
+          timezone,
+        });
+        start = -1;
       }
-      const start = h;
-      while (h < 24 && ((masks[d] >> h) & 1) === 1) h += 1;
-      out.push({
-        dayOfWeek: days[d],
-        startLocalTime: `${String(start).padStart(2, "0")}:00`,
-        endLocalTime: `${String(h).padStart(2, "0")}:00`,
-        timezone,
-      });
+      if (on && start < 0) start = h;
     }
-  }
+  });
   return out;
-}
-
-function dayOfWeekIndex(label: string | undefined): number {
-  switch ((label ?? "").toUpperCase()) {
-    case "DAY_OF_WEEK_MONDAY":
-    case "MONDAY":
-      return 0;
-    case "DAY_OF_WEEK_TUESDAY":
-    case "TUESDAY":
-      return 1;
-    case "DAY_OF_WEEK_WEDNESDAY":
-    case "WEDNESDAY":
-      return 2;
-    case "DAY_OF_WEEK_THURSDAY":
-    case "THURSDAY":
-      return 3;
-    case "DAY_OF_WEEK_FRIDAY":
-    case "FRIDAY":
-      return 4;
-    case "DAY_OF_WEEK_SATURDAY":
-    case "SATURDAY":
-      return 5;
-    case "DAY_OF_WEEK_SUNDAY":
-    case "SUNDAY":
-      return 6;
-    default:
-      return -1;
-  }
 }
 
 function hourFromLocalTime(s: string): number | null {
   const m = s.match(/^(\d{1,2})(?::(\d{2}))?$/);
   if (!m) return null;
   const h = Number(m[1]);
-  if (h < 0 || h > 24) return null;
+  if (h > 23) return null;
   return h;
 }

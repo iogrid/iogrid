@@ -55,7 +55,7 @@ const USE_CASES = [
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
     q: "What categories are allowed?",
-    a: "E-commerce, SEO, ad verification, AI training data, threat intelligence, brand protection, and travel aggregation by default. Lead-generation scraping on LinkedIn-style surfaces, social-media intelligence, and political influence operations are blocked at the gateway. Providers can opt in to additional categories.",
+    a: "E-commerce, SEO, ad verification, AI training data, threat intelligence, brand protection, and travel aggregation by default. Lead-generation scraping on LinkedIn-style surfaces, social-media intelligence, and political influence operations are blocked at the gateway.",
   },
   {
     q: "What does the per-byte audit log show?",
@@ -63,7 +63,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "How is this different from Bright Data or Honeygain?",
-    a: "Same architecture, but providers see and can revoke their participation per category, per customer, and per destination. Pricing is 10–30× under Bright Data ($5–20/GB retail). Providers can also choose free VPN or charity payouts instead of cash.",
+    a: "Same architecture, but providers see every category, customer and destination that uses their connection, and can stop at any time. Bright Data asks $5–20/GB retail. Each provider's share is recorded in $GRID; paying out is not open yet.",
   },
   {
     q: "Will my IPs get banned?",
@@ -147,15 +147,14 @@ export default function ProxyPage() {
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
             iogrid Proxy is a residential-IP proxy network whose providers run
             the iogrid daemon on their home PCs and Macs and have consented to
-            share bandwidth on a per-category basis. Your traffic exits from a
-            real ISP-issued IP in the geography you ask for.
+            share bandwidth. Your traffic exits from a real ISP-issued IP in the
+            geography you ask for.
           </p>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground">
             Unlike legacy networks, every byte is logged at the coordinator
             against a category and customer ID. Providers can audit what is
-            running through their connection and block by category, by
-            customer, or by destination at any time without uninstalling
-            anything.
+            running through their connection and stop it at any time. Blocking a
+            single category, customer or destination is planned.
           </p>
         </div>
       </section>
@@ -204,8 +203,6 @@ export default function ProxyPage() {
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
             Reference: Bright Data retail $5–20/GB, Honeygain/Pawns $5–15/GB.
-            iogrid is deliberately 10–30× cheaper because provider payouts can
-            be in free VPN or $GRID, not just cash.
           </p>
         </div>
       </section>

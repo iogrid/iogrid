@@ -42,12 +42,3 @@ export const EarningsCredited: Story = {
     },
   },
 };
-
-export const WithBlockActions: Story = {
-  args: {
-    event: base,
-    onBlockCategory: () => {},
-    onBlockCustomer: () => {},
-    onBlockDestination: () => {},
-  },
-};

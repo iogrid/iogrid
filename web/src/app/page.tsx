@@ -1,12 +1,11 @@
 import Link from "next/link";
-import { PRODUCTS, label } from "@/content/products";
+import { ALL_PRODUCTS, PRODUCTS, label } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { Hero } from "@/components/marketing-rich/Hero";
 import { FeatureGrid } from "@/components/marketing-rich/FeatureGrid";
 import { TransparencyDemoEmbed } from "@/components/marketing-rich/TransparencyDemoEmbed";
 import { ComparisonTable } from "@/components/marketing-rich/ComparisonTable";
 import { Stats } from "@/components/marketing-rich/Stats";
-import { InstallButton } from "@/components/marketing-rich/InstallButton";
 
 export default function LandingPage() {
   return (
@@ -21,9 +20,9 @@ export default function LandingPage() {
         }
         subtitle={
           <>
-            Share idle bandwidth, CPU, GPU, or a few hours of Mac time. See exactly
-            what your hardware is doing in real time. Get paid in cash, free VPN,
-            or $GRID — your choice.
+            Share your bandwidth. See exactly what your hardware is doing in
+            real time. Your share of each job is recorded in $GRID; paying out
+            is not open yet.
           </>
         }
         primaryCta={{ href: "/providers", label: "Become a provider" }}
@@ -35,25 +34,8 @@ export default function LandingPage() {
 
       <FeatureGrid
         title="Four networks. One mesh."
-        subtitle="Same daemon runs all four workloads — and you choose which ones are on."
-        features={[
-          {
-            title: "Bandwidth proxy",
-            body: "Residential proxy with live per-byte category labels.",
-          },
-          {
-            title: "Docker compute",
-            body: "Run OCI containers on home Linux + Mac providers. gVisor-isolated.",
-          },
-          {
-            title: "GPU inference",
-            body: "Consumer GPUs (4090, 5090, Apple Silicon MLX) for batch inference + fine-tuning.",
-          },
-          {
-            title: label(PRODUCTS.iosBuild),
-            body: PRODUCTS.iosBuild.summary,
-          },
-        ]}
+        subtitle="One program on each machine. Today it shares bandwidth. iOS builds are in preparation, containers and GPU jobs are planned."
+        features={ALL_PRODUCTS.map((p) => ({ title: label(p), body: p.summary }))}
         columns={4}
       />
 
@@ -69,10 +51,10 @@ export default function LandingPage() {
               </h2>
               <p className="mt-4 text-lg text-primary-100">
                 Every byte that transits your IP is labeled, in real time, in
-                your provider dashboard. Block a category, a customer, or a
-                destination with one click. The same audit log is published to
-                the coordinator for cryptographic proof — what we tell you
-                is what we tell our customers.
+                your provider dashboard. You can stop at any time; blocking a
+                single category, customer or destination is planned. The same
+                audit log is published to the coordinator for cryptographic
+                proof — what we tell you is what we tell our customers.
               </p>
               <p className="mt-4 text-sm text-primary-200">
                 We exist because Hola sold its users&rsquo; bandwidth without
@@ -152,20 +134,21 @@ export default function LandingPage() {
 
       <section className="container-page py-16">
         <div className="mx-auto max-w-3xl text-center">
-          <h2 className="h-section text-neutral-900">Install in two minutes.</h2>
+          <h2 className="h-section text-neutral-900">
+            Add a machine with one command.
+          </h2>
           <p className="mt-4 text-lead">
-            Signed installers for every desktop OS. Daemon footprint is 3 MB of
-            RAM. Battery impact on a laptop: negligible.
+            Sign in, copy the command, run it on your Mac, Linux or Windows
+            machine. The page shows the machine as soon as it is online.
           </p>
-        </div>
-        <div className="mx-auto mt-10 max-w-2xl">
-          <InstallButton />
-          <p className="mt-4 text-center text-xs text-neutral-600">
-            Prefer the terminal?{" "}
-            <code className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-neutral-700">
-              curl -fsSL https://iogrid.org/install/sh | sh
-            </code>
-          </p>
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <Link href="/onboard" className="btn-primary">
+              Add a machine
+            </Link>
+            <Link href="/install" className="btn-secondary">
+              How it works
+            </Link>
+          </div>
         </div>
       </section>
 

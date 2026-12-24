@@ -33,13 +33,13 @@ interface PersonaOption {
 
 const OPTIONS: PersonaOption[] = [
   {
-    href: "/provider",
+    href: "/onboard",
     icon: Cpu,
     badge: "Provider",
-    title: "Share my hardware and earn.",
+    title: "Share my hardware.",
     blurb:
-      "Donate spare CPU, GPU, and bandwidth. Pick cash, free VPN, or charity payouts. Per-byte audit, opt-out anytime.",
-    cta: "Become a provider",
+      "Add a Mac, Linux or Windows machine with one command. Your share of each job is recorded in $GRID; paying out is not open yet. Per-byte audit, stop anytime.",
+    cta: "Add a machine",
   },
   {
     href: "/customer",
@@ -47,7 +47,7 @@ const OPTIONS: PersonaOption[] = [
     badge: "Customer",
     title: "Build with iogrid services.",
     blurb:
-      "Bandwidth proxy, Docker, GPU inference, native macOS iOS-build CI. SDKs in TS / Python / Go / Java. Pay by usage.",
+      "Residential proxy. SDKs in TS / Python / Go / Java. Pay by usage.",
     cta: "Start building",
   },
   {
@@ -56,7 +56,7 @@ const OPTIONS: PersonaOption[] = [
     badge: "VPN",
     title: "Use the free VPN.",
     blurb:
-      "Free unlimited bandwidth via the daemon. Or paid tiers from $2.99 with more locations and tracker blocking.",
+      "2 GB a month for free. Paid tiers from $2.99 with more devices and tracker blocking.",
     cta: "Activate VPN",
   },
 ];

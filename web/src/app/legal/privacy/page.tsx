@@ -17,9 +17,9 @@ export default function PrivacyPage() {
     <LegalPage title="Privacy policy" lastUpdated="pending">
       <h2>What we collect</h2>
       <p>
-        Account email, payout method, and usage metrics required to bill
-        customers and pay providers. Provider hardware identifiers (CPU, GPU,
-        OS) are collected for capability matching. Customer workload
+        Account email, and the usage metrics required to bill customers and to
+        record the share of each provider. Provider hardware identifiers (CPU,
+        GPU, OS) are collected for capability matching. Customer workload
         destinations and category labels are collected for audit logging.
       </p>
 

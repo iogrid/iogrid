@@ -205,6 +205,9 @@ export async function proxyToBff(
   const respHeaders = new Headers();
   const ct = upstream.headers.get("content-type");
   if (ct) respHeaders.set("content-type", ct);
+  // "no-store" on an answer that holds a secret has to reach the browser.
+  const cc = upstream.headers.get("cache-control");
+  if (cc) respHeaders.set("cache-control", cc);
   // Null-body statuses (204 No Content, 205, 304) MUST NOT carry a body —
   // the WHATWG `Response` constructor THROWS "Invalid response status code
   // 204" if given any body, even an empty string. gateway-bff returns 204 on

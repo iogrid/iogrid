@@ -34,7 +34,7 @@ describe("calendarWindowsToBitmasks", () => {
   it("packs a single Mon 9-17 window into the right bits", () => {
     const masks = calendarWindowsToBitmasks([
       {
-        dayOfWeek: "DAY_OF_WEEK_MONDAY",
+        daysOfWeek: [1],
         startLocalTime: "09:00",
         endLocalTime: "17:00",
       },
@@ -43,6 +43,15 @@ describe("calendarWindowsToBitmasks", () => {
     expect(masks[0] & (1 << 9)).toBeTruthy();
     expect(masks[0] & (1 << 16)).toBeTruthy();
     expect(masks[0] & (1 << 17)).toBeFalsy();
+  });
+
+  it("reads several days and a window that runs into the next day", () => {
+    const masks = calendarWindowsToBitmasks([
+      { daysOfWeek: [6, 7], startLocalTime: "22:00", endLocalTime: "02:00" },
+    ]);
+    const night = (1 << 22) | (1 << 23);
+    const morning = (1 << 0) | (1 << 1);
+    expect(masks).toEqual([morning, 0, 0, 0, 0, night, night | morning]);
   });
 });
 
@@ -54,7 +63,7 @@ describe("bitmasksToCalendarWindows", () => {
     const out = bitmasksToCalendarWindows(masks, "UTC");
     expect(out).toEqual([
       {
-        dayOfWeek: "DAY_OF_WEEK_WEDNESDAY",
+        daysOfWeek: [3],
         startLocalTime: "10:00",
         endLocalTime: "14:00",
         timezone: "UTC",
@@ -62,13 +71,28 @@ describe("bitmasksToCalendarWindows", () => {
     ]);
   });
 
+  it("sends the full week as no windows, which means always", () => {
+    expect(
+      bitmasksToCalendarWindows(new Array(7).fill(0xffffff), "UTC"),
+    ).toEqual([]);
+  });
+
+  it("never sends an hour above 23, which the backend refuses", () => {
+    const windows = bitmasksToCalendarWindows(
+      [0xffffff, 0xff0000, 0, 0, 0, 0, 0],
+      "UTC",
+    );
+    expect(windows.map((w) => [w.startLocalTime, w.endLocalTime])).toEqual([
+      ["00:00", "23:00"],
+      ["23:00", "00:00"],
+      ["16:00", "00:00"],
+    ]);
+  });
+
   it("survives a round-trip via calendarWindowsToBitmasks", () => {
-    const masks = new Array(7).fill(0);
-    masks[1] = 0xff00; // Tue 8..16
-    masks[5] = 0x0fffff; // Sat 0..20
-    const windows = bitmasksToCalendarWindows(masks, "Europe/Berlin");
-    const round = calendarWindowsToBitmasks(windows);
-    expect(round[1]).toBe(masks[1]);
-    expect(round[5]).toBe(masks[5]);
+    const masks = [0xffffff, 0xff00, 0, 0x800001, 0x7fffff, 0x0fffff, 0xa5a5a5];
+    expect(
+      calendarWindowsToBitmasks(bitmasksToCalendarWindows(masks, "Europe/Berlin")),
+    ).toEqual(masks);
   });
 });

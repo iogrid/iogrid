@@ -157,7 +157,7 @@ Daemon exposes a localhost-only HTTP+SSE API on `127.0.0.1:7777` (dynamic port i
 - Mutate configuration (caps, calendar, opt-ins).
 - Stream real-time events (every byte categorised, every container started).
 
-mTLS between daemon and management plane uses a one-time-displayed pairing code on first connection.
+The daemon gets its identity by pairing ([section 11](#11-installation-ux--grandma-proof)): it sends a certificate request for a key of its own together with a single-use token, and keeps the key.
 
 ### 2.6 Provider controls
 
@@ -657,7 +657,7 @@ All records point at the mothership LB IP `45.151.123.50`. TTL 300 s so we can f
 | `app.iogrid.org`       | A    | 45.151.123.50   | **301 → apex** (subdomain dropped, EPIC #422; kept during the cert grace window) |
 | `proxy.iogrid.org`     | A    | 45.151.123.50   | proxy-gateway :443 (TLS passthrough)             |
 | `build.iogrid.org`     | A    | 45.151.123.50   | build-gateway :8080                              |
-| `releases.iogrid.org`  | A    | 45.151.123.50   | desktop-installer release artifacts              |
+| `releases.iogrid.org`  | A    | 45.151.123.50   | redirects to the provider's GitHub releases      |
 | `updates.iogrid.org`   | A    | 45.151.123.50   | daemon auto-update feed                          |
 | `status.iogrid.org`    | A    | 45.151.123.50   | gateway-bff :8080 (URLRewrite to `/status`)      |
 
@@ -791,67 +791,71 @@ curl -sI https://api.iogrid.org/ | head -5
 
 > Source: previously `docs/TECH.md` §"Installation UX" (merged here on 2026-05-20).
 
-### 11.1 Mac install
+### 11.1 Add a machine
+
+There is one flow. A signed-in person opens `https://iogrid.org/onboard`, and the page shows one command with a pairing
+token in it:
 
 ```bash
-# Single command, no dependencies pre-installed expected
-curl -fsSL https://iogrid.org/install/mac | sh
+# macOS
+curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=<token> sh
+# Linux
+curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<token> sh
 ```
-
-What this runs:
-
-1. Detects macOS version, Apple Silicon vs Intel.
-2. Checks if Docker Desktop is installed; if not, downloads + auto-installs the signed `.dmg`.
-3. Checks if Tart is installed (only if user opts into iOS-build later); if not, `brew install cirruslabs/cli/tart` (installs Homebrew first if needed).
-4. Downloads signed daemon binary (Sparkle-style auto-update on subsequent runs).
-5. Installs daemon as a LaunchAgent (auto-start on login, runs as user not root).
-6. Opens browser to `https://iogrid.org/onboard/<token>` with a one-time pairing token.
-7. User signs in (email magic-link; Google OAuth once configured) → daemon pairs → user sees first dashboard.
-
-Time from `curl` to "your PC is earning": ~2 minutes (mostly Docker Desktop download).
-
-### 11.2 Windows install
 
 ```powershell
-iwr -useb https://iogrid.org/install/win | iex
+# Windows
+$env:IOGRID_PAIR_CODE='<token>'; iwr -useb https://iogrid.org/install/win | iex
 ```
 
-1. Detects Windows version, x64 vs ARM64.
-2. Installs Docker Desktop (with WSL2 backend) if missing.
-3. Installs signed daemon as a Windows Service.
-4. Opens browser to onboarding flow.
+1. The website asks gateway-bff (`POST /api/v1/provide/pairing-tokens`), which asks providers-svc
+   (`IssuePairingToken`) for a token bound to the signed-in user. It works for one machine; the command must be started within 30 minutes, ten per
+   user and hour. The database holds only its SHA-256 hash.
+2. The installer downloads the program, verifies it, asks the server whether the token is good, and starts the
+   service. When the program runs, `iogridd pair` uses the token. The token is on no command line.
+3. `iogridd pair` creates a key on the machine and redeems the token at `POST /api/v1/providers/pair` with a
+   certificate request for that key. The key never leaves the machine. It identifies the machine: the same key
+   again is the same machine, another key is another machine, also with the same host name (it is then called
+   "name (2)"). A machine that was suspended or deactivated is refused. The pairing can be repeated: the same token
+   with the same key gives the same machine, also after the 30 minutes, so a lost answer leaves no second one.
+   A machine that is in another account is refused (409) unless its owner says `IOGRID_CHANGE_ACCOUNT=1`.
+4. In the same transaction providers-svc notes on the token which machine used it. The page asks for that every 5
+   seconds (`GET /api/v1/provide/pairing-tokens/{id}`) and shows the machine as soon as it reports in after the
+   pairing. The id is the hash of the token; it pairs nothing.
 
-### 11.3 Linux install
+### 11.2 Update a machine
 
-```bash
-curl -fsSL https://iogrid.org/install/linux | sudo sh
-```
+The same command without the token. On a machine with an identity it updates the program and restarts the service; the
+identity and the settings stay. On any other machine it installs nothing and says where to get the command.
 
-1. Detects distro (apt / dnf / pacman / apk).
-2. Installs Docker if missing (uses distro's official Docker package).
-3. Installs daemon as systemd user service.
-4. Prints URL for browser onboarding (since headless servers can't auto-open).
+### 11.3 Packages
 
-### 11.4 What grandma sees
+`https://releases.iogrid.org/latest/` serves `.pkg`, `.msi`, `.deb` and `.rpm`. They are not signed yet, so macOS and
+Windows warn about them; the command is the recommended way. A package does not pair the machine.
 
-She doesn't run `curl`. She visits **iogrid.org**, clicks "Install for Mac" / "Install for Windows" — a **signed installer** (`.dmg` / `.msi` / `.deb` / `.rpm`) downloads. Double-click. Click "Continue" 3 times. Browser opens. Sign in with an emailed magic link. Done.
+### 11.4 Settings of a machine
 
-The `curl | sh` is for developers / power users who prefer terminal. Same end state.
+The program passes on customer traffic as long as it runs. The limits in its `config.toml` (idle time, GB per month,
+processor, memory) do not apply to that traffic yet. The choices saved on `/provider/schedule` are stored by
+providers-svc, but daemons do not fetch them yet.
 
 ### 11.5 What gets installed where
 
 | Component | Mac | Linux | Windows |
 |-----------|-----|-------|---------|
-| Daemon binary | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | `C:\Program Files\iogrid\iogridd.exe` |
-| Service registration | LaunchAgent `~/Library/LaunchAgents/org.iogrid.plist` | systemd user unit `~/.config/systemd/user/iogridd.service` | Windows Service `iogridd` |
-| Config | `~/Library/Application Support/iogrid/config.toml` | `~/.config/iogrid/config.toml` | `%APPDATA%\iogrid\config.toml` |
-| Logs | `~/Library/Logs/iogrid/*.log` | `~/.local/share/iogrid/logs/*.log` | `%LOCALAPPDATA%\iogrid\logs\*.log` |
-| Tart VMs (Mac only, if iOS-build enabled) | `~/.tart/vms/` | — | — |
-| Docker containers | (managed by Docker Desktop / Docker Engine) | | |
+| Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | `C:\Program Files\iogrid\iogridd.exe` |
+| Service | LaunchAgent `~/Library/LaunchAgents/org.iogrid.daemon.plist` | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
+| Identity and settings | `~/.iogrid` | `~/.iogrid`; a VPN exit: `/var/lib/iogrid` | `%ProgramData%\iogrid` |
+| Log | `~/Library/Logs/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
+| Tart VMs (Mac only, if installed) | `~/.tart/vms/` | — | — |
+
+The installer does not install Docker (container work is switched off in the program) and not Tart (an owner who wants
+to build iOS apps for others does that: [ADR 0001](./adr/0001-ios-build-isolation.md)). Options, exit codes and tests:
+[`installer/README.md`](../installer/README.md).
 
 ### 11.6 Uninstall
 
-`iogridd uninstall` — single command, removes service registration, daemon binary, config, logs. Bandwidth/compute data is purged from the server-side after a 7-day grace period.
+`iogridd uninstall` (Linux system service: `sudo iogridd uninstall`; Windows: as administrator) stops the program and removes its service, identity and settings. The program file stays; delete it, or remove the package.
 
 ---
 

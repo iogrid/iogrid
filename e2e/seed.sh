@@ -26,7 +26,7 @@ if [ "$BUILD_LOCAL" = "1" ]; then
   IMAGE_TAG="e2e-$(date +%s)-$$"
   log "BUILD_LOCAL=1 — building and loading local images"
   for svc in identity-svc providers-svc workloads-svc antiabuse-svc \
-             billing-svc proxy-gateway; do
+             billing-svc proxy-gateway gateway-bff; do
     log "  build $svc"
     (
       # Build context = repo root, as in coordinator-ci: the Dockerfiles
@@ -53,7 +53,7 @@ done
 log "waiting for service rollouts (120s each, parallel)"
 declare -A PIDS=()
 for svc in identity-svc providers-svc workloads-svc antiabuse-svc \
-           billing-svc proxy-gateway; do
+           billing-svc proxy-gateway gateway-bff; do
   kubectl -n "$NS" rollout status "deployment/$svc" --timeout=120s &
   PIDS[$svc]=$!
 done

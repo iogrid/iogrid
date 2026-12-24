@@ -143,8 +143,7 @@ export function ProviderList() {
   if (providers.length === 0) {
     return (
       <div className="rounded-md border p-3 text-sm text-muted-foreground">
-        No providers paired yet. Have a user run{" "}
-        <code>iogridd pair &lt;token&gt;</code> on their machine.
+        No machine is paired yet. People add theirs at iogrid.org/onboard.
       </div>
     );
   }

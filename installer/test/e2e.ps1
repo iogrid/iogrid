@@ -1,0 +1,293 @@
+# The whole way on Windows: the real install.ps1 through "iwr | iex", the real
+# program, the real providers-svc, a code from it, the Windows service. The same
+# steps as e2e.sh, which says more about them.
+#
+#   e2e.ps1 -Iogridd <iogridd.exe> -ProvidersSvc <providers-svc.exe>
+#
+# Run it as administrator and only on a machine that can be thrown away.
+param(
+    [Parameter(Mandatory = $true)][string]$Iogridd,
+    [Parameter(Mandatory = $true)][string]$ProvidersSvc
+)
+$ErrorActionPreference = 'Stop'
+
+$program = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
+$state = Join-Path $env:ProgramData 'iogrid'
+$file = 'iogridd-windows-amd64.exe'
+$coordinator = 'http://127.0.0.1:18080'
+$downloads = 'http://127.0.0.1:18090'
+$serviceToken = 'only-for-this-test'
+$owner = '00000000-0000-0000-0000-0000000e2e00'
+$otherOwner = '00000000-0000-0000-0000-0000000e2e01'
+$work = Join-Path ([IO.Path]::GetTempPath()) "iogrid-e2e-$PID"
+$latest = Join-Path $work 'www\latest'
+
+function Step([string]$text) { Write-Host "`n=== $text" }
+function Same($got, $want, [string]$what) { if ("$got" -ne "$want") { throw "FAIL: ${what}: expected '$want', got '$got'" } }
+function Offer([string]$path) {
+    Copy-Item $path (Join-Path $latest $file) -Force
+    $hash = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLower()
+    Set-Content (Join-Path $latest "$file.sha256") "$hash  $file" -Encoding ascii
+}
+function Invoke-Rpc([string]$method, $body) {
+    Invoke-RestMethod -Method Post -Uri "$coordinator/iogrid.providers.v1.ProviderRegistrationService/$method" `
+        -Headers @{ Authorization = "Bearer $serviceToken" } -ContentType 'application/json' -Body ($body | ConvertTo-Json)
+}
+function Get-Code([string]$account = $owner) { (Invoke-Rpc 'IssuePairingToken' @{ owner_user_id = @{ value = $account } }).pairingToken }
+# The ids of the machines of an account.
+function Get-Machines([string]$account = $owner) {
+    @((Invoke-Rpc 'ListProviders' @{ owner_user_id = @{ value = $account } }).providers | Where-Object { $_ } | ForEach-Object { $_.id.value }) -join ' '
+}
+function Get-Readers([string]$path) {
+    @((Get-Acl $path).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique) -join ' '
+}
+function Get-Files { @('config.toml', 'cert.pem', 'key.pem' | ForEach-Object { (Get-FileHash (Join-Path $state $_)).Hash }) -join ' ' }
+function Test-Nothing {
+    if ((Test-Path $program) -or (Test-Path $state) -or (Get-Service iogridd -ErrorAction SilentlyContinue)) { throw 'FAIL: something was installed' }
+}
+# Runs the installer as a person does, in Windows PowerShell. $script:rc is not 0
+# if it stopped with an error.
+function Install-With([hashtable]$options = @{}) {
+    $lines = @("`$env:IOGRID_RELEASE_URL='$downloads'", "`$env:IOGRID_COORDINATOR_URL='$coordinator'")
+    foreach ($name in $options.Keys) { $lines += "`$env:$name='$($options[$name])'" }
+    $lines += "iwr -useb $downloads/install | iex"
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ($lines -join '; ') 2>&1 | Out-String | Tee-Object -Variable text | Write-Host
+    $script:rc = $LASTEXITCODE
+    $script:out = $text
+}
+function Get-ProviderId { (Select-String -Path (Join-Path $state 'config.toml') -Pattern '^provider_id = "(.*)"').Matches[0].Groups[1].Value }
+function Wait-Up([string]$when, [string]$folder = $state) {
+    for ($i = 0; $i -lt 30; $i++) {
+        & $program --state-dir $folder status | Write-Host
+        if ($LASTEXITCODE -eq 0) { return }
+        Start-Sleep 1
+    }
+    Get-Content (Join-Path $state 'iogridd.log') -Tail 30 -ErrorAction SilentlyContinue | Write-Host
+    throw "FAIL: the program is not up $when"
+}
+# As a person does it: the file of the release, in a folder of its own.
+function Start-ByHand([string[]]$arguments) {
+    Stop-Service iogridd
+    $script:hand = Join-Path $work "by hand\$file"
+    New-Item -ItemType Directory -Force (Split-Path $hand) | Out-Null
+    Copy-Item $Iogridd $hand -Force
+    Start-Process $hand -ArgumentList $arguments -WindowStyle Hidden
+    Wait-Up 'started by hand'
+}
+function Get-HandProcess { Get-CimInstance Win32_Process -Filter "Name='$file'" }
+function Test-OnlyTheService([string]$when) {
+    Same (@(Get-Process iogridd, iogridd-windows-* -ErrorAction SilentlyContinue | ForEach-Object Id) -join ' ') (Get-CimInstance Win32_Service -Filter "Name='iogridd'").ProcessId "running programs $when"
+}
+
+if ((Test-Path $program) -or (Test-Path $state)) { throw 'This machine has iogrid already; the test would remove it.' }
+New-Item -ItemType Directory -Force $latest | Out-Null
+Copy-Item (Join-Path $PSScriptRoot '..\install.ps1') (Join-Path $work 'www\install')
+Offer $Iogridd
+$env:LISTEN_ADDR = '127.0.0.1:18080'
+$env:IOGRID_SERVICE_TOKEN = $serviceToken
+$servers = @(
+    (Start-Process python -PassThru -WindowStyle Hidden -ArgumentList '-m', 'http.server', '18090', '--bind', '127.0.0.1', '--directory', (Join-Path $work 'www')),
+    (Start-Process $ProvidersSvc -PassThru -WindowStyle Hidden)
+)
+try {
+    foreach ($url in "$downloads/install", "$coordinator/readyz") {
+        for ($i = 0; ; $i++) {
+            try { Invoke-WebRequest -UseBasicParsing $url | Out-Null; break } catch { if ($i -ge 30) { throw }; Start-Sleep 1 }
+        }
+    }
+
+    Step 'No code and not paired: nothing is installed'
+    Install-With
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    if ($out -notmatch 'iogrid\.org/onboard') { throw 'FAIL: it does not say where to get the command' }
+    Test-Nothing
+
+    Step 'Not an administrator: the code is on no command line'
+    # The real script, which takes itself for one without the rights, and in place of
+    # the window that Windows opens a function that looks at what it is told.
+    $question = '-not $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)'
+    $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\install.ps1'))
+    if (-not $text.Contains($question)) { throw 'FAIL: install.ps1 asks for its rights in another way; change this step' }
+    function Start-Process([string]$file, [string]$Verb, [switch]$Wait, [switch]$PassThru, [string[]]$ArgumentList) {
+        $script:asked = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[-1]))
+        $env:IOGRID_PAIR_CODE = ''
+        if ($asked -match "(?m)^(.*ReadAllText\('(.*?)'\).*)$") {
+            $first, $note = $Matches[1], $Matches[2]
+            $script:readers = Get-Readers $note
+            Invoke-Expression $first
+            $script:left = Test-Path $note
+        }
+        $script:given = $env:IOGRID_PAIR_CODE
+        [pscustomobject]@{ ExitCode = 0 }
+    }
+    $env:IOGRID_PAIR_CODE = 'the-code-of-this-test'
+    Invoke-Expression $text.Replace($question, '$true')
+    Remove-Item function:Start-Process, Env:IOGRID_PAIR_CODE
+    if ($asked -match 'the-code-of-this-test') { throw 'FAIL: others can read the code in the command line' }
+    Same $given 'the-code-of-this-test' 'code in the new window'
+    Same $left $false 'the file with the code is still there'
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    Same $readers (@($me, 'S-1-5-18', 'S-1-5-32-544' | Sort-Object -Unique) -join ' ') 'who may read the file'
+
+    Step 'Wrong code: nothing is installed, and it says what the server says'
+    Install-With @{ IOGRID_PAIR_CODE = '0123456789abcdef' }
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    if ($out -notmatch 'this code is wrong, was used by another machine or has expired') { throw 'FAIL: it does not say why' }
+    Test-Nothing
+
+    Step 'The first installation fails: nothing stays, and the code is still good'
+    # The server takes its code, but it does not come up.
+    $broken = Join-Path $work 'broken.exe'
+    $source = Join-Path $work 'broken.cs'
+    Set-Content $source @"
+using System.Diagnostics;
+class P {
+    static int Main(string[] a) {
+        if (a.Length == 0 || (a[0] != "version" && a[0] != "pair")) return 1;
+        var p = Process.Start(new ProcessStartInfo(@"$Iogridd", string.Join(" ", a)) { UseShellExecute = false });
+        p.WaitForExit();
+        return p.ExitCode;
+    }
+}
+"@
+    & (Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo "/out:$broken" $source
+    Offer $broken
+    $code = Get-Code
+    Install-With @{ IOGRID_PAIR_CODE = $code }
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    Test-Nothing
+    Same (Get-Machines) '' 'machines on the server'
+    Offer $Iogridd
+
+    Step 'First installation, with that code'
+    Install-With @{ IOGRID_PAIR_CODE = $code }
+    Same $rc 0 'exit code'
+    Wait-Up 'after the installation'
+    Test-OnlyTheService 'after the installation'
+    $id = Get-ProviderId
+    $key = (Get-FileHash (Join-Path $state 'key.pem')).Hash
+    Same (Get-Machines) $id 'machines on the server'
+    Same (Get-CimInstance Win32_Service -Filter "Name='iogridd'").StartName 'NT AUTHORITY\LocalService' 'account of the service'
+    Same (Get-Readers (Join-Path $state 'key.pem')) 'S-1-5-18 S-1-5-19 S-1-5-32-544' 'who may read the key'
+
+    Step 'Restart: up, same identity'
+    Restart-Service iogridd
+    Wait-Up 'after a restart'
+    Same (Get-ProviderId) $id 'provider id'
+
+    Step 'Update without a code: new program, same identity'
+    $second = Join-Path $work 'second.exe'
+    [IO.File]::WriteAllBytes($second, [IO.File]::ReadAllBytes($Iogridd) + [byte]0)
+    Offer $second
+    Install-With
+    Same $rc 0 'exit code'
+    Wait-Up 'after the update'
+    Test-OnlyTheService 'after the update'
+    Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
+    Same (Get-ProviderId) $id 'provider id'
+    Same (Get-FileHash (Join-Path $state 'key.pem')).Hash $key 'key'
+
+    Step 'The same command once more: the same machine'
+    Install-With @{ IOGRID_PAIR_CODE = $code }
+    Same $rc 0 'exit code'
+    Same (Get-Machines) $id 'machines on the server'
+
+    Step 'A code of another account: nothing changes without an explicit word'
+    $files = Get-Files
+    $process = (Get-CimInstance Win32_Service -Filter "Name='iogridd'").ProcessId
+    $code = Get-Code $otherOwner
+    Install-With @{ IOGRID_PAIR_CODE = $code }
+    if ($rc -eq 0 -or $out -notmatch 'IOGRID_CHANGE_ACCOUNT') { throw 'FAIL: it does not ask' }
+    Same (Get-Files) $files 'identity and settings'
+    Same (Get-CimInstance Win32_Service -Filter "Name='iogridd'").ProcessId $process 'process of the service'
+    Offer $broken
+    Install-With @{ IOGRID_PAIR_CODE = $code; IOGRID_CHANGE_ACCOUNT = '1' }
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    Same (Get-Files) $files 'identity and settings after going back'
+    Same (Get-Machines $otherOwner) '' 'machines of the other account'
+    Offer $second
+    Install-With @{ IOGRID_PAIR_CODE = $code; IOGRID_CHANGE_ACCOUNT = '1' }
+    Same $rc 0 'exit code with the word'
+    Wait-Up 'in the other account'
+    Same (Get-Machines $otherOwner) (Get-ProviderId) 'machines of the other account'
+    Install-With @{ IOGRID_PAIR_CODE = Get-Code; IOGRID_CHANGE_ACCOUNT = '1' }
+    Same $rc 0 'exit code of the way back'
+    Same (Get-ProviderId) $id 'provider id in the first account'
+
+    Step 'Wrong checksum: refused, the old program stays'
+    Offer $Iogridd
+    Set-Content (Join-Path $latest "$file.sha256") "$('0' * 64)  $file" -Encoding ascii
+    Install-With
+    if ($rc -eq 0 -or $out -notmatch 'checksum') { throw 'FAIL: a wrong checksum was accepted' }
+    Remove-Item (Join-Path $latest "$file.sha256")
+    Install-With
+    if ($rc -eq 0) { throw 'FAIL: a missing checksum was accepted' }
+    Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
+    Wait-Up 'after a wrong checksum'
+
+    Step 'New program does not come up: the old one is back, and nobody touched the key'
+    $written = (Get-Item (Join-Path $state 'key.pem')).LastWriteTimeUtc.Ticks
+    Offer $broken
+    Install-With
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    Wait-Up 'after going back'
+    Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
+    Same (Get-ProviderId) $id 'provider id'
+    Same (Get-Item (Join-Path $state 'key.pem')).LastWriteTimeUtc.Ticks $written 'time of the key'
+
+    Step 'Started by hand, and the new program does not come up: it runs again'
+    Start-ByHand 'run'
+    Install-With
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    Wait-Up 'after going back'
+    Same (Get-HandProcess).ExecutablePath $hand 'the program that runs'
+    Offer $Iogridd
+
+    Step 'A program that somebody started by hand is replaced'
+    Install-With
+    Same $rc 0 'exit code'
+    Wait-Up 'after a start by hand'
+    Test-OnlyTheService 'after a start by hand'
+
+    Step 'Started by hand with another state folder: the machine stays the same'
+    Stop-Service iogridd
+    $other = Join-Path $work 'other state'
+    Copy-Item $state $other -Recurse
+    Remove-Item $state -Recurse -Force
+    Start-Process $program -ArgumentList '--state-dir', "`"$other`"", 'run' -WindowStyle Hidden
+    Wait-Up 'with another folder' $other
+    Install-With @{ IOGRID_PAIR_CODE = Get-Code }
+    Same $rc 0 'exit code'
+    Wait-Up 'after a start with another folder'
+    Test-OnlyTheService 'after a start with another folder'
+    Same (Get-ProviderId) $id 'provider id'
+    Same (Get-FileHash (Join-Path $state 'key.pem')).Hash $key 'key'
+
+    Step 'A VPN exit that somebody started by hand is not changed'
+    Start-ByHand '--vpn-svc', 'http://127.0.0.1:9', 'run'
+    Install-With
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    Same (@(Get-HandProcess).Count) 1 'programs that run'
+    Get-HandProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Start-Sleep 2
+    Start-Service iogridd
+    Wait-Up 'as a service again'
+
+    Step 'A machine that iogrid has suspended: it says so, and does not ask for a new code'
+    $code = Get-Code
+    Invoke-Rpc 'DeactivateProvider' @{ provider_id = @{ value = $id }; reason = 'test' } | Out-Null
+    Install-With @{ IOGRID_PAIR_CODE = $code }
+    if ($out -notmatch 'suspended or deactivated by iogrid') { throw 'FAIL: it does not say why' }
+    if ($out -match 'new command') { throw 'FAIL: it sends the person for a new command' }
+
+    Step 'Uninstall'
+    & $program uninstall
+    Same $LASTEXITCODE 0 'exit code'
+    for ($i = 0; $i -lt 20 -and (Get-Service iogridd -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+    if (Get-Service iogridd -ErrorAction SilentlyContinue) { throw 'FAIL: the service is still there' }
+    if (Test-Path $state) { throw "FAIL: $state is still there" }
+    Write-Host "`nPASS"
+} finally {
+    $servers | Stop-Process -Force -ErrorAction SilentlyContinue
+    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+}

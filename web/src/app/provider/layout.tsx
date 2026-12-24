@@ -10,7 +10,6 @@ const ITEMS = [
   { href: "/provider/audit",    label: "Transparency" },
   { href: "/provider/schedule", label: "Schedule" },
   { href: "/provider/earnings", label: "Earnings" },
-  { href: "/provider/staking",  label: "Staking" },
 ];
 
 export default function ProviderLayout({ children }: { children: React.ReactNode }) {

@@ -49,9 +49,6 @@ export default function AUPPage() {
           Cryptocurrency mining &mdash; economically unsound at our price
           points and disruptive to the provider experience.
         </li>
-        <li>
-          Anything inconsistent with the categories a provider has opted into.
-        </li>
       </ul>
 
       <h2>How we enforce it</h2>
@@ -68,9 +65,8 @@ export default function AUPPage() {
       <p>
         If a customer&rsquo;s use case causes legal exposure to a provider
         whose IP routed the traffic, iogrid&rsquo;s legal defense fund covers
-        reasonable provider costs. Providers can revoke consent for any
-        category at any time without notice; we route subsequent requests
-        elsewhere.
+        reasonable provider costs. Providers can stop their machine at any
+        time without notice; we route subsequent requests elsewhere.
       </p>
     </LegalPage>
   );

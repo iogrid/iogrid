@@ -7,8 +7,8 @@ name: e2e-ci
 # exercises, and builds the service images from the pull request itself.
 #
 # Flows that gate: every e2e/smoke/*.sh, except
-#   - vcard-linkedin-enrich — needs gateway-bff, a mock destination and a
-#     paired provider; this cluster deploys none of them.
+#   - vcard-linkedin-enrich — needs a mock destination and a paired provider;
+#     this cluster deploys neither.
 #   - vpn-customer-connect — runs the iogrid CLI against the live control
 #     plane (api.iogrid.org), not against this cluster.
 # These two are not run. They show up as SKIPPED, with the reason, in the run
@@ -80,7 +80,7 @@ jobs:
         working-directory: e2e
         run: make up
 
-      # Builds the six service images from this checkout, loads them into
+      # Builds the service images from this checkout, loads them into
       # kind and waits for every rollout.
       - name: make seed
         working-directory: e2e

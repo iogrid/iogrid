@@ -1,12 +1,7 @@
 /**
- * #318 — /provide overview must surface the paired-machine identity
- * (display_name + status + last_seen + registered) above the KPI
- * strip. Without this card, hatice.yildiz signs in and sees Recent
- * Activity + scheduler tiles but never her actual paired Mac.
- *
- * These tests pin the card's contract on the same JSON shape the
- * gateway-bff actually emits (#298/#304/#318: snake_case keys,
- * numeric ProviderStatus enum, {seconds, nanos} timestamps).
+ * #318 — the provider overview must show the paired machine (name, status, last
+ * seen, registered) above the KPI strip. The fixture has the shape gateway-bff
+ * emits: protojson, as pinned by its TestMachineListShape.
  */
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
@@ -17,47 +12,40 @@ import type { ProviderRef } from "@/lib/types";
 // "now" pinned so relative-time output is deterministic.
 const NOW_MS = 1_779_222_754_000; // 2026-05-20T... (after the seconds in the fixture)
 
-// Mirrors the BFF envelope from issue #318's evidence block:
-//   "providers":[{"id":{"value":"808ce330-..."},
-//                 "display_name":"Hatice's Mac","status":1,
-//                 "host_info":{}, "network_info":{"inferred_region":{}},
-//                 "capabilities":{}, "registered_at":{...},
-//                 "last_seen_at":{...}}]
-const hatice: ProviderRef = {
-  id: { value: "808ce330-79c1-4390-8cc6-87c5ce5a94d8" },
-  owner_user_id: { value: "a7a93576-aebb-453e-bfc5-f9c31514e9da" },
-  display_name: "Hatice's Mac",
-  status: 1,
-  host_info: {},
-  network_info: { inferred_region: {} },
-  capabilities: {},
-  registered_at: { seconds: 1779222554, nanos: 170369000 },
-  last_seen_at: { seconds: 1779222554, nanos: 170370000 },
+const mac: ProviderRef = {
+  id: { value: "11111111-79c1-4390-8cc6-87c5ce5a94d8" },
+  ownerUserId: { value: "22222222-aebb-453e-bfc5-f9c31514e9da" },
+  displayName: "Studio Mac",
+  status: "PROVIDER_STATUS_ACTIVE",
+  hostInfo: {
+    platform: "PLATFORM_UNSPECIFIED",
+    architecture: "ARCHITECTURE_UNSPECIFIED",
+  },
+  registeredAt: "2026-05-19T20:29:14.170369Z",
+  lastSeenAt: "2026-05-19T20:29:14.170370Z",
 };
 
 describe("PairedMachinesCard", () => {
-  it("renders the hatice fixture from #318 evidence", () => {
-    render(<PairedMachinesCard providers={[hatice]} nowMs={NOW_MS} />);
+  it("shows name, status, id and times of a machine", () => {
+    render(<PairedMachinesCard providers={[mac]} nowMs={NOW_MS} />);
 
     // Section heading present.
     expect(screen.getByText("Paired machines")).toBeInTheDocument();
     expect(screen.getByText("1 daemon")).toBeInTheDocument();
 
-    // Display name visible (founder DoD: "hatice signs in must see paired Mac").
-    expect(screen.getByText("Hatice's Mac")).toBeInTheDocument();
+    expect(screen.getByText("Studio Mac")).toBeInTheDocument();
 
-    // Status badge decodes numeric 1 → "Active".
     const badge = screen.getByTestId("paired-machine-status");
     expect(badge).toHaveTextContent(/Active/i);
     expect(badge).toHaveAttribute("data-status", "active");
 
     // ID is truncated middle-style (first 8 + last 4).
     const id = screen.getByTestId("paired-machine-id");
-    expect(id.textContent).toMatch(/^808ce330/);
+    expect(id.textContent).toMatch(/^11111111/);
     expect(id.textContent).toMatch(/94d8$/);
     expect(id.textContent).toContain("…");
     // Hover-title carries the full UUID for copy.
-    expect(id).toHaveAttribute("title", hatice.id!.value);
+    expect(id).toHaveAttribute("title", mac.id!.value);
 
     // Last seen rendered as relative time (3m20s before NOW_MS → "3m ago").
     const lastSeen = screen.getByTestId("paired-machine-last-seen");
@@ -68,25 +56,25 @@ describe("PairedMachinesCard", () => {
     const registered = screen.getByTestId("paired-machine-registered");
     expect(registered.textContent).toMatch(/2026/);
 
-    // host_info is empty in this fixture — no platform/architecture row.
+    // The daemon has reported no platform/architecture: no row.
     expect(screen.queryByTestId("paired-machine-platform")).toBeNull();
   });
 
   it("renders multiple paired machines as separate rows", () => {
     const second: ProviderRef = {
-      ...hatice,
+      ...mac,
       id: { value: "11111111-2222-3333-4444-555555555555" },
-      display_name: "Hatice's Mac Mini",
-      status: 2, // OFFLINE
-      last_seen_at: { seconds: 1779222554 - 3600, nanos: 0 }, // 1h ago
+      displayName: "Attic Mac mini",
+      status: "PROVIDER_STATUS_OFFLINE",
+      lastSeenAt: "2026-05-19T19:29:14Z",
     };
     render(
-      <PairedMachinesCard providers={[hatice, second]} nowMs={NOW_MS} />,
+      <PairedMachinesCard providers={[mac, second]} nowMs={NOW_MS} />,
     );
 
     expect(screen.getByText("2 daemons")).toBeInTheDocument();
-    expect(screen.getByText("Hatice's Mac")).toBeInTheDocument();
-    expect(screen.getByText("Hatice's Mac Mini")).toBeInTheDocument();
+    expect(screen.getByText("Studio Mac")).toBeInTheDocument();
+    expect(screen.getByText("Attic Mac mini")).toBeInTheDocument();
 
     const statuses = screen.getAllByTestId("paired-machine-status");
     expect(statuses).toHaveLength(2);
@@ -115,28 +103,26 @@ describe("PairedMachinesCard", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("falls back to 'Unnamed daemon' when display_name is empty", () => {
-    const unnamed: ProviderRef = { ...hatice, display_name: "" };
+  it("falls back to 'Unnamed daemon' when the name is empty", () => {
+    const unnamed: ProviderRef = { ...mac, displayName: "" };
     render(<PairedMachinesCard providers={[unnamed]} nowMs={NOW_MS} />);
     expect(screen.getByText("Unnamed daemon")).toBeInTheDocument();
   });
 
-  it("renders 'never' for last_seen_at when seconds is 0", () => {
+  it("renders 'never' without a lastSeenAt", () => {
     const fresh: ProviderRef = {
-      ...hatice,
-      last_seen_at: { seconds: 0, nanos: 0 },
+      ...mac,
+      lastSeenAt: null,
     };
     render(<PairedMachinesCard providers={[fresh]} nowMs={NOW_MS} />);
     const lastSeen = screen.getByTestId("paired-machine-last-seen");
     expect(lastSeen).toHaveTextContent("never");
   });
 
-  it("decodes numeric Platform/Architecture enums in host_info when populated", () => {
-    // Once the daemon wires HostInfo (separate work), the card must
-    // surface "macOS · arm64" — proto-numeric values 1 / 2.
+  it("shows platform and architecture once the daemon has reported them", () => {
     const withHost: ProviderRef = {
-      ...hatice,
-      host_info: { platform: 1, architecture: 2 },
+      ...mac,
+      hostInfo: { platform: "PLATFORM_MACOS", architecture: "ARCHITECTURE_ARM64" },
     };
     render(<PairedMachinesCard providers={[withHost]} nowMs={NOW_MS} />);
     const platform = screen.getByTestId("paired-machine-platform");
@@ -144,47 +130,34 @@ describe("PairedMachinesCard", () => {
     expect(platform).toHaveTextContent("arm64");
   });
 
-  it("omits the host_info row entirely when both fields are empty (no 'Unknown')", () => {
-    // §3.3 — defensive 'Unknown' placeholders are a smell. Daemon
-    // hasn't populated host_info yet (#318), so the row simply
-    // disappears.
-    render(<PairedMachinesCard providers={[hatice]} nowMs={NOW_MS} />);
+  it("omits the platform row when both are unspecified (no 'Unknown')", () => {
+    render(<PairedMachinesCard providers={[mac]} nowMs={NOW_MS} />);
     expect(screen.queryByTestId("paired-machine-platform")).toBeNull();
   });
 
-  it("renders status='Pairing' for UNSPECIFIED (status=0) instead of hiding the row", () => {
-    const pairing: ProviderRef = { ...hatice, status: 0 };
+  it("renders status='Pairing' for UNSPECIFIED instead of hiding the row", () => {
+    const pairing: ProviderRef = { ...mac, status: "PROVIDER_STATUS_UNSPECIFIED" };
     render(<PairedMachinesCard providers={[pairing]} nowMs={NOW_MS} />);
     const badge = screen.getByTestId("paired-machine-status");
     expect(badge).toHaveTextContent(/Pairing/i);
     expect(badge).toHaveAttribute("data-status", "neutral");
     // Row still renders the daemon's name even when status is unknown.
-    expect(screen.getByText("Hatice's Mac")).toBeInTheDocument();
-  });
-
-  it("accepts string status enum for a future protojson cutover", () => {
-    const cutover: ProviderRef = {
-      ...hatice,
-      status: "PROVIDER_STATUS_ACTIVE",
-    };
-    render(<PairedMachinesCard providers={[cutover]} nowMs={NOW_MS} />);
-    const badge = screen.getByTestId("paired-machine-status");
-    expect(badge).toHaveAttribute("data-status", "active");
+    expect(screen.getByText("Studio Mac")).toBeInTheDocument();
   });
 
   it("preserves row order from the providers array", () => {
     const second: ProviderRef = {
-      ...hatice,
+      ...mac,
       id: { value: "11111111-2222-3333-4444-555555555555" },
-      display_name: "Hatice's Mac Mini",
+      displayName: "Attic Mac mini",
     };
     render(
-      <PairedMachinesCard providers={[hatice, second]} nowMs={NOW_MS} />,
+      <PairedMachinesCard providers={[mac, second]} nowMs={NOW_MS} />,
     );
     const list = screen.getByTestId("paired-machines-card").querySelector("ul");
     expect(list).not.toBeNull();
     const items = within(list!).getAllByRole("listitem");
-    expect(items[0]).toHaveTextContent("Hatice's Mac");
-    expect(items[1]).toHaveTextContent("Hatice's Mac Mini");
+    expect(items[0]).toHaveTextContent("Studio Mac");
+    expect(items[1]).toHaveTextContent("Attic Mac mini");
   });
 });

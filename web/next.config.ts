@@ -13,7 +13,7 @@ const root = existsSync(path.join(above, "pnpm-workspace.yaml")) ? above : __dir
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   typedRoutes: true,
-  // 301 redirects for the /provide → /provider rename done in EPIC #422
+  // Permanent redirects for the /provide → /provider rename done in EPIC #422
   // (the "Provider" persona virtual app got a singular noun to match
   // /customer / /vpn / /account). Any external link that still says
   // /provide/* keeps working.
@@ -21,6 +21,8 @@ const nextConfig: NextConfig = {
     return [
       { source: "/provide", destination: "/provider", permanent: true },
       { source: "/provide/:path*", destination: "/provider/:path*", permanent: true },
+      // Links with a code in them, from before #859.
+      { source: "/onboard/:path+", destination: "/onboard", permanent: true },
     ];
   },
   // i18n is configured at the routing layer via the App Router middleware

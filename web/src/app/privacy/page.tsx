@@ -20,7 +20,7 @@ const SECTIONS = [
   },
   {
     h: "2. What we collect — providers",
-    body: "If you install the iogrid daemon: machine fingerprint (OS, arch, CPU/GPU model), IP address while paired, bandwidth byte counters per workload, geolocation (country + region only, derived from your public IP via MaxMind GeoIP2), payout address if you bind one ($GRID Solana wallet, Stripe Connect account, or charity destination). NOT collected: file contents, browsing history, account credentials for other services, microphone, camera, keystrokes.",
+    body: "If you install the iogrid daemon: machine fingerprint (OS, arch, CPU/GPU model), IP address while paired, bandwidth byte counters per workload, geolocation (country + region only, derived from your public IP via MaxMind GeoIP2), the address of a Solana wallet if you bind one. NOT collected: file contents, browsing history, account credentials for other services, microphone, camera, keystrokes.",
   },
   {
     h: "3. What we collect — customers",
@@ -32,7 +32,7 @@ const SECTIONS = [
   },
   {
     h: "5. Third-party processors",
-    body: "Stripe (card payments, subscription billing — US, PCI-DSS), Solana on-chain ($GRID payouts — public ledger by design), GitHub (OAuth login, container registry), AWS (S3-compatible bucket for build artifacts — region: eu-central-1), MaxMind (GeoIP2 country lookup — no PII shared), Stalwart self-hosted (mail), NextAuth + JWT (session cookies — server-side only).",
+    body: "Stripe (card payments, subscription billing — US, PCI-DSS), Solana on-chain ($GRID — public ledger by design), GitHub (OAuth login, container registry), AWS (S3-compatible bucket for build artifacts — region: eu-central-1), MaxMind (GeoIP2 country lookup — no PII shared), Stalwart self-hosted (mail), NextAuth + JWT (session cookies — server-side only).",
   },
   {
     h: "6. Retention",

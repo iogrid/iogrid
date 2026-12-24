@@ -59,7 +59,7 @@ providers-svc makes a new CA at every start.
 | **identity-svc** | | `internal/server/handlers/handlers.go` | |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; rate limited; single-use token | the same |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body | the same |
-| **gateway-bff** (every other path) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `onboard/poll` (pairing code), `offramp/providers`, `webhooks/offramp` (partner signature). `/healthz`, `/status/*` are open | open: `POST /api/v1/transparency/publish` (publish a report under our name). Login, but no owner check: submit for and watch any workspace's workloads, get any customer's VPN config, and what the next section marks as new |
+| **gateway-bff** (every other path) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature). `/healthz`, `/status/*` are open | open: `POST /api/v1/transparency/publish` (publish a report under our name). Login, but no owner check: submit for and watch any workspace's workloads, get any customer's VPN config, and what the next section marks as new |
 
 Note 1: the released iOS app sends no key with this call and now gets 401. It
 sends it once, ignores the answer, and got an error before as well: the call
@@ -93,6 +93,8 @@ handlers take the user from the login and nothing else. Handlers are in
 | `GET /vpn/config-for-platform` | customer id | the user himself, or member of that workspace |
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream`, `/earnings`, `/earnings/summary` | provider id | one of the user's own providers |
 | `POST /provide/schedule` | provider id in `config` | **new:** one of the user's own providers |
+| `POST /provide/pairing-tokens` | nothing | the owner is the user from the login; ten per user and hour; the token works once, for 30 minutes |
+| `GET /provide/pairing-tokens/{id}` | id of a token, not the token | providers-svc answers only its owner (`GetPairing`), anybody else gets 404 |
 | `PUT /provide/primary-provider` | provider id | providers-svc changes it only for its owner (`SetPrimaryProvider`) |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
 | `POST /me/identifiers` | e-mail or account that is stored as verified | **new:** service token only. The web's server calls it after the sign-in; a user could claim somebody else's e-mail, and with it his later sign-ins |
@@ -100,7 +102,6 @@ handlers take the user from the login and nothing else. Handlers are in
 | `DELETE /account/sessions/{id}` | session id | identity-svc: one of the user's own |
 | `POST /account/wallets`, `/wallets/challenge`, `DELETE /wallets/{address}` | wallet address | the wallet's signature; to remove one, bound to the user |
 | `POST /account/notifications` | map `prefs` | none needed: stored for the user, given back to him, no service reads its keys |
-| `POST /onboard/start`, `/complete` | pairing code | not claimed by another user |
 | `POST /onboard/customer` | workspace handle | not taken by another user |
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | **new:** started by the user |
@@ -131,7 +132,7 @@ is: gateway-bff does not look at the role, so READ_ONLY members can write there.
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |
-| `releases.iogrid.org` | installer downloads | open: static files and redirects |
+| `releases.iogrid.org` | installer downloads | open: redirects to the GitHub releases, no server behind it |
 | UDP 3478 (`vpn-svc-stun`), 51820 (`vpn-gateway-wireguard`) | STUN, WireGuard | STUN is open by design; WireGuard needs a registered key |
 
 ## Upgrading daemons

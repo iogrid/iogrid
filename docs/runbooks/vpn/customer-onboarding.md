@@ -102,7 +102,7 @@ sudo setcap cap_net_admin+eip "$(command -v iogrid)"   # Linux
 |---|---|---|
 | `WireGuard interface creation needs CAP_NET_ADMIN` | Capabilities missing on the binary | Run the `setcap` above |
 | `timeout waiting for provider binding (provider_wg_public_key="", candidates=N)` | Daemon's peer-binder loop isn't seeing the session or can't post back its WG pubkey | Check `journalctl -u iogridd -n 50` on the daemon host for `"upsert peer failed"` (#536). On the cluster side, check `vpn-svc` postgres SELECT includes `provider_wg_public_key` cols (#536 fix in ead6581) |
-| `confirm candidate: unexpected status 500` | SDK posted wrong field names OR daemon registered private-only candidates | (1) Bump SDK to v0.1.1-cli+ (e0cbb2b fixed JSON tag mismatch). (2) Restart daemon with `--public-ip <reachable-ip>` (#557) |
+| `confirm candidate: unexpected status 500` | SDK posted wrong field names OR daemon registered private-only candidates | (1) Bump SDK to v0.1.1-cli+ (e0cbb2b fixed JSON tag mismatch). (2) Run the installer on the provider again with `IOGRID_PUBLIC_IP=<reachable-ip>` (#557) |
 | `✓ established` but no traffic flows | Data plane gap — provider daemon isn't NAT-forwarding inner packets | Track #529 path c (Linux TUN + iptables MASQUERADE in daemon) |
 
 ---
@@ -128,7 +128,7 @@ Workflow goes green automatically when #529 ships.
 | Tail vpn-svc API-key + binder logs | `kubectl -n iogrid logs -f deploy/vpn-svc \| grep -E "api key\|bind"` |
 | Inspect assigned sessions for a provider | Only that provider's daemon may ask; as an operator, port-forward `vpn-svc` and send the service token ([customer-connect-smoke.md](./customer-connect-smoke.md)): `curl localhost:8080/v1/vpn/providers/<provider-uuid>/assigned-sessions` |
 | Inspect provider ICE candidates | Same way: `curl localhost:8080/v1/vpn/providers/<provider-uuid>/candidates` |
-| Restart paired-provider daemon | `sudo systemctl restart iogridd` (Linux) / `launchctl kickstart -k gui/$(id -u)/io.iogrid.daemon` (macOS) |
+| Restart paired-provider daemon | `sudo systemctl restart iogridd` (Linux) / `launchctl kickstart -k gui/$(id -u)/org.iogrid.daemon` (macOS) |
 
 ---
 

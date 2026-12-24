@@ -45,23 +45,22 @@ type pairingRESTRequest struct {
 	// DisplayName is the operator-visible label for the paired daemon
 	// in /admin/providers + /provide. Populated by the Rust daemon from
 	// the OS hostname (gethostname(3) / GetComputerNameExW) via
-	// `iogrid-transport::identity::local_display_name`. Doubles as the
-	// re-pair dedupe key: PairDaemon looks up the existing
-	// (owner_user_id, display_name) row before INSERTing a duplicate, so
-	// repeated installs on the same host UPDATE in place instead of
-	// accumulating ghost rows (#327).
-	//
-	// `omitempty` so daemons that fail to read the hostname (or are
-	// running a legacy build) still hit the documented server-side
-	// fallback (`provider-<short-id>`) rather than a confusing empty
-	// label. When the field is empty the dedupe lookup is skipped — see
-	// the PairDaemon handler for the safety rationale.
+	// `iogrid-transport::identity::local_display_name`. The key, not the
+	// name, says which machine it is. Empty when the daemon cannot read
+	// the hostname: the server then makes one (`provider-<short-id>`).
 	DisplayName string `json:"display_name,omitempty"`
 	// DaemonPublicKeyB64 is base64-std-encoded SPKI DER. RETAINED for
 	// back-compat with older test harnesses + the Connect-RPC path —
 	// when the JSON shim receives a CSR, the SPKI is extracted from it
 	// and this field is ignored.
 	DaemonPublicKeyB64 string `json:"daemon_public_key_b64,omitempty"`
+	// ProviderID is the id that the machine has already. If it is in another
+	// account than the token's, the answer is 409 and the token stays unused,
+	// unless ChangeAccount says that the person wants the change.
+	ProviderID    string `json:"provider_id,omitempty"`
+	ChangeAccount bool   `json:"change_account,omitempty"`
+	// Check only asks if the pairing would be accepted: 200 and {}.
+	Check bool `json:"check,omitempty"`
 }
 
 // pairingRESTResponse mirrors the daemon's PairingResponse serde shape.
@@ -131,6 +130,18 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	if in.Check || in.ProviderID != "" {
+		if err := h.checkAccount(r.Context(), in.PairingToken, pubKey, in.ProviderID, in.ChangeAccount); err != nil {
+			writePairingError(w, err)
+			return
+		}
+	}
+	if in.Check {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}\n"))
+		return
+	}
+
 	req := &providersv1.PairDaemonRequest{
 		PairingToken:    in.PairingToken,
 		DaemonPublicKey: pubKey,
@@ -139,12 +150,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 
 	resp, err := h.pairDaemon(r.Context(), req, server.ClientIP(r.Header, r.RemoteAddr))
 	if err != nil {
-		var ce *connect.Error
-		if errors.As(err, &ce) {
-			writeJSONError(w, connectCodeToHTTP(ce.Code()), ce.Message())
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writePairingError(w, err)
 		return
 	}
 
@@ -184,6 +190,15 @@ func publicKeyFromCSRPEM(pemText string) ([]byte, error) {
 		return nil, fmt.Errorf("marshal SPKI: %w", err)
 	}
 	return spki, nil
+}
+
+func writePairingError(w http.ResponseWriter, err error) {
+	var ce *connect.Error
+	if errors.As(err, &ce) {
+		writeJSONError(w, connectCodeToHTTP(ce.Code()), ce.Message())
+		return
+	}
+	writeJSONError(w, http.StatusInternalServerError, err.Error())
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
