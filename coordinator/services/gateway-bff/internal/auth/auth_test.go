@@ -333,4 +333,12 @@ func TestMiddleware_ServiceTokenShim(t *testing.T) {
 	if w5.Code != 204 {
 		t.Fatalf("malformed uid: want 204 anon, got %d", w5.Code)
 	}
+
+	// The same request as r2, but through a public host: anon.
+	r2.Header.Set("X-Iogrid-From-Outside", "1")
+	w6 := httptest.NewRecorder()
+	handler.ServeHTTP(w6, r2)
+	if w6.Code != 204 {
+		t.Fatalf("from outside: want 204 anon, got %d", w6.Code)
+	}
 }

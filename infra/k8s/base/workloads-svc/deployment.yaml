@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-23T23:14:19Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T03:04:20Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -46,7 +46,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: workloads-svc
-          image: harbor.openova.io/iogrid/workloads-svc@sha256:e41cc0a1855c06c170fc0ece97827b3763fa6ff94b7d423487bdbb2aa5953f5b
+          image: harbor.openova.io/iogrid/workloads-svc@sha256:5ee5313ebb16b5af74c3f5baefab61e85241895bce15a0db8c7a9eb725c6aeba
           imagePullPolicy: Always
           ports:
             - name: http
@@ -86,6 +86,17 @@ spec:
                 secretKeyRef:
                   name: identity-svc-secrets
                   key: IOGRID_SERVICE_TOKEN
+            # Shared with build-gateway: only a caller that sends it may submit iOS
+            # builds, and their status goes back to build-gateway with it. Without it
+            # no build is accepted.
+            - name: BUILD_GATEWAY_DISPATCH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: build-gateway-secrets
+                  key: BUILD_GATEWAY_DISPATCH_TOKEN
+                  optional: true
+            - name: BUILD_GATEWAY_INTERNAL_URL
+              value: "http://build-gateway.iogrid.svc.cluster.local:8080"
             # Where the public keys of paired daemons are looked up. Without it no
             # daemon can connect.
             - name: PROVIDERS_SVC_URL

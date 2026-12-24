@@ -28,6 +28,7 @@ import (
 	"connectrpc.com/connect"
 
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // pairingRESTRequest mirrors the daemon's PairingRequest serde shape.
@@ -136,28 +137,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 		DisplayName:     in.DisplayName,
 	}
 
-	// Forward the observed-IP signals onto the in-process Connect
-	// request so PairDaemon's #359 geoip lookup sees the same XFF chain
-	// the REST handler did. Without this step the Connect handler would
-	// see empty headers and skip the lookup entirely (the REST surface
-	// is the one Hatice's daemon actually hits).
-	connectReq := connect.NewRequest(req)
-	if v := r.Header.Get("X-Forwarded-For"); v != "" {
-		connectReq.Header().Set("X-Forwarded-For", v)
-	}
-	if v := r.Header.Get("X-Real-Ip"); v != "" {
-		connectReq.Header().Set("X-Real-Ip", v)
-	} else if v := r.Header.Get("X-Real-IP"); v != "" {
-		connectReq.Header().Set("X-Real-Ip", v)
-	}
-	// Stash RemoteAddr in a custom header as the last-resort fallback —
-	// connectReq.Peer() reports the in-process zero peer because the
-	// Connect call never crossed a real network boundary.
-	if r.RemoteAddr != "" {
-		connectReq.Header().Set("X-Forwarded-Remote-Addr", r.RemoteAddr)
-	}
-
-	resp, err := h.PairDaemon(r.Context(), connectReq)
+	resp, err := h.pairDaemon(r.Context(), req, server.ClientIP(r.Header, r.RemoteAddr))
 	if err != nil {
 		var ce *connect.Error
 		if errors.As(err, &ce) {

@@ -12,9 +12,10 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 )
 
-// A final status posted to the internal routes leads to a payout. They take the
-// dispatch token only, and nothing at all when no token is configured. (There
-// is no build service here: a call that gets past the check panics.)
+// A final status posted to the internal routes is recorded as the provider's
+// share. They take the dispatch token only, and nothing at all when no token is
+// configured. (There is no build service here: a call that gets past the check
+// panics.)
 func TestInternalRoutesFailClosed(t *testing.T) {
 	keys := auth.NewStaticValidator()
 	keys.Add("customer-key", auth.Identity{WorkspaceID: "ws"})

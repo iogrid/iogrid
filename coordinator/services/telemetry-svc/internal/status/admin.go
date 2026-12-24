@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/incidents"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // AdminAuth wraps mutating incident routes with a shared-secret check.
@@ -101,7 +102,7 @@ func SubscribeHandler(store incidents.Store) http.HandlerFunc {
 	bucket := newRateBucket(60 /* tokens */, time.Minute /* refill window */)
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Coarse per-IP rate-limit — public endpoint, no auth.
-		if !bucket.allow(clientIP(r)) {
+		if !bucket.allow(server.ClientIP(r.Header, r.RemoteAddr)) {
 			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
@@ -157,22 +158,4 @@ func (b *rateBucket) allow(key string) bool {
 	}
 	e.tokens--
 	return true
-}
-
-func clientIP(r *http.Request) string {
-	if v := r.Header.Get("X-Forwarded-For"); v != "" {
-		// First value in the list.
-		if comma := strings.IndexByte(v, ','); comma >= 0 {
-			return strings.TrimSpace(v[:comma])
-		}
-		return strings.TrimSpace(v)
-	}
-	if v := r.Header.Get("X-Real-IP"); v != "" {
-		return v
-	}
-	host := r.RemoteAddr
-	if colon := strings.LastIndexByte(host, ':'); colon >= 0 {
-		host = host[:colon]
-	}
-	return host
 }

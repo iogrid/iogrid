@@ -73,6 +73,11 @@ type Config struct {
 	// Default 10 seconds.
 	DialTimeout time.Duration
 
+	// StopTimeout is how long everything together may take after SIGTERM. Usage
+	// that neither NATS nor Redis has by then is written to the log. It must be
+	// some seconds less than the grace period of the pod. Default 20 seconds.
+	StopTimeout time.Duration
+
 	// AllowPorts is the set of TCP destination ports the proxy will
 	// forward. Empty means "all ports allowed except the explicit
 	// docs/LEGAL.md outbound port blocklist". Comma-separated digit
@@ -94,6 +99,7 @@ func Defaults() Config {
 		MaxFailoverAttempts: 3,
 		IdleTimeout:         5 * time.Minute,
 		DialTimeout:         10 * time.Second,
+		StopTimeout:         20 * time.Second,
 		// docs/LEGAL.md mandatory outbound port restrictions.
 		BlockPorts: []int{25, 465, 587, 2525, 6667, 6697, 9001, 9030},
 	}
@@ -116,6 +122,7 @@ func Load() Config {
 	c.MaxFailoverAttempts = intEnv("MAX_FAILOVER_ATTEMPTS", c.MaxFailoverAttempts)
 	c.IdleTimeout = durationEnv("IDLE_TIMEOUT", c.IdleTimeout)
 	c.DialTimeout = durationEnv("DIAL_TIMEOUT", c.DialTimeout)
+	c.StopTimeout = durationEnv("STOP_TIMEOUT", c.StopTimeout)
 	if v := os.Getenv("ALLOW_PORTS"); v != "" {
 		c.AllowPorts = intCSV(v)
 	}

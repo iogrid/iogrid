@@ -143,9 +143,8 @@ func TestService_NonTerminal_NoSettle(t *testing.T) {
 // TestService_TerminalStatus_ThreadsProviderWallet is the #748 coverage:
 // the provider-payout leg. The Service must resolve the provider's payout
 // wallet from the build's provider_id and thread BOTH provider_wallet +
-// provider_id into the BuildSettleInput — otherwise the settlement-worker
-// (which only drains rows WHERE provider_wallet <> ”) never pays the
-// provider on-chain. A regression in the settleGrid resolution must fail CI.
+// provider_id into the BuildSettleInput. A regression in the settleGrid
+// resolution must fail CI.
 func TestService_TerminalStatus_ThreadsProviderWallet(t *testing.T) {
 	clock := newClock(time.Date(2026, 5, 19, 12, 0, 0, 0, time.UTC))
 	rec := &recordingSettler{}

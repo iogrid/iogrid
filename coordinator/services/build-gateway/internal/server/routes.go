@@ -484,8 +484,8 @@ func (h *handlers) listXcodeVersions(w http.ResponseWriter, _ *http.Request) {
 
 // dispatchTokenMiddleware gates internal endpoints. workloads-svc reaches
 // these with the dispatch token configured at deploy time
-// (BUILD_GATEWAY_DISPATCH_TOKEN). A final status posted here leads to a
-// payout, so a gateway without a token refuses every such call.
+// (BUILD_GATEWAY_DISPATCH_TOKEN). A final status posted here is recorded as the
+// provider's share, so a gateway without a token refuses every such call.
 func (h *handlers) dispatchTokenMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.deps.DispatchToken == "" {

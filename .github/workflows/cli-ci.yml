@@ -50,8 +50,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
-          check-latest: true
+          go-version-file: cmd/iogrid/go.mod
           # Workspace replaces ../../sdks/go/vpn relatively; no proxy.
           cache: false
 

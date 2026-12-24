@@ -1,0 +1,59 @@
+name: known-holes-services
+
+# Published security holes in the Go modules and in the provider daemon. Every
+# day, because a hole is published long after the version that has it.
+# Red = our code reaches the hole (govulncheck), or daemon/Cargo.lock holds a
+# version with one (cargo-audit). The repair is the version the output names.
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['**/go.mod', '**/go.sum', '**/Cargo.lock', 'daemon/rust-toolchain.toml', 'daemon/.cargo/audit.toml', '.github/workflows/known-holes-services.yml']
+  pull_request:
+    paths: ['**/go.mod', '**/go.sum', '**/Cargo.lock', 'daemon/rust-toolchain.toml', 'daemon/.cargo/audit.toml', '.github/workflows/known-holes-services.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: coordinator/go.work
+          cache-dependency-path: '**/go.sum'
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      # Each module alone, as the images build it. Not here: the copy of
+      # WireGuard's module under mobile/, which only the iOS app builds.
+      - name: govulncheck
+        env:
+          GOWORK: 'off'
+        run: |
+          mods=$(git ls-files 'go.mod' '*/go.mod' ':!mobile')
+          [ -n "$mods" ] || { echo "::error::no module found"; exit 1; }
+          failed=
+          for mod in $mods; do
+            echo "=== $mod"
+            govulncheck -C "$(dirname "$mod")" -test -tags=integration ./... || failed="$failed $mod"
+          done
+          [ -z "$failed" ] || { echo "::error::a hole is reached, or the scan failed:$failed"; exit 1; }
+
+  daemon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install --locked cargo-audit@0.23.0
+      # .cargo/audit.toml accepts one hole, because only a nightly compiler
+      # builds the part that has it. So this is red with a nightly one.
+      - working-directory: daemon
+        run: |
+          rustc --version
+          if rustc --version | grep -q nightly; then exit 1; fi
+          cargo audit

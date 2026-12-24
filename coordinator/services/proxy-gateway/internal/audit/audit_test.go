@@ -13,7 +13,7 @@ import (
 // NATS_URL is unset (the local-dev / unit-test path).
 func TestEmitter_SlogFallback(t *testing.T) {
 	e := New(Options{})
-	defer e.Close()
+	defer e.Close(context.Background())
 	if err := e.EmitAudit(context.Background(), AuditEvent{
 		EventKind:   "accepted",
 		Protocol:    "socks5",
@@ -44,7 +44,7 @@ func TestSanitiseSubjectToken(t *testing.T) {
 func TestUsagePaysSmallRelaysTogether(t *testing.T) {
 	var out bytes.Buffer
 	e := New(Options{Logger: slog.New(slog.NewJSONHandler(&out, nil))})
-	defer e.Close()
+	defer e.Close(context.Background())
 	const size, relays = 10 << 20, 100
 	for i := 0; i < relays; i++ {
 		e.EmitUsage(Relay{WorkloadID: "w", WorkspaceID: "ws", ProviderID: "p", BytesIn: size, BytesOut: 5})

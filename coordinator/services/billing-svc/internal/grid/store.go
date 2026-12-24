@@ -85,88 +85,12 @@ func (p *PostgresStore) GetSettlementBySession(ctx context.Context, sessionID uu
 	return s, nil
 }
 
-// SumGraceOverageOwedByCustomer returns the total prepaid-overage arrears
-// (atomic $GRID) the customer wallet has accrued but not yet cleared — the
-// "amount owed" surfaced on /customer/billing (#632).
-//
-// For each unsettled session the overage is max(0, consumed - escrowed):
-// the slice of consumption that ran past what the customer pre-funded into
-// escrow. Settled rows are excluded because their refund/settlement already
-// reconciled. The sum is the arrears the next top-up must clear before
-// further consumption (founder-ruled prepaid + capped-grace model).
-func (p *PostgresStore) SumGraceOverageOwedByCustomer(ctx context.Context, customerWallet string) (uint64, error) {
-	if customerWallet == "" {
-		return 0, nil
-	}
-	row := p.pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(GREATEST(consumed_atomic - escrowed_atomic, 0)), 0)
-		  FROM grid_settlement
-		 WHERE customer_wallet = $1
-		   AND settled_at IS NULL`,
-		customerWallet)
-	var owed int64
-	if err := row.Scan(&owed); err != nil {
-		return 0, err
-	}
-	if owed < 0 {
-		owed = 0
-	}
-	return uint64(owed), nil
-}
-
-// FaucetClaim is one row of grid_devnet_faucet_log.
-type FaucetClaim struct {
-	ID            uuid.UUID
-	WalletAddress string
-	MintedAtomic  uint64
-	TxSignature   string
-	ClaimedAt     time.Time
-}
-
-// InsertFaucetClaim records a successful devnet faucet drop. The handler
-// queries LastFaucetClaim before minting to enforce the 1/hour rate limit.
-func (p *PostgresStore) InsertFaucetClaim(ctx context.Context, c *FaucetClaim) error {
-	if c.ID == uuid.Nil {
-		c.ID = uuid.New()
-	}
-	if c.ClaimedAt.IsZero() {
-		c.ClaimedAt = time.Now().UTC()
-	}
-	_, err := p.pool.Exec(ctx, `
-		INSERT INTO grid_devnet_faucet_log (id, wallet_address, minted_atomic, tx_signature, claimed_at)
-		VALUES ($1, $2, $3, NULLIF($4,''), $5)`,
-		c.ID, c.WalletAddress, int64(c.MintedAtomic), c.TxSignature, c.ClaimedAt)
-	return err
-}
-
-// LastFaucetClaim returns the most recent claim for the wallet, or
-// ErrNotFound if none.
-func (p *PostgresStore) LastFaucetClaim(ctx context.Context, wallet string) (*FaucetClaim, error) {
-	row := p.pool.QueryRow(ctx, `
-		SELECT id, wallet_address, minted_atomic, COALESCE(tx_signature,''), claimed_at
-		  FROM grid_devnet_faucet_log
-		 WHERE wallet_address = $1
-		 ORDER BY claimed_at DESC LIMIT 1`,
-		wallet)
-	c := &FaucetClaim{}
-	var minted int64
-	if err := row.Scan(&c.ID, &c.WalletAddress, &minted, &c.TxSignature, &c.ClaimedAt); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	c.MintedAtomic = uint64(minted)
-	return c, nil
-}
-
 // ── Build-settlement store (BuildStore) ─────────────────────────────────
 // The provider-earnings ledger for iOS builds (#700/#707). Mirrors the
 // session-settlement methods but keyed on (build_id, attempt_id).
 
 // InsertBuildSettlement implements BuildStore. Idempotent on
-// (build_id, attempt_id) via ON CONFLICT DO NOTHING — a build-gateway retry
-// cannot double-pay a provider.
+// (build_id, attempt_id) via ON CONFLICT DO NOTHING.
 func (p *PostgresStore) InsertBuildSettlement(ctx context.Context, s *BuildSettlement) error {
 	if s.ID == uuid.Nil {
 		s.ID = uuid.New()

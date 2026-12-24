@@ -1,7 +1,7 @@
 // Package server holds the HTTP route definitions for the billing-svc microservice.
 //
-// Customer subscriptions (Stripe), provider payouts (Stripe Connect),
-// metering aggregation, Solana payout/burn loop admin hooks.
+// Customer subscriptions (Stripe), the $GRID record of sessions and builds,
+// off-ramp, tax reports, and the Connect services. No route pays out.
 //
 // The route surface is JSON-over-HTTP; gRPC bindings come from the
 // shared proto package and will be wired in a follow-up. All write
@@ -15,14 +15,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/billing/v1/billingv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp"
-	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/solana"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/stripeapi"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/tax"
@@ -33,11 +31,10 @@ import (
 type Deps struct {
 	Store   *store.Store
 	Stripe  *stripeapi.Service
-	Solana  *solana.Service
 	Tax     *tax.Generator
 	OffRamp *offramp.Service
-	// Grid is the $GRID session-end + devnet faucet collaborator (Track 5
-	// / #595, #597). nil disables both routes.
+	// Grid is the $GRID collaborator (Track 5 / #597). nil disables the
+	// /v1/grid routes.
 	Grid *GridDeps
 }
 
@@ -60,21 +57,6 @@ func Mount(d Deps) func(chi.Router) {
 
 			// Stripe webhook — single endpoint, signature-validated.
 			r.Post("/stripe/webhook", h.stripeWebhook)
-
-			// Provider-side payouts (Stripe Connect)
-			r.Route("/payouts", func(r chi.Router) {
-				r.Post("/{userID}/onboarding", h.startPayoutOnboarding)
-				r.Get("/{userID}/account", h.getPayoutAccount)
-				r.Post("/{userID}/instant", h.requestInstantPayout)
-			})
-
-			// Solana payout/burn admin hooks (internal use; gated by
-			// service-to-service mTLS at the gateway).
-			r.Route("/solana", func(r chi.Router) {
-				r.Get("/wallet", h.solanaWallet)
-				r.Post("/run-daily", h.solanaRunDaily)
-				r.Post("/burn-now", h.solanaBurnNow)
-			})
 
 			// Tax reports
 			r.Post("/tax/{userID}/generate", h.taxGenerate)
@@ -117,11 +99,10 @@ func Mount(d Deps) func(chi.Router) {
 		sPath, sh := billingv1connect.NewSubscriptionServiceHandler(subs)
 		r.Mount(sPath, sh)
 
-		// $GRID — session-end (#597) + devnet faucet (#595). Mounted as
-		// flat /v1/grid/* + /v1/devnet/* (not nested under the /v1
-		// Route block above because the call sequence already
-		// established the sub-router; the helper attaches via the
-		// outer r).
+		// $GRID — session-end (#597), build-end (#700), balance. Mounted
+		// as flat /v1/grid/* (not nested under the /v1 Route block above
+		// because the call sequence already established the sub-router;
+		// the helper attaches via the outer r).
 		mountGrid(r, d.Grid)
 	}
 }
@@ -149,13 +130,10 @@ type handlers struct {
 
 func (h *handlers) index(w http.ResponseWriter, _ *http.Request) {
 	stripeEnabled := h.deps.Stripe != nil
-	solanaEnabled := h.deps.Solana != nil && h.deps.Solana.Enabled()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"service":        "billing-svc",
 		"status":         "ok",
 		"stripe_enabled": stripeEnabled,
-		"solana_enabled": solanaEnabled,
-		"wallet_address": walletOr(h.deps.Solana, ""),
 	})
 }
 
@@ -276,133 +254,6 @@ func (h *handlers) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// ── Stripe Connect provider payouts ─────────────────────────────────
-
-type onboardReq struct {
-	ReturnURL  string `json:"return_url"`
-	RefreshURL string `json:"refresh_url"`
-}
-
-func (h *handlers) startPayoutOnboarding(w http.ResponseWriter, r *http.Request) {
-	userID, err := uuid.Parse(chi.URLParam(r, "userID"))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid user id")
-		return
-	}
-	var req onboardReq
-	if err := decodeJSON(r.Body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if h.deps.Stripe == nil {
-		writeErr(w, http.StatusServiceUnavailable, "stripe disabled")
-		return
-	}
-	url, err := h.deps.Stripe.StartPayoutOnboarding(r.Context(), userID, req.ReturnURL, req.RefreshURL)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"onboarding_url": url})
-}
-
-func (h *handlers) getPayoutAccount(w http.ResponseWriter, r *http.Request) {
-	userID, err := uuid.Parse(chi.URLParam(r, "userID"))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid user id")
-		return
-	}
-	if h.deps.Stripe == nil {
-		writeErr(w, http.StatusServiceUnavailable, "stripe disabled")
-		return
-	}
-	acct, err := h.deps.Stripe.GetPayoutAccount(r.Context(), userID)
-	if errors.Is(err, store.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "no payout account")
-		return
-	}
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, acct)
-}
-
-type instantPayoutReq struct {
-	AmountCents int64  `json:"amount_cents"`
-	Currency    string `json:"currency"`
-}
-
-func (h *handlers) requestInstantPayout(w http.ResponseWriter, r *http.Request) {
-	userID, err := uuid.Parse(chi.URLParam(r, "userID"))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid user id")
-		return
-	}
-	var req instantPayoutReq
-	if err := decodeJSON(r.Body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if h.deps.Stripe == nil {
-		writeErr(w, http.StatusServiceUnavailable, "stripe disabled")
-		return
-	}
-	p, err := h.deps.Stripe.RequestInstantPayout(r.Context(), userID, req.AmountCents, req.Currency)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, p)
-}
-
-// ── Solana ──────────────────────────────────────────────────────────
-
-func (h *handlers) solanaWallet(w http.ResponseWriter, _ *http.Request) {
-	if h.deps.Solana == nil {
-		writeErr(w, http.StatusServiceUnavailable, "solana disabled")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":        h.deps.Solana.Enabled(),
-		"wallet_address": h.deps.Solana.WalletAddress(),
-	})
-}
-
-func (h *handlers) solanaRunDaily(w http.ResponseWriter, r *http.Request) {
-	if h.deps.Solana == nil {
-		writeErr(w, http.StatusServiceUnavailable, "solana disabled")
-		return
-	}
-	day := time.Now().UTC().AddDate(0, 0, -1)
-	if d := r.URL.Query().Get("day"); d != "" {
-		t, err := time.Parse("2006-01-02", d)
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, "day must be YYYY-MM-DD")
-			return
-		}
-		day = t
-	}
-	if err := h.deps.Solana.RunDailySwapAndDistribute(r.Context(), day); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-func (h *handlers) solanaBurnNow(w http.ResponseWriter, r *http.Request) {
-	if h.deps.Solana == nil {
-		writeErr(w, http.StatusServiceUnavailable, "solana disabled")
-		return
-	}
-	day := time.Now().UTC().AddDate(0, 0, -1)
-	if err := h.deps.Solana.RunBurnLoop(r.Context(), day); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
 // ── tax ─────────────────────────────────────────────────────────────
 
 type taxReq struct {
@@ -477,17 +328,6 @@ func intParam(r *http.Request, name string, def int) int {
 		return def
 	}
 	return n
-}
-
-func walletOr(s *solana.Service, def string) string {
-	if s == nil {
-		return def
-	}
-	addr := s.WalletAddress()
-	if addr == "" {
-		return def
-	}
-	return addr
 }
 
 // statusFromTier is exported (lowercase) so the test layer can verify

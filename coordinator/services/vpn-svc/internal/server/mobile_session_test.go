@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -564,4 +565,35 @@ func getJSON(t *testing.T, url string) (*http.Response, []byte) {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	return resp, b
+}
+
+// hintStore keeps the client address of every pick and has no provider.
+type hintStore struct {
+	store.Store
+	hints map[string]int
+}
+
+func (s *hintStore) SelectProviderAcrossRegions(_ context.Context, clientIP string) (uuid.UUID, string, error) {
+	s.hints[clientIP]++
+	return uuid.Nil, "", errors.New("no provider")
+}
+
+func TestRequestSession_InventedAddressesAreOneClient(t *testing.T) {
+	st := &hintStore{Store: store.NewMemory(), hints: map[string]int{}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for i := range 10 {
+		for _, handle := range []http.HandlerFunc{NewRequestSession(st, log).Handle, NewRequestMobileSession(st, log).Handle} {
+			r := httptest.NewRequest("POST", "/", strings.NewReader(
+				`{"customer_id":"`+uuid.NewString()+`","region":"auto","client_public_key":"k"}`))
+			r.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 203.0.113.7", i))
+			w := httptest.NewRecorder()
+			handle(w, r)
+			if w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+		}
+	}
+	if len(st.hints) != 1 || st.hints["203.0.113.7"] != 20 {
+		t.Fatalf("clients seen: %v, want 203.0.113.7 twenty times", st.hints)
+	}
 }

@@ -68,10 +68,7 @@ func (h *EarningsHandler) GetEarningsSummary(
 		PendingPayout:     &commonv1.Money{Currency: currency, Micros: t.PendingPayoutMicros},
 		LifetimeWorkloads: t.LifetimeWorkloads,
 		ComputedAt:        timestamppb.New(now),
-		// On-chain settled $GRID half (#758): the real money that moved on
-		// devnet for this provider's builds. SettledGrid is always $GRID
-		// (the native settlement currency) regardless of the usage_event
-		// currency default; SettledBuilds is the dashboard "builds" number.
+		// What was paid in test tokens before paying out was removed.
 		SettledBuilds: t.SettledBuilds,
 		SettledGrid:   &commonv1.Money{Currency: "GRID", Micros: t.SettledGridMicros},
 	}
@@ -187,4 +184,3 @@ func payoutMethodKindToString(k billingv1.PayoutMethodKind) (string, bool) {
 		return "", false
 	}
 }
-

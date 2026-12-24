@@ -82,7 +82,6 @@ var fileForm = map[string]kind{
 	"SMTP_PASSWORD":                 secret,
 	"SMTP_USERNAME":                 open,
 	"SOLANA_RPC_URL":                keyed,
-	"STRIPE_CONNECT_CLIENT_ID":      open,
 	"STRIPE_SECRET_KEY":             secret,
 	"STRIPE_WEBHOOK_SECRET":         secret,
 	"TRANSPARENCY_PUBLISH_TOKEN":    secret,

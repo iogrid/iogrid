@@ -9,7 +9,7 @@
 # go.mod 'replace github.com/iogrid/iogrid/coordinator/shared => ../../shared'
 # (and ../../internal/pb for the generated Connect-RPC stubs) resolves
 # against the in-tree modules.
-FROM --platform=$BUILDPLATFORM golang:1.23-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64

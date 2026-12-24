@@ -27,6 +27,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/siws"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // Service orchestrates sign-in flows. Construct one per process; methods
@@ -529,13 +530,7 @@ func requestMetadata(req *http.Request) (net.IP, string) {
 	if req == nil {
 		return nil, ""
 	}
-	ua := req.UserAgent()
-	ipStr := req.Header.Get("X-Real-IP")
-	if ipStr == "" {
-		ipStr = strings.SplitN(req.RemoteAddr, ":", 2)[0]
-	}
-	ip := net.ParseIP(ipStr)
-	return ip, ua
+	return net.ParseIP(server.ClientIP(req.Header, req.RemoteAddr)), req.UserAgent()
 }
 
 func identifierKindsToStrings(idents []store.Identifier) []string {

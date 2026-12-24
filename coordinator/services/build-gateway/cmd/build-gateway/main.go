@@ -141,9 +141,8 @@ func main() {
 
 	// Provider payout-wallet resolution (#748): chain providers-svc GetProvider
 	// (provider_id → owner_user_id) into the identity wallet resolver so a
-	// finished build's settlement row carries a non-empty provider_wallet —
-	// the only rows the settlement-worker drains on-chain. Empty
-	// PROVIDERS_SVC_URL → Noop (provider settles to no wallet = no payout).
+	// finished build's settlement row says whose wallet earned it. Empty
+	// PROVIDERS_SVC_URL → Noop (provider settles to no wallet).
 	var providerWalletResolver gridsettle.ProviderWalletResolver = gridsettle.NoopProviderWalletResolver{}
 	if provURL := os.Getenv("PROVIDERS_SVC_URL"); provURL != "" {
 		providerWalletResolver = &providerwallet.Resolver{

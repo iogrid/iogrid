@@ -6,7 +6,7 @@ sidebar:
   order: 4
 ---
 
-import { Aside, Tabs, TabItem, Card, CardGrid } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
 iOS build CI is iogrid's flagship workload. The market for managed iOS CI is
 $500M–$1B annually with structurally high prices because Apple's licensing
@@ -46,231 +46,77 @@ viable for typical indie iOS or Flutter / RN dev workflows.
 
 ## Submit a build
 
+iOS builds have an API of their own, `https://build.iogrid.org/v1/builds`. It is
+the only way in: `POST /v1/workloads`, the SDKs and the workloads form of the
+dashboard take none.
+
+<Aside type="caution" title="In preparation">
+  iOS builds cannot be ordered yet. A key made in the dashboard does not work here
+  and gets `401`. This page describes how it will work.
+</Aside>
+
 ```bash
-curl -X POST https://api.iogrid.org/v1/workloads \
-  -H "Authorization: Bearer sk_live_..." \
-  -H "Content-Type: application/json" \
-  -d '{
-    "type": "ios-build",
-    "git_url": "https://github.com/myorg/myapp",
-    "git_ref": "v1.4.2",
-    "git_credentials_secret": "github_pat",
-    "xcode_version": "16.2",
-    "swift_version": "5.10",
-    "build_command": "xcodebuild -scheme MyApp -archivePath build/MyApp.xcarchive -destination \"generic/platform=iOS\" archive",
-    "pre_build": [
-      "brew install cocoapods",
-      "pod install"
-    ],
-    "env": {
-      "MATCH_PASSWORD": "${secrets.match_password}",
-      "FASTLANE_USER": "${secrets.fastlane_user}",
-      "FASTLANE_PASSWORD": "${secrets.fastlane_password}"
-    },
-    "artifacts": [
-      "build/MyApp.xcarchive",
-      "build/MyApp.ipa",
-      "fastlane/report.xml"
-    ],
-    "time_limit_seconds": 2400
+curl -sS -X POST https://build.iogrid.org/v1/builds \
+  -H "Authorization: Bearer $IOGRID_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{
+    "git_url": "https://github.com/myorg/myapp.git",
+    "git_ref": "main",
+    "build_command": "xcodebuild -workspace MyApp.xcworkspace -scheme MyApp -destination \"platform=iOS Simulator,name=iPhone 16 Pro\" build"
   }'
 ```
 
-Response:
+Response (`202 Accepted`):
 
 ```json
 {
-  "id": "wkl_01HXY...",
-  "type": "ios-build",
-  "status": "scheduling",
-  "estimated_provider_match_seconds": 12,
-  "logs_url": "https://api.iogrid.org/v1/workloads/wkl_01HXY.../logs"
+  "build_id": "f7a3c1b9e2d44801a0e6b8d9c2a5f413",
+  "status": "dispatched",
+  "status_url": "/v1/builds/f7a3c1b9e2d44801a0e6b8d9c2a5f413",
+  "logs_url": "/v1/builds/f7a3c1b9e2d44801a0e6b8d9c2a5f413/logs",
+  "build": { "...": "full record" }
 }
 ```
 
-## Available Xcode versions
+`build_command` is one shell command that runs after the clone and the checkout.
+What your project needs first goes into it too, for example
+`pod install && xcodebuild ...`. A field that the API does not know is refused
+with `400`. All fields are in the
+[full guide](https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md#the-api).
 
-The scheduler keeps the trailing four major Xcode versions warm on the mesh:
+## Follow the build
 
-| Xcode | Apple Silicon coverage | Intel coverage |
-|---|---|---|
-| **16.2** | Excellent (90%+ of Mac providers) | Limited |
-| **16.0** | Excellent | Limited |
-| **15.4** | Good | Good |
-| **14.3.1** | Limited | Good |
+```bash
+# The live output, as Server-Sent Events
+curl -sS -N https://build.iogrid.org/v1/builds/$BUILD_ID/logs \
+  -H "Authorization: Bearer $IOGRID_API_KEY"
 
-If a specific Xcode version isn't available within 60 s, you can either retry
-with a different version or request that version be added (24-hour SLA for
-common Xcode updates). Specify a partial version (`xcode_version: "16"`) to
-match any 16.x; iogrid picks the latest patch available.
+# The status: succeeded, failed, timed_out, cancelled and rejected are final
+curl -sS https://build.iogrid.org/v1/builds/$BUILD_ID \
+  -H "Authorization: Bearer $IOGRID_API_KEY" | jq .status
 
-## Available simulators
+# A download address for an artifact, valid for 15 minutes
+curl -sS https://build.iogrid.org/v1/builds/$BUILD_ID/artifacts/MyApp.app.zip \
+  -H "Authorization: Bearer $IOGRID_API_KEY" | jq -r .url
+```
 
-Each Xcode ships with its standard simulator set. iogrid pre-warms the
-following common runtimes:
+## Xcode versions
 
-- iOS 17.5, 17.4, 17.2
-- iOS 18.0, 18.1, 18.2
-- iPadOS, watchOS, tvOS, visionOS — current versions
-
-For tests, set `simulator_destinations: ["platform=iOS Simulator,OS=18.0,name=iPhone 15 Pro"]`.
+`GET https://build.iogrid.org/v1/xcode-versions` lists the values that
+`xcode_version` takes. Another value is refused. Leave the field out for the
+default.
 
 ## Secrets and code-signing
 
-iOS builds need credentials. iogrid supports three patterns:
-
-<Tabs>
-  <TabItem label="Fastlane match (recommended)">
-
-Store match-encrypted certs in your own Git repo; iogrid never sees the raw
-P12/key files.
-
-```json
-{
-  "env": {
-    "MATCH_GIT_URL": "https://github.com/myorg/certs",
-    "MATCH_PASSWORD": "${secrets.match_password}"
-  },
-  "pre_build": ["bundle exec fastlane match appstore --readonly"]
-}
-```
-
-  </TabItem>
-  <TabItem label="App Store Connect API key">
-
-```json
-{
-  "env": {
-    "APP_STORE_CONNECT_API_KEY_ID": "${secrets.asc_key_id}",
-    "APP_STORE_CONNECT_API_KEY_ISSUER_ID": "${secrets.asc_issuer_id}",
-    "APP_STORE_CONNECT_API_KEY": "${secrets.asc_p8}"
-  }
-}
-```
-
-  </TabItem>
-  <TabItem label="Direct cert upload (not recommended)">
-
-```json
-{
-  "env": {
-    "P12_BASE64": "${secrets.dist_p12_base64}",
-    "P12_PASSWORD": "${secrets.dist_p12_pwd}",
-    "PROVISIONING_PROFILE_BASE64": "${secrets.profile_base64}"
-  },
-  "pre_build": [
-    "echo $P12_BASE64 | base64 -d > /tmp/dist.p12",
-    "security import /tmp/dist.p12 -P $P12_PASSWORD -A"
-  ]
-}
-```
-
-  </TabItem>
-</Tabs>
-
-## Tart cache (faster builds)
-
-By default, every build starts from a clean Tart VM with Xcode and CocoaPods
-pre-installed. You can opt into **per-project caches**:
-
-```json
-{
-  "cache": {
-    "pods": ["Pods/", "Podfile.lock"],
-    "spm": ["~/Library/Caches/org.swift.swiftpm/"],
-    "derived_data": ["DerivedData/"]
-  }
-}
-```
-
-Cache hits typically cut build time **50–70%** on incremental builds. Each
-cache key is account-scoped and stored at the coordinator's S3 (not on the
-provider). First-build cost is unchanged; second build is much faster.
-
-## Maestro / XCUITest end-to-end runs
-
-iogrid supports running [Maestro](https://maestro.mobile.dev) or XCUITest on
-the simulator inside the Tart VM:
-
-```json
-{
-  "build_command": "xcodebuild test -scheme MyAppUITests ...",
-  "simulator_destinations": [
-    "platform=iOS Simulator,OS=18.0,name=iPhone 15 Pro"
-  ]
-}
-```
-
-The simulator's video output can be recorded and surfaced as an artifact for
-debugging failed runs.
-
-## TestFlight upload from inside the build
-
-The most common pattern: build + sign + upload to TestFlight in one workload.
-
-```json
-{
-  "type": "ios-build",
-  "git_url": "https://github.com/myorg/myapp",
-  "xcode_version": "16.2",
-  "build_command": "bundle exec fastlane beta",
-  "env": {
-    "APP_STORE_CONNECT_API_KEY_ID": "${secrets.asc_key_id}",
-    "APP_STORE_CONNECT_API_KEY_ISSUER_ID": "${secrets.asc_issuer_id}",
-    "APP_STORE_CONNECT_API_KEY": "${secrets.asc_p8}"
-  },
-  "time_limit_seconds": 3000
-}
-```
-
-`bundle exec fastlane beta` does:
-
-1. `match` to fetch signing artifacts.
-2. `gym` to build.
-3. `pilot` to upload to TestFlight.
-
-A complete recipe lives at
-[`infra/recipes/ios-testflight.md`](https://github.com/iogrid/iogrid/blob/main/infra/recipes/ios-testflight.md).
-
-<Aside type="tip" title="Expo / React Native workflow">
-  Expo SDK 54+ and React Native 0.76+ work out of the box. Add
-  `pre_build: ["yarn install --frozen-lockfile", "pod install --project-directory=ios"]`.
-  See
-  [our Expo iOS pipeline recipe](https://github.com/iogrid/iogrid/blob/main/infra/recipes/expo-ios.md)
-  for the full Maestro E2E gate setup.
+<Aside type="caution" title="Do not send signing keys">
+  There is no secret store. What you put into `env_vars` is kept with the build,
+  every key of your workspace can read it back, and the command runs on somebody
+  else's Mac. Never send a signing certificate or an App Store Connect key.
 </Aside>
 
-## Artifacts
-
-`artifacts` is a list of glob patterns relative to the build root. Anything
-matching gets uploaded to iogrid's S3 with a signed URL valid for 7 days.
-
-```json
-{
-  "artifacts": [
-    "build/MyApp.xcarchive",
-    "build/MyApp.ipa",
-    "fastlane/report.xml",
-    "build/test-results/**/*.xml"
-  ]
-}
-```
-
-Artifact response:
-
-```json
-{
-  "artifacts": [
-    {
-      "name": "MyApp.ipa",
-      "size_bytes": 18532192,
-      "sha256": "...",
-      "download_url": "https://artifacts.iogrid.org/.../MyApp.ipa?...",
-      "expires_at": "2026-05-26T11:20:14Z"
-    }
-  ]
-}
-```
+So use the API for simulator builds and tests, unsigned
+(`CODE_SIGNING_ALLOWED=NO`). How it should deliver signed builds is
+[an open decision](https://github.com/iogrid/iogrid/issues/839).
 
 ## Cost comparison: a real iOS build
 

@@ -1,11 +1,15 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,5 +165,28 @@ func TestDispatch_ServerPushesAssignmentToConnectedDaemon(t *testing.T) {
 		t.Fatal("TIMED OUT waiting for the Assignment server-push — the connect-go " +
 			"server did NOT deliver a cross-goroutine push (this would mean #705 is " +
 			"an app-layer bug, not the edge)")
+	}
+}
+
+// The log names the address our proxy saw, not one the client invents.
+func TestDispatch_LogsOneClientForInventedAddresses(t *testing.T) {
+	var log bytes.Buffer // slog writes one line at a time; read after the server is closed
+	st := store.NewInMemory()
+	mux := http.NewServeMux()
+	mux.Handle(workloadsv1connect.NewWorkloadDispatchServiceHandler(
+		NewDispatchHandler(st, dispatcher.New(st, nil), slog.New(slog.NewTextHandler(&log, nil)))))
+	srv := httptest.NewServer(h2c.NewHandler(mux, &http2.Server{}))
+	client := workloadsv1connect.NewWorkloadDispatchServiceClient(h2cClient(), srv.URL)
+	for i := range 10 {
+		stream := client.Dispatch(context.Background())
+		stream.RequestHeader().Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 203.0.113.7", i))
+		_ = stream.Send(&workloadsv1.DispatchFrame{})
+		_ = stream.CloseRequest()
+		_, _ = stream.Receive()
+		_ = stream.CloseResponse()
+	}
+	srv.Close()
+	if n := strings.Count(log.String(), `msg="dispatch stream opened" remote_addr=203.0.113.7 `); n != 10 {
+		t.Fatalf("%d of 10 streams logged as 203.0.113.7:\n%s", n, log.String())
 	}
 }
