@@ -9,9 +9,9 @@ func SetIdleLimit(d time.Duration) func() {
 	return func() { idleLimit = old }
 }
 
-// SetPerAddress is the same for perAddress.
-func SetPerAddress(n int) func() {
-	old := perAddress
-	perAddress = n
-	return func() { perAddress = old }
+// SetPerSecret is the same for perSecret.
+func SetPerSecret(n int) func() {
+	old := perSecret
+	perSecret = n
+	return func() { perSecret = old }
 }

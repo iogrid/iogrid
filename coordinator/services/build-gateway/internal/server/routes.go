@@ -95,7 +95,8 @@ func indexHandler(w http.ResponseWriter, _ *http.Request) {
 // --- handler struct ---------------------------------------------------------
 
 type handlers struct {
-	deps Deps
+	deps  Deps
+	often *secretLimit
 }
 
 func (h *handlers) mount(r chi.Router) {

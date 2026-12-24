@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"sync"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
-	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -33,15 +31,19 @@ const (
 	askAgain = 5 * time.Second
 )
 
-// perAddress is how many requests one address may send in a minute to the routes that need no
-// account. That is for the load: nobody can guess a reference. Many iPhones can share one
-// address, so it is not small.
-var perAddress = 120 // a test changes it
+// perSecret is how many requests in a minute may come with the same link or the same key. A
+// file of 500 MB in pieces of 2 MB stays below it.
+//
+// Nothing here goes by the address of the caller: behind some entries all iPhones have the same
+// one, and a stranger could then stop the installs of everybody. Nor is there a limit for all
+// unknown links together. In front of the look into the database it would stop the real ones
+// too, behind it it would save nothing; and guessing 256 random bits is hopeless without it.
+var perSecret = 300 // a test changes it
 
 func (h *handlers) mountInstalls(r chi.Router, limit func(http.Handler) http.Handler, idle func(http.Handler) http.Handler) {
-	addresses := &addressLimit{most: perAddress, now: time.Now}
+	h.often = &secretLimit{most: perSecret, now: time.Now}
 	r.Group(func(r chi.Router) {
-		r.Use(noStore, h.needInstalls, addresses.middleware)
+		r.Use(noStore, h.needInstalls)
 		r.With(limit).Post("/v1/install-links/lookup", h.lookupLink)
 		r.With(limit).Post("/v1/installs", h.redeemLink)
 		r.With(idle).Get("/v1/installs/current/app", h.installedFile)
@@ -177,7 +179,11 @@ type lookupAnswer struct {
 }
 
 func (h *handlers) lookupLink(w http.ResponseWriter, r *http.Request) {
-	l, err := h.deps.Installs.Lookup(r.Context(), reference(r))
+	ref := reference(r)
+	if h.tooOften(w, ref) {
+		return
+	}
+	l, err := h.deps.Installs.Lookup(r.Context(), ref)
 	if err != nil {
 		h.installError(w, r, err)
 		return
@@ -207,7 +213,11 @@ type installAnswer struct {
 }
 
 func (h *handlers) redeemLink(w http.ResponseWriter, r *http.Request) {
-	in, err := h.deps.Installs.Redeem(r.Context(), reference(r))
+	ref := reference(r)
+	if h.tooOften(w, ref) {
+		return
+	}
+	in, err := h.deps.Installs.Redeem(r.Context(), ref)
 	if err != nil {
 		h.installError(w, r, err)
 		return
@@ -224,7 +234,11 @@ func (h *handlers) redeemLink(w http.ResponseWriter, r *http.Request) {
 // --- GET /v1/installs/current/app -------------------------------------------
 
 func (h *handlers) installedFile(w http.ResponseWriter, r *http.Request) {
-	file, f, err := h.deps.Installs.Open(r.Context(), svcauth.Bearer(r.Header), r.URL.Query().Get("sha256"))
+	key := svcauth.Bearer(r.Header)
+	if h.tooOften(w, key) {
+		return
+	}
+	file, f, err := h.deps.Installs.Open(r.Context(), key, r.URL.Query().Get("sha256"))
 	if err != nil {
 		h.installError(w, r, err)
 		return
@@ -279,57 +293,50 @@ func (h *handlers) installError(w http.ResponseWriter, r *http.Request, err erro
 
 func seconds(d time.Duration) string { return strconv.Itoa(int(d.Seconds())) }
 
-// --- requests of one address -------------------------------------------------
+// --- requests for one link or one key ----------------------------------------
 
-// addressLimit counts requests in this replica and for this minute. It writes no address down.
-type addressLimit struct {
+// secretLimit counts in this replica, for this minute, the requests that came with the same
+// link or the same key.
+type secretLimit struct {
 	most int
 	now  func() time.Time
 
 	mu    sync.Mutex
 	since time.Time
-	seen  map[netip.Prefix]int
+	seen  map[install.Hash]int
 }
 
-const (
-	addressMinute = time.Minute
-	// mostAddresses bounds the memory. Whoever has that many starts a new minute for all, and
-	// would not be stopped by a limit for each of them either.
-	mostAddresses = 50_000
-)
+// mostSecrets bounds the memory. When there are more, a new minute begins for all: then a
+// limit is a little too wide, and nobody is refused because of others.
+const mostSecrets = 50_000
 
-// take returns 0 if the address may go on, else how long it has to wait.
-func (l *addressLimit) take(address string) time.Duration {
-	var from netip.Prefix // what is no address counts as one
-	if a, err := netip.ParseAddr(address); err == nil {
-		bits := 32
-		if a = a.Unmap(); a.Is6() {
-			bits = 64 // a connection gets that many at least
-		}
-		from, _ = a.WithZone("").Prefix(bits)
-	}
+// take returns 0 if there may be one more request, else how long to wait.
+func (l *secretLimit) take(secret install.Hash) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if l.seen == nil || now.Sub(l.since) >= addressMinute || len(l.seen) >= mostAddresses {
-		l.since, l.seen = now, map[netip.Prefix]int{}
+	if l.seen == nil || now.Sub(l.since) >= time.Minute || len(l.seen) >= mostSecrets {
+		l.since, l.seen = now, map[install.Hash]int{}
 	}
-	if l.seen[from] >= l.most {
-		return addressMinute - now.Sub(l.since)
+	if l.seen[secret] >= l.most {
+		return time.Minute - now.Sub(l.since)
 	}
-	l.seen[from]++
+	l.seen[secret]++
 	return 0
 }
 
-func (l *addressLimit) middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if wait := l.take(sharedserver.ClientIP(r.Header, r.RemoteAddr)); wait > 0 {
-			w.Header().Set("Retry-After", seconds(wait+time.Second))
-			writeError(w, http.StatusTooManyRequests, "too_many_requests", "too many requests from this address, try again in a minute")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+// tooOften has answered if there were too many requests with this reference or key.
+func (h *handlers) tooOften(w http.ResponseWriter, text string) bool {
+	secret, ok := install.ParseSecret(text)
+	if !ok {
+		return false // it is refused without a question to the database
+	}
+	wait := h.often.take(secret.Hash())
+	if wait > 0 {
+		w.Header().Set("Retry-After", seconds(wait+time.Second))
+		writeError(w, http.StatusTooManyRequests, "too_many_requests", "too many requests with the same link or key, try again in a minute")
+	}
+	return wait > 0
 }
 
 var _ install.Builds = (*builds.Service)(nil)

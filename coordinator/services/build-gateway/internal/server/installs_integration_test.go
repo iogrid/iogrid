@@ -945,7 +945,6 @@ func TestInstalls_AfterAFailure(t *testing.T) {
 }
 
 func TestInstalls_HowOften(t *testing.T) {
-	defer server.SetPerAddress(5)()
 	p := newPhones(t, install.Limits{DailyLinks: 3}, nil)
 	build := p.build("key-of-ada", demoApp("org.example.demo", "1.0"))
 	for range 3 {
@@ -955,20 +954,63 @@ func TestInstalls_HowOften(t *testing.T) {
 	p.link("key-of-bob", p.build("key-of-bob", demoApp("org.example.demo", "1.0")))
 	p.later(24*time.Hour + time.Second)
 	p.link("key-of-ada", build)
+}
 
-	body := refBody(install.NewSecret().Reveal())
-	from := func(address string) (int, string) {
-		status, _, _, h := p.ask(0, "POST", "/v1/installs", "", body, "X-Forwarded-For", address)
+// On some installations every iPhone arrives with the same address, that of the entry. So a
+// limit holds for one link or one key, and no stranger can use up that of others.
+func TestInstalls_NobodyStopsTheOthers(t *testing.T) {
+	defer server.SetPerSecret(5)()
+	p := newPhones(t, install.Limits{}, nil)
+	build := p.build("key-of-ada", demoApp("org.example.demo", "1.0"))
+	spent, good := p.link("key-of-ada", build), p.link("key-of-ada", build)
+	entry := []string{"X-Forwarded-For", "10.0.0.1"}
+	ask := func(method, path, key, body string) (int, string) {
+		status, _, _, h := p.ask(0, method, path, key, body, entry...)
 		return status, h.Get("Retry-After")
 	}
-	for range 5 {
-		if status, _ := from("2001:db8:0:1::1"); status != 404 {
-			t.Fatal(status)
+	const lookup, use, file = "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app"
+	stranger := func() {
+		t.Helper()
+		for i := range 200 {
+			ref, path := install.NewSecret().Reveal(), lookup
+			if i%2 == 0 {
+				path = use
+			}
+			if i%5 == 0 {
+				ref = "no reference"
+			}
+			if status, _ := ask("POST", path, "", refBody(ref)); status != 404 {
+				t.Fatalf("an unknown link: %d", status)
+			}
+			if status, _ := ask("GET", file, ref, ""); status != 401 {
+				t.Fatalf("an unknown key: %d", status)
+			}
 		}
 	}
-	for address, want := range map[string]int{"2001:db8:0:1::2": 429, "2001:db8:0:1:ffff::1": 429, "2001:db8:0:2::1": 404, "192.0.2.1": 404, "::ffff:192.0.2.2": 404} {
-		if status, again := from(address); status != want || (want == 429) != (again != "") {
-			t.Errorf("%s: %d, again after %q", address, status, again)
+
+	stranger()
+	for i := range 7 {
+		want := 200
+		if i >= 5 {
+			want = 429
+		}
+		if status, again := ask("POST", lookup, "", refBody(spent)); status != want || (want == 429) != (again != "") {
+			t.Fatalf("look %d at one link: %d, again after %q", i+1, status, again)
 		}
 	}
+	if status, again := ask("POST", use, "", refBody(spent)); status != 429 || again == "" {
+		t.Errorf("use the link that was looked at too often: %d, again after %q", status, again)
+	}
+	in := p.redeem(good)
+	stranger()
+	for i := range 6 {
+		want := 200
+		if i == 5 {
+			want = 429
+		}
+		if status, _ := ask("GET", file, in.Key, ""); status != want {
+			t.Fatalf("file %d with one key: %d, want %d", i+1, status, want)
+		}
+	}
+	p.redeem(p.link("key-of-ada", build))
 }

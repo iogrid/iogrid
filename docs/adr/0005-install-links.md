@@ -128,19 +128,25 @@ key out again to whoever repeats the request, would make the link work twice.
 **About the person with the iPhone we store nothing:** no name, no Apple account, no identifier
 of the device, no address. The key says *that* there is an installation, not whose. The time of its last
 sign of life is written down at most once a day, because more would say when somebody uses the
-iPhone. For the limit per address, the address stays in memory for a minute. It is in the traces
+iPhone. Nothing in this module reads the address of the caller. It is in the traces
 of our services, as with every request (existing behaviour, not changed here).
 
 **The maker** is a workspace. Its row is the only thing with a reference to a customer; if it is
 deleted, its links and installations go with it, and the sweep deletes the files. Nothing deletes a workspace from
 `build-gateway` yet. That has to come with the deletion of an account.
 
-**Limits:** 100 links per maker in 24 hours, 120 requests per address and minute on the open
-calls (IPv6: per /64), 1000 MB of files per maker
+**Limits:** 100 links per maker in 24 hours, 300 requests per minute with one link and with one
+installation key, 1000 MB of files per maker
 (`BUILD_GATEWAY_MAX_INSTALL_MB`), and half of the whole store for these files, because they can stay for a
 year and the results of builds need room again every day. Each pod makes two files at a time,
-one per maker. The limit per address is counted in each pod for itself, so it is higher with more
-pods. It is there for the load; 256 random bits need no protection against guessing.
+one per maker. The requests per minute are counted in each pod for itself, so there can be more with
+more pods.
+
+**No limit goes by the address of the caller.** Behind some entries every iPhone arrives with the
+same address. Such a limit would count the whole world as one iPhone, and one stranger could stop
+everybody's installs. Tries with unknown links have no common limit either: before the look into
+the database it would stop the real links too, and behind it it would save nothing. 256 random
+bits need no protection against guessing.
 
 ### 5. Threats
 
@@ -159,7 +165,8 @@ pods. It is there for the load; 256 random bits need no protection against guess
 | | Our database gets out | Only hashes of references and keys. The marks are readable, and open nothing |
 | | A cache in between keeps an answer | `no-store` on all, errors too |
 | | The preview of a messenger uses the link up | It does not get the part behind `#`; and only `POST /v1/installs` uses a link |
-| **D**enial of service | Many requests | Limits per address, body at most 4 KiB, one indexed read for an unknown reference |
+| **D**enial of service | Many requests | Limits per link and per installation key, body at most 4 KiB. An unknown reference costs one indexed read, one in a wrong form none. *Left over:* a flood, which the entry has to stop |
+| | Stop the installs of others | No limit is shared: not by address, not by unknown links |
 | | Many or large files | Limits per maker and in all, two files at a time per pod, fixed memory, 30 minutes at most |
 | **E**levation of privilege | Use one link on many iPhones | The atomic update |
 | | Use a key for another app | A key is bound to one file; the request names none but by its SHA-256 |
