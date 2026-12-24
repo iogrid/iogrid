@@ -374,6 +374,7 @@ func queueAndCancel(t *testing.T, w *world) {
 	m.nothingLeft(t, code)
 }
 
+// A Mac on which no virtual machine starts ends none of the builds that wait.
 func givenBack(t *testing.T, w *world) {
 	broken, healthy := w.mac(t, 1), w.mac(t, 1)
 	write(t, broken.dir, "fail-run", "the disk is broken")
@@ -381,16 +382,34 @@ func givenBack(t *testing.T, w *world) {
 	broken.start(t)
 	dir, code := t.TempDir(), "private code "+random()
 	write(t, dir, "a", code)
-	r := w.tool(t, dir, nil, "--command", "mkdir build; cp a build/App.ipa")
-	id := r.id(t)
-	eventually(t, "the first Mac to give the build back", func() bool { return broken.begun(t) == 1 && w.build(t, id).Status == "queued" })
+	var builds []*tool
+	for range 3 {
+		r := w.tool(t, dir, nil, "--command", "mkdir build; cp a build/App.ipa")
+		r.id(t)
+		builds = append(builds, r)
+	}
+	eventually(t, "the first Mac to give the build back", func() bool {
+		return broken.begun(t) > 0 && w.build(t, builds[0].id(t)).Status == "queued"
+	})
+	// Long enough for the others, if it still asked for builds: it polls every 10 s.
+	time.Sleep(25 * time.Second)
+	for i, r := range builds {
+		if v := w.build(t, r.id(t)); v.Status != "queued" {
+			t.Errorf("build %d = %+v", i+1, v)
+		}
+	}
+	if n := broken.begun(t); n != 1 {
+		t.Errorf("%d virtual machines on the broken Mac, want 1", n)
+	}
 	healthy.trust(t)
 	healthy.start(t)
-	r.exits(t, 0)
-	if a, b := broken.begun(t), healthy.begun(t); a != 1 || b != 1 {
-		t.Errorf("the build began %d times on the first Mac and %d times on the second", a, b)
+	for _, r := range builds {
+		r.exits(t, 0)
+		w.paid(t, r.id(t), healthy)
 	}
-	w.paid(t, id, healthy)
+	if n := healthy.begun(t); n != len(builds) {
+		t.Errorf("%d builds ran in %d virtual machines", len(builds), n)
+	}
 	broken.nothingLeft(t, code)
 	healthy.nothingLeft(t, code)
 }
@@ -474,6 +493,9 @@ func action(t *testing.T, w *world) {
 	}
 	dir, good := t.TempDir(), sum(t, filepath.Join(w.bin, "iogrid"))
 	write(t, dir, "app/a", "x")
+	// What an ordinary React Native project has in Git.
+	write(t, dir, "app/android/app/debug.keystore", "public")
+	write(t, dir, "app/.env.production", "API=https://api.example.com\n")
 	env := []string{
 		"RUNNER_TEMP=" + t.TempDir(), "RELEASES_URL=" + release.URL, "TOOL_VERSION=v9.9.9",
 		"IOGRID_BUILD_COMMAND=mkdir out\nprintf '%s %s' \"$A\" \"$B\" > out/App.ipa\necho \"$B\"", "IOGRID_BUILD_RESULTS=out/*.ipa\n",
@@ -485,7 +507,14 @@ func action(t *testing.T, w *world) {
 	if m.begun(t) != 0 || !strings.Contains(bad.log.String()+bad.say.String(), "checksum") {
 		t.Fatalf("with a wrong checksum: %s %s", &bad.log, &bad.say)
 	}
-	r := w.program(t, dir, append(env, "TOOL_SHA256="+good), "bash", script)
+	env = append(env, "TOOL_SHA256="+good)
+	stopped := w.program(t, dir, env, "bash", script)
+	stopped.exits(t, 2)
+	if said := stopped.say.String(); m.begun(t) != 0 || strings.Contains(said, "debug.keystore") ||
+		!strings.Contains(said, "    .env.production\n") || !strings.Contains(said, "allow-key-files") {
+		t.Fatalf("with a file that looks like a key: %s %s", &stopped.log, &stopped.say)
+	}
+	r := w.program(t, dir, append(env, "IOGRID_BUILD_ALLOW_KEY_FILES=.env.production\n"), "bash", script)
 	r.exits(t, 0)
 	got, err := os.ReadFile(filepath.Join(dir, "results", "App.ipa"))
 	if err != nil || string(got) != "one two "+strings.Repeat("x", 20) {
@@ -493,6 +522,17 @@ func action(t *testing.T, w *world) {
 	}
 	if !strings.Contains(r.log.String(), "***\n") {
 		t.Fatalf("log = %q", &r.log)
+	}
+	// What the test sets here, a workflow can only set with an input.
+	inputs, err := os.ReadFile(filepath.Join(filepath.Dir(script), "action.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"COMMAND: ${{ inputs.command }}", "RESULTS: ${{ inputs.results }}", "ENV: ${{ inputs.env }}",
+		"SECRETS: ${{ inputs.secrets }}", "ALLOW_KEY_FILES: ${{ inputs.allow-key-files }}"} {
+		if !strings.Contains(string(inputs), " IOGRID_BUILD_"+name+"\n") {
+			t.Errorf("action.yml does not set IOGRID_BUILD_%s", name)
+		}
 	}
 }
 
