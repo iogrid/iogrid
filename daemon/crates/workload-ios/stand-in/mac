@@ -93,11 +93,14 @@ case "$verb" in
     half="$tart/tmp/half"
     [ -e "$half" ] || echo 0 > "$half"
     cat "$half" >> "$here/pulls"
+    echo "$(cat "$half")%"
     while n=$(cat "$half") && [ "$n" -lt 100 ]; do
       if has hang-pull && [ "$n" -ge "$(cat "$here/hang-pull")" ]; then hang; fi
       if has break-pull && [ "$n" -ge "$(cat "$here/break-pull")" ]; then die "the network is gone"; fi
       if has slow-pull; then sleep 0.3; fi
       echo $((n + 25)) > "$half"
+      # Up one line, to its begin, and clear the rest.
+      if [ -z "$CI" ]; then printf '\033[1A\r\033[J'; fi
       echo "$((n + 25))%"
     done
     folder="$tart/cache/OCIs/${1/@//}"

@@ -878,6 +878,8 @@ impl Images {
         let begun = Instant::now();
         let mut command = self.tools.tart_child(&self.incoming);
         command.args(["pull", name]).stdin(Stdio::null());
+        // Else Tart writes each percent over the last one, with the signs for a terminal.
+        command.env("CI", "1");
         let mut child = spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
         let watch = Watch {
             heard: Mutex::new(Instant::now()),

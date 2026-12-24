@@ -1805,6 +1805,7 @@ async fn a_mac_with_xcode_makes_its_own_image_and_builds_with_it() {
     let base = "pull ghcr.io/cirruslabs/macos-tahoe-base@sha256:\
                 f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a";
     assert!(calls.contains(base) && mac.count("pull") == 1, "{calls}");
+    assert!(!calls.contains("stop iogridd-making"), "it shuts down: {calls}");
     let set = calls
         .lines()
         .find(|c| c.starts_with("set iogridd-making"))
@@ -1932,6 +1933,25 @@ async fn a_step_that_loads_and_fails_costs_nothing_that_is_there() {
 }
 
 #[tokio::test]
+async fn an_owner_reads_that_the_machine_finds_no_internet() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/fail-curl", "999");
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    let why = "no internet in the virtual machine: www.apple.com does not answer";
+    assert!(
+        matches!(&broken, Broken::Off(words) if words.contains(why)),
+        "{broken:?}"
+    );
+    // Apple's program would have said something else.
+    let calls = mac.read("state/tart/vms/iogridd-making/home/guest-calls");
+    assert!(!calls.contains("-downloadPlatform"), "{calls}");
+}
+
+#[tokio::test]
 async fn an_image_that_is_not_done_after_two_days_gives_its_space_back() {
     let mac = Mac::without_image();
     mac.has_xcode("26.5", "17F42");
@@ -1942,11 +1962,15 @@ async fn an_image_that_is_not_done_after_two_days_gives_its_space_back() {
     let images = Images::new(&settings);
     let job = xcode_of(&images).await;
     let failure = mac.path("state/ios-image/failure.json");
+    // The line was away for hours before that. Now the first steps are done.
+    let before = json!({"why": "", "times": 7, "for_good": 0, "again": 0, "bytes": 1_u64 << 50});
+    std::fs::create_dir_all(failure.parent().unwrap()).unwrap();
+    std::fs::write(&failure, before.to_string()).unwrap();
     images.run(&job, |_| {}).await.unwrap_err();
-    // As after a night of tries.
     let text = std::fs::read_to_string(&failure).unwrap();
     let mut seen: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(seen["times"], 1);
+    // As after two nights of tries.
     seen["times"] = 46.into();
     std::fs::write(&failure, seen.to_string()).unwrap();
     let broken = images.run(&job, |_| {}).await.unwrap_err();
@@ -2086,6 +2110,8 @@ async fn a_pause_stops_the_taking_of_builds_and_a_download() {
     let has_half = || std::fs::read_to_string(&half).is_ok_and(|t| t.trim() == "50");
     wait_for("the half", has_half).await;
     let images = Images::new(&mac.settings());
+    let says = || images.job().is_some_and(|j| j.ends_with(" (50%)"));
+    wait_for("how far it is", says).await;
     set(true);
     wait_for("the end of it", || images.job().is_none()).await;
     std::fs::remove_file(mac.path("hang-pull")).unwrap();
