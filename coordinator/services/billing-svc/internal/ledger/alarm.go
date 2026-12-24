@@ -41,6 +41,18 @@ func (l *Ledger) Raise(ctx context.Context, kind, reference, text string) error 
 	return raise(ctx, l.pool, kind, reference, text)
 }
 
+// RaiseAgain is for something that goes on. When somebody closed its alarm before at, the
+// alarm is open again, with this text, and is mailed once more.
+func (l *Ledger) RaiseAgain(ctx context.Context, kind, reference, text string, at time.Time) error {
+	_, err := l.pool.Exec(ctx, `
+		INSERT INTO alarm (kind, reference, text) VALUES ($1, $2, $3)
+		    ON CONFLICT (kind, reference) DO UPDATE
+		   SET text = excluded.text, created_at = excluded.created_at, closed_at = NULL, closed_by = '',
+		       mailed_at = NULL, mail_tries = 0, mail_next_at = now()
+		 WHERE alarm.closed_at < $4`, kind, reference, text, at)
+	return err
+}
+
 // OpenAlarms returns the 200 newest alarms that nobody has closed.
 func (l *Ledger) OpenAlarms(ctx context.Context) ([]Alarm, error) {
 	rows, err := l.pool.Query(ctx, `

@@ -185,6 +185,24 @@ func (c *Client) consume(ctx context.Context, consumer Consumer, handle func(con
 	}
 }
 
+// Oldest says since when the oldest event is there that a consumer has not settled. An
+// error also means that there is none.
+func (c *Client) Oldest(ctx context.Context, consumer Consumer) (time.Time, error) {
+	s, err := c.js.Stream(ctx, consumer.Stream.name)
+	if err != nil {
+		return time.Time{}, err
+	}
+	have, err := s.Consumer(ctx, consumer.Name)
+	if err != nil {
+		return time.Time{}, err
+	}
+	m, err := s.GetMsg(ctx, have.CachedInfo().AckFloor.Stream+1, jetstream.WithGetMsgSubject(consumer.Subject))
+	if err != nil {
+		return time.Time{}, err
+	}
+	return m.Time, nil
+}
+
 // keepStreams creates or extends the streams whenever NATS comes up, and looks
 // after them from time to time.
 func (c *Client) keepStreams(ctx context.Context) {

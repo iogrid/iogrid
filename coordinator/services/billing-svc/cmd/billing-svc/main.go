@@ -110,7 +110,7 @@ func main() {
 
 	// Metering consumer — only runs when NATS_URL configured.
 	if cfg.NATSURL != "" {
-		cons, err := metering.NewConsumer(cfg.NATSURL, st, ledger.New(pool, cfg.CreditLimits), logger)
+		cons, err := metering.NewConsumer(cfg.NATSURL, st, ledger.New(pool, cfg.CreditLimits), cfg.EventTooLong, logger)
 		if err != nil {
 			logger.Error("metering consumer setup failed",
 				slog.String("error", err.Error()))

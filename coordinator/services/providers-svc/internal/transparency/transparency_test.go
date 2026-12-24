@@ -152,14 +152,29 @@ func TestBridge_ApplyEvent_TwiceIsOnce(t *testing.T) {
 	sub, cancel := st.SubscribeAuditEvents(pid)
 	defer cancel()
 	b := &Bridge{Store: st}
-	for _, at := range []string{"01", "02", "01"} {
-		if _, err := b.ApplyEvent(context.Background(), []byte(`{"timestamp":"2026-12-25T00:00:`+at+`Z","provider_id":"`+pid+`"}`)); err != nil {
-			t.Fatal(err)
+	one, two := uuid.NewString(), uuid.NewString()
+	for _, id := range []string{one, two, one} {
+		row, err := b.ApplyEvent(context.Background(), []byte(`{"id":"`+id+`","timestamp":"2026-12-25T00:00:00Z","provider_id":"`+pid+`"}`))
+		if err != nil || row.ID != id {
+			t.Fatalf("%s is the row %s (%v)", id, row.ID, err)
 		}
 	}
 	events, _, err := st.ListAuditEvents(context.Background(), pid, store.AuditQuery{})
 	if err != nil || len(events) != 2 || len(sub) != 2 {
 		t.Errorf("%d rows, %d sent to the page, want 2 and 2 (%v)", len(events), len(sub), err)
+	}
+}
+
+// The provider sees the id. One that is made from the event would tell him the address of
+// the customer: he could try one after the other.
+func TestBridge_ApplyEvent_WithoutAnIDItIsRandom(t *testing.T) {
+	b, seen := &Bridge{Store: store.NewInMemory()}, map[string]bool{}
+	for _, id := range []string{"", "", "203.0.113.7", "203.0.113.7"} {
+		row, err := b.ApplyEvent(context.Background(), []byte(`{"id":"`+id+`","client_addr":"203.0.113.7:1","timestamp":"2026-12-25T00:00:00Z","provider_id":"`+uuid.Nil.String()+`"}`))
+		if _, bad := uuid.Parse(row.ID); err != nil || bad != nil || seen[row.ID] {
+			t.Errorf("with the id %q: %+v (%v)", id, row, err)
+		}
+		seen[row.ID] = true
 	}
 }
 

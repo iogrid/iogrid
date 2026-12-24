@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 )
@@ -92,6 +93,16 @@ func TestTheLimitsOfTheCredit(t *testing.T) {
 		t.Setenv("IOGRID_CREDIT_OPEN_BUILDS", bad)
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "IOGRID_CREDIT_OPEN_BUILDS") {
 			t.Errorf("%q was accepted: %v", bad, err)
+		}
+	}
+}
+
+func TestHowLongAnEventMayWait(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
+	for value, want := range map[string]time.Duration{"": time.Hour, "90m": 90 * time.Minute, "0": 0, "-1h": 0, "60": 0} {
+		t.Setenv("IOGRID_ALARM_EVENT_WAITS", value)
+		if cfg, err := Load(); cfg.EventTooLong != want || (err == nil) != (want > 0) {
+			t.Errorf("%q: %s, %v", value, cfg.EventTooLong, err)
 		}
 	}
 }

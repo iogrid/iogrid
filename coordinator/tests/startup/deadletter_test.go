@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
@@ -138,7 +139,7 @@ func TestDeadLetterThatCannotBeStored(t *testing.T) {
 	}
 	c := open(t, addr, natsconn.Billing, natsconn.DeadLetters)
 	seen := make(chan uint64, 1000)
-	consumer := natsconn.Consumer{Name: "test", Stream: natsconn.Billing, Subject: "BILLING.metering.>", Pause: 10 * time.Millisecond}
+	consumer := natsconn.Consumer{Name: "test", Stream: natsconn.Billing, Subject: "BILLING.metering.>", Pause: 200 * time.Millisecond}
 	go c.Consume(ctx, consumer, func(_ context.Context, m jetstream.Msg) error {
 		meta, err := m.Metadata()
 		if err != nil {
@@ -148,12 +149,19 @@ func TestDeadLetterThatCannotBeStored(t *testing.T) {
 		return natsconn.Unusable{Reason: "the reason"}
 	})
 	eventually(t, "the event to be stored", func() bool { return c.Publish(ctx, "BILLING.metering.x", []byte("the event")) == nil })
+	var first time.Time
 	for n := uint64(0); n < 5; {
 		select {
 		case n = <-seen:
 		case <-time.After(30 * time.Second):
 			t.Fatalf("delivered %d times and no more", n)
 		}
+		if n == 1 {
+			first = time.Now()
+		}
+	}
+	if d := time.Since(first); d < 4*consumer.Pause {
+		t.Errorf("the event did not wait between two tries: five in %s", d)
 	}
 	if l := letters(t, js); len(l) != 0 {
 		t.Fatalf("%d letters in a stream that takes none", len(l))
@@ -196,6 +204,166 @@ func TestDeadLetterThatCannotBeStored(t *testing.T) {
 	}
 }
 
+// The numbers begin at 1 again in a stream that somebody removed, while the other stream
+// remembers for two minutes what it got under them.
+func TestStreamMadeAnewLosesNoEvent(t *testing.T) {
+	for _, gone := range []string{"DEADLETTERS", "BILLING"} {
+		t.Run(gone, func(t *testing.T) { streamMadeAnew(t, gone) })
+	}
+}
+
+func streamMadeAnew(t *testing.T, gone string) {
+	addr := freeAddr(t)
+	openNATS(t, addr)
+	js := admin(t, addr)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := open(t, addr, natsconn.Billing, natsconn.DeadLetters)
+	var mu sync.Mutex
+	broken, stored := true, map[string]int{}
+	set := func(b bool) { mu.Lock(); defer mu.Unlock(); broken = b }
+	consumer := natsconn.Consumer{Name: "test", Stream: natsconn.Billing, Subject: "BILLING.metering.>", Pause: 10 * time.Millisecond}
+	go c.Consume(ctx, consumer, func(_ context.Context, m jetstream.Msg) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if broken {
+			return natsconn.Unusable{Reason: "the reason"}
+		}
+		stored[string(m.Data())]++
+		return nil
+	})
+	round := func(event string) {
+		t.Helper()
+		set(true)
+		eventually(t, "the event to be sent", func() bool { return c.Publish(ctx, "BILLING.metering.x", []byte(event)) == nil })
+		eventually(t, "the letter of the "+event, func() bool { return len(letters(t, js)) == 1 })
+		set(false)
+		if err := c.Replay(ctx, letters(t, js)[0].Sequence, "test", "repaired"); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the "+event+" to be stored", func() bool { mu.Lock(); defer mu.Unlock(); return stored[event] == 1 })
+	}
+	round("first")
+	if err := js.DeleteStream(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	round("second")
+}
+
+// A handler that hangs is cut off, and the events behind it go on.
+func TestHandlerThatHangs(t *testing.T) {
+	addr := freeAddr(t)
+	openNATS(t, addr)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := open(t, addr, natsconn.Billing, natsconn.DeadLetters)
+	for _, what := range []string{"hangs", "behind it"} {
+		eventually(t, "the event to be sent", func() bool { return c.Publish(ctx, "BILLING.metering.x", []byte(what)) == nil })
+	}
+	behind := make(chan struct{}, 1)
+	go c.Consume(ctx, natsconn.Consumer{Name: "test", Stream: natsconn.Billing, Subject: "BILLING.metering.>", Pause: time.Minute},
+		func(hctx context.Context, m jetstream.Msg) error {
+			if string(m.Data()) == "hangs" {
+				<-hctx.Done()
+				return hctx.Err()
+			}
+			behind <- struct{}{}
+			return nil
+		})
+	select {
+	case <-behind:
+	case <-time.After(25 * time.Second):
+		t.Error("the event behind one that hangs was not delivered")
+	}
+}
+
+// The letter is the only record of the event until the event is in its stream again.
+func TestReplayThatIsNotTakenKeepsTheLetter(t *testing.T) {
+	addr := freeAddr(t)
+	openNATS(t, addr)
+	js, ctx := admin(t, addr), context.Background()
+	c := open(t, addr, natsconn.Billing, natsconn.DeadLetters)
+	billing := streamConfig(t, js, "BILLING")
+	go c.Consume(ctx, natsconn.Consumer{Name: "test", Stream: natsconn.Billing, Subject: "BILLING.metering.>", Pause: 10 * time.Millisecond},
+		func(context.Context, jetstream.Msg) error { return natsconn.Unusable{Reason: "the reason"} })
+	eventually(t, "the event to be sent", func() bool { return c.Publish(ctx, "BILLING.metering.x", []byte("the event")) == nil })
+	eventually(t, "its letter", func() bool { return len(letters(t, js)) == 1 })
+	full := billing
+	full.MaxMsgSize = 1
+	if _, err := js.UpdateStream(ctx, full); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Replay(ctx, 1, "test", "repaired"); err == nil {
+		t.Error("the stream did not take the event, and the replay says that all is well")
+	}
+	if l := letters(t, js); len(l) != 1 || l[0].Sequence != 1 {
+		t.Errorf("the letters are %v", l)
+	}
+	// Nor does it go without a record of who does it.
+	if _, err := js.UpdateStream(ctx, billing); err != nil {
+		t.Fatal(err)
+	}
+	if err := js.DeleteStream(ctx, "AUDIT"); err != nil && !errors.Is(err, jetstream.ErrStreamNotFound) {
+		t.Fatal(err)
+	}
+	audit := jetstream.StreamConfig{Name: "AUDIT", Subjects: []string{"iogrid.audit.>"}, MaxMsgSize: 1}
+	if _, err := js.CreateStream(ctx, audit); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Replay(ctx, 1, "test", "repaired"); err == nil {
+		t.Error("nobody will know who did it, and the replay says that all is well")
+	}
+	if n := streamState(t, js, "BILLING").Msgs; n != 1 || len(letters(t, js)) != 1 {
+		t.Errorf("without the record %d events and %d letters", n, len(letters(t, js)))
+	}
+}
+
+// Two replays of one letter, as when the first could not take it away: one event.
+func TestReplayTwiceIsSentOnce(t *testing.T) {
+	addr := freeAddr(t)
+	openNATS(t, addr)
+	js, ctx := admin(t, addr), context.Background()
+	for _, s := range []jetstream.StreamConfig{
+		{Name: "DEADLETTERS", Subjects: []string{"iogrid.deadletter.>"}, DenyDelete: true},
+		{Name: "BILLING", Subjects: []string{"BILLING.metering.>"}},
+	} {
+		if _, err := js.CreateStream(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	letter := nats.NewMsg("iogrid.deadletter.x")
+	letter.Header.Set("Iogrid-Subject", "BILLING.metering.x")
+	if _, err := js.PublishMsg(ctx, letter); err != nil {
+		t.Fatal(err)
+	}
+	c := open(t, addr, natsconn.DeadLetters)
+	for range 2 {
+		if err := c.Replay(ctx, 1, "test", "repaired"); err == nil {
+			t.Error("the letter is still there, and the replay says that all is well")
+		}
+	}
+	if n := streamState(t, js, "BILLING").Msgs; n != 1 {
+		t.Errorf("sent %d times", n)
+	}
+}
+
+func streamState(t *testing.T, js jetstream.JetStream, name string) jetstream.StreamState {
+	t.Helper()
+	s, err := js.Stream(context.Background(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.CachedInfo().State
+}
+
+func deleteLetter(js jetstream.JetStream, number uint64) error {
+	s, err := js.Stream(context.Background(), "DEADLETTERS")
+	if err != nil {
+		return err
+	}
+	return s.DeleteMsg(context.Background(), number)
+}
+
 func usage(workload, kind string) string {
 	b, err := json.Marshal(map[string]any{
 		"workload_id": workload, "workspace_id": uuid.NewString(), "workload_type": kind,
@@ -230,7 +398,7 @@ func (r *run) get(t *testing.T, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("%s: %d %s (%v)", path, resp.StatusCode, b, err)
@@ -239,7 +407,9 @@ func (r *run) get(t *testing.T, path string) string {
 }
 
 // alarms returns the texts of the open alarms about dead letters.
-func (r *run) alarms(t *testing.T) (texts []string) {
+func (r *run) alarms(t *testing.T) []string { t.Helper(); return r.alarmsOf(t, "dead_letter") }
+
+func (r *run) alarmsOf(t *testing.T, kind string) (texts []string) {
 	t.Helper()
 	var answer struct {
 		Alarms []struct{ Kind, Reference, Text string }
@@ -248,7 +418,7 @@ func (r *run) alarms(t *testing.T) (texts []string) {
 		t.Fatal(err)
 	}
 	for _, a := range answer.Alarms {
-		if a.Kind == "dead_letter" {
+		if a.Kind == kind {
 			texts = append(texts, a.Reference+": "+a.Text)
 		}
 	}
@@ -339,6 +509,27 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 		t.Errorf("the number is not in the measurements:\n%s", m)
 	}
 
+	// Closed too early: the next letter of the day opens the alarm again, also when the
+	// database cannot take the alarm at the first try.
+	billing.exec(t, "UPDATE alarm SET closed_at = now(), closed_by = 'somebody'")
+	if a := billing.alarms(t); len(a) != 0 {
+		t.Errorf("closed, and still there: %q", a)
+	}
+	billing.exec(t, "ALTER TABLE alarm RENAME TO alarm_away")
+	send(bad[1])
+	eventually(t, "a second try of the alarm", func() bool {
+		c, err := js.Consumer(ctx, "DEADLETTERS", "billing-svc-dead-letters")
+		return err == nil && c.CachedInfo().NumRedelivered == 1
+	})
+	billing.exec(t, "ALTER TABLE alarm_away RENAME TO alarm")
+	eventually(t, "the alarm to be open again", func() bool {
+		a := billing.alarms(t)
+		return len(a) == 1 && strings.Contains(a[0], "as dead letter 5: workload_id is not a UUID.")
+	})
+	if err := deleteLetter(js, 5); err != nil {
+		t.Fatal(err)
+	}
+
 	list, err := billing.command(t)
 	if lines := strings.Split(strings.TrimSpace(list), "\n"); err != nil || len(lines) != 4 ||
 		!strings.HasPrefix(lines[3], "4  ") || !strings.HasSuffix(lines[3], reasons[3]) || strings.Contains(list, mark) {
@@ -347,30 +538,53 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 	if out, err := billing.command(t, "show", "2"); err != nil || out != bad[1]+"\n" {
 		t.Errorf("show: %q, %v", out, err)
 	}
-	for _, args := range [][]string{{"replay"}, {"away", "4"}, {"replay", "x"}, {"replay", "99"}, {"show", "-1"}} {
+	for _, args := range [][]string{
+		{"away", "4"}, {"show"}, {"show", "-1"}, {"show", "99"}, {"replays", "4"},
+		{"replay"}, {"replay", "4"}, {"replay", "test", "4"}, {"replay", "test", "repaired"}, {"replay", "test", "repaired", "99"},
+		{"replay", "test", "repaired", "4", "x"}, // not a part of it either
+		{"replay", "3", "repaired", "4"}, {"replay", mark, "repaired", "4"}, {"replay", "", "repaired", "4"},
+		{"replay", "test", "3", "4"}, {"replay", "test", "", "4"}, {"replay", "test", strings.Repeat("a", 301), "4"},
+		{"replay", "test", "for " + mark, "4"}, {"replay", "test", "of 203.0.113.7:4", "4"}, {"replay", "test", "of 2001:db8::7", "4"},
+	} {
 		if out, err := billing.command(t, args...); err == nil {
 			t.Errorf("%q: %q and no error", args, out)
 		}
+	}
+	if out, err := billing.command(t, "replays"); err != nil || out != "" || len(letters(t, js)) != 4 {
+		t.Errorf("after refused replays: %q, %v and %d letters", out, err, len(letters(t, js)))
 	}
 
 	// Too early, it is a new letter. After the repair it is stored, and a second time
 	// it counts no more.
 	again := func(number string) {
 		t.Helper()
-		if out, err := billing.command(t, "replay", number); err != nil || out != "" {
+		if out, err := billing.command(t, "replay", "some.body", "the rule is gone", number); err != nil || out != "" {
 			t.Fatalf("replay %s: %q, %v\n%s", number, out, err, &billing.out)
 		}
 		done(t, js, "BILLING", "billing-svc-metering")
 	}
 	event := bad[3]
 	again("4")
-	if l := letters(t, js); len(l) != 4 || l[3].Sequence != 5 || string(l[3].Data) != event {
+	if l := letters(t, js); len(l) != 4 || l[3].Sequence != 6 || string(l[3].Data) != event {
 		t.Fatalf("after a replay that was too early: %v", l)
 	}
 	billing.exec(t, "ALTER TABLE usage_event DROP CONSTRAINT no_gpu")
-	again("5")
+	again("6")
 	if n, l := count(refused), letters(t, js); n != 1 || len(l) != 3 {
 		t.Errorf("after the replay the usage is there %d times, with %d letters", n, len(l))
+	}
+	list, err = billing.command(t, "replays")
+	lines := strings.Split(strings.TrimSpace(list), "\n")
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("the replays are (%v)\n%s", err, list)
+	}
+	for i, number := range []string{"4", "6"} {
+		at, rest, _ := strings.Cut(lines[i], "  ")
+		when, err := time.Parse(time.RFC3339, at)
+		if err != nil || time.Since(when).Abs() > time.Minute ||
+			rest != "some.body  letter "+number+" of billing-svc-metering ("+reasons[3]+"): the rule is gone" {
+			t.Errorf("replay %d is %q", i, lines[i])
+		}
 	}
 	send(event)
 	done(t, js, "BILLING", "billing-svc-metering")
@@ -390,9 +604,53 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 	if l := letters(t, js); len(l) != 3 {
 		t.Errorf("%d letters: a reason that passes made one", len(l))
 	}
+	if a := billing.alarmsOf(t, "event_waits"); len(a) != 0 {
+		t.Errorf("an alarm after less than an hour: %q", a)
+	}
 	billing.stop(t)
 	billing.marks["a value of an event"] = mark
 	billing.silent(t)
+}
+
+// Usage that is tried again and again for too long raises an alarm, once a day. What is
+// stored, and a stream without a consumer, raises none.
+func TestUsageThatWaitsTooLong(t *testing.T) {
+	w := newWorld(t)
+	addr := freeAddr(t)
+	openNATS(t, addr)
+	js, ctx := admin(t, addr), context.Background()
+	billing := find(t, w, "billing-svc", "waits", addr)
+	billing.env["IOGRID_ALARM_EVENT_WAITS"] = "1s"
+	billing.start(t, "billing-svc")
+	billing.ready(t)
+	streamConfig(t, js, "BILLING")
+	if _, err := js.Publish(ctx, "BILLING.metering.test", []byte(usage(uuid.NewString(), "DOCKER"))); err != nil {
+		t.Fatal(err)
+	}
+	done(t, js, "BILLING", "billing-svc-metering")
+	time.Sleep(12 * time.Second) // longer than a round
+	if a := billing.alarmsOf(t, "event_waits"); len(a) != 0 {
+		t.Errorf("nothing waits, and the alarms are %q", a)
+	}
+	billing.exec(t, "ALTER TABLE usage_event RENAME TO usage_event_away")
+	ack, err := js.Publish(ctx, "BILLING.metering.test", []byte(usage(uuid.NewString(), "DOCKER")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := js.Stream(ctx, "BILLING")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.GetMsg(ctx, ack.Sequence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the alarm", func() bool { return len(billing.alarmsOf(t, "event_waits")) > 0 })
+	want := "billing-svc-metering " + time.Now().UTC().Format(time.DateOnly) + ": billing-svc-metering tries again and again to store an event of BILLING.metering.> that is there since " + m.Time.UTC().Format(time.RFC3339)
+	if a := billing.alarmsOf(t, "event_waits"); len(a) != 1 || !strings.HasPrefix(a[0], want) {
+		t.Errorf("the alarms are %q, want\n%q", a, want)
+	}
+	billing.stop(t)
 }
 
 // A block comes twice into the feed of a provider when the stream delivers it twice, unless
@@ -407,7 +665,7 @@ func TestBlockThatCannotBeShown(t *testing.T) {
 	providers.ready(t)
 	streamConfig(t, js, "AUDIT")
 	provider := uuid.NewString()
-	block := fmt.Sprintf(`{"timestamp":"2026-12-25T00:00:00Z","provider_id":%q,"event_kind":"abuse_flagged","destination":"example.com:443"}`, provider)
+	block := fmt.Sprintf(`{"id":%q,"timestamp":"2026-12-25T00:00:00Z","provider_id":%q,"event_kind":"abuse_flagged","destination":"example.com:443"}`, uuid.NewString(), provider)
 	for _, event := range []string{block, `{"provider_id":"nobody"}`, block} {
 		if _, err := js.Publish(ctx, "iogrid.audit.proxy.abuse_flagged", []byte(event)); err != nil {
 			t.Fatal(err)
@@ -428,6 +686,14 @@ func TestBlockThatCannotBeShown(t *testing.T) {
 		alarms := billing.alarms(t)
 		return len(alarms) == 1 && strings.HasPrefix(alarms[0], "providers-svc-abuse-bridge ")
 	})
+	// It goes back to the service that could not use it, and comes back from there.
+	if out, err := billing.command(t, "replay", "test", "to see it come back", "1"); err != nil {
+		t.Fatalf("replay: %q, %v", out, err)
+	}
+	done(t, js, "AUDIT", "providers-svc-abuse-bridge")
+	if l := letters(t, js); len(l) != 1 || l[0].Sequence != 2 || string(l[0].Data) != `{"provider_id":"nobody"}` {
+		t.Errorf("after the replay the letters are %v", l)
+	}
 	providers.stop(t)
 	billing.stop(t)
 }

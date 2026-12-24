@@ -98,30 +98,52 @@ func (e *Event) ToStoreEvent() (store.UsageEvent, error) {
 // Alarms is where the operators see what they have to look at: the ledger.
 type Alarms interface {
 	Raise(ctx context.Context, kind, reference, text string) error
+	RaiseAgain(ctx context.Context, kind, reference, text string, at time.Time) error
 }
 
 // Consumer stores the metering events of the BILLING stream, and raises an alarm when
-// a service has put an event aside.
+// a service has put an event aside or an event waits for too long.
 type Consumer struct {
-	nats   *natsconn.Client
-	store  *store.Store
-	alarms Alarms
+	nats    *natsconn.Client
+	store   *store.Store
+	alarms  Alarms
+	tooLong time.Duration
 }
 
 // NewConsumer returns a Consumer ready for Run. NATS may be away.
-func NewConsumer(url string, st *store.Store, alarms Alarms, logger *slog.Logger) (*Consumer, error) {
+func NewConsumer(url string, st *store.Store, alarms Alarms, tooLong time.Duration, logger *slog.Logger) (*Consumer, error) {
 	client, err := natsconn.Open(url, "iogrid-billing-svc", logger, natsconn.Billing, natsconn.DeadLetters)
 	if err != nil {
 		return nil, err
 	}
-	return &Consumer{nats: client, store: st, alarms: alarms}, nil
+	return &Consumer{nats: client, store: st, alarms: alarms, tooLong: tooLong}, nil
 }
 
-// Run does both until ctx is cancelled. How often an event is tried, and why, is in
+// Run does all of it until ctx is cancelled. How often an event is tried, and why, is in
 // natsconn/consumers.go.
 func (c *Consumer) Run(ctx context.Context) {
 	go c.nats.Consume(ctx, natsconn.DeadLetterAlarm, c.deadLetter)
+	go c.watch(ctx)
 	c.nats.Consume(ctx, natsconn.Metering, c.handle)
+}
+
+// watch raises an alarm a day for each consumer with an event that waits for too long. One
+// that is tried again and again holds up no other, but at 1,000 of them the server
+// delivers nothing more to the consumer, and nobody would hear of it.
+func (c *Consumer) watch(ctx context.Context) {
+	for ; ctx.Err() == nil; time.Sleep(10 * time.Second) {
+		for _, of := range []natsconn.Consumer{natsconn.Metering, natsconn.AbuseFeed, natsconn.DeadLetterAlarm} {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			since, err := c.nats.Oldest(ctx, of)
+			if err == nil && time.Since(since) > c.tooLong {
+				// What fails is tried in the next round.
+				_ = c.alarms.Raise(ctx, "event_waits", of.Name+" "+time.Now().UTC().Format(time.DateOnly), fmt.Sprintf(
+					"%s tries again and again to store an event of %s that is there since %s. The log of the service has the error of each try. RUNBOOKS.md, Dead letters, says what to do.",
+					of.Name, of.Subject, since.UTC().Format(time.RFC3339)))
+			}
+			cancel()
+		}
+	}
 }
 
 func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) error {
@@ -150,13 +172,13 @@ func read(data []byte) (store.UsageEvent, error) {
 }
 
 // deadLetter raises one alarm a day for each consumer that puts events aside, however
-// many they are.
+// many they are. A letter that comes after somebody closed it opens it again.
 func (c *Consumer) deadLetter(ctx context.Context, msg jetstream.Msg) error {
 	l := natsconn.LetterOf(msg)
 	day := l.At.UTC().Format(time.DateOnly)
-	return c.alarms.Raise(ctx, "dead_letter", l.Consumer+" "+day, fmt.Sprintf(
-		"%s could not use an event of %s and has put it aside on %s, as dead letter %d: %s. More of them on that day raise no further alarm. RUNBOOKS.md, Dead letters, says what to do.",
-		l.Consumer, l.Subject, day, l.Number, l.Reason))
+	return c.alarms.RaiseAgain(ctx, "dead_letter", l.Consumer+" "+day, fmt.Sprintf(
+		"%s could not use an event of %s and has put it aside on %s, as dead letter %d: %s. More of them on that day raise no further alarm while this one is open. RUNBOOKS.md, Dead letters, says what to do.",
+		l.Consumer, l.Subject, day, l.Number, l.Reason), l.At)
 }
 
 // Close releases the NATS connection.

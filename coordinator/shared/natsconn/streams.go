@@ -19,11 +19,12 @@ type Stream struct {
 }
 
 var (
-	// Audit holds what docs/LEGAL.md wants to be kept for 90 days. providers-svc
-	// takes iogrid.audit.proxy.abuse_flagged from it for the activity feed.
+	// Audit holds what docs/LEGAL.md wants to be kept for 90 days, and who has played
+	// in a dead letter again. providers-svc takes iogrid.audit.proxy.abuse_flagged from
+	// it for the activity feed.
 	Audit = Stream{
 		name:     "AUDIT",
-		subjects: []string{"iogrid.audit.antiabuse.>", "iogrid.audit.proxy.>"},
+		subjects: []string{"iogrid.audit.antiabuse.>", "iogrid.audit.proxy.>", replaySubject},
 		maxAge:   90 * day,
 	}
 	// Billing holds usage until billing-svc has stored it as usage_event rows:

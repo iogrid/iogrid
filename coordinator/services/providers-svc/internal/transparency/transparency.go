@@ -19,8 +19,8 @@
 //         "EVENT_KIND_ABUSE_FLAGGED"}.
 //       - calls Store.AppendAuditEvent, which both inserts into
 //         audit_events AND fans out to the in-process subscriber set
-//         feeding StreamAuditEvents. The id of the row is made from the
-//         bytes of the event, so an event that comes twice is one row.
+//         feeding StreamAuditEvents. The row has the id of the event, so
+//         an event that comes twice is one row.
 //       - puts an event that can never be stored aside as a dead letter.
 //
 // Fail mode: bridge errors NEVER block the proxy data plane — the
@@ -50,6 +50,7 @@ import (
 // (decoded from the JetStream payload). Keep the JSON tags in sync
 // with coordinator/services/proxy-gateway/internal/audit.AuditEvent.
 type proxyAuditEvent struct {
+	ID          string            `json:"id,omitempty"`
 	Timestamp   time.Time         `json:"timestamp"`
 	CustomerID  string            `json:"customer_id,omitempty"`
 	WorkspaceID string            `json:"workspace_id,omitempty"`
@@ -144,7 +145,7 @@ func (b *Bridge) ApplyEvent(ctx context.Context, payload []byte) (store.AuditEve
 		meta["workspace_id"] = ev.WorkspaceID
 	}
 	row := store.AuditEvent{
-		ID:                 uuid.NewSHA1(uuid.NameSpaceOID, payload).String(),
+		ID:                 rowID(&ev),
 		ProviderID:         ev.ProviderID,
 		Kind:               "EVENT_KIND_ABUSE_FLAGGED",
 		OccurredAt:         occurred,
@@ -160,6 +161,18 @@ func (b *Bridge) ApplyEvent(ctx context.Context, payload []byte) (store.AuditEve
 		return store.AuditEvent{}, err
 	}
 	return row, nil
+}
+
+// rowID is the random number that proxy-gateway gave the event, so an event that comes
+// twice is one row. The provider sees it: it is never made from the event, which has the
+// address of the customer. An event of an older proxy-gateway has none and gets one here;
+// should it come twice, it is there twice.
+func rowID(ev *proxyAuditEvent) string {
+	id, err := uuid.Parse(ev.ID)
+	if err != nil {
+		id = uuid.New()
+	}
+	return id.String()
 }
 
 func firstCategory(cats []string) string {
