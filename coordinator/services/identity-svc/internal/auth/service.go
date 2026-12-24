@@ -223,6 +223,10 @@ type MagicLinkResponse struct {
 	ExpiresIn time.Duration
 }
 
+// lastMail is how long a mail may take that leaves after the answer. The pod gives
+// the service at least 30 seconds to end, and Wait waits for it.
+const lastMail = 25 * time.Second
+
 // RequestMagicLink generates a fresh token. Its hash is stored and the raw token
 // mailed once the answer is given: whether a mail leaves can depend on whether
 // the address has an account, and nobody who asks may see that.
@@ -252,7 +256,8 @@ func (s *Service) RequestMagicLink(ctx context.Context, email, returnTo, sourceI
 	if intent == store.IntentStepUp {
 		door = DoorStepUp
 	}
-	if err := s.CountMail(ctx, door, email); err != nil {
+	counted, err := s.CountMail(ctx, door, email, sourceIP)
+	if err != nil {
 		return MagicLinkResponse{}, err
 	}
 	token := &store.MagicLinkToken{
@@ -263,21 +268,24 @@ func (s *Service) RequestMagicLink(ctx context.Context, email, returnTo, sourceI
 		ExpiresAt: time.Now().Add(s.MagicLinkTTL),
 	}
 	message := sharedmail.Message{To: email, Subject: subject, HTMLBody: htmlBody, TextBody: textBody}
-	s.mails.Go(func() { s.mailLink(context.WithoutCancel(ctx), door, sourceIP, token, message) })
+	s.mails.Go(func() { s.mailLink(context.WithoutCancel(ctx), door, sourceIP, counted, token, message) })
 	return MagicLinkResponse{Accepted: true, ExpiresIn: s.MagicLinkTTL}, nil
 }
 
 // mailLink stores the link of RequestMagicLink and sends its mail, if it may leave.
-func (s *Service) mailLink(ctx context.Context, door Door, sourceIP string, token *store.MagicLinkToken, message sharedmail.Message) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+func (s *Service) mailLink(ctx context.Context, door Door, sourceIP string, counted bool, token *store.MagicLinkToken, message sharedmail.Message) {
+	ctx, cancel := context.WithTimeout(ctx, lastMail)
 	defer cancel()
-	leaves, err := s.MailLeaves(ctx, door, token.Email, sourceIP)
-	if err == nil && leaves {
+	leaves, err := counted, error(nil)
+	if !counted {
+		leaves, err = s.MailLeaves(ctx, door, token.Email)
+	}
+	if leaves {
 		if err = s.Store.CreateMagicLinkToken(ctx, nil, token); err == nil {
 			err = s.Mail.Send(ctx, message)
 		}
 		if err != nil {
-			err = errors.Join(err, s.MailFailed(ctx, door, token.Email, sourceIP))
+			err = errors.Join(err, s.MailFailed(ctx, door, token.Email, sourceIP, counted))
 		}
 	}
 	if err != nil {

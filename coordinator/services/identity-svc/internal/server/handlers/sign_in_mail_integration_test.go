@@ -35,7 +35,7 @@ type callers struct {
 	seen map[string]int
 }
 
-func (l *callers) Allow(ctx context.Context, window time.Duration, limits ...ratelimit.Limit) (bool, error) {
+func (l *callers) Allow(ctx context.Context, window time.Duration, limits ...ratelimit.Limit) (string, error) {
 	l.mu.Lock()
 	for _, limit := range limits {
 		if !strings.Contains(limit.Key, ":email:") {
@@ -80,8 +80,8 @@ func TestSignInMail_NoCallerCanBeInvented(t *testing.T) {
 		api := New(svc, nil, nil)
 		r := chi.NewRouter()
 		api.Mount(r)
-		r.Post("/leaves", api.InternalSignInMailLeaves(token, nil))
-		for path, door := range map[string]string{"/v1/auth/magic-link/request": "api", "/leaves": "website"} {
+		r.Post("/website", api.InternalSignInMail(token, nil))
+		for path, door := range map[string]string{"/v1/auth/magic-link/request": "api", "/website": "website"} {
 			clear(l.seen)
 			for i, header := range c.headers {
 				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(fmt.Sprintf(`{"email":"user%d@example.com"}`, i)))
@@ -129,42 +129,148 @@ func TestSignInMail_TheWebsiteAsks(t *testing.T) {
 			t.Errorf("%s: %d, want %d", what, got, want)
 		}
 	}
+	const kate, console, counted = "kate@example.org", `,"console":true`, `,"counted":true`
 	for i := range 4 { // two for the caller
 		address, want := fmt.Sprintf("stranger%d@example.org", i), 204
-		step("before a link", ask(api.InternalSignInMail, address), 204)
 		if i > 1 {
-			want = 429
+			want = 202
 		}
-		step("after the answer", ask(api.InternalSignInMailLeaves, address), want)
+		step("before a link", ask(api.InternalSignInMail, address), want)
 	}
+	step("no account, after the answer", ask(api.InternalSignInMailLeaves, "stranger2@example.org"), 429)
 	for i := range 4 {
 		want := 204
 		if i == 3 {
 			want = 429
 		}
-		step("an account, before a link", ask(api.InternalSignInMail, "kate@example.org"), want)
-		step("an account, after the answer", ask(api.InternalSignInMailLeaves, "kate@example.org"), 204)
+		step("an account, before a link", ask(api.InternalSignInMail, kate), 202)
+		step("an account, after the answer", ask(api.InternalSignInMailLeaves, kate), want)
+		step("the console, before a link", ask(api.InternalSignInMail, kate, console), 202)
+		step("the console, after the answer", ask(api.InternalSignInMailLeaves, kate, console), want)
 	}
-	step("the mail server was away", ask(api.InternalSignInMailFailed, "kate@example.org"), 204)
-	step("an account, again", ask(api.InternalSignInMail, "kate@example.org"), 204)
-	step("an account, and no more", ask(api.InternalSignInMail, "kate@example.org"), 429)
-	step("that gave the caller nothing back", ask(api.InternalSignInMailLeaves, "stranger7@example.org"), 429)
-	const console, left = `,"console":true`, `,"left":true`
+	step("a mail failed", ask(api.InternalSignInMailFailed, kate), 204)
+	step("an account, again", ask(api.InternalSignInMailLeaves, kate), 204)
+	step("an account, and no more", ask(api.InternalSignInMailLeaves, kate), 429)
+	step("that is not for the console", ask(api.InternalSignInMailLeaves, kate, console), 429)
+	step("a mail of the console failed", ask(api.InternalSignInMailFailed, kate, console), 204)
+	step("that is not for the website", ask(api.InternalSignInMailLeaves, kate), 429)
+	step("the console, again", ask(api.InternalSignInMailLeaves, kate, console), 204)
+	step("a counted mail failed", ask(api.InternalSignInMailFailed, "stranger0@example.org", counted), 204)
+	step("another one is counted instead", ask(api.InternalSignInMail, "stranger9@example.org"), 204)
+	step("and no second one", ask(api.InternalSignInMail, "stranger8@example.org"), 202)
+	svc.MagicLinkPerIPPerHour = 100
 	for i := range 4 {
 		want := 204
 		if i == 3 {
 			want = 429
 		}
-		step("the console", ask(api.InternalSignInMail, "kate@example.org", console), want)
+		step("one address", ask(api.InternalSignInMail, "ben@example.org"), want)
 	}
-	step("the mail server was away for the console", ask(api.InternalSignInMailFailed, "kate@example.org", console), 204)
-	step("the console again", ask(api.InternalSignInMail, "kate@example.org", console), 204)
-	step("that is not for the website", ask(api.InternalSignInMail, "kate@example.org"), 429)
-	step("a mail failed", ask(api.InternalSignInMailFailed, "stranger0@example.org", left), 204)
-	step("another one leaves instead", ask(api.InternalSignInMailLeaves, "stranger9@example.org"), 204)
-	step("and no second one", ask(api.InternalSignInMailLeaves, "stranger8@example.org"), 429)
+	step("no mail left for it", ask(api.InternalSignInMailFailed, "ben@example.org", counted), 204)
+	step("one more", ask(api.InternalSignInMail, "ben@example.org"), 204)
+	step("and no second one", ask(api.InternalSignInMail, "ben@example.org"), 429)
 	for _, route := range []func(string, *workload.Receiver) http.HandlerFunc{api.InternalSignInMail, api.InternalSignInMailLeaves, api.InternalSignInMailFailed} {
 		step("no address", ask(route, "kate"), 400)
+	}
+}
+
+// untilGone answers when the one who asked no longer waits.
+type untilGone struct {
+	*ratelimit.MemoryLimiter
+	request chan context.Context
+}
+
+func (l untilGone) Allow(ctx context.Context, window time.Duration, limits ...ratelimit.Limit) (string, error) {
+	select {
+	case request := <-l.request:
+		<-request.Done()
+	default:
+	}
+	return l.MemoryLimiter.Allow(ctx, window, limits...)
+}
+
+// A site that no longer waits for the answer makes no link, and sends no mail.
+func TestSignInMail_ASiteThatHasGivenUp(t *testing.T) {
+	const token = "the-service-token"
+	l := untilGone{ratelimit.NewMemory(), make(chan context.Context, 1)}
+	api := New(auth.New(auth.Options{Limiter: l}), nil, nil)
+	for what, c := range map[string]struct {
+		route http.HandlerFunc
+		body  string
+	}{
+		"before the link":  {api.InternalSignInMail(token, nil), `{"email":"kate@example.org"}`},
+		"after the answer": {api.InternalSignInMailLeaves(token, nil), `{"email":"kate@example.org","console":true}`},
+	} {
+		waits, ended := false, make(chan struct{}, 1)
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if waits {
+				l.request <- r.Context()
+			}
+			c.route(w, r)
+			ended <- struct{}{}
+		}))
+		ask := func(ctx context.Context) int {
+			t.Helper()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.URL, strings.NewReader(c.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			resp, err := http.DefaultClient.Do(req)
+			<-ended
+			if err != nil {
+				return 0
+			}
+			_ = resp.Body.Close()
+			return resp.StatusCode
+		}
+		waits = true
+		for range 5 {
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			if got := ask(ctx); got != 0 {
+				t.Errorf("%s: %d, and nobody waited", what, got)
+			}
+			cancel()
+		}
+		waits = false
+		for i := range 4 {
+			want := http.StatusNoContent
+			if i == 3 {
+				want = http.StatusTooManyRequests
+			}
+			if got := ask(context.Background()); got != want {
+				t.Errorf("%s: ask %d after that: %d, want %d", what, i+1, got, want)
+			}
+		}
+		s.Close()
+	}
+}
+
+// Whoever is signed in and asks for another step-up mail hears when it was one too many.
+func TestStepUp_OverTheLimit(t *testing.T) {
+	svc, _, sender := newCallers(t)
+	kate, _, err := svc.SignInUser(context.Background(), auth.SignIn{Kind: store.KindMagicLink, Email: "kate@example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(authmw.WithAuthedUser(r.Context(), kate.ID)))
+		})
+	})
+	svc.MagicLinkPerIPPerHour = 100
+	New(svc, nil, nil).Mount(r)
+	for i := range 5 {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/auth/step-up/request", strings.NewReader(`{"reason":"x"}`)))
+		if refused := w.Code == http.StatusTooManyRequests; refused != (i > 2) || w.Code >= 400 && !refused {
+			t.Errorf("ask %d: %d %s", i+1, w.Code, w.Body)
+		}
+	}
+	svc.Wait()
+	if len(sender.Inbox) != 3 {
+		t.Errorf("%d mails, want 3", len(sender.Inbox))
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	mathrand "math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -31,17 +32,23 @@ func (p people) asks(sourceIP string) map[Door]func(email string) bool {
 			if err != nil && !errors.Is(err, ErrTooManyMails) {
 				p.Errorf("%s asks for a link: %v", email, err)
 			}
+			p.svc.Wait()
 			return resp.Accepted
 		},
 		DoorWebsite: func(email string) bool {
 			p.Helper()
-			if err := p.svc.CountMail(ctx, DoorWebsite, email); err != nil {
+			counted, err := p.svc.CountMail(ctx, DoorWebsite, email, sourceIP)
+			if err != nil {
 				return false
 			}
 			// The person has the answer. What follows is seen by nobody.
-			p.svc.mailLink(ctx, DoorWebsite, sourceIP, &store.MagicLinkToken{
-				TokenHash: rand.Text(), Email: email, Intent: store.IntentSignIn, ExpiresAt: time.Now().Add(time.Minute),
-			}, mail.Message{To: email})
+			address, err := plainAddress(email)
+			if err != nil {
+				p.Fatal(err)
+			}
+			p.svc.mailLink(ctx, DoorWebsite, sourceIP, counted, &store.MagicLinkToken{
+				TokenHash: rand.Text(), Email: address, Intent: store.IntentSignIn, ExpiresAt: time.Now().Add(time.Minute),
+			}, mail.Message{To: address})
 			return true
 		},
 	}
@@ -66,17 +73,20 @@ func (p people) mailed(email string) (n int) {
 func TestEachDoorHasItsOwnCount(t *testing.T) {
 	p := newPeople(t)
 	ctx := context.Background()
-	const email, home = "kate@example.org", "203.0.113.7"
+	const email = "kate@example.org"
 	kate := p.webLink(email)
 	for _, address := range []string{email, "nobody@example.org"} {
 		asks := p.asks(home)
 		ways := map[Door]func() bool{
 			DoorAPI:     func() bool { return asks[DoorAPI](address) },
 			DoorWebsite: func() bool { return asks[DoorWebsite](address) },
-			DoorConsole: func() bool { return p.svc.CountMail(ctx, DoorConsole, address) == nil },
 		}
 		if address == email {
 			ways[DoorStepUp] = func() bool { return p.svc.RequestStepUp(ctx, kate.ID, home) == nil }
+			ways[DoorConsole] = func() bool {
+				yes, err := p.svc.MailLeaves(ctx, DoorConsole, address)
+				return yes && err == nil
+			}
 		}
 		for door, ask := range ways {
 			yes := 0
@@ -98,11 +108,11 @@ func TestEachDoorHasItsOwnCount(t *testing.T) {
 	}
 }
 
-// The count of a caller, also the common one of all whose address is not known, is
-// for addresses without an account. Who has one gets the mail, and the answer is
-// the same for both, so it tells nobody who has an account.
+// A caller who has had his mails, also all together whose address is not known,
+// gets the answers of before. Only an address with an account still gets a mail,
+// and none of this uses up what it has at another caller.
 func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
-	for caller, most := range map[string]int{"203.0.113.7": 4, "10.42.0.1": 6} {
+	for caller, most := range map[string]int{home: 4, "10.42.0.1": 6} {
 		p := newPeople(t)
 		var log bytes.Buffer
 		p.svc.Logger = slog.New(slog.NewTextHandler(&log, nil))
@@ -120,18 +130,12 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 		if _, err := p.db.Exec(context.Background(), `INSERT INTO identifiers (user_id, kind, email, verified) VALUES ($1, 'magic_link', 'unproven@example.org', false)`, ben); err != nil {
 			t.Fatal(err)
 		}
-		for door, ask := range p.asks(caller) {
-			// With an account: not counted for the caller.
-			for range 2 {
-				if !ask("kate@example.org") {
-					t.Errorf("%s, %s: a link was refused", caller, door)
-				}
-			}
-			left := 0
+		for _, door := range []Door{DoorAPI, DoorWebsite} {
+			ask, left := p.asks(caller)[door], 0
 			for i := range 20 {
 				address := fmt.Sprintf("stranger%d@example.org", i)
 				if !ask(address) {
-					t.Errorf("%s, %s: the answer for an address without an account is another one", caller, door)
+					t.Errorf("%s, %s: %s was refused", caller, door, address)
 				}
 				left += p.mailed(address)
 			}
@@ -141,30 +145,128 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 			if n := p.count(`SELECT count(*) FROM magic_link_tokens WHERE email LIKE 'stranger%'`); n%most != 0 || n > 2*most {
 				t.Errorf("%s, %s: %d links were written down for %d mails", caller, door, n, left)
 			}
+			const elsewhere = "198.51.100.7"
 			for address, want := range map[string]int{
-				"kate@example.org": 1 + 2, "ann@bücher.example": 3, // both have an account
+				"kate@example.org": 3, "ann@bücher.example": 3, // both have an account
 				"nobody@example.org": 0, "gone@example.org": 0, "written@example.org": 0, "unproven@example.org": 0,
 			} {
+				p.svc.MagicLinkPerIPPerHour = 4
 				for i := range 5 {
-					before := 0
-					if address == "kate@example.org" {
-						before = 2
-					}
-					if yes := ask(address); yes != (before+i < 3) {
-						t.Errorf("%s, %s: ask %d for %s: %v", caller, door, before+i+1, address, yes)
+					if !ask(address) {
+						t.Errorf("%s, %s: ask %d for %s was refused", caller, door, i+1, address)
 					}
 				}
 				if n := p.mailed(address); n != want {
 					t.Errorf("%s, %s: %d mails to %s, want %d", caller, door, n, address, want)
 				}
+				p.svc.MagicLinkPerIPPerHour = 1000
+				for i := range 5 {
+					if yes := p.asks(elsewhere)[door](address); yes != (i < 3) {
+						t.Errorf("%s, %s: ask %d for %s from elsewhere: %v", caller, door, i+1, address, yes)
+					}
+				}
+				if n := p.mailed(address); n != 3 {
+					t.Errorf("%s, %s: %d mails to %s from elsewhere, want 3", caller, door, n, address)
+				}
 			}
+			p.svc.MagicLinkPerIPPerHour = 4
 		}
-		// Only the log says it: for the strangers, and three times for each of the four.
-		p.svc.Wait()
-		if n := strings.Count(log.String(), "a sign-in link stays here"); n != 2*(20-most+3*4) || strings.Contains(log.String(), "stranger") {
-			t.Errorf("%s: %d lines for the mails that stayed, want %d without an address:\n%s", caller, n, 2*(20-most+3*4), log.String())
+		// Only the log says it: of the strangers, 2 for each of the two with an account
+		// and 5 for each of the other four.
+		want := 2 * (20 - most + 2*2 + 5*4)
+		if n := strings.Count(log.String(), "a sign-in link stays here"); n != want || strings.Contains(log.String(), "stranger") {
+			t.Errorf("%s: %d lines for the mails that stayed, want %d without an address:\n%s", caller, n, want, log.String())
 		}
 	}
+}
+
+// The same asks, by chance, twice: once kate, boss and ann+news have an account,
+// once nobody has one. Whatever is asked for:
+//   - the answers are the same, and so are the mails to everybody else,
+//   - who has an account gets a mail for each ask, or has had three in this hour,
+//   - who is refused has had three,
+//   - a mailbox without an account gets six at a door, however it is spelled.
+func TestWhateverIsAskedFor(t *testing.T) {
+	seed := mathrand.Uint64()
+	t.Logf("seed %d", seed)
+	accounts := []string{"kate@example.org", "boss@bücher.example", "ann+news@example.org"}
+	with, without := asksByChance(t, seed, accounts...), asksByChance(t, seed)
+	boxes := map[string]int{}
+	for i, one := range with {
+		other := without[i]
+		if one.yes != other.yes {
+			t.Fatalf("ask %d for %s at the %s: %v with an account, %v without", i, one.address, one.door, one.yes, other.yes)
+		}
+		if known := slices.Contains(accounts, one.address); !known && one.left != other.left {
+			t.Fatalf("ask %d for %s at the %s: %d and %d mails to somebody without an account", i, one.address, one.door, one.left, other.left)
+		} else if known && one.yes && !one.fails && one.left == 0 && one.before < 3 {
+			t.Fatalf("ask %d: no mail to %s at the %s after %d", i, one.address, one.door, one.before)
+		}
+		for _, a := range []chanceAsk{one, other} {
+			if !a.yes && a.before < 3 {
+				t.Fatalf("ask %d: %s is refused at the %s after %d mails", i, a.address, a.door, a.before)
+			}
+		}
+		boxes[string(other.door)+" "+mailbox(other.address)] += other.left
+	}
+	for box, n := range boxes {
+		if n > 6 {
+			t.Errorf("%d mails to %s, want 6 at most", n, box)
+		}
+	}
+	for _, email := range accounts {
+		if n := boxes["website "+mailbox(email)]; n < 3 {
+			t.Errorf("%d mails to %s: these asks say nothing", n, email)
+		}
+	}
+}
+
+// chanceAsk is one ask: what was seen, how many mails left for it, and how many had
+// left to this address at this door before.
+type chanceAsk struct {
+	address      string
+	door         Door
+	fails, yes   bool
+	left, before int
+}
+
+func asksByChance(t *testing.T, seed uint64, accounts ...string) (all []chanceAsk) {
+	t.Helper()
+	chance, p := mathrand.New(mathrand.NewPCG(seed, 0)), newPeople(t)
+	for _, email := range accounts {
+		p.webLink(email)
+	}
+	p.svc.Logger = slog.New(slog.DiscardHandler)
+	p.svc.MagicLinkPerIPPerHour, p.svc.MagicLinkUnknownIPPerHour = 12, 20
+	spellings := []string{
+		"kate@example.org", "KATE@example.org", "Kate@Example.ORG", "kate+1@example.org", "kate+2@example.org", "kate+3@example.org", "kate+4@example.org",
+		"boss@bücher.example", "boss@xn--bcher-kva.example", "BOSS@BÜCHER.example", "boss+1@bücher.example", "boss+2@xn--bcher-kva.example", "boss+3@bücher.example", "boss+4@bücher.example",
+		"ann+news@example.org", "ann@example.org", "ann+1@example.org", "ann+2@example.org", "ann+3@example.org",
+		"nora@example.org", "nora+1@example.org", "nora+2@example.org", "nora+3@example.org", "nora+4@example.org",
+	}
+	for i := range 20 {
+		spellings = append(spellings, fmt.Sprintf("stranger%d@example.org", i))
+	}
+	callers := []string{home, "198.51.100.7", "2001:db8::7", "10.42.0.1", ""}
+	sent := map[string]int{}
+	for range 1500 {
+		email, caller := spellings[chance.IntN(len(spellings))], callers[chance.IntN(len(callers))]
+		address, err := plainAddress(email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := chanceAsk{address: address, door: []Door{DoorAPI, DoorWebsite}[chance.IntN(2)], fails: chance.IntN(4) == 0}
+		if p.sender.Fail = nil; a.fails {
+			p.sender.Fail = errors.New("452 no room")
+		}
+		key := string(a.door) + " " + address
+		a.before = sent[key]
+		a.yes = p.asks(caller)[a.door](email)
+		a.left = p.mailed(address)
+		sent[key] += a.left
+		all = append(all, a)
+	}
+	return all
 }
 
 // heldMail sends nothing until it is let go.
@@ -200,7 +302,8 @@ func TestTheAnswerWaitsForNoMailAndForNoAccount(t *testing.T) {
 		request, over := context.WithCancel(ctx)
 		resp, err := p.svc.RequestMagicLink(request, address, "", "10.42.0.1", store.IntentSignIn)
 		over() // as a server does it with the answer
-		answers = append(answers, fmt.Sprint(resp, err, p.svc.CountMail(ctx, DoorWebsite, address)))
+		_, err2 := p.svc.CountMail(ctx, DoorWebsite, address, "10.42.0.1")
+		answers = append(answers, fmt.Sprint(resp, err, err2))
 	}
 	if ctx.Err() != nil {
 		t.Error("the answer waited")
@@ -226,19 +329,21 @@ func TestAMailThatFailsIsGivenBack(t *testing.T) {
 	ctx := context.Background()
 	p.svc.MagicLinkPerIPPerHour = 4
 	p.webLink("kate@example.org")
-	ask := p.asks("203.0.113.7")
-	failed := errors.New("452 no room")
-	for _, door := range []Door{DoorAPI, DoorWebsite} {
-		p.sender.Fail = failed
-		for range 9 {
-			for _, address := range []string{"kate@example.org", "nobody@example.org"} {
+	ask := p.asks(home)
+	fail := func(what string, door Door, times int, addresses ...string) {
+		t.Helper()
+		p.sender.Fail = errors.New("452 no room")
+		for range times {
+			for _, address := range addresses {
 				if !ask[door](address) {
-					t.Fatalf("%s: %s is refused, and there was no mail", door, address)
+					t.Fatalf("%s, %s: %s is refused, and there was no mail", what, door, address)
 				}
-				p.svc.Wait()
 			}
 		}
 		p.sender.Fail = nil
+	}
+	for _, door := range []Door{DoorAPI, DoorWebsite} {
+		fail("within the limit", door, 9, "kate@example.org", "nobody@example.org", "nobody+1@example.org")
 		yes := 0
 		for i := range 9 {
 			ask[door](fmt.Sprintf("other%d@example.org", i))
@@ -247,40 +352,39 @@ func TestAMailThatFailsIsGivenBack(t *testing.T) {
 		if yes != 4 {
 			t.Errorf("%s: %d mails for the caller after the failed ones, want 4", door, yes)
 		}
-		// The caller has no mails left. Whoever has an account gets nothing back
-		// now, as nobody else: who asks could see the difference.
-		for _, address := range []string{"kate@example.org", "nobody@example.org"} {
-			p.sender.Fail, yes = failed, 0
-			for range 9 {
-				if ask[door](address) {
-					yes++
-				}
-				p.svc.Wait()
-			}
-			p.sender.Fail = nil
-			if yes != 3 {
-				t.Errorf("%s: %d answers for %s that a link was made, want 3", door, yes, address)
-			}
+		fail("the caller has had his mails", door, 9, "kate@example.org", "nobody@example.org")
+		for range 5 {
+			ask[door]("kate@example.org")
+		}
+		if n := p.mailed("kate@example.org"); n != 3 {
+			t.Errorf("%s: %d mails to the address with an account after the failed ones, want 3", door, n)
 		}
 	}
 
 	// A database that takes no link.
 	caller := p.asks("198.51.100.7")
-	if _, err := p.db.Exec(ctx, `ALTER TABLE magic_link_tokens RENAME TO away`); err != nil {
-		t.Fatal(err)
+	away := func(table string) (back func()) {
+		t.Helper()
+		if _, err := p.db.Exec(ctx, "ALTER TABLE "+table+" RENAME TO away"); err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			t.Helper()
+			if _, err := p.db.Exec(ctx, "ALTER TABLE away RENAME TO "+table); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
+	back := away("magic_link_tokens")
 	for range 9 {
 		if !caller[DoorAPI]("ben@example.org") {
 			t.Fatal("refused without a table, and there was no mail")
 		}
-		p.svc.Wait()
 	}
 	if n := p.mailed("ben@example.org"); n != 0 {
 		t.Errorf("%d mails with a link that nobody has written down", n)
 	}
-	if _, err := p.db.Exec(ctx, `ALTER TABLE away RENAME TO magic_link_tokens`); err != nil {
-		t.Fatal(err)
-	}
+	back()
 	for i := range 4 {
 		if yes := caller[DoorAPI]("ben@example.org"); yes != (i < 3) {
 			t.Errorf("ask %d after the database is back: %v", i+1, yes)
@@ -290,18 +394,24 @@ func TestAMailThatFailsIsGivenBack(t *testing.T) {
 		t.Errorf("%d mails after the database is back, want 3", n)
 	}
 
-	// Nobody can say who has an account: the mail stays here and is given back.
-	if _, err := p.db.Exec(ctx, `ALTER TABLE identifiers RENAME TO away`); err != nil {
-		t.Fatal(err)
-	}
+	// The caller has had his mails, and nobody can say who has an account: no mail
+	// leaves, and none is counted.
+	p.webLink("eve@example.org")
+	back = away("identifiers")
 	for range 9 {
-		if !caller[DoorAPI]("eve@example.org") {
+		if !ask[DoorAPI]("eve@example.org") {
 			t.Fatal("refused, and there was no mail")
 		}
-		p.svc.Wait()
 	}
 	if n := p.mailed("eve@example.org"); n != 0 {
 		t.Errorf("%d mails to an address that nobody could look for", n)
+	}
+	back()
+	for range 5 {
+		ask[DoorAPI]("eve@example.org")
+	}
+	if n := p.mailed("eve@example.org"); n != 3 {
+		t.Errorf("%d mails to the address with an account after that, want 3", n)
 	}
 }
 

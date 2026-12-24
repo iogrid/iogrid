@@ -32,79 +32,87 @@ const (
 	DoorConsole Door = "console"
 )
 
-// CountMail counts a mail with a sign-in link for its mailbox, before the link is
-// made. Who asks sees this answer and nothing else. It does not look whether the
-// address has an account.
-func (s *Service) CountMail(ctx context.Context, door Door, email string) error {
-	email, err := plainAddress(email)
-	if err != nil {
-		return err
-	}
-	if !s.within(ctx, s.perMailbox(door, email)) {
-		return ErrTooManyMails
-	}
-	return nil
-}
-
-// MailLeaves decides about a counted mail once the person has the answer. A mail
-// to an address with an account always leaves. Any other address is counted for
-// the caller, and all callers whose address is not known have one count together:
-// however many mails they ask for, nobody who has an account waits for that. The
-// person is not told when a mail stays here, because only an address without an
-// account can have that.
-func (s *Service) MailLeaves(ctx context.Context, door Door, email, sourceIP string) (bool, error) {
-	email, err := plainAddress(email)
+// CountMail is asked before a link is made. Who asks sees when it refuses, so
+// nothing here depends on whether the address has an account. It refuses only
+// when this very address has had its mails of the hour at this door.
+//
+// A mail that it has counted leaves, for every address, or comes back with
+// MailFailed. It does not count one when the caller, or the mailbox behind
+// another spelling, has had its mails: MailLeaves then decides, once the person
+// has the answer.
+func (s *Service) CountMail(ctx context.Context, door Door, email, sourceIP string) (counted bool, err error) {
+	email, err = plainAddress(email)
 	if err != nil {
 		return false, err
 	}
-	known, err := s.Store.HasAccount(ctx, nil, email)
-	if err != nil {
-		s.giveBack(ctx, s.perMailbox(door, email))
-		return false, err
+	if door == DoorConsole {
+		return false, nil // it mails only to its administrators, and nobody is to see to whom
 	}
-	if known || s.within(ctx, s.perCaller(door, sourceIP)) {
+	limits := s.beforeTheAnswer(door, email, sourceIP)
+	switch s.reached(ctx, limits...) {
+	case "":
 		return true, nil
+	case limits[0].Key:
+		return false, ErrTooManyMails
 	}
-	s.Logger.Warn("a sign-in link stays here: the limit for new addresses is reached", slog.String("door", string(door)))
 	return false, nil
 }
 
-// LinkFailed gives back what CountMail has counted, for a mail that nobody has
-// tried to send: the database or the mail server was away, for every address.
-func (s *Service) LinkFailed(ctx context.Context, door Door, email string) error {
+// MailLeaves decides about a mail that CountMail has not counted, once the person
+// has the answer. It leaves only to an address with an account, or from the
+// console, which asks only for its administrators: they get a link however many
+// others somebody has asked for. A count of its own for this very address limits
+// these. The person is not told when a mail stays here.
+func (s *Service) MailLeaves(ctx context.Context, door Door, email string) (bool, error) {
 	email, err := plainAddress(email)
-	if err == nil {
-		s.giveBack(ctx, s.perMailbox(door, email))
+	if err != nil {
+		return false, err
 	}
-	return err
+	known := door == DoorConsole
+	if !known {
+		if known, err = s.Store.HasAccount(ctx, nil, email); err != nil {
+			return false, err
+		}
+	}
+	if known && s.reached(ctx, s.afterTheAnswer(door, email)) == "" {
+		return true, nil
+	}
+	s.Logger.Warn("a sign-in link stays here: a limit is reached", slog.String("door", string(door)))
+	return false, nil
 }
 
-// MailFailed gives back what was counted for a mail that has left and that the
-// mail server did not take.
-func (s *Service) MailFailed(ctx context.Context, door Door, email, sourceIP string) error {
+// MailFailed gives back what was counted for a mail that has not left: counted
+// says whether by CountMail, or by MailLeaves.
+func (s *Service) MailFailed(ctx context.Context, door Door, email, sourceIP string, counted bool) error {
 	email, err := plainAddress(email)
 	if err != nil {
 		return err
 	}
-	known, err := s.Store.HasAccount(ctx, nil, email)
-	if err != nil {
-		return err
+	if counted {
+		s.giveBack(ctx, s.beforeTheAnswer(door, email, sourceIP)...)
+	} else {
+		s.giveBack(ctx, s.afterTheAnswer(door, email))
 	}
-	// The mail to an address with an account was not counted for the caller. When
-	// the caller has no mails left, nothing is given back for it either: no other
-	// address could get something back now, so that would tell who has an account.
-	caller := s.perCaller(door, sourceIP)
-	if known && !s.within(ctx, caller) {
-		return nil
-	}
-	s.giveBack(ctx, s.perMailbox(door, email), caller)
 	return nil
 }
 
-func (s *Service) perMailbox(door Door, email string) ratelimit.Limit {
-	return ratelimit.Limit{Key: "ml:" + string(door) + ":email:" + mailbox(email), Most: s.MagicLinkPerEmailPerHour}
+// beforeTheAnswer are the counts of CountMail, first the one for this very
+// address: another spelling is another person, who cannot use hers up.
+func (s *Service) beforeTheAnswer(door Door, email, sourceIP string) []ratelimit.Limit {
+	key := "ml:" + string(door) + ":"
+	limits := []ratelimit.Limit{{Key: key + "email:" + email, Most: s.MagicLinkPerEmailPerHour}}
+	if box := mailbox(email); box != email {
+		limits = append(limits, ratelimit.Limit{Key: key + "mailbox:" + box, Most: s.MagicLinkPerEmailPerHour})
+	}
+	return append(limits, s.perCaller(door, sourceIP))
 }
 
+func (s *Service) afterTheAnswer(door Door, email string) ratelimit.Limit {
+	return ratelimit.Limit{Key: "ml:" + string(door) + ":account:" + email, Most: s.MagicLinkPerEmailPerHour}
+}
+
+// perCaller counts every mail, also those to addresses with an account, or its
+// state would say who has one. Only the others wait for it.
 func (s *Service) perCaller(door Door, sourceIP string) ratelimit.Limit {
 	key := "ml:" + string(door) + ":"
 	if caller := server.Caller(sourceIP); caller != "" {
@@ -114,20 +122,20 @@ func (s *Service) perCaller(door Door, sourceIP string) ratelimit.Limit {
 	return ratelimit.Limit{Key: key + "unknown-ip", Most: s.MagicLinkUnknownIPPerHour}
 }
 
-// within counts one mail in this limit, or says that it is reached. A limiter
-// that is away refuses nobody.
-func (s *Service) within(ctx context.Context, limit ratelimit.Limit) bool {
+// reached counts one mail in all of these limits, or in none and names the first
+// that is reached. A limiter that is away refuses nobody.
+func (s *Service) reached(ctx context.Context, limits ...ratelimit.Limit) string {
 	if s.Limiter == nil {
-		return true
+		return ""
 	}
 	ctx, cancel := forLimiter(ctx)
 	defer cancel()
-	ok, err := s.Limiter.Allow(ctx, time.Hour, limit)
+	reached, err := s.Limiter.Allow(ctx, time.Hour, limits...)
 	if err != nil {
 		s.Logger.Error("the limiter is away: mails with a sign-in link are not limited", slog.String("error", err.Error()))
-		return true
+		return ""
 	}
-	return ok
+	return reached
 }
 
 func (s *Service) giveBack(ctx context.Context, limits ...ratelimit.Limit) {
@@ -154,10 +162,11 @@ func plainAddress(typed string) (string, error) {
 	return mail.Address(strings.ToLower(norm.NFKC.String(typed)))
 }
 
-// mailbox names the mailbox behind a plain address, only to count its mails:
-// for the sign-in every address stays its own person. What follows a "+" is a
-// tag that Gmail, Outlook, iCloud and many mail servers deliver to the address
-// without it. A dot makes another mailbox, but not at Gmail.
+// mailbox names the mailbox behind a plain address, so that nobody floods it with
+// ever new spellings. For the sign-in, and for the count of the address itself,
+// each spelling is its own person. What follows a "+" is a tag that Gmail,
+// Outlook, iCloud and many mail servers deliver to the address without it. A dot
+// makes another mailbox, but not at Gmail.
 func mailbox(address string) string {
 	local, domain, _ := strings.Cut(address, "@")
 	local = cases.Fold().String(local) // a domain has one spelling already

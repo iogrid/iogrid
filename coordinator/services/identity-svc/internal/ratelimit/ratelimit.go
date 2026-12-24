@@ -22,10 +22,11 @@ type Limit struct {
 // Limiter is the interface every rate-limit consumer talks to. The
 // production impl uses Redis; tests substitute an in-memory variant.
 type Limiter interface {
-	// Allow reports whether a call is within all of its limits. It is then
-	// counted in each of them, and otherwise in none: who is refused uses up
-	// nothing, neither for themselves nor for others.
-	Allow(ctx context.Context, window time.Duration, limits ...Limit) (bool, error)
+	// Allow counts a call that is within all of its limits, in each of them, and
+	// otherwise in none: who is refused uses up nothing, neither for themselves
+	// nor for others. reached is the key of the first limit that refuses the
+	// call, and empty when it is counted.
+	Allow(ctx context.Context, window time.Duration, limits ...Limit) (reached string, err error)
 	// GiveBack takes a call that Allow has counted out of these counts again. A
 	// count whose window has ended has nothing to give back.
 	GiveBack(ctx context.Context, limits ...Limit) error
@@ -55,16 +56,16 @@ func NewRedis(url string, prefix string) (*RedisLimiter, error) {
 
 // take looks at every count and then raises them all. A script runs alone, so no
 // other call comes between. ARGV: the window in milliseconds, then the limits.
-// A count without an end gets one.
+// A count without an end gets one. It returns which limit is reached, from 1.
 var take = redis.NewScript(`
 for i, key in ipairs(KEYS) do
   if redis.call('PTTL', key) == -1 then redis.call('PEXPIRE', key, ARGV[1]) end
-  if tonumber(redis.call('GET', key) or '0') >= tonumber(ARGV[i + 1]) then return 0 end
+  if tonumber(redis.call('GET', key) or '0') >= tonumber(ARGV[i + 1]) then return i end
 end
 for _, key in ipairs(KEYS) do
   if redis.call('INCR', key) == 1 then redis.call('PEXPIRE', key, ARGV[1]) end
 end
-return 1`)
+return 0`)
 
 var giveBack = redis.NewScript(`
 for _, key in ipairs(KEYS) do
@@ -73,20 +74,23 @@ end
 return 1`)
 
 // Allow implements Limiter.
-func (l *RedisLimiter) Allow(ctx context.Context, window time.Duration, limits ...Limit) (bool, error) {
+func (l *RedisLimiter) Allow(ctx context.Context, window time.Duration, limits ...Limit) (string, error) {
 	if l == nil || l.Client == nil {
 		// Fail open when no limiter wired (dev mode without Redis).
-		return true, nil
+		return "", nil
 	}
 	args := []any{window.Milliseconds()}
 	for _, limit := range limits {
 		args = append(args, limit.Most)
 	}
-	ok, err := take.Run(ctx, l.Client, l.keys(limits), args...).Bool()
+	reached, err := take.Run(ctx, l.Client, l.keys(limits), args...).Int()
 	if err != nil {
-		return false, fmt.Errorf("%w: %v", ErrLimiterUnavailable, err)
+		return "", fmt.Errorf("%w: %v", ErrLimiterUnavailable, err)
 	}
-	return ok, nil
+	if reached == 0 {
+		return "", nil
+	}
+	return limits[reached-1].Key, nil
 }
 
 // GiveBack implements Limiter.
@@ -128,7 +132,7 @@ func NewMemory() *MemoryLimiter {
 }
 
 // Allow implements Limiter.
-func (m *MemoryLimiter) Allow(_ context.Context, window time.Duration, limits ...Limit) (bool, error) {
+func (m *MemoryLimiter) Allow(_ context.Context, window time.Duration, limits ...Limit) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
@@ -139,7 +143,7 @@ func (m *MemoryLimiter) Allow(_ context.Context, window time.Duration, limits ..
 			m.buckets[limit.Key] = b
 		}
 		if b.count >= limit.Most {
-			return false, nil
+			return limit.Key, nil
 		}
 	}
 	for _, limit := range limits {
@@ -147,7 +151,7 @@ func (m *MemoryLimiter) Allow(_ context.Context, window time.Duration, limits ..
 		b.count++
 		m.buckets[limit.Key] = b
 	}
-	return true, nil
+	return "", nil
 }
 
 // GiveBack implements Limiter.

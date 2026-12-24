@@ -16,11 +16,11 @@ func limiterTests(t *testing.T, l Limiter) {
 	key := func(name string) string { return run + ":" + name }
 	allow := func(t *testing.T, window time.Duration, limits ...Limit) bool {
 		t.Helper()
-		ok, err := l.Allow(context.Background(), window, limits...)
+		reached, err := l.Allow(context.Background(), window, limits...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return ok
+		return reached == ""
 	}
 	count := func(t *testing.T, n int, window time.Duration, limits ...Limit) (passed int) {
 		t.Helper()
@@ -50,6 +50,18 @@ func limiterTests(t *testing.T, l Limiter) {
 		}
 		if got := count(t, 10, time.Minute, Limit{key("another caller"), 4}, b); got != 2 {
 			t.Errorf("%d of 10 calls for b by another caller, want 2", got)
+		}
+	})
+
+	t.Run("a refusal names the first limit that is reached", func(t *testing.T) {
+		a, b, c := Limit{key("first"), 9}, Limit{key("second"), 1}, Limit{key("third"), 1}
+		for i, want := range []string{"", b.Key, b.Key} {
+			if reached, err := l.Allow(context.Background(), time.Minute, a, b, c); reached != want || err != nil {
+				t.Errorf("call %d: %q, %v, want %q", i+1, reached, err, want)
+			}
+		}
+		if reached, err := l.Allow(context.Background(), time.Minute, a, c); reached != c.Key || err != nil {
+			t.Errorf("without the second: %q, %v, want %q", reached, err, c.Key)
 		}
 	})
 
@@ -121,9 +133,9 @@ func limiterTests(t *testing.T, l Limiter) {
 		var wg sync.WaitGroup
 		for range 50 {
 			wg.Go(func() {
-				if ok, err := l.Allow(context.Background(), time.Minute, Limit{key("x"), 20}, Limit{key("y"), 7}); err != nil {
+				if reached, err := l.Allow(context.Background(), time.Minute, Limit{key("x"), 20}, Limit{key("y"), 7}); err != nil {
 					t.Error(err)
-				} else if ok {
+				} else if reached == "" {
 					passed.Add(1)
 				}
 			})
@@ -142,11 +154,11 @@ func TestMemoryLimiter(t *testing.T) { limiterTests(t, NewMemory()) }
 
 func TestNilLimiter_FailsOpen(t *testing.T) {
 	var l *RedisLimiter
-	ok, err := l.Allow(context.Background(), time.Minute, Limit{"k", 1})
+	reached, err := l.Allow(context.Background(), time.Minute, Limit{"k", 1})
 	if err != nil {
 		t.Fatalf("nil limiter error: %v", err)
 	}
-	if !ok {
+	if reached != "" {
 		t.Fatalf("nil limiter should fail open")
 	}
 	if err := l.GiveBack(context.Background(), Limit{"k", 1}); err != nil {

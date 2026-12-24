@@ -54,10 +54,8 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		workload.Web, workload.GatewayBFF)
 	cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/users/sign-in", ""), "Authorization", workload.Web)
 	const noAddress = `{"email":"nobody"}`
-	for path, from := range map[string][]string{
-		"": {workload.Web, workload.Admin}, "/leaves": {workload.Web}, "/failed": {workload.Web, workload.Admin},
-	} {
-		cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/sign-in-mails"+path, noAddress), "Authorization", from...)
+	for _, path := range []string{"", "/leaves", "/failed"} {
+		cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/sign-in-mails"+path, noAddress), "Authorization", workload.Web, workload.Admin)
 	}
 
 	for name, c := range map[string]func() *http.Request{

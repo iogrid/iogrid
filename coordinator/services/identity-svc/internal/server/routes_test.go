@@ -82,14 +82,23 @@ func TestInternalSignInMail(t *testing.T) {
 		}
 	}
 	for i := range 5 {
+		// The limit for a caller is one mail here; the console counts after the answer.
 		want := 204
+		if i > 0 {
+			want = 202
+		}
+		if got := ask(r, "", right, person); got != want {
+			t.Errorf("link %d at the website: %d, want %d", i+1, got, want)
+		}
+		if got := ask(r, "", right, console); got != 202 {
+			t.Errorf("link %d at the console: %d, want 202", i+1, got)
+		}
+		want = 204
 		if i > 2 {
 			want = 429
 		}
-		for _, body := range []string{person, console} {
-			if got := ask(r, "", right, body); got != want {
-				t.Errorf("link %d for %s: %d, want %d", i+1, body, got, want)
-			}
+		if got := ask(r, "/leaves", right, console); got != want {
+			t.Errorf("mail %d of the console: %d, want %d", i+1, got, want)
 		}
 	}
 }

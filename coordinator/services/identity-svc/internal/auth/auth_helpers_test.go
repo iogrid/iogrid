@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"net/http/httptest"
@@ -188,11 +189,13 @@ func TestRequestMagicLink_RejectsBadEmail(t *testing.T) {
 	}
 }
 
-// mails counts how many of n mails leave for a caller, each to another address
-// without an account.
+// mails counts how many of n mails of a caller are counted, each to another
+// address that nobody has asked for before.
 func mails(s *Service, n int, sourceIP string) (left int) {
 	for range n {
-		if s.within(context.Background(), s.perCaller(DoorAPI, sourceIP)) {
+		if counted, err := s.CountMail(context.Background(), DoorAPI, rand.Text()+"@example.org", sourceIP); err != nil {
+			panic(err)
+		} else if counted {
 			left++
 		}
 	}
@@ -244,8 +247,8 @@ func TestMagicLinks_TheCommonCountEndsWithTheHour(t *testing.T) {
 
 type noLimiter struct{}
 
-func (noLimiter) Allow(context.Context, time.Duration, ...ratelimit.Limit) (bool, error) {
-	return false, ratelimit.ErrLimiterUnavailable
+func (noLimiter) Allow(context.Context, time.Duration, ...ratelimit.Limit) (string, error) {
+	return "", ratelimit.ErrLimiterUnavailable
 }
 
 func (noLimiter) GiveBack(context.Context, ...ratelimit.Limit) error {
@@ -255,10 +258,15 @@ func (noLimiter) GiveBack(context.Context, ...ratelimit.Limit) error {
 func TestMagicLinks_ALimiterThatIsAwayRefusesNobody(t *testing.T) {
 	for _, s := range []*Service{New(Options{Limiter: noLimiter{}}), New(Options{})} {
 		for range 9 {
-			if err := s.CountMail(context.Background(), DoorWebsite, "kate@example.org"); err != nil {
+			if counted, err := s.CountMail(context.Background(), DoorWebsite, "kate@example.org", ""); err != nil || !counted {
+				t.Error(counted, err)
+			}
+			if leaves, err := s.MailLeaves(context.Background(), DoorConsole, "kate@example.org"); err != nil || !leaves {
+				t.Error(leaves, err)
+			}
+			if err := s.MailFailed(context.Background(), DoorWebsite, "kate@example.org", "", true); err != nil {
 				t.Error(err)
 			}
-			s.giveBack(context.Background(), s.perMailbox(DoorWebsite, "kate@example.org"))
 		}
 		for _, address := range []string{"203.0.113.7", "10.42.0.1", ""} {
 			if got := mails(s, 400, address); got != 400 {

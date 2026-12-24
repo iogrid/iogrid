@@ -40,6 +40,7 @@ func TestPlainAddress(t *testing.T) {
 		"kate@example.org@other.example", "kate＠example.org@other.example", `"kate@example.org x"@other.example`,
 		"Kate <kate@example.org>", "x<kate@example.org>", "kate@example.org (x)", "kate@[192.0.2.1]", "kate@example.org.",
 		"kate@xn--a.example", "kate@example。org", "kate@exam\U000e0100ple.org",
+		"kate@bücher.example.", "kate@bücher.example。", "kate@xn--bcher-kva.example.",
 	} {
 		if got, err := plainAddress(typed); !errors.Is(err, mail.ErrNotOneAddress) {
 			t.Errorf("%q: %q, %v, want ErrNotOneAddress", typed, got, err)
@@ -75,33 +76,60 @@ func TestMailbox(t *testing.T) {
 	}
 }
 
-// Every spelling of an address has one count, and each door its own. Neither says
-// who has an account: there is no database here to look into.
+// asked is what somebody saw and what was counted, of many asks.
+type asked struct{ counted, notCounted, refused int }
+
+func count(t *testing.T, s *Service, door Door, sourceIP string, addresses ...string) (n asked) {
+	t.Helper()
+	for _, typed := range addresses {
+		switch counted, err := s.CountMail(context.Background(), door, typed, sourceIP); {
+		case errors.Is(err, ErrTooManyMails):
+			n.refused++
+		case err != nil:
+			t.Errorf("%q: %v", typed, err)
+		case counted:
+			n.counted++
+		default:
+			n.notCounted++
+		}
+	}
+	return n
+}
+
+const home = "203.0.113.7"
+
+// An address has one count, however it is written, and each door its own. The
+// other spellings of its mailbox share one of their own, so they use up nothing of
+// it. There is no database here: nothing of this looks who has an account.
 func TestCountMail(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := New(Options{Limiter: ratelimit.NewMemory()})
-		count := func(door Door, spellings ...string) (passed int) {
-			for _, typed := range spellings {
-				if err := s.CountMail(context.Background(), door, typed); err == nil {
-					passed++
-				} else if !errors.Is(err, ErrTooManyMails) {
-					t.Errorf("%q: %v", typed, err)
-				}
+		s := New(Options{Limiter: ratelimit.NewMemory(), Logger: slog.New(slog.DiscardHandler)})
+		check := func(what string, got, want asked) {
+			t.Helper()
+			if got != want {
+				t.Errorf("%s: %+v, want %+v", what, got, want)
 			}
-			return passed
 		}
 		for range 2 {
-			for _, spellings := range [][]string{
-				{"kate@example.org", " KATE@Example.org", "ｋａｔｅ@example.org", "kate+x@example.org", "kate+y@example.org"},
-				{"kate@xn--bcher-kva.example", "kate@bücher.example", "Kate@BÜCHER.example", "kate@XN--BCHER-KVA.example"},
-			} {
-				for _, door := range []Door{DoorAPI, DoorStepUp, DoorWebsite, DoorConsole} {
-					if got := count(door, append(spellings, spellings...)...); got != 3 {
-						t.Errorf("%d mails to %s at the door %s, want 3", got, spellings[0], door)
-					}
+			for _, door := range []Door{DoorAPI, DoorStepUp, DoorWebsite} {
+				for _, box := range []struct{ spellings, others []string }{
+					{[]string{"kate@example.org", " KATE@Example.org", "ｋａｔｅ@example.org", "Kate@example.org"},
+						[]string{"kate+1@example.org", "kate+2@example.org", "KATE+3@example.org", "kate+4@example.org", "kate+5@example.org"}},
+					{[]string{"kate@xn--bcher-kva.example", "kate@bücher.example", "Kate@BÜCHER.example", "kate@XN--BCHER-KVA.example"},
+						[]string{"kate+1@bücher.example", "kate+2@xn--bcher-kva.example", "kate+3@bücher.example", "kate+4@bücher.example"}},
+					{[]string{"katesmith@gmail.com", "KateSmith@gmail.com", "katesmith@gmail.com", "katesmith@gmail.com"},
+						[]string{"kate.smith@gmail.com", "k.atesmith@gmail.com", "katesmith@googlemail.com", "kates.mith+x@gmail.com"}},
+				} {
+					what := string(door) + ": " + box.spellings[0]
+					check(what+", other spellings", count(t, s, door, home, box.others...), asked{3, len(box.others) - 3, 0})
+					check(what, count(t, s, door, home, box.spellings...), asked{3, 0, 1})
+					check(what+", other spellings again", count(t, s, door, home, box.others...), asked{0, len(box.others), 0})
 				}
 			}
 			time.Sleep(time.Hour)
+		}
+		for range 9 {
+			check("the console", count(t, s, DoorConsole, home, "kate@example.org"), asked{notCounted: 1})
 		}
 	})
 }
@@ -109,17 +137,41 @@ func TestCountMail(t *testing.T) {
 // Who keeps asking gets the next link an hour after the first one all the same.
 func TestCountMail_ARefusalMovesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, passed := New(Options{Limiter: ratelimit.NewMemory()}), 0
+		s, all := New(Options{Limiter: ratelimit.NewMemory()}), asked{}
 		for range 180 {
-			if s.CountMail(context.Background(), DoorWebsite, "kate@example.org") == nil {
-				passed++
-			}
+			n := count(t, s, DoorWebsite, home, "kate@example.org")
+			all.counted, all.refused = all.counted+n.counted, all.refused+n.refused
 			time.Sleep(time.Minute)
 		}
-		if passed != 9 {
-			t.Errorf("%d mails in three hours with a try each minute, want 9", passed)
+		if all != (asked{counted: 9, refused: 171}) {
+			t.Errorf("%+v in three hours with a try each minute, want 9 counted and 171 refused", all)
 		}
 	})
+}
+
+// The console has no answer that depends on a count: it asks once the person has
+// the page. So nobody sees there for whom a mail leaves.
+func TestTheConsoleCountsAfterTheAnswer(t *testing.T) {
+	ctx := context.Background()
+	s := New(Options{Limiter: ratelimit.NewMemory(), Logger: slog.New(slog.DiscardHandler)})
+	leaves := func() bool {
+		yes, err := s.MailLeaves(ctx, DoorConsole, "Kate@example.org")
+		if err != nil {
+			t.Error(err)
+		}
+		return yes
+	}
+	for i := range 4 {
+		if yes := leaves(); yes != (i < 3) {
+			t.Errorf("mail %d leaves: %v", i+1, yes)
+		}
+	}
+	if err := s.MailFailed(ctx, DoorConsole, "kate@example.org", home, false); err != nil {
+		t.Error(err)
+	}
+	if !leaves() || leaves() {
+		t.Error("one mail has failed, so one more leaves, and no second one")
+	}
 }
 
 func TestPerCaller(t *testing.T) {
@@ -139,14 +191,23 @@ func TestPerCaller(t *testing.T) {
 			t.Errorf("%s: one count for the website and the API", caller)
 		}
 	}
+	// Who has had his mails uses up nothing of an address any more.
+	for range 9 {
+		if n := count(t, s, DoorAPI, "2001:db8:1:2::1", "kate@example.org"); n != (asked{notCounted: 1}) {
+			t.Errorf("%+v, want one ask that is not counted", n)
+		}
+	}
+	if n := count(t, s, DoorAPI, home, "kate@example.org"); n.counted != 1 {
+		t.Errorf("%+v from another caller, want one ask that is counted", n)
+	}
 }
 
 // slowLimiter answers only when nobody waits any longer.
 type slowLimiter struct{}
 
-func (slowLimiter) Allow(ctx context.Context, _ time.Duration, _ ...ratelimit.Limit) (bool, error) {
+func (slowLimiter) Allow(ctx context.Context, _ time.Duration, _ ...ratelimit.Limit) (string, error) {
 	<-ctx.Done()
-	return false, ctx.Err()
+	return "", ctx.Err()
 }
 
 func (slowLimiter) GiveBack(ctx context.Context, _ ...ratelimit.Limit) error {
@@ -157,17 +218,18 @@ func (slowLimiter) GiveBack(ctx context.Context, _ ...ratelimit.Limit) error {
 func TestCountMail_ALimiterThatHangs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var out bytes.Buffer
-		s := New(Options{Limiter: slowLimiter{}, Logger: slog.New(slog.NewTextHandler(&out, nil))})
-		for what, call := range map[string]func(){
-			"count": func() {
-				if err := s.CountMail(context.Background(), DoorWebsite, "kate@example.org"); err != nil {
-					t.Error(err)
-				}
+		s, ctx := New(Options{Limiter: slowLimiter{}, Logger: slog.New(slog.NewTextHandler(&out, nil))}), context.Background()
+		for what, call := range map[string]func() error{
+			"count": func() error {
+				_, err := s.CountMail(ctx, DoorWebsite, "kate@example.org", home)
+				return err
 			},
-			"give back": func() { s.giveBack(context.Background(), s.perMailbox(DoorWebsite, "kate@example.org")) },
+			"give back": func() error { return s.MailFailed(ctx, DoorWebsite, "kate@example.org", home, true) },
 		} {
 			before := time.Now()
-			call()
+			if err := call(); err != nil {
+				t.Errorf("%s: %v", what, err)
+			}
 			if waited := time.Since(before); waited > 2*time.Second {
 				t.Errorf("%s: waited %s", what, waited)
 			}
@@ -178,29 +240,32 @@ func TestCountMail_ALimiterThatHangs(t *testing.T) {
 	})
 }
 
+// A program that asks at the API and does not wait for the answer gets its mail, so
+// it is counted.
 func TestCountMail_WhoHangsUpIsCounted(t *testing.T) {
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
-	l := &strictLimiter{MemoryLimiter: ratelimit.NewMemory()}
-	s := New(Options{Limiter: l})
+	s := New(Options{Limiter: &strictLimiter{MemoryLimiter: ratelimit.NewMemory()}})
 	for i := range 4 {
-		err := s.CountMail(gone, DoorWebsite, "kate@example.org")
-		if refused := errors.Is(err, ErrTooManyMails); refused != (i == 3) {
-			t.Errorf("call %d: %v", i+1, err)
+		counted, err := s.CountMail(gone, DoorAPI, "kate@example.org", home)
+		if refused := errors.Is(err, ErrTooManyMails); refused != (i == 3) || counted == refused {
+			t.Errorf("call %d: %v, %v", i+1, counted, err)
 		}
 	}
-	s.giveBack(gone, s.perMailbox(DoorWebsite, "kate@example.org"))
-	if err := s.CountMail(gone, DoorWebsite, "kate@example.org"); err != nil {
-		t.Errorf("after one was given back: %v", err)
+	if err := s.MailFailed(gone, DoorAPI, "kate@example.org", home, true); err != nil {
+		t.Error(err)
+	}
+	if counted, err := s.CountMail(gone, DoorAPI, "kate@example.org", home); !counted || err != nil {
+		t.Errorf("after one was given back: %v, %v", counted, err)
 	}
 }
 
 // strictLimiter does nothing for a caller who is gone, like a Redis client.
 type strictLimiter struct{ *ratelimit.MemoryLimiter }
 
-func (l *strictLimiter) Allow(ctx context.Context, window time.Duration, limits ...ratelimit.Limit) (bool, error) {
+func (l *strictLimiter) Allow(ctx context.Context, window time.Duration, limits ...ratelimit.Limit) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return "", err
 	}
 	return l.MemoryLimiter.Allow(ctx, window, limits...)
 }

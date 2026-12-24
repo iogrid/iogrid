@@ -21,7 +21,7 @@ type replicas struct {
 	next *atomic.Int64
 }
 
-func (r replicas) Allow(ctx context.Context, window time.Duration, limits ...Limit) (bool, error) {
+func (r replicas) Allow(ctx context.Context, window time.Duration, limits ...Limit) (string, error) {
 	return r.all[int(r.next.Add(1))%len(r.all)].Allow(ctx, window, limits...)
 }
 
@@ -64,16 +64,16 @@ func TestRedisLimiter_TheEndStays(t *testing.T) {
 	l, ctx := newRedis(t), context.Background()
 	const pause = 50 * time.Millisecond
 	for i := range 4 { // the last one is refused
-		if ok, err := l.Allow(ctx, time.Minute, Limit{"k", 3}); err != nil || ok != (i < 3) {
-			t.Fatalf("call %d: %v, %v", i+1, ok, err)
+		if reached, err := l.Allow(ctx, time.Minute, Limit{"k", 3}); err != nil || (reached == "") != (i < 3) {
+			t.Fatalf("call %d: %q, %v", i+1, reached, err)
 		}
 		time.Sleep(pause)
 		if i == 1 { // given back and taken again: that moves the end neither
 			if err := l.GiveBack(ctx, Limit{"k", 3}); err != nil {
 				t.Fatal(err)
 			}
-			if ok, err := l.Allow(ctx, time.Minute, Limit{"k", 3}); err != nil || !ok {
-				t.Fatalf("again: %v, %v", ok, err)
+			if reached, err := l.Allow(ctx, time.Minute, Limit{"k", 3}); err != nil || reached != "" {
+				t.Fatalf("again: %q, %v", reached, err)
 			}
 		}
 		if left := l.Client.PTTL(ctx, l.Prefix+":k").Val(); left <= 0 || left > time.Minute-time.Duration(i+1)*pause {
@@ -88,8 +88,8 @@ func TestRedisLimiter_ACountWithoutAnEndGetsOne(t *testing.T) {
 		if err := l.Client.Set(ctx, l.Prefix+":"+name, calls, 0).Err(); err != nil {
 			t.Fatal(err)
 		}
-		if ok, err := l.Allow(ctx, time.Minute, Limit{name, 3}); err != nil || ok != (calls < 3) {
-			t.Errorf("%s: %v, %v", name, ok, err)
+		if reached, err := l.Allow(ctx, time.Minute, Limit{name, 3}); err != nil || (reached == "") != (calls < 3) {
+			t.Errorf("%s: %q, %v", name, reached, err)
 		}
 		if left := l.Client.PTTL(ctx, l.Prefix+":"+name).Val(); left <= 0 || left > time.Minute {
 			t.Errorf("%s: the count ends in %s", name, left)

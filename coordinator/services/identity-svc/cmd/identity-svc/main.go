@@ -235,7 +235,7 @@ func main() {
 
 	hr.MarkReady()
 
-	if err := sharedserver.Run(ctx, sharedserver.Options{
+	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
@@ -250,11 +250,12 @@ func main() {
 			ServiceToken:  svcauth.FromEnv(logger),
 			Callers:       workload.NewReceiver(workload.IdentitySvc, logger),
 		}),
-	}); err != nil {
+	})
+	authSvc.Wait()
+	if err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	authSvc.Wait()
 }
 
 // runSessionCleaner deletes expired refresh-tokens + magic-link tokens
