@@ -195,6 +195,14 @@ impl Mac {
         std::fs::read_to_string(self.path(name)).unwrap()
     }
 
+    /// The pause after a failure is over now, whatever the clock says.
+    fn end_the_pause(&self) {
+        let failure = "state/ios-image/failure.json";
+        let mut seen: Value = serde_json::from_str(&self.read(failure)).unwrap();
+        seen["again"] = 0.into();
+        self.write(failure, &seen.to_string());
+    }
+
     /// The VMs and folders of builds that are there.
     fn left(&self) -> Vec<String> {
         let mut names = self.folders("state/tart/vms");
@@ -1533,7 +1541,7 @@ async fn a_download_that_broke_off_goes_on_where_it_was() {
     let service = Service::new(vec![]).await;
     let mut settings = mac.settings();
     settings.limits.check = Duration::from_millis(100);
-    settings.limits.again = Duration::from_secs(2);
+    settings.limits.again = Duration::from_secs(3600);
     let program = mac.start_with(RunnerKind::Tart, &settings, &service);
     program
         .says("could not be fetched: the network is gone")
@@ -1548,6 +1556,7 @@ async fn a_download_that_broke_off_goes_on_where_it_was() {
         .stderr(Stdio::null())
         .status();
     assert!(!stop.unwrap().success());
+    mac.end_the_pause();
     program.says("ready").await;
     assert_eq!(mac.read("pulls"), "0\n50\n");
 }
@@ -2356,7 +2365,7 @@ async fn an_image_that_breaks_off_in_the_program_goes_on() {
     let mac = Mac::without_image();
     mac.has_xcode("26.5", "17F42");
     let mut settings = mac.settings();
-    settings.limits.again = Duration::from_secs(2);
+    settings.limits.again = Duration::from_secs(3600);
     let fault = fault();
     settings.outside = Outside::new(move || {
         fault();
@@ -2367,6 +2376,7 @@ async fn an_image_that_breaks_off_in_the_program_goes_on() {
     program
         .says("a fault of this program; the next try is at")
         .await;
+    mac.end_the_pause();
     program.says("ready").await;
     assert_eq!(mac.count("pull"), 1);
 }
