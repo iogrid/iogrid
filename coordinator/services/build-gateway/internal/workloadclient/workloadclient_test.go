@@ -78,9 +78,9 @@ func TestConnectClient_AddressesTheBuildsWorkload(t *testing.T) {
 	}
 	f.outdated = true
 	resp, err = c.Submit(ctx, SubmitRequest{BuildID: testBuildID, BuildCommand: "make", Upload: true, NeedsTrustedMac: true,
-		NeedsVM: true, HasSecrets: true, TimeoutSecs: 7200})
+		NeedsVM: true, HasSecrets: true, Demo: true, TimeoutSecs: 7200})
 	want := map[string]string{"build_id": testBuildID, "source": "upload", "needs_trusted_mac": "true", "timeout_secs": "7200",
-		"needs_vm": "true", "has_secrets": "true"}
+		"needs_vm": "true", "has_secrets": "true", "demo": "true"}
 	if err != nil || resp.Understood || !maps.Equal(f.labels, want) {
 		t.Fatalf("Submit of private code: %+v, %v, labels %v", resp, err, f.labels)
 	}

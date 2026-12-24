@@ -62,6 +62,16 @@ const (
 	restLook  = 100
 )
 
+// DemosWait says when the machines of demos (ADR 0006) go behind the builds that wait.
+type DemosWait string
+
+const (
+	// DemosWaitOneMac: while no more than one connected Mac can run the demo.
+	DemosWaitOneMac DemosWait = "one-mac"
+	DemosWaitAlways DemosWait = "always"
+	DemosWaitNever  DemosWait = "never"
+)
+
 // ErrNoJob is what D.Job returns for a build that the build-gateway has nothing
 // about, or that has ended there it returns store.ErrInvalidState.
 var ErrNoJob = errors.New("dispatcher: the build-gateway has no job for the build")
@@ -358,9 +368,41 @@ func (d *D) takeAway(ctx context.Context, a *store.Assignment, why string) {
 	}
 }
 
+// queued returns the queue, the next build first.
 func (d *D) queued(ctx context.Context) ([]*store.Workload, error) {
 	live, err := d.Store.ListLiveIOSBuilds(ctx)
-	return slices.DeleteFunc(live, func(w *store.Workload) bool { return w.Status != store.StatusQueued }), err
+	if err != nil {
+		return nil, err
+	}
+	queue := slices.DeleteFunc(live, func(w *store.Workload) bool { return w.Status != store.StatusQueued })
+	first := slices.IndexFunc(queue, (*store.Workload).Demo)
+	if d.DemosWait == DemosWaitNever || first < 0 {
+		return queue, nil
+	}
+	if d.DemosWait == DemosWaitOneMac {
+		macs, err := d.Store.Macs(ctx, d.now().Add(-connectedFor))
+		if err != nil {
+			return nil, err
+		}
+		able := 0
+		for _, m := range macs {
+			if d.fits(m, queue[first]) == fits {
+				able++
+			}
+		}
+		if able > 1 {
+			return queue, nil
+		}
+	}
+	var builds, demos []*store.Workload
+	for _, w := range queue {
+		if w.Demo() {
+			demos = append(demos, w)
+		} else {
+			builds = append(builds, w)
+		}
+	}
+	return append(builds, demos...), nil
 }
 
 // Waiting tells the place of a queued build, 1 for the next one, and what it

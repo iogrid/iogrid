@@ -1,0 +1,153 @@
+//go:build integration
+
+package demos
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+)
+
+const relayToken = "token-of-demo-gateway"
+
+// api is the whole service as main puts it together: these routes beside those of builds.
+func (e *env) api() http.Handler {
+	v := auth.NewStaticValidator()
+	v.Add("key-of-maker", auth.Identity{WorkspaceID: maker, UserID: "maker"})
+	v.Add("key-of-other", auth.Identity{WorkspaceID: other, UserID: "other"})
+	r := chi.NewRouter()
+	HTTP{Service: e.pod(), Validator: v, Origins: []string{"https://site.example"}, Token: relayToken}.Mount(r)
+	server.New(server.Deps{Service: e.builds, Validator: v, DispatchToken: "dispatch"})(r)
+	return r
+}
+
+type call struct {
+	method, path, body string
+	header             map[string]string
+}
+
+func (c call) to(h http.Handler) (int, map[string]any, http.Header) {
+	r := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
+	for k, v := range c.header {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var out map[string]any
+	raw, _ := io.ReadAll(w.Body)
+	_ = json.Unmarshal(raw, &out)
+	return w.Code, out, w.Header()
+}
+
+func bearer(key string) map[string]string { return map[string]string{"Authorization": "Bearer " + key} }
+
+func TestHTTP(t *testing.T) {
+	e := newEnv(t)
+	h := e.api()
+	b := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator"))
+	links := "/v1/builds/" + b.ID + "/demo-links"
+
+	if code, _, _ := (call{"POST", links, "", nil}).to(h); code != 401 {
+		t.Errorf("a link without a key: %d", code)
+	}
+	if code, _, _ := (call{"POST", links, "", bearer("key-of-other")}).to(h); code != 404 {
+		t.Errorf("a link to the build of somebody else: %d", code)
+	}
+	code, link, _ := call{"POST", links, "", bearer("key-of-maker")}.to(h)
+	if code != 201 || link["starts_left"] != 20.0 {
+		t.Fatalf("%d %v", code, link)
+	}
+	_, reference, _ := strings.Cut(link["url"].(string), "#")
+	if code, all, _ := (call{"GET", links, "", bearer("key-of-maker")}).to(h); code != 200 || len(all["demo_links"].([]any)) != 1 || strings.Contains(mustJSON(all), reference) {
+		t.Errorf("%d %v", code, all)
+	}
+	// The routes of the builds are still where they were.
+	if code, got, _ := (call{"GET", "/v1/builds/" + b.ID, "", bearer("key-of-maker")}).to(h); code != 200 || got["id"] != b.ID {
+		t.Errorf("the build itself: %d %v", code, got)
+	}
+	if code, _, _ := (call{"GET", "/v1/builds/" + b.ID + "/artifacts/Shop.app.zip", "", bearer("key-of-maker")}).to(h); code != 200 {
+		t.Errorf("its result: %d", code)
+	}
+
+	page := map[string]string{"Origin": "https://site.example", "Content-Type": "application/json"}
+	start := `{"reference":"` + reference + `"}`
+	if code, _, head := (call{"OPTIONS", "/v1/demos", "", page}).to(h); code != 204 || head.Get("Access-Control-Allow-Origin") != "https://site.example" {
+		t.Errorf("%d %v", code, head)
+	}
+	if code, _, head := (call{"POST", "/v1/demos", start, map[string]string{"Origin": "https://evil.example"}}).to(h); code != 403 || head.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("another website: %d %v", code, head)
+	}
+	for _, body := range []string{"", "[]", `{"reference":1}`, `{"reference":"x","more":1}`, `{"reference":"` + strings.Repeat("x", 5000) + `"}`} {
+		if code, _, _ := (call{"POST", "/v1/demos", body, page}).to(h); code != 400 {
+			t.Errorf("%.40q: %d", body, code)
+		}
+	}
+	if code, got, _ := (call{"POST", "/v1/demos", `{"reference":"nothing"}`, page}).to(h); code != 404 || got["error"] != "link_unknown" {
+		t.Errorf("%d %v", code, got)
+	}
+	code, demo, head := call{"POST", "/v1/demos", start, page}.to(h)
+	if code != 201 || demo["state"] != "waiting" || demo["app"] != "Shop" || head.Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %v", code, demo)
+	}
+	if code, got, _ := (call{"POST", "/v1/demos", start, page}).to(h); code != 409 || got["error"] != "already_running" {
+		t.Errorf("%d %v", code, got)
+	}
+	state := "/v1/demos/" + demo["id"].(string) + "/state"
+	if code, got, head := (call{"POST", state, "", bearer(demo["viewer_key"].(string))}).to(h); code != 200 || got["place"] != 1.0 || head.Get("Retry-After") != "2" {
+		t.Errorf("%d %v", code, got)
+	}
+	for _, key := range []string{"", reference, "x"} {
+		if code, _, _ := (call{"POST", state, "", bearer(key)}).to(h); code != 404 {
+			t.Errorf("the state with the key %q: %d", key, code)
+		}
+	}
+
+	hold := "/internal/v1/demos/" + demo["id"].(string) + "/hold"
+	ask := `{"relay":"a:1","as":"viewer","key_sha256":"` + hexHash(demo["viewer_key"].(string)) + `"}`
+	if code, _, _ := (call{"POST", hold, ask, bearer("dispatch")}).to(h); code != 401 {
+		t.Errorf("the token of workloads-svc: %d", code)
+	}
+	outside := bearer(relayToken)
+	outside[svcauth.OutsideHeader] = "1"
+	if code, _, _ := (call{"POST", hold, ask, outside}).to(h); code != 401 {
+		t.Errorf("from outside: %d", code)
+	}
+	if code, got, _ := (call{"POST", hold, ask, bearer(relayToken)}).to(h); code != 200 || got["mine"] != true || got["epoch"] != 1.0 {
+		t.Errorf("%d %v", code, got)
+	}
+	if code, got, _ := (call{"POST", hold, `{"relay":"b:1","epoch":7}`, bearer(relayToken)}).to(h); code != 409 || got["error"] != "lost" {
+		t.Errorf("%d %v", code, got)
+	}
+	if code, _, _ := (call{"DELETE", links + "/" + link["id"].(string), "", bearer("key-of-other")}).to(h); code != 404 {
+		t.Errorf("somebody else ends the link: %d", code)
+	}
+	if code, _, _ := (call{"DELETE", links + "/" + link["id"].(string), "", bearer("key-of-maker")}).to(h); code != 204 {
+		t.Errorf("%d", code)
+	}
+	if _, got, _ := (call{"POST", state, "", bearer(demo["viewer_key"].(string))}).to(h); got["reason"] != "link_ended" {
+		t.Errorf("%v", got)
+	}
+	if code, got, _ := (call{"POST", "/v1/demos", start, page}).to(h); code != 410 || got["error"] != "link_expired" {
+		t.Errorf("%d %v", code, got)
+	}
+}
+
+func TestHTTP_NoTokenRefusesEveryHold(t *testing.T) {
+	e := newEnv(t)
+	r := chi.NewRouter()
+	HTTP{Service: e.pod(), Validator: auth.NewStaticValidator()}.Mount(r)
+	if code, _, _ := (call{"POST", "/internal/v1/demos/x/hold", "{}", bearer("")}).to(r); code != 503 {
+		t.Errorf("%d", code)
+	}
+}
+
+func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }

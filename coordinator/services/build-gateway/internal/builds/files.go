@@ -693,6 +693,19 @@ func (s *Service) Sweep(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
+// Keep keeps the results of a build at least until then, also after the retention time.
+// nil ends that.
+func (s *Service) Keep(ctx context.Context, id string, until *time.Time) error {
+	_, err := s.store.Update(ctx, id, func(b *Build) error {
+		if until != nil && b.PurgedAt != nil {
+			return ErrNoSuchFile
+		}
+		b.KeepUntil = until
+		return nil
+	})
+	return err
+}
+
 // Purge deletes results and logs that are older than the retention time.
 func (s *Service) Purge(ctx context.Context) error {
 	failed := map[string]error{}

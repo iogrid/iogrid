@@ -1044,3 +1044,33 @@ func TestLog_LinesAreNumberedWithoutGaps(t *testing.T) {
 		t.Fatalf("%d lines, %v", len(lines), err)
 	}
 }
+
+// A link to a demo in the browser needs the results for longer than the retention time.
+func TestKeep(t *testing.T) {
+	e := newRestartEnv(t)
+	b := e.finished(t)
+	until := e.clock.Now().Add(7 * 24 * time.Hour)
+	if err := e.gateway().Keep(bg, b.ID, &until); err != nil {
+		t.Fatal(err)
+	}
+	if v := e.gateway().Views(bg, e.stored(t, b.ID))[0]; v.ExpiresAt == nil || !v.ExpiresAt.Equal(until) {
+		t.Errorf("the customer reads %v, want %v", v.ExpiresAt, until)
+	}
+	purged := func() bool {
+		if err := e.gateway().Purge(bg); err != nil {
+			t.Fatal(err)
+		}
+		return e.stored(t, b.ID).PurgedAt != nil
+	}
+	e.clock.Advance(6 * 24 * time.Hour)
+	if purged() {
+		t.Error("deleted after 6 days, kept for 7")
+	}
+	e.clock.Advance(25 * time.Hour)
+	if !purged() {
+		t.Error("kept for longer than asked")
+	}
+	if err := e.gateway().Keep(bg, b.ID, &until); !errors.Is(err, builds.ErrNoSuchFile) {
+		t.Errorf("results that are gone: %v", err)
+	}
+}

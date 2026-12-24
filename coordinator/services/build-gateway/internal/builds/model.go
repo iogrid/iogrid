@@ -244,9 +244,15 @@ type Job struct {
 	Artifacts   []Artifact `json:"artifacts,omitempty"`
 	// HasSecrets stays set when the secrets themselves are gone.
 	HasSecrets bool `json:"-"`
-	// NeedsVM: a signing certificate or a profile is among them. A Mac puts those into
-	// a virtual machine only.
+	// NeedsVM: a signing certificate or a profile is among them, or it is a demo. A Mac
+	// puts those into a virtual machine only.
 	NeedsVM bool `json:"-"`
+	// DemoID is set if the build is the machine of a demo in the browser (ADR 0006). It is
+	// metered like any other build of the workspace; whoever prices demos differently
+	// finds them by this.
+	DemoID string `json:"demo_id,omitempty"`
+	// KeepUntil: a link to a demo needs the results until then, see Purge.
+	KeepUntil *time.Time `json:"-"`
 	// SealedSecrets is only read by Store.Create. A build that comes from a store
 	// never has it: Store.Secrets does.
 	SealedSecrets []byte `json:"-"`

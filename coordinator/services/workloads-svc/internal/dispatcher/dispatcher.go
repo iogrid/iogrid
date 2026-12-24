@@ -100,6 +100,7 @@ type D struct {
 
 	// For iOS builds, set before use. BuildsPerMac is the limit for each Mac.
 	BuildsPerMac int
+	DemosWait    DemosWait
 	// Trust says whether an administrator marked a provider as trusted; nil: none is.
 	Trust func(ctx context.Context, providerID string) (Trust, error)
 	// Job returns what a Mac needs for a build besides the fields of the workload
@@ -134,6 +135,7 @@ func New(s store.Store, log *slog.Logger) *D {
 		tunnels:        make(map[string]TunnelSink),
 		attemptTimeout: DefaultAttemptTimeout,
 		BuildsPerMac:   1,
+		DemosWait:      DemosWaitOneMac,
 		now:            func() time.Time { return time.Now().UTC() },
 	}
 }

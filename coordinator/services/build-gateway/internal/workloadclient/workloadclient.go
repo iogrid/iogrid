@@ -55,6 +55,8 @@ type SubmitRequest struct {
 	// HasSecrets: what the Mac says about the build may hold one, so workloads-svc
 	// must not keep it.
 	HasSecrets bool
+	// Demo: the build is the machine of a demo (ADR 0006), which lets builds go first.
+	Demo bool
 	// TimeoutSecs is builds.Job.TimeoutSecs.
 	TimeoutSecs int
 }
@@ -325,6 +327,9 @@ func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitRe
 	}
 	if req.HasSecrets {
 		labels["has_secrets"] = "true"
+	}
+	if req.Demo {
+		labels["demo"] = "true"
 	}
 	wl := &workloadsv1.Workload{
 		// The build id is also the workload id (#843): a second Submit finds

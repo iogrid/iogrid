@@ -94,6 +94,9 @@ func (w *Workload) NeedsTrustedMac() bool { return w.Labels["needs_trusted_mac"]
 // NeedsVM: it brings a signing certificate, which goes into a VM only.
 func (w *Workload) NeedsVM() bool { return w.Labels["needs_vm"] == "true" }
 
+// Demo: it is the machine of a demo in the browser (ADR 0006), see dispatcher.DemosWait.
+func (w *Workload) Demo() bool { return w.Labels["demo"] == "true" }
+
 // HasSecrets: what its Mac says in its own words may hold one of them.
 func (w *Workload) HasSecrets() bool { return w.Labels["has_secrets"] == "true" }
 

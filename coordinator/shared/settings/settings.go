@@ -83,6 +83,7 @@ var fileForm = map[string]kind{
 	"BUILD_GATEWAY_STATIC_API_KEYS":      secret,
 	"CASH_WEBHOOK_SECRET":                secret,
 	"DATABASE_URL":                       address,
+	"DEMO_GATEWAY_TOKEN":                 secret,
 	"DEV_API_KEYS":                       secret,
 	"GOOGLE_CLIENT_ID":                   open,
 	"GOOGLE_CLIENT_SECRET":               secret,

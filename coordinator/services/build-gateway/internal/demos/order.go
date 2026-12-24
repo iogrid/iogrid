@@ -1,0 +1,246 @@
+package demos
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
+)
+
+// What the order gives the script; docs/contracts/demo-v1 has it for the other side.
+const (
+	command   = "bash demo/run.sh"
+	appPath   = "app/app.zip"
+	envID     = "DEMO_ID"
+	envURL    = "DEMO_URL"
+	envApp    = "DEMO_APP"
+	envLimit  = "DEMO_SECONDS"
+	secretKey = "DEMO_DEVICE_KEY"
+	// margin is what a machine gets after the longest demo, to end by itself.
+	margin = 2 * time.Minute
+	// The kit is a script and a few small programs.
+	kitFiles = 1000
+	kitBytes = 64 << 20
+)
+
+// kitFile is a file of the program for the device.
+type kitFile struct {
+	name string
+	run  bool // may be executed
+	body []byte
+}
+
+// readKit reads the tar.gz with the program of the device.
+func readKit(raw []byte) ([]kitFile, error) {
+	z, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("it is no tar.gz: %w", err)
+	}
+	var files []kitFile
+	total := 0
+	for t := tar.NewReader(io.LimitReader(z, kitBytes+(1<<20))); ; {
+		h, err := t.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if h.Typeflag == tar.TypeDir {
+			continue
+		}
+		name := path.Clean(h.Name)
+		if h.Typeflag != tar.TypeReg || path.IsAbs(name) || name == "." || name == ".." || strings.HasPrefix(name, "../") {
+			return nil, fmt.Errorf("%q is not a plain file inside of it", h.Name)
+		}
+		body, err := io.ReadAll(t)
+		if err != nil {
+			return nil, err
+		}
+		total += len(body)
+		files = append(files, kitFile{name: name, run: h.FileInfo().Mode()&0o100 != 0, body: body})
+		if total > kitBytes || len(files) > kitFiles {
+			return nil, fmt.Errorf("it is larger than %d MB or has more than %d files", kitBytes>>20, kitFiles)
+		}
+	}
+	if !slices.ContainsFunc(files, func(f kitFile) bool { return f.name == "run.sh" }) {
+		return nil, errors.New("there is no run.sh at its top")
+	}
+	return files, nil
+}
+
+// writeSource writes the source of an order: the kit and the app. The same input always
+// gives the same bytes, because the checksum has to be known before the first of them is
+// sent, and a second try has to send the same.
+func writeSource(w io.Writer, kit []kitFile, app io.Reader, size int64) error {
+	z, err := gzip.NewWriterLevel(w, gzip.NoCompression) // the app is a zip already
+	if err != nil {
+		return err
+	}
+	t := tar.NewWriter(z)
+	put := func(name string, mode, size int64, body io.Reader) error {
+		if err := t.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: mode, Size: size, Format: tar.FormatPAX}); err != nil {
+			return err
+		}
+		n, err := io.Copy(t, body)
+		if err == nil && n != size {
+			err = io.ErrUnexpectedEOF
+		}
+		return err
+	}
+	for _, f := range kit {
+		mode := int64(0o644)
+		if f.run {
+			mode = 0o755
+		}
+		if err := put("demo/"+f.name, mode, int64(len(f.body)), bytes.NewReader(f.body)); err != nil {
+			return err
+		}
+	}
+	if err := put(appPath, 0o644, size, app); err != nil {
+		return err
+	}
+	return errors.Join(t.Close(), z.Close())
+}
+
+// claimed is a demo that this pod makes the order for.
+type claimed struct {
+	id, link, workspace, user, build, artifact, order string
+}
+
+// claim takes the oldest demo that may have an order and has none, or whose order never
+// got its source because a pod was stopped. ok is false when there is none.
+func (s *Service) claim(ctx context.Context) (c claimed, ok bool, err error) {
+	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
+		var busy int
+		if err := tx.QueryRow(ctx, `
+SELECT count(*) FROM build_gateway_demos
+ WHERE status <> 'ended' AND (order_id IS NOT NULL OR claimed_until > now())
+    OR status = 'ended' AND NOT order_done AND order_id IS NOT NULL`).Scan(&busy); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `
+SELECT d.id, d.link_id, d.workspace_id, l.made_by, l.build_id, l.artifact, COALESCE(d.order_id, '')
+  FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
+ WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
+   AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at > now() - $2::interval)
+ ORDER BY d.order_id IS NULL, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.VisitorAway).
+			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.build, &c.artifact, &c.order)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ok = true
+		_, err = tx.Exec(ctx, `UPDATE build_gateway_demos SET claimed_until = now() + $2::interval WHERE id = $1`, c.id, s.limits.claim)
+		return err
+	})
+	return c, ok, err
+}
+
+// order makes the order of a demo and sends its source. After an error it is tried again,
+// by whichever pod comes first; a Refusal ends the demo.
+func (s *Service) order(ctx context.Context, c claimed) error {
+	b, err := s.builds.Get(ctx, c.workspace, c.build)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(b.Artifacts, func(a builds.Artifact) bool { return a.Name == c.artifact })
+	if i < 0 {
+		return ErrAppGone
+	}
+	size := b.Artifacts[i].SizeBytes
+	if c.order == "" {
+		if c.order, err = s.submit(ctx, c, b.XcodeVersion); err != nil || c.order == "" {
+			return err
+		}
+	}
+	source := func(w io.Writer) error {
+		_, f, err := s.builds.OpenResult(ctx, c.workspace, c.build, c.artifact)
+		if errors.Is(err, builds.ErrNoSuchFile) {
+			return ErrAppGone
+		}
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return writeSource(w, s.kit, f, size)
+	}
+	sum := sha256.New()
+	n := counter{Writer: sum}
+	if err := source(&n); err != nil {
+		return err
+	}
+	r, w := io.Pipe()
+	go func() { w.CloseWithError(source(w)) }()
+	_, err = s.builds.PutSource(ctx, c.workspace, c.order, hex.EncodeToString(sum.Sum(nil)), n.n, r)
+	_ = r.CloseWithError(io.ErrClosedPipe) // whatever was not read
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE build_gateway_demos SET ordered_at = COALESCE(ordered_at, now()) WHERE id = $1`, c.id)
+	return err
+}
+
+type counter struct {
+	io.Writer
+	n int64
+}
+
+func (c *counter) Write(p []byte) (int, error) {
+	n, err := c.Writer.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// submit makes the build that is the machine of the demo. It returns "" if the demo has
+// ended meanwhile.
+func (s *Service) submit(ctx context.Context, c claimed, version string) (string, error) {
+	if _, _, ok := xcode.Resolve(version); !ok {
+		version = "" // the list has moved on; an app for the simulator runs on a newer one
+	}
+	key, hash := newKey()
+	most := s.limits.StartWithin + s.limits.Run
+	b, err := s.builds.Submit(ctx, c.workspace, c.user, "", builds.SubmitRequest{
+		Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id,
+		EnvVars: map[string]string{
+			envID: c.id, envURL: s.deviceURL + "/v1/demos/" + c.id + "/device", envApp: appPath,
+			envLimit: strconv.Itoa(seconds(most)),
+		},
+		Secrets:       map[string]string{secretKey: key},
+		ArtifactPaths: []string{},
+		TimeoutSecs:   seconds(most + margin),
+	})
+	if err != nil {
+		return "", err
+	}
+	// Before the source is sent. If this pod is stopped here, the order waits for a source
+	// that never comes, and ends without any cost.
+	tag, err := s.pool.Exec(ctx, `
+UPDATE build_gateway_demos SET order_id = $2, device_key_sha256 = $3 WHERE id = $1 AND status <> 'ended' AND order_id IS NULL`, c.id, b.ID, hash)
+	if err == nil && tag.RowsAffected() == 1 {
+		s.log.Info("demo ordered", slog.String("demo_id", c.id), slog.String("build_id", b.ID))
+		return b.ID, nil
+	}
+	if _, cancelErr := s.builds.Cancel(ctx, c.workspace, b.ID, "the demo is over"); cancelErr != nil {
+		err = errors.Join(err, cancelErr)
+	}
+	return "", err
+}

@@ -1,0 +1,331 @@
+// Package demos lets a person without an iPhone try an app in the browser (ADR 0006).
+//
+// The maker of an app makes a link to a finished simulator build. A visitor who opens it
+// starts a demo: an order (a build, package builds) with our script, whose VM shows the
+// app. This package owns the links, the demos, their limits and their ends. The picture
+// and the touches never come here: demo-gateway passes them on, and tells what it sees
+// with [Service.Hold].
+//
+// The state is in PostgreSQL, and every step is one that may be repeated, so any number
+// of pods can run [Service.Round]. Times are those of the database.
+package demos
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+)
+
+// Builds is what this package needs of builds.Service.
+type Builds interface {
+	Get(ctx context.Context, workspaceID, id string) (*builds.Build, error)
+	Views(ctx context.Context, bs ...*builds.Build) []*builds.View
+	OpenResult(ctx context.Context, workspaceID, id, name string) (*builds.Artifact, io.ReadSeekCloser, error)
+	Keep(ctx context.Context, id string, until *time.Time) error
+	Submit(ctx context.Context, workspaceID, userID, plan string, req builds.SubmitRequest) (*builds.Build, error)
+	PutSource(ctx context.Context, workspaceID, id, sum string, size int64, body io.Reader) (*builds.Build, error)
+	Cancel(ctx context.Context, workspaceID, id, reason string) (*builds.Build, error)
+}
+
+// Status is where a demo stands.
+type Status string
+
+const (
+	Waiting  Status = "waiting"  // in the line, or its order waits for a Mac
+	Starting Status = "starting" // a Mac has begun, there is no picture yet
+	Running  Status = "running"
+	Ended    Status = "ended"
+)
+
+// Reason is the one word that says how a demo ended.
+type Reason string
+
+const (
+	EndedByVisitor Reason = "ended_by_visitor"
+	Left           Reason = "left"         // the visitor's connection is gone
+	Idle           Reason = "idle"         // no touch and no key for a while
+	TimeOver       Reason = "time_over"    // a demo lasts so long and no longer
+	DeviceLost     Reason = "device_lost"  // the machine is gone
+	StartFailed    Reason = "start_failed" // no picture came
+	NoMachine      Reason = "no_machine"   // no Mac took the order in time
+	LinkEnded      Reason = "link_ended"   // by the maker of the app
+	SwitchedOff    Reason = "switched_off" // by an operator, for all
+	Interrupted    Reason = "interrupted"  // the pod with the session is gone
+)
+
+// ofRelay are the reasons that demo-gateway may give: what it alone sees.
+var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, TimeOver: true, DeviceLost: true}
+
+// ourFault: the link gets its start back. Not for what a visitor can bring about, or he
+// could use up the minutes of the maker without end.
+var ourFault = map[Reason]bool{DeviceLost: true, StartFailed: true, NoMachine: true, SwitchedOff: true, Interrupted: true}
+
+// Refusal is an answer to somebody who may not do what he asks for.
+type Refusal struct {
+	Code string
+	Text string
+}
+
+func (r *Refusal) Error() string { return r.Code + ": " + r.Text }
+
+var (
+	ErrOff         = &Refusal{"switched_off", "demos are switched off here at the moment"}
+	ErrNoLink      = &Refusal{"link_unknown", "there is no demo behind this link"}
+	ErrLinkExpired = &Refusal{"link_expired", "this link is over"}
+	ErrLinkUsedUp  = &Refusal{"link_used_up", "this link has been started as often as it may be"}
+	ErrRunning     = &Refusal{"already_running", "somebody is using this link at the moment"}
+	ErrAddress     = &Refusal{"too_many_from_address", "too many demos were started from your connection"}
+	ErrWorkspace   = &Refusal{"too_many_for_workspace", "too many demos of this maker are running, or were started today"}
+	ErrBusy        = &Refusal{"busy", "too many people are trying apps at the moment"}
+	ErrAppGone     = &Refusal{"app_gone", "the app is not kept any more"}
+	ErrNoApp       = &Refusal{"no_app", "no result of this build is an app for the simulator"}
+	ErrBuildOpen   = &Refusal{"build_not_ready", "the build has not succeeded"}
+	ErrManyLinks   = &Refusal{"too_many_links", "the build has enough links; end one of them first"}
+	ErrTooLarge    = &Refusal{"app_too_large", "the app is too large for a demo"}
+	ErrNoDemo      = &Refusal{"not_found", "there is no such demo"}
+	ErrOver        = &Refusal{"over", "the demo is over"}
+	ErrLost        = &Refusal{"lost", "another pod has the demo by now"}
+	ErrSpent       = &Refusal{"key_spent", "the demo has its device already"}
+)
+
+// Limits of demos. A 0 stands for "not set" and takes the default, a number below 0 for
+// "no limit" where that makes sense: the two per address.
+type Limits struct {
+	LinkLife        time.Duration
+	LinkStarts      int
+	LinksPerBuild   int
+	OpenPerAddress  int
+	DayPerAddress   int
+	OpenPerSpace    int
+	DayPerSpace     int
+	Open            int           // in all, those that wait included
+	Orders          int           // at a time
+	App             int64         // bytes of the app
+	WaitFor         time.Duration // for a turn and a Mac
+	StartWithin     time.Duration // from the begin on the Mac to the first picture
+	Run             time.Duration // from the first picture
+	Idle            time.Duration
+	VisitorAway     time.Duration
+	Lease           time.Duration
+	KeepStatistics  time.Duration
+	claim, tidyRest time.Duration
+}
+
+func (l Limits) orDefaults() Limits {
+	return Limits{
+		LinkLife: cmp.Or(l.LinkLife, 7*24*time.Hour), LinkStarts: cmp.Or(l.LinkStarts, 20),
+		LinksPerBuild:  cmp.Or(l.LinksPerBuild, 5),
+		OpenPerAddress: cmp.Or(l.OpenPerAddress, 1), DayPerAddress: cmp.Or(l.DayPerAddress, 20),
+		OpenPerSpace: cmp.Or(l.OpenPerSpace, 2), DayPerSpace: cmp.Or(l.DayPerSpace, 100),
+		Open: cmp.Or(l.Open, 20), Orders: cmp.Or(l.Orders, 1), App: cmp.Or(l.App, 250<<20),
+		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
+		Run: cmp.Or(l.Run, 10*time.Minute), Idle: cmp.Or(l.Idle, 2*time.Minute),
+		VisitorAway: cmp.Or(l.VisitorAway, 30*time.Second), Lease: cmp.Or(l.Lease, 30*time.Second),
+		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
+		claim:          cmp.Or(l.claim, 5*time.Minute), tidyRest: cmp.Or(l.tidyRest, time.Hour),
+	}
+}
+
+// Options of New.
+type Options struct {
+	Pool   *pgxpool.Pool
+	Builds Builds
+	Logger *slog.Logger
+	// On is the switch for the whole function. Off: nothing starts, and what runs ends.
+	On bool
+	// PageURL is the page that a visitor opens, DeviceURL the base for the device's socket
+	// (wss://host).
+	PageURL, DeviceURL string
+	// Kit is the program of the device, a tar.gz with run.sh at its top.
+	Kit    []byte
+	Limits Limits
+}
+
+// Service is the owner of links and demos.
+type Service struct {
+	pool      *pgxpool.Pool
+	builds    Builds
+	log       *slog.Logger
+	on        bool
+	page      string
+	deviceURL string
+	kit       []kitFile
+	limits    Limits
+	warned    atomic.Int64 // when an unknown address was last logged
+	tidied    atomic.Int64
+	sending   atomic.Int64 // orders that this pod sends at the moment
+}
+
+// New checks the options. A Service that is off still ends what runs.
+func New(o Options) (*Service, error) {
+	if o.Pool == nil || o.Builds == nil {
+		return nil, errors.New("demos: a database and the builds are needed")
+	}
+	if o.Logger == nil {
+		o.Logger = slog.Default()
+	}
+	s := &Service{pool: o.Pool, builds: o.Builds, log: o.Logger, on: o.On, limits: o.Limits.orDefaults()}
+	if !o.On {
+		return s, nil
+	}
+	for name, u := range map[string]struct{ value, scheme string }{"page": {o.PageURL, "http"}, "device": {o.DeviceURL, "ws"}} {
+		p, err := url.Parse(u.value)
+		if err != nil || p.Scheme != u.scheme && p.Scheme != u.scheme+"s" || p.Host == "" || p.RawQuery != "" || p.Fragment != "" || p.User != nil {
+			return nil, fmt.Errorf("demos: the address of the %s must be %ss://host/path", name, u.scheme)
+		}
+	}
+	s.page, s.deviceURL = o.PageURL, strings.TrimRight(o.DeviceURL, "/")
+	var err error
+	if s.kit, err = readKit(o.Kit); err != nil {
+		return nil, fmt.Errorf("demos: the program of the device: %w", err)
+	}
+	return s, nil
+}
+
+// EnsureSchema creates what is missing, like store.Postgres.EnsureSchema and under the
+// same lock. No table refers to that of the builds: a foreign key would lock it.
+func (s *Service) EnsureSchema(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `
+SELECT pg_advisory_xact_lock(hashtextextended('build-schema', 0));
+CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
+    id                TEXT PRIMARY KEY,
+    reference_sha256  BYTEA NOT NULL UNIQUE,
+    build_id          TEXT NOT NULL,
+    workspace_id      TEXT NOT NULL,
+    made_by           TEXT NOT NULL,
+    artifact          TEXT NOT NULL,
+    app               TEXT NOT NULL,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at        TIMESTAMPTZ NOT NULL,
+    starts_left       INT NOT NULL CHECK (starts_left >= 0),
+    ended_at          TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_links_build ON build_gateway_demo_links (build_id);
+
+CREATE TABLE IF NOT EXISTS build_gateway_demos (
+    id                 TEXT PRIMARY KEY,
+    link_id            TEXT NOT NULL REFERENCES build_gateway_demo_links (id) ON DELETE CASCADE,
+    workspace_id       TEXT NOT NULL,
+    viewer_key_sha256  BYTEA NOT NULL,
+    device_key_sha256  BYTEA,
+    address            TEXT NOT NULL, -- a keyed hash, see build_gateway_demo_days; '' = not known
+    status             TEXT NOT NULL DEFAULT 'waiting',
+    reason             TEXT NOT NULL DEFAULT '',
+    order_id           TEXT,
+    order_place        INT NOT NULL DEFAULT 0,
+    order_done         BOOLEAN NOT NULL DEFAULT FALSE,
+    claimed_until      TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- a pod makes the order
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ordered_at         TIMESTAMPTZ, -- its order has all that it needs
+    begun_at           TIMESTAMPTZ, -- a Mac has it
+    device_at          TIMESTAMPTZ, -- the device has said hello: its key is spent
+    picture_at         TIMESTAMPTZ,
+    viewer_seen_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ended_at           TIMESTAMPTZ,
+    -- The lease of the pod of demo-gateway that has the session. Each taking adds 1 to epoch.
+    relay              TEXT NOT NULL DEFAULT '',
+    epoch              BIGINT NOT NULL DEFAULT 0,
+    lease_until        TIMESTAMPTZ NOT NULL DEFAULT '-infinity'
+);
+CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_open ON build_gateway_demos (created_at) WHERE status <> 'ended' OR NOT order_done;
+CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_link ON build_gateway_demos (link_id);
+CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_created ON build_gateway_demos (created_at);
+CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_picture ON build_gateway_demos (picture_at) WHERE picture_at IS NOT NULL;
+
+-- The key with which the addresses of a day are hashed. When it is gone, nobody can tell
+-- whose they were.
+CREATE TABLE IF NOT EXISTS build_gateway_demo_days (
+    day  DATE PRIMARY KEY,
+    key  BYTEA NOT NULL
+);
+`)
+	if err != nil {
+		return fmt.Errorf("demos: ensure schema: %w", err)
+	}
+	return nil
+}
+
+// newKey returns 256 random bits as 43 letters, and what is stored of them. A hash
+// without a salt is enough: nobody can guess such a key.
+func newKey() (key string, hash []byte) {
+	var b [32]byte
+	_, _ = rand.Read(b[:]) // it never fails
+	key = base64.RawURLEncoding.EncodeToString(b[:])
+	return key, hashOf(key)
+}
+
+func hashOf(key string) []byte {
+	sum := sha256.Sum256([]byte(key))
+	return sum[:]
+}
+
+// isKey is asked before the database is.
+func isKey(key string) bool {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(key)
+	return err == nil && len(b) == 32
+}
+
+func newID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// oneAtATime runs f in a transaction that no other start and no other promotion shares,
+// in any pod: they count, and two of them must not both get the last place.
+func (s *Service) oneAtATime(ctx context.Context, f func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-demos', 0))`); err != nil {
+			return err
+		}
+		return f(tx)
+	})
+}
+
+// end is the one way in which a demo ends. The first reason stays. The order is stopped
+// by Round.
+func end(ctx context.Context, tx pgx.Tx, id string, why Reason) error {
+	var link string
+	var ordered, pictured bool
+	err := tx.QueryRow(ctx, `
+UPDATE build_gateway_demos
+   SET status = 'ended', reason = $2, ended_at = now(), order_done = order_id IS NULL AND claimed_until < now()
+ WHERE id = $1 AND status <> 'ended'
+RETURNING link_id, order_id IS NOT NULL, picture_at IS NOT NULL`, id, string(why)).Scan(&link, &ordered, &pictured)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if pictured || ordered && !ourFault[why] {
+		return nil
+	}
+	_, err = tx.Exec(ctx, `UPDATE build_gateway_demo_links SET starts_left = starts_left + 1 WHERE id = $1`, link)
+	return err
+}
+
+// End ends a demo that this service itself has to end.
+func (s *Service) end(ctx context.Context, id string, why Reason) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return end(ctx, tx, id, why) })
+	if err == nil {
+		s.log.Info("demo ended", slog.String("demo_id", id), slog.String("reason", string(why)))
+	}
+	return err
+}

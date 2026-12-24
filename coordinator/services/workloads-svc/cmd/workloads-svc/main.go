@@ -104,6 +104,16 @@ func main() {
 		}
 		disp.BuildsPerMac = n
 	}
+	// WORKLOADS_SVC_DEMOS_WAIT: when demos in the browser (ADR 0006) go behind every build
+	// that waits: one-mac (default) = while only one Mac could run them, always, or never.
+	switch v := dispatcher.DemosWait(os.Getenv("WORKLOADS_SVC_DEMOS_WAIT")); v {
+	case "":
+	case dispatcher.DemosWaitOneMac, dispatcher.DemosWaitAlways, dispatcher.DemosWaitNever:
+		disp.DemosWait = v
+	default:
+		logger.Error("WORKLOADS_SVC_DEMOS_WAIT must be one-mac, always or never", slog.String("value", string(v)))
+		os.Exit(1)
+	}
 
 	// WORKLOADS_SVC_PROVIDER_ENDPOINT is the host:port the
 	// proxy-gateway should dial when forwarding customer bytes to any

@@ -125,6 +125,8 @@ type SubmitRequest struct {
 	ArtifactPaths []string
 	// TimeoutSecs limits the build, see Job; 0 for DefaultTimeoutSecs.
 	TimeoutSecs int
+	// DemoID is Job.DemoID. No customer can set it.
+	DemoID string
 	// WebhookURL and WebhookSecret are optional; if either is set the
 	// other must also be set (we'll refuse partial config).
 	WebhookURL    string
@@ -264,6 +266,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		SubmittedAt:       now,
 		Job:               Job{Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, ArtifactPaths: req.ArtifactPaths},
 	}
+	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
 			b.ArtifactPaths = defaultArtifactPaths
@@ -296,7 +299,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			return nil, err
 		}
 		b.HasSecrets, b.SealedSecrets = true, sealed
-		b.NeedsVM = req.Secrets["IOS_CERTIFICATE_P12"] != "" || req.Secrets["IOS_PROVISIONING_PROFILE"] != ""
+		b.NeedsVM = b.NeedsVM || req.Secrets["IOS_CERTIFICATE_P12"] != "" || req.Secrets["IOS_PROVISIONING_PROFILE"] != ""
 	}
 	if req.WebhookURL != "" {
 		b.Webhook = &Webhook{URL: req.WebhookURL, Secret: req.WebhookSecret}
@@ -347,6 +350,7 @@ func (s *Service) submit(ctx context.Context, b *Build) (workloadclient.SubmitRe
 		NeedsTrustedMac:   b.NeedsTrustedMac(),
 		NeedsVM:           b.NeedsVM,
 		HasSecrets:        b.HasSecrets,
+		Demo:              b.DemoID != "",
 		TimeoutSecs:       cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs),
 	})
 	if err == nil && !resp.Understood {
@@ -504,6 +508,9 @@ func (s *Service) Views(ctx context.Context, bs ...*Build) []*View {
 		case b.Status.Terminal():
 			if b.FinishedAt != nil && b.PurgedAt == nil {
 				t := b.FinishedAt.Add(s.retention)
+				if b.KeepUntil != nil && b.KeepUntil.After(t) {
+					t = *b.KeepUntil
+				}
 				v.ExpiresAt = &t
 			}
 		case !away:
