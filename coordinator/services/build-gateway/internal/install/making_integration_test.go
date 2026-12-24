@@ -175,6 +175,14 @@ func TestMaking_ALongWork(t *testing.T) {
 	// Each file takes memory, so a replica makes two at a time. The others wait for their turn,
 	// and that is by maker: whoever asks again and again is behind those who came in between.
 	files.atEnd = func() {}
+	taken := func() (rows int) { // of bob, and of joe those with room
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM build_gateway_install_files WHERE workspace_id = 'bob' OR workspace_id = 'joe' AND bytes <> 0`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := taken()
 	bob := begin("bob")
 	begin("eve")
 	waits := map[string]string{}
@@ -193,9 +201,8 @@ func TestMaking_ALongWork(t *testing.T) {
 			t.Errorf("a second one of a maker: %v", err)
 		}
 	}
-	var rows int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM build_gateway_install_files WHERE workspace_id = 'bob' OR workspace_id = 'joe' AND bytes <> 0`).Scan(&rows); err != nil || rows != 1 {
-		t.Errorf("who waits or is refused has taken room: %d rows, %v", rows, err)
+	if rows := taken() - before; rows != 1 {
+		t.Errorf("who waits or is refused has taken room: %d rows", rows)
 	}
 	// Whoever began first ends first here.
 	for _, maker := range []string{"joe", "kim", "bob"} {
