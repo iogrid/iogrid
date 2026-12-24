@@ -105,6 +105,8 @@ CLOSED = [
     (API, f"/internal/v1/users/{U}/wallet"),
     (API, "/internal/v1/users/sign-in"),
     (API, "/internal/v1/sign-in-mails"),
+    (API, "/internal/v1/sign-in-mails/leaves"),
+    (API, "/internal/v1/sign-in-mails/failed"),
     (API, f"/v1/users/{U}"),
     (API, "/v1/auth/siws/complete"),
     (API, f"/v1/vpn/sessions/{U}/settle"),

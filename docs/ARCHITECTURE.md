@@ -329,7 +329,7 @@ User (canonical, immutable)
 
 Auth NEVER stores passwords. The web paths:
 
-1. **Magic link** (working today) — user types email; we send a single-use, 10-minute, signed token via Stalwart SMTP. They click → authenticated. Same as Notion, Vercel, Linear. The website and the admin console mail their links themselves and ask identity-svc before each one; it keeps the one count of all these mails, for an address and for a caller (a central rate limiter: identity-svc decides, who sends obeys). The admin console mails only to the administrators on its list.
+1. **Magic link** (working today) — user types email; we send a single-use, 10-minute, signed token via Stalwart SMTP. They click → authenticated. Same as Notion, Vercel, Linear. The website and the admin console mail their links themselves and ask identity-svc first (a central rate limiter: identity-svc decides, who sends obeys; without its answer no mail leaves). It counts the mails for an address at each place apart, and those to addresses without an account for the caller too. The second count is looked at after the answer, so that nobody can see who has an account. The admin console mails only to the administrators on its list.
 2. **Google OAuth** — standard authorization-code flow. We pull `email`, `email_verified`, `name`, `picture`, `sub`. Additionally, Google's `id_token` may include `hd` (hosted domain — for Google Workspace users) which feeds enterprise routing. **The Google sign-in button is hidden in the UI until a real OAuth client is configured** — magic-link is the live path until then.
 
 On **mobile (iOS)**, the path is **Sign in with Apple** (native ASAuthorization), which mints/links a `kind=apple` identifier through the same identity-svc.

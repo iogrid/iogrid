@@ -817,6 +817,14 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 | 10 | `identity-svc`, `gateway-bff`, `admin`, `web` | Sign-in and its mails, the API, both websites |
 | - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job |
 
+**Bringing the count of the sign-in mails to a running system.** `web` and `admin` ask `identity-svc` before each mail with a sign-in link, and without an answer they send none: the page says to try again. So the way has to be open first, by hand, because the image reroll changes no policy:
+
+1. `infra/k8s/base/identity-svc/networkpolicy.yaml`: `admin` may come in.
+2. `infra/k8s/base/admin/networkpolicy.yaml`: the way out to `identity-svc`.
+3. The image of `identity-svc`, then those of `web` and `admin`. Where a reroll takes them in another order, no sign-in link is sent in between.
+
+Both policies come out of the installation's overlay (step 1: the mail server), each as in step 3, also where an older version of them stands already. The proof: `caller admin identity-svc 8080` says open, and an administrator gets a link. The way back is the other way round: `web` and `admin` first. An older `identity-svc` does not know the questions of the new two.
+
 A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
 
 At the end: `kubectl -n iogrid delete pod probe`, and step 1 once more.

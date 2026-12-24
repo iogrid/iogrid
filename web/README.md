@@ -31,11 +31,14 @@ session. When identity-svc does not answer, nobody can sign in; the link in the
 mail keeps working for the next attempt. The website's own tables only serve
 NextAuth and are made at start (`src/db/sign-in-tables.ts`).
 
-The website mails its sign-in links itself and asks identity-svc before each one
-(`src/lib/sign-in-mail.ts`), because identity-svc counts all of these mails, also
-its own: so many an hour for one address and for one caller. Over the limit the
-page says so, and a program gets the status 429. When identity-svc does not
-answer, no link goes out.
+The website mails its sign-in links itself, and identity-svc counts them
+([limits](../coordinator/services/identity-svc/README.md)). It is asked twice
+(`src/lib/sign-in-mail.ts`): before the link is made, whether this address may
+have one more, and after the answer, whether the mail may leave
+(`src/lib/link-mail.ts`). The second one can depend on whether the address has an
+account, so the page says the same for every address and promises no mail. Over
+the first limit the page says so, and a program gets the status 429. When
+identity-svc does not answer, no link goes out.
 
 An installation can also let people sign in at its own OpenID Connect issuer,
 for example the platform's Keycloak: `IOGRID_OIDC_ISSUER`,

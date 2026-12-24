@@ -52,7 +52,7 @@ The admin app uses port `3001` in dev (web/ uses `3000`) so both can run side-by
 | `IOGRID_ADMIN_HOST` | The host this app is served from. Used for cookie-domain pinning. Default `admin.iogrid.org`. |
 | `IOGRID_GATEWAY_BFF_URL` | Internal URL for gateway-bff. Default `http://gateway-bff.iogrid.svc.cluster.local:8080`. |
 | `IOGRID_SERVICE_TOKEN` | Shared bearer token for the BFF identity-shim. |
-| `IOGRID_IDENTITY_SVC_URL` | identity-svc, which counts each mail with a sign-in link before it goes out ([limits](../coordinator/services/identity-svc/README.md)). When it does not answer, the mail goes out all the same: only an address in `IOGRID_ADMIN_EMAILS` gets one. Default `http://identity-svc.iogrid.svc.cluster.local:8080`. |
+| `IOGRID_IDENTITY_SVC_URL` | identity-svc, which counts each mail with a sign-in link before it goes out ([limits](../coordinator/services/identity-svc/README.md)). When it does not answer, no mail goes out and the sign-in page says to try again. The sign-in with Google and with the organization's own issuer does not need it. Default `http://identity-svc.iogrid.svc.cluster.local:8080`. |
 | `IOGRID_PROVIDERS_RPC_URL` | providers-svc RPC URL for the provider list. Default `http://providers-svc.iogrid.svc.cluster.local:8080`. |
 | `IOGRID_SITE_URL` | Address of the public website, linked from the sign-in page. Default `https://iogrid.org`. |
 | `AUTH_SECRET` | NextAuth JWT signing secret. |

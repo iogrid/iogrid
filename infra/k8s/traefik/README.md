@@ -119,11 +119,12 @@ or one IPv6 network (/64):
 
 | Service | What is limited | For one caller | For all without an address |
 |---|---|---|---|
-| identity-svc | sign-in mails an hour; besides, 3 for one e-mail address | `MAGIC_LINK_PER_IP_PER_HOUR`: 10 | `MAGIC_LINK_UNKNOWN_IP_PER_HOUR`: 300 |
+| identity-svc | sign-in mails an hour to addresses without an account, at the API and at the website each; besides, 3 for one e-mail address | `MAGIC_LINK_PER_IP_PER_HOUR`: 30 | `MAGIC_LINK_UNKNOWN_IP_PER_HOUR`: 300 |
 | gateway-bff, each replica | requests a second without a login, and at once | `ANONYMOUS_RATE_PER_SEC`: 10, `ANONYMOUS_BURST`: 20 | `ANONYMOUS_UNKNOWN_IP_RATE_PER_SEC`: 100, `ANONYMOUS_UNKNOWN_IP_BURST`: 200 |
 | telemetry-svc, each replica | subscriptions to the status page a minute | 60 | 300 |
 
-The common limits are for the time until the entry in front passes the address on.
+The common limits are for an entry that does not pass the address on. With one
+that does, every caller has a limit of its own.
 
 ### Apply
 
