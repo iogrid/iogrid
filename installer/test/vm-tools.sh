@@ -1,91 +1,234 @@
 #!/usr/bin/env bash
-# What install.sh does for iOS builds on a Mac, with stand-ins for Homebrew, sudo,
-# tart and softnet. Runs everywhere. Usage: vm-tools.sh
+# What install.sh does for iOS builds on a Mac: whom it asks, and what it does with the
+# two tools. The downloads and the commands of macOS are stand-ins, and root is whoever
+# runs this. Runs on Linux. Usage: vm-tools.sh
+# shellcheck disable=SC2016 # much here is for other shells
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 fail() { echo "FAILED: $*" >&2; exit 1; }
+script=$here/../install.sh
 
-# The functions, and the lines of main that use them.
+# The functions, and that main uses them.
 {
-    sed -n '/^wants_vms() {/,/^# Get the program/p' "$here/../install.sh"
-    sed -n '/^    get_vm_tools$/,/^    give_softnet_rights$/p' "$here/../install.sh"
+    sed -n '/^ask_about_ios() {/,/^# The network interface and/p' "$script"
+    sed -n '/^TOOLS_FROM=/,/^# Get the program/p' "$script"
 } >"$work/part.sh"
-grep -q '^    give_softnet_rights$' "$work/part.sh" || fail "main of install.sh does not use them"
+for name in ask_about_ios get_vm_tools; do
+    grep -q "^    $name\$" "$script" || fail "main of install.sh does not use $name"
+done
+# Root runs no program that the person could have put there.
+its_path='PATH=/usr/bin:/bin:/usr/sbin:/sbin'
+grep -q -x "$its_path" "$work/part.sh" || fail "the shell of root uses the PATH of the person"
+sed -i "s|^$its_path\$|PATH=$work/stand-in:/usr/bin:/bin|" "$work/part.sh"
+grep -q '^MAC_PATH=$TOOLS:' "$script" || fail "the folder of the tools is not first in the PATH of the service"
+if grep -n -i 'brew install' "$script"; then fail "something comes from Homebrew"; fi
 
-mkdir "$work/stand-in"
-cat >"$work/stand-in/tart" <<'EOF'
+# What the two releases look like.
+mkdir -p "$work/make/tart.app/Contents/MacOS" "$work/www" "$work/stand-in"
+printf '#!/bin/sh\necho 2.32.1\n' >"$work/make/tart.app/Contents/MacOS/tart"
+printf '#!/bin/sh\necho softnet 0.25.0-f9bdedb\n' >"$work/make/softnet"
+# As careless as an archive can be.
+chmod 777 "$work/make/softnet" "$work/make/tart.app/Contents/MacOS/tart"
+tar -czf "$work/www/tart.tar.gz" -C "$work/make" tart.app
+tar -czf "$work/www/softnet.tar.gz" -C "$work/make" softnet
+sum() { sha256sum "$1" | cut -c1-64; }
+
+# The commands of macOS, for the shell of root too.
+cat >"$work/stand-in/stat" <<'EOF'
 #!/bin/sh
-echo "--net-softnet-block <nets>"
+# -f %u or %Lp, the way macOS has it. Whoever runs this is root here.
+case "$2" in
+    %u) if [ "$(/usr/bin/stat -c %u "$3")" = "$(/usr/bin/id -u)" ] || [ "$3" = / ]; then echo 0; else echo 501; fi ;;
+    %Lp) /usr/bin/stat -c %a "$3" ;;
+esac
 EOF
-cat >"$work/stand-in/softnet" <<'EOF'
+cat >"$work/stand-in/shasum" <<'EOF'
 #!/bin/sh
-echo "--block <nets, or @host>"
+exec sha256sum "$3"
 EOF
-cat >"$work/stand-in/brew" <<'EOF'
+cat >"$work/stand-in/chown" <<'EOF'
 #!/bin/sh
-PATH=/usr/bin:/bin
-echo "brew $*" >>"$WORK/calls"
-[ ! -e "$WORK/brew-fails" ] || exit 1
-cp "$WORK/stand-in/tart" "$WORK/stand-in/softnet" "$WORK/bin/"
+echo "chown $*" >>"$WORK/calls"
+EOF
+cat >"$work/stand-in/chmod" <<'EOF'
+#!/bin/sh
+case "$1" in
+    +a) echo "chmod $*" >>"$WORK/calls" ;;
+    *) exec /bin/chmod "$@" ;;
+esac
 EOF
 cat >"$work/stand-in/sudo" <<'EOF'
 #!/bin/sh
-echo "sudo $*" >>"$WORK/calls"
-[ ! -e "$WORK/no-chown" ] || [ "$1" != chown ]
+echo "sudo $1" >>"$WORK/calls"
+[ ! -e "$WORK/no-sudo" ] || exit 1
+exec "$@"
 EOF
 chmod +x "$work"/stand-in/*
 
-# expect <label> <calls> <what is there> <os-arch> <ios_runner in the settings>
-expect() {
-    rm -rf "${work:?}/bin" "$work/state"
-    mkdir "$work/bin" "$work/state"
-    for name in $3; do cp "$work/stand-in/$name" "$work/bin/"; done
+tools=$work/usr/local/libexec/iogrid
+
+# run <os-arch> <macOS> <GB of memory> <ios_runner in the settings, or nothing> <answer, or -:
+# nobody is there> <IOGRID_IOS_RUNNER, or nothing>. $said and $calls become what happened.
+run() {
+    rm -rf "$work/state" "$work/tmp"
+    mkdir "$work/state" "$work/tmp"
     : >"$work/calls"
-    [ -z "$5" ] || echo "ios_runner = \"$5\"" >"$work/state/config.toml"
+    : >"$work/said"
+    [ -z "$4" ] || echo "ios_runner = \"$4\"" >"$work/state/config.toml"
     cat >"$work/run.sh" <<EOF
 set -eu
-OS=${4%-*} ARCH=${4#*-} STATE=$work/state MAC_PATH=$work/bin SUDO=sudo
-say() { :; }
-warn() { echo "a warning" >>"$work/calls"; }
+OS=${1%-*} ARCH=${1#*-} STATE=$work/state ADOPT= WORK=$work/tmp TOOLS=$tools
+ME=me PERSON=me IOGRID_IOS_RUNNER=$6
+say() { echo "\$*" >>"$work/said"; }
+warn() { echo "warning: \$*" >>"$work/said"; }
 die() { exit 1; }
 id() { echo 501; }
-stat() { echo 501; }
+sw_vers() { echo $2.5.1; }
+sysctl() { echo $(($3 * 1073741824)); }
 as_owner() { "\$@"; }
 read_config() { said=\$(cat "\$1/config.toml" 2>/dev/null) || true; }
-sudo() { "$work/stand-in/sudo" "\$@"; }
-. "$work/part.sh"
-EOF
-    # As "curl | sh" runs it: the shell of the system, not bash.
-    env "WORK=$work" sh "$work/run.sh" || fail "$1: it ends the installation"
-    calls=$(cat "$work/calls")
-    [ "$calls" = "$2" ] || fail "$1: '$calls' instead of '$2'"
-    echo "passed: $1"
+download() {
+    echo "get \$1" >>"$work/calls"
+    [ ! -e "$work/offline" ] && cp "$work/www/\$(basename "\$1")" "\$2"
 }
+. "$work/part.sh"
+can_answer() { [ "$5" != - ]; }
+answer_to() { printf '%s' "\$1" >"$work/question"; reply='$5'; }
+TART_SUM=$(sum "$work/www/tart.tar.gz")
+choose=\$(choose_softnet; echo "\$SOFTNET \$SOFTNET_SUM")
+echo "\$choose" >"$work/softnet-is"
+choose_softnet() { SOFTNET=\${choose% *} SOFTNET_SUM=\${SUM_IS_WRONG:-$(sum "$work/www/softnet.tar.gz")}; }
+ask_about_ios
+# What "configure" does with the answer.
+[ -z "\$IOGRID_IOS_RUNNER" ] || echo "ios_runner = \"\$IOGRID_IOS_RUNNER\"" >"\$STATE/config.toml"
+get_vm_tools
+[ -z "\$IOS_HINT" ] || say "\$IOS_HINT"
+EOF
+    rm -f "$work/question"
+    # As "curl | sh" runs it: the shell of the system, not bash.
+    env "WORK=$work" "PATH=$work/stand-in:$PATH" sh "$work/run.sh" || fail "it ends the installation"
+    calls=$(cat "$work/calls")
+    said=$(cat "$work/said")
+    choice=$(sed -n 's/^ios_runner = "\(.*\)"$/\1/p' "$work/state/config.toml" 2>/dev/null || true)
+}
+nothing_new() { [ -z "$calls" ] || fail "$1: $calls"; }
 
-formulas="brew install openai/tools/softnet openai/tools/tart"
-rights="sudo true
-sudo chown root $work/bin/softnet
-sudo chmod u+s $work/bin/softnet"
+# ---- whom it asks ----
 
-expect "Linux" "sudo true" "brew" linux-arm64 tart
-expect "a Mac with an Intel processor" "sudo true" "brew" darwin-amd64 tart
-expect "auto, without Tart" "sudo true" "brew" darwin-arm64 auto
-expect "auto, with Tart" "$rights" "tart softnet" darwin-arm64 auto
-expect "nothing chosen, with Tart" "$rights" "tart softnet" darwin-arm64 ""
-expect "native" "sudo true" "tart softnet" darwin-arm64 native
-# The password comes last: Homebrew makes sudo forget it.
-expect "tart, without Tart" "$formulas
-$rights" "brew" darwin-arm64 tart
-expect "no Homebrew" "a warning
-sudo true" "" darwin-arm64 tart
-touch "$work/brew-fails"
-expect "Homebrew fails" "$formulas
-a warning
-sudo true" "brew" darwin-arm64 tart
-touch "$work/no-chown"
-expect "sudo refuses the rights" "sudo true
-sudo chown root $work/bin/softnet
-a warning" "tart softnet" darwin-arm64 tart
+run linux-arm64 26 64 "" y ""
+[ ! -e "$work/question" ] && [ -z "$choice" ] || fail "it asks on Linux"
+nothing_new "Linux"
+run darwin-amd64 15 64 "" y ""
+[ ! -e "$work/question" ] || fail "it asks on a Mac with an Intel processor"
+for small in "26 8" "14 64"; do
+    # shellcheck disable=SC2086 # two words
+    run darwin-arm64 $small "" y ""
+    [ ! -e "$work/question" ] || fail "it asks on a Mac that cannot build: $small"
+    [ "$choice" = off ] || fail "a Mac that cannot build: $small"
+done
+echo "passed: it asks only where builds are possible"
+
+for reply in "" n no what; do
+    run darwin-arm64 26 16 "" "$reply" ""
+    [ "$choice" = off ] || fail "the answer '$reply' is no yes"
+    nothing_new "the answer '$reply'"
+done
+for word in "do not know" "50 GB" "8 GB of memory" "closed virtual machine" "administrator rights"; do
+    grep -q "$word" "$work/question" || fail "the question does not name: $word"
+done
+case "$said" in *"IOGRID_IOS_RUNNER=tart"*) ;; *) fail "it does not say how to switch them on" ;; esac
+run darwin-arm64 26 16 "" - ""
+[ "$choice" = off ] || fail "nobody was there to say yes"
+nothing_new "nobody was there"
+echo "passed: only an explicit yes switches them on"
+
+for old in off native tart; do
+    run darwin-arm64 26 16 "$old" y ""
+    [ ! -e "$work/question" ] && [ "$choice" = "$old" ] || fail "an update asks again, or changes '$old'"
+done
+rm -rf "$work/usr"
+# An older installer wrote this for everybody, and Tart on the PATH then was enough.
+run darwin-arm64 26 16 auto - ""
+[ "$choice" = off ] || fail "an update switches them on"
+nothing_new "an update"
+echo "passed: an update keeps what was chosen, and switches nothing on"
+
+# ---- the tools ----
+
+expect_tools() {
+    [ -x "$tools/tart.app/Contents/MacOS/tart" ] || fail "$1: no Tart"
+    [ "$(/usr/bin/stat -c %a "$tools/softnet")" = 4700 ] || fail "$1: the rights of Softnet"
+    [ -z "$(find "$tools" -perm /022 ! -type l)" ] || fail "$1: others can change $(find "$tools" -perm /022)"
+    [ ! -e "$tools.new" ] || fail "$1: half a folder is left"
+}
+no_tools() { [ ! -e "$tools" ] || fail "$1: there are tools"; }
+
+run darwin-arm64 26 16 "" yes ""
+[ "$choice" = tart ] || fail "a yes is not enough"
+expect_tools "after a yes"
+from=https://github.com/openai
+[ "$calls" = "get $from/tart/releases/download/2.32.1/tart.tar.gz
+get $from/softnet/releases/download/0.25.0/softnet.tar.gz
+sudo /bin/sh
+chown -R root:wheel $tools.new
+chmod +a user:me allow read,execute $tools.new/softnet" ] || fail "after a yes: $calls"
+echo "passed: after a yes the tools are in a folder of root"
+
+run darwin-arm64 26 16 tart - ""
+nothing_new "an update with the tools in place"
+chmod 700 "$tools/softnet"
+run darwin-arm64 26 16 tart - ""
+expect_tools "Softnet had lost its rights"
+rm -rf "$work/usr"
+run darwin-arm64 26 16 "" - tart
+expect_tools "IOGRID_IOS_RUNNER=tart"
+echo "passed: they come once, and again when something is wrong with them"
+
+for major in 15 26 27; do
+    run darwin-arm64 $major 16 tart - ""
+    cat "$work/softnet-is"
+done >"$work/versions"
+cat >"$work/expected" <<'EOF'
+0.23.0 b5daa4e5efaef3c2716f872dcda3961a35b2bddcdf03fe630ac3db0ab8156f3e
+0.25.0 5a2e8ef779f0a2169b88d273ee806c0d64321ec7714c0dc99bf217523ae9b008
+0.25.0 5a2e8ef779f0a2169b88d273ee806c0d64321ec7714c0dc99bf217523ae9b008
+EOF
+cmp "$work/versions" "$work/expected" || fail "the versions of Softnet"
+echo "passed: each macOS gets the Softnet that it can run"
+
+# failure <label> <what it says>
+failure() {
+    run darwin-arm64 26 16 tart - ""
+    case "$said" in *"$2"*"iOS builds stay off"*) ;; *) fail "$1: it says $said" ;; esac
+    [ ! -e "$tools.new/softnet" ] || [ ! -u "$tools.new/softnet" ] || fail "$1: rights for something unknown"
+}
+rm -rf "$work/usr"
+touch "$work/offline"
+failure "no network" "The download failed, so"
+rm "$work/offline"
+touch "$work/no-sudo"
+failure "sudo refuses" "That failed, so"
+rm "$work/no-sudo"
+export SUM_IS_WRONG=0000
+failure "another file" "That failed, so"
+unset SUM_IS_WRONG
+no_tools "failures"
+# The folder above is the person's own: he could put another program there.
+mkdir -p "$work/usr/local/libexec"
+chmod 775 "$work/usr/local"
+failure "a folder that others can change" "That failed, so"
+no_tools "a folder that others can change"
+chmod 755 "$work/usr/local"
+echo "passed: without the right files, or a safe place, builds stay off"
+
+# The tools of before stay when something fails.
+run darwin-arm64 26 16 tart - ""
+expect_tools "now it works"
+echo "another release" >"$tools/made-of"
+touch "$work/offline"
+run darwin-arm64 26 16 tart - ""
+[ -u "$tools/softnet" ] || fail "a failed update takes the tools away"
+echo "passed: a failed update keeps the old tools"

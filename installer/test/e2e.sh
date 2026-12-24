@@ -209,18 +209,8 @@ if "$program" uninstall >"$work/out" 2>&1; then fail "it says that it removed so
 sudo rm "$program"
 
 if [ "$os" = darwin ]; then
-    # Where the program looks first. With them nobody asks Homebrew; vm-tools.sh tests that.
-    tools=$(sed -n 's/^MAC_PATH=\([^:]*\):.*/\1/p' "$here/../install.sh")
-    [ ! -e "$tools/tart" ] || fail "this Mac has Tart; the test would replace it"
-    cat >"$tools/tart" <<'EOF'
-#!/bin/sh
-case "$*" in
-    "run --help") echo "--net-softnet-block <nets>" ;;
-    *oci*) echo ghcr.io/example/image:1 ;;
-esac
-EOF
-    printf '#!/bin/sh\necho "--block <nets, or @host>"\n' >"$tools/softnet"
-    chmod 755 "$tools/tart" "$tools/softnet"
+    tools=$(sed -n 's/^TOOLS=//p' "$here/../install.sh")
+    [ ! -e "$tools" ] || fail "this Mac has $tools already; the test would remove it"
 fi
 
 step "A machine with 0.1.3, the same command with IOGRID_IOS_RUNNER=tart: it stays the machine that it was, and a Mac builds"
@@ -233,10 +223,10 @@ id=$(provider_id)
 key=$(hash_of "$state/key.pem")
 machines=$(machines_of "$owner")
 if [ "$os" = darwin ]; then
-    # A build needs more space than the machine of this test has. And the program asks for
-    # builds only at an https address; nobody answers at this one.
+    # The Mac of this test must not begin to fetch an image of 70 GB. And the program asks
+    # for builds only at an https address; nobody answers at this one.
     {
-        echo 'ios_min_free_gb = 1'
+        echo 'ios_min_free_gb = 100000'
         sed 's|^coordinator_url = .*|coordinator_url = "https://127.0.0.1:9"|' "$state/config.toml"
     } >"$work/config"
     grep -q '^coordinator_url = "https:' "$work/config" || fail "no coordinator_url in config.toml"
@@ -252,17 +242,27 @@ same "$(provider_id)" "$id" "provider id"
 same "$(hash_of "$state/key.pem")" "$key" "key"
 same "$(machines_of "$owner")" "$machines" "machines on the server"
 if [ "$os" = darwin ]; then
-    [ -u "$tools/softnet" ] || fail "Softnet has no administrator rights"
+    # The real ones, from the releases of their maker.
+    same "$(stat -f %u:%Mp%Lp "$tools/softnet")" 0:4700 "owner and rights of Softnet"
+    same "$(stat -f %u:%Mp%Lp "$tools")" 0:0755 "owner and rights of $tools"
+    "$tools/softnet" --version || fail "Softnet does not start in this account"
+    same "$("$tools/tart.app/Contents/MacOS/tart" --version)" "$(sed -n 's/^TART=//p' "$here/../install.sh")" "version of Tart"
+    codesign --verify --strict "$tools/tart.app" || fail "the signature of Tart"
+    if sudo -u nobody "$tools/softnet" --version 2>/dev/null; then fail "Softnet starts in every account"; fi
+    # This Mac is too small for builds. What the program must not say is that a tool is
+    # missing or could be replaced.
     for _ in $(seq 30); do
         is_up || true
-        if grep -q '^iOS builds: ready' "$work/status"; then break; fi
+        if grep -q '^iOS builds: ' "$work/status"; then break; fi
         sleep 1
     done
-    same "$(sed -n 's/^iOS builds: //p' "$work/status")" "ready, each build in its own virtual machine" "iOS builds"
+    grep -q '^iOS builds: .*\(GB of memory\|processors\|too little space\)' "$work/status" \
+        || fail "iOS builds: $(cat "$work/status")"
 fi
 "$program" uninstall
 nothing_runs
 sudo rm "$program"
+if [ "$os" = darwin ] && [ -e "$tools" ]; then fail "uninstall leaves $tools, with the rights of Softnet"; fi
 
 step "First installation: the code is on no command line and not in root's environment"
 offer "$work/seen/program"
@@ -339,19 +339,12 @@ same "$rc" 0 "exit code of the way back"
 same "$(provider_id)" "$id" "provider id in the first account"
 
 if [ "$os" = darwin ]; then
-    step "A Mac that built without isolation: it asks, and changes nothing"
-    rm -f "$tools/tart" "$tools/softnet"
-    if PATH=/opt/homebrew/bin:/usr/local/bin:$PATH command -v tart >/dev/null; then
-        fail "this Mac has Tart, so the question cannot be tested"
-    fi
+    step "A Mac that built without a yes of its owner: an update ends that"
     sed -i.bak '/^ios_runner = /d' "$state/config.toml"
     rm "$state/config.toml.bak"
-    pid=$(service_pid)
     install_with
-    same "$rc" 1 "exit code"
-    grep -q "IOGRID_IOS_RUNNER=native keeps it" "$work/out" || fail "it does not ask"
-    same "$(service_pid)" "$pid" "process of the service"
-    if grep -q '^ios_runner' "$state/config.toml"; then fail "it changed the settings"; fi
+    same "$rc" 0 "exit code"
+    grep -q '^ios_runner = "off"' "$state/config.toml" || fail "it still builds"
     install_with IOGRID_IOS_RUNNER=native
     same "$rc" 0 "exit code with an answer"
     grep -q '^ios_runner = "native"' "$state/config.toml" || fail "it lost the answer"

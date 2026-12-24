@@ -174,6 +174,23 @@ describe("AddMachine", () => {
     expect(document.body).not.toHaveTextContent(/50 GB|5 minutes|config\.toml/);
   });
 
+  // installer/install.sh asks this, see ask_about_ios there.
+  it("says on a Mac what building iPhone apps for others means", async () => {
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    await click(/get the command/i);
+    states.id1 = { state: "online", name: "Desk" };
+    await pass(5_000);
+    for (const words of [
+      /Only a yes switches that on/,
+      /programs of people whom you do not know/,
+      /closed virtual machine/,
+      /16 GB of memory/,
+      /90 GB of free space, of which it keeps 50 GB/,
+    ]) {
+      expect(document.body).toHaveTextContent(words);
+    }
+  });
+
   it("follows its own command when two are open", async () => {
     render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     render(<AddMachine initialSystem="linux" installation={IOGRID} />);

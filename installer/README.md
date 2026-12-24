@@ -26,9 +26,8 @@ it into its log. A Linux server without `sudo` runs the same command as root.
    is used. It stops here, changes nothing and says what to do when there is neither a
    token nor an identity, when a running program has another identity than the state
    folder, when a VPN exit was started by hand and the command does not say whether it
-   stays one, when a paired Mac built iOS apps without isolation until now and the
-   command does not say whether it goes on with that, and when another program holds the
-   port.
+   stays one, and when another program holds the port. On a Mac that can build iOS apps
+   it asks its owner once whether it may, if somebody can answer.
 2. It downloads the program and its `.sha256`. A wrong or missing checksum stops it.
 3. It asks the server whether it would take the token (`iogridd pair --check`). This
    uses nothing up. If not, the person reads the reason of the server.
@@ -71,17 +70,25 @@ Good to know:
 - **macOS over ssh, nobody logged in on the screen:** launchd starts such a service
   only in a desktop session. The installer says so and starts the program without
   launchd until the person logs in.
-- **Building iOS apps for others:** `auto` and `tart` use Tart virtual machines;
-  `native` builds straight on the Mac, without isolation, and is never chosen by
-  itself ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)). Older programs built
-  natively without a word when a Mac had Xcode and no Tart. The update stops on such a
-  Mac and asks its owner. With `tart` the installer gets Tart and Softnet with
-  Homebrew, after the token was accepted and before the old program stops; they stay
-  when the update goes back. Softnet keeps a build away from the Mac and the home
-  network and gets administrator rights for that. After an update of Softnet by
-  Homebrew, run the install command again. `iogridd status` says whether the Mac
-  builds, and if not, why: too little space, nobody logged in on the screen, or no
-  protection of the network.
+- **Building iOS apps for others** is off until the owner says yes: with `y` to the
+  question of the installer or with `IOGRID_IOS_RUNNER=tart`. The question names what it
+  means: strangers' programs in a closed virtual machine, space, download, memory, and
+  administrator rights for one tool. It is asked once, on a Mac that can build and where
+  somebody can answer, and an update never switches builds on. `native` builds the owner's
+  own apps straight on the Mac, without isolation
+  ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)).
+- **The tools for that,** Tart and Softnet, come from the releases of their maker, after
+  the token was accepted and before the old program stops. Version and SHA-256 are fixed in
+  `install.sh`; root checks its own copies again and puts them into
+  `/usr/local/libexec/iogrid`, which only root can change. Homebrew is not used, and a Tart
+  of the owner is not touched. Without them, or when a check fails, only the iOS builds
+  stay off. To change a version: read its release notes, licence and source, then change
+  the numbers in `install.sh` and Addendum 14 of the ADR.
+- `iogridd status` says whether the Mac builds, and if not, why: too little space or
+  memory, nobody logged in on the screen, no protection of the network, or an image that is
+  still being made.
+- **`iogridd uninstall`** also removes the build VMs, the images and these two tools; for the
+  tools it asks for the password. It says what stays.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Docker** is not installed: container work is switched off in the program.
@@ -138,6 +145,6 @@ checksum, a program that does not come up, a `sudo` that refuses, Ctrl-C at the 
 that matter, programs started by hand, the service of an older installer, a VPN exit,
 a token of another account, a suspended machine, that the token is on no command line,
 and the removal. `e2e.sh` also updates a machine from release 0.1.3, which it downloads
-from GitHub: on macOS that Mac then has to say that it builds iOS apps, with a stand-in
-for Tart and Softnet. The scripts install and remove the program for real: run them only on
+from GitHub: on macOS that Mac then gets the real Tart and Softnet, and the uninstall has to
+remove them. The scripts install and remove the program for real: run them only on
 a machine that can be thrown away.

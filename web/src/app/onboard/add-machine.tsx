@@ -310,6 +310,16 @@ function NextSteps({ system }: { system: SystemId }) {
         program runs, also while you use the machine. There is no limit on the
         amount or the hours yet.
       </p>
+      {system === "mac" ? (
+        <p className="mt-2 text-muted-foreground">
+          The command also asks whether this Mac may build iPhone apps for
+          others. Only a yes switches that on. Then programs of people whom you
+          do not know run on it, each in a closed virtual machine that is
+          deleted afterwards. That needs macOS 15 or newer, 16 GB of memory and
+          90 GB of free space, of which it keeps 50 GB. A Mac without Xcode
+          needs 125 GB.
+        </p>
+      ) : null}
       <p className="mt-2 text-muted-foreground">
         To stop it until the machine starts again, or to remove it for good, run
         one of these on the machine

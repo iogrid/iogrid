@@ -19,10 +19,11 @@
 # in its settings, so an update does not need them again.
 #   IOGRID_VERSION=0.1.4        this version instead of the newest one
 #   IOGRID_KEEP_AWAKE=1       * Mac: do not sleep while on mains power
-#   IOGRID_IOS_RUNNER=auto    * Mac: build iOS apps for others with Tart if it
-#                               is installed (auto), only with Tart, which gets
-#                               installed with Homebrew (tart), or straight on
-#                               this Mac, without isolation (native)
+#   IOGRID_IOS_RUNNER=tart    * Mac: build iOS apps for others, each build in a
+#                               virtual machine of its own (tart), or straight
+#                               on this Mac, without isolation (native), or not
+#                               at all (off). Without it the installer asks once
+#                               where somebody can answer, and otherwise it is off
 #   IOGRID_VPN=1              * Linux: be a VPN exit. Installs a system service;
 #                               the machine needs a public address
 #   IOGRID_WAN_IFACE, IOGRID_PUBLIC_IP
@@ -43,8 +44,8 @@
 # 3 the new program did not come up, 4 the code was not accepted, 130 interrupted.
 # Unless it is 0, the code is unused, and program, service, settings and what ran are
 # as they were before. One exception: the pairing is the last step. If only that
-# fails, the new program stays, and the output says how to go on. What Homebrew
-# installed for IOGRID_IOS_RUNNER=tart stays in any case.
+# fails, the new program stays, and the output says how to go on. The two tools for
+# IOGRID_IOS_RUNNER=tart stay in any case; 'iogridd uninstall' removes them.
 #
 # POSIX sh. installer/README.md says how it is tested.
 
@@ -62,8 +63,11 @@ UNIT=iogridd.service
 SYSTEM_UNIT=/etc/systemd/system/$UNIT
 SERVICE_USER=iogrid
 LABEL=org.iogrid.daemon
-# launchd gives a service a short PATH; Homebrew holds Tart.
-MAC_PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+# The tools for iOS builds. The folder belongs to root, and so do those above it.
+TOOLS=/usr/local/libexec/iogrid
+# launchd gives a service a short PATH. A build without isolation finds the owner's
+# own programs through it, and Tart finds Softnet.
+MAC_PATH=$TOOLS:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -271,9 +275,10 @@ check_options() {
         latest | v[0-9]* | [0-9]*) ;;
         *) die 1 "IOGRID_VERSION is a version like 0.1.4, not '$VERSION'." ;;
     esac
-    case "${IOGRID_IOS_RUNNER:-auto}" in
-        auto | native | tart) ;;
-        *) die 1 "IOGRID_IOS_RUNNER is auto, native or tart, not '$IOGRID_IOS_RUNNER'." ;;
+    case "${IOGRID_IOS_RUNNER:-off}" in
+        off | native | tart) ;;
+        auto) IOGRID_IOS_RUNNER=off ;; # older instructions; it never was a yes
+        *) die 1 "IOGRID_IOS_RUNNER is tart, native or off, not '$IOGRID_IOS_RUNNER'." ;;
     esac
     case "${IOGRID_KEEP_AWAKE:-0}" in
         0 | 1) ;;
@@ -385,18 +390,67 @@ ask_about_vpn() {
     die 1 "$1 is a VPN exit, and this command would make an ordinary provider of it. Say what you want: IOGRID_VPN=1 keeps it a VPN exit (on Linux, as a system service), IOGRID_VPN=0 ends that."
 }
 
-# Older programs built the apps of others straight on this Mac when it had Xcode and
-# no Tart, and told nobody. This one does that only if its owner says so.
+# The code of strangers runs on a Mac only after its owner has said yes. This asks once,
+# where somebody can answer. Everybody else gets a line that says how to switch it on.
 ask_about_ios() {
-    if [ "$OS" != darwin ] || [ "$PAIRED" = 0 ] || [ -n "${IOGRID_IOS_RUNNER:-}" ]; then return 0; fi
+    IOS_HINT=
+    if [ "$OS-$ARCH" != darwin-arm64 ] || [ -n "${IOGRID_IOS_RUNNER:-}" ]; then return 0; fi
     read_config "${ADOPT:-$STATE}"
-    ! printf '%s\n' "$said" | grep -q '^ios_runner = ' || return 0
-    case "$(as_user "$PERSON" xcode-select -p 2>/dev/null)" in
-        "" | */CommandLineTools) return 0 ;; # no Xcode, so it never built anything
+    case "$(ios_runner_in "$said")" in
+        off | native | tart) return 0 ;;
     esac
-    # Where the program looks: the PATH of its LaunchAgent, see launch_agent.
-    ! env "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH" sh -c 'command -v tart' >/dev/null || return 0
-    die 1 "Until now this Mac could build iOS apps for others straight on its own system, without isolation, because it has Xcode and no Tart. The new program does that only if you say so. IOGRID_IOS_RUNNER=native keeps it. IOGRID_IOS_RUNNER=auto ends it; with Tart installed, each build then runs in a virtual machine. Put one of the two in front of 'sh' and run the command again. Nothing was changed."
+    # Older programs built straight on this Mac when it had Xcode and no Tart, and told
+    # nobody. The new one does that for nobody who has not chosen it.
+    IOGRID_IOS_RUNNER=off
+    can_carry_builds || return 0
+    IOS_HINT="This Mac builds no iPhone apps for others. To switch that on: IOGRID_IOS_RUNNER=tart in front of 'sh'."
+    can_answer || return 0
+    question="
+This Mac can also build iPhone apps for other people, and you are paid for it.
+Before you say yes:
+
+  - Programs of people whom you do not know run on this Mac. Each one runs in a
+    closed virtual machine that is deleted afterwards. It uses your internet line,
+    but it reaches neither this Mac nor the other devices in your home.
+  - It takes 50 GB of the disk for good, 90 GB have to be free now, and 27 GB are
+    downloaded once. (A Mac without Xcode needs 125 GB and downloads 69 GB.)
+  - While a build runs, it takes 8 GB of memory and most of the processors.
+  - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
+    builds away from your home network, gets administrator rights.
+
+You can end it at any time with IOGRID_IOS_RUNNER=off, or pause it.
+Build iPhone apps for others on this Mac? [y/N] "
+    answer_to "$question"
+    case "$reply" in
+        [yY] | [yY][eE][sS])
+            IOGRID_IOS_RUNNER=tart
+            IOS_HINT=
+            ;;
+    esac
+}
+
+# ios_runner_in <text of config.toml>
+ios_runner_in() { printf '%s\n' "$1" | sed -n 's/^ios_runner = "\(.*\)"$/\1/p'; }
+
+# The same limits as in the program (daemon/crates/workload-ios/src/lib.rs).
+can_carry_builds() {
+    [ "$(macos_major)" -ge 15 ] && [ "$(sysctl -n hw.memsize)" -ge 17179869184 ]
+}
+
+macos_major() {
+    major=$(sw_vers -productVersion | cut -d. -f1)
+    printf '%s\n' "${major:-0}"
+}
+
+# The standard input is the script itself or nothing, so an answer comes from the
+# terminal.
+can_answer() { [ "$ME" = "$PERSON" ] && (: </dev/tty >/dev/tty) 2>/dev/null; }
+
+# answer_to <question>: $reply becomes what somebody types.
+answer_to() {
+    reply=
+    printf '%s' "$1" >/dev/tty
+    read -r reply </dev/tty || true
 }
 
 # The network interface and the public address of a VPN exit.
@@ -569,61 +623,101 @@ command_of() { tr '\0' ' ' <"$WORK/process.$1.command"; }
 # ---------------------------------------------------------------------------
 
 # Builds of others run in a virtual machine (Tart) that reaches the internet, but
-# neither this Mac nor the home network (Softnet). Softnet needs administrator
-# rights for that. If something is missing, only the iOS builds stay off, and
-# 'iogridd status' says why. So nothing here ends the installation. It happens before
-# the old program stops: Homebrew may need minutes, and makes sudo forget the password.
+# neither this Mac nor the home network (Softnet). Softnet needs administrator rights
+# for that, so its file must be one that nobody but root can replace: a folder of
+# Homebrew belongs to the person. That is why both come from the releases of their maker,
+# with fixed versions and checksums, into a folder of root. A Tart of the owner is not
+# touched. If something is missing, only the iOS builds stay off, and 'iogridd status'
+# says why. So nothing here ends the installation.
+
+# docs/adr/0001-ios-build-isolation.md, Addendum 14, says why these versions.
+TOOLS_FROM=https://github.com/openai
+TART=2.32.1
+TART_SUM=8554ab4f7fc12afe52f9b7e3093a935673cbac737a83973d2db7a0683c814529
+
+# macOS 15 cannot run a Softnet that refuses single ports.
+choose_softnet() {
+    if [ "$(macos_major)" -ge 26 ]; then
+        SOFTNET=0.25.0
+        SOFTNET_SUM=5a2e8ef779f0a2169b88d273ee806c0d64321ec7714c0dc99bf217523ae9b008
+    else
+        SOFTNET=0.23.0
+        SOFTNET_SUM=b5daa4e5efaef3c2716f872dcda3961a35b2bddcdf03fe630ac3db0ab8156f3e
+    fi
+}
 
 # What the settings say, with the options of this command.
 wants_vms() {
     [ "$OS-$ARCH" = darwin-arm64 ] || return 1
     read_config "$STATE"
-    case "$(printf '%s\n' "$said" | sed -n 's/^ios_runner = "\(.*\)"$/\1/p')" in
-        native) return 1 ;;
-        tart) return 0 ;;
-        *) [ -n "$(mac_program tart)" ] ;;
-    esac
+    [ "$(ios_runner_in "$said")" = tart ]
 }
 
-# mac_program <name>: where the service will find it.
-# shellcheck disable=SC2016 # expanded by the inner shell
-mac_program() { env "PATH=$MAC_PATH" /bin/sh -c 'command -v "$1"' - "$1" || true; }
+# What $TOOLS/made-of has to say. The account is in it, because Softnet starts for it only.
+made_of() { printf 'tart %s\nsoftnet %s\nfor %s\n' "$TART_SUM" "$SOFTNET_SUM" "$PERSON"; }
 
 has_vm_tools() {
-    tart=$(mac_program tart)
-    softnet=$(mac_program softnet)
-    [ -n "$tart" ] && [ -n "$softnet" ] \
-        && as_owner "$tart" run --help 2>&1 | grep -q -e --net-softnet-block \
-        && as_owner "$softnet" --help 2>&1 | grep -q @host
+    [ "$(cat "$TOOLS/made-of" 2>/dev/null)" = "$(made_of)" ] \
+        && [ -u "$TOOLS/softnet" ] && [ -x "$TOOLS/tart.app/Contents/MacOS/tart" ]
 }
 
-# $SOFTNET becomes the file of Softnet, if it has no administrator rights yet. An update
-# by Homebrew takes them away again.
+# This runs as root: sh -c "$PUT_TOOLS" - <folder> <account> <archive> <checksum> <archive>
+# <checksum> <text of made-of>. The archives lie where the person can write, so root
+# copies them first and looks at the copies.
+# shellcheck disable=SC2016 # expanded by the shell of root
+PUT_TOOLS='set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+umask 022
+folder=$1 person=$2
+new=$folder.new
+no() { echo "$1" >&2; exit 1; }
+of_root() {
+    [ "$(stat -f %u "$1")" = 0 ] && [ $((0$(stat -f %Lp "$1") & 022)) = 0 ] \
+        || no "$1 can be changed by others than root. To repair it: sudo chown root:wheel $1; sudo chmod 755 $1"
+}
+above=$(dirname "$folder")
+of_root "$(dirname "$above")"
+mkdir -p "$above"
+of_root "$above"
+rm -rf "$new"
+mkdir "$new"
+put() {
+    cp "$1" "$new/archive"
+    sum=$(shasum -a 256 "$new/archive" | cut -c1-64)
+    [ "$sum" = "$2" ] || no "the checksum of $3 is wrong: it has $sum, expected was $2"
+    tar -xzf "$new/archive" -C "$new" "$3"
+    rm "$new/archive"
+}
+put "$3" "$4" tart.app
+put "$5" "$6" softnet
+printf "%s\n" "$7" >"$new/made-of"
+chown -R root:wheel "$new"
+chmod -R go-w "$new"
+# With the rights of root it starts for this account only.
+chmod 4700 "$new/softnet"
+chmod +a "user:$person allow read,execute" "$new/softnet"
+rm -rf "$folder"
+mv "$new" "$folder"'
+
+# Before the old program stops: a download may need minutes, and sudo a new password.
 get_vm_tools() {
-    SOFTNET=
     wants_vms || return 0
-    if ! has_vm_tools; then
-        brew=$(mac_program brew)
-        if [ -z "$brew" ]; then
-            warn "iOS builds need Tart, and Homebrew installs it. Get Homebrew from https://brew.sh and run this again."
-            return 0
-        fi
-        say "Installing Tart and Softnet for iOS builds with Homebrew"
-        as_owner env "PATH=$MAC_PATH" NONINTERACTIVE=1 "$brew" install openai/tools/softnet openai/tools/tart \
-            || warn "Homebrew could not install them (new versions of Softnet need macOS 26). iOS builds stay off."
-        has_vm_tools || return 0
+    choose_softnet
+    ! has_vm_tools || return 0
+    say "Getting the tools for iOS builds: Tart $TART and Softnet $SOFTNET"
+    if ! { download "$TOOLS_FROM/tart/releases/download/$TART/tart.tar.gz" "$WORK/tart.tar.gz" \
+        && download "$TOOLS_FROM/softnet/releases/download/$SOFTNET/softnet.tar.gz" "$WORK/softnet.tar.gz"; }; then
+        warn "The download failed, so iOS builds stay off. Run this again later."
+        return 0
     fi
-    file=$(readlink -f "$(mac_program softnet)")
-    if [ ! -u "$file" ] || [ "$(stat -f %u "$file")" != 0 ]; then SOFTNET=$file; fi
-}
-
-give_softnet_rights() {
-    [ -n "$SOFTNET" ] || return 0
-    say "Softnet gets administrator rights: it keeps iOS builds away from this Mac and your home network"
+    say "They go into $TOOLS, and Softnet gets administrator rights: it keeps iOS builds away from this Mac and your home network"
     root=sudo
     if [ "$(id -u)" = 0 ]; then root=; fi
-    if ! { $root chown root "$SOFTNET" && $root chmod u+s "$SOFTNET"; }; then
-        warn "That failed. iOS builds stay off."
+    if ! $root /bin/sh -c "$PUT_TOOLS" - "$TOOLS" "$PERSON" "$WORK/tart.tar.gz" "$TART_SUM" \
+        "$WORK/softnet.tar.gz" "$SOFTNET_SUM" "$(made_of)"; then
+        warn "That failed, so iOS builds stay off."
+    elif ! as_owner "$TOOLS/softnet" --version >/dev/null 2>&1; then
+        warn "Softnet does not start in the account $PERSON, so iOS builds stay off."
     fi
 }
 
@@ -1338,7 +1432,6 @@ main() {
     get_vm_tools
     # The password may be asked again now, but not while nothing runs.
     [ -z "$SUDO" ] || sudo true
-    give_softnet_rights
 
     note_old
     CHANGED=1
@@ -1360,6 +1453,11 @@ main() {
         return 0
     fi
     say "Done. It starts by itself from now on. To update it, run the same command without the code."
+    if [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ]; then
+        say "iOS builds: this Mac now gets the system in which it builds, and that takes an hour or more."
+        say "'iogridd status' shows how far it is. Somebody has to be logged in on its screen."
+    fi
+    [ -z "${IOS_HINT:-}" ] || say "$IOS_HINT"
     [ -z "$REFUSED" ] || warn "The code was not used. $REFUSED"
     if [ "$VPN" = 1 ]; then
         say "VPN exit: the internet must reach UDP port 51820 of this machine. Open it in the firewall"
