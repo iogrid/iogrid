@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # What .github/workflows/one-certificate.yml does, in a file of its own, so that a test can run it
-# (cmd/onecert/workflow_test.go). Two calls, one after the other:
+# (cmd/onecert/workflow_test.go). Three calls, one after the other:
 #
+#   ask    only before an order: ends the job if an earlier run may have sent one within the last day
 #   run    looks at Apple with cmd/onecert; with MAKE=true it orders one certificate
 #   lock   puts all that came out into one file that only the owner of the recipient's key can open
 #
 # Everybody can read the log and the artifacts of a public repository. So this script prints one
-# line: an exit code, or a fixed sentence of its own. What the program says, what Apple says and what
+# line: an exit code, or a fixed sentence of its own. An "ask" that lets the job go on prints none. What the program says, what Apple says and what
 # the shell complains about goes into the locked file. It is made like scripts/adhoc-profiles.sh.
 set -euo pipefail
 umask 077
@@ -59,16 +60,74 @@ take_request() {
   printf '%s\n' "$ONECERT_REQUEST" > "$request"
 }
 
+# first_attempt: "Re-run jobs" repeats what the first attempt was told, also an order.
+first_attempt() {
+  [ "${GITHUB_RUN_ATTEMPT:-}" = 1 ] && return
+  echo "This is a re-run, and it does nothing. Start the workflow anew, and first without make. $1"
+  return 1
+}
+
+# github reads one thing about the runs of this repository. Only a 200 with JSON is an answer. The token
+# is in no command line.
+github() {
+  printf 'Authorization: Bearer %s\n' "${GITHUB_TOKEN:?}" |
+    curl -sS --max-time 20 -w '\n%{http_code}' -H @- "${GITHUB_API_URL:?}/repos/${GITHUB_REPOSITORY:?}/actions/$1" |
+    jq -cn 'input as $answer | if input == 200 then $answer else error("GitHub does not answer with 200") end'
+}
+
+# ask lets an order go on only if GitHub shows that no earlier run has come past this step within the
+# last day. Apple's list may not have yet what that run has made, so the program alone cannot know.
+#
+# A run is in GitHub's list before it can order anything, so nobody has to write anything down first,
+# and no key is needed that can write. The list has to show this very run: then it is not an old one.
+# Whatever is not a whole and clear answer counts as an order: a lost one costs a day, and a second
+# certificate is there for good.
+ask() {
+  local before="It stopped before the first call to Apple." runs="" jobs="" id none
+  local step="Ask whether one was ordered" # its name in the workflow, and so in GitHub's answer
+  local unclear="GitHub does not say clearly whether an earlier run has sent an order, so this one sends none. $before"
+  first_attempt "$before" || exit 2
+  runs=$(github "workflows/one-certificate.yml/runs?per_page=100") && runs=$(jq -nr --argjson me "${GITHUB_RUN_ID:?}" '
+    input
+    | if (.workflow_runs | length) != ([.total_count, 100] | min) then error("the list is not whole") else . end
+    | if [.workflow_runs[] | select(.id == $me)] | length != 1 then error("this run is not in the list") else . end
+    | [.workflow_runs[] | select(.id != $me and (.updated_at | fromdateiso8601) > now - 86400).id]
+    | if length > 98 then error("there may be more of them on the next page") else .[] end' <<< "$runs") || {
+    echo "$unclear"
+    exit 2
+  }
+  for id in $runs; do
+    # Every attempt counts: a re-run hides the first one otherwise. This step is "skipped" in a look
+    # and in a job that has failed before it, and "failure" where it has refused.
+    jobs=$(github "runs/$id/jobs?filter=all&per_page=100") && none=$(jq -n --arg step "$step" '
+      input
+      | if .total_count == 0 or .total_count != (.jobs | length) then error("not every job is there") else . end
+      | all(.jobs[]; .conclusion == "skipped" or
+          ([.steps[] | select(.name == $step).conclusion] | . == ["skipped"] or . == ["failure"]))' <<< "$jobs") || {
+      echo "$unclear"
+      exit 2
+    }
+    if [ "$none" != true ]; then
+      echo "An earlier run has sent an order within the last day, or may have, so this one sends none. Start it without make: that says whether the certificate is there. $before"
+      exit 2
+    fi
+  done
+  echo "none=yes" >> "${GITHUB_OUTPUT:?}"
+}
+
 run() {
   local said code=0 program="" before="It stopped before the first call to Apple."
   local call=(--request "$request" --out "$result/onecert")
-  if [ "${GITHUB_RUN_ATTEMPT:-1}" != 1 ]; then # Apple's list may not show yet what the first one has made
-    echo "This is a re-run, and it does nothing. Start the workflow anew, and first without make. $before"
-    exit 2
-  fi
+  first_attempt "$before" || exit 2
   case ${MAKE:-} in
     false) said=looked ;;
-    true) said=ordered call+=(--make) ;;
+    true)
+      if [ "${NONE_BEFORE:-}" != yes ]; then # the word of ask
+        echo "Nobody has asked GitHub whether an earlier run has sent an order, so this one sends none. $before"
+        exit 2
+      fi
+      said=ordered call+=(--make)
+      ;;
     *)
       echo "$before"
       exit 2
@@ -107,9 +166,9 @@ lock() {
 }
 
 case ${1:-} in
-  run | lock) "$1" ;;
+  ask | run | lock) "$1" ;;
   *)
-    echo "The first word is run or lock."
+    echo "The first word is ask, run or lock."
     exit 2
     ;;
 esac

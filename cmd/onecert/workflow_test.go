@@ -94,6 +94,7 @@ func newJob(t *testing.T, to receiver, handler http.Handler, change map[string]s
 	}
 	env := testEnv()
 	env["PATH"], env["HOME"], env["RUNNER_TEMP"], env[standInAddress] = os.Getenv("PATH"), j.temp, j.temp, server.Listener.Addr().String()
+	env["GITHUB_RUN_ATTEMPT"], env["NONE_BEFORE"] = "1", "yes"
 	env["MAKE"], env["ONECERT_REQUEST"], env["ADHOC_RECIPIENT"] = "false", requestOf(newKey), to.certificate
 	for k, v := range change {
 		env[k] = v
@@ -220,6 +221,134 @@ func TestWhatTheJobSays(t *testing.T) {
 	}
 }
 
+const (
+	asking = "Ask whether one was ordered" // the step of the workflow
+	reRun  = "This is a re-run, and it does nothing. Start the workflow anew, and first without make. It stopped before the first call to Apple.\n"
+)
+
+// Apple's list may be late. So before an order GitHub has to say that no earlier run has come that far
+// within a day, and whatever is not a clear answer ends the job.
+func TestNoSecondOrderWithinADay(t *testing.T) {
+	const earlier = "An earlier run has sent an order within the last day, or may have, so this one sends none. Start it without make: that says whether the certificate is there. It stopped before the first call to Apple.\n"
+	const unclear = "GitHub does not say clearly whether an earlier run has sent an order, so this one sends none. It stopped before the first call to Apple.\n"
+	run := func(id int, ago time.Duration) string {
+		return fmt.Sprintf(`{"id":%d,"updated_at":%q}`, id, time.Now().Add(-ago).UTC().Format(time.RFC3339))
+	}
+	list := func(total int, runs ...string) string {
+		return fmt.Sprintf(`{"total_count":%d,"workflow_runs":[%s]}`, total, strings.Join(runs, ","))
+	}
+	job := func(conclusion, asked string) string {
+		return fmt.Sprintf(`{"conclusion":%q,"steps":[{"name":"Test and build","conclusion":"success"},{"name":%q,"conclusion":%s}]}`, conclusion, asking, asked)
+	}
+	jobs := func(total int, jobs ...string) string {
+		return fmt.Sprintf(`{"total_count":%d,"jobs":[%s]}`, total, strings.Join(jobs, ","))
+	}
+	const skipped, failed, passed = `"skipped"`, `"failure"`, `"success"`
+	me, one := run(9, 0), run(8, time.Hour)
+	both, full, old := list(2, me, one), []string{me}, []string{me}
+	for id := range 99 {
+		full, old = append(full, run(100+id, time.Hour)), append(old, run(100+id, 25*time.Hour))
+	}
+	look, order := jobs(1, job("success", skipped)), jobs(1, job("success", passed))
+	for name, c := range map[string]struct{ runs, jobs, want string }{
+		"the first run of all":              {list(1, me), "", ""},
+		"a look before":                     {both, look, ""},
+		"one that has failed before it":     {both, jobs(1, job("failure", skipped)), ""},
+		"one that was refused itself":       {both, jobs(1, job("failure", failed)), ""},
+		"one on another branch":             {both, jobs(1, `{"conclusion":"skipped","steps":[]}`), ""},
+		"an order two days ago":             {list(2, me, run(8, 48*time.Hour)), order, ""},
+		"many old ones":                     {list(300, old...), order, ""},
+		"an order":                          {both, order, earlier},
+		"an order that ended badly":         {both, jobs(1, job("failure", passed)), earlier},
+		"an order 23 hours ago":             {list(2, me, run(8, 23*time.Hour)), order, earlier},
+		"an order, and then a re-run":       {both, jobs(2, job("failure", failed), job("failure", passed)), earlier},
+		"an order before a look":            {list(3, me, run(7, 0), one), order, earlier},
+		"one that was ended in the middle":  {both, jobs(1, job("cancelled", `"cancelled"`)), earlier},
+		"one that still asks":               {both, jobs(1, job("", "null")), earlier},
+		"one whose steps are not there":     {both, jobs(1, `{"conclusion":"cancelled","steps":[]}`), earlier},
+		"a step with another name":          {both, jobs(1, strings.Replace(job("success", skipped), asking, "Ask", 1)), earlier},
+		"no answer":                         {"500 ", "", unclear},
+		"not allowed":                       {`403 {"message":"MARKER"}`, "", unclear},
+		"another address":                   {"302 " + list(1, me), "", unclear},
+		"an answer without a word":          {"200 ", "", unclear},
+		"a page":                            {"200 <html>", "", unclear},
+		"something else":                    {"{}", "", unclear},
+		"half a list":                       {list(1, me)[:30], "", unclear},
+		"a list without this run":           {list(1, one), look, unclear},
+		"a list without anything":           {list(0), "", unclear},
+		"a list that lacks one":             {list(3, me, one), look, unclear},
+		"a list without times":              {list(2, me, `{"id":8}`), look, unclear},
+		"more than one page within the day": {list(300, full...), look, unclear},
+		"no answer about the run":           {both, "500 ", unclear},
+		"a run without a word":              {both, "200 ", unclear},
+		"a run without jobs":                {both, jobs(0), unclear},
+		"a run that lacks one":              {both, jobs(2, job("success", skipped)), unclear},
+		"a job without steps":               {both, jobs(1, `{"conclusion":"success"}`), unclear},
+	} {
+		var asked []string
+		j, output := askingJob(t, func(w http.ResponseWriter, r *http.Request) {
+			asked = append(asked, r.Method+" "+strings.TrimPrefix(r.URL.String(), "/repos/OWNER/REPOSITORY/actions/"))
+			answer := c.runs
+			if strings.HasPrefix(r.URL.Path, "/repos/OWNER/REPOSITORY/actions/runs/") {
+				if answer = c.jobs; name == "an order before a look" && !strings.Contains(r.URL.Path, "/8/") {
+					answer = look
+				}
+			}
+			if r.Header.Get("Authorization") != "Bearer TOKEN" {
+				answer = "401 "
+			}
+			if code, body, is := strings.Cut(answer, " "); is && len(code) == 3 {
+				w.WriteHeader(must(strconv.Atoi(code)))
+				answer = body
+			}
+			_, _ = io.WriteString(w, answer)
+		}, nil)
+		code, word := 2, ""
+		if c.want == "" {
+			code, word = 0, "none=yes\n"
+		}
+		t.Run(name, func(t *testing.T) {
+			j.says(t, "ask", c.want, code)
+			if got := string(must(os.ReadFile(output))); got != word {
+				t.Errorf("it tells the next step %q", got)
+			}
+			if len(asked) == 0 || asked[0] != "GET workflows/one-certificate.yml/runs?per_page=100" ||
+				len(asked) > 1 && !regexp.MustCompile(`^GET runs/\d+/jobs\?filter=all&per_page=100$`).MatchString(asked[len(asked)-1]) {
+				t.Errorf("it asks %q", asked)
+			}
+		})
+	}
+	// Whatever is missing, there is no order, and the locked file has no token.
+	for change, want := range map[[2]string]string{
+		{"GITHUB_RUN_ATTEMPT", "2"}:              reRun,
+		{"GITHUB_RUN_ATTEMPT", ""}:               reRun,
+		{"GITHUB_TOKEN", ""}:                     unclear,
+		{"GITHUB_RUN_ID", "MARKER"}:              unclear,
+		{"GITHUB_API_URL", "http://127.0.0.1:1"}: unclear, // nobody is there
+	} {
+		j, output := askingJob(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, list(1, me)) }, map[string]string{change[0]: change[1]})
+		j.says(t, "ask", want, 2)
+		if got := j.opened(t); len(must(os.ReadFile(output))) > 0 || strings.Contains(fmt.Sprint(got), "TOKEN\n") || strings.Contains(fmt.Sprint(got), "Bearer") {
+			t.Errorf("%v: %q", change, got)
+		}
+	}
+}
+
+// askingJob is a job that can ask a stand-in for GitHub, and the file in which it tells the next step.
+func askingJob(t *testing.T, gitHub http.HandlerFunc, change map[string]string) (*jobRun, string) {
+	t.Helper()
+	server, output := httptest.NewServer(gitHub), filepath.Join(t.TempDir(), "output")
+	t.Cleanup(server.Close)
+	if err := os.WriteFile(output, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"GITHUB_API_URL": server.URL, "GITHUB_REPOSITORY": "OWNER/REPOSITORY", "GITHUB_RUN_ID": "9", "GITHUB_TOKEN": "TOKEN", "GITHUB_OUTPUT": output}
+	for k, v := range change {
+		env[k] = v
+	}
+	return newJob(t, newReceiver(2048, time.Hour), newApple(t), env), output
+}
+
 // Without a request, or without somebody who can open the artifact, nobody asks Apple.
 func TestTheJobStopsBeforeApple(t *testing.T) {
 	good, a := newReceiver(2048, time.Hour), newApple(t)
@@ -245,7 +374,8 @@ func TestTheJobStopsBeforeApple(t *testing.T) {
 		{"ONECERT_REQUEST", requestOf(newKey) + p8(newKey)}: "The secret ONECERT_REQUEST holds a private key. Take it out, and make a new pair. " + stopped,
 		{"ONECERT_REQUEST", "MARKER"}:                       "looked: exit 2\n",
 		{"MAKE", ""}:                                        stopped,
-		{"GITHUB_RUN_ATTEMPT", "2"}:                         "This is a re-run, and it does nothing. Start the workflow anew, and first without make. " + stopped,
+		{"GITHUB_RUN_ATTEMPT", "2"}:                         reRun,
+		{"GITHUB_RUN_ATTEMPT", ""}:                          reRun,
 		{"MAKE", "MARKER"}:                                  stopped,
 		{keyName, ""}:                                       "looked: exit 2\n",
 	} {
@@ -260,7 +390,11 @@ func TestTheJobStopsBeforeApple(t *testing.T) {
 			t.Errorf("%v: %v", change, got)
 		}
 	}
-	newJob(t, good, a, nil).says(t, "make", "The first word is run or lock.\n", 2)
+	newJob(t, good, a, nil).says(t, "make", "The first word is ask, run or lock.\n", 2)
+	for _, asked := range []string{"", "no"} {
+		j := newJob(t, good, a, map[string]string{"MAKE": "true", "NONE_BEFORE": asked})
+		j.says(t, "run", "Nobody has asked GitHub whether an earlier run has sent an order, so this one sends none. "+stopped, 2)
+	}
 	if len(a.requests) > 0 {
 		t.Errorf("Apple was asked %d times", len(a.requests))
 	}
@@ -363,7 +497,7 @@ func TestTheWorkflowIsNarrow(t *testing.T) {
 	text := regexp.MustCompile(`(?m)(^|\s+)#.*$`).ReplaceAllString(string(must(os.ReadFile("../../.github/workflows/one-certificate.yml"))), "")
 	for what, want := range map[string]int{
 		"\non:\n  workflow_dispatch:\n    inputs:\n      make:\n": 1,
-		"\n        type: boolean\n        default: false\n\npermissions:\n  contents: read\n\nconcurrency:\n  group: one-certificate\n  cancel-in-progress: false\n\njobs:\n": 1,
+		"\n        type: boolean\n        default: false\n\npermissions:\n  actions: read\n  contents: read\n\nconcurrency:\n  group: one-certificate\n  cancel-in-progress: false\n\njobs:\n": 1,
 		"permissions:": 1,
 		"\n    if: github.ref == 'refs/heads/main'\n": 1,
 		"\n    timeout-minutes: 15\n":                 1,
@@ -375,12 +509,15 @@ func TestTheWorkflowIsNarrow(t *testing.T) {
 		"vars.":                                       2,
 		"\n        if: always()\n":                    2,
 		"          path: ${{ runner.temp }}/one-certificate.cms\n          if-no-files-found: error\n": 1,
-		"\n        run: exec bash scripts/one-certificate.sh run\n":                                    1,
-		"\n        run: exec bash scripts/one-certificate.sh lock\n":                                   1,
-		"\n        timeout-minutes: 10\n":                                                              1, // or the last two steps have no time, and nothing is kept
-		"\n        run: go test -short -count=1 ./... && go build ":                                    1,
-		"\n          retention-days: 3\n":                                                              1,
-		"run: ":                                                                                        3,
+		"\n      - name: " + asking + "\n        id: asked\n        if: inputs.make\n        timeout-minutes: 2\n        env:\n          GITHUB_TOKEN: ${{ github.token }}\n" +
+			"        run: exec bash scripts/one-certificate.sh ask\n\n      - name: Look, or order\n": 1,
+		"\n          NONE_BEFORE: ${{ steps.asked.outputs.none }}\n": 1,
+		"\n        run: exec bash scripts/one-certificate.sh run\n":  1,
+		"\n        run: exec bash scripts/one-certificate.sh lock\n": 1,
+		"\n        timeout-minutes: 10\n":                            1, // or the last two steps have no time, and nothing is kept
+		"\n        run: go test -short -count=1 ./... && go build ":  1,
+		"\n          retention-days: 3\n":                            1,
+		"run: ":                                                      4,
 	} {
 		if n := strings.Count(text, what); n != want {
 			t.Errorf("%q is there %d times, not %d", what, n, want)
