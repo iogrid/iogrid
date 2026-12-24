@@ -88,8 +88,8 @@ else. Handlers are in
 | | `docker.env`, `gpu.env` | none needed: they go into the customer's own container, no service reads them |
 | `GET /customer/workloads`, `/customer/usage` | workspace id | member of the workspace |
 | `GET /customer/workloads/{id}/events` | workload id | member of the workload's workspace |
-| `POST /customer/builds/{id}/install-links` | workspace id | member of the workspace |
-| | build id, name of a result | build-gateway answers only for builds of that workspace, anything else gets 404 |
+| `POST`, `GET`, `DELETE /customer/builds/{id}/install-links`, `DELETE …/{link}` | workspace id | member of the workspace |
+| | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
 | `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |
 | `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
@@ -128,9 +128,9 @@ else. Handlers are in
 | Host | Methods | Asks for |
 |---|---|---|
 | `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/artifacts/{name}` | API key for iOS builds, given out by the operator; builds of the key's workspace only. iOS builds enter nowhere else |
-| | `POST /v1/builds/{id}/install-links` | the same API key, builds of its workspace only |
+| | `POST`, `GET`, `DELETE /v1/builds/{id}/install-links`, `DELETE …/{link}` | the same API key, builds and links of its workspace only |
 | | `POST /v1/install-links/lookup`, `POST /v1/installs` | no account: the reference of a link in the body, 256 random bits, 24 hours, used once ([ADR 0005](../adr/0005-install-links.md)). 300 requests per link and minute; no limit by address |
-| | `GET /v1/installs/current/app` | the installation key that `POST /v1/installs` gave; one file only. 300 requests per key and minute |
+| | `GET /v1/installs/current/app`, `…/rights` | the installation key that `POST /v1/installs` gave; one file only. 300 requests per key and minute |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | not published: `/internal/v1/builds/*` | dispatch token |
 | | not published: `/internal/v1/workspaces/*` | service token |

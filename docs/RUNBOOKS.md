@@ -901,7 +901,7 @@ One customer must not be able to fill the store or the memory for all others. Th
 | `BUILD_GATEWAY_MAX_BUILD_FILES` | 50 | their number; the program on the Mac returns no more than 50 | `413 too_large` |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB` | 2500 | all sources and results that are kept for one customer | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_STORED_MB` | 5000 | the same for all customers together | `507 store_full` |
-| `BUILD_GATEWAY_MAX_INSTALL_MB` | 1000 | the files for iPhones of one customer; those of all customers have half of `BUILD_GATEWAY_MAX_STORED_MB` | `413 too_much_stored` |
+| `BUILD_GATEWAY_MAX_INSTALL_MB` | 1000 | the files for iPhones of one customer. Of these a fiftieth of `BUILD_GATEWAY_MAX_STORED_MB`, 100 MB, is there for each customer for sure; what all have above that is limited to three tenths, 1500 MB | `413 too_much_stored`; `507 store_full` for whoever wants more than the sure part when the 1500 MB or the store are full |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
 | `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
 | `BUILD_GATEWAY_MAX_LIST` | 100 | builds in one answer of `GET /v1/builds` | a shorter list |
@@ -910,9 +910,11 @@ One customer must not be able to fill the store or the memory for all others. Th
 
 **The store fills up.** From 80 % on, `build-gateway` logs `the store for the files of builds is nearly full` with each new file. At the limit builds that return something are refused with `507`, and one whose result finds no room ends as `failed` and is not charged. What helps, in this order:
 
-1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`, and the same with `build_gateway_install_files` for the files that iPhones install. Those stay as long as an installation is in force, up to a year after its last sign of life.
+1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`, and the same with `build_gateway_install_files` for the files that iPhones install. Those stay as long as an installation is in force, up to a year after its last sign of life. Their maker can withdraw them (ADR 0005).
 2. A shorter `BUILD_GATEWAY_RETENTION_DAYS`, then a restart: what is older is deleted at once.
 3. A larger bucket on a disk that has the space, then a larger `BUILD_GATEWAY_MAX_STORED_MB`.
+
+**`the makers use most of the room that each of them has for sure`** comes from 80 % of 1000 MB on, a fifth of the store: about 8 customers with 100 MB of apps on iPhones each. Beyond that nobody is refused, and the files take the room of the builds. So make the store larger before it comes to that (number 3 above).
 
 Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file.
 

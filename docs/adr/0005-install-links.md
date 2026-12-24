@@ -16,8 +16,8 @@ get it** on a device that has neither an API key nor a login of ours. The maker 
 orders a build on one device and opens a link on another one.
 
 This ADR is the contract for both, on `build-gateway`. The page that a browser shows for a
-link, updates and renewals of an installed app, the kind of link that is for other people, and
-the button "stop" come later (#866).
+link, updates and renewals of an installed app, and the kind of link that is for other people
+come later (#866).
 
 ## Decision
 
@@ -25,21 +25,35 @@ the button "stop" come later (#866).
 
 `build-gateway` makes the file itself, with its own program, out of a result of the build: an
 `.xcarchive`, an `.ipa` or an `.app`. The build command has no part in it, so a customer needs
-no script for it and cannot change what we say about the file.
+no script for it. SHA-256, size and form are what we measured. Name, version and rights are what
+the build says about its own app: we check their form and pass them on, we do not vouch for them.
 
 - **Form:** `Payload/<name>.app/…` and nothing else, packed as an `.ipa`. The compressed bytes
   of each entry are copied as they are, their checksum is tested on the way. So nothing is ever
-  unpacked to a disk, and a file of 2 GB needs no more memory than a small one.
+  unpacked to a disk, and a file of 2 GB needs no more memory than a small one. Before that the
+  whole result is compared with the SHA-256 that the Mac delivered.
 - **A copy of its own**, with its own SHA-256 and size. The results of a build are deleted after
   three days; this copy stays while somebody needs it (section 4).
 - **With it stand:** the build and the attempt, the Mac and since when we trust it, the source
   commit (only if the build was ordered for a commit; a branch or a tag can be moved) or the
   SHA-256 of the uploaded source, name, bundle identifier, version, build number and minimum
   iOS from the app's own `Info.plist`, and the names of the rights it was built for.
+- **The bundle identifier** has at most 155 characters, and only those that Apple takes: `A` to
+  `Z` in both sizes, digits, hyphen and dot. That holds for the extensions inside too; for a framework only the length.
 - **The rights** come from the `.entitlements` files that the build returned beside the app: an
-  app without a signature does not contain them. Without such a file `known` is `false`, which
-  means "nobody can say", not "none". A right that Apple gives to paying members only has
-  `free_account: false`. That is a hint for the person and refuses nothing.
+  app without a signature does not contain them. They are given for each program, the app itself
+  and each extension such as a widget:
+  `{"known": true, "programs": [{"bundle_id": "…", "list": [{"name": "…", "free_account": false}]}]}`.
+  - Such a file does not say whose it is, so its **name** has to:
+    `<bundle identifier>.entitlements`, or `<name of the program>.entitlements` as Xcode calls it.
+    A file with another name says nothing about this app.
+  - `known` is `true` only if every program in the app has its file. Else it is `false`, which
+    means "nobody can say what else it needs", never "it needs nothing". A program without a file
+    is not in the list; one whose file is empty is there with an empty list.
+  - A right that Apple gives to paying members only has `free_account: false`. That is a hint for
+    the person and refuses nothing.
+  - All `.entitlements` of a build together have at most 500 names, 64 KiB of names and 1 MiB in
+    all. With more there is no file for the iPhone. An app with twenty extensions has perhaps 100.
 
 **What is refused**, before anything goes to an iPhone. The answer has one of these words and a
 sentence:
@@ -47,16 +61,18 @@ sentence:
 | Word | What it is |
 |---|---|
 | `package_not_an_app` | no readable archive, or no app in it |
-| `package_ambiguous` | two files of one name, also when they differ only in the size of letters or in how an accent is written; or a list that does not fit the files |
+| `package_ambiguous` | two files of one name, also when they differ only in the size of letters or in how an accent is written; or a list that does not fit the files, also one that points behind the end |
 | `package_unsafe_path` | a path that leads out, or a link |
-| `package_damaged` | a checksum does not fit |
+| `package_damaged` | a checksum does not fit, or the file is not the one any more that the Mac delivered |
+| `package_too_many_rights` | more rights than the limits above allow |
 | `package_too_large` | above 100,000 files, 2,000 bundles, 8 MiB of names or 4 GiB **unpacked**; the size that counts is measured, not the one that the archive claims |
 | `package_for_simulator`, `package_not_for_iphone` | built for a simulator, or for another device |
 | `package_store_copy`, `package_already_signed` | encrypted by the App Store, or with a signature already |
 | `package_contains_app`, `package_misplaced_code`, `package_cannot_be_signed` | an app within the app, a program in a place that iOS does not take, or one that cannot get a signature |
 | `package_signing_tool` | an app that signs other apps itself: tools of this kind write the person's key into it |
 
-The helper checks the same again on the iPhone. We check first so that the maker reads the
+This is always the customer's own archive: an answer to the customer, and no error in our log. The
+helper checks the same again on the iPhone. We check first so that the maker reads the
 reason beside the build, and not later on the iPhone.
 
 **Only from a Mac that we trust.** The Mac has to have had our mark (ADR 0003) *when the build
@@ -66,25 +82,40 @@ answer, nobody gets anything, and no link is used up: `503`.
 
 **When it is made:** with the first request for a link, not at the end of each build. Most
 builds are tests, and a second copy of each would fill the store. It takes seconds for a small app and minutes for
-the largest one; meanwhile the answer is `202`.
+the largest one; meanwhile the answer is `202`. Each pod makes two files at a time, in the order
+in which they were asked for, and a maker has only one that is being made or waits. So the makers
+take turns, whoever asks most often.
+
+**A new version** of an app, that is one of the same maker with the same bundle identifier, takes
+the place of the one before it as soon as its file is ready. Links to the old one that nobody has
+used end (`link_replaced`). An iPhone that has the old one keeps it, with its file, until the
+new one is installed there. While the new one is being made, nothing changes; if it is refused,
+nothing has changed.
 
 ### 2. The link
 
-All answers have `Cache-Control: no-store`. Errors are `{"error": "<word>", "message": "<sentence>"}`.
+All answers below these paths have `Cache-Control: no-store`, also `401`, `404` and `405`. Errors are `{"error": "<word>", "message": "<sentence>"}`.
 
 | Request | Who | Answer |
 |---|---|---|
-| `POST /v1/builds/{id}/install-links`, body empty or `{"file": "<a result>"}` | the maker, with the API key; signed in on the website through `POST /api/v1/customer/builds/{id}/install-links` with `workspace_id` | `201` with the `link`, `kind`, `expires_at`, `app` and `rights`; `202` with `Retry-After` while the file is made |
+| `POST /v1/builds/{id}/install-links`, body empty or `{"file": "<a result>"}` | the maker, with the API key; signed in on the website through `POST /api/v1/customer/builds/{id}/install-links` with `workspace_id` | `201` with the `link`, its `id`, `kind`, `expires_at`, `app` and `rights`; `202` with `Retry-After` while the file is made |
+| `GET /v1/builds/{id}/install-links` | the maker, both ways as above | the newest 100 links for this build, each with `id`, `state`, `created_at`, `expires_at`, `used_at`. Never a link itself: we do not have it. `state` is `open`, `installed`, `expired`, `replaced`, `withdrawn`, or `used` if we know nothing of that installation any more |
+| `DELETE /v1/builds/{id}/install-links/{link}`, with the `id` of a link | the maker | `204`. The link ends, or the installation from it if it was used |
+| `DELETE /v1/builds/{id}/install-links`, with `?file=` for one result only | the maker | `204`. All links for the build and all installations from it end, and the file is deleted |
 | `POST /v1/install-links/lookup`, body `{"reference": "…"}` | whoever has the link | `200` with `kind`, `name`, `maker`, `size`, `usable`. Changes nothing |
-| `POST /v1/installs`, body `{"reference": "…"}` | the helper | `201` with `installation_key`, `maker_mark`, `statement` (SHA-256, size, bundle identifier, version, build number, time), `name`, `minimum_ios`, `rights`. Uses the link up |
+| `POST /v1/installs`, body `{"reference": "…"}` | the helper | `201` with `installation_key`, `maker_mark`, `statement` (SHA-256, size, bundle identifier, version, build number, time), `name`, `minimum_ios`. Uses the link up |
+| `GET /v1/installs/current/rights`, `Authorization: Bearer <installation key>` | the helper | the rights, as in section 1. A call of its own, so that no other one has to read a list that a build has written |
 | `GET /v1/installs/current/app`, `Authorization: Bearer <installation key>` | the helper | the file, with `ETag` (its SHA-256) and `Range`; with `?sha256=` only that one |
 
 The link is `https://<host>/install/b#<reference>`. The reference is 32 random bytes, written
-as 43 characters (base64url). It stands behind a `#`, which no browser sends to a server.
+as 43 characters (base64url). It stands behind a `#`, which no browser sends to a server. But the
+browser keeps it in its history. So the page has to take it out of the address as soon as it has
+read it, with `history.replaceState`, and must not load anything from others.
 
 - It works **once** and for **24 hours**. An hour would be too short: whoever installs their first app
   has to set up the iPhone for that, and may need an evening.
-- `404 link_unknown`, `410 link_used`, `410 link_expired`. A body without a whole reference is
+- `404 link_unknown`, `410 link_used`, `410 link_expired`, `410 link_replaced` (there is a newer
+  version, with a new link), `410 link_withdrawn`. A body without a whole reference is
   `link_unknown` too, and no error repeats a piece of it.
 - `maker` is empty for now. Nobody has checked the name of a maker yet, and a claimed one
   would help whoever wants to pass for somebody else.
@@ -93,13 +124,22 @@ as 43 characters (base64url). It stands behind a `#`, which no browser sends to 
 - The installation key is for one app on one iPhone. If its maker installs the same app with a
   new link, the key before it ends (`410 replaced`).
 
-**The way to the file.** The full contract of an installation has five calls. Only the file is
-built now, because without it a used link would lead to nothing. It has its final address and
+**What the maker takes back.** A link, an installation, or everything from one build. On an
+iPhone that has the app nothing happens: the app stays and runs until the signature of its
+person ends, after seven days or a year. We cannot reach it, and do not want to. The helper
+hears `410 withdrawn` with its next call and then does not renew the app any more. To take
+something back is no ban: whoever may order builds in the workspace can make a new link, as long
+as the build has its results.
+
+**The way to the file.** The full contract of an installation has more calls. Only the file and
+the rights are built now, because without the file a used link would lead to nothing. It has its final address and
 form already: it is the same call that a renewal will use. So the helper does not have to change later, and
 no second, temporary way to a file exists that somebody would have to close again.
 
 **If the answer to `POST /v1/installs` gets lost**, the link is used and nobody has the key. The
-maker makes a new link, and the lost key ends when that one is used. The other way, to give the
+maker makes a new link, and the lost key ends when that one is used. If the same app was
+installed before, that installation has ended too (`410 replaced`): until the new link is used,
+no iPhone has a working key for this app. The app on it goes on running meanwhile. The other way, to give the
 key out again to whoever repeats the request, would make the link work twice.
 
 ### 3. Patterns
@@ -111,7 +151,9 @@ key out again to whoever repeats the request, would make the link work twice.
 | Link and installation | **One transaction** in one database | a saga or an outbox: no second service takes part |
 | **Order** | Locks always in the order link, maker, file, installation. Uses of links of *one* maker go one after the other, those of different makers do not touch each other. A unique index allows one installation in force per maker and app, whatever the program does | one lock for all; serializable transactions with retries |
 | The file | **A lasting job with a lease**: a row in the database says that it is being made, the pod renews it every 30 seconds, and after 5 minutes of silence another one starts anew. Its result counts only while the lease is its own | a queue: whoever waits is a person at a screen, and the next request starts the job again anyway |
-| Room | **Reserved before the work**, under the same lock as the files of builds | counting afterwards, when the store is full already |
+| Room | **Reserved before the work**, under the same lock as the files of builds, once it is known which app it is and how large its file becomes | counting afterwards, when the store is full already |
+| Room among makers | **A share for each that no other can take**, and one common part above that (section 4) | one limit for all, with which two makers can stop everybody else; a fixed share only, which wastes the store |
+| Turns in making | **First come, first served, with one place in the line per maker** | whoever finds a free place at the right moment |
 | Whether a Mac is trusted | A **synchronous** question that **fails closed** (consistency before availability) | a copy in a cache or from events, which would let an app through after the mark is gone |
 | Secrets | A **type** that prints `[secret]` in every log, error and trace; only one method gives the characters | care at each place |
 
@@ -119,10 +161,10 @@ key out again to whoever repeats the request, would make the link work twice.
 
 | What | Kept until |
 |---|---|
-| the file | no link that can still be used and no installation in force needs it, and it is an hour old |
+| the file, with the workspace, the build and the Mac it is from | no link that can still be used and no installation in force needs it, and it is an hour old. At once if a new version has taken its place, or its maker has taken it back |
 | the reason why no file could be made | 10 minutes; then the maker can try again |
-| a link: hash of the reference, kind, maker, file, times | 12 months after its end, so that an old link says `link_used` and not `link_unknown` |
-| an installation: hash of the key, kind, maker, bundle identifier, file, times | 12 months after the last sign of life |
+| a link: its id, hash of the reference, kind, maker, build, file, times | 12 months after its end, so that an old link says `link_used` and not `link_unknown`; with an installation in force as long as that, so that its maker can end it |
+| an installation: hash of the key, kind, maker, bundle identifier, file, link, times | 12 months after the last sign of life |
 | the mark of a maker | as long as the maker is a customer |
 
 **About the person with the iPhone we store nothing:** no name, no Apple account, no identifier
@@ -131,22 +173,44 @@ sign of life is written down at most once a day, because more would say when som
 iPhone. Nothing in this module reads the address of the caller. It is in the traces
 of our services, as with every request (existing behaviour, not changed here).
 
-**The maker** is a workspace. Its row is the only thing with a reference to a customer; if it is
-deleted, its links and installations go with it, and the sweep deletes the files. Nothing deletes a workspace from
+**The maker** is a workspace. Its id stands in two places: in its own row, on which its links and
+installations hang, and beside each of its files. If the row of the maker is deleted, the links
+and installations go with it, nobody needs the files any more, and the sweep deletes them with
+their rows within two hours. Nothing deletes a workspace from
 `build-gateway` yet. That has to come with the deletion of an account.
 
 **Limits:** 100 links per maker in 24 hours, 300 requests per minute with one link and with one
-installation key, 1000 MB of files per maker
-(`BUILD_GATEWAY_MAX_INSTALL_MB`), and half of the whole store for these files, because they can stay for a
-year and the results of builds need room again every day. Each pod makes two files at a time,
-one per maker. The requests per minute are counted in each pod for itself, so there can be more with
+installation key. The requests per minute are counted in each pod for itself, so there can be more with
 more pods.
+
+**Room.** The files for iPhones can stay for a year, while the results of builds need room again
+every day. So half of the store is meant for them, and it is shared so that no maker can take the
+room of another. In numbers for a store of 5000 MB (`BUILD_GATEWAY_MAX_STORED_MB`):
+
+| Part | Rule | Here |
+|---|---|---|
+| each maker for sure | a fiftieth of the store. Whoever stays below never hears `store_full`, whatever the others do | 100 MB |
+| above that, all makers together | three tenths of the store. When it is used up, or the whole store is, whoever wants more than the sure part gets `507 store_full` | 1500 MB |
+| one maker in all | `BUILD_GATEWAY_MAX_INSTALL_MB`, else `413 too_much_stored`; the answer names the three largest files, which the maker can withdraw | 1000 MB |
+| meant for the sure parts | the rest of the half. It is enough for 10 makers who use theirs up | 1000 MB |
+
+- With more than 10 such makers their files go into the room of the builds. From 80 % of these
+  1000 MB on there is a warning in the log: then the store has to grow. The program does not take
+  anything back from a maker who has room for sure. Behind it stand the quota of the bucket and the disk.
+- Of one app only the **largest** file counts. For a while up to three are there: the one on
+  the iPhone, the one that a link is for, and the one that is being made. So a new version needs
+  only the room that it has more than the one before it, and the count of a maker says less than the
+  disk holds. The whole store is counted in full.
+- *Left over:* whoever gets many workspaces gets many sure parts. A workspace needs an API key,
+  which an operator gives out.
 
 **No limit goes by the address of the caller.** Behind some entries every iPhone arrives with the
 same address. Such a limit would count the whole world as one iPhone, and one stranger could stop
 everybody's installs. Tries with unknown links have no common limit either: before the look into
 the database it would stop the real links too, and behind it it would save nothing. 256 random
-bits need no protection against guessing.
+bits need no protection against guessing. Nothing at the entry limits them today either. Measured
+on one processor: one process answers some 13,000 unknown links in a second, and `/readyz` stays
+below 10 milliseconds meanwhile; a customer's list of builds takes 45 milliseconds instead of one.
 
 ### 5. Threats
 
@@ -159,18 +223,21 @@ bits need no protection against guessing.
 | | Order a link for the build of somebody else | The build is searched within the workspace of the API key, or of a login whose membership `identity-svc` confirms. The internal call needs the service token and is not published |
 | **T**ampering | A Mac gives back another app than it built | Only Macs with our mark, from before the build until now. *Left over:* the owner of a trusted Mac. The database has a place for the Mac's own signature |
 | | The file changes on its way | SHA-256 in the answer to `POST /v1/installs` and in the `ETag`; the helper compares |
-| | An archive that attacks whoever unpacks it | Section 1. We unpack nothing to a disk. All lists have limits, and the readers of the formats are tested with random input |
+| | An archive that attacks whoever unpacks it | Section 1. We unpack nothing to a disk. Every list has a limit that is checked before the list is kept: files, bundles, 8 MiB of names, 1 MiB for one `Info.plist` and for all `.entitlements` together, 500 rights. The readers of the formats are tested with random input |
+| | A build says that its app needs no rights, or those of another one | The rights are what the build says, and the contract says so. The app does not get more by it: Apple decides that with the person's own account |
 | **R**epudiation | "I never got a link" | The row says when a link was made and used. By whom, we do not know, on purpose |
-| **I**nformation disclosure | A reference or key in a log, a trace, a referrer, a history | Behind `#`, in bodies and in `Authorization` only; one test sends every request through the real middleware and searches all records |
+| **I**nformation disclosure | A reference or key in a log, a trace or a referrer | Behind `#`, in bodies and in `Authorization` only; one test sends every request through the real middleware and searches all records. The `id` of a link stands in addresses; it opens nothing |
+| | A reference in the history of the browser | It stays there until the page takes it out of the address (section 2). *Left over:* who does not run the page, for example without JavaScript. The link works once |
 | | Our database gets out | Only hashes of references and keys. The marks are readable, and open nothing |
-| | A cache in between keeps an answer | `no-store` on all, errors too |
+| | A cache in between keeps an answer | `no-store` on all, also on `401`, `404` and `405` |
 | | The preview of a messenger uses the link up | It does not get the part behind `#`; and only `POST /v1/installs` uses a link |
-| **D**enial of service | Many requests | Limits per link and per installation key, body at most 4 KiB. An unknown reference costs one indexed read, one in a wrong form none. *Left over:* a flood, which the entry has to stop |
-| | Stop the installs of others | No limit is shared: not by address, not by unknown links |
-| | Many or large files | Limits per maker and in all, two files at a time per pod, fixed memory, 30 minutes at most |
+| **D**enial of service | Many requests | Limits per link and per installation key, body at most 4 KiB. An unknown reference costs one indexed read, one in a wrong form none. No open call reads anything that a build can make long; with the largest list of rights and 32 callers at once a process stays below 100 MB. *Left over:* a flood, which only the entry can stop, and which nothing there stops today |
+| | Stop the installs of others | No limit goes by the address or by unknown links. Each maker has room for sure, and the makers take turns. *Left over:* two makers who fill the common part leave the others 100 MB each |
+| | Many or large files | Limits per maker and in all, two files at a time per pod, fixed memory, 30 minutes at most for each |
 | **E**levation of privilege | Use one link on many iPhones | The atomic update |
 | | Use a key for another app | A key is bound to one file; the request names none but by its SHA-256 |
-| | Go on after our trust in a Mac is gone | Links that are not used end at once. *Left over:* what is installed already can still fetch its file; stopping that comes with the renewals |
+| | Go on after our trust in a Mac is gone | Links that are not used end at once. *Left over:* what is installed already can still fetch its file. Its maker can withdraw it; an operator cannot yet, that comes with the renewals |
+| | Take back what belongs to another maker | Link, build and workspace have to fit together; else `404`, as for one that does not exist |
 
 ## Consequences
 
