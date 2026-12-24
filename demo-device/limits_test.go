@@ -40,7 +40,7 @@ func TestNoRedirect(t *testing.T) {
 func TestStepHasALimit(t *testing.T) {
 	from := time.Now()
 	_, err := run(context.Background(), 50*time.Millisecond, "", "sleep", "20")
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(from) > 10*time.Second {
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(from) > 4*time.Second {
 		t.Errorf("after %s: %v", time.Since(from), err)
 	}
 }

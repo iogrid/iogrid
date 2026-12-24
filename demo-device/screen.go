@@ -33,17 +33,21 @@ type screen struct {
 	in  io.WriteCloser
 }
 
-// compile makes the program with the Xcode of this machine. So no program that somebody else has
-// built lies in the repository, and it always fits the simulator beside it. All that the compiler
-// says goes into the file report; the error has its first one.
-func compile(ctx context.Context, source, to, report string) error {
-	out, wrong, err := runAll(ctx, 10*time.Minute, "", "xcrun", "--sdk", "macosx", "swiftc", "-O", source, "-o", to)
+// compile makes a program with the Xcode of this machine: for the machine itself, or for the phone in it.
+// So no program that somebody else has built lies in the repository, and it always fits the simulator
+// beside it. All that the compiler says goes into the file report; the error has its first one.
+func compile(ctx context.Context, forPhone bool, source, to, report string) error {
+	args := []string{"--sdk", "macosx", "swiftc", "-O"}
+	if forPhone {
+		args = []string{"--sdk", "iphonesimulator", "swiftc", "-O", "-target", "arm64-apple-ios17.0-simulator"}
+	}
+	out, wrong, err := runAll(ctx, 10*time.Minute, "", "xcrun", append(args, source, "-o", to)...)
 	whole := wrong + out
 	if kept := errors.Join(os.MkdirAll(filepath.Dir(report), 0o755), os.WriteFile(report, []byte(whole), 0o644)); kept != nil {
 		log.Printf("what the compiler said could not be kept: %v", kept)
 	}
 	if err != nil {
-		return fmt.Errorf("the screen program does not compile: %w: %s", err, firstError(whole))
+		return fmt.Errorf("%s does not compile: %w: %s", filepath.Base(source), err, firstError(whole))
 	}
 	return nil
 }
@@ -64,8 +68,8 @@ type heard struct {
 	wire.Form
 }
 
-// startScreen starts it and returns when it can take touches. on gets each picture, and said each
-// new form, one after the other.
+// startScreen starts it and returns when it knows the screen of the phone; iOS may still be starting then.
+// on gets each picture, and said each new form, one after the other.
 func startScreen(ctx context.Context, program, udid string, kbps int, said func(wire.Form), on func(kind byte, key bool, data []byte)) (*screen, <-chan error, error) {
 	cmd := exec.CommandContext(ctx, program, udid, strconv.Itoa(longestSide), strconv.Itoa(perSecond), strconv.Itoa(kbps))
 	cmd.Stderr = os.Stderr
@@ -103,9 +107,9 @@ func startScreen(ctx context.Context, program, udid string, kbps int, said func(
 		return s, ended, nil
 	case err := <-ended:
 		return nil, nil, err
-	case <-time.After(time.Minute):
+	case <-time.After(5 * time.Minute):
 		_ = cmd.Process.Kill()
-		return nil, nil, fmt.Errorf("the screen program is not ready after a minute: %w", <-ended)
+		return nil, nil, fmt.Errorf("the screen program is not ready after five minutes: %w", <-ended)
 	}
 }
 

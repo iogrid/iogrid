@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,11 +63,9 @@ func xcrun(args []string) error {
 		if said := os.Getenv("STAND_IN_COMPILER"); said != "" {
 			return errors.New(said)
 		}
+		time.Sleep(100 * time.Millisecond) // who does not wait for it is seen
 		self, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		return os.Symlink(self, args[len(args)-1])
+		return errors.Join(err, os.Symlink(self, args[len(args)-1]), note("compiled "+args[len(args)-3]))
 	}
 	switch args[1] {
 	case "bootstatus":
@@ -74,6 +73,10 @@ func xcrun(args []string) error {
 		time.Sleep(long)
 	case "list":
 		fmt.Println(phones)
+	case "spawn":
+		if filepath.Base(args[3]) == "letters" {
+			return fakeLetters()
+		}
 	case "launch":
 		app := exec.Command("sleep", "60")
 		if err := app.Start(); err != nil {
@@ -140,6 +143,27 @@ func plutil(args []string) error {
 		answers["CFBundleExecutable"] = "../../outside"
 	}
 	fmt.Println(answers[args[1]])
+	return nil
+}
+
+// fakeLetters is the program inside the phone.
+func fakeLetters() error {
+	if os.Getenv("STAND_IN_LETTERS") == "no" {
+		fmt.Println("no: no event for Unicode")
+		return errors.New("it has ended")
+	}
+	time.Sleep(300 * time.Millisecond) // a visitor can be quicker
+	fmt.Println("ready")
+	for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
+		text, err := hex.DecodeString(lines.Text())
+		if err := errors.Join(err, note("letters: "+string(text))); err != nil {
+			return err
+		}
+		if os.Getenv("STAND_IN_LETTERS") == "one" {
+			return errors.New("it ends beside its first text")
+		}
+		fmt.Println("done")
+	}
 	return nil
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +32,7 @@ func TestOnMac(t *testing.T) {
 	step("unpack the app, rights and signature", func() error { return p.unpack(ctx, zip, filepath.Join(t.TempDir(), "app")) })
 	step("shared cache", func() error { return makeCache(ctx) })
 	for _, start := range []string{"first", "second"} {
-		step(start+" start of the phone", func() error { return p.start(ctx) })
+		step(start+" start of the phone", func() error { return errors.Join(p.begin(ctx), p.ready(ctx)) })
 		if start == "first" {
 			step("install", func() error { return p.install(ctx) })
 		}

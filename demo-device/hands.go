@@ -80,10 +80,10 @@ var named = map[string]stroke{
 
 var pasteKey, dash = stroke{25, command}, stroke{45, 0}
 
-// strokes gives the keys for a text. ok is false when it has to be pasted, whole, so that it stays
+// strokes gives the keys for a text. ok is false when it has to go in as letters, whole, so that it stays
 // together: when the American keyboard does not have all of it, and when iOS would change what is
 // typed. It makes curly quotes of straight ones and one long dash of two short ones, and then a
-// password or a code is wrong. What is pasted stays as it is.
+// password or a code is wrong.
 func strokes(text string) (keys []stroke, ok bool) {
 	for _, r := range text {
 		switch {

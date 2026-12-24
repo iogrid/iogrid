@@ -7,26 +7,27 @@ the phone. The other end is `demo-gateway`. The messages between them are in
 
 ```
 demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor's browser
-   |  xcrun simctl: start the phone, install and open the app, clipboard
+   |  xcrun simctl: start the phone, install and open the app
    +- screen (Swift): picture out of the simulator's memory -> H.264; fingers, keys, turn -> the phone
+   +- letters (Swift, runs inside the phone): what has no key on an American keyboard
 ```
 
 **Why two languages.** The program is Go, as the other end is, with the same WebSocket library: so the protocol, the order
 of what a visitor does and the back-pressure are tested without a Mac. Swift is only what needs Apple's frameworks. It is
 compiled in the machine by the Xcode that is there, so no built program lies in the repository and it always fits its
-simulator. When it does not compile, the demo ends before the phone starts: the first error stands in the log, all that the
-compiler said in `build/compile.txt`. No other dependency, no telemetry.
+simulator. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
+the compiler said in `build/compile.txt`. No other dependency, no telemetry.
 
 **Why it is compiled for each demo.** It takes 8 s in a new machine and 2.5 s when the compiler has its caches (measured,
 Xcode 26.5, 4 processors), as long as it is alone: beside a phone that starts it took 49 s, so it comes before the phone.
 A built program could only be kept on a machine that has run the app of a stranger, or in the image, where it is old with the next
-change here. Neither is worth 2.5 s. One compile of `screen.swift` while the image is made fills the caches.
+change here. Neither is worth 2.5 s. One compile of both files while the image is made fills the caches.
 
 ## What it does
 
 1. It connects and says `hello` at once. The visitor sees how far it is, and the key is used up before the app, which is not
    ours, runs on this machine.
-2. It starts the newest plain iPhone, installs the app and opens it once. The image of the machine should have the shared
+2. It starts the newest plain iPhone, installs the app and opens it once. The screen program opens beside that. The image of the machine should have the shared
    cache of iOS (`simctl runtime dyld_shared_cache update --all`); where it is missing it is made here. Measured with
    Xcode 26.5 on macOS 26, 4 processors: the first start takes 422 s without it, 53 s with it, and making it 80 s. A phone
    that was started once before is there after 10 s.
@@ -37,8 +38,11 @@ change here. Neither is worth 2.5 s. One compile of `screen.swift` while the ima
 - **Pictures:** 800 x 1744, 30 a second while something moves, none while nothing does. A key frame only when somebody asks.
 - **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. So after
   a gap the first picture is always a key frame of what is now. The bits go down to 70 %, and slowly up again.
-- **Text** that an American keyboard has goes in by keys, everything else by the clipboard and Cmd+V. So do quotes and
-  double dashes: iOS makes other signs of them when they are typed.
+- **Text** that an American keyboard has goes in by its keys. The phone has them at a cable: without it iOS forgets the keys
+  that are held, and every capital letter is small. Everything else, and quotes and double dashes, of which iOS makes other
+  signs, goes in as from a keyboard that sends Unicode (`letters/letters.swift`). Not by the clipboard: iOS puts blanks around
+  what is pasted beside a word, so "straße" became "stra ß e". Only when that program does not run, a text is pasted.
+- **The keyboard of glass** is asked to stay on the screen although keys come from a cable.
 - **The phone's own work:** the one service that looks for faces in the sample photos is switched off before the phone starts
   (`services.go`): it took three of the four processors. All others stay on.
 - **Keychain:** an app that was built with `CODE_SIGNING_ALLOWED=NO` lacks the rights that the keychain asks for

@@ -14,7 +14,8 @@
 //   touch down|move|up <finger 0 or 1> <x> <y>    parts of the picture as it is shown, 0 to 1
 //   press <usage of the HID table 7> <shift, control...: bits>
 //   show    from now on pictures are sent; until then nobody sees the phone
-//   home | turn portrait|landscape | keyframe | kbps <n> | codec h264|jpeg | keyboard show|hide
+//   home | turn portrait|landscape | keyframe | kbps <n> | codec h264|jpeg
+//   connect   iOS is ready: from now on it takes fingers, and keys from a cable
 // The end of standard input ends it. Standard error: what went wrong, never what was typed.
 
 import Accelerate
@@ -556,7 +557,7 @@ let fromEvent: FromEvent = symbol("IndigoHIDMessageForTrackpadEventFromHIDEventR
 let fromKey: FromKey = symbol("IndigoHIDMessageForKeyboardArbitrary", in: simulatorKit)
 let fromButton: FromButton = symbol("IndigoHIDMessageForButton", in: simulatorKit)
 
-let input: NSObject = {
+let makeInput: () -> NSObject = {
     guard let type = NSClassFromString("_TtC12SimulatorKit24SimDeviceLegacyHIDClient"), let meta = object_getClass(type),
           let alloc = class_getMethodImplementation(meta, NSSelectorFromString("alloc")) else { fail("this Xcode has no way to touch the phone") }
     typealias Alloc = @convention(c) (AnyClass, Selector) -> AnyObject
@@ -569,16 +570,25 @@ let input: NSObject = {
         fail("no input client: \(error?.localizedDescription ?? "no reason")")
     }
     return made
-}()
+}
 
-let give: (Message?) -> Void = {
+/// Made by the first order that needs it, `connect`: before iOS is ready nobody listens at the other end.
+var ownGive: ((Message?) -> Void)?
+
+func give(_ message: Message?) {
+    if ownGive == nil { ownGive = makeGive() }
+    ownGive?(message)
+}
+
+let makeGive: () -> (Message?) -> Void = {
+    let input = makeInput()
     let name = NSSelectorFromString("sendWithMessage:freeWhenDone:completionQueue:completion:")
     guard input.responds(to: name), let code = class_getMethodImplementation(type(of: input), name)
     else { fail("this Xcode takes no touches in this way") }
     typealias Call = @convention(c) (NSObject, Selector, Message, Bool, AnyObject?, AnyObject?) -> Void
     let call = unsafeBitCast(code, to: Call.self)
     return { message in if let message = message { call(input, name, message, true, nil, nil) } }
-}()
+}
 
 struct Place {
     var x: Double
@@ -702,14 +712,16 @@ func turn(_ wide: Bool) {
     }
 }
 
-/// With a keyboard of glass the phone shows it in each text field, as a phone in the hand does.
-func keyboard(_ shown: Bool) {
+/// The keys come from a keyboard at a cable. Without the cable iOS takes them too, but forgets the ones that are
+/// held: every letter is small then, and Cmd+V is a "v".
+func connect() {
+    give(nil)
     let name = NSSelectorFromString("setHardwareKeyboardEnabled:keyboardType:error:")
     guard phone.responds(to: name), let code = class_getMethodImplementation(type(of: phone), name)
     else { return note("this Xcode has no way to change the keyboard") }
     typealias Call = @convention(c) (NSObject, Selector, Bool, Int, AutoreleasingUnsafeMutablePointer<NSError?>) -> Bool
     var error: NSError?
-    if !unsafeBitCast(code, to: Call.self)(phone, name, !shown, 0, &error) { note("the keyboard was not changed") }
+    if !unsafeBitCast(code, to: Call.self)(phone, name, true, 0, &error) { note("the keyboard has no cable, so capital letters will be small") }
 }
 
 // MARK: - What comes in
@@ -728,8 +740,8 @@ func order(_ line: Substring) {
         return hands.async { home() }
     case ("turn", 2):
         return hands.async { turn(w[1] == "landscape") }
-    case ("keyboard", 2):
-        return hands.async { keyboard(w[1] == "show") }
+    case ("connect", 1):
+        return hands.async { connect() }
     case ("show", 1):
         return work.async { shown = true; keyWanted = true; look() }
     case ("keyframe", 1):
@@ -745,7 +757,6 @@ func order(_ line: Substring) {
     note("an order that is not understood: \(first)")
 }
 
-_ = input
 work.sync { findSurface() }
 tick.resume()
 send(3, 0, Data("{\"ready\":true}".utf8))

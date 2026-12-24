@@ -93,8 +93,8 @@ func newWorld(t *testing.T) *world {
 			t.Logf("log:\n%s\ncalls:\n%s", w.log, strings.Join(w.calls(), "\n"))
 		}
 	})
-	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", source: "screen.swift",
-		work: t.TempDir(), report: filepath.Join(w.folder, "build", "compile.txt"), again: 2 * time.Second})
+	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
+		work: t.TempDir(), reports: filepath.Join(w.folder, "build"), again: 2 * time.Second})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	go func() { w.ended <- w.demo.run(ctx) }()
@@ -255,11 +255,15 @@ func TestDemo(t *testing.T) {
 	if !slices.ContainsFunc(begin, func(g got) bool { return g.message["device"] == "iPhone 17" }) {
 		t.Error("the phone does not say its name")
 	}
-	w.has("xcrun simctl runtime dyld_shared_cache update --all", "xcrun simctl bootstatus SEVENTEEN -b", "screen SEVENTEEN 1744 30 2500",
-		"screen: keyboard show", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "screen: show")
+	w.has("xcrun simctl runtime dyld_shared_cache update --all", "xcrun simctl boot SEVENTEEN", "xcrun simctl bootstatus SEVENTEEN -b",
+		"xcrun simctl install SEVENTEEN", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "screen: show")
+	w.has("xcrun simctl boot SEVENTEEN", "screen SEVENTEEN 1744 30 2500", "screen: connect", "screen: show")
+	w.has("xcrun simctl bootstatus SEVENTEEN -b", "xcrun simctl spawn SEVENTEEN "+filepath.Join(w.demo.work, "letters"))
 	inner := "codesign --force --sign - --timestamp=none " + filepath.Join(w.demo.work, "app", "Shop.app", "Frameworks", "Inner.framework")
-	w.has("ditto", inner, strings.TrimSuffix(inner, "/Frameworks/Inner.framework"), "xcrun simctl bootstatus SEVENTEEN -b")
-	w.has("xcrun --sdk macosx swiftc", "xcrun simctl bootstatus SEVENTEEN -b", "xcrun simctl install SEVENTEEN", "xcrun simctl launch")
+	w.has(inner, strings.TrimSuffix(inner, "/Frameworks/Inner.framework"), "xcrun simctl bootstatus SEVENTEEN -b")
+	w.has("xcrun --sdk macosx swiftc -O swift/screen.swift", "compiled swift/screen.swift", "xcrun simctl boot SEVENTEEN")
+	w.has("xcrun --sdk iphonesimulator swiftc -O -target arm64-apple-ios17.0-simulator swift/letters.swift", "compiled swift/letters.swift",
+		"xcrun simctl boot SEVENTEEN")
 
 	if _, err := os.Stat(services("SEVENTEEN")); err != nil {
 		t.Errorf("the phone's own services were not switched off: %v", err)
@@ -271,7 +275,7 @@ func TestDemo(t *testing.T) {
 		`{"t":"run","command":"id"}`, `{"t":"button","name":"home"}`, `{"t":"text","text":"-"}`, `{"t":"key","key":"tab"}`,
 		`{"t":"rotate","to":"landscape"}`)
 	w.has("screen: touch down 0 0.50000 0.25000", "screen: touch up 0 0.50000 0.25000", "screen: press 11 2", "screen: press 12 0", "screen: press 40 0",
-		"xcrun simctl pbcopy SEVENTEEN", "clipboard Grüße مرحبا", "screen: press 25 8", "screen: press 80 0", "screen: touch down 1 0.75000 0.50000", "screen: home", "screen: press 45 0", "screen: press 43 0", "screen: turn landscape")
+		"letters: Grüße مرحبا", "screen: press 80 0", "screen: touch down 1 0.75000 0.50000", "screen: home", "screen: press 45 0", "screen: press 43 0", "screen: turn landscape")
 	w.until("the wide picture", isHello(1744, "avc1.640028"))
 	if g := w.next(); !isKeyFrame(g) {
 		t.Errorf("after hello comes no key frame: %v", g.message)
@@ -305,6 +309,56 @@ func TestDemo(t *testing.T) {
 	}
 }
 
+// Keys and letters go two ways into the phone, and nothing may overtake. What waits becomes one text, so it
+// is not always the same that goes in as a key, but always in this order.
+func TestLetterByLetter(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	for _, letter := range []string{"a", "ß", "b", `ü\n-`, "-"} {
+		w.send(`{"t":"text","text":"` + letter + `"}`)
+	}
+	w.send(`{"t":"key","key":"tab"}`)
+	w.has("letters: ", "screen: press 40 0", "screen: press 43 0")
+	in := ""
+	for _, call := range w.calls() {
+		if letters, ok := strings.CutPrefix(call, "letters: "); ok {
+			in += letters
+		}
+		in += map[string]string{"screen: press 4 0": "a", "screen: press 5 0": "b", "screen: press 40 0": "<enter>", "screen: press 45 0": "<dash>", "screen: press 43 0": "<tab>"}[call]
+	}
+	// Two dashes as keys would become one long one.
+	if in != "aßbü<enter>--<tab>" && in != "aßbü<enter><dash>-<tab>" {
+		t.Errorf("it went in as %q", in)
+	}
+	if slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "pbcopy") }) {
+		t.Error("something was pasted")
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// Without the program inside the phone the texts are pasted, also when it ends in the middle.
+func TestWithoutLetters(t *testing.T) {
+	for _, how := range []string{"no", "one"} {
+		t.Run(how, func(t *testing.T) {
+			t.Setenv("STAND_IN_LETTERS", how)
+			w := newWorld(t)
+			w.connected()
+			w.until("a picture", isKeyFrame)
+			w.send(`{"t":"text","text":"für"}`, `{"t":"key","key":"tab"}`, `{"t":"text","text":"é"}`, `{"t":"key","key":"tab"}`)
+			w.has("xcrun simctl pbcopy SEVENTEEN", "clipboard für", "screen: press 25 8", "screen: press 43 0", "clipboard é", "screen: press 25 8", "screen: press 43 0")
+			if strings.Contains(strings.Join(w.calls(), "\n"), "letters: é") {
+				t.Error("a program that has failed was asked again")
+			}
+			if err := w.end(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 func TestAppStops(t *testing.T) {
 	w := newWorld(t)
 	w.connected()
@@ -331,7 +385,7 @@ func TestScreenStartsAgain(t *testing.T) {
 	process := w.demo.screen.cmd.Process
 	w.demo.mu.Unlock()
 	must(t, process.Kill())
-	w.has("screen SEVENTEEN", "screen: turn landscape", "screen SEVENTEEN", "screen: turn landscape", "screen: show")
+	w.has("screen SEVENTEEN", "screen: turn landscape", "screen SEVENTEEN", "screen: connect", "screen: turn landscape", "screen: show")
 	w.until("hello of the new one", isHello(1744, "avc1.640028"))
 	if g := w.next(); !isKeyFrame(g) {
 		t.Errorf("no key frame after it: %v", g.message)
@@ -365,13 +419,13 @@ func TestCompilerFindsAMistake(t *testing.T) {
 	t.Setenv("STAND_IN_COMPILER", said)
 	w := newWorld(t)
 	err := w.wait()
-	if err == nil || slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "bootstatus") }) {
+	if err == nil || slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "simctl boot") }) {
 		t.Fatalf("the phone was started, or there is no error: %v", err)
 	}
 	if want := "demo/screen.swift:330:74: error: the first mistake (errors: 2)"; !strings.HasSuffix(err.Error(), want) {
 		t.Errorf("%v", err)
 	}
-	if raw, err := os.ReadFile(w.demo.report); err != nil || strings.TrimSpace(string(raw)) != strings.TrimSpace(said) {
+	if raw, err := os.ReadFile(filepath.Join(w.demo.reports, "compile.txt")); err != nil || strings.TrimSpace(string(raw)) != strings.TrimSpace(said) {
 		t.Errorf("the report has %d of %d bytes: %v", len(raw), len(said), err)
 	}
 }
@@ -439,7 +493,7 @@ func TestWrongApp(t *testing.T) {
 			if err := w.wait(); !errors.Is(err, want) {
 				t.Errorf("%v", err)
 			}
-			if slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "bootstatus") }) {
+			if slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "simctl boot") }) {
 				t.Error("the phone was started")
 			}
 			if raw, _ := os.ReadFile(outside); !bytes.Equal(raw, tiny(0x0100000c)) {

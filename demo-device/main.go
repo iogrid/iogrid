@@ -82,7 +82,7 @@ func fromEnvironment() (settings, int, error) {
 	if err != nil {
 		return s, 0, err
 	}
-	s.source = filepath.Join(filepath.Dir(program), "screen.swift")
-	s.report = filepath.Join("build", "compile.txt") // where an order looks for its results
+	s.sources = filepath.Dir(program)
+	s.reports = "build" // where an order looks for its results
 	return s, seconds, nil
 }

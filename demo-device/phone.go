@@ -128,8 +128,8 @@ func choose(list string) (simulated, error) {
 	return best, nil
 }
 
-// start chooses the phone and starts it. bootstatus ends when iOS is ready for apps.
-func (p *phone) start(ctx context.Context) error {
+// begin chooses the phone and switches it on.
+func (p *phone) begin(ctx context.Context) error {
 	list, err := simctl(ctx, 5*time.Minute, "list", "devices", "available", "--json")
 	if err != nil {
 		return err
@@ -139,12 +139,19 @@ func (p *phone) start(ctx context.Context) error {
 		return err
 	}
 	p.udid, p.name = chosen.UDID, chosen.Name
-	if chosen.State == "Shutdown" {
-		if err := quieten(services(p.udid)); err != nil {
-			log.Printf("the phone looks through its photos: %v", err)
-		}
+	if chosen.State != "Shutdown" {
+		return nil
 	}
-	_, err = simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b")
+	if err := quieten(services(p.udid)); err != nil {
+		log.Printf("the phone looks through its photos: %v", err)
+	}
+	_, err = simctl(ctx, 5*time.Minute, "boot", p.udid)
+	return err
+}
+
+// ready waits until iOS is ready for apps.
+func (p *phone) ready(ctx context.Context) error {
+	_, err := simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b")
 	return err
 }
 
