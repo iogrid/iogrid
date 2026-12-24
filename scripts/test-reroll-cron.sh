@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# test-reroll-cron.sh — proves when the image roll rolls, when it does not, and
+# that its heartbeat is green only after a run that succeeded. Runs the real
+# scripts with stand-ins for curl and kubectl: no cluster, no network.
+#
+# Run: scripts/test-reroll-cron.sh   (exit 0 = all pass)
+set -uo pipefail
+
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK="$(mktemp -d)" || exit 1
+: "${WORK:?}"
+trap 'rm -rf "${WORK:?}"' EXIT
+export HOME="$WORK" KUBECONFIG=/dev/null GIT_CONFIG_GLOBAL="$WORK/gitconfig"
+git config --file "$GIT_CONFIG_GLOBAL" user.name t
+git config --file "$GIT_CONFIG_GLOBAL" user.email t@example.org
+git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch main
+
+mkdir "$WORK/bin"
+cat >"$WORK/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+printf %s "${EDGE:-200}"
+STUB
+cat >"$WORK/bin/kubectl" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+*"get deploy -o name") [ "${READ:-ok}" = ok ] ;;
+*"get deploy"*image*) [ "${READ:-ok}" = ok ] && [[ "$*" == *" gateway-bff "* ]] && echo "harbor.openova.io/iogrid/gateway-bff@sha256:${LIVE:-bbbb}" ;;
+*"get deploy"*name*) echo c ;;
+*"set image"*) [ "${WRITE:-ok}" = ok ] && echo "SET IMAGE" ;;
+*"rollout status"*) [ "${READY:-ok}" = ok ] ;;
+*) exit 9 ;;
+esac
+STUB
+chmod +x "$WORK/bin/curl" "$WORK/bin/kubectl"
+PATH="$WORK/bin:$PATH"
+[[ "$(command -v kubectl)" == "$WORK/bin/kubectl" ]] || exit 1
+
+git init -q "$WORK/src"
+mkdir "$WORK/src/scripts"
+cp "$SCRIPTS/reroll-iogrid-deployments.sh" "$WORK/src/scripts/"
+git -C "$WORK/src" add scripts
+git -C "$WORK/src" commit -q -m "infra(gateway-bff): deploy harbor.openova.io/iogrid/gateway-bff@sha256:bbbb after CI x"
+
+LOG="$WORK/log"
+fail=0
+expect() { # <rolls|keeps> <green|red> <name> [NAME=value ...]
+  local rolls=keeps light=red want="$1 $2" name="$3"
+  shift 3
+  env IOGRID_REROLL_CLONE="$WORK/clone" IOGRID_REROLL_REMOTE="$WORK/src" IOGRID_REROLL_LOCK="$WORK/lock" "$@" \
+    bash "$SCRIPTS/iogrid-image-reroll-cron.sh" >"$LOG" 2>&1
+  if grep -q "^SET IMAGE" "$LOG"; then rolls=rolls; fi
+  if bash "$SCRIPTS/deploy-cron-heartbeat.sh" "$LOG" | grep -q "^✓"; then light=green; fi
+  if [[ "$rolls $light" == "$want" ]]; then
+    echo "PASS  $name"
+  else
+    echo "FAIL  $name: expected $want, got $rolls $light"
+    sed 's/^/        /' "$LOG"
+    fail=1
+  fi
+}
+
+expect keeps green "everything is current"
+expect rolls green "a new image waits" LIVE=aaaa
+expect rolls green "a service behind the edge is off, a new image waits" LIVE=aaaa EDGE=503
+expect keeps red "nothing answers at the edge" LIVE=aaaa EDGE=000
+expect keeps red "the cluster cannot be read" LIVE=aaaa READ=no
+expect keeps red "the cluster cannot be written" LIVE=aaaa WRITE=no
+expect rolls red "the new pods never get ready" LIVE=aaaa READY=no
+expect keeps red "the pods of an earlier run never got ready" READY=no
+exec 8>"$WORK/lock"
+flock 8
+expect keeps red "an earlier run hangs" LIVE=aaaa
+exec 8>&-
+mv "$WORK/src" "$WORK/gone"
+expect keeps red "the list of images cannot be fetched"
+rm -rf "${WORK:?}/clone"
+expect keeps red "the first clone fails"
+
+light() { # <green|red> <name> <text of the log>
+  local got=red
+  printf '%s' "$3" >"$LOG"
+  if bash "$SCRIPTS/deploy-cron-heartbeat.sh" "$LOG" | grep -q "^✓"; then got=green; fi
+  if [[ "$got" == "$1" ]]; then echo "PASS  $2"; else echo "FAIL  $2: expected $1, got $got"; fail=1; fi
+}
+ago() { date -u -d "$1 minutes ago" +%Y-%m-%dT%H:%M:%SZ; }
+light red "an empty log" ""
+light green "one slow answer after a good run" "$(ago 20) [reroll-cron] reroll exit=0; edge after=200
+$(ago 5) [reroll-cron] SKIP: edge https://x does not answer
+"
+light red "the last good run is too old" "$(ago 90) [reroll-cron] reroll exit=0; edge after=200
+$(ago 5) [reroll-cron] another reroll run holds the lock — skipping this tick
+"
+rm "$LOG"
+if bash "$SCRIPTS/deploy-cron-heartbeat.sh" "$LOG" | grep -q "NEVER INSTALLED"; then
+  echo "PASS  no log"
+else
+  echo "FAIL  no log"
+  fail=1
+fi
+
+exit "$fail"

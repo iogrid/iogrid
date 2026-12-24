@@ -81,7 +81,12 @@ declare -A IMAGE_SOURCE=(
   [settlement-worker]=billing-svc
 )
 
+# "Not found" below means that a service is not installed. A cluster that cannot
+# be read looks the same, and would end as "nothing to do".
+kubectl -n "$NS" get deploy -o name >/dev/null || { echo "FATAL: cannot read the deployments of ns/${NS}" >&2; exit 1; }
+
 changed=0
+present=()
 for svc in "${SERVICES[@]}"; do
   # The service whose marker/harbor-path supplies this deployment's image —
   # itself, unless aliased above (settlement-worker -> billing-svc).
@@ -111,6 +116,7 @@ for svc in "${SERVICES[@]}"; do
     continue
   fi
 
+  present+=("$svc")
   if [[ "$live_img" == "$gitops_img" ]]; then
     echo "ok    ${svc}: already at gitops digest"
     continue
@@ -132,13 +138,19 @@ if [[ "${DRY_RUN:-0}" == "1" ]]; then
 fi
 
 if [[ "$changed" -eq 0 ]]; then
-  echo "All iogrid deployments already at gitops digests — nothing to do."
-  exit 0
+  echo "All iogrid deployments already at gitops digests — nothing to roll."
+else
+  echo "Rolled ${changed} deployment(s). Waiting for rollouts…"
 fi
 
-echo "Rolled ${changed} deployment(s). Waiting for rollouts…"
-for svc in "${SERVICES[@]}"; do
-  kubectl -n "$NS" rollout status "deploy/${svc}" --timeout=180s 2>/dev/null || \
+# Also what an earlier run rolled: a Deployment names the new image from the
+# first moment, whether its pods ever get ready or not.
+unfinished=0
+for svc in "${present[@]}"; do
+  kubectl -n "$NS" rollout status "deploy/${svc}" --timeout=180s 2>/dev/null || {
     echo "warn  ${svc}: rollout did not complete in 180s — check probes/logs"
+    unfinished=1
+  }
 done
 echo "Done. Verify: kubectl -n ${NS} get deploy"
+exit "$unfinished"

@@ -17,37 +17,35 @@
 # main and is what the founder reads. A separate watchdog cron means a dead
 # deploy cron is reported by a process that is NOT itself dead.
 #
-# CONTRACT: prints exactly ONE markdown line to stdout. The reroll cron appends
-# to its log every tick (even on a no-op), so the log's MTIME is a true
-# heartbeat of "the cron fired".
-#   * log missing               → 🔴 NEVER INSTALLED  (the exact #799 failure)
-#   * log mtime older than STALE → 🔴 STALLED          (cron stopped firing)
-#   * last line is "SKIP: edge"  → 🔴 ROLLS NOTHING    (it runs, but refuses to roll)
-#   * fresh                      → ✓ healthy
+# CONTRACT: prints exactly ONE markdown line to stdout. Green needs a run that
+# SUCCEEDED: a line "<time> [reroll-cron] reroll exit=0" younger than STALE. That
+# the job fired is not enough: it also writes to its log when it skips, hangs
+# behind an older run, or fails.
+#   * log missing            → 🔴 NEVER INSTALLED  (the exact #799 failure)
+#   * no such line, or older → 🔴 NOT DEPLOYING    (with the last line of the log)
+#   * younger                → ✓ healthy
 #
 # Usage:
 #   bash scripts/deploy-cron-heartbeat.sh [LOG_PATH] [STALE_SECONDS]
-# Defaults: LOG_PATH=/tmp/iogrid-image-reroll.log  STALE_SECONDS=1500 (25 min;
-# the cron runs every 15 min, so >25 min unambiguously means it stopped).
+# Defaults: LOG_PATH=/tmp/iogrid-image-reroll.log  STALE_SECONDS=4500 (75 min:
+# the job runs every 15 min, and one full roll can take 42).
 set -uo pipefail
 
 LOG="${1:-${IOGRID_REROLL_LOG:-/tmp/iogrid-image-reroll.log}}"
-STALE="${2:-${IOGRID_REROLL_STALE_SECONDS:-1500}}"
+STALE="${2:-${IOGRID_REROLL_STALE_SECONDS:-4500}}"
 
 if [[ ! -e "$LOG" ]]; then
   printf '🔴 **DEPLOY CRON NEVER INSTALLED** — image-reroll log `%s` is missing; merged PRs are NOT reaching prod (this is the exact #799 freeze). Fix: `crontab -l` must contain the `iogrid-image-reroll-cron.sh` line (`5,20,35,50 * * * *`).\n' "$LOG"
   exit 0
 fi
 
-now=$(date +%s)
-mtime=$(stat -c %Y "$LOG" 2>/dev/null || stat -f %m "$LOG" 2>/dev/null || echo 0)
-age=$(( now - mtime ))
-age_min=$(( age / 60 ))
+last="$(grep -aoE '^[0-9TZ:-]+ \[reroll-cron\] reroll exit=0;' "$LOG" | tail -n 1 | cut -d' ' -f1)"
+good=0
+[[ -z "$last" ]] || good="$(date -u -d "$last" +%s 2>/dev/null || date -u -j -f %Y-%m-%dT%H:%M:%SZ "$last" +%s 2>/dev/null || echo 0)"
+age=$(( $(date +%s) - good ))
 
 if (( age > STALE )); then
-  printf '🔴 **DEPLOY CRON STALLED** — image-reroll last ran %dm ago (> %dm threshold); merged PRs are NOT reaching prod. Fix: verify `crontab -l` has the `iogrid-image-reroll-cron.sh` line and check `/tmp/iogrid-image-reroll.log`.\n' "$age_min" "$(( STALE / 60 ))"
-elif tail -n 1 "$LOG" | grep -q 'SKIP: edge'; then
-  printf '🔴 **DEPLOY CRON ROLLS NOTHING** — the image-reroll runs, but its last run stopped at the check of the edge; merged PRs are NOT reaching prod. See the last line of `%s`.\n' "$LOG"
+  printf '🔴 **DEPLOY CRON NOT DEPLOYING** — last successful image-reroll: %s; merged PRs are NOT reaching prod. The log `%s` ends with: `%s`\n' "${last:-none in the log}" "$LOG" "$(tail -n 1 "$LOG" | tr -d '`' | cut -c1-200)"
 else
-  printf '✓ deploy-cron healthy (image-reroll last ran %dm ago)\n' "$age_min"
+  printf '✓ deploy-cron healthy (last successful image-reroll %dm ago)\n' "$(( age / 60 ))"
 fi
