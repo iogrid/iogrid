@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -181,7 +182,7 @@ echo not returned > build/other.txt`)
 		result := filepath.Join(p.dir, "iogrid-results", "App.ipa")
 		digest := sum(t, result)
 		// What the Mac says itself does not count.
-		lines := slices.DeleteFunc(strings.SplitAfter(p.log.String(), "\n"), func(l string) bool { return strings.HasPrefix(l, "[iogrid] ") })
+		lines := slices.DeleteFunc(strings.SplitAfter(p.log.String(), "\n"), func(l string) bool { return itsLines.MatchString(l) })
 		// A line is there twice if a service was killed between storing it and saying so.
 		lines = slices.Compact(lines)
 		want := "password: ***\nbegun\nunmasked: ***\nline 1\nline 2\nline 3\n" + digest + "  build/ipa/App.ipa\n"
@@ -450,6 +451,8 @@ func failedCommand(t *testing.T, w *world) {
 		t.Fatalf("an .ipa that is no archive: %s", &bad.say)
 	}
 }
+
+var itsLines = regexp.MustCompile(`^\d\d:\d\d:\d\d \[iogrid\] `)
 
 // The machine of a customer is switched off while their build runs, so nobody cancels it.
 // ioGrid does, and the Mac takes the next build. One that is ordered with --detach needs

@@ -323,9 +323,13 @@ func (c *buildClient) follow(ctx context.Context, id string, out io.Writer) erro
 				return nil
 			}
 			var line struct {
-				Text string `json:"text"`
+				Text string    `json:"text"`
+				At   time.Time `json:"at"`
 			}
 			if data != "" && json.Unmarshal([]byte(data), &line) == nil {
+				if strings.HasPrefix(line.Text, "[iogrid] ") && !line.At.IsZero() { // the Mac says what it does
+					line.Text = line.At.Local().Format(time.TimeOnly) + " " + line.Text
+				}
 				if _, err := fmt.Fprintln(out, line.Text); err != nil {
 					return err
 				}

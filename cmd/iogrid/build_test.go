@@ -460,7 +460,10 @@ type service struct {
 	ended   chan struct{}
 }
 
-const wantLog = "one\ntwo \"***\"\nthree\n"
+var (
+	lineAt  = time.Date(2026, 6, 24, 14, 5, 9, 0, time.UTC)
+	wantLog = "one\ntwo \"***\"\n" + lineAt.Local().Format("15:04:05") + " [iogrid] three\n"
+)
 
 var app = bytes.Repeat([]byte("the app "), 100_000)
 
@@ -525,7 +528,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		close(s.ended)
 	case "GET /v1/builds/b1/logs":
 		line := func(id int, text string) {
-			raw, _ := json.Marshal(map[string]any{"seq": id, "stream": "stdout", "text": text})
+			raw, _ := json.Marshal(map[string]any{"seq": id, "stream": "stdout", "text": text, "at": lineAt})
 			fmt.Fprintf(w, "id: %d\nevent: log\ndata: %s\n\n", id, raw)
 		}
 		if s.hang {
@@ -546,7 +549,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		line(2, `two "***"`)
 		fmt.Fprint(w, ": keepalive\n\n")
-		line(3, "three")
+		line(3, "[iogrid] three")
 		fmt.Fprint(w, "event: end\ndata: {}\n\n")
 	case "GET /v1/builds/b1/artifacts/App.ipa":
 		if first {
