@@ -57,8 +57,7 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        # As the image does it: the lock file of this folder, not the one of the workspace.
-        run: pnpm install --frozen-lockfile --ignore-workspace
+        run: pnpm install --frozen-lockfile
 
       - name: Typecheck
         run: pnpm typecheck

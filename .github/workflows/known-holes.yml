@@ -46,7 +46,7 @@ jobs:
           node-version: 22
       - name: Install what the image contains
         working-directory: ${{ matrix.app }}
-        run: pnpm install --prod --frozen-lockfile --ignore-workspace --ignore-scripts
+        run: pnpm install --prod --frozen-lockfile --ignore-scripts
       - name: Ask the advisory database
         env:
           GITHUB_TOKEN: ${{ github.token }}

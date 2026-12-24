@@ -28,7 +28,7 @@ function stop(why) {
   process.exit(2);
 }
 
-const list = spawnSync("pnpm", ["licenses", "list", "--prod", "--json", "--ignore-workspace"], {
+const list = spawnSync("pnpm", ["licenses", "list", "--prod", "--json"], {
   cwd: dir,
   encoding: "utf8",
   maxBuffer: 64 * 1024 * 1024,

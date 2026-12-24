@@ -36,13 +36,11 @@ jobs:
         with:
           node-version: "22"
           cache: "pnpm"
-          # pnpm-lock.yaml lives at the workspace root, not under docs-site/
-          cache-dependency-path: pnpm-lock.yaml
+          cache-dependency-path: docs-site/pnpm-lock.yaml
 
       - name: Install dependencies
-        # Install from the workspace root so pnpm picks up the shared lockfile,
-        # then run `--filter docs-site` for any subsequent step (handled below).
-        run: pnpm install --frozen-lockfile || pnpm install
+        working-directory: docs-site
+        run: pnpm install --frozen-lockfile
 
       - name: Fetch OpenAPI spec (stub if absent)
         working-directory: docs-site
@@ -55,14 +53,16 @@ jobs:
       - name: Typecheck (astro check)
         env:
           NODE_OPTIONS: "--max-old-space-size=4096"
-        run: pnpm --filter @iogrid/docs-site typecheck
+        working-directory: docs-site
+        run: pnpm typecheck
         continue-on-error: true  # astro check is strict; we treat its output as advisory pre-stable
 
       - name: Build (static export)
         env:
           ASTRO_TELEMETRY_DISABLED: "1"
           SITE_URL: "https://docs.iogrid.org"
-        run: pnpm --filter @iogrid/docs-site build
+        working-directory: docs-site
+        run: pnpm build
 
       - name: Verify export artifact
         working-directory: docs-site
@@ -77,7 +77,8 @@ jobs:
           find dist -name "index.html" | wc -l
 
       - name: Link check (internal)
-        run: pnpm --filter @iogrid/docs-site link-check
+        working-directory: docs-site
+        run: pnpm link-check
 
       - name: Upload export artifact
         uses: actions/upload-artifact@v4

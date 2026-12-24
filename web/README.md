@@ -71,6 +71,7 @@ Seven locales: `en`, `es`, `pt`, `de`, `fr`, `it`, `tr`. See
 ## Local development
 
 ```bash
+cd web
 pnpm install
 pnpm dev
 ```
@@ -115,5 +116,4 @@ docker run --rm -p 3000:3000 iogrid/web:dev
 ## CI
 
 `.github/workflows/web-ci.yml` runs typecheck, lint, build, unit tests, and a
-docker build on every push touching `web/`. The first run generates
-`pnpm-lock.yaml`, which is committed back via a follow-up PR.
+docker build on every push touching `web/`.
