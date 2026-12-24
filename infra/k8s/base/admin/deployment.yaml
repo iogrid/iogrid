@@ -9,6 +9,8 @@ metadata:
     app.kubernetes.io/component: admin-frontend
 spec:
   replicas: 1
+  # A new pod counts only when its network rules have had the time to open.
+  minReadySeconds: 10
   revisionHistoryLimit: 3
   strategy:
     type: RollingUpdate
@@ -29,6 +31,8 @@ spec:
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
+      # 10 s of the hook below, up to 25 s for the calls that are under way.
+      terminationGracePeriodSeconds: 45
       serviceAccountName: admin
       automountServiceAccountToken: false
       securityContext:
@@ -158,6 +162,11 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 3
             failureThreshold: 3
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           readinessProbe:
             httpGet:
               path: /readyz
