@@ -13,6 +13,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail=0
 
+check="$SCRIPTS/check-workload-identity.py"
 expect() { # <pass|fail> <name> <text the output must contain> <manifests>...
   local out rc=pass want="$1" name="$2" text="$3" files=()
   shift 3
@@ -20,7 +21,7 @@ expect() { # <pass|fail> <name> <text the output must contain> <manifests>...
     files+=("$(mktemp "$WORK/XXXX")")
     printf '%s\n' "$manifests" >"${files[-1]}"
   done
-  out="$(python3 "$SCRIPTS/check-workload-identity.py" "${files[@]}" 2>&1)" || rc=fail
+  out="$(python3 "$check" "${files[@]}" 2>&1)" || rc=fail
   if [[ "$rc" == "$want" && "$out" == *"$text"* ]]; then
     echo "PASS  $name"
   else
@@ -68,8 +69,16 @@ expect fail "an hour" "Deployment workloads-svc: the token for build-gateway is 
   "$(change Deployment workloads-svc 'v[0]["serviceAccountToken"]["expirationSeconds"] = 3600')"
 expect fail "the hour that nobody wrote" "is good for more than 600 seconds" \
   "$(change Deployment workloads-svc 'v[0]["serviceAccountToken"].pop("expirationSeconds")')"
-expect fail "no mount" "Deployment gateway-bff: no container has the volume with the token for billing-svc" \
+expect fail "no mount" "Deployment gateway-bff: its program, the first container, has no volume with the token for billing-svc" \
   "$(change Deployment gateway-bff 'c["volumeMounts"].pop()')"
+expect fail "a mount in another container only" "Deployment gateway-bff: its program, the first container, has no volume" \
+  "$(change Deployment gateway-bff 'p["containers"].append({"name": "other", "volumeMounts": [c["volumeMounts"].pop()]})')"
+expect fail "a program that looks elsewhere" "Deployment admin looks for its tokens in /run/tokens, not in /var/run/secrets/iogrid-workload" \
+  "$(change Deployment admin 'c.setdefault("env", []).append({"name": "IOGRID_WORKLOAD_DIR", "value": "/run/tokens"})')"
+expect fail "a program that looks where a ConfigMap says" "Deployment admin looks for its tokens in what something else holds" \
+  "$(change Deployment admin 'c.setdefault("env", []).append({"name": "IOGRID_WORKLOAD_DIR", "valueFrom": {"configMapKeyRef": {"name": "x", "key": "y"}}})')"
+expect fail "a ConfigMap that says it for all" "ConfigMap x sets IOGRID_WORKLOAD_DIR" \
+  "$good"$'\n---\n{kind: ConfigMap, metadata: {name: x, namespace: iogrid}, data: {IOGRID_WORKLOAD_DIR: /run/tokens}}'
 expect fail "another folder" "Deployment admin: the token for gateway-bff is in /run/tokens, not in /var/run/secrets/iogrid-workload" \
   "$(change Deployment admin 'c["volumeMounts"][-1]["mountPath"] = "/run/tokens"')"
 expect fail "a subPath" "is a subPath, which is never replaced" \
@@ -87,8 +96,12 @@ expect fail "the account of the whole namespace" "Deployment web runs under the 
   "$(change Deployment web 'p.pop("serviceAccountName")')"
 expect fail "an account that does not exist" "there is no service account $job" \
   "$(change ServiceAccount "$job" 'o["metadata"]["name"] = "x"')"
+expect fail "an account in another namespace" "there is no service account web in its namespace iogrid" \
+  "$(change ServiceAccount web 'o["metadata"]["namespace"] = "shop"')"
+expect fail "a caller and its account in another namespace" "Deployment web is in the namespace shop, but Deployment gateway-bff, which it calls, in iogrid" \
+  "$(change Deployment web 'o["metadata"]["namespace"] = "shop"; docs.append({"kind": "ServiceAccount", "metadata": {"name": "web", "namespace": "shop"}})')"
 
-shop='p["serviceAccountName"] = "shop-web"; docs.append({"kind": "ServiceAccount", "metadata": {"name": "shop-web"}})'
+shop='p["serviceAccountName"] = "shop-web"; docs.append({"kind": "ServiceAccount", "metadata": {"name": "shop-web", "namespace": "iogrid"}})'
 says='for d in docs:
   if d["kind"] == "Deployment" and d["metadata"]["name"] in ("gateway-bff", "identity-svc"):
     d["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "IOGRID_WORKLOAD_ACCOUNTS", "value": "web=shop-web"})'
@@ -96,11 +109,40 @@ expect fail "an account that the receiver does not know" "Deployment gateway-bff
   "$(change Deployment web "$shop")"
 expect pass "an account that the receivers are told" ", 0 wrong" "$(change Deployment web "$shop
 $says")"
+for setting in "web=shop gateway-bff=shop" "gateway-bff=web"; do
+  expect fail "a receiver that is told one account for two callers: $setting" "Deployment identity-svc knows gateway-bff and web by one service account" \
+    "$(change Deployment identity-svc "c['env'].append({'name': 'IOGRID_WORKLOAD_ACCOUNTS', 'value': '$setting'})")"
+done
 expect fail "a receiver without its own token" "Deployment billing-svc has no token of its own, so it cannot read the keys of the cluster" \
   "$(change Deployment billing-svc 'p["automountServiceAccountToken"] = False')"
 expect fail "nor from its account" "Deployment billing-svc has no token of its own" \
   "$(change Deployment billing-svc 'p.pop("automountServiceAccountToken"); [d.update(automountServiceAccountToken=False) for d in docs if d["kind"] == "ServiceAccount"]')"
 expect fail "a caller that is in no file" "web is in no file" "$(change Deployment web 'docs.remove(o); o["x"] = 1')"
 expect fail "no file at all" "usage:"
+
+# The programs: a copy of the files that the check reads, with one line changed.
+program() { # <file> <sed command>
+  local file
+  rm -rf "$WORK/tree"
+  for file in scripts/check-workload-identity.py scripts/check-network-policies.py scripts/check-public-routes.py infra/k8s/connections.yaml \
+    coordinator/shared/workload/workload.go web/src/lib/workload.ts admin/src/lib/workload.ts; do
+    mkdir -p "$WORK/tree/$(dirname "$file")"
+    cp "$SCRIPTS/../$file" "$WORK/tree/$file"
+  done
+  sed -i -E "$2" "$WORK/tree/$1"
+  ! cmp -s "$WORK/tree/$1" "$SCRIPTS/../$1" || { echo "'$2' changes nothing in $1" >&2; exit 1; }
+  check="$WORK/tree/scripts/check-workload-identity.py"
+}
+go=coordinator/shared/workload/workload.go
+program "$go" '1s|^|// |'
+expect pass "a copy of the programs" ", 0 wrong" "$good"
+program "$go" 's|X-Iogrid-Workload|X-Iogrid-Caller|'
+expect fail "another header at the receivers" "web/src/lib/workload.ts does not send X-Iogrid-Caller" "$good"
+program admin/src/lib/workload.ts 's|"x-iogrid-workload": token|"x-iogrid-caller": token|'
+expect fail "another header from admin" "admin/src/lib/workload.ts does not send X-Iogrid-Workload" "$good"
+program web/src/lib/workload.ts 's|/iogrid-workload"|/other"|'
+expect fail "another folder in web" "web/src/lib/workload.ts does not read /var/run/secrets/iogrid-workload" "$good"
+program "$go" '/^var callers/s|, Web||'
+expect fail "a caller that the receivers do not know" "are not those with" "$good"
 
 exit "$fail"
