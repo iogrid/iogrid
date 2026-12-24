@@ -219,16 +219,34 @@ tr -d '\n' < ~/adhoc/adhoc-plan.json | gh secret set ADHOC_PLAN --repo OWNER/REP
 
 The plan goes there as one line, because GitHub hides a secret in a log only as a whole.
 
-Without the plan, or with a certificate that `openssl` does not take, the job stops before it asks Apple.
+Without the plan, with a certificate that `openssl` does not take, or with one that has ended or has a
+weak key, the job stops before it asks Apple.
 
-**Then three runs, and each one only after somebody has read what the last one saw.** The first needs
-no plan yet. All that its log says is `listed: exit 0`.
+**Then four runs, and each one only after somebody has read what the last one saw.** The first needs
+no plan yet. All that its log says is `listed: exit 0`. If the receiver cannot open its artifact, go
+no further.
 
 ```bash
-gh workflow run adhoc-profiles --repo OWNER/REPOSITORY -f iphones=true  # the names, for the plan
-gh workflow run adhoc-profiles --repo OWNER/REPOSITORY                  # looks
-gh workflow run adhoc-profiles --repo OWNER/REPOSITORY -f make=true     # makes what is missing
+gh workflow run adhoc-profiles --repo OWNER/REPOSITORY -f iphones=true  # 1. the names, for the plans
+gh workflow run adhoc-profiles --repo OWNER/REPOSITORY                  # 2. looks, with the plan for a look
+gh workflow run adhoc-profiles --repo OWNER/REPOSITORY                  # 3. looks, with the real plan
+gh workflow run adhoc-profiles --repo OWNER/REPOSITORY -f make=true     # 4. makes what is missing
 ```
+
+**Run 2 is for the time before the first `make`, and again if Apple has changed something.** When all
+identifiers of a plan are new, a look at them ends with 0 and has never read one with capabilities. If
+Apple's answer about those has another form than we read in its documentation, only `make` would
+find out, and leave an identifier half finished. So look first with a plan of its own that names an
+identifier of your team which is there already and has capabilities. Never start that plan with
+`make`. Read `errors.txt`:
+
+| It says | |
+|---|---|
+| `does not show all of its capabilities`, `comes without its` ... or `shows only` ... `of its` ... `entries` | **no `make`.** The program has to be changed first |
+| nothing, exit code 0 | the program reads it as it is. Go on |
+| `is there with other capabilities than in the plan` | it can read them. Correct the plan for the look by what stands behind "Missing" and "More", and look again until it ends with 0: only then it reads the profiles, too. If "More" names one that nobody has chosen, see `byApple` in the table [below](#look-at-this-in-the-first-dry-run) before any `make` |
+
+Then put the real plan into `ADHOC_PLAN` again.
 
 There is an artifact after every run, also after one that failed, was cancelled or took too long. It
 is there for three days. The receiver opens it:
@@ -323,6 +341,8 @@ wrong. "Dry run" is the call without `--make`; what only an order can show is in
 | It ends with 0 and says "yes" for the certificate and the iPhones | the addresses, the fields, the paging and the key are as we read them |
 | `Apple answers 400` | Apple does not take a question as we ask it, most likely `limit[bundleIdCapabilities]`. Nothing can be made. The program has to be changed |
 | `Apple takes a token that can only read: no` | Apple reads the scope of a token in another way than we. The program goes on with a token without one, and still sends no order without `--make`. No reason to stop |
+| `Apple shows only ... of its ... entries` | a list is shorter than Apple's own number for it, also after a minute. Nothing can be made: a list that is cut could hide that two iPhones have one name. If it stays so, the number means something else than we think, and the program has to be changed |
+| `Apple does not say how many entries` ... in `apple-says.txt` | then the program cannot see whether a list is cut. Compare the names of the iPhones with Apple's website (Devices) before `--make` |
 | `your own team has ... already` | an identifier in other capital letters is there. Whether Apple takes both is not known. Use the one that is there |
 | an identifier is there `with other capabilities`, and "More" names some that nobody has chosen | Apple switches on more by itself than In-App Purchase and Game Center, the two that the program knows. Then every new identifier would stop with "which nobody has ordered". Add it to `byApple` in `plan.go` |
 | `a profile that fits is there: yes` for an app with capabilities | the program can read the rights in a real profile |

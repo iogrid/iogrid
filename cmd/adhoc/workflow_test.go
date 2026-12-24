@@ -8,11 +8,18 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,6 +43,9 @@ func TestMain(m *testing.M) {
 	address := os.Getenv(standInAddress)
 	if address == "" {
 		os.Exit(m.Run())
+	}
+	if os.Getenv("ADHOC_PLAN")+os.Getenv("ADHOC_RECIPIENT") != "" {
+		os.Exit(99) // the program gets a file, and needs neither
 	}
 	way := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	ctx, stop := untilEnded()
@@ -65,15 +75,33 @@ type jobRun struct {
 }
 
 // newKey does what the guide says.
-func newKey(t *testing.T) string {
+func newKey(t *testing.T) string { return newKeyOf(t, "rsa:3072") }
+
+func newKeyOf(t *testing.T, kind string) string {
 	t.Helper()
 	dir := t.TempDir()
-	made := exec.Command("openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "30", "-subj", "/CN=adhoc", "-keyout", "key.pem", "-out", "recipient.pem")
+	made := exec.Command("openssl", "req", "-x509", "-newkey", kind, "-nodes", "-days", "30", "-subj", "/CN=adhoc", "-keyout", "key.pem", "-out", "recipient.pem")
 	made.Dir = dir
 	if said, err := made.CombinedOutput(); err != nil {
 		t.Fatalf("this test needs openssl: %v %s", err, said)
 	}
 	return dir
+}
+
+// ended is a certificate with a strong key that was good until yesterday.
+func ended(t *testing.T) string {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := 24 * time.Hour
+	form := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "adhoc"}, NotBefore: time.Now().Add(-30 * day), NotAfter: time.Now().Add(-day)}
+	der, err := x509.CreateCertificate(rand.Reader, form, form, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
 func newJob(t *testing.T, key string, handler http.Handler, change map[string]string) *jobRun {
@@ -149,7 +177,12 @@ func wantLog(t *testing.T, word, log, want string) {
 // opened locks what came out, and opens it as the guide says.
 func (j *jobRun) opened(t *testing.T) map[string]string {
 	t.Helper()
+	j.private(t)
 	j.says(t, "lock", "", 0)
+	j.private(t)
+	if left, _ := filepath.Glob(filepath.Join(j.temp, "*")); len(left) != 3 { // the program, the certificate, and the locked file
+		t.Errorf("this lies open after it is locked: %v", left)
+	}
 	locked := filepath.Join(j.temp, "adhoc-profiles.cms")
 	raw, err := os.ReadFile(locked)
 	if err != nil {
@@ -188,6 +221,23 @@ func (j *jobRun) opened(t *testing.T) map[string]string {
 		}
 	}
 	return found
+}
+
+// private wants everything that the script has written to be for its owner alone.
+func (j *jobRun) private(t *testing.T) {
+	t.Helper()
+	if err := filepath.WalkDir(j.temp, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == j.temp || d.Type() == fs.ModeSymlink {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil && info.Mode().Perm()&0o077 != 0 {
+			t.Errorf("others can read %s: %v", d.Name(), info.Mode())
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func numbers(identifiers, capabilities, profiles string) string {
@@ -274,11 +324,13 @@ func TestTheJobListsTheIPhones(t *testing.T) {
 func TestTheJobStopsBeforeApple(t *testing.T) {
 	key, a := newKey(t), newApple(t)
 	good, err := os.ReadFile(filepath.Join(key, "recipient.pem"))
-	if err != nil {
+	weak, noWeak := os.ReadFile(filepath.Join(newKeyOf(t, "rsa:1024"), "recipient.pem"))
+	signs, noSigns := os.ReadFile(filepath.Join(newKeyOf(t, "ed25519"), "recipient.pem")) // and cannot encrypt
+	if err = errors.Join(err, noWeak, noSigns); err != nil {
 		t.Fatal(err)
 	}
 	const stopped, nothing = "It stopped before the first call to Apple.\n", "Nothing is locked, so there is no artifact.\n"
-	const none = "The variable ADHOC_RECIPIENT is not one certificate that openssl can encrypt for.\n"
+	const none = "The variable ADHOC_RECIPIENT is not one certificate that openssl can encrypt for, still valid, with a strong key.\n"
 	block := func(kind string) string {
 		return "-----BEGIN " + kind + "-----\nTUFSS0VS\n-----END " + kind + "-----\n"
 	}
@@ -287,6 +339,9 @@ func TestTheJobStopsBeforeApple(t *testing.T) {
 		{"ADHOC_RECIPIENT", "MARKER", none},
 		{"ADHOC_RECIPIENT", block("CERTIFICATE"), none},
 		{"ADHOC_RECIPIENT", string(good) + string(good), none},
+		{"ADHOC_RECIPIENT", string(weak), none},
+		{"ADHOC_RECIPIENT", string(signs), none},
+		{"ADHOC_RECIPIENT", ended(t), none},
 		{"ADHOC_RECIPIENT", string(good) + block("PRIVATE KEY"), "The variable ADHOC_RECIPIENT holds a private key, and now this log does, too. Make a new pair.\n"},
 	} {
 		j := newJob(t, key, a, map[string]string{"MAKE": "true", c.name: c.value})

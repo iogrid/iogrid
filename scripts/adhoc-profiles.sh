@@ -23,6 +23,10 @@ exec 2>> "$result/shell.txt"
 # encrypt writes its input to a file that only the recipient can open.
 encrypt() { openssl cms -encrypt -binary -aes-256-cbc -outform DER -out "$1" "$recipient"; }
 
+# strong wants a key of RSA 2048 or as good, and a certificate that has not ended: everybody can
+# keep a copy of the artifact.
+strong() { openssl verify -partial_chain -auth_level 2 -CAfile "$recipient" "$recipient" > /dev/null; }
+
 # take_recipient wants one certificate that openssl can encrypt for.
 take_recipient() {
   case ${ADHOC_RECIPIENT:-} in
@@ -36,8 +40,8 @@ take_recipient() {
       ;;
   esac
   printf '%s\n' "$ADHOC_RECIPIENT" > "$recipient"
-  if [ "$(grep -c -e '-----BEGIN' "$recipient")" != 1 ] || ! echo "a try" | encrypt "$work/try.cms"; then
-    echo "The variable ADHOC_RECIPIENT is not one certificate that openssl can encrypt for."
+  if [ "$(grep -c -e '-----BEGIN' "$recipient")" != 1 ] || ! strong || ! echo "a try" | encrypt "$work/try.cms"; then
+    echo "The variable ADHOC_RECIPIENT is not one certificate that openssl can encrypt for, still valid, with a strong key."
     return 1
   fi
 }
@@ -94,6 +98,7 @@ lock() {
     exit 1
   fi
   mv "$work/new.cms" "$work/adhoc-profiles.cms"
+  rm -rf "$result" "$work/result.tar" "$work/try.cms" # not everybody throws the machine away
 }
 
 case ${1:-} in
