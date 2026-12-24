@@ -4,8 +4,9 @@ go 1.26.12
 
 require (
 	github.com/iogrid/iogrid/coordinator/internal/pb v0.0.0-00010101000000-000000000000
+	github.com/iogrid/iogrid/coordinator/shared v0.0.0-00010101000000-000000000000
 	golang.org/x/net v0.64.0
-	google.golang.org/protobuf v1.35.1
+	google.golang.org/protobuf v1.36.12
 )
 
 require golang.org/x/text v0.44.0 // indirect
@@ -15,3 +16,5 @@ require golang.org/x/text v0.44.0 // indirect
 require connectrpc.com/connect v1.18.1 // indirect
 
 replace github.com/iogrid/iogrid/coordinator/internal/pb => ../../internal/pb
+
+replace github.com/iogrid/iogrid/coordinator/shared => ../../shared

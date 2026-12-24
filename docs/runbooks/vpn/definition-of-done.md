@@ -33,7 +33,7 @@
   - Passes: auth + session creation takes <5s
 
 - [ ] **ICE Candidate Discovery**
-  - Provider reports: host + srflx + prflx candidates
+  - Provider reports: its public address (`srflx`, or `host` when the operator has set it)
   - Customer receives all candidates
   - Customer probes candidates in parallel (timeout 2s per candidate)
   - At least 1 candidate responds (or fallback to DERP)

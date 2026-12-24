@@ -1317,6 +1317,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "x25519-dalek",
 ]
 
@@ -1350,6 +1351,7 @@ dependencies = [
  "parking_lot",
  "prost",
  "prost-types",
+ "rand 0.8.6",
  "rustls",
  "rustls-pemfile",
  "serde",

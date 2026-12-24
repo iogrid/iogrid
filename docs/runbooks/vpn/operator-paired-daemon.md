@@ -25,7 +25,8 @@ machine and of the hoster, and forward it if there is a router.
 
 If the installer finds the wrong ones, give the network interface with
 `IOGRID_WAN_IFACE` and the public address with `IOGRID_PUBLIC_IP`. Without a
-public address of its own, the machine publishes the one that a STUN server sees.
+public address of its own, the machine publishes the one that the coordinator
+sees.
 
 A machine that is a provider already becomes a VPN exit with the same command
 without the code; it stays the same machine for iogrid. What follows below is the
@@ -44,23 +45,22 @@ directory is the same.
 
 ---
 
-## Bastion smoke pair (Linux host on a public IP)
+## Smoke pair (Linux host on a public IP)
 
 Use this when you want a paired provider running on the same Linux box
-you're testing from. The bastion provider isn't "residential" — it's
-a stand-in so the data plane has a real target.
+you're testing from. Such a provider isn't "residential" — it's a stand-in so
+the data plane has a real target.
 
 ```bash
-# 1. Build the daemon (one-shot; release binary cached).
-cd /home/openova/repos/iogrid
-cargo build --release --bin iogridd
+# 1. In the root of this repository: build the daemon.
+(cd daemon && cargo build --release --bin iogridd)
 
-# 2. Run with --public-ip pinned to the bastion's externally-reachable
-#    IPv4. Otherwise the daemon only publishes LAN host candidates
-#    (10.x, 172.17.x) which customers outside the LAN can't route to.
+# 2. Run it. The daemon asks the coordinator which IPv4 address it is seen
+#    under and publishes that with the port of --vpn-listen-addr. Pass
+#    --public-ip only when customers must use another address, for example
+#    that of a UDP load balancer in front.
 #    Pair first: vpn-svc accepts only paired hosts. Do not pass
 #    --provider-id afterwards, it would replace the id from the pairing.
-PUBLIC_IP=$(curl -s4 ifconfig.me)
 sudo setcap cap_net_admin+eip ./daemon/target/release/iogridd
 
 ./daemon/target/release/iogridd --state-dir=/tmp/iogridd-vpn-state \
@@ -71,7 +71,6 @@ nohup ./daemon/target/release/iogridd \
   --vpn-svc=https://api.iogrid.org \
   --vpn-listen-addr=0.0.0.0:51820 \
   --region=us-east-1 \
-  --public-ip="$PUBLIC_IP" \
   > /tmp/iogridd-vpn.log 2>&1 &
 disown
 
@@ -85,13 +84,9 @@ curl -s -H "Authorization: Bearer $SVC_TOKEN" \
   "localhost:8082/v1/vpn/regions/us-east-1/providers?limit=50" | jq '.providers[].candidate_set'
 ```
 
-Expected: at least one `candidate_type=host` entry with the public IPv4
-+ a higher priority than the LAN candidates (the #557 boost).
-
-If srflx discovery succeeds (post-#551 daemon), you'll also see a
-`candidate_type=srflx` entry that maps the bastion's local port to the
-external STUN-mapped address. With both, residential providers behind
-NAT don't need the `--public-ip` override.
+Expected: exactly one entry, with the public IPv4 and the port of
+`--vpn-listen-addr`: `candidate_type=srflx`, or `host` when `--public-ip` is
+set. The addresses of the machine inside its own network are not published.
 
 ---
 
@@ -101,22 +96,65 @@ The owner opens `https://iogrid.org/onboard`, signs in and runs the command show
 program, pairs it and starts the service; the page shows the machine as soon as it is online. The command without the
 token updates the program later.
 
-**NAT traversal (when --public-ip isn't available):**
-1. Daemon STUNs on the same UDP socket `vpn_listen_addr` binds to. The
-   default `stun.iogrid.org` is not exposed and has no DNS record, so it falls
-   back to a public STUN server. Do not pass `--stun-server` with the address
-   of the cluster: an address that resolves but does not answer has no fallback.
-2. The mapped address from the STUN BINDING SUCCESS is published as a
-   `srflx` ICE candidate (priority 4 per the SDK candidateScore).
-3. Customer SDK picks the highest-scoring candidate; for residential
-   behind 1:1 NAT this is the srflx address.
-4. WireGuard handshake initiates from customer → mapped address; NAT
-   keeps the binding alive because the daemon also sent a STUN BINDING
-   REQUEST through it within the last 30s.
+**NAT traversal:**
+1. The daemon asks the coordinator (`GET /api/v1/providers/address`) which
+   IPv4 address its home is seen under. It asks no other party. It asks
+   when a stream to the coordinator opens, when the machine's interfaces or
+   its way to the coordinator change, when two pings on that stream are missing
+   (one comes every 5 seconds), and otherwise every one to two minutes. Until
+   it knows the address, and while the coordinator is silent, it asks at least
+   every 10 seconds. An answer holds for 5 minutes and until the machine's
+   interfaces change.
+2. That address with the port of `vpn_listen_addr` is published as a `srflx`
+   ICE candidate. The router has to forward this UDP port to the machine.
+3. WireGuard handshake initiates from customer → that address.
 
-When STUN fails (asymmetric NAT, no public IPv4, ISP CGNAT without
-hairpin), the daemon should fall back to a DERP relay — that's
-#521 (parked).
+While the address is not known, the daemon refuses all customers' traffic and
+withdraws the proxy and the VPN from the coordinator. A home that lets no UDP
+out can serve the proxy; the VPN needs UDP.
+
+**Many homes under one address:** the coordinator tells no address (503) while
+providers of three or more owners are seen under it, and logs
+`provider.shared_address` in providers-svc. These homes are not on offer. Find
+out which of the two it is:
+- a proxy in front of the edge, for example a CDN: count it in
+  `TRUSTED_PROXY_HOPS` (`infra/k8s/traefik/README.md`). Every home is then told
+  its own address.
+- a carrier's NAT that many homes really share: add the address, or its range in
+  CIDR form, to `CARRIER_NAT_ADDRESSES` in
+  `infra/k8s/base/providers-svc/configmap.yaml` (a list with commas) and restart
+  providers-svc. Its homes can serve the proxy then. Never add the address of a
+  proxy of ours there: homes would take it for their own.
+
+**Ports that customers do not reach:** 21, 69, 137, 161, 554, 1719, 1720, 1723,
+5060, 5061, 6566, 6667 and 10080, over TCP and UDP. Home routers take part in
+the protocols of these ports. The same list is `RefusedPorts` in
+`coordinator/shared/publicnet`.
+
+**Firewall of the machine (Linux):** while the VPN exit runs, the daemon keeps
+its rules in chains named `IOGRID-VPN` in the tables `mangle`, `filter` and
+`nat`, and `IOGRID-VPN-IN` in `nat`; `daemon/crates/routing/src/firewall.rs`
+lists them. They are called before all other rules. Every ten seconds the daemon
+looks whether they are all there and first, and sets them again if not. While
+that fails, the exit is closed and not on offer. Customers' TCP and UDP leaves
+from the ports 61001 to 65535, and only answers come in on those from the WAN
+interface. So:
+
+- `--vpn-listen-addr` needs a port below 61001; with another one the VPN stays off;
+- a service of the machine that has to be reachable over the WAN interface
+  needs a port below 61001 as well;
+- `REDIRECT` and `DNAT` rules of the machine, for example to a DNS server at
+  home, do not apply to customers' connections;
+- a program that puts its own rules in front again and again keeps the exit busy
+  or closed: give one of the two another machine;
+- the rules go when the daemon stops. Three rules that an earlier version left
+  behind (two in `FORWARD` that name `iogrid-tun0`, and
+  `-t nat POSTROUTING -o <wan> -j MASQUERADE`) go at the first start of this
+  one, which logs each. Whoever had that last rule for a purpose of his own
+  adds it again.
+
+Without a port-forward, or behind a carrier's NAT, the daemon should fall back
+to a DERP relay — that's #521 (parked).
 
 ---
 
@@ -128,7 +166,13 @@ The log is in the journal (`journalctl -u iogridd`). Look for:
 |---|---|
 | `provider registered with vpn-svc` | Health POST succeeded — provider is visible in `/v1/vpn/regions` |
 | `publishing manual public-IP host candidate (#557)` | --public-ip override is active |
-| `srflx discovery failed; publishing host-only` | STUN BINDING failed (#551 was THE common cause; defensive parser landed in #555) |
+| `home address known, customers can be served` | The coordinator has told the address of this home; proxy and VPN are on offer from here on |
+| `home address no longer known: ...` | No answer for 5 minutes, or another network: customers' traffic is refused, proxy and VPN are not on offer |
+| `--vpn-listen-addr needs a port below 61001; VPN disabled` | The ports from 61001 on belong to customers' connections |
+| `removed a firewall rule of an earlier daemon: ...` | See "Firewall of the machine" above |
+| `our server does not tell this home's address: customers cannot be served; asking on` | Three questions in a row have failed; `reason` says how. `503`: see "Many homes under one address" above. An address that is not public: the edge puts its own or a private address into the forwarded header, and no home can serve until that is repaired. Anything else: the way to the coordinator |
+| `the VPN exit's firewall rules were gone or not first; they are set again` | Another program has changed the firewall. Nothing to do unless it comes again and again |
+| `the VPN exit's firewall rules cannot be kept: ...` | `error` says why. The exit is closed and not on offer until the rules stand again; the daemon tries every ten seconds |
 | `session bound — customer peer upserted + provider key posted` | A customer's WG key was just registered; data plane is now ready for that session |
 | `bind session failed; will retry next tick` | Customer's posted key is malformed or the upsert is failing inside boringtun |
 
@@ -152,6 +196,8 @@ the next healthy provider in the region (or 503 if none).
 
 - `daemon/crates/core/src/main.rs` — CLI flags + supervisor entrypoint
 - `daemon/crates/core/src/vpn_wiring.rs` — vpn-svc + health + ice + binder wire-up
-- `daemon/crates/routing/src/ice.rs` — host + srflx candidate discovery, STUN client
+- `daemon/crates/routing/src/ice.rs` — publishes the public address
+- `daemon/crates/routing/src/egress.rs` — what customers may reach
+- `daemon/crates/routing/src/firewall.rs` — the rules of the exit; `daemon/scripts/exit-rules-net.py` tries them on a real kernel (daemon-ci)
 - `daemon/crates/routing/src/peer_binder.rs` — assigned-session poll loop
 - `daemon/crates/routing/src/boringtun_impl.rs` — WG userspace stack

@@ -167,12 +167,32 @@ func TestRegisterUnregister(t *testing.T) {
 
 func TestUpdateSnapshot(t *testing.T) {
 	d := New(store.NewInMemory(), nil)
-	d.Register(&Connection{ProviderID: "p1", Send: func(_ *Assignment) error { return nil }})
-	d.UpdateSnapshot("p1", scheduler.ProviderSnapshot{ID: "p1", CurrentLoadPct: 50})
-	snaps := d.SnapshotAll()
-	if len(snaps) != 1 || snaps[0].CurrentLoadPct != 50 {
-		t.Fatalf("snapshot not updated: %+v", snaps)
+	offer := func(types ...string) scheduler.ProviderSnapshot {
+		return scheduler.ProviderSnapshot{ID: "p1", Status: "active", SupportedTypes: types}
 	}
+	old := &Connection{ProviderID: "p1", Snapshot: offer("bandwidth", "ios_build")}
+	d.Register(old)
+	c := &Connection{ProviderID: "p1", Snapshot: offer()}
+	d.Register(c) // a daemon that does not know its home's address yet
+	want := func(when string, types ...string) {
+		t.Helper()
+		snaps := d.SnapshotAll()
+		if len(snaps) != 1 {
+			t.Fatalf("%s: %+v", when, snaps)
+		}
+		got := slices.Clone(snaps[0].SupportedTypes)
+		slices.Sort(got)
+		if !slices.Equal(got, types) {
+			t.Errorf("%s: %v on offer, want %v", when, got, types)
+		}
+	}
+	want("a new stream without bandwidth", "ios_build")
+	d.UpdateSnapshot(c, offer("bandwidth"))
+	want("bandwidth offered", "bandwidth", "ios_build")
+	d.UpdateSnapshot(c, offer())
+	want("bandwidth withdrawn", "ios_build")
+	d.UpdateSnapshot(old, offer("bandwidth"))
+	want("a hello on the replaced stream", "ios_build")
 }
 
 // fakeSink captures TunnelSink callbacks for the registry tests.

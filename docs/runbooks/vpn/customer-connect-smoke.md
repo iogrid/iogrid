@@ -38,7 +38,7 @@ kill $PF_PID
 
 ## 2. STUN binding (UDP, in-cluster)
 
-The STUN server of `vpn-svc` is not exposed outside the cluster (`infra/k8s/README.md` §"No public UDP, no node ports"); daemons use public STUN servers. To test the server itself, run this **on the node**:
+The STUN server of `vpn-svc` is not exposed outside the cluster (`infra/k8s/README.md` §"No public UDP, no node ports"); daemons do not use it. To test the server itself, run this **on the node**:
 
 ```bash
 STUN_IP=$(kubectl -n iogrid get svc vpn-svc-stun -o jsonpath='{.spec.clusterIP}')

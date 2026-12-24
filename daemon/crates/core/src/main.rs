@@ -48,9 +48,9 @@ struct Cli {
     #[arg(long = "vpn-listen-addr", env = "IOGRID_VPN_LISTEN_ADDR")]
     vpn_listen_addr: Option<String>,
 
-    /// STUN server endpoint for srflx candidate discovery. Default
-    /// `stun.iogrid.org:3478`. Only used when `--vpn-svc` is set.
-    #[arg(long = "stun-server", env = "IOGRID_STUN_SERVER")]
+    /// Has no effect. The daemon learns its home's address from the
+    /// coordinator; services set up for an earlier release still pass this.
+    #[arg(long = "stun-server", env = "IOGRID_STUN_SERVER", hide = true)]
     stun_server: Option<String>,
 
     /// Region slug the daemon advertises on register + health POSTs.
@@ -72,12 +72,9 @@ struct Cli {
     #[arg(long = "provider-id", env = "IOGRID_PROVIDER_ID")]
     provider_id: Option<String>,
 
-    /// #557: manually-configured public IP to publish as an extra
-    /// host ICE candidate. Useful when the daemon sits behind a UDP
-    /// load balancer / static port-forward whose external address
-    /// can't be derived from local-interface enumeration AND the
-    /// STUN srflx path is broken or unavailable. Customer SDKs will
-    /// prefer this candidate over private LAN addresses.
+    /// #557: the public IP to publish for the VPN instead of the address
+    /// the coordinator sees this home under. For a daemon behind a UDP
+    /// load balancer or a port-forward with another address.
     #[arg(long = "public-ip", env = "IOGRID_PUBLIC_IP")]
     public_ip: Option<String>,
 
@@ -286,8 +283,8 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
     if let Some(addr) = cli.vpn_listen_addr.as_deref() {
         config.vpn.vpn_listen_addr = addr.to_string();
     }
-    if let Some(stun) = cli.stun_server.as_deref() {
-        config.vpn.stun_server = stun.to_string();
+    if cli.stun_server.is_some() {
+        tracing::warn!("--stun-server has no effect any more; the coordinator tells the address");
     }
     if let Some(region) = cli.region.as_deref() {
         config.vpn.region = region.to_string();

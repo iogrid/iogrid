@@ -43,6 +43,7 @@ providers-svc makes a new CA at every start.
 | `POST …/{attempt}/status`, `…/logs` | same | that provider, own attempts |
 | **providers-svc** | | `internal/server/guard.go` |
 | `POST /api/v1/providers/pair` | daemon `transport/src/identity.rs` | pairing token (single use, at most 1 h) |
+| `GET /api/v1/providers/address` | daemon `routing/src/egress.rs` | open: the address the caller is seen under |
 | `POST /api/v1/providers/{id}/capabilities` | daemon `core/src/capability_report.rs` | that provider |
 | `SchedulingService/StreamHeartbeats` (stream) | daemon `transport/src/lib.rs` | provider credential, own heartbeats |
 | **vpn-svc** (`/v1/vpn`) | | `internal/server/guard.go` |

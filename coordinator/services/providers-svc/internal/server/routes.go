@@ -20,6 +20,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/ca"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/geoip"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/handlers"
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 )
 
@@ -32,7 +33,9 @@ type Deps struct {
 	// NoopLookuper; tests inject geoip.StubLookuper. May be nil — the
 	// handler constructors substitute NoopLookuper in that case.
 	GeoIP geoip.Lookuper
-	Log   *slog.Logger
+	// CarrierNAT are the addresses that many homes may stand under.
+	CarrierNAT homeaddr.Known
+	Log        *slog.Logger
 }
 
 // Mount attaches the providers-svc routes onto the shared chi router. Called by main()
@@ -56,6 +59,7 @@ func Mount(deps Deps) func(chi.Router) {
 		// surfaces. See handlers/rest_pair.go for the wire shapes.
 		r.Route("/api/v1/providers", func(r chi.Router) {
 			r.Post("/pair", reg.PairDaemonREST)
+			r.Method(http.MethodGet, "/address", handlers.NewAddressHandler(deps.Store, deps.CarrierNAT, deps.Log))
 			// #746: the daemon POSTs its live capability snapshot here on
 			// startup so the providers row (supported_types,
 			// ios_build_enabled, host_macos_version) stays fresh after the

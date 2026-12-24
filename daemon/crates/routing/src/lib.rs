@@ -31,6 +31,9 @@
 mod vpn_listener;
 pub use vpn_listener::VpnListener;
 
+pub mod egress;
+pub use egress::{EgressError, EgressGuard};
+
 pub mod inner_sink;
 pub use inner_sink::{
     IcmpEchoSink, InnerFamily, InnerPacket, InnerPacketSink, LoggingSink, OutboundEncapsulator,
@@ -49,7 +52,11 @@ pub use boringtun_impl::{BoringTun, BoringTunConfig};
 #[cfg(feature = "routing-tun-forward")]
 pub mod tun_forward;
 #[cfg(feature = "routing-tun-forward")]
-pub use tun_forward::{TunForwardSink, TunSetupError, DEFAULT_TUN_IFNAME, PROVIDER_INNER_CIDR};
+pub use tun_forward::{
+    TunForwardSink, TunSetupError, CUSTOMER_PORTS, DEFAULT_TUN_IFNAME, PROVIDER_INNER_CIDR,
+};
+#[cfg(all(target_os = "linux", feature = "routing-tun-forward"))]
+mod firewall;
 
 pub mod peer_binder;
 pub use peer_binder::{
@@ -59,15 +66,12 @@ pub use peer_binder::{
 };
 
 pub mod ice;
-pub use ice::{
-    discover_all, discover_host_candidates, discover_srflx_candidate, spawn_reporter, IceCandidate,
-    IceConfig, IceError, RegisterRequest, REPORT_INTERVAL, STUN_TIMEOUT,
-};
+pub use ice::{spawn_reporter, IceCandidate, IceConfig, RegisterRequest, REPORT_INTERVAL};
 
 pub mod health;
 pub use health::{
     notify_offline as notify_health_offline, register_provider as register_health_provider,
-    HealthConfig, HealthError, HealthReport, HealthStatus, OfflineReport, RegisterReport,
+    HealthConfig, HealthError, HealthReport, HealthStatus, Offer, OfflineReport, RegisterReport,
     HEALTH_INTERVAL, SHUTDOWN_BUDGET,
 };
 
@@ -203,17 +207,25 @@ pub struct Socks5Server<F: Filter + 'static> {
     /// Report bytes-in/out to the scheduler in batches of this many bytes
     /// (1 MiB by default per docs/TECH.md).
     pub batch_bytes: u64,
+    /// Keeps the customer on the public internet.
+    pub guard: Arc<EgressGuard>,
 }
 
 impl<F: Filter + 'static> Socks5Server<F> {
     /// Build a new server. Counters start at zero.
-    pub fn new(filter: Arc<F>, scheduler: SchedulerHandle, customer_id: String) -> Self {
+    pub fn new(
+        filter: Arc<F>,
+        scheduler: SchedulerHandle,
+        customer_id: String,
+        guard: Arc<EgressGuard>,
+    ) -> Self {
         Self {
             filter,
             scheduler,
             meter: Arc::new(Meter::default()),
             customer_id,
             batch_bytes: 1_000_000,
+            guard,
         }
     }
 }
@@ -239,9 +251,18 @@ impl<F: Filter + 'static> SocksAcceptor for Socks5Server<F> {
             let meter = self.meter.clone();
             let customer_id = self.customer_id.clone();
             let batch_bytes = self.batch_bytes;
+            let guard = self.guard.clone();
             tokio::spawn(async move {
-                if let Err(err) =
-                    handle_socks5(sock, filter, scheduler, meter, customer_id, batch_bytes).await
+                if let Err(err) = handle_socks5(
+                    sock,
+                    filter,
+                    scheduler,
+                    meter,
+                    customer_id,
+                    batch_bytes,
+                    guard,
+                )
+                .await
                 {
                     tracing::debug!(%peer, %err, "socks5 session ended");
                 }
@@ -257,6 +278,7 @@ async fn handle_socks5<F: Filter + 'static>(
     meter: Arc<Meter>,
     customer_id: String,
     batch_bytes: u64,
+    guard: Arc<EgressGuard>,
 ) -> Result<(), RoutingError> {
     // ---- 1. Method-selection ----
     // VER NMETHODS METHODS...
@@ -372,11 +394,16 @@ async fn handle_socks5<F: Filter + 'static>(
     }
 
     // ---- 5. Dial upstream ----
-    let upstream = match TcpStream::connect((dest_host.as_str(), port)).await {
+    let upstream = match guard.connect(&format!("{dest_host}:{port}")).await {
         Ok(s) => s,
         Err(err) => {
             tracing::info!(%err, dest = %dest_host, port, "upstream connect failed");
-            write_socks5_failure(&mut sock, 0x04).await; // host unreachable.
+            if matches!(err, EgressError::Blocked(_)) {
+                meter.blocked.fetch_add(1, Ordering::Relaxed);
+            }
+            // Host unreachable, also for a refused address: the customer must
+            // not learn which names exist in the provider's network.
+            write_socks5_failure(&mut sock, 0x04).await;
             return Err(RoutingError::Socks5(format!("upstream: {err}")));
         }
     };
@@ -491,9 +518,47 @@ impl SocksAcceptor for NoopSocksAcceptor {
     }
 }
 
+/// What the daemon would log, for tests.
+#[cfg(test)]
+mod test_log {
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Log {
+        fn write(&mut self, text: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().write(text)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Warnings and errors of this thread for as long as the first value lives,
+    /// and how to read them.
+    pub(crate) fn warnings() -> (tracing::subscriber::DefaultGuard, impl Fn() -> Vec<String>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .with_writer(move || Log(writer.clone()))
+            .finish();
+        let logging = tracing::subscriber::set_default(subscriber);
+        let read = move || {
+            let text = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+            text.lines().map(str::to_owned).collect()
+        };
+        (logging, read)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::egress::fake::{guard, ip, FakeNetwork};
     use iogrid_anti_abuse::{InMemoryFilter, RulesetSnapshot};
     use std::collections::HashSet;
     use std::time::Duration;
@@ -503,6 +568,82 @@ mod tests {
     async fn pick_port() -> std::net::SocketAddr {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         l.local_addr().unwrap()
+    }
+
+    fn no_network() -> Arc<EgressGuard> {
+        Arc::new(guard(&Arc::new(FakeNetwork::default())))
+    }
+
+    /// Ask the SOCKS5 server for `host:port` by name; the reply code and the
+    /// connection.
+    async fn ask(server: SocketAddr, host: &str, port: u16) -> (u8, TcpStream) {
+        let mut c = TcpStream::connect(server).await.unwrap();
+        c.write_all(&[0x05, 0x01, 0x00]).await.unwrap();
+        c.read_exact(&mut [0u8; 2]).await.unwrap();
+        let mut req = vec![0x05, 0x01, 0x00, 0x03, host.len() as u8];
+        req.extend_from_slice(host.as_bytes());
+        req.extend_from_slice(&port.to_be_bytes());
+        c.write_all(&req).await.unwrap();
+        let mut reply = [0u8; 10];
+        c.read_exact(&mut reply).await.unwrap();
+        (reply[1], c)
+    }
+
+    /// A public website sends the customer on to the home router; the
+    /// customer's program follows, as a browser does.
+    #[tokio::test]
+    async fn socks5_does_not_follow_a_redirect_into_the_home_network() {
+        let website = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let network = Arc::new(FakeNetwork {
+            hosts: [(ip("1.2.3.4"), website.local_addr().unwrap())].into(),
+            ..Default::default()
+        });
+        for (name, address) in [("shop.example", "1.2.3.4"), ("fritz.box", "192.168.1.1")] {
+            let mut names = network.names.lock().unwrap();
+            names.insert(name.into(), vec![vec![ip(address)]]);
+        }
+        tokio::spawn(async move {
+            let (mut s, _) = website.accept().await.unwrap();
+            let answer = b"HTTP/1.1 302 Found\r\nLocation: http://192.168.1.1/\r\n\r\n";
+            s.write_all(answer).await.unwrap();
+        });
+        let scheduler = SchedulerHandle::new(iogrid_scheduler::SchedulerConfig {
+            idle_only: false,
+            ..Default::default()
+        });
+        scheduler.set_sensors(iogrid_scheduler::SensorSnapshot {
+            idle_secs: u64::MAX,
+            ..Default::default()
+        });
+        let server = Socks5Server::new(
+            Arc::new(InMemoryFilter::new()),
+            scheduler,
+            "test-customer".into(),
+            Arc::new(guard(&network)),
+        );
+        let meter = server.meter.clone();
+        let addr = pick_port().await;
+        tokio::spawn(async move { server.serve(addr).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let (reply, mut c) = ask(addr, "shop.example", 80).await;
+        assert_eq!(reply, 0x00);
+        let mut answer = String::new();
+        c.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.contains("Location: http://192.168.1.1/"));
+
+        // The same reply for a home address, a home name and an unknown name.
+        for target in [
+            "192.168.1.1",
+            "::ffff:192.168.1.1",
+            "fritz.box",
+            "nothing.example",
+        ] {
+            assert_eq!(ask(addr, target, 80).await.0, 0x04, "{target}");
+        }
+        let dialled = network.dialled.lock().unwrap().clone();
+        assert_eq!(dialled, ["1.2.3.4:80".parse().unwrap()]);
+        assert_eq!(meter.blocked.load(Ordering::Relaxed), 3);
     }
 
     #[tokio::test]
@@ -545,7 +686,11 @@ mod tests {
             }
         });
 
-        // 2. Spin up the SOCKS5 server.
+        // 2. Spin up the SOCKS5 server. The echo server plays 1.2.3.4.
+        let network = Arc::new(FakeNetwork {
+            hosts: [(ip("1.2.3.4"), upstream_addr)].into(),
+            ..Default::default()
+        });
         let filter = Arc::new(InMemoryFilter::new());
         let scheduler = SchedulerHandle::new(iogrid_scheduler::SchedulerConfig {
             idle_only: false,
@@ -555,7 +700,12 @@ mod tests {
             idle_secs: u64::MAX,
             ..Default::default()
         });
-        let server = Socks5Server::new(filter, scheduler.clone(), "test-customer".into());
+        let server = Socks5Server::new(
+            filter,
+            scheduler.clone(),
+            "test-customer".into(),
+            Arc::new(guard(&network)),
+        );
         let meter = server.meter.clone();
         let socks_addr = pick_port().await;
         tokio::spawn(async move {
@@ -570,8 +720,8 @@ mod tests {
         c.read_exact(&mut resp).await.unwrap();
         assert_eq!(resp, [0x05, 0x00]);
 
-        // CONNECT to 127.0.0.1:upstream_port (atyp=ipv4).
-        let mut req = vec![0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1];
+        // CONNECT to 1.2.3.4:upstream_port (atyp=ipv4).
+        let mut req = vec![0x05, 0x01, 0x00, 0x01, 1, 2, 3, 4];
         req.extend_from_slice(&upstream_addr.port().to_be_bytes());
         c.write_all(&req).await.unwrap();
         let mut hdr = [0u8; 4];
@@ -619,7 +769,7 @@ mod tests {
             idle_secs: u64::MAX,
             ..Default::default()
         });
-        let server = Socks5Server::new(filter, scheduler, "test-customer".into());
+        let server = Socks5Server::new(filter, scheduler, "test-customer".into(), no_network());
         let meter = server.meter.clone();
         let socks_addr = pick_port().await;
         tokio::spawn(async move {
@@ -652,7 +802,7 @@ mod tests {
             ..Default::default()
         });
         scheduler.set_manual_pause(true); // immediate pause.
-        let server = Socks5Server::new(filter, scheduler, "test-customer".into());
+        let server = Socks5Server::new(filter, scheduler, "test-customer".into(), no_network());
         let meter = server.meter.clone();
         let socks_addr = pick_port().await;
         tokio::spawn(async move {

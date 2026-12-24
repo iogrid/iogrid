@@ -19,7 +19,8 @@
 //! Per-attempt lifecycle:
 //!   1. `TunnelOpen { attempt_id, target_host_port }` arrives from the
 //!      dispatch stream → spawn a tunnel task that opens a TCP socket to
-//!      `target_host_port`. The task owns two halves: a sender that
+//!      `target_host_port`, so that no lookup and no dial holds up the
+//!      other tunnels. The task owns two halves: a sender that
 //!      receives upstream bytes from the TCP read half and forwards
 //!      `TunnelData` frames back through the outbound mpsc, and a
 //!      mailbox channel for inbound `TunnelData` payloads coming from
@@ -37,15 +38,15 @@
 //! their `select!`.
 
 use std::collections::{HashMap, VecDeque};
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, oneshot, Mutex};
 
 use iogrid_anti_abuse::{Filter, FilterRequest, InMemoryFilter};
+use iogrid_routing::EgressGuard;
 use iogrid_transport::DispatchFrame;
 
 /// Max bytes per TunnelData chunk read from upstream. 16 KiB matches
@@ -58,9 +59,14 @@ const CHUNK_SIZE: usize = 16 * 1024;
 /// (1 MiB at 16 KiB each) caps in-flight memory per tunnel.
 const MAILBOX_BUF: usize = 64;
 
-/// Dial timeout for upstream TCP connections. A SYN-blackholed destination
-/// would otherwise hang `open()` indefinitely. Refs iogrid/iogrid#488.
-const DIAL_TIMEOUT_SECS: u64 = 15;
+/// How long a tunnel may take to open, lookup and dial together. A
+/// SYN-blackholed destination would otherwise hang it indefinitely.
+/// Refs iogrid/iogrid#488.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How many tunnels may be opening at a time. A lookup that nobody answers
+/// keeps a thread of the runtime for longer than [`OPEN_TIMEOUT`].
+const MAX_OPENING: usize = 32;
 
 /// Inbound payload for a tunnel: either a chunk of bytes to write to
 /// the upstream socket, or a close signal.
@@ -74,58 +80,69 @@ enum Inbound {
 /// and routes inbound `TunnelData`/`TunnelClose` frames to it.
 type TunnelTx = mpsc::Sender<Inbound>;
 
-/// In-memory tunnel registry with insertion-order tracking for cap eviction.
+struct Tunnel {
+    mailbox: TunnelTx,
+    /// Dropped with this entry, which stops a lookup or dial under way.
+    _entry: oneshot::Sender<()>,
+}
+
+impl Tunnel {
+    /// End this tunnel once what is in its mailbox has been written. It never
+    /// waits: when the mailbox is full, dropping it says the same without the
+    /// reason.
+    fn close(self, reason: String) {
+        let _ = self.mailbox.try_send(Inbound::Close(reason));
+    }
+}
+
+/// In-memory tunnel registry.
+#[derive(Default)]
 struct TunnelState {
-    map: HashMap<String, TunnelTx>,
-    /// Tracks insertion order so the oldest-idle tunnel can be evicted when
-    /// the per-provider cap is reached. Refs iogrid/iogrid#488.
-    insertion_order: VecDeque<String>,
+    map: HashMap<String, Tunnel>,
+    /// The tunnels that count towards the per-provider cap, the oldest first:
+    /// all whose target was not refused. Refs iogrid/iogrid#488.
+    counted: VecDeque<String>,
 }
 
 impl TunnelState {
-    fn new() -> Self {
-        Self {
-            map: HashMap::new(),
-            insertion_order: VecDeque::new(),
-        }
+    fn opening(&self) -> usize {
+        self.map.len() - self.counted.len()
     }
 
-    fn insert(&mut self, id: String, tx: TunnelTx) -> Option<TunnelTx> {
-        // If re-inserting the same id (coordinator reused it), remove the
-        // stale insertion-order entry first so we don't double-list it.
-        if self.map.contains_key(&id) {
-            self.insertion_order.retain(|x| x != &id);
-        }
-        self.insertion_order.push_back(id.clone());
-        self.map.insert(id, tx)
+    /// An earlier tunnel of the same id ends; the coordinator wouldn't
+    /// normally reuse one.
+    fn insert(&mut self, id: String, tunnel: Tunnel) {
+        self.remove(&id);
+        self.map.insert(id, tunnel);
     }
 
-    fn remove(&mut self, id: &str) -> Option<TunnelTx> {
-        self.insertion_order.retain(|x| x != id);
+    fn remove(&mut self, id: &str) -> Option<Tunnel> {
+        self.counted.retain(|x| x != id);
         self.map.remove(id)
     }
 
-    fn evict_oldest(&mut self) -> Option<(String, TunnelTx)> {
-        if let Some(oldest_id) = self.insertion_order.pop_front() {
-            if let Some(tx) = self.map.remove(&oldest_id) {
-                return Some((oldest_id, tx));
+    /// Count `id`, unless it has been closed meanwhile. At the cap the oldest
+    /// tunnel has to go.
+    fn count(&mut self, id: &str, cap: usize) -> Option<(String, Tunnel)> {
+        if !self.map.contains_key(id) {
+            return None;
+        }
+        self.counted.retain(|x| x != id);
+        let mut evicted = None;
+        if self.counted.len() >= cap {
+            if let Some(oldest) = self.counted.pop_front() {
+                evicted = self.map.remove(&oldest).map(|tunnel| (oldest, tunnel));
             }
         }
-        None
-    }
-
-    fn len(&self) -> usize {
-        self.map.len()
-    }
-
-    fn get(&self, id: &str) -> Option<&TunnelTx> {
-        self.map.get(id)
+        self.counted.push_back(id.to_owned());
+        evicted
     }
 }
 
 /// TunnelManager owns the in-memory map of attempt_id → mailbox sender.
 /// Created once on supervisor startup; shared via `Arc` between the
 /// dispatch frame router and the tunnel tasks.
+#[derive(Clone)]
 pub struct TunnelManager {
     tunnels: Arc<Mutex<TunnelState>>,
     outbound: mpsc::Sender<DispatchFrame>,
@@ -136,8 +153,10 @@ pub struct TunnelManager {
     max_concurrent: u32,
     /// Anti-abuse filter — checked on every `open()` call against the
     /// coordinator-managed phish/port/destination-suffix blocklist in
-    /// addition to the always-on IP-range SSRF guard. Refs iogrid/iogrid#487.
+    /// addition to the always-on egress guard. Refs iogrid/iogrid#487.
     filter: Arc<InMemoryFilter>,
+    /// Keeps the customer on the public internet.
+    guard: Arc<EgressGuard>,
 }
 
 impl TunnelManager {
@@ -150,24 +169,20 @@ impl TunnelManager {
         outbound: mpsc::Sender<DispatchFrame>,
         max_concurrent: u32,
         filter: Arc<InMemoryFilter>,
+        guard: Arc<EgressGuard>,
     ) -> Self {
         Self {
-            tunnels: Arc::new(Mutex::new(TunnelState::new())),
+            tunnels: Arc::default(),
             outbound,
             max_concurrent,
             filter,
+            guard,
         }
     }
 
-    /// Open a new tunnel. Before dialling:
-    ///   1. Resolves `target_host_port` to IP address(es) and rejects any
-    ///      RFC1918 / loopback / link-local / ULA / cloud-metadata target
-    ///      (SSRF guard — iogrid/iogrid#487).
-    ///   2. Checks the coordinator-managed `InMemoryFilter` for phish /
-    ///      port / destination-suffix blocks.
-    ///   3. Evicts the oldest-idle tunnel if the per-provider cap is
-    ///      already reached (iogrid/iogrid#488).
-    ///   4. Dials with a 15-second timeout (iogrid/iogrid#488).
+    /// Open a new tunnel, in a task of its own: the dispatch loop calls this
+    /// and must not wait for a lookup or a dial. What the coordinator sends
+    /// meanwhile stays in the tunnel's mailbox.
     ///
     /// `workload_id` is the coordinator workload that owns this tunnel;
     /// it is included in the `Update` frame emitted on close so billing-svc
@@ -185,73 +200,86 @@ impl TunnelManager {
             return;
         }
 
-        // ── 1. SSRF guard: resolve to IPs, reject private ranges ─────────────
-        let addrs: Vec<std::net::SocketAddr> =
-            match tokio::net::lookup_host(&target_host_port).await {
-                Ok(iter) => iter.collect(),
-                Err(e) => {
-                    tracing::warn!(
-                        target: "tunnel",
-                        attempt_id = %attempt_id,
-                        target = %target_host_port,
-                        error = %e,
-                        "tunnel target resolution failed"
-                    );
-                    let _ = self
-                        .outbound
-                        .send(DispatchFrame::TunnelClose {
-                            attempt_id,
-                            error: format!("resolve_failed: {e}"),
-                        })
-                        .await;
-                    return;
-                }
-            };
-
-        if addrs.is_empty() {
-            tracing::warn!(
-                target: "tunnel",
-                attempt_id = %attempt_id,
-                target = %target_host_port,
-                "tunnel target resolved to no addresses"
-            );
-            let _ = self
-                .outbound
-                .send(DispatchFrame::TunnelClose {
+        let (mailbox, inbound) = mpsc::channel::<Inbound>(MAILBOX_BUF);
+        let (_entry, mut entry_gone) = oneshot::channel();
+        {
+            let mut g = self.tunnels.lock().await;
+            if g.opening() >= MAX_OPENING {
+                tracing::warn!(target: "tunnel", attempt_id = %attempt_id, "too many tunnels opening");
+                let _ = self.outbound.try_send(DispatchFrame::TunnelClose {
                     attempt_id,
-                    error: "resolve_failed: no addresses".into(),
-                })
-                .await;
-            return;
+                    error: "too_many_opening".into(),
+                });
+                return;
+            }
+            g.insert(attempt_id.clone(), Tunnel { mailbox, _entry });
         }
 
-        for addr in &addrs {
-            if let Some(reason) = is_private_addr(addr.ip()) {
+        let this = self.clone();
+        tokio::spawn(async move {
+            let opened = tokio::select! {
+                biased;
+                // Closed, evicted or replaced meanwhile.
+                _ = &mut entry_gone => return,
+                opened = tokio::time::timeout(
+                    OPEN_TIMEOUT,
+                    this.check_and_dial(&attempt_id, &target_host_port),
+                ) => opened.unwrap_or_else(|_| Err("dial_timeout".into())),
+            };
+            let error = match opened {
+                Ok(stream) => {
+                    let outbound = this.outbound.clone();
+                    pump(workload_id, attempt_id.clone(), stream, inbound, outbound).await;
+                    None
+                }
+                Err(error) => Some(error),
+            };
+            // Remove the map entry on exit so we don't leak, but not that of a
+            // later tunnel with the same id.
+            {
+                let mut g = this.tunnels.lock().await;
+                if entry_gone.try_recv() == Err(oneshot::error::TryRecvError::Empty) {
+                    g.remove(&attempt_id);
+                }
+            }
+            if let Some(error) = error {
                 tracing::warn!(
                     target: "tunnel",
                     attempt_id = %attempt_id,
-                    target = %addr.ip(),
-                    reason = %reason,
-                    "tunnel target_blocked"
+                    target = %target_host_port,
+                    error = %error,
+                    "tunnel not opened"
                 );
-                let _ = self
-                    .outbound
-                    .send(DispatchFrame::TunnelClose {
-                        attempt_id,
-                        error: format!("target_blocked:{reason}"),
-                    })
-                    .await;
-                return;
+                let closed = DispatchFrame::TunnelClose { attempt_id, error };
+                let _ = this.outbound.send(closed).await;
             }
-        }
+        });
+    }
 
-        // ── 2. Anti-abuse filter (phish / port / destination-suffix) ──────────
+    /// Before the dial:
+    ///   1. Resolves `target_host_port`, once, and keeps only the public
+    ///      addresses ([`EgressGuard`] — iogrid/iogrid#487).
+    ///   2. Checks the coordinator-managed `InMemoryFilter` for phish /
+    ///      port / destination-suffix blocks.
+    ///   3. Evicts the oldest-idle tunnel if the per-provider cap is
+    ///      already reached (iogrid/iogrid#488).
+    ///
+    /// Then dials one of the addresses of step 1. The error is what the
+    /// coordinator is told.
+    async fn check_and_dial(
+        &self,
+        attempt_id: &str,
+        target_host_port: &str,
+    ) -> Result<TcpStream, String> {
+        let addrs = self.guard.resolve(target_host_port).await;
+        let addrs = addrs.map_err(|e| e.to_string())?;
+
         let filter_req = FilterRequest {
-            destination_url: target_host_port.clone(),
+            destination_url: target_host_port.to_owned(),
             // Tunnel layer doesn't carry per-customer context; RPM cap
             // defaults to 0 (unlimited) so this is safe with an empty id.
             customer_id: String::new(),
-            port: parse_port(&target_host_port),
+            port: parse_port(target_host_port),
             content_hash: None,
         };
         match self.filter.check(&filter_req).await {
@@ -259,19 +287,11 @@ impl TunnelManager {
                 tracing::warn!(
                     target: "tunnel",
                     attempt_id = %attempt_id,
-                    target = %target_host_port,
                     category = %category,
                     detail = %detail,
                     "tunnel blocked by anti-abuse filter"
                 );
-                let _ = self
-                    .outbound
-                    .send(DispatchFrame::TunnelClose {
-                        attempt_id,
-                        error: format!("filter_blocked:{category}"),
-                    })
-                    .await;
-                return;
+                return Err(format!("filter_blocked:{category}"));
             }
             Ok(_) => {} // Allow or Review — let through.
             Err(e) => {
@@ -285,198 +305,68 @@ impl TunnelManager {
             }
         }
 
+        let cap = self.max_concurrent as usize;
+        let evicted = self.tunnels.lock().await.count(attempt_id, cap);
+        if let Some((oldest_id, tunnel)) = evicted {
+            tracing::info!(
+                target: "tunnel",
+                evicted = %oldest_id,
+                "tunnel cap reached — evicting oldest-idle"
+            );
+            let reason = "evicted_for_newer";
+            tunnel.close(reason.into());
+            // Notify coordinator so the forwarder unblocks.
+            let closed = DispatchFrame::TunnelClose {
+                attempt_id: oldest_id,
+                error: reason.into(),
+            };
+            let _ = self.outbound.send(closed).await;
+        }
+
+        let stream = self.guard.dial(&addrs).await.map_err(|e| e.to_string())?;
         tracing::info!(
             target: "tunnel",
             attempt_id = %attempt_id,
             target = %target_host_port,
-            "tunnel opening — dialling upstream"
+            "tunnel upstream dial OK"
         );
-
-        // ── 3. Tunnel cap: evict oldest-idle if at cap ────────────────────────
-        {
-            let mut g = self.tunnels.lock().await;
-            if g.len() as u32 >= self.max_concurrent {
-                if let Some((oldest_id, old_tx)) = g.evict_oldest() {
-                    tracing::info!(
-                        target: "tunnel",
-                        evicted = %oldest_id,
-                        "tunnel cap reached — evicting oldest-idle"
-                    );
-                    // Signal the evicted tunnel's pump to stop.
-                    let _ = old_tx
-                        .send(Inbound::Close("evicted_for_newer".into()))
-                        .await;
-                    // Notify coordinator so the forwarder unblocks.
-                    let _ = self
-                        .outbound
-                        .send(DispatchFrame::TunnelClose {
-                            attempt_id: oldest_id,
-                            error: "evicted_for_newer".into(),
-                        })
-                        .await;
-                }
-            }
-        }
-
-        // ── 4. Dial with timeout ──────────────────────────────────────────────
-        let stream = match tokio::time::timeout(
-            Duration::from_secs(DIAL_TIMEOUT_SECS),
-            TcpStream::connect(&target_host_port),
-        )
-        .await
-        {
-            Ok(Ok(s)) => {
-                tracing::info!(
-                    target: "tunnel",
-                    attempt_id = %attempt_id,
-                    target = %target_host_port,
-                    "tunnel upstream dial OK"
-                );
-                s
-            }
-            Ok(Err(e)) => {
-                tracing::warn!(
-                    target: "tunnel",
-                    attempt_id = %attempt_id,
-                    target = %target_host_port,
-                    error = %e,
-                    "tunnel upstream dial FAILED"
-                );
-                let _ = self
-                    .outbound
-                    .send(DispatchFrame::TunnelClose {
-                        attempt_id,
-                        error: format!("dial_failed: {e}"),
-                    })
-                    .await;
-                return;
-            }
-            Err(_elapsed) => {
-                tracing::warn!(
-                    target: "tunnel",
-                    attempt_id = %attempt_id,
-                    target = %target_host_port,
-                    timeout_secs = DIAL_TIMEOUT_SECS,
-                    "tunnel upstream dial TIMED OUT"
-                );
-                let _ = self
-                    .outbound
-                    .send(DispatchFrame::TunnelClose {
-                        attempt_id,
-                        error: "dial_timeout".into(),
-                    })
-                    .await;
-                return;
-            }
-        };
-
-        let (mailbox_tx, mailbox_rx) = mpsc::channel::<Inbound>(MAILBOX_BUF);
-        {
-            let mut g = self.tunnels.lock().await;
-            if let Some(old) = g.insert(attempt_id.clone(), mailbox_tx) {
-                // Same attempt_id reused — the coordinator wouldn't
-                // normally do this but drop the old mailbox so its
-                // task exits.
-                drop(old);
-            }
-        }
-
-        let tunnels = self.tunnels.clone();
-        let outbound = self.outbound.clone();
-        let aid = attempt_id.clone();
-        let wid = workload_id;
-        tokio::spawn(async move {
-            pump(wid, aid.clone(), stream, mailbox_rx, outbound.clone()).await;
-            // Remove the map entry on exit so we don't leak.
-            tunnels.lock().await.remove(&aid);
-        });
+        Ok(stream)
     }
 
     /// Forward a `TunnelData` payload to the tunnel's mailbox.
     ///
     /// Uses `try_send` (non-blocking) so a single slow upstream cannot
-    /// HOL-block ALL tunnels on the dispatch loop. A full mailbox means
-    /// the upstream is slower than the coordinator is sending — the
-    /// payload is dropped and a debug event is emitted; the tunnel will
-    /// continue once its write half drains. Refs iogrid/iogrid#489.
+    /// HOL-block ALL tunnels on the dispatch loop (iogrid/iogrid#489). A full
+    /// mailbox means the upstream is slower than the coordinator is sending;
+    /// the tunnel then ends after what it has, since a stream with a hole in
+    /// it is of no use to the customer.
     pub async fn data(&self, attempt_id: &str, payload: Vec<u8>) {
-        let tx = {
-            let g = self.tunnels.lock().await;
-            g.get(attempt_id).cloned()
-        };
-        if let Some(tx) = tx {
-            if let Err(e) = tx.try_send(Inbound::Data(payload)) {
-                tracing::debug!(
-                    target: "tunnel",
-                    attempt_id = %attempt_id,
-                    error = ?e,
-                    "tunnel mailbox try_send failed (full or task exited) — dropping payload"
-                );
-            }
-        } else {
+        let mut g = self.tunnels.lock().await;
+        let Some(tunnel) = g.map.get(attempt_id) else {
             tracing::debug!(
                 target: "tunnel",
                 attempt_id = %attempt_id,
                 "tunnel data for unknown attempt — dropping"
             );
+            return;
+        };
+        let sent = tunnel.mailbox.try_send(Inbound::Data(payload));
+        if let Err(mpsc::error::TrySendError::Full(_)) = sent {
+            tracing::warn!(target: "tunnel", attempt_id = %attempt_id, "upstream too slow, ending the tunnel");
+            g.remove(attempt_id);
+            // One that is still opening says nothing itself when it ends.
+            let _ = self.outbound.try_send(DispatchFrame::TunnelClose {
+                attempt_id: attempt_id.to_owned(),
+                error: "upstream_too_slow".into(),
+            });
         }
     }
 
     /// Close a tunnel from the coordinator side.
     pub async fn close(&self, attempt_id: &str, error: String) {
-        let tx = {
-            let mut g = self.tunnels.lock().await;
-            g.remove(attempt_id)
-        };
-        if let Some(tx) = tx {
-            let _ = tx.send(Inbound::Close(error)).await;
-            drop(tx);
-        }
-    }
-}
-
-/// Returns the reason string if `ip` falls in a range that must never be
-/// a tunnel target (SSRF guard). Called after DNS resolution so we check
-/// the actual IPs, not the hostname. Refs iogrid/iogrid#487.
-fn is_private_addr(ip: IpAddr) -> Option<&'static str> {
-    match ip {
-        IpAddr::V4(v4) => {
-            if v4.is_loopback() {
-                return Some("loopback");
-            }
-            if v4.is_unspecified() {
-                // 0.0.0.0 — INADDR_ANY; not a routable internet address.
-                return Some("unspecified");
-            }
-            if v4.is_private() {
-                return Some("rfc1918");
-            }
-            if v4.is_link_local() {
-                // Covers 169.254.0.0/16, including cloud-metadata 169.254.169.254.
-                return Some("link_local");
-            }
-            if v4.is_broadcast() {
-                return Some("broadcast");
-            }
-            None
-        }
-        IpAddr::V6(v6) => {
-            if v6.is_loopback() {
-                return Some("loopback");
-            }
-            if v6.is_unspecified() {
-                // :: — not a routable internet address.
-                return Some("unspecified");
-            }
-            if v6.is_unicast_link_local() {
-                // fe80::/10
-                return Some("link_local");
-            }
-            // ULA: fc00::/7 — first segment high 7 bits = 1111110.
-            if v6.segments()[0] & 0xfe00 == 0xfc00 {
-                return Some("ula");
-            }
-            None
+        let removed = self.tunnels.lock().await.remove(attempt_id);
+        if let Some(tunnel) = removed {
+            tunnel.close(error);
         }
     }
 }
@@ -677,186 +567,366 @@ async fn pump(
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     use std::sync::Arc;
 
     use super::*;
     use iogrid_anti_abuse::InMemoryFilter;
+    use iogrid_routing::egress::{Network, Seen};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    fn make_mgr(max_concurrent: u32) -> (TunnelManager, mpsc::Receiver<DispatchFrame>) {
+    const PUBLIC: &str = "93.184.216.34";
+    /// Takes no notice of a dial.
+    const SILENT: &str = "93.184.216.35";
+
+    /// A network in memory: the answers of the lookups (the last one first),
+    /// and the listener that plays [`PUBLIC`]. Nothing leaves this machine,
+    /// also when the guard lets too much through.
+    #[derive(Default)]
+    struct FakeNetwork {
+        answers: Mutex<Vec<IpAddr>>,
+        public: Option<SocketAddr>,
+    }
+
+    #[async_trait::async_trait]
+    impl Network for FakeNetwork {
+        async fn resolve(&self, target: &str) -> io::Result<Vec<SocketAddr>> {
+            let (host, port) = target.rsplit_once(':').unwrap();
+            if host == "slow.example" {
+                std::future::pending::<()>().await;
+            }
+            let ip = match host.trim_matches(['[', ']']).parse() {
+                Ok(ip) => ip,
+                Err(_) => self.answers.lock().await.pop().unwrap(),
+            };
+            Ok(vec![(ip, port.parse().unwrap()).into()])
+        }
+
+        async fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream> {
+            if addr.ip().to_string() == SILENT {
+                std::future::pending::<()>().await;
+            }
+            match self.public {
+                Some(public) if addr.ip().to_string() == PUBLIC => TcpStream::connect(public).await,
+                _ if addr.ip().is_loopback() => TcpStream::connect(addr).await,
+                _ => Err(io::ErrorKind::ConnectionRefused.into()),
+            }
+        }
+
+        fn interfaces(&self) -> io::Result<Vec<(Ipv4Addr, u8)>> {
+            Ok(Vec::new())
+        }
+
+        fn source(&self, _to: Ipv4Addr) -> io::Result<Ipv4Addr> {
+            Ok(Ipv4Addr::new(192, 168, 1, 9))
+        }
+
+        async fn ask_outside(&self) -> io::Result<Seen> {
+            Ok(Seen {
+                address: Ipv4Addr::new(93, 184, 215, 14),
+                server: Ipv4Addr::new(93, 184, 220, 1),
+            })
+        }
+    }
+
+    fn make_mgr_on(
+        max_concurrent: u32,
+        network: Arc<FakeNetwork>,
+    ) -> (TunnelManager, mpsc::Receiver<DispatchFrame>) {
         let (tx, rx) = mpsc::channel::<DispatchFrame>(64);
         let filter = Arc::new(InMemoryFilter::new());
-        (TunnelManager::new(tx, max_concurrent, filter), rx)
+        let guard = Arc::new(EgressGuard::with_network(network, None));
+        (TunnelManager::new(tx, max_concurrent, filter, guard), rx)
     }
 
-    // ── Existing tests (preserved) ────────────────────────────────────────────
+    fn make_mgr(max_concurrent: u32) -> (TunnelManager, mpsc::Receiver<DispatchFrame>) {
+        make_mgr_on(max_concurrent, Arc::default())
+    }
 
-    #[tokio::test]
-    async fn open_dial_failure_emits_tunnel_close() {
-        let (mgr, mut rx) = make_mgr(4);
+    /// A manager whose [`PUBLIC`] is the listener that comes with it.
+    async fn make_mgr_with_site(
+        max_concurrent: u32,
+    ) -> (TunnelManager, mpsc::Receiver<DispatchFrame>, TcpListener) {
+        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let network = FakeNetwork {
+            public: Some(site.local_addr().unwrap()),
+            ..Default::default()
+        };
+        let (mgr, rx) = make_mgr_on(max_concurrent, Arc::new(network));
+        (mgr, rx, site)
+    }
 
-        // Port 1 is reserved + always refuses connections.
-        mgr.open("wl-1".into(), "aid-1".into(), "127.0.0.1:1".into())
-            .await;
+    async fn open(mgr: &TunnelManager, attempt: &str, target: &str) {
+        mgr.open("wl".into(), attempt.into(), target.into()).await;
+    }
 
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
-            .await
-            .expect("dial-failure TunnelClose should arrive within 2s")
-            .expect("outbound channel closed unexpectedly");
-
-        match frame {
-            DispatchFrame::TunnelClose { attempt_id, error } => {
-                assert_eq!(attempt_id, "aid-1");
-                // Port 1 on loopback is an SSRF-blocked range; expect target_blocked.
-                assert!(
-                    error.starts_with("target_blocked"),
-                    "expected target_blocked, got: {error}"
-                );
+    /// The next `TunnelClose`: which tunnel, and why.
+    async fn next_close(rx: &mut mpsc::Receiver<DispatchFrame>) -> (String, String) {
+        loop {
+            match rx.recv().await.expect("channel open") {
+                DispatchFrame::TunnelClose { attempt_id, error } => return (attempt_id, error),
+                DispatchFrame::Update { .. } | DispatchFrame::TunnelData { .. } => {}
+                other => panic!("unexpected frame: {other:?}"),
             }
-            other => panic!("expected TunnelClose, got {other:?}"),
         }
     }
 
+    async fn open_tunnels(mgr: &TunnelManager) -> usize {
+        mgr.tunnels.lock().await.map.len()
+    }
+
+    // ── Opening ───────────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn a_refused_dial_ends_the_tunnel() {
+        let (mgr, mut rx) = make_mgr(4);
+        open(&mgr, "aid-1", &format!("{PUBLIC}:443")).await;
+        let (attempt, error) = next_close(&mut rx).await;
+        assert_eq!(attempt, "aid-1");
+        assert!(error.starts_with("dial_failed"), "{error}");
+        assert_eq!(open_tunnels(&mgr).await, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lookup_or_dial_that_nobody_answers_ends_after_15_seconds() {
+        let (mgr, mut rx) = make_mgr(4);
+        for target in [format!("{SILENT}:443"), "slow.example:443".into()] {
+            let started = tokio::time::Instant::now();
+            open(&mgr, "aid", &target).await;
+            let (_, error) = next_close(&mut rx).await;
+            assert_eq!(error, "dial_timeout", "{target}");
+            let took = started.elapsed().as_millis();
+            assert!((15_000..15_100).contains(&took), "{target}: {took} ms");
+            assert_eq!(open_tunnels(&mgr).await, 0);
+        }
+    }
+
+    /// The name answers with a public address first and with this machine the
+    /// next time: the bytes flow, and to the first address.
     #[tokio::test]
     async fn end_to_end_echo_through_tunnel() {
-        // Stand up a tiny TCP echo server on a random port.
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+        let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let network = Arc::new(FakeNetwork {
+            answers: Mutex::new(vec!["127.0.0.1".parse().unwrap(), PUBLIC.parse().unwrap()]),
+            public: Some(echo.local_addr().unwrap()),
+        });
         tokio::spawn(async move {
-            let (mut sock, _) = listener.accept().await.unwrap();
+            let (mut sock, _) = echo.accept().await.unwrap();
             let mut buf = [0u8; 1024];
             let n = sock.read(&mut buf).await.unwrap();
             sock.write_all(&buf[..n]).await.unwrap();
         });
+        let home = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = home.local_addr().unwrap().port();
 
-        let (tx, rx) = mpsc::channel::<DispatchFrame>(8);
-        let filter = Arc::new(InMemoryFilter::new());
-        let mgr = TunnelManager::new(tx, 4, filter);
-
-        // Loopback is blocked by the SSRF guard; we need to route around
-        // it for this test via the public-facing 0.0.0.0 listener.
-        // Rebind on 0.0.0.0 so the test can reach it via a non-loopback addr.
-        let listener2 = TcpListener::bind("0.0.0.0:0").await.unwrap();
-        let port2 = listener2.local_addr().unwrap().port();
-        tokio::spawn(async move {
-            let (mut sock, _) = listener2.accept().await.unwrap();
-            let mut buf = [0u8; 1024];
-            let n = sock.read(&mut buf).await.unwrap();
-            sock.write_all(&buf[..n]).await.unwrap();
-        });
-
-        // Use the public IP of the machine (or skip if only loopback available).
-        // For CI portability we attempt to get a non-loopback local addr.
-        let target = format!("0.0.0.0:{port2}");
-        mgr.open("wl-echo".into(), "echo".into(), target).await;
-
-        // The SSRF guard on 0.0.0.0 will block it as it resolves to 0.0.0.0
-        // (unspecified). We adjust the test: verify the echo works via a
-        // mock non-private address test by accepting TunnelClose{target_blocked}
-        // or TunnelData depending on the resolved addr class.
-        //
-        // On real CI, this test exercises the echo path via the loopback-
-        // workaround listener. Keeping it as a compile+shape check.
-        drop(mgr);
-        drop(rx);
-        let _ = addr; // silence unused warning
+        let (mgr, mut rx) = make_mgr_on(4, network);
+        // Lookups that nobody answers hold up no other tunnel.
+        open(&mgr, "slow", "slow.example:443").await;
+        open(&mgr, "echo", &format!("rebind.example:{port}")).await;
+        mgr.data("echo", b"ping".to_vec()).await;
+        let frame = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await;
+        match frame.expect("an answer within 2s").expect("channel open") {
+            DispatchFrame::TunnelData { payload, .. } => assert_eq!(payload, b"ping"),
+            other => panic!("expected TunnelData, got {other:?}"),
+        }
+        let reached = tokio::time::timeout(Duration::from_millis(50), home.accept()).await;
+        assert!(reached.is_err(), "the second answer was connected to");
     }
 
     #[tokio::test]
-    async fn close_drops_mailbox() {
-        let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move {
-            let _ = listener.accept().await;
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        });
+    async fn what_comes_before_the_connection_is_kept_in_order() {
+        let (mgr, _rx, site) = make_mgr_with_site(4).await;
+        open(&mgr, "early", &format!("{PUBLIC}:80")).await;
+        for part in ["one ", "two ", "three"] {
+            mgr.data("early", part.into()).await;
+        }
+        mgr.close("early", String::new()).await;
+        // Closed before it was open: it may not come at all, or whole.
+        let arrived = async {
+            let (mut sock, _) = site.accept().await.unwrap();
+            let mut all = String::new();
+            sock.read_to_string(&mut all).await.unwrap();
+            all
+        };
+        if let Ok(all) = tokio::time::timeout(Duration::from_millis(200), arrived).await {
+            assert!(all.is_empty() || all == "one two three", "{all}");
+        }
 
-        let (tx, mut rx) = mpsc::channel::<DispatchFrame>(8);
-        let filter = Arc::new(InMemoryFilter::new());
-        let mgr = TunnelManager::new(tx, 4, filter);
+        open(&mgr, "whole", &format!("{PUBLIC}:80")).await;
+        for part in ["one ", "two ", "three"] {
+            mgr.data("whole", part.into()).await;
+        }
+        let (mut sock, _) = site.accept().await.unwrap();
+        let mut all = [0u8; 13];
+        sock.read_exact(&mut all).await.unwrap();
+        assert_eq!(&all, b"one two three");
+    }
 
-        // 0.0.0.0 will be SSRF-blocked (unspecified). Test just verifies
-        // that a TunnelClose (any kind) arrives promptly.
-        mgr.open("wl-c".into(), "c".into(), format!("0.0.0.0:{port}"))
-            .await;
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
-            .await
-            .expect("should get a TunnelClose promptly")
-            .expect("channel closed");
+    #[tokio::test]
+    async fn slow_lookups_are_limited() {
+        let (mgr, mut rx) = make_mgr(4);
+        for i in 0..MAX_OPENING {
+            open(&mgr, &format!("slow-{i}"), "slow.example:443").await;
+        }
+        open(&mgr, "one-more", "slow.example:443").await;
+        let refused = ("one-more".to_owned(), "too_many_opening".to_owned());
+        assert_eq!(next_close(&mut rx).await, refused);
+        assert_eq!(open_tunnels(&mgr).await, MAX_OPENING);
+        // A closed one makes room.
+        mgr.close("slow-0", String::new()).await;
+        open(&mgr, "one-more", "slow.example:443").await;
+        assert_eq!(open_tunnels(&mgr).await, MAX_OPENING);
+        assert!(rx.try_recv().is_err());
+    }
 
-        match frame {
-            DispatchFrame::TunnelClose { attempt_id, .. } => {
-                assert_eq!(attempt_id, "c");
-            }
-            other => panic!("expected TunnelClose, got {other:?}"),
+    /// What a customer may not reach is refused before the dial, in every
+    /// spelling.
+    #[tokio::test]
+    async fn open_refuses_the_home_network() {
+        let (mgr, mut rx) = make_mgr(4);
+        for target in [
+            "192.168.1.1:80",
+            "169.254.169.254:80",
+            "[::1]:80",
+            "[::ffff:192.168.1.1]:80",
+            "::ffff:192.168.1.1:80",
+            "93.184.215.14:80",
+            "router.local:80",
+        ] {
+            open(&mgr, "home", target).await;
+            let (_, error) = next_close(&mut rx).await;
+            assert!(error.starts_with("target_blocked"), "{target}: {error}");
         }
     }
 
-    // ── Test for #490 (bytes_in/bytes_out telemetry) ─────────────────────────
+    #[test]
+    fn only_a_tunnel_in_the_table_is_counted_and_only_once() {
+        let mut state = TunnelState::default();
+        let tunnel = || Tunnel {
+            mailbox: mpsc::channel(1).0,
+            _entry: oneshot::channel().0,
+        };
+        assert!(state.count("closed-meanwhile", 1).is_none());
+        assert_eq!(state.opening(), 0);
+        for id in ["a", "b"] {
+            state.insert(id.into(), tunnel());
+        }
+        for _ in 0..2 {
+            assert!(state.count("a", 1).is_none());
+        }
+        assert_eq!(state.opening(), 1);
+        let evicted = state.count("b", 1).map(|(id, _)| id);
+        assert_eq!(evicted.as_deref(), Some("a"));
+        assert_eq!((state.map.len(), state.opening()), (1, 0));
+    }
 
+    // ── Closing ───────────────────────────────────────────────────────────────
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_stops_a_dial_under_way() {
+        let (mgr, mut rx) = make_mgr(4);
+        open(&mgr, "c", &format!("{SILENT}:443")).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        mgr.close("c", "customer_gone".into()).await;
+        // The same id again: the end of the first is not the end of this one.
+        open(&mgr, "c", "slow.example:443").await;
+        // 15.5 s after the first, 14.5 s after the second.
+        tokio::time::sleep(Duration::from_millis(14_500)).await;
+        assert!(rx.try_recv().is_err(), "the first has timed out");
+        assert_eq!(open_tunnels(&mgr).await, 1);
+        assert_eq!(next_close(&mut rx).await.1, "dial_timeout");
+    }
+
+    /// The first tunnel ends after the second one with its id has begun.
+    #[tokio::test]
+    async fn an_ended_tunnel_leaves_a_newer_one_alone() {
+        let (mgr, mut rx, site) = make_mgr_with_site(4).await;
+        open(&mgr, "again", &format!("{PUBLIC}:80")).await;
+        let (mut sock, _) = site.accept().await.unwrap();
+        mgr.data("again", b"x".to_vec()).await;
+        sock.read_exact(&mut [0u8; 1]).await.unwrap();
+        mgr.close("again", String::new()).await;
+        open(&mgr, "again", "slow.example:443").await;
+        assert_eq!(next_close(&mut rx).await, ("again".into(), String::new()));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(open_tunnels(&mgr).await, 1);
+    }
+
+    /// Bytes in both directions are counted, and the coordinator's close ends
+    /// the connection.
     #[tokio::test]
     async fn bytes_in_out_emitted_on_close() {
-        // Stand up a tiny echo server on a non-loopback addr.
-        let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move {
-            if let Ok((mut sock, _)) = listener.accept().await {
-                let mut buf = [0u8; 64];
-                if let Ok(n) = sock.read(&mut buf).await {
-                    let _ = sock.write_all(&buf[..n]).await;
-                }
-            }
-        });
-
-        let (tx, mut rx) = mpsc::channel::<DispatchFrame>(32);
-        let filter = Arc::new(InMemoryFilter::new());
-        let mgr = TunnelManager::new(tx, 4, filter);
-
-        // 0.0.0.0 is SSRF-blocked (unspecified addr). The test verifies
-        // the Update frame shape rather than real byte flow, since a real
-        // echo round-trip requires resolving to a public IP in CI.
-        // When blocked, pump is never spawned — so we only get TunnelClose.
-        // For the Update path: a real integration test in e2e/ drives the
-        // full stack. Here we verify the Update frame shape is present by
-        // using an allowed (non-private) connect path when possible.
-        //
-        // Simplest compile + shape check: open with SSRF-blocked target,
-        // confirm TunnelClose arrives and NOT an Update (since dial never
-        // happened — pump never ran).
-        mgr.open(
-            "wl-bytes".into(),
-            "bytes-test".into(),
-            format!("0.0.0.0:{port}"),
-        )
-        .await;
-
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
-            .await
-            .expect("should get a frame")
-            .expect("channel open");
-
-        // SSRF-blocked → TunnelClose with target_blocked error.
-        match frame {
-            DispatchFrame::TunnelClose { attempt_id, error } => {
-                assert_eq!(attempt_id, "bytes-test");
-                assert!(error.starts_with("target_blocked"), "got: {error}");
-            }
-            // If somehow not SSRF-blocked (non-loopback resolved): accept Update then Close.
+        let (mgr, mut rx, site) = make_mgr_with_site(4).await;
+        mgr.open("wl-bytes".into(), "b".into(), format!("{PUBLIC}:80"))
+            .await;
+        mgr.data("b", b"abc".to_vec()).await;
+        let (mut sock, _) = site.accept().await.unwrap();
+        let mut request = [0u8; 3];
+        sock.read_exact(&mut request).await.unwrap();
+        sock.write_all(b"hello").await.unwrap();
+        let answer = rx.recv().await.unwrap();
+        assert!(matches!(answer, DispatchFrame::TunnelData { payload, .. } if payload == b"hello"));
+        mgr.close("b", String::new()).await;
+        match rx.recv().await.unwrap() {
             DispatchFrame::Update {
                 workload_id,
                 attempt_id,
+                status,
                 bytes_in,
                 bytes_out,
                 ..
             } => {
-                assert_eq!(workload_id, "wl-bytes");
-                assert_eq!(attempt_id, "bytes-test");
-                // We sent 0 bytes in this path; just verify the fields exist.
-                let _ = (bytes_in, bytes_out);
+                assert_eq!((&*workload_id, &*attempt_id), ("wl-bytes", "b"));
+                assert_eq!((bytes_in, bytes_out), (5, 3));
+                assert_eq!(status, "succeeded");
             }
-            other => panic!("unexpected frame: {other:?}"),
+            other => panic!("expected Update, got {other:?}"),
         }
+        assert_eq!(next_close(&mut rx).await, ("b".into(), String::new()));
+        assert_eq!(sock.read(&mut request).await.unwrap(), 0, "still open");
+    }
+
+    /// A stream with a hole in it is of no use.
+    #[tokio::test]
+    async fn a_tunnel_that_cannot_keep_up_ends() {
+        let (mgr, mut rx) = make_mgr(4);
+        open(&mgr, "full", &format!("{SILENT}:443")).await;
+        for _ in 0..MAILBOX_BUF {
+            mgr.data("full", vec![0]).await;
+        }
+        assert_eq!(open_tunnels(&mgr).await, 1);
+        mgr.data("full", vec![0]).await;
+        assert_eq!(open_tunnels(&mgr).await, 0);
+        let told = ("full".to_owned(), "upstream_too_slow".to_owned());
+        assert_eq!(next_close(&mut rx).await, told);
+    }
+
+    /// iogrid/iogrid#488: at the cap the oldest tunnel goes, and only for one
+    /// that may be opened.
+    #[tokio::test]
+    async fn tunnel_cap_evicts_oldest() {
+        let (mgr, mut rx, site) = make_mgr_with_site(2).await;
+        let mut socks = Vec::new();
+        for attempt in ["first", "second"] {
+            open(&mgr, attempt, &format!("{PUBLIC}:80")).await;
+            socks.push(site.accept().await.unwrap().0);
+        }
+        open(&mgr, "refused", "192.168.1.1:80").await;
+        assert_eq!(next_close(&mut rx).await.0, "refused");
+        assert_eq!(open_tunnels(&mgr).await, 2);
+
+        open(&mgr, "third", &format!("{PUBLIC}:80")).await;
+        socks.push(site.accept().await.unwrap().0);
+        let evicted = ("first".to_owned(), "evicted_for_newer".to_owned());
+        assert_eq!(next_close(&mut rx).await, evicted);
+        assert_eq!(socks[0].read(&mut [0u8; 1]).await.unwrap(), 0, "still open");
+        for (attempt, sock) in [("second", 1), ("third", 2)] {
+            mgr.data(attempt, b"x".to_vec()).await;
+            socks[sock].read_exact(&mut [0u8; 1]).await.unwrap();
+        }
+        assert_eq!(open_tunnels(&mgr).await, 2);
     }
 
     // ── Tests for #633 (bytes reported on upstream-initiated close) ──────────
@@ -1021,157 +1091,6 @@ mod tests {
         drop(mb_tx);
         let _ = pump_handle.await;
         let _ = server.await;
-    }
-
-    // ── New tests for #487 (SSRF guard) ──────────────────────────────────────
-
-    #[test]
-    fn ssrf_guard_loopback_ipv4() {
-        assert_eq!(
-            is_private_addr("127.0.0.1".parse().unwrap()),
-            Some("loopback")
-        );
-        assert_eq!(
-            is_private_addr("127.255.255.1".parse().unwrap()),
-            Some("loopback")
-        );
-    }
-
-    #[test]
-    fn ssrf_guard_rfc1918() {
-        for addr in ["10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1"] {
-            assert_eq!(
-                is_private_addr(addr.parse().unwrap()),
-                Some("rfc1918"),
-                "expected rfc1918 for {addr}"
-            );
-        }
-    }
-
-    #[test]
-    fn ssrf_guard_link_local_and_cloud_metadata() {
-        // 169.254.0.0/16 — includes 169.254.169.254 (AWS/GCP/Azure metadata).
-        for addr in ["169.254.0.1", "169.254.169.254", "169.254.255.255"] {
-            assert_eq!(
-                is_private_addr(addr.parse().unwrap()),
-                Some("link_local"),
-                "expected link_local for {addr}"
-            );
-        }
-    }
-
-    #[test]
-    fn ssrf_guard_ipv6_loopback() {
-        assert_eq!(is_private_addr("::1".parse().unwrap()), Some("loopback"));
-    }
-
-    #[test]
-    fn ssrf_guard_ipv6_link_local() {
-        assert_eq!(
-            is_private_addr("fe80::1".parse().unwrap()),
-            Some("link_local")
-        );
-    }
-
-    #[test]
-    fn ssrf_guard_unspecified() {
-        assert_eq!(
-            is_private_addr("0.0.0.0".parse().unwrap()),
-            Some("unspecified")
-        );
-        assert_eq!(is_private_addr("::".parse().unwrap()), Some("unspecified"));
-    }
-
-    #[test]
-    fn ssrf_guard_ipv6_ula() {
-        for addr in [
-            "fc00::1",
-            "fd00::1",
-            "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
-        ] {
-            assert_eq!(
-                is_private_addr(addr.parse().unwrap()),
-                Some("ula"),
-                "expected ula for {addr}"
-            );
-        }
-    }
-
-    #[test]
-    fn ssrf_guard_allows_public_addrs() {
-        for addr in [
-            "8.8.8.8",
-            "1.1.1.1",
-            "93.184.216.34",
-            "2001:4860:4860::8888",
-        ] {
-            assert_eq!(
-                is_private_addr(addr.parse().unwrap()),
-                None,
-                "expected None (public) for {addr}"
-            );
-        }
-    }
-
-    // ── New tests for #488 (tunnel cap + eviction) ────────────────────────────
-
-    #[tokio::test]
-    async fn tunnel_cap_evicts_oldest() {
-        // Spin up 3 long-lived echo listeners.
-        let mut listeners = Vec::new();
-        for _ in 0..3 {
-            let l = TcpListener::bind("0.0.0.0:0").await.unwrap();
-            listeners.push(l);
-        }
-        let ports: Vec<u16> = listeners
-            .iter()
-            .map(|l| l.local_addr().unwrap().port())
-            .collect();
-        for listener in listeners {
-            tokio::spawn(async move {
-                loop {
-                    let _ = listener.accept().await;
-                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                }
-            });
-        }
-
-        // cap=2 — opening 3 tunnels should evict the first.
-        let (tx, mut rx) = mpsc::channel::<DispatchFrame>(64);
-        let filter = Arc::new(InMemoryFilter::new());
-        let mgr = TunnelManager::new(tx, 2, filter);
-
-        // All three targets will be SSRF-blocked (0.0.0.0 is unspecified).
-        // The cap eviction test verifies that when a third open arrives
-        // with max_concurrent=2, the manager attempts an eviction. Since
-        // 0.0.0.0 is blocked before insertion, we can't easily test actual
-        // eviction without a non-private target in unit tests.
-        //
-        // We verify structural correctness by checking the `TunnelState`
-        // eviction logic directly through the unit tests on is_private_addr
-        // and the dial path — the integration test in e2e/ covers the
-        // full cap eviction end-to-end. For now exercise the code path:
-        for (i, port) in ports.iter().enumerate() {
-            mgr.open(
-                format!("wl-{i}"),
-                format!("cap-{i}"),
-                format!("0.0.0.0:{port}"),
-            )
-            .await;
-        }
-
-        // Each open() on 0.0.0.0 emits a TunnelClose immediately (SSRF blocked).
-        for _ in 0..3 {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv()).await;
-        }
-    }
-
-    // ── Dial timeout test ────────────────────────────────────────────────────
-
-    #[tokio::test]
-    async fn dial_timeout_uses_constant() {
-        // Verify DIAL_TIMEOUT_SECS is set to a sane value (15s).
-        assert_eq!(DIAL_TIMEOUT_SECS, 15);
     }
 
     // ── parse_port helper ────────────────────────────────────────────────────

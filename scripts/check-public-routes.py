@@ -48,6 +48,7 @@ OTHER_ROUTES = {"Ingress", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute", "Ing
 PUBLISHED = {
     (API, "providers-svc"): [
         "/api/v1/providers/pair",
+        "/api/v1/providers/address",
         f"/api/v1/providers/{U}/capabilities",
         "/iogrid.providers.v1.SchedulingService/StreamHeartbeats",
     ],

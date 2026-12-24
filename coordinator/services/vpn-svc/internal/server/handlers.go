@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -560,7 +561,8 @@ func (h *RegisterCandidates) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.st.RegisterCandidates(r.Context(), providerID, req.Candidates); err != nil {
+	candidates := publicCandidates(req.Candidates)
+	if err := h.st.RegisterCandidates(r.Context(), providerID, candidates); err != nil {
 		h.logger.Error("register candidates failed", slog.String("error", err.Error()))
 		respondError(w, http.StatusInternalServerError, "failed to register candidates")
 		return
@@ -568,7 +570,26 @@ func (h *RegisterCandidates) Handle(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(map[string]int{"candidate_count": len(req.Candidates)})
+	json.NewEncoder(w).Encode(map[string]int{"candidate_count": len(candidates)})
+}
+
+var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
+
+// publicCandidates leaves out the addresses inside the provider's home. No
+// customer reaches it by them, and they are nobody's business. Earlier daemons
+// send them.
+func publicCandidates(all []*pb.IceCandidate) []*pb.IceCandidate {
+	public := make([]*pb.IceCandidate, 0, len(all))
+	for _, c := range all {
+		ip, err := netip.ParseAddr(c.GetConnectionAddress())
+		ip = ip.Unmap()
+		if err != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || carrierNAT.Contains(ip) {
+			continue
+		}
+		c.RelatedAddress, c.RelatedPort = "", 0
+		public = append(public, c)
+	}
+	return public
 }
 
 // GetCandidates handles GET /v1/vpn/providers/{providerID}/candidates

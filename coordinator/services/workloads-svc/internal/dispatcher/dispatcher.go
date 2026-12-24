@@ -226,7 +226,8 @@ func (d *D) Register(c *Connection) {
 // in. Capabilities only ratchet UP across concurrent streams of one provider —
 // IOS_BUILD/GPU/macOS-platform/host-version advertised on either stream are
 // kept. Mutable runtime state (load, status) always comes from next (the
-// fresher registration).
+// fresher registration), and so does bandwidth: tunnels go to that stream, and
+// a daemon withdraws the proxy while it does not know its home's address.
 func mergeCapabilities(prev, next scheduler.ProviderSnapshot) scheduler.ProviderSnapshot {
 	if prev.IOSBuildEnabled {
 		next.IOSBuildEnabled = true
@@ -253,7 +254,7 @@ func mergeCapabilities(prev, next scheduler.ProviderSnapshot) scheduler.Provider
 		}
 	}
 	for _, t := range prev.SupportedTypes {
-		if _, ok := seen[t]; !ok {
+		if _, ok := seen[t]; !ok && t != store.TypeBandwidth {
 			seen[t] = struct{}{}
 			merged = append(merged, t)
 		}
@@ -290,14 +291,14 @@ func (d *D) UnregisterConn(c *Connection) {
 	}
 }
 
-// UpdateSnapshot refreshes the cached capability snapshot for a connected
-// daemon. Called from the dispatch loop when a fresh DaemonHello / status
-// frame arrives.
-func (d *D) UpdateSnapshot(providerID string, snap scheduler.ProviderSnapshot) {
+// UpdateSnapshot takes over what a connected daemon offers from now on. Called
+// from the dispatch loop when another DaemonHello arrives. A stream that a newer
+// one of the same provider has replaced changes nothing.
+func (d *D) UpdateSnapshot(c *Connection, snap scheduler.ProviderSnapshot) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if c, ok := d.connections[providerID]; ok {
-		c.Snapshot = snap
+	if d.connections[c.ProviderID] == c {
+		c.Snapshot = mergeCapabilities(c.Snapshot, snap)
 	}
 }
 

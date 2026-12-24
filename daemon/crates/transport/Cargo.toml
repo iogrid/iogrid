@@ -28,6 +28,7 @@ rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 rustls-pemfile = { workspace = true }
 bytes = { workspace = true }
+rand = "0.8"
 uuid = { workspace = true }
 chrono = { workspace = true }
 iogrid-anti-abuse = { workspace = true }
@@ -55,4 +56,5 @@ tower-service = "0.3"
 tonic-build = { workspace = true }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"

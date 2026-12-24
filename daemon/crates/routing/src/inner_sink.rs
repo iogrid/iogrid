@@ -108,6 +108,10 @@ pub trait InnerPacketSink: Send + Sync {
         packet: InnerPacket<'_>,
         encapsulator: Option<&(dyn OutboundEncapsulator + 'static)>,
     );
+
+    /// The tunnel has ended: deliver nothing any more, and take back what this
+    /// sink has changed on the machine.
+    fn close(&self) {}
 }
 
 /// Default sink — logs the packet's family + destination + first 16

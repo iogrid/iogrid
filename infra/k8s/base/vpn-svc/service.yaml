@@ -21,8 +21,9 @@ spec:
       targetPort: metrics
       protocol: TCP
 ---
-# STUN, inside the cluster only. It is not exposed publicly: daemons use public
-# STUN servers instead (infra/k8s/README.md §"No public UDP, no node ports").
+# STUN, inside the cluster only. It is not exposed publicly: daemons ask
+# providers-svc for their address (infra/k8s/README.md §"No public UDP, no node
+# ports").
 apiVersion: v1
 kind: Service
 metadata:

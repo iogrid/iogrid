@@ -48,8 +48,8 @@
 - **Built-in roaming**: ICE detects IP change, replaces candidate without reconnect
 
 **ICE Candidates we gather:**
-1. **Host candidates** (local LAN IPs: 192.168.x.x, 10.x.x.x)
-2. **Server Reflexive** (STUN: your external IP + port)
+1. **Host candidates** (a public address that the operator has set; never the addresses inside a home)
+2. **Server Reflexive** (the public address our server sees the home under)
 3. **Peer Reflexive** (discovered from responses)
 4. **Relay** (TURN fallback, minimal use)
 

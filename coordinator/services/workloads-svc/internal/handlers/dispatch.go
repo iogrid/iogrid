@@ -51,6 +51,11 @@ type DispatchHandler struct {
 	BuildGateway BuildGatewayForwarder
 }
 
+// pingInterval is how often a daemon hears from us on an idle stream. The daemon
+// counts on two pings in ten seconds (SILENT_AFTER in
+// daemon/crates/routing/src/egress.rs).
+const pingInterval = 5 * time.Second
+
 // NewDispatchHandler wires the deps.
 func NewDispatchHandler(s store.Store, d *dispatcher.D, log *slog.Logger) *DispatchHandler {
 	if log == nil {
@@ -64,7 +69,8 @@ func NewDispatchHandler(s store.Store, d *dispatcher.D, log *slog.Logger) *Dispa
 //  1. Waits for a DaemonHello, registers the daemon in the dispatcher.
 //  2. Sends a CoordinatorHello ack.
 //  3. Forwards every Assignment the dispatcher pushes onto the stream.
-//  4. Persists every WorkloadStatusUpdate the daemon sends back.
+//  4. Persists every WorkloadStatusUpdate the daemon sends back, and takes
+//     over a changed offer from a further DaemonHello.
 //  5. On error / EOF / drain, unregisters the daemon cleanly.
 func (h *DispatchHandler) Dispatch(
 	ctx context.Context,
@@ -197,7 +203,7 @@ func (h *DispatchHandler) Dispatch(
 	defer h.Dispatcher.UnregisterConn(conn)
 
 	// #705: keep the SERVER→CLIENT half of the dispatch stream warm with a
-	// periodic ping. The daemon already pings client→server every 15s, but
+	// periodic ping. The daemon already pings client→server, but
 	// nothing flowed server→client between the CoordinatorHello (at open)
 	// and the first Assignment — so for a REMOTE daemon the idle reverse
 	// half went stale at the Traefik edge and the Assignment frame was
@@ -206,11 +212,14 @@ func (h *DispatchHandler) Dispatch(
 	// own keepalive was removed in #273's reconnect-loop fix; Traefik's
 	// readIdleTimeout is 0 because its PINGs through h2c don't get an ACK,
 	// #367), so we keep the reverse half alive at the APPLICATION layer.
-	// The daemon decodes an inbound ping as a no-op (convert.rs Frame::Ping).
+	//
+	// The daemon also takes a ping as a sign that its line still has the
+	// address the stream was opened from. After two missing ones it asks
+	// for its address again (GET /api/v1/providers/address).
 	pingCtx, cancelPing := context.WithCancel(ctx)
 	defer cancelPing()
 	go func() {
-		t := time.NewTicker(15 * time.Second)
+		t := time.NewTicker(pingInterval)
 		defer t.Stop()
 		for {
 			select {
@@ -288,6 +297,13 @@ func (h *DispatchHandler) Dispatch(
 					}
 				}
 			}
+		case f.GetDaemonHello() != nil:
+			// The daemon offers something else from now on.
+			next := snapshotFromHello(providerID, f.GetDaemonHello())
+			h.Log.Info("daemon changed its offer",
+				slog.String("provider_id", providerID),
+				slog.Any("eligible_types", next.SupportedTypes))
+			h.Dispatcher.UpdateSnapshot(conn, next)
 		case f.GetPing() != nil:
 			// daemon liveness — no-op (otelhttp records the rtt).
 		case f.GetTunnelData() != nil:

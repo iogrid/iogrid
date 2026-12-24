@@ -191,6 +191,9 @@ type Store interface {
 	// the id doesn't exist (which after pairing should not happen and is
 	// surfaced as a warning by the caller).
 	UpdateLastSeen(ctx context.Context, id string, at time.Time) error
+	// CountOwnersAt returns how many owners have an active provider that is
+	// seen under this address and was heard after since.
+	CountOwnersAt(ctx context.Context, address string, since time.Time) (int, error)
 
 	// SetPrimaryProvider atomically flips the per-owner primary flag:
 	// the previous primary (if any) is cleared and providerID becomes the
@@ -352,6 +355,18 @@ func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time) er
 	}
 	p.LastSeenAt = at
 	return nil
+}
+
+func (m *memStore) CountOwnersAt(_ context.Context, address string, since time.Time) (int, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	owners := map[string]bool{}
+	for _, p := range m.providers {
+		if p.NetworkInfo.PublicIP == address && p.Status == StatusActive && p.LastSeenAt.After(since) {
+			owners[p.OwnerUserID] = true
+		}
+	}
+	return len(owners), nil
 }
 
 // SetPrimaryProvider atomically swaps the per-owner primary flag. See

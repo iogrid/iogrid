@@ -8,9 +8,12 @@ package config
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/shared/publicnet"
 )
 
 // Config is the resolved runtime configuration. Build via Load().
@@ -85,8 +88,9 @@ type Config struct {
 	AllowPorts []int
 
 	// BlockPorts overrides the docs/LEGAL.md outbound port blocklist
-	// (SMTP 25/465/587/2525, IRC 6667/6697, Tor 9001/9030). When set,
-	// only the supplied list is enforced.
+	// (SMTP 25/465/587/2525, IRC 6667/6697, Tor 9001/9030) and
+	// publicnet.RefusedPorts. When set, only the supplied list is enforced
+	// here; daemons refuse publicnet.RefusedPorts all the same.
 	BlockPorts []int
 }
 
@@ -100,9 +104,20 @@ func Defaults() Config {
 		IdleTimeout:         5 * time.Minute,
 		DialTimeout:         10 * time.Second,
 		StopTimeout:         20 * time.Second,
-		// docs/LEGAL.md mandatory outbound port restrictions.
-		BlockPorts: []int{25, 465, 587, 2525, 6667, 6697, 9001, 9030},
+		BlockPorts:          blockedPorts(),
 	}
+}
+
+// blockedPorts are the docs/LEGAL.md mandatory outbound port restrictions, and
+// the ports that daemons do not connect to.
+func blockedPorts() []int {
+	ports := []int{25, 465, 587, 2525, 6667, 6697, 9001, 9030}
+	for _, port := range publicnet.RefusedPorts {
+		if !slices.Contains(ports, int(port)) {
+			ports = append(ports, int(port))
+		}
+	}
+	return ports
 }
 
 // Load reads the environment and returns a populated Config.

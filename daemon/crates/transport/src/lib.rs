@@ -1065,7 +1065,9 @@ pub fn spawn_addr_refresh(
 
 /// Reconnect-loop driver. Caller supplies a `connect_once` closure that
 /// returns `Ok(())` on success and `Err(_)` on failure. Backoff doubles
-/// from `initial_backoff` up to `max_backoff` (1s → 2 → 4 → 8 → 16 → 30 → 60).
+/// from `initial_backoff` up to `max_backoff` (1s → 2 → 4 → 8 → 16 → 32 → 60),
+/// and the wait is a random time between half of it and all of it, so that
+/// daemons that lost the coordinator together don't come back in step.
 /// On success, backoff resets.
 pub async fn run_with_reconnect<F, Fut>(
     initial: Duration,
@@ -1097,13 +1099,17 @@ pub async fn run_with_reconnect<F, Fut>(
             }
         }
         tokio::select! {
-            _ = tokio::time::sleep(backoff) => {}
+            _ = tokio::time::sleep(wait_of(backoff)) => {}
             _ = cancel.changed() => {
                 if *cancel.borrow() { return; }
             }
         }
         backoff = (backoff * 2).min(cap);
     }
+}
+
+fn wait_of(backoff: Duration) -> Duration {
+    backoff.mul_f64(rand::Rng::gen_range(&mut rand::thread_rng(), 0.5..=1.0))
 }
 
 /// Heartbeat sink — abstracts where heartbeats are written so the supervisor
@@ -1468,8 +1474,9 @@ pub struct LiveDispatchHandle {
 pub struct DispatchHello {
     /// Provider id (UUID string from pairing).
     pub provider_id: String,
-    /// Workload types the daemon will accept right now.
-    pub supported_types: Vec<String>,
+    /// Workload types the daemon will accept right now. When they change, the
+    /// open stream carries another hello.
+    pub supported_types: tokio::sync::watch::Receiver<Vec<String>>,
     /// Max concurrent workloads.
     pub max_concurrent: u32,
     /// Host macOS major version (e.g. 14 = Sonoma, 15 = Sequoia); 0 on
@@ -1594,21 +1601,25 @@ async fn run_dispatch_stream(
     // onto it first thing, then forward every frame from `out_rx` until
     // the supervisor's tx is closed.
     let (req_tx, req_rx) = mpsc::channel::<pb::workloads::v1::DispatchFrame>(64);
-    let daemon_hello = DispatchFrame::DaemonHello {
-        provider_id: hello.provider_id.clone(),
-        eligible_types: hello.supported_types.clone(),
-        max_concurrent: hello.max_concurrent,
-        host_macos_version: hello.host_macos_version,
+    let mut supported_types = hello.supported_types;
+    let hello_with = |eligible_types: Vec<String>| {
+        convert::frame_to_pb(&DispatchFrame::DaemonHello {
+            provider_id: hello.provider_id.clone(),
+            eligible_types,
+            max_concurrent: hello.max_concurrent,
+            host_macos_version: hello.host_macos_version,
+        })
     };
+    let eligible_types = supported_types.borrow_and_update().clone();
     req_tx
-        .send(convert::frame_to_pb(&daemon_hello))
+        .send(hello_with(eligible_types.clone()))
         .await
         .map_err(|_| TransportError::Unreachable("hello channel closed before send".into()))?;
 
     let req_stream = ReceiverStream::new(req_rx);
     tracing::info!(
         provider_id = %hello.provider_id,
-        eligible_types = ?hello.supported_types,
+        eligible_types = ?eligible_types,
         max_concurrent = hello.max_concurrent,
         "dispatch stream: opening RPC + DaemonHello queued"
     );
@@ -1719,6 +1730,14 @@ async fn run_dispatch_stream(
                             display_error_chain(&s)
                         )));
                     }
+                }
+            }
+            Ok(()) = supported_types.changed() => {
+                let eligible_types = supported_types.borrow_and_update().clone();
+                tracing::info!(eligible_types = ?eligible_types, "dispatch stream: offer changed");
+                if req_tx.send(hello_with(eligible_types)).await.is_err() {
+                    tracing::debug!("request stream closed; exiting dispatch pump");
+                    return Ok(());
                 }
             }
             outbound = out_rx_guard.recv() => {
@@ -2148,6 +2167,25 @@ mod tests {
         assert!(n >= 3, "expected ≥3 attempts, got {n}");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn daemons_do_not_come_back_in_step() {
+        let minute = Duration::from_secs(60);
+        let tries = std::sync::Mutex::new(Vec::new());
+        let (_keep, cancel) = tokio::sync::watch::channel(false);
+        let trying = run_with_reconnect(minute, minute, cancel, || {
+            tries.lock().unwrap().push(tokio::time::Instant::now());
+            async { Err(TransportError::Unreachable("test".into())) }
+        });
+        let _ = tokio::time::timeout(minute * 60, trying).await;
+        let tries = tries.into_inner().unwrap();
+        let waits: Vec<_> = tries.windows(2).map(|t| t[1] - t[0]).collect();
+        assert!(waits.len() >= 60);
+        // The clock of tokio counts whole milliseconds.
+        let range = minute / 2..=minute + Duration::from_millis(1);
+        assert!(waits.iter().all(|wait| range.contains(wait)));
+        assert!(waits.iter().any(|wait| *wait != waits[0]));
+    }
+
     // ── Regression tests for iogrid/iogrid#482 (cancel_tx-pin invariant) ─────
     //
     // The v0.1.1 spin-loop was introduced when a destructuring pattern bound
@@ -2306,7 +2344,7 @@ mod tests {
         };
         let hello = DispatchHello {
             provider_id: "00000000-0000-0000-0000-000000000001".into(),
-            supported_types: vec!["BANDWIDTH".into()],
+            supported_types: offering(&["BANDWIDTH"]).1,
             max_concurrent: 4,
             host_macos_version: 0,
         };
@@ -2382,6 +2420,8 @@ mod tests {
         observed_hello: Arc<Mutex<Option<wlv1::DispatchFrame>>>,
         observed_auth: Arc<Mutex<Option<String>>>,
         extra_frame: Arc<Mutex<Option<wlv1::DispatchFrame>>>,
+        /// What came after the first hello.
+        later: Arc<Mutex<Vec<wlv1::dispatch_frame::Frame>>>,
     }
 
     #[tonic::async_trait]
@@ -2415,6 +2455,7 @@ mod tests {
             let auth = req.metadata().get("authorization").cloned();
             *self.observed_auth.lock().await = auth.and_then(|v| v.to_str().ok().map(String::from));
             let extra = self.extra_frame.clone();
+            let later = self.later.clone();
             tokio::spawn(async move {
                 let mut inbound = req.into_inner();
                 // Capture the first frame (DaemonHello) and ack with
@@ -2444,8 +2485,8 @@ mod tests {
                     }
                     // Drain remaining inbound frames so the client's send
                     // side stays unblocked.
-                    while let Ok(Some(_)) = inbound.message().await {
-                        // observed for test isolation only
+                    while let Ok(Some(frame)) = inbound.message().await {
+                        later.lock().await.extend(frame.frame);
                     }
                 }
             });
@@ -2495,6 +2536,63 @@ mod tests {
         (addr, shutdown_tx, stub)
     }
 
+    fn offering(
+        types: &[&str],
+    ) -> (
+        tokio::sync::watch::Sender<Vec<String>>,
+        tokio::sync::watch::Receiver<Vec<String>>,
+    ) {
+        tokio::sync::watch::channel(types.iter().map(|t| t.to_string()).collect())
+    }
+
+    #[tokio::test]
+    async fn a_changed_offer_is_told_on_the_open_stream() {
+        use crate::pb::common::v1::WorkloadType::{Bandwidth, Docker};
+        use wlv1::dispatch_frame::Frame;
+        let (addr, _shutdown, stub) = spawn_stub_server().await;
+        let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+        let channel = endpoint.connect().await.unwrap();
+        let (offer, supported_types) = offering(&["DOCKER"]);
+        let hello = DispatchHello {
+            provider_id: "00000000-0000-0000-0000-0000000000cc".into(),
+            supported_types,
+            max_concurrent: 4,
+            host_macos_version: 0,
+        };
+        let (_out_tx, out_rx) = mpsc::channel(8);
+        let (in_tx, mut in_rx) = mpsc::channel(8);
+        let out_rx = Arc::new(Mutex::new(out_rx));
+        let pump = tokio::spawn(run_dispatch_stream(
+            channel,
+            hello,
+            out_rx,
+            Arc::new(in_tx),
+            None,
+        ));
+        in_rx.recv().await.expect("coordinator-hello");
+        for types in [vec!["DOCKER", "BANDWIDTH"], vec!["DOCKER"]] {
+            offer.send_replace(types.iter().map(|t| t.to_string()).collect());
+            let told = async {
+                loop {
+                    if let Some(Frame::DaemonHello(h)) = stub.later.lock().await.pop() {
+                        return h;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let told = tokio::time::timeout(Duration::from_secs(2), told).await;
+            let told = told.expect("another hello within 2s");
+            let mut want = vec![Docker as i32];
+            if types.len() > 1 {
+                want.push(Bandwidth as i32);
+            }
+            assert_eq!(told.eligible_types, want);
+            assert_eq!(told.max_concurrent, 4);
+            assert!(told.provider_id.is_some());
+        }
+        pump.abort();
+    }
+
     #[tokio::test]
     async fn live_dispatch_handshake_roundtrip() {
         let (addr, shutdown_tx, stub) = spawn_stub_server().await;
@@ -2509,7 +2607,7 @@ mod tests {
 
         let hello = DispatchHello {
             provider_id: "00000000-0000-0000-0000-0000000000aa".into(),
-            supported_types: vec!["BANDWIDTH".into()],
+            supported_types: offering(&["BANDWIDTH"]).1,
             max_concurrent: 4,
             host_macos_version: 0,
         };
@@ -2588,7 +2686,7 @@ mod tests {
 
         let hello = DispatchHello {
             provider_id: "00000000-0000-0000-0000-0000000000bb".into(),
-            supported_types: vec!["BANDWIDTH".into()],
+            supported_types: offering(&["BANDWIDTH"]).1,
             max_concurrent: 1,
             host_macos_version: 0,
         };

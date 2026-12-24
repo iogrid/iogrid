@@ -14,11 +14,11 @@
 //!    IP allocation is a coordinator follow-up.
 //! 3. Enables `net.ipv4.ip_forward=1` so the kernel actually routes
 //!    between the TUN and the WAN interface.
-//! 4. Installs `iptables -t nat -A POSTROUTING -o <wan> -j MASQUERADE`
-//!    so the kernel rewrites the customer's inner src IP (`10.66.0.2`)
-//!    to the daemon's WAN IP on the way out. Without this, return
-//!    packets from `ifconfig.me` would route to `10.66.0.2` which is
-//!    unreachable from the public internet.
+//! 4. Installs the firewall rules of `firewall.rs`: the kernel rewrites the
+//!    customer's inner src IP (`10.66.0.2`) to the daemon's WAN IP on the
+//!    way out, and his port to one of [`CUSTOMER_PORTS`]. Without this,
+//!    return packets from `ifconfig.me` would route to `10.66.0.2` which
+//!    is unreachable from the public internet.
 //! 5. On `InnerPacketSink::deliver` — writes the decapsulated packet
 //!    bytes straight to the TUN fd. The kernel sees a packet arriving
 //!    on `iogrid-tun0`, looks up its routing table, NATs, forwards out
@@ -40,11 +40,15 @@
 //!   2. `Arc::clone(&sink).attach_encapsulator(enc)` — spawns the
 //!      TUN read loop bound to `enc`. Call this AFTER constructing the
 //!      BoringTun (the encapsulator).
+//!   3. [`TunForwardSink::offer`] — keeps the firewall rules in place from
+//!      then on, and says while the exit can serve customers.
 //!
-//! Drop semantics: dropping the Arc closes the TUN fd, which makes the
-//! read loop's next syscall return EOF and exit. The iptables MASQUERADE
-//! rule is intentionally left in place — restart cycles don't re-add
-//! identical rules (the install step is `iptables -C` first, then `-A`).
+//! Packets of customers go out only while the rules stand. When another program
+//! has removed them or put its own in front, they are set again; when that
+//! fails, the exit stays closed until they stand.
+//!
+//! [`InnerPacketSink::close`] ends it: no packet of a customer goes out any
+//! more, the interface is down, and the firewall rules are gone.
 //!
 //! ## Cross-platform
 //!
@@ -62,11 +66,13 @@
 #![allow(unsafe_code)]
 
 use std::io;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::inner_sink::{InnerFamily, InnerPacket, InnerPacketSink, OutboundEncapsulator};
+use crate::egress::EgressGuard;
+use crate::inner_sink::{InnerPacket, InnerPacketSink, OutboundEncapsulator};
 
 /// Default TUN interface name. Operators can override via
 /// `VPN_TUN_IFNAME` env var if they have a conflict.
@@ -75,6 +81,10 @@ pub const DEFAULT_TUN_IFNAME: &str = "iogrid-tun0";
 /// Default provider inner-tunnel CIDR. Matches `CustomerInnerCIDR` in
 /// the Go SDK (`sdks/go/vpn/tunnel_route_linux.go`).
 pub const PROVIDER_INNER_CIDR: &str = "10.66.0.1/16";
+
+/// The ports of this machine that customers' connections leave from, and
+/// nothing else of it. `firewall.rs` says why these.
+pub const CUSTOMER_PORTS: RangeInclusive<u16> = 61001..=65535;
 
 /// Errors emitted during TUN setup. All variants surface the operator-
 /// observable cause; setup failure is fatal because falling back to
@@ -89,8 +99,8 @@ pub enum TunSetupError {
     IpConfigure(String),
     #[error("enabling ip_forward: {0}")]
     IpForward(#[source] io::Error),
-    #[error("installing iptables MASQUERADE rule: {0}")]
-    Masquerade(String),
+    #[error("setting the firewall rules: {0}")]
+    Firewall(String),
     #[error("TUN forward sink is Linux-only; got target_os={0}")]
     UnsupportedPlatform(&'static str),
 }
@@ -103,10 +113,19 @@ mod imp {
     use std::net::Ipv4Addr;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::process::Command;
+    use std::time::Duration;
 
-    use parking_lot::RwLock;
+    use parking_lot::{Mutex, RwLock};
     use tokio::io::unix::AsyncFd;
     use tokio::io::Interest;
+    use tokio::sync::watch;
+
+    use crate::firewall::Firewall;
+    use crate::health::Offer;
+    use crate::inner_sink::InnerFamily;
+
+    /// How often the exit looks whether its rules stand.
+    const RULES_INTERVAL: Duration = Duration::from_secs(10);
 
     // Linux TUN ioctl + flag values from <linux/if.h> + <linux/if_tun.h>.
     // Hard-coded rather than pulled via a bindgen build dep — these
@@ -156,6 +175,16 @@ mod imp {
         /// registers its inner IP.
         peer_map: RwLock<HashMap<Ipv4Addr, String>>,
         ifname: String,
+        /// Our own address in the tunnel network, and its prefix length.
+        tunnel: (Ipv4Addr, u8),
+        /// Asked for every packet in both directions: the firewall's rules
+        /// know nothing about the home.
+        guard: Arc<EgressGuard>,
+        /// Whether customers' packets go out: only while our rules stand. Read
+        /// for every packet, changed only with `firewall` locked.
+        open: RwLock<bool>,
+        /// Our rules; `None` = closed for good.
+        firewall: Mutex<Option<Firewall>>,
     }
 
     impl TunForwardSinkImpl {
@@ -163,14 +192,19 @@ mod imp {
             ifname: &str,
             inner_cidr: &str,
             wan_iface: &str,
+            guard: Arc<EgressGuard>,
         ) -> Result<Arc<Self>, TunSetupError> {
+            let tunnel = parse_cidr(inner_cidr).ok_or_else(|| {
+                TunSetupError::IpConfigure(format!("{inner_cidr} is not an address with a prefix"))
+            })?;
             let fd = open_tun_fd(ifname)?;
+            let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+            // Before anything can pass.
+            let firewall = Firewall::install(ifname, wan_iface, inner_cidr)
+                .map_err(TunSetupError::Firewall)?;
             configure_interface(ifname, inner_cidr)?;
             enable_ip_forward()?;
-            install_masquerade(wan_iface)?;
-            install_forward(ifname, wan_iface)?;
 
-            // Wrap the raw fd as an OwnedFd then as an AsyncFd for tokio.
             // Set non-blocking so the AsyncFd readable() / try_io flow
             // doesn't accidentally block the worker thread on slow reads.
             unsafe {
@@ -179,7 +213,6 @@ mod imp {
                     let _ = libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
                 }
             }
-            let owned = unsafe { OwnedFd::from_raw_fd(fd) };
             let async_fd = AsyncFd::with_interest(owned, Interest::READABLE)
                 .map_err(|e| TunSetupError::SetIff(ifname.to_string(), e))?;
             let tun = Arc::new(TunDevice { async_fd });
@@ -195,7 +228,65 @@ mod imp {
                 tun,
                 peer_map: RwLock::new(HashMap::new()),
                 ifname: ifname.to_string(),
+                tunnel,
+                guard,
+                open: RwLock::new(true),
+                firewall: Mutex::new(Some(firewall)),
             }))
+        }
+
+        /// What this exit offers from now on: this home, while its address is
+        /// known and our rules stand. Keeps them in place.
+        pub fn offer(self: &Arc<Self>) -> Offer {
+            let (offer, offered) = watch::channel(None);
+            tokio::spawn(self.clone().keep_offer(offer));
+            Offer(offered)
+        }
+
+        async fn keep_offer(self: Arc<Self>, offer: watch::Sender<Option<Ipv4Addr>>) {
+            let mut known = self.guard.known();
+            let mut look = tokio::time::interval(RULES_INTERVAL);
+            look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                let address = *known.borrow_and_update();
+                let now = address.filter(|_| *self.open.read());
+                offer.send_if_modified(|last| std::mem::replace(last, now) != now);
+                tokio::select! {
+                    _ = known.changed() => {}
+                    _ = look.tick() => {
+                        let exit = self.clone();
+                        let _ = tokio::task::spawn_blocking(move || exit.look_after_rules()).await;
+                    }
+                }
+            }
+        }
+
+        /// Set our rules again when they do not stand. No packet of a customer
+        /// goes out meanwhile, or later if that fails.
+        fn look_after_rules(&self) {
+            let mut firewall = self.firewall.lock();
+            let Some(rules) = firewall.as_mut() else {
+                return;
+            };
+            let stand = rules.stand();
+            if stand == Ok(true) {
+                return;
+            }
+            let was_open = std::mem::replace(&mut *self.open.write(), false);
+            match stand.and_then(|_| rules.set()) {
+                Ok(()) => {
+                    *self.open.write() = true;
+                    tracing::info!(
+                        "the VPN exit's firewall rules were gone or not first; they are set again"
+                    );
+                }
+                Err(error) if was_open => tracing::warn!(
+                    %error,
+                    "the VPN exit's firewall rules cannot be kept: the exit is closed and not \
+                     offered; trying on"
+                ),
+                Err(error) => tracing::debug!(%error, "the VPN exit stays closed"),
+            }
         }
 
         pub fn attach_encapsulator(self: &Arc<Self>, enc: Arc<dyn OutboundEncapsulator>) {
@@ -248,6 +339,10 @@ mod imp {
                 let Some(pubkey) = peer else {
                     continue;
                 };
+                if let Err(reason) = self.guard.check_incoming(&buf[..nbytes]) {
+                    tracing::debug!(reason, "packet for a customer refused");
+                    continue;
+                }
                 if let Err(e) = enc.encapsulate_for_peer(&pubkey, &buf[..nbytes]).await {
                     tracing::warn!(error = %e, peer = %pubkey, "TUN→WG encapsulate failed");
                 }
@@ -269,6 +364,10 @@ mod imp {
             if packet.family != InnerFamily::V4 {
                 return;
             }
+            if let Err(reason) = self.guard.check_outgoing(packet.payload, self.tunnel) {
+                tracing::debug!(reason, "packet of a customer refused");
+                return;
+            }
             // Record inner-source-IP → pubkey so the read loop can route
             // return packets to the right customer (#695). Self-populating:
             // the first packet from each customer registers its inner IP.
@@ -282,6 +381,10 @@ mod imp {
                         "TUN sink routing-table entry added (#695)"
                     );
                 }
+            }
+            let open = self.open.read(); // held until the packet is written
+            if !*open {
+                return;
             }
             let fd = self.tun.raw_fd();
             // Blocking write on a non-blocking fd — fine for inner
@@ -302,6 +405,26 @@ mod imp {
                 }
             }
         }
+
+        /// Without our rules the kernel treats a customer's packet as any
+        /// other, so they go last.
+        fn close(&self) {
+            let mut firewall = self.firewall.lock();
+            if firewall.is_none() {
+                return;
+            }
+            *self.open.write() = false;
+            if let Err(error) = set_link(&self.ifname, "down") {
+                tracing::warn!(%error, "taking the tunnel's interface down failed");
+            }
+            *firewall = None;
+        }
+    }
+
+    /// `10.66.0.1/16` → the address and the prefix length.
+    fn parse_cidr(cidr: &str) -> Option<(Ipv4Addr, u8)> {
+        let (address, length) = cidr.split_once('/')?;
+        Some((address.parse().ok()?, length.parse().ok()?))
     }
 
     fn open_tun_fd(ifname: &str) -> Result<RawFd, TunSetupError> {
@@ -356,137 +479,23 @@ mod imp {
                 )));
             }
         }
-        let up_status = Command::new("ip")
-            .args(["link", "set", ifname, "up"])
+        set_link(ifname, "up").map_err(TunSetupError::IpConfigure)
+    }
+
+    fn set_link(ifname: &str, state: &str) -> Result<(), String> {
+        let command = format!("ip link set {ifname} {state}");
+        let ended = Command::new("ip")
+            .args(["link", "set", ifname, state])
             .status();
-        match up_status {
-            Ok(s) if s.success() => Ok(()),
-            Ok(s) => Err(TunSetupError::IpConfigure(format!(
-                "ip link set {} up → exit {:?}",
-                ifname,
-                s.code()
-            ))),
-            Err(e) => Err(TunSetupError::IpConfigure(format!(
-                "spawning `ip link set ... up`: {e}"
-            ))),
+        match ended {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!("{command} → exit {:?}", status.code())),
+            Err(error) => Err(format!("spawning `{command}`: {error}")),
         }
     }
 
     fn enable_ip_forward() -> Result<(), TunSetupError> {
         std::fs::write("/proc/sys/net/ipv4/ip_forward", "1\n").map_err(TunSetupError::IpForward)
-    }
-
-    fn install_masquerade(wan_iface: &str) -> Result<(), TunSetupError> {
-        // -C checks if the rule already exists; -A appends if not.
-        // Two invocations together = idempotent installation; the
-        // restart path doesn't pile up duplicate rules.
-        let check = Command::new("iptables")
-            .args([
-                "-t",
-                "nat",
-                "-C",
-                "POSTROUTING",
-                "-o",
-                wan_iface,
-                "-j",
-                "MASQUERADE",
-            ])
-            .status();
-        match check {
-            Ok(s) if s.success() => {
-                tracing::debug!(wan_iface, "MASQUERADE already installed");
-                return Ok(());
-            }
-            Ok(_) => {} // rule not present; install
-            Err(e) => {
-                return Err(TunSetupError::Masquerade(format!(
-                    "spawning `iptables -C`: {e}"
-                )));
-            }
-        }
-        let add = Command::new("iptables")
-            .args([
-                "-t",
-                "nat",
-                "-A",
-                "POSTROUTING",
-                "-o",
-                wan_iface,
-                "-j",
-                "MASQUERADE",
-            ])
-            .status();
-        match add {
-            Ok(s) if s.success() => {
-                tracing::info!(
-                    wan_iface,
-                    "installed iptables MASQUERADE rule on POSTROUTING"
-                );
-                Ok(())
-            }
-            Ok(s) => Err(TunSetupError::Masquerade(format!(
-                "iptables -A POSTROUTING → exit {:?}",
-                s.code()
-            ))),
-            Err(e) => Err(TunSetupError::Masquerade(format!(
-                "spawning `iptables -A`: {e}"
-            ))),
-        }
-    }
-
-    /// Install FORWARD ACCEPT rules so decapsulated tunnel traffic is
-    /// actually routed tun↔WAN. MASQUERADE alone is NOT enough on hosts
-    /// whose FORWARD chain defaults to DROP (Docker, k8s/CNI, hardened
-    /// hosts): the WG handshake succeeds but no customer byte egresses
-    /// (#699 — "handshake OK, zero egress", proven live). Idempotent
-    /// (`-C` then `-I`), so restarts don't pile up duplicates.
-    fn install_forward(tun_iface: &str, wan_iface: &str) -> Result<(), TunSetupError> {
-        // (a) tun → WAN (customer egress); (b) WAN → tun for the return
-        // traffic of established/related conntrack flows.
-        let rules: [&[&str]; 2] = [
-            &["-i", tun_iface, "-o", wan_iface, "-j", "ACCEPT"],
-            &[
-                "-i",
-                wan_iface,
-                "-o",
-                tun_iface,
-                "-m",
-                "state",
-                "--state",
-                "RELATED,ESTABLISHED",
-                "-j",
-                "ACCEPT",
-            ],
-        ];
-        for rule in rules {
-            let mut check = vec!["-C", "FORWARD"];
-            check.extend_from_slice(rule);
-            let exists = Command::new("iptables")
-                .args(&check)
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if exists {
-                continue;
-            }
-            let mut add = vec!["-I", "FORWARD", "1"];
-            add.extend_from_slice(rule);
-            let st = Command::new("iptables").args(&add).status().map_err(|e| {
-                TunSetupError::Masquerade(format!("spawning `iptables -I FORWARD`: {e}"))
-            })?;
-            if !st.success() {
-                return Err(TunSetupError::Masquerade(format!(
-                    "iptables -I FORWARD → exit {:?}",
-                    st.code()
-                )));
-            }
-        }
-        tracing::info!(
-            tun_iface,
-            wan_iface,
-            "installed FORWARD ACCEPT rules (tun↔WAN) — egress works on FORWARD-DROP hosts (#699)"
-        );
-        Ok(())
     }
 
     /// Parse the IPv4 **source** address from a raw inner packet (the
@@ -506,6 +515,254 @@ mod imp {
             Some(Ipv4Addr::new(buf[16], buf[17], buf[18], buf[19]))
         } else {
             None
+        }
+    }
+
+    /// The exit with a socket pair in place of the kernel's TUN device.
+    #[cfg(test)]
+    mod exit_tests {
+        use super::*;
+        use crate::egress::fake::{guard, ip, FakeNetwork, OUTSIDE};
+        use crate::firewall::tests::Machine;
+        use crate::inner_sink::OutboundError;
+        use std::fmt::Debug;
+        use std::os::unix::net::UnixDatagram;
+
+        fn exit() -> (Arc<TunForwardSinkImpl>, UnixDatagram) {
+            let firewall = Machine::with(&[]).install("tun", "wan").unwrap();
+            exit_with("no-such-interface", firewall)
+        }
+
+        fn exit_with(ifname: &str, rules: Firewall) -> (Arc<TunForwardSinkImpl>, UnixDatagram) {
+            let (ours, kernel) = UnixDatagram::pair().unwrap();
+            ours.set_nonblocking(true).unwrap();
+            kernel.set_nonblocking(true).unwrap();
+            let async_fd = AsyncFd::new(OwnedFd::from(ours)).unwrap();
+            let sink = TunForwardSinkImpl {
+                tun: Arc::new(TunDevice { async_fd }),
+                peer_map: RwLock::new(HashMap::new()),
+                ifname: ifname.into(),
+                tunnel: parse_cidr(crate::PROVIDER_INNER_CIDR).unwrap(),
+                guard: Arc::new(guard(&Arc::new(FakeNetwork::default()))),
+                open: RwLock::new(true),
+                firewall: Mutex::new(Some(rules)),
+            };
+            (Arc::new(sink), kernel)
+        }
+
+        fn packet(src: [u8; 4], dst: [u8; 4]) -> Vec<u8> {
+            let mut p = vec![0u8; 28];
+            p[0] = 0x45;
+            p[9] = 17; // UDP
+            p[12..16].copy_from_slice(&src);
+            p[16..20].copy_from_slice(&dst);
+            p
+        }
+
+        async fn deliver(sink: &TunForwardSinkImpl, family: InnerFamily, payload: &[u8]) {
+            let packet = InnerPacket {
+                family,
+                payload,
+                dst_ip: ip("1.1.1.1"),
+                peer_endpoint: "1.2.3.4:51820".parse().unwrap(),
+                peer_public_key_b64: "customer".into(),
+            };
+            sink.deliver(packet, None).await;
+        }
+
+        #[tokio::test]
+        async fn only_packets_to_the_public_internet_reach_the_kernel() {
+            let (sink, kernel) = exit();
+            let customer = [10, 66, 42, 3];
+            for (src, dst) in [
+                (customer, [192, 168, 1, 1]),      // the home router
+                (customer, [10, 66, 0, 1]),        // this machine
+                (customer, [169, 254, 169, 254]),  // cloud metadata
+                ([192, 168, 1, 50], [1, 1, 1, 1]), // the answer would go to a home device
+            ] {
+                deliver(&sink, InnerFamily::V4, &packet(src, dst)).await;
+                assert!(kernel.recv(&mut [0; 64]).is_err(), "{src:?} to {dst:?}");
+            }
+            // An IPv6 neighbour of the home.
+            let mut v6 = vec![0u8; 48];
+            v6[0] = 0x60;
+            v6[24..28].copy_from_slice(&[0x2a, 0x02, 0x80, 0x70]);
+            deliver(&sink, InnerFamily::V6, &v6).await;
+            assert!(kernel.recv(&mut [0; 64]).is_err());
+            assert!(sink.peer_map.read().is_empty());
+
+            let public = packet(customer, [1, 1, 1, 1]);
+            deliver(&sink, InnerFamily::V4, &public).await;
+            let mut got = [0; 64];
+            let n = kernel.recv(&mut got).unwrap();
+            assert_eq!(got[..n], public);
+
+            sink.close();
+            deliver(&sink, InnerFamily::V4, &public).await;
+            assert!(kernel.recv(&mut got).is_err(), "closed");
+        }
+
+        /// Another program removes the rules of the firewall, and later it does
+        /// not let ours in for a while.
+        #[tokio::test]
+        async fn packets_leave_only_while_the_rules_stand() {
+            let machine = Machine::with(&[]);
+            let (sink, kernel) = exit_with("none", machine.install("tun", "wan").unwrap());
+            let public = packet([10, 66, 42, 3], [1, 1, 1, 1]);
+            let leaves = || async {
+                deliver(&sink, InnerFamily::V4, &public).await;
+                kernel.recv(&mut [0; 64]).is_ok()
+            };
+            let ours = machine.rules();
+            let (_logging, log) = crate::test_log::warnings();
+            sink.look_after_rules();
+            assert!(leaves().await);
+
+            machine.flush();
+            sink.look_after_rules();
+            assert_eq!(machine.rules(), ours);
+            assert!(leaves().await);
+            assert_eq!(log(), [""; 0], "nobody has to do anything");
+
+            // They cannot be set, or not even be looked at.
+            for broken in ["--to-ports", "-t nat -S"] {
+                let before = log().len();
+                machine.flush();
+                machine.break_at(Some(broken));
+                for _ in 0..3 {
+                    sink.look_after_rules();
+                    assert!(!leaves().await, "{broken}");
+                }
+                assert_eq!(log().len(), before + 1, "told once: {:?}", log());
+                machine.break_at(None);
+                sink.look_after_rules();
+                assert_eq!(machine.rules(), ours);
+                assert!(leaves().await, "{broken}");
+            }
+
+            // Closed is closed.
+            sink.close();
+            sink.look_after_rules();
+            assert!(!leaves().await);
+            assert!(machine.rules().is_empty());
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_home_is_on_offer_only_while_it_can_serve() {
+            let machine = Machine::with(&[]);
+            let (sink, _kernel) = exit_with("none", machine.install("tun", "wan").unwrap());
+            let mut offer = sink.offer().0;
+            assert_eq!(*offer.borrow_and_update(), None);
+            // The address is told with the next answer of our server.
+            assert!(next(&mut offer).await.is_err());
+            assert!(sink.guard.refresh().await);
+            assert_eq!(next(&mut offer).await, Ok(Some(OUTSIDE)));
+
+            machine.flush();
+            assert!(next(&mut offer).await.is_err(), "set again");
+            machine.flush();
+            machine.break_at(Some("-N"));
+            assert_eq!(next(&mut offer).await, Ok(None));
+            machine.break_at(None);
+            assert_eq!(next(&mut offer).await, Ok(Some(OUTSIDE)));
+        }
+
+        /// What is on offer after the next change, if that comes in 11 seconds.
+        async fn next<T: Copy>(
+            offer: &mut watch::Receiver<T>,
+        ) -> Result<T, impl PartialEq + Debug> {
+            let changed = tokio::time::timeout(Duration::from_secs(11), offer.changed());
+            changed.await.map(|_| *offer.borrow_and_update())
+        }
+
+        struct Customers(tokio::sync::mpsc::UnboundedSender<Vec<u8>>);
+
+        #[async_trait]
+        impl OutboundEncapsulator for Customers {
+            async fn encapsulate_for_peer(&self, _: &str, p: &[u8]) -> Result<(), OutboundError> {
+                self.0.send(p.to_vec()).unwrap();
+                Ok(())
+            }
+        }
+
+        #[tokio::test]
+        async fn only_packets_from_the_public_internet_reach_the_customer() {
+            let (sink, kernel) = exit();
+            let customer = [10, 66, 42, 3];
+            deliver(&sink, InnerFamily::V4, &packet(customer, [1, 1, 1, 1])).await;
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            sink.attach_encapsulator(Arc::new(Customers(tx)));
+            kernel.send(&packet([192, 168, 1, 1], customer)).unwrap();
+            let public = packet([1, 1, 1, 1], customer);
+            kernel.send(&public).unwrap();
+            assert_eq!(rx.recv().await.unwrap(), public);
+        }
+
+        // The two below are run by daemon/scripts/exit-rules-net.py, which builds
+        // the network around them and reads the lines that begin with `exit: `.
+
+        #[tokio::test]
+        #[ignore = "needs root and the network of daemon/scripts/exit-rules-net.py"]
+        async fn the_rules_on_a_real_kernel() {
+            tracing_subscriber::fmt().with_ansi(false).init();
+            let rules = Firewall::install("tun", "lan", crate::PROVIDER_INNER_CIDR).unwrap();
+            let (sink, _kernel) = exit_with("tun", rules);
+            let state = || if *sink.open.read() { "open" } else { "closed" };
+            println!("exit: {}", state());
+            for command in io::stdin().lines() {
+                match command.unwrap().as_str() {
+                    "look" => sink.look_after_rules(),
+                    "end" => break,
+                    other => panic!("{other}?"),
+                }
+                println!("exit: {}", state());
+            }
+            sink.close();
+            println!("exit: ended");
+        }
+
+        #[tokio::test]
+        #[ignore = "needs root and the network of daemon/scripts/exit-rules-net.py"]
+        async fn a_tunnel_device_on_a_real_kernel() {
+            tracing_subscriber::fmt().with_ansi(false).init();
+            let (customer, web) = ([10, 66, 42, 3], [93, 184, 216, 34]);
+            let sink = TunForwardSinkImpl::new(
+                "iogrid-tun0",
+                crate::PROVIDER_INNER_CIDR,
+                "lan",
+                Arc::new(guard(&Arc::new(FakeNetwork::default()))),
+            )
+            .unwrap();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            sink.attach_encapsulator(Arc::new(Customers(tx)));
+
+            let mut question = packet(customer, web);
+            question[3] = 28; // length
+            question[8] = 64; // hops
+            question[20..26].copy_from_slice(&[0, 22, 27, 90, 0, 8]); // port 22 to 7002
+            let words = question[..20].chunks(2);
+            let sum: u32 = words.map(|w| u32::from(w[0]) << 8 | u32::from(w[1])).sum();
+            let checksum = !((sum >> 16) as u16 + sum as u16);
+            question[10..12].copy_from_slice(&checksum.to_be_bytes());
+            deliver(&sink, InnerFamily::V4, &question).await;
+            let answer = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let packet: Vec<u8> = rx.recv().await.unwrap();
+                    if packet[12..16] == web {
+                        return packet;
+                    }
+                }
+            });
+            let answer = answer.await.expect("no answer came back");
+            assert_eq!(answer[16..20], customer);
+            assert_eq!(answer[20..24], [27, 90, 0, 22]);
+            assert_eq!(&answer[28..], b"the web");
+            println!("exit: answered");
+
+            sink.close();
+            deliver(&sink, InnerFamily::V4, &question).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            println!("exit: ended");
         }
     }
 
@@ -569,11 +826,16 @@ mod imp {
             _ifname: &str,
             _inner_cidr: &str,
             _wan_iface: &str,
+            _guard: Arc<EgressGuard>,
         ) -> Result<Arc<Self>, TunSetupError> {
             Err(TunSetupError::UnsupportedPlatform(std::env::consts::OS))
         }
 
         pub fn attach_encapsulator(self: &Arc<Self>, _enc: Arc<dyn OutboundEncapsulator>) {}
+
+        pub fn offer(self: &Arc<Self>) -> crate::health::Offer {
+            crate::health::Offer(tokio::sync::watch::channel(None).1)
+        }
     }
 
     #[async_trait]

@@ -19,7 +19,7 @@ default = []
 # compiles `NoopTunnel` only — the scaffold path tests + cargo check use.
 # See iogrid#529 for what's gated behind this feature and what the
 # follow-up SNAT/forwarding PR will plug in on top.
-routing-real = ["dep:boringtun", "dep:x25519-dalek", "dep:base64", "dep:rand", "dep:parking_lot", "dep:blake2"]
+routing-real = ["dep:boringtun", "dep:x25519-dalek", "dep:base64", "dep:parking_lot", "dep:blake2"]
 # `routing-tun-forward` plugs a Linux TUN device + iptables MASQUERADE
 # rule under the BoringTun decap path, so decapsulated customer packets
 # get NAT'd out the daemon's WAN interface and replies routed back
@@ -37,6 +37,7 @@ tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 bytes = { workspace = true }
+rand = "0.8"
 iogrid-anti-abuse = { workspace = true }
 iogrid-scheduler = { workspace = true }
 
@@ -64,7 +65,6 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 boringtun = { git = "https://github.com/cloudflare/boringtun", rev = "253f7afb2b", optional = true, default-features = false }
 x25519-dalek = { version = "2.0.1", optional = true }
 base64 = { version = "0.22", optional = true }
-rand = { version = "0.8", optional = true }
 # parking_lot::RwLock for the peer registry — std::sync::RwLock would
 # work but parking_lot avoids poisoning, which matters here because
 # each Tunn::decapsulate call holds the write lock briefly + a panic
@@ -88,6 +88,7 @@ libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
+tracing-subscriber = { workspace = true }
 
 # #781 end-to-end WG handshake proof harness. Uses the real boringtun
 # stack, so it only compiles with the `routing-real` feature on (bare
