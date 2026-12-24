@@ -109,7 +109,7 @@ func newWorld(t *testing.T) *world {
 		}
 	})
 	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", source: "screen.swift",
-		work: t.TempDir(), calm: time.Minute, again: 2 * time.Second})
+		work: t.TempDir(), report: filepath.Join(w.folder, "build", "compile.txt"), calm: time.Minute, again: 2 * time.Second})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	go func() { w.ended <- w.demo.run(ctx) }()
@@ -325,6 +325,42 @@ func TestScreenStartsAgain(t *testing.T) {
 	}
 	if err := w.end(); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestScreenAlwaysEnds(t *testing.T) {
+	t.Setenv("STAND_IN_SCREEN", "ends")
+	w := newWorld(t)
+	w.connected()
+	go func() {
+		for w.conn != nil {
+			if _, _, err := w.conn.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}()
+	if err := w.wait(); err == nil || !strings.Contains(err.Error(), "the screen program has ended") {
+		t.Errorf("%v", err)
+	}
+}
+
+// A mistake in the screen program is known when the compiler has found it, not when the phone runs.
+func TestCompilerFindsAMistake(t *testing.T) {
+	long := strings.Repeat("| a line of the program\n", 50)
+	said := "demo/screen.swift:3:1: warning: this is old\n" + long + "demo/screen.swift:330:74: error: the first mistake\n" + long +
+		"    `- error: the first mistake\ndemo/screen.swift:400:1: error: the second mistake\n" + long
+	t.Setenv("STAND_IN_COMPILER", said)
+	from := time.Now()
+	w := newWorld(t)
+	err := w.wait()
+	if took := time.Since(from); err == nil || took > 10*time.Second {
+		t.Fatalf("after %v: %v", took, err)
+	}
+	if want := "demo/screen.swift:330:74: error: the first mistake (errors: 2)"; !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("%v", err)
+	}
+	if raw, err := os.ReadFile(w.demo.report); err != nil || strings.TrimSpace(string(raw)) != strings.TrimSpace(said) {
+		t.Errorf("the report has %d of %d bytes: %v", len(raw), len(said), err)
 	}
 }
 

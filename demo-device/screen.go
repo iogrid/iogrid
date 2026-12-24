@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -30,10 +34,28 @@ type screen struct {
 }
 
 // compile makes the program with the Xcode of this machine. So no program that somebody else has
-// built lies in the repository, and it always fits the simulator beside it.
-func compile(ctx context.Context, source, to string) error {
-	_, err := run(ctx, 10*time.Minute, "", "xcrun", "--sdk", "macosx", "swiftc", "-O", source, "-o", to)
-	return err
+// built lies in the repository, and it always fits the simulator beside it. All that the compiler
+// says goes into the file report; the error has its first one.
+func compile(ctx context.Context, source, to, report string) error {
+	out, wrong, err := runAll(ctx, 10*time.Minute, "", "xcrun", "--sdk", "macosx", "swiftc", "-O", source, "-o", to)
+	whole := wrong + out
+	if kept := errors.Join(os.MkdirAll(filepath.Dir(report), 0o755), os.WriteFile(report, []byte(whole), 0o644)); kept != nil {
+		log.Printf("what the compiler said could not be kept: %v", kept)
+	}
+	if err != nil {
+		return fmt.Errorf("the screen program does not compile: %w: %s", err, firstError(whole))
+	}
+	return nil
+}
+
+var compilerError = regexp.MustCompile(`(?m)^\S.*: error: .*$`)
+
+func firstError(said string) string {
+	all := compilerError.FindAllString(said, -1)
+	if len(all) == 0 {
+		return tail(said, 400)
+	}
+	return fmt.Sprintf("%s (errors: %d)", all[0], len(all))
 }
 
 // heard is what the screen says beside its pictures: ready, or a new form.

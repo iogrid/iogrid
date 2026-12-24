@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -58,6 +59,9 @@ func xcrun(args []string) error {
 		return err
 	}
 	if slices.Contains(args, "swiftc") {
+		if said := os.Getenv("STAND_IN_COMPILER"); said != "" {
+			return errors.New(said)
+		}
 		self, err := os.Executable()
 		if err != nil {
 			return err
@@ -67,6 +71,10 @@ func xcrun(args []string) error {
 	switch args[1] {
 	case "list":
 		fmt.Println(phones)
+	case "bootstatus":
+		if os.Getenv("STAND_IN_COMPILER") != "" {
+			time.Sleep(time.Minute)
+		}
 	case "launch":
 		app := exec.Command("sleep", "60")
 		if err := app.Start(); err != nil {
@@ -138,6 +146,9 @@ func fakeScreen(args []string) error {
 		mu.Lock()
 		switch words := strings.Fields(lines.Text()); words[0] {
 		case "show":
+			if os.Getenv("STAND_IN_SCREEN") == "ends" {
+				return errors.New("this screen always ends")
+			}
 			shown = true
 		case "keyframe":
 			key = true

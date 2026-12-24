@@ -35,11 +35,14 @@ func fail(_ text: String) -> Never {
     exit(1)
 }
 
-let words = CommandLine.arguments
-guard words.count == 5, let longest = Int(words[2]), let fps = Double(words[3]), let firstKbps = Int(words[4]),
-      longest > 0, fps > 0, fps <= 60, firstKbps > 0
-else { fail("usage: screen <udid> <longest side> <pictures a second> <kbit a second>") }
-let udid = words[1]
+// Not a guard on its own: what that binds at the top of a file is no global, and a class cannot use it.
+let (udid, longest, fps, firstKbps): (String, Int, Double, Int) = {
+    let words = CommandLine.arguments
+    guard words.count == 5, let longest = Int(words[2]), let fps = Double(words[3]), let kbps = Int(words[4]),
+          longest > 0, fps > 0, fps <= 60, kbps > 0
+    else { fail("usage: screen <udid> <longest side> <pictures a second> <kbit a second>") }
+    return (words[1], longest, fps, kbps)
+}()
 
 // MARK: - Xcode's frameworks
 
@@ -346,7 +349,7 @@ final class Encoder {
 
     func pack(_ picture: CVPixelBuffer, key: Bool) -> Bool {
         let time = CMTime(value: CMTimeValue(DispatchTime.now().uptimeNanoseconds / 1000), timescale: 1_000_000)
-        let options = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        let options: CFDictionary? = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
         let status = VTCompressionSessionEncodeFrame(session, imageBuffer: picture, presentationTimeStamp: time, duration: .invalid,
                                                      frameProperties: options, sourceFrameRefcon: nil, infoFlagsOut: nil)
         // The next picture is written into the same memory, so this one has to be done.
