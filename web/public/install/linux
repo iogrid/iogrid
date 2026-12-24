@@ -129,6 +129,9 @@ look_around() {
         [ -d /run/systemd/system ] \
             || die 1 "This system does not run systemd. Take the program from https://iogrid.org/install, pair it with 'iogridd pair', which asks for the code, and let your own service manager start 'iogridd run'."
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/bin}/iogridd
+        COPIES=/root
+        # A link has no rights of its own on Linux.
+        WHOSE='{ test -L "$1" && stat -c "%u 0" "$1" || stat -c "%u %a" "$1"; } 2>/dev/null'
         if [ "$WANT_VPN" = 1 ] || [ "$PERSON" = root ] || [ -d /var/lib/iogrid ] \
             || [ -d /var/lib/iogridd ] || { [ -f "$SYSTEM_UNIT" ] && ! is_dead_unit; }; then
             SYSTEM=1
@@ -139,8 +142,9 @@ look_around() {
         OWNER=root
         SERVICE_USER=_iogrid
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/iogrid}/iogridd
-        LOG=/Library/Logs/iogrid/iogridd.log
+        LOG=/private/var/log/iogrid/iogridd.log
         COPIES=/private/var/root
+        WHOSE='stat -f "%u %Lp" "$1" 2>/dev/null'
     fi
     NEW=$PROGRAM.new
     OLD=$PROGRAM.old
@@ -162,9 +166,12 @@ look_around() {
     STATE=${IOGRID_STATE_DIR:-${named:-$STATE}}
 
     # A system service needs root, and so does the program, unless its folder is the
-    # person's own.
+    # person's own. Then the person writes it, also when this runs with sudo.
     SUDO=sudo
-    if [ "$(id -u)" = 0 ] || { [ "$SYSTEM" = 0 ] && is_writable "$(dirname "$PROGRAM")"; }; then
+    [ "$(id -u)" != 0 ] || SUDO=
+    PROGRAM_OF=root
+    if [ "$SYSTEM" = 0 ] && is_persons "$(dirname "$PROGRAM")"; then
+        PROGRAM_OF=$PERSON
         SUDO=
     fi
 }
@@ -193,11 +200,25 @@ home_of() {
     fi
 }
 
-# Can the folder, or the next one above it that exists, be written?
-is_writable() {
+# The folder, or the next one above it that exists.
+nearest() {
     folder=$1
     while [ ! -d "$folder" ]; do folder=$(dirname "$folder"); done
-    [ -w "$folder" ]
+    printf '%s\n' "$folder"
+}
+is_writable() { [ -w "$(nearest "$1")" ]; }
+
+# Can the person put something else in the place of this folder, by its name or where a link
+# leads?
+is_persons() {
+    [ "$PERSON" != root ] || return 1
+    for folder in "$1" "$(cd "$(nearest "$1")" 2>/dev/null && pwd -P)"; do
+        while [ -n "$folder" ] && [ "$folder" != / ]; do
+            ! as_person test -w "$folder" || return 0
+            folder=$(dirname "$folder")
+        done
+    done
+    return 1
 }
 
 # The state folder that a systemd unit or a file for launchd names.
@@ -218,18 +239,26 @@ as_user() {
     shift
     if [ "$user" = "$ME" ]; then
         "$@"
-    else
+    elif command -v sudo >/dev/null; then
         sudo -u "$user" -H -- "$@"
+    else
+        runuser -u "$user" -- "$@"
     fi
 }
 
 as_owner() { as_user "$OWNER" "$@"; }
 as_person() { as_user "$PERSON" "$@"; }
+as_reader() { as_user "$READER" "$@"; }
 
-# Whoever may see the state folder: root for a system service, otherwise the one who
-# runs this, which is its owner or root.
+# Whoever may see the state folder: root for a system service, otherwise the person, also
+# when this runs with sudo. Each account works only in folders of its own.
 at_state() {
-    if [ "$SYSTEM" = 1 ]; then as_root "$@"; else "$@"; fi
+    if [ "$SYSTEM" = 1 ]; then as_root "$@"; else as_person "$@"; fi
+}
+
+# Whoever writes the program.
+at_program() {
+    if [ "$PROGRAM_OF" = root ]; then as_root "$@"; else as_person "$@"; fi
 }
 
 # ask <as_root, as_owner or at_state> <line of shell> <its arguments>: $said becomes what the
@@ -334,7 +363,8 @@ check_options() {
 # Everything about this machine that can be refused is refused here.
 check_machine() {
     PAIRED=0
-    ADOPT=
+    ADOPT=    # the folder with the identity that this service takes over
+    ADOPT_OF= # the account that has used it
     if [ "$SYSTEM" = 1 ] && [ -n "$SUDO" ]; then get_sudo "this machine has or gets a system service."; fi
     if has_identity "$STATE"; then
         PAIRED=1
@@ -343,6 +373,7 @@ check_machine() {
         own=${earlier:-$PERSON_HOME/.iogrid}
         if has_identity "$own"; then
             ADOPT=$own
+            ADOPT_OF=$PERSON
             PAIRED=1
         fi
     fi
@@ -363,39 +394,53 @@ check_machine() {
     if [ -n "$ADOPT" ] && ! is_free "$STATE"; then
         die 1 "The identity of this machine is in $ADOPT, and $STATE holds other files. Move $STATE away, then run this again."
     fi
-    if [ "$OS" = darwin ] && [ -n "$ADOPT" ]; then find_reader; fi
+    if [ -n "$ADOPT" ]; then find_reader; fi
     if [ "$VPN" = 1 ] && [ "$WANT_VPN" = 1 ]; then find_network; fi
 }
 
-# macOS: $READER becomes who reads the identity that moves, and removes the old one. In a
-# folder of a person that is the person: a program of theirs may have put a link there, and
-# root would follow it. Where only root can put something, it is root.
+# $READER becomes the account that reads the identity which this service takes over, and on a
+# Mac removes the old one. That is the account that has used it. Root does it only for a
+# program of root, in a folder that only root can change.
 find_reader() {
-    READER=as_root
-    find_foreign "$ADOPT"
-    [ -n "$foreign" ] || return 0
-    READER=as_person
+    READER=$ADOPT_OF
+    if [ "$READER" = root ]; then
+        find_whose "$ADOPT"
+        READER=$whose
+    fi
+    [ "$READER" = "$PERSON" ] || return 0
+    does="read and delete"
+    [ "$OS" = darwin ] || does=read
     theirs=
-    { as_person test -x "$ADOPT" && as_person test -w "$ADOPT"; } || theirs=" '$ADOPT'"
+    { as_person test -x "$ADOPT" && { [ "$OS" = linux ] || as_person test -w "$ADOPT"; }; } || theirs=" '$ADOPT'"
     for file in $ALL_FILES; do
         see as_root -e "$ADOPT/$file" || continue
         as_person test -r "$ADOPT/$file" || theirs="$theirs '$ADOPT/$file'"
     done
-    [ -z "$theirs" ] || die 1 "The identity of this machine is in $ADOPT, and $PERSON cannot read and delete all of it. Nothing was changed. Files there belong to root when the program was once started with sudo. Look at them: sudo ls -ld$theirs
+    [ -z "$theirs" ] || die 1 "The identity of this machine is in $ADOPT, and $PERSON cannot $does all of it. Nothing was changed. Files there belong to root when the program was once started with sudo. Look at them: sudo ls -ld$theirs
 If each line begins with d, or with -rw and then a 1, give them to $PERSON, then run this again: sudo chown -h $PERSON$theirs
 Anything else does not belong there: move it away, and do not give it to anybody."
 }
 
+# $whose becomes the account that does what is to be done in a folder.
+find_whose() {
+    whose=root
+    find_foreign "$1"
+    [ -n "$foreign" ] || return 0
+    whose=$PERSON
+    [ "${said% *}" != "$(id -u "$SERVICE_USER" 2>/dev/null || echo none)" ] || whose=$SERVICE_USER
+}
+
 # find_foreign <folder>: $foreign becomes the folder that others than root can change, this
-# one or the next one above it, by its name or where a link leads. Nothing: there is none.
+# one or the next one above it, by its name or where a link leads, and $said its owner and
+# rights. Nothing: there is none.
 find_foreign() {
     # shellcheck disable=SC2016 # expanded by the shell that answers
-    ask as_root 'cd "$1" 2>/dev/null && pwd -P' "$1"
+    ask as_root 'd=$1; while ! test -d "$d"; do d=$(dirname "$d"); done; cd "$d" && pwd -P' "$1"
     for foreign in "$1" "${said:-/}"; do
         while [ "$foreign" != / ]; do
-            # shellcheck disable=SC2016 # expanded by the shell that answers
-            ask as_root 'stat -f "%u %Lp" "$1"' "$foreign"
-            if [ "${said% *}" != 0 ] || [ $((0${said#* } & 022)) != 0 ]; then return 0; fi
+            ask as_root "$WHOSE" "$foreign"
+            # Nothing is said of what is not there yet.
+            if [ -n "$said" ] && { [ "${said% *}" != 0 ] || [ $((0${said#* } & 022)) != 0 ]; }; then return 0; fi
             foreign=$(dirname "$foreign")
         done
     done
@@ -473,11 +518,15 @@ check_service() {
     if [ "$OS" = darwin ]; then
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
         [ -z "${IOGRID_BIN_DIR:-}" ] || check_folder "$(dirname "$PROGRAM")"
+        repair="Repair it"
+        for folder in "$PUBLIC" "$(dirname "$LOG")"; do check_above "$folder" "$repair"; done
         for folder in "$STATE" "$(dirname "$PROGRAM")"; do
             case "$folder/" in
                 /Users/*) die 1 "The service cannot use $folder: it runs in an account of its own, which reads nothing in a home folder. Leave IOGRID_STATE_DIR and IOGRID_BIN_DIR out." ;;
             esac
         done
+        [ -z "${IOGRID_STATE_DIR:-}" ] || repair="Leave IOGRID_STATE_DIR out, or name a folder below one that only root can change. Or repair it"
+        check_above "$STATE" "$repair"
         check_account
         return 0
     fi
@@ -485,6 +534,12 @@ check_service() {
     case "$STATE/" in
         /home/* | /root/* | /run/*) die 1 "A system service cannot use the state folder $STATE. Leave IOGRID_STATE_DIR out." ;;
     esac
+    # A service that is here keeps its folder.
+    [ -z "${IOGRID_STATE_DIR:-}" ] || [ "$STATE" = "$named" ] \
+        || check_above "$STATE" "Leave IOGRID_STATE_DIR out, or name a folder below one that only root can change. Or repair it"
+    if [ -n "${IOGRID_BIN_DIR:-}" ] && is_persons "$IOGRID_BIN_DIR"; then
+        die 1 "$PERSON can change $IOGRID_BIN_DIR, so the program of a system service is not safe there. Nothing was changed. Leave IOGRID_BIN_DIR out."
+    fi
     if [ -f "$SYSTEM_UNIT" ] && ! is_dead_unit && ! grep -q IOGRID_STATE_DIR "$SYSTEM_UNIT" \
         && [ -z "$WANT_VPN" ]; then
         die 1 "$SYSTEM_UNIT was not written by this installer, and its options would be lost. Say what the machine is: IOGRID_VPN=1 for a VPN exit, IOGRID_VPN=0 for an ordinary provider. Its state folder goes into IOGRID_STATE_DIR."
@@ -504,13 +559,21 @@ check_service() {
 # able to put another one there, or another folder in the place of one above it.
 check_folder() {
     case "$1" in /*) ;; *) die 1 "IOGRID_BIN_DIR must begin with a /." ;; esac
-    folder=$1
-    while [ ! -d "$folder" ]; do folder=$(dirname "$folder"); done
+    folder=$(nearest "$1")
     real=$(cd "$folder" && pwd -P)
     [ "$real" = "$folder" ] || die 1 "$folder leads through a link to $real. Nothing was changed. Give IOGRID_BIN_DIR without links."
     find_foreign "$folder"
     [ -z "$foreign" ] \
         || die 1 "Others than root can change $foreign, so the program is not safe in $1. Nothing was changed. Leave IOGRID_BIN_DIR out."
+}
+
+# check_above <folder> <what to do>: root makes this folder for the service, and gives it or
+# what is in it to the account of the service. So nobody else may be able to put another one
+# in the place of those above it.
+check_above() {
+    find_foreign "$(dirname "$1")"
+    [ -z "$foreign" ] \
+        || die 1 "Others than root can change $foreign, so $1 is not a safe place for the service. Nothing was changed. $2: sudo chown root '$foreign'; sudo chmod go-w '$foreign'"
 }
 
 # macOS: an account of that name which this installer did not make stays as it is.
@@ -687,6 +750,7 @@ look_at_running() {
         fi
         if [ "$PAIRED" = 0 ]; then
             ADOPT=$theirs
+            ADOPT_OF=$(noted "$pid" user)
             PAIRED=1
         elif ! same_file "$theirs/key.pem" "${ADOPT:-$STATE}/key.pem"; then
             die 1 "This machine has two identities: process $pid runs with the one in $theirs, and the other one is in ${ADOPT:-$STATE}. Stop that process ('kill $pid') to keep the other one, or move ${ADOPT:-$STATE} away to keep the one that runs. Then run this again."
@@ -705,45 +769,58 @@ look_at_running() {
     fi
 }
 
-# remember <process>: its account, folder, variables and command line, to look at
-# them and to start it again as it was. The last two are lists that end with NUL.
+# remember <process>: its account, folder, variables and command line, to look at them and to
+# start it again as it was. They stay in this shell, and in no file. Of the last two, each
+# line is one word. Where a word has an end of line in it, the character 1 stands for that.
 remember() {
-    note=$WORK/process.$1
     uid=$(ps -o uid= -p "$1" | tr -d ' ')
     [ -n "$uid" ] || return 1
     if [ -z "$SUDO" ] && [ "$(id -u)" != 0 ] && [ "$(id -u)" != "$uid" ]; then
         get_sudo "another account runs an iogridd (process $1)."
     fi
-    id -nu "$uid" >"$note.user"
+    its_user=$(id -nu "$uid")
     if [ "$OS" = linux ]; then
-        as_root readlink "/proc/$1/cwd" >"$note.folder" 2>/dev/null || return 1
-        as_root cat "/proc/$1/environ" >"$note.variables" 2>/dev/null || return 1
-        as_root cat "/proc/$1/cmdline" >"$note.command" 2>/dev/null || return 1
-        [ -s "$note.command" ]
-        return
+        its_folder=$(as_root readlink "/proc/$1/cwd" 2>/dev/null) || return 1
+        its_variables=$(words_of "/proc/$1/environ")
+        its_command=$(words_of "/proc/$1/cmdline")
+    else
+        # macOS: ps shows words without their borders, so the file comes from lsof.
+        files=$(as_root lsof -a -p "$1" -d cwd,txt -Ffn 2>/dev/null) || true
+        its_folder=$(printf '%s\n' "$files" | sed -n '/^fcwd$/{n;s/^n//p;}')
+        program=$(printf '%s\n' "$files" | sed -n '/^ftxt$/{n;s/^n//p;}' | sed -n 1p)
+        line=$(ps -ww -o args= -p "$1")
+        first=$(ps -ww -o comm= -p "$1")
+        more=$(as_root ps -E -ww -o command= -p "$1") || return 1
+        [ -n "$line" ] && [ -n "$program" ] || return 1
+        case "$line" in
+            "$first"*) words=${line#"$first"} ;;
+            *' '*) words=${line#* } ;;
+            *) words= ;;
+        esac
+        its_command=$(
+            printf '%s\n' "$program"
+            printf '%s\n' "$words" | tr ' ' '\n' | sed '/^$/d'
+            printf .
+        )
+        its_variables=$(
+            printf '%s\n' "HOME=$(home_of "$its_user")" PATH=/usr/bin:/bin:/usr/sbin:/sbin
+            printf '%s\n' "${more#"$line"}" | tr ' ' '\n' | sed -n '/^[A-Za-z_][A-Za-z0-9_]*=/p'
+            printf .
+        )
     fi
-    # macOS: ps shows words without their borders, so the file comes from lsof.
-    as_root lsof -a -p "$1" -d cwd,txt -Ffn >"$note.files" 2>/dev/null || true
-    sed -n '/^fcwd$/{n;s/^n//p;}' "$note.files" >"$note.folder"
-    program=$(sed -n '/^ftxt$/{n;s/^n//p;q;}' "$note.files")
-    line=$(ps -ww -o args= -p "$1")
-    first=$(ps -ww -o comm= -p "$1")
-    more=$(as_root ps -E -ww -o command= -p "$1") || return 1
-    [ -n "$line" ] && [ -n "$program" ] || return 1
-    case "$line" in
-        "$first"*) words=${line#"$first"} ;;
-        *' '*) words=${line#* } ;;
-        *) words= ;;
-    esac
-    {
-        printf '%s\n' "$program"
-        printf '%s\n' "$words" | tr ' ' '\n' | sed '/^$/d'
-    } | tr '\n' '\0' >"$note.command"
-    {
-        printf '%s\n' "HOME=$(home_of "$(cat "$note.user")")" PATH=/usr/bin:/bin:/usr/sbin:/sbin
-        printf '%s\n' "${more#"$line"}" | tr ' ' '\n' | sed -n '/^[A-Za-z_][A-Za-z0-9_]*=/p'
-    } | tr '\n' '\0' >"$note.variables"
+    # Without the mark at the end somebody refused, or the process is gone.
+    case "$its_variables" in *.) ;; *) return 1 ;; esac
+    case "$its_command" in ?*.) ;; *) return 1 ;; esac
+    eval "user_$1=\$its_user folder_$1=\$its_folder"
+    eval "variables_$1=\${its_variables%.} command_$1=\${its_command%.}"
 }
+
+# words_of <file of /proc>: its words end with NUL. The mark at the end says that all of it is
+# there.
+words_of() { { as_root cat "$1" 2>/dev/null && printf .; } | LC_ALL=C tr '\n\000' '\001\n'; }
+
+# noted <process> <user, folder, variables or command>
+noted() { eval "printf '%s' \"\${$2_$1:-}\""; }
 
 is_gone() {
     case "$(ps -o stat= -p "$1")" in
@@ -754,9 +831,8 @@ is_gone() {
 
 # option <process> <flag> <variable>: what a running program was told, or nothing.
 option() {
-    value=$(tr '\0' '\n' <"$WORK/process.$1.command" \
-        | sed -n -e "/^$2\$/{n;p;}" -e "s/^$2=//p" | sed -n 1p)
-    [ -n "$value" ] || value=$(tr '\0' '\n' <"$WORK/process.$1.variables" | sed -n "s/^$3=//p" | tail -n 1)
+    value=$(noted "$1" command | sed -n -e "/^$2\$/{n;p;}" -e "s/^$2=//p" | sed -n 1p)
+    [ -n "$value" ] || value=$(noted "$1" variables | sed -n "s/^$3=//p" | tail -n 1)
     printf '%s\n' "$value"
 }
 
@@ -770,7 +846,7 @@ state_of() {
     fi
     case "$folder" in
         /*) printf '%s\n' "$folder" ;;
-        *) printf '%s/%s\n' "$(cat "$WORK/process.$1.folder")" "${folder#./}" ;;
+        *) printf '%s/%s\n' "$(noted "$1" folder)" "${folder#./}" ;;
     esac
 }
 
@@ -796,7 +872,7 @@ find_holder() {
 }
 
 # What a person sees of the command line of a remembered process.
-command_of() { tr '\0' ' ' <"$WORK/process.$1.command"; }
+command_of() { noted "$1" command | tr '\n' ' '; }
 
 # ---------------------------------------------------------------------------
 # Virtual machines for iOS builds
@@ -862,7 +938,7 @@ of_root "$above"
 rm -rf "$new"
 mkdir "$new"
 put() {
-    cp "$1" "$new/archive"
+    (umask 077 && cp "$1" "$new/archive")
     sum=$(shasum -a 256 "$new/archive" | cut -c1-64)
     [ "$sum" = "$2" ] || no "the checksum of $3 is wrong: it has $sum, expected was $2"
     tar -xzf "$new/archive" -C "$new" "$3"
@@ -935,11 +1011,12 @@ download_checked() {
     [ ${#got} = 64 ] && [ "$want" = "$got" ]
 }
 
+# sha256 [file]: without one, of the standard input
 sha256() {
     if command -v sha256sum >/dev/null; then
-        sha256sum "$1" | cut -c1-64
+        sha256sum ${1+"$@"} | cut -c1-64
     else
-        shasum -a 256 "$1" | cut -c1-64
+        shasum -a 256 ${1+"$@"} | cut -c1-64
     fi
 }
 
@@ -963,16 +1040,20 @@ fetch() {
     fi
 
     folder=$(dirname "$PROGRAM")
-    [ -d "$folder" ] || as_root mkdir -p "$folder"
+    [ -d "$folder" ] || at_program mkdir -p "$folder"
     # A service of the system starts what is in there.
     if [ "$OS" = darwin ] && [ -z "${IOGRID_BIN_DIR:-}" ]; then
         as_root chown root:wheel "$folder"
         as_root chmod 755 "$folder"
     fi
     FETCHED=1
-    as_root install -m 755 "$WORK/iogridd" "$NEW"
-    # It was checked in a folder where the person's programs can write.
-    [ "$(sha256 "$NEW")" = "$got" ] || die 2 "The program is not the one that was checked. Nothing was changed."
+    # shellcheck disable=SC2016 # expanded by the shell that writes
+    at_program sh -c 'umask 077; rm -f "$1"; cat >"$1"' - "$NEW" <"$WORK/iogridd" \
+        || die 1 "The program cannot be written into $folder. Nothing was changed."
+    # What counts is the copy that will run. Nobody else can open or start it before that is
+    # checked too.
+    [ "$(at_program cat "$NEW" | sha256)" = "$got" ] || die 2 "The program is not the one that was checked. Nothing was changed."
+    at_program chmod 755 "$NEW"
     version=$(as_user "$PERSON" "$NEW" version 2>&1) \
         || die 2 "The program does not run on this system. Nothing was changed. It says: $version"
     say "Got $version"
@@ -984,9 +1065,10 @@ fetch() {
 
 # The files that pairing and the options change, and on a Mac all that an identity
 # brings with it. The key comes last: where it is, everything is, also when the Mac lost its
-# power in the middle of a move. SAVED=0: nothing was changed. No $WORK/saved: there was
-# nothing in the state folder. $COPY is where the saved ones lie: on a Mac in a folder of
-# root. In $WORK a program of the person could put a link, and root would follow it.
+# power in the middle of a move. SAVED=0: nothing was changed. HAD_STATE=0: there was
+# nothing in the state folder. $COPY is a folder of whoever owns the state folder, for a
+# service of the system that is root. In it lies what this puts back when it goes back: those
+# files, whose names are in $KEPT, and the service files.
 STATE_FILES="config.toml cert.pem key.pem"
 ALL_FILES="config.toml cert.pem bearer.txt wg.key provider_id paused key.pem"
 
@@ -995,17 +1077,16 @@ owner_of() {
 }
 
 save_state() {
+    if [ "$SYSTEM" = 1 ]; then
+        COPY=$(as_root mktemp -d "$COPIES/iogrid.XXXXXX") \
+            || die 1 "Root cannot write in $COPIES. Nothing was changed. Is the disk full?"
+    else
+        COPY=$(as_person mktemp -d) \
+            || die 1 "The settings cannot be copied. Nothing was changed. Is the disk full?"
+    fi
     [ "$OS" = linux ] || STATE_FILES=$ALL_FILES
     if ! is_empty "$STATE"; then
-        if [ "$OS" = darwin ]; then
-            COPY=$(as_root mktemp -d "$COPIES/iogrid.XXXXXX") \
-                || die 1 "Root cannot write in $COPIES. Nothing was changed. Is the disk full?"
-        else
-            COPY=$WORK/state
-            at_state mkdir -m 700 "$COPY"
-        fi
-        [ "$SYSTEM" = 0 ] || owner_of "$STATE" >"$WORK/owner"
-        : >"$WORK/names"
+        STATE_OWNER=$(owner_of "$STATE")
         for file in $STATE_FILES; do
             see at_state -e "$STATE/$file" || continue
             if [ "$OS" = darwin ]; then
@@ -1014,9 +1095,9 @@ save_state() {
                 at_state cp -RPp "$STATE/$file" "$COPY/" \
                     || die 1 "$STATE/$file cannot be read. It must belong to $OWNER. Nothing was changed."
             fi
-            echo "$file" >>"$WORK/names"
+            KEPT="$KEPT$file "
         done
-        mv "$WORK/names" "$WORK/saved"
+        HAD_STATE=1
     elif [ "$PAIRED" = 1 ] && [ -z "$ADOPT" ]; then
         die 1 "The identity in $STATE cannot be read. Nothing was changed."
     fi
@@ -1045,23 +1126,20 @@ exit 1'
 
 state_back() {
     [ "$SAVED" = 1 ] || return 0
-    if [ ! -f "$WORK/saved" ]; then
-        # All of it is from this run. What take_identity copied may belong to root.
-        at_state rm -rf "$STATE" 2>/dev/null || as_root rm -rf "$STATE" \
-            || warn "Please delete $STATE, it is from this try."
+    if [ "$HAD_STATE" = 0 ]; then
+        # All of it is from this run.
+        at_state rm -rf "$STATE" || warn "Please delete $STATE, it is from this try."
         return 0
     fi
     for file in $STATE_FILES; do
-        if ! grep -qx "$file" "$WORK/saved"; then
-            at_state rm -f "$STATE/$file"
-        elif [ "$OS" = darwin ]; then
-            give_back "$COPY/$file" "$STATE/$file" || LOST=1
-        else
-            at_state sh -c "$RESTORE" - "$COPY/$file" "$STATE/$file" || LOST=1
-        fi
+        case " $KEPT$OS" in
+            *" $file "*darwin) give_back "$COPY/$file" "$STATE/$file" || LOST=1 ;;
+            *" $file "*) at_state sh -c "$RESTORE" - "$COPY/$file" "$STATE/$file" || LOST=1 ;;
+            *) at_state rm -f "$STATE/$file" ;;
+        esac
     done
     # On a Mac the account of the service has written them itself.
-    [ "$SYSTEM$OS" != 1linux ] || as_root chown -R "$(cat "$WORK/owner")" "$STATE" || LOST=1
+    [ "$SYSTEM$OS" != 1linux ] || as_root chown -R "$STATE_OWNER" "$STATE" || LOST=1
 }
 
 # sh -c "$SAME" - <file> <cksum of what comes on the standard input>: is that in the file
@@ -1088,7 +1166,7 @@ cat >"$1.back" && [ "$(cksum <"$1.back")" = "$2" ] && mv -f "$1.back" "$1" && ex
 rm -f "$1.back"
 exit 1'
 
-# hand_over <who reads> <file> <who writes> <file>, macOS: each account opens only its own
+# hand_over <who reads> <file> <who writes> <file>: each account opens only its own
 # files. What another one has in its folder may be a link to a file that this one may
 # read and the other may not. The new file is there whole or as it was.
 hand_over() {
@@ -1103,36 +1181,23 @@ sum_for() { "$1" sh -c 'test -f "$1" && cksum <"$1"' - "$2"; }
 # Everything below goes into the state folder of the service.
 take_identity() {
     save_state
+    [ "$OS" = darwin ] || [ -n "$ADOPT" ] || return 0
+    at_state mkdir -p "$STATE"
+    at_state chmod 700 "$STATE"
+    [ "$OS" = linux ] || as_root chown "$SERVICE_USER:$SERVICE_USER" "$STATE"
+    [ -n "$ADOPT" ] || return 0
     if [ "$OS" = darwin ]; then
-        take_files
-        return 0
+        say "This machine stays the one that it is: its identity moves from $ADOPT to $STATE"
+    else
+        say "Using the identity in $ADOPT. That folder is not used any more. 'iogridd uninstall' deletes it with all that is in it."
     fi
-    [ -n "$ADOPT" ] || return 0
-    say "Using the identity in $ADOPT. That folder stays until 'iogridd uninstall', and is not used any more."
-    as_root mkdir -p "$STATE"
-    as_root chmod 700 "$STATE"
-    # macOS says that it cannot copy the socket of a running program.
-    as_root cp -R "$ADOPT/." "$STATE/" || true
-    for file in key.pem cert.pem wg.key; do
-        ! see as_root -e "$ADOPT/$file" || same_file "$ADOPT/$file" "$STATE/$file" \
-            || die 1 "$ADOPT could not be copied."
-    done
-    printf '%s\n' "$ADOPT" | as_root tee "$STATE/adopted-from" >/dev/null
-    as_root chown -R "$OWNER:$(id -gn "$OWNER")" "$STATE"
-}
-
-# macOS: only the files of iogridd move. Others may lie beside them, and those stay.
-take_files() {
-    as_root mkdir -p "$STATE"
-    as_root chmod 700 "$STATE"
-    as_root chown "$SERVICE_USER:$SERVICE_USER" "$STATE"
-    [ -n "$ADOPT" ] || return 0
-    say "This machine stays the one that it is: its identity moves from $ADOPT to $STATE"
+    # Only the files of iogridd. Others may lie beside them.
     for file in $ALL_FILES; do
         see as_root -e "$ADOPT/$file" || continue
-        hand_over "$READER" "$ADOPT/$file" as_service "$STATE/$file" \
+        hand_over as_reader "$ADOPT/$file" as_service "$STATE/$file" \
             || die 1 "$ADOPT/$file could not be copied. Nothing was changed. It must be a plain file, and the disk must have room. Look what it is: sudo ls -l '$ADOPT/$file'"
     done
+    [ "$OS" = darwin ] || printf '%s\n' "$ADOPT" | as_service tee "$STATE/adopted-from" >/dev/null
 }
 
 # Is that the state folder, by whatever name? It may be a link to it.
@@ -1152,12 +1217,10 @@ clear_old() {
             continue
         fi
         # Whoever has read there removes there, for the same reason.
-        find_foreign "$folder"
-        remover=as_root
-        [ -z "$foreign" ] || remover=as_person
-        "$remover" rm -rf "$folder/ios-builds" || left=1
-        for file in adopted-from run/iogridd.sock $ALL_FILES; do "$remover" rm -f "$folder/$file" || left=1; done
-        "$remover" rmdir "$folder/run" "$folder" 2>/dev/null || true
+        find_whose "$folder"
+        as_user "$whose" rm -rf "$folder/ios-builds" || left=1
+        for file in adopted-from run/iogridd.sock $ALL_FILES; do as_user "$whose" rm -f "$folder/$file" || left=1; done
+        as_user "$whose" rmdir "$folder/run" "$folder" 2>/dev/null || true
     done
     # The virtual machines of builds in which an older version was killed.
     for vm in "$PERSON_HOME"/.tart/vms/iogridd-ios-*-*-*-*-*; do
@@ -1560,44 +1623,53 @@ launch_out() {
     done
 }
 
-# Write down what runs now and how it is started again. This changes nothing, so
-# somebody who presses Ctrl-C here finds everything as it was.
+# Remember what runs now and how it is started again: in this shell, and the service files in
+# $COPY. This changes nothing, so somebody who presses Ctrl-C here finds everything as it was.
 note_old() {
-    : >"$WORK/running"
-    : >"$WORK/by-hand"
-    : >"$WORK/of-services"
     [ -z "$(processes)" ] || RAN=1
     n=0
-    service_files | while read -r file; do
+    # The numbers of those that are there.
+    SERVICES=$(service_files | while read -r file; do
         n=$((n + 1))
-        [ ! -f "$file" ] || cp "$file" "$WORK/service.$n"
-    done
+        [ -f "$file" ] || continue
+        as_owner_of "$file" cat "$file" </dev/null | at_state tee "$COPY/service.$n" >/dev/null || true
+        is_as_saved "$n" "$file" || die 1 "$file could not be saved. Nothing was changed."
+        echo "$n"
+    done)
 
     if [ "$OS" = darwin ]; then
-        service_files | while read -r file; do
-            if [ -f "$file" ] && is_loaded "$file"; then echo "$file" >>"$WORK/running"; fi
-            job_pid "$file" >>"$WORK/of-services"
-        done
+        RUNNING=$(service_files | while read -r file; do
+            if [ -f "$file" ] && is_loaded "$file"; then printf '%s\n' "$file"; fi
+        done)
+        OF_SERVICES=$(service_files | while read -r file; do job_pid "$file"; done)
     else
-        remember_unit ctl
-        if [ "$SYSTEM" = 1 ]; then
-            [ "$PERSON" = root ] || remember_unit user_ctl
-        elif is_dead_unit; then
-            systemctl show -p MainPID --value "$UNIT" >>"$WORK/of-services" 2>/dev/null || true
-        fi
+        managers=ctl
+        if [ "$SYSTEM" = 1 ] && [ "$PERSON" != root ]; then managers="ctl user_ctl"; fi
+        RUNNING=$(for manager in $managers; do how_it_runs "$manager"; done)
+        OF_SERVICES=$(
+            for manager in $managers; do "$manager" show -p MainPID --value "$UNIT" 2>/dev/null || true; done
+            if [ "$SYSTEM" = 0 ] && is_dead_unit; then systemctl show -p MainPID --value "$UNIT" 2>/dev/null || true; fi
+        )
     fi
 
+    BY_HAND=
     for pid in $(processes); do
-        if grep -qx "$pid" "$WORK/of-services"; then continue; fi
-        if ! [ -s "$WORK/process.$pid.command" ] && ! remember "$pid"; then
+        if has "$OF_SERVICES" "$pid"; then continue; fi
+        if [ -z "$(noted "$pid" command)" ] && ! remember "$pid"; then
             is_gone "$pid" || die 1 "Process $pid cannot be read. Nothing was changed. Stop it ('sudo kill $pid'), then run this again."
             continue
         fi
-        echo "$pid" >>"$WORK/by-hand"
+        BY_HAND="$BY_HAND $pid"
     done
 }
 
-# Stop what runs now. note_old wrote down how to start it again.
+# has <lines> <line>
+has() { printf '%s\n' "$1" | grep -qxF -- "$2"; }
+
+# is_as_saved <number> <service file>
+is_as_saved() { at_state cat "$COPY/service.$1" </dev/null | as_owner_of "$2" cmp -s - "$2"; }
+
+# Stop what runs now. note_old knows how to start it again.
 stop_old() {
     if [ "$OS" = darwin ]; then
         service_files | while read -r file; do launch_out "$file" </dev/null; done
@@ -1611,19 +1683,18 @@ stop_old() {
         fi
     fi
 
-    while read -r pid; do
+    for pid in $BY_HAND; do
         warn "Stopping a program that somebody started by hand: $(command_of "$pid")"
         warn "Of its options only these carry over: the state folder, and for a VPN exit region, interface and address."
-    done <"$WORK/by-hand"
+    done
     stop_processes || die 3 "Another iogridd comes back whenever it is stopped (process $(processes | tr '\n' ' ')). Stop what starts it, then run this again."
     end_account
 }
 
-# remember_unit <ctl or user_ctl>
-remember_unit() {
-    if "$1" is-enabled --quiet "$UNIT" 2>/dev/null; then echo "$1 enable" >>"$WORK/running"; fi
-    if "$1" is-active --quiet "$UNIT" 2>/dev/null; then echo "$1 start" >>"$WORK/running"; fi
-    "$1" show -p MainPID --value "$UNIT" >>"$WORK/of-services" 2>/dev/null || true
+# how_it_runs <ctl or user_ctl>
+how_it_runs() {
+    if "$1" is-enabled --quiet "$UNIT" 2>/dev/null; then echo "$1 enable"; fi
+    if "$1" is-active --quiet "$UNIT" 2>/dev/null; then echo "$1 start"; fi
 }
 
 # macOS: the folder that everybody sees, and the log, which administrators can read.
@@ -1789,17 +1860,19 @@ put_back() {
 
     if [ "$SWAPPED" = 1 ]; then
         if [ -f "$OLD" ]; then
-            as_root mv -f "$OLD" "$PROGRAM" || warn "The old program is still in $OLD. Put it back: sudo mv '$OLD' '$PROGRAM'"
+            at_program mv -f "$OLD" "$PROGRAM" || warn "The old program is still in $OLD. Put it back: sudo mv '$OLD' '$PROGRAM'"
         else
-            as_root rm -f "$PROGRAM"
+            at_program rm -f "$PROGRAM"
         fi
     fi
     state_back
     n=0
     service_files | while read -r file; do
         n=$((n + 1))
-        if [ -f "$WORK/service.$n" ]; then
-            write_file "$file" <"$WORK/service.$n" || by_yourself "run this installer again, $file is not the old one"
+        if has "$SERVICES" "$n"; then
+            is_as_saved "$n" "$file" 2>/dev/null \
+                || { at_state cat "$COPY/service.$n" </dev/null | write_file "$file" && is_as_saved "$n" "$file"; } \
+                || by_yourself "run this installer again, $file is not the old one"
         else
             remove_file "$file" </dev/null || by_yourself "delete $file"
         fi
@@ -1807,21 +1880,21 @@ put_back() {
 
     if [ "$OS" = darwin ]; then
         [ "$MADE_PUBLIC" = 0 ] || as_root rm -rf "$PUBLIC" "$(dirname "$LOG")"
-        while read -r file; do (launch "$file" </dev/null); done <"$WORK/running"
+        [ -z "$RUNNING" ] || printf '%s\n' "$RUNNING" | while read -r file; do (launch "$file" </dev/null); done
     else
         ctl daemon-reload
-        while read -r manager verb; do
+        [ -z "$RUNNING" ] || printf '%s\n' "$RUNNING" | while read -r manager verb; do
             case "$manager$SYSTEM" in ctl1) by_hand="sudo systemctl" ;; *) by_hand="systemctl --user" ;; esac
             "$manager" "$verb" "$UNIT" </dev/null 2>/dev/null || by_yourself "$by_hand $verb $UNIT"
-        done <"$WORK/running"
+        done
     fi
-    while read -r pid; do
+    for pid in $BY_HAND; do
         [ -n "$(processes)" ] || start_again "$pid"
-    done <"$WORK/by-hand"
+    done
 
     if [ "$RAN" = 1 ] && ! runs_again; then
         warn "The old program does not run again. Please start it yourself."
-        while read -r pid; do warn "It ran in $(cat "$WORK/process.$pid.folder") as: $(command_of "$pid")"; done <"$WORK/by-hand"
+        for pid in $BY_HAND; do warn "It ran in $(noted "$pid" folder) as: $(command_of "$pid")"; done
     fi
 }
 
@@ -1829,10 +1902,10 @@ put_back() {
 # variables and its command line. xargs reads all of it before the program starts:
 # in the background it would get no input.
 start_again() {
-    note=$WORK/process.$1
     # shellcheck disable=SC2016 # expanded by the inner shell
-    cat "$note.variables" "$note.command" | as_user "$(cat "$note.user")" \
-        sh -c 'cd "$1"; xargs -0 sh -c "$2" - /dev/null env -i' - "$(cat "$note.folder")" "$APART"
+    { noted "$1" variables; noted "$1" command; } | LC_ALL=C tr '\n\001' '\000\n' \
+        | as_user "$(noted "$1" user)" \
+            sh -c 'cd "$1"; xargs -0 sh -c "$2" - /dev/null env -i' - "$(noted "$1" folder)" "$APART"
     sleep 2
 }
 
@@ -1862,20 +1935,20 @@ finish() {
         state_back
     fi
     [ "$DONE" = 1 ] || unmake_account
-    [ "$FETCHED" = 0 ] || [ ! -f "$NEW" ] || as_root rm -f "$NEW"
+    [ "$FETCHED" = 0 ] || [ ! -f "$NEW" ] || at_program rm -f "$NEW"
+    rm -rf "$WORK"
     if [ "$LOST" = 1 ]; then
-        copy="sudo sh -c \"cp -p '$COPY/'* '$STATE/'\""
-        # Root writes nothing into the folder of the service, also not by hand. Not with
-        # tar: the one of macOS can add files of its own.
-        [ "$OS" = linux ] || copy="for f in $(tr '\n' ' ' <"$WORK/saved"); do sudo cat '$COPY/'\$f | sudo -u $SERVICE_USER tee '$STATE/'\$f >/dev/null; done"
+        # On a Mac root writes nothing into the folder of the service, also not by hand. Not
+        # with tar: the one of macOS can add files of its own.
+        from="sudo " to="sudo "
+        [ "$OS" = linux ] || to="sudo -u $SERVICE_USER "
+        [ "$SYSTEM" = 1 ] || from='' to=''
+        copy="for f in $KEPT; do ${from}cat '$COPY/'\$f | ${to}tee '$STATE/'\$f >/dev/null; done"
         warn "Identity and settings could not be put back. They are in $COPY. Copy them: $copy"
-        [ "$OS" = linux ] || rm -rf "$WORK"
         exit "$code"
     fi
-    # For a system service this is root's.
     [ -z "$COPY" ] || at_state rm -rf "$COPY" \
         || warn "Please delete $COPY, it holds a copy of the identity: sudo rm -r '$COPY'"
-    rm -rf "$WORK"
     exit "$code"
 }
 
@@ -1925,7 +1998,9 @@ main() {
     DONE=0
     RAN=0        # a program ran before
     MADE_PUBLIC=0 # the folder for everybody is new
-    COPY=         # what was saved of the state folder
+    COPY=         # the folder with what this puts back when it goes back
+    KEPT=         # the files of the state folder that are in it
+    HAD_STATE=0   # there was something in the state folder
     WORK=$(mktemp -d)
     trap 'finish $?' EXIT
     on_signals
@@ -1944,10 +2019,10 @@ main() {
     note_old
     CHANGED=1
     stop_old
-    as_root rm -f "$OLD"
-    [ ! -f "$PROGRAM" ] || as_root cp -p "$PROGRAM" "$OLD"
+    at_program rm -f "$OLD"
+    [ ! -f "$PROGRAM" ] || at_program cp -p "$PROGRAM" "$OLD"
     SWAPPED=1
-    as_root mv -f "$NEW" "$PROGRAM"
+    at_program mv -f "$NEW" "$PROGRAM"
     start_new
     wait_until_up || die 3 "The new program does not come up."
     DONE=1

@@ -19,12 +19,12 @@ pub const STATE_DIR: &str = "/private/var/iogrid";
 /// Account and group of both.
 pub const ACCOUNT: &str = "_iogrid";
 /// Its log, which administrators may read.
-pub const LOG_FILE: &str = "/Library/Logs/iogrid/iogridd.log";
+pub const LOG_FILE: &str = "/private/var/log/iogrid/iogridd.log";
 /// The number of the group of the administrators.
 pub const ADMINS: u32 = 80;
 /// What the person may see: the folder belongs to root, and `run` in it to the service.
 const PUBLIC: &str = "/Library/Application Support/iogrid";
-const LOGS: &str = "/Library/Logs/iogrid";
+const LOGS: &str = "/private/var/log/iogrid";
 
 /// Files of iogridd in the folder `~/.iogrid` of a person, where older versions ran. The
 /// person's own files may lie beside them.
@@ -442,7 +442,7 @@ esac
                 "Library/LaunchDaemons/org.iogrid.vm-host.plist",
                 "Library/LaunchDaemons/com.example.plist",
                 "Library/Application Support/iogrid/installed-by",
-                "Library/Logs/iogrid/iogridd.log",
+                "private/var/log/iogrid/iogridd.log",
                 "private/var/iogrid/key.pem",
                 "private/var/iogrid/tart/vms/iogridd-image-26.5-one/disk.img",
             ] {
@@ -498,7 +498,7 @@ esac
             );
             assert_eq!(test.read("account"), "");
             assert!(!test.path("private/var/iogrid").exists());
-            assert!(!test.path("Library/Logs/iogrid").exists());
+            assert!(!test.path("private/var/log/iogrid").exists());
             assert!(!test.mac().has_service());
             assert!(test
                 .path("Library/LaunchDaemons/com.example.plist")

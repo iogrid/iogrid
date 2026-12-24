@@ -849,7 +849,7 @@ providers-svc, but daemons do not fetch them yet.
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | `C:\Program Files\iogrid\iogridd.exe` |
 | Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid` | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
 | Identity and settings | `/private/var/iogrid`, only for that account | `~/.iogrid`; a VPN exit: `/var/lib/iogrid` | `%ProgramData%\iogrid` |
-| Log | `/Library/Logs/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
+| Log | `/private/var/log/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
 | Only after a yes to iOS builds: tools | `/usr/local/libexec/iogrid`, owned by root | — | — |
 | Only after a yes to iOS builds: VMs and images | `/private/var/iogrid/tart`, 50 GB or more | — | — |
 
