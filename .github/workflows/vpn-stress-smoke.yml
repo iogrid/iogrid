@@ -16,13 +16,19 @@ name: vpn-stress-smoke
 # We deliberately keep N small (10 in CI) — the issue's stretch goal of
 # 100+ is a load-test target run from a dedicated tester, not from a
 # github-hosted runner with a 2-core 7GiB envelope. The 10-session
-# threshold catches the most common contention bugs while staying
-# cheap enough to run on every push to main.
+# threshold catches the most common contention bugs.
+#
+# By the clock and by hand only, never for a push: it tests what is deployed, which
+# is not what was pushed, and it needs a provider's machine that is online.
+#
+# When nothing can be tested (no machine online, no credentials, the control plane
+# deliberately off), the run says so and ends as cancelled: not green, because
+# nothing was tested, and not red, because nothing is broken
+# (e2e/scripts/live-vpn.sh).
 #
 # SWITCH: the repository variable IOGRID_CONTROL_PLANE. Set it to 'off' while
-# the control plane is deliberately down: the smoke is then skipped with a
-# visible notice. Unset, or any other value, means it must be up — the smoke
-# runs and fails when it is not.
+# the control plane is deliberately down. Unset, or any other value, means it
+# must be up — the run fails when it is not.
 #   gh variable set IOGRID_CONTROL_PLANE --body off -R iogrid/iogrid
 #   gh variable delete IOGRID_CONTROL_PLANE -R iogrid/iogrid
 
@@ -37,51 +43,59 @@ on:
     # Twice a day; offset 7 minutes from vpn-e2e-smoke so the two
     # workflows don't race on the same provider's session table.
     - cron: '37 0,12 * * *'
-  push:
-    branches: [main]
-    paths:
-      - 'sdks/go/vpn/**'
-      - 'coordinator/services/vpn-svc/**'
-      - 'daemon/crates/routing/**'
-      - '.github/workflows/vpn-stress-smoke.yml'
 
 permissions:
   contents: read
 
+env:
+  COORDINATOR: https://api.iogrid.org
+
 jobs:
+  ready:
+    name: Is there something to test
+    if: ${{ vars.IOGRID_CONTROL_PLANE != 'off' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      missing: ${{ steps.look.outputs.missing }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Is there something to test
+        id: look
+        run: bash e2e/scripts/live-vpn.sh look
+        env:
+          CREDENTIALS: ${{ secrets.VPN_SMOKE_API_KEY != '' && secrets.VPN_SMOKE_CUSTOMER_ID != '' }}
+
   stress:
     name: N concurrent customer sessions
-    if: ${{ vars.IOGRID_CONTROL_PLANE != 'off' }}
+    needs: ready
+    if: ${{ !needs.ready.outputs.missing }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
       IOGRID_API_KEY: ${{ secrets.VPN_SMOKE_API_KEY }}
       IOGRID_CUSTOMER_ID: ${{ secrets.VPN_SMOKE_CUSTOMER_ID }}
-      COORDINATOR: https://api.iogrid.org
       CONCURRENCY: ${{ inputs.concurrency || '10' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: cmd/iogrid/go.mod
           cache-dependency-path: 'sdks/go/vpn/go.sum'
 
-      - name: Skip if secrets missing
-        if: env.IOGRID_API_KEY == '' || env.IOGRID_CUSTOMER_ID == ''
-        run: |
-          echo "::warning::VPN_SMOKE_API_KEY / VPN_SMOKE_CUSTOMER_ID not set — stress smoke skipped"
-          exit 0
-
       - name: Build CLI
-        if: env.IOGRID_API_KEY != ''
         run: |
           cd cmd/iogrid
           go build -o /usr/local/bin/iogrid .
           sudo setcap cap_net_admin+eip /usr/local/bin/iogrid
 
       - name: Run N concurrent vpn-run sessions
-        if: env.IOGRID_API_KEY != ''
         run: |
           set -e
           mkdir -p /tmp/stress
@@ -156,16 +170,23 @@ jobs:
           kill -KILL "${pids[@]}" 2>/dev/null || true
           iogrid logout 2>/dev/null || true
 
-  # Runs INSTEAD of the smoke while the control plane is deliberately off, so
-  # that a red run always means "broken". See the switch in the header.
-  control-plane-off:
-    name: skipped — control plane deliberately off
-    if: ${{ vars.IOGRID_CONTROL_PLANE == 'off' }}
+  # The last job, so that a green run always means "tested" and a red one "broken".
+  not-run:
+    name: Not run
+    needs: ready
+    if: ${{ !cancelled() && !failure() && (vars.IOGRID_CONTROL_PLANE == 'off' || needs.ready.outputs.missing) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # to cancel this run
     steps:
-      - name: Say so
-        run: |
-          MSG="NOT TESTED: the repository variable IOGRID_CONTROL_PLANE is 'off', so $GITHUB_WORKFLOW did not run. Delete the variable when the control plane is back."
-          echo "::notice title=Control plane deliberately off::$MSG"
-          echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Say why and end the run as cancelled
+        run: bash e2e/scripts/live-vpn.sh not-run "$MISSING"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MISSING: ${{ needs.ready.outputs.missing || 'the control plane is deliberately off (repository variable IOGRID_CONTROL_PLANE)' }}

@@ -114,8 +114,9 @@ exit IP. Identical IP means the tunnel handshake succeeded but the
 provider isn't forwarding bytes — track #529.
 
 **CI verification:** `.github/workflows/vpn-e2e-smoke.yml` runs this
-every 3 hours against the live deployment + a long-lived test customer.
-Workflow goes green automatically when #529 ships.
+every 3 hours, and by hand, against the live deployment + a long-lived test
+customer. While no machine is online in the region nothing can be tested: the
+run then says so and ends as cancelled, neither green nor red.
 
 ---
 
