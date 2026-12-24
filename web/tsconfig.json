@@ -34,13 +34,10 @@
     ".next",
     "out",
     "coverage",
-    "storybook-static",
     "playwright-report",
     "test-results",
     "tests/**/*.spec.ts",
     "tests/journey",
-    "tests/demo",
-    "src/**/*.stories.tsx",
-    ".storybook"
+    "tests/demo"
   ]
 }

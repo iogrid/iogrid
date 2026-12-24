@@ -1,14 +1,4 @@
-import { existsSync } from "node:fs";
-import path from "node:path";
-
 import type { NextConfig } from "next";
-
-// web/ is a member of the pnpm workspace, which keeps the packages in the folder
-// above. It also has a lockfile of its own, for its image, and Next takes the
-// folder of the nearest one as the root: the standalone server then comes without
-// its packages. In the image web/ stands alone and is the root itself.
-const above = path.join(__dirname, "..");
-const root = existsSync(path.join(above, "pnpm-workspace.yaml")) ? above : __dirname;
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -30,7 +20,7 @@ const nextConfig: NextConfig = {
   // Supported locales: en, es, pt, de, fr, it, tr.
   // See: src/middleware.ts and src/i18n/config.ts.
   output: "standalone",
-  outputFileTracingRoot: root,
+  outputFileTracingRoot: __dirname,
   // The Solana wallet-adapter family ships ESM-only modules that
   // depend on each other through bare `*.mjs` entrypoints. Next.js 15
   // transpiles them when listed here, otherwise the standalone build

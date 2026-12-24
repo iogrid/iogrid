@@ -80,9 +80,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
-      # By itself, as in its image; first-customer.yml says why.
       - name: Install web
-        run: pnpm install --ignore-workspace --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
         working-directory: web
 
       - name: Build web

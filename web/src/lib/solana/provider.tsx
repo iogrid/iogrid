@@ -43,7 +43,7 @@ import "./wallet-adapter.css";
 
 export interface SolanaWalletProviderProps {
   children: React.ReactNode;
-  /** Override the RPC endpoint (tests / Storybook). */
+  /** Override the RPC endpoint (tests). */
   endpoint?: string;
   /**
    * Inject custom adapters (tests). Defaults to Phantom / Solflare /

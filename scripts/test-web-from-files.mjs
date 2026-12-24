@@ -9,7 +9,7 @@
 // identity-svc is a stand-in here; web/tests/journey has the real one.
 //
 // Usage: node scripts/test-web-from-files.mjs web|admin
-//   needs `pnpm install --ignore-workspace` and `pnpm build` in that folder, and
+//   needs `pnpm install` and `pnpm build` in that folder, and
 //   a THROWAWAY Postgres server: PGHOST, PGPORT, PGUSER and PGPASSWORD default to
 //   localhost, 5432, postgres and postgres. It changes the settings of that
 //   server and changes them back.

@@ -5,8 +5,8 @@ import { ThemeProvider as NextThemesProvider } from "next-themes";
 
 /**
  * Thin wrapper around `next-themes`'s ThemeProvider so the root
- * layout doesn't carry the configuration noise and every test /
- * Storybook mount can re-use the same shape.
+ * layout doesn't carry the configuration noise and every test can
+ * re-use the same shape.
  *
  * Strategy:
  *   - `attribute="class"` — next-themes adds/removes `.dark` on

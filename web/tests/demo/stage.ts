@@ -5,7 +5,7 @@
  *
  * Needs Go, psql's server in DATABASE_URL (a THROWAWAY one; the database `journey_demo` is
  * dropped), scripts/with-s3.sh around it, tar and python3; `pnpm install
- * --ignore-workspace` and `pnpm build` done in web/.
+ * --frozen-lockfile` and `pnpm build` done in web/.
  */
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";

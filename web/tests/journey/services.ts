@@ -1,7 +1,7 @@
 /**
  * Starts the real services, web and admin together, each on an empty database.
  *
- * Needs Go, psql and curl; `pnpm install --ignore-workspace` and `pnpm build`
+ * Needs Go, psql and curl; `pnpm install` and `pnpm build`
  * done in web/ and in admin/; a THROWAWAY PostgreSQL in DATABASE_URL, whose user may create databases (the databases
  * `journey_*` there are dropped), and a throwaway Valkey in REDIS_URL.
  */
