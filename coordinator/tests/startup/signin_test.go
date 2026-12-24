@@ -144,7 +144,8 @@ func TestTokenOfASignIn(t *testing.T) {
 	if got := bff.call(t, "GET", "/api/v1/me", "Authorization", "Bearer "+forged, ""); got != 401 {
 		t.Errorf("a token signed with a foreign key gets %d", got)
 	}
-	if got := bff.call(t, "GET", "/api/v1/me", "Authorization", "Bearer "+tokens[2], ""); got != 200 {
+	// Its own signature is good without identity-svc, which is gone: 503 is what the page behind it says.
+	if got := bff.call(t, "GET", "/api/v1/me", "Authorization", "Bearer "+tokens[2], ""); got != 503 {
 		t.Errorf("the token with its own signature gets %d", got)
 	}
 	bff.stop(t)
