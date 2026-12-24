@@ -795,6 +795,10 @@ func TestInstalls_TheFileStaysWhileItIsNeeded(t *testing.T) {
 	stored("without the results of the build", 1)
 	p.wants("the file", 200, "", "GET", "/v1/installs/current/app", in.Key, "")
 	in = p.redeem(p.link("key-of-ada", build)) // and a new link for it goes as well
+	since, _ := p.trustedSince(ctx, mac)
+	p.trust(mac, time.Time{})
+	p.wants("its Mac is not trusted any more", 422, "mac_not_trusted", "POST", "/v1/builds/"+build+"/install-links", "key-of-ada", "")
+	p.trust(mac, since)
 	p.later(360 * 24 * time.Hour)
 	stored("after 360 days", 1)
 	p.wants("a sign of life", 200, "", "GET", "/v1/installs/current/app", in.Key, "")
@@ -899,6 +903,13 @@ func TestInstalls_Room(t *testing.T) {
 	if n := int64(len(big["Demo.xcarchive.zip"])); err != nil || u.Customer < n || u.Customer > n+1<<10 || u.All < 2*n+n/2 {
 		t.Errorf("usage %+v, %v", u, err)
 	}
+
+	// Little of it is for iPhones, but the results of builds have taken the rest.
+	p = newPhones(t, install.Limits{StoredBytes: 8 << 20}, nil)
+	for left := 6 << 20; left > 0; left -= len(big["Demo.xcarchive.zip"]) {
+		build = p.build("key-of-ada", big)
+	}
+	p.wants("no room beside the builds", 507, "store_full", "POST", "/v1/builds/"+build+"/install-links", "key-of-ada", "")
 }
 
 func randomBytes(n int) []byte { // that do not get smaller when they are packed
@@ -954,6 +965,80 @@ func TestInstalls_HowOften(t *testing.T) {
 	p.link("key-of-bob", p.build("key-of-bob", demoApp("org.example.demo", "1.0")))
 	p.later(24*time.Hour + time.Second)
 	p.link("key-of-ada", build)
+}
+
+// Whoever reads our database gets no link and no key out of it.
+func TestInstalls_OnlyHashesAreKept(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	ref := p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.demo", "1.0")))
+	key := p.redeem(ref).Key
+	for what, secret := range map[string]string{"link": ref, "key": key} {
+		raw, _ := base64.RawURLEncoding.DecodeString(secret)
+		for _, table := range []string{"install_files", "makers", "install_links", "installations", "builds"} {
+			for _, form := range []string{secret, fmt.Sprintf("%x", secret[:16]), fmt.Sprintf("%x", raw[:16])} {
+				if n := p.count("build_gateway_"+table+" t WHERE strpos(row_to_json(t)::text, $1) > 0", form); n != 0 {
+					t.Errorf("the table %s has the %s", table, what)
+				}
+			}
+		}
+	}
+	if n := p.count("build_gateway_install_links WHERE reference_hash = sha256(convert_to($1, 'UTF8'))", ref); n != 1 {
+		t.Errorf("%d rows with the hash of the link", n)
+	}
+}
+
+// The sweep finds a file that nobody needs, and before it has locked it somebody makes a link
+// for it. A view that takes its time makes that moment long.
+func TestInstalls_ALinkWhileTheSweepDecides(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	build := p.build("key-of-ada", demoApp("org.example.demo", "1.0"))
+	p.link("key-of-ada", build)
+	p.later(25 * time.Hour)
+	ctx := context.Background()
+	do := func(sql string) {
+		t.Helper()
+		if _, err := p.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	do(`ALTER TABLE build_gateway_installations RENAME TO held`)
+	do(`CREATE VIEW build_gateway_installations AS SELECT * FROM held UNION ALL SELECT (NULL::held).* WHERE pg_sleep(1)::text = 'never'`)
+	type result struct {
+		gone []string
+		err  error
+	}
+	done := make(chan result, 1)
+	began := time.Now()
+	go func() {
+		gone, err := p.installs[0].Store.Collect(ctx, p.now(), 100)
+		done <- result{gone, err}
+	}()
+	time.Sleep(300 * time.Millisecond)
+	ref := p.link("key-of-ada", build)
+	if time.Since(began) > 900*time.Millisecond {
+		t.Skip("this machine is too slow to meet the moment")
+	}
+	if r := <-done; r.err != nil || len(r.gone) != 0 || time.Since(began) < time.Second {
+		t.Errorf("the sweep takes %v away, %v, after %s", r.gone, r.err, time.Since(began))
+	}
+	do(`DROP VIEW build_gateway_installations`)
+	do(`ALTER TABLE held RENAME TO build_gateway_installations`)
+	p.redeem(ref)
+}
+
+// The service looks at a link before it uses it. A link that expires in between is decided by
+// the store alone.
+func TestInstalls_ExpiredBetweenLookAndUse(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	ref, _ := install.ParseSecret(p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.demo", "1.0"))))
+	end := p.now().Add(install.LinkLife + time.Second)
+	if _, _, err := p.installs[0].Store.Redeem(context.Background(), ref.Hash(), install.NewSecret().Hash(), end); !errors.Is(err, install.ErrLinkExpired) {
+		t.Errorf("a second too late: %v", err)
+	}
+	if n := p.count("build_gateway_installations"); n != 0 {
+		t.Errorf("%d installations", n)
+	}
+	p.redeem(ref.Reveal()) // it was not used up
 }
 
 // On some installations every iPhone arrives with the same address, that of the entry. So a

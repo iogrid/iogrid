@@ -28,12 +28,14 @@ type slowStore struct {
 	*s3artifact.InMemory
 	begun chan struct{}
 	goOn  chan struct{}
+	atEnd func() // when it has the file, and before it says so
 }
 
 func (s *slowStore) Put(ctx context.Context, key, contentType string, body io.Reader) error {
 	s.begun <- struct{}{}
 	select {
 	case <-s.goOn:
+		defer s.atEnd()
 		return s.InMemory.Put(ctx, key, contentType, body)
 	case <-ctx.Done():
 		return ctx.Err()
@@ -57,7 +59,7 @@ func (o oneApp) OpenResult(context.Context, string, string, string) (*builds.Art
 }
 
 func TestMaking_ALongWork(t *testing.T) {
-	defer install.SetTouchEvery(20 * time.Millisecond)()
+	t.Cleanup(install.SetTouchEvery(20 * time.Millisecond)) // after the replicas have ended
 	dsn := os.Getenv("BUILD_GATEWAY_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("BUILD_GATEWAY_TEST_DATABASE_URL is not set")
@@ -67,14 +69,14 @@ func TestMaking_ALongWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	var ahead atomic.Int64
 	now := func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
 	st := store.NewPostgres(pool, now)
 	if err := st.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	files := &slowStore{s3artifact.NewInMemory(), make(chan struct{}, 9), make(chan struct{}, 9)}
+	files := &slowStore{s3artifact.NewInMemory(), make(chan struct{}, 9), make(chan struct{}, 9), func() {}}
 	replica := func() *install.Service {
 		s := install.New(install.Options{Store: st, Builds: oneApp{apptest.Archive("Demo", "org.example.demo", "1", nil)}, Storage: files, Now: now,
 			TrustedSince: func(context.Context, string) (time.Time, error) { return time.Unix(1, 0), nil }, Logger: slog.New(slog.DiscardHandler)})
@@ -83,11 +85,11 @@ func TestMaking_ALongWork(t *testing.T) {
 	}
 	one, two := replica(), replica()
 	n := 0
-	begin := func() (build string) {
+	newBuild := func() string { n++; return fmt.Sprintf("build-%d-%d", time.Now().UnixNano(), n) }
+	begin := func(maker string) (build string) {
 		t.Helper()
-		n++
-		build = fmt.Sprintf("build-%d-%d", time.Now().UnixNano(), n)
-		if _, err := one.NewLink(ctx, "ada", build, "", 0); !errors.Is(err, install.ErrMaking) {
+		build = newBuild()
+		if _, err := one.NewLink(ctx, maker, build, "", 0); !errors.Is(err, install.ErrMaking) {
 			t.Fatal(err)
 		}
 		<-files.begun
@@ -100,7 +102,7 @@ func TestMaking_ALongWork(t *testing.T) {
 	}
 
 	// It takes 20 minutes, and the other replica cleans up all the while.
-	build := begin()
+	build := begin("ada")
 	for range 5 {
 		ahead.Add(int64(4 * time.Minute))
 		time.Sleep(150 * time.Millisecond) // it says that it is alive
@@ -117,7 +119,7 @@ func TestMaking_ALongWork(t *testing.T) {
 	}
 
 	// The replica is stopped in the middle. The other one can begin at once.
-	build = begin()
+	build = begin("ada")
 	began := time.Now()
 	if err := one.Close(ctx); err != nil || time.Since(began) > 2*time.Second {
 		t.Errorf("the end took %s: %v", time.Since(began), err)
@@ -133,7 +135,7 @@ func TestMaking_ALongWork(t *testing.T) {
 
 	// The others took it for dead. It gives the work up and leaves nothing.
 	one = replica()
-	build = begin()
+	build = begin("ada")
 	if _, err := pool.Exec(ctx, `UPDATE build_gateway_install_files SET state = 'gone' WHERE build_id = $1`, build); err != nil {
 		t.Fatal(err)
 	}
@@ -151,5 +153,31 @@ func TestMaking_ALongWork(t *testing.T) {
 	}
 	if n := len(files.Keys("installs/")); n != 2 {
 		t.Errorf("%d files, want the 2 that are ready", n)
+	}
+
+	// The same just when the file is there.
+	files.atEnd = func() {
+		if _, err := pool.Exec(ctx, `UPDATE build_gateway_install_files SET state = 'gone' WHERE state = 'making'`); err != nil {
+			t.Error(err)
+		}
+	}
+	build = begin("ada")
+	files.goOn <- struct{}{}
+	for deadline := time.Now().Add(5 * time.Second); !one.Idle() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n, s := len(files.Keys("installs/")), state(build); n != 2 || s != "gone" {
+		t.Errorf("%d files, want the 2 that are ready; the late one is %q", n, s)
+	}
+
+	// Each file takes memory, so a replica makes two at a time. The third one leaves no trace.
+	begin("bob")
+	begin("eve")
+	build = newBuild()
+	if _, err := one.NewLink(ctx, "joe", build, "", 0); !errors.Is(err, install.ErrBusy) {
+		t.Errorf("a third one at a time: %v", err)
+	}
+	if s := state(build); s != "gone" {
+		t.Errorf("the third one is %q", s)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -56,6 +57,7 @@ func TestInstall_TheWholeWay(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	var pods [2]string
+	var ids [2]int
 	var logs [2]*bytes.Buffer
 	var ended [2]func() error
 	for i := range pods {
@@ -77,7 +79,7 @@ func TestInstall_TheWholeWay(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		pods[i] = "http://" + address
+		pods[i], ids[i] = "http://"+address, cmd.Process.Pid
 		var once sync.Once
 		var result error
 		ended[i] = func() error {
@@ -137,7 +139,11 @@ func TestInstall_TheWholeWay(t *testing.T) {
 	}
 
 	// The build: 60 MB that cannot be packed, so several parts in the store.
-	film := make([]byte, 60<<20)
+	size := 60
+	if v := os.Getenv("BUILD_GATEWAY_TEST_APP_MB"); v != "" {
+		size, _ = strconv.Atoi(v)
+	}
+	film := make([]byte, size<<20)
 	_, _ = rand.Read(film)
 	app := apptest.Archive("My Demo", "org.example.demo", "1.0", map[string][]byte{"film.mov": film})
 	sum := sha256.Sum256(app)
@@ -205,6 +211,21 @@ func TestInstall_TheWholeWay(t *testing.T) {
 	sum = sha256.Sum256(append(first, rest...))
 	if hex.EncodeToString(sum[:]) != installed.Statement.SHA256 || int64(len(first)+len(rest)) != installed.Statement.Size || len(first)+len(rest) < len(film) {
 		t.Errorf("%d and %d bytes are not the file with %d", len(first), len(rest), installed.Statement.Size)
+	}
+
+	// Whatever the size of the app, a process stays far below the 512 MB that its pod has.
+	for i, id := range ids {
+		status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", id))
+		if err != nil {
+			t.Log("the memory is not measured: ", err) // not on Linux
+			continue
+		}
+		_, peak, _ := strings.Cut(string(status), "VmHWM:")
+		kb, _ := strconv.Atoi(strings.Fields(peak)[0])
+		t.Logf("process %d: at most %d MB with an app of %d MB", i, kb>>10, size)
+		if kb>>10 > 300 && !raceEnabled {
+			t.Errorf("process %d has taken %d MB", i, kb>>10)
+		}
 	}
 
 	// Both end as they should, and neither has written down a secret.
