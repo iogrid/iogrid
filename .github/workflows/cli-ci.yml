@@ -17,18 +17,24 @@ on:
     paths:
       - 'cmd/iogrid/**'
       - 'cmd/adhoc/**'
-      - '.gitignore'          # cmd/adhoc has tests that look at these three
+      - 'cmd/onecert/**'
+      - '.gitignore'          # cmd/adhoc and cmd/onecert have tests that look at these five
       - 'scripts/adhoc-profiles.sh'
       - '.github/workflows/adhoc-profiles.yml'
+      - 'scripts/one-certificate.sh'
+      - '.github/workflows/one-certificate.yml'
       - 'sdks/go/vpn/**'
       - '.github/workflows/cli-ci.yml'
   pull_request:
     paths:
       - 'cmd/iogrid/**'
       - 'cmd/adhoc/**'
+      - 'cmd/onecert/**'
       - '.gitignore'
       - 'scripts/adhoc-profiles.sh'
       - '.github/workflows/adhoc-profiles.yml'
+      - 'scripts/one-certificate.sh'
+      - '.github/workflows/one-certificate.yml'
       - 'sdks/go/vpn/**'
       - '.github/workflows/cli-ci.yml'
   workflow_dispatch: {}
@@ -93,11 +99,15 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # cmd/adhoc can make things at Apple. That it can never touch a certificate is what its
-  # tests say, so no change of it goes in without them. They need no secret and get none:
-  # Apple is a stand-in on the same machine.
+  # Both can make things at Apple. What they can never do is what their tests say (cmd/adhoc: touch a
+  # certificate; cmd/onecert: revoke one, or order two), so no change of them goes in without. The
+  # tests need no secret and get none: Apple is a stand-in on the same machine.
   adhoc:
-    name: cmd/adhoc
+    name: cmd/${{ matrix.program }}
+    strategy:
+      fail-fast: false
+      matrix:
+        program: [adhoc, onecert]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -110,11 +120,11 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: cmd/adhoc/go.mod
+          go-version-file: cmd/${{ matrix.program }}/go.mod
           cache: false
 
       - name: Test
-        working-directory: cmd/adhoc
+        working-directory: cmd/${{ matrix.program }}
         run: |
           test -z "$(gofmt -l .)"
           go vet ./...

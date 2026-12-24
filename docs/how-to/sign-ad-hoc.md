@@ -12,8 +12,8 @@ nothing itself.
 | `adhoc profiles` | at Apple: the identifier of the app and of each extension, and one ad hoc profile for each |
 | `adhoc package` | from the results of a build: the unsigned app in one file, its SHA-256, the commit, the entitlements |
 
-**State on 24 December 2026: tested against a stand-in for Apple only.** Nobody has run
-`adhoc profiles` against Apple. [Look at this in the first dry run](#look-at-this-in-the-first-dry-run)
+**State on 25 December 2026: only looks have run against Apple, and nothing was made there.** The rest is
+tested against a stand-in for Apple. [Look at this in the first dry run](#look-at-this-in-the-first-dry-run)
 lists what the first runs will show.
 
 Build it into a folder of its own, **outside of every repository**. The plan and the profiles
@@ -34,7 +34,8 @@ The program refuses a plan and a folder for results inside of a Git work tree, o
 A distribution certificate signs all apps of a team. Whoever revokes it stops every app that is
 signed ad hoc with it, on every iPhone at once. Other tools can do that or make new ones:
 `fastlane match nuke` revokes them, `fastlane cert` and Xcode's automatic signing make one when
-they find none that they can use. This one can do neither. Everything that it sends goes through
+they find none that they can use. This one can do neither; for the rare day on which the team needs one more
+there is [a program of its own](#one-more-certificate). Everything that it sends goes through
 one place with a fixed list, [`gate.go`](../../cmd/adhoc/gate.go):
 
 | | certificates | devices | identifiers | capabilities | profiles |
@@ -328,6 +329,78 @@ profile in it, links, odd file names, two files that a Mac takes for one, more t
 are missing or that belong to no part, and those with a variable such as
 `$(AppIdentifierPrefix)`. A framework that its maker
 has signed is allowed and named: whoever signs the app replaces that signature.
+
+## One more certificate
+
+For when the team needs a second distribution certificate, for example because nobody has the private
+key of the first one any more. [`cmd/onecert`](../../cmd/onecert) orders **one** certificate of the kind
+Apple Distribution. It is a program of its own, so that `cmd/adhoc` keeps its promise never to make one.
+
+| It can | It cannot |
+|---|---|
+| read the list of certificates, and with `--make` send one order for one certificate | revoke, delete or change one. Nothing that is there changes, and what it has signed goes on |
+| read afterwards whether the certificate is there, if Apple's answer is not clear | send a second order in the same run, whatever Apple says. [`gate.go`](../../cmd/onecert/gate.go) lets the order out once |
+| read a signing request, which is public | read, make or ask for a private key. It refuses a file that holds one |
+
+**Is a place free?** Apple gives a team only a few, and says how many only when it refuses. Others report
+three, shared by the kinds for iPhone apps. After a look `apple-says.txt` has all certificates of the
+team, each with its kind and its last day. `DISTRIBUTION_MANAGED` is one that Apple keeps for the team,
+and seems to take a place, too. If no place is free, Apple refuses the order and nothing changes. Which one could
+go is a question for a person, never for a program: whoever revokes one stops every app that is
+signed ad hoc with it.
+
+**1. The pair of keys**, on the machine of whoever will sign, and nowhere else. It asks for a password.
+Apple puts its own names into the certificate, so take no real one here.
+
+```bash
+mkdir -m 700 ~/onecert && cd ~/onecert && umask 077
+openssl req -new -newkey rsa:2048 -subj /CN=onecert -keyout distribution.key -out request.pem
+```
+
+`request.pem` is public. `distribution.key` never leaves that machine: without it the certificate is
+worth nothing, and with it anybody can sign in the name of the team.
+
+**2. Look, then order.** Here:
+
+```bash
+(cd cmd/onecert && go build -o ~/onecert/onecert .)
+cd ~/onecert && ./onecert --request request.pem --out look             # makes nothing
+./onecert --request request.pem --out made --make                      # one order
+```
+
+or on GitHub, with the workflow [`one-certificate`](../../.github/workflows/one-certificate.yml). It runs
+only on main, takes the key for Apple from the secrets, and locks all that comes out for the
+receiver of [the other job](#on-github), whose variable `ADHOC_RECIPIENT` it uses. Its log has one line,
+such as `looked: exit 0`.
+
+```bash
+gh secret set ONECERT_REQUEST --repo OWNER/REPOSITORY < request.pem     # never distribution.key
+gh workflow run one-certificate --repo OWNER/REPOSITORY                 # looks
+gh workflow run one-certificate --repo OWNER/REPOSITORY -f make=true    # one order
+gh run download RUN_ID --repo OWNER/REPOSITORY --name one-certificate
+openssl cms -decrypt -binary -inform DER -in one-certificate.cms -inkey ~/adhoc-key/key.pem | tar -xf -
+```
+
+| Exit code | |
+|---|---|
+| 0 | after a look: nothing is in the way that can be seen. After an order: the certificate is in `certificate.cer` |
+| 1 | nothing was made, or it says that one is made and could not be written down. If Apple has refused, its words are in `apple-says.txt` |
+| 2 | the call, the request or the key for Apple is wrong. Apple was not asked |
+| 3, or 137 if it was ended by force | **nobody can say whether a certificate was made. Do not start it again.** Look at Apple's website (Certificates) first. If there is a new one, a look with the same request finds it by its key and writes it down |
+
+It orders nothing if a certificate with the key of the request is there already, of whatever kind, or if
+it cannot see all certificates. So the same request twice does not make two, unless Apple's list is
+late: that is why the last line of the table says what it says.
+
+**3. Use it.** `apple-says.txt` has Apple's id and the serial number of the new certificate, one of which
+belongs into the plan for `adhoc profiles`. Profiles name their certificate, so those of the first one
+stay as they are, and the new one needs profiles of its own.
+
+**State on 25 December 2026: tested against a stand-in for Apple only.** Nobody has run it against Apple.
+Read in Apple's documentation: the address, the fields and the status codes. Read in answers that others
+have published: the words with which Apple refuses one more, and the kind `DISTRIBUTION_MANAGED`. Not
+known before the first look: whether Apple gives the content of every certificate in its list. If not,
+the program stops before it orders anything.
 
 ## Look at this in the first dry run
 

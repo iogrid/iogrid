@@ -1,0 +1,246 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/asn1"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	certificateFile = "certificate.cer" // as Apple's website gives it
+	notesFile       = "apple-says.txt"
+)
+
+// job is one run.
+type job struct {
+	*client
+	request *request
+	out     string
+	say     func(string, ...any) // for a log: numbers, yes and no
+}
+
+// order looks, and with makeOne it sends the one order.
+func (p *program) order(ctx context.Context, file, out string, makeOne bool) error {
+	if err := checkOut(out); err != nil {
+		return wrongCall{err}
+	}
+	request, err := readRequest(file)
+	if err != nil {
+		return wrongCall{err}
+	}
+	key, err := readKey(p.getenv)
+	if err != nil {
+		return wrongCall{err}
+	}
+	// Before anything is made that could not be written down then.
+	if err := writePrivate(out, ".try", nil); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(out, ".try")); err != nil {
+		return errors.New("the folder of --out does not take files")
+	}
+	var order []byte
+	if makeOne {
+		order = request.order()
+	}
+	var notes strings.Builder // what is not for the log
+	j := &job{request: request, out: out, say: p.say}
+	j.client = newClient(p, key, order, func(text string) { notes.WriteString(text + "\n\n") })
+	err = j.run(ctx)
+	if notes.Len() > 0 {
+		if err != nil { // the terminal may be closed, and then nobody has seen it
+			notes.WriteString(err.Error() + "\n")
+		}
+		if noteErr := writePrivate(out, notesFile, []byte(notes.String())); noteErr != nil {
+			return errors.Join(err, noteErr)
+		}
+		p.say("there is more to read, in " + notesFile + " in the folder of --out")
+	}
+	return err
+}
+
+func (j *job) run(ctx context.Context) error {
+	if j.order == nil {
+		j.say("dry run: yes, nothing is made at Apple")
+	} else {
+		j.say("dry run: no")
+	}
+	j.say("the signing request is as it has to be: yes")
+	all, err := j.certificates(ctx)
+	if err != nil {
+		return fmt.Errorf("nothing was made at Apple:\n%w", err)
+	}
+	j.note(byKind("Certificates of the team before this run", all))
+	j.say("certificates for distribution at Apple: %d", len(slices.DeleteFunc(slices.Clone(all), func(c certificate) bool { return !forDistribution(c) })))
+	same, err := j.withThisKey(all)
+	if err != nil {
+		return fmt.Errorf("nothing was made at Apple:\n%w", err)
+	}
+	j.say("a certificate with the key of this request is there: %s", yes(len(same) > 0))
+	if len(same) > 0 {
+		return j.isThere(same)
+	}
+	if j.order == nil {
+		j.say("nothing is in the way of one that this program can see. Whether Apple gives one more, it says only when it is ordered.")
+		return nil
+	}
+	return j.makeOne(ctx)
+}
+
+// isThere is for a request whose key has a certificate already. That is no reason to go on: it can
+// be the one of an earlier run whose answer was lost, or somebody has taken an old key.
+func (j *job) isThere(same []certificate) error {
+	const what = "nothing was made at Apple:\na certificate with the key of this request is there already"
+	if len(same) > 1 || j.wrongIn(same[0]) != "" {
+		return errors.New(what + ", and it is not one valid certificate for distribution. Make a new key and a new request")
+	}
+	if err := j.keep(same[0]); err != nil {
+		return err
+	}
+	return errors.New(what + ", and it is now in " + certificateFile + ". If an earlier run with this request ended without a clear answer, this is what that run has made. If not, the request has an old key: make a new key and a new request")
+}
+
+// makeOne sends the order. Whatever comes back, there is no second one.
+func (j *job) makeOne(ctx context.Context) error {
+	made, err := j.send(ctx)
+	if err == nil {
+		wrong := j.wrongIn(*made)
+		if wrong == "" {
+			return j.written(*made)
+		}
+		j.saw("Apple's answer to the order", *made)
+		err = errors.New("Apple says that it has made a certificate, but " + wrong)
+	}
+	if refused(err) {
+		return fmt.Errorf("nothing was made at Apple:\n%w", err)
+	}
+	j.say("Apple's answer to the order is not clear. No second one is sent. This program only reads whether the certificate is there now")
+	for n := 1; ; n++ {
+		all, failed := j.certificates(ctx)
+		var same []certificate
+		if failed == nil {
+			same, failed = j.withThisKey(all)
+		}
+		switch {
+		case failed == nil && len(same) == 1 && j.wrongIn(same[0]) == "":
+			return j.written(same[0])
+		case failed == nil && len(same) > 0:
+			return unsure{errors.New("something with the key of this request is at Apple now, and it is not one valid certificate for distribution")}
+		case failed == nil && n < tries:
+			failed = j.sleep(ctx, pause(n))
+		case failed == nil:
+			failed = errors.New("no certificate with the key of this request is there")
+		}
+		if failed != nil {
+			return unsure{fmt.Errorf("%w. Then: %w", err, failed)}
+		}
+	}
+}
+
+// unsure ends a run after which a person has to look at Apple's website before anybody goes on.
+type unsure struct{ error }
+
+func (u unsure) Unwrap() error { return u.error }
+
+func (u unsure) Error() string {
+	return "nobody can say whether a certificate was made: " + u.error.Error() +
+		". Look at Apple's website (Certificates) before this is started again. If one is there, a look with the same request writes it down"
+}
+
+// saw keeps what Apple has shown, for whoever has to find out why it was not enough.
+func (j *job) saw(what string, c certificate) {
+	a := c.Attributes
+	j.note(fmt.Sprintf("%s: Apple's id %.80q, kind %.40q, valid until %s, content of %d bytes.", what, c.ID, a.CertificateType, day(a.ExpirationDate), len(a.CertificateContent)))
+}
+
+// written writes the new certificate down.
+func (j *job) written(c certificate) error {
+	j.say("certificates made: 1")
+	if err := j.keep(c); err != nil {
+		return fmt.Errorf("the certificate is made, but %w. A look with the same request and another folder writes it down", err)
+	}
+	j.say("it is in " + certificateFile + " in the folder of --out")
+	return nil
+}
+
+func (j *job) keep(c certificate) error {
+	a := c.Attributes
+	j.note(fmt.Sprintf("The certificate in %s: Apple's id %.80q, serial number %.80q, valid until %s.", certificateFile, c.ID, a.SerialNumber, day(a.ExpirationDate)))
+	return writePrivate(j.out, certificateFile, a.CertificateContent)
+}
+
+// wrongIn says what in a certificate is not as it was ordered, or nothing.
+func (j *job) wrongIn(c certificate) string {
+	found, err := x509.ParseCertificate(c.Attributes.CertificateContent)
+	switch {
+	case c.Attributes.CertificateType != distribution:
+		return "it is of another kind"
+	case err != nil:
+		return "its content is none"
+	case !j.request.key.Equal(found.PublicKey):
+		return "it is for another key"
+	case !found.NotAfter.After(j.now()):
+		return "it has ended"
+	}
+	return ""
+}
+
+// withThisKey returns the certificates of the key of the request. One that cannot be read is no
+// reason to go on: it could be one of them.
+func (j *job) withThisKey(all []certificate) (same []certificate, err error) {
+	for _, c := range all {
+		its, err := holds(c.Attributes.CertificateContent, j.request.key)
+		if err != nil {
+			j.saw("This one", c)
+			return nil, err
+		}
+		if its {
+			same = append(same, c)
+		}
+	}
+	return same, nil
+}
+
+// holds reports whether a certificate is for this key. It looks for the 256 bytes of the key itself:
+// Go refuses some old certificates as a whole, and this list has all kinds.
+func holds(content []byte, key *rsa.PublicKey) (bool, error) {
+	var whole asn1.RawValue
+	if rest, err := asn1.Unmarshal(content, &whole); err != nil || len(rest) > 0 || whole.Tag != asn1.TagSequence {
+		return false, errors.New("one of the certificates comes without a content that can be read, so this program cannot know whether it has the key of this request")
+	}
+	return bytes.Contains(content, key.N.Bytes()), nil
+}
+
+// forDistribution reports whether a certificate signs apps for others. Apple's documentation does
+// not know DISTRIBUTION_MANAGED, but its lists have it: one that Apple keeps for the team.
+func forDistribution(c certificate) bool {
+	return slices.Contains([]string{distribution, "IOS_DISTRIBUTION", "DISTRIBUTION_MANAGED"}, c.Attributes.CertificateType)
+}
+
+// byKind counts certificates, with what each is for and its last day. Nothing in it says which.
+func byKind(what string, all []certificate) string {
+	var lines []string
+	for _, c := range all {
+		lines = append(lines, fmt.Sprintf("\n  %.40q until %s", c.Attributes.CertificateType, day(c.Attributes.ExpirationDate)))
+	}
+	slices.Sort(lines)
+	return fmt.Sprintf("%s: %d", what, len(all)) + strings.Join(lines, "")
+}
+
+func day(t appleTime) string { return t.UTC().Format(time.DateOnly) }
+
+func yes(is bool) string {
+	if is {
+		return "yes"
+	}
+	return "no"
+}
