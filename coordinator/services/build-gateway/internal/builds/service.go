@@ -493,6 +493,8 @@ type View struct {
 	WaitingReason string `json:"waiting_reason,omitempty"`
 	// ExpiresAt is when results and log are deleted.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// BuildsBefore and BuildsBeforeNext are workloadclient.State's, for the visitors of a demo.
+	BuildsBefore, BuildsBeforeNext *int `json:"-"`
 }
 
 // viewTimeout bounds what an answer waits for workloads-svc.
@@ -523,6 +525,7 @@ func (s *Service) Views(ctx context.Context, bs ...*Build) []*View {
 		case !away:
 			st, err := s.dispatcher.Lookup(ctx, b.ID)
 			away = err != nil && !errors.Is(err, workloadclient.ErrUnknownBuild)
+			v.BuildsBefore, v.BuildsBeforeNext = st.BuildsBefore, st.BuildsBeforeNext
 			if err == nil && Status(st.Status) == StatusQueued {
 				c.Status, c.StartedAt = StatusQueued, nil
 				v.QueuePosition, v.WaitingReason = st.QueuePosition, st.WaitingReason

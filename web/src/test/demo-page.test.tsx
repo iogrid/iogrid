@@ -161,6 +161,28 @@ describe("a demo", () => {
     expect(screen.getByText(/last 20 starts took about 4 minutes/)).toBeVisible();
   });
 
+  it("says how many builds are before him, and shows no work where there is none", () => {
+    const works = () => document.querySelector(".animate-pulse");
+    say({ t: "demo", ...demo, place: 1, machine: true, builds_before: 3 });
+    expect(screen.getByRole("status")).toHaveTextContent("3 builds are before you.");
+    expect(screen.getByText(/A build is an app that a Mac puts together/)).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Waiting to start Shop");
+    expect(document.title).toBe("Waiting for a Mac — iogrid");
+    expect(works()).toBeNull();
+    say({ t: "demo", ...demo, place: 1, machine: true, builds_before: 0 });
+    expect(screen.getByRole("status")).toHaveTextContent("It is your turn. We wait for a free Mac.");
+    expect(screen.queryByText(/A build is/)).toBeNull();
+    say({ t: "demo", ...demo, state: "starting" });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Shop starts");
+    expect(document.title).toBe("Your demo starts — iogrid");
+    expect(works()).not.toBeNull();
+  });
+
+  it("says what becomes of the keyboard on the phone", async () => {
+    await picture();
+    expect(screen.getByText(/the one on the phone may go away\. Tap the field in the app to see it again\./)).toBeVisible();
+  });
+
   it("the warning has a button that keeps it", async () => {
     say({ t: "demo", ...demo, state: "running", left_seconds: 600 });
     say({ t: "warning", reason: "idle", seconds: 30 });

@@ -15,13 +15,16 @@ type State struct {
 	App   string `json:"app"`
 	// Reason is there once it has ended.
 	Reason Reason `json:"reason,omitempty"`
-	// Place is 1 for the one that is next. Machine: it is his turn, and he waits for a Mac.
+	// Place is his place among the visitors, 1 for the one that is next. Machine: it is his
+	// turn, and he waits for a Mac.
 	Place   int  `json:"place,omitempty"`
 	Machine bool `json:"machine,omitempty"`
+	// Builds is how many builds go before him, beside the visitors. nil: nobody knows.
+	Builds *int `json:"builds_before,omitempty"`
 	// Waited is how long ago he pressed "Start".
 	Waited int `json:"waited_seconds"`
-	// Typical is the middle of what the last starts took, from the order to the picture,
-	// and OfStarts how many those are. Without any there is no number.
+	// Typical is the middle of what the last starts took, from the begin on a Mac to the
+	// picture, and OfStarts how many those are. Without any there is no number.
 	Typical  int `json:"typical_start_seconds,omitempty"`
 	OfStarts int `json:"typical_of_starts,omitempty"`
 	// Left is how long a running demo still lasts.
@@ -160,21 +163,26 @@ var (
 
 func (s *Service) stateIn(ctx context.Context, q querier, id string) (*State, error) {
 	st := &State{}
-	var ordered bool
-	var orderPlace, before, left int
+	var before, left int
+	// The line is that of claim: whoever has an order, and then as they are claimed.
 	err := q.QueryRow(ctx, `
-SELECT d.status, d.reason, l.app, d.ordered_at IS NOT NULL, d.order_place,
-       (SELECT count(*) FROM build_gateway_demos o WHERE o.status <> 'ended' AND (o.created_at, o.id) < (d.created_at, d.id)),
+SELECT d.status, d.reason, l.app, d.ordered_at IS NOT NULL,
+       (SELECT count(*) FROM build_gateway_demos o WHERE o.status <> 'ended' AND d.order_id IS NULL AND o.id <> d.id
+           AND (o.order_id IS NOT NULL OR (o.claimed_until, o.created_at, o.id) < (d.claimed_until, d.created_at, d.id))),
+       CASE WHEN d.status <> 'waiting' THEN NULL WHEN d.ordered_at IS NOT NULL THEN d.builds_before
+            ELSE (SELECT o.builds_before_next FROM build_gateway_demos o
+                   WHERE o.status <> 'ended' AND o.ordered_at IS NOT NULL ORDER BY o.ordered_at DESC LIMIT 1) END,
        extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int,
        COALESCE(extract(epoch FROM d.picture_at + $2::interval - now())::int, 0)
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id WHERE d.id = $1`, id, s.limits.Run).
-		Scan(&st.State, &st.Reason, &st.App, &ordered, &orderPlace, &before, &st.Waited, &left)
+		Scan(&st.State, &st.Reason, &st.App, &st.Machine, &before, &st.Builds, &st.Waited, &left)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoDemo
 	}
 	if err != nil {
 		return nil, err
 	}
+	st.Machine = st.Machine && st.State == Waiting
 	switch st.State {
 	case Ended:
 		return st, nil
@@ -182,15 +190,11 @@ SELECT d.status, d.reason, l.app, d.ordered_at IS NOT NULL, d.order_place,
 		st.Left = max(left, 0)
 		return st, nil
 	case Waiting:
-		if st.Machine = ordered; ordered {
-			st.Place = max(orderPlace, 1)
-		} else {
-			st.Place = before + 1
-		}
+		st.Place = before + 1
 	}
 	err = q.QueryRow(ctx, `
-SELECT count(*), COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM picture_at - ordered_at)), 0)::int
-  FROM (SELECT picture_at, ordered_at FROM build_gateway_demos
-         WHERE picture_at IS NOT NULL AND ordered_at IS NOT NULL ORDER BY picture_at DESC LIMIT 20) t`).Scan(&st.OfStarts, &st.Typical)
+SELECT count(*), COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM picture_at - begun_at)), 0)::int
+  FROM (SELECT picture_at, begun_at FROM build_gateway_demos
+         WHERE picture_at IS NOT NULL AND begun_at IS NOT NULL ORDER BY picture_at DESC LIMIT 20) t`).Scan(&st.OfStarts, &st.Typical)
 	return st, err
 }

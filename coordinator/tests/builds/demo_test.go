@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -105,6 +106,18 @@ func demo(t *testing.T, w *world) {
 		t.Fatalf("the link is %s", strings.ReplaceAll(link.URL, reference, "<the reference>"))
 	}
 
+	// One Mac, and two builds are before the visitor: one that it has, and one that waits.
+	var first [2]*project
+	for i := range first {
+		p := &project{dir: t.TempDir(), code: "private code " + random()}
+		write(t, p.dir, "a", p.code)
+		p.tool = w.tool(t, p.dir, nil, "--command", waits, "--no-results")
+		p.id = p.tool.id(t)
+		first[i] = p
+		if i == 0 {
+			p.vm, _ = m.vm(t, "a", p.code)
+		}
+	}
 	var visit struct {
 		ID        string
 		ViewerKey string `json:"viewer_key"`
@@ -112,7 +125,7 @@ func demo(t *testing.T, w *world) {
 	if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, &visit); code != 201 {
 		t.Fatalf("start: %d %s", code, body)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	address := strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + visit.ID
 	conn, _, err := websocket.Dial(ctx, address+"/view", &websocket.DialOptions{
@@ -149,6 +162,17 @@ func demo(t *testing.T, w *world) {
 		}
 	}
 	say(map[string]any{"t": "view", "key": visit.ViewerKey})
+	for n := 2; n > 0; n-- {
+		until(fmt.Sprintf("%d builds before him", n), func(_ bool, m map[string]any) bool {
+			return m["t"] == "demo" && m["state"] == "waiting" && m["machine"] == true && m["builds_before"] == float64(n)
+		})
+		p := first[2-n]
+		if p.vm == "" {
+			p.vm, _ = m.vm(t, "a", p.code)
+		}
+		write(t, p.vm, "go", "")
+		p.exits(t, 0)
+	}
 	until("the app", func(_ bool, m map[string]any) bool { return m["t"] == "hello" })
 	shown := 0
 	until("a picture that moves", func(picture bool, _ map[string]any) bool {
@@ -224,6 +248,6 @@ func demo(t *testing.T, w *world) {
 		}
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Error("it took more than two minutes")
+		t.Error("it took more than five minutes")
 	}
 }

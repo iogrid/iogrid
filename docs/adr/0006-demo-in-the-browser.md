@@ -60,7 +60,7 @@ passed on again: if the holder has changed meanwhile, both ends connect anew.
 - *Rejected:* sticky sessions at the edge. The device and the visitor have no common address or cookie.
 - **CAP:** consistency. While `build-gateway` is away no new demo begins and running ones go on for 30 s. A roll-out of
   `build-gateway` starts the new pod first, so it is not away.
-- The renewal every 5 s also brings the state of the order (place in the line) to the visitor. It is the one poll here. An
+- The renewal every 5 s also brings the state of the order (what is before it) to the visitor. It is the one poll here. An
   event would need a consumer on every pod for one number that changes every few minutes.
 
 ### 4. Capability links
@@ -132,8 +132,15 @@ All are settings. In one transaction under one lock, so two starts do not both g
 | open demos per link | 1 | `409 already_running` |
 | open demos per workspace; starts a day | 2; 100 | `429 too_many_for_workspace` |
 | open demos in all, those that wait included | 20 | `503 busy` |
-| **orders of demos at a time** | 1 | the visitor waits in the line and sees his place |
-| orders of demos while one Mac is connected | behind every build that waits (`workloads-svc`) | the same |
+| **orders of demos at a time** | 1 | the visitor waits in the line and sees his place among the visitors |
+| orders of demos while one Mac is connected | behind every build that waits (`workloads-svc`) | the visitor reads how many builds are before him |
+
+**The page tells what is before the visitor.** "Builds first" means that with one Mac the builds of a single customer can keep every
+demo waiting for as long as they take. So the page shows no sign of work in that time, but a number: the builds that the Macs for
+demos have now, unless one of them has room, and those that wait and that such a Mac gets first. `workloads-svc` counts them, because
+only it knows the queue and what each Mac can run. A build that no Mac for demos can run does not count: it never goes first. When
+the number is not known the page says only that it waits for a Mac. The time that others needed is counted from the begin on a Mac,
+since what was before them says nothing about him. The number says nothing about whose builds they are.
 
 **No customer holds up the others.** The oldest demo that was not tried yet gets the next order. When an order is refused, because
 its maker has too many builds for example, that demo goes behind all the others. A demo that has its order keeps the place, so

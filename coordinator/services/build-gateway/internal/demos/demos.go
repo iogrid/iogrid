@@ -230,7 +230,8 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     status             TEXT NOT NULL DEFAULT 'waiting',
     reason             TEXT NOT NULL DEFAULT '',
     order_id           TEXT,
-    order_place        INT NOT NULL DEFAULT 0,
+    builds_before      INT, -- how many builds its order waits for. NULL: not known
+    builds_before_next INT, -- and how many a later order would wait for
     order_done         BOOLEAN NOT NULL DEFAULT FALSE,
     claimed_until      TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- a pod makes the order
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),

@@ -129,10 +129,10 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL
 			v := s.builds.Views(ctx, b)[0]
 			_, err = s.pool.Exec(ctx, `
 UPDATE build_gateway_demos
-   SET order_place = $2,
-       begun_at = CASE WHEN $3 THEN COALESCE(begun_at, now()) END,
-       status = CASE WHEN status = 'running' THEN status WHEN $3 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
- WHERE id = $1 AND status <> 'ended'`, d.ID, v.QueuePosition, v.Status == builds.StatusRunning)
+   SET builds_before = $2, builds_before_next = $3,
+       begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) END,
+       status = CASE WHEN status = 'running' THEN status WHEN $4 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
+ WHERE id = $1 AND status <> 'ended'`, d.ID, v.BuildsBefore, v.BuildsBeforeNext, v.Status == builds.StatusRunning)
 			return err
 		}())
 	}

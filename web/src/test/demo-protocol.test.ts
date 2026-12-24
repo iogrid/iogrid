@@ -262,7 +262,13 @@ describe("words", () => {
     const s = { state: "waiting", app: "Shop", waited_seconds: 3 } as const;
     expect(waitingFor({ ...s, place: 3 })).toBe("You are number 3 in the line.");
     expect(waitingFor({ ...s, place: 1 })).toBe("You are the next one in the line.");
-    expect(waitingFor({ ...s, machine: true })).toBe("It is your turn. We wait for a free Mac.");
+    expect(waitingFor({ ...s, place: 2, builds_before: 4 })).toBe("You are number 2 in the line. 4 builds are before you too.");
+    expect(waitingFor({ ...s, place: 2, builds_before: 0 })).toBe("You are number 2 in the line.");
+    const turn = { ...s, place: 1, machine: true };
+    expect(waitingFor({ ...turn, builds_before: 3 })).toBe("3 builds are before you.");
+    expect(waitingFor({ ...turn, builds_before: 1 })).toBe("1 build is before you.");
+    expect(waitingFor({ ...turn, builds_before: 0 })).toBe("It is your turn. We wait for a free Mac.");
+    expect(waitingFor(turn), "nobody knows whether it is his turn").toBe("We wait for a free Mac.");
     const starting = { ...s, state: "starting" } as const;
     expect(waitingFor(starting)).toBe("A Mac prepares a fresh machine for you.");
     expect(waitingFor(starting, "booting")).toBe("The simulated iPhone starts. That can take a few minutes.");
@@ -270,7 +276,7 @@ describe("words", () => {
     expect(waitingFor(starting, "launching")).toMatch(/^The app opens\. /);
     expect(waitingFor(starting, "running")).toBe("The first picture is on its way.");
     expect(typical(s)).toMatch(/not measured/);
-    expect(typical({ ...s, typical_start_seconds: 250, typical_of_starts: 1 })).toMatch(/last start took about 4 minutes/);
+    expect(typical({ ...s, typical_start_seconds: 250, typical_of_starts: 1 })).toMatch(/last start took about 4 minutes, once a Mac was free/);
     expect(typical({ ...s, typical_start_seconds: 44, typical_of_starts: 20 })).toMatch(/last 20 starts took about 40 seconds/);
     expect([clock(7), clock(750), clock(-1), about(4)]).toEqual(["0:07", "12:30", "0:00", "about 10 seconds"]);
   });

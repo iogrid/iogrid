@@ -219,6 +219,40 @@ test("a browser without WebCodecs gets JPEG", async ({ browser }) => {
   await context.close();
 });
 
+// There is no workloads-svc on this stage, so this test says what it says about the builds.
+// The number itself, from the real one, is in coordinator/tests/builds.
+test("a visitor who has builds before him reads how many", async ({ browser }) => {
+  const { context, page, wrong } = await visitor(browser, devices["Pixel 7"]);
+  let tell = (_builds: number) => {};
+  await page.routeWebSocket(/\/v1\/demos\/[^/]+\/view$/, (socket) => {
+    socket.connectToServer().onMessage((m) => {
+      const said = typeof m === "string" ? (JSON.parse(m) as Record<string, unknown>) : {};
+      if (said.t !== "demo" || said.state !== "waiting") return socket.send(m);
+      tell = (builds) => socket.send(JSON.stringify({ ...said, machine: true, builds_before: builds }));
+      tell(3);
+    });
+  });
+  await page.goto(await stage.link());
+  await page.getByRole("button", { name: "Start" }).click();
+  const says = page.getByRole("status").first();
+  await expect(says).toHaveText("3 builds are before you.");
+  await expect(page).toHaveTitle(/^Waiting for a Mac/);
+  await accessible(page, "with builds before him");
+  await keep(page, "phone-13-builds-before");
+  tell(1);
+  await expect(says).toHaveText("1 build is before you.");
+  tell(0);
+  await expect(says).toHaveText("It is your turn. We wait for a free Mac.");
+  const mac = await stage.mac();
+  await expect(screen(page)).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "End", exact: true }).click();
+  await page.getByRole("button", { name: "End it" }).click();
+  await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+  await mac.ended;
+  expect(wrong).toEqual([]);
+  await context.close();
+});
+
 test("only with the keyboard, and without movement", async ({ browser }) => {
   const { context, page, wrong } = await visitor(browser, { reducedMotion: "reduce", colorScheme: "dark" });
   await page.goto(await stage.link());
@@ -233,8 +267,9 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   };
   await press("Start");
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  const taken = stage.mac();
   expect(await page.locator(".animate-pulse").evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
-  const mac = await stage.mac();
+  const mac = await taken;
   await expect(screen(page)).toBeFocused();
   await accessible(page, "in the dark");
   await keep(page, "computer-8-dark");

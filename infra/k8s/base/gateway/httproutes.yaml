@@ -110,11 +110,12 @@ spec:
   rules:
     - matches:
         - path:
+            # With ^ and $: some gateways look for it anywhere in the path.
             type: RegularExpression
-            value: "/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/demo-links(/[^/]+)?)?)?"
+            value: "^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/demo-links(/[^/]+)?)?)?$"
         - path:
             type: RegularExpression
-            value: "/v1/demos(/[^/]+/state)?"
+            value: "^/v1/demos(/[^/]+/state)?$"
         - path:
             type: Exact
             value: /v1/xcode-versions
@@ -135,8 +136,9 @@ spec:
     # upgraded connection must not cut it; one that is cut connects again.
     - matches:
         - path:
+            # With ^ and $: some gateways look for it anywhere in the path.
             type: RegularExpression
-            value: "/v1/demos/[^/]+/(view|device)"
+            value: "^/v1/demos/[^/]+/(view|device)$"
       timeouts:
         request: 45m
       filters:

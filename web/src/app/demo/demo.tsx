@@ -118,7 +118,7 @@ function Intro({ ready, asking, onStart }: { ready: boolean; asking: boolean; on
       <h2 className="mt-10 text-xl font-semibold tracking-tight">What happens</h2>
       <ol className="mt-3 list-decimal space-y-2 pl-6 marker:text-muted-foreground">
         <li>You press Start. Before that, nothing happens.</li>
-        <li>A Mac prepares a fresh machine for you. This can take a few minutes. You see how long you have waited.</li>
+        <li>You wait for a free Mac, and see how many people and builds are before you. Then the Mac prepares a fresh machine for you. This can take a few minutes.</li>
         <li>You use the app. A demo usually lasts 10 minutes. It ends earlier when nobody touches the app for a while.</li>
         <li>The machine is deleted, with everything that you typed. We do not store the picture or your touches.</li>
       </ol>

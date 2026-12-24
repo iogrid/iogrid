@@ -88,6 +88,10 @@ type State struct {
 	QueuePosition int
 	// WaitingReason says in words what a queued build waits for.
 	WaitingReason string
+	// BuildsBefore is for the machine of a demo: how many builds go before it, and
+	// BuildsBeforeNext how many go before the one of a demo that is ordered after it. nil:
+	// nobody knows.
+	BuildsBefore, BuildsBeforeNext *int
 	// GivenBack counts the Macs that had the build before the one that has it now, or
 	// gets it next, whether they had begun or not. StartedAt belongs to the last one.
 	GivenBack int
@@ -424,6 +428,11 @@ func (c *ConnectClient) Lookup(ctx context.Context, buildID string) (State, erro
 	// Both are left out when they are 0, and by a workloads-svc from before ADR 0003.
 	st.QueuePosition, _ = strconv.Atoi(w.GetLabels()["queue_position"])
 	st.GivenBack, _ = strconv.Atoi(w.GetLabels()["given_back"])
+	for name, to := range map[string]**int{"builds_before": &st.BuildsBefore, "builds_before_next": &st.BuildsBeforeNext} {
+		if n, err := strconv.Atoi(w.GetLabels()[name]); err == nil {
+			*to = &n
+		}
+	}
 	if t := w.GetStartedAt(); t != nil {
 		st.StartedAt = t.AsTime()
 	}

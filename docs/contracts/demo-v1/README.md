@@ -49,10 +49,11 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 
 ## From the relay to the visitor
 
-- `{"t":"demo","state":"waiting","app":"Shop","place":2,"waited_seconds":12,"typical_start_seconds":240,"typical_of_starts":20}`:
-  where the demo stands, whenever that changes. `state` is `waiting`, `starting`, `running` or `ended`; `machine` = it is his
-  turn and he waits for a Mac; `left_seconds` while it runs; `reason` at the end. The same comes from
-  `POST /v1/demos/{id}/state`.
+- `{"t":"demo","state":"waiting","app":"Shop","place":2,"builds_before":3,"waited_seconds":12,"typical_start_seconds":240,"typical_of_starts":20}`:
+  where the demo stands, whenever that changes. `state` is `waiting`, `starting`, `running` or `ended`; `left_seconds` while it
+  runs; `reason` at the end. While it waits: `place` is his place among the visitors; `machine` = it is his turn, and he waits
+  for a Mac; `builds_before` = how many builds a Mac does before him, those that it has now included. Without that field nobody
+  knows. `typical_start_seconds` counts from the begin on a Mac. The same comes from `POST /v1/demos/{id}/state`.
 - `{"t":"warning","reason":"idle","seconds":30}`: it ends soon, by `idle` or `time_over`. `none`: it does not any more.
 
 From the visitor to the relay itself: `{"t":"stay"}`, he is still here and the time without a touch begins again, and

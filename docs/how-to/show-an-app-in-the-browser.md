@@ -58,7 +58,8 @@ Demos are switched off until one has worked on a real Mac. Until then every call
 ## What your visitor sees
 
 A page that tells what happens. Nothing starts before he presses **Start**. Then he waits for a
-fresh machine and sees for how long already, and how long others have waited. He taps and
+Mac, and reads how many visitors and builds are before him: while we have one Mac, builds go
+first. He also sees for how long he has waited, and how long the start took for others. He taps and
 swipes with the mouse or a finger, types, turns the phone, and starts the app again. The page
 works with a keyboard alone: after **Tap with keys** the arrow keys move a point over the
 picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the picture cannot

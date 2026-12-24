@@ -11,7 +11,7 @@ import { Fingers, other, type Point } from "@/lib/demo/fingers";
 import { KeyFinger } from "@/lib/demo/key-finger";
 import { keyMessage, textMessages, typed, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
-import { REASONS, REFUSALS, UNHEARD, UNKNOWN, clock, typical, waitingFor, type Words } from "@/lib/demo/words";
+import { REASONS, REFUSALS, UNHEARD, UNKNOWN, WHAT_A_BUILD_IS, clock, typical, waitingFor, type Words } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { FocusedHeading } from "./heading";
@@ -121,10 +121,11 @@ export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: 
   // The visitor may be in another tab while the machine starts, and the time runs from the first picture.
   const app = state?.app ?? "The app";
   const idle = warning?.reason === "idle";
+  const waits = state?.state === "waiting";
   React.useEffect(() => {
-    const now = idle ? "Are you still there?" : picture ? `${app} is ready` : "Your demo starts";
+    const now = idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo starts";
     document.title = `${now} — iogrid`;
-  }, [idle, picture, app]);
+  }, [idle, picture, waits, app]);
   // The keyboard goes to the picture, unless it is in use somewhere else.
   const toPicture = React.useCallback(() => {
     const now = document.activeElement;
@@ -154,7 +155,7 @@ export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: 
       <div className="lg:col-start-2">
         <div className="flex items-baseline justify-between gap-4">
           <FocusedHeading className="min-w-0 truncate text-xl font-semibold tracking-tight">
-            {picture ? app : `${app} starts`}
+            {picture ? app : waits ? `Waiting to start ${app}` : `${app} starts`}
           </FocusedHeading>
           {picture && state?.left_seconds !== undefined && (
             <p className="shrink-0 text-sm text-muted-foreground">
@@ -246,9 +247,13 @@ function Waiting({ state, happens }: { state?: DemoState & { at: number }; happe
   return (
     <div className="mt-6 rounded-lg border border-border p-6">
       <p className="flex items-center gap-3 text-lg font-medium">
-        <span aria-hidden="true" className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />
+        {/* Only while something is done for him: in the line nothing is. */}
+        {state?.state !== "waiting" && (
+          <span aria-hidden="true" className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />
+        )}
         {happens}
       </p>
+      {state?.state === "waiting" && Boolean(state.builds_before) && <p className="mt-1 text-muted-foreground">{WHAT_A_BUILD_IS}</p>}
       {state && (
         <>
           <p className="mt-4">
@@ -468,6 +473,9 @@ function TypeField({ tell, wanted }: { tell(m: ToServer): void; wanted: boolean 
       </div>
       <p id={`${id}-hint`} role="status" className="mt-1.5 min-h-5 text-sm text-muted-foreground">
         {wanted ? "The app waits for a text." : ""}
+      </p>
+      <p className="text-sm text-muted-foreground">
+        When you type on your own keyboard, the one on the phone may go away. Tap the field in the app to see it again.
       </p>
     </div>
   );

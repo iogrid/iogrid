@@ -68,10 +68,15 @@ func TestDemo_WholeWay(t *testing.T) {
 		t.Errorf("the source has %v", names)
 	}
 
-	e.macs.SetState(order, workloadclient.State{Status: "queued", QueuePosition: 3})
-	e.round()
-	if st := e.state(d); st.State != Waiting || st.Place != 3 || !st.Machine {
-		t.Errorf("behind two builds: %+v", st)
+	if st := e.state(d); st.Builds != nil {
+		t.Errorf("nobody has said how many builds are before him: %d", *st.Builds)
+	}
+	for _, n := range []int{2, 0} { // that there is none is said too
+		e.macs.SetState(order, workloadclient.State{Status: "queued", QueuePosition: 7, BuildsBefore: &n, BuildsBeforeNext: new(int)})
+		e.round()
+		if st := e.state(d); st.State != Waiting || st.Place != 1 || !st.Machine || st.Builds == nil || *st.Builds != n {
+			t.Errorf("behind %d builds: %+v", n, st)
+		}
 	}
 	epoch := e.running(d)
 	if st := e.state(d); st.State != Running || st.Left < 590 || st.Left > 600 {
@@ -355,11 +360,21 @@ func TestLine(t *testing.T) {
 	if n := one[int](e, `SELECT count(*) FROM build_gateway_demos WHERE order_id IS NOT NULL`); n != 1 {
 		t.Fatalf("%d orders, want 1", n)
 	}
+	before, next := 3, 4
+	e.macs.SetState(e.order(demos[0].ID), workloadclient.State{Status: "queued", BuildsBefore: &before, BuildsBeforeNext: &next})
+	e.round()
 	for i, d := range demos {
-		if st := e.state(d); st.Place != i+1 || st.Machine != (i == 0) {
-			t.Errorf("visitor %d: %+v", i, st)
+		builds := map[bool]int{true: before, false: next}[i == 0]
+		if st := e.state(d); st.Place != i+1 || st.Machine != (i == 0) || st.Builds == nil || *st.Builds != builds {
+			t.Errorf("visitor %d: %+v, want him behind %d builds", i, st, builds)
 		}
 	}
+	// The maker of the second one has too many builds, so the third one goes first.
+	e.sql(`UPDATE build_gateway_demos SET claimed_until = now() - interval '1 second' WHERE id = $1`, demos[1].ID)
+	if a, b := e.state(demos[1]).Place, e.state(demos[2]).Place; a != 3 || b != 2 {
+		t.Errorf("the one that was refused has place %d and the other one %d, want 3 and 2", a, b)
+	}
+	e.sql(`UPDATE build_gateway_demos SET claimed_until = '-infinity' WHERE id = $1`, demos[1].ID)
 	// The first one goes. Its order still has the Mac, so the next one waits for that.
 	if err := e.pod().end(bg, demos[0].ID, Left); err != nil {
 		t.Fatal(err)
@@ -374,7 +389,7 @@ func TestLine(t *testing.T) {
 	if e.order(demos[1].ID) == "" || e.order(demos[2].ID) != "" {
 		t.Error("not the next one")
 	}
-	if st := e.state(demos[2]); st.Place != 2 {
+	if st := e.state(demos[2]); st.Place != 2 || st.Builds != nil {
 		t.Errorf("%+v", st)
 	}
 }
@@ -914,14 +929,15 @@ func TestOrder_ForADemoThatHasJustEnded(t *testing.T) {
 	}
 }
 
-// The time that the page tells is measured: the middle of the last starts, or nothing.
+// The time that the page tells is measured: the middle of the last starts, or nothing. The
+// time in which builds of others went first is not in it: that is different each time.
 func TestTypicalStart(t *testing.T) {
 	e := newEnv(t)
 	e.limits = Limits{OpenPerSpace: 100}
 	for _, secs := range []int{100, 300, 200} {
 		_, r := e.link(maker)
 		d := e.start(r)
-		e.sql(`UPDATE build_gateway_demos SET ordered_at = now() - make_interval(secs => $2), picture_at = now(), status = 'ended', order_done = TRUE WHERE id = $1`, d.ID, secs)
+		e.sql(`UPDATE build_gateway_demos SET ordered_at = now() - interval '1 hour', begun_at = now() - make_interval(secs => $2), picture_at = now(), status = 'ended', order_done = TRUE WHERE id = $1`, d.ID, secs)
 	}
 	_, r := e.link(maker)
 	if d := e.start(r); d.Typical != 200 || d.OfStarts != 3 {

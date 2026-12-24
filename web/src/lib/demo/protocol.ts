@@ -14,8 +14,12 @@ export interface DemoState {
   state: "waiting" | "starting" | "running" | "ended";
   app: string;
   reason?: string;
+  /** His place among the visitors. */
   place?: number;
+  /** It is his turn, and he waits for a Mac. */
   machine?: boolean;
+  /** How many builds go before him. Not there: nobody knows. */
+  builds_before?: number;
   waited_seconds: number;
   typical_start_seconds?: number;
   typical_of_starts?: number;

@@ -57,6 +57,7 @@ type State struct {
 	Reason   string `json:"reason,omitempty"`
 	Place    int    `json:"place,omitempty"`
 	Machine  bool   `json:"machine,omitempty"`
+	Builds   *int   `json:"builds_before,omitempty"`
 	Waited   int    `json:"waited_seconds"`
 	Typical  int    `json:"typical_start_seconds,omitempty"`
 	OfStarts int    `json:"typical_of_starts,omitempty"`

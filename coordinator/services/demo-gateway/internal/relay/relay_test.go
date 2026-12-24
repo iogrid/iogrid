@@ -904,11 +904,16 @@ func TestStateGoesToTheVisitor(t *testing.T) {
 	e := newEnv(t)
 	v := e.visitor(e.pod())
 	e.eventually("place 1", v.has(`"place":1`))
+	if v.has("builds_before")() {
+		t.Error("nobody knows how many builds are before him")
+	}
+	e.gate.do(func() { e.gate.answer.State.Builds = new(int) }) // none is not the same
+	e.eventually("no build", v.has(`"builds_before":0`))
 	e.gate.do(func() { e.gate.answer.State.Waited = 7 })
 	var n, now int
 	e.gate.do(func() { n = e.gate.calls })
 	e.eventually("some renewals", func() bool { e.gate.do(func() { now = e.gate.calls }); return now > n+2 })
-	if len(v.all()) != 1 {
+	if len(v.all()) != 2 {
 		t.Errorf("%q", v.all())
 	}
 	e.gate.do(func() { e.gate.answer.State.State, e.gate.answer.State.Place = "starting", 0 })
