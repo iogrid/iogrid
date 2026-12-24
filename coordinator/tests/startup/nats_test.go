@@ -171,8 +171,8 @@ func TestStreamsAreOnlyEverExtended(t *testing.T) {
 	eventually(t, "the retention of the setting", func() bool {
 		return streamConfig(t, js, "AUDIT").MaxAge == 30*24*time.Hour
 	})
-	if got := streamConfig(t, js, "AUDIT").Subjects; len(got) != 2 {
-		t.Errorf("AUDIT takes %q", got)
+	if got := streamConfig(t, js, "AUDIT").Subjects; len(got) != 3 {
+		t.Errorf("AUDIT takes %q, not each of its three subjects once", got)
 	}
 }
 
