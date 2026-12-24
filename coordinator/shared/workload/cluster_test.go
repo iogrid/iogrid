@@ -167,7 +167,8 @@ func TestOldKeysCountForAnHour(t *testing.T) {
 					t.Errorf("the API server was asked %d times in 50 minutes, so the service learns late that it is back", n)
 				}
 
-				// It is back: the next call is judged by its answer.
+				// It is back: the next call waits, and is judged by its answer.
+				synctest.Wait()
 				s.set(nil, 10*time.Millisecond, "a")
 				time.Sleep(pause)
 				if p, _, err := c.key("a", true); err != nil || p.stale {
