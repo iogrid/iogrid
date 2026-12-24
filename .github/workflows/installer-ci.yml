@@ -67,6 +67,9 @@ jobs:
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
             installer/macos/scripts/postinstall installer/test/*.sh
 
+      - name: The shell of macOS (bash 3.2) reads the scripts for a Mac
+        run: installer/test/old-shell.sh
+
       - name: The protection of the home network from iOS builds is set up
         run: installer/test/vm-tools.sh
 

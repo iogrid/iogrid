@@ -390,15 +390,21 @@ is_empty() {
     esac
 }
 
+# The names that are not iogridd's, out of a list. A function, because the shell of
+# macOS (bash 3.2) cannot read a case inside $( ).
+not_ours() {
+    while read -r name; do
+        # A file that was being written has an ending.
+        ours=${name%.tmp.*}
+        case " $STATE_NAMES " in *" ${ours%.back} "*) ;; *) printf '%s ' "$name" ;; esac
+    done
+}
+
 # The service gets its state folder for itself, and 'iogridd uninstall' empties it. So
 # there must be nothing else in one that somebody names.
 check_state() {
     if [ -z "${IOGRID_STATE_DIR:-}" ] || [ "$STATE" = "$named" ] || is_empty "$STATE"; then return 0; fi
-    others=$(printf '%s\n' "$said" | while read -r name; do
-        # A file that was being written has an ending.
-        ours=${name%.tmp.*}
-        case " $STATE_NAMES " in *" ${ours%.back} "*) ;; *) printf '%s ' "$name" ;; esac
-    done)
+    others=$(printf '%s\n' "$said" | not_ours)
     [ -z "$others" ] || die 1 "In $STATE are things that are not iogridd's: ${others}Nothing was changed. The program gets its state folder for itself. Name a new one, for example IOGRID_STATE_DIR=${STATE%/}/iogrid"
 }
 
