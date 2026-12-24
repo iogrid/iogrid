@@ -253,7 +253,7 @@ to see the screen anyway:
 
 Swift that needs nothing of the phone goes into a file of its own, and its
 test into native/ios/tests/main.swift: scripts/test-swift.sh runs that on any
-Mac, and the check of each pull request does.
+Mac. The check of each pull request does, and scripts/build-for-simulator.sh.
 
 ### 23. Maestro `- back` is unreliable on iOS for Expo Router stacks
 
@@ -337,8 +337,14 @@ What CI does now: it imports one long-lived certificate **with its private
 key** from `IOS_DIST_CERT_P12` + `IOS_DIST_P12_PASSWORD`, and
 `scripts/ios_signing.py` checks at the start of the job that it is live in App
 Store Connect. If not, the job fails and names the secret to refresh.
-`scripts/test_ios_signing.py` fails when a certificate call comes back into the
-workflow.
+
+The same goes for everything else at Apple. The profiles of all apps lie in one
+list, and Apple's name filter also finds longer names, so CI only reads our two,
+compared by exact name **and** bundle id. It deletes and creates no profile,
+switches no capability on, gives no build to testers and sends none to review.
+When a profile is missing or does not fit, the job stops and says what a person
+has to do. `scripts/test_ios_signing.py` fails when anything but the upload
+comes back into the workflow.
 
 ### 26. NEVER call DELETE /v1/betaTesters — cross-app blast radius
 
@@ -410,20 +416,18 @@ none of them touched the App Info side.
    request. Partial PATCHes silently no-op for some fields.
 3. Verify by reading back `betaAppReviewDetails` — if any of
    `contactEmail` / `contactPhone` / `notes` is still null, the
-   privacy URL is still mid-propagation; retry in the next CI
-   run rather than blocking the rest of the pipeline.
+   privacy URL is still mid-propagation; try again later.
 4. `POST /v1/betaAppReviewSubmissions` with the build relationship.
    201 = created, 409 = already submitted (idempotent — treat as
    success). Poll `betaReviewState` for `IN_BETA_REVIEW`
    transition; APPROVED requires human review and lands hours
    later.
 
-The `Submit build for external Beta Review` step in
-`.github/workflows/mobile-ios-ci.yml` encodes all four operations
-+ their failure modes; the new `.github/workflows/diagnose-beta-review.yml`
-(workflow_dispatch) runs a no-side-effect probe that prints the
-FULL Apple response body so future regressions can be diffed
-against the live state in a single CI run.
+`.github/workflows/submit-existing-build-600.yml` does all four for
+the build that a person names. No upload does it by itself.
+`.github/workflows/diagnose-beta-review.yml` prints Apple's full
+answers, but it also tries to submit: start neither without the
+decision to send a build to review.
 
 ### 28. Apple validator rejects `+447700900000` (UK Ofcom test range) as `INVALID_PHONE_NUMBER`
 

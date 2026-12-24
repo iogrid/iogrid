@@ -57,9 +57,10 @@ Apple ID + Ping wallet IS the identity (the earlier Mullvad-style
 | Public TestFlight invite | https://testflight.apple.com/join/jHPTNj9P |
 
 CI signs with the team's shared Apple Distribution certificate, imported from
-the secrets `IOS_DIST_CERT_P12` + `IOS_DIST_P12_PASSWORD`, and with
-provisioning profiles for the app and the extension regenerated via fastlane
-sigh. It never creates or revokes a certificate. The other four secrets are
+the secrets `IOS_DIST_CERT_P12` + `IOS_DIST_P12_PASSWORD`, and with the
+provisioning profiles for the app and the extension that a person has made in
+the portal. But for the upload of its own build it changes nothing at Apple.
+The other four secrets are
 `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`,
 `APP_STORE_CONNECT_PRIVATE_KEY` and `APPLE_TEAM_ID`. When present, the credential-gated
 CI steps fire automatically (`if: env.HAS_APPLE_SECRETS == 'true'`).
@@ -119,7 +120,8 @@ plugins/with-network-extension.ts            # copies Swift + entitlements
 scripts/add-network-extension-target.rb      # adds Xcode target + embed phase
 pod install                                  # CocoaPods integration
 xcodebuild archive                           # full build
-fastlane sigh + altool                       # provision + upload to TestFlight
+scripts/ios_signing.py                       # fetches the two profiles, before all others in CI
+altool                                       # upload to TestFlight
 ```
 
 CI orchestrates this in `.github/workflows/mobile-ios-ci.yml`. See

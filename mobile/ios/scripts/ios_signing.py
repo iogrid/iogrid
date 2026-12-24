@@ -2,21 +2,35 @@
 """Signing preflight for mobile-ios-ci (TestFlight release).
 
 The team has ONE set of Apple Distribution certificates and every sibling app
-signs with it. This script therefore only ever READS certificates: it never
-creates one and never revokes one.
+signs with it. The profiles of all its apps lie side by side in one list. This
+script therefore only ever READS at Apple: it creates, changes, deletes and
+revokes nothing.
 
   ios_signing.py verify-cert <out.p12>
       Decodes IOS_DIST_CERT_P12, checks that it opens with
       IOS_DIST_P12_PASSWORD, holds the private key, is an Apple Distribution
       certificate of APPLE_TEAM_ID, is in date, and is live in App Store
       Connect. Writes the .p12 and exports DIST_CERT_ID (the App Store Connect
-      resource id, for `sigh --cert_id`) and DIST_CERT_SHA1 to $GITHUB_ENV.
+      resource id) and DIST_CERT_SHA1 to $GITHUB_ENV.
+
+  ios_signing.py fetch-profile <bundle id> <out.mobileprovision>
+      Writes the App Store profile that PROFILES names for one of our bundle
+      ids. It must have exactly that name and belong to exactly that id.
 
   ios_signing.py verify-profile <profile.plist> <bundle id>
       Checks that a decoded provisioning profile is for that bundle id and
       contains the certificate in DIST_CERT_SHA1.
 
-On failure it exits 1 and names the GitHub secret to refresh.
+  ios_signing.py check-groups <bundle id>
+      Fails when a group of testers gets every build of the app by itself,
+      because an upload would then replace the app on their phones.
+
+  ios_signing.py match-entitlements <profile.plist> <app.entitlements>
+      Takes the rights of OPTIONAL_RIGHTS that the profile does not grant out
+      of the app's entitlements.
+
+On failure it exits 1 and names the GitHub secret to refresh, or says what a
+person has to do at Apple.
 """
 import base64
 import binascii
@@ -25,14 +39,27 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ASC = "https://api.appstoreconnect.apple.com"
 ASC_SECRETS = ("APP_STORE_CONNECT_KEY_ID", "APP_STORE_CONNECT_ISSUER_ID",
                "APP_STORE_CONNECT_PRIVATE_KEY")
+# Our bundle ids and the names of their profiles. add-network-extension-target.rb
+# tells Xcode the same names.
+PROFILES = {
+    "io.iogrid.app": "iogrid App Store",
+    "io.iogrid.app.PacketTunnelProvider": "iogrid PacketTunnelProvider App Store",
+}
+# Rights that the app works without, and what a person then misses.
+OPTIONAL_RIGHTS = {
+    "com.apple.developer.applesignin": "Sign in with Apple",
+    "com.apple.developer.associated-domains": "links to iogrid.org that open the app",
+}
 REFRESH = ("Export a live 'Apple Distribution' certificate together with its private key "
            "(docs/runbooks/mobile-ios-testflight-bootstrap.md, step 2)")
 
@@ -131,14 +158,14 @@ def apple_errors(http_error):
     return " ".join(text.split())  # a line break would cut the ::error:: annotation
 
 
-def list_distribution_certs(token, attempts=4, pause=5):
-    """The team's live distribution certificates. Apple leaves revoked ones out."""
-    url = f"{ASC}/v1/certificates?filter[certificateType]=IOS_DISTRIBUTION,DISTRIBUTION&limit=200"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+def asc_get(resource, query, attempts=4, pause=5):
+    """Apple's answer to a GET, the only kind of request in this script."""
+    url = f"{ASC}/v1/{resource}?" + urllib.parse.urlencode(query, safe="[],", quote_via=urllib.parse.quote)
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {asc_token()}"})
     for attempt in range(1, attempts + 1):
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
-                return json.load(r)["data"]
+                return json.load(r)
         except urllib.error.HTTPError as e:
             apple = apple_errors(e)
             problem = f"HTTP {e.code}" + (f", Apple says: {apple}" if apple else "")
@@ -148,13 +175,19 @@ def list_distribution_certs(token, attempts=4, pause=5):
                                    f"in App Store Connect under Business, then re-run the job ({problem}).")
             if e.code in (401, 403):
                 raise SigningError("App Store Connect refused the API key: it is revoked, wrong, or lacks "
-                                   f"access to certificates ({problem}).", *ASC_SECRETS)
+                                   f"access to certificates and profiles ({problem}).", *ASC_SECRETS)
         except (urllib.error.URLError, TimeoutError) as e:
             problem = str(e)
         if attempt < attempts:
             time.sleep(pause)
     raise SigningError(f"App Store Connect did not answer ({problem}). No secret is at fault: "
                        "re-run the job later.")
+
+
+def list_distribution_certs():
+    """The team's live distribution certificates. Apple leaves revoked ones out."""
+    return asc_get("certificates", {"filter[certificateType]": "IOS_DISTRIBUTION,DISTRIBUTION",
+                                    "limit": 200})["data"]
 
 
 def find_live_cert(der, live):
@@ -177,12 +210,75 @@ def verify_cert(out_path):
                              os.environ["IOS_DIST_P12_PASSWORD"].rstrip("\n"))
     check_cert(cert, os.environ["APPLE_TEAM_ID"].strip(), datetime.datetime.now(datetime.timezone.utc))
     der = cert.public_bytes(Encoding.DER)
-    cert_id = find_live_cert(der, list_distribution_certs(asc_token()))
+    cert_id = find_live_cert(der, list_distribution_certs())
     with open(os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
         f.write(data)
     with open(os.environ["GITHUB_ENV"], "a") as f:
         f.write(f"DIST_CERT_ID={cert_id}\nDIST_CERT_SHA1={hashlib.sha1(der).hexdigest().upper()}\n")
     print(f"distribution certificate {cert_id} is live, expires {not_after(cert):%Y-%m-%d}")
+
+
+def choose_profile(answer, name, bundle_id, now):
+    """Our profile in Apple's list, which may hold those of other apps of the team."""
+    owners = {i["id"]: i["attributes"]["identifier"] for i in answer.get("included", [])
+              if i["type"] == "bundleIds"}
+    by_hand = ("This job makes, changes and deletes no profile. Make a new App Store profile for "
+               f"{bundle_id} by hand, beside those that are there and under a new name, and write that "
+               "name into PROFILES in scripts/ios_signing.py and into "
+               "scripts/add-network-extension-target.rb.")
+    # Apple's name filter also finds longer names, so compare name and owner here.
+    named = [p for p in answer["data"] if p["attributes"]["name"] == name]
+    ours = [p for p in named if owners.get(p["relationships"]["bundleId"]["data"]["id"]) == bundle_id]
+    if not ours:
+        raise SigningError(f"the profile '{name}' belongs to another app of the team. {by_hand}" if named
+                           else f"there is no profile '{name}' at Apple. {by_hand}")
+    for profile in ours:
+        about = profile["attributes"]
+        expires = datetime.datetime.fromisoformat(re.sub(r"[+]0000$|Z$", "+00:00", about["expirationDate"]))
+        if (about["profileType"], about["profileState"]) == ("IOS_APP_STORE", "ACTIVE") and expires > now:
+            return about
+    raise SigningError(f"the profile '{name}' cannot be used: {about['profileType']}, "
+                       f"{about['profileState']}, expires {expires:%Y-%m-%d}. {by_hand}")
+
+
+def fetch_profile(bundle_id, out_path):
+    if bundle_id not in PROFILES:
+        raise SigningError(f"{bundle_id} is not an app of this repository. Its profiles are not ours to use.")
+    name = PROFILES[bundle_id]
+    answer = asc_get("profiles", {"filter[name]": name, "include": "bundleId", "limit": 200})
+    profile = choose_profile(answer, name, bundle_id, datetime.datetime.now(datetime.timezone.utc))
+    with open(out_path, "wb") as f:
+        f.write(base64.b64decode(profile["profileContent"]))
+    print(f"profile '{name}' expires {profile['expirationDate'][:10]}")
+
+
+def check_groups(bundle_id):
+    answer = asc_get("apps", {"filter[bundleId]": bundle_id, "include": "betaGroups", "limit": 200,
+                              "limit[betaGroups]": 50})
+    app = next((a for a in answer["data"] if a["attributes"]["bundleId"] == bundle_id), None)
+    if app is None:
+        raise SigningError(f"App Store Connect has no app {bundle_id}: a person has to make it first.")
+    ours = {group["id"] for group in app["relationships"]["betaGroups"]["data"]}
+    at_once = [i["attributes"]["name"] for i in answer.get("included", [])
+               if i["id"] in ours and i["attributes"].get("hasAccessToAllBuilds")]
+    if at_once:
+        raise SigningError(f"these groups of testers get every build of {bundle_id} by themselves, in place "
+                           f"of the one they have installed: {', '.join(at_once)}. Take that right from them "
+                           "in App Store Connect (TestFlight) first; a person decides who gets a build.")
+    print(f"an upload of {bundle_id} reaches no tester by itself")
+
+
+def match_entitlements(plist_path, entitlements_path):
+    with open(plist_path, "rb") as f:
+        granted = plistlib.load(f)["Entitlements"]
+    with open(entitlements_path, "rb") as f:
+        wanted = plistlib.load(f)
+    for right, what in OPTIONAL_RIGHTS.items():
+        if right in wanted and right not in granted:
+            del wanted[right]
+            print(f"::warning::this build has no {what}: our profile does not grant {right}")
+    with open(entitlements_path, "wb") as f:
+        plistlib.dump(wanted, f)
 
 
 def verify_profile(plist_path, bundle_id):
@@ -201,8 +297,14 @@ def main(argv):
     try:
         if len(argv) == 3 and argv[1] == "verify-cert":
             verify_cert(argv[2])
+        elif len(argv) == 4 and argv[1] == "fetch-profile":
+            fetch_profile(argv[2], argv[3])
         elif len(argv) == 4 and argv[1] == "verify-profile":
             verify_profile(argv[2], argv[3])
+        elif len(argv) == 3 and argv[1] == "check-groups":
+            check_groups(argv[2])
+        elif len(argv) == 4 and argv[1] == "match-entitlements":
+            match_entitlements(argv[2], argv[3])
         else:
             print(__doc__, file=sys.stderr)
             return 2
