@@ -1,0 +1,49 @@
+# Shows the newest builds of our iPhone app at Apple and which group of testers has them. With the
+# number of a build it also gives that build to one group, and a tester with automatic updates then
+# gets it in place of the installed one. So a person starts it by hand, first without a number:
+# docs/runbooks/mobile-ios-testflight-bootstrap.md, step 5.
+name: testflight-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Number of the build to give to the group. Without it the job only looks.
+        type: string
+        default: ''
+      group:
+        description: Who gets it. vpn-beta is outside of the team, so the build also goes to Apple's beta review.
+        type: choice
+        options: [Internal Testers, vpn-internal, vpn-beta] # GROUPS in scripts/testflight-build.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-build
+  cancel-in-progress: false # it may be between its two orders
+
+jobs:
+  build:
+    name: look, or give a build to a group
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Test it, before any secret is there
+        run: |
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography
+          python3 scripts/test-testflight-build.py
+
+      - name: Look, or give
+        env:
+          BUILD: ${{ inputs.build }}
+          GROUP: ${{ inputs.group }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: python3 scripts/testflight-build.py "$BUILD" "$GROUP"
