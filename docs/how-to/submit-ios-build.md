@@ -119,6 +119,8 @@ text of several lines, as base64 without line breaks: `base64 -w0 FILE` on Linux
 **The normal way: sign on your side.** Build with `CODE_SIGNING_ALLOWED=NO`, get the
 unsigned archive back, and sign it where your key already is. Your key never leaves
 you. That step needs `codesign`, so a Mac of yours or a short job on a Mac runner.
+For a signature for your own iPhones, without TestFlight, [Prepare an app for an ad hoc
+signature](./sign-ad-hoc.md) makes the profiles and packs the app.
 
 **On a trusted Mac.** Pass the certificate and the profile as secrets with these
 names. The Mac puts them into a keychain inside the VM, which is deleted with it:
