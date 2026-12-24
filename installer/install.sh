@@ -65,9 +65,11 @@ LABEL=org.iogrid.daemon
 # launchd gives a service a short PATH; Homebrew holds Tart.
 MAC_PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
-# Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on.
-say() { printf '[iogrid] %s\n' "$*" || true; }
-warn() { printf '[iogrid] %s\n' "$*" >&2 || true; }
+# Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
+# of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
+# and every later $( ) and pipe would begin with it.
+say() { (printf '[iogrid] %s\n' "$*") || true; }
+warn() { (printf '[iogrid] %s\n' "$*" >&2) || true; }
 die() {
     code=$1
     shift

@@ -471,7 +471,10 @@ for _ in $(seq 30); do
     if ! sudo kill -0 -- "-$group" 2>/dev/null; then break; fi
     sleep 1
 done
-if sudo kill -0 -- "-$group" 2>/dev/null; then fail "Ctrl-C does not stop it"; fi
+if sudo kill -0 -- "-$group" 2>/dev/null; then
+    ps -axww -o pgid=,pid=,etime=,args= | awk -v "group=$group" '$1 == group' >&2
+    fail "Ctrl-C does not stop it"
+fi
 wait_up "after Ctrl-C"
 same "$(hash_of "$program")" "$(hash_of "$work/second")" "installed program"
 only_the_service "after Ctrl-C"

@@ -412,18 +412,18 @@ struct LocalPairingKey {
 /// contract.
 fn load_or_mint_pairing_key(state_dir: &Path) -> Result<LocalPairingKey> {
     let key_path = state_dir.join("key.pem");
-    let (key_pair, new) = match std::fs::read_to_string(&key_path) {
-        Ok(pem) if !pem.trim().is_empty() => (
-            rcgen::KeyPair::from_pem(&pem).with_context(|| {
-                format!("rcgen: load existing key.pem at {}", key_path.display())
-            })?,
-            false,
-        ),
-        _ => (
-            rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
-                .context("rcgen: generate ECDSA P-256 keypair")?,
-            true,
-        ),
+    let pem = match std::fs::read_to_string(&key_path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        // Somebody else's key, say root's: a new one would take its place.
+        read => read.with_context(|| format!("read the key {}", key_path.display()))?,
+    };
+    let new = pem.trim().is_empty();
+    let key_pair = if new {
+        rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .context("rcgen: generate ECDSA P-256 keypair")?
+    } else {
+        rcgen::KeyPair::from_pem(&pem)
+            .with_context(|| format!("rcgen: load existing key.pem at {}", key_path.display()))?
     };
     let mut params = rcgen::CertificateParams::new(Vec::<String>::new())
         .context("rcgen: create CertificateParams")?;
@@ -511,8 +511,15 @@ async fn run_pair(
     let answer = match client.pair(&request).await {
         Ok(answer) => answer,
         Err(e) => {
-            // Refused: no machine has this key, so it leaves nothing behind.
-            if local.new && matches!(e, IdentityError::Refused { .. }) {
+            // Refused at once: no machine has this key, so it leaves nothing behind.
+            let at_once = matches!(
+                e,
+                IdentityError::Refused {
+                    after_silence: false,
+                    ..
+                }
+            );
+            if local.new && at_once {
                 let _ = std::fs::remove_file(&key_path);
                 if new_folder {
                     let _ = std::fs::remove_dir(state_dir);
@@ -543,6 +550,7 @@ fn refusal(e: &anyhow::Error) -> (String, i32) {
         Some(Refused {
             status: 403,
             reason,
+            ..
         }) => (
             format!("The server refused: {reason}. A code works for one machine and for some minutes. Get a new command at https://iogrid.org/onboard"),
             1,
@@ -550,6 +558,7 @@ fn refusal(e: &anyhow::Error) -> (String, i32) {
         Some(Refused {
             status: 409,
             reason,
+            ..
         }) => (
             format!("The server refused: {reason}. With --change-account it moves to the account that the code comes from."),
             EXIT_OTHER_ACCOUNT,
@@ -557,6 +566,7 @@ fn refusal(e: &anyhow::Error) -> (String, i32) {
         Some(Refused {
             status: 412,
             reason,
+            ..
         }) => (
             format!("The server refused: {reason}. A new code does not change that."),
             1,
@@ -1330,6 +1340,42 @@ mod pairing_tests {
             .await
             .unwrap_err();
         assert_eq!(std::fs::read_to_string(state.join("key.pem")).unwrap(), old);
+    }
+
+    /// Some proxy between answers the second try, but the first one may have
+    /// paired this machine: the key stays, for the same command once more.
+    #[tokio::test]
+    async fn a_refusal_after_a_lost_answer_keeps_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let mut tries = 0;
+        let url = server(move |_| {
+            tries += 1;
+            (tries > 1).then(|| (404, "404 page not found".into()))
+        })
+        .await;
+        let e = run_pair(&state, "c", Some(&url), false, false)
+            .await
+            .unwrap_err();
+        assert!(refusal(&e).0.contains("404 page not found"), "{e:#}");
+        let kept = std::fs::read_to_string(state.join("key.pem")).unwrap();
+        let next = load_or_mint_pairing_key(&state).unwrap();
+        assert_eq!((next.new, next.key_pem), (false, kept));
+    }
+
+    /// A key that is there and cannot be read is not "no key".
+    #[tokio::test]
+    async fn a_key_that_cannot_be_read_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        // Unreadable for everybody, root too.
+        let key = dir.path().join("key.pem");
+        std::fs::create_dir(&key).unwrap();
+        let url = server(|_| panic!("the server was asked")).await;
+        let e = run_pair(dir.path(), "c", Some(&url), false, false)
+            .await
+            .unwrap_err();
+        assert!(format!("{e:#}").contains("read the key"), "{e:#}");
+        assert!(key.is_dir());
     }
 
     /// The server is told which machine this is and whether it may move, and a
