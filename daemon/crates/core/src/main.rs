@@ -1195,7 +1195,8 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
     let me = my_uid()?;
     let mut say = |line: String| println!("{line}");
     let mut found = mac.has_service() || tools.exists();
-    if found && me != 0 {
+    let with_sudo = found && me != 0;
+    if with_sudo {
         say("The service belongs to the system; for this macOS asks for your password.".into());
         let mut again = std::process::Command::new("/usr/bin/sudo");
         again.arg(std::env::current_exe()?).arg("uninstall");
@@ -1219,7 +1220,10 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
     }
     found |= clean_up(state_dir)?;
     anyhow::ensure!(found, "nothing of iogridd is installed here");
-    say_what_stays();
+    if !with_sudo {
+        // Otherwise the one with the rights of root has said it.
+        say_what_stays();
+    }
     Ok(())
 }
 
@@ -1246,7 +1250,7 @@ fn clean_up(state_dir: Option<PathBuf>) -> Result<bool> {
 /// The state folders that hold the identity of this machine: the one that was
 /// asked for, or those that the service files name, or the usual one. With them
 /// the folder that the installer copied the identity from, as long as it holds
-/// the same key.
+/// the same key. All that is in these folders goes, also what is not iogridd's.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn folders_to_remove(asked: Option<PathBuf>, services: &[PathBuf]) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = match asked {
