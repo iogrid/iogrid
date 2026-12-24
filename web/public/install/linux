@@ -146,8 +146,8 @@ look_around() {
 
     # The service that is here names its state folder, and an older one of the person the
     # folder that this one takes over.
-    named=$(state_in "$(service_files | head -n 1)")
-    earlier=$(old_service_files | while read -r file; do state_in "$file"; done | head -n 1)
+    named=$(state_in "$(service_files | sed -n 1p)")
+    earlier=$(old_service_files | while read -r file; do state_in "$file"; done | sed -n 1p)
     if [ "$OS" = darwin ]; then
         STATE=/private/var/iogrid
     elif [ "$SYSTEM" = 1 ]; then
@@ -362,7 +362,39 @@ check_machine() {
     if [ -n "$ADOPT" ] && ! is_free "$STATE"; then
         die 1 "The identity of this machine is in $ADOPT, and $STATE holds other files. Move $STATE away, then run this again."
     fi
+    if [ "$OS" = darwin ] && [ -n "$ADOPT" ]; then find_reader; fi
     if [ "$VPN" = 1 ] && [ "$WANT_VPN" = 1 ]; then find_network; fi
+}
+
+# macOS: $READER becomes who reads the identity that moves. In a folder of a person that is
+# the person: a program of theirs may have put a link there, and root would follow it. Where
+# only root can put something, root reads.
+find_reader() {
+    READER=as_root
+    find_foreign "$ADOPT"
+    [ -n "$foreign" ] || return 0
+    READER=as_person
+    theirs=
+    as_person test -x "$ADOPT" || theirs=" '$ADOPT'"
+    for file in $ALL_FILES; do
+        see as_root -e "$ADOPT/$file" || continue
+        as_person test -r "$ADOPT/$file" || theirs="$theirs '$ADOPT/$file'"
+    done
+    [ -z "$theirs" ] || die 1 "The identity of this machine is in $ADOPT, and $PERSON cannot read all of it. Nothing was changed. Files there belong to root when the program was once started with sudo. Look at them: sudo ls -ld$theirs
+If they are iogridd's, give them to $PERSON, then run this again: sudo chown -h $PERSON$theirs"
+}
+
+# find_foreign <folder>: $foreign becomes the folder that others than root can change, this
+# one or the next one above it. Nothing: there is none.
+find_foreign() {
+    foreign=$1
+    while [ "$foreign" != / ]; do
+        # shellcheck disable=SC2016 # expanded by the shell that answers
+        ask as_root 'stat -f "%u %Lp" "$1"' "$foreign"
+        if [ "${said% *}" != 0 ] || [ $((0${said#* } & 022)) != 0 ]; then return 0; fi
+        foreign=$(dirname "$foreign")
+    done
+    foreign=
 }
 
 need_identity() {
@@ -371,14 +403,14 @@ need_identity() {
     die 1 "Sign in at $ONBOARD_URL and run the command it shows."
 }
 
-# May an identity go into the folder? On a Mac only its files are copied, and an image
-# for builds may be there already.
+# May an identity go into the folder? On a Mac only its files are copied. An image for
+# builds may be there already, and files of a move that broke off before the key.
 is_free() {
     if [ "$OS" != darwin ]; then
         is_empty "$1"
         return
     fi
-    ! see as_root -e "$1/key.pem" && ! see as_root -e "$1/cert.pem"
+    ! see as_root -e "$1/key.pem"
 }
 
 # What this account does not see may still lie where it may not look. Only root knows.
@@ -413,6 +445,10 @@ check_state() {
     ask at_state 'cat "$1" 2>/dev/null' "$STATE/config.toml"
     # The program writes this line when it starts for the first time.
     if printf '%s\n' "$said" | grep -q '^coordinator_url = '; then
+        # The account of the service can use only files of its own.
+        if [ "$OS" = darwin ] && [ "$(stat -f %Su "$STATE")" != "$SERVICE_USER" ]; then
+            die 1 "In $STATE is a machine of iogridd that runs in another account. Nothing was changed. On a Mac the service has a folder of its own, and a machine moves there while its program runs. So start that program if it does not run, and run this again without IOGRID_STATE_DIR."
+        fi
         [ -z "$others" ] || die 1 "In $STATE is a machine of iogridd, and things that are not iogridd's: ${others}Nothing was changed. The program has its state folder for itself. Move these things away, then run this again."
         return 0
     fi
@@ -467,12 +503,9 @@ check_folder() {
     while [ ! -d "$folder" ]; do folder=$(dirname "$folder"); done
     real=$(cd "$folder" && pwd -P)
     [ "$real" = "$folder" ] || die 1 "$folder leads through a link to $real. Nothing was changed. Give IOGRID_BIN_DIR without links."
-    while [ "$folder" != / ]; do
-        if [ "$(stat -f %u "$folder")" != 0 ] || [ $((0$(stat -f %Lp "$folder") & 022)) != 0 ]; then
-            die 1 "Others than root can change $folder, so the program is not safe in $1. Nothing was changed. Leave IOGRID_BIN_DIR out."
-        fi
-        folder=$(dirname "$folder")
-    done
+    find_foreign "$folder"
+    [ -z "$foreign" ] \
+        || die 1 "Others than root can change $foreign, so the program is not safe in $1. Nothing was changed. Leave IOGRID_BIN_DIR out."
 }
 
 # macOS: an account of that name which this installer did not make stays as it is.
@@ -596,7 +629,7 @@ answer_to() {
 
 # The network interface and the public address of a VPN exit.
 find_network() {
-    route=$(ip -4 route get 1.1.1.1 2>/dev/null | head -n 1)
+    route=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 1p)
     if [ -z "${IOGRID_WAN_IFACE:-}" ]; then
         IOGRID_WAN_IFACE=$(printf '%s\n' "$route" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
         [ -n "$IOGRID_WAN_IFACE" ] || die 1 "The network interface to the internet was not found. Give it with IOGRID_WAN_IFACE."
@@ -657,7 +690,7 @@ look_at_running() {
 
     # A program that this installer does not know would make the new one fail.
     read_config "${ADOPT:-$STATE}"
-    port=$(printf '%s\n' "$said" | sed -n 's/^ui_listen = ".*:\([0-9]*\)"$/\1/p' | head -n 1)
+    port=$(printf '%s\n' "$said" | sed -n 's/^ui_listen = ".*:\([0-9]*\)"$/\1/p' | sed -n 1p)
     port=${port:-7777}
     find_holder "$port"
     if [ -n "$holder" ] && ! processes | grep -qx "$holder"; then
@@ -717,7 +750,7 @@ is_gone() {
 # option <process> <flag> <variable>: what a running program was told, or nothing.
 option() {
     value=$(tr '\0' '\n' <"$WORK/process.$1.command" \
-        | sed -n -e "/^$2\$/{n;p;}" -e "s/^$2=//p" | head -n 1)
+        | sed -n -e "/^$2\$/{n;p;}" -e "s/^$2=//p" | sed -n 1p)
     [ -n "$value" ] || value=$(tr '\0' '\n' <"$WORK/process.$1.variables" | sed -n "s/^$3=//p" | tail -n 1)
     printf '%s\n' "$value"
 }
@@ -749,11 +782,11 @@ find_holder() {
     holder=
     if [ "$OS" = darwin ]; then
         ask as_root 'lsof -nP -iTCP:"$1" -sTCP:LISTEN -Fp 2>/dev/null' "$1"
-        holder=$(printf '%s\n' "$said" | sed -n 's/^p//p' | head -n 1)
+        holder=$(printf '%s\n' "$said" | sed -n 's/^p//p' | sed -n 1p)
     elif command -v ss >/dev/null; then
         ask as_root 'ss -ltnp "sport = :$1"' "$1"
         holder=$(printf '%s\n' "$said" | grep '^LISTEN' \
-            | sed -e 's/.*pid=\([0-9]*\),.*/\1/' -e 's/^LISTEN.*/?/' | head -n 1)
+            | sed -e 's/.*pid=\([0-9]*\),.*/\1/' -e 's/^LISTEN.*/?/' | sed -n 1p)
     fi
 }
 
@@ -945,10 +978,11 @@ fetch() {
 # ---------------------------------------------------------------------------
 
 # The files that pairing and the options change, and on a Mac all that an identity
-# brings with it. SAVED=0: nothing was changed. No $WORK/saved: there was nothing in the
-# state folder.
+# brings with it. The key comes last: where it is, everything is, also when the Mac lost its
+# power in the middle of a move. SAVED=0: nothing was changed. No $WORK/saved: there was
+# nothing in the state folder.
 STATE_FILES="config.toml cert.pem key.pem"
-ALL_FILES="$STATE_FILES bearer.txt wg.key provider_id paused"
+ALL_FILES="config.toml cert.pem bearer.txt wg.key provider_id paused key.pem"
 
 owner_of() {
     if [ "$OS" = darwin ]; then stat -f %u:%g "$1"; else stat -c %u:%g "$1"; fi
@@ -963,8 +997,7 @@ save_state() {
         for file in $STATE_FILES; do
             see at_state -e "$STATE/$file" || continue
             if [ "$OS" = darwin ]; then
-                hand_over as_service "$STATE/$file" as_root "$WORK/state/$file" \
-                    || die 1 "The account $SERVICE_USER cannot read $STATE/$file, which must be a file of its own. Nothing was changed. Look what it is: sudo ls -l '$STATE/$file'"
+                hand_over as_service "$STATE/$file" as_root "$WORK/state/$file" || cannot_save "$STATE/$file"
             else
                 at_state cp -RPp "$STATE/$file" "$WORK/state/" \
                     || die 1 "$STATE/$file cannot be read. It must belong to $OWNER. Nothing was changed."
@@ -976,6 +1009,17 @@ save_state() {
         die 1 "The identity in $STATE cannot be read. Nothing was changed."
     fi
     SAVED=1
+}
+
+# cannot_save <file>, macOS: says why, and what to do. "chown" is right only for a plain
+# file without a second name: that could be a file of the system.
+cannot_save() {
+    if sum_for as_service "$1" >/dev/null; then
+        die 1 "$1 could not be saved. Nothing was changed. Root cannot write the copy in $WORK. Is the disk full?"
+    fi
+    die 1 "$1 could not be saved. Nothing was changed. The account $SERVICE_USER cannot read it, or sudo was refused. Look what it is: sudo ls -l '$1'
+If the line begins with -rw and then a 1, give the file to the service and run this again: sudo chown -h $SERVICE_USER '$1'
+Anything else does not belong there. Move it away: sudo mv '$1' /var/root/"
 }
 
 # sh -c "$RESTORE" - <saved file> <file>: a new file beside it and a rename, so that
@@ -1074,8 +1118,8 @@ take_files() {
     say "This machine stays the one that it is: its identity moves from $ADOPT to $STATE"
     for file in $ALL_FILES; do
         see as_root -e "$ADOPT/$file" || continue
-        hand_over as_person "$ADOPT/$file" as_service "$STATE/$file" \
-            || die 1 "$ADOPT/$file could not be copied. It must be a file that $PERSON can read."
+        hand_over "$READER" "$ADOPT/$file" as_service "$STATE/$file" \
+            || die 1 "$ADOPT/$file could not be copied. Nothing was changed. It must be a plain file. Look what it is: sudo ls -l '$ADOPT/$file'"
     done
 }
 
@@ -1087,8 +1131,8 @@ clear_old() {
             || ! same_file "$folder/key.pem" "$STATE/key.pem"; then
             continue
         fi
-        for file in $ALL_FILES adopted-from run/iogridd.sock; do as_root rm -f "$folder/$file"; done
         as_root rm -rf "$folder/ios-builds"
+        for file in adopted-from run/iogridd.sock $ALL_FILES; do as_root rm -f "$folder/$file"; done
         as_root rmdir "$folder/run" "$folder" 2>/dev/null || true
     done
     # The virtual machines of builds in which an older version was killed.
@@ -1476,7 +1520,7 @@ is_loaded() { in_domain "$1" print JOB >/dev/null 2>&1; }
 
 # job_pid <service file>: the process of a service of launchd, or nothing.
 job_pid() {
-    in_domain "$1" print JOB 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9]*\)$/\1/p' | head -n 1
+    in_domain "$1" print JOB 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9]*\)$/\1/p' | sed -n 1p
 }
 
 # launch_out <service file>: stop it and wait until its process is gone.
@@ -1571,7 +1615,7 @@ make_public() {
 }
 
 start_new() {
-    service=$(service_files | head -n 1)
+    service=$(service_files | sed -n 1p)
     if [ "$OS" = darwin ]; then
         make_public
         launch_daemon | write_file "$service"
@@ -1615,7 +1659,7 @@ start_new() {
 restart() {
     trap '' HUP INT TERM
     if [ "$OS" = darwin ]; then
-        service=$(service_files | head -n 1)
+        service=$(service_files | sed -n 1p)
         launch_out "$service"
         stop_processes && launch "$service"
     elif [ "$SYSTEM" = 1 ]; then
@@ -1648,7 +1692,7 @@ service_pid() {
     if [ "$OS" = linux ]; then
         ctl show -p MainPID --value "$UNIT"
     else
-        job_pid "$(service_files | head -n 1)"
+        job_pid "$(service_files | sed -n 1p)"
     fi
 }
 

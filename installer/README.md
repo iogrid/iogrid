@@ -54,9 +54,12 @@ it a token of another account is refused before anything changes. The server say
 that it is another account, not whose: a token does not entitle anybody to learn that.
 
 An existing state folder is used as it is; the identity of a program that was started by
-hand with another state folder is taken over. A folder that `IOGRID_STATE_DIR` names must
-be new, empty or iogridd's own: the service gets it for itself, so one with other things in
-it is refused. The options (`IOGRID_KEEP_AWAKE`,
+hand with another state folder is taken over while that program runs. On a Mac the
+installer reads what is in a folder of a person with the rights of that person. If files
+there belong to root, because the program was once started with `sudo`, it changes nothing
+and names the command that gives them back. A folder that `IOGRID_STATE_DIR` names must
+be new, empty or iogridd's own, on a Mac the one of the service: the service gets it for
+itself, so one with other things in it is refused. The options (`IOGRID_KEEP_AWAKE`,
 `IOGRID_IOS_RUNNER`, `IOGRID_VPN` and others) and the exit codes are explained at the
 top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
