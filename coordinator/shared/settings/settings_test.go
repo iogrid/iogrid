@@ -41,7 +41,7 @@ func start(t *testing.T) {
 
 func file(t *testing.T, content string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "value")
+	path := filepath.Join(t.TempDir(), "a=b")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -149,13 +149,13 @@ func TestListOfFiles(t *testing.T) {
 func TestListOfFilesThatCannotBeUsed(t *testing.T) {
 	good := "ADMIN_TOKEN=" + file(t, "x")
 	for list, want := range map[string]string{
-		good + " sup3r-s3cret":                "entry 2",
-		good + " LOG_LEVEL=/x":                "entry 2",
-		good + " ADMIN_TOKEN_FILE=/x":         "entry 2",
-		"IOGRID_SERVICE_TOKEN=":               "entry 1",
-		"=/x":                                 "entry 1",
-		good + " " + good:                     "ADMIN_TOKEN_FILE is set twice",
-		"IOGRID_SERVICE_TOKEN=/sup3r-s3cret":  "IOGRID_SERVICE_TOKEN_FILE: the file cannot be read",
+		good + " sup3r-s3cret":                 "entry 2",
+		good + " LOG_LEVEL=/x":                 "entry 2",
+		good + " ADMIN_TOKEN_FILE=/x":          "entry 2",
+		"IOGRID_SERVICE_TOKEN=":                "entry 1",
+		"=/x":                                  "entry 1",
+		good + " " + good:                      "ADMIN_TOKEN_FILE is set twice",
+		"IOGRID_SERVICE_TOKEN=/sup3r-s3cret":   "IOGRID_SERVICE_TOKEN_FILE: the file cannot be read",
 		"DATABASE_URL=" + file(t, "postgres:"): "DATABASE_URL and DATABASE_URL_FILE are both set",
 	} {
 		start(t)

@@ -26,7 +26,7 @@ afterAll(() => rmSync(dir, { recursive: true }));
 
 let n = 0;
 function file(content: string) {
-  const p = path.join(dir, `f${n++}`);
+  const p = path.join(dir, `f=${n++}`);
   writeFileSync(p, content);
   return p;
 }
