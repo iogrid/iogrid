@@ -195,7 +195,7 @@ network look into the VM of a build. It is one of a public app with the command
 | # | Do | Expect |
 |---|---|---|
 | 1 | Run the install command with `IOGRID_IOS_RUNNER=tart` | one question for the password at most |
-| 2 | `id _iogrid`, `dscl . -read /Users/_iogrid UserShell` | a number from 450 to 499, the group `_iogrid` with the same number, neither `staff` nor `admin`; `/usr/bin/false` |
+| 2 | `id _iogrid`, `dscl . -read /Users/_iogrid UserShell`, `sudo -u _iogrid ls ~` | a number from 450 to 499, the group `_iogrid` with the same number, neither `staff` nor `admin` (macOS adds the groups of every account, such as `everyone`); `/usr/bin/false`; `Permission denied` |
 | 3 | `ls -l /usr/local/libexec/iogrid/softnet`, `ls -ld /usr/local/libexec/iogrid /private/var/iogrid` | `-rwsr-x--- root _iogrid`; `drwxr-xr-x root wheel`; `drwx------ _iogrid _iogrid` |
 | 4 | `sudo launchctl print system/org.iogrid.daemon`, `sudo launchctl print system/org.iogrid.vm-host` | the first runs, `username = _iogrid`; the second waits, `/private/var/iogrid/vm.sock` is its socket |
 | 5 | `iogridd ios-image list` every few minutes | first what is going on, in the end the image with its size |
@@ -209,7 +209,7 @@ network look into the VM of a build. It is one of a public app with the command
 | 13 | `T exec V nc -z -G 5 gmail-smtp-in.l.google.com 25` | exit code 1 (on macOS 15 it may be 0, see ADR 0001) |
 | 14 | Send a build with an uploaded source of about 1 GB and look at `tart` in Activity Monitor | it stays far below 1 GB |
 | 15 | During the build with `sleep 1800`: `sudo kill -9 $(pgrep -x iogridd)`, and one minute later `T list` | no `iogridd-ios-`, and `ps` shows no `tart run` |
-| 16 | The same with a restart of the Mac, and nobody signs in; over ssh `iogridd status` | it runs, `iOS builds: ready`, and no `iogridd-ios-` is there |
+| 16 | The same with a restart of the Mac, and nobody signs in; over ssh `iogridd status`. With FileVault nothing runs, not even ssh, until somebody types the password at the Mac | it runs, `iOS builds: ready`, and no `iogridd-ios-` is there |
 | 17 | During such a build: `sudo launchctl kill SIGTERM system/org.iogrid.daemon`. When `pgrep -x iogridd` finds nothing any more: `T list`. Start it again with `sudo launchctl kickstart system/org.iogrid.daemon` | it ends within 45 seconds, and no `iogridd-ios-` is left before it starts again |
 | 18 | Cancel such a build at the service. Then `iogridd pause` during another one, and send a third | the VM of the first is gone within 30 seconds; the second one ends as it should; the third waits, and `iogridd status` says that the machine is paused. `iogridd resume` lets it go on |
 | 19 | Send a build with a certificate and a profile made for this test, and the command `security find-identity -v -p codesigning && xcodebuild ... archive` | the identity is listed, the archive is signed |

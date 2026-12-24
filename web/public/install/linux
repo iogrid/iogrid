@@ -780,6 +780,16 @@ get_vm_tools() {
     fi
 }
 
+# Whoever breaks out of a build is this account. Many Macs still let every account into
+# the home folders, as macOS did before.
+look_at_homes() {
+    for home in "${PERSON_HOME%/*}"/*; do
+        if [ -d "$home" ] && [ "${home##*/}" != Shared ] && as_user "$SERVICE_USER" test -x "$home"; then
+            warn "Every account of this Mac can look into $home, and iogridd has one. To close it: sudo chmod o-rwx '$home'"
+        fi
+    done
+}
+
 # ---------------------------------------------------------------------------
 # Get the program
 # ---------------------------------------------------------------------------
@@ -1712,6 +1722,7 @@ main() {
     if [ "$OS" = darwin ]; then
         (clear_old) || warn "What the older version left in $PERSON_HOME/.iogrid could not be deleted."
         [ -n "${IOGRID_BIN_DIR:-}" ] || link_program
+        look_at_homes
     fi
     [ -z "$CODE" ] || pair
 
@@ -1721,6 +1732,9 @@ main() {
         return 0
     fi
     say "Done. It starts by itself from now on. To update it, run the same command without the code."
+    if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then
+        say "The disk of this Mac is encrypted (FileVault). After a restart nothing runs on it, iogridd neither, until somebody has typed the password of an account at the Mac."
+    fi
     if [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ]; then
         say "iOS builds: this Mac now gets the system in which it builds, and that takes an hour or more."
         say "'iogridd status' shows how far it is. Nobody has to be signed in for it."

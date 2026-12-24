@@ -68,8 +68,12 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
 Good to know:
 
-- **macOS: a service of the system.** It runs with the screen locked, with nobody signed in
-  and after a restart, and its account cannot read the files of a person. The installer
+- **macOS: a service of the system.** It runs with the screen locked and with nobody signed
+  in. After a restart it comes back by itself, but on a Mac with FileVault only when
+  somebody has typed the password of an account at the Mac: before that the disk is closed
+  and nothing runs. Its account is not in the group of the persons (`staff`), so it cannot
+  read their files. If a home folder is open to every account of the Mac, the installer
+  names it, with the command that closes it. The installer
   makes the account `_iogrid` the way macOS makes its own ones, with a number from 450 to
   499 and a group of its own, and refuses one of that name that is something else.
   `iogridd status`, `pause` and `resume` work without `sudo`: they ask the service through a

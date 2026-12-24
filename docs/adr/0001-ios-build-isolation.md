@@ -563,7 +563,12 @@ not see it, and we cannot repair it. An account of a service has none that could
 
 - **The account** has no password, no shell, no home and no rights, and is not in the group
   `staff` of the persons, so what they keep for themselves is closed to it. A program that
-  came out of a VM would be in this account and not in the one of the owner.
+  came out of a VM would be in this account and not in the one of the owner. On a Mac that
+  has been updated for years a home folder can still be open to every account, so the
+  installer looks at each one as `_iogrid`, and names the open ones to the person.
+- **After a restart** the services come back with nobody signed in. FileVault is the
+  exception: until somebody has typed a password at the Mac, its disk is closed and nothing
+  runs. The installer says so where it is on.
 - **The order for a VM** is one line of JSON with three things: a name that only our own VMs
   have, the networks and ports to block, and for the making of an image the Mac's Xcode, to
   read only. `vm-host` makes the command line itself, always with `@host` and

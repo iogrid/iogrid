@@ -85,6 +85,17 @@ case "$what" in
     *) echo "uid=$2($1) gid=$3" ;;
 esac
 EOF
+# What other accounts may do with a folder is in its last digit.
+stand_in test <<'EOF'
+#!/bin/sh
+[ "$ME_NOW $1" = "_iogrid -x" ] || { echo "test $*: not known here" >&2; exit 2; }
+case "$(/usr/bin/stat -c %a "$2")" in *[1357]) exit 0 ;; esac
+exit 1
+EOF
+stand_in fdesetup <<'EOF'
+#!/bin/sh
+if [ -e "$MAC/encrypted" ]; then echo "FileVault is On."; else echo "FileVault is Off."; fi
+EOF
 stand_in dscl <<'EOF'
 #!/bin/sh
 echo "dscl $*" >>"$MAC/calls"
@@ -278,7 +289,8 @@ new_mac() {
     stop_all
     rm -rf "$MAC"
     mkdir -p "$MAC"/{procs,jobs,private/var,usr/local} "$daemons" "$MAC/Library/LaunchAgents" \
-        "$home/Library/LaunchAgents" "$home/Library/Logs/iogrid"
+        "$home/Library/LaunchAgents" "$home/Library/Logs/iogrid" "$MAC/Users/other" "$MAC/Users/Shared"
+    chmod 750 "$home" "$MAC/Users/other"
     printf '%s\n' "root 0 0 /bin/sh" "me 501 20 /bin/zsh" "other 502 20 /bin/zsh" "_taken 450 450 /usr/bin/false" >"$MAC/users"
     printf '%s\n' "wheel 0" "staff 20" "admin 80 me" "_taken 450" >"$MAC/groups"
     : >"$MAC/calls"
@@ -386,8 +398,14 @@ assert jobs["org.iogrid.vm-host"] == {
 }, jobs["org.iogrid.vm-host"]
 EOF
 echo "passed: a new Mac gets the account, the two services and the tools"
+if grep -q "FileVault\|look into" "$work/out"; then fail "it warns of what is not so"; fi
 
+touch "$MAC/encrypted"
+chmod 755 "$home"
 go other
+grep -q "FileVault.*until somebody has typed the password" "$work/out" || fail "it does not say what FileVault means"
+same "$(grep -c "can look into" "$work/out")" 1 "open home folders"
+grep -q "can look into $MAC/Users/me," "$work/out" || fail "it does not name the open home folder"
 same "$rc" 0 "an update by another administrator"
 same "$(cat "$public/installed-by")" 501 "who installed it, after the update"
 same "$(cat "$state/key.pem")" "a new key" "the key after the update"
