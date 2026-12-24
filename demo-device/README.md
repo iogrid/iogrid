@@ -7,33 +7,51 @@ the phone. The other end is `demo-gateway`. The messages between them are in
 
 ```
 demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor's browser
-   |  xcrun simctl: start the phone, install and open the app, clipboard
-   +- screen (Swift): picture out of the simulator's memory -> H.264; fingers, keys, turn -> the phone
+   |  xcrun simctl: start the phone, install and open the app
+   +- screen (Swift): picture out of the simulator's memory -> H.264; fingers, home, turn -> the phone
+   +- letters (Swift, runs inside the phone): the visitor's keyboard
 ```
 
 **Why two languages.** The program is Go, as the other end is, with the same WebSocket library: so the protocol, the order
 of what a visitor does and the back-pressure are tested without a Mac. Swift is only what needs Apple's frameworks. It is
-compiled in the machine by the Xcode that is there, beside the first steps, so no built program lies in the repository
-and it always fits its simulator. When it does not compile, the demo ends at once: the first error stands in the log, all
-that the compiler said in `build/compile.txt`. No other dependency, no telemetry.
+compiled in the machine by the Xcode that is there, so no built program lies in the repository and it always fits its
+simulator. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
+the compiler said in `build/compile.txt`. No other dependency, no telemetry.
+
+**Why it is compiled for each demo.** It takes 8 s in a new machine and 2.5 s when the compiler has its caches (measured,
+Xcode 26.5, 4 processors), as long as it is alone: beside a phone that starts it took 49 s, so it comes before the phone.
+A built program could only be kept on a machine that has run the app of a stranger, or in the image, where it is old with the next
+change here. Neither is worth 2.5 s. One compile of both files while the image is made fills the caches.
 
 ## What it does
 
 1. It connects and says `hello` at once. The visitor sees how far it is, and the key is used up before the app, which is not
    ours, runs on this machine.
-2. It starts the newest plain iPhone, installs the app and opens it once. The image of the machine should have the shared
-   cache of iOS (`simctl runtime dyld_shared_cache update --all`); where it is missing it is made here. Measured with
-   Xcode 26.5 on macOS 26, 4 processors: the first start takes 422 s without it, 53 s with it, and making it 80 s.
-3. It waits until the machine is quiet, 90 seconds at most. Only then come the pictures and `running`.
+2. It starts the newest plain iPhone, installs the app and opens it once. iOS keeps all processors busy for a minute after
+   its start, so nothing waits that need not: the screen program opens and the app is installed while iOS still starts.
+   The image of the machine should have the shared cache of iOS (`simctl runtime dyld_shared_cache update --all`) and a
+   phone that was started once; where the cache is missing it is made here. Measured with Xcode 26.5 on macOS 26,
+   4 processors: making the cache takes 75 s; without it the first start of iOS takes 422 s, with it 50 s, and every later
+   one 13 to 31 s. From the order to the first picture: 149 s on a new machine, 39 and 43 s when the phone was started once.
+   The screen program sends one blank picture through GPU and encoder at its start and throws it away, because the first
+   one takes some seconds.
+3. When the app is open, `running` and the pictures come. It does not wait until the phone has done all of its own work after
+   a start: that takes 90 s and more, and touches were as quick before it was over.
 4. It ends with exit code 0 when the relay closes with 1000 or answers 410, and by itself 60 s after `DEMO_SECONDS`.
 
 - **Pictures:** 800 x 1744, 30 a second while something moves, none while nothing does. A key frame only when somebody asks.
-- **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. The
-  bits go down to 70 %, and slowly up again. The key frame is asked for when the connection takes something again.
-- **Text** that an American keyboard has goes in by keys, everything else by the clipboard and Cmd+V. So do quotes and
-  double dashes: iOS makes other signs of them when they are typed.
-- **A quiet phone:** services that no app needs (Siri, photo analysis, news and others, `services.go`) are switched off
-  before the phone starts. Push, StoreKit, Sign in with Apple, HealthKit and what else an app uses stay on.
+- **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. So after
+  a gap the first picture is always a key frame of what is now. The bits go down to 70 %, and slowly up again.
+- **What is typed** goes through a program inside the phone (`letters/letters.swift`), one thing after the other, so no
+  letter can overtake another. Letters go in as from a keyboard that sends Unicode: every script in the same way, capital
+  letters without a key that is held, and quotes and dashes stay as they were typed. Enter, delete, tab, escape and the arrows
+  are real keys. Not by the clipboard: iOS puts blanks around what is pasted beside a word, so "straße" became "stra ß e".
+  When that program does not run, keys go in from outside and the rest is pasted.
+- **The keyboard of glass** comes with a tap on a field and stays while letters are typed. The phone also has a
+  keyboard at a cable, and with its enter or delete iOS takes the one of glass away, as an iPhone does. The next letter
+  brings it back.
+- **The phone's own work:** the one service that looks for faces in the sample photos is switched off before the phone starts
+  (`services.go`): it took three of the four processors. All others stay on.
 - **Keychain:** an app that was built with `CODE_SIGNING_ALLOWED=NO` lacks the rights that the keychain asks for
   (error -34018). `internal/rights` writes them into the program and signs it with the local signature. No certificate
   and no account is involved. An app that Xcode has signed has them already and stays as it is.
@@ -49,4 +67,4 @@ both), and we do neither. No sound.
 |---|---|
 | `bash check.sh` | everything that needs no Mac, with stand-ins for Apple's programs |
 | `bash kit.sh kit.tar.gz` | the kit for `BUILD_GATEWAY_DEMO_KIT`, on Linux |
-| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, touch to picture, text, two fingers, turning, pictures a second, a slow visitor, JPEG, restart, a second start. Before that the types of all Swift files (`build/types.txt`), and when the visitor cannot get the phone, the steps that need no screen program (`mac_test.go`). Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |
+| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, touch to picture, text in many scripts, typing while all processors are busy, a page of the web in the app, two fingers, turning, pictures a second, a slow visitor, JPEG, restart, a second start, and our own app when it lies there as `own.app.tar.gz`. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Before that the types of all Swift files (`build/types.txt`), and when the visitor cannot get the phone, the steps that need no screen program (`mac_test.go`). Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |

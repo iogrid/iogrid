@@ -117,6 +117,11 @@ func (o *outbox) wake() {
 func (o *outbox) take(ctx context.Context) (parcel, error) {
 	for {
 		o.mu.Lock()
+		if len(o.waiting) > 0 && o.waiting[0].picture && o.now().Sub(o.waiting[0].at) > tooOld {
+			// The connection stood still. The visitor does not see the past after that, but what is now.
+			o.drop()
+			o.needKey, o.asked = true, false
+		}
 		if len(o.waiting) > 0 {
 			p := o.waiting[0]
 			o.waiting[0] = parcel{}

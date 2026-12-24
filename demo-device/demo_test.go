@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,8 +86,26 @@ func (s *safe) String() string              { s.mu.Lock(); defer s.mu.Unlock(); 
 
 // newWorld starts a demo with stand-ins and returns when the relay has its connection.
 func newWorld(t *testing.T) *world {
-	w := &world{t: t, folder: t.TempDir(), relay: newRelay(t), ended: make(chan error, 1), log: &safe{}}
-	bin := filepath.Join(w.folder, "bin")
+	w := &world{t: t, folder: standInsFor(t), relay: newRelay(t), ended: make(chan error, 1), log: &safe{}}
+	log.SetFlags(0)
+	log.SetOutput(w.log)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("log:\n%s\ncalls:\n%s", w.log, strings.Join(w.calls(), "\n"))
+		}
+	})
+	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
+		work: t.TempDir(), reports: filepath.Join(w.folder, "build"), again: 2 * time.Second})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	go func() { w.ended <- w.demo.run(ctx) }()
+	return w
+}
+
+// standInsFor puts the stand-ins into the way of this test. They write what they are asked into the folder.
+func standInsFor(t *testing.T) string {
+	folder := t.TempDir()
+	bin := filepath.Join(folder, "bin")
 	self, err := os.Executable()
 	must(t, errors.Join(err, os.Mkdir(bin, 0o700)))
 	for name := range standIns {
@@ -95,25 +114,13 @@ func newWorld(t *testing.T) *world {
 		}
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	t.Setenv(standInFolder, w.folder)
+	t.Setenv(standInFolder, folder)
 	t.Setenv("GORACE", "atexit_sleep_ms=0") // else each stand-in takes a second to end
 	if os.Getenv("STAND_IN_PLATFORM") == "" {
 		t.Setenv("STAND_IN_PLATFORM", "iPhoneSimulator")
 	}
-	launchdFolder = w.folder
-	log.SetFlags(0)
-	log.SetOutput(w.log)
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Logf("log:\n%s\ncalls:\n%s", w.log, strings.Join(w.calls(), "\n"))
-		}
-	})
-	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", source: "screen.swift",
-		work: t.TempDir(), report: filepath.Join(w.folder, "build", "compile.txt"), calm: time.Minute, again: 2 * time.Second})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	go func() { w.ended <- w.demo.run(ctx) }()
-	return w
+	launchdFolder = folder
+	return folder
 }
 
 func must(t *testing.T, err error) {
@@ -226,6 +233,7 @@ func (w *world) has(want ...string) {
 }
 
 func TestDemo(t *testing.T) {
+	t.Setenv("STAND_IN_COMPILE", "1500ms") // who does not wait for the compiler is seen
 	w := newWorld(t)
 	w.connected()
 	first := w.next()
@@ -249,8 +257,16 @@ func TestDemo(t *testing.T) {
 	if !slices.ContainsFunc(begin, func(g got) bool { return g.message["device"] == "iPhone 17" }) {
 		t.Error("the phone does not say its name")
 	}
-	w.has("xcrun simctl runtime dyld_shared_cache update --all", "xcrun simctl bootstatus SEVENTEEN -b", "screen SEVENTEEN 1744 30 2500",
-		"xcrun simctl install SEVENTEEN", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "screen: show")
+	w.has("xcrun simctl runtime dyld_shared_cache update --all", "xcrun simctl boot SEVENTEEN", "iOS is ready",
+		"xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "screen: show")
+	w.has("xcrun simctl boot SEVENTEEN", "xcrun simctl install SEVENTEEN", "xcrun simctl launch")
+	w.has("xcrun simctl boot SEVENTEEN", "screen SEVENTEEN 1744 30 2500", "screen: connect", "screen: show")
+	w.has("xcrun simctl bootstatus SEVENTEEN -b", "xcrun simctl spawn SEVENTEEN "+filepath.Join(w.demo.work, "letters"))
+	inner := "codesign --force --sign - --timestamp=none " + filepath.Join(w.demo.work, "app", "Shop.app", "Frameworks", "Inner.framework")
+	w.has(inner, strings.TrimSuffix(inner, "/Frameworks/Inner.framework"), "xcrun simctl bootstatus SEVENTEEN -b")
+	w.has("xcrun --sdk macosx swiftc -O swift/screen.swift", "compiled swift/screen.swift", "xcrun simctl boot SEVENTEEN")
+	w.has("xcrun --sdk iphonesimulator swiftc -O -target arm64-apple-ios17.0-simulator swift/letters.swift", "compiled swift/letters.swift",
+		"xcrun simctl boot SEVENTEEN")
 
 	if _, err := os.Stat(services("SEVENTEEN")); err != nil {
 		t.Errorf("the phone's own services were not switched off: %v", err)
@@ -258,10 +274,11 @@ func TestDemo(t *testing.T) {
 
 	w.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`, `{"t":"touch","phase":"up","x":0.5,"y":0.25,"id":0}`,
 		`{"t":"text","text":"Hi"}`, `{"t":"key","key":"enter"}`, `{"t":"text","text":"Grüße مرحبا"}`, `{"t":"key","key":"arrow-left"}`,
+		`{"t":"touch","phase":"down","x":0.75,"y":0.5,"id":1}`,
 		`{"t":"run","command":"id"}`, `{"t":"button","name":"home"}`, `{"t":"text","text":"-"}`, `{"t":"key","key":"tab"}`,
 		`{"t":"rotate","to":"landscape"}`)
-	w.has("screen: touch down 0 0.50000 0.25000", "screen: touch up 0 0.50000 0.25000", "screen: press 11 2", "screen: press 12 0", "screen: press 40 0",
-		"xcrun simctl pbcopy SEVENTEEN", "clipboard Grüße مرحبا", "screen: press 25 8", "screen: press 80 0", "screen: home", "screen: press 45 0", "screen: press 43 0", "screen: turn landscape")
+	w.has("screen: touch down 0 0.50000 0.25000", "screen: touch up 0 0.50000 0.25000", "letters: Hi", "key 40",
+		"letters: Grüße مرحبا", "key 80", "screen: touch down 1 0.75000 0.50000", "screen: home", "letters: -", "key 43", "screen: turn landscape")
 	w.until("the wide picture", isHello(1744, "avc1.640028"))
 	if g := w.next(); !isKeyFrame(g) {
 		t.Errorf("after hello comes no key frame: %v", g.message)
@@ -295,6 +312,154 @@ func TestDemo(t *testing.T) {
 	}
 }
 
+// typed is what has gone into the phone, in its order: letters as they are, keys and taps in brackets.
+func typed(w *world) string {
+	var in strings.Builder
+	for _, call := range w.calls() {
+		if letters, ok := strings.CutPrefix(call, "letters: "); ok {
+			in.WriteString(letters)
+		} else if key, ok := strings.CutPrefix(call, "key "); ok {
+			in.WriteString("<" + key + ">")
+		} else if strings.HasPrefix(call, "screen: press") || strings.Contains(call, "pbcopy") {
+			in.WriteString("<FROM OUTSIDE>")
+		} else if strings.HasPrefix(call, "screen: touch down") {
+			in.WriteString("<tap>")
+		}
+	}
+	return in.String()
+}
+
+// Somebody types quickly on a busy machine: keys, letters without a key and taps between them. All of it goes in, once,
+// in his order.
+func TestNothingOvertakes(t *testing.T) {
+	t.Setenv("STAND_IN_LETTERS", "slow")
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	busy, stop := context.WithCancel(t.Context())
+	defer stop()
+	for range 2 * runtime.NumCPU() {
+		go func() {
+			for busy.Err() == nil {
+			}
+		}()
+	}
+	want := ""
+	for round := range 12 {
+		for _, r := range "zwölf Straßen, -- it's 你好🙂" {
+			w.send(`{"t":"text","text":"` + string(r) + `"}`)
+			want += string(r)
+			if r == 'ö' || r == 's' {
+				w.send(`{"t":"key","key":"delete"}`)
+				want += "<42>"
+			}
+		}
+		if round%3 == 0 {
+			w.send(`{"t":"touch","phase":"down","x":0.5,"y":0.5,"id":0}`)
+			want += "<tap>"
+		}
+	}
+	w.send(`{"t":"key","key":"enter"}`)
+	want += "<40>"
+	w.has("key 40")
+	if got := typed(w); got != want {
+		t.Errorf("it went in as\n%s\nand should have been\n%s", got, want)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// The ends of lines and fields are keys. What somebody pastes may be long, and may come from Windows.
+func TestLongText(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	long := strings.Repeat("ü", 450)
+	w.send(`{"t":"text","text":"a\nb\r\nc\td"}`, `{"t":"key","key":"tab"}`, `{"t":"text","text":"`+long+`"}`, `{"t":"key","key":"enter"}`)
+	w.has("key 43", "key 43", "key 40")
+	if got, want := typed(w), "a<40>b<40>c<43>d<43>"+long+"<40>"; got != want {
+		t.Errorf("it went in as %q", got)
+	}
+	for _, call := range w.calls() {
+		if n := len([]rune(call)); strings.HasPrefix(call, "letters: ") && n > 220 {
+			t.Errorf("a line of %d letters: the program in the phone has no time for it", n)
+		}
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A tap and a letter go into the phone by two ways, so between them there is a moment. Taps alone never wait.
+func TestTwoWays(t *testing.T) {
+	d := newDemo(settings{})
+	took := func(inside bool) time.Duration {
+		d.last = time.Now()
+		d.way(t.Context(), inside)
+		return time.Since(d.last)
+	}
+	if long := took(true); long < betweenWays {
+		t.Errorf("a letter waits %v for the tap before it", long)
+	}
+	if long := took(false); long >= betweenWays {
+		t.Errorf("a tap waits %v for another tap", long)
+	}
+}
+
+// What is typed before the program in the phone has started waits for it.
+func TestLettersWait(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := newLetters().do(ctx, "key 40"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("it did not wait: %v", err)
+	}
+}
+
+// The app goes in while iOS starts. When iOS does not take it yet, it goes in as soon as iOS is ready.
+func TestInstallBesideTheStart(t *testing.T) {
+	t.Setenv("STAND_IN_BOOT", "700ms")
+	w := newWorld(t)
+	w.connected()
+	w.until("running", isState(running))
+	w.has("xcrun simctl install", "iOS is ready", "xcrun simctl launch")
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestInstallTooEarly(t *testing.T) {
+	t.Setenv("STAND_IN_BOOT", "700ms")
+	t.Setenv("STAND_IN_INSTALL", "late")
+	w := newWorld(t)
+	w.connected()
+	w.until("running", isState(running))
+	w.has("xcrun simctl install", "iOS is ready", "xcrun simctl install", "xcrun simctl launch")
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// Without the program inside the phone the texts are pasted, also when it ends in the middle.
+func TestWithoutLetters(t *testing.T) {
+	for _, how := range []string{"no", "one", "wrong"} {
+		t.Run(how, func(t *testing.T) {
+			t.Setenv("STAND_IN_LETTERS", how)
+			w := newWorld(t)
+			w.connected()
+			w.until("a picture", isKeyFrame)
+			w.send(`{"t":"text","text":"für"}`, `{"t":"key","key":"tab"}`, `{"t":"text","text":"é"}`, `{"t":"key","key":"tab"}`)
+			w.has("xcrun simctl pbcopy SEVENTEEN", "clipboard für", "screen: press 25 8", "screen: press 43 0", "clipboard é", "screen: press 25 8", "screen: press 43 0")
+			if strings.Contains(strings.Join(w.calls(), "\n"), "letters: é") {
+				t.Error("a program that has failed was asked again")
+			}
+			if err := w.end(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 func TestAppStops(t *testing.T) {
 	w := newWorld(t)
 	w.connected()
@@ -315,11 +480,14 @@ func TestScreenStartsAgain(t *testing.T) {
 	w := newWorld(t)
 	w.connected()
 	w.until("a picture", isKeyFrame)
+	w.send(`{"t":"rotate","to":"landscape"}`)
+	w.until("the wide picture", isHello(1744, "avc1.640028"))
 	w.demo.mu.Lock()
 	process := w.demo.screen.cmd.Process
 	w.demo.mu.Unlock()
 	must(t, process.Kill())
-	w.until("hello of the new one", isHello(800, "avc1.640028"))
+	w.has("screen SEVENTEEN", "screen: turn landscape", "screen SEVENTEEN", "screen: connect", "screen: turn landscape", "screen: show")
+	w.until("hello of the new one", isHello(1744, "avc1.640028"))
 	if g := w.next(); !isKeyFrame(g) {
 		t.Errorf("no key frame after it: %v", g.message)
 	}
@@ -344,22 +512,21 @@ func TestScreenAlwaysEnds(t *testing.T) {
 	}
 }
 
-// A mistake in the screen program is known when the compiler has found it, not when the phone runs.
+// A mistake in the screen program is known before the phone starts.
 func TestCompilerFindsAMistake(t *testing.T) {
 	long := strings.Repeat("| a line of the program\n", 50)
 	said := "demo/screen.swift:3:1: warning: this is old\n" + long + "demo/screen.swift:330:74: error: the first mistake\n" + long +
 		"    `- error: the first mistake\ndemo/screen.swift:400:1: error: the second mistake\n" + long
 	t.Setenv("STAND_IN_COMPILER", said)
-	from := time.Now()
 	w := newWorld(t)
 	err := w.wait()
-	if took := time.Since(from); err == nil || took > 10*time.Second {
-		t.Fatalf("after %v: %v", took, err)
+	if err == nil || slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "simctl boot") }) {
+		t.Fatalf("the phone was started, or there is no error: %v", err)
 	}
 	if want := "demo/screen.swift:330:74: error: the first mistake (errors: 2)"; !strings.HasSuffix(err.Error(), want) {
 		t.Errorf("%v", err)
 	}
-	if raw, err := os.ReadFile(w.demo.report); err != nil || strings.TrimSpace(string(raw)) != strings.TrimSpace(said) {
+	if raw, err := os.ReadFile(filepath.Join(w.demo.reports, "compile.txt")); err != nil || strings.TrimSpace(string(raw)) != strings.TrimSpace(said) {
 		t.Errorf("the report has %d of %d bytes: %v", len(raw), len(said), err)
 	}
 }
@@ -412,11 +579,68 @@ func TestTheRelaySaysNo(t *testing.T) {
 	}
 }
 
+// What a stranger has built wrong ends the demo with an error that says it, before the phone starts.
 func TestWrongApp(t *testing.T) {
-	t.Setenv("STAND_IN_PLATFORM", "iPhoneOS")
+	for app, want := range map[string]error{"for a real one": errRealIPhone, "no program": errBroken, "no end": errBroken, "text": errBroken,
+		"broken": errBroken, "Intel": errIntel, "outside": errBroken} {
+		t.Run(app, func(t *testing.T) {
+			t.Setenv("STAND_IN_APP", app)
+			if app == "for a real one" {
+				t.Setenv("STAND_IN_PLATFORM", "iPhoneOS")
+			}
+			w := newWorld(t)
+			outside := filepath.Join(w.demo.work, "outside") // two folders above the app
+			must(t, os.WriteFile(outside, tiny(0x0100000c), 0o600))
+			if err := w.wait(); !errors.Is(err, want) {
+				t.Errorf("%v", err)
+			}
+			if slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "simctl boot") }) {
+				t.Error("the phone was started")
+			}
+			if raw, _ := os.ReadFile(outside); !bytes.Equal(raw, tiny(0x0100000c)) {
+				t.Error("a program outside of the app was changed")
+			}
+		})
+	}
+}
+
+// Before the visitor sees the phone nothing of what he does reaches it.
+func TestNoTouchBeforeThePhoneIsThere(t *testing.T) {
+	t.Setenv("STAND_IN_BOOT", "300ms")
 	w := newWorld(t)
-	if err := w.wait(); !errors.Is(err, errRealIPhone) {
+	w.connected()
+	w.send(`{"t":"touch","phase":"down","x":0.125,"y":0.5,"id":0}`)
+	w.until("a picture", isKeyFrame)
+	w.send(`{"t":"touch","phase":"down","x":0.375,"y":0.5,"id":0}`)
+	w.has("screen: touch down 0 0.37500 0.50000")
+	if slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "0.12500") }) {
+		t.Error("a touch from before went into the phone")
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// The program ends by itself when nobody ends the demo, and leaves nothing of it on the disk.
+func TestEndsByItself(t *testing.T) {
+	standInsFor(t)
+	relay := newRelay(t)
+	before := grace
+	grace = 0
+	t.Cleanup(func() { grace = before })
+	folder := t.TempDir()
+	t.Chdir(folder)
+	must(t, os.Mkdir("tmp", 0o700))
+	must(t, os.WriteFile("app.zip", []byte("zip"), 0o600))
+	for name, value := range map[string]string{"DEMO_URL": "ws" + strings.TrimPrefix(relay.URL, "http"), "DEMO_DEVICE_KEY": key,
+		"DEMO_APP": filepath.Join(folder, "app.zip"), "DEMO_SECONDS": "1", "TMPDIR": filepath.Join(folder, "tmp"), "LC_ALL": ""} {
+		t.Setenv(name, value)
+	}
+	if err := start(); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("%v", err)
+	}
+	if left, err := os.ReadDir("tmp"); err != nil || len(left) > 0 {
+		t.Errorf("it leaves %v: %v", left, err)
 	}
 }
 

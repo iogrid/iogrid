@@ -22,6 +22,9 @@ import (
 	"time"
 )
 
+// grace is how much longer than the demo this program can run.
+var grace = 60 * time.Second // another one in tests
+
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("demo ")
@@ -42,14 +45,14 @@ func start() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds+60)*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second+grace)
 	defer cancel()
 	return newDemo(s).run(ctx)
 }
 
 func fromEnvironment() (settings, int, error) {
 	s := settings{url: os.Getenv("DEMO_URL"), key: os.Getenv("DEMO_DEVICE_KEY"), app: os.Getenv("DEMO_APP"),
-		calm: 90 * time.Second, again: 20 * time.Second}
+		again: 20 * time.Second}
 	// No program that is started from here gets the key.
 	if err := os.Unsetenv("DEMO_DEVICE_KEY"); err != nil {
 		return s, 0, err
@@ -79,7 +82,7 @@ func fromEnvironment() (settings, int, error) {
 	if err != nil {
 		return s, 0, err
 	}
-	s.source = filepath.Join(filepath.Dir(program), "screen.swift")
-	s.report = filepath.Join("build", "compile.txt") // where an order looks for its results
+	s.sources = filepath.Dir(program)
+	s.reports = "build" // where an order looks for its results
 	return s, seconds, nil
 }

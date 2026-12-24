@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +24,7 @@ import (
 const standInFolder = "STAND_IN_FOLDER"
 
 var standIns = map[string]func(args []string) error{
-	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "top": top, "screen": fakeScreen,
+	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "screen": fakeScreen,
 }
 
 func TestMain(m *testing.M) {
@@ -62,18 +63,26 @@ func xcrun(args []string) error {
 		if said := os.Getenv("STAND_IN_COMPILER"); said != "" {
 			return errors.New(said)
 		}
+		long, _ := time.ParseDuration(os.Getenv("STAND_IN_COMPILE"))
+		time.Sleep(long)
 		self, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		return os.Symlink(self, args[len(args)-1])
+		return errors.Join(err, os.Symlink(self, args[len(args)-1]), note("compiled "+args[len(args)-3]))
 	}
 	switch args[1] {
+	case "bootstatus":
+		long, _ := time.ParseDuration(os.Getenv("STAND_IN_BOOT"))
+		time.Sleep(long)
+		return note("iOS is ready")
+	case "install":
+		calls, err := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "calls"))
+		if os.Getenv("STAND_IN_INSTALL") == "late" && !strings.Contains(string(calls), "iOS is ready") {
+			return errors.Join(err, errors.New("no installer yet"))
+		}
 	case "list":
 		fmt.Println(phones)
-	case "bootstatus":
-		if os.Getenv("STAND_IN_COMPILER") != "" {
-			time.Sleep(time.Minute)
+	case "spawn":
+		if filepath.Base(args[3]) == "letters" {
+			return fakeLetters()
 		}
 	case "launch":
 		app := exec.Command("sleep", "60")
@@ -91,19 +100,91 @@ func xcrun(args []string) error {
 	return nil
 }
 
+// ditto unpacks an app. STAND_IN_APP says what is wrong with it.
 func ditto(args []string) error {
-	return os.MkdirAll(filepath.Join(args[len(args)-1], "Shop.app", "Frameworks", "Inner.framework"), 0o700)
+	app := filepath.Join(args[len(args)-1], "Shop.app")
+	if err := os.MkdirAll(filepath.Join(app, "Frameworks", "Inner.framework"), 0o700); err != nil {
+		return err
+	}
+	program := filepath.Join(app, "Shop")
+	switch os.Getenv("STAND_IN_APP") {
+	case "no program":
+		return nil
+	case "no end":
+		return os.Symlink("/dev/zero", program)
+	case "text":
+		return os.WriteFile(program, []byte("no program"), 0o600)
+	case "broken":
+		file := tiny(0x0100000c)
+		file[155] = 0x40 // its section begins behind the file
+		return os.WriteFile(program, file, 0o600)
+	case "Intel":
+		return os.WriteFile(program, tiny(0x01000007), 0o600)
+	}
+	return os.WriteFile(program, tiny(0x0100000c), 0o600)
+}
+
+// tiny is a program without rights that has room for them.
+func tiny(processor uint32) []byte {
+	le := binary.LittleEndian
+	file := make([]byte, 4096)
+	for i, word := range []uint32{0xfeedfacf, processor, 0, 2, 1, 152, 0, 0, 0x19, 152} {
+		le.PutUint32(file[4*i:], word)
+	}
+	copy(file[40:], "__TEXT")
+	le.PutUint64(file[56:], 1<<32)
+	le.PutUint64(file[64:], 4096)
+	le.PutUint64(file[80:], 4096)
+	le.PutUint32(file[96:], 1)
+	copy(file[104:], "__text")
+	copy(file[120:], "__TEXT")
+	le.PutUint64(file[136:], 1<<32+1024)
+	le.PutUint64(file[144:], 16)
+	le.PutUint32(file[152:], 1024)
+	return file
 }
 
 func plutil(args []string) error {
 	answers := map[string]string{"CFBundleSupportedPlatforms.0": os.Getenv("STAND_IN_PLATFORM"), "CFBundleIdentifier": "com.example.shop", "CFBundleExecutable": "Shop"}
+	if os.Getenv("STAND_IN_APP") == "outside" {
+		answers["CFBundleExecutable"] = "../../outside"
+	}
 	fmt.Println(answers[args[1]])
-	file := args[len(args)-1]
-	return os.WriteFile(filepath.Join(filepath.Dir(file), "Shop"), []byte("no real program"), 0o600)
+	return nil
 }
 
-func top([]string) error {
-	fmt.Print("CPU usage: 80.0% user, 10.0% sys, 10.0% idle \n\nCPU usage: 3.33% user, 6.66% sys, 90.1% idle \n")
+// fakeLetters is the program inside the phone.
+func fakeLetters() error {
+	if os.Getenv("STAND_IN_LETTERS") == "no" {
+		fmt.Println("no: no event for Unicode")
+		return errors.New("it has ended")
+	}
+	time.Sleep(300 * time.Millisecond) // a visitor can be quicker
+	fmt.Println("ready")
+	for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
+		if os.Getenv("STAND_IN_LETTERS") == "slow" {
+			time.Sleep(time.Duration(time.Now().UnixNano()%7) * time.Millisecond)
+		}
+		said := lines.Text()
+		if digits, ok := strings.CutPrefix(said, "text "); ok {
+			text, err := hex.DecodeString(digits)
+			if err != nil {
+				return err
+			}
+			said = "letters: " + string(text)
+		}
+		if err := note(said); err != nil {
+			return err
+		}
+		if os.Getenv("STAND_IN_LETTERS") == "one" {
+			return errors.New("it ends beside its first text")
+		}
+		if os.Getenv("STAND_IN_LETTERS") == "wrong" {
+			fmt.Println("no: not this one")
+			continue
+		}
+		fmt.Println("done")
+	}
 	return nil
 }
 

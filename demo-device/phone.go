@@ -128,8 +128,8 @@ func choose(list string) (simulated, error) {
 	return best, nil
 }
 
-// start chooses the phone and starts it. bootstatus ends when iOS is ready for apps.
-func (p *phone) start(ctx context.Context) error {
+// begin chooses the phone and switches it on.
+func (p *phone) begin(ctx context.Context) error {
 	list, err := simctl(ctx, 5*time.Minute, "list", "devices", "available", "--json")
 	if err != nil {
 		return err
@@ -139,19 +139,19 @@ func (p *phone) start(ctx context.Context) error {
 		return err
 	}
 	p.udid, p.name = chosen.UDID, chosen.Name
-	if chosen.State == "Shutdown" {
-		if err := quieten(services(p.udid)); err != nil {
-			log.Printf("the phone keeps all of its own services: %v", err)
-		}
+	if chosen.State != "Shutdown" {
+		return nil
 	}
-	_, err = simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b")
+	if err := quieten(services(p.udid)); err != nil {
+		log.Printf("the phone looks through its photos: %v", err)
+	}
+	_, err = simctl(ctx, 5*time.Minute, "boot", p.udid)
 	return err
 }
 
-// newKeyboard starts the keyboard service of the phone again: only then it sees that the phone has no
-// keyboard at a cable any more, and shows the one of glass.
-func (p *phone) newKeyboard(ctx context.Context) error {
-	_, err := simctl(ctx, time.Minute, "spawn", p.udid, "launchctl", "kickstart", "-k", "system/com.apple.kbd")
+// ready waits until iOS is ready for apps.
+func (p *phone) ready(ctx context.Context) error {
+	_, err := simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b")
 	return err
 }
 
@@ -160,6 +160,7 @@ var (
 	errNoApp      = errors.New("the zip of the app has not exactly one .app at its top")
 	errRealIPhone = errors.New("this app was built for a real iPhone. A demo needs the build for the simulator: -sdk iphonesimulator")
 	errIntel      = errors.New("this app was built for Macs with Intel processors only. Build it with ARCHS=arm64")
+	errBroken     = errors.New("the program of this app is missing or broken")
 )
 
 // unpack opens the zip and looks at the app in it.
@@ -192,29 +193,43 @@ func (p *phone) unpack(ctx context.Context, zip, into string) error {
 	return p.giveRights(ctx, filepath.Join(p.app, filepath.Base(program)))
 }
 
+// theProgram reads the app's program. A stranger has made it, so it can be a link to anything, also to
+// a file without an end.
+func theProgram(path string) ([]byte, error) {
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 1<<30 {
+		return nil, errBroken
+	}
+	return os.ReadFile(path)
+}
+
 // giveRights repairs an app that was built without a signature: its keychain would refuse every call.
 // No certificate and no account has to do with it. An app that has its rights stays as it is.
 func (p *phone) giveRights(ctx context.Context, program string) error {
-	file, err := os.ReadFile(program)
+	file, err := theProgram(program)
 	if err != nil {
 		return err
 	}
-	if bytes.HasPrefix(file, []byte{0xca, 0xfe, 0xba, 0xbe}) {
+	// For more than one processor, in one of its two forms.
+	if bytes.HasPrefix(file, []byte{0xca, 0xfe, 0xba, 0xbe}) || bytes.HasPrefix(file, []byte{0xca, 0xfe, 0xba, 0xbf}) {
 		if _, err := run(ctx, time.Minute, "", "lipo", program, "-thin", "arm64", "-output", program); err != nil {
 			return errIntel
 		}
-		if file, err = os.ReadFile(program); err != nil {
+		if file, err = theProgram(program); err != nil {
 			return err
 		}
 	}
 	made, err := rights.Add(file, rights.Section{Name: rights.XML, Data: rights.For(p.bundle)})
-	if errors.Is(err, rights.ErrHasRights) {
+	switch {
+	case errors.Is(err, rights.ErrHasRights):
 		return nil
-	}
-	if err != nil {
+	case errors.Is(err, rights.ErrNoRoom):
 		// The app runs without them, and most apps never ask the keychain.
 		log.Printf("the app was built unsigned, so its keychain will not work: %v", err)
 		return nil
+	case errors.Is(err, rights.ErrIntel):
+		return errIntel
+	case err != nil:
+		return fmt.Errorf("%w: %w", errBroken, err)
 	}
 	if err := os.WriteFile(program, made, 0o755); err != nil {
 		return err
@@ -243,8 +258,8 @@ func (p *phone) sign(ctx context.Context) error {
 	return nil
 }
 
-func (p *phone) install(ctx context.Context) error {
-	_, err := simctl(ctx, 5*time.Minute, "install", p.udid, p.app)
+func (p *phone) install(ctx context.Context, most time.Duration) error {
+	_, err := simctl(ctx, most, "install", p.udid, p.app)
 	return err
 }
 
@@ -284,33 +299,4 @@ func (p *phone) find(ctx context.Context) (pid int) {
 func (p *phone) paste(ctx context.Context, text string) error {
 	_, err := run(ctx, 20*time.Second, text, "xcrun", "simctl", "pbcopy", p.udid)
 	return err
-}
-
-var idle = regexp.MustCompile(`(?m)^CPU usage:.* ([0-9]+)[.0-9]*% idle`)
-
-// calm waits until the machine has nothing more to do. A phone that has just started is busy for one
-// or two minutes, and an app is slow and shows empty pages until then. Three looks in a row with 80 %
-// idle; it was 92 % when all was quiet, and 30 to 60 % before.
-func calm(ctx context.Context, most time.Duration) (bool, error) {
-	end := time.Now().Add(most)
-	for quiet := 0; quiet < 3; {
-		if time.Now().After(end) {
-			return false, nil
-		}
-		// The first of the two looks of top is since the start of the machine.
-		said, err := run(ctx, time.Minute, "", "top", "-l", "2", "-s", "2", "-n", "0")
-		if err != nil {
-			return false, err
-		}
-		looks := idle.FindAllStringSubmatch(said, -1)
-		if len(looks) == 0 {
-			return false, errors.New("top does not say how much is idle")
-		}
-		if part, _ := strconv.Atoi(looks[len(looks)-1][1]); part >= 80 {
-			quiet++
-		} else {
-			quiet = 0
-		}
-	}
-	return true, nil
 }

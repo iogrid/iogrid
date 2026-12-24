@@ -1,8 +1,10 @@
 // A small app that says what has arrived in it: touches, text, its size, the answers of the
-// keychain. One line of JSON each in Documents/heard.jsonl, with the time; the driver reads
-// that file from outside. Type "moving" into it, and a list scrolls by itself.
+// keychain, its first picture, and when its main thread does not answer. One line of JSON each in
+// Documents/heard.jsonl, with the time; the driver reads that file from outside. A finger in the lower
+// left corner makes a list scroll by itself, one in the lower right corner opens a page of the web with a field for text.
 import Security
 import UIKit
+import WebKit
 
 enum Heard {
     static let file: FileHandle? = {
@@ -17,6 +19,23 @@ enum Heard {
         let line: [String: Any] = ["at": Date().timeIntervalSince1970 * 1000, "what": what, "v": value]
         guard let data = try? JSONSerialization.data(withJSONObject: line) else { return }
         file?.write(data + Data([10]))
+    }
+}
+
+/// Asks the main thread twice a second whether it is there. An app that is frozen cannot say so itself.
+func watchTheMainThread() {
+    Thread.detachNewThread {
+        while true {
+            let answered = DispatchSemaphore(value: 0)
+            let asked = Date()
+            DispatchQueue.main.async { answered.signal() }
+            if answered.wait(timeout: .now() + 0.5) == .timedOut {
+                Heard.tell("frozen", 500)
+                answered.wait()
+                Heard.tell("free", Date().timeIntervalSince(asked) * 1000)
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
     }
 }
 
@@ -41,6 +60,8 @@ func keychain() -> [String: Any] {
 
 /// Changes its colour at once when a finger comes down.
 final class Pad: UIView {
+    var left: () -> Void = {}
+    var right: () -> Void = {}
     private var on = false
 
     override init(frame: CGRect) {
@@ -66,6 +87,9 @@ final class Pad: UIView {
         on.toggle()
         backgroundColor = on ? .systemIndigo : .systemYellow
         say("down", event)
+        guard let place = touches.first?.location(in: self), place.y > bounds.height * 0.88 else { return }
+        if place.x < bounds.width * 0.1 { left() }
+        if place.x > bounds.width * 0.9 { right() }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { say("move", event) }
@@ -73,12 +97,14 @@ final class Pad: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { say("cancelled", event) }
 }
 
-final class Page: UIViewController {
+final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler {
     private let field = UITextField()
     private let pad = Pad()
     private let list = UIScrollView()
+    private var web: WKWebView?
     private var link: CADisplayLink?
     private var drawn = 0
+    private var looks = 0
     private var since = CACurrentMediaTime()
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return .allButUpsideDown }
@@ -96,14 +122,63 @@ final class Page: UIViewController {
         field.addTarget(self, action: #selector(begun), for: .editingDidBegin)
         view.addSubview(pad)
         view.addSubview(field)
+        field.delegate = self
+        pad.left = { [weak self] in self?.move() }
+        pad.right = { [weak self] in self?.browse() }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        CADisplayLink(target: self, selector: #selector(shown(_:))).add(to: .main, forMode: .common)
+    }
+
+    /// The second one is after the first picture.
+    @objc private func shown(_ link: CADisplayLink) {
+        looks += 1
+        guard looks == 2 else { return }
+        link.invalidate()
+        Heard.tell("drawn", true)
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        Heard.tell("enter", true)
+        return false
+    }
+
+    /// Many apps are pages of the web, and there a keyboard goes another way than into a field of UIKit.
+    private func browse() {
+        guard web == nil else { return }
+        let settings = WKWebViewConfiguration()
+        settings.userContentController.add(self, name: "heard")
+        let web = WKWebView(frame: pad.frame, configuration: settings)
+        view.addSubview(web)
+        self.web = web
+        web.loadHTMLString("""
+            <meta name="viewport" content="width=device-width">
+            <textarea id="t" autocapitalize="none" autocorrect="off" spellcheck="false"
+              style="position:absolute;left:5%;top:20px;width:90%;height:100px;font-size:20px"></textarea>
+            <script>
+              const tell = (what, v) => webkit.messageHandlers.heard.postMessage([what, v]);
+              t.onfocus = () => tell("web_focus", true);
+              t.oninput = () => tell("web_text", t.value);
+              t.onkeydown = (e) => tell("web_key", e.key);
+              onload = () => tell("web", true);
+            </script>
+            """, baseURL: nil)
+    }
+
+    func userContentController(_ all: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let said = message.body as? [Any], said.count == 2, let what = said[0] as? String else { return }
+        // Where its field is, which only we know here.
+        let size = view.bounds.size
+        Heard.tell(what, what == "web" ? [0.5, Double((pad.frame.minY + 70) / size.height)] : said[1])
+    }
+
     private func move() {
         guard link == nil else { return }
-        field.resignFirstResponder()
         let colours: [UIColor] = [.systemTeal, .systemOrange, .systemGray5, .systemPink, .systemGreen]
         for row in 0..<60 {
             let label = UILabel(frame: CGRect(x: 12, y: row * 84 + 6, width: 378, height: 72))
@@ -132,10 +207,7 @@ final class Page: UIViewController {
         Heard.tell("field", [Double(field.frame.midX / size.width), Double(field.frame.midY / size.height)])
     }
 
-    @objc private func typed() {
-        Heard.tell("text", field.text ?? "")
-        if field.text == "moving" { move() }
-    }
+    @objc private func typed() { Heard.tell("text", field.text ?? "") }
 
     @objc private func begun() { Heard.tell("focus", true) }
 
@@ -172,6 +244,7 @@ final class Program: UIResponder, UIApplicationDelegate {
         window.rootViewController = Page()
         window.makeKeyAndVisible()
         self.window = window
+        watchTheMainThread()
         Heard.tell("keychain", keychain())
         return true
     }

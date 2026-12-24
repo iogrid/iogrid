@@ -14,7 +14,7 @@ import (
 
 // program makes a small one: a header, the segment __TEXT with one section, and __LINKEDIT behind
 // it, whose command has to move. free is the room behind the section.
-func program(t *testing.T, before, free int) []byte {
+func program(t testing.TB, before, free int) []byte {
 	t.Helper()
 	le := binary.LittleEndian
 	put := func(b []byte, name string) { copy(b[:16], name) }
@@ -23,7 +23,7 @@ func program(t *testing.T, before, free int) []byte {
 	whole := first + 100 + free
 	file := make([]byte, whole+50)
 	le.PutUint32(file, magic)
-	le.PutUint32(file[4:], 0x0100000c)
+	le.PutUint32(file[4:], arm64)
 	le.PutUint32(file[12:], 2)
 	le.PutUint32(file[16:], 3)
 	le.PutUint32(file[20:], uint32(commands))
@@ -135,6 +135,43 @@ func TestNoProgram(t *testing.T) {
 	for name, file := range map[string][]byte{"empty": nil, "text": []byte("#!/bin/bash\n"), "cut": cut, "for two processors": fat} {
 		if _, err := Add(file, Section{XML, []byte("x")}); err == nil {
 			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestIntel(t *testing.T) {
+	file := program(t, 200, 700)
+	file[4] = 7
+	if _, err := Add(file, Section{XML, []byte("x")}); !errors.Is(err, ErrIntel) {
+		t.Error(err)
+	}
+}
+
+// go test -fuzz FuzzAdd: whatever a file has in it, the answer is an error or a program of the same length.
+func FuzzAdd(f *testing.F) {
+	f.Add(program(f, 200, 700))
+	f.Add(program(f, 900, 0))
+	f.Fuzz(func(t *testing.T, file []byte) {
+		if made, err := Add(file, Section{XML, For("com.example.shop")}); err == nil && len(made) != len(file) {
+			t.Error("another length")
+		}
+	})
+}
+
+// Numbers that point out of the file are an error, never the end of the device.
+func TestBrokenNumbers(t *testing.T) {
+	le := binary.LittleEndian
+	const segment, first = fileHeader, fileHeader + segmentSize
+	for name, put := range map[string]func(b []byte){
+		"a section behind the file":  func(b []byte) { le.PutUint32(b[first+48:], 1<<30) },
+		"a section without an end":   func(b []byte) { le.PutUint64(b[first+40:], ^uint64(0)-100) },
+		"a segment that is too long": func(b []byte) { le.PutUint64(b[segment+48:], 1<<40) },
+		"a segment that goes around": func(b []byte) { le.PutUint64(b[segment+40:], ^uint64(0)-50); le.PutUint64(b[segment+48:], 60) },
+	} {
+		file := program(t, 200, 700)
+		put(file)
+		if _, err := Add(file, Section{XML, For("com.example.shop")}); err == nil || errors.Is(err, ErrNoRoom) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

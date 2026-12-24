@@ -14,7 +14,8 @@
 //   touch down|move|up <finger 0 or 1> <x> <y>    parts of the picture as it is shown, 0 to 1
 //   press <usage of the HID table 7> <shift, control...: bits>
 //   show    from now on pictures are sent; until then nobody sees the phone
-//   home | turn portrait|landscape | keyframe | kbps <n> | codec h264|jpeg | keyboard show|hide
+//   home | turn portrait|landscape | keyframe | kbps <n> | codec h264|jpeg
+//   connect   iOS is ready: from now on it takes fingers, and keys from a cable
 // The end of standard input ends it. Standard error: what went wrong, never what was typed.
 
 import Accelerate
@@ -29,6 +30,13 @@ import ObjectiveC
 import VideoToolbox
 
 func note(_ text: String) { fputs("screen: \(text)\n", stderr) }
+
+/// Where the time until `ready` goes: this program starts beside iOS, on a machine that has nothing left.
+let begun = DispatchTime.now().uptimeNanoseconds
+var steps: [String] = []
+func step(_ name: String) {
+    steps.append("\(name) \(Double((DispatchTime.now().uptimeNanoseconds - begun) / 100_000_000) / 10)")
+}
 
 func fail(_ text: String) -> Never {
     note(text)
@@ -72,6 +80,8 @@ let simulatorKit: UnsafeMutableRawPointer = {
     fail("SimulatorKit does not load from \(developer)")
 }()
 
+step("frameworks")
+
 func symbol<T>(_ name: String, in handle: UnsafeMutableRawPointer?) -> T {
     guard let found = dlsym(handle, name) else { fail("this Xcode has no \(name)") }
     return unsafeBitCast(found, to: T.self)
@@ -109,6 +119,7 @@ func phoneRuns() -> Bool {
     return state.uintValue == 3
 }
 guard phoneRuns() else { fail("the phone does not run") }
+step("phone")
 
 // MARK: - What goes out
 
@@ -245,7 +256,7 @@ final class Maker {
         let upright = kept(&small, landscape ? height : width, landscape ? width : height)
         guard shrink(whole, into: upright) else { return nil }
         guard landscape else { return upright }
-        // The picture stays upright in the simulator when the phone is turned; its lower edge is then at the right.
+        // The picture stays upright in the simulator when the phone is turned; its lower edge comes to the left.
         let wide = kept(&turned, width, height)
         let failed = locked(upright, .readOnly) { source in
             locked(wide, []) { target -> vImage_Error in
@@ -305,28 +316,26 @@ final class Maker {
 
 /// Asked for by the other side, or owed because one was lost. On `work`.
 var keyWanted = true
+/// What is packed now is for nobody. On `work`; the encoder answers before `pack` is over.
+var rehearsing = false
 
 final class Encoder {
     let width: Int
     let height: Int
     private let session: VTCompressionSession
 
-    init?(width: Int, height: Int, kbps: Int) {
+    init(width: Int, height: Int, kbps: Int) {
         var made: VTCompressionSession?
         let status = VTCompressionSessionCreate(
             allocator: kCFAllocatorDefault, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
             encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil,
             outputCallback: Encoder.packed, refcon: nil, compressionSessionOut: &made)
-        guard status == noErr, let session = made else {
-            note("no encoder for \(width)x\(height): \(status)")
-            return nil
-        }
+        guard status == noErr, let session = made else { fail("no encoder for \(width)x\(height): \(status)") }
         self.session = session
         self.width = width
         self.height = height
         set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
-        set(kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0))
         set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
         // No key frame by itself: nothing is lost on this way, and who needs one asks.
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: 1_000_000))
@@ -362,6 +371,7 @@ final class Encoder {
             if status != noErr { work.async { keyWanted = true } }
             return
         }
+        if rehearsing { return }
         var key = true
         if let all = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]],
            let not = all.first?[kCMSampleAttachmentKey_NotSync] as? Bool { key = !not }
@@ -438,6 +448,22 @@ var keep: [AnyObject] = []
 
 func nanoseconds() -> UInt64 { return DispatchTime.now().uptimeNanoseconds }
 
+/// A blank picture of the size of an iPhone 17 goes the whole way. The first one waits for the GPU, the scaler and the
+/// encoder, which macOS starts as a program of its own: 1.3 to 7.9 s on a machine that is busy with the start of iOS. The
+/// visitor would wait for that when all else is ready.
+func rehearse() {
+    let buffer = makeBuffer(1206, 2622)
+    guard let memory = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() else { return }
+    let blank = unsafeBitCast(memory, to: IOSurface.self)
+    let (width, height) = Maker.size(blank, longest: longest, landscape: false)
+    guard let picture = maker.picture(blank, width: width, height: height, landscape: false) else { return }
+    rehearsing = true
+    defer { rehearsing = false }
+    let first = Encoder(width: width, height: height, kbps: kbps)
+    if first.pack(picture, key: true) { encoder = first }
+}
+work.async { rehearse() }
+
 let screens: [NSObject] = {
     var all: [NSObject] = []
     // Right after the start of the phone they may not be there yet.
@@ -513,7 +539,10 @@ later.resume()
 
 for screen in screens {
     let name = NSSelectorFromString("registerScreenCallbacksWithUUID:callbackQueue:frameCallback:surfacesChangedCallback:propertiesChangedCallback:")
-    guard screen.responds(to: name), let code = class_getMethodImplementation(type(of: screen), name) else { continue }
+    guard screen.responds(to: name), let code = class_getMethodImplementation(type(of: screen), name) else {
+        note("this Xcode does not say when the phone draws, so there are ten looks a second")
+        continue
+    }
     let drawn: @convention(block) () -> Void = { work.async { look() } }
     let other: @convention(block) () -> Void = { work.async { findSurface(); look() } }
     let nothing: @convention(block) () -> Void = {}
@@ -557,7 +586,7 @@ let fromEvent: FromEvent = symbol("IndigoHIDMessageForTrackpadEventFromHIDEventR
 let fromKey: FromKey = symbol("IndigoHIDMessageForKeyboardArbitrary", in: simulatorKit)
 let fromButton: FromButton = symbol("IndigoHIDMessageForButton", in: simulatorKit)
 
-let input: NSObject = {
+let makeInput: () -> NSObject = {
     guard let type = NSClassFromString("_TtC12SimulatorKit24SimDeviceLegacyHIDClient"), let meta = object_getClass(type),
           let alloc = class_getMethodImplementation(meta, NSSelectorFromString("alloc")) else { fail("this Xcode has no way to touch the phone") }
     typealias Alloc = @convention(c) (AnyClass, Selector) -> AnyObject
@@ -570,16 +599,25 @@ let input: NSObject = {
         fail("no input client: \(error?.localizedDescription ?? "no reason")")
     }
     return made
-}()
+}
 
-let give: (Message?) -> Void = {
+/// Made by the first order that needs it, `connect`: before iOS is ready nobody listens at the other end.
+var ownGive: ((Message?) -> Void)?
+
+func give(_ message: Message?) {
+    if ownGive == nil { ownGive = makeGive() }
+    ownGive?(message)
+}
+
+let makeGive: () -> (Message?) -> Void = {
+    let input = makeInput()
     let name = NSSelectorFromString("sendWithMessage:freeWhenDone:completionQueue:completion:")
     guard input.responds(to: name), let code = class_getMethodImplementation(type(of: input), name)
     else { fail("this Xcode takes no touches in this way") }
     typealias Call = @convention(c) (NSObject, Selector, Message, Bool, AnyObject?, AnyObject?) -> Void
     let call = unsafeBitCast(code, to: Call.self)
     return { message in if let message = message { call(input, name, message, true, nil, nil) } }
-}()
+}
 
 struct Place {
     var x: Double
@@ -703,14 +741,16 @@ func turn(_ wide: Bool) {
     }
 }
 
-/// With a keyboard of glass the phone shows it in each text field, as a phone in the hand does.
-func keyboard(_ shown: Bool) {
+/// The keys come from a keyboard at a cable. Without the cable iOS takes them too, but forgets the ones that are
+/// held: every letter is small then, and Cmd+V is a "v".
+func connect() {
+    give(nil)
     let name = NSSelectorFromString("setHardwareKeyboardEnabled:keyboardType:error:")
     guard phone.responds(to: name), let code = class_getMethodImplementation(type(of: phone), name)
     else { return note("this Xcode has no way to change the keyboard") }
     typealias Call = @convention(c) (NSObject, Selector, Bool, Int, AutoreleasingUnsafeMutablePointer<NSError?>) -> Bool
     var error: NSError?
-    if !unsafeBitCast(code, to: Call.self)(phone, name, !shown, 0, &error) { note("the keyboard was not changed") }
+    if !unsafeBitCast(code, to: Call.self)(phone, name, true, 0, &error) { note("the keyboard has no cable, so capital letters will be small") }
 }
 
 // MARK: - What comes in
@@ -729,8 +769,8 @@ func order(_ line: Substring) {
         return hands.async { home() }
     case ("turn", 2):
         return hands.async { turn(w[1] == "landscape") }
-    case ("keyboard", 2):
-        return hands.async { keyboard(w[1] == "show") }
+    case ("connect", 1):
+        return hands.async { connect() }
     case ("show", 1):
         return work.async { shown = true; keyWanted = true; look() }
     case ("keyframe", 1):
@@ -746,8 +786,10 @@ func order(_ line: Substring) {
     note("an order that is not understood: \(first)")
 }
 
-_ = input
+step("screen and touches")
 work.sync { findSurface() }
+step("first picture tried")
+note("seconds until: " + steps.joined(separator: ", "))
 tick.resume()
 send(3, 0, Data("{\"ready\":true}".utf8))
 while let line = readLine() { order(line[...]) }

@@ -73,17 +73,19 @@ const (
 	spaceKey    = 44
 )
 
-var named = map[string]stroke{
-	"enter": {40, 0}, "escape": {41, 0}, "delete": {42, 0}, "tab": {43, 0},
-	"arrow-right": {79, 0}, "arrow-left": {80, 0}, "arrow-down": {81, 0}, "arrow-up": {82, 0},
+const enterKey, tabKey = 40, 43
+
+var named = map[string]int{
+	"enter": enterKey, "escape": 41, "delete": 42, "tab": tabKey,
+	"arrow-right": 79, "arrow-left": 80, "arrow-down": 81, "arrow-up": 82,
 }
 
 var pasteKey, dash = stroke{25, command}, stroke{45, 0}
 
-// strokes gives the keys for a text. ok is false when it has to be pasted, whole, so that it stays
-// together: when the American keyboard does not have all of it, and when iOS would change what is
-// typed. It makes curly quotes of straight ones and one long dash of two short ones, and then a
-// password or a code is wrong. What is pasted stays as it is.
+// strokes gives the keys for a text, for a phone in which the program for letters does not run. ok is false
+// when it has to be pasted, whole, so that it stays together: when the American keyboard does not have
+// all of it, and when iOS would change what is typed. It makes curly quotes of straight ones and one long
+// dash of two short ones, and then a password or a code is wrong.
 func strokes(text string) (keys []stroke, ok bool) {
 	for _, r := range text {
 		switch {

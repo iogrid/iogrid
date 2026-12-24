@@ -37,6 +37,7 @@ func TestContract(t *testing.T) {
 		"a JPEG":                                func() []byte { return Picture(JPEG, true, 9, 12_000_000, []byte{0xff, 0xd8, 0xff, 0xd9}) },
 	}
 	known := " touch text key button rotate restart quality codec keyframe "
+	words := " down move up enter escape delete tab arrow-right arrow-left arrow-down arrow-up home portrait landscape h264 jpeg "
 	seen := 0
 	for _, v := range file.Vectors {
 		if v.Does != "pass" {
@@ -56,9 +57,22 @@ func TestContract(t *testing.T) {
 			delete(ours, v.Name)
 		}
 		if v.From == "visitor" {
-			m, err := Read([]byte(cmp.Or(v.Out, v.Text)))
+			raw := []byte(cmp.Or(v.Out, v.Text))
+			m, err := Read(raw)
 			if err != nil || !strings.Contains(known, " "+m.T+" ") {
 				t.Errorf("%s: %+v, %v", v.Name, m, err)
+			}
+			// A field with another name would be read as nothing: a finger at 0, 0.
+			fields := json.NewDecoder(bytes.NewReader(raw))
+			fields.DisallowUnknownFields()
+			if err := fields.Decode(&Message{}); err != nil {
+				t.Errorf("%s: %v", v.Name, err)
+			}
+			// The words that the program compares with.
+			for _, word := range []string{m.Phase, m.Key, m.Name, m.To, m.Want} {
+				if word != "" && !strings.Contains(words, " "+word+" ") {
+					t.Errorf("%s: the device does not know %q", v.Name, word)
+				}
 			}
 			seen++
 		}

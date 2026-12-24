@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -32,10 +34,9 @@ const scale = 2
 type settings struct {
 	url, key string
 	app      string // the zip
-	source   string // of the screen program
+	sources  string // the folder with our programs in Swift
 	work     string // an empty folder
-	report   string // the file for all that the compiler says
-	calm     time.Duration
+	reports  string // the folder for all that the compiler says
 	// again is how long a lost connection is tried again.
 	again time.Duration
 }
@@ -46,6 +47,8 @@ type demo struct {
 	out   *outbox
 	pace  *pace
 	hands *hands
+	// letters types what has no key.
+	letters *letters
 
 	mu     sync.Mutex
 	device string
@@ -58,11 +61,15 @@ type demo struct {
 	screen *screen // nil as long as the visitor sees nothing
 	number uint32
 	did    int
-	dashed bool // the last key was a dash; only act has it
+
+	// Only act has these.
+	inside bool      // the last thing went in through the program inside the phone
+	last   time.Time // when that was
+	pasted bool      // it is in the log that this program does not run
 }
 
 func newDemo(s settings) *demo {
-	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), device: "iPhone", state: booting, codec: "h264",
+	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), device: "iPhone", state: booting, codec: "h264",
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
 		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.640028"}}
 	d.out = newOutbox(d.slower, func() { d.tell("keyframe") })
@@ -102,29 +109,40 @@ func (d *demo) run(ctx context.Context) error {
 	return err
 }
 
-// show prepares the phone, and gives it to the visitor when it is quick.
+// show prepares the phone, and gives it to the visitor as soon as the app is open.
 func (d *demo) show(ctx context.Context) (err error) {
 	ctx, stop := context.WithCancelCause(ctx)
-	// Beside all that comes before it is needed. When it fails, nothing of that is of use any more.
-	program := filepath.Join(d.work, "screen")
-	compiled := make(chan struct{})
-	go func() {
-		defer close(compiled)
-		from := time.Now()
-		if err := compile(ctx, d.source, program, d.report); err != nil {
-			stop(err)
-			return
-		}
-		d.log("the screen program is compiled: %.0f s", time.Since(from).Seconds())
-	}()
+	var beside sync.WaitGroup
 	defer func() {
 		// A step that was stopped knows only that it was stopped.
 		if cause := context.Cause(ctx); err != nil && cause != nil {
 			err = cause
 		}
 		stop(nil)
-		<-compiled
+		beside.Wait()
 	}()
+	// Beside what comes before the phone. Without the screen program nothing of that is of use any more.
+	screenProgram, lettersProgram := filepath.Join(d.work, "screen"), filepath.Join(d.work, "letters")
+	compiled := make(chan struct{})
+	beside.Go(func() {
+		defer close(compiled)
+		from := time.Now()
+		var both sync.WaitGroup
+		both.Go(func() {
+			if err := compile(ctx, false, filepath.Join(d.sources, "screen.swift"), screenProgram, filepath.Join(d.reports, "compile.txt")); err != nil {
+				stop(err)
+			}
+		})
+		both.Go(func() {
+			if err := compile(ctx, true, filepath.Join(d.sources, "letters.swift"), lettersProgram, filepath.Join(d.reports, "compile-letters.txt")); err != nil && ctx.Err() == nil {
+				d.log("what is typed will go in from outside: %v", err)
+			}
+		})
+		both.Wait()
+		if ctx.Err() == nil {
+			d.log("our programs are compiled: %.0f s", time.Since(from).Seconds())
+		}
+	})
 
 	p := &phone{}
 	if err := p.unpack(ctx, d.app, filepath.Join(d.work, "app")); err != nil {
@@ -136,32 +154,81 @@ func (d *demo) show(ctx context.Context) (err error) {
 		d.log("no shared cache of the libraries: %v", err)
 	}
 	d.log("shared cache of the libraries: %.0f s", time.Since(from).Seconds())
+	// Alone the compiler needs 2 to 8 s. Beside a phone that starts it needed 49.
+	<-compiled
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 
 	from = time.Now()
-	if err := p.start(ctx); err != nil {
+	if err := p.begin(ctx); err != nil {
 		return err
 	}
 	d.mu.Lock()
 	d.device, d.phone = p.name, p
 	d.mu.Unlock()
-	d.log("%s has started: %.0f s", p.name, time.Since(from).Seconds())
-	<-compiled
-	if ctx.Err() != nil {
-		return ctx.Err()
+	d.log("%s is on: %.1f s", p.name, time.Since(from).Seconds())
+
+	// The screen program needs up to 34 s on a machine that has all its processors in use, and most of
+	// that it needs no iOS for. So it begins now, and the app does not wait for it.
+	up := make(chan struct{}) // iOS is ready for apps
+	type opened struct {
+		screen *screen
+		ended  <-chan error
+		err    error
 	}
-	s, ended, err := d.openScreen(ctx, program)
-	if err != nil {
+	screens := make(chan opened, 1)
+	beside.Go(func() {
+		from := time.Now()
+		var o opened
+		o.screen, o.ended, o.err = d.openScreen(ctx, screenProgram)
+		select {
+		case <-up:
+		case <-ctx.Done():
+		}
+		if o.err != nil && ctx.Err() == nil {
+			d.log("too early for the screen: %v", o.err)
+			o.screen, o.ended, o.err = d.openScreen(ctx, screenProgram)
+		}
+		if o.err == nil {
+			o.screen.tell("connect")
+			d.log("the screen is open: %.1f s", time.Since(from).Seconds())
+		}
+		screens <- o
+	})
+	beside.Go(func() {
+		select {
+		case <-up:
+		case <-ctx.Done():
+		}
+		from := time.Now()
+		if err := d.letters.start(ctx, p.udid, lettersProgram); err == nil {
+			d.log("letters can be typed: %.1f s", time.Since(from).Seconds())
+		} else if ctx.Err() == nil {
+			d.log("what is typed will go in from outside: %v", err)
+		}
+	})
+	// iOS takes an app before it has finished its own start. That start keeps all processors busy for a
+	// minute, and an install behind it took 22 s of the visitor's time.
+	installed := make(chan error, 1)
+	beside.Go(func() { installed <- p.install(ctx, 2*time.Minute) })
+	if err := p.ready(ctx); err != nil {
 		return err
 	}
-	s.tell("keyboard show")
-	if err := p.newKeyboard(ctx); err != nil {
-		d.log("the keyboard of the phone: %v", err)
-	}
+	close(up)
+	d.log("%s has started: %.1f s", p.name, time.Since(from).Seconds())
 
 	d.say(installing)
-	if err := p.install(ctx); err != nil {
-		return err
+	if err := <-installed; err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		d.log("the app did not get in while iOS started: %v", err)
+		if err := p.install(ctx, 5*time.Minute); err != nil {
+			return err
+		}
 	}
+	d.log("the app is installed: %.1f s", time.Since(from).Seconds())
 	d.say(launching)
 	from = time.Now()
 	pid, err := p.launch(ctx)
@@ -169,12 +236,11 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return err
 	}
 	d.log("the app has started: %.1f s", time.Since(from).Seconds())
-	from = time.Now()
-	quiet, err := calm(ctx, d.calm)
-	if err != nil {
-		d.log("is the machine quiet? %v", err)
+	now := <-screens
+	if now.err != nil {
+		return now.err
 	}
-	d.log("quiet: %v, after %.0f s", quiet, time.Since(from).Seconds())
+	s, ended := now.screen, now.ended
 
 	d.mu.Lock()
 	d.pid = pid
@@ -201,9 +267,10 @@ func (d *demo) show(ctx context.Context) (err error) {
 				return err
 			}
 			d.log("%v; it starts again", err)
-			if s, ended, err = d.openScreen(ctx, program); err != nil {
+			if s, ended, err = d.openScreen(ctx, screenProgram); err != nil {
 				return err
 			}
+			s.tell("connect")
 			d.give(s)
 		}
 	}
@@ -316,24 +383,22 @@ func (d *demo) act(ctx context.Context) {
 		switch m.T {
 		case "touch":
 			if m.Phase == "down" || m.Phase == "move" || m.Phase == "up" {
-				d.tell("touch %s %d %.5f %.5f", m.Phase, m.ID, m.X, m.Y)
+				d.fromOutside(ctx, "touch %s %d %.5f %.5f", m.Phase, m.ID, m.X, m.Y)
 			}
 		case "text":
-			if m.Text != "" {
-				d.write(ctx, m.Text)
-			}
+			d.write(ctx, m.Text)
 		case "key":
 			if key, ok := named[m.Key]; ok {
-				d.press(key)
+				d.press(ctx, key)
 			}
 		case "button":
-			d.tell("home")
+			d.fromOutside(ctx, "home")
 		case "rotate":
 			d.mu.Lock()
 			d.wide = m.To == "landscape"
 			d.mu.Unlock()
 			if m.To == "landscape" || m.To == "portrait" {
-				d.tell("turn %s", m.To)
+				d.fromOutside(ctx, "turn %s", m.To)
 			}
 		case "restart":
 			d.restart(ctx)
@@ -341,26 +406,81 @@ func (d *demo) act(ctx context.Context) {
 	}
 }
 
-func (d *demo) press(key stroke) { d.tell("press %d %d", key.usage, key.held) }
-
 // An app needs a moment for each key and for a paste.
 const (
 	betweenKeys = 12 * time.Millisecond
+	betweenWays = 40 * time.Millisecond
 	afterPaste  = 250 * time.Millisecond
+	// The program in the phone needs 4 ms for a letter and has 10 s for a line, also on a busy machine.
+	longestLine = 200
 )
 
-func (d *demo) write(ctx context.Context, text string) {
-	keys, ok := strokes(text)
-	if d.dashed && text[0] == '-' {
-		ok = false // the second of two dashes, in a message of its own
+// Fingers and buttons go into the phone from outside, all that is typed through the program inside it. The
+// two ways know nothing of each other, so when it changes, what went before gets a moment to arrive.
+func (d *demo) way(ctx context.Context, inside bool) {
+	if d.inside != inside {
+		wait(ctx, betweenWays-time.Since(d.last))
 	}
-	if ok {
-		d.dashed = keys[len(keys)-1] == dash
-		for i, key := range keys {
-			if i > 0 {
-				wait(ctx, betweenKeys)
+}
+
+func (d *demo) fromOutside(ctx context.Context, format string, args ...any) {
+	d.way(ctx, false)
+	d.tell(format, args...)
+	d.inside, d.last = false, time.Now()
+}
+
+// fromInside is false when the program does not run. Then it has to go in from outside.
+func (d *demo) fromInside(ctx context.Context, line string) bool {
+	d.way(ctx, true)
+	err := d.letters.do(ctx, line)
+	if err == nil {
+		d.inside, d.last = true, time.Now()
+	} else if ctx.Err() == nil && !d.pasted {
+		d.pasted = true
+		d.log("what is typed goes in from outside: %v", err)
+	}
+	return err == nil || ctx.Err() != nil
+}
+
+func (d *demo) press(ctx context.Context, key int) {
+	if !d.fromInside(ctx, fmt.Sprintf("key %d", key)) {
+		d.fromOutside(ctx, "press %d 0", key)
+	}
+}
+
+var lineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// write types a text. The ends of its lines and fields are keys for an app, never letters.
+func (d *demo) write(ctx context.Context, text string) {
+	letters := []rune(lineEnds.Replace(text))
+	for len(letters) > 0 && ctx.Err() == nil {
+		n := slices.IndexFunc(letters, func(r rune) bool { return r == '\n' || r == '\t' })
+		switch {
+		case n == 0 && letters[0] == '\n':
+			d.press(ctx, enterKey)
+			n = 1
+		case n == 0:
+			d.press(ctx, tabKey)
+			n = 1
+		default:
+			if n < 0 {
+				n = len(letters)
 			}
-			d.press(key)
+			n = min(n, longestLine)
+			d.writeLine(ctx, string(letters[:n]))
+		}
+		letters = letters[n:]
+	}
+}
+
+func (d *demo) writeLine(ctx context.Context, text string) {
+	if d.fromInside(ctx, fmt.Sprintf("text %x", text)) {
+		return
+	}
+	if keys, ok := strokes(text); ok {
+		for _, key := range keys {
+			d.fromOutside(ctx, "press %d %d", key.usage, key.held)
+			wait(ctx, betweenKeys)
 		}
 		return
 	}
@@ -370,8 +490,7 @@ func (d *demo) write(ctx context.Context, text string) {
 		}
 		return
 	}
-	d.dashed = false
-	d.press(pasteKey)
+	d.fromOutside(ctx, "press %d %d", pasteKey.usage, pasteKey.held)
 	wait(ctx, afterPaste) // the app reads it only now
 }
 
