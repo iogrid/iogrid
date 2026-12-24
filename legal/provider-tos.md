@@ -6,7 +6,7 @@
 
 > **Plain-language summary** *(non-binding, courtesy section — the binding terms are below).*
 >
-> By installing the iogrid daemon, you agree to let your computer act as a relay for other people's network traffic and, optionally, run their Docker containers, GPU workloads, or macOS-native iOS builds. In exchange you may earn cash (via Stripe), free unlimited VPN, a charity donation, or $GRID tokens. You can stop at any time. iogrid runs real-time filters to block illegal traffic; we keep 90 days of audit logs so that if anyone complains about something that went through your IP, we can point the finger at the actual customer instead of you. We also promise to defend you legally if you get sued or contacted by law enforcement over traffic you relayed — **as long as you did not knowingly violate this Agreement.**
+> By installing the iogrid daemon, you agree to let your computer act as a relay for other people's network traffic and, optionally, run their Docker containers, GPU workloads, or macOS-native iOS builds. Your share of each job is recorded; paying out is not open yet. You can stop at any time. iogrid runs real-time filters to block illegal traffic; we keep 90 days of audit logs so that if anyone complains about something that went through your IP, we can point the finger at the actual customer instead of you. We also promise to defend you legally if you get sued or contacted by law enforcement over traffic you relayed — **as long as you did not knowingly violate this Agreement.**
 
 ---
 
@@ -145,27 +145,23 @@ We do not promise, and you should not rely on, any guarantee that this framing w
 
 7.1 **Bandwidth Workloads.** Your Device may be assigned to relay outbound HTTPS, HTTP, WebSocket, or other TCP/UDP traffic on behalf of a Customer. The Coordinator selects destinations subject to the AUP and the pre-flight filters described in Section 4(3). You acknowledge that destinations may include, but are not limited to: e-commerce sites, search engines, social media platforms, advertising networks, public APIs, news sites, and other publicly available web content.
 
-7.2 **Docker Workloads.** Your Device may be assigned to run containerized jobs from the Customer's container registry. Containers are sandboxed with the following protections: non-privileged execution, no host-filesystem mount, no host-network namespace, network-namespace-isolated outbound (subject to the same anti-abuse filters as Bandwidth Workloads), cgroup resource caps, and a default 1-hour wall-clock limit (configurable by the Customer up to 24 hours). You may opt out of Docker Workloads in the Daemon settings.
+7.2 **Docker Workloads.** Your Device may be assigned to run containerized jobs from the Customer's container registry. Containers are sandboxed with the following protections: non-privileged execution, no host-filesystem mount, no host-network namespace, network-namespace-isolated outbound (subject to the same anti-abuse filters as Bandwidth Workloads), cgroup resource caps, and a default 1-hour wall-clock limit (configurable by the Customer up to 24 hours).
 
-7.3 **GPU Workloads.** Your Device may be assigned compute or inference jobs that use your discrete GPU (NVIDIA CUDA, Apple Metal / MLX, or AMD ROCm where supported). GPU Workloads share the sandboxing of Docker Workloads. You may opt out of GPU Workloads in the Daemon settings.
+7.3 **GPU Workloads.** Your Device may be assigned compute or inference jobs that use your discrete GPU (NVIDIA CUDA, Apple Metal / MLX, or AMD ROCm where supported). GPU Workloads share the sandboxing of Docker Workloads.
 
 7.4 **iOS-Build Workloads.** If your Device is a Mac with Apple Silicon, you may be assigned to build iOS / macOS applications from Customer-supplied Git repositories using Apple's Tart VM technology. Tart VMs are ephemeral and destroyed after each build. Source code is never persisted to your Device beyond the build's lifetime. Builds are time-boxed to 4 hours maximum. *[COUNSEL: confirm Apple Developer Program License Agreement and Apple's terms for Tart usage do not conflict with reselling build capacity. The Apple Developer Program License Agreement §3.3.1 and Xcode license terms have historically been ambiguous on third-party build farms — recommend specific counsel review.]*
 
-7.5 **Opt-outs.** You may disable any Workload type in the Daemon settings at any time. Changes take effect within 5 minutes. Workloads in progress are allowed to complete unless you uninstall the Daemon (Section 9).
+7.5 **Opt-outs.** You cannot switch off a single Workload type yet. To refuse one, stop or uninstall the Daemon (Section 9).
 
 ---
 
 ## 8. Compensation and payouts
 
-8.1 **Payout types.** At your election, you may receive compensation in one of the following forms:
-- **Cash.** Paid in USD or your local equivalent via Stripe Connect or, where Stripe Connect is unavailable, via direct bank transfer with a 1% off-ramp surcharge. Minimum payout threshold $10 USD.
-- **Free unlimited VPN.** Mesh-swap economics (you provide bandwidth, you receive VPN exit capacity from other Providers).
-- **Charity donation.** Forwarded to a charity from our approved list (currently: Electronic Frontier Foundation, Tor Project, Wikipedia / Wikimedia Foundation; we may add or remove approved charities at our discretion).
-- **$GRID token.** Subject to the lockup and vesting schedule described in [`docs/BUSINESS-STRATEGY.md` §4 Currency model](../docs/BUSINESS-STRATEGY.md#4-currency-model--grid--fiat-hybrid) and the risk factors in [`legal/token-disclaimer.md`](./token-disclaimer.md). $GRID is not available to US persons at Token Generation Event; geographic restrictions apply. **By electing $GRID payouts you confirm you have read and accept the token disclaimer.**
+8.1 **Your share.** We record your share of each Workload and show it in your account, in $GRID on a test network, without value.
 
-8.2 **Earnings calculation.** Your earnings are calculated per the formula in [`docs/BUSINESS-STRATEGY.md` §3 Unit economics and provider incentives](../docs/BUSINESS-STRATEGY.md#3-unit-economics--provider-incentives), which considers volume relayed, uptime, geographic supply/demand, and your routing-priority stake (for $GRID-tier Providers). We may modify the earnings formula prospectively with 30 days' notice (Section 21).
+8.2 **Earnings calculation.** Your earnings are calculated per the formula in [`docs/BUSINESS-STRATEGY.md` §3 Unit economics and provider incentives](../docs/BUSINESS-STRATEGY.md#3-unit-economics--provider-incentives), which considers volume relayed, uptime, and geographic supply/demand. We may modify the earnings formula prospectively with 30 days' notice (Section 21).
 
-8.3 **Payout schedule.** Cash and $GRID payouts are processed weekly. Charity donations are batched monthly. Free-VPN entitlement is granted in real time.
+8.3 **Paying out is not open yet.** Nothing is paid out today, and no date is set. Payouts in $GRID, in cash, as a free VPN or as a donation to a charity are planned. We will publish their terms, with 30 days' prior notice, before the first payout. Sections 8.4, 8.5 and 8.7 apply from then on.
 
 8.4 **Tax compliance — US.** If you are a US person and your aggregate cash earnings from iogrid in a calendar year are $600 or more, we will issue you a Form 1099-NEC (or its then-current equivalent) and submit a copy to the IRS. You are responsible for collecting your W-9 at onboarding. *[COUNSEL: confirm $600 threshold — the IRS has periodically proposed changes; verify current threshold at finalization.]* If you receive $GRID, you will receive a Form 1099-MISC equivalent (or other appropriate form) reflecting the fair-market USD value of $GRID at time of receipt. You are responsible for your own ordinary-income tax on receipt and for any subsequent capital-gains tax on disposal.
 
@@ -181,7 +177,7 @@ We do not promise, and you should not rely on, any guarantee that this framing w
 
 > **"You may pause or uninstall at any time. Pausing kills traffic instantly. Uninstalling deletes all telemetry from your device."**
 
-9.1 **Pause.** You may click "Pause" in the Daemon UI at any time. In-flight Workloads are torn down within 5 seconds; no new Workloads are accepted while paused. Paused Providers do not earn during the pause window.
+9.1 **Pause.** You may stop the Daemon at any time (`iogridd stop`). In-flight Workloads end with it, and no new ones are accepted until it starts again.
 
 9.2 **Uninstall.** You may uninstall the Daemon at any time using your operating system's standard uninstall mechanism. Uninstallation removes:
 - All Daemon binaries from your Device;
@@ -191,7 +187,7 @@ We do not promise, and you should not rely on, any guarantee that this framing w
 
 9.3 **What survives uninstall.** Uninstalling the Daemon does not, by itself, terminate your iogrid account or remove the server-side Audit Logs covering past Workloads (which persist for the 90-day retention window). To close your account and request full data deletion, see Section 19 (Data Subject Rights).
 
-9.4 **Effect on earned compensation.** Uninstalling does not forfeit cash earnings already credited to you (they remain payable per the regular payout schedule). For $GRID earnings, vesting schedules continue per the rolling 30/90-day curve and the tier you elected (`docs/BUSINESS-STRATEGY.md` §4 (Currency model — $GRID + fiat hybrid) §"Mandatory provider-earnings lockup"). Uninstalling does not trigger early-unlock penalties.
+9.4 **Effect on earned compensation.** Uninstalling does not forfeit what has been recorded for you.
 
 9.5 **No-penalty revocation.** There is no charge, fee, or penalty for pausing or uninstalling. We do not bill you for past usage. We will not retaliate against you in any future re-onboarding (subject to Section 2(7)).
 
@@ -273,12 +269,11 @@ Violations may result in immediate suspension or termination (Section 14) and fo
 14.3 **Termination by us — without cause.** We may terminate this Agreement for any reason or no reason with **30 days' prior written notice** to the email address on your account. Termination without cause does not forfeit earned compensation.
 
 14.4 **Effect of termination.**
-- Cash earnings already credited are paid out per the regular payout schedule, except where withheld pursuant to a lawful order or where we have a good-faith belief earnings result from fraudulent or AUP-violating conduct.
-- $GRID earnings: vested portions are released; unvested portions are forfeited only in cases of termination for cause under Section 14.2 first bullet (violation of Agreement / AUP). Termination without cause does not forfeit unvested $GRID.
+- What has been recorded for you stays recorded, except where we must withhold it under a lawful order or believe in good faith that it results from fraudulent or AUP-violating conduct.
 - Audit Logs are retained for the 90-day window per Section 6.1.
 - The provisions of Sections 5 (Indemnification), 11 (Data Collection), 15 (Disclaimer), 16 (Liability), 19 (Data Subject Rights), 20 (Governing Law / Arbitration), and 23 (Survival) survive termination.
 
-*[COUNSEL: review forfeiture-of-unvested-$GRID-on-cause language for enforceability under each jurisdiction's wage-payment and consumer-protection laws. Some jurisdictions treat earned-but-vesting compensation differently from a true bonus.]*
+*[COUNSEL: before the first payout, review any forfeiture-of-unvested-$GRID-on-cause language for enforceability under each jurisdiction's wage-payment and consumer-protection laws. Some jurisdictions treat earned-but-vesting compensation differently from a true bonus.]*
 
 ---
 

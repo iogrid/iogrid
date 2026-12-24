@@ -95,7 +95,7 @@ Installed on provider devices. One binary, OS-conditional behavior:
 
 Provider controls today: stop or remove the program on the machine, and view
 real-time + historical activity on the website. Planned: workload types, caps,
-blocked destinations and categories, and other payout currencies than $GRID.
+blocked destinations and categories, and paying out.
 
 Daemon establishes a single long-lived gRPC stream to the coordinator.
 Heartbeats every 15 s. Auto-reconnect with exponential backoff. WireGuard
@@ -149,8 +149,7 @@ explicit user consent.
 ## Competitive landscape
 
 iogrid is the first horizontally integrated mesh — bandwidth · Docker · GPU ·
-iOS-build, with multi-currency provider payouts and transparency as the
-default. The full master comparison matrix lives in
+iOS-build, with transparency as the default. The full master comparison matrix lives in
 [`docs/COMPETITORS.md`](https://github.com/iogrid/iogrid/blob/main/docs/COMPETITORS.md);
 here is the condensed version:
 
@@ -163,11 +162,11 @@ here is the condensed version:
 | io.net | ❌ | 🟡 | ✅ GPU | ❌ | ❌ | Crypto | ❌ |
 | Mysterium | 🟡 Some | ❌ | ❌ | ❌ | ✅ Mesh VPN | Crypto (MYST) | 🟡 |
 | GitHub Actions | ❌ | ❌ | ❌ | ✅ at $0.08/min | ❌ | n/a | ✅ |
-| **iogrid** | ✅ Residential | ✅ Docker | ✅ NVIDIA + MLX | ✅ at $0.04/min | ✅ Free mesh | Cash + VPN + $GRID + charity | ✅ Live audit |
+| **iogrid** | ✅ Residential | ✅ Docker | ✅ NVIDIA + MLX | ✅ at $0.04/min | ✅ Free mesh | Planned | ✅ Live audit |
 
 ## Where next
 
 - [Workload types](/concepts/workloads/) — the four execution modules
 - [Providers](/concepts/providers/) — the supply side, economics
 - [Transparency](/concepts/transparency/) — anti-Hola dashboard
-- [$GRID tokenomics](/concepts/tokenomics/) — utility, lockups, deflation
+- [$GRID tokenomics](/concepts/tokenomics/) — the plan for the token
