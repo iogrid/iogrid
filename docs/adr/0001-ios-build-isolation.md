@@ -399,8 +399,8 @@ drops IPv6. What we add:
 | `out proto tcp port 25` | mail servers. A home that sends spam gets its line blocked |
 | the VM asks `1.1.1.1` and `9.9.9.9` for names | the name server that a VM gets is the Mac, and `@host` blocks it. An exception for its port would open the Mac's name service and with it the names in the home network |
 
-Read in the sources of Softnet 0.19 to 0.26 and Tart 2.30 and 2.32. That it works
-like this on a Mac has to be shown on one: `daemon/README.md` has the commands.
+Read in the sources of Softnet 0.19 to 0.26 and Tart 2.30 and 2.32, and measured on a
+Mac by hand (Addendum 15). `daemon/README.md` has the commands that show it for a build.
 
 **What it needs.** The two tools of Addendum 14 and administrator rights for Softnet
 (the owner of its file is root and the set-user-ID bit is set, the way Tart itself
@@ -457,13 +457,17 @@ is an image that the Mac makes itself, `iogridd ios-image make`:
 
 | Part | From | Takes about |
 |---|---|---|
-| macOS 26 with Homebrew, Node, Ruby and the program that Tart talks to | `ghcr.io/cirruslabs/macos-tahoe-base`, pinned by digest, a download of 27 GB | 32 GB |
+| macOS 26 with Homebrew, Node, Ruby and the program that Tart talks to | `ghcr.io/cirruslabs/macos-tahoe-base`, pinned by digest, a download of 27 GB | 31 GB |
 | Xcode | the Mac's own `/Applications/Xcode.app`. Its signature must be Apple's, before the copy and after it | 5 GB |
-| the iOS platform: SDK parts and one simulator runtime | Apple, by `xcodebuild -downloadPlatform iOS` in the VM. No Apple account is needed | 9 to 12 GB |
+| the iOS platform: SDK parts and one simulator runtime | Apple, by `xcodebuild -downloadPlatform iOS` in the VM, a download of 9.4 GB. No Apple account is needed | 9 to 12 GB |
 | CocoaPods | rubygems.org | less than 1 GB |
 
-The size of the base is measured, with everything that the step after it removes. The
-others are those of the parts; the program measures and prints them when it makes an image. What no build needs is removed on the way: other Ruby versions, the runners of other
+**Measured** on a Mac mini with an M1 processor and macOS 26.5.1, where the same steps were
+done by hand: 46 GB in all with Xcode 26.5, iOS 26.5, CocoaPods and Node 24. The platform
+took 15 minutes on a line of 100 Mbit/s, and a copy of the image costs neither space nor
+time. An app with React Native and a VPN extension was built in such a copy with 6
+processors and 8 GB of memory, started on a simulated iPhone and photographed: 9 minutes in
+all. The program measures and prints each part when it makes an image. What no build needs is removed on the way: other Ruby versions, the runners of other
 CI systems, caches. Homebrew, Node and Ruby stay, because builds of React Native and
 Flutter apps use them.
 
@@ -586,6 +590,12 @@ Mac with a closed key bag, and stops with the session. A helper that runs as roo
 VMs for the program: more rights than needed. The older machine type: macOS 26 does not run
 in it.
 
+**Softnet in this chain, measured** on the same Mac with 0.25.0, `root:_iogrid`, mode 4750,
+the three rules of Addendum 12 and the name servers in the VM: web sites and port 587 answer.
+The Mac does not, neither at its inner address nor at the one in the home (ports 22 and
+5900), nor does the router (80, 443, 53 and ping), nor a mail server at port 25. Without the
+two name servers no name is found.
+
 **Not proven.** `native` builds in this account: Xcode was never used in it, and the account
-does not see certificates of the owner. That Softnet gets its rights in this chain is read in
-the sources; `daemon/README.md`, steps 8 to 13, shows it.
+does not see certificates of the owner. The home's own address outside (its rule needs the
+service), and everything of `daemon/README.md` that needs this program itself.
