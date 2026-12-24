@@ -111,7 +111,7 @@ func (f *HTTPBuildGatewayForwarder) call(ctx context.Context, method, buildID, w
 	case out == nil:
 		return nil
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
 }
 
 func (f *HTTPBuildGatewayForwarder) url(buildID, what string) string {

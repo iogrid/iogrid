@@ -196,7 +196,7 @@ func (c *buildClient) call(ctx context.Context, what, method, path string, in, o
 			return err
 		}
 		defer resp.Body.Close()
-		return json.NewDecoder(resp.Body).Decode(out)
+		return json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out)
 	})
 }
 

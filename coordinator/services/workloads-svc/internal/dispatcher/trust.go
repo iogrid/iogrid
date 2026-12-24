@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -35,6 +36,6 @@ func RemoteTrust(providersURL, serviceToken string) func(ctx context.Context, pr
 			return Trust{}, fmt.Errorf("providers-svc answered %s", resp.Status)
 		}
 		var t Trust
-		return t, json.NewDecoder(resp.Body).Decode(&t)
+		return t, json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&t)
 	}
 }

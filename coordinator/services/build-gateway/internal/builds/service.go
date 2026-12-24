@@ -129,7 +129,8 @@ type Service struct {
 	idGen                func() string
 	maxSource, maxResult int64
 	retention            time.Duration
-	// sources are the uploads of customers, by workspace; results those of Macs, by build.
+	// sources are the uploads of customers, results those of Macs. Both are counted by
+	// workspace.
 	sources, results slots
 	checks           chan struct{} // see parallelChecks
 }
@@ -499,6 +500,7 @@ func (s *Service) Cancel(ctx context.Context, workspaceID, id, reason string) (*
 	if b.Status.Terminal() {
 		return nil, workloadclient.ErrAlreadyTerminal
 	}
+	reason = shortened(reason, maxReason)
 	err = s.dispatcher.Cancel(ctx, id, reason)
 	if errors.Is(err, workloadclient.ErrUnknownBuild) {
 		if b.Status == StatusQueued || b.Status == StatusAwaitingSource {
@@ -598,7 +600,7 @@ func (s *Service) UpdateStatus(ctx context.Context, id string, next Status, note
 }
 
 func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*Build, error) {
-	next, note := u.next, storable(u.note)
+	next, note := u.next, shortened(u.note, maxNote)
 	// dropped flags the #811 split-brain case: a stream-origin scheduler_paused
 	// rejection that arrived while the poll path already advanced this build to
 	// running/dispatched. We must NOT downgrade it to rejected, and we must NOT

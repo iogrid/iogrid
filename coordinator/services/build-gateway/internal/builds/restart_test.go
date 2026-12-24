@@ -61,6 +61,7 @@ type restartEnv struct {
 	// Called once, just before or after workloads-svc gets the next such call.
 	beforeSubmit, afterSubmit, beforeLookup, afterCancel func()
 	cancelErr                                            error
+	cancelReason                                         string
 	// What billing-svc and the wallet lookups answer. A settlement counts as
 	// received (paid) even with an error: the answer may be all that got lost.
 	settleErr, customerWalletErr, providerWalletErr error
@@ -122,6 +123,7 @@ func (d restartDispatcher) Cancel(ctx context.Context, id, reason string) error 
 	if err := errors.Join(d.e.cancelErr, ctx.Err()); err != nil {
 		return err
 	}
+	d.e.cancelReason = reason
 	defer hook(&d.e.afterCancel)
 	return d.InMemory.Cancel(ctx, id, reason)
 }

@@ -108,6 +108,9 @@ func NewAsyncDispatcher(ctx context.Context, logger *slog.Logger, workers, bufSi
 	d := &AsyncDispatcher{
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
+			// The address was checked when the build was submitted; where it sends us on to
+			// was not, and that may be a host of ours.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		logger:      logger,
 		queue:       make(chan pending, bufSize),
@@ -180,7 +183,7 @@ func (d *AsyncDispatcher) deliver(ctx context.Context, p pending) {
 		resp, err := d.httpClient.Do(req)
 		if err == nil {
 			// Drain body so the connection can be re-used.
-			_, _ = io.Copy(io.Discard, resp.Body)
+			_, _ = io.CopyN(io.Discard, resp.Body, 64<<10)
 			resp.Body.Close()
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				return

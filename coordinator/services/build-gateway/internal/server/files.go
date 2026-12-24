@@ -44,6 +44,11 @@ func serveFile(w http.ResponseWriter, r *http.Request, f io.ReadSeeker, name, su
 	h.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	h.Set(checksumHeader, sum)
 	h.Set("ETag", `"`+sum+`"`) // for If-Range
+	// Each range is a read of its own from the store, and a request can ask for thousands.
+	// Whoever asks for more than one gets the whole file, as HTTP allows.
+	if strings.Contains(r.Header.Get("Range"), ",") {
+		r.Header.Del("Range")
+	}
 	http.ServeContent(w, r, "", time.Time{}, f)
 }
 

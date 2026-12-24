@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -134,6 +136,32 @@ func TestFiles_FromTheCustomerToTheMacAndBack(t *testing.T) {
 		!strings.Contains(b, `"build_id":"`+id+`","provider_id":"the-mac","attempt_id":"the-attempt"`) {
 		t.Fatalf("build = %s", b)
 	}
+}
+
+// Each range would be a read of its own from the store.
+func TestDownload_ManyRangesAreOneFile(t *testing.T) {
+	ts, _ := newTestServer(t)
+	id, _ := submitted(t, ts, validBody())["build_id"].(string)
+	content := strings.Repeat("0123456789", 100)
+	expect(t, ts, 201, "PUT", "/internal/v1/builds/"+id+"/artifacts/App.txt", "", content, internalHeaders("X-Iogrid-Sha256", sumOf(content)))
+	for ranges, status := range map[string]int{"bytes=0-0,2-2,4-4": 200, "bytes=10-19": 206} {
+		b, h := expect(t, ts, status, "GET", "/v1/builds/"+id+"/artifacts/App.txt", "api-key-pro", "", map[string]string{"Range": ranges})
+		if want := map[int]string{200: content, 206: "0123456789"}[status]; b != want || strings.Contains(h.Get("Content-Type"), "multipart") {
+			t.Errorf("%s: %d bytes as %s", ranges, len(b), h.Get("Content-Type"))
+		}
+	}
+}
+
+// Go writes a line of angle brackets six times as long into JSON as it came.
+func TestLogs_ABatchOfAMacFits(t *testing.T) {
+	ts, _ := newTestServer(t)
+	id, _ := submitted(t, ts, validBody())["build_id"].(string)
+	raw, err := json.Marshal(map[string]any{"stream": "stdout", "lines": slices.Repeat([]string{strings.Repeat("<", 60<<10)}, 4)})
+	if err != nil || len(raw) < 1<<20 {
+		t.Fatal(len(raw), err)
+	}
+	expect(t, ts, 202, "POST", "/internal/v1/builds/"+id+"/logs", "", string(raw), internalHeaders())
+	expect(t, ts, 400, "POST", "/v1/builds", "api-key-pro", string(raw), nil)
 }
 
 func TestErrors_DoNotShowOurInside(t *testing.T) {

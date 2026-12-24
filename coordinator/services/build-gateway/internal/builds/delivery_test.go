@@ -20,6 +20,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
 
@@ -208,17 +209,20 @@ func TestTransfers_NobodyTakesAllPlaces(t *testing.T) {
 			}
 			return err
 		},
-		"results of a build": func(e *restartEnv, pod *builds.Service, owner string, body io.Reader) error {
-			_, err := pod.PutResult(bg, owner, "App.txt", sumOf("x"), builds.Origin{}, body)
+		"results of a customer": func(e *restartEnv, pod *builds.Service, owner string, body io.Reader) error {
+			b, err := pod.Submit(bg, owner, "u-1", "free", validSubmit())
+			if err == nil {
+				_, err = pod.PutResult(bg, b.ID, "App.txt", sumOf("x"), builds.Origin{}, body)
+			}
 			return err
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
 			e := newRestartEnv(t)
-			one, other := e.submitted(t, validSubmit()).ID, e.submitted(t, validSubmit()).ID
+			one, other := "ws-1", "ws-2"
 			pod := e.gateway()
 			var wg sync.WaitGroup
-			slow := []*blocked{newBlocked(), newBlocked()}
+			slow := []*blocked{newBlocked(), newBlocked(), newBlocked()}
 			for _, body := range slow {
 				wg.Add(1)
 				go func() {
@@ -230,7 +234,7 @@ func TestTransfers_NobodyTakesAllPlaces(t *testing.T) {
 				<-body.begun
 			}
 			if err := send(e, pod, one, strings.NewReader("x")); !errors.Is(err, builds.ErrBusy) {
-				t.Errorf("a third one of the same: %v", err)
+				t.Errorf("a fourth one of the same: %v", err)
 			}
 			if err := send(e, pod, other, strings.NewReader("x")); err != nil {
 				t.Errorf("one of another: %v", err)
@@ -905,6 +909,76 @@ func TestRetention_ResultsAndLogGoAfterIt(t *testing.T) {
 	got := e.stored(t, b.ID)
 	if len(e.files.Keys("")) != 0 || e.log(t, b.ID) != "" || len(got.Artifacts) != 0 || !strings.Contains(got.ResultsNote, "30 days") {
 		t.Fatalf("left: %v, log %q, build %+v", e.files.Keys(""), e.log(t, b.ID), got)
+	}
+}
+
+// failingStorage does not delete what belongs to one of the builds.
+type failingStorage struct {
+	*s3artifact.InMemory
+	builds []string
+}
+
+func (s failingStorage) DeletePrefix(ctx context.Context, prefix string) error {
+	for _, id := range s.builds {
+		if strings.Contains(prefix, id) {
+			return errors.New("unavailable")
+		}
+	}
+	return s.InMemory.DeletePrefix(ctx, prefix)
+}
+
+// One build whose files cannot be deleted does not keep those of all later ones.
+func TestRetention_OneThatFailsDoesNotStopIt(t *testing.T) {
+	e := newRestartEnv(t)
+	var ids []string
+	for range 4 {
+		b := e.submitted(t, validSubmit())
+		if err := e.result(b.ID, "App.txt", "the app", 0); err != nil {
+			t.Fatal(err)
+		}
+		e.report(t, b.ID, builds.StatusFailed, 1)
+		e.clock.Advance(time.Minute)
+		ids = append(ids, b.ID)
+	}
+	e.clock.Advance(40 * 24 * time.Hour)
+	pod := builds.NewService(builds.Options{Store: e.store, Dispatcher: e.disp, Now: e.clock.Now,
+		Storage: failingStorage{e.files, []string{ids[0], ids[2]}}})
+	if err := pod.Purge(bg); err == nil || !strings.Contains(err.Error(), ids[0]) || !strings.Contains(err.Error(), ids[2]) {
+		t.Errorf("error = %v", err)
+	}
+	for i, id := range ids {
+		if purged := e.stored(t, id).PurgedAt != nil; purged != (i%2 == 1) {
+			t.Errorf("build %d purged: %v", i, purged)
+		}
+	}
+}
+
+// PostgreSQL takes no zero byte in a text, and a build whose cancellation cannot be stored
+// would run on.
+func TestCancel_AnyReasonWillDo(t *testing.T) {
+	e := newRestartEnv(t)
+	for reason, want := range map[string]string{
+		"\x00why\xff":             "why\uFFFD",
+		strings.Repeat("x", 9000): strings.Repeat("x", 200) + " (cut)",
+	} {
+		b := e.submitted(t, validSubmit())
+		got, err := e.gateway().Cancel(bg, "ws-1", b.ID, reason)
+		if err != nil || !strings.HasSuffix(got.StatusNote, ": "+want) {
+			t.Errorf("%.20q: %+v, %v", reason, got, err)
+		}
+		if e.cancelReason != want {
+			t.Errorf("workloads-svc got %.40q", e.cancelReason)
+		}
+	}
+}
+
+// What a Mac says about a build is in every answer about it.
+func TestNote_HasALimit(t *testing.T) {
+	e := newRestartEnv(t)
+	b := e.submitted(t, validSubmit())
+	got, err := e.gateway().UpdateStatus(bg, b.ID, builds.StatusFailed, strings.Repeat("x", 1<<20), "mac-1", 1)
+	if err != nil || len(got.StatusNote) > 5000 || !strings.HasSuffix(got.StatusNote, "x (cut)") {
+		t.Fatalf("a note of %d bytes, %v", len(got.StatusNote), err)
 	}
 }
 

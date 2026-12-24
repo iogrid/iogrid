@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 )
@@ -192,7 +193,7 @@ func (h *HTTPWalletResolver) ResolveWallet(ctx context.Context, userID string) (
 	var body struct {
 		WalletAddress string `json:"wallet_address"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body); err != nil {
 		return "", err
 	}
 	return body.WalletAddress, nil

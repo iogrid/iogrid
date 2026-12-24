@@ -64,6 +64,15 @@ func ownWords(s string) string {
 	return s
 }
 
+// shortened is a text of several lines from a Mac, as the database takes it.
+func shortened(s string, limit int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
+	if len(s) > limit {
+		s = strings.ToValidUTF8(s[:limit], "") + " (cut)"
+	}
+	return s
+}
+
 // assignedWorkloadsHandler answers the poll of a Mac (#705) with the builds it is
 // to begin.
 func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
@@ -171,6 +180,7 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 		//
 		// Only the build-gateway knows the secrets, so only that can hide one in the
 		// words of the Mac. Here nobody deletes them after 30 days either.
+		in.Note = shortened(in.Note, 4<<10)
 		note := in.Note
 		if wl.HasSecrets() {
 			note = ""

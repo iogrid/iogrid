@@ -61,10 +61,10 @@ const (
 	// build does not expire while its source comes in.
 	transferLimit = 55 * time.Minute
 	// parallelUploads is how many sources, and how many results, one replica takes at
-	// a time. It bounds the memory: each upload holds a part of 8 MiB. One customer
-	// sends, and one build returns, at most uploadsPerOwner of them.
+	// a time. It bounds the memory: each upload holds a part of 8 MiB. A slow sender keeps
+	// a place for most of an hour, so the builds of one customer get only uploadsPerOwner.
 	parallelUploads = 6
-	uploadsPerOwner = 2
+	uploadsPerOwner = 3
 	// parallelChecks is the same for the archives that are looked through. The names of
 	// the files in one can take 100 MB.
 	parallelChecks = 1
@@ -358,7 +358,7 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Orig
 	if isArchive(name) {
 		check = s.checkArchive
 	}
-	size, err := s.upload(ctx, &s.results, id, key, contentType, sum, s.maxResult, body, check)
+	size, err := s.upload(ctx, &s.results, b.WorkspaceID, key, contentType, sum, s.maxResult, body, check)
 	if err != nil {
 		return nil, err
 	}
@@ -452,37 +452,54 @@ func (s *Service) dropSource(ctx context.Context, b *Build) {
 	}
 }
 
+// purgeFailures is after how many builds that could not be purged Purge ends. One must
+// not keep all later ones for ever; with many the store itself is away.
+const purgeFailures = 10
+
 // Purge deletes results and logs that are older than the retention time.
 func (s *Service) Purge(ctx context.Context) error {
+	failed := map[string]error{}
 	for {
 		expired, err := s.store.ListExpired(ctx, s.now().Add(-s.retention), 100)
-		if err != nil || len(expired) == 0 {
+		if err != nil {
 			return err
 		}
+		// Those that failed are in the list again.
+		expired = slices.DeleteFunc(expired, func(b *Build) bool { return failed[b.ID] != nil })
+		if len(expired) == 0 {
+			return errors.Join(slices.Collect(maps.Values(failed))...)
+		}
 		for _, b := range expired {
-			if s.storage != nil {
-				err = s.storage.DeletePrefix(ctx, objectPrefix(b.ID))
-			} else if len(b.Artifacts) > 0 {
-				err = ErrNoObjectStore
+			if err := s.purge(ctx, b); err != nil {
+				failed[b.ID] = fmt.Errorf("purge build %s: %w", b.ID, err)
 			}
-			if err == nil {
-				err = s.store.DeleteLogs(ctx, b.ID)
-			}
-			if err == nil {
-				_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
-					now := s.now()
-					curr.PurgedAt = &now
-					if len(curr.Artifacts) > 0 {
-						curr.Artifacts, curr.ResultsNote = nil, "the results were deleted after "+days(s.retention)
-					}
-					return nil
-				})
-			}
-			if err != nil {
-				return fmt.Errorf("purge build %s: %w", b.ID, err)
+			if len(failed) == purgeFailures || ctx.Err() != nil {
+				return errors.Join(slices.Collect(maps.Values(failed))...)
 			}
 		}
 	}
+}
+
+func (s *Service) purge(ctx context.Context, b *Build) error {
+	if s.storage != nil {
+		if err := s.storage.DeletePrefix(ctx, objectPrefix(b.ID)); err != nil {
+			return err
+		}
+	} else if len(b.Artifacts) > 0 {
+		return ErrNoObjectStore
+	}
+	if err := s.store.DeleteLogs(ctx, b.ID); err != nil {
+		return err
+	}
+	_, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		now := s.now()
+		curr.PurgedAt = &now
+		if len(curr.Artifacts) > 0 {
+			curr.Artifacts, curr.ResultsNote = nil, "the results were deleted after "+days(s.retention)
+		}
+		return nil
+	})
+	return err
 }
 
 func days(d time.Duration) string {

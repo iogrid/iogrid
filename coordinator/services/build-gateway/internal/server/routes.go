@@ -147,7 +147,7 @@ type internalStatusBody struct {
 func (h *handlers) internalUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	buildID := chi.URLParam(r, "id")
 	var body internalStatusBody
-	if err := decodeJSON(r, &body); err != nil {
+	if err := decodeJSON(r, &body, maxInternalJSON); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
 		return
 	}
@@ -178,7 +178,7 @@ type internalLogBody struct {
 func (h *handlers) internalAppendLog(w http.ResponseWriter, r *http.Request) {
 	buildID := chi.URLParam(r, "id")
 	var body internalLogBody
-	if err := decodeJSON(r, &body); err != nil {
+	if err := decodeJSON(r, &body, maxInternalJSON); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
 		return
 	}
@@ -246,7 +246,7 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body submitBody
-	if err := decodeJSON(r, &body); err != nil {
+	if err := decodeJSON(r, &body, maxJSON); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
 		return
 	}
@@ -442,8 +442,16 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 	}
 }
 
-func decodeJSON(r *http.Request, into any) error {
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+const (
+	// maxJSON is the most that a customer's request may have.
+	maxJSON = 1 << 20
+	// maxInternalJSON is what workloads-svc takes from a Mac. JSON written by Go is longer
+	// than what came: it has six bytes for each <, > and &.
+	maxInternalJSON = 4 << 20
+)
+
+func decodeJSON(r *http.Request, into any, limit int64) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
 	dec.DisallowUnknownFields()
 	return dec.Decode(into)
 }

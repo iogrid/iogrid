@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,25 @@ func TestBuildValidator_SingleKey(t *testing.T) {
 	}
 	if _, err := v.Validate(context.Background(), "nope"); err != auth.ErrInvalidKey {
 		t.Fatalf("unknown key must 401, got %v", err)
+	}
+}
+
+// A key that can be guessed is a warning, without the key.
+func TestBuildValidator_ShortKeys(t *testing.T) {
+	long := strings.Repeat("k", 24)
+	for keys, warned := range map[[2]string]bool{
+		{long, long + "2=ws-2"}: false, {"guess-me", ""}: true, {long, "guess-me=ws-2"}: true,
+	} {
+		t.Setenv("BUILD_GATEWAY_STATIC_API_KEY", keys[0])
+		t.Setenv("BUILD_GATEWAY_STATIC_API_KEYS", keys[1])
+		var out strings.Builder
+		v := buildValidator(slog.New(slog.NewTextHandler(&out, nil)))
+		if _, err := v.Validate(context.Background(), keys[0]); err != nil {
+			t.Errorf("a key that customers have: %v", err)
+		}
+		if got := strings.Contains(out.String(), "can be guessed"); got != warned || strings.Contains(out.String(), "guess-me") {
+			t.Errorf("warned %v, want %v: %s", got, warned, &out)
+		}
 	}
 }
 

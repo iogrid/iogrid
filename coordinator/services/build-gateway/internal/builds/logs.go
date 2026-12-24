@@ -82,6 +82,19 @@ func storable(text string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(text, "\uFFFD"), "\x00", "")
 }
 
+const (
+	maxReason = 200
+	maxNote   = 4 << 10
+)
+
+// shortened is storable, and at most limit bytes.
+func shortened(text string, limit int) string {
+	if text = storable(text); len(text) > limit {
+		text = strings.ToValidUTF8(text[:limit], "") + " (cut)"
+	}
+	return text
+}
+
 // remark adds a line of our own to the log. That it is there is a courtesy, so
 // an error only goes to our log.
 func (s *Service) remark(ctx context.Context, id, text string) {

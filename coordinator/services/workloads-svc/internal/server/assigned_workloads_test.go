@@ -113,6 +113,25 @@ func TestAssignedWorkloadStatusForwardsToBuildGateway(t *testing.T) {
 	}
 }
 
+// Every poll reads the attempts of the last hours.
+func TestNoteOfAMacHasALimit(t *testing.T) {
+	st, ctx := store.NewInMemory(), context.Background()
+	const mac = "55555555-5555-4555-8555-555555555555"
+	if err := errors.Join(st.CreateWorkload(ctx, &store.Workload{ID: "wl", Type: store.TypeIOSBuild, Status: store.StatusRunning}),
+		st.CreateAssignment(ctx, &store.Assignment{ID: "attempt", WorkloadID: "wl", ProviderID: mac, LatestStatus: store.StatusRunning})); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Group(Mount(Deps{Store: st, Dispatcher: dispatcher.New(st, nil)}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", "/v1/providers/"+mac+"/assigned-workloads/attempt/status",
+		strings.NewReader(`{"status":"failed","exit_code":1,"note":"a\u0000b`+strings.Repeat("x", 1<<20)+`"}`)))
+	wl, err := st.GetWorkload(ctx, "wl")
+	if w.Code != 200 || err != nil || wl.Result == nil || !strings.HasPrefix(wl.Result.Note, "abx") || len(wl.Result.Note) > 5000 {
+		t.Fatalf("%d, %v, %.300v", w.Code, err, wl)
+	}
+}
+
 // A file comes with the number of Macs that had the build before, also of those that did
 // not begin: the build-gateway tells by it whose files count.
 func TestResultSaysWhoseItIs(t *testing.T) {

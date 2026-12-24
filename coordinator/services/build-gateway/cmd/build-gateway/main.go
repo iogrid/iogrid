@@ -335,6 +335,9 @@ func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 	return &metering.NATSEmitter{Pub: nc}
 }
 
+// minAPIKey is how many characters a key should have at least.
+const minAPIKey = 24
+
 // buildValidator wires the API-key validator. Production substitutes a
 // billing-svc Connect-Go client; until then, an env-driven static
 // validator gives us working keys for smoke tests + the dog-food.
@@ -354,6 +357,13 @@ func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 func buildValidator(logger *slog.Logger) auth.Validator {
 	static := auth.NewStaticValidator()
 	registered := 0
+	checkLength := func(key, workspace string) {
+		// Not refused: a customer has it already.
+		if len(key) < minAPIKey {
+			logger.Warn("an api key is so short that it can be guessed; give out another one",
+				slog.String("workspace_id", workspace), slog.Int("shortest", minAPIKey))
+		}
+	}
 
 	if key := os.Getenv("BUILD_GATEWAY_STATIC_API_KEY"); key != "" {
 		ws := os.Getenv("BUILD_GATEWAY_STATIC_WORKSPACE")
@@ -369,6 +379,7 @@ func buildValidator(logger *slog.Logger) auth.Validator {
 		// settlement no-ops — the static key must carry a real user for the
 		// dog-food to settle (#718/#740).
 		userID := os.Getenv("BUILD_GATEWAY_STATIC_USER")
+		checkLength(key, ws)
 		static.Add(key, auth.Identity{
 			WorkspaceID: ws,
 			UserID:      userID,
@@ -411,6 +422,7 @@ func buildValidator(logger *slog.Logger) auth.Validator {
 			if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
 				plan = strings.TrimSpace(parts[2])
 			}
+			checkLength(key, ws)
 			static.Add(key, auth.Identity{WorkspaceID: ws, UserID: userID, Plan: plan})
 			registered++
 			logger.Info("static api key registered (multi)",
