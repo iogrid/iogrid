@@ -19,16 +19,14 @@ import tls from "node:tls";
  */
 export function layOut(dir, to) {
   cpSync(path.join(dir, ".next/standalone"), to, { recursive: true, verbatimSymlinks: true });
-  // Built inside the workspace, the app is one folder deeper than in the image.
-  const site = [to, path.join(to, path.basename(dir))].find((p) => existsSync(path.join(p, "server.js")));
-  if (!site) throw new Error(`there is no server.js in ${dir}/.next/standalone`);
-  if (!existsSync(path.join(site, "node_modules/next"))) throw new Error(`the server in ${dir}/.next/standalone has no packages: run pnpm install --ignore-workspace in ${dir} and build again`);
-  cpSync(path.join(dir, ".next/static"), path.join(site, ".next/static"), { recursive: true });
-  if (existsSync(path.join(dir, "public"))) cpSync(path.join(dir, "public"), path.join(site, "public"), { recursive: true });
-  cpSync(path.join(dir, "settings-from-files.cjs"), path.join(site, "settings-from-files.cjs"));
+  if (!existsSync(path.join(to, "server.js"))) throw new Error(`there is no server.js in ${dir}/.next/standalone`);
+  if (!existsSync(path.join(to, "node_modules/next"))) throw new Error(`the server in ${dir}/.next/standalone has no packages: run pnpm install in ${dir} and build again`);
+  cpSync(path.join(dir, ".next/static"), path.join(to, ".next/static"), { recursive: true });
+  if (existsSync(path.join(dir, "public"))) cpSync(path.join(dir, "public"), path.join(to, "public"), { recursive: true });
+  cpSync(path.join(dir, "settings-from-files.cjs"), path.join(to, "settings-from-files.cjs"));
   const cmd = readFileSync(path.join(dir, "Dockerfile"), "utf8").match(/^CMD (\[.*\])$/m);
   if (!cmd) throw new Error(`${dir}/Dockerfile has no CMD`);
-  return { site, args: /** @type {string[]} */ (JSON.parse(cmd[1]).slice(1)) };
+  return { site: to, args: /** @type {string[]} */ (JSON.parse(cmd[1]).slice(1)) };
 }
 
 /**
@@ -42,7 +40,7 @@ export function startServer({ site, args }, env) {
   const s = { out: "", code: /** @type {number | undefined} */ (undefined), stop: () => p.kill("SIGKILL") };
   p.stdout.on("data", (d) => (s.out += d));
   p.stderr.on("data", (d) => (s.out += d));
-  p.on("exit", (code) => (s.code = code ?? -1));
+  p.on("close", (code) => (s.code = code ?? -1)); // after its last words
   return s;
 }
 
@@ -58,6 +56,20 @@ export async function eventually(what, fn, seconds = 60) {
     if (v) return v;
   }
   throw new Error(`waited ${seconds} s for ${what}`);
+}
+
+/**
+ * Waits until the server answers at `url`. Somebody else may listen there, and answer
+ * or say nothing at all: then this server has ended, and what it said is the error.
+ * @param {ReturnType<typeof startServer>} s
+ * @param {string} url
+ */
+export function ready(s, url) {
+  return eventually("the server", async () => {
+    const ok = await fetch(url, { signal: AbortSignal.timeout(5_000) }).then((r) => r.ok, () => false);
+    if (s.code !== undefined) throw new Error(`the server ended with ${s.code}:\n${s.out}`);
+    return ok;
+  });
 }
 
 /**
@@ -117,15 +129,6 @@ export async function startIdentity() {
   await new Promise((r) => server.listen(0, "127.0.0.1", () => r(undefined)));
   state.url = `http://127.0.0.1:${/** @type {net.AddressInfo} */ (server.address()).port}`;
   return state;
-}
-
-/** @returns {Promise<number>} a port of 127.0.0.1 that nobody listens on */
-export async function freePort() {
-  const s = net.createServer();
-  await new Promise((r) => s.listen(0, "127.0.0.1", () => r(undefined)));
-  const { port } = /** @type {net.AddressInfo} */ (s.address());
-  await new Promise((r) => s.close(r));
-  return port;
 }
 
 /**

@@ -33,11 +33,11 @@
 #
 # Example:
 #   TESTER_EMAIL=tester@example.com ./scripts/bootstrap-testflight.sh \
-#       ~/Downloads/AuthKey_9F8K7T6L4M.p8 \
-#       9F8K7T6L4M \
-#       69a6de70-03db-47e3-e053-5b8c7c11a4d1 \
-#       AB12C34DEF \
-#       1234567890
+#       ~/Downloads/AuthKey_XXXXXXXXXX.p8 \
+#       XXXXXXXXXX \
+#       00000000-0000-0000-0000-000000000000 \
+#       XXXXXXXXXX \
+#       0000000000
 
 set -euo pipefail
 

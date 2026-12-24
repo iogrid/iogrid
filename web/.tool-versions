@@ -1,2 +1,6 @@
-nodejs 22.11.0
+# The oldest Node that everything here runs with; "engines" in package.json says the same.
+# The workflows and the images take the newest 22 instead: Node's own repairs come with it.
+nodejs 22.13.0
+# Not 11 or newer: that does not read the "overrides" in package.json and writes the lock
+# file without them, with the old holes.
 pnpm 9.15.0

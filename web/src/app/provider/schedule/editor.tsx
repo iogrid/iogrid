@@ -27,12 +27,18 @@ import type {
 } from "@/lib/types";
 
 /** Caps validation. UI-side only; the BFF re-validates on POST. */
+const cap = (most: number) => {
+  // Stands next to the cap on the page, whatever is wrong with the number.
+  const allowed = `Choose a whole number from 0 to ${most.toLocaleString("en-US")}.`;
+  return z.number(allowed).int(allowed).min(0, allowed).max(most, allowed);
+};
+
 const capsSchema = z.object({
-  bandwidthCapGbPerMonth: z.number().int().nonnegative().max(100_000),
-  cpuCapPercent: z.number().int().min(0).max(100),
-  memoryCapPercent: z.number().int().min(0).max(100),
-  gpuCapPercentWhenIdle: z.number().int().min(0).max(100),
-  gpuCapPercentWhenActive: z.number().int().min(0).max(100),
+  bandwidthCapGbPerMonth: cap(100_000),
+  cpuCapPercent: cap(100),
+  memoryCapPercent: cap(100),
+  gpuCapPercentWhenIdle: cap(100),
+  gpuCapPercentWhenActive: cap(100),
 });
 
 interface FormState {

@@ -34,9 +34,8 @@ The host-scoped cookie domain means a session minted on `admin.iogrid.org` is **
 ## Development
 
 ```bash
-# from repo root:
-pnpm install
 cd admin
+pnpm install
 pnpm dev            # http://localhost:3001 (avoids web's 3000)
 pnpm typecheck
 pnpm build
