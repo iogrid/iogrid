@@ -20,8 +20,6 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c"
 
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 )
@@ -90,18 +88,20 @@ func Run(ctx context.Context, opts Options) error {
 		otelhttp.WithMessageEvents(otelhttp.ReadEvents, otelhttp.WriteEvents),
 	)
 
-	// Wrap with h2c so the plain-TCP listener accepts HTTP/2 cleartext
-	// prefaces forwarded by Traefik (Service appProtocol=kubernetes.io/h2c)
-	// in addition to legacy HTTP/1.1 unary traffic. This is the standard
-	// Connect-RPC bidi setup — without it, Traefik's h2c upstream is
-	// rejected at the SETTINGS frame and the gateway returns 502, so
-	// daemon→coordinator Dispatch streams never reach the handler.
-	// See issue #259.
-	h2cHandler := h2c.NewHandler(handler, &http2.Server{})
+	// The plain-TCP listener accepts HTTP/2 cleartext prefaces forwarded by
+	// Traefik (Service appProtocol=kubernetes.io/h2c) in addition to legacy
+	// HTTP/1.1 unary traffic. This is the standard Connect-RPC bidi setup —
+	// without it, Traefik's h2c upstream is rejected at the SETTINGS frame
+	// and the gateway returns 502, so daemon→coordinator Dispatch streams
+	// never reach the handler. See issue #259.
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           h2cHandler,
+		Handler:           handler,
+		Protocols:         &protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -131,9 +131,19 @@ func Run(ctx context.Context, opts Options) error {
 		log.Info("shutdown signal received, draining connections")
 	}
 
-	drainCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	// Requests get the time to finish. A stream would never finish by itself:
+	// it is cut soon, so that the daemon moves to the next pod.
+	drain := 25 * time.Second
+	if opts.LongLivedStreams {
+		drain = 5 * time.Second
+	}
+	drainCtx, cancel := context.WithTimeout(context.Background(), drain)
 	defer cancel()
-	if err := srv.Shutdown(drainCtx); err != nil {
+	err := srv.Shutdown(drainCtx)
+	if opts.LongLivedStreams && errors.Is(err, context.DeadlineExceeded) {
+		err = srv.Close()
+	}
+	if err != nil {
 		log.Error("graceful shutdown failed", slog.String("error", err.Error()))
 		return err
 	}
