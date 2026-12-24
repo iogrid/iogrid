@@ -130,8 +130,10 @@ def matches(rule, host, path):
 
 def other_hosts(rule):
     """The hosts on which this rule matches something, and nothing is published."""
+    if "HostRegexp" in rule:
+        return ["the hosts of an expression"]
     named = {h.lower() for args in re.findall(r"Host\(([^)]*)\)", rule) for h in re.findall("`([^`]*)`", args)}
-    paths = ["/", "/x", *(p for ps in PUBLISHED.values() for p in ps), *(p for _, p in CLOSED)]
+    paths = ["/", "/x", *re.findall("`(/[^`]*)`", rule), *(p for ps in PUBLISHED.values() for p in ps), *(p for _, p in CLOSED)]
     return sorted(h for h in (named | {"any.other.host"}) - {h for h, _ in PUBLISHED}
                   if any(matches(rule, h, p) for p in paths))
 
@@ -218,9 +220,11 @@ def source(peer, workloads, namespace):
     name = (selector.get("matchLabels") or {}).get("app.kubernetes.io/name")
     if name and set(peer) == {"podSelector"} and set(selector) == {"matchLabels"}:
         # A caller that is not in the file cannot be checked: the chart has no vpn-svc.
-        there = [w for w in workloads if is_service(w, name)]
-        return f"{name} (no such pod)" if there and not any(
-            w["metadata"].get("namespace") == namespace and selects(selector, pod_labels(w)) for w in workloads) else name
+        there = any(is_service(w, name) for w in workloads)
+        meant = [w for w in workloads if w["metadata"].get("namespace") == namespace and selects(selector, pod_labels(w))]
+        if others := [w["metadata"]["name"] for w in meant if not is_service(w, name)]:
+            return f"{', '.join(others)} (labelled {name})"
+        return f"{name} (no such pod)" if there and not meant else name
     return str(peer) if peer else "everybody"
 
 

@@ -94,6 +94,8 @@ expect fail "a caller whose pods have another name" "vpn-svc (no such pod)" \
   "${billing/name: vpn-svc, tier/name: vpn, tier}"$'\n'"$good"
 expect fail "a CiliumNetworkPolicy for billing-svc" "CiliumNetworkPolicy c may let others into billing-svc" "$billing"$'\n'"$good"$'\n---\n'\
 "{kind: CiliumNetworkPolicy, metadata: {name: c}, spec: {endpointSelector: $pods, ingress: [{fromEntities: [all]}]}}"
+expect fail "another service with the label of a caller" "web (labelled vpn-svc)" \
+  "$billing"$'\n'"$(deployment web vpn-svc)"$'\n'"$good"
 expect fail "a caller that is only in another namespace" "vpn-svc (no such pod)" \
   "${billing/name: vpn-svc, namespace: iogrid/name: vpn-svc, namespace: other}"$'\n'"$good"
 cilium() { # <endpointSelector> <who comes in>
@@ -147,6 +149,10 @@ expect fail "the middleware of another namespace" "$none" "$(route 'Host(`x.iogr
 api_path='Host(`api.iogrid.org`) && Path(`/healthz`)'
 expect fail "a new host beside a published path" "publishes gateway-bff on x.iogrid.org" \
   "$(route "Host(\`x.iogrid.org\`) || ($api_path)" "$bff" '{name: from-outside}')"
+expect fail "a closed path on a new host beside a published path" "publishes gateway-bff on x.iogrid.org" \
+  "$(route "(Host(\`x.iogrid.org\`) && Path(\`/v1/grid/build-end\`)) || ($api_path)" "$bff" '{name: from-outside}')"
+expect fail "an expression for hosts" "publishes gateway-bff on the hosts of an expression" \
+  "$(route "HostRegexp(\`x.*\`) || ($api_path)" "$bff" '{name: from-outside}')"
 expect fail "a rule for every host" "publishes gateway-bff on any.other.host" "$(route 'Path(`/healthz`)' "$bff" '{name: from-outside}')"
 expect pass "a rule for one method" ", 0 wrong" "$(route "$api_path && Method(\`GET\`)" "$bff" '{name: from-outside}')"
 elsewhere="$(route 'Host(`api.iogrid.org`) && Path(`/healthz`)' '{name: gateway-bff, namespace: iogrid}' '{name: from-outside}')"

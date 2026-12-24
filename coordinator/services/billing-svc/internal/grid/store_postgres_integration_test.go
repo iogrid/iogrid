@@ -530,3 +530,42 @@ func TestSumProviderEarnings_CountsRecordedShares(t *testing.T) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
 }
+
+// TestMigration0010_OwnBuilds: own builds recorded before it lose their share, in
+// both forms they had; those of others and those that were paid keep it.
+func TestMigration0010_OwnBuilds(t *testing.T) {
+	pool, gridStore, cleanup := newPostgresFixture(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	providerID := uuid.New()
+	insert := func(wallet string) *BuildSettlement {
+		b := newBuildSettlement(1_000_000_000, 1_000_000_000) // share 850_000_000
+		b.ProviderID, b.ProviderWallet = providerID, wallet
+		if err := gridStore.InsertBuildSettlement(ctx, b); err != nil {
+			t.Fatalf("InsertBuildSettlement: %v", err)
+		}
+		return b
+	}
+	own := newBuildSettlement(1, 1).CustomerWallet
+	insert("")
+	insert(own)
+	insert("SomebodyElse")
+	settledWith(t, pool, "grid_build_settlement", "Sig", insert(own).ID)
+
+	sql, err := billingstore.Migrations.ReadFile("migrations/0010_own_builds.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, _ := strings.Cut(string(sql), "-- +goose Down")
+	if _, err := pool.Exec(ctx, up); err != nil {
+		t.Fatalf("0010: %v", err)
+	}
+	got, err := billingstore.New(pool).SumProviderEarnings(ctx, providerID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("SumProviderEarnings: %v", err)
+	}
+	if got.LifetimeMicros != 1_700_000 || got.PendingPayoutMicros != 850_000 {
+		t.Errorf("earned %d, pending %d; want 1700000 and 850000", got.LifetimeMicros, got.PendingPayoutMicros)
+	}
+}
