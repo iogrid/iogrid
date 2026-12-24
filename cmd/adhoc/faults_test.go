@@ -302,7 +302,12 @@ func TestThirdEveryFaultAtEveryRequest(t *testing.T) {
 			<-free
 		})
 	}
-	for at := 1; at <= 34; at++ {
+	clean := newApple(t)
+	if r := clean.run(t, aPlan(), t.TempDir(), "--make"); r.code != 0 {
+		t.Fatal(r.err)
+	}
+	all := len(clean.requests)
+	for at := 1; at <= all+2; at++ {
 		for i, k := range kinds {
 			try([]fault{{at, k}}, "nobody", 0, 0)
 			for d := range 2 {
@@ -314,13 +319,13 @@ func TestThirdEveryFaultAtEveryRequest(t *testing.T) {
 	r := rand.New(rand.NewSource(24))
 	for range 1500 {
 		var f []fault
-		at := 5 + r.Intn(12)
+		at := 5 + r.Intn(all/2)
 		for range 1 + r.Intn(4) {
 			f = append(f, fault{at, kinds[r.Intn(len(kinds))]})
 			at += 1 + r.Intn(3)
 		}
-		try(f, actors[r.Intn(len(actors))], 5+r.Intn(20), r.Intn(3)*r.Intn(14))
+		try(f, actors[r.Intn(len(actors))], 5+r.Intn(all-5), r.Intn(3)*r.Intn(14))
 	}
 	lanes.Wait()
-	t.Logf("THIRD %d runs with one fault, %d with several; exit codes %v; broken promises %v; the run after it: exit codes %v, why not 0: %v", single, runs-single, codes, bad, after, why)
+	t.Logf("THIRD a run has %d requests; %d runs with one fault, %d with several; exit codes %v; broken promises %v; the run after it: exit codes %v, why not 0: %v", all, single, runs-single, codes, bad, after, why)
 }
