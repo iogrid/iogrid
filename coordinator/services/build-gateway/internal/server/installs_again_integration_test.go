@@ -81,13 +81,15 @@ func TestInstalls_TheSameAttemptAgain(t *testing.T) {
 	if p.keyIn(next) == key {
 		t.Error("two links gave the same key")
 	}
-	p.wants("replaced meanwhile", 410, "replaced", "POST", use, "", tryBody(ref, attempt))
-	p.wants("the key says the same", 410, "replaced", "GET", app, key, "")
+	link := string(p.wants("replaced meanwhile", 410, "replaced", "POST", use, "", tryBody(ref, attempt)))
+	if withKey := string(p.wants("the key says the same", 410, "replaced", "GET", app, key, "")); withKey != link {
+		t.Errorf("the link says %s, the key %s", link, withKey)
+	}
 
-	link := p.linkAnswer("key-of-ada", build, "")
-	mine := link.reference(t)
+	last := p.linkAnswer("key-of-ada", build, "")
+	mine := last.reference(t)
 	p.wants("one more", 201, "", "POST", use, "", tryBody(mine, attempt))
-	p.wants("take it back", 204, "", "DELETE", linksOf(build)+"/"+link.ID, "key-of-ada", "")
+	p.wants("take it back", 204, "", "DELETE", linksOf(build)+"/"+last.ID, "key-of-ada", "")
 	p.wants("withdrawn meanwhile", 410, "withdrawn", "POST", use, "", tryBody(mine, attempt))
 }
 

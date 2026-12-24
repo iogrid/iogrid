@@ -210,6 +210,7 @@ written fail "an escape in double quotes" "$lost" "$built"' && PathPrefix("/\x69
 written fail "functions in small letters" "$lost" 'host(`build.iogrid.org`) && pathprefix(`/internal`)'
 written fail "a function that the check does not know" "$lost" "$built"' && Path(`/v1/builds`) || Anything(`/internal`)'
 written fail "a rule that does not end" "$lost" "$built"' && (Path(`/v1/builds`)'
+written fail "a comment, which Go does not see" "$lost" "$built"' && Path(`/v1/builds`) /* */ || PathPrefix(`/internal`)'
 written fail "an empty rule" "$lost" ''
 written fail "the syntax of Traefik 2" "$lost the syntax v2" "$built"' && Path(`/v1/builds/{x:.*}`)' 'syntax: v2,'
 for expression in '(?m)^/v1/builds$' '(?i)^/v1/builds$' '^/v1/builds/[[:print:]]+$' '^/v1/builds/[^[:space:]]+$' '^/v1/builds/[^/]+\x{2f}internal$' '^/v1/builds/\S+$' '^/v1/builds/[^/]{,5}$' '^/v1/builds/é$'; do
