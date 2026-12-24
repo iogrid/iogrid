@@ -32,7 +32,7 @@ API, BUILD = "api.iogrid.org", "build.iogrid.org"
 # What the edge says about a request from outside, and what it does not let in.
 OUTSIDE = {
     **dict.fromkeys(("X-Iogrid-User-Id", "X-Iogrid-User-Roles", "X-Iogrid-User-Email", "X-Iogrid-Session-Id",
-                     "Forwarded", "True-Client-Ip", "Cf-Connecting-Ip"), ""),
+                     "X-Iogrid-Workload", "Forwarded", "True-Client-Ip", "Cf-Connecting-Ip"), ""),
     "X-Iogrid-From-Outside": "1",
 }
 # They build their own requests to the services and pass on no header of a client.
