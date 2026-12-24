@@ -42,11 +42,11 @@ export const REFUSALS: Record<string, Words> = {
 /** The demo that this tab had is not known any more. */
 export const UNKNOWN = say("This demo is not there any more.", "It has ended, and its machine is deleted.");
 
-/** The states of the device while there is no picture. */
+/** The states of the device while there is no picture: one to three minutes in all. */
 const STEPS: Record<string, string> = {
-  booting: "The simulated iPhone starts.",
-  installing: "The app is installed.",
-  launching: "The app opens.",
+  booting: "The simulated iPhone starts. That can take a minute.",
+  installing: "The app is being installed.",
+  launching: "The app opens. The picture comes when the phone has settled, after two minutes at the latest.",
   running: "The first picture is on its way.",
 };
 

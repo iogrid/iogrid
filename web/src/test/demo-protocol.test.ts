@@ -163,7 +163,12 @@ describe("words", () => {
     expect(waitingFor({ ...s, place: 3 })).toBe("You are number 3 in the line.");
     expect(waitingFor({ ...s, place: 1 })).toBe("You are the next one in the line.");
     expect(waitingFor({ ...s, machine: true })).toBe("It is your turn. We wait for a free Mac.");
-    expect(waitingFor({ ...s, state: "starting" }, "installing")).toBe("The app is installed.");
+    const starting = { ...s, state: "starting" } as const;
+    expect(waitingFor(starting)).toBe("A Mac prepares a fresh machine for you.");
+    expect(waitingFor(starting, "booting")).toBe("The simulated iPhone starts. That can take a minute.");
+    expect(waitingFor(starting, "installing")).toBe("The app is being installed.");
+    expect(waitingFor(starting, "launching")).toMatch(/^The app opens\. .*two minutes/);
+    expect(waitingFor(starting, "running")).toBe("The first picture is on its way.");
     expect(typical(s)).toMatch(/not measured/);
     expect(typical({ ...s, typical_start_seconds: 250, typical_of_starts: 1 })).toMatch(/last start took about 4 minutes/);
     expect(typical({ ...s, typical_start_seconds: 44, typical_of_starts: 20 })).toMatch(/last 20 starts took about 40 seconds/);
