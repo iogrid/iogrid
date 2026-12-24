@@ -465,6 +465,7 @@ go() {
     run_with env "ME_NOW=$person" "HOME=$MAC/Users/$person" "WWW=$work/www" "$@" \
         timeout 120 bash --posix <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
     root_writes_nothing "$person $*"
+    root_copies_nothing "$person $*"
 }
 owner() { run_with stat -f %u:%g "$1"; }
 # In the folder of the service another account may have put a link. So whatever root does
@@ -478,6 +479,14 @@ root_writes_nothing() {
     if grep '^sudo ' "$MAC/calls" | grep -F "$state" | grep -v '^sudo -u _iogrid ' \
         | grep -vE "^sudo (-u root -H -- )?($asks|rm -f $state/[^ /]+|$folder) *\$"; then
         fail "$1: root does something in the folder of the service"
+    fi
+}
+# A program of the person may put a link into its folder after the installer has looked. So
+# it is not enough that a link is refused: root must not be the one who reads there.
+root_copies_nothing() {
+    if grep -E '^sudo (-u root -H -- )?(cat|sh -c test -f "\$1" && cksum <"\$1" -) ' "$MAC/calls" \
+        | grep -F " $old/"; then
+        fail "$1: root reads in the folder of the person"
     fi
 }
 job() { [ -e "$MAC/jobs/$1" ]; }
@@ -706,7 +715,8 @@ same "$rc" 1 "files of root in the folder of the person"
 no_trace "files of root in the folder of the person"
 job gui_501_org.iogrid.daemon || fail "the old program does not run any more"
 by_hand=$(sed -n 's/.*then run this again: //p' "$work/out")
-same "$by_hand" "sudo chown -h me '$old/cert.pem' '$old/bearer.txt' '$old/key.pem'" "what is to be done"
+same "$(echo "$by_hand" | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')" \
+    "'$old/bearer.txt' '$old/cert.pem' '$old/key.pem' -h chown me sudo " "what is to be done"
 ME_NOW=me run_with bash -c "$by_hand"
 go me IOGRID_IOS_RUNNER=off
 same "$rc" 0 "after what it says was done"
