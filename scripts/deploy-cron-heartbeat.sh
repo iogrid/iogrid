@@ -22,6 +22,7 @@
 # heartbeat of "the cron fired".
 #   * log missing               → 🔴 NEVER INSTALLED  (the exact #799 failure)
 #   * log mtime older than STALE → 🔴 STALLED          (cron stopped firing)
+#   * last line is "SKIP: edge"  → 🔴 ROLLS NOTHING    (it runs, but refuses to roll)
 #   * fresh                      → ✓ healthy
 #
 # Usage:
@@ -45,6 +46,8 @@ age_min=$(( age / 60 ))
 
 if (( age > STALE )); then
   printf '🔴 **DEPLOY CRON STALLED** — image-reroll last ran %dm ago (> %dm threshold); merged PRs are NOT reaching prod. Fix: verify `crontab -l` has the `iogrid-image-reroll-cron.sh` line and check `/tmp/iogrid-image-reroll.log`.\n' "$age_min" "$(( STALE / 60 ))"
+elif tail -n 1 "$LOG" | grep -q 'SKIP: edge'; then
+  printf '🔴 **DEPLOY CRON ROLLS NOTHING** — the image-reroll runs, but its last run stopped at the check of the edge; merged PRs are NOT reaching prod. See the last line of `%s`.\n' "$LOG"
 else
   printf '✓ deploy-cron healthy (image-reroll last ran %dm ago)\n' "$age_min"
 fi

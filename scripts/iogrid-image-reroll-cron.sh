@@ -37,7 +37,9 @@ set -uo pipefail
 
 CLONE="${IOGRID_REROLL_CLONE:-/home/openova/.local/iogrid-reroll}"
 REMOTE="${IOGRID_REROLL_REMOTE:-https://github.com/iogrid/iogrid.git}"
-EDGE_URL="${EDGE_URL:-https://iogrid.org}"
+# The API, not the website: the website is not rolled here (see reroll-iogrid-deployments.sh),
+# and while it was off for some hours no service got its new image.
+EDGE_URL="${EDGE_URL:-https://api.iogrid.org/healthz}"
 
 ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 log() { printf '%s [reroll-cron] %s\n' "$(ts)" "$*"; }
