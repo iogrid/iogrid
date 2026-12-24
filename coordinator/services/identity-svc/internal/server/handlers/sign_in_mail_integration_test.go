@@ -215,6 +215,22 @@ func TestBothFormsOfADomainAtEveryDoor(t *testing.T) {
 			t.Errorf("somebody else's %s was taken: %v", email, resp)
 		}
 	}
+
+	// The same with a row of an earlier time.
+	old := &store.User{PrimaryEmail: "old@xn--bcher-kva.example"}
+	if err := st.CreateUser(ctx, nil, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateIdentifier(ctx, nil, &store.Identifier{UserID: old.ID, Kind: store.KindMagicLink, Email: old.PrimaryEmail, Verified: true}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := h.EnsureIdentifier(as(old.ID), ensureRequest(old.ID, "old@bücher.example")); err != nil || resp.Msg.GetCreated() {
+		t.Errorf("their own address: %v, %v", resp, err)
+	}
+	if resp, err := h.EnsureIdentifier(as(boss.ID), ensureRequest(boss.ID, "old@bücher.example")); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Errorf("somebody else's address in its other form: %v, %v", resp, err)
+	}
+
 	resp, err := h.EnsureIdentifier(as(boss.ID), ensureRequest(boss.ID, "boss@xn--bcher-kva.example"))
 	if err != nil || !resp.Msg.GetCreated() || resp.Msg.GetIdentifier().GetVerifiedEmail() != "boss@bücher.example" {
 		t.Errorf("a new one: %v, %v", resp, err)

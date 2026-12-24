@@ -378,11 +378,16 @@ func TestTwoFormsOfADomain_UsersOfAnEarlierTime(t *testing.T) {
 	one := before("one@xn--bcher-kva.example", "1 day")
 	p.same("a user with xn--, by the letters", one, p.webLink("one@bücher.example"))
 	p.same("a user with xn--, by xn--", one, p.webLink("one@xn--bcher-kva.example"))
-	p.same("a user with xn--, by Google", one, p.web(SignIn{Kind: store.KindGoogle, Subject: "one", Email: "one@bücher.example"}))
 	for _, email := range []string{"one@xn--bcher-kva.example", "one@bücher.example"} {
 		if has, err := p.svc.Store.HasAccount(ctx, nil, email); !has || err != nil {
 			t.Errorf("%s has an account: %v, %v", email, has, err)
 		}
+	}
+	p.same("a user with xn--, by Google", one, p.web(SignIn{Kind: store.KindGoogle, Subject: "one", Email: "one@bücher.example"}))
+	four := before("four@bücher.example", "1 day")
+	p.same("by a second address with xn--", four, p.web(SignIn{Kind: store.KindGoogle, Subject: "four", Email: "four@example.org", OtherEmails: []string{"four@xn--bcher-kva.example"}}))
+	if n := p.count(`SELECT count(*) FROM merge_audit WHERE primary_user_id = $1 AND matched_email = 'four@bücher.example'`, four.ID); n != 1 {
+		t.Error("the join was not written down with the letters")
 	}
 	if err := p.svc.RequestStepUp(ctx, one.ID, "203.0.113.7"); err != nil {
 		t.Error(err)

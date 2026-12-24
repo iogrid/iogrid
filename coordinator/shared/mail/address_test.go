@@ -51,7 +51,7 @@ func TestAddress(t *testing.T) {
 		"no Unicode":                  "ka\xffte@example.org",
 		"a domain in brackets":        "kate@[192.0.2.1]",
 		"an xn-- that is none":        "kate@xn--a.example",
-		"an xn-- without a letter":    "kate@xn--example-.org",
+		"an xn-- without a letter":    "kate@xn--example-.example",
 		"an xn-- beside a letter":     "kate@xn--bcher-kva.пример",
 		"capitals beside a letter":    "kate@Bücher.example",
 		"the Kelvin sign for a k":     "kate@\u212aate.example",
@@ -89,7 +89,7 @@ func TestForms(t *testing.T) {
 	}
 	for _, address := range []string{
 		"kate@example.org", "Kate@Example.org", "kate@strasse.example", "", "kate", "kate@", "xn--bcher-kva",
-		"kate@xn--a.example", "kate@xn--example-.org", "kate@Bücher.example", "kate@bu\u0308cher.example", "kate@exam\u00adple.org",
+		"kate@xn--a.example", "kate@xn--example-.example", "kate@Bücher.example", "kate@bu\u0308cher.example", "kate@exam\u00adple.org",
 		"kate@bücher。example", "kate@xn--bcher-kva.пример", "xn--bcher-kva@example.org",
 	} {
 		if letters, ascii := Forms(address); letters != address || ascii != address {

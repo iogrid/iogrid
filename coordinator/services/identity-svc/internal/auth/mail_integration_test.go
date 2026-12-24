@@ -108,7 +108,11 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 		if err := p.svc.Store.SoftDeleteUser(context.Background(), nil, gone.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := p.svc.Store.UpdateUserProfile(context.Background(), nil, p.webLink("ben@example.org").ID, "", "written@example.org", ""); err != nil {
+		ben := p.webLink("ben@example.org").ID
+		if _, err := p.svc.Store.UpdateUserProfile(context.Background(), nil, ben, "", "written@example.org", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.db.Exec(context.Background(), `INSERT INTO identifiers (user_id, kind, email, verified) VALUES ($1, 'magic_link', 'unproven@example.org', false)`, ben); err != nil {
 			t.Fatal(err)
 		}
 		for door, ask := range p.asks(caller) {
@@ -134,7 +138,7 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 			}
 			for address, want := range map[string]int{
 				"kate@example.org": 1 + 2, "ann@bücher.example": 3, // both have an account
-				"nobody@example.org": 0, "gone@example.org": 0, "written@example.org": 0,
+				"nobody@example.org": 0, "gone@example.org": 0, "written@example.org": 0, "unproven@example.org": 0,
 			} {
 				for i := range 5 {
 					before := 0
@@ -342,6 +346,16 @@ func TestTheNoticeOfAJoinGoesToProvenAddresses(t *testing.T) {
 	}
 	join("ben", "Ben.First@example.org")
 	if to := arrived(3); !slices.Equal(to, []string{"Ben.First@example.org", "ben.new@example.org", "ben@example.org"}) {
+		t.Errorf("the notice went to %v", to)
+	}
+
+	// The same, proven at an earlier time in the other form of its domain.
+	cat := p.webLink("cat@example.org")
+	if _, err := p.db.Exec(ctx, `INSERT INTO identifiers (user_id, kind, email, verified) VALUES ($1, 'magic_link', 'cat.first@xn--bcher-kva.example', true)`, cat.ID); err != nil {
+		t.Fatal(err)
+	}
+	join("cat", "cat.first@bücher.example")
+	if to := arrived(3); !slices.Equal(to, []string{"cat.first@bücher.example", "cat.new@example.org", "cat@example.org"}) {
 		t.Errorf("the notice went to %v", to)
 	}
 }
