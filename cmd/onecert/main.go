@@ -23,7 +23,8 @@ const usage = `onecert: order one Apple Distribution certificate for a signing r
 
   onecert --request FILE --out DIR [--make]
       Looks at Apple how many certificates the team has, and whether one of them has the key of
-      this request already. It makes nothing without --make.
+      this request already. It makes nothing without --make. It prints the SHA-256 of the public key
+      of the request, so that a person can see whether it is the right one.
       --request FILE  one public signing request (PEM), with an RSA key of 2048 bits and signed by
                       it. A file that holds a private key is refused
       --out DIR       a new or empty folder outside of every Git work tree, readable for you alone,

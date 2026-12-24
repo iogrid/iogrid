@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -19,6 +21,7 @@ const distribution = "DISTRIBUTION"
 type request struct {
 	key *rsa.PublicKey
 	der []byte
+	sum string // SHA-256 of the public key: whoever has the private one can compute the same
 }
 
 // readRequest wants a file with one signing request and nothing else. What it says never quotes the
@@ -53,7 +56,8 @@ func readRequest(name string) (*request, error) {
 	if found.CheckSignature() != nil {
 		return nil, errors.New("the signing request is not signed by its own key, so nobody shows that he has that key")
 	}
-	return &request{key: key, der: found.Raw}, nil
+	sum := sha256.Sum256(found.RawSubjectPublicKeyInfo)
+	return &request{key: key, der: found.Raw, sum: hex.EncodeToString(sum[:])}, nil
 }
 
 // order is what Apple gets: the request, written anew, and the kind.

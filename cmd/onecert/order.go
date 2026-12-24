@@ -75,6 +75,7 @@ func (j *job) run(ctx context.Context) error {
 		j.say("dry run: no")
 	}
 	j.say("the signing request is as it has to be: yes")
+	j.say("SHA-256 of its public key: %s", j.request.sum)
 	all, err := j.certificates(ctx)
 	if err != nil {
 		return fmt.Errorf("nothing was made at Apple:\n%w", err)

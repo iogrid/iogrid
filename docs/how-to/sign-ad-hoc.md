@@ -365,6 +365,13 @@ openssl req -new -newkey rsa:2048 -subj /CN=onecert -keyout distribution.key -ou
 `request.pem` is public. `distribution.key` never leaves that machine: without it the certificate is
 worth nothing, and with it anybody can sign in the name of the team.
 
+**The sum says which request it is.** A secret on GitHub cannot be read back, so look and order print the
+SHA-256 of the public key in the request. The owner of the key gets the same 64 signs with
+
+```bash
+openssl req -in request.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r
+```
+
 **2. Look, then order.** Here:
 
 ```bash

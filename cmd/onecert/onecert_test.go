@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,12 +25,17 @@ import (
 	"time"
 )
 
-const theLook = `the signing request is as it has to be: yes
+var theLook = `the signing request is as it has to be: yes
+SHA-256 of its public key: ` + sumOf(newKey) + `
 certificates for distribution at Apple: 2
 a certificate with the key of this request is there: no
 `
 
 const moreToRead = "there is more to read, in apple-says.txt in the folder of --out\n"
+
+func sumOf(key *rsa.PrivateKey) string {
+	return fmt.Sprintf("%x", sha256.Sum256(must(x509.MarshalPKIXPublicKey(&key.PublicKey))))
+}
 
 func in(days int) string { return now.AddDate(0, 0, days).Format(time.DateOnly) }
 
@@ -68,6 +75,25 @@ func TestMakeOne(t *testing.T) {
 		r.has(t, "a certificate with the key of this request is there: yes", "nothing was made at Apple", "it is now in certificate.cer")
 		if r.code != exitStopped || a.made != 1 || a.orders() != 1 || !r.isFor(newKey) {
 			t.Errorf("%v: exit code %d, made %d with %d orders, files %v", args, r.code, a.made, a.orders(), slices.Collect(maps.Keys(r.files)))
+		}
+	}
+}
+
+// Look and order say which request they hold, in the sum that the guide lets its owner compute.
+func TestSumOfTheRequest(t *testing.T) {
+	const command = "openssl req -in request.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r"
+	for _, key := range []*rsa.PrivateKey{newKey, oldKey} {
+		request, dir := requestOf(key), t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "request.pem"), []byte(request), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command("bash", "-o", "pipefail", "-c", command)
+		c.Dir = dir
+		theirs, _, _ := strings.Cut(string(must(c.Output())), " ")
+		for _, args := range [][]string{nil, {"--make"}} {
+			if r := newApple(t).run(t, request, args...); len(theirs) != 64 || !strings.Contains(r.out, "\nSHA-256 of its public key: "+theirs+"\n") {
+				t.Errorf("%v: the sum is not %s:\n%s", args, theirs, r.out)
+			}
 		}
 	}
 }

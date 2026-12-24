@@ -208,6 +208,9 @@ func TestWhatTheJobSays(t *testing.T) {
 		if !strings.Contains(got[c.file], c.text) {
 			t.Errorf("%s: %s does not say %q: %v", c.name, c.file, c.text, got)
 		}
+		if !strings.Contains(got["output.txt"], "SHA-256 of its public key: "+sumOf(newKey)+"\n") {
+			t.Errorf("%s: the locked file does not say which request it was: %q", c.name, got["output.txt"])
+		}
 		if there := (result{files: map[string]string{certificateFile: got["onecert/"+certificateFile]}}).isFor(newKey); there != strings.HasPrefix(c.name, "make") {
 			t.Errorf("%s: the certificate is there: %v", c.name, there)
 		}
