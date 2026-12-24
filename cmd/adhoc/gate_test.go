@@ -71,6 +71,10 @@ func TestGateIsTheListAndNothingElse(t *testing.T) {
 				before := len(passed.requests)
 				_, err := c.http.Do(&http.Request{Method: method, Host: appleHost, URL: &url.URL{Scheme: "https", Host: appleHost, Path: path}, Header: http.Header{}})
 				went := len(passed.requests) > before
+				var no forbidden
+				if errors.As(err, &no) && !known && path != "" && strings.Contains(no.Error(), path) {
+					t.Errorf("the refusal names the path, which can hold the id of a device: %v", no)
+				}
 				if may := known && (!makes || mayMake); went != may {
 					t.Errorf("make %v, %s %q left the program: %v", mayMake, method, path, went)
 				} else if !may && !errors.As(err, &forbidden{}) {
