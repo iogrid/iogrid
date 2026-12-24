@@ -7,7 +7,6 @@ import {
   PROVIDER_EMPTY_EARNINGS_SUBTITLE,
   PROVIDER_EMPTY_SCHEDULE_SUBTITLE,
   PROVIDER_EMPTY_AUDIT_SUBTITLE,
-  PROVIDER_EMPTY_STAKING_SUBTITLE,
 } from "@/components/dashboard/provider-empty-state";
 
 describe("ProviderEmptyState", () => {
@@ -49,6 +48,5 @@ describe("ProviderEmptyState", () => {
     expect(PROVIDER_EMPTY_EARNINGS_SUBTITLE).toMatch(/Earnings will appear/);
     expect(PROVIDER_EMPTY_SCHEDULE_SUBTITLE).toMatch(/Pair a provider first/);
     expect(PROVIDER_EMPTY_AUDIT_SUBTITLE).toMatch(/Audit events will appear/);
-    expect(PROVIDER_EMPTY_STAKING_SUBTITLE).toMatch(/Stake \$GRID/);
   });
 });

@@ -21,11 +21,11 @@ const PROVIDER_TOS = [
   },
   {
     h: "P2. What you're providing",
-    body: "Bandwidth, measured in bytes. There is no cap yet: a machine passes on customer traffic as long as the iogrid program on it runs, and you can stop the program at any time. Idle computing time as well: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, which are in preparation. These terms apply to such work from its first job on, trials included. We never bill you; you bill us.",
+    body: "Bandwidth, measured in bytes. There is no cap yet: a machine passes on customer traffic as long as the iogrid program on it runs, and you can stop the program at any time. Idle computing time as well: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, which are in preparation. These terms apply to such work from its first job on, trials included. We never bill you.",
   },
   {
-    h: "P3. What you're paid",
-    body: "$GRID on Solana. Cash, a free VPN and a donation to a charity are planned; you cannot choose them yet.",
+    h: "P3. Your share",
+    body: "Your share of each job is recorded and shown in your account, in $GRID on a test network, without value. Paying out is not open yet. In $GRID, cash, a free VPN or a donation to a charity: all four are planned.",
   },
   {
     h: "P4. Abuse",
@@ -33,7 +33,7 @@ const PROVIDER_TOS = [
   },
   {
     h: "P5. Termination",
-    body: "Either party can terminate at any time. Stop the daemon and you stop earning; your historical earnings remain payable. We can suspend a provider if abuse logs show your machine was the source of a confirmed policy violation (rare; <0.01% of pairs over history).",
+    body: "Either party can terminate at any time. What is recorded for you stays recorded when you leave. We can suspend a provider if abuse logs show your machine was the source of a confirmed policy violation (rare; <0.01% of pairs over history).",
   },
 ];
 

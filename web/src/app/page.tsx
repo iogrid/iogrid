@@ -21,7 +21,8 @@ export default function LandingPage() {
         subtitle={
           <>
             Share your bandwidth. See exactly what your hardware is doing in
-            real time. Get paid in $GRID.
+            real time. Your share of each job is recorded in $GRID; paying out
+            is not open yet.
           </>
         }
         primaryCta={{ href: "/providers", label: "Become a provider" }}

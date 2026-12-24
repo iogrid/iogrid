@@ -2,7 +2,7 @@
 
 **Distributed compute + bandwidth mesh for the post-cloud era.**
 
-iogrid is a peer-to-peer network where home PC and Mac owners share their bandwidth with paying enterprise customers and earn $GRID in return. Customers get a residential-IP proxy today; iOS builds on real Macs are in preparation, containers and GPU jobs are planned.
+iogrid is a peer-to-peer network where home PC and Mac owners share their bandwidth with paying enterprise customers. A provider's share of each job is recorded in $GRID; paying out is not open yet. Customers get a residential-IP proxy today; iOS builds on real Macs are in preparation, containers and GPU jobs are planned.
 
 Mobile users (iOS / Android) are VPN consumers only — they never share resources, only consume them.
 
@@ -12,7 +12,7 @@ Mobile users (iOS / Android) are VPN consumers only — they never share resourc
 
 ### To providers — home PC and Mac owners
 
-A single one-command install turns your always-on home device into an earner. You are paid in $GRID; cash, a free VPN and a donation to a charity are planned.
+One command adds your always-on home device to the network. Your share of each job is recorded and shown, in $GRID on a test network, without value. Paying out is not open yet: in $GRID, cash, a free VPN or a donation to a charity, all four are planned.
 
 You see every byte flowing through your IP in real-time, categorized. The machine passes on customer traffic as long as the program on it runs; you can stop or uninstall it any time. Blocking a single category, destination, or customer is planned.
 
@@ -103,7 +103,7 @@ Existing distributed-compute networks focus narrowly on GPUs for gamers or crypt
 iogrid bundles both into one platform with three explicit differentiators:
 
 1. **Radical transparency** — providers see every byte flowing through their IP, categorized, in real-time, in a dashboard.
-2. **Multi-currency incentives** (planned) — cash, a free VPN, or charity besides $GRID.
+2. **Several ways to be paid** (planned) — $GRID, cash, a free VPN, or a donation to a charity.
 3. **First-class iOS-build workload** (in preparation) — solving a real CI/CD pain point for the world's iOS developers, at half the going rate.
 
 ---

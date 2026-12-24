@@ -14,7 +14,6 @@ app** at `admin.iogrid.org` and is no longer part of this codebase.
 | `/account`           | Account hub (sign-in, profile, sessions)             | no   |
 | `/account/wallets`   | Solana wallet bindings (SIWS handshake)              | yes  |
 | `/provider`          | Provider dashboard (earnings, schedule, audit)       | yes  |
-| `/provider/staking`  | $GRID staking + locked positions                     | yes  |
 | `/customer`          | Customer dashboard (workloads, billing)              | yes  |
 | `/onboard`           | Add a machine: one command, then the machine appears | yes  |
 | `/install`           | What the command does, updates, packages             | no   |
@@ -43,7 +42,7 @@ Configuration:
   reports zero until a real mint is configured. The devnet mint is
   `BaQvWwb1wUGvWJXPEUbLEwPeeYMd4sKvp2S7obzTWorR`.
 
-See `docs/BUSINESS-STRATEGY.md` §4 (Currency model — $GRID + fiat hybrid) for the full token + staking + burn model.
+See `docs/BUSINESS-STRATEGY.md` §4 (Currency model — $GRID + fiat hybrid) for the planned token model.
 
 ## i18n
 

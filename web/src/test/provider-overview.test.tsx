@@ -28,4 +28,13 @@ describe("ProvideOverview", () => {
     expect(label.parentElement!.parentElement).toHaveTextContent("This month");
     expect(container).not.toHaveTextContent(/\bcaps?\b/i);
   });
+
+  it("calls the sum of all jobs so, and says that nothing is paid out yet", async () => {
+    render(<ProvideOverview />);
+    const label = await screen.findByText("Recorded so far");
+    expect(label.parentElement!.parentElement).toHaveTextContent(
+      "Paying out is not open yet.",
+    );
+    expect(screen.queryByText(/earnings this month|payouts/i)).toBeNull();
+  });
 });

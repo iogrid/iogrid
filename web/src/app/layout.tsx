@@ -91,7 +91,7 @@ const structuredData = {
       operatingSystem: "macOS, Windows, Linux",
       url: "https://iogrid.org/install",
       description:
-        "Provider program: share the bandwidth of a Mac, Linux or Windows machine and earn $GRID.",
+        "Provider program: share the bandwidth of a Mac, Linux or Windows machine. Your share of each job is recorded in $GRID; paying out is not open yet.",
       offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
       publisher: { "@id": "https://iogrid.org/#organization" },
     },
@@ -134,7 +134,7 @@ export default function RootLayout({
         <ThemeProvider>
           {/* SolanaWalletProvider mounts ConnectionProvider +
               WalletProvider + WalletModalProvider so any client
-              component — wallet-bind flow, balance widget, staking UI —
+              component — wallet-bind flow, balance widget —
               can call `useWallet()` / `useConnection()` without
               re-wiring. Server Components inside still SSR; the
               wallet subtree only hydrates on the client. */}

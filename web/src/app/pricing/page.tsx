@@ -38,7 +38,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "How does the $GRID 20% discount work?",
-    a: "Pay invoices in $GRID rather than USDC, and the gateway applies a 20% discount. The $GRID flows through to providers + the burn wallet.",
+    a: "Pay invoices in $GRID rather than USDC, and the gateway applies a 20% discount.",
   },
 ];
 

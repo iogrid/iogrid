@@ -9,7 +9,7 @@ const productLinks = [
 
 const primaryLinks = [
   { href: "/pricing", label: "Pricing" },
-  { href: "/providers", label: "Earn with iogrid" },
+  { href: "/providers", label: "For providers" },
   { href: "/token", label: "$GRID" },
   { href: "/blog", label: "Blog" },
 ];

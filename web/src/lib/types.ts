@@ -244,50 +244,25 @@ export interface BillingEarningsSummary {
   /** Trailing 7 days. proto3-JSON jsonName is `last7d`. */
   last7d?: Money;
   last7D?: Money;
-  /** Credited but not yet swept by the off-ramp cron. */
+  /** Recorded and not paid out. */
   pendingPayout?: Money;
   /** int64 → JSON-canonical string. */
   lifetimeWorkloads?: string | number;
   computedAt?: string;
   /**
-   * Count of settled iOS-build settlement rows (grid_build_settlement)
-   * paid to this provider on-chain — the dashboard "builds" number. int64
+   * iOS builds whose share was sent in earlier tests, in test tokens. int64
    * → JSON-canonical string. See #758/#748.
    */
   settledBuilds?: string | number;
   /**
-   * The slice of totalEarned that is settled on-chain $GRID provider_share.
-   * Always currency "GRID". See #758.
+   * The part of totalEarned that was sent in those tests. Always currency
+   * "GRID". See #758.
    */
   settledGrid?: Money;
 }
 
 export interface BillingGetEarningsSummaryResponse {
   summary?: BillingEarningsSummary;
-}
-
-export type PayoutMethodKind =
-  | "PAYOUT_METHOD_KIND_UNSPECIFIED"
-  | "PAYOUT_METHOD_KIND_CASH_USDC"
-  | "PAYOUT_METHOD_KIND_FREE_VPN"
-  | "PAYOUT_METHOD_KIND_CHARITY";
-
-export interface PayoutMethod {
-  userId?: UUIDValue;
-  kind: PayoutMethodKind;
-  /** Solana wallet for CASH_USDC; empty otherwise. */
-  destinationAddress?: string;
-  /** Opaque charity id for CHARITY; empty otherwise. */
-  charityId?: string;
-  updatedAt?: string;
-}
-
-export interface GetPayoutMethodResponse {
-  method?: PayoutMethod;
-}
-
-export interface SetPayoutMethodResponse {
-  method?: PayoutMethod;
 }
 
 export interface ResourceCaps {
@@ -565,7 +540,6 @@ export interface UpdateState {
 // between web + identity-svc (which treats the object as opaque JSON).
 export type NotificationCategoryKey =
   | "earnings_credited"
-  | "payout_sent"
   | "security_alerts"
   | "product_updates";
 
@@ -597,11 +571,6 @@ export const NOTIFICATION_CATEGORIES: ReadonlyArray<{
     description: "When your provider earnings are credited to your balance.",
   },
   {
-    key: "payout_sent",
-    label: "Payout sent",
-    description: "When a payout leaves iogrid for your wallet or bank.",
-  },
-  {
     key: "security_alerts",
     label: "Security alerts",
     description: "New sign-ins, identifier changes, and account safety events.",
@@ -619,7 +588,6 @@ export const NOTIFICATION_CATEGORIES: ReadonlyArray<{
 // an explicit opt-in.
 export const defaultNotificationPrefs: NotificationPrefs = {
   earnings_credited: { email: true, in_app: true },
-  payout_sent: { email: true, in_app: true },
   security_alerts: { email: true, in_app: true },
   product_updates: { email: false, in_app: true },
 };

@@ -62,7 +62,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "How is this different from Bright Data or Honeygain?",
-    a: "Same architecture, but providers see every category, customer and destination that uses their connection, and can stop at any time. Bright Data asks $5–20/GB retail. Providers are paid in $GRID; cash, a free VPN and charity are planned.",
+    a: "Same architecture, but providers see every category, customer and destination that uses their connection, and can stop at any time. Bright Data asks $5–20/GB retail. Each provider's share is recorded in $GRID; paying out is not open yet.",
   },
   {
     q: "Will my IPs get banned?",
@@ -190,7 +190,6 @@ export default function ProxyPage() {
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
             Reference: Bright Data retail $5–20/GB, Honeygain/Pawns $5–15/GB.
-            iogrid is cheaper because providers are paid in $GRID, not in cash.
           </p>
         </div>
       </section>

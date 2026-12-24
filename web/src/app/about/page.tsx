@@ -6,7 +6,7 @@ import { PageHero } from "@/components/marketing/page-hero";
 export const metadata: Metadata = {
   title: "About",
   description:
-    "iogrid is a transparent mesh network. Our mission is to make participation in distributed infrastructure honest, fair, and well-paid.",
+    "iogrid is a transparent mesh network. Our mission is to make participation in distributed infrastructure honest and fair.",
 };
 
 /**
@@ -59,12 +59,12 @@ export default function AboutPage() {
             </li>
             <li>
               <strong className="text-foreground">
-                3. Multi-currency payouts.
+                3. Several ways to be paid (planned).
               </strong>{" "}
-              Today earnings are paid in $GRID tokens, with optional long-term
-              vesting. Cash via USDC and a bank, free VPN minutes and a charity
-              match are planned, so that nobody is forced into a currency we
-              control.
+              A provider&rsquo;s share of each job is recorded and shown, in
+              $GRID on a test network, without value. Paying out is not open
+              yet. In $GRID, cash, a free VPN or a donation: all four are
+              planned, so that nobody is forced into a currency we control.
             </li>
             <li>
               <strong className="text-foreground">

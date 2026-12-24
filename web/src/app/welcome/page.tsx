@@ -36,9 +36,9 @@ const OPTIONS: PersonaOption[] = [
     href: "/onboard",
     icon: Cpu,
     badge: "Provider",
-    title: "Share my hardware and earn.",
+    title: "Share my hardware.",
     blurb:
-      "Add a Mac, Linux or Windows machine with one command. It shares bandwidth and earns $GRID. Per-byte audit, stop anytime.",
+      "Add a Mac, Linux or Windows machine with one command. Your share of each job is recorded in $GRID; paying out is not open yet. Per-byte audit, stop anytime.",
     cta: "Add a machine",
   },
   {

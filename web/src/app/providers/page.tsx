@@ -5,9 +5,9 @@ import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "For providers — earn $GRID with your machine",
+  title: "For providers — share the bandwidth of your machine",
   description:
-    "One command on a Mac, Linux or Windows machine. It shares bandwidth and earns $GRID. Per-byte transparency.",
+    "One command on a Mac, Linux or Windows machine. Your share of each job is recorded in $GRID; paying out is not open yet. Per-byte transparency.",
 };
 
 const STEPS = [
@@ -18,8 +18,8 @@ const STEPS = [
   },
   {
     n: "2",
-    title: "Earn $GRID",
-    body: "Earnings are paid in $GRID tokens, with an optional 1.25× / 1.5× / 2× lockup multiplier. Cash, a free VPN and charity as other forms of pay-out are planned.",
+    title: "Your share is recorded",
+    body: "Your share of each job is recorded and shown in your account, in $GRID on a test network, without value. Paying out is not open yet.",
   },
   {
     n: "3",
@@ -31,30 +31,30 @@ const STEPS = [
 const PAYOUTS = [
   {
     tier: "Cash",
-    detail: "Not available yet: a bank transfer of what your $GRID are worth.",
+    detail: "Planned: a bank transfer.",
   },
   {
     tier: "Free VPN",
-    detail: "Not available yet: an unlimited iogrid VPN in exchange for the bandwidth you share.",
+    detail: "Planned: an unlimited iogrid VPN in exchange for the bandwidth you share.",
   },
   {
     tier: "Charity",
-    detail: "Not available yet: a donation of your earnings to a cause you pick.",
+    detail: "Planned: a donation to a cause you pick.",
   },
   {
     tier: "$GRID",
-    detail: "Native work-token on Solana. Lockup tier (30-day default, up to 1-year cliff for 2× multiplier) sets your earnings multiplier. See the token page for the full mechanics.",
+    detail: "Planned: the token of iogrid, sent to your Solana wallet.",
   },
 ];
 
 const HARDWARE = [
   {
     title: "Home Linux / Windows PC",
-    body: "Sharing 30 GB / month of bandwidth: roughly $9 / month in $GRID. Docker and GPU work are planned.",
+    body: "Shares its bandwidth. Docker and GPU work are planned.",
   },
   {
     title: "Apple Silicon Mac",
-    body: "Sharing 30 GB / month of bandwidth: roughly $9 / month in $GRID. iOS builds are in preparation.",
+    body: "Shares its bandwidth. iOS builds are in preparation.",
   },
   {
     title: "Homelab / always-on box",
@@ -105,8 +105,8 @@ export default function ProvidersPage() {
     <MarketingShell>
       <PageHero
         eyebrow="Providers"
-        title="Earn from hardware you own."
-        subtitle="One command on a Mac, Linux or Windows machine. It shares bandwidth and earns $GRID. Per-byte transparency."
+        title="Share the bandwidth of hardware you own."
+        subtitle="One command on a Mac, Linux or Windows machine. Your share of each job is recorded in $GRID; paying out is not open yet. Per-byte transparency."
       />
 
       <section className="border-b border-border">
@@ -134,9 +134,10 @@ export default function ProvidersPage() {
             What it is
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
-            iogrid pays you for the bandwidth of hardware you already own. The
-            program is a single binary, audited per byte. You see exactly what
-            your IP is doing, and you can stop the program at any time.
+            iogrid sells the bandwidth of hardware you already own, and records
+            your share of each job. The program is a single binary, audited per
+            byte. You see exactly what your IP is doing, and you can stop the
+            program at any time.
           </p>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground">
             Power asymmetry favours the supplier. Providers can leave at any
@@ -171,14 +172,14 @@ export default function ProvidersPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-4xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Payout tiers
+            How we plan to pay out
           </h2>
           <div className="mt-6 overflow-hidden rounded-lg border border-border">
             <table className="w-full text-left text-sm">
               <thead className="bg-muted">
                 <tr>
                   <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                    Tier
+                    Way
                   </th>
                   <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     What you get
@@ -214,7 +215,7 @@ export default function ProvidersPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-5xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            What your hardware earns
+            What your hardware can do
           </h2>
           <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-3">
             {HARDWARE.map((h) => (

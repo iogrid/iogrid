@@ -47,10 +47,9 @@ export function ProvideOverview() {
   // Headline earnings from billing-svc (#758) — the SAME source the
   // /provider/earnings page reads. The providers-svc dashboard above
   // sums `usage_event.cost_cents` only, which is ~0 for a provider whose
-  // revenue is on-chain $GRID build settlements (grid_build_settlement).
+  // share stands in the ledgers of builds and sessions.
   // We keep the dashboard for scheduler/bandwidth/CPU but take the
-  // earnings HEADLINE from here so the home card matches the earnings
-  // page (e.g. Hatice's 5.95 $GRID / 7 builds) instead of showing $0.
+  // earnings HEADLINE from here so the home card matches the earnings page.
   const [headline, setHeadline] =
     React.useState<BillingGetEarningsSummaryResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -146,19 +145,12 @@ export function ProvideOverview() {
   const recent = dash?.recent_events ?? [];
   const providers = dash?.providers ?? [];
 
-  // Earnings HEADLINE — prefer the billing-svc lifetime total (folds the
-  // on-chain grid_build_settlement ledger, #758) so the home card matches
+  // Earnings HEADLINE — prefer the billing-svc lifetime total (it holds the
+  // ledgers of builds and sessions, #758) so the home card matches
   // /provider/earnings; fall back to the providers-svc dashboard total
-  // (usage_event-only) until/if billing responds. `settledBuilds` drives
-  // the hint when the provider has on-chain settlements.
-  const headlineSummary = headline?.summary;
-  const headlineTotal = headlineSummary?.totalEarned;
-  const earningsTotal = headlineTotal ?? earnings?.totalEarned;
-  const settled = settledBuildCount(headlineSummary);
-  const earningsHint =
-    settled > 0
-      ? `${formatMoneyProto(headlineSummary?.settledGrid)} from ${settled} build${settled === 1 ? "" : "s"} settled on-chain`
-      : "So far this period";
+  // (usage_event-only) until/if billing responds.
+  const earningsTotal =
+    headline?.summary?.totalEarned ?? earnings?.totalEarned;
 
   return (
     <div className="space-y-6">
@@ -179,9 +171,9 @@ export function ProvideOverview() {
           hint={reason || stateHint(state)}
         />
         <StatsCard
-          label="Earnings this month"
+          label="Recorded so far"
           value={formatMoneyProto(earningsTotal)}
-          hint={earningsHint}
+          hint="Your share of the jobs. Paying out is not open yet."
         />
         <StatsCard
           label="Bandwidth used"
@@ -232,24 +224,10 @@ export function ProvideOverview() {
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <QuickLink href="/provider/audit" label="Transparency feed" description="Live events" />
         <QuickLink href="/provider/schedule" label="Edit schedule" description="Saved, not applied to the machines yet" />
-        <QuickLink href="/provider/earnings" label="Earnings + payouts" description="Daily / weekly / monthly" />
+        <QuickLink href="/provider/earnings" label="Earnings" description="Your share of each job" />
       </section>
     </div>
   );
-}
-
-/**
- * Coerce the int64 settled-build count (proto3-JSON arrives as a string
- * OR number) to a finite number; 0 when absent. Mirrors the same helper
- * on /provider/earnings (earnings/view.tsx). See #758.
- */
-function settledBuildCount(
-  s: BillingGetEarningsSummaryResponse["summary"] | undefined,
-): number {
-  const v = s?.settledBuilds;
-  if (v === undefined || v === null) return 0;
-  const n = typeof v === "string" ? Number(v) : v;
-  return Number.isFinite(n) ? n : 0;
 }
 
 function QuickLink({
