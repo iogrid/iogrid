@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,6 +72,32 @@ func TestGuard_TimeLimitOfBodies(t *testing.T) {
 		_ = feed.Close()
 	}
 	_ = s.CloseRequest()
+
+	t.Run("a result takes longer than a call", func(t *testing.T) {
+		file, parts := io.Pipe()
+		go func() {
+			for range 4 {
+				_, _ = parts.Write([]byte("part"))
+				time.Sleep(limit / 2)
+			}
+			_ = parts.Close()
+		}()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut,
+			g.url+"/v1/providers/"+provB+"/assigned-workloads/"+attB+"/artifacts/App.ipa", file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.ContentLength = 16
+		req.Header.Set("Authorization", "Bearer "+g.credB)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if b, _ := io.ReadAll(resp.Body); !strings.HasSuffix(string(b), ": partpartpartpart") {
+			t.Errorf("%s %s", resp.Status, b)
+		}
+	})
 
 	for path, token := range map[string]string{
 		"/v1/providers/" + provA + "/assigned-workloads/" + attA + "/status":  g.credA,

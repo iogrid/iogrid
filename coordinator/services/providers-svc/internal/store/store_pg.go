@@ -833,36 +833,37 @@ func (p *pgStore) UpdateSchedulingConfig(ctx context.Context, cfg *SchedulingCon
 // --- audit + earnings ------------------------------------------------------
 
 func (p *pgStore) AppendAuditEvent(ctx context.Context, e AuditEvent) error {
-	if err := insertAuditEvent(ctx, p.pool, &e); err != nil {
-		return err
+	added, err := insertAuditEvent(ctx, p.pool, &e)
+	if added {
+		p.publishAuditEvent(e)
 	}
-	p.publishAuditEvent(e)
-	return nil
+	return err
 }
 
-// insertAuditEvent writes e, with the pool or inside a transaction.
+// insertAuditEvent writes e, with the pool or inside a transaction. It says whether e
+// is new: an event whose id is there already is left as it is.
 func insertAuditEvent(ctx context.Context, db interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}, e *AuditEvent) error {
+}, e *AuditEvent) (added bool, err error) {
 	if e.ID == "" {
 		e.ID = uuid.NewString()
 	}
 	eid, err := parseUUID("id", e.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	pid, err := parseUUID("providerID", e.ProviderID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if e.OccurredAt.IsZero() {
 		e.OccurredAt = time.Now().UTC()
 	}
 	metaJSON, err := json.Marshal(emptyMap(e.Metadata))
 	if err != nil {
-		return fmt.Errorf("marshal metadata: %w", err)
+		return false, fmt.Errorf("marshal metadata: %w", err)
 	}
-	_, err = db.Exec(ctx, `
+	tag, err := db.Exec(ctx, `
 		INSERT INTO audit_events (
 			id, provider_id, kind, occurred_at,
 			workload_type, category, customer_display_name, destination_summary,
@@ -871,15 +872,15 @@ func insertAuditEvent(ctx context.Context, db interface {
 			$1, $2, $3, $4,
 			$5, $6, $7, $8,
 			$9, $10
-		)`,
+		) ON CONFLICT (id) DO NOTHING`,
 		eid, pid, e.Kind, e.OccurredAt,
 		nullString(e.WorkloadType), nullString(e.Category), nullString(e.CustomerDisplayName), nullString(e.DestinationSummary),
 		int64(e.Bytes), metaJSON,
 	)
 	if err != nil {
-		return fmt.Errorf("insert audit event: %w", err)
+		return false, fmt.Errorf("insert audit event: %w", err)
 	}
-	return nil
+	return tag.RowsAffected() == 1, nil
 }
 
 // publishAuditEvent is the best-effort fan-out to in-process subscribers (mirrors

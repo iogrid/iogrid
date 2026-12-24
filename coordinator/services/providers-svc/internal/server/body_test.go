@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,7 @@ func TestGuard_TimeLimitOfBodies(t *testing.T) {
 		_ = feed.Close()
 	}
 
+	const late = `{"error":"the body of the request did not arrive in time"}` + "\n"
 	for path, token := range map[string]string{
 		"/api/v1/providers/pair":                                           "",
 		"/api/v1/providers/" + id + "/capabilities":                        cred,
@@ -82,9 +84,14 @@ func TestGuard_TimeLimitOfBodies(t *testing.T) {
 			t.Errorf("%s: %v", path, err)
 			continue
 		}
+		b, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if took := time.Since(begin); resp.StatusCode < 400 || took > 5*time.Second {
 			t.Errorf("%s: %s after %v", path, resp.Status, took)
+		}
+		// The daemon asks again after a 408 only.
+		if strings.HasPrefix(path, "/api/") && (resp.StatusCode != http.StatusRequestTimeout || string(b) != late) {
+			t.Errorf("%s: %s %s", path, resp.Status, b)
 		}
 	}
 }

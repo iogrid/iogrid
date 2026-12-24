@@ -35,6 +35,38 @@ func (l *Ledger) open(t *testing.T) []Alarm {
 	return alarms
 }
 
+// Something that goes on opens the alarm that somebody closed, and is mailed again. What
+// happened before he closed it does not.
+func TestAnAlarmIsRaisedAgain(t *testing.T) {
+	l, mail := fresh(t, wide), &inbox{}
+	raise := func(text string, at time.Time) {
+		t.Helper()
+		if err := l.RaiseAgain(t.Context(), "x", "a day", text, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.mailAlarms(t.Context(), mail.send); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := time.Now().Add(-time.Hour)
+	raise("the first", before)
+	raise("the second", time.Now())
+	if a := l.open(t); len(a) != 1 || a[0].Text != "the first" || len(mail.texts) != 1 {
+		t.Fatalf("open: %+v, mails %q", a, mail.texts)
+	}
+	if err := l.CloseAlarm(t.Context(), l.open(t)[0].ID, who); err != nil {
+		t.Fatal(err)
+	}
+	raise("the first, delivered once more", before)
+	if a := l.open(t); len(a) != 0 || len(mail.texts) != 1 {
+		t.Fatalf("open: %+v, mails %q", a, mail.texts)
+	}
+	raise("the third", time.Now().Add(time.Second))
+	if a := l.open(t); len(a) != 1 || a[0].Text != "the third" || a[0].MailedAt == nil || len(mail.texts) != 2 {
+		t.Fatalf("open: %+v, mails %q", a, mail.texts)
+	}
+}
+
 func TestAnAlarmStaysUntilItIsClosed(t *testing.T) {
 	l := fresh(t, wide)
 	for range 3 {

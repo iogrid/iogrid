@@ -1123,6 +1123,8 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | Build … has run, but no credit was held for it | It is not charged. Find it in the log of `build-gateway`. After a restore this is expected for the builds of the lost time |
 | Build … was charged … A later call said something else | The first numbers stay. Compare start and end of the build. When it was charged too much: refund |
 | Build … has held credit … for more than three days | Nobody closed the hold. Look at the build, then end the hold with a refund |
+| … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
+| … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 
@@ -1157,3 +1159,35 @@ kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SER
 ```
 
 **The way back** is the image before: it does not know the new tables, and they stay as they are. Never run the migration backwards on a system with credit, it removes the ledger.
+
+---
+
+## 9. Dead letters
+
+An event that a service can never store: nobody can read it, or the database refuses it for good. The service puts it aside, in the stream `DEADLETTERS` for 30 days, and goes on with the next one. `billing-svc` then raises one alarm a day for each consumer that did so, however many letters there are, and raises it again when one comes after somebody closed it.
+
+| Consumer | Its events | When it gives one up |
+|---|---|---|
+| `billing-svc-metering` | Usage. What is not stored is not billed | Only when it can never be stored. While the database is away it tries every 10 seconds, for the 14 days that the stream keeps it |
+| `providers-svc-abuse-bridge` | Blocked connections, for the activity page of a provider. The stream `AUDIT` keeps the original for 90 days | The same, or after 8,640 tries, which take a day or more |
+
+```bash
+letters() { kubectl -n iogrid exec deploy/billing-svc -- /usr/local/bin/billing-svc dead-letters "$@"; }
+letters             # one line each: number, time, consumer, subject, size, reason
+letters show 7      # the event as it came. It can hold the address of a person: not into a ticket or a chat
+letters replay <your account> "<why>" 7 8 9    # sends them again and takes the letters away
+letters replays     # who did that, when, which letter and why
+```
+
+A replay is recorded in the stream `AUDIT` for 90 days before it is done. The record has the name of an account, for example that at GitHub, and no address of anybody: the command refuses one.
+
+1. Read the reason. It names the field or the rule of the database and never a value.
+2. Repair the cause: the service that sent the event, or the one that did not understand it.
+3. Play it in again. Not while a pod of a release without dead letters still takes events for that consumer: it drops the event, and the letter is gone. Otherwise too early does no harm, it comes back as a new letter with a new number. Twice does none either: usage counts once, and a block is once on the page.
+4. Close the alarm, then look at the list once more. A letter that came before that raises no alarm any more, each one after it does.
+
+- An event that is wrong in itself cannot be repaired here. Leave the letter: it goes after 30 days. For usage, the line on the usage page of the workspace and the provider's share of it stay missing, and no form books them by hand. Do not touch the credit ([section 8](#8-credit-for-ios-builds-and-alarms)) for it: an iOS build is charged there without this event.
+- A block that is played in again stands twice in `AUDIT`, which only ever grows, and stays there for another 90 days with the address of the customer. So play one in only when the provider has to see it.
+- **An event that waits.** What fails for a reason that passes is no letter: it is tried every 10 seconds, and the log of the service has each error. After an hour (`IOGRID_ALARM_EVENT_WAITS` at `billing-svc`) that is an alarm, one a day for each consumer. Repair what the error names, then the event is stored by itself. When the log has no error, the service does not run, or a release before this one gave the event up: then the alarm ends with the next event. Do it soon: when 1,000 events of one consumer wait, NATS delivers no new one to it.
+- **The number** is `iogrid_dead_letters_total{consumer="…"}` at `/metrics` of the two services: since the start of that process.
+- **The way back** is the image before: it knows no letters, writes such an event into its log and drops it. The stream stays.

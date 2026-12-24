@@ -19,7 +19,8 @@
 //	}
 //
 // At-least-once delivery is expected; the (workload_id) UNIQUE constraint
-// in usage_event dedupes on the database side.
+// in usage_event dedupes on the database side. So a dead letter that is played in
+// again counts once as well.
 package metering
 
 import (
@@ -28,29 +29,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
-
-// SubjectMetering is the wildcard subject pattern: BILLING.metering.<what>.
-const SubjectMetering = "BILLING.metering.>"
-
-// ConsumerName is the durable consumer used by billing-svc.
-const ConsumerName = "billing-svc-metering"
-
-// redeliverAfter is the pause before an event that the database did not take is
-// tried again.
-const redeliverAfter = 10 * time.Second
-
-// storeLimit is the time that the database has for one event.
-const storeLimit = 10 * time.Second
 
 // Event is the on-wire JSON envelope.
 type Event struct {
@@ -64,37 +51,37 @@ type Event struct {
 	RecordedAt   string `json:"recorded_at"`
 }
 
-// ToStoreEvent converts the wire envelope to a store.UsageEvent. Returns
-// an error if the required UUID fields fail to parse.
+// ToStoreEvent converts the wire envelope to a store.UsageEvent. Its error names the
+// field that is not what it has to be, and never the value: it goes to the operators.
 func (e *Event) ToStoreEvent() (store.UsageEvent, error) {
 	if e == nil {
 		return store.UsageEvent{}, errors.New("nil event")
 	}
 	workloadID, err := uuid.Parse(e.WorkloadID)
 	if err != nil {
-		return store.UsageEvent{}, fmt.Errorf("workload_id: %w", err)
+		return store.UsageEvent{}, errors.New("workload_id is not a UUID")
 	}
 	workspaceID, err := uuid.Parse(e.WorkspaceID)
 	if err != nil {
-		return store.UsageEvent{}, fmt.Errorf("workspace_id: %w", err)
+		return store.UsageEvent{}, errors.New("workspace_id is not a UUID")
 	}
 	var providerID *uuid.UUID
 	if e.ProviderID != "" {
 		pid, err := uuid.Parse(e.ProviderID)
 		if err != nil {
-			return store.UsageEvent{}, fmt.Errorf("provider_id: %w", err)
+			return store.UsageEvent{}, errors.New("provider_id is not a UUID")
 		}
 		providerID = &pid
 	}
 	if e.WorkloadType == "" {
-		return store.UsageEvent{}, errors.New("workload_type empty")
+		return store.UsageEvent{}, errors.New("workload_type is empty")
 	}
 	if e.Currency == "" {
 		e.Currency = "USD"
 	}
 	t, err := time.Parse(time.RFC3339, e.RecordedAt)
 	if err != nil {
-		return store.UsageEvent{}, fmt.Errorf("recorded_at: %w", err)
+		return store.UsageEvent{}, errors.New("recorded_at is not a time of RFC 3339")
 	}
 	return store.UsageEvent{
 		WorkloadID:   workloadID,
@@ -108,69 +95,94 @@ func (e *Event) ToStoreEvent() (store.UsageEvent, error) {
 	}, nil
 }
 
-// Consumer stores the metering events of the BILLING stream.
+// Alarms is where the operators see what they have to look at: the ledger.
+type Alarms interface {
+	Raise(ctx context.Context, kind, reference, text string) error
+	RaiseAgain(ctx context.Context, kind, reference, text string, at time.Time) error
+}
+
+// Consumer stores the metering events of the BILLING stream, and raises an alarm when
+// a service has put an event aside or an event waits for too long.
 type Consumer struct {
-	nats   *natsconn.Client
-	store  *store.Store
-	logger *slog.Logger
+	nats    *natsconn.Client
+	store   *store.Store
+	alarms  Alarms
+	tooLong time.Duration
 }
 
 // NewConsumer returns a Consumer ready for Run. NATS may be away.
-func NewConsumer(url string, st *store.Store, logger *slog.Logger) (*Consumer, error) {
-	client, err := natsconn.Open(url, "iogrid-billing-svc", logger, natsconn.Billing)
+func NewConsumer(url string, st *store.Store, alarms Alarms, tooLong time.Duration, logger *slog.Logger) (*Consumer, error) {
+	client, err := natsconn.Open(url, "iogrid-billing-svc", logger, natsconn.Billing, natsconn.DeadLetters)
 	if err != nil {
 		return nil, err
 	}
-	return &Consumer{nats: client, store: st, logger: logger}, nil
+	return &Consumer{nats: client, store: st, alarms: alarms, tooLong: tooLong}, nil
 }
 
-// Run stores events until ctx is cancelled.
+// Run does all of it until ctx is cancelled. How often an event is tried, and why, is in
+// natsconn/consumers.go.
 func (c *Consumer) Run(ctx context.Context) {
-	c.nats.Consume(ctx, natsconn.Billing, jetstream.ConsumerConfig{
-		Durable:       ConsumerName,
-		FilterSubject: SubjectMetering,
-		AckPolicy:     jetstream.AckExplicitPolicy,
-		// No MaxDeliver: the sender has already marked the event as billed, so
-		// it must outlast any time that the database is away.
-	}, c.handle)
+	go c.nats.Consume(ctx, natsconn.DeadLetterAlarm, c.deadLetter)
+	go c.watch(ctx)
+	c.nats.Consume(ctx, natsconn.Metering, c.handle)
 }
 
-func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) {
-	var e Event
-	err := json.Unmarshal(msg.Data(), &e)
-	var row store.UsageEvent
-	if err == nil {
-		row, err = e.ToStoreEvent()
-	}
-	if err == nil {
-		// Without an end, one silent connection would hold all events after this one.
-		ctx, cancel := context.WithTimeout(ctx, storeLimit)
-		defer cancel()
-		err = c.store.RecordUsageEvent(ctx, row)
-		if err != nil && !unusable(err) {
-			c.logger.Error("metering: persist failed, will redeliver",
-				slog.String("workload_id", e.WorkloadID),
-				slog.String("error", err.Error()))
-			_ = msg.NakWithDelay(redeliverAfter)
-			return
+// watch raises an alarm a day for each consumer with an event that waits for too long. One
+// that is tried again and again holds up no other, but at 1,000 of them the server
+// delivers nothing more to the consumer, and nobody would hear of it. Only one that was
+// there at the look before counts: after an hour without the service, the first look
+// comes before the first event is stored.
+func (c *Consumer) watch(ctx context.Context) {
+	before := map[string]time.Time{}
+	for ; ctx.Err() == nil; time.Sleep(10 * time.Second) {
+		for _, of := range []natsconn.Consumer{natsconn.Metering, natsconn.AbuseFeed, natsconn.DeadLetterAlarm} {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			since, err := c.nats.Oldest(ctx, of)
+			if err == nil && time.Since(since) > c.tooLong && since.Equal(before[of.Name]) {
+				// What fails is tried in the next round.
+				_ = c.alarms.Raise(ctx, "event_waits", of.Name+" "+time.Now().UTC().Format(time.DateOnly), fmt.Sprintf(
+					"%s has not stored an event of %s that is there since %s. The log of the service has the error of each try. RUNBOOKS.md, Dead letters, says what to do.",
+					of.Name, of.Subject, since.UTC().Format(time.RFC3339)))
+			}
+			before[of.Name] = since
+			cancel()
 		}
 	}
-	if err != nil {
-		c.logger.Error("metering: event cannot be used, dropping it",
-			slog.String("event", string(msg.Data())),
-			slog.String("subject", msg.Subject()),
-			slog.String("error", err.Error()))
-		_ = msg.Term()
-		return
-	}
-	_ = msg.Ack()
 }
 
-// unusable says that the database will never take this event, however often it is
-// tried: its values are not possible (class 22) or not allowed (class 23).
-func unusable(err error) bool {
-	var refused *pgconn.PgError
-	return errors.As(err, &refused) && (strings.HasPrefix(refused.Code, "22") || strings.HasPrefix(refused.Code, "23"))
+func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) error {
+	row, err := read(msg.Data())
+	if err != nil {
+		return err
+	}
+	err = c.store.RecordUsageEvent(ctx, row)
+	if reason, forGood := db.Refused(err); forGood {
+		return natsconn.Unusable{Reason: reason}
+	}
+	return err
+}
+
+// read returns an event as a row, or natsconn.Unusable.
+func read(data []byte) (store.UsageEvent, error) {
+	var e Event
+	if err := json.Unmarshal(data, &e); err != nil {
+		return store.UsageEvent{}, natsconn.Unusable{Reason: natsconn.JSONFault(err)}
+	}
+	row, err := e.ToStoreEvent()
+	if err != nil {
+		return store.UsageEvent{}, natsconn.Unusable{Reason: err.Error()}
+	}
+	return row, nil
+}
+
+// deadLetter raises one alarm a day for each consumer that puts events aside, however
+// many they are. A letter that comes after somebody closed it opens it again.
+func (c *Consumer) deadLetter(ctx context.Context, msg jetstream.Msg) error {
+	l := natsconn.LetterOf(msg)
+	day := l.At.UTC().Format(time.DateOnly)
+	return c.alarms.RaiseAgain(ctx, "dead_letter", l.Consumer+" "+day, fmt.Sprintf(
+		"%s could not use an event of %s and has put it aside on %s, as dead letter %d: %s. More of them on that day raise no further alarm while this one is open. RUNBOOKS.md, Dead letters, says what to do.",
+		l.Consumer, l.Subject, day, l.Number, l.Reason), l.At)
 }
 
 // Close releases the NATS connection.

@@ -72,7 +72,7 @@ func (h *RegistrationHandler) CapabilityReportREST(w http.ResponseWriter, r *htt
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "malformed json: "+err.Error())
+		writeBodyError(w, err)
 		return
 	}
 
