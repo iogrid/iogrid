@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 	"github.com/iogrid/iogrid/coordinator/shared/workload/workloadtest"
 )
@@ -51,7 +49,7 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 		}
 	}
 	pod(identity, workload.IdentitySvc)
-	pod(bff, workload.GatewayBFF, workload.IdentitySvc, workload.BillingSvc)
+	pod(bff, workload.GatewayBFF, workload.IdentitySvc, workload.BillingSvc, workload.BuildGateway)
 	pod(billing, workload.BillingSvc)
 	pod(build, workload.BuildGateway, workload.WorkloadsSvc)
 	pod(work, workload.WorkloadsSvc)
@@ -59,8 +57,9 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 
 	identity.withValkey(t, w.valkey.admin.Options().Addr, 1)
 	bff.env["IDENTITY_SVC_URL"], bff.env["BILLING_SVC_URL"] = "http://"+identity.health, "http://"+billing.health
+	bff.env["BUILD_GATEWAY_URL"] = "http://" + build.health
 	bff.env["JWKS_URL"] = "http://" + identity.health + "/v1/.well-known/jwks.json"
-	build.env["WORKLOADS_SVC_URL"], build.env["BUILD_GATEWAY_STATIC_WORKSPACE"] = "http://"+work.health, uuid.NewString()
+	build.env["WORKLOADS_SVC_URL"] = "http://" + work.health
 	work.env["BUILD_GATEWAY_DISPATCH_TOKEN_FILE"] = build.env["BUILD_GATEWAY_DISPATCH_TOKEN_FILE"]
 	report.env["IOGRID_GATEWAY_BFF_URL"] = "http://" + bff.health
 
@@ -107,7 +106,6 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 	websites := map[string]*run{"identity-svc": identity, "gateway-bff": bff}
 	others := map[string]*run{"billing-svc": billing, "build-gateway": build, "workloads-svc": work}
 	start(websites)
-	start(others)
 
 	// The website lets a person in and lists the workspaces.
 	var person struct{ ID string }
@@ -115,13 +113,22 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 	if err := json.Unmarshal([]byte(ask(identity, "POST", "/internal/v1/users/sign-in", body, from(workload.Web, workload.IdentitySvc))), &person); err != nil {
 		t.Fatal(err)
 	}
-	const user, roles, list = "X-Iogrid-User-Id", "X-Iogrid-User-Roles", "/api/v1/workspaces"
-	want := ask(bff, "GET", list, "", from(workload.Web, workload.GatewayBFF, user, person.ID))
+	const user, roles, mine = "X-Iogrid-User-Id", "X-Iogrid-User-Roles", "/api/v1/workspaces"
+	want := ask(bff, "GET", mine, "", from(workload.Web, workload.GatewayBFF, user, person.ID))
 	if !strings.Contains(want, person.ID) {
 		t.Fatalf("no workspace of this person: %s", want)
 	}
 	bff.counted(t, "web ok")
 	identity.counted(t, "web ok", "gateway-bff ok")
+	var list struct {
+		Workspaces []struct{ ID struct{ Value string } }
+	}
+	if err := json.Unmarshal([]byte(want), &list); err != nil || len(list.Workspaces) == 0 {
+		t.Fatalf("no workspace (%v) in %s", err, want)
+	}
+	workspace := list.Workspaces[0].ID.Value
+	build.env["BUILD_GATEWAY_STATIC_WORKSPACE"] = workspace // the builds are those of this person
+	start(others)
 
 	// The website for operators asks for the credit, and the report is published.
 	ask(bff, "GET", "/api/v1/admin/credit", "", from(workload.Admin, workload.GatewayBFF, user, person.ID, roles, "ADMIN"))
@@ -138,6 +145,10 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 	ask(build, "POST", "/internal/v1/builds/"+id+"/heartbeat", "{}",
 		from(workload.WorkloadsSvc, workload.BuildGateway, "X-Iogrid-Dispatch-Token", build.value["BUILD_GATEWAY_DISPATCH_TOKEN"]))
 	build.counted(t, "workloads-svc ok")
+
+	// The person asks on the website for the links that install this app.
+	ask(bff, "GET", "/api/v1/customer/builds/"+id+"/install-links?workspace_id="+workspace, "", from(workload.Web, workload.GatewayBFF, user, person.ID))
+	build.counted(t, "workloads-svc ok", "gateway-bff ok")
 	for _, r := range others {
 		r.stop(t)
 	}
@@ -146,7 +157,7 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 	same := func(header map[string]string) {
 		t.Helper()
 		header[user] = person.ID
-		if got := ask(bff, "GET", list, "", header); got != want {
+		if got := ask(bff, "GET", mine, "", header); got != want {
 			t.Errorf("another answer: %s, want %s", got, want)
 		}
 	}

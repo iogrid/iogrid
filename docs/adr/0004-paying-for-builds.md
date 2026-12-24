@@ -164,6 +164,7 @@ changes them every week makes wrong; a service that hands them out, which all ot
 | grant, refund, freeze, top-up, balance, making and revoking keys at `billing-svc` | `gateway-bff` |
 | a user id in a header, at `gateway-bff` and at `identity-svc`, which knows who is owner or admin | the website, never with the role `ADMIN`; the admin site; at `identity-svc` also `gateway-bff` |
 | status, job and files of a build at `build-gateway` (today a static token) | `workloads-svc` |
+| making, listing and taking back the links that install an app ([ADR 0005](./0005-install-links.md)), at `build-gateway` | `gateway-bff` |
 | the older calls of `billing-svc`, which move no credit | network policy: `gateway-bff`, `build-gateway`, `proxy-gateway`, `vpn-svc`; the metrics port from the cluster |
 
 - The pod of `billing-svc` holds no key that can pay. The workspace always comes from the checked key or login. Before real
