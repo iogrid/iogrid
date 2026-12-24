@@ -161,8 +161,9 @@ does that for every LoadBalancer Service by default, so there is none here, and
 STUN (`vpn-svc-stun`, UDP 3478) and WireGuard (`vpn-gateway-wireguard`, UDP
 51820) are ClusterIP Services and **not reachable from outside the cluster**.
 Nothing needs them to be: `stun.iogrid.org` and `vpn.iogrid.org` have no DNS
-record, daemons and `iogrid vpn doctor` fall back to public STUN servers, and
-phones connect directly to provider hosts.
+record, daemons learn their home's address from `GET /api/v1/providers/address`,
+`iogrid vpn doctor` falls back to public STUN servers, and phones connect
+directly to provider hosts.
 The one thing that does not work without them is a config from
 `/api/v1/vpn/config-for-platform`: it names `vpn.iogrid.org:51820`.
 
@@ -174,8 +175,7 @@ To add them later without a node port:
   of 1. Every roll then interrupts the service.
 - Pod Security `restricted` and `baseline` reject every hostPort. Move the
   workload to a namespace of its own; do not lower the level of `iogrid`.
-- Create the DNS record last, once the port answers from outside. The fallback
-  of the daemon only starts when the name does not resolve.
+- Create the DNS record last, once the port answers from outside.
 
 ### Moving the live cluster over
 

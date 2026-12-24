@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +163,95 @@ func TestDispatch_ServerPushesAssignmentToConnectedDaemon(t *testing.T) {
 			"server did NOT deliver a cross-goroutine push (this would mean #705 is " +
 			"an app-layer bug, not the edge)")
 	}
+}
+
+// The daemon asks for its home's address again when two pings are missing.
+func TestDispatch_PingsAnIdleDaemonEveryFiveSeconds(t *testing.T) {
+	st := store.NewInMemory()
+	dh := NewDispatchHandler(st, dispatcher.New(st, nil), nil)
+	mux := http.NewServeMux()
+	mux.Handle(workloadsv1connect.NewWorkloadDispatchServiceHandler(dh))
+	srv := httptest.NewServer(h2c.NewHandler(mux, &http2.Server{}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stream := workloadsv1connect.NewWorkloadDispatchServiceClient(h2cClient(), srv.URL).Dispatch(ctx)
+	if err := stream.Send(&workloadsv1.DispatchFrame{
+		Frame: &workloadsv1.DispatchFrame_DaemonHello{DaemonHello: &workloadsv1.DaemonHello{
+			ProviderId: &commonv1.UUID{Value: "c0138910-9f41-4a05-972f-c6915760e0f0"},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	frames := make(chan *workloadsv1.DispatchFrame)
+	go func() {
+		for {
+			f, err := stream.Receive()
+			if err != nil {
+				return
+			}
+			select {
+			case frames <- f:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	next := func(within time.Duration) *workloadsv1.DispatchFrame {
+		select {
+		case f := <-frames:
+			return f
+		case <-time.After(within):
+			t.Fatalf("no frame within %v", within)
+			return nil
+		}
+	}
+	if f := next(5 * time.Second); f.GetCoordinatorHello() == nil {
+		t.Fatalf("got %v; want the hello", f)
+	}
+	if f := next(5500 * time.Millisecond); f.GetPing() == nil {
+		t.Fatalf("got %v; want a ping", f)
+	}
+}
+
+// A home is offered for the proxy only while its daemon says so.
+func TestDispatch_AnotherHelloChangesTheOffer(t *testing.T) {
+	d := dispatcher.New(store.NewInMemory(), nil)
+	mux := http.NewServeMux()
+	mux.Handle(workloadsv1connect.NewWorkloadDispatchServiceHandler(NewDispatchHandler(d.Store, d, nil)))
+	srv := httptest.NewServer(h2c.NewHandler(mux, &http2.Server{}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	stream := workloadsv1connect.NewWorkloadDispatchServiceClient(h2cClient(), srv.URL).Dispatch(ctx)
+	hello := func(types ...commonv1.WorkloadType) {
+		t.Helper()
+		if err := stream.Send(&workloadsv1.DispatchFrame{Frame: &workloadsv1.DispatchFrame_DaemonHello{
+			DaemonHello: &workloadsv1.DaemonHello{
+				ProviderId:    &commonv1.UUID{Value: "c0138910-9f41-4a05-972f-c6915760e0f0"},
+				EligibleTypes: types,
+			},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	offered := func(want bool) {
+		t.Helper()
+		for ctx.Err() == nil {
+			snaps := d.SnapshotAll()
+			if len(snaps) == 1 && slices.Contains(snaps[0].SupportedTypes, store.TypeBandwidth) == want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("bandwidth on offer: want %v, have %+v", want, d.SnapshotAll())
+	}
+	hello()
+	offered(false)
+	hello(commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH)
+	offered(true)
+	hello()
+	offered(false)
 }
 
 // The log names the address our proxy saw, not one the client invents.

@@ -162,19 +162,14 @@ pub struct VpnConfig {
     /// `0.0.0.0:51820` (the IANA-registered WG port).
     #[serde(default = "default_vpn_listen_addr")]
     pub vpn_listen_addr: String,
-    /// STUN server endpoint for srflx candidate discovery (#538 LB
-    /// front). Defaults to `stun.iogrid.org:3478`.
-    #[serde(default = "default_stun_server")]
-    pub stun_server: String,
     /// Region slug we advertise on register + health POSTs. Empty
     /// string defaults to `us-east-1` at register time.
     #[serde(default)]
     pub region: String,
-    /// #557: manually-configured public IP to publish as an extra host
-    /// ICE candidate. Use when the daemon sits behind a UDP load
-    /// balancer / static port-forward whose external address can't
-    /// be derived from local interface enumeration AND the STUN
-    /// srflx path is unavailable. Empty = disabled.
+    /// #557: the public IP to publish for the VPN instead of the address our
+    /// server sees this home under. For a daemon behind a UDP load balancer
+    /// or a port-forward with another address. Customers cannot reach it
+    /// through this home. Empty = disabled.
     #[serde(default)]
     pub public_ip: String,
     /// #529 path c: Linux WAN interface the TunForwardSink installs
@@ -199,16 +194,12 @@ const RETIRED_COORDINATOR_URL: &str = "https://coordinator.iogrid.org:443";
 fn default_vpn_listen_addr() -> String {
     "0.0.0.0:51820".to_string()
 }
-fn default_stun_server() -> String {
-    "stun.iogrid.org:3478".to_string()
-}
 
 impl Default for VpnConfig {
     fn default() -> Self {
         Self {
             vpn_svc_url: String::new(),
             vpn_listen_addr: default_vpn_listen_addr(),
-            stun_server: default_stun_server(),
             region: String::new(),
             public_ip: String::new(),
             wan_iface: String::new(),
@@ -753,6 +744,25 @@ impl Supervisor {
             Ok(())
         });
 
+        // The one guard every path of customer traffic asks: the proxy
+        // tunnels and the VPN exit. Customers only come once this daemon is
+        // paired, so only then does it have to know its outside address.
+        let public_ip = self.config.vpn.public_ip.trim().parse().ok();
+        let guard = Arc::new(iogrid_routing::EgressGuard::new(
+            &self.config.coordinator_url,
+            public_ip,
+        ));
+        if !self.config.provider_id.trim().is_empty() {
+            let guard = guard.clone();
+            tasks.spawn(async move {
+                guard.keep_current().await;
+                Ok(())
+            });
+        }
+        let runs = eligible_workload_types(self.builds_ios);
+        let (offer, offered_types) = tokio::sync::watch::channel(types_on_offer(&runs, false));
+        tasks.spawn(keep_offer_current(runs, guard.known(), offer));
+
         // Workload dispatch router — wires either:
         //   * the real bidi gRPC stream (`iogrid_transport::spawn_live_dispatch`)
         //     when the daemon has a paired identity bundle on disk + a non-
@@ -765,7 +775,7 @@ impl Supervisor {
         // DispatchChannel shape is identical. The loopback `_coord_side` is
         // dropped intentionally so test code that needs to drive the other
         // end calls `dispatch_loopback()` directly.
-        let mut daemon_side = match live_transport_config(&self.config) {
+        let daemon_side = match live_transport_config(&self.config) {
             Some(mut connect_cfg) => {
                 // #253: pre-resolve the coordinator's IP HERE — on the
                 // supervisor task, BEFORE any reconnect loop spawns. The
@@ -826,13 +836,14 @@ impl Supervisor {
                     provider_id: self.config.provider_id.clone(),
                     // Phase 0: every paired daemon advertises BANDWIDTH so
                     // the proxy-gateway SOCKS5 path can route customer
-                    // traffic. IOS_BUILD is added when this Mac has a runner
-                    // its owner allows. workloads-svc's scheduler hard-
+                    // traffic, as long as it knows its home's address (see
+                    // `types_on_offer`). IOS_BUILD is added when this Mac has a
+                    // runner its owner allows. workloads-svc's scheduler hard-
                     // filters `ios_build` to providers that both advertise the
                     // type AND report Platform=macos, so non-Macs that somehow
                     // advertised it would still be rejected. (DOCKER/GPU get
                     // added by their respective runner wires.)
-                    supported_types: eligible_workload_types(self.builds_ios),
+                    supported_types: offered_types,
                     max_concurrent: 4,
                     // #737: advertise the host macOS major version so the
                     // scheduler can reject iOS-build jobs whose required
@@ -931,7 +942,6 @@ impl Supervisor {
             daemon_side.tx.clone(),
             self.scheduler.clone(),
         ));
-        let router_for_dispatch = router.clone();
         // TunnelManager: routes TunnelOpen/Data/Close from coordinator
         // to per-attempt TCP pumps; needed for BANDWIDTH workload bytes
         // to flow end-to-end. Without it, the workloads-svc forwarder
@@ -942,45 +952,14 @@ impl Supervisor {
             daemon_side.tx.clone(),
             4, // matches DaemonHello.max_concurrent advertised above
             self.filter.clone(),
+            guard.clone(),
         ));
-        let tunnel_for_dispatch = tunnel_manager.clone();
-        // Registry clone for TunnelOpen → workload_id attribution (#490).
-        let registry_for_tunnel = router.registry();
-        tasks.spawn(async move {
-            while let Some(frame) = daemon_side.rx.recv().await {
-                match frame {
-                    DispatchFrame::TunnelOpen {
-                        attempt_id,
-                        target_host_port,
-                    } => {
-                        // Look up the workload_id for this attempt so the pump
-                        // can emit bytes_in/bytes_out in its Update on close.
-                        // Falls back to empty string if the assignment is gone
-                        // (race with Cancel/Drain — billing-svc matches on
-                        // attempt_id anyway).
-                        let workload_id = registry_for_tunnel
-                            .workload_id_for_attempt(&attempt_id)
-                            .unwrap_or_default();
-                        tunnel_for_dispatch
-                            .open(workload_id, attempt_id, target_host_port)
-                            .await;
-                    }
-                    DispatchFrame::TunnelData {
-                        attempt_id,
-                        payload,
-                    } => {
-                        tunnel_for_dispatch.data(&attempt_id, payload).await;
-                    }
-                    DispatchFrame::TunnelClose { attempt_id, error } => {
-                        tunnel_for_dispatch.close(&attempt_id, error).await;
-                    }
-                    other => {
-                        router_for_dispatch.handle(other).await;
-                    }
-                }
-            }
-            Ok(())
-        });
+        tasks.spawn(route_frames(
+            daemon_side.rx,
+            router.clone(),
+            tunnel_manager,
+            guard.clone(),
+        ));
 
         // Auto-update polling worker. Only spawned when the operator
         // opted in via config.toml. The default (disabled=true) makes
@@ -1039,7 +1018,7 @@ impl Supervisor {
         // operator passed --vpn-svc (or set [vpn] vpn_svc_url in
         // config.toml). Disabled by default so pure-SOCKS5 deployments
         // are unaffected.
-        let vpn_handles = vpn_wiring::spawn_vpn_modules(&self.config).await;
+        let vpn_handles = vpn_wiring::spawn_vpn_modules(&self.config, guard).await;
 
         // in-flight workloads — the JoinSet drains on drop and tasks
         // see the cancellation token.
@@ -1053,13 +1032,7 @@ impl Supervisor {
         // Signal the VPN modules to exit; the BoringTun pump and all
         // 3 reporter loops watch this `watch::Sender<bool>`.
         if let Some(handles) = vpn_handles {
-            let _ = handles.shutdown_tx.send(true);
-            // `Tunnel::stop` is the trait method — bring it into scope
-            // for the call so the BoringTun shutdown sequence runs.
-            use iogrid_routing::Tunnel;
-            if let Err(e) = handles.boringtun.stop().await {
-                tracing::warn!(error = %e, "boringtun stop returned err during shutdown");
-            }
+            handles.stop().await;
             // We don't await `handles.task_handles` — each task has a
             // bounded shutdown path (offline POST budget = 3 s on the
             // health loop, instant on the others); the JoinSet drain
@@ -1166,6 +1139,82 @@ pub(crate) fn coordinator_http(cfg: &DaemonConfig) -> reqwest::Client {
         }
     }
     client.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// The workload types on offer: all this machine `runs`, but the proxy only
+/// while the address of its home is known. Until then the egress guard refuses
+/// every customer.
+fn types_on_offer(runs: &[String], home_known: bool) -> Vec<String> {
+    let mut types = runs.to_vec();
+    types.retain(|t| home_known || t != "BANDWIDTH");
+    types
+}
+
+/// Keep `offer` in step with what is known about `home`.
+async fn keep_offer_current(
+    runs: Vec<String>,
+    mut home: tokio::sync::watch::Receiver<Option<std::net::Ipv4Addr>>,
+    offer: tokio::sync::watch::Sender<Vec<String>>,
+) -> anyhow::Result<()> {
+    loop {
+        let types = types_on_offer(&runs, home.borrow_and_update().is_some());
+        offer.send_if_modified(|now| {
+            let changed = *now != types;
+            *now = types;
+            changed
+        });
+        if home.changed().await.is_err() {
+            return Ok(());
+        }
+    }
+}
+
+/// Hand every frame of the coordinator to the one it is for.
+async fn route_frames(
+    mut frames: tokio::sync::mpsc::Receiver<DispatchFrame>,
+    router: Arc<WorkloadRouter>,
+    tunnels: Arc<tunnel::TunnelManager>,
+    guard: Arc<iogrid_routing::EgressGuard>,
+) -> anyhow::Result<()> {
+    // Registry for TunnelOpen → workload_id attribution (#490).
+    let registry = router.registry();
+    while let Some(frame) = frames.recv().await {
+        guard.heard();
+        match frame {
+            DispatchFrame::TunnelOpen {
+                attempt_id,
+                target_host_port,
+            } => {
+                // Look up the workload_id for this attempt so the pump
+                // can emit bytes_in/bytes_out in its Update on close.
+                // Falls back to empty string if the assignment is gone
+                // (race with Cancel/Drain — billing-svc matches on
+                // attempt_id anyway).
+                let workload_id = registry
+                    .workload_id_for_attempt(&attempt_id)
+                    .unwrap_or_default();
+                tunnels
+                    .open(workload_id, attempt_id, target_host_port)
+                    .await;
+            }
+            DispatchFrame::TunnelData {
+                attempt_id,
+                payload,
+            } => {
+                tunnels.data(&attempt_id, payload).await;
+            }
+            DispatchFrame::TunnelClose { attempt_id, error } => {
+                tunnels.close(&attempt_id, error).await;
+            }
+            DispatchFrame::CoordinatorHello { .. } => {
+                // A new stream: the line may have reconnected, with another
+                // address.
+                guard.ask_again();
+            }
+            other => router.handle(other).await,
+        }
+    }
+    Ok(())
 }
 
 /// Park until any of the recognised shutdown triggers fires:
@@ -1463,8 +1512,132 @@ mod tests {
         assert!(!cfg.keep_awake);
     }
 
+    #[tokio::test]
+    async fn the_proxy_is_on_offer_only_while_the_homes_address_is_known() {
+        let (home, known) = tokio::sync::watch::channel(None);
+        let runs = eligible_workload_types(true);
+        let (offer, mut offered) = tokio::sync::watch::channel(runs.clone());
+        let task = tokio::spawn(keep_offer_current(runs.clone(), known, offer));
+        let proxy = |types: &Vec<String>| types.iter().any(|t| t == "BANDWIDTH");
+        let wait = Duration::from_secs(5);
+        for address in [None, Some([93, 184, 215, 14]), None] {
+            home.send_replace(address.map(std::net::Ipv4Addr::from));
+            let told = offered.wait_for(|types| proxy(types) == address.is_some());
+            let told = tokio::time::timeout(wait, told).await;
+            let told = told.expect("told").unwrap().clone();
+            // Whatever else this machine can run stays on offer.
+            let rest = if address.is_some() { &runs } else { &runs[1..] };
+            assert_eq!(told, rest);
+        }
+        // Another address is no other offer.
+        home.send_replace(Some([93, 184, 215, 14].into()));
+        offered.wait_for(proxy).await.unwrap();
+        home.send_replace(Some([80, 5, 6, 7].into()));
+        drop(home);
+        task.await.unwrap().unwrap();
+        assert!(!offered.has_changed().unwrap_or(false));
+    }
+
+    /// Plays the coordinator's question for the home's address.
+    async fn address_service() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut request = [0u8; 1024];
+                let n = sock.read(&mut request).await.unwrap_or(0);
+                if request[..n].starts_with(b"GET /api/v1/providers/address ") {
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+                let body = r#"{"address":"93.184.215.14"}"#;
+                let len = body.len();
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {len}\r\n\r\n{body}"
+                );
+                let _ = sock.write_all(answer.as_bytes()).await;
+            }
+        });
+        (url, asked)
+    }
+
+    async fn asked_at_least(asked: &std::sync::atomic::AtomicUsize, times: usize) {
+        let met = async {
+            while asked.load(std::sync::atomic::Ordering::SeqCst) < times {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), met)
+            .await
+            .expect("asked for the address");
+    }
+
+    #[tokio::test]
+    async fn a_paired_daemon_asks_for_its_address_from_the_start() {
+        for (provider_id, asks) in [("00000000-0000-0000-0000-000000000001", true), ("", false)] {
+            let (url, asked) = address_service().await;
+            let dir = tempfile::tempdir().unwrap();
+            let sup = Supervisor::new(DaemonConfig {
+                provider_id: provider_id.into(),
+                coordinator_url: url,
+                state_dir: dir.path().to_path_buf(),
+                ui_listen: "127.0.0.1:0".parse().unwrap(),
+                socks_listen: "127.0.0.1:0".parse().unwrap(),
+                ..DaemonConfig::default()
+            });
+            if asks {
+                tokio::select! {
+                    ended = sup.run() => panic!("the daemon ended: {ended:?}"),
+                    () = asked_at_least(&asked, 1) => {}
+                }
+            } else {
+                let _ = tokio::time::timeout(Duration::from_millis(300), sup.run()).await;
+                assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+            }
+        }
+    }
+
+    /// The line may have reconnected, with another address.
+    #[tokio::test]
+    async fn a_new_stream_to_the_coordinator_asks_for_the_address_again() {
+        let (url, asked) = address_service().await;
+        let guard = Arc::new(iogrid_routing::EgressGuard::new(&url, None));
+        let asking = guard.clone();
+        let keep = tokio::spawn(async move { asking.keep_current().await });
+        asked_at_least(&asked, 1).await;
+        guard.known().wait_for(Option::is_some).await.unwrap();
+
+        let (frames, rx) = tokio::sync::mpsc::channel(8);
+        let (out, _out_rx) = tokio::sync::mpsc::channel(8);
+        let sup = Supervisor::new(DaemonConfig::default());
+        let filter = sup.filter.clone();
+        let router = WorkloadRouter::new(sup.runners.clone(), out.clone(), sup.scheduler.clone());
+        let tunnels = tunnel::TunnelManager::new(out, 4, filter, guard.clone());
+        let route = route_frames(rx, Arc::new(router), Arc::new(tunnels), guard.clone());
+        let route = tokio::spawn(route);
+        assert!(!guard.hears());
+        let hello = DispatchFrame::CoordinatorHello {
+            provider_id: "p".into(),
+            accepted_at: "now".into(),
+        };
+        frames.send(hello).await.unwrap();
+        // Well before the next regular question.
+        asked_at_least(&asked, 2).await;
+        assert!(guard.hears());
+        keep.abort();
+        route.abort();
+    }
+
+    /// Held by every test that loads a configuration, because one of them sets
+    /// IOGRID_SCHEDULER_PROFILE for the whole process.
+    static PROFILE_ENV: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
     #[test]
     fn config_round_trips_through_toml() {
+        let _turn = PROFILE_ENV.lock();
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path();
         let cfg1 = DaemonConfig::load_or_init(p).unwrap();
@@ -1476,6 +1649,7 @@ mod tests {
 
     #[test]
     fn saved_retired_address_becomes_the_default() {
+        let _turn = PROFILE_ENV.lock();
         let default = iogrid_transport::DEFAULT_COORDINATOR_URL;
         let custom = "https://custom.example.com:443";
         let other_port = "https://coordinator.iogrid.org:8443";
@@ -1648,10 +1822,8 @@ mod tests {
 
     #[test]
     fn load_or_init_headless_env_persists_and_subsequent_boots_keep_it() {
-        // Combined headless + laptop flows in a single test so the env-var
-        // manipulation isn't racing other tests in the same process. Mirrors
-        // the precedent set by `live_transport_on_when_paired_and_bundle_present`.
-        // SAFETY: this is the only test in the module that touches
+        let _turn = PROFILE_ENV.lock();
+        // This is the only test in the module that touches
         // IOGRID_SCHEDULER_PROFILE; the env mutation is bounded by set/remove
         // pairs.
 

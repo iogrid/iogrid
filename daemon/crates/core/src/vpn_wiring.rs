@@ -1,13 +1,12 @@
 //! Supervisor → iogrid-routing VPN modules wiring — VPN-542 (#542).
 //!
-//! Bridges the per-process [`DaemonConfig::vpn`] settings into the four
+//! Bridges the per-process [`DaemonConfig::vpn`] settings into the
 //! tokio tasks the routing crate exposes:
 //!
-//!   * `iogrid_routing::health::register_provider` — one-shot register
-//!     POST so vpn-svc's failover store has a row for this provider.
-//!   * `iogrid_routing::health::spawn_reporter` — 15 s heartbeat loop.
-//!   * `iogrid_routing::ice::spawn_reporter` — 30 s ICE candidate
-//!     enumeration + POST to `/v1/vpn/providers/{id}/candidates`.
+//!   * `iogrid_routing::health::spawn_reporter` — registers this provider
+//!     with vpn-svc while its exit is open, 15 s heartbeat loop.
+//!   * `iogrid_routing::ice::spawn_reporter` — every 30 s the way to it, a
+//!     POST to `/v1/vpn/providers/{id}/candidates`.
 //!   * `iogrid_routing::peer_binder::spawn_binder` — 5 s poll of
 //!     `/v1/vpn/providers/{id}/assigned-sessions` + per-session
 //!     upsert + bind POST.
@@ -29,16 +28,15 @@ use std::sync::Arc;
 
 use base64::Engine;
 use iogrid_routing::{
-    health, ice, peer_binder, BoringTun, BoringTunConfig, HealthConfig, IceConfig, InnerPacketSink,
-    LoggingSink, Meter, PeerBinderConfig, Tunnel,
+    health, ice, peer_binder, BoringTun, BoringTunConfig, EgressGuard, HealthConfig, IceConfig,
+    InnerPacketSink, LoggingSink, Meter, PeerBinderConfig, Tunnel,
 };
 // TUN forward sink is Linux-only — the supervisor falls back to
 // LoggingSink on macOS / Windows dev boxes so the daemon still boots.
 // Feature is unconditionally on in core/Cargo.toml so the wiring
 // compiles everywhere; the actual /dev/net/tun setup is gated inside
 // the module by `#[cfg(target_os = "linux")]`. See #529 path c.
-#[cfg(target_os = "linux")]
-use iogrid_routing::TunForwardSink;
+use iogrid_routing::{TunForwardSink, CUSTOMER_PORTS};
 
 use crate::DaemonConfig;
 #[cfg(test)]
@@ -48,14 +46,6 @@ use crate::VpnConfig;
 /// empty. Matches the bootstrap region the failover store buckets the
 /// first paired Sovereign into.
 const DEFAULT_REGION: &str = "us-east-1";
-
-/// Public STUN servers to fall back to when the configured STUN (default
-/// `stun.iogrid.org`, which is currently unprovisioned — #694) does not
-/// resolve. Without a reachable STUN the daemon self-disables VPN and
-/// never becomes provider supply; falling back lets a provider still
-/// discover its srflx (public) candidate and come online. These anycast
-/// servers only echo the public IP/port — no traffic flows through them.
-const STUN_FALLBACKS: &[&str] = &["stun.l.google.com:19302", "stun.cloudflare.com:3478"];
 
 /// Path to the persisted WG private key under the daemon state dir.
 pub fn wg_key_path(state_dir: &Path) -> std::path::PathBuf {
@@ -189,7 +179,7 @@ fn static_secret_bytes(secret: &boringtun::x25519::StaticSecret) -> [u8; 32] {
 
 /// Handle the supervisor holds onto so the VPN modules survive until
 /// the supervisor exits. Dropping it triggers shutdown via the watch
-/// channel.
+/// channel, and closes the exit however the supervisor ends.
 pub struct VpnHandles {
     /// Shared shutdown signal. Dropping the sender (or sending true)
     /// stops all 4 tasks + the BoringTun pump.
@@ -198,10 +188,29 @@ pub struct VpnHandles {
     /// alive (the pump task holds a clone of the socket Arc; dropping
     /// BoringTun is what triggers its end).
     pub boringtun: Arc<BoringTun>,
+    /// Where the tunnel's packets go: the way out to the network, if this host
+    /// has one.
+    pub exit: Arc<dyn InnerPacketSink>,
     /// Join handles for the reporter tasks + the binder. We don't
     /// poll them — they're best-effort and own their own retry loops.
     /// Empty when this host can't forward VPN traffic (#817).
     pub task_handles: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl VpnHandles {
+    /// Take the provider off offer, then end the tunnel, then close the exit.
+    pub async fn stop(self) {
+        let _ = self.shutdown_tx.send(true);
+        if let Err(error) = self.boringtun.stop().await {
+            tracing::warn!(%error, "stopping the VPN server failed");
+        }
+    }
+}
+
+impl Drop for VpnHandles {
+    fn drop(&mut self) {
+        self.exit.close();
+    }
 }
 
 /// Spawn all VPN modules if the daemon is configured for VPN.
@@ -211,7 +220,13 @@ pub struct VpnHandles {
 /// On error: logs the cause and returns `None` rather than refusing
 /// to boot the daemon — the SOCKS5 / scheduler stack should keep
 /// running even if vpn-svc is unreachable or the WG socket can't bind.
-pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
+///
+/// `guard` decides for every customer packet whether it may leave, and knows
+/// the address of this home.
+pub async fn spawn_vpn_modules(
+    config: &DaemonConfig,
+    guard: Arc<EgressGuard>,
+) -> Option<VpnHandles> {
     let vpn = &config.vpn;
     if vpn.vpn_svc_url.trim().is_empty() {
         tracing::debug!("VPN modules disabled (vpn_svc_url empty)");
@@ -231,32 +246,16 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
             return None;
         }
     };
-    let stun_server: std::net::SocketAddr = match resolve_first(&vpn.stun_server).await {
-        Some(a) => a,
-        None => {
-            // The configured STUN (default stun.iogrid.org) may be
-            // unprovisioned/down (#694). Rather than self-disable VPN —
-            // which leaves the provider invisible to vpn-svc — fall back
-            // to public STUN so the daemon can still discover its srflx
-            // candidate and come online as real supply.
-            tracing::warn!(stun = %vpn.stun_server, "configured STUN unresolvable; trying public fallbacks (#694)");
-            let mut fallback_addr = None;
-            for &fb in STUN_FALLBACKS {
-                if let Some(a) = resolve_first(fb).await {
-                    tracing::warn!(fallback = fb, "using public STUN fallback");
-                    fallback_addr = Some(a);
-                    break;
-                }
-            }
-            match fallback_addr {
-                Some(a) => a,
-                None => {
-                    tracing::error!(stun = %vpn.stun_server, "configured STUN and all public fallbacks unresolvable; VPN disabled");
-                    return None;
-                }
-            }
-        }
-    };
+    if CUSTOMER_PORTS.contains(&vpn_listen_addr.port()) {
+        // The firewall refuses what comes in there, and the kernel would give
+        // the port to a customer's connection.
+        tracing::error!(
+            addr = %vpn_listen_addr,
+            "--vpn-listen-addr needs a port below {}; VPN disabled",
+            CUSTOMER_PORTS.start()
+        );
+        return None;
+    }
     let region = if vpn.region.trim().is_empty() {
         DEFAULT_REGION.to_string()
     } else {
@@ -274,8 +273,8 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
 
     // ---- Inner-packet sink ----
     // On Linux, prefer the TUN-forward sink: it opens /dev/net/tun,
-    // configures the inner-tunnel IP, installs an iptables MASQUERADE
-    // rule on the WAN interface, and ships decapsulated customer
+    // configures the inner-tunnel IP, installs its firewall rules
+    // for the WAN interface, and ships decapsulated customer
     // packets to the kernel for real NAT'd egress (the data plane
     // that closes #529 path c and lets the customer `curl ifconfig.me`
     // see the provider's residential IP). If setup fails (no
@@ -287,7 +286,7 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
     // dyn-trait Arc passed to BoringTun, so we can call the
     // attach_encapsulator method after start(). Both point at the
     // same allocation — `tun_concrete.clone()` is just a refcount bump.
-    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut tun_concrete: Option<Arc<TunForwardSink>> = None;
     let sink: Arc<dyn InnerPacketSink> = {
         #[cfg(target_os = "linux")]
@@ -302,7 +301,12 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
             } else {
                 vpn.tun_ifname.trim().to_string()
             };
-            match TunForwardSink::new(&ifname, iogrid_routing::PROVIDER_INNER_CIDR, &wan_iface) {
+            match TunForwardSink::new(
+                &ifname,
+                iogrid_routing::PROVIDER_INNER_CIDR,
+                &wan_iface,
+                guard,
+            ) {
                 Ok(tun) => {
                     tracing::info!(
                         ifname = %ifname,
@@ -325,6 +329,7 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
         }
         #[cfg(not(target_os = "linux"))]
         {
+            let _ = guard; // nothing leaves here
             tracing::info!("non-Linux build: VPN data plane uses LoggingSink (no kernel egress)");
             Arc::new(LoggingSink) as Arc<dyn InnerPacketSink>
         }
@@ -337,7 +342,7 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
             listen_addr: vpn_listen_addr,
         },
         meter.clone(),
-        sink,
+        sink.clone(),
     ));
     if let Err(e) = boringtun.start().await {
         tracing::error!(error = %e, "boringtun start failed; VPN disabled");
@@ -349,7 +354,6 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
     // needs the encapsulator to ship reply packets through the tunnel.
     // After start() binds the UDP socket, hand the sink an Arc so its
     // background read loop can call encapsulate_for_peer.
-    #[cfg(target_os = "linux")]
     if let Some(tun) = tun_concrete.as_ref() {
         match boringtun.outbound_encapsulator() {
             Some(enc) => {
@@ -369,13 +373,13 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
         "VPN data plane up; routing-real boringtun listening for WG packets"
     );
 
-    // ---- HTTP client shared across all 4 tasks ----
+    // ---- HTTP client shared across all tasks ----
     let http = crate::coordinator_http(config);
 
     // ---- Shared shutdown signal ----
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
-    // ---- Health one-shot register + periodic loop ----
+    // ---- Register + heartbeats ----
     let health_cfg = HealthConfig {
         provider_id: config.provider_id.clone(),
         region: region.clone(),
@@ -387,11 +391,8 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
         // handshake. boringtun is up by here so the key is known.
         wg_public_key: boringtun.provider_public_key(),
     };
-    #[cfg(target_os = "linux")]
-    let nat_sink_ready = tun_concrete.is_some();
-    #[cfg(not(target_os = "linux"))]
-    let nat_sink_ready = false;
-    if !can_carry_vpn_egress(std::env::consts::OS, nat_sink_ready) {
+    let carries = can_carry_vpn_egress(std::env::consts::OS, tun_concrete.is_some());
+    let Some(tun) = tun_concrete.filter(|_| carries) else {
         // This host can receive customer WG packets but not send them on, so
         // any customer routed here is black-holed (#694, #817). Advertise
         // nothing: no register or heartbeat (the only way into vpn-svc's
@@ -410,13 +411,13 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
         return Some(VpnHandles {
             shutdown_tx,
             boringtun,
+            exit: sink,
             task_handles: Vec::new(),
         });
-    }
-    if let Err(e) = health::register_provider(&health_cfg, &http).await {
-        tracing::warn!(error = %e, "VPN /register POST failed; health reporter will retry on next tick");
-    }
-    let health_handle = health::spawn_reporter(health_cfg, http.clone(), shutdown_rx.clone());
+    };
+    let offer = tun.offer();
+    let health_handle =
+        health::spawn_reporter(health_cfg, http.clone(), offer.clone(), shutdown_rx.clone());
 
     // ---- ICE candidate reporter ----
     let public_ip = if vpn.public_ip.trim().is_empty() {
@@ -439,12 +440,11 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
     };
     let ice_cfg = IceConfig {
         provider_id: config.provider_id.clone(),
-        stun_server,
         vpn_svc_base_url: vpn.vpn_svc_url.clone(),
         vpn_listen_addr,
         public_ip,
     };
-    let ice_handle = ice::spawn_reporter(ice_cfg, http.clone());
+    let ice_handle = ice::spawn_reporter(ice_cfg, http.clone(), offer);
 
     // ---- Peer binder (depends on the BoringTun handle above) ----
     let binder_cfg = PeerBinderConfig {
@@ -457,6 +457,7 @@ pub async fn spawn_vpn_modules(config: &DaemonConfig) -> Option<VpnHandles> {
     Some(VpnHandles {
         shutdown_tx,
         boringtun,
+        exit: sink,
         task_handles: vec![health_handle, ice_handle, binder_handle],
     })
 }
@@ -470,17 +471,6 @@ fn can_carry_vpn_egress(os: &str, nat_sink_ready: bool) -> bool {
     os == "linux" && nat_sink_ready
 }
 
-/// Tiny DNS-resolve helper — `<host>:<port>` → first `SocketAddr`.
-/// Uses tokio's blocking-resolve fallback (the lookup is one-shot at
-/// startup; we don't need the hickory hot-path here).
-async fn resolve_first(host_port: &str) -> Option<std::net::SocketAddr> {
-    use tokio::net::lookup_host;
-    lookup_host(host_port)
-        .await
-        .ok()
-        .and_then(|mut it| it.next())
-}
-
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 // `DaemonConfig` has ~14 fields; the spread-from-default + named-fields
@@ -489,6 +479,10 @@ async fn resolve_first(host_port: &str) -> Option<std::net::SocketAddr> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    fn guard() -> Arc<EgressGuard> {
+        Arc::new(EgressGuard::new("http://127.0.0.1:1", None))
+    }
 
     #[test]
     fn wg_key_persists_across_load_calls() {
@@ -574,7 +568,7 @@ mod tests {
         cfg.state_dir = dir.path().to_path_buf();
         cfg.provider_id = "provider-uuid".into();
         assert!(cfg.vpn.vpn_svc_url.is_empty());
-        let handles = spawn_vpn_modules(&cfg).await;
+        let handles = spawn_vpn_modules(&cfg, guard()).await;
         assert!(handles.is_none(), "no vpn_svc_url → no VPN spawn");
     }
 
@@ -587,14 +581,89 @@ mod tests {
         cfg.vpn = VpnConfig {
             vpn_svc_url: "https://api.iogrid.org".into(),
             vpn_listen_addr: "127.0.0.1:0".into(),
-            stun_server: "stun.iogrid.org:3478".into(),
             region: "us-east-1".into(),
             public_ip: String::new(),
             wan_iface: String::new(),
             tun_ifname: String::new(),
         };
-        let handles = spawn_vpn_modules(&cfg).await;
+        let handles = spawn_vpn_modules(&cfg, guard()).await;
         assert!(handles.is_none(), "empty provider_id → no VPN spawn");
+    }
+
+    #[tokio::test]
+    async fn the_tunnels_do_not_come_in_on_a_port_of_the_customers() {
+        let dir = tempdir().unwrap();
+        let mut cfg = DaemonConfig::default();
+        cfg.state_dir = dir.path().to_path_buf();
+        cfg.provider_id = "11111111-2222-3333-4444-555555555555".into();
+        cfg.vpn.vpn_svc_url = "http://127.0.0.1:9".into();
+        // Over the kernel's limit: no TUN device, also when run as root.
+        cfg.vpn.tun_ifname = "iogrid-name-too-long".into();
+        let port: u16 = cfg
+            .vpn
+            .vpn_listen_addr
+            .rsplit_once(':')
+            .unwrap()
+            .1
+            .parse()
+            .unwrap();
+        assert!(!CUSTOMER_PORTS.contains(&port), "the default");
+        for port in [61001, 65535] {
+            cfg.vpn.vpn_listen_addr = format!("127.0.0.1:{port}");
+            assert!(spawn_vpn_modules(&cfg, guard()).await.is_none(), "{port}");
+        }
+    }
+
+    /// Counts how often it is closed while the tunnel still runs, and after.
+    #[derive(Default)]
+    struct Exit {
+        tunnel: std::sync::OnceLock<Arc<BoringTun>>,
+        closed: std::sync::Mutex<[usize; 2]>,
+    }
+
+    #[async_trait::async_trait]
+    impl InnerPacketSink for Exit {
+        async fn deliver(
+            &self,
+            _: iogrid_routing::InnerPacket<'_>,
+            _: Option<&(dyn iogrid_routing::OutboundEncapsulator + 'static)>,
+        ) {
+        }
+
+        fn close(&self) {
+            let ended = self.tunnel.get().unwrap().outbound_encapsulator().is_none();
+            self.closed.lock().unwrap()[usize::from(ended)] += 1;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_exit_is_closed_after_the_tunnel_at_every_end() {
+        for stopped in [true, false] {
+            let exit = Arc::new(Exit::default());
+            let config = BoringTunConfig {
+                static_private: BoringTun::generate_private_key(),
+                listen_addr: "127.0.0.1:0".parse().unwrap(),
+            };
+            let boringtun = Arc::new(BoringTun::new(config, Arc::default(), exit.clone()));
+            boringtun.start().await.unwrap();
+            assert!(exit.tunnel.set(boringtun.clone()).is_ok());
+            let (shutdown_tx, shutdown) = tokio::sync::watch::channel(false);
+            let handles = VpnHandles {
+                shutdown_tx,
+                boringtun,
+                exit: exit.clone(),
+                task_handles: Vec::new(),
+            };
+            if stopped {
+                handles.stop().await;
+                assert!(*shutdown.borrow(), "the provider goes off offer");
+                assert_eq!(*exit.closed.lock().unwrap(), [0, 1]);
+            } else {
+                // The supervisor ends some other way.
+                drop(handles);
+                assert_eq!(*exit.closed.lock().unwrap(), [1, 0]);
+            }
+        }
     }
 
     #[test]
@@ -645,7 +714,6 @@ mod tests {
         cfg.vpn = VpnConfig {
             vpn_svc_url: base,
             vpn_listen_addr: "127.0.0.1:0".into(),
-            stun_server: "127.0.0.1:3478".into(),
             region: "us-east-1".into(),
             public_ip: String::new(),
             wan_iface: String::new(),
@@ -653,7 +721,9 @@ mod tests {
             // Linux too, even when the tests run as root.
             tun_ifname: "iogrid-name-too-long".into(),
         };
-        let handles = spawn_vpn_modules(&cfg).await.expect("daemon still boots");
+        let handles = spawn_vpn_modules(&cfg, guard())
+            .await
+            .expect("daemon still boots");
         assert!(handles.task_handles.is_empty(), "no reporter, no binder");
 
         // Every advertising task fires its first request immediately.

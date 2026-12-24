@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// stunServers are tried in order by "iogrid vpn doctor". They are the ones a
-// provider daemon uses: stun.iogrid.org, which may have no DNS record, then the
-// public servers it falls back to (STUN_FALLBACKS in
-// daemon/crates/core/src/vpn_wiring.rs).
+// stunServers are tried in order by "iogrid vpn doctor": stun.iogrid.org, which
+// may have no DNS record, then two public servers. Those see the address of the
+// customer who runs the command, which the privacy notice says
+// (web/src/app/privacy/page.tsx).
 var stunServers = []string{
 	"stun.iogrid.org:3478",
 	"stun.l.google.com:19302",

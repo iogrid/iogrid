@@ -14,7 +14,7 @@ daemon so providers can audit them via the local UI bridge.
 
 | Layer | Slug | Coverage | Decision |
 |------|------|----------|----------|
-| Outbound ports | `ports.default` | SMTP (25/465/587/2525), IRC (6667/6697), Tor (9001/9030), telnet (23) | BLOCK |
+| Outbound ports | `ports.default` | SMTP (25/465/587/2525), IRC (6667/6697), Tor (9001/9030), telnet (23), and the ports of protocols that home routers take part in (`RefusedPorts` in `coordinator/shared/publicnet`) | BLOCK |
 | Government domains | `domains.government` | `.gov`, `.mil` | BLOCK unconditionally |
 | Banking domains | `domains.banking` | Static list (chase, BofA, Wells, …) — Phase 2 moves to DB | BLOCK until KYC opt-in |
 | Adult domains | `domains.adult` | Static list (pornhub, onlyfans, …) | BLOCK unless provider opted-in (`category=ADULT_CONTENT`) |

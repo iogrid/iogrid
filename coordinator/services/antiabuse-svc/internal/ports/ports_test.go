@@ -4,7 +4,10 @@ import "testing"
 
 func TestDefaultPolicy_BlocksLegalListed(t *testing.T) {
 	p := NewDefaultPolicy()
-	for _, port := range []uint32{25, 465, 587, 2525, 6667, 6697, 9001, 9030, 23} {
+	for _, port := range []uint32{
+		25, 465, 587, 2525, 6667, 6697, 9001, 9030, 23,
+		21, 69, 111, 137, 161, 514, 554, 1701, 1719, 1720, 1723, 2000, 5060, 5061, 6566, 7070, 8554, 10080,
+	} {
 		d := p.Check(port)
 		if d.Allowed {
 			t.Errorf("port %d should be blocked by default", port)

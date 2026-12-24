@@ -21,6 +21,13 @@
 //     `provider.heartbeat_recovered` log entry + drops the row from
 //     the seen-set.
 //
+//   - When the active providers of [homeaddr.Shared] owners or more are seen
+//     under one address, emits `provider.shared_address` (slog WARN level),
+//     once until that is over. These homes are not told an address then
+//     (GET /api/v1/providers/address) and go off offer. The cause is a proxy
+//     in front of the edge that TRUSTED_PROXY_HOPS does not count, or a
+//     carrier's NAT; that one belongs into CARRIER_NAT_ADDRESSES.
+//
 // Why this is the right shape for the iogridd-side architectural fix:
 //   - It runs entirely on the coordinator side; ships independently
 //     of any daemon change. So a fix lands even when the broken
@@ -43,6 +50,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 )
 
@@ -67,12 +75,14 @@ type Config struct {
 	// last_seen_at DESC so the most-recently-stale rows come first).
 	// Multi-page pagination is a follow-up when fleet size grows.
 	PageSize int
+	// CarrierNAT are the addresses that many homes may stand under.
+	CarrierNAT homeaddr.Known
 }
 
 // defaults applied by Run when the caller leaves a field zero.
 const (
 	defaultScanInterval       = 60 * time.Second
-	defaultStalenessThreshold = 5 * time.Minute
+	defaultStalenessThreshold = homeaddr.HeardWithin
 	defaultPageSize           = 200
 )
 
@@ -105,6 +115,8 @@ type Alerter struct {
 	// needed for the Phase-0 fleet size.
 	seenMu sync.Mutex
 	seen   map[string]time.Time
+	// shared holds the addresses a shared_address was emitted for.
+	shared map[string]bool
 
 	// now is injected so unit tests can drive the loop without
 	// real-clock dependency. Defaults to time.Now in New.
@@ -118,11 +130,12 @@ type Alerter struct {
 func New(st store.Store, lg *slog.Logger, cfg Config) *Alerter {
 	cfg.applyDefaults()
 	return &Alerter{
-		store: st,
-		log:   lg,
-		cfg:   cfg,
-		seen:  make(map[string]time.Time),
-		now:   time.Now,
+		store:  st,
+		log:    lg,
+		cfg:    cfg,
+		seen:   make(map[string]time.Time),
+		shared: make(map[string]bool),
+		now:    time.Now,
 	}
 }
 
@@ -169,6 +182,7 @@ func (a *Alerter) scanOnce(ctx context.Context) {
 	threshold := a.cfg.StalenessThreshold
 	a.seenMu.Lock()
 	defer a.seenMu.Unlock()
+	owners := make(map[string]map[string]bool) // of the providers heard now, by address
 	for _, p := range providers {
 		// LastSeenAt zero = never heartbeated (fresh-paired, no /heartbeat
 		// yet). We don't alert on those — the daemon may be in the gap
@@ -191,6 +205,12 @@ func (a *Alerter) scanOnce(ctx context.Context) {
 			}
 			continue
 		}
+		if ip := p.NetworkInfo.PublicIP; ip != "" && !a.cfg.CarrierNAT.Contains(ip) {
+			if owners[ip] == nil {
+				owners[ip] = make(map[string]bool)
+			}
+			owners[ip][p.OwnerUserID] = true
+		}
 		// Row is fresh. If we'd previously alerted + last_seen_at has
 		// moved forward, emit recovery + clear the seen entry.
 		if alreadyAlerted && p.LastSeenAt.After(prev) {
@@ -200,6 +220,22 @@ func (a *Alerter) scanOnce(ctx context.Context) {
 				slog.String("display_name", p.DisplayName),
 				slog.Time("last_seen_at", p.LastSeenAt))
 			delete(a.seen, p.ID)
+		}
+	}
+	for ip := range a.shared {
+		if len(owners[ip]) < homeaddr.Shared {
+			delete(a.shared, ip)
+		}
+	}
+	for ip, by := range owners {
+		if len(by) >= homeaddr.Shared && !a.shared[ip] {
+			a.shared[ip] = true
+			a.log.Warn("provider.shared_address",
+				slog.String("address", ip),
+				slog.Int("owners", len(by)),
+				slog.String("effect", "these homes are not told an address and go off offer"),
+				slog.String("check", "a proxy in front of the edge that TRUSTED_PROXY_HOPS does not count; "+
+					"a carrier's NAT belongs into CARRIER_NAT_ADDRESSES"))
 		}
 	}
 }

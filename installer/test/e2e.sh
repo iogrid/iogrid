@@ -704,7 +704,10 @@ elif [ "$os" = linux ]; then
     done
     ip link show iogrid-tun0 >/dev/null || fail "no network device: $(sudo journalctl -u iogridd -n 40 --no-pager)"
     sudo ss -lunp | grep -q ':51820 .*iogridd' || fail "nothing listens on UDP 51820: $(sudo journalctl -u iogridd -n 40 --no-pager)"
-    sudo iptables -t nat -S | grep -q MASQUERADE || fail "no forwarding rule: $(sudo journalctl -u iogridd -n 40 --no-pager)"
+    sudo iptables -t nat -S IOGRID-VPN | grep -q 'MASQUERADE --to-ports 61001-65535' || fail "no forwarding rule: $(sudo journalctl -u iogridd -n 40 --no-pager)"
+    same "$(sudo iptables -t mangle -S | grep -c -- '-j IOGRID-VPN$')" 1 "calls of our rules in mangle"
+    same "$(sudo iptables -t filter -S | grep -c -- '-j IOGRID-VPN$')" 2 "calls of our rules in filter"
+    same "$(sudo iptables -t nat -S | grep -cE -- '-j IOGRID-VPN(-IN)?$')" 2 "calls of our rules in nat"
     same "$(cat /proc/sys/net/ipv4/ip_forward)" 1 "ip_forward"
 
     step "Update of the VPN exit without options"
@@ -721,6 +724,9 @@ if [ "$state" = /var/lib/iogrid ]; then
     systemctl is-active --quiet iogridd || fail "it removed a half"
     sudo "$program" uninstall
     if systemctl is-active --quiet iogridd; then fail "the service still runs"; fi
+    for table in mangle filter nat; do
+        if sudo iptables -t $table -S | grep IOGRID-VPN; then fail "firewall rules are still there"; fi
+    done
     [ ! -e "$HOME/.iogrid" ] || fail "the copy that the identity came from is still there"
 else
     "$program" uninstall

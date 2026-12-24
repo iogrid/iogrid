@@ -26,6 +26,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/ca"
 	pdb "github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/db"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/geoip"
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/transparency"
@@ -149,7 +150,12 @@ func main() {
 	// 60s scan cadence + 5min staleness threshold, both well above
 	// the iogridd 5s heartbeat cadence so transient network blips
 	// don't trip false alerts.
-	go alerter.New(st, logger, alerter.Config{}).Run(ctx)
+	carrierNAT, err := homeaddr.ParseKnown(os.Getenv("CARRIER_NAT_ADDRESSES"))
+	if err != nil {
+		logger.Error("CARRIER_NAT_ADDRESSES", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	go alerter.New(st, logger, alerter.Config{CarrierNAT: carrierNAT}).Run(ctx)
 
 	hr.MarkReady()
 
@@ -158,10 +164,11 @@ func main() {
 		Logger:      logger,
 		Health:      hr,
 		Mount: server.MountGuarded(server.Deps{
-			Store: st,
-			CA:    internalCA,
-			GeoIP: geoLookuper,
-			Log:   logger,
+			Store:      st,
+			CA:         internalCA,
+			GeoIP:      geoLookuper,
+			CarrierNAT: carrierNAT,
+			Log:        logger,
 		}, svcauth.FromEnv(logger)),
 		LongLivedStreams: true,
 	}); err != nil {

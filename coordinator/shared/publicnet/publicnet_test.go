@@ -140,3 +140,25 @@ func TestDialerRefusesWhatANameStandsFor(t *testing.T) {
 		t.Errorf("1.1.1.1: %v", err)
 	}
 }
+
+func TestPortsThatRoutersTakePartInAreRefused(t *testing.T) {
+	for _, network := range []string{"tcp4", "udp4", "tcp6"} {
+		host := "1.1.1.1"
+		if network == "tcp6" {
+			host = "2606:4700:4700::1111"
+		}
+		for _, port := range []string{
+			"21", "69", "111", "137", "161", "514", "554", "1701", "1719", "1720", "1723", "2000",
+			"5060", "5061", "6566", "6667", "7070", "8554", "10080",
+		} {
+			if err := Control(network, net.JoinHostPort(host, port), nil); !errors.Is(err, ErrRefusedPort) {
+				t.Errorf("%s port %s: %v, want ErrRefusedPort", network, port, err)
+			}
+		}
+		for _, port := range []string{"20", "22", "80", "443", "5062", "8080"} {
+			if err := Control(network, net.JoinHostPort(host, port), nil); err != nil {
+				t.Errorf("%s port %s: %v", network, port, err)
+			}
+		}
+	}
+}

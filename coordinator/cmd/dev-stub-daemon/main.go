@@ -63,6 +63,7 @@ import (
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
+	"github.com/iogrid/iogrid/coordinator/shared/publicnet"
 )
 
 // stubVersion identifies the stub in log lines.
@@ -480,19 +481,25 @@ type tunnel struct {
 type tunnels struct {
 	log       *slog.Logger
 	sendFrame func(f *workloadsv1.DispatchFrame) error
+	dialer    net.Dialer
 
 	mu sync.Mutex
 	m  map[string]*tunnel
 }
 
 func newTunnels(log *slog.Logger, send func(f *workloadsv1.DispatchFrame) error) *tunnels {
-	return &tunnels{log: log, sendFrame: send, m: make(map[string]*tunnel)}
+	return &tunnels{
+		log:       log,
+		sendFrame: send,
+		dialer:    net.Dialer{Timeout: tunnelDialTimeout, Control: publicnet.Control},
+		m:         make(map[string]*tunnel),
+	}
 }
 
-// open dials the target_host_port and starts the destination→coordinator
-// pump goroutine. On dial failure the coordinator is informed via a
-// TunnelClose carrying the error string so the proxy-gateway side
-// surfaces a clean failure instead of a half-open socket.
+// open dials the target_host_port, on the public internet only, and starts
+// the destination→coordinator pump goroutine. On dial failure the coordinator
+// is informed via a TunnelClose carrying the error string so the proxy-gateway
+// side surfaces a clean failure instead of a half-open socket.
 func (t *tunnels) open(ctx context.Context, attemptID, targetHostPort string) {
 	if attemptID == "" {
 		t.log.Warn("tunnel_open with empty attempt_id; ignoring")
@@ -504,10 +511,9 @@ func (t *tunnels) open(ctx context.Context, attemptID, targetHostPort string) {
 		_ = t.sendFrame(closeFrame(attemptID, "empty target_host_port"))
 		return
 	}
-	dialer := &net.Dialer{Timeout: tunnelDialTimeout}
 	dctx, cancel := context.WithTimeout(ctx, tunnelDialTimeout)
 	defer cancel()
-	c, err := dialer.DialContext(dctx, "tcp", targetHostPort)
+	c, err := t.dialer.DialContext(dctx, "tcp", targetHostPort)
 	if err != nil {
 		t.log.Warn("tunnel dial failed",
 			slog.String("attempt_id", attemptID),

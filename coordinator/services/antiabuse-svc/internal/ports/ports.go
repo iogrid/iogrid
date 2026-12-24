@@ -5,6 +5,7 @@
 //   - IRC (6667, 6697)                     — blocked (no DDoS coordination)
 //   - Tor exit relay (9001, 9030)          — blocked (don't be a Tor exit)
 //   - telnet (23)                          — blocked (no plaintext shells)
+//   - publicnet.RefusedPorts (FTP, SIP ...) — blocked (home routers take part)
 //   - common HTTP(S) (80, 443, 8080, 8443) — explicitly allowed
 //
 // Anything else falls through to ALLOW unless an explicit deny list
@@ -14,6 +15,8 @@ package ports
 import (
 	"strconv"
 	"strings"
+
+	"github.com/iogrid/iogrid/coordinator/shared/publicnet"
 )
 
 // Default port policy values matching docs/LEGAL.md.
@@ -59,6 +62,9 @@ func NewDefaultPolicy() *Policy {
 	p := &Policy{
 		denied:  make(map[uint32]string, len(defaultDenied)),
 		allowed: make(map[uint32]struct{}, len(defaultAllowed)),
+	}
+	for _, port := range publicnet.RefusedPorts {
+		p.denied[uint32(port)] = "home routers take part in the protocol of this port"
 	}
 	for k, v := range defaultDenied {
 		p.denied[k] = v

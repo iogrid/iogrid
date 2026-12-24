@@ -7,12 +7,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
+	"github.com/iogrid/iogrid/coordinator/shared/publicnet"
 )
 
 func TestParseEligibleTypes(t *testing.T) {
@@ -171,6 +173,8 @@ func TestTunnels_EndToEnd_RoundTrip(t *testing.T) {
 	tun := newTunnels(log, send)
 	defer tun.closeAll()
 
+	tun.dialer.Control = nil // the echo server is on this machine
+
 	const attemptID = "00000000-0000-0000-0000-000000000001"
 	tun.open(context.Background(), attemptID, ln.Addr().String())
 	tun.feed(attemptID, []byte("hello"))
@@ -236,6 +240,7 @@ func TestTunnels_DialFailureSendsClose(t *testing.T) {
 
 	tun := newTunnels(log, send)
 	defer tun.closeAll()
+	tun.dialer.Control = nil // let it dial this machine
 
 	// 127.0.0.1:1 — almost certainly unbound.
 	tun.open(context.Background(), "att-fail", "127.0.0.1:1")
@@ -281,5 +286,26 @@ func TestTunnels_EmptyTarget(t *testing.T) {
 	}
 	if frames[0].GetTunnelClose() == nil {
 		t.Fatalf("expected TunnelClose for empty target")
+	}
+}
+
+// TestTunnels_StayOnThePublicInternet verifies that a customer does not reach
+// the machine the stub runs on.
+func TestTunnels_StayOnThePublicInternet(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+
+	var closed string
+	tun := newTunnels(slog.New(slog.NewTextHandler(io.Discard, nil)), func(f *workloadsv1.DispatchFrame) error {
+		closed = f.GetTunnelClose().GetError()
+		return nil
+	})
+	defer tun.closeAll()
+	tun.open(context.Background(), "att-home", ln.Addr().String())
+	if !strings.Contains(closed, publicnet.ErrNotPublic.Error()) {
+		t.Errorf("close reason %q, want %q", closed, publicnet.ErrNotPublic)
 	}
 }

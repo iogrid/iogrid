@@ -1307,6 +1307,7 @@ dependencies = [
  "blake2",
  "boringtun",
  "bytes",
+ "hyper-util",
  "if-addrs",
  "iogrid-anti-abuse",
  "iogrid-scheduler",
@@ -1319,6 +1320,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "x25519-dalek",
 ]
 
@@ -1352,6 +1354,7 @@ dependencies = [
  "parking_lot",
  "prost",
  "prost-types",
+ "rand 0.8.6",
  "rustls",
  "rustls-pemfile",
  "serde",
