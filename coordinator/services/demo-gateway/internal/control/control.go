@@ -119,7 +119,7 @@ func (c *Client) Hold(ctx context.Context, id string, req Request) (*Answer, err
 	if err != nil {
 		return nil, fmt.Errorf("build-gateway: %w", err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	if err != nil {
 		return nil, fmt.Errorf("build-gateway: %w", err)

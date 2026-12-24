@@ -194,13 +194,7 @@ func (s *session) look(now time.Time) {
 	}
 }
 
-// end is the wish of one of the goroutines. The first reason counts.
-func (s *session) end(reason string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.endLocked(reason)
-}
-
+// endLocked is the wish of one of the goroutines, which has the lock. The first reason counts.
 func (s *session) endLocked(reason string) {
 	if s.reason == "" {
 		s.reason = reason
