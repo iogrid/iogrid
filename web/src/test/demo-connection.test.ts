@@ -185,9 +185,21 @@ describe("the screen", () => {
     expect(asked).toEqual([{ t: "quality", kbps: 1500 }, { t: "keyframe" }]);
   });
 
-  it("closes each frame that it does not draw", async () => {
+  // A decoder that does not get its frames back stops after a few of them.
+  it("closes each frame, once, drawn or not", async () => {
+    let draw = () => {};
+    vi.stubGlobal("requestAnimationFrame", (f: () => void) => {
+      draw = f;
+      return 1;
+    });
     screen.begin(h264);
     await settle();
+    const seen = { close: vi.fn() };
+    decoders[0]!.output(seen);
+    expect(seen.close).not.toHaveBeenCalled();
+    draw();
+    expect(seen.close).toHaveBeenCalledOnce();
+
     const frames = [0, 1, 2].map(() => ({ close: vi.fn() }));
     frames.slice(0, 2).forEach((f) => decoders[0]!.output(f));
     expect(frames[0]!.close).toHaveBeenCalledOnce();

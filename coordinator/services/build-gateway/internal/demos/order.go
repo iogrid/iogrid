@@ -180,7 +180,7 @@ func (s *Service) order(ctx context.Context, c claimed) error {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		return writeSource(w, s.kit, f, size)
 	}
 	sum := sha256.New()

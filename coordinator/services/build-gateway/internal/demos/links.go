@@ -216,7 +216,7 @@ func simulatorApp(f io.ReadSeeker, size int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	plist, err := io.ReadAll(io.LimitReader(r, 1<<20))
 	if err != nil {
 		return "", err
