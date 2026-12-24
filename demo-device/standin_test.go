@@ -23,7 +23,7 @@ import (
 const standInFolder = "STAND_IN_FOLDER"
 
 var standIns = map[string]func(args []string) error{
-	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "top": top, "screen": fakeScreen,
+	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "screen": fakeScreen,
 }
 
 func TestMain(m *testing.M) {
@@ -71,10 +71,6 @@ func xcrun(args []string) error {
 	switch args[1] {
 	case "list":
 		fmt.Println(phones)
-	case "bootstatus":
-		if os.Getenv("STAND_IN_COMPILER") != "" {
-			time.Sleep(time.Minute)
-		}
 	case "launch":
 		app := exec.Command("sleep", "60")
 		if err := app.Start(); err != nil {
@@ -100,11 +96,6 @@ func plutil(args []string) error {
 	fmt.Println(answers[args[1]])
 	file := args[len(args)-1]
 	return os.WriteFile(filepath.Join(filepath.Dir(file), "Shop"), []byte("no real program"), 0o600)
-}
-
-func top([]string) error {
-	fmt.Print("CPU usage: 80.0% user, 10.0% sys, 10.0% idle \n\nCPU usage: 3.33% user, 6.66% sys, 90.1% idle \n")
-	return nil
 }
 
 // fakeScreen sends pictures of a few bytes, and as the real one a key frame only when it is asked.

@@ -109,7 +109,7 @@ func newWorld(t *testing.T) *world {
 		}
 	})
 	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", source: "screen.swift",
-		work: t.TempDir(), report: filepath.Join(w.folder, "build", "compile.txt"), calm: time.Minute, again: 2 * time.Second})
+		work: t.TempDir(), report: filepath.Join(w.folder, "build", "compile.txt"), again: 2 * time.Second})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	go func() { w.ended <- w.demo.run(ctx) }()
@@ -250,7 +250,8 @@ func TestDemo(t *testing.T) {
 		t.Error("the phone does not say its name")
 	}
 	w.has("xcrun simctl runtime dyld_shared_cache update --all", "xcrun simctl bootstatus SEVENTEEN -b", "screen SEVENTEEN 1744 30 2500",
-		"xcrun simctl install SEVENTEEN", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "screen: show")
+		"screen: keyboard show", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "screen: show")
+	w.has("xcrun --sdk macosx swiftc", "xcrun simctl bootstatus SEVENTEEN -b", "xcrun simctl install SEVENTEEN", "xcrun simctl launch")
 
 	if _, err := os.Stat(services("SEVENTEEN")); err != nil {
 		t.Errorf("the phone's own services were not switched off: %v", err)
@@ -344,17 +345,16 @@ func TestScreenAlwaysEnds(t *testing.T) {
 	}
 }
 
-// A mistake in the screen program is known when the compiler has found it, not when the phone runs.
+// A mistake in the screen program is known before the phone starts.
 func TestCompilerFindsAMistake(t *testing.T) {
 	long := strings.Repeat("| a line of the program\n", 50)
 	said := "demo/screen.swift:3:1: warning: this is old\n" + long + "demo/screen.swift:330:74: error: the first mistake\n" + long +
 		"    `- error: the first mistake\ndemo/screen.swift:400:1: error: the second mistake\n" + long
 	t.Setenv("STAND_IN_COMPILER", said)
-	from := time.Now()
 	w := newWorld(t)
 	err := w.wait()
-	if took := time.Since(from); err == nil || took > 10*time.Second {
-		t.Fatalf("after %v: %v", took, err)
+	if err == nil || slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "bootstatus") }) {
+		t.Fatalf("the phone was started, or there is no error: %v", err)
 	}
 	if want := "demo/screen.swift:330:74: error: the first mistake (errors: 2)"; !strings.HasSuffix(err.Error(), want) {
 		t.Errorf("%v", err)

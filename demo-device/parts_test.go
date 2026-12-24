@@ -77,6 +77,34 @@ func TestOutboxDropsUpToTheNextKeyFrame(t *testing.T) {
 	}
 }
 
+// After a stand-still the next picture is a key frame, also when the page moves no more.
+func TestOutboxAfterAStandstill(t *testing.T) {
+	now := time.Unix(1000, 0)
+	asked := make(chan struct{}, 2)
+	o := newOutbox(func() {}, func() { asked <- struct{}{} })
+	o.now = func() time.Time { return now }
+	o.picture([]byte("p1"), false)
+	o.message([]byte("state"))
+	o.picture([]byte("p2"), false)
+	now = now.Add(tooOld + 1)
+	next := make(chan string)
+	go func() {
+		for range 2 {
+			p, _ := o.take(context.Background())
+			next <- text(p.data)
+		}
+	}()
+	if got := <-next; got != "state" {
+		t.Fatalf("the visitor sees the past: %s", got)
+	}
+	<-asked
+	o.picture([]byte("p3"), false)
+	o.picture([]byte("K4"), true)
+	if got := <-next; got != "K4" {
+		t.Fatalf("no key frame after a stand-still: %s", got)
+	}
+}
+
 func TestOutboxKeyFrameReplacesWhatWaits(t *testing.T) {
 	o := newOutbox(func() {}, func() {})
 	o.picture([]byte("K1"), true)
@@ -175,30 +203,29 @@ func TestStrokes(t *testing.T) {
 
 func TestQuieten(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "device", "disabled.plist")
+	const off = "\t<key>com.apple.mediaanalysisd</key>\n\t<true/>\n"
 	must(t, quieten(file))
 	first, err := os.ReadFile(file)
 	must(t, err)
-	if n := strings.Count(string(first), "<true/>"); n != len(notNeeded) || n < 90 || !strings.Contains(string(first), "\t<key>com.apple.mediaanalysisd</key>\n\t<true/>\n") {
-		t.Errorf("%d services", n)
+	if want := strings.Replace(noServices, "</dict>", off+"</dict>", 1); string(first) != want {
+		t.Errorf("a new file: %s", first)
 	}
-	must(t, quieten(file))
-	if again, _ := os.ReadFile(file); string(again) != string(first) {
-		t.Error("a second time changes the file")
-	}
-	// What the phone has written itself stays.
-	must(t, os.WriteFile(file, []byte(`<plist version="1.0"><dict><key>com.apple.newsd</key> <false/><key>com.example</key><true/></dict></plist>`), 0o600))
-	must(t, quieten(file))
-	raw, _ := os.ReadFile(file)
-	for _, want := range []string{"<key>com.apple.newsd</key>\n\t<false/>", "<key>com.example</key>\n\t<true/>", "<key>com.apple.tipsd</key>\n\t<true/>"} {
-		if !strings.Contains(string(raw), want) {
-			t.Errorf("%q is not there", want)
+	for before, after := range map[string]string{
+		// What the phone has written itself stays, also when it says something else.
+		string(first): string(first),
+		"<dict>\n\t<key>com.example</key>\n\t<true/>\n</dict>\n</plist>": "<dict>\n\t<key>com.example</key>\n\t<true/>\n" + off + "</dict>\n</plist>",
+		"<dict><key>com.apple.mediaanalysisd</key><false/></dict>":       "<dict><key>com.apple.mediaanalysisd</key><false/></dict>",
+		"<plist version=\"1.0\">\n<dict/>\n</plist>\n":                   "<plist version=\"1.0\">\n<dict>\n" + off + "</dict>\n</plist>\n",
+	} {
+		must(t, os.WriteFile(file, []byte(before), 0o600))
+		must(t, quieten(file))
+		if raw, _ := os.ReadFile(file); string(raw) != after {
+			t.Errorf("%q became %q", before, raw)
 		}
 	}
-	for _, other := range []string{"bplist00", `<plist version="1.0"><dict><key>a</key><string>b</string></dict></plist>`} {
-		must(t, os.WriteFile(file, []byte(other), 0o600))
-		if raw, _ := os.ReadFile(file); quieten(file) == nil || string(raw) != other {
-			t.Errorf("a file that is not understood was changed: %q", other)
-		}
+	must(t, os.WriteFile(file, []byte("bplist00"), 0o600))
+	if raw, _ := os.ReadFile(file); quieten(file) == nil || string(raw) != "bplist00" {
+		t.Error("a file that is not understood was changed")
 	}
 }
 

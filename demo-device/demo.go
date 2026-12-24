@@ -35,7 +35,6 @@ type settings struct {
 	source   string // of the screen program
 	work     string // an empty folder
 	report   string // the file for all that the compiler says
-	calm     time.Duration
 	// again is how long a lost connection is tried again.
 	again time.Duration
 }
@@ -102,10 +101,10 @@ func (d *demo) run(ctx context.Context) error {
 	return err
 }
 
-// show prepares the phone, and gives it to the visitor when it is quick.
+// show prepares the phone, and gives it to the visitor as soon as the app is open.
 func (d *demo) show(ctx context.Context) (err error) {
 	ctx, stop := context.WithCancelCause(ctx)
-	// Beside all that comes before it is needed. When it fails, nothing of that is of use any more.
+	// Beside what comes before the phone. When it fails, nothing of that is of use any more.
 	program := filepath.Join(d.work, "screen")
 	compiled := make(chan struct{})
 	go func() {
@@ -136,6 +135,11 @@ func (d *demo) show(ctx context.Context) (err error) {
 		d.log("no shared cache of the libraries: %v", err)
 	}
 	d.log("shared cache of the libraries: %.0f s", time.Since(from).Seconds())
+	// Alone the compiler needs 2 to 8 s. Beside a phone that starts it needed 49.
+	<-compiled
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 
 	from = time.Now()
 	if err := p.start(ctx); err != nil {
@@ -145,23 +149,20 @@ func (d *demo) show(ctx context.Context) (err error) {
 	d.device, d.phone = p.name, p
 	d.mu.Unlock()
 	d.log("%s has started: %.0f s", p.name, time.Since(from).Seconds())
-	<-compiled
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	s, ended, err := d.openScreen(ctx, program)
-	if err != nil {
-		return err
-	}
-	s.tell("keyboard show")
-	if err := p.newKeyboard(ctx); err != nil {
-		d.log("the keyboard of the phone: %v", err)
-	}
 
 	d.say(installing)
-	if err := p.install(ctx); err != nil {
+	from = time.Now()
+	installed := make(chan error, 1)
+	go func() { installed <- p.install(ctx) }()
+	s, ended, err := d.openScreen(ctx, program)
+	if err == nil {
+		s.tell("keyboard show") // before there is an app
+		d.log("the screen is open: %.1f s", time.Since(from).Seconds())
+	}
+	if err := errors.Join(err, <-installed); err != nil {
 		return err
 	}
+	d.log("the app is installed: %.1f s", time.Since(from).Seconds())
 	d.say(launching)
 	from = time.Now()
 	pid, err := p.launch(ctx)
@@ -169,12 +170,6 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return err
 	}
 	d.log("the app has started: %.1f s", time.Since(from).Seconds())
-	from = time.Now()
-	quiet, err := calm(ctx, d.calm)
-	if err != nil {
-		d.log("is the machine quiet? %v", err)
-	}
-	d.log("quiet: %v, after %.0f s", quiet, time.Since(from).Seconds())
 
 	d.mu.Lock()
 	d.pid = pid

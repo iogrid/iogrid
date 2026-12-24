@@ -141,17 +141,10 @@ func (p *phone) start(ctx context.Context) error {
 	p.udid, p.name = chosen.UDID, chosen.Name
 	if chosen.State == "Shutdown" {
 		if err := quieten(services(p.udid)); err != nil {
-			log.Printf("the phone keeps all of its own services: %v", err)
+			log.Printf("the phone looks through its photos: %v", err)
 		}
 	}
 	_, err = simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b")
-	return err
-}
-
-// newKeyboard starts the keyboard service of the phone again: only then it sees that the phone has no
-// keyboard at a cable any more, and shows the one of glass.
-func (p *phone) newKeyboard(ctx context.Context) error {
-	_, err := simctl(ctx, time.Minute, "spawn", p.udid, "launchctl", "kickstart", "-k", "system/com.apple.kbd")
 	return err
 }
 
@@ -284,33 +277,4 @@ func (p *phone) find(ctx context.Context) (pid int) {
 func (p *phone) paste(ctx context.Context, text string) error {
 	_, err := run(ctx, 20*time.Second, text, "xcrun", "simctl", "pbcopy", p.udid)
 	return err
-}
-
-var idle = regexp.MustCompile(`(?m)^CPU usage:.* ([0-9]+)[.0-9]*% idle`)
-
-// calm waits until the machine has nothing more to do. A phone that has just started is busy for one
-// or two minutes, and an app is slow and shows empty pages until then. Three looks in a row with 80 %
-// idle; it was 92 % when all was quiet, and 30 to 60 % before.
-func calm(ctx context.Context, most time.Duration) (bool, error) {
-	end := time.Now().Add(most)
-	for quiet := 0; quiet < 3; {
-		if time.Now().After(end) {
-			return false, nil
-		}
-		// The first of the two looks of top is since the start of the machine.
-		said, err := run(ctx, time.Minute, "", "top", "-l", "2", "-s", "2", "-n", "0")
-		if err != nil {
-			return false, err
-		}
-		looks := idle.FindAllStringSubmatch(said, -1)
-		if len(looks) == 0 {
-			return false, errors.New("top does not say how much is idle")
-		}
-		if part, _ := strconv.Atoi(looks[len(looks)-1][1]); part >= 80 {
-			quiet++
-		} else {
-			quiet = 0
-		}
-	}
-	return true, nil
 }

@@ -11,7 +11,7 @@ import (
 )
 
 // TestOnMac does on a real Mac what needs no screen program: the start of the phone, twice, the app
-// and its keychain, the rest, the clipboard. try.sh runs it when a visitor could not get the phone.
+// and its keychain, the clipboard. try.sh runs it when a visitor could not get the phone.
 func TestOnMac(t *testing.T) {
 	zip := os.Getenv("TRY_APP")
 	if zip == "" {
@@ -32,7 +32,6 @@ func TestOnMac(t *testing.T) {
 	step("shared cache", func() error { return makeCache(ctx) })
 	for _, start := range []string{"first", "second"} {
 		step(start+" start of the phone", func() error { return p.start(ctx) })
-		step("keyboard", func() error { return p.newKeyboard(ctx) })
 		if start == "first" {
 			step("install", func() error { return p.install(ctx) })
 		}
@@ -41,11 +40,6 @@ func TestOnMac(t *testing.T) {
 			if err == nil && (!alive(pid) || p.find(ctx) != pid) {
 				t.Errorf("the app does not run, or is not found: %d, %d", pid, p.find(ctx))
 			}
-			return err
-		})
-		step("rest", func() error {
-			quiet, err := calm(ctx, 4*time.Minute)
-			t.Logf("quiet: %v", quiet)
 			return err
 		})
 		step("shut down", func() error {
