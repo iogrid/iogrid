@@ -5,6 +5,7 @@ import Nodemailer from "next-auth/providers/nodemailer";
 import { authConfig } from "@/auth.config";
 import { db } from "@/db/client";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
+import { findByAddress } from "@/lib/find-by-address";
 import { addressIsProven } from "@/lib/google-oauth";
 import { mailServer } from "@/lib/mail-server";
 
@@ -23,12 +24,14 @@ import { mailServer } from "@/lib/mail-server";
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
   adapter: db
-    ? DrizzleAdapter(db, {
-        usersTable: users,
-        accountsTable: accounts,
-        sessionsTable: sessions,
-        verificationTokensTable: verificationTokens,
-      })
+    ? findByAddress(
+        DrizzleAdapter(db, {
+          usersTable: users,
+          accountsTable: accounts,
+          sessionsTable: sessions,
+          verificationTokensTable: verificationTokens,
+        }),
+      )
     : undefined,
   providers: [
     ...authConfig.providers,

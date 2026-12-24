@@ -29,17 +29,51 @@ export function googleSignInEnabled(
   return true;
 }
 
+interface SignIn {
+  account?: { provider: string } | null;
+  profile?: {
+    email?: string | null;
+    email_verified?: boolean | null;
+    name?: string | null;
+    picture?: string | null;
+  };
+}
+
 /**
- * Whether the address of a sign-in is proven. A link by e-mail proves it; for a
- * Google account Google has to say so, or somebody could take over the account
- * of the person whose address they typed in there.
+ * Whether this is one address that means the same to everybody who reads it:
+ * without white space, control characters, quotes or a second part.
  */
-export function addressIsProven({
+export function isPlainAddress(address: string): boolean {
+  return /^[^\s\p{C}@"(),:;<>[\]\\]+@[^\s\p{C}@"(),:;<>[\]\\]+$/u.test(address);
+}
+
+/**
+ * Whether the address of a sign-in is proven. A link by e-mail proves it;
+ * everybody else has to say so, or somebody could take over the account of the
+ * person whose address they typed in there.
+ */
+export function addressIsProven({ account, profile }: SignIn): boolean {
+  if (account?.provider === "nodemailer") return true;
+  return profile?.email_verified === true && isPlainAddress(profile.email ?? "");
+}
+
+/**
+ * Who has just signed in, with the proven address in small letters. The user in
+ * NextAuth's table has the name of whoever had the address first, so the name
+ * comes from there only after a link by e-mail, which brings none.
+ */
+export function provenPerson({
   account,
   profile,
-}: {
-  account?: { provider: string } | null;
-  profile?: { email_verified?: boolean | null };
-}): boolean {
-  return account?.provider !== "google" || profile?.email_verified === true;
+  user,
+}: SignIn & {
+  user: { email?: string | null; name?: string | null; image?: string | null };
+}) {
+  const { email, name, picture } =
+    account?.provider === "nodemailer" ? { ...user, picture: user.image } : { ...profile };
+  return {
+    email: (email ?? "").toLowerCase(),
+    name: name ?? null,
+    picture: picture ?? null,
+  };
 }
