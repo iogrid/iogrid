@@ -1051,7 +1051,7 @@ fn provider_token(cfg: &DaemonConfig) -> Option<String> {
                 error = %e,
                 provider_id = %cfg.provider_id,
                 "no provider credential, the coordinator will refuse this host; \
-                 pair it with `iogridd pair <token>`"
+                 get a command for it at https://iogrid.org/onboard"
             );
             None
         }

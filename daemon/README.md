@@ -54,10 +54,10 @@ cargo run -p iogrid-core --bin iogridd -- run
 | Command | What it does |
 |---|---|
 | `iogridd run` | runs in the foreground; launchd, systemd and the Windows service manager start this |
-| `iogridd pair <token>` | gets this machine its identity, with a token from <https://iogrid.org/onboard> |
+| `iogridd pair` | gets this machine its identity, with a token from <https://iogrid.org/onboard>. It asks for the token, or reads it from `IOGRID_PAIR_CODE` or the standard input: other people can read a command line. The same token again is the same machine. `--check` only asks whether the server would accept it. Exit code 5: the machine is in another account, `--change-account` moves it |
 | `iogridd status` | says whether it is up and paired. Exit code 0: both, 3: not running, 4: running but not paired |
 | `iogridd [options] configure` | keeps the options in `config.toml` |
-| `iogridd uninstall` | removes the service, the identity and the settings |
+| `iogridd uninstall` | removes the service, the identity and the settings, from the state folder that the service uses. A Linux system service: with `sudo` |
 
 The state folder is `~/.iogrid`, on Windows `%ProgramData%\iogrid`; `--state-dir` or
 `IOGRID_STATE_DIR` names another one. How people install it: [`../installer/README.md`](../installer/README.md).
