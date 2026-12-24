@@ -84,6 +84,12 @@ type Config struct {
 	AnonymousRatePerSec int `env:"ANONYMOUS_RATE_PER_SEC" envDefault:"10"`
 	// AnonymousBurst is the bucket size for the per-IP limiter.
 	AnonymousBurst int `env:"ANONYMOUS_BURST" envDefault:"20"`
+	// AnonymousUnknownIPRatePerSec is for all unauth requests together whose
+	// caller's address is not known: ten callers at their full rate, and less
+	// than two signed-in users may send.
+	AnonymousUnknownIPRatePerSec int `env:"ANONYMOUS_UNKNOWN_IP_RATE_PER_SEC" envDefault:"100"`
+	// AnonymousUnknownIPBurst is their bucket size: ten full bursts of one caller.
+	AnonymousUnknownIPBurst int `env:"ANONYMOUS_UNKNOWN_IP_BURST" envDefault:"200"`
 
 	// Proxy ---------------------------------------------------------------
 
@@ -115,6 +121,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.AnonymousRatePerSec <= 0 {
 		return nil, fmt.Errorf("config: ANONYMOUS_RATE_PER_SEC must be > 0")
+	}
+	if cfg.AnonymousUnknownIPRatePerSec <= 0 {
+		return nil, fmt.Errorf("config: ANONYMOUS_UNKNOWN_IP_RATE_PER_SEC must be > 0")
 	}
 	return cfg, nil
 }

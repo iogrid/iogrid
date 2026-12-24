@@ -16,6 +16,11 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.AuthedRatePerSec != 60 {
 		t.Fatalf("default AuthedRatePerSec = %d", cfg.AuthedRatePerSec)
 	}
+	if cfg.AnonymousRatePerSec != 10 || cfg.AnonymousBurst != 20 ||
+		cfg.AnonymousUnknownIPRatePerSec != 100 || cfg.AnonymousUnknownIPBurst != 200 {
+		t.Fatalf("defaults without a login: %d and %d for an IP, %d and %d without one",
+			cfg.AnonymousRatePerSec, cfg.AnonymousBurst, cfg.AnonymousUnknownIPRatePerSec, cfg.AnonymousUnknownIPBurst)
+	}
 	if len(cfg.CORSAllowedOrigins) != 2 {
 		t.Fatalf("CORS origins: %v", cfg.CORSAllowedOrigins)
 	}
@@ -37,9 +42,13 @@ func TestLoad_OverrideViaEnv(t *testing.T) {
 }
 
 func TestLoad_RejectsZeroRate(t *testing.T) {
-	t.Setenv("AUTHED_RATE_PER_SEC", "0")
-	if _, err := Load(); err == nil {
-		t.Fatal("expected rejection")
+	for _, name := range []string{"AUTHED_RATE_PER_SEC", "ANONYMOUS_RATE_PER_SEC", "ANONYMOUS_UNKNOWN_IP_RATE_PER_SEC"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "0")
+			if _, err := Load(); err == nil {
+				t.Fatal("expected rejection")
+			}
+		})
 	}
 }
 
