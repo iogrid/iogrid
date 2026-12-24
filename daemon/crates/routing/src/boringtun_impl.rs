@@ -37,8 +37,8 @@
 //! When PR-B lands, the only change here is replacing [`LoggingSink`]
 //! with the real inner-stack sink in the supervisor wiring.
 
-use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::collections::{HashMap, HashSet};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -379,6 +379,12 @@ impl Tunnel for BoringTun {
         // blocks a real re-key. Validate the key shape regardless so a
         // malformed key is still rejected.
         let public_key = decode_public_key(&peer.public_key)?;
+        // Before the peer exists, so that its first packet finds it there.
+        let address = peer
+            .allowed_ips
+            .iter()
+            .find_map(|cidr| single_address(cidr));
+        self.sink.customer_added(&peer.public_key, address);
         if self.peers.read().contains_key(&peer.public_key) {
             tracing::debug!(
                 peer = %peer.public_key,
@@ -432,7 +438,25 @@ impl Tunnel for BoringTun {
         }
         Ok(())
     }
+
+    fn retain_peers(&self, keep: &HashSet<String>) {
+        let mut ended = Vec::new();
+        self.peers.write().retain(|key, _| {
+            let stays = keep.contains(key);
+            if !stays {
+                ended.push(key.clone());
+            }
+            stays
+        });
+        for key in &ended {
+            self.sink.customer_removed(key);
+            tracing::info!(peer = %key, "WG peer removed, its session has ended");
+        }
+    }
 }
+
+/// First byte of a WireGuard cookie reply.
+const WG_COOKIE_REPLY: u8 = 3;
 
 /// UDP packet pump. Loops forever until `shutdown_rx` flips. On each
 /// recv:
@@ -444,7 +468,7 @@ impl Tunnel for BoringTun {
 ///     peers stays manageable. The first peer that returns
 ///     `WriteToNetwork`, `WriteToTunnelV4`, `WriteToTunnelV6`, or
 ///     `Done` claims the packet; we update its `endpoint` to the
-///     observed source.
+///     observed source, if the packet proved that it is the peer's.
 ///  3. Dispatch on the boringtun result:
 ///     - `WriteToNetwork(out)`: send `out` back to the peer's
 ///       endpoint (handshake response or cookie reply).
@@ -495,6 +519,11 @@ async fn run_pump(
                     }
                 };
                 meter.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
+                if n == 0 {
+                    // Boringtun takes an empty datagram of anybody for a call
+                    // to flush the queue, and "claims" it for the first peer.
+                    continue;
+                }
 
                 // Snapshot the peer list so we don't hold the
                 // RwLock across the (potentially slow) trial
@@ -519,6 +548,14 @@ async fn run_pump(
                             // Boringtun consumed the packet (e.g.
                             // handshake stored, nothing to emit).
                             *entry.endpoint.write() = Some(src);
+                            claimed = true;
+                            break;
+                        }
+                        TunnResult::WriteToNetwork(out) if out[0] == WG_COOKIE_REPLY => {
+                            // Under load boringtun answers any handshake this
+                            // way, before it knows whose it is.
+                            let to_send = out.to_vec();
+                            send_back(&socket, &to_send, src, &meter).await;
                             claimed = true;
                             break;
                         }
@@ -669,6 +706,11 @@ async fn drain_queued(
             _ => break,
         }
     }
+}
+
+/// The address in a CIDR range that holds just this one (`10.66.42.3/32`).
+fn single_address(cidr: &str) -> Option<Ipv4Addr> {
+    cidr.strip_suffix("/32")?.parse().ok()
 }
 
 /// Parse a base64-encoded WG static public key into the x25519 type.
@@ -880,8 +922,97 @@ impl OutboundEncapsulator for PumpEncap {
     }
 }
 
+/// A customer's device for tests: the other end of the tunnel, over loopback.
+#[cfg(test)]
+pub(crate) mod device {
+    use super::*;
+    use std::time::Duration;
+
+    /// A started server on loopback.
+    pub(crate) async fn server(sink: Arc<dyn InnerPacketSink>) -> BoringTun {
+        let config = BoringTunConfig {
+            static_private: BoringTun::generate_private_key(),
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+        };
+        let server = BoringTun::new(config, Arc::default(), sink);
+        server.start().await.unwrap();
+        server
+    }
+
+    pub(crate) fn address_of(server: &BoringTun) -> SocketAddr {
+        let socket = server.socket.read();
+        socket.as_ref().unwrap().local_addr().unwrap()
+    }
+
+    pub(crate) struct Device {
+        pub key: String,
+        tunn: Tunn,
+        pub socket: UdpSocket,
+    }
+
+    impl Device {
+        /// A device with a new key and a session at `server`.
+        pub(crate) async fn connect(server: &BoringTun, allowed_ips: &[&str]) -> Self {
+            let private = BoringTun::generate_private_key();
+            let public = PublicKey::from(&private);
+            let key = base64::engine::general_purpose::STANDARD.encode(public.as_bytes());
+            let peer = WireGuardPeer {
+                public_key: key.clone(),
+                endpoint: None,
+                allowed_ips: allowed_ips.iter().map(|s| s.to_string()).collect(),
+                persistent_keepalive: 0,
+            };
+            server.upsert_peer(peer).await.unwrap();
+            let server_key = decode_public_key(server.static_public_b64()).unwrap();
+            let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            socket.connect(address_of(server)).await.unwrap();
+            let mut device = Self {
+                key,
+                tunn: Tunn::new(private, server_key, None, None, next_peer_index(), None),
+                socket,
+            };
+            let mut buf = [0u8; RECV_BUF];
+            let init = device.tunn.format_handshake_initiation(&mut buf, false);
+            let TunnResult::WriteToNetwork(init) = init else {
+                panic!("no handshake: {init:?}")
+            };
+            device.socket.send(init).await.unwrap();
+            assert_eq!(device.receive().await, None, "the handshake's answer");
+            device
+        }
+
+        pub(crate) async fn send(&mut self, inner: &[u8]) {
+            let mut buf = [0u8; RECV_BUF];
+            match self.tunn.encapsulate(inner, &mut buf) {
+                TunnResult::WriteToNetwork(out) => self.socket.send(out).await.unwrap(),
+                other => panic!("no packet: {other:?}"),
+            };
+        }
+
+        /// The next packet out of the tunnel; `None` for a datagram without one
+        /// or when none comes.
+        pub(crate) async fn receive(&mut self) -> Option<Vec<u8>> {
+            let (mut datagram, mut buf) = ([0u8; RECV_BUF], [0u8; RECV_BUF]);
+            let wait = Duration::from_millis(500);
+            let n = tokio::time::timeout(wait, self.socket.recv(&mut datagram)).await;
+            match self
+                .tunn
+                .decapsulate(None, &datagram[..n.ok()?.unwrap()], &mut buf)
+            {
+                TunnResult::WriteToTunnelV4(inner, _) => Some(inner.to_vec()),
+                TunnResult::WriteToNetwork(out) => {
+                    self.socket.send(out).await.unwrap();
+                    None
+                }
+                _ => None,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::device::Device;
     use super::*;
     use crate::inner_sink::RecordingSink;
     use std::time::Duration;
@@ -1421,6 +1552,73 @@ mod tests {
         assert_eq!(&inner[28..28 + b"icmp-test".len()], b"icmp-test");
 
         server.stop().await.unwrap();
+    }
+
+    fn endpoint(server: &BoringTun, device: &Device) -> Option<SocketAddr> {
+        *server.peers.read()[&device.key].endpoint.read()
+    }
+
+    async fn settle() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    /// Answers go where the customer is. Only a packet that he has sent, with
+    /// his key, can say that he is somewhere else.
+    #[tokio::test]
+    async fn only_the_customer_can_move_his_endpoint() {
+        let server = device::server(Arc::new(RecordingSink::default())).await;
+        let mut customer = Device::connect(&server, &[]).await;
+        let packet = build_minimal_ipv4([10, 66, 0, 2], [1, 1, 1, 1], b"x");
+        customer.send(&packet).await;
+        settle().await;
+        let home = customer.socket.local_addr().unwrap();
+        assert_eq!(endpoint(&server, &customer), Some(home));
+
+        let to = device::address_of(&server);
+        let outsider = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        outsider.send_to(&[], to).await.unwrap();
+        outsider.send_to(&[4; 64], to).await.unwrap();
+        settle().await;
+        assert_eq!(endpoint(&server, &customer), Some(home));
+
+        // So many handshakes of an unknown key that the server answers with
+        // cookies.
+        let init = forge_handshake_init(&decode_public_key(server.static_public_b64()).unwrap());
+        for _ in 0..40 {
+            outsider.send_to(&init, to).await.unwrap();
+        }
+        let mut answer = [0u8; RECV_BUF];
+        let wait = Duration::from_secs(2);
+        let n = tokio::time::timeout(wait, outsider.recv(&mut answer)).await;
+        assert!(n.unwrap().unwrap() > 0);
+        assert_eq!(answer[0], WG_COOKIE_REPLY);
+        settle().await;
+        assert_eq!(endpoint(&server, &customer), Some(home));
+
+        // The customer changes his network.
+        customer.socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        customer.socket.connect(to).await.unwrap();
+        customer.send(&packet).await;
+        settle().await;
+        let elsewhere = customer.socket.local_addr().unwrap();
+        assert_ne!(elsewhere, home);
+        assert_eq!(endpoint(&server, &customer), Some(elsewhere));
+    }
+
+    #[test]
+    fn only_a_range_of_one_address_is_a_customers() {
+        let one = Some(Ipv4Addr::new(10, 66, 42, 3));
+        assert_eq!(single_address("10.66.42.3/32"), one);
+        for other in [
+            "",
+            "/32",
+            "0.0.0.0/0",
+            "10.66.42.0/24",
+            "10.66.42.3",
+            "::1/32",
+        ] {
+            assert_eq!(single_address(other), None, "{other}");
+        }
     }
 
     /// IPv4 + ICMPv4 echo-request builder for the E2E test. Computes

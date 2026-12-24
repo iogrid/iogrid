@@ -14,7 +14,7 @@
 //! `curl ifconfig.me` demo needs is its own follow-up issue (PR-B-2);
 //! that impl plugs into the same seam this PR introduces.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use async_trait::async_trait;
 
@@ -112,6 +112,14 @@ pub trait InnerPacketSink: Send + Sync {
     /// The tunnel has ended: deliver nothing any more, and take back what this
     /// sink has changed on the machine.
     fn close(&self) {}
+
+    /// The customer with this WG public key may use the tunnel from now on.
+    /// `address` is the one vpn-svc gave him in it. Called before his first
+    /// packet, and again for a customer who is known.
+    fn customer_added(&self, _public_key_b64: &str, _address: Option<Ipv4Addr>) {}
+
+    /// This customer's session has ended.
+    fn customer_removed(&self, _public_key_b64: &str) {}
 }
 
 /// Default sink — logs the packet's family + destination + first 16

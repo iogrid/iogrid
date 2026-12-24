@@ -68,14 +68,6 @@ pub const RECONCILE_INTERVAL: Duration = Duration::from_secs(60);
 /// server side and we don't want to skip a tick on a slow query.
 pub const TICK_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// Default `allowed_ips` we hand to boringtun's `upsert_peer` for the
-/// per-customer entry. boringtun currently routes by inner-packet
-/// destination — the field is informational at this layer (PR-A
-/// stores it for visibility but doesn't filter on it), so we ship
-/// `0.0.0.0/0` to reflect that we accept any inner destination from
-/// the customer; PR-B can tighten this when it wires the inner stack.
-pub const DEFAULT_ALLOWED_IPS: &[&str] = &["0.0.0.0/0", "::/0"];
-
 /// Persistent keepalive (seconds) we ask boringtun to insert into the
 /// per-peer Tunn. 25 s is the WG standard for NAT-traversal stickiness.
 pub const KEEPALIVE_SECS: u16 = 25;
@@ -108,6 +100,9 @@ pub enum BinderError {
     /// JSON deserialisation of the assigned-sessions response failed.
     #[error("assigned-sessions parse error: {0}")]
     Parse(#[source] reqwest::Error),
+    /// The answer holds another number of sessions than it says.
+    #[error("vpn-svc announced {0} sessions and sent {1}")]
+    Incomplete(usize, usize),
 }
 
 /// One row of the `assigned-sessions` GET response. The vpn-svc
@@ -129,6 +124,10 @@ pub struct AssignedSession {
     /// means the customer hasn't bound yet; we skip the row.
     #[serde(default)]
     pub customer_wg_public_key: String,
+    /// The address vpn-svc gave the customer in the tunnel, as a /32. Empty
+    /// for the CLI, whose released versions all use the same one.
+    #[serde(default)]
+    pub customer_inner_cidr: String,
 }
 
 /// Full body of `GET /v1/vpn/providers/{provider_id}/assigned-sessions`.
@@ -220,7 +219,8 @@ async fn run_binder_loop(
             _ = reconcile_ticker.tick() => {
                 // Restart-recovery / drift-correction pass: re-derive the
                 // FULL live peer set (already-bound included) and re-upsert
-                // each into boringtun. Does NOT POST bind-provider — these
+                // each into boringtun, and remove the peers of ended
+                // sessions. Does NOT POST bind-provider — these
                 // sessions are already bound; we only rebuild volatile
                 // local state. Idempotent, so overlap with the bind poll is
                 // harmless.
@@ -313,18 +313,26 @@ async fn poll_assigned(
         .map_err(BinderError::Parse)
 }
 
+/// The customer key as the tunnel knows it: one spelling for one key.
+fn peer_key(session: &AssignedSession) -> &str {
+    session.customer_wg_public_key.trim()
+}
+
 /// Upsert ONE customer's key as a boringtun peer (no bind-provider POST).
 /// Shared by [`bind_session`] (the bring-up path) and
 /// [`reconcile_bound_peers`] (the restart-recovery path) so the peer
 /// shape — allowed_ips, keepalive — can't drift between them.
 async fn upsert_customer_peer(
     tunnel: &dyn Tunnel,
-    customer_wg_public_key: &str,
+    session: &AssignedSession,
 ) -> Result<(), BinderError> {
     let peer = WireGuardPeer {
-        public_key: customer_wg_public_key.to_string(),
+        public_key: peer_key(session).to_owned(),
         endpoint: None,
-        allowed_ips: DEFAULT_ALLOWED_IPS.iter().map(|s| s.to_string()).collect(),
+        allowed_ips: Some(session.customer_inner_cidr.clone())
+            .filter(|cidr| !cidr.is_empty())
+            .into_iter()
+            .collect(),
         persistent_keepalive: KEEPALIVE_SECS,
     };
     tunnel
@@ -336,6 +344,11 @@ async fn upsert_customer_peer(
 /// Restart-recovery pass (#788): GET `/bound-sessions`, then re-upsert
 /// every returned customer key into the local boringtun map. Returns the
 /// number of peers re-derived.
+///
+/// Peers that are not in the answer are removed: their session has ended, or
+/// has moved to another provider or key (#855). Only a complete answer removes
+/// anybody: as long as vpn-svc cannot be reached every peer stays, also that
+/// of a session that has ended, so that an outage cuts no customer off.
 ///
 /// This repairs the "daemon restart strands all bound sessions" bug: a
 /// restart wipes boringtun's per-customer peer Tunns, and the normal bind
@@ -370,14 +383,20 @@ pub async fn reconcile_bound_peers(
         .await
         .map_err(BinderError::Parse)?;
 
+    if body.count != body.sessions.len() {
+        return Err(BinderError::Incomplete(body.count, body.sessions.len()));
+    }
+
     let mut reconciled = 0usize;
+    let mut live = HashSet::new();
     for session in body.sessions {
-        if session.customer_wg_public_key.trim().is_empty() {
+        if peer_key(&session).is_empty() {
             // /bound-sessions already filters empties server-side, but be
             // defensive: nothing to upsert without a key.
             continue;
         }
-        match upsert_customer_peer(tunnel, &session.customer_wg_public_key).await {
+        live.insert(peer_key(&session).to_owned());
+        match upsert_customer_peer(tunnel, &session).await {
             Ok(()) => reconciled += 1,
             Err(e) => {
                 tracing::warn!(
@@ -389,6 +408,7 @@ pub async fn reconcile_bound_peers(
             }
         }
     }
+    tunnel.retain_peers(&live);
     Ok(reconciled)
 }
 
@@ -402,7 +422,7 @@ pub async fn bind_session(
     session: AssignedSession,
 ) -> Result<(), BinderError> {
     // 1. Register the customer's WG public key as a peer on our tunnel.
-    upsert_customer_peer(tunnel, &session.customer_wg_public_key).await?;
+    upsert_customer_peer(tunnel, &session).await?;
 
     // 2. POST our daemon's WG public key back to the Coordinator.
     let our_pubkey = provider_public_key_for_bind(tunnel);
@@ -447,6 +467,7 @@ fn provider_public_key_for_bind(tunnel: &dyn Tunnel) -> String {
 mod tests {
     use super::*;
     use crate::NoopTunnel;
+    use std::collections::BTreeMap;
     use std::net::SocketAddr;
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
     use std::sync::Mutex;
@@ -582,6 +603,14 @@ mod tests {
     #[derive(Default)]
     struct RecordingTunnel {
         upserts: Arc<Mutex<Vec<String>>>,
+        /// The peers that are there now, each with its `allowed_ips`.
+        peers: Mutex<BTreeMap<String, Vec<String>>>,
+    }
+
+    impl RecordingTunnel {
+        fn keys(&self) -> Vec<String> {
+            self.peers.lock().unwrap().keys().cloned().collect()
+        }
     }
 
     #[async_trait::async_trait]
@@ -593,8 +622,16 @@ mod tests {
             Ok(())
         }
         async fn upsert_peer(&self, peer: WireGuardPeer) -> Result<(), crate::RoutingError> {
-            self.upserts.lock().unwrap().push(peer.public_key);
+            self.upserts.lock().unwrap().push(peer.public_key.clone());
+            let mut peers = self.peers.lock().unwrap();
+            peers.insert(peer.public_key, peer.allowed_ips);
             Ok(())
+        }
+        fn retain_peers(&self, keep: &HashSet<String>) {
+            self.peers
+                .lock()
+                .unwrap()
+                .retain(|key, _| keep.contains(key));
         }
         fn provider_public_key(&self) -> String {
             "recording-tunnel-public-key".to_owned()
@@ -653,6 +690,7 @@ mod tests {
             region: "us-east-1".into(),
             current_provider_id: "11111111-2222-3333-4444-555555555555".into(),
             customer_wg_public_key: customer_key_b64.into(),
+            customer_inner_cidr: String::new(),
         }
     }
 
@@ -873,6 +911,83 @@ mod tests {
         assert_eq!(n, 1, "only the keyed row is upserted");
         let keys = upserts.lock().unwrap().clone();
         assert_eq!(keys, vec!["cmVhbF9rZXk=".to_string()]);
+    }
+
+    /// Answers every request with this status and body.
+    async fn answering(status: &'static str, body: String) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/bound-sessions", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let _ = sock.read(&mut [0u8; 4096]).await;
+                let len = body.len();
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {len}\r\n\r\n");
+                let _ = sock.write_all((head + &body).as_bytes()).await;
+            }
+        });
+        url
+    }
+
+    /// `(key, address)` of each session.
+    fn sessions(count: usize, rows: &[(&str, &str)]) -> String {
+        let row = |(key, address): &(&str, &str)| {
+            serde_json::json!({
+                "session_id": key, "customer_id": "c", "region": "r", "current_provider_id": "p",
+                "customer_wg_public_key": key, "customer_inner_cidr": address,
+            })
+        };
+        let rows: Vec<_> = rows.iter().map(row).collect();
+        serde_json::json!({"provider_id": "p", "sessions": rows, "count": count}).to_string()
+    }
+
+    #[tokio::test]
+    async fn reconcile_removes_the_peers_of_ended_sessions() {
+        let http = reqwest::Client::new();
+        let tunnel = RecordingTunnel::default();
+        // "a" has a session of the app, "b" one of the CLI, which has no
+        // address, and "c" two, one of them with another spelling.
+        let rows = [("a", "10.66.42.3/32"), ("b", ""), ("c", ""), (" c", "")];
+        let url = answering("200 OK", sessions(4, &rows)).await;
+        reconcile_bound_peers(&http, &url, &tunnel).await.unwrap();
+        assert_eq!(tunnel.keys(), ["a", "b", "c"]);
+        assert_eq!(tunnel.peers.lock().unwrap()["a"], ["10.66.42.3/32"]);
+        assert!(tunnel.peers.lock().unwrap()["b"].is_empty());
+
+        // "a" has ended, "b" has a new key, "c" has one session left.
+        let url = answering("200 OK", sessions(2, &[("b2", ""), ("c", "")])).await;
+        reconcile_bound_peers(&http, &url, &tunnel).await.unwrap();
+        assert_eq!(tunnel.keys(), ["b2", "c"]);
+
+        let url = answering("200 OK", sessions(0, &[])).await;
+        reconcile_bound_peers(&http, &url, &tunnel).await.unwrap();
+        assert!(tunnel.keys().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_not_complete_removes_nobody() {
+        let http = reqwest::Client::new();
+        let tunnel = RecordingTunnel::default();
+        let url = answering("200 OK", sessions(2, &[("a", ""), ("b", "")])).await;
+        reconcile_bound_peers(&http, &url, &tunnel).await.unwrap();
+        for (status, body) in [
+            ("500 Internal Server Error", sessions(0, &[])),
+            ("404 Not Found", String::new()),
+            ("200 OK", String::new()),
+            ("200 OK", "{}".into()),
+            (
+                "200 OK",
+                r#"{"provider_id":"p","sessions":null,"count":0}"#.into(),
+            ),
+            ("200 OK", sessions(2, &[])),
+            ("200 OK", sessions(2, &[("a", "")])),
+            ("200 OK", sessions(0, &[("a", "")])),
+        ] {
+            let url = answering(status, body.clone()).await;
+            let result = reconcile_bound_peers(&http, &url, &tunnel).await;
+            assert!(result.is_err(), "{status} {body}");
+            assert_eq!(tunnel.keys(), ["a", "b"], "{status} {body}");
+        }
     }
 
     #[tokio::test]

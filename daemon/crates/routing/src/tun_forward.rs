@@ -10,8 +10,7 @@
 //!    packets, no protocol-info prefix.
 //! 2. Assigns the provider's inner-tunnel IP (`10.66.0.1/16`) via
 //!    `ip addr add`, brings the link up via `ip link set up`. Static
-//!    `/16` because the customer SDK uses `10.66.0.2/16`; multi-customer
-//!    IP allocation is a coordinator follow-up.
+//!    `/16` because the customer SDK uses `10.66.0.2/16`.
 //! 3. Enables `net.ipv4.ip_forward=1` so the kernel actually routes
 //!    between the TUN and the WAN interface.
 //! 4. Installs the firewall rules of `firewall.rs`: the kernel rewrites the
@@ -19,14 +18,14 @@
 //!    way out, and his port to one of [`CUSTOMER_PORTS`]. Without this,
 //!    return packets from `ifconfig.me` would route to `10.66.0.2` which
 //!    is unreachable from the public internet.
-//! 5. On `InnerPacketSink::deliver` — writes the decapsulated packet
-//!    bytes straight to the TUN fd. The kernel sees a packet arriving
-//!    on `iogrid-tun0`, looks up its routing table, NATs, forwards out
-//!    the WAN interface. Records the customer's WG pubkey + inner src
-//!    IP so the read loop knows where to send replies.
+//! 5. On `InnerPacketSink::deliver` — gives the decapsulated packet the
+//!    address that belongs to the customer's WG key (`customers.rs`) and
+//!    writes it to the TUN fd. The kernel sees a packet arriving on
+//!    `iogrid-tun0`, looks up its routing table, NATs, forwards out the
+//!    WAN interface.
 //! 6. A background tokio task does the reverse direction: reads from
-//!    the TUN fd whenever the kernel has a packet for `10.66.0.2`,
-//!    looks up which WG peer owns that inner IP, calls the
+//!    the TUN fd whenever the kernel has a packet for a customer, looks
+//!    up in the same table which WG key that address belongs to, calls the
 //!    `OutboundEncapsulator` to ship the bytes back through the tunnel.
 //!
 //! ## Lifecycle
@@ -109,7 +108,7 @@ pub enum TunSetupError {
 mod imp {
     use super::*;
 
-    use std::collections::HashMap;
+    use crate::customers::{parse_cidr, Customers};
     use std::net::Ipv4Addr;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::process::Command;
@@ -166,14 +165,8 @@ mod imp {
     /// Linux impl of [`super::TunForwardSink`]. See module docs.
     pub struct TunForwardSinkImpl {
         tun: Arc<TunDevice>,
-        /// Inner-IP → WG-pubkey routing table (#695). Populated on the
-        /// `deliver` path from each customer's inner *source* IP; the read
-        /// loop looks up each return packet's inner *destination* IP to
-        /// ship it to the right customer. Replaces the old single-customer
-        /// `bound_peer`, so N customers on one provider no longer
-        /// cross-route. Self-populating: the first packet from a customer
-        /// registers its inner IP.
-        peer_map: RwLock<HashMap<Ipv4Addr, String>>,
+        /// Which customer has which address, both ways.
+        customers: RwLock<Customers>,
         ifname: String,
         /// The interface that our rules let customers' traffic leave by.
         wan: String,
@@ -228,7 +221,7 @@ mod imp {
 
             Ok(Arc::new(Self {
                 tun,
-                peer_map: RwLock::new(HashMap::new()),
+                customers: RwLock::new(Customers::new(tunnel)),
                 ifname: ifname.to_string(),
                 wan: wan_iface.to_string(),
                 tunnel,
@@ -351,20 +344,15 @@ mod imp {
                     Err(_would_block) => continue,
                 };
 
-                // Route by the return packet's inner destination IP (#695):
-                // look up which customer owns that inner IP. Drop packets
-                // for an unknown inner IP (no customer has sent from it yet,
-                // or it's non-IPv4).
-                let peer = ipv4_dst(&buf[..nbytes])
-                    .and_then(|dst| self.peer_map.read().get(&dst).cloned());
-                let Some(pubkey) = peer else {
-                    continue;
-                };
-                if let Err(reason) = self.guard.check_incoming(&buf[..nbytes]) {
+                let packet = &mut buf[..nbytes];
+                if let Err(reason) = self.guard.check_incoming(packet) {
                     tracing::debug!(reason, "packet for a customer refused");
                     continue;
                 }
-                if let Err(e) = enc.encapsulate_for_peer(&pubkey, &buf[..nbytes]).await {
+                let Some(pubkey) = self.customers.read().incoming(packet) else {
+                    continue; // no customer has this address now
+                };
+                if let Err(e) = enc.encapsulate_for_peer(&pubkey, packet).await {
                     tracing::warn!(error = %e, peer = %pubkey, "TUN→WG encapsulate failed");
                 }
             }
@@ -389,19 +377,15 @@ mod imp {
                 tracing::debug!(reason, "packet of a customer refused");
                 return;
             }
-            // Record inner-source-IP → pubkey so the read loop can route
-            // return packets to the right customer (#695). Self-populating:
-            // the first packet from each customer registers its inner IP.
-            if let Some(src) = ipv4_src(packet.payload) {
-                let mut map = self.peer_map.write();
-                if map.get(&src).map(String::as_str) != Some(packet.peer_public_key_b64.as_str()) {
-                    map.insert(src, packet.peer_public_key_b64.clone());
-                    tracing::info!(
-                        peer = %packet.peer_public_key_b64,
-                        inner_src = %src,
-                        "TUN sink routing-table entry added (#695)"
-                    );
-                }
+            let mut buf = [0u8; 2048];
+            let Some(own) = buf.get_mut(..packet.payload.len()) else {
+                return; // more than a datagram of the tunnel can hold
+            };
+            own.copy_from_slice(packet.payload);
+            let customer = &packet.peer_public_key_b64;
+            if !self.customers.read().outgoing(customer, own) {
+                tracing::debug!(peer = %customer, "packet without a live session dropped");
+                return;
             }
             let open = self.open.read(); // held until the packet is written
             if !*open {
@@ -412,13 +396,7 @@ mod imp {
             // packets because the TUN device has a kernel-side tx
             // queue and write() returns immediately unless that queue
             // is full (rare for VPN traffic shapes).
-            let n = unsafe {
-                libc::write(
-                    fd,
-                    packet.payload.as_ptr() as *const libc::c_void,
-                    packet.payload.len(),
-                )
-            };
+            let n = unsafe { libc::write(fd, own.as_ptr() as *const libc::c_void, own.len()) };
             if n < 0 {
                 let e = io::Error::last_os_error();
                 if e.kind() != io::ErrorKind::WouldBlock {
@@ -440,12 +418,17 @@ mod imp {
             }
             *firewall = None;
         }
-    }
 
-    /// `10.66.0.1/16` → the address and the prefix length.
-    fn parse_cidr(cidr: &str) -> Option<(Ipv4Addr, u8)> {
-        let (address, length) = cidr.split_once('/')?;
-        Some((address.parse().ok()?, length.parse().ok()?))
+        fn customer_added(&self, key: &str, address: Option<Ipv4Addr>) {
+            match self.customers.write().add(key, address) {
+                Some(address) => tracing::debug!(peer = %key, %address, "customer has an address"),
+                None => tracing::warn!(peer = %key, "no address left in the tunnel network"),
+            }
+        }
+
+        fn customer_removed(&self, key: &str) {
+            self.customers.write().end(key);
+        }
     }
 
     fn open_tun_fd(ifname: &str) -> Result<RawFd, TunSetupError> {
@@ -519,33 +502,15 @@ mod imp {
         std::fs::write("/proc/sys/net/ipv4/ip_forward", "1\n").map_err(TunSetupError::IpForward)
     }
 
-    /// Parse the IPv4 **source** address from a raw inner packet (the
-    /// customer's inner-tunnel IP). `None` for non-IPv4 or short buffers.
-    fn ipv4_src(buf: &[u8]) -> Option<Ipv4Addr> {
-        if buf.len() >= 20 && buf[0] >> 4 == 4 {
-            Some(Ipv4Addr::new(buf[12], buf[13], buf[14], buf[15]))
-        } else {
-            None
-        }
-    }
-
-    /// Parse the IPv4 **destination** address from a raw return packet (the
-    /// inner IP the reply is bound for). `None` for non-IPv4 or short.
-    fn ipv4_dst(buf: &[u8]) -> Option<Ipv4Addr> {
-        if buf.len() >= 20 && buf[0] >> 4 == 4 {
-            Some(Ipv4Addr::new(buf[16], buf[17], buf[18], buf[19]))
-        } else {
-            None
-        }
-    }
-
     /// The exit with a socket pair in place of the kernel's TUN device.
     #[cfg(test)]
     mod exit_tests {
         use super::*;
+        use crate::boringtun_impl::device::{self, Device};
         use crate::egress::fake::{guard, ip, FakeNetwork, OUTSIDE};
         use crate::firewall::tests::Machine;
         use crate::inner_sink::OutboundError;
+        use crate::Tunnel;
         use std::fmt::Debug;
         use std::os::unix::net::UnixDatagram;
 
@@ -559,12 +524,13 @@ mod imp {
             ours.set_nonblocking(true).unwrap();
             kernel.set_nonblocking(true).unwrap();
             let async_fd = AsyncFd::new(OwnedFd::from(ours)).unwrap();
+            let tunnel = parse_cidr(crate::PROVIDER_INNER_CIDR).unwrap();
             let sink = TunForwardSinkImpl {
                 tun: Arc::new(TunDevice { async_fd }),
-                peer_map: RwLock::new(HashMap::new()),
+                customers: RwLock::new(Customers::new(tunnel)),
                 ifname: ifname.into(),
                 wan: "wan".into(),
-                tunnel: parse_cidr(crate::PROVIDER_INNER_CIDR).unwrap(),
+                tunnel,
                 guard: Arc::new(guard(&Arc::new(FakeNetwork::default()))),
                 open: RwLock::new(true),
                 firewall: Mutex::new(Some(rules)),
@@ -575,6 +541,7 @@ mod imp {
         fn packet(src: [u8; 4], dst: [u8; 4]) -> Vec<u8> {
             let mut p = vec![0u8; 28];
             p[0] = 0x45;
+            p[3] = 28; // the tunnel cuts a packet to the length it states
             p[9] = 17; // UDP
             p[12..16].copy_from_slice(&src);
             p[16..20].copy_from_slice(&dst);
@@ -596,9 +563,11 @@ mod imp {
         async fn only_packets_to_the_public_internet_reach_the_kernel() {
             let (sink, kernel) = exit();
             let customer = [10, 66, 42, 3];
+            sink.customer_added("customer", Some(customer.into()));
             for (src, dst) in [
                 (customer, [192, 168, 1, 1]),      // the home router
                 (customer, [10, 66, 0, 1]),        // this machine
+                (customer, [10, 66, 42, 4]),       // another customer
                 (customer, [169, 254, 169, 254]),  // cloud metadata
                 ([192, 168, 1, 50], [1, 1, 1, 1]), // the answer would go to a home device
             ] {
@@ -611,7 +580,6 @@ mod imp {
             v6[24..28].copy_from_slice(&[0x2a, 0x02, 0x80, 0x70]);
             deliver(&sink, InnerFamily::V6, &v6).await;
             assert!(kernel.recv(&mut [0; 64]).is_err());
-            assert!(sink.peer_map.read().is_empty());
 
             let public = packet(customer, [1, 1, 1, 1]);
             deliver(&sink, InnerFamily::V4, &public).await;
@@ -622,6 +590,24 @@ mod imp {
             sink.close();
             deliver(&sink, InnerFamily::V4, &public).await;
             assert!(kernel.recv(&mut got).is_err(), "closed");
+        }
+
+        /// A packet can be on its way through the tunnel when the session ends.
+        #[tokio::test]
+        async fn nothing_goes_out_without_a_live_session() {
+            let (sink, kernel) = exit();
+            let public = packet([10, 66, 42, 3], [1, 1, 1, 1]);
+            let leaves = || async {
+                deliver(&sink, InnerFamily::V4, &public).await;
+                kernel.recv(&mut [0; 64]).is_ok()
+            };
+            assert!(!leaves().await, "nobody has come");
+            sink.customer_added("another", None);
+            assert!(!leaves().await, "somebody else has come");
+            sink.customer_added("customer", Some([10, 66, 42, 3].into()));
+            assert!(leaves().await);
+            sink.customer_removed("customer");
+            assert!(!leaves().await, "he has gone");
         }
 
         /// Another program removes the rules of the firewall, and later it does
@@ -635,6 +621,7 @@ mod imp {
                 deliver(&sink, InnerFamily::V4, &public).await;
                 kernel.recv(&mut [0; 64]).is_ok()
             };
+            sink.customer_added("customer", None);
             let ours = machine.rules();
             let (_logging, log) = crate::test_log::warnings();
             sink.look_after_rules();
@@ -721,10 +708,10 @@ mod imp {
             changed.await.map(|_| *offer.borrow_and_update())
         }
 
-        struct Customers(tokio::sync::mpsc::UnboundedSender<Vec<u8>>);
+        struct ToCustomer(tokio::sync::mpsc::UnboundedSender<Vec<u8>>);
 
         #[async_trait]
-        impl OutboundEncapsulator for Customers {
+        impl OutboundEncapsulator for ToCustomer {
             async fn encapsulate_for_peer(&self, _: &str, p: &[u8]) -> Result<(), OutboundError> {
                 self.0.send(p.to_vec()).unwrap();
                 Ok(())
@@ -735,9 +722,10 @@ mod imp {
         async fn only_packets_from_the_public_internet_reach_the_customer() {
             let (sink, kernel) = exit();
             let customer = [10, 66, 42, 3];
+            sink.customer_added("customer", Some(customer.into()));
             deliver(&sink, InnerFamily::V4, &packet(customer, [1, 1, 1, 1])).await;
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-            sink.attach_encapsulator(Arc::new(Customers(tx)));
+            sink.attach_encapsulator(Arc::new(ToCustomer(tx)));
             kernel.send(&packet([192, 168, 1, 1], customer)).unwrap();
             let public = packet([1, 1, 1, 1], customer);
             kernel.send(&public).unwrap();
@@ -780,7 +768,8 @@ mod imp {
             )
             .unwrap();
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-            sink.attach_encapsulator(Arc::new(Customers(tx)));
+            sink.attach_encapsulator(Arc::new(ToCustomer(tx)));
+            sink.customer_added("customer", Some(customer.into()));
 
             let mut question = packet(customer, web);
             question[3] = 28; // length
@@ -810,47 +799,76 @@ mod imp {
             tokio::time::sleep(Duration::from_secs(1)).await;
             println!("exit: ended");
         }
-    }
 
-    #[cfg(test)]
-    mod parse_tests {
-        use super::{ipv4_dst, ipv4_src};
-        use std::net::Ipv4Addr;
-
-        // Minimal 20-byte IPv4 header: version/IHL=0x45, src@12, dst@16.
-        fn pkt(src: [u8; 4], dst: [u8; 4]) -> Vec<u8> {
-            let mut b = vec![0u8; 20];
-            b[0] = 0x45;
-            b[12..16].copy_from_slice(&src);
-            b[16..20].copy_from_slice(&dst);
-            b
+        /// The next packet the kernel gets, and its sender.
+        async fn at_kernel(kernel: &UnixDatagram) -> Option<(Vec<u8>, [u8; 4])> {
+            let mut buf = [0; 64];
+            for _ in 0..50 {
+                if let Ok(n) = kernel.recv(&mut buf) {
+                    return Some((buf[..n].to_vec(), buf[12..16].try_into().unwrap()));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            None
         }
 
-        #[test]
-        fn parses_src_and_dst() {
-            let b = pkt([10, 66, 81, 2], [1, 1, 1, 1]);
-            assert_eq!(ipv4_src(&b), Some(Ipv4Addr::new(10, 66, 81, 2)));
-            assert_eq!(ipv4_dst(&b), Some(Ipv4Addr::new(1, 1, 1, 1)));
-        }
+        /// The whole way with real WireGuard sessions: two devices of the
+        /// released CLI, which all use one address, and one that has taken
+        /// the address of an app's session.
+        #[tokio::test]
+        async fn every_customer_gets_his_own_answers_only() {
+            const CLI: [u8; 4] = [10, 66, 0, 2];
+            const APP: [u8; 4] = [10, 66, 42, 3];
+            const WEB: [u8; 4] = [1, 1, 1, 1];
+            let (sink, kernel) = exit();
+            let server = device::server(sink.clone()).await;
+            sink.attach_encapsulator(server.outbound_encapsulator().unwrap());
+            let mut devices = [
+                (Device::connect(&server, &["10.66.42.3/32"]).await, APP),
+                (Device::connect(&server, &[]).await, CLI),
+                (Device::connect(&server, &[]).await, CLI),
+                (Device::connect(&server, &[]).await, APP),
+            ];
+            let mut seen = Vec::new();
+            for (device, address) in &mut devices {
+                device.send(&packet(*address, WEB)).await;
+                seen.push(at_kernel(&kernel).await.unwrap().1);
+            }
+            assert_eq!(seen[0], APP, "the address vpn-svc gave");
+            let different: std::collections::HashSet<_> = seen.iter().collect();
+            assert_eq!(different.len(), 4, "{seen:?}");
 
-        #[test]
-        fn rejects_non_ipv4_and_short() {
-            let mut b = pkt([10, 66, 0, 2], [8, 8, 8, 8]);
-            b[0] = 0x60; // IPv6 version nibble
-            assert_eq!(ipv4_src(&b), None);
-            assert_eq!(ipv4_dst(&b), None);
-            assert_eq!(ipv4_src(&[0x45, 0, 0]), None); // too short
-        }
+            // The answers come in the order in which the customers sent; each
+            // goes to a port of its own.
+            for (n, address) in seen.iter().enumerate() {
+                let mut answer = packet(WEB, *address);
+                answer[23] = n as u8;
+                kernel.send(&answer).unwrap();
+            }
+            for (n, (device, address)) in devices.iter_mut().enumerate() {
+                let got = device.receive().await.unwrap();
+                assert_eq!(got[23], n as u8);
+                assert_eq!(got[16..20], *address);
+                assert_eq!(device.receive().await, None, "a packet of another customer");
+            }
 
-        #[test]
-        fn multi_customer_distinct_dst() {
-            // The #695 win: two return packets resolve to two different
-            // inner IPs → two different customers (no cross-routing).
-            let a = pkt([1, 1, 1, 1], [10, 66, 0, 5]);
-            let c = pkt([1, 1, 1, 1], [10, 66, 0, 9]);
-            assert_eq!(ipv4_dst(&a), Some(Ipv4Addr::new(10, 66, 0, 5)));
-            assert_eq!(ipv4_dst(&c), Some(Ipv4Addr::new(10, 66, 0, 9)));
-            assert_ne!(ipv4_dst(&a), ipv4_dst(&c));
+            // The app's session ends. Nothing goes out or comes in for it, and
+            // whoever gets its address next gets nothing that was meant for it.
+            let live = devices[1..].iter().map(|(d, _)| d.key.clone()).collect();
+            server.retain_peers(&live);
+            let late = &mut packet(WEB, APP);
+            assert_eq!(sink.customers.read().incoming(late), None, "ended here too");
+            devices[0].0.send(&packet(APP, WEB)).await;
+            assert!(at_kernel(&kernel).await.is_none());
+            let mut next = Device::connect(&server, &["10.66.42.3/32"]).await;
+            next.send(&packet(APP, WEB)).await;
+            let new = at_kernel(&kernel).await.unwrap().1;
+            assert!(!seen.contains(&new));
+            kernel.send(&packet(WEB, APP)).unwrap();
+            assert_eq!(next.receive().await, None);
+            assert_eq!(devices[0].0.receive().await, None);
+            kernel.send(&packet(WEB, new)).unwrap();
+            assert_eq!(next.receive().await.unwrap()[16..20], APP);
         }
     }
 }
