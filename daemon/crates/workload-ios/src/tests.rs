@@ -1525,6 +1525,7 @@ async fn a_mac_without_an_image_fetches_one_and_then_builds() {
     );
     let excluded = mac.read("not-in-backup");
     assert!(excluded.contains("state/tart\n") && excluded.contains("state/tart-incoming\n"));
+    assert!(excluded.lines().all(|l| l.starts_with("addexclusion ")));
     service.give(vec![build(TWO, "true")]);
     assert_eq!(service.end_of(TWO).await["status"], "succeeded");
 }
@@ -1652,6 +1653,15 @@ async fn only_one_job_at_a_time() {
         "{broken:?}"
     );
     assert_eq!(mac.count("pull"), 1);
+}
+
+#[tokio::test]
+async fn a_job_fetches_nothing_that_has_come_meanwhile() {
+    let mac = Mac::new();
+    let images = Images::new(&mac.settings());
+    let image = images.run(&Job::Fetch(IMAGES[2]), |_| {}).await.unwrap();
+    assert_eq!(image.record.from, IMAGE);
+    assert_eq!(mac.count("pull"), 0);
 }
 
 // Such a build has to wait for another Mac instead of failing here.
@@ -1905,7 +1915,49 @@ async fn making_goes_on_with_the_step_at_which_it_broke_off() {
     let once = |step: &str| assert_eq!(calls.matches(step).count(), 1, "{step} in {calls}");
     once("sudo -n tar -xpf - --hfsCompression");
     once("xcodebuild -downloadPlatform");
+    // Whoever has waited for this job finds the image.
+    let again = images.run(&job, |_| {}).await.unwrap();
+    assert_eq!(again.name, image.name);
     assert_eq!(mac.count("pull"), 1);
+}
+
+#[tokio::test]
+async fn an_image_with_which_no_build_would_work_does_not_count() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    // Only the copy that is tried asks for it.
+    mac.write("faults/fail-node", "999");
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(
+        matches!(&broken, Broken::Off(why) if why.contains("a build would not work")),
+        "{broken:?}"
+    );
+    assert_eq!(mac.images(), [""; 0]);
+    assert!(mac.path("state/tart/vms/iogridd-making").exists());
+}
+
+#[test]
+fn a_build_gets_the_image_that_was_made_here() {
+    let mac = Mac::without_image();
+    let folder = mac.has("26.5", "a base");
+    let own = folder.with_file_name("iogridd-image-26.5-own");
+    std::fs::rename(&folder, &own).unwrap();
+    let mut record = Record::read(&own).unwrap();
+    record.build = "17F42".into();
+    record.write(&own).unwrap();
+    let mut file = std::fs::File::options();
+    let file = file.write(true).open(own.join("iogrid.json")).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH).unwrap();
+    mac.has("26.5", IMAGE);
+    let images = Images::new(&mac.settings());
+    // The other one was needed last.
+    let from: Vec<String> = images.here().into_iter().map(|i| i.record.from).collect();
+    assert_eq!(from, [IMAGE, "a base"]);
+    let image = images.of(&format!("{NAME}:26.5")).unwrap();
+    assert_eq!(image.record.from, "a base");
 }
 
 #[tokio::test]

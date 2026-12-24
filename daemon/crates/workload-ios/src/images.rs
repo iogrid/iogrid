@@ -1091,6 +1091,20 @@ mod tests {
         assert!(rows.len() > 10);
     }
 
+    // Every program that is being started has such a copy until it runs.
+    #[test]
+    fn a_lock_ends_while_somebody_has_a_copy_of_its_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let open = || Lock(File::create(folder.path().join("lock")).unwrap());
+        let lock = open();
+        lock.0.try_lock().unwrap();
+        let copy = lock.0.try_clone().unwrap();
+        assert!(open().0.try_lock().is_err());
+        drop(lock);
+        open().0.try_lock().unwrap();
+        drop(copy);
+    }
+
     #[test]
     fn the_macos_of_an_image_is_in_its_name() {
         for r in CATALOG {

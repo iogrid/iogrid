@@ -560,8 +560,13 @@ mod tests {
             c
         };
         let minute = Duration::from_secs(60);
-        let flood = output(&mut shell("cat /dev/zero"), minute).await;
+        // It gets no further than the bound, so `head` does not come to its end.
+        let folder = tempfile::tempdir().unwrap();
+        let end = folder.path().join("end");
+        let script = format!("head -c 50000000 /dev/zero && : > '{}'", end.display());
+        let flood = output(&mut shell(&script), minute).await;
         assert!(flood.unwrap_err().contains("without end"));
+        assert!(!end.exists());
         // Only the end of an error stream is kept, and it is the last line of it.
         let script = "head -c 50000000 /dev/zero >&2; echo; echo why >&2; exit 3";
         let failed = output(&mut shell(script), minute).await.unwrap_err();
