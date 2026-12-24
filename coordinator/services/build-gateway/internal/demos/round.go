@@ -117,6 +117,7 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL
 				why := StartFailed
 				switch {
 				case d.Status == Ended:
+					return s.done(ctx, d.ID)
 				case d.Pictured:
 					why = DeviceLost
 				case b.StartedAt == nil:

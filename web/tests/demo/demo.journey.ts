@@ -76,8 +76,10 @@ async function watch(page: Page) {
   const wrong: string[] = [];
   page.on("pageerror", (e) => wrong.push(`error: ${e.message}`));
   page.on("console", (m) => {
-    // The one with willReadFrequently is about this test, which looks into the canvas.
-    if (["error", "warning"].includes(m.type()) && !m.text().includes("willReadFrequently")) wrong.push(`${m.type()}: ${m.text()}`);
+    // The first is about this test, which looks into the canvas. The second is what Chromium
+    // says when it stops a tab: it ends its connections too.
+    if (["willReadFrequently", "Page entered Back-Forward Cache"].some((known) => m.text().includes(known))) return;
+    if (["error", "warning"].includes(m.type())) wrong.push(`${m.type()}: ${m.text()}`);
   });
   page.on("request", (r) => {
     const { origin, hash, href } = new URL(r.url());

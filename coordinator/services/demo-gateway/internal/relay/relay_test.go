@@ -621,12 +621,14 @@ func (g *whileHeAsks) Hold(ctx context.Context, id string, r control.Request) (*
 func TestVisitorWhoGoesWhileHisKeyIsChecked(t *testing.T) {
 	e := newEnv(t)
 	g := &whileHeAsks{gateway: e.gate, asked: make(chan struct{}, 9), go_: make(chan struct{})}
+	answer := sync.OnceFunc(func() { close(g.go_) })
+	defer answer()
 	p := e.pod(func(o *Options) { o.Control, o.Strangers = g, 1 })
 	first := e.visitor(p)
 	<-g.asked
-	e.dial(p, "view", nil) // the only place for a stranger: the first one has to go
-	<-first.closed
-	close(g.go_)
+	e.dial(p, "view", nil) // the only place for a stranger
+	first.closes("the first one has to go", -1)
+	answer()
 	again := e.visitor(p)
 	e.eventually("he is in at once", again.has(`"t":"demo"`))
 }
