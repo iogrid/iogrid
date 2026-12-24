@@ -18,12 +18,19 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ory/dockertest/v3"
 	"github.com/ory/dockertest/v3/docker"
@@ -359,6 +366,55 @@ func TestWorkspace_PendingInvite_AutoConsumed(t *testing.T) {
 			Id: &commonv1.UUID{Value: wsID},
 		})); err != nil {
 		t.Fatalf("bob GetWorkspace after invite: %v", err)
+	}
+}
+
+// TestWorkspace_InvitesTakeOneBareAddress: on both ways to add a member, and
+// what is kept is the address that was read.
+func TestWorkspace_InvitesTakeOneBareAddress(t *testing.T) {
+	pool, cleanup := pgFixture(t)
+	defer cleanup()
+	st := store.New(pool)
+	h := NewWorkspaceHandler(st)
+	ctx := authmw.WithAuthedUser(context.Background(), seedUser(t, context.Background(), st, "alice@example.com"))
+	made, err := h.CreateWorkspace(ctx, connect.NewRequest(&identityv1.CreateWorkspaceRequest{Name: "Lab"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := made.Msg.GetWorkspace().GetId()
+	r := chi.NewRouter()
+	h.MountWorkspaceJSON(r)
+	rpc := func(typed string) error {
+		_, err := h.AddMember(ctx, connect.NewRequest(&identityv1.AddMemberRequest{WorkspaceId: ws, UserEmail: typed, Role: identityv1.Role_ROLE_READ_ONLY}))
+		return err
+	}
+	jsonStatus := func(typed string) int {
+		body, _ := json.Marshal(map[string]string{"user_email": typed, "role": "READ_ONLY"})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/workspaces/"+ws.GetValue()+"/members", bytes.NewReader(body)).WithContext(ctx))
+		return w.Code
+	}
+	for _, typed := range []string{"Bob <bob@example.com>", "bob@example.com (a\r\nb)", "bob@xn--bcher-kva.example", "bob@example.com,carol@example.com"} {
+		if err := rpc(typed); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("AddMember %q: %v", typed, err)
+		}
+		if code := jsonStatus(typed); code != http.StatusBadRequest {
+			t.Errorf("POST members %q: %d", typed, code)
+		}
+	}
+	if err := rpc(" Bob@Example.com"); err != nil {
+		t.Error(err)
+	}
+	if code := jsonStatus("Carol@example.com "); code != http.StatusCreated {
+		t.Errorf("POST members: %d", code)
+	}
+	rows, err := pool.Query(ctx, `SELECT invitee_email FROM workspace_invites ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || !slices.Equal(kept, []string{"bob@example.com", "carol@example.com"}) {
+		t.Errorf("kept: %q, %v", kept, err)
 	}
 }
 
