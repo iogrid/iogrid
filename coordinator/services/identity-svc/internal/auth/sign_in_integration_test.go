@@ -384,11 +384,6 @@ func TestTwoFormsOfADomain_UsersOfAnEarlierTime(t *testing.T) {
 		}
 	}
 	p.same("a user with xn--, by Google", one, p.web(SignIn{Kind: store.KindGoogle, Subject: "one", Email: "one@bücher.example"}))
-	four := before("four@bücher.example", "1 day")
-	p.same("by a second address with xn--", four, p.web(SignIn{Kind: store.KindGoogle, Subject: "four", Email: "four@example.org", OtherEmails: []string{"four@xn--bcher-kva.example"}}))
-	if n := p.count(`SELECT count(*) FROM merge_audit WHERE primary_user_id = $1 AND matched_email = 'four@bücher.example'`, four.ID); n != 1 {
-		t.Error("the join was not written down with the letters")
-	}
 	if err := p.svc.RequestStepUp(ctx, one.ID, "203.0.113.7"); err != nil {
 		t.Error(err)
 	}
@@ -409,5 +404,11 @@ func TestTwoFormsOfADomain_UsersOfAnEarlierTime(t *testing.T) {
 			p.same(name+" at the API", want, p.apiLink(name+"@bücher.example"))
 			p.same(name+" by Google", want, p.web(SignIn{Kind: store.KindGoogle, Subject: name, Email: name + "@bücher.example"}))
 		}
+	}
+
+	four := before("four@bücher.example", "1 day")
+	p.same("by a second address with xn--", four, p.web(SignIn{Kind: store.KindGoogle, Subject: "four", Email: "four@example.org", OtherEmails: []string{"four@xn--bcher-kva.example"}}))
+	if n := p.count(`SELECT count(*) FROM merge_audit WHERE primary_user_id = $1 AND matched_email = 'four@bücher.example'`, four.ID); n != 1 {
+		t.Error("the join was not written down with the letters")
 	}
 }

@@ -24,7 +24,9 @@ the UI until `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are configured.
    - Who asks sees no difference between an address with an account and one
      without: what depends on it is decided after the answer, and a mail that
      stays here is one line in the log.
-   - A mail that does not reach the mail server is not counted.
+   - A mail that does not reach the mail server is not counted. Only at the
+     console it stays counted when that shows after the answer: only an
+     administrator could get something back.
 
    The website and the admin console mail their links themselves and ask here, so
    all replicas have the same counts. Without an answer from here they send none.
@@ -32,10 +34,11 @@ the UI until `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are configured.
    `coordinator/shared/mail`) for a link, for a step-up, as a new
    `primary_email` and for an invitation to a workspace; a domain with letters
    outside ASCII is written with them, also when it comes as `xn--`, which is what
-   Chromium sends for them, and every look-up finds both. An address that a
-   sign-in has proven is kept as the website, Google or Apple gives it, and
-   `EnsureIdentifier` keeps the `verified_email` of our own web server, in small
-   letters; a mail to one of them still goes only to a bare address.
+   Chromium sends for them, and every look-up finds both. Apart from that, an
+   address that a sign-in has proven is kept as the website, Google or Apple
+   gives it, and `EnsureIdentifier` keeps the `verified_email` of our own web
+   server, in small letters; a mail to one of them still goes only to a bare
+   address.
 2. **Google OAuth** (authorization-code + PKCE). We pull `sub`, `email`,
    `email_verified`, `hd`, plus the full verified-emails list via the
    People API. Verified secondaries enable auto-merge.

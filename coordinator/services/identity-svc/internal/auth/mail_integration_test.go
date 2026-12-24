@@ -3,11 +3,14 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,6 +104,8 @@ func TestEachDoorHasItsOwnCount(t *testing.T) {
 func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 	for caller, most := range map[string]int{"203.0.113.7": 4, "10.42.0.1": 6} {
 		p := newPeople(t)
+		var log bytes.Buffer
+		p.svc.Logger = slog.New(slog.NewTextHandler(&log, nil))
 		p.svc.MagicLinkPerIPPerHour, p.svc.MagicLinkUnknownIPPerHour = 4, 6
 		p.webLink("kate@example.org")
 		p.webLink("ann@xn--bcher-kva.example")
@@ -154,6 +159,11 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 				}
 			}
 		}
+		// Only the log says it: for the strangers, and three times for each of the four.
+		p.svc.Wait()
+		if n := strings.Count(log.String(), "a sign-in link stays here"); n != 2*(20-most+3*4) || strings.Contains(log.String(), "stranger") {
+			t.Errorf("%s: %d lines for the mails that stayed, want %d without an address:\n%s", caller, n, 2*(20-most+3*4), log.String())
+		}
 	}
 }
 
@@ -187,7 +197,9 @@ func TestTheAnswerWaitsForNoMailAndForNoAccount(t *testing.T) {
 	}
 	var answers []string
 	for _, address := range []string{"first@example.org", "kate@example.org", "nobody@example.org"} {
-		resp, err := p.svc.RequestMagicLink(ctx, address, "", "10.42.0.1", store.IntentSignIn)
+		request, over := context.WithCancel(ctx)
+		resp, err := p.svc.RequestMagicLink(request, address, "", "10.42.0.1", store.IntentSignIn)
+		over() // as a server does it with the answer
 		answers = append(answers, fmt.Sprint(resp, err, p.svc.CountMail(ctx, DoorWebsite, address)))
 	}
 	if ctx.Err() != nil {
