@@ -696,10 +696,19 @@ async fn a_mac_whose_vm_did_not_start_builds_only_after_one_that_does() {
     };
     assert!(cannot(), "{:?}", service.seen().polls.last());
 
+    let cannot_start = || {
+        let seen = service.seen();
+        seen.polls.last().unwrap().contains("&cannot_start=")
+    };
+
     std::fs::remove_file(mac.path("fail-run")).unwrap();
-    wait_for("a trial that works", || !cannot()).await;
+    // The first trial that works may be the one with the other image. Until the image of the
+    // build has had its turn too, the service keeps such builds from this Mac.
+    let ready = || !cannot() && !cannot_start();
+    wait_for("trials that work", ready).await;
     service.give(vec![build(TWO, "true")]);
-    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    let end = service.end_of(TWO).await;
+    assert_eq!(end["status"], "succeeded", "{end}");
     assert_eq!(mac.left(), [""; 0]);
 }
 
