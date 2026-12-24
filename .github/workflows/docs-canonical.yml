@@ -4,19 +4,14 @@ name: docs-canonical
 # Runs ./scripts/docs-canonical-check.sh — fails if anyone re-introduces
 # a folded orphan, exceeds the 10-file top-level cap, drops a canonical
 # keeper, or commits a date-stamped file to flat docs/.
+#
+# Also keeps mail addresses, home folders and public addresses of people out of
+# every file. No path filter: any file can bring one in. Both take seconds.
 
 on:
   push:
     branches: [main]
-    paths:
-      - 'docs/**'
-      - 'scripts/docs-canonical-check.sh'
-      - '.github/workflows/docs-canonical.yml'
   pull_request:
-    paths:
-      - 'docs/**'
-      - 'scripts/docs-canonical-check.sh'
-      - '.github/workflows/docs-canonical.yml'
 
 concurrency:
   group: docs-canonical-${{ github.ref }}
@@ -32,3 +27,16 @@ jobs:
 
       - name: Run docs-canonical-check.sh
         run: ./scripts/docs-canonical-check.sh
+
+  personal-details:
+    name: no personal details in public files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The check itself works
+        run: ./scripts/test-check-no-personal-details.sh
+
+      - name: No personal details
+        run: ./scripts/check-no-personal-details.py
