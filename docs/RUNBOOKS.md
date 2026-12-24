@@ -835,6 +835,8 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 | `BUILD_GATEWAY_SECRETS_KEY` | build-gateway | At least 32 random characters; customers' secrets are encrypted with it. All replicas have the same. After a change, builds with secrets that still wait end as `failed`, uncharged. |
 | `BUILD_GATEWAY_RETENTION_DAYS` | build-gateway | How long results and logs are kept (3). |
 | `BUILD_GATEWAY_MAX_…` | build-gateway | The limits in section 7.5. |
+| `BUILD_GATEWAY_INSTALL_BASE_URL` | build-gateway | The host in the links that install an app on an iPhone (ADR 0005), `https://<host>` and nothing more. Default `https://iogrid.org`. |
+| `BUILD_GATEWAY_URL` | gateway-bff | Where it asks for such a link for people who are signed in. Default `http://build-gateway:8080`. |
 | `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time: 1 (default) or 2. |
 | `BUILD_GATEWAY_INTERNAL_URL`, `BUILD_GATEWAY_DISPATCH_TOKEN` | workloads-svc | Address of `build-gateway` in the cluster, and the token that both services have. Without them no build is taken or handed to a Mac. |
 
@@ -873,6 +875,8 @@ The services can go first and the Macs days later. Until then nothing is built, 
 
 **The way back** is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
 
+**Links for iPhones** (ADR 0005) came later, and their order is `build-gateway` with its network policy, then `gateway-bff` with its own, then `infra/k8s/traefik/ingressroutes.yaml`. Each step works with what was there before; without the last one nothing of it is open to the outside. While a `build-gateway` from before still runs, it does not count these files. The way back is the images from before; the new tables stay, and links and installations work again with the next `build-gateway` that knows them.
+
 ### 7.4 Mark a Mac as trusted
 
 Only for a Mac that ioGrid runs itself, or whose owner has signed for it: its owner could read customers' code and signing keys. With the login of an administrator:
@@ -883,7 +887,7 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
   --data '{"trusted": true, "reason": "our own machine"}'
 ```
 
-`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now.
+`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. Links for iPhones (ADR 0005) to apps that it has built, and that nobody has used yet, stop working at once. That holds for good: when the Mac is marked again, only builds from then on count. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now.
 
 ### 7.5 Limits
 
@@ -897,6 +901,7 @@ One customer must not be able to fill the store or the memory for all others. Th
 | `BUILD_GATEWAY_MAX_BUILD_FILES` | 50 | their number; the program on the Mac returns no more than 50 | `413 too_large` |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB` | 2500 | all sources and results that are kept for one customer | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_STORED_MB` | 5000 | the same for all customers together | `507 store_full` |
+| `BUILD_GATEWAY_MAX_INSTALL_MB` | 1000 | the files for iPhones of one customer; those of all customers have half of `BUILD_GATEWAY_MAX_STORED_MB` | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
 | `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
 | `BUILD_GATEWAY_MAX_LIST` | 100 | builds in one answer of `GET /v1/builds` | a shorter list |
@@ -905,7 +910,7 @@ One customer must not be able to fill the store or the memory for all others. Th
 
 **The store fills up.** From 80 % on, `build-gateway` logs `the store for the files of builds is nearly full` with each new file. At the limit builds that return something are refused with `507`, and one whose result finds no room ends as `failed` and is not charged. What helps, in this order:
 
-1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`
+1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`, and the same with `build_gateway_install_files` for the files that iPhones install. Those stay as long as an installation is in force, up to a year after its last sign of life.
 2. A shorter `BUILD_GATEWAY_RETENTION_DAYS`, then a restart: what is older is deleted at once.
 3. A larger bucket on a disk that has the space, then a larger `BUILD_GATEWAY_MAX_STORED_MB`.
 

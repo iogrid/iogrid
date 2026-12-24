@@ -88,6 +88,8 @@ else. Handlers are in
 | | `docker.env`, `gpu.env` | none needed: they go into the customer's own container, no service reads them |
 | `GET /customer/workloads`, `/customer/usage` | workspace id | member of the workspace |
 | `GET /customer/workloads/{id}/events` | workload id | member of the workload's workspace |
+| `POST /customer/builds/{id}/install-links` | workspace id | member of the workspace |
+| | build id, name of a result | build-gateway answers only for builds of that workspace, anything else gets 404 |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
 | `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |
 | `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
@@ -126,8 +128,12 @@ else. Handlers are in
 | Host | Methods | Asks for |
 |---|---|---|
 | `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/artifacts/{name}` | API key for iOS builds, given out by the operator; builds of the key's workspace only. iOS builds enter nowhere else |
+| | `POST /v1/builds/{id}/install-links` | the same API key, builds of its workspace only |
+| | `POST /v1/install-links/lookup`, `POST /v1/installs` | no account: the reference of a link in the body, 256 random bits, 24 hours, used once ([ADR 0005](../adr/0005-install-links.md)). 120 requests per address and minute |
+| | `GET /v1/installs/current/app` | the installation key that `POST /v1/installs` gave; one file only |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | not published: `/internal/v1/builds/*` | dispatch token |
+| | not published: `/internal/v1/workspaces/*` | service token |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |

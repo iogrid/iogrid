@@ -134,6 +134,9 @@ iogrid build --command '…' \
 In GitHub Actions store the same one-line texts as secrets of the repository, and pass
 each as `NAME=${{ secrets.NAME }}` in `secrets`.
 
+**On the iPhone itself.** For your own iPhone you need no computer and no certificate: see the
+next section.
+
 ### What the owner of a Mac could see
 
 The VM runs on a machine that somebody else controls. While your build runs, a
@@ -145,6 +148,35 @@ your signing key, sign on your side.
 
 Public repositories without secrets also go to Macs that are not marked as trusted.
 Their owners could change what the build returns: do not ship such a result.
+
+## Get the app onto your own iPhone
+
+Not usable yet: the page behind the link and the helper on the iPhone are still being built
+(#866). What the API does already:
+
+```bash
+curl -sS -X POST -H "Authorization: Bearer $IOGRID_API_KEY" \
+  "https://build.iogrid.org/v1/builds/$BUILD_ID/install-links"
+```
+
+The answer has a `link`. Whoever opens it on an iPhone can install the app there, so send it to
+nobody else. It works once and for 24 hours. The helper on the iPhone signs the app there, with
+the Apple account of the person; we never see that account.
+
+- **The build** has to have ended with `succeeded` on a trusted Mac: send your code with
+  `iogrid build` or use a secret. Build for a device, without a signature:
+  `xcodebuild … archive CODE_SIGNING_ALLOWED=NO`, and return the `.xcarchive`.
+- **`202`** means that the file is still being made. Send the same request again after the
+  seconds in `Retry-After`.
+- **Several apps in one build:** name the result, `--data '{"file": "App.xcarchive.zip"}'`.
+- **`rights`** has what your app was built for, if you return its `.entitlements` file too. An
+  app starts without a right that has `"free_account": false`, but what needs it does not work
+  with a free Apple account.
+- **After the 3 days** in which we keep results the link still works, and you can make new ones
+  as long as the app is installed or a link to it can be used.
+
+`422` with a word that begins with `package_` says why the app cannot be installed on an iPhone.
+All words and the whole contract are in [ADR 0005](../adr/0005-install-links.md).
 
 ## While it waits
 
@@ -176,6 +208,8 @@ too. If it was our fault, tell us, and we give the charge back.
 | all results of a build | 1000 MB, 50 files |
 | what we keep for you, sources and results together | 2500 MB |
 | time that we keep results and logs | 3 days after the end |
+| the files for your iPhones, together | 1000 MB; they do not count above |
+| links for iPhones that you make in 24 hours | 100 |
 | your builds that wait or run | 20 |
 | your connections that follow a log | 20 |
 | builds in one list | 100 |
@@ -207,6 +241,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/builds/{id}` | status, place in the queue, results |
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
+| `POST /v1/builds/{id}/install-links` | a link that [installs the app on your iPhone](#get-the-app-onto-your-own-iphone) |
 | `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
 | `GET /v1/builds` | your latest builds, without their `env_vars` (`?status=`, `?limit=`, at most 100) |
 
