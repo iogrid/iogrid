@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"go/parser"
 	"go/token"
@@ -259,6 +261,84 @@ func TestLongRunRenewsItsToken(t *testing.T) {
 	}
 	if len(a.tokens) != 3 { // minutes 0 and 5, 10 and 15, 20
 		t.Errorf("%d tokens in 20 minutes", len(a.tokens))
+	}
+}
+
+// Only the run with --make gets a client that may make things. The list of the iPhones has no order
+// in its code today, so nothing else would show it.
+func TestWhoMayMake(t *testing.T) {
+	for file, call := range map[string]string{"iphones.go": "newClient(p, key, false, ", "profiles.go": "newClient(p, key, *makeThem, "} {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), "newClient(") != 1 || !strings.Contains(string(raw), call) {
+			t.Errorf("%s has to have one client, from %s...)", file, call)
+		}
+	}
+}
+
+// Apple leaves out the last entry of a list and still counts it.
+func TestListsThatAreCut(t *testing.T) {
+	cut := func(path string, times int) func(http.RoundTripper) http.RoundTripper {
+		return func(next http.RoundTripper) http.RoundTripper {
+			return tripper(func(r *http.Request) (*http.Response, error) {
+				answer, err := next.RoundTrip(r)
+				if err != nil || r.Method != http.MethodGet || r.URL.Path != path || times == 0 {
+					return answer, err
+				}
+				var page map[string]any
+				if err := errors.Join(json.NewDecoder(answer.Body).Decode(&page), answer.Body.Close()); err != nil {
+					t.Fatal(err)
+				}
+				if data := page["data"].([]any); len(data) > 0 {
+					page["data"] = data[:len(data)-1]
+					times--
+				}
+				raw, err := json.Marshal(page)
+				answer.Body, answer.ContentLength = io.NopCloser(bytes.NewReader(raw)), -1
+				return answer, err
+			})
+		}
+	}
+	for path, want := range map[string]string{
+		"/v1/certificates": "/v1/certificates: Apple shows only 3 of its 4 entries",
+		"/v1/devices":      "/v1/devices: Apple shows only 5 of its 6 entries",
+		"/v1/bundleIds":    "/v1/bundleIds: Apple shows only 0 of its 1 entries",
+		"/v1/profiles":     "/v1/profiles: Apple shows only 0 of its 1 entries",
+	} {
+		there := func() (*apple, *plan) {
+			a, p := newApple(t), aPlan()
+			a.addProfile("By somebody", a.addBundle("org.example.app.tunnel", "NETWORK_EXTENSIONS").id, "CERTLIVE03", "DEVPHONE01")
+			return a, p
+		}
+		a, p := there()
+		if path == "/v1/devices" {
+			p.Devices = []string{"iPhone"} // two have that name, and the second one is not shown
+		}
+		r := runWith(t, a, t.Context(), cut(path, -1), p, t.TempDir(), "--make")
+		r.has(t, want, "nothing was made at Apple")
+		if r.code != exitStopped || len(r.waits) != tries-1 {
+			t.Errorf("%s: exit code %d after %d waits", path, r.code, len(r.waits))
+		}
+		a.wantMade(t)
+		// Only for a moment: it reads again and goes on.
+		a, p = there()
+		if r := runWith(t, a, t.Context(), cut(path, 1), p, t.TempDir(), "--make"); r.code != 0 {
+			t.Errorf("%s: exit code %d: %s", path, r.code, r.err)
+		}
+	}
+	a, dir := newApple(t), t.TempDir()
+	r := runWith(t, a, t.Context(), cut("/v1/devices", -1), noPlan, dir)
+	r.has(t, "Apple shows only 5 of its 6 entries")
+	if r.code != exitStopped || len(files(t, dir)) != 0 {
+		t.Errorf("exit code %d, the folder holds %v", r.code, files(t, dir))
+	}
+	// Without a number there is nothing to compare. It says so, once.
+	a, dir = newApple(t), t.TempDir()
+	a.refuse["GET /v1/devices"] = []string{`200 {"data":[{"type":"devices","id":"D","attributes":{"name":"One","deviceClass":"IPHONE","status":"ENABLED"}}],"links":{}}`}
+	if r := a.run(t, noPlan, dir); r.code != 0 || strings.Count(files(t, dir)["apple-says.txt"], "Apple does not say how many entries /v1/devices has.") != 1 {
+		t.Errorf("exit code %d, the folder holds %v", r.code, files(t, dir))
 	}
 }
 

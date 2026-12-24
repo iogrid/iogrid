@@ -91,6 +91,8 @@ type client struct {
 	// took: Apple has accepted a token that can only read. plain: it has not, so the reads go
 	// on with one that names no limits.
 	took, plain bool
+	// uncounted are the lists that came without the number of their entries.
+	uncounted map[string]bool
 }
 
 func newClient(p *program, key *apiKey, mayMake bool, note func(string)) *client {
@@ -101,7 +103,7 @@ func newClient(p *program, key *apiKey, mayMake bool, note func(string)) *client
 			// A redirect is then an answer like any other that is not the expected one.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		key: key, now: p.now, note: note,
+		key: key, now: p.now, note: note, uncounted: map[string]bool{},
 		sleep: func(ctx context.Context, d time.Duration) error {
 			if p.sleep(ctx, d) != nil {
 				return errEnded
@@ -288,14 +290,34 @@ func pause(n int) time.Duration {
 	return most/2 + rand.N(most/2)
 }
 
-// list reads every page of a list.
+// list reads a list. If it is shorter than Apple itself says, it may hide that two devices have
+// one name, or that something is there. Apple may also count a new entry a moment before it shows
+// it, so the list is read again before that is the end.
 func (c *client) list(ctx context.Context, path string, query url.Values) (found, included []resource, err error) {
+	for n := 1; ; n++ {
+		found, included, total, err := c.pages(ctx, path, query)
+		if err != nil || len(found) >= total {
+			return found, included, err
+		}
+		if n == tries {
+			return nil, nil, fmt.Errorf("%s: Apple shows only %d of its %d entries, so this program cannot decide", path, len(found), total)
+		}
+		if err := c.sleep(ctx, pause(n)); err != nil {
+			return nil, nil, err
+		}
+	}
+}
+
+// pages reads every page of a list, and how many entries it has in Apple's own words. That is 0 if
+// Apple does not say it.
+func (c *client) pages(ctx context.Context, path string, query url.Values) (found, included []resource, total int, err error) {
 	query.Set("limit", "200")
 	at := &url.URL{Scheme: "https", Host: appleHost, Path: path, RawQuery: query.Encode()}
 	for range 100 {
 		var page struct {
 			Data, Included []resource
 			Links          struct{ Next string }
+			Meta           struct{ Paging struct{ Total *int } }
 		}
 		for n := 1; ; n++ {
 			err := c.ask(ctx, http.MethodGet, at, nil, &page)
@@ -308,25 +330,31 @@ func (c *client) list(ctx context.Context, path string, query url.Values) (found
 				break
 			}
 			if !passing(err) || n == tries {
-				return nil, nil, err
+				return nil, nil, 0, err
 			}
 			if err := c.sleep(ctx, pause(n)); err != nil {
-				return nil, nil, err
+				return nil, nil, 0, err
 			}
 		}
 		found, included = append(found, page.Data...), append(included, page.Included...)
+		if count := page.Meta.Paging.Total; count != nil {
+			total = max(total, *count)
+		} else if !c.uncounted[path] {
+			c.uncounted[path] = true
+			c.note(fmt.Sprintf("Apple does not say how many entries %s has. So nobody can tell whether a list is whole.", path))
+		}
 		if page.Links.Next == "" {
-			return found, included, nil
+			return found, included, total, nil
 		}
 		// Apple says where the next page is. The gate looks at that address like at any other.
 		if at, err = at.Parse(page.Links.Next); err != nil {
-			return nil, nil, fmt.Errorf("the address of the next page of %s is none", path)
+			return nil, nil, 0, fmt.Errorf("the address of the next page of %s is none", path)
 		}
 		if at.Path != path {
-			return nil, nil, forbidden{"a question for a next page that is not one of " + path}
+			return nil, nil, 0, forbidden{"a question for a next page that is not one of " + path}
 		}
 	}
-	return nil, nil, fmt.Errorf("%s has more than 100 pages", path)
+	return nil, nil, 0, fmt.Errorf("%s has more than 100 pages", path)
 }
 
 // onlyOnce is what Apple can hold only once, so that a second order for the same cannot make a
