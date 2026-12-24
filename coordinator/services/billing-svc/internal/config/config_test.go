@@ -1,7 +1,10 @@
 package config
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 )
 
 func TestLoadRequiresDatabaseURL(t *testing.T) {
@@ -49,5 +52,46 @@ func TestLoadPriceIDs(t *testing.T) {
 	}
 	if _, ok := m["STARTER"]; ok {
 		t.Errorf("STARTER should be omitted when empty")
+	}
+}
+
+// The mails are optional, so a wrong port must not stop the service.
+func TestThePortOfTheMailServer(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
+	for port, want := range map[string]int{
+		"": 587, "25": 25, "587\n": 587, " 2525 ": 2525, "submission": 0, "0": 0, "-1": 0, "65536": 0, "5 87": 0,
+	} {
+		t.Setenv("SMTP_PORT", port)
+		cfg, err := Load()
+		if err != nil {
+			t.Errorf("SMTP_PORT=%q stops the service: %v", port, err)
+			continue
+		}
+		if (cfg.SMTPError == nil) != (want != 0) || want != 0 && cfg.SMTP.Port != want {
+			t.Errorf("SMTP_PORT=%q: port %d, %v", port, cfg.SMTP.Port, cfg.SMTPError)
+		}
+	}
+}
+
+func TestTheLimitsOfTheCredit(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
+	want := ledger.Limits{
+		MinutesPerDay: 1200, OpenBuilds: 10, BuildsPerHour: 100, WorkspaceOpenBuilds: 20,
+		GrantMax: 1000 * ledger.Grid, GrantsPerDay: 10_000 * ledger.Grid,
+	}
+	if cfg, err := Load(); err != nil || cfg.CreditLimits != want {
+		t.Errorf("without settings: %+v %v", cfg, err)
+	}
+	t.Setenv("IOGRID_CREDIT_OPEN_BUILDS", "3")
+	t.Setenv("IOGRID_CREDIT_GRANT_MAX", "50")
+	want.OpenBuilds, want.GrantMax = 3, 50*ledger.Grid
+	if cfg, err := Load(); err != nil || cfg.CreditLimits != want {
+		t.Errorf("with settings: %+v %v", cfg, err)
+	}
+	for _, bad := range []string{"0", "-1", "1.5", "1e3", "ten", "1000000001"} {
+		t.Setenv("IOGRID_CREDIT_OPEN_BUILDS", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "IOGRID_CREDIT_OPEN_BUILDS") {
+			t.Errorf("%q was accepted: %v", bad, err)
+		}
 	}
 }

@@ -88,6 +88,31 @@ spec:
             # idle (no data loss; events sit on the producer side).
             - name: NATS_URL
               value: nats://nats.iogrid.svc.cluster.local:4222
+            # Without this token the ledger refuses every caller. One value for all
+            # services, so it comes from the one Secret; without it the pod does
+            # not start and the old one keeps running.
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
+            # The mail server for the alarms, the one that admin uses. Optional:
+            # without it an alarm stands on the first page of admin alone.
+            - name: SMTP_HOST
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: host, optional: true}
+            - name: SMTP_PORT
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: port, optional: true}
+            - name: SMTP_USERNAME
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: username, optional: true}
+            - name: SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: password, optional: true}
+            - name: SMTP_FROM
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: from_address, optional: true}
           envFrom:
             - configMapRef:
                 name: billing-svc-config

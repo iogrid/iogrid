@@ -6,7 +6,9 @@ Independent Next.js 15 App Router for `admin.iogrid.org` (EPIC #422 Phase 1).
 
 Admin-only staff console. Surfaces:
 
+- `/` — the open alarms of billing-svc, until somebody closes them.
 - `/providers` — paired daemon roster + per-provider transparency audit.
+- `/credit` — what the workspaces have to pay iOS builds from: grant, refund, freeze, the open holds ([`docs/RUNBOOKS.md` §8](../docs/RUNBOOKS.md#8-credit-for-ios-builds-and-alarms)).
 - `/abuse` — the filter rules of antiabuse-svc.
 
 This codebase is **deliberately separate** from `web/`. Strict-separation invariant: never renders `/provide` / `/customer` / `/vpn` — those live in the user-facing `web/` app on `iogrid.org` (Phase 3 will move user-facing from `iogrid.org` → `iogrid.org` apex).

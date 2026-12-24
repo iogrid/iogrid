@@ -1,0 +1,394 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+)
+
+// CreditDeps is what the routes of the ledger need.
+type CreditDeps struct {
+	Ledger *ledger.Ledger
+	// ServiceToken is what a caller has to show. Without one every call is refused.
+	ServiceToken string
+	Logger       *slog.Logger
+}
+
+// mountCredit attaches the ledger: the holds for build-gateway, and what an
+// operator does, which gateway-bff passes on with his id in "by".
+//
+// Amounts are decimal strings, whole numbers of 0.000000001 GRID. A refusal is
+// {"code", "message"} and final; a 503 means that nobody knows: repeat the call.
+func mountCredit(r chi.Router, d *CreditDeps) {
+	if d == nil {
+		return
+	}
+	r.Group(func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !svcauth.Allowed(r, d.ServiceToken) {
+					svcauth.Refuse(w, d.ServiceToken)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+		r.Post("/v1/credit/holds/{buildID}", d.reserve)
+		r.Get("/v1/credit/holds/{buildID}", d.good)
+		r.Post("/v1/credit/holds/{buildID}/close", d.closeHold)
+		r.Post("/v1/credit/holds/{buildID}/refund", d.refund)
+		r.Post("/v1/credit/grants", d.grant)
+		r.Post("/v1/credit/accounts/{workspaceID}/freeze", d.freeze)
+		r.Get("/v1/credit", d.overview)
+		r.Post("/v1/alarms", d.raise)
+		r.Get("/v1/alarms", d.alarms)
+		r.Post("/v1/alarms/{id}/close", d.closeAlarm)
+	})
+}
+
+type holdJSON struct {
+	BuildID         string     `json:"build_id"`
+	WorkspaceID     uuid.UUID  `json:"workspace_id"`
+	State           string     `json:"state"` // open or closed
+	PricePerMinute  int64      `json:"price_per_minute,string"`
+	ReservedMinutes int        `json:"reserved_minutes"`
+	Reserved        int64      `json:"reserved,string"`
+	ChargedMinutes  int        `json:"charged_minutes"`
+	Charged         int64      `json:"charged,string"`
+	Refunded        bool       `json:"refunded"`
+	CreatedAt       time.Time  `json:"created_at"`
+	ClosedAt        *time.Time `json:"closed_at,omitempty"`
+}
+
+func toJSON(h ledger.Hold) holdJSON {
+	state := "open"
+	if h.ClosedAt != nil {
+		state = "closed"
+	}
+	return holdJSON{
+		BuildID: h.BuildID, WorkspaceID: h.WorkspaceID, State: state, PricePerMinute: h.Price,
+		ReservedMinutes: h.ReservedMinutes, Reserved: h.Reserved(),
+		ChargedMinutes: h.ChargedMinutes, Charged: h.Charged(), Refunded: h.Refunded,
+		CreatedAt: h.CreatedAt, ClosedAt: h.ClosedAt,
+	}
+}
+
+var statusOf = map[string]int{
+	ledger.InsufficientCredit: http.StatusPaymentRequired,
+	ledger.AccountFrozen:      http.StatusForbidden,
+	ledger.DailyLimitReached:  http.StatusForbidden,
+	ledger.GrantTooLarge:      http.StatusForbidden,
+	ledger.GrantsUsedUp:       http.StatusForbidden,
+	ledger.TryAgainLater:      http.StatusTooManyRequests,
+	ledger.HoldClosed:         http.StatusConflict,
+	ledger.OtherContent:       http.StatusConflict,
+	ledger.UnknownBuild:       http.StatusNotFound,
+	ledger.UnknownAlarm:       http.StatusNotFound,
+}
+
+type refusalJSON struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Reason    string `json:"reason,omitempty"`
+	Needed    int64  `json:"needed,omitempty,string"`
+	Available *int64 `json:"available,omitempty,string"`
+}
+
+// answer writes the body, or what stands against it.
+func (d *CreditDeps) answer(w http.ResponseWriter, body any, err error) {
+	var no *ledger.Refusal
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, body)
+	case errors.As(err, &no):
+		out := refusalJSON{Code: no.Code, Message: no.Message, Reason: no.Reason, Needed: no.Needed}
+		if no.Code == ledger.InsufficientCredit {
+			out.Available = &no.Available
+		}
+		if no.Code == ledger.TryAgainLater {
+			w.Header().Set("Retry-After", "60")
+		}
+		writeJSON(w, statusOf[no.Code], out)
+	default:
+		if !errors.Is(err, context.Canceled) {
+			d.Logger.Error("the ledger gave no answer", slog.String("error", err.Error()))
+		}
+		w.Header().Set("Retry-After", "10")
+		svcauth.Error(w, http.StatusServiceUnavailable, "billing_unavailable", "the ledger gives no answer, try again")
+	}
+}
+
+func badRequest(w http.ResponseWriter, msg string) {
+	svcauth.Error(w, http.StatusBadRequest, "bad_request", msg)
+}
+
+// plain reports whether each text says something, is no longer than so many characters and
+// has no control character. The database or a mail server would refuse the others for ever.
+func plain(longest int, texts ...string) bool {
+	return !slices.ContainsFunc(texts, func(s string) bool {
+		return strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > longest || strings.ContainsFunc(s, unicode.IsControl)
+	})
+}
+
+// The longest text, and the longest name. The kind and the reference of an alarm are names
+// in an index, which has less room than a text may take.
+const (
+	longestText = 2000
+	longestName = 200
+)
+
+const plainly = ": no control characters, a name of at most 200 and a text of at most 2,000 characters"
+
+// read decodes the body. Unknown fields are refused, so that a typing error in the
+// name of an optional one is not taken for "nothing".
+func read(w http.ResponseWriter, r *http.Request, into any) bool {
+	if err := decodeJSON(r.Body, into); err != nil {
+		badRequest(w, err.Error())
+		return false
+	}
+	return true
+}
+
+var buildIDForm = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+func buildID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := chi.URLParam(r, "buildID")
+	if !buildIDForm.MatchString(id) {
+		badRequest(w, "the id of a build has 32 characters, 0 to 9 and a to f")
+		return "", false
+	}
+	return id, true
+}
+
+// reserve holds the credit for a build: 200 with the hold, also when it is repeated.
+func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
+	id, ok := buildID(w, r)
+	var in struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+		APIKey      string    `json:"api_key"` // its id, or its name in the settings of build-gateway
+		TimeoutSecs int       `json:"timeout_secs"`
+	}
+	if !ok || !read(w, r, &in) {
+		return
+	}
+	if in.WorkspaceID == uuid.Nil || !plain(longestName, in.APIKey) || in.TimeoutSecs < 1 || in.TimeoutSecs > 86400 {
+		badRequest(w, "workspace_id, api_key and timeout_secs (1 to 86400) are needed"+plainly)
+		return
+	}
+	h, err := d.Ledger.Reserve(r.Context(), ledger.Order{
+		BuildID: id, WorkspaceID: in.WorkspaceID, APIKey: in.APIKey,
+		Minutes: ledger.StartedMinutes(time.Duration(in.TimeoutSecs) * time.Second),
+	})
+	d.answer(w, toJSON(h), err)
+}
+
+// good says whether the build may still be handed to a Mac. "No" is a 200 too: the
+// ledger has answered.
+func (d *CreditDeps) good(w http.ResponseWriter, r *http.Request) {
+	id, ok := buildID(w, r)
+	if !ok {
+		return
+	}
+	h, reason, err := d.Ledger.Good(r.Context(), id)
+	out := struct {
+		Good   bool      `json:"good"`
+		Reason string    `json:"reason,omitempty"`
+		Hold   *holdJSON `json:"hold,omitempty"`
+	}{Good: reason == "", Reason: reason}
+	if h != nil {
+		hold := toJSON(*h)
+		out.Hold = &hold
+	}
+	d.answer(w, out, err)
+}
+
+// longestRun is more than any build may take: a longer one has a start that was never set.
+const longestRun = 3 * 24 * time.Hour
+
+// closeHold takes either nothing but the workspace, or the start, the end and the Mac.
+func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
+	id, ok := buildID(w, r)
+	var in struct {
+		WorkspaceID uuid.UUID  `json:"workspace_id"`
+		StartedAt   *time.Time `json:"started_at"`
+		FinishedAt  *time.Time `json:"finished_at"`
+		ProviderID  *uuid.UUID `json:"provider_id"`
+	}
+	if !ok || !read(w, r, &in) {
+		return
+	}
+	var run *ledger.Run
+	switch {
+	case in.WorkspaceID == uuid.Nil:
+		badRequest(w, "workspace_id is needed")
+		return
+	case in.StartedAt == nil && in.FinishedAt == nil && in.ProviderID == nil:
+	case in.StartedAt == nil || in.FinishedAt == nil || in.ProviderID == nil || in.StartedAt.IsZero() ||
+		in.FinishedAt.Before(*in.StartedAt) || in.FinishedAt.Sub(*in.StartedAt) > longestRun:
+		badRequest(w, "a charge needs started_at, a finished_at that is not earlier and at most three days later, and provider_id")
+		return
+	default:
+		run = &ledger.Run{Started: *in.StartedAt, Finished: *in.FinishedAt, ProviderID: *in.ProviderID}
+	}
+	h, err := d.Ledger.Close(r.Context(), id, in.WorkspaceID, run)
+	d.answer(w, toJSON(h), err)
+}
+
+// said is what an operator gives with everything he changes.
+type said struct {
+	By     string `json:"by"`
+	Reason string `json:"reason"`
+}
+
+func (s said) complete(w http.ResponseWriter) bool {
+	if !plain(longestName, s.By) || !plain(longestText, s.Reason) {
+		badRequest(w, `"by" and "reason" are needed`+plainly)
+		return false
+	}
+	return true
+}
+
+func (d *CreditDeps) refund(w http.ResponseWriter, r *http.Request) {
+	id, ok := buildID(w, r)
+	var in said
+	if !ok || !read(w, r, &in) || !in.complete(w) {
+		return
+	}
+	h, err := d.Ledger.Refund(r.Context(), id, in.By, in.Reason)
+	d.answer(w, toJSON(h), err)
+}
+
+func (d *CreditDeps) grant(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		said
+		ID          uuid.UUID `json:"id"`
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+		Amount      int64     `json:"amount,string"`
+	}
+	if !read(w, r, &in) || !in.complete(w) {
+		return
+	}
+	if in.ID == uuid.Nil || in.WorkspaceID == uuid.Nil || in.Amount <= 0 {
+		badRequest(w, "id, workspace_id and an amount above 0 are needed")
+		return
+	}
+	d.answer(w, struct{}{}, d.Ledger.Grant(r.Context(), in.ID, in.WorkspaceID, in.Amount, in.By, in.Reason))
+}
+
+func (d *CreditDeps) freeze(w http.ResponseWriter, r *http.Request) {
+	workspace, err := uuid.Parse(chi.URLParam(r, "workspaceID"))
+	if err != nil {
+		badRequest(w, "invalid workspace id")
+		return
+	}
+	var in struct {
+		said
+		Frozen *bool `json:"frozen"`
+	}
+	if !read(w, r, &in) || !in.complete(w) {
+		return
+	}
+	if in.Frozen == nil {
+		badRequest(w, `"frozen" is needed: true or false`)
+		return
+	}
+	d.answer(w, struct{}{}, d.Ledger.Freeze(r.Context(), workspace, *in.Frozen, in.By, in.Reason))
+}
+
+type accountJSON struct {
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Available   int64      `json:"available,string"`
+	Reserved    int64      `json:"reserved,string"`
+	FrozenAt    *time.Time `json:"frozen_at,omitempty"`
+	FrozenWhy   string     `json:"frozen_why,omitempty"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// overview is what an operator sees: the balances and the open holds, oldest first.
+func (d *CreditDeps) overview(w http.ResponseWriter, r *http.Request) {
+	accounts, err := d.Ledger.Accounts(r.Context())
+	if err != nil {
+		d.answer(w, nil, err)
+		return
+	}
+	holds, err := d.Ledger.OpenHolds(r.Context())
+	out := struct {
+		Accounts  []accountJSON `json:"accounts"`
+		OpenHolds []holdJSON    `json:"open_holds"`
+	}{make([]accountJSON, 0, len(accounts)), make([]holdJSON, 0, len(holds))}
+	for _, a := range accounts {
+		out.Accounts = append(out.Accounts, accountJSON(a))
+	}
+	for _, h := range holds {
+		out.OpenHolds = append(out.OpenHolds, toJSON(h))
+	}
+	d.answer(w, out, err)
+}
+
+// raise takes an alarm of another service. The same kind and reference is one alarm.
+func (d *CreditDeps) raise(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Kind      string `json:"kind"`
+		Reference string `json:"reference"`
+		Text      string `json:"text"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	if !plain(longestName, in.Kind, in.Reference) || !plain(longestText, in.Text) {
+		badRequest(w, "kind, reference and text are needed"+plainly)
+		return
+	}
+	d.answer(w, struct{}{}, d.Ledger.Raise(r.Context(), in.Kind, in.Reference, in.Text))
+}
+
+type alarmJSON struct {
+	ID        int64      `json:"id"`
+	Kind      string     `json:"kind"`
+	Reference string     `json:"reference"`
+	Text      string     `json:"text"`
+	CreatedAt time.Time  `json:"created_at"`
+	MailedAt  *time.Time `json:"mailed_at,omitempty"`
+}
+
+func (d *CreditDeps) alarms(w http.ResponseWriter, r *http.Request) {
+	list, err := d.Ledger.OpenAlarms(r.Context())
+	out := make([]alarmJSON, 0, len(list))
+	for _, a := range list {
+		out = append(out, alarmJSON(a))
+	}
+	d.answer(w, map[string]any{"alarms": out}, err)
+}
+
+func (d *CreditDeps) closeAlarm(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		badRequest(w, "invalid alarm id")
+		return
+	}
+	var in struct {
+		By string `json:"by"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	if !plain(longestName, in.By) {
+		badRequest(w, `"by" is needed`+plainly)
+		return
+	}
+	d.answer(w, struct{}{}, d.Ledger.CloseAlarm(r.Context(), id, in.By))
+}

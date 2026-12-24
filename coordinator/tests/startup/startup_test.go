@@ -131,9 +131,12 @@ func table(tmp string) []service {
 		},
 		{
 			name: "billing-svc", database: true, table: "goose_db_version", nats: true,
-			secrets: []string{"STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
-				"CASH_WEBHOOK_SECRET"},
+			secrets: []string{token, "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
+				"CASH_WEBHOOK_SECRET", "SMTP_USERNAME", "SMTP_PASSWORD"},
 			env: map[string]string{"OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
+			check: func(t *testing.T, r *run) {
+				r.guarded(t, "GET", "/v1/credit", "Authorization", "Bearer "+r.value[token], "")
+			},
 		},
 		{
 			name: "antiabuse-svc", database: true, table: "antiabuse_audit", valkeyDB: 2, nats: true,

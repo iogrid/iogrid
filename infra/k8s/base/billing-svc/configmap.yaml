@@ -26,5 +26,18 @@ data:
   # already in flight will still complete cleanly.
   WEB_BASE_URL: "https://iogrid.org"
 
+  # ---- Credit for iOS builds (docs/adr/0004-paying-for-builds.md) ----
+  # Minutes, open builds and submissions per API key, open builds per workspace,
+  # and in whole GRID what operators may grant at once and in a day.
+  IOGRID_CREDIT_MINUTES_PER_DAY: "1200"
+  IOGRID_CREDIT_OPEN_BUILDS: "10"
+  IOGRID_CREDIT_BUILDS_PER_HOUR: "100"
+  IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS: "20"
+  IOGRID_CREDIT_GRANT_MAX: "1000"
+  IOGRID_CREDIT_GRANTS_PER_DAY: "10000"
+  # FILL IN per installation, in its overlay or in billing-svc-secrets: the
+  # address that gets a mail about each new alarm. Empty: nobody does.
+  IOGRID_ALARM_MAIL_TO: ""
+
   # ---- NATS — internal mesh ----
   NATS_URL: "nats://nats.iogrid.svc.cluster.local:4222"

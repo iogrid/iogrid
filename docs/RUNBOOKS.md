@@ -31,10 +31,10 @@ The image reroll changes images only, so these steps are done once by hand.
 kubectl -n iogrid delete deployment/settlement-worker service/settlement-worker --ignore-not-found
 ```
 
-**2. `billing-svc` as the manifests have it, and who may call it.** After the reroll has brought its new image. Read the difference first: the image must not be in it.
+**2. `billing-svc` as the manifests have it, and who may call it.** After the reroll has brought its new image. Take the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)): the one of this repository empties `IOGRID_ALARM_MAIL_TO` and opens port 587 to every address. Read the difference first: the image must not be in it.
 
 ```bash
-kubectl kustomize infra/k8s/overlays/prod | yq '
+kubectl kustomize ../installation | yq '
   select((.kind == "ConfigMap" and .metadata.name == "billing-svc-config")
       or (.kind == "Deployment" and .metadata.name == "billing-svc")
       or (.kind == "NetworkPolicy" and .metadata.name == "billing-svc-allow"))' > /dev/shm/billing.yaml
@@ -460,13 +460,15 @@ The cure is a **canonical name per logical config item**, documented here, and a
 |---|---|---|---|
 | gateway-bff base URL (server-side dial) | `IOGRID_GATEWAY_BFF_URL` | Next.js Route Handlers, coordinator services that publish through gateway-bff | Default in-cluster value: `http://gateway-bff.iogrid.svc.cluster.local:8080`. |
 | gateway-bff base URL (browser bundle) | `NEXT_PUBLIC_GATEWAY_URL` | Browser-side `ApiClient` + the `/provide/audit` SSE feed only | Next.js requires the `NEXT_PUBLIC_` prefix to expose any env var to the browser bundle. This is the **only** legal browser-visible spelling — it is the browser-bundle mirror of `IOGRID_GATEWAY_BFF_URL`. Leave it unset in production so all `/api/v1/*` traffic stays same-origin (the BFF proxy bridges to gateway-bff). |
-| Shared inter-service bearer token | `IOGRID_SERVICE_TOKEN` | Next.js Route Handlers, gateway-bff auth middleware, identity-svc auth middleware, antiabuse-svc transparency-report; providers-svc, workloads-svc, vpn-svc (refuse other services without it), build-gateway, proxy-gateway (send it) | Sealed-Secret material; same value mounted in every pod that calls another iogrid service with the `Authorization: Bearer <tok>` + `X-Iogrid-User-Id` shim. |
+| Shared inter-service bearer token | `IOGRID_SERVICE_TOKEN` | Next.js Route Handlers, gateway-bff auth middleware, identity-svc auth middleware, antiabuse-svc transparency-report; providers-svc, workloads-svc, vpn-svc, billing-svc for its ledger (refuse other services without it), build-gateway, proxy-gateway (send it) | Sealed-Secret material; same value mounted in every pod that calls another iogrid service with the `Authorization: Bearer <tok>` + `X-Iogrid-User-Id` shim. |
 | identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | `web`: every sign-in and the first workspace | Default in-cluster value: `http://identity-svc.iogrid.svc.cluster.local:8080`. |
 | Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap; the script of the visitor count is loaded only when it is `https://iogrid.org` | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
 | Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page | Default `https://iogrid.org`. |
 | Public address of the API | `IOGRID_API_URL` | `web`: the status page, and the server in the install command of `/onboard` and `/install` when it is not the default | Default `https://api.iogrid.org`. |
 | Public address of the proxy | `PROXY_ENDPOINT` | `web`: host and port in the commands of `/proxy`; `gateway-bff`: the same in the answer to a new customer | Default `proxy.iogrid.org:443`. Empty: this installation has no proxy, and the page says so. |
 | providers-svc base URL (server-side dial) | `IOGRID_PROVIDERS_RPC_URL` | `admin`: `/api/v1/providers/list` only | Default in-cluster value: `http://providers-svc.iogrid.svc.cluster.local:8080`. |
+| Limits of the credit for iOS builds | `IOGRID_CREDIT_MINUTES_PER_DAY`, `IOGRID_CREDIT_OPEN_BUILDS`, `IOGRID_CREDIT_BUILDS_PER_HOUR`, `IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS`, `IOGRID_CREDIT_GRANT_MAX`, `IOGRID_CREDIT_GRANTS_PER_DAY` | `billing-svc` | [Section 8](#8-credit-for-ios-builds-and-alarms). The defaults are the values of `infra/k8s/base/billing-svc/configmap.yaml`. |
+| Address of the operators for alarms | `IOGRID_ALARM_MAIL_TO` | `billing-svc` | Empty: no mail, the alarm stands on the first page of `admin` alone. |
 | Documentation site base URL | `IOGRID_DOCS_BASE_URL` | `telemetry-svc` (alert `runbook_url` annotations), `gateway-bff` (customer onboarding JSON response), every future operator-facing docs link | Default: `https://docs.iogrid.org`. Private Sovereigns set this to their mirrored docs site (e.g. `https://docs.mygrid.example`) so alert payloads + onboarding responses do not leak the public URL. Read via `coordinator/shared/config.RunbookURL(slug)` / `config.DocsURL(...)` — **never** with hand-rolled `fmt.Sprintf("https://docs.iogrid.org/…", …)`. Refs #418. **Caveat:** alert `runbook_url` values are baked into the committed `infra/k8s/base/telemetry-svc/prometheusrules.yaml` at chart-build time, NOT read by the live pod, so a private Sovereign must re-run the generator with the env var set: `cd coordinator/services/telemetry-svc && IOGRID_DOCS_BASE_URL=https://docs.mygrid.example go run -tags=genrules ./scripts/gen-prometheus-rules.go > ../../../infra/k8s/base/telemetry-svc/prometheusrules.yaml`. |
 
 ### Retired spellings (removed in #416)
@@ -604,7 +606,7 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
 
 Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet), or `IOGRID_PRIVATE_BETA` of `web` is not `"true"` (443 or 587). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
-**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, and the mail server before you apply `identity-svc` and `admin`: only in the installation's own overlay, in a folder outside this repository.
+**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, and the mail server before you apply `identity-svc`, `billing-svc` and `admin`: only in the installation's own overlay, in a folder outside this repository.
 
 ```yaml
 # kustomization.yaml of the installation
@@ -624,13 +626,17 @@ patches:
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
+  - target: {kind: NetworkPolicy, name: billing-svc-allow}
+    patch: |-
+      - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
+      - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
   - target: {kind: NetworkPolicy, name: admin}
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
 ```
 
-For these four, the `f` of the steps below is what the overlay makes, for example:
+For these five, the `f` of the steps below is what the overlay makes, for example:
 
 ```bash
 kubectl kustomize ../installation | yq 'select(.kind == "NetworkPolicy" and .metadata.name == "build-gateway")' > /dev/shm/build-gateway.yaml
@@ -806,7 +812,7 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 | 6 | `antiabuse-svc`, `telemetry-svc` | Proxy connections (each one is checked first); the status page |
 | 7 | `antiabuse-svc-transparency-report`, `iogrid-pg-dump` | A Job that runs once a quarter, and one that runs every six hours. Start the dump once by hand, as in step 4, and look at the report after the first day of the quarter |
 | 8 | `vpn-gateway`, `vpn-svc`, `build-gateway`, `proxy-gateway` | New VPN sessions, iOS builds and their webhooks, proxy customers |
-| 9 | `workloads-svc`, `providers-svc`, `billing-svc` | Work for the provider machines, their heartbeats, metering and payments with Stripe. `billing-svc` may have a policy for its callers already: the new one adds the way out |
+| 9 | `workloads-svc`, `providers-svc`, `billing-svc` | Work for the provider machines, their heartbeats, metering, payments with Stripe, credit and the mails about alarms. `billing-svc` may have a policy for its callers already: the new one adds the way out |
 | 10 | `identity-svc`, `gateway-bff`, `admin`, `web` | Sign-in and its mails, the API, both websites |
 | - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job |
 
@@ -906,3 +912,60 @@ One customer must not be able to fill the store or the memory for all others. Th
 Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file.
 
 **The store does not answer.** `build-gateway` logs `the object store does not work` with the reason. It answers `507 store_unavailable` to a file that comes in and `503 store_unavailable` to one that is asked for. A build that ends because of it is `failed` and is not charged.
+
+---
+
+## 8. Credit for iOS builds, and alarms
+
+A workspace pays its iOS builds from a balance in test GRID ([ADR 0004](./adr/0004-paying-for-builds.md)). `billing-svc` keeps it, and operators work on the page `/credit` of `admin`. Until `build-gateway` asks for a hold, no build draws from it.
+
+| To do | How |
+|---|---|
+| Give credit | Workspace, amount in GRID, reason. At most 1,000 at once and 10,000 in 24 hours for all workspaces. After a lost connection press the button again: the form books once |
+| Give the charge of a build back | The 32 characters of the build, and a reason. The whole charge, once. On a hold that is still open it ends the hold, and the build costs nothing |
+| Stop a workspace | Freeze, with a reason: no build of it is accepted or handed to a Mac. One that runs goes on and is charged. Unfreeze on the same form. Who did it and why stays, as entries of 0 in `credit_entry` |
+| See what waits | The open holds, the oldest first |
+
+Nothing checks that a workspace exists: a grant to a mistyped id stays there. The form shows the balance that an id has, or that it has none yet.
+
+**An alarm** stands at the top of the first page of `admin` until somebody closes it there, and one mail about it goes to `IOGRID_ALARM_MAIL_TO`. A mail that fails is tried again after 1, 2, 4 and then up to 60 minutes, and the page says "not mailed" until then. A server that takes the mail and answers later than 30 seconds gets it several times: close the alarm.
+
+| Alarm | What it means, and what to do |
+|---|---|
+| Build … has run, but no credit was held for it | It is not charged. Find it in the log of `build-gateway`. After a restore this is expected for the builds of the lost time |
+| Build … was charged … A later call said something else | The first numbers stay. Compare start and end of the build. When it was charged too much: refund |
+| Build … has held credit … for more than three days | Nobody closed the hold. Look at the build, then end the hold with a refund |
+
+**The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
+
+**On a running system.** The image reroll brings the code and its migration. Until the manifests are applied as well, the ledger refuses every caller, and `/credit` and the first page of `admin` show an error; everything else goes on.
+
+Set the mailbox for alarms in the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)), where the address of the mail server stands already:
+
+```yaml
+  # FILL IN: who gets the alarms
+  - target: {kind: ConfigMap, name: billing-svc-config}
+    patch: |-
+      - {op: replace, path: /data/IOGRID_ALARM_MAIL_TO, value: alarms@example.com}
+```
+
+Does `billing-svc` have a policy for its outgoing traffic yet? `kubectl -n iogrid get networkpolicy billing-svc-allow -o jsonpath='{.spec.policyTypes}'` names `Egress` then. If not, take the line with `NetworkPolicy` out of the command below and leave the policy to section 6, which proves each connection; the mails go out without it.
+
+
+```bash
+kubectl kustomize ../installation | yq '
+  select((.kind == "ConfigMap" and .metadata.name == "billing-svc-config")
+      or (.kind == "Deployment" and .metadata.name == "billing-svc")
+      or (.kind == "NetworkPolicy" and .metadata.name == "billing-svc-allow"))' > /dev/shm/billing.yaml
+kubectl diff -f /dev/shm/billing.yaml      # the image must not be in it
+kubectl apply -f /dev/shm/billing.yaml
+kubectl -n iogrid rollout status deploy/billing-svc --timeout=2m
+
+# The proof: /credit of admin shows the balances, and this alarm stands on its first page and arrives as a mail
+# within a minute or two. Then close it there.
+kubectl -n iogrid port-forward deploy/billing-svc 18080:8080 &
+kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d | sed 's/^/Authorization: Bearer /' |
+  curl -s -w '\n%{http_code}\n' -H @- -d "{\"kind\":\"test\",\"reference\":\"$(date +%s)\",\"text\":\"A test of the alarms.\"}" localhost:18080/v1/alarms
+```
+
+**The way back** is the image before: it does not know the new tables, and they stay as they are. Never run the migration backwards on a system with credit, it removes the ledger.

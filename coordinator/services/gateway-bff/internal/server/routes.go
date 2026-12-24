@@ -265,6 +265,13 @@ func Mount(deps Deps) func(chi.Router) {
 				// (ADR 0003). Only here: its owner cannot change it.
 				r.Get("/providers/{id}/build-trust", api.BuildTrust)
 				r.Put("/providers/{id}/build-trust", api.BuildTrust)
+				// The ledger of billing-svc (ADR 0004).
+				r.Get("/credit", api.Ledger("/v1/credit"))
+				r.Post("/credit/grants", api.Ledger("/v1/credit/grants"))
+				r.Post("/credit/holds/{id}/refund", api.Ledger("/v1/credit/holds/{id}/refund"))
+				r.Post("/credit/accounts/{id}/freeze", api.Ledger("/v1/credit/accounts/{id}/freeze"))
+				r.Get("/alarms", api.Ledger("/v1/alarms"))
+				r.Post("/alarms/{id}/close", api.Ledger("/v1/alarms/{id}/close"))
 			})
 
 			// /transparency ----------------------------------------------

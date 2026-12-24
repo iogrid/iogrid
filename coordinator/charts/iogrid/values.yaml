@@ -109,7 +109,7 @@ services:
       repository: billing-svc
       tag: latest
     allowFrom: [gateway-bff, build-gateway, proxy-gateway, vpn-svc]
-    allowTo: [postgres, nats, internet]
+    allowTo: [postgres, nats, smtp, internet]
   telemetry-svc:
     image:
       repository: telemetry-svc
