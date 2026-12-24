@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -28,11 +27,18 @@ type source struct {
 	files  int
 }
 
-// keyFilesError names the files that look like keys.
-type keyFilesError struct{ files []string }
+// keyFile is a file that looks like a key or has one in it. kind says what it is, and
+// never shows it.
+type keyFile struct{ name, kind string }
+
+type keyFilesError struct{ files []keyFile }
 
 func (e *keyFilesError) Error() string {
-	return "these files look like keys or logins, so nothing was sent:\n    " + strings.Join(e.files, "\n    ") +
+	list := ""
+	for _, f := range e.files {
+		list += fmt.Sprintf("\n    %s: %s", f.name, f.kind)
+	}
+	return "these files look like keys or logins, so nothing was sent:" + list +
 		"\n  Keep them here: name them in .gitignore, take those that are committed out of Git" +
 		"\n  (git rm --cached FILE), and pass what the build needs with --secret." +
 		"\n  Or send a file all the same: --allow-key-file PATH, in the GitHub action allow-key-files."
@@ -52,17 +58,17 @@ func pack(ctx context.Context, dir, skip string, allowed []string) (_ *source, e
 	if len(names) == 0 {
 		return nil, fmt.Errorf("there is no file to send in %s", dir)
 	}
-	var keys []string
+	var keys []keyFile
 	for _, n := range names {
 		if slices.Contains(allowed, n) {
 			continue
 		}
-		is, err := looksLikeKey(dir, n)
+		kind, err := looksLikeKey(ctx, dir, n)
 		if err != nil {
 			return nil, err
 		}
-		if is {
-			keys = append(keys, n)
+		if kind != "" {
+			keys = append(keys, keyFile{n, kind})
 		}
 	}
 	if len(keys) > 0 {
@@ -210,26 +216,4 @@ func git(ctx context.Context, dir string, env []string, args ...string) ([]byte,
 		return nil, fmt.Errorf("git %s in %s: %w: %s", args[0], dir, err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
-}
-
-var (
-	keyNames = regexp.MustCompile(`(?i)(\.(p8|p12|pfx|jks|keystore)|(^|/)(id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.env(\..+)?))$`)
-	// An example of an .env file has no values, and the debug key that React Native puts
-	// into every project is the same for all.
-	publicNames = regexp.MustCompile(`(?i)(\.env\.(example|sample|template|dist)|(^|/)android/app/debug\.keystore)$`)
-	// With content, so that code which only looks for the first line is none.
-	pemKey = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----\s+([A-Za-z-]+: .*\s+)*[A-Za-z0-9+/=]{32}`)
-)
-
-func looksLikeKey(dir, name string) (bool, error) {
-	if keyNames.MatchString(name) && !publicNames.MatchString(name) {
-		return true, nil
-	}
-	full := filepath.Join(dir, filepath.FromSlash(name))
-	info, err := os.Lstat(full)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
-		return false, err
-	}
-	raw, err := os.ReadFile(full)
-	return pemKey.Match(raw), err
 }

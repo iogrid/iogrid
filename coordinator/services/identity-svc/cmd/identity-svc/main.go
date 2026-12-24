@@ -76,7 +76,7 @@ func main() {
 	hr := health.New()
 
 	// --- Postgres ----------------------------------------------------
-	pool, err := db.NewPool(ctx, db.Config{URL: cfg.DatabaseURL})
+	pool, err := db.Connect(ctx, db.Config{URL: cfg.DatabaseURL})
 	if err != nil {
 		logger.Error("db pool failed", slog.String("error", err.Error()))
 		os.Exit(1)

@@ -130,6 +130,10 @@ http_route() { # <filters of the rule> [<filters of the backend>]
   printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {rules: [{filters: [%s], backendRefs: [{name: gateway-bff, filters: [%s]}]}]}\n' "$1" "${2:-}"
 }
 
+build_route() { # <what may stand behind the id>
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {rules: [{matches: [{path: {type: RegularExpression, value: "/v1/builds(/[^/]+(%s)?)?"}}, {path: {type: Exact, value: /v1/xcode-versions}}], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' "$1" "$2"
+}
+
 bff='{name: gateway-bff, port: 8080}'
 none='has no middleware from-outside'
 expect pass "a redirect that leads nowhere" ", 0 wrong" "$(route 'Host(`releases.iogrid.org`)' '{name: noop@internal, kind: TraefikService}')"
@@ -178,6 +182,8 @@ expect fail "another one that undoes it" "Middleware late touches the headers" \
 mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
 expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"
 expect fail "an HTTPRoute without it" "without the headers of from-outside" "$(http_route '')"
+expect pass "an HTTPRoute to build-gateway" ", 0 wrong" "$(build_route '/logs|/source|/lease|/artifacts/[^/]+' "$mark")"
+expect fail "an HTTPRoute that forgets a path of build-gateway" "does not publish /v1/builds/b1/lease"   "$(build_route '/logs|/source|/artifacts/[^/]+' "$mark")"
 expect fail "an HTTPRoute whose backend undoes it" "without the headers of from-outside" \
   "$(http_route "$mark" '{requestHeaderModifier: {remove: [X-Iogrid-From-Outside]}}')"
 expect fail "an HTTPRoute that sets the mark and removes it" "without the headers of from-outside" \
