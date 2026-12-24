@@ -255,7 +255,9 @@ faster again (2.3 s instead of 2.7), and a customer's list takes 4 ms instead of
 
 Strangers who **hang up** are another case. A question that ends with its caller takes its connection to the
 database along, and everybody waits for new ones, the customers too: with 20 who hang up within 4 ms a customer's
-list took 14 to 376 ms, worst 2.2 s. So the question goes on without its caller: 2 to 19 ms, worst 0.1 s. Only the use of a
+list took 150 to 620 ms, worst 2.3 s, and 159 to 615 connections were opened in 12 seconds. So the question goes on without its
+caller: 2 to 4 ms, worst 0.2 s, and 2 connections (four runs each on one machine, 1 ms without strangers). On a machine
+without a processor to spare all of it is slow, and the gain was about a half. Only the use of a
 link ends with its caller, because nobody would have the key. That costs a connection only with a real link.
 
 The line protects the customers, and in this flood it refused no real link. It does not end a flood: with a
