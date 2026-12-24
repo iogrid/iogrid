@@ -9,12 +9,16 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
 )
 
-const defaultBuildURL = "https://build.iogrid.org"
+const (
+	defaultBuildURL = "https://build.iogrid.org"
+	keyHelp         = "https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md#the-api-key"
+)
 
 // Exit codes of "iogrid build" besides the one of the build command.
 const (
@@ -54,9 +58,11 @@ Options:
                         ends the tool
 
 Environment:
-  IOGRID_API_KEY        the API key ("iogrid login" stores one as well)
+  IOGRID_API_KEY        the API key for builds. ioGrid gives it to you; the one of
+                        "iogrid login" is for the VPN and does not work here
   IOGRID_BUILD_URL      another address of the service
-  IOGRID_BUILD_COMMAND, IOGRID_BUILD_RESULTS, IOGRID_BUILD_ENV, IOGRID_BUILD_SECRETS
+  IOGRID_BUILD_COMMAND, IOGRID_BUILD_RESULTS, IOGRID_BUILD_ENV, IOGRID_BUILD_SECRETS,
+  IOGRID_BUILD_ALLOW_KEY_FILES
                         the same as the options, one entry in each line; a secret may
                         be NAME=VALUE there
 
@@ -93,6 +99,36 @@ func lines(name string) []string {
 	return out
 }
 
+// varName is what the service takes as the name of a setting or a secret.
+var varName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// addLines puts the entries of an environment variable of ours, NAME or NAME=VALUE in
+// each line, into to. If the value of a secret has several lines, all but the first look
+// like entries of their own. So an error tells where a line is and never what is in it.
+func addLines(to map[string]string, variable string, secret bool) error {
+	after := ""
+	for i, l := range strings.Split(os.Getenv(variable), "\n") {
+		if l = strings.TrimSpace(l); l == "" {
+			continue
+		}
+		name, value, given := strings.Cut(l, "=")
+		bad := !varName.MatchString(name)
+		if !given {
+			value, given = os.LookupEnv(name)
+			bad = bad || !given
+		} else if secret {
+			bad = bad || strings.Trim(value, "=") == "" // empty, or the end of a base64 text
+		}
+		if bad {
+			return usagef("line %d of %s%s is neither NAME=VALUE nor the name of a variable that is set.\n"+
+				"  A value has to be on one line. For a file: base64 < FILE | tr -d '\\n'", i+1, variable, after)
+		}
+		to[name] = value
+		after = ", the one after " + name + ","
+	}
+	return nil
+}
+
 func parseBuild(args []string) (*buildOptions, error) {
 	o := &buildOptions{env: map[string]string{}, secrets: map[string]string{}}
 	var env, secrets listFlag
@@ -125,6 +161,7 @@ func parseBuild(args []string) (*buildOptions, error) {
 	if len(o.results) == 0 {
 		o.results = lines("IOGRID_BUILD_RESULTS")
 	}
+	o.allow = append(o.allow, lines("IOGRID_BUILD_ALLOW_KEY_FILES")...)
 	switch {
 	case o.noResults && len(o.results) > 0:
 		return nil, usagef("--no-results and --result exclude each other")
@@ -150,12 +187,15 @@ func parseBuild(args []string) (*buildOptions, error) {
 		to[name] = value
 		return nil
 	}
-	for _, e := range append(lines("IOGRID_BUILD_ENV"), env...) {
+	if err := errors.Join(addLines(o.env, "IOGRID_BUILD_ENV", false), addLines(o.secrets, "IOGRID_BUILD_SECRETS", true)); err != nil {
+		return nil, usageError{err}
+	}
+	for _, e := range env {
 		if err := add(o.env, e); err != nil {
 			return nil, err
 		}
 	}
-	for _, s := range append(lines("IOGRID_BUILD_SECRETS"), secrets...) {
+	for _, s := range secrets {
 		if err := add(o.secrets, s); err != nil {
 			return nil, err
 		}
@@ -182,12 +222,7 @@ func cmdBuild(args []string) int {
 	}
 	key := strings.TrimSpace(os.Getenv("IOGRID_API_KEY"))
 	if key == "" {
-		if creds, err := readCredentials(); err == nil {
-			key = creds.APIKey
-		}
-	}
-	if key == "" {
-		say("no API key: set IOGRID_API_KEY, or run \"iogrid login\"")
+		say("no API key: set IOGRID_API_KEY to your key for builds. How to get one:\n  %s", keyHelp)
 		return exitUsage
 	}
 	base := os.Getenv("IOGRID_BUILD_URL")

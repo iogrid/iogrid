@@ -33,7 +33,9 @@ type keyFilesError struct{ files []string }
 
 func (e *keyFilesError) Error() string {
 	return "these files look like keys or logins, so nothing was sent:\n    " + strings.Join(e.files, "\n    ") +
-		"\n  Add them to .gitignore and pass what the build needs with --secret,\n  or allow a file with --allow-key-file PATH."
+		"\n  Keep them here: name them in .gitignore, take those that are committed out of Git" +
+		"\n  (git rm --cached FILE), and pass what the build needs with --secret." +
+		"\n  Or send a file all the same: --allow-key-file PATH, in the GitHub action allow-key-files."
 }
 
 // pack writes the files that git would take from dir (all but the ignored ones,
@@ -212,14 +214,15 @@ func git(ctx context.Context, dir string, env []string, args ...string) ([]byte,
 
 var (
 	keyNames = regexp.MustCompile(`(?i)(\.(p8|p12|pfx|jks|keystore)|(^|/)(id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.env(\..+)?))$`)
-	// An example of an .env file has no values.
-	exampleNames = regexp.MustCompile(`(?i)\.env\.(example|sample|template|dist)$`)
+	// An example of an .env file has no values, and the debug key that React Native puts
+	// into every project is the same for all.
+	publicNames = regexp.MustCompile(`(?i)(\.env\.(example|sample|template|dist)|(^|/)android/app/debug\.keystore)$`)
 	// With content, so that code which only looks for the first line is none.
 	pemKey = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----\s+([A-Za-z-]+: .*\s+)*[A-Za-z0-9+/=]{32}`)
 )
 
 func looksLikeKey(dir, name string) (bool, error) {
-	if keyNames.MatchString(name) && !exampleNames.MatchString(name) {
+	if keyNames.MatchString(name) && !publicNames.MatchString(name) {
 		return true, nil
 	}
 	full := filepath.Join(dir, filepath.FromSlash(name))

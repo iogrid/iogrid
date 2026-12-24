@@ -5,7 +5,7 @@ description: >-
 
 inputs:
   api-key:
-    description: The ioGrid API key. Pass it from a secret.
+    description: Your ioGrid API key for builds (one for the VPN does not work). Pass it from a secret.
     required: true
   command:
     description: What to run, with bash, in the project folder. Several lines are fine.
@@ -27,7 +27,15 @@ inputs:
   secrets:
     description: |
       Secrets for the build, NAME=VALUE, one in each line. The log shows *** for them.
-      A value of several lines has to be base64.
+      A value has to be on one line. For a file or a text of several lines that is
+      base64 without line breaks: base64 -w0 FILE on Linux, base64 < FILE | tr -d '\n'
+      on any system.
+    default: ''
+  allow-key-files:
+    description: |
+      Files to send although they look like keys or logins, such as .env.production,
+      one path in each line, relative to the project folder. Without this the build
+      does not start when the checkout has such a file.
     default: ''
   xcode-version:
     description: One of https://build.iogrid.org/v1/xcode-versions. Default is the newest.
@@ -55,6 +63,7 @@ runs:
         IOGRID_BUILD_RESULTS: ${{ inputs.results }}
         IOGRID_BUILD_ENV: ${{ inputs.env }}
         IOGRID_BUILD_SECRETS: ${{ inputs.secrets }}
+        IOGRID_BUILD_ALLOW_KEY_FILES: ${{ inputs.allow-key-files }}
         PROJECT_DIR: ${{ inputs.project-directory }}
         OUTPUT_DIR: ${{ inputs.output-directory }}
         XCODE_VERSION: ${{ inputs.xcode-version }}

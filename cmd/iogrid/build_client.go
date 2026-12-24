@@ -115,7 +115,7 @@ func (c *buildClient) do(req *http.Request) (*http.Response, error) {
 		e.code, e.text = body.Error, body.Message
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		e.text = "the API key was refused"
+		e.text = "the service does not know this API key. The one for the VPN does not work for builds. How to get one:\n  " + keyHelp
 	}
 	return nil, e
 }

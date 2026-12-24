@@ -163,11 +163,13 @@ func TestPack_RefusesKeys(t *testing.T) {
 	begin := "-----BEGIN " // so that no scanner takes this file for a key
 	keys := map[string]string{
 		"AuthKey.p8": "x", "certs/dist.P12": "x", "id_ed25519": "x", ".env": "A=b", "web/.env.production": "A=b", ".netrc": "x",
-		"plain.txt":     begin + "PRIVATE KEY-----\n" + body + "\n",
-		"encrypted.pem": begin + "RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00\n\n" + body + "\n",
+		"android/app/release.keystore": "x",
+		"plain.txt":                    begin + "PRIVATE KEY-----\n" + body + "\n",
+		"encrypted.pem":                begin + "RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00\n\n" + body + "\n",
 	}
 	fine := map[string]string{
-		".env.example": "A=", "ca.pem": begin + "CERTIFICATE-----\n" + body + "\n", "environment.swift": "x",
+		"android/app/debug.keystore": "public", // of React Native
+		".env.example":               "A=", "ca.pem": begin + "CERTIFICATE-----\n" + body + "\n", "environment.swift": "x",
 		"Check.swift": `if s.hasPrefix("` + begin + `PRIVATE KEY-----") { return }`, "keyboard.key.swift": "x",
 	}
 	for n, c := range keys {
@@ -181,7 +183,7 @@ func TestPack_RefusesKeys(t *testing.T) {
 	if !errors.As(err, &refused) {
 		t.Fatalf("err = %v", err)
 	}
-	want := []string{".env", ".netrc", "AuthKey.p8", "certs/dist.P12", "encrypted.pem", "plain.txt", "web/.env.production"}
+	want := []string{".env", ".netrc", "AuthKey.p8", "android/app/release.keystore", "certs/dist.P12", "encrypted.pem", "plain.txt", "web/.env.production"}
 	if !slices.Equal(refused.files, want) {
 		t.Fatalf("refused %q,\n    want %q", refused.files, want)
 	}
@@ -192,17 +194,63 @@ func TestPack_RefusesKeys(t *testing.T) {
 	os.Remove(src.path)
 }
 
+// .gitignore says nothing about a file that is committed already, so the advice to name
+// it there did not help.
+func TestPack_KeyThatIsCommitted(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, ".env.production", "API=https://api.example.com")
+	write(t, dir, "App.tsx", "x")
+	runGit(t, dir, "init", "--quiet")
+	runGit(t, dir, "add", ".")
+	write(t, dir, ".gitignore", ".env.production\n")
+	_, err := pack(context.Background(), dir, "", nil)
+	if err == nil || !strings.Contains(err.Error(), "git rm --cached") {
+		t.Fatalf("err = %v", err)
+	}
+	runGit(t, dir, "rm", "--quiet", "--cached", ".env.production")
+	if got := names(contents(t, dir, "")); !slices.Equal(got, []string{".gitignore", "App.tsx"}) {
+		t.Fatalf("packed %q", got)
+	}
+}
+
+// The action passes all secrets in one text. If a value has several lines, the second
+// one is no entry, and it must not appear in the log of the job.
+func TestParseBuild_SecretOfSeveralLines(t *testing.T) {
+	for _, rest := range []string{"MIIKhunter22/+", "MIIKhunter22", "MIIKhunter22=", "MIIKhunter22==", "-----END hunter22-----", `"hunter22": "a=b"`} {
+		t.Setenv("IOGRID_BUILD_SECRETS", "TOKEN=abcd\n\nP12=MIIKQQQQ\n"+rest+"\n")
+		_, err := parseBuild([]string{"--command", "x"})
+		var wrong usageError
+		if !errors.As(err, &wrong) || strings.Contains(err.Error(), "hunter22") {
+			t.Fatalf("%q: %v", rest, err)
+		}
+		for _, hint := range []string{"line 4 of IOGRID_BUILD_SECRETS", "after P12", "one line", "base64"} {
+			if !strings.Contains(err.Error(), hint) {
+				t.Errorf("%q: %q is not in %v", rest, hint, err)
+			}
+		}
+	}
+	// A secret that the workflow has no value for.
+	t.Setenv("IOGRID_BUILD_SECRETS", "TOKEN=\n")
+	if _, err := parseBuild([]string{"--command", "x"}); err == nil || !strings.Contains(err.Error(), "line 1 of IOGRID_BUILD_SECRETS is") {
+		t.Fatalf("an empty secret: %v", err)
+	}
+}
+
 func TestParseBuild(t *testing.T) {
 	t.Setenv("FROM_ENV", "value=with=signs")
 	t.Setenv("EMPTY", "")
-	t.Setenv("IOGRID_BUILD_ENV", "A=1\n\n  B = 2 \n")
+	t.Setenv("IOGRID_BUILD_ENV", "A=1\n\n  B= 2 \nC=\n")
 	t.Setenv("IOGRID_BUILD_SECRETS", "P12=QUJD==\nFROM_ENV")
-	o, err := parseBuild([]string{"--command", "make", "--env", "A=2", "--env", "FROM_ENV"})
+	t.Setenv("IOGRID_BUILD_ALLOW_KEY_FILES", ".env.production\n web/.env \n")
+	o, err := parseBuild([]string{"--command", "make", "--env", "A=2", "--env", "FROM_ENV", "--allow-key-file", "a.p8"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.env["A"] != "2" || o.env["FROM_ENV"] != "value=with=signs" || o.secrets["P12"] != "QUJD==" || o.secrets["FROM_ENV"] != "value=with=signs" {
+	if o.env["A"] != "2" || o.env["B"] != " 2" || len(o.env) != 4 || o.env["FROM_ENV"] != "value=with=signs" || o.secrets["P12"] != "QUJD==" || o.secrets["FROM_ENV"] != "value=with=signs" {
 		t.Fatalf("env %v, secrets %v", o.env, o.secrets)
+	}
+	if !slices.Equal(o.allow, []string{"a.p8", ".env.production", "web/.env"}) {
+		t.Fatalf("key files that may be sent: %q", o.allow)
 	}
 	if len(o.results) != 3 {
 		t.Fatalf("results %v", o.results)
