@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,6 +54,7 @@ type Service struct {
 	MagicLinkUnknownIPPerHour int
 
 	unknown server.UnknownCallers
+	mails   sync.WaitGroup // those that leave after the answer
 
 	// SiwsChallenges persists outstanding SIWS challenges with a 5-minute
 	// TTL. Production wires the Redis-backed implementation; dev / tests
@@ -112,7 +114,7 @@ func New(o Options) *Service {
 		o.MagicLinkPerEmailPerHour = 3
 	}
 	if o.MagicLinkPerIPPerHour == 0 {
-		o.MagicLinkPerIPPerHour = 10
+		o.MagicLinkPerIPPerHour = 30
 	}
 	if o.MagicLinkUnknownIPPerHour == 0 {
 		o.MagicLinkUnknownIPPerHour = 300
@@ -215,14 +217,15 @@ func (s *Service) signInWithGoogle(ctx context.Context, id *google.Identity, req
 
 // MagicLinkResponse is returned to the requester. accepted is always true
 // when we accepted the request (anti-enumeration); errors only fire on
-// rate-limit / malformed input.
+// malformed input and on a mailbox that has had its mails.
 type MagicLinkResponse struct {
 	Accepted  bool
 	ExpiresIn time.Duration
 }
 
-// RequestMagicLink generates a fresh token, stores its hash, and sends
-// the raw token via SMTP.
+// RequestMagicLink generates a fresh token. Its hash is stored and the raw token
+// mailed once the answer is given: whether a mail leaves can depend on whether
+// the address has an account, and nobody who asks may see that.
 func (s *Service) RequestMagicLink(ctx context.Context, email, returnTo, sourceIP string, intent store.MagicLinkIntent) (MagicLinkResponse, error) {
 	// Read once: the count, the table, the mail and the log all have this value.
 	email, err := plainAddress(email)
@@ -232,22 +235,8 @@ func (s *Service) RequestMagicLink(ctx context.Context, email, returnTo, sourceI
 	if err := s.checkReturnTo(returnTo); err != nil {
 		return MagicLinkResponse{}, err
 	}
-	if err := s.limitMails(ctx, mailbox(email), sourceIP); err != nil {
-		return MagicLinkResponse{}, err
-	}
 	rawToken, err := tokens.Random32()
 	if err != nil {
-		return MagicLinkResponse{}, err
-	}
-	hash := tokens.SHA256Hex(rawToken)
-	expiresAt := time.Now().Add(s.MagicLinkTTL)
-	if err := s.Store.CreateMagicLinkToken(ctx, nil, &store.MagicLinkToken{
-		TokenHash: hash,
-		Email:     email,
-		Intent:    intent,
-		ReturnTo:  returnTo,
-		ExpiresAt: expiresAt,
-	}); err != nil {
 		return MagicLinkResponse{}, err
 	}
 	link := s.buildMagicLinkURL(rawToken, returnTo)
@@ -259,13 +248,45 @@ func (s *Service) RequestMagicLink(ctx context.Context, email, returnTo, sourceI
 	if err != nil {
 		return MagicLinkResponse{}, err
 	}
-	if err := s.Mail.Send(ctx, sharedmail.Message{To: email, Subject: subject, HTMLBody: htmlBody, TextBody: textBody}); err != nil {
-		s.Logger.Error("magic-link send failed", slog.String("email", email), slog.String("error", err.Error()))
-		// We still return accepted=true to avoid leaking enumeration
-		// signal; the user can retry after rate-limit window.
+	door := DoorAPI
+	if intent == store.IntentStepUp {
+		door = DoorStepUp
 	}
+	if err := s.CountMail(ctx, door, email); err != nil {
+		return MagicLinkResponse{}, err
+	}
+	token := &store.MagicLinkToken{
+		TokenHash: tokens.SHA256Hex(rawToken),
+		Email:     email,
+		Intent:    intent,
+		ReturnTo:  returnTo,
+		ExpiresAt: time.Now().Add(s.MagicLinkTTL),
+	}
+	message := sharedmail.Message{To: email, Subject: subject, HTMLBody: htmlBody, TextBody: textBody}
+	s.mails.Go(func() { s.mailLink(context.WithoutCancel(ctx), door, sourceIP, token, message) })
 	return MagicLinkResponse{Accepted: true, ExpiresIn: s.MagicLinkTTL}, nil
 }
+
+// mailLink stores the link of RequestMagicLink and sends its mail, if it may leave.
+func (s *Service) mailLink(ctx context.Context, door Door, sourceIP string, token *store.MagicLinkToken, message sharedmail.Message) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	leaves, err := s.MailLeaves(ctx, door, token.Email, sourceIP)
+	if err == nil && leaves {
+		if err = s.Store.CreateMagicLinkToken(ctx, nil, token); err == nil {
+			err = s.Mail.Send(ctx, message)
+		}
+		if err != nil {
+			err = errors.Join(err, s.MailFailed(ctx, door, token.Email, sourceIP))
+		}
+	}
+	if err != nil {
+		s.Logger.Error("magic-link send failed", slog.String("email", token.Email), slog.String("error", err.Error()))
+	}
+}
+
+// Wait returns when no mail is on its way any more.
+func (s *Service) Wait() { s.mails.Wait() }
 
 // CompleteMagicLink redeems the raw token, mints a session, and applies
 // auto-merge in the magic-link → Google direction when applicable.
@@ -473,8 +494,9 @@ func (s *Service) notifyJoined(found signedIn, email string) {
 	if s.Mail == nil || found.joinedBy == "" {
 		return
 	}
-	primaryEmail := found.user.PrimaryEmail
-	go func() {
+	email, _ = sharedmail.Forms(email)
+	primaryEmail, _ := sharedmail.Forms(found.user.PrimaryEmail)
+	s.mails.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		to := []string{found.joinedBy, email}
@@ -483,7 +505,8 @@ func (s *Service) notifyJoined(found signedIn, email string) {
 			s.Logger.Warn("merge notice goes to the addresses of the sign-in alone", slog.String("error", err.Error()))
 		}
 		if slices.ContainsFunc(identifiers, func(known store.Identifier) bool {
-			return known.Verified && strings.EqualFold(known.Email, primaryEmail)
+			address, _ := sharedmail.Forms(known.Email)
+			return known.Verified && strings.EqualFold(address, primaryEmail)
 		}) {
 			to = append(to, primaryEmail)
 		}
@@ -499,7 +522,7 @@ func (s *Service) notifyJoined(found signedIn, email string) {
 				s.Logger.Warn("merge notice send failed", slog.String("to", addr), slog.String("error", err.Error()))
 			}
 		}
-	}()
+	})
 }
 
 // buildMagicLinkURL builds the public URL the user will click. We put the

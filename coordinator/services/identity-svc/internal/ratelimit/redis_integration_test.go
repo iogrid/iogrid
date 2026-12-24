@@ -25,6 +25,10 @@ func (r replicas) Allow(ctx context.Context, window time.Duration, limits ...Lim
 	return r.all[int(r.next.Add(1))%len(r.all)].Allow(ctx, window, limits...)
 }
 
+func (r replicas) GiveBack(ctx context.Context, limits ...Limit) error {
+	return r.all[int(r.next.Add(1))%len(r.all)].GiveBack(ctx, limits...)
+}
+
 func TestRedisLimiter(t *testing.T) {
 	url := os.Getenv("REDIS_URL")
 	if url == "" {
@@ -64,6 +68,14 @@ func TestRedisLimiter_TheEndStays(t *testing.T) {
 			t.Fatalf("call %d: %v, %v", i+1, ok, err)
 		}
 		time.Sleep(pause)
+		if i == 1 { // given back and taken again: that moves the end neither
+			if err := l.GiveBack(ctx, Limit{"k", 3}); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := l.Allow(ctx, time.Minute, Limit{"k", 3}); err != nil || !ok {
+				t.Fatalf("again: %v, %v", ok, err)
+			}
+		}
 		if left := l.Client.PTTL(ctx, l.Prefix+":k").Val(); left <= 0 || left > time.Minute-time.Duration(i+1)*pause {
 			t.Errorf("after call %d the window ends in %s", i+1, left)
 		}
@@ -99,6 +111,9 @@ func TestRedisLimiter_AServerThatHangs(t *testing.T) {
 	defer cancel()
 	begin := time.Now()
 	if _, err := l.Allow(ctx, time.Minute, Limit{"k", 1}); !errors.Is(err, ErrLimiterUnavailable) {
+		t.Errorf("%v, want ErrLimiterUnavailable", err)
+	}
+	if err := l.GiveBack(ctx, Limit{"k", 1}); !errors.Is(err, ErrLimiterUnavailable) {
 		t.Errorf("%v, want ErrLimiterUnavailable", err)
 	}
 	if waited := time.Since(begin); waited > 2*time.Second {

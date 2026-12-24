@@ -97,5 +97,7 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		}
 		r.Post("/internal/v1/users/sign-in", cfg.API.InternalSignIn(cfg.ServiceToken))
 		r.Post("/internal/v1/sign-in-mails", cfg.API.InternalSignInMail(cfg.ServiceToken))
+		r.Post("/internal/v1/sign-in-mails/leaves", cfg.API.InternalSignInMailLeaves(cfg.ServiceToken))
+		r.Post("/internal/v1/sign-in-mails/failed", cfg.API.InternalSignInMailFailed(cfg.ServiceToken))
 	}
 }

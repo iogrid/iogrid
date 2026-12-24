@@ -6,38 +6,89 @@ import (
 	"net/http"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 // InternalSignInMail is asked by the website and the admin console before each
-// mail with a sign-in link that they send themselves, and counts it.
+// link that they mail themselves, and counts the mail for its mailbox.
 //
-//	POST /internal/v1/sign-in-mails, with the X-Forwarded-For of the person's request
+//	POST /internal/v1/sign-in-mails
 //	{"email":"…", "console":false}
-//	204 send it
-//	400 when this is not one address, 429 when a limit is reached: send none
+//	204 make the link
+//	400 when this is not one address, 429 when the mailbox has had its mails: make none
 func (a *API) InternalSignInMail(serviceToken string) http.HandlerFunc {
+	return aboutMail(serviceToken, func(r *http.Request, about signInMail) (bool, error) {
+		return true, a.Auth.CountMail(r.Context(), about.door(), about.Email)
+	})
+}
+
+// InternalSignInMailLeaves is asked by the website when the person has the
+// answer, before the mail leaves. Nobody is told what it says: it depends on
+// whether the address has an account.
+//
+//	POST /internal/v1/sign-in-mails/leaves, with the X-Forwarded-For of the person's request
+//	{"email":"…"}
+//	204 send it, 429 send none
+func (a *API) InternalSignInMailLeaves(serviceToken string) http.HandlerFunc {
+	return aboutMail(serviceToken, func(r *http.Request, about signInMail) (bool, error) {
+		return a.Auth.MailLeaves(r.Context(), auth.DoorWebsite, about.Email, server.ClientIP(r.Header, r.RemoteAddr))
+	})
+}
+
+// InternalSignInMailFailed is told that a counted mail did not reach the mail
+// server, so that it does not count: "left" says whether it was allowed to leave,
+// or the mail server was away before that.
+//
+//	POST /internal/v1/sign-in-mails/failed, with the X-Forwarded-For of the person's request
+//	{"email":"…", "console":false, "left":false}
+//	204
+func (a *API) InternalSignInMailFailed(serviceToken string) http.HandlerFunc {
+	return aboutMail(serviceToken, func(r *http.Request, about signInMail) (bool, error) {
+		if !about.Left {
+			return true, a.Auth.LinkFailed(r.Context(), about.door(), about.Email)
+		}
+		return true, a.Auth.MailFailed(r.Context(), auth.DoorWebsite, about.Email, server.ClientIP(r.Header, r.RemoteAddr))
+	})
+}
+
+type signInMail struct {
+	Email   string `json:"email"`
+	Console bool   `json:"console"`
+	Left    bool   `json:"left"`
+}
+
+func (m signInMail) door() auth.Door {
+	if m.Console {
+		return auth.DoorConsole
+	}
+	return auth.DoorWebsite
+}
+
+func aboutMail(serviceToken string, answer func(*http.Request, signInMail) (bool, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !svcauth.Allowed(r, serviceToken) {
 			svcauth.Refuse(w, serviceToken)
 			return
 		}
-		var in struct {
-			Email   string `json:"email"`
-			Console bool   `json:"console"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		var about signInMail
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&about); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "invalid JSON body")
 			return
 		}
-		err := a.Auth.CountSignInMail(r.Context(), in.Email, server.ClientIP(r.Header, r.RemoteAddr), in.Console)
+		yes, err := answer(r, about)
+		if err == nil && !yes {
+			err = auth.ErrTooManyMails
+		}
 		switch {
+		case err == nil:
+			w.WriteHeader(http.StatusNoContent)
 		case writeTooManyMails(w, err):
-		case err != nil:
+		case errors.Is(err, mail.ErrNotOneAddress):
 			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		default:
-			w.WriteHeader(http.StatusNoContent)
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		}
 	}
 }

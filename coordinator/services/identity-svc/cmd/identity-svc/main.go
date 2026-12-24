@@ -252,6 +252,7 @@ func main() {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+	authSvc.Wait()
 }
 
 // runSessionCleaner deletes expired refresh-tokens + magic-link tokens

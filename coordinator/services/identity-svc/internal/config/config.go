@@ -65,9 +65,9 @@ type Config struct {
 	SMTPStartTLS bool   `env:"SMTP_STARTTLS" envDefault:"true"`
 
 	// --- Magic-link / rate limits --------------------------------------
-	MagicLinkTTL              time.Duration `env:"MAGIC_LINK_TTL"               envDefault:"10m"`
-	MagicLinkPerEmailPerHour  int           `env:"MAGIC_LINK_PER_EMAIL_PER_HOUR" envDefault:"3"`
-	MagicLinkPerIPPerHour     int           `env:"MAGIC_LINK_PER_IP_PER_HOUR"    envDefault:"10"`
+	MagicLinkTTL             time.Duration `env:"MAGIC_LINK_TTL"               envDefault:"10m"`
+	MagicLinkPerEmailPerHour int           `env:"MAGIC_LINK_PER_EMAIL_PER_HOUR" envDefault:"3"`
+	MagicLinkPerIPPerHour    int           `env:"MAGIC_LINK_PER_IP_PER_HOUR"    envDefault:"30"`
 	// For all callers together whose address is not known: a hundred people who
 	// ask three times, on average five mails a minute for the mail server.
 	MagicLinkUnknownIPPerHour int `env:"MAGIC_LINK_UNKNOWN_IP_PER_HOUR" envDefault:"300"`

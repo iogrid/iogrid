@@ -71,6 +71,51 @@ func limiterTests(t *testing.T, l Limiter) {
 		}
 	})
 
+	t.Run("a call that is given back can be made again", func(t *testing.T) {
+		a, b, never := Limit{key("back a"), 2}, Limit{key("back b"), 3}, Limit{key("never"), 1}
+		giveBack := func(limits ...Limit) {
+			t.Helper()
+			if err := l.GiveBack(context.Background(), limits...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := count(t, 5, time.Minute, a, b); got != 2 {
+			t.Fatalf("%d of 5 calls, want 2", got)
+		}
+		giveBack(a, b)
+		if got := count(t, 5, time.Minute, a, b); got != 1 {
+			t.Errorf("%d of 5 calls after one was given back, want 1", got)
+		}
+		// More than was counted: no count goes below zero.
+		for range 9 {
+			giveBack(a, never)
+		}
+		if got := count(t, 5, time.Minute, a); got != 2 {
+			t.Errorf("%d of 5 calls, want 2", got)
+		}
+		if got := count(t, 5, time.Minute, never); got != 1 {
+			t.Errorf("%d of 5 calls of a count that was empty, want 1", got)
+		}
+		if got := count(t, 5, time.Minute, b); got != 1 {
+			t.Errorf("%d of 5 calls of the other count, want 1", got)
+		}
+	})
+
+	t.Run("a window that has ended gives nothing back", func(t *testing.T) {
+		const window = 300 * time.Millisecond
+		k := Limit{key("ended"), 1}
+		if !allow(t, window, k) {
+			t.Fatal("the first call")
+		}
+		time.Sleep(window + window/3)
+		if err := l.GiveBack(context.Background(), k); err != nil {
+			t.Fatal(err)
+		}
+		if got := count(t, 3, time.Minute, k); got != 1 {
+			t.Errorf("%d of 3 calls in the next window, want 1", got)
+		}
+	})
+
 	t.Run("many calls at once", func(t *testing.T) {
 		var passed atomic.Int64
 		var wg sync.WaitGroup
@@ -103,5 +148,8 @@ func TestNilLimiter_FailsOpen(t *testing.T) {
 	}
 	if !ok {
 		t.Fatalf("nil limiter should fail open")
+	}
+	if err := l.GiveBack(context.Background(), Limit{"k", 1}); err != nil {
+		t.Fatalf("nil limiter error: %v", err)
 	}
 }

@@ -34,6 +34,7 @@ func TestRequestMagicLink_TheAddressIsReadOnce(t *testing.T) {
 			}
 		}
 	}
+	p.svc.Wait()
 	if n := len(p.sender.Inbox); n != 0 {
 		t.Fatalf("%d mails, want none", n)
 	}
@@ -47,6 +48,7 @@ func TestRequestMagicLink_TheAddressIsReadOnce(t *testing.T) {
 			}
 		}
 	}
+	p.svc.Wait()
 	if n := len(p.sender.Inbox); n != 0 {
 		t.Fatalf("%d mails, want none", n)
 	}
@@ -56,6 +58,7 @@ func TestRequestMagicLink_TheAddressIsReadOnce(t *testing.T) {
 		if err := ask(typed); err != nil {
 			t.Fatalf("%q: %v", typed, err)
 		}
+		p.svc.Wait()
 		if to := p.sender.Inbox[i].To; to != "kate@example.org" {
 			t.Errorf("the mail for %q went to %q", typed, to)
 		}
@@ -78,15 +81,16 @@ func TestRequestMagicLink_ADomainOutsideASCII(t *testing.T) {
 		_, err := p.svc.RequestMagicLink(context.Background(), typed, "", "203.0.113.7", store.IntentSignIn)
 		return err
 	}
-	for i, typed := range []string{"ann@bücher.example", "Ann@BÜCHER.example", " ann@Bücher.Example"} {
+	for i, typed := range []string{"ann@xn--bcher-kva.example", "Ann@BÜCHER.example", " ann@bu\u0308cher.Example"} {
 		if err := ask(typed); err != nil {
 			t.Fatalf("%q: %v", typed, err)
 		}
+		p.svc.Wait()
 		if to := p.sender.Inbox[i].To; to != "ann@bücher.example" {
 			t.Errorf("the mail for %q went to %q", typed, to)
 		}
 	}
-	for _, typed := range []string{"ann@bücher.example", "ann@xn--bcher-kva.example", "ann@bu\u0308cher.example", "ann@bücher。example"} {
+	for _, typed := range []string{"ann@bücher.example", "ann@XN--Bcher-kva.example", "ann@bu\u0308cher.example", "ann@bücher。example"} {
 		if err := ask(typed); err == nil {
 			t.Errorf("a fourth mail in the hour, for %q", typed)
 		}
@@ -110,7 +114,11 @@ func TestRequestStepUp_TheAddressIsReadOnce(t *testing.T) {
 	if _, err := p.svc.Store.UpdateUserProfile(ctx, nil, kate.ID, "", "Kate@example.org", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.svc.RequestStepUp(ctx, kate.ID, "203.0.113.7"); err != nil || p.sender.LastTo() != "kate@example.org" {
-		t.Errorf("%v, mail to %q", err, p.sender.LastTo())
+	if err := p.svc.RequestStepUp(ctx, kate.ID, "203.0.113.7"); err != nil {
+		t.Error(err)
+	}
+	p.svc.Wait()
+	if to := p.sender.LastTo(); to != "kate@example.org" {
+		t.Errorf("mail to %q", to)
 	}
 }

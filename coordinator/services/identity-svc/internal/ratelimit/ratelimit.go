@@ -26,6 +26,9 @@ type Limiter interface {
 	// counted in each of them, and otherwise in none: who is refused uses up
 	// nothing, neither for themselves nor for others.
 	Allow(ctx context.Context, window time.Duration, limits ...Limit) (bool, error)
+	// GiveBack takes a call that Allow has counted out of these counts again. A
+	// count whose window has ended has nothing to give back.
+	GiveBack(ctx context.Context, limits ...Limit) error
 }
 
 // ErrLimiterUnavailable wraps any underlying transport / connection error
@@ -63,22 +66,46 @@ for _, key in ipairs(KEYS) do
 end
 return 1`)
 
+var giveBack = redis.NewScript(`
+for _, key in ipairs(KEYS) do
+  if tonumber(redis.call('GET', key) or '0') > 0 then redis.call('DECR', key) end
+end
+return 1`)
+
 // Allow implements Limiter.
 func (l *RedisLimiter) Allow(ctx context.Context, window time.Duration, limits ...Limit) (bool, error) {
 	if l == nil || l.Client == nil {
 		// Fail open when no limiter wired (dev mode without Redis).
 		return true, nil
 	}
-	keys, args := make([]string, len(limits)), []any{window.Milliseconds()}
-	for i, limit := range limits {
-		keys[i] = l.Prefix + ":" + limit.Key
+	args := []any{window.Milliseconds()}
+	for _, limit := range limits {
 		args = append(args, limit.Most)
 	}
-	ok, err := take.Run(ctx, l.Client, keys, args...).Bool()
+	ok, err := take.Run(ctx, l.Client, l.keys(limits), args...).Bool()
 	if err != nil {
 		return false, fmt.Errorf("%w: %v", ErrLimiterUnavailable, err)
 	}
 	return ok, nil
+}
+
+// GiveBack implements Limiter.
+func (l *RedisLimiter) GiveBack(ctx context.Context, limits ...Limit) error {
+	if l == nil || l.Client == nil {
+		return nil
+	}
+	if err := giveBack.Run(ctx, l.Client, l.keys(limits)).Err(); err != nil {
+		return fmt.Errorf("%w: %v", ErrLimiterUnavailable, err)
+	}
+	return nil
+}
+
+func (l *RedisLimiter) keys(limits []Limit) []string {
+	keys := make([]string, len(limits))
+	for i, limit := range limits {
+		keys[i] = l.Prefix + ":" + limit.Key
+	}
+	return keys
 }
 
 // --- in-memory limiter (tests / dev) --------------------------------------
@@ -121,4 +148,18 @@ func (m *MemoryLimiter) Allow(_ context.Context, window time.Duration, limits ..
 		m.buckets[limit.Key] = b
 	}
 	return true, nil
+}
+
+// GiveBack implements Limiter.
+func (m *MemoryLimiter) GiveBack(_ context.Context, limits ...Limit) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	for _, limit := range limits {
+		if b := m.buckets[limit.Key]; b.count > 0 && now.Before(b.expires) {
+			b.count--
+			m.buckets[limit.Key] = b
+		}
+	}
+	return nil
 }

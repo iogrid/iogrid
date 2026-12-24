@@ -20,7 +20,7 @@ func TestLoad_DefaultsApply(t *testing.T) {
 	if c.MagicLinkTTL != 10*time.Minute {
 		t.Errorf("MagicLinkTTL default: %v", c.MagicLinkTTL)
 	}
-	if c.MagicLinkPerEmailPerHour != 3 || c.MagicLinkPerIPPerHour != 10 || c.MagicLinkUnknownIPPerHour != 300 {
+	if c.MagicLinkPerEmailPerHour != 3 || c.MagicLinkPerIPPerHour != 30 || c.MagicLinkUnknownIPPerHour != 300 {
 		t.Errorf("magic links per hour: %d for an e-mail, %d for an IP, %d without one",
 			c.MagicLinkPerEmailPerHour, c.MagicLinkPerIPPerHour, c.MagicLinkUnknownIPPerHour)
 	}

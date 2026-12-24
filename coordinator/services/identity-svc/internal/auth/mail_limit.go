@@ -16,57 +16,140 @@ import (
 )
 
 // ErrTooManyMails refuses a mail with a sign-in link. It is the same for every
-// limit and every address, so it tells nobody who has an account.
+// address, so it tells nobody who has an account.
 var ErrTooManyMails = errors.New("too many sign-in links were asked for; please try again in an hour")
 
-// CountSignInMail is asked by who sends mails with a sign-in link itself, the
-// website and the admin console, before each of them. Their mails and those of
-// RequestMagicLink have the same limits and the same counts; only one address at
-// the console has a count of its own, so that no link asked for at the website
-// keeps an administrator out.
-func (s *Service) CountSignInMail(ctx context.Context, email, sourceIP string, console bool) error {
+// Door is a place where somebody asks for a mail with a sign-in link. Each has
+// its own counts: who asks at one door uses up nothing at another. That matters
+// because a link leads back to its own door, one from the API signs nobody in at
+// the website.
+type Door string
+
+const (
+	DoorAPI     Door = "api"
+	DoorStepUp  Door = "step-up"
+	DoorWebsite Door = "website"
+	DoorConsole Door = "console"
+)
+
+// CountMail counts a mail with a sign-in link for its mailbox, before the link is
+// made. Who asks sees this answer and nothing else. It does not look whether the
+// address has an account.
+func (s *Service) CountMail(ctx context.Context, door Door, email string) error {
 	email, err := plainAddress(email)
 	if err != nil {
 		return err
 	}
-	place := ""
-	if console {
-		place = "console:"
-	}
-	return s.limitMails(ctx, place+mailbox(email), sourceIP)
-}
-
-// limitMails counts one mail for its mailbox and for the caller. All callers
-// whose address is not known have one count together. A limiter that is away
-// refuses nobody.
-func (s *Service) limitMails(ctx context.Context, countedAs, sourceIP string) error {
-	if s.Limiter == nil {
-		return nil
-	}
-	caller := ratelimit.Limit{Key: "ml:ip:" + server.Caller(sourceIP), Most: s.MagicLinkPerIPPerHour}
-	if server.Caller(sourceIP) == "" {
-		s.unknown.Seen(s.Logger, sourceIP)
-		caller = ratelimit.Limit{Key: "ml:unknown-ip", Most: s.MagicLinkUnknownIPPerHour}
-	}
-	// A caller who hangs up is counted all the same, and nobody waits long for a
-	// limiter that does not answer.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	ok, err := s.Limiter.Allow(ctx, time.Hour, caller,
-		ratelimit.Limit{Key: "ml:email:" + countedAs, Most: s.MagicLinkPerEmailPerHour})
-	if err != nil {
-		s.Logger.Error("the limiter is away: mails with a sign-in link are not limited", slog.String("error", err.Error()))
-		return nil
-	}
-	if !ok {
+	if !s.within(ctx, s.perMailbox(door, email)) {
 		return ErrTooManyMails
 	}
 	return nil
 }
 
-// plainAddress is the address a link goes to, and the one the person is then
-// signed in with: in small letters and one Unicode form, as plainAddress of the
-// website (web/src/lib/address.ts).
+// MailLeaves decides about a counted mail once the person has the answer. A mail
+// to an address with an account always leaves. Any other address is counted for
+// the caller, and all callers whose address is not known have one count together:
+// however many mails they ask for, nobody who has an account waits for that. The
+// person is not told when a mail stays here, because only an address without an
+// account can have that.
+func (s *Service) MailLeaves(ctx context.Context, door Door, email, sourceIP string) (bool, error) {
+	email, err := plainAddress(email)
+	if err != nil {
+		return false, err
+	}
+	known, err := s.Store.HasAccount(ctx, nil, email)
+	if err != nil {
+		s.giveBack(ctx, s.perMailbox(door, email))
+		return false, err
+	}
+	if known || s.within(ctx, s.perCaller(door, sourceIP)) {
+		return true, nil
+	}
+	s.Logger.Warn("a sign-in link stays here: the limit for new addresses is reached", slog.String("door", string(door)))
+	return false, nil
+}
+
+// LinkFailed gives back what CountMail has counted, for a mail that nobody has
+// tried to send: the database or the mail server was away, for every address.
+func (s *Service) LinkFailed(ctx context.Context, door Door, email string) error {
+	email, err := plainAddress(email)
+	if err == nil {
+		s.giveBack(ctx, s.perMailbox(door, email))
+	}
+	return err
+}
+
+// MailFailed gives back what was counted for a mail that has left and that the
+// mail server did not take.
+func (s *Service) MailFailed(ctx context.Context, door Door, email, sourceIP string) error {
+	email, err := plainAddress(email)
+	if err != nil {
+		return err
+	}
+	known, err := s.Store.HasAccount(ctx, nil, email)
+	if err != nil {
+		return err
+	}
+	// The mail to an address with an account was not counted for the caller. When
+	// the caller has no mails left, nothing is given back for it either: no other
+	// address could get something back now, so that would tell who has an account.
+	caller := s.perCaller(door, sourceIP)
+	if known && !s.within(ctx, caller) {
+		return nil
+	}
+	s.giveBack(ctx, s.perMailbox(door, email), caller)
+	return nil
+}
+
+func (s *Service) perMailbox(door Door, email string) ratelimit.Limit {
+	return ratelimit.Limit{Key: "ml:" + string(door) + ":email:" + mailbox(email), Most: s.MagicLinkPerEmailPerHour}
+}
+
+func (s *Service) perCaller(door Door, sourceIP string) ratelimit.Limit {
+	key := "ml:" + string(door) + ":"
+	if caller := server.Caller(sourceIP); caller != "" {
+		return ratelimit.Limit{Key: key + "ip:" + caller, Most: s.MagicLinkPerIPPerHour}
+	}
+	s.unknown.Seen(s.Logger, sourceIP)
+	return ratelimit.Limit{Key: key + "unknown-ip", Most: s.MagicLinkUnknownIPPerHour}
+}
+
+// within counts one mail in this limit, or says that it is reached. A limiter
+// that is away refuses nobody.
+func (s *Service) within(ctx context.Context, limit ratelimit.Limit) bool {
+	if s.Limiter == nil {
+		return true
+	}
+	ctx, cancel := forLimiter(ctx)
+	defer cancel()
+	ok, err := s.Limiter.Allow(ctx, time.Hour, limit)
+	if err != nil {
+		s.Logger.Error("the limiter is away: mails with a sign-in link are not limited", slog.String("error", err.Error()))
+		return true
+	}
+	return ok
+}
+
+func (s *Service) giveBack(ctx context.Context, limits ...ratelimit.Limit) {
+	if s.Limiter == nil {
+		return
+	}
+	ctx, cancel := forLimiter(ctx)
+	defer cancel()
+	if err := s.Limiter.GiveBack(ctx, limits...); err != nil {
+		s.Logger.Error("the limiter is away: a mail that did not leave stays counted", slog.String("error", err.Error()))
+	}
+}
+
+// forLimiter: a caller who hangs up is counted all the same, and nobody waits
+// long for a limiter that does not answer.
+func forLimiter(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+}
+
+// plainAddress is the address a link goes to: in small letters and one Unicode
+// form, as plainAddress of the website (web/src/lib/address.ts), and with the
+// letters of a domain that came as xn--.
 func plainAddress(typed string) (string, error) {
 	return mail.Address(strings.ToLower(norm.NFKC.String(typed)))
 }
