@@ -149,12 +149,10 @@ mod tests {
     #[tokio::test]
     async fn not_running_is_three() {
         let dir = tempfile::tempdir().unwrap();
-        // A port that was free a moment ago.
-        let addr = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        let cfg = machine(dir.path(), addr, true);
+        // Bound and not listening: nobody answers, and no other test gets the port.
+        let held = tokio::net::TcpSocket::new_v4().unwrap();
+        held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let cfg = machine(dir.path(), held.local_addr().unwrap(), true);
         assert_eq!(check(&cfg).await.exit_code(), 3);
     }
 

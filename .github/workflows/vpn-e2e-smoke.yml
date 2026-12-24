@@ -5,11 +5,13 @@ name: vpn-e2e-smoke
 # Mirrors the README quickstart literally:
 #   1. curl -fsSL https://iogrid.org/install-cli.sh | sh
 #   2. iogrid login --api-key=$IOGRID_API_KEY --customer-id=$IOGRID_CUSTOMER_ID
-#   3. iogrid vpn regions      (expect us-east-1 / 1 healthy provider)
+#   3. iogrid vpn regions      (expect us-east-1 when a machine is online there)
 #   4. iogrid vpn connect --region us-east-1
 #   5. curl -sf ifconfig.me    (expect exit IP != runner's original IP)
 #   6. iogrid vpn disconnect
 #   7. iogrid logout
+#
+# Steps 1 and 3 need no machine: they are a job of their own and always run.
 #
 # The exit-IP assertion (step 5) is the data-plane proof for #532. It
 # will surface as the visible CI signal the moment the provider daemon
@@ -32,10 +34,21 @@ name: vpn-e2e-smoke
 # pinned in repo secrets so the workflow doesn't have to mint on
 # every run (which would race the free-tier quota gate).
 #
+# By the clock and by hand only, never for a push: it tests what is deployed, which
+# is not what was pushed, and it needs a provider's machine that is online.
+#
+# When nothing can be tested (no machine online, no credentials, the control plane
+# deliberately off), the run says so and ends as cancelled: not green, because
+# nothing was tested, and not red, because nothing is broken
+# (e2e/scripts/live-vpn.sh). Each step has a time limit of its own: a step that
+# runs into it is red, a job that runs into its limit is only cancelled.
+#
+# Nobody looks at the runs of a timer. While they are red, or could test nothing for
+# 7 days, one open issue says so (e2e/scripts/timer-issue.sh).
+#
 # SWITCH: the repository variable IOGRID_CONTROL_PLANE. Set it to 'off' while
-# the control plane is deliberately down: the smoke is then skipped with a
-# visible notice. Unset, or any other value, means it must be up — the smoke
-# runs and fails when it is not.
+# the control plane is deliberately down. Unset, or any other value, means it
+# must be up — the run fails when it is not.
 #   gh variable set IOGRID_CONTROL_PLANE --body off -R iogrid/iogrid
 #   gh variable delete IOGRID_CONTROL_PLANE -R iogrid/iogrid
 
@@ -43,15 +56,6 @@ on:
   schedule:
     - cron: '17 */3 * * *'   # every 3 hours
   workflow_dispatch: {}
-  push:
-    branches: [main]
-    paths:
-      - 'cmd/iogrid/**'
-      - 'sdks/go/vpn/**'
-      - 'daemon/**'
-      - 'coordinator/services/vpn-svc/**'
-      - 'e2e/smoke/vpn-customer-connect-live.sh'
-      - '.github/workflows/vpn-e2e-smoke.yml'
 
 permissions:
   contents: read
@@ -60,29 +64,25 @@ concurrency:
   group: vpn-e2e-smoke
   cancel-in-progress: true
 
+env:
+  COORDINATOR: https://api.iogrid.org
+
 jobs:
-  smoke:
-    name: customer-perspective live smoke
+  ready:
+    name: Installer, regions, and is there something to test
     if: ${{ vars.IOGRID_CONTROL_PLANE != 'off' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      IOGRID_API_KEY: ${{ secrets.VPN_SMOKE_API_KEY }}
-      IOGRID_CUSTOMER_ID: ${{ secrets.VPN_SMOKE_CUSTOMER_ID }}
-      COORDINATOR: https://api.iogrid.org
-
+    timeout-minutes: 10
+    outputs:
+      missing: ${{ steps.look.outputs.missing }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Capture runner's baseline exit IP
-        id: baseline
-        run: |
-          set -e
-          IP=$(curl -sSf --max-time 10 https://ifconfig.me)
-          echo "Runner baseline exit IP: $IP"
-          echo "baseline_ip=$IP" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
 
       - name: Install iogrid CLI via the public one-liner
+        timeout-minutes: 2
         run: |
           set -e
           # Use the same path real customers hit — catches install-cli.sh
@@ -94,50 +94,53 @@ jobs:
           command -v iogrid
           iogrid version
 
-      - name: Probe regions (control-plane sanity)
-        id: regions
+      - name: Is there something to test
+        timeout-minutes: 1
+        id: look
+        run: bash e2e/scripts/live-vpn.sh look
+        env:
+          CREDENTIALS: ${{ secrets.VPN_SMOKE_API_KEY != '' && secrets.VPN_SMOKE_CUSTOMER_ID != '' }}
+
+      - name: The regions show it
+        timeout-minutes: 1
         run: |
           set -e
-          # Skips login — `iogrid vpn regions` is unauthenticated by design
-          # (the customer needs to know where they can connect before
-          # paying for a key). The full demo invariant is "one healthy
-          # provider in us-east-1", but for the smoke we degrade
-          # gracefully: if no providers are healthy right now we still
-          # exit 0 (with a warning) because the data-plane assertion is
-          # the only part that needs real providers — and pinning the
-          # CI red on a transient data-plane outage masks real
-          # regressions in the API surface. Closes #606.
+          # Without login: a customer needs to know where they can connect
+          # before paying for a key.
           OUT=$(iogrid vpn regions)
           echo "$OUT"
-          # Pull the live provider count for us-east-1 straight from the
-          # API so we can branch on it below. Empty/zero → skip
-          # tunnel-establish + data-plane assertion with a clear note.
-          PROVIDER_COUNT=$(curl -fsS --max-time 10 \
-            "$COORDINATOR/v1/vpn/regions/us-east-1/providers" \
-            | jq -r '.count // 0')
-          echo "us-east-1 provider count: $PROVIDER_COUNT"
-          echo "provider_count=$PROVIDER_COUNT" >> "$GITHUB_OUTPUT"
-          if ! echo "$OUT" | grep -q us-east-1; then
-            if [ "$PROVIDER_COUNT" = "0" ]; then
-              echo "::warning::us-east-1 has 0 healthy providers right now — the regions list will be empty. Smoke will skip tunnel-establish + data-plane assertion. Closes #606 (data-plane gated on a live provider serving the region)."
-            else
-              echo "::error::us-east-1 missing from regions output despite provider_count=$PROVIDER_COUNT"
-              exit 1
-            fi
+          if [ "$COUNT" -gt 0 ] && ! grep -q us-east-1 <<<"$OUT"; then
+            echo "::error::us-east-1 is not in the list, with $COUNT machines online there"
+            exit 1
           fi
+        env:
+          COUNT: ${{ steps.look.outputs.count }}
 
-      - name: Note when smoke credentials are missing
-        if: env.IOGRID_API_KEY == '' || env.IOGRID_CUSTOMER_ID == ''
+  smoke:
+    name: customer-perspective live smoke
+    needs: ready
+    if: ${{ !needs.ready.outputs.missing }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IOGRID_API_KEY: ${{ secrets.VPN_SMOKE_API_KEY }}
+      IOGRID_CUSTOMER_ID: ${{ secrets.VPN_SMOKE_CUSTOMER_ID }}
+    steps:
+      - name: Capture runner's baseline exit IP
+        timeout-minutes: 1
+        id: baseline
         run: |
-          echo "::warning::VPN_SMOKE_API_KEY / VPN_SMOKE_CUSTOMER_ID not set; control-plane regions check passed but skipping connect+exit-IP. Mint a long-lived key at https://iogrid.org/customer/vpn and stash both values under repo Settings → Secrets and variables → Actions."
+          set -e
+          IP=$(curl -sSf --max-time 10 https://ifconfig.me)
+          echo "Runner baseline exit IP: $IP"
+          echo "baseline_ip=$IP" >> "$GITHUB_OUTPUT"
 
-      - name: Note when no healthy providers in us-east-1
-        if: steps.regions.outputs.provider_count == '0'
-        run: |
-          echo "::warning::us-east-1 has 0 healthy providers right now — skipping tunnel-establish + exit-IP assertion. This is expected when no provider daemon is online (the data-plane half of #532 / #606). Bring a daemon up against api.iogrid.org and re-run to exercise the data-plane path."
+      - name: Install iogrid CLI via the public one-liner
+        timeout-minutes: 2
+        run: curl -fsSL https://iogrid.org/install-cli.sh | sh
 
       - name: iogrid login
-        if: env.IOGRID_API_KEY != '' && env.IOGRID_CUSTOMER_ID != '' && steps.regions.outputs.provider_count != '0'
+        timeout-minutes: 1
         run: |
           set -e
           iogrid login \
@@ -146,7 +149,7 @@ jobs:
             --coordinator="$COORDINATOR"
 
       - name: iogrid vpn run (require CAP_NET_ADMIN, background)
-        if: env.IOGRID_API_KEY != '' && env.IOGRID_CUSTOMER_ID != '' && steps.regions.outputs.provider_count != '0'
+        timeout-minutes: 2
         run: |
           set -e
           # Userspace WireGuard via wireguard-go still needs
@@ -169,14 +172,14 @@ jobs:
             sleep 1
           done
           if ! grep -q "VPN tunnel established successfully" /tmp/vpn-run.log; then
-            echo "::error::tunnel did not establish in 30s (us-east-1 had ${{ steps.regions.outputs.provider_count }} healthy provider(s) at probe time — if 0 we should not have reached this step; if >0 the provider isn't completing the WG handshake within 30s)"
+            echo "::error::tunnel did not establish in 30s, with a machine online in us-east-1"
             cat /tmp/vpn-run.log
             exit 1
           fi
           echo "Tunnel up, holding interface open via PID $(cat /tmp/iogrid.pid)"
 
       - name: Data-plane assertion — exit IP must change
-        if: env.IOGRID_API_KEY != '' && env.IOGRID_CUSTOMER_ID != '' && steps.regions.outputs.provider_count != '0'
+        timeout-minutes: 3
         env:
           BASELINE_IP: ${{ steps.baseline.outputs.baseline_ip }}
         run: |
@@ -205,6 +208,7 @@ jobs:
           echo "::notice::EXIT IP CHANGED: $BASELINE_IP → $NEW_IP via iogrid VPN"
 
       - name: Graceful cleanup
+        timeout-minutes: 1
         if: always()
         run: |
           set +e
@@ -215,16 +219,47 @@ jobs:
           fi
           iogrid logout 2>/dev/null || true
 
-  # Runs INSTEAD of the smoke while the control plane is deliberately off, so
-  # that a red run always means "broken". See the switch in the header.
-  control-plane-off:
-    name: skipped — control plane deliberately off
-    if: ${{ vars.IOGRID_CONTROL_PLANE == 'off' }}
+  report:
+    name: Say it in an issue
+    needs: [ready, smoke]
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # when was the last run that tested something
+      issues: write
     steps:
-      - name: Say so
-        run: |
-          MSG="NOT TESTED: the repository variable IOGRID_CONTROL_PLANE is 'off', so $GITHUB_WORKFLOW did not run. Delete the variable when the control plane is back."
-          echo "::notice title=Control plane deliberately off::$MSG"
-          echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+
+      - name: Open the issue, add a line to it, or close it
+        timeout-minutes: 2
+        run: bash e2e/scripts/timer-issue.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          MISSING: ${{ needs.ready.outputs.missing || 'the control plane is deliberately off (repository variable IOGRID_CONTROL_PLANE)' }}
+
+  # The last job, so that a green run always means "tested" and a red one "broken".
+  not-run:
+    name: Not run
+    needs: [ready, report]
+    if: ${{ !cancelled() && !failure() && (vars.IOGRID_CONTROL_PLANE == 'off' || needs.ready.outputs.missing) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # to cancel this run
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Say why and end the run as cancelled
+        run: bash e2e/scripts/live-vpn.sh not-run "$MISSING"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MISSING: ${{ needs.ready.outputs.missing || 'the control plane is deliberately off (repository variable IOGRID_CONTROL_PLANE)' }}

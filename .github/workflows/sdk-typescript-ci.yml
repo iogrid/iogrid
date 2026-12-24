@@ -5,12 +5,10 @@ on:
     branches: [main]
     paths:
       - "sdks/typescript/**"
-      - "pnpm-workspace.yaml"
       - ".github/workflows/sdk-typescript-ci.yml"
   pull_request:
     paths:
       - "sdks/typescript/**"
-      - "pnpm-workspace.yaml"
       - ".github/workflows/sdk-typescript-ci.yml"
 
 jobs:
@@ -28,9 +26,11 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
+          cache-dependency-path: sdks/typescript/pnpm-lock.yaml
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile=false --filter @iogrid/sdk...
+        working-directory: sdks/typescript
+        run: pnpm install --frozen-lockfile
 
       - name: Lint
         working-directory: sdks/typescript

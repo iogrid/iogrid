@@ -31,6 +31,7 @@ import (
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
+	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
@@ -88,7 +89,7 @@ func streamConfig(t *testing.T, js jetstream.JetStream, name string) (cfg jetstr
 
 // NATS is away at the start, comes, goes, and comes back with an empty disk.
 func TestNATSComesAndGoes(t *testing.T) {
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	c := open(t, addr, natsconn.Billing)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -130,7 +131,7 @@ func TestNATSComesAndGoes(t *testing.T) {
 }
 
 func TestStreamsAreOnlyEverExtended(t *testing.T) {
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
 
@@ -359,7 +360,7 @@ func TestUsageReachesBillingInEveryStartOrder(t *testing.T) {
 
 func usageReachesBilling(t *testing.T, w *world, n int, order []string) {
 	const relayed, tunneled = 300_000, 5 << 30
-	addr, suffix := freeAddr(t), fmt.Sprint(n)
+	addr, suffix := freeport.Addr(t), fmt.Sprint(n)
 	billing, vpn := find(t, w, "billing-svc", suffix, addr), find(t, w, "vpn-svc", suffix, addr)
 	workspace, session, vpnProvider, buildProvider := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	p, address := startPeers(t)
@@ -496,7 +497,7 @@ func TestAbuseBlockReachesTheActivityFeed(t *testing.T) {
 	w := newWorld(t)
 	for i, order := range []string{"providers-svc first", "proxy-gateway first"} {
 		t.Run(order, func(t *testing.T) {
-			addr := freeAddr(t)
+			addr := freeport.Addr(t)
 			p, address := startPeers(t)
 			providers, proxy := find(t, w, "providers-svc", fmt.Sprint(i), addr), findProxy(t, w, fmt.Sprint(i), addr, address, uuid.NewString())
 			proxy.env["ANTIABUSE_SVC_URL"] = address
@@ -550,7 +551,7 @@ func TestReadyWithoutNATS(t *testing.T) {
 	w := newWorld(t)
 	for _, name := range []string{"antiabuse-svc", "providers-svc", "billing-svc", "vpn-svc", "build-gateway", "proxy-gateway"} {
 		t.Run(name, func(t *testing.T) {
-			addr := freeAddr(t)
+			addr := freeport.Addr(t)
 			r := find(t, w, name, "alone", addr)
 			r.start(t, name)
 			r.ready(t)

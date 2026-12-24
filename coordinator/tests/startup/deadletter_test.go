@@ -21,6 +21,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
@@ -65,7 +66,7 @@ func done(t *testing.T, js jetstream.JetStream, stream, consumer string) {
 // What Client.Consume makes of each answer of a handler.
 func TestDeadLetters(t *testing.T) {
 	const mark = "someone@example.org"
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js := admin(t, addr)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -130,7 +131,7 @@ func TestDeadLetters(t *testing.T) {
 // The letter is stored first. While it cannot be, the event waits, and nothing is lost
 // or there twice.
 func TestDeadLetterThatCannotBeStored(t *testing.T) {
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
 	full := jetstream.StreamConfig{Name: "DEADLETTERS", Subjects: []string{"iogrid.deadletter.>"}, MaxMsgSize: 4}
@@ -213,7 +214,7 @@ func TestStreamMadeAnewLosesNoEvent(t *testing.T) {
 }
 
 func streamMadeAnew(t *testing.T, gone string) {
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js := admin(t, addr)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -252,7 +253,7 @@ func streamMadeAnew(t *testing.T, gone string) {
 
 // A handler that hangs is cut off, and the events behind it go on.
 func TestHandlerThatHangs(t *testing.T) {
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -279,7 +280,7 @@ func TestHandlerThatHangs(t *testing.T) {
 
 // The letter is the only record of the event until the event is in its stream again.
 func TestReplayThatIsNotTakenKeepsTheLetter(t *testing.T) {
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
 	c := open(t, addr, natsconn.Billing, natsconn.DeadLetters)
@@ -320,7 +321,7 @@ func TestReplayThatIsNotTakenKeepsTheLetter(t *testing.T) {
 
 // Two replays of one letter, as when the first could not take it away: one event.
 func TestReplayTwiceIsSentOnce(t *testing.T) {
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
 	for _, s := range []jetstream.StreamConfig{
@@ -440,7 +441,7 @@ func (r *run) exec(t *testing.T, sql string) {
 func TestUsageThatCannotBeStored(t *testing.T) {
 	const mark = "someone@example.org"
 	w := newWorld(t)
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
 	billing := find(t, w, "billing-svc", "letters", addr)
@@ -616,7 +617,7 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 // stored, and a stream without a consumer, raises none.
 func TestUsageThatWaitsTooLong(t *testing.T) {
 	w := newWorld(t)
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
 	billing := find(t, w, "billing-svc", "waits", addr)
@@ -657,7 +658,7 @@ func TestUsageThatWaitsTooLong(t *testing.T) {
 // it is known. One that nobody can read is put aside, and billing-svc raises the alarm.
 func TestBlockThatCannotBeShown(t *testing.T) {
 	w := newWorld(t)
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
 	providers, billing := find(t, w, "providers-svc", "letters", addr), find(t, w, "billing-svc", "alarms", addr)

@@ -47,6 +47,17 @@
     "ts-jest": "^29.4.11",
     "typescript": "~6.0.3"
   },
+  "overrides": {
+    "@expo/cli": {
+      "zod": "^4.6.6"
+    },
+    "react-native-svg": {
+      "css-select": "^7.0.0"
+    },
+    "glob@^10.5.0": "^14.0.6",
+    "glob@^13.0.0": "^14.0.6",
+    "minimatch@^10.2.2": "^11.0.8"
+  },
   "scripts": {
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",

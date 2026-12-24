@@ -3,19 +3,21 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestDryRunMakesNothing(t *testing.T) {
-	a := newApple(t)
-	r := a.run(t, aPlan(), "")
+	a, dir := newApple(t), t.TempDir()
+	r := a.run(t, aPlan(), dir)
 	if r.code != 0 {
 		t.Fatalf("exit code %d: %s", r.code, r.err)
 	}
@@ -30,6 +32,7 @@ certificate of the plan is there: yes
 it is for distribution: yes
 it is valid: yes, days left: 199
 devices of the plan that are registered iPhones: 2 of 2
+a profile that is there can be read: none is active, so nobody knows yet
 org.example.app
   identifier is there with the right capabilities: no
   capabilities to switch on: 2
@@ -45,9 +48,16 @@ Whether another team has an identifier, Apple says only when it is made.
 identifiers: 0 made, 0 there already, 0 unknown
 capabilities: 0 made, 0 there already, 0 unknown
 profiles: 0 made, 0 there already, 0 unknown
+there is more to read, in apple-says.txt in the folder of --out
 `
 	if r.out != want || r.err != "" {
 		t.Errorf("it says:\n%s%s\nnot:\n%s", r.out, r.err, want)
+	}
+	until := func(days int) string { return now.AddDate(0, 0, days).UTC().Format(time.DateOnly) }
+	dated := fmt.Sprintf("Certificates of the team: 4\n  \"DEVELOPMENT\" until %s\n  \"DISTRIBUTION\" until %s\n  \"DISTRIBUTION\" until %s\n  \"IOS_DISTRIBUTION\" until %s\n\n",
+		until(300), until(199), until(300), until(-1))
+	if kept := files(t, dir); len(kept) != 1 || kept["apple-says.txt"] != dated {
+		t.Errorf("it keeps %q, not %q", kept, dated)
 	}
 }
 
@@ -254,28 +264,54 @@ func TestIdentifierThatIsThere(t *testing.T) {
 		}
 		a.wantMade(t, append(slices.Clone(everything[:4]), everything[6])...)
 	})
-	t.Run("a capability that Apple names and does not show", func(t *testing.T) {
-		a := newApple(t)
-		a.refuse["GET /v1/bundleIds"] = []string{`200 {"data":[{"type":"bundleIds","id":"B1","attributes":{"identifier":"org.example.app","platform":"IOS"},
-			"relationships":{"bundleIdCapabilities":{"data":[{"type":"bundleIdCapabilities","id":"B1_X"}]}}}],"links":{}}`}
-		a.run(t, aPlan(), t.TempDir(), "--make").has(t, "does not show all of its capabilities")
-		a.wantMade(t)
+	t.Run("a capability without a name", func(t *testing.T) {
+		for _, name := range []string{"null", `""`, `"TWO WORDS"`} {
+			a, dir := newApple(t), t.TempDir()
+			a.addBundle("org.example.app", "PUSH_NOTIFICATIONS")
+			a.refuse["GET /v1/bundleIds/{id}/bundleIdCapabilities"] = []string{`200 {"data":[
+				{"type":"bundleIdCapabilities","id":"B1_PUSH_NOTIFICATIONS","attributes":{"settings":null,"capabilityType":"PUSH_NOTIFICATIONS"}},
+				{"type":"bundleIdCapabilities","id":"B1_NEW","attributes":{"settings":null,"capabilityType":` + name + `}}],"links":{},"meta":{"paging":{"total":2,"limit":2147483647}}}`}
+			r := a.run(t, aPlan(), dir, "--make")
+			r.has(t, "org.example.app: 1 of its 2 capabilities have no name that this program can read, so it cannot decide", "nothing was made")
+			a.wantMade(t)
+			says, _ := strconv.Unquote(strings.Replace(name, "null", `""`, 1))
+			want := `The capabilities of org.example.app: this program was shown 2.
+  "bundleIdCapabilities" "B1_PUSH_NOTIFICATIONS", capabilityType "PUSH_NOTIFICATIONS"
+  "bundleIdCapabilities" "B1_NEW", capabilityType ` + strconv.Quote(says)
+			if kept := files(t, dir)["apple-says.txt"]; r.code != exitStopped || !strings.Contains(kept, want) {
+				t.Errorf("exit code %d, it keeps %q", r.code, kept)
+			}
+		}
 	})
-	t.Run("nothing said about capabilities", func(t *testing.T) {
-		a := newApple(t)
-		a.refuse["GET /v1/bundleIds"] = []string{`200 {"data":[{"type":"bundleIds","id":"B1","attributes":{"identifier":"org.example.app","platform":"IOS"}}],"links":{}}`}
-		a.run(t, aPlan(), t.TempDir(), "--make").has(t, "comes without its bundleIdCapabilities, so this program cannot decide")
+	t.Run("an identifier that is there two times", func(t *testing.T) {
+		a, dir := newApple(t), t.TempDir()
+		a.addBundle("org.example.app", "PUSH_NOTIFICATIONS", "NETWORK_EXTENSIONS")
+		a.addBundle("org.example.app").attributes["platform"] = "MAC_OS"
+		a.run(t, aPlan(), dir, "--make").has(t, "org.example.app: Apple shows it 2 times, so this program cannot decide")
 		a.wantMade(t)
+		if kept := files(t, dir)["apple-says.txt"]; !strings.Contains(kept, `"BUNDLE0002", identifier "org.example.app", platform "MAC_OS"`) {
+			t.Errorf("it keeps %q", kept)
+		}
 	})
-	t.Run("more capabilities than Apple shows at once", func(t *testing.T) {
+	t.Run("many capabilities", func(t *testing.T) {
 		a := newApple(t)
 		var many []string
 		for i := range 60 {
 			many = append(many, "NEW_"+strings.Repeat("X", i+1))
 		}
 		a.addBundle("org.example.app", many...)
-		a.run(t, aPlan(), t.TempDir(), "--make").has(t, "does not show all of its capabilities")
+		a.run(t, aPlan(), t.TempDir(), "--make").has(t, "with other capabilities than in the plan. Missing: NETWORK_EXTENSIONS PUSH_NOTIFICATIONS. More: NEW_X ", " "+many[59]+".")
 		a.wantMade(t)
+	})
+	t.Run("its list is there a moment later", func(t *testing.T) {
+		for times, want := range map[int]int{tries - 1: 0, tries: exitStopped} {
+			a := newApple(t)
+			a.addBundle("org.example.app", "PUSH_NOTIFICATIONS", "NETWORK_EXTENSIONS")
+			a.refuse["GET /v1/bundleIds/{id}/bundleIdCapabilities"] = slices.Repeat([]string{`404 {"errors":[{"code":"NOT_FOUND"}]}`}, times)
+			if r := a.run(t, aPlan(), t.TempDir(), "--make"); r.code != want || want != 0 && len(a.made) > 0 {
+				t.Errorf("%d times 404: exit code %d, made %v: %s", times, r.code, a.made, r.err)
+			}
+		}
 	})
 }
 
@@ -399,8 +435,37 @@ func TestProfileThatIsThere(t *testing.T) {
 	})
 }
 
+// Before anything is made, a run reads a profile of the team as it will read the new ones.
+func TestTriesAProfileFirst(t *testing.T) {
+	for _, kind := range []string{"certificates", "devices"} {
+		a := newApple(t)
+		other := a.addBundle("org.example.other").id
+		a.addProfile("Store", other, "CERTOTHER2").attributes["profileType"] = "IOS_APP_STORE"
+		a.refuse["GET /v1/profiles/{id}/"+kind] = []string{`400 {"errors":[{"code":"PARAMETER_ERROR.ILLEGAL"}]}`}
+		r := a.run(t, aPlan(), t.TempDir(), "--make")
+		if r.has(t, "nothing was made", "the "+kind+" of a profile: Apple answers 400, PARAMETER_ERROR.ILLEGAL"); r.code != exitStopped {
+			t.Errorf("exit code %d", r.code)
+		}
+		a.wantMade(t)
+		a.run(t, aPlan(), t.TempDir()).has(t, "a profile that is there can be read: yes, certificates in it: 1, devices: 0\n")
+		// The one that is most like the new ones.
+		a.addProfile("Ad hoc", other, "CERTOTHER2", "DEVPHONE01", "DEVPAD0004", "DEVTWIN005")
+		a.run(t, aPlan(), t.TempDir()).has(t, "a profile that is there can be read: yes, certificates in it: 1, devices: 3\n")
+	}
+	a := newApple(t)
+	a.refuse["GET /v1/profiles"] = []string{`200 {"data":[{"type":"profiles","id":"P1","attributes":{"name":"N","profileState":"ACTIVE"}}],"links":{},"meta":{"paging":{"total":1,"limit":200}}}`}
+	a.run(t, aPlan(), t.TempDir(), "--make").has(t, "one of the profiles comes without its bundleId, so this program cannot decide")
+	a.wantMade(t)
+	// An old one may be without it, and says nothing about the new ones.
+	a.refuse["GET /v1/profiles"] = []string{`200 {"data":[{"type":"profiles","id":"P1","attributes":{"name":"N","profileState":"INVALID"}}],"links":{},"meta":{"paging":{"total":1,"limit":200}}}`}
+	if r := a.run(t, aPlan(), t.TempDir()); r.code != 0 {
+		t.Errorf("exit code %d: %s", r.code, r.err)
+	}
+}
+
 func TestRetries(t *testing.T) {
-	reads := []string{"GET /v1/certificates", "GET /v1/devices", "GET /v1/bundleIds", "GET /v1/profiles"}
+	reads := []string{"GET /v1/certificates", "GET /v1/devices", "GET /v1/bundleIds", "GET /v1/bundleIds/{id}/bundleIdCapabilities",
+		"GET /v1/profiles", "GET /v1/profiles/{id}/certificates", "GET /v1/profiles/{id}/devices"}
 	for _, what := range reads {
 		a := newApple(t)
 		a.refuse[what] = []string{busy, limited, "504 ", "503 ", "502 bad"}
@@ -409,10 +474,11 @@ func TestRetries(t *testing.T) {
 			t.Errorf("%s: exit code %d: %s", what, r.code, r.err)
 		}
 		a.wantMade(t, everything...)
-		if len(r.waits) != 7 || r.waits[5] != settle || r.waits[6] != settle { // the last two are for the new capabilities
-			t.Fatalf("%s: it waited %d times", what, len(r.waits))
+		waits := slices.DeleteFunc(slices.Clone(r.waits), func(w time.Duration) bool { return w == settle })
+		if len(waits) != 5 || len(r.waits) != 7 { // the other two are for the new capabilities
+			t.Fatalf("%s: it waited %v", what, r.waits)
 		}
-		for i, w := range r.waits[:5] { // 1 to 2 s, then twice as long each time
+		for i, w := range waits { // 1 to 2 s, then twice as long each time
 			if low := time.Second << i; w < low || w >= 2*low {
 				t.Errorf("%s: wait %d was %s", what, i+1, w)
 			}
@@ -428,7 +494,8 @@ func TestRetries(t *testing.T) {
 		cut:     {tries, "Apple does not answer"},
 		denied:  {2, "Apple answers 403, FORBIDDEN_ERROR. The key is revoked, or it may not do this"},
 		`401 {"errors":[{"code":"NOT_AUTHORIZED"}]}`: {2, "Apple answers 401, NOT_AUTHORIZED. It does not accept the key"},
-		"200 <html>": {1, "is not what Apple documents"},
+		"200 <html>":                            {1, "is not what Apple documents"},
+		`404 {"errors":[{"code":"NOT_FOUND"}]}`: {1, "Apple answers 404, NOT_FOUND"},
 	} {
 		a := newApple(t)
 		a.refuse["GET /v1/certificates"] = slices.Repeat([]string{answer}, 20)

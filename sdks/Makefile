@@ -71,7 +71,7 @@ release-ts: preflight
 	if [ -n "$$PUB" ]; then \
 	  echo "ERROR: @iogrid/sdk@$(VERSION) is already on npm"; exit 1; \
 	fi
-	cd typescript && pnpm install --frozen-lockfile=false && pnpm test && pnpm build
+	cd typescript && pnpm install --frozen-lockfile && pnpm test && pnpm build
 	cd typescript && node -e "const fs=require('fs');const p=require('./package.json');p.version='$(VERSION)';fs.writeFileSync('./package.json',JSON.stringify(p,null,2)+'\n');"
 	git add typescript/package.json
 	git commit -m "release(sdk-typescript): v$(VERSION)"

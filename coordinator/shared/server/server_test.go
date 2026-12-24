@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 )
 
 func TestClientIP(t *testing.T) {
@@ -60,12 +62,7 @@ func TestTrustedHops(t *testing.T) {
 // One port answers HTTP/1.1 and HTTP/2 without TLS, and an open stream does not
 // keep the process from stopping.
 func TestRun(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
+	addr := freeport.Addr(t)
 
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -99,6 +96,7 @@ func TestRun(t *testing.T) {
 	h2 := client((*http.Protocols).SetUnencryptedHTTP2)
 
 	var resp *http.Response
+	var err error
 	for range 50 {
 		if resp, err = h1.Get("http://" + addr + "/healthz"); err == nil {
 			break
@@ -140,12 +138,7 @@ func TestRun(t *testing.T) {
 // An event stream has no end of its own. It must not hold the stop of a service,
 // and the calls that do have an end must still get their answer.
 func TestStopEndsStreamsAndLetsCallsFinish(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
+	addr := freeport.Addr(t)
 
 	ctx, stop := context.WithCancel(context.Background()) // as SIGTERM does
 	defer stop()
@@ -217,12 +210,7 @@ func TestStopEndsStreamsAndLetsCallsFinish(t *testing.T) {
 // is there.
 func TestStayFor(t *testing.T) {
 	const stay = time.Second
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
+	addr := freeport.Addr(t)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	streamEnded, stopped := make(chan time.Time, 1), make(chan time.Time, 1)
@@ -250,6 +238,7 @@ func TestStayFor(t *testing.T) {
 	}}}
 	defer edge.CloseIdleConnections()
 	var stream *http.Response
+	var err error
 	for range 100 {
 		if stream, err = edge.Get("http://" + addr + "/stream"); err == nil {
 			break
