@@ -302,6 +302,7 @@ func TestInstalls_WithdrawTheFile(t *testing.T) {
 	p := newPhones(t, install.Limits{CustomerBytes: 5 << 20}, nil)
 	full, other := p.build("key-of-ada", appWith("org.example.one", "1.0", 4)), p.build("key-of-ada", appWith("org.example.two", "1.0", 4))
 	in, open := p.redeem(p.link("key-of-ada", full)), p.link("key-of-ada", full)
+	p.wants("a result that never had a link", 204, "", "DELETE", linksOf(other)+"?file=Demo.xcarchive.zip", "key-of-ada", "")
 	p.wants("no room", 413, "too_much_stored", "POST", linksOf(other), "key-of-ada", "")
 	p.wants("somebody else", 404, "not_found", "DELETE", linksOf(full), "key-of-bob", "")
 	for query, why := range map[string]string{
