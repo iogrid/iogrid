@@ -610,24 +610,30 @@ func TestQueue_BrokenMacEndsNoBuild(t *testing.T) {
 // Builds that can begin nowhere cost their sender nothing. A healthy Mac must go on with
 // those of everybody else.
 func TestQueue_BuildsThatCannotBeginStopNobodyElse(t *testing.T) {
-	const gone = "ghcr.io/cirruslabs/macos-sequoia-xcode:gone"
-	for _, n := range []int{1, 2, 20} {
+	const usual, gone = "ghcr.io/cirruslabs/macos-sequoia-xcode:16.4", "ghcr.io/cirruslabs/macos-sequoia-xcode:gone"
+	for _, c := range []struct {
+		n     int
+		image string
+	}{
+		{1, gone}, {2, gone}, {20, gone},
+		{1, usual}, {2, usual}, // the image that the others need: only different builds count
+	} {
 		e := newBuildEnv(t)
 		d := e.replica()
-		for range n {
-			e.submitWith(d, gone)
+		for range c.n {
+			e.submitWith(d, c.image)
 			e.elapsed += time.Second
 		}
 		for next := range 3 {
 			ordinary, polls := e.submit(d), 0
 			for {
 				if polls++; polls > restAfter*(maxNotBegun+1) {
-					t.Fatalf("%d such builds: after %d polls ordinary build %d still waits", n, polls, next)
+					t.Fatalf("%+v: after %d polls ordinary build %d still waits", c, polls, next)
 				}
 				e.elapsed += 10 * time.Second
 				got := e.poll(d, newMac("mac-1"))
 				if len(got) != 1 {
-					t.Fatalf("%d such builds: the Mac gets %+v", n, got)
+					t.Fatalf("%+v: at poll %d the Mac gets %+v", c, polls, got)
 				}
 				if got[0].Build.ID == ordinary.ID {
 					e.report(d, got[0].Attempt, store.StatusRunning)
