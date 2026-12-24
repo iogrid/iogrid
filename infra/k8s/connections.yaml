@@ -78,11 +78,11 @@ connections:
   # The init container loads the list of countries.
   - {from: providers-svc, to: internet, port: 443, at: "infra/k8s/base/providers-svc/deployment.yaml:83"}
 
-  - {from: workloads-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:75"}
-  - {from: workloads-svc, to: providers-svc, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:174"}
-  - {from: workloads-svc, to: build-gateway, port: 8080, token: shown, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:134"}
+  - {from: workloads-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:77"}
+  - {from: workloads-svc, to: providers-svc, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:178"}
+  - {from: workloads-svc, to: build-gateway, port: 8080, token: shown, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:136"}
 
-  - {from: billing-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/billing-svc/cmd/billing-svc/main.go:76"}
+  - {from: billing-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/billing-svc/cmd/billing-svc/main.go:74"}
   - {from: billing-svc, to: nats, port: 4222, at: "coordinator/services/billing-svc/internal/metering/metering.go:120"}
   # The alarms, to the operators of the installation.
   - {from: billing-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go:92"}
@@ -102,12 +102,12 @@ connections:
   - {from: proxy-gateway, to: billing-svc, port: 8080, at: "coordinator/services/proxy-gateway/cmd/proxy-gateway/main.go:212"}
   - {from: proxy-gateway, to: nats, port: 4222, at: "coordinator/services/proxy-gateway/internal/audit/audit.go:160"}
 
-  - {from: build-gateway, to: billing-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:304"}
+  - {from: build-gateway, to: billing-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:305"}
   - {from: build-gateway, to: identity-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:148"}
   - {from: build-gateway, to: providers-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:161"}
-  - {from: build-gateway, to: workloads-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:319"}
-  - {from: build-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:287"}
-  - {from: build-gateway, to: nats, port: 4222, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:358"}
+  - {from: build-gateway, to: workloads-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:320"}
+  - {from: build-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:288"}
+  - {from: build-gateway, to: nats, port: 4222, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:359"}
   # The webhooks of customers.
   - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/webhook/webhook.go:171"}
   # The source and the results of builds, in a bucket of their own.
