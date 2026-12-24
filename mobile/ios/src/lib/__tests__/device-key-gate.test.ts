@@ -1,7 +1,7 @@
 // Tests for the iOS WireGuard client-key durability gate (Refs #789, #701).
 //
 // These pin the EXACT reuse-vs-recreate rule that Swift's
-// `TunnelControlModule.tunnelManagerDecision` encodes (the two copies must
+// `TunnelManagerDecision.decide` encodes (the two copies must
 // stay in lockstep). The G1 bug they guard against: the iOS Network
 // Extension signs with the `clientPrivateKey` baked into the INSTALLED
 // NETunnelProviderManager, and iOS won't push an updated providerConfiguration

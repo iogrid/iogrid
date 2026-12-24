@@ -25,6 +25,8 @@ import type { ConnectionStep } from '@/components/connection-status';
 import type { TunnelState } from '@/lib/connection-gate';
 
 const LOOK: Record<TunnelState, ConnectState> = {
+  READING: 'checking',
+  UNREADABLE: 'unknown',
   OFF: 'off',
   CONNECTING: 'connecting',
   VERIFYING: 'checking',

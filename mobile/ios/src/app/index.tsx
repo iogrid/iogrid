@@ -34,6 +34,7 @@ import {
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Card, Spacing, TypeScale } from '@/constants/theme';
+import { useAnnouncement } from '@/hooks/use-announcement';
 import { useTheme } from '@/hooks/use-theme';
 import { AUTO_REGION_SENTINEL } from '@/app/regions';
 import { loadOrCreateIdentity } from '@/lib/account';
@@ -49,10 +50,11 @@ import {
   homesOnline,
   noHomeFree,
   problemNotice,
+  SPOKEN,
   type Notice,
 } from '@/lib/connection-notice';
 import { formatBytes } from '@/lib/format-bytes';
-import { TUNNEL_OFF, TunnelMonitor } from '@/lib/tunnel-monitor';
+import { FIRST_VIEW, TunnelMonitor } from '@/lib/tunnel-monitor';
 import * as Clipboard from 'expo-clipboard';
 import { TunnelControl } from 'iogrid-tunnel-control';
 
@@ -62,15 +64,19 @@ const LOOK_FOR_HOMES_MS = 30_000;
 /** A failed attempt shows its failed step at least this long before the alert covers it. */
 const FAILURE_VISIBLE_MS = 1_500;
 
+/** Runs only forward, also when a person sets the clock of the phone. */
+const now = () => performance.now();
+
 const showAlert = ({ title, text }: Notice) => Alert.alert(title, text);
 
 export default function MainScreen() {
   const theme = useTheme();
-  const [view, setView] = useState(TUNNEL_OFF);
+  const [view, setView] = useState(FIRST_VIEW);
   const [monitor] = useState(
     () =>
       new TunnelMonitor({
         control: TunnelControl,
+        now,
         onView: setView,
         onProblem: (problem) => showAlert(problemNotice(problem)),
       }),
@@ -125,12 +131,12 @@ export default function MainScreen() {
   const homes = regions ? homesOnline(regions, chosenRegion) : 'unknown';
 
   const connect = useCallback(async () => {
-    monitor.connectBegins();
+    if (!monitor.connectBegins()) return;
     setConnectingSteps(DEFAULT_CONNECTING_STEPS);
-    const begun = Date.now();
+    const begun = now();
     const fail = async (notice: Notice) => {
       setConnectingSteps(failActiveConnectingStep);
-      const remaining = begun + FAILURE_VISIBLE_MS - Date.now();
+      const remaining = begun + FAILURE_VISIBLE_MS - now();
       if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
       monitor.connectEnds();
       showAlert(notice);
@@ -237,6 +243,8 @@ export default function MainScreen() {
 
   const isConnected = state === 'CONNECTED';
   const notice = connectionNotice(state, homes);
+  useAnnouncement(SPOKEN[state]);
+  useAnnouncement(notice?.title ?? null);
 
   return (
     <ThemedView style={styles.root}>
@@ -306,7 +314,7 @@ export default function MainScreen() {
                   <ThemedText
                     style={[
                       styles.egressIP,
-                      { color: ipCopied ? theme.accent : theme.textSecondary },
+                      { color: ipCopied ? theme.accentText : theme.textSecondary },
                     ]}
                   >
                     {ipCopied ? '✓ Copied' : stats.egressIP}
@@ -345,14 +353,14 @@ export default function MainScreen() {
             accessibilityRole="button"
           >
             <View>
-              <ThemedText style={[styles.cardLabel, { color: theme.textTertiary }]}>
+              <ThemedText style={[styles.cardLabel, { color: theme.textSecondary }]}>
                 REGION
               </ThemedText>
               <ThemedText style={[styles.cardValue, { color: theme.text }]}>
                 {region}
               </ThemedText>
             </View>
-            <ThemedText style={[styles.cardChevron, { color: theme.textTertiary }]}>
+            <ThemedText style={[styles.cardChevron, { color: theme.textSecondary }]}>
               ›
             </ThemedText>
           </Pressable>
@@ -370,7 +378,7 @@ export default function MainScreen() {
             ]}
           >
             <View style={styles.walletTopRow}>
-              <ThemedText style={[styles.cardLabel, { color: theme.textTertiary }]}>
+              <ThemedText style={[styles.cardLabel, { color: theme.textSecondary }]}>
                 WALLET
               </ThemedText>
             </View>
@@ -410,7 +418,7 @@ export default function MainScreen() {
                 pressed ? styles.cardPressed : null,
               ]}
             >
-              <ThemedText style={[styles.disconnectLabel, { color: theme.error }]}>
+              <ThemedText style={[styles.disconnectLabel, { color: theme.errorText }]}>
                 Disconnect
               </ThemedText>
             </Pressable>
@@ -420,7 +428,6 @@ export default function MainScreen() {
     </ThemedView>
   );
 }
-
 
 const styles = StyleSheet.create({
   root: { flex: 1 },

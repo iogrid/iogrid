@@ -5,10 +5,11 @@
 // to a provider message is the only way between the two processes that needs no
 // App Group, which neither target has.
 //
+// It needs nothing of the phone, so scripts/test-swift.sh can run it.
+//
 // Refs #587. Pairs with PacketTunnelProvider.swift + TunnelControl.swift.
 
 import Foundation
-import WireGuardKit
 
 /// One reading of the counters. Codable so the JS bridge gets a stable JSON shape.
 struct Stats: Codable {
@@ -43,6 +44,15 @@ struct Stats: Codable {
 /// Returns nil if the string can't be parsed at all — caller logs +
 /// skips this tick.
 enum StatsParser {
+    /// #701 gate (pure, unit-testable): the adapter runtime reports a real
+    /// handshake only when `last_handshake_time_sec` is present and non-zero.
+    /// Interface-up alone (empty runtime, or `last_handshake_time_sec=0`) is
+    /// NOT a connection. This is the same signal `getStatus` already trusts.
+    static func handshakeConfirmed(runtime: String?) -> Bool {
+        guard let r = runtime, !r.isEmpty else { return false }
+        return !r.contains("last_handshake_time_sec=0")
+    }
+
     static func parse(_ runtimeConfig: String, sessionID: String) -> Stats? {
         var rx: UInt64 = 0
         var tx: UInt64 = 0

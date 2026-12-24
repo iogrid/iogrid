@@ -87,6 +87,9 @@ export const Colors = {
     warningDim: palette.warnAmberDim,
     error: palette.errorRed,
     errorDim: palette.errorRedDim,
+    // The same for words, which need a contrast of 4.5 (WCAG 2.2, 1.4.3)
+    accentText: palette.accentGreenDim,
+    errorText: palette.errorRedDim,
 
     // Connect button states
     ringOff: palette.gray400,
@@ -124,6 +127,8 @@ export const Colors = {
     warningDim: palette.warnAmberDim,
     error: palette.errorRed,
     errorDim: palette.errorRedDim,
+    accentText: palette.accentGreen,
+    errorText: palette.errorRed,
 
     // Connect button states
     ringOff: palette.gray600,

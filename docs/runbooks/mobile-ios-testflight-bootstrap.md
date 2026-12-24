@@ -4,9 +4,9 @@
 > the first beta tester. Pairs with #575 (Apple secrets) + #574 (TestFlight
 > beta crew).
 >
-> After this runbook is complete, every push to `main` that touches
-> `mobile/ios/**` auto-builds + auto-uploads to TestFlight via the
-> `mobile-ios-ci.yml` workflow.
+> After this runbook is complete, the workflow `mobile-ios-ci.yml` builds the app
+> and uploads it to TestFlight whenever somebody starts it by hand. A merge does
+> not start it.
 
 ## Prerequisites (founder must have access to)
 
@@ -94,9 +94,9 @@ git add app.json && git commit -m "chore(mobile/ios): EAS projectId from eas ini
 git push
 ```
 
-## Step 4 — First TestFlight upload (CI does this automatically once Steps 1-3 are done)
+## Step 4 — First TestFlight upload
 
-Push any change to `mobile/ios/**` on `main`. The `mobile-ios-ci.yml` workflow:
+Start the workflow: `gh workflow run mobile-ios-ci.yml --repo iogrid/iogrid --ref main`. It:
 1. Builds the bare iOS project via `expo prebuild`
 2. Runs the `add-network-extension-target.rb` Ruby script to add the
    PacketTunnelProvider NE target + WireGuardKit SwiftPM dep

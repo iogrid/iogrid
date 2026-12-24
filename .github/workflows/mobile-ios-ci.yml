@@ -1,33 +1,24 @@
 name: mobile-ios-ci TestFlight
 
 on:
-  push:
+  # TestFlight only by hand, never by a merge: how the app is signed is not settled yet.
+  workflow_dispatch:
+  # PRE-MERGE VALIDATION (#825). Swift / NetworkExtension changes used to
+  # merge to main with ZERO checks (PR #812 showed "no checks reported"),
+  # so #827-class compile/link regressions only surfaced on the TestFlight
+  # build. This `pull_request` trigger fires the build-only
+  # `pr-build-validation` job below (NOT the full TestFlight pipeline) so
+  # the Swift app + the PacketTunnelProvider NE target are proven to
+  # COMPILE + LINK before merge.
+  pull_request:
     branches: [main]
     # GitHub Actions doesn't allow both `paths` and `paths-ignore` on
     # one trigger. Use negation prefixes (`!`) inside `paths` to
-    # exclude .md docs — they don't affect the iOS build artifact and
-    # cancelling an in-flight 30-minute build for a CONTRIBUTING typo
-    # is waste (caught on 2026-06-02 when a gotcha-doc push cancelled
-    # CI 26830609872 mid-`Build app for iOS Simulator`).
+    # exclude .md docs: a typo in one needs no ~30-min Mac build.
     paths:
       - 'mobile/ios/**'
       - '.github/workflows/mobile-ios-ci.yml'
       - '!mobile/ios/**/*.md'
-  # PRE-MERGE VALIDATION (#825). Swift / NetworkExtension changes used to
-  # merge to main with ZERO checks (PR #812 showed "no checks reported"),
-  # so #827-class compile/link regressions only surfaced on the post-merge
-  # TestFlight build. This `pull_request` trigger fires the build-only
-  # `pr-build-validation` job below (NOT the full TestFlight pipeline) so
-  # the Swift app + the PacketTunnelProvider NE target are proven to
-  # COMPILE + LINK before merge. Same `paths` filter as push so doc-only
-  # PRs don't spin up a ~30-min Mac build.
-  pull_request:
-    branches: [main]
-    paths:
-      - 'mobile/ios/**'
-      - '.github/workflows/mobile-ios-ci.yml'
-      - '!mobile/ios/**/*.md'
-  workflow_dispatch:
 
 # RUNNER PIN: Xcode 26.3 (17C529) is what `macos-latest` + `latest-stable`
 # resolved to for the TestFlight builds up to 190 (2026-06-14), then on macOS 15.
@@ -45,12 +36,10 @@ concurrency:
 jobs:
   build:
     # FULL TestFlight pipeline — build → sign → archive → upload →
-    # beta-review. Runs ONLY on push:[main] + workflow_dispatch, NEVER on
-    # pull_request (#825). PR validation goes through the build-only
+    # beta-review. Runs ONLY by hand (workflow_dispatch), NEVER on
+    # pull_request (#825): the credential-touching steps must not execute
+    # in a PR context. PR validation goes through the build-only
     # `pr-build-validation` job below, which has no signing/upload steps.
-    # This `if:` keeps the actively-running main TestFlight path (Build
-    # 191+) completely unchanged for pushes while preventing the
-    # credential-touching steps from ever executing in a PR context.
     if: github.event_name != 'pull_request'
     runs-on: macos-26
     timeout-minutes: 60
@@ -157,7 +146,7 @@ jobs:
         # #629: CI previously ran zero jest, so the ping-pay parseBuyVpnRequest
         # regression (stale expo-linking mock) shipped silently. ts-jest + jest
         # are devDependencies installed above.
-        run: npx jest --config jest.config.js --ci 2>&1 | tail -60
+        run: npx jest --config jest.config.js --ci
 
       - name: Generate native iOS project
         run: npx expo prebuild --platform ios --no-install --clean
@@ -1367,10 +1356,10 @@ jobs:
   #
   # PURPOSE: prove the Swift app + the PacketTunnelProvider NetworkExtension
   # target COMPILE and LINK before a PR merges to main. PR #812 (the #701
-  # native NE gate) showed "no checks reported" because mobile-ios-ci only
-  # ran on push:[main] — so a #827-class compile/link break in Swift/NE code
-  # reached main unvalidated and only surfaced on the post-merge TestFlight
-  # build. This job closes that gap.
+  # native NE gate) showed "no checks reported" because mobile-ios-ci did not
+  # run for pull requests — so a #827-class compile/link break in Swift/NE
+  # code reached main unvalidated and only surfaced on the TestFlight build.
+  # This job closes that gap.
   #
   # SCOPE — strictly additive + build-only:
   #   * Runs ONLY on pull_request (this job has no `if`, but the workflow
@@ -1426,6 +1415,9 @@ jobs:
         with:
           xcode-version: '26.3'
 
+      - name: Test the Swift parts that need no iPhone
+        run: bash scripts/test-swift.sh
+
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
@@ -1434,7 +1426,7 @@ jobs:
         # regressions before the ~30-min native build. node@22 + the
         # repo's jest.config.js (NOT pnpm/corepack, which crashes on old
         # node — MEMORY mobile-jest note).
-        run: npx jest --config jest.config.js --ci 2>&1 | tail -60
+        run: npx jest --config jest.config.js --ci
 
       - name: Generate native iOS project
         run: npx expo prebuild --platform ios --no-install --clean

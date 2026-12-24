@@ -3,30 +3,25 @@
 
 import type { TunnelStats } from 'iogrid-tunnel-control';
 import {
+  ANSWER_LIMIT_MS,
   beginWatch,
   carriesData,
   isAskDue,
   judge,
   KEEPALIVE_TIMEOUT_MS,
-  REJECT_AFTER_TIME_S,
   REKEY_TIMEOUT_MS,
   SILENCE_LIMIT_MS,
   withReading,
   type TunnelWatch,
 } from '@/lib/tunnel-watch';
 
-const reading = (at: number, over: Partial<TunnelStats> = {}): TunnelStats => ({
-  sessionId: 'session',
-  sent: 0,
-  received: 0,
-  latency: -1,
-  handshakeAge: 30,
-  capturedAtUnixMs: at,
-  ...over,
-});
+type Reading = [at: number, counters: Partial<TunnelStats>];
 
-const watched = (...readings: TunnelStats[]): TunnelWatch =>
-  readings.reduce(withReading, beginWatch(readings[0].capturedAtUnixMs));
+const add = (watch: TunnelWatch, [at, counters]: Reading): TunnelWatch =>
+  withReading(watch, { sent: 0, received: 0, ...counters } as TunnelStats, at);
+
+const watched = (...readings: Reading[]): TunnelWatch =>
+  readings.reduce(add, beginWatch(readings[0][0]));
 
 describe('carriesData', () => {
   it('knows the messages WireGuard sends for itself', () => {
@@ -60,52 +55,60 @@ describe('carriesData', () => {
 
 describe('withReading', () => {
   it('takes data that comes back as an answer', () => {
-    const watch = watched(reading(0), reading(1_000, { sent: 500, received: 900 }));
+    const watch = watched([0, {}], [1_000, { sent: 500, received: 900 }]);
     expect(watch.answeredAt).toBe(1_000);
     expect(watch.unansweredSince).toBeNull();
   });
 
   it('does not take a keepalive or a handshake as an answer', () => {
     const watch = watched(
-      reading(0),
-      reading(1_000, { sent: 500 }),
-      reading(2_000, { sent: 500, received: 32 }),
-      reading(3_000, { sent: 648, received: 32 + 92, handshakeAge: 0 }),
+      [0, {}],
+      [1_000, { sent: 500 }],
+      [2_000, { sent: 500, received: 32 }],
+      [3_000, { sent: 648, received: 32 + 92 }],
     );
     expect(watch.answeredAt).toBeNull();
     expect(watch.unansweredSince).toBe(1_000);
   });
 
   it('does not wait for an answer to a keepalive', () => {
-    expect(watched(reading(0), reading(1_000, { sent: 32 })).unansweredSince).toBeNull();
+    expect(watched([0, {}], [1_000, { sent: 32 }]).unansweredSince).toBeNull();
   });
 
-  it('waits for an answer to a handshake once the key has expired', () => {
-    const old = { handshakeAge: REJECT_AFTER_TIME_S + 1 };
-    const watch = watched(reading(0, old), reading(1_000, { ...old, sent: 148 }));
+  it('counts the waiting from the first packet without an answer', () => {
+    const watch = watched([0, {}], [1_000, { sent: 500 }], [2_000, { sent: 1_000 }]);
     expect(watch.unansweredSince).toBe(1_000);
   });
 
+  const before = watched([0, { received: 9_000 }], [1_000, { received: 9_900 }]);
+
   it('begins again with the counters of a new tunnel', () => {
-    const before = watched(reading(0, { received: 9_000 }), reading(1_000, { received: 9_900 }));
-    const after = withReading(before, reading(2_000, { received: 92, handshakeAge: 0 }));
+    const after = add(before, [2_000, { received: 92 }]);
     expect(after.answeredAt).toBeNull();
     expect(judge(after, 2_000)).toBe('checking');
   });
 
   it('begins again after a pause in which the sizes say nothing', () => {
-    const before = watched(reading(0), reading(1_000, { received: 900 }));
-    const after = withReading(before, reading(1_001 + REKEY_TIMEOUT_MS, { received: 5_000 }));
+    const after = add(before, [1_001 + REKEY_TIMEOUT_MS, { received: 15_000 }]);
     expect(after.answeredAt).toBeNull();
+  });
+
+  it('does not begin the silence again with a new tunnel', () => {
+    let watch = before;
+    for (let at = 2_000; at < 1_000 + ANSWER_LIMIT_MS; at += 1_000) {
+      watch = add(watch, [at, { sent: 148, received: at % 2_000 ? 92 : 0 }]);
+    }
+    expect(judge(watch, 999 + ANSWER_LIMIT_MS)).toBe('checking');
+    expect(judge(watch, 1_000 + ANSWER_LIMIT_MS)).toBe('silent');
   });
 });
 
 describe('isAskDue', () => {
-  const answered = watched(reading(0), reading(1_000, { received: 900 }));
+  const answered = watched([0, {}], [1_000, { received: 900 }]);
 
   it('asks as soon as an answer can be seen: after the first reading', () => {
     expect(isAskDue(beginWatch(0), 1_000)).toBe(false);
-    expect(isAskDue(watched(reading(1_000)), 1_000)).toBe(true);
+    expect(isAskDue(watched([1_000, {}]), 1_000)).toBe(true);
   });
 
   it('leaves a quiet tunnel alone for as long as WireGuard does', () => {
@@ -114,13 +117,13 @@ describe('isAskDue', () => {
   });
 
   it('asks sooner when something waits for an answer', () => {
-    const waiting = withReading(answered, reading(2_000, { sent: 96, received: 900 }));
+    const waiting = add(answered, [2_000, { sent: 96, received: 900 }]);
     expect(isAskDue(waiting, 999 + REKEY_TIMEOUT_MS)).toBe(false);
     expect(isAskDue(waiting, 1_000 + REKEY_TIMEOUT_MS)).toBe(true);
   });
 
   it('repeats a question as WireGuard repeats a handshake', () => {
-    const asked = { ...watched(reading(0)), askedAt: 0 };
+    const asked = { ...watched([0, {}]), askedAt: 0 };
     expect(isAskDue(asked, REKEY_TIMEOUT_MS - 1)).toBe(false);
     expect(isAskDue(asked, REKEY_TIMEOUT_MS)).toBe(true);
   });
@@ -130,34 +133,35 @@ describe('judge', () => {
   it("draws the line where WireGuard's own timers do: 15 seconds without an answer", () => {
     expect(SILENCE_LIMIT_MS).toBe(15_000);
     const waiting = watched(
-      reading(0),
-      reading(1_000, { sent: 500, received: 900 }),
-      reading(2_000, { sent: 1_000, received: 900 }),
-      ...Array.from({ length: 15 }, (_, i) =>
-        reading(3_000 + i * 1_000, { sent: 1_500 + i * 500, received: 900 }),
-      ),
+      [0, {}],
+      [1_000, { sent: 500, received: 900 }],
+      ...Array.from({ length: 16 }, (_, i): Reading => [
+        2_000 + i * 1_000,
+        { sent: 1_000 + i * 500, received: 900 },
+      ]),
     );
-    expect(judge(waiting, 2_000 + SILENCE_LIMIT_MS - 1)).toBe('answers');
+    expect(judge(waiting, 1_999 + SILENCE_LIMIT_MS)).toBe('answers');
     expect(judge(waiting, 2_000 + SILENCE_LIMIT_MS)).toBe('silent');
   });
 
   it('says nothing about a tunnel that has shown no answer yet', () => {
     // A finished handshake and received bytes are not enough.
-    const watch = watched(reading(0, { handshakeAge: 0, received: 92 }));
-    expect(judge(watch, 1_000)).toBe('checking');
+    expect(judge(watched([0, { handshakeAge: 0, received: 92 }]), 1_000)).toBe('checking');
   });
 
-  it('does not call a tunnel with an expired key connected', () => {
-    const watch = watched(
-      reading(0),
-      reading(1_000, { received: 900 }),
-      reading(2_000, { received: 900, handshakeAge: REJECT_AFTER_TIME_S + 1 }),
-    );
-    expect(judge(watch, 2_000)).toBe('checking');
+  it('believes no answer for longer than 25 seconds, whatever became of the question', () => {
+    expect(ANSWER_LIMIT_MS).toBe(25_000);
+    const quiet = Array.from({ length: 25 }, (_, i): Reading => [
+      (i + 1) * 1_000,
+      { received: 900 },
+    ]);
+    const answered = watched([0, {}], ...quiet);
+    expect(judge(answered, 999 + ANSWER_LIMIT_MS)).toBe('answers');
+    expect(judge(answered, 1_000 + ANSWER_LIMIT_MS)).toBe('silent');
   });
 
   it('calls a tunnel silent that gives no more readings', () => {
-    const watch = watched(reading(0), reading(1_000, { received: 900 }));
+    const watch = watched([0, {}], [1_000, { received: 900 }]);
     expect(judge(watch, 999 + SILENCE_LIMIT_MS)).toBe('answers');
     expect(judge(watch, 1_000 + SILENCE_LIMIT_MS)).toBe('silent');
     expect(judge(beginWatch(0), SILENCE_LIMIT_MS)).toBe('silent');

@@ -41,11 +41,21 @@ describe('connectionNotice', () => {
     const notice = connectionNotice('NO_CONNECTION', 'unknown');
     expect(notice?.title).toBe('No connection through the VPN at the moment');
     expect(notice?.text).toContain('keeps trying');
-    expect(notice?.text).toContain('switch the VPN off');
+    expect(notice?.text).toContain('off and connecting again may bring another home');
+  });
+
+  it('says where the state of the VPN stands when iOS does not tell the app', () => {
+    expect(connectionNotice('UNREADABLE', 'none')?.text).toContain('iPhone settings');
   });
 
   it('is quiet while the VPN works or is on its way', () => {
-    const states: TunnelState[] = ['CONNECTING', 'VERIFYING', 'CONNECTED', 'DISCONNECTING'];
+    const states: TunnelState[] = [
+      'READING',
+      'CONNECTING',
+      'VERIFYING',
+      'CONNECTED',
+      'DISCONNECTING',
+    ];
     for (const state of states) expect(connectionNotice(state, 'none')).toBeNull();
   });
 });
@@ -56,6 +66,6 @@ it('names the region only when the person chose one', () => {
 });
 
 it('tells the person whether the VPN is off or on after a problem', () => {
-  expect(problemNotice('could-not-connect').text).toContain('The VPN is off');
+  expect(problemNotice('could-not-connect').text).toContain('it is off');
   expect(problemNotice('could-not-switch-off').title).toBe('The VPN is still on');
 });

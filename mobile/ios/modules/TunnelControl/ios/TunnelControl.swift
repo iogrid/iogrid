@@ -15,8 +15,10 @@
 
 import CryptoKit
 import ExpoModulesCore
-import Network
 import NetworkExtension
+#if targetEnvironment(simulator)
+import UIKit
+#endif
 
 public class TunnelControlModule: Module {
   /// PacketTunnelProvider extension bundle identifier — must match the
@@ -45,13 +47,6 @@ public class TunnelControlModule: Module {
   /// timer with the app, so nothing is asked in the background.
   private var statsTimer: DispatchSourceTimer?
   private static let statsPollIntervalMs: Int = 1_000
-
-  /// The question of `ask`, as a DNS message (RFC 1035): the address of iogrid.org.
-  private static let dnsQuestion: [UInt8] = [
-    0x10, 0x9D, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0,  // header: one question
-    6, 0x69, 0x6F, 0x67, 0x72, 0x69, 0x64, 3, 0x6F, 0x72, 0x67, 0,  // iogrid.org
-    0, 1, 0, 1,  // an IPv4 address
-  ]
 
   /// UserDefaults keys for the device's persistent WireGuard keypair. The
   /// keypair is generated ONCE per install (here, in the app process) and
@@ -193,18 +188,15 @@ public class TunnelControlModule: Module {
         let bakedPeerEndpoint = bakedConfig?["peerEndpoint"] as? String
 
         // The reuse-vs-recreate verdict is a PURE function of the baked vs.
-        // desired identity fields (#789). It lives in `tunnelManagerDecision`
-        // (static, below) so the exact rule is auditable AND mirrored 1:1 by
-        // the jest-tested `decideTunnelManagerAction` in
-        // src/lib/device-key-gate.ts. The rule: REUSE only when an installed
-        // manager exists AND we hold a current device key AND every
+        // desired identity fields (#789), in TunnelManagerDecision.swift. The
+        // rule: REUSE only when an installed manager exists AND we hold a current device key AND every
         // identity-bearing field baked into it (clientPrivateKey, peerPublicKey,
         // peerEndpoint) already equals what we're about to configure. ANY
         // client-key drift (the #789 symptom), server-key drift,
         // endpoint change, or a leftover manager whose baked client key is
         // absent/mismatched → RECREATE (awaited remove + fresh manager). A
         // stale baked client key can therefore NEVER survive a Connect.
-        let decision = Self.tunnelManagerDecision(
+        let decision = TunnelManagerDecision.decide(
           hasManager: manager != nil,
           currentClientPriv: currentPriv,
           bakedClientPriv: bakedPriv,
@@ -356,15 +348,11 @@ public class TunnelControlModule: Module {
 
     // MARK: - ask -------------------------------------------------------------
     //
-    // Sends one question to the name server the tunnel uses, as every app on the
-    // phone does before anything else. The answer is not read here: it shows in the
-    // counters, like any other data that comes back.
+    // The answer is not read here: it shows in the counters, like any other data
+    // that comes back.
 
     Function("ask") { () -> Void in
-      let connection = NWConnection(host: "1.1.1.1", port: 53, using: .udp)
-      connection.start(queue: .global())
-      connection.send(content: Data(Self.dnsQuestion), completion: .contentProcessed { _ in })
-      DispatchQueue.global().asyncAfter(deadline: .now() + 5) { connection.cancel() }
+      TunnelQuestion.ask()
     }
 
     // MARK: - status change events --------------------------------------------
@@ -454,59 +442,13 @@ public class TunnelControlModule: Module {
         completion(nil, error)
         return
       }
-      // Single-VPN-config-per-app pattern: take the first if any.
-      self.manager = managers?.first
+      // The app keeps one configuration. Should iOS have several, the one in use counts.
+      let inUse = managers?.first {
+        $0.connection.status != .disconnected && $0.connection.status != .invalid
+      }
+      self.manager = inUse ?? managers?.first
       completion(self.manager, nil)
     }
-  }
-
-  // ── Reuse-vs-recreate decision (#789 G1 client durable fix) ──────────
-  //
-  // The verdict for whether `startTunnel` may REUSE the already-installed
-  // NETunnelProviderManager or must RECREATE it from scratch. Pulled out as
-  // a pure (side-effect-free, input→output) static so the rule is auditable
-  // in isolation and mirrored 1:1 by the jest-tested
-  // `decideTunnelManagerAction` in src/lib/device-key-gate.ts (RN/native
-  // can't be imported under jest, so the canonical regression guard lives in
-  // TS; this Swift copy and that TS copy MUST stay in lockstep — change both
-  // or neither).
-  enum TunnelManagerDecision {
-    /// Reuse the installed manager untouched (steady state, no system prompt).
-    case reuse
-    /// Tear down any installed manager + install a fresh one (drift / legacy).
-    case recreate
-  }
-
-  /// Decide reuse vs. recreate from the baked vs. desired identity fields.
-  ///
-  /// REUSE iff ALL of:
-  ///   - an installed manager exists (`hasManager`), AND
-  ///   - we hold a non-empty current device private key, AND
-  ///   - the manager's baked clientPrivateKey == that current device key
-  ///     (this is the #789 guard: a STALE baked client key — e.g. one
-  ///     left over from an expired session — forces
-  ///     recreate so iOS installs the current key into the NE), AND
-  ///   - the baked peerPublicKey == the desired server key, AND
-  ///   - the baked peerEndpoint == the desired endpoint.
-  /// Otherwise RECREATE. A leftover manager with no baked client key
-  /// (`bakedClientPriv == nil`, e.g. an older build's config) also recreates
-  /// because `nil != currentClientPriv` for any non-empty current key.
-  static func tunnelManagerDecision(
-    hasManager: Bool,
-    currentClientPriv: String,
-    bakedClientPriv: String?,
-    bakedPeerPub: String?,
-    bakedPeerEndpoint: String?,
-    desiredPeerPub: String,
-    desiredPeerEndpoint: String
-  ) -> TunnelManagerDecision {
-    let canReuse =
-      hasManager &&
-      !currentClientPriv.isEmpty &&
-      bakedClientPriv == currentClientPriv &&
-      bakedPeerPub == desiredPeerPub &&
-      bakedPeerEndpoint == desiredPeerEndpoint
-    return canReuse ? .reuse : .recreate
   }
 }
 
@@ -516,7 +458,7 @@ public class TunnelControlModule: Module {
 /// The simulator has no VPN. Started with `-playTunnel YES`, the app gets the counters of
 /// a made-up tunnel here instead: answers come back, stop, and return. What the screen
 /// makes of them is the app's own code. Compiled for the simulator only, so no build for a
-/// phone holds it. scripts/build-for-simulator.sh takes the pictures.
+/// phone holds it. scripts/build-for-simulator.sh takes the pictures and reads the words.
 enum PlayedTunnel {
   static var isOn = UserDefaults.standard.bool(forKey: "playTunnel")
   private static let began = Date()
@@ -524,6 +466,7 @@ enum PlayedTunnel {
   private static let silence = 12...45
 
   static func stats() -> [String: Any] {
+    noteWords()
     let now = Date()
     let seconds = Int(now.timeIntervalSince(began))
     let silent = min(max(seconds - silence.lowerBound, 0), silence.count)
@@ -536,6 +479,20 @@ enum PlayedTunnel {
       "path_latency_ms": -1,
       "captured_at_unix_ms": Int(now.timeIntervalSince1970 * 1000),
     ]
+  }
+
+  /// Writes down what is on the screen, one text per line.
+  private static func noteWords() {
+    let windows = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+    let words = windows.flatMap { texts(in: $0) }.joined(separator: "\n")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("words.txt")
+    try? words.write(to: file, atomically: true, encoding: .utf8)
+  }
+
+  private static func texts(in view: UIView) -> [String] {
+    let own = view.accessibilityLabel.map { [$0] } ?? []
+    return own + view.subviews.flatMap { texts(in: $0) }
   }
 }
 #endif

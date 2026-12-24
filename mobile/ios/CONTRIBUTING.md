@@ -247,8 +247,13 @@ to see the screen anyway:
   `optional: true`: Maestro may settle later than that.
 - The launch argument `-playTunnel YES`: the native module plays a tunnel
   with made-up counters whose answers stop and return (`PlayedTunnel` in
-  modules/TunnelControl). It is compiled for the simulator only.
-  scripts/build-for-simulator.sh takes the pictures.
+  modules/TunnelControl) and notes the words on the screen. It is compiled
+  for the simulator only. scripts/build-for-simulator.sh takes the pictures
+  and fails when the words are not the right ones.
+
+Swift that needs nothing of the phone goes into a file of its own, and its
+test into native/ios/tests/main.swift: scripts/test-swift.sh runs that on any
+Mac, and the check of each pull request does.
 
 ### 23. Maestro `- back` is unreliable on iOS for Expo Router stacks
 
@@ -576,8 +581,8 @@ and get uploaded by the workflow's artifact step.
 
 ## TestFlight readiness check
 
-Before pushing a commit that's supposed to land in TestFlight,
-verify locally:
+TestFlight gets a build only when somebody starts `mobile-ios-ci.yml` by
+hand. Before that, verify locally:
 
 ```bash
 cd mobile/ios

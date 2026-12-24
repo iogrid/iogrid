@@ -3,6 +3,8 @@
 # Unsigned, so it needs no Apple account. Runs on any Mac with Apple silicon, Xcode, Node,
 # CocoaPods and Go or Homebrew; .github/workflows/own-app.yml runs it on a Mac of ioGrid.
 #
+# It fails when the screen does not say what each state of the tunnel needs.
+#
 # Leaves in build/: ioGrid.app.tar.gz, and pictures of
 #   screenshot.png      the first start
 #   vpn-off.png         the main screen, with what the live server says about homes
@@ -61,6 +63,10 @@ picture() { # <seconds to wait> <name>
   xcrun simctl io "$phone" screenshot "build/$2.png"
   kill -0 "${started##*: }" || { echo "the app ended after its start: $started"; exit 1; }
 }
+# says <words>: they are on the screen, as a text of their own. PlayedTunnel notes the texts.
+says() {
+  grep -qxF "$1" "$texts" || { echo "The screen does not say \"$1\", but:"; cat "$texts"; exit 1; }
+}
 launch NO
 picture 25 screenshot
 part "app started, picture taken"
@@ -68,14 +74,21 @@ part "app started, picture taken"
 # The main screen comes after the welcome pages. Note that they were seen, where the app
 # keeps such notes (AsyncStorage's file; the key is ONBOARDED_FLAG_KEY in src/app/_layout.tsx).
 xcrun simctl terminate "$phone" "$id"
-notes="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/$id"
+data="$(xcrun simctl get_app_container "$phone" "$id" data)"
+texts="$data/tmp/words.txt"
+notes="$data/Library/Application Support/$id"
 mkdir -p "$notes/RCTAsyncLocalStorage_V1"
 echo '{"iogrid.onboarded":"1"}' >"$notes/RCTAsyncLocalStorage_V1/manifest.json"
 launch NO
 picture 15 vpn-off
-# The tunnel answers for 12 s, is silent until second 46 and answers again.
+# The tunnel answers for 12 s, is silent until second 46 and answers again. The app says
+# so 15 s after the last answer, and within 2 s when answers are back.
 launch YES
-picture 8 vpn-connected
-picture 28 vpn-no-connection
-picture 20 vpn-connected-again
+picture 12 vpn-connected
+says "SECURE CONNECTION"
+picture 24 vpn-no-connection
+says "NOTHING GETS THROUGH"
+says "Switch the VPN off"
+picture 24 vpn-connected-again
+says "SECURE CONNECTION"
 part "pictures of the VPN"

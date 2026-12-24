@@ -130,7 +130,8 @@ Swift 6 / Expo SDK 56 build gotchas this codebase has hit.
 
 `.maestro/` holds numbered flows + a `00-all.yaml` orchestrator. CI
 runs the orchestrator on a booted iOS simulator before any TestFlight
-upload — a Maestro fail kills the upload. Use `extendedWaitUntil` for
+upload. A flow that fails is a warning for now; a native crash of the app
+stops the upload. Use `extendedWaitUntil` for
 waits (`assertVisible` has no `timeout` key — see CONTRIBUTING gotcha
 19) and prefer testID assertions over text on Pressable-wrapped content
 (gotcha 21/21b).

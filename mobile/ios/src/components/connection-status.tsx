@@ -88,7 +88,7 @@ export function ConnectionStatus({ steps, testIDPrefix = 'connection-step' }: Pr
                 style={[
                   styles.dot,
                   styles.dotFilled,
-                  { backgroundColor: theme.error, borderColor: theme.error },
+                  { backgroundColor: theme.errorText, borderColor: theme.errorText },
                 ]}
               >
                 <ThemedText style={[styles.checkmark, { color: theme.textInverse }]}>
@@ -100,7 +100,7 @@ export function ConnectionStatus({ steps, testIDPrefix = 'connection-step' }: Pr
                 style={[
                   styles.dot,
                   styles.dotFilled,
-                  { backgroundColor: theme.accent, borderColor: theme.accent },
+                  { backgroundColor: theme.accentText, borderColor: theme.accentText },
                 ]}
               >
                 <ThemedText style={[styles.checkmark, { color: theme.textInverse }]}>
@@ -114,13 +114,11 @@ export function ConnectionStatus({ steps, testIDPrefix = 'connection-step' }: Pr
               styles.label,
               {
                 color:
-                  step.state === 'pending'
-                    ? theme.textTertiary
-                    : step.state === 'active'
-                      ? theme.text
-                      : step.state === 'failed'
-                        ? theme.error
-                        : theme.textSecondary,
+                  step.state === 'active'
+                    ? theme.text
+                    : step.state === 'failed'
+                      ? theme.errorText
+                      : theme.textSecondary,
               },
               step.state === 'done' ? styles.labelDone : null,
             ]}

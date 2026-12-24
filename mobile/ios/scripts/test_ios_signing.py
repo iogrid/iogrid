@@ -249,6 +249,14 @@ class SharedCertInvariant(unittest.TestCase):
         deletes = re.findall(r"v1/(\w+)/\{\w+\}',\s*headers=\w+, method='DELETE'", code)
         self.assertEqual((deletes, code.count("DELETE")), (["profiles"], 1))
 
+    def test_no_merge_uploads_the_app(self):
+        workflow = WORKFLOW.read_text()
+        triggers = workflow.split("\non:\n")[1].split("\nconcurrency:")[0]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch", "pull_request"])
+        upload = workflow.split("\n  build:\n")[1].split("\n  pr-build-validation:\n")[0]
+        self.assertIn("\n    if: github.event_name != 'pull_request'\n", upload)
+        self.assertIn("altool --upload-app", upload)
+
 
 if __name__ == "__main__":
     unittest.main()

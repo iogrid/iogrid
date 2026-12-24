@@ -39,6 +39,8 @@ import {
 describe('tunnelToConnectState', () => {
   it('gives each state a look of its own, and only CONNECTED looks connected', () => {
     const looks: Record<TunnelState, string> = {
+      READING: 'checking',
+      UNREADABLE: 'unknown',
       OFF: 'off',
       CONNECTING: 'connecting',
       VERIFYING: 'checking',

@@ -24,13 +24,16 @@ describe('tunnelState', () => {
         .filter((verdict) => tunnelState(status, verdict) === 'CONNECTED')
         .map((verdict) => [status, verdict]),
     );
-    expect(connected).toEqual([['connected', 'answers']]);
+    expect(connected).toEqual([
+      ['connected', 'answers'],
+      ['reasserting', 'answers'],
+    ]);
   });
 
   it.each<[TunnelStatus, TunnelVerdict, TunnelState]>([
     ['connected', 'checking', 'VERIFYING'],
     ['connected', 'silent', 'NO_CONNECTION'],
-    ['reasserting', 'answers', 'VERIFYING'],
+    ['reasserting', 'checking', 'VERIFYING'],
     ['reasserting', 'silent', 'NO_CONNECTION'],
     ['connecting', 'checking', 'CONNECTING'],
     ['disconnecting', 'answers', 'DISCONNECTING'],

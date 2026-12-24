@@ -44,7 +44,8 @@ export type ConnectState =
   | 'checking'
   | 'disconnecting'
   | 'connected'
-  | 'no-connection';
+  | 'no-connection'
+  | 'unknown';
 
 const WORDS: Record<ConnectState, { inner: string; status: string; a11y: string }> = {
   off: {
@@ -77,6 +78,11 @@ const WORDS: Record<ConnectState, { inner: string; status: string; a11y: string 
     status: 'NOTHING GETS THROUGH',
     a11y: 'No connection through iogrid VPN',
   },
+  unknown: {
+    inner: 'Not known',
+    status: 'VPN STATE UNKNOWN',
+    a11y: 'The state of iogrid VPN is not known',
+  },
 };
 
 interface Props {
@@ -93,14 +99,15 @@ const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
   const theme = useTheme();
   const busy = state === 'connecting' || state === 'checking' || state === 'disconnecting';
-  // Switching off has its own button then (index.tsx), and there is nothing to connect.
-  const inert = !!disabled || busy || state === 'no-connection';
+  const troubled = state === 'no-connection' || state === 'unknown';
+  // Without a connection, switching off has its own button (index.tsx).
+  const inert = !!disabled || busy || troubled;
 
   // ── Ring color resolution ───────────────────────────────────────
   const ringColor =
     state === 'connected'
       ? theme.ringConnected
-      : state === 'no-connection'
+      : troubled
         ? theme.warning
         : busy
           ? theme.ringConnecting
@@ -235,7 +242,7 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
             testID="connect-button-label"
             style={[
               styles.innerLabel,
-              state === 'connected' ? { color: theme.accent } : null,
+              state === 'connected' ? { color: theme.accentText } : null,
             ]}
           >
             {innerLabel ?? WORDS[state].inner}
@@ -245,8 +252,7 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
 
       {/* External status label — all-caps, letter-spaced, SEMANTICALLY
           colored (the Mullvad pattern the gray-only label was missing,
-          #684): unsecured reads red, secured reads green. The amber of the
-          ring is too pale for words on a light screen. */}
+          #684): unsecured reads red, secured reads green. */}
       <ThemedText
         testID="status-label"
         style={[
@@ -254,10 +260,10 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
           {
             color:
               state === 'off'
-                ? theme.error
+                ? theme.errorText
                 : state === 'connected'
-                  ? theme.accent
-                  : state === 'no-connection'
+                  ? theme.accentText
+                  : troubled
                     ? theme.text
                     : theme.textSecondary,
           },
@@ -311,5 +317,6 @@ const styles = StyleSheet.create({
   },
   statusLabel: {
     ...TypeScale.statusLabel,
+    textAlign: 'center',
   },
 });

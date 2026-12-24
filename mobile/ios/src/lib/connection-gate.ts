@@ -13,6 +13,10 @@ import type { TunnelStatus } from 'iogrid-tunnel-control';
 import type { TunnelVerdict } from '@/lib/tunnel-watch';
 
 export type TunnelState =
+  /** iOS has not said yet whether the VPN is on. */
+  | 'READING'
+  /** iOS does not say it. */
+  | 'UNREADABLE'
   | 'OFF'
   | 'CONNECTING'
   /** The tunnel is up; no answer has been seen yet. */
@@ -22,6 +26,12 @@ export type TunnelState =
   | 'NO_CONNECTION'
   | 'DISCONNECTING';
 
+const UP: Record<TunnelVerdict, TunnelState> = {
+  answers: 'CONNECTED',
+  checking: 'VERIFYING',
+  silent: 'NO_CONNECTION',
+};
+
 export function tunnelState(status: TunnelStatus, verdict: TunnelVerdict): TunnelState {
   switch (status) {
     case 'connecting':
@@ -30,8 +40,7 @@ export function tunnelState(status: TunnelStatus, verdict: TunnelVerdict): Tunne
       return 'DISCONNECTING';
     case 'connected':
     case 'reasserting': // the tunnel stays up while it takes a new address
-      if (verdict === 'silent') return 'NO_CONNECTION';
-      return verdict === 'answers' && status === 'connected' ? 'CONNECTED' : 'VERIFYING';
+      return UP[verdict];
     default:
       return 'OFF';
   }

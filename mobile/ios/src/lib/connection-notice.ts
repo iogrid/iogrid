@@ -28,8 +28,17 @@ export function connectionNotice(state: TunnelState, homes: HomesOnline): Notice
       title: 'No connection through the VPN at the moment',
       text:
         'iogrid keeps trying, and this page says Connected again when it works. Until then ' +
-        'your apps have no internet. If you switch the VPN off, they use your own ' +
-        'connection, without its protection.',
+        'your apps have no internet. Switching the VPN off and connecting again may bring ' +
+        'another home. While it is off, your apps use your own connection, without its ' +
+        'protection.',
+    };
+  }
+  if (state === 'UNREADABLE') {
+    return {
+      title: 'The iPhone does not say whether the VPN is on',
+      text:
+        'iogrid keeps asking. You can see it in the iPhone settings: General, then VPN & ' +
+        'Device Management.',
     };
   }
   if (state !== 'OFF') return null;
@@ -67,7 +76,9 @@ export function problemNotice(problem: TunnelProblem): Notice {
   return problem === 'could-not-connect'
     ? {
         title: 'Could not connect',
-        text: 'The home that was chosen does not answer. The VPN is off. Please try again.',
+        text:
+          'The VPN did not start, and it is off. Most often the chosen home does not ' +
+          'answer. Please try again.',
       }
     : {
         title: 'The VPN is still on',
@@ -76,3 +87,18 @@ export function problemNotice(problem: TunnelProblem): Notice {
           'General, then VPN & Device Management.',
       };
 }
+
+/**
+ * What VoiceOver says when the state changes. Nothing for the states whose notice says it,
+ * nor before iOS has said anything.
+ */
+export const SPOKEN: Record<TunnelState, string | null> = {
+  READING: null,
+  UNREADABLE: null,
+  OFF: 'The VPN is off',
+  CONNECTING: 'Connecting',
+  VERIFYING: 'Checking the connection',
+  CONNECTED: 'Connected',
+  NO_CONNECTION: null,
+  DISCONNECTING: 'Switching the VPN off',
+};

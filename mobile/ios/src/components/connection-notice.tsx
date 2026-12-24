@@ -1,6 +1,7 @@
 /**
  * ConnectionNotice — a card under the connect button that says in plain words what is
- * wrong with the VPN. With `onSwitchOff` it has the one button that ends the tunnel.
+ * wrong with the VPN. The screen lets VoiceOver say its title. With `onSwitchOff` it has
+ * the one button that ends the tunnel.
  */
 
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -20,7 +21,6 @@ export function ConnectionNotice({ notice, onSwitchOff }: Props) {
   return (
     <View
       testID="connection-notice"
-      accessibilityLiveRegion="polite"
       style={[
         styles.card,
         { backgroundColor: theme.backgroundCard, borderColor: theme.warning },

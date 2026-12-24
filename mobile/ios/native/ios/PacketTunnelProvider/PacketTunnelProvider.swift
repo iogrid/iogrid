@@ -220,15 +220,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    /// #701 gate (pure, unit-testable): the adapter runtime reports a real
-    /// handshake only when `last_handshake_time_sec` is present and non-zero.
-    /// Interface-up alone (empty runtime, or `last_handshake_time_sec=0`) is
-    /// NOT a connection. This is the same signal `getStatus` already trusts.
-    static func handshakeConfirmed(runtime: String?) -> Bool {
-        guard let r = runtime, !r.isEmpty else { return false }
-        return !r.contains("last_handshake_time_sec=0")
-    }
-
     /// #701: only call the `startTunnel` completion (which iOS treats as
     /// "connected") once a real handshake is confirmed. Polls the adapter
     /// runtime; times out so iOS doesn't kill us, but on timeout FAILS the
@@ -241,7 +232,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     ) {
         adapter.getRuntimeConfiguration { [weak self] runtime in
             guard let self = self else { return }
-            if Self.handshakeConfirmed(runtime: runtime) {
+            if StatsParser.handshakeConfirmed(runtime: runtime) {
                 os_log("tunnel established (handshake CONFIRMED) session=%{public}@",
                        log: self.logger, type: .info, sessionID)
                 self.startPathMonitor()
