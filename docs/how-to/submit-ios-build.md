@@ -39,7 +39,8 @@ This packs the folder, sends it, shows the log and puts the results into
 `iogrid-results/`. Lines of the log that begin with a time and `[iogrid]` say what the Mac
 does; the others are from your command. The exit code is the one of your command; 124 means
 that it ran out of time, 125 that ioGrid could not do its part, 130 that the build was
-cancelled.
+cancelled, and 2 that nothing was built: a wrong option, a file that looks like a key, or an
+order that ioGrid refused.
 
 - **No word about signing** is in this command: an app for the simulator needs no certificate,
   and with `CODE_SIGNING_ALLOWED=NO` it would start but could not use the keychain, so it would
@@ -82,7 +83,7 @@ cancelled.
   - `iogrid build --attach BUILD_ID` shows a build again, from any machine, and brings its
     results. From then on the build needs no tool any more, and Ctrl-C only ends the tool.
 
-`iogrid build --help` has all options.
+All options are in the text at the top of [`cmd/iogrid/build.go`](../../cmd/iogrid/build.go).
 
 ## From GitHub Actions
 
@@ -121,8 +122,9 @@ jobs:
 
 Name the action by a commit, as any action that sees your secrets. It fetches the
 released `iogrid` tool in the version and with the checksum that are written in its file
-[`tool`](../../.github/actions/ios-build/tool). Take a commit in which that file names a
-version; before that one the action ends with `has no tool for`.
+[`tool`](../../.github/actions/ios-build/tool). Take a commit in which that file names
+`v0.1.4-cli` or newer: an older commit fetches an older tool, which does not do all that is
+written here.
 All inputs are in
 [`action.yml`](../../.github/actions/ios-build/action.yml). Cancelling the job
 cancels the build. If GitHub ends the job without telling the tool, ioGrid does it about 8
