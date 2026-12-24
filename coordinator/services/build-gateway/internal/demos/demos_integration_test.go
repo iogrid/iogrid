@@ -255,7 +255,8 @@ func TestStart_StrangersHoldNobodyUp(t *testing.T) {
 	close(stop)
 	wg.Wait()
 
-	// The answer to an unknown reference does not wait for the lock of the starts.
+	// Two starts never count the open demos at the same time: a known reference waits for the
+	// lock, an unknown one gets its answer without it.
 	held, err := e.pool.Begin(bg)
 	if err != nil {
 		t.Fatal(err)
@@ -263,6 +264,11 @@ func TestStart_StrangersHoldNobodyUp(t *testing.T) {
 	defer func() { _ = held.Rollback(bg) }()
 	if _, err := held.Exec(bg, `SELECT pg_advisory_xact_lock(hashtextextended('build-demos', 0))`); err != nil {
 		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(bg, 300*time.Millisecond)
+	defer cancel()
+	if _, err := s.Start(short, reference); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a start while another one counts: %v", err)
 	}
 	unknown, _ := newKey()
 	ctx, cancel := context.WithTimeout(bg, 2*time.Second)

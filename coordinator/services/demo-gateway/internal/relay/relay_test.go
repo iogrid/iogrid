@@ -795,8 +795,13 @@ func TestLeaseLost(t *testing.T) {
 	p := e.pod()
 	v := e.visitor(p)
 	e.eventually("the state", v.has("demo"))
-	e.gate.do(func() { e.gate.epoch++; e.gate.holder = "another:1" })
+	asked := 0
+	e.gate.do(func() { e.gate.epoch++; e.gate.holder = "another:1"; asked = e.gate.calls })
 	v.closes("the visitor", websocket.StatusServiceRestart)
+	e.gate.do(func() { asked = e.gate.calls - asked })
+	if asked != 1 { // it does not wait for the end of a lease that another pod has
+		t.Errorf("it learned that the demo is another pod's after %d questions", asked)
+	}
 
 	// Nobody answers for as long as the lease lasts.
 	e = newEnv(t)
