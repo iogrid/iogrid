@@ -13,7 +13,9 @@ import (
 )
 
 // buildStorage connects to the object store. Without one the service still runs,
-// and refuses the builds that need it. Settings that cannot be right stop it.
+// and refuses the builds that need it. So it does with an address and no bucket or the
+// other way round: older installations set the address when nothing read it yet. Settings
+// that cannot be right stop it.
 func buildStorage(ctx context.Context, logger *slog.Logger) s3artifact.Storage {
 	cfg := s3artifact.Config{
 		Endpoint:        os.Getenv("BUILD_GATEWAY_S3_ENDPOINT"),
@@ -24,8 +26,9 @@ func buildStorage(ctx context.Context, logger *slog.Logger) s3artifact.Storage {
 		CAFile:          os.Getenv("BUILD_GATEWAY_S3_CA_FILE"),
 		PathStyle:       true,
 	}
-	if cfg.Endpoint == "" && cfg.Bucket == "" {
+	if cfg.Endpoint == "" || cfg.Bucket == "" {
 		logger.Warn("no object store set",
+			slog.Bool("endpoint", cfg.Endpoint != ""), slog.Bool("bucket", cfg.Bucket != ""),
 			slog.String("impact", "builds with an uploaded source or with results to return are refused; set BUILD_GATEWAY_S3_* or OBJECT_STORAGE_BINDING_DIR"))
 		return nil
 	}

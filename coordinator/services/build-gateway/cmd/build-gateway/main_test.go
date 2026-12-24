@@ -36,6 +36,19 @@ func TestBuildValidator_SingleKey(t *testing.T) {
 	}
 }
 
+// The address alone was harmless before anything read it, and installations have it. It
+// must not stop the service.
+func TestBuildStorage_HalfOfItIsNone(t *testing.T) {
+	for _, name := range []string{"BUILD_GATEWAY_S3_ENDPOINT", "BUILD_GATEWAY_S3_BUCKET"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "http://store:8333")
+			if st := buildStorage(context.Background(), slog.Default()); st != nil {
+				t.Errorf("a store: %v", st)
+			}
+		})
+	}
+}
+
 func TestBuildLimits(t *testing.T) {
 	if l := buildLimits(slog.Default()); l != (builds.Limits{}) {
 		t.Errorf("nothing is set: %+v", l)
