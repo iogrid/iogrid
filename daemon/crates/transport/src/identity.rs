@@ -43,6 +43,9 @@ pub enum IdentityError {
         status: u16,
         /// The reason, for the person at the machine.
         reason: String,
+        /// An earlier try got no answer, so the coordinator may have paired
+        /// this machine all the same.
+        after_silence: bool,
     },
 }
 
@@ -317,6 +320,13 @@ impl PairingClient {
                     tries += 1;
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 }
+                Err(IdentityError::Refused { status, reason, .. }) => {
+                    return Err(IdentityError::Refused {
+                        status,
+                        reason,
+                        after_silence: tries > 1,
+                    });
+                }
                 answer => return answer,
             }
         }
@@ -360,6 +370,7 @@ impl PairingClient {
                 Err(IdentityError::Refused {
                     status,
                     reason: reason_in(answer),
+                    after_silence: false,
                 })
             }
             status => Err(no_answer(format!("HTTP {status}: {}", reason_in(answer)))),

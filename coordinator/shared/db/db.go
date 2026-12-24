@@ -152,13 +152,7 @@ func MigrateUp(ctx context.Context, databaseURL, migrationsDir string) error {
 	}
 	defer func() { _ = sqlDB.Close() }()
 
-	if err := goose.SetDialect("postgres"); err != nil {
-		return fmt.Errorf("goose dialect: %w", err)
-	}
-	if err := goose.UpContext(ctx, sqlDB, migrationsDir); err != nil {
-		return fmt.Errorf("goose up: %w", err)
-	}
-	return nil
+	return migrate(ctx, sqlDB, migrationsDir)
 }
 
 // MigrateUpFS runs all pending goose-up migrations from an embedded
@@ -188,6 +182,24 @@ func MigrateUpFS(ctx context.Context, databaseURL string, fsys fs.FS, dir string
 
 	goose.SetBaseFS(fsys)
 	defer goose.SetBaseFS(nil)
+
+	return migrate(ctx, sqlDB, dir)
+}
+
+// migrate lets pods that start together take turns. goose does not: both would
+// run the same migration, and one that rewrites rows would do it twice.
+//
+// The lock belongs to a connection of its own. The callers close sqlDB right
+// after this, which ends that connection and with it the lock.
+func migrate(ctx context.Context, sqlDB *sql.DB, dir string) error {
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("migration lock: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext('goose'))`); err != nil {
+		return fmt.Errorf("migration lock: %w", err)
+	}
 
 	if err := goose.SetDialect("postgres"); err != nil {
 		return fmt.Errorf("goose dialect: %w", err)
