@@ -1,0 +1,84 @@
+// demo-device shows an iPhone app to a visitor in a browser. It runs on a Mac, in a virtual machine
+// that is there for one demo: it starts a simulated iPhone, installs the app, sends the screen as
+// H.264 and gives the visitor's touches and keys to the phone. The other end is demo-gateway; the
+// contract is docs/contracts/demo-v1.
+//
+// It takes everything from the environment: DEMO_URL, DEMO_DEVICE_KEY, DEMO_APP, DEMO_SECONDS.
+// The maker of the app can read what it logs, so it never logs what a visitor does.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+)
+
+func main() {
+	log.SetFlags(0)
+	log.SetPrefix("demo ")
+	if err := start(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func start() error {
+	s, seconds, err := fromEnvironment()
+	if err != nil {
+		return err
+	}
+	if s.work, err = os.MkdirTemp("", "demo-"); err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(s.work) }()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds+60)*time.Second)
+	defer cancel()
+	return newDemo(s).run(ctx)
+}
+
+func fromEnvironment() (settings, int, error) {
+	s := settings{url: os.Getenv("DEMO_URL"), key: os.Getenv("DEMO_DEVICE_KEY"), app: os.Getenv("DEMO_APP"),
+		calm: 90 * time.Second, again: 20 * time.Second}
+	// No program that is started from here gets the key.
+	if err := os.Unsetenv("DEMO_DEVICE_KEY"); err != nil {
+		return s, 0, err
+	}
+	// A job of the system has no language, and then pbcopy takes every "ü" for two other letters.
+	if err := os.Setenv("LC_ALL", "en_US.UTF-8"); err != nil {
+		return s, 0, err
+	}
+	if s.key == "" {
+		return s, 0, errors.New("DEMO_DEVICE_KEY is not set")
+	}
+	u, err := url.Parse(s.url)
+	if err != nil || u.Host == "" {
+		return s, 0, errors.New("DEMO_URL is no address")
+	}
+	if ip := net.ParseIP(u.Hostname()); u.Scheme != "wss" && (u.Scheme != "ws" || ip == nil || !ip.IsLoopback()) {
+		return s, 0, errors.New("DEMO_URL has to begin with wss://")
+	}
+	if info, err := os.Stat(s.app); err != nil || !info.Mode().IsRegular() {
+		return s, 0, fmt.Errorf("DEMO_APP: there is no app at %q", s.app)
+	}
+	seconds, err := strconv.Atoi(os.Getenv("DEMO_SECONDS"))
+	if err != nil || seconds <= 0 {
+		return s, 0, errors.New("DEMO_SECONDS is no number of seconds")
+	}
+	program, err := os.Executable()
+	if err != nil {
+		return s, 0, err
+	}
+	s.source = filepath.Join(filepath.Dir(program), "screen.swift")
+	return s, seconds, nil
+}

@@ -1,0 +1,418 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/iogrid/iogrid/demo-device/internal/wire"
+)
+
+const key = "key-of-the-test"
+
+// relay stands for demo-gateway: each connection of the device comes out of conns.
+type relay struct {
+	*httptest.Server
+	conns  chan *websocket.Conn
+	mu     sync.Mutex
+	status int // when it does not want the device
+}
+
+func newRelay(t *testing.T) *relay {
+	r := &relay{conns: make(chan *websocket.Conn, 4)}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.mu.Lock()
+		status := r.status
+		r.mu.Unlock()
+		if req.Header.Get("Authorization") != "Bearer "+key || req.Header.Get("Origin") != "" {
+			status = http.StatusUnauthorized
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+		conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{wire.Protocol}})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.SetReadLimit(wire.MaxPicture)
+		r.conns <- conn
+		<-req.Context().Done()
+	}))
+	t.Cleanup(r.CloseClientConnections)
+	return r
+}
+
+func (r *relay) say(status int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.status = status
+}
+
+type world struct {
+	t      *testing.T
+	relay  *relay
+	conn   *websocket.Conn
+	folder string
+	demo   *demo
+	ended  chan error
+	log    *safe
+}
+
+type safe struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *safe) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *safe) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// newWorld starts a demo with stand-ins and returns when the relay has its connection.
+func newWorld(t *testing.T) *world {
+	w := &world{t: t, folder: t.TempDir(), relay: newRelay(t), ended: make(chan error, 1), log: &safe{}}
+	bin := filepath.Join(w.folder, "bin")
+	self, err := os.Executable()
+	must(t, errors.Join(err, os.Mkdir(bin, 0o700)))
+	for name := range standIns {
+		if name != "screen" { // that one is compiled
+			must(t, os.Symlink(self, filepath.Join(bin, name)))
+		}
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv(standInFolder, w.folder)
+	t.Setenv("GORACE", "atexit_sleep_ms=0") // else each stand-in takes a second to end
+	if os.Getenv("STAND_IN_PLATFORM") == "" {
+		t.Setenv("STAND_IN_PLATFORM", "iPhoneSimulator")
+	}
+	launchdFolder = w.folder
+	log.SetFlags(0)
+	log.SetOutput(w.log)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("log:\n%s\ncalls:\n%s", w.log, strings.Join(w.calls(), "\n"))
+		}
+	})
+	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", source: "screen.swift",
+		work: t.TempDir(), calm: time.Minute, again: 2 * time.Second})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	go func() { w.ended <- w.demo.run(ctx) }()
+	return w
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *world) calls() []string {
+	raw, _ := os.ReadFile(filepath.Join(w.folder, "calls"))
+	return strings.Split(strings.TrimSpace(string(raw)), "\n")
+}
+
+func (w *world) connected() {
+	w.t.Helper()
+	select {
+	case w.conn = <-w.relay.conns:
+	case <-time.After(10 * time.Second):
+		w.t.Fatal("the device does not connect")
+	}
+}
+
+type got struct {
+	message map[string]any
+	picture []byte
+}
+
+func (w *world) next() got {
+	w.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	kind, raw, err := w.conn.Read(ctx)
+	must(w.t, err)
+	if kind == websocket.MessageBinary {
+		return got{picture: raw}
+	}
+	var m map[string]any
+	must(w.t, json.Unmarshal(raw, &m))
+	return got{message: m}
+}
+
+// until reads up to a message for which ok says yes, and returns all of them.
+func (w *world) until(what string, ok func(got) bool) []got {
+	w.t.Helper()
+	var all []got
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); {
+		g := w.next()
+		all = append(all, g)
+		if ok(g) {
+			return all
+		}
+	}
+	w.t.Fatalf("never came: %s", what)
+	return nil
+}
+
+func isState(state string) func(got) bool {
+	return func(g got) bool { return g.message["t"] == "state" && g.message["state"] == state }
+}
+
+func isHello(width int, codec string) func(got) bool {
+	return func(g got) bool {
+		return g.message["t"] == "hello" && g.message["width"] == float64(width) && g.message["codec"] == codec
+	}
+}
+
+func isKeyFrame(g got) bool { return g.picture != nil && g.picture[1] == 1 }
+
+func (w *world) send(messages ...string) {
+	w.t.Helper()
+	for _, m := range messages {
+		must(w.t, w.conn.Write(context.Background(), websocket.MessageText, []byte(m)))
+	}
+}
+
+func (w *world) end() error {
+	w.t.Helper()
+	go func() { _ = w.conn.Close(websocket.StatusNormalClosure, "") }()
+	return w.wait()
+}
+
+func (w *world) wait() error {
+	w.t.Helper()
+	select {
+	case err := <-w.ended:
+		return err
+	case <-time.After(20 * time.Second):
+		w.t.Fatal("the program does not end")
+		return nil
+	}
+}
+
+// has waits until these calls were made, in this order.
+func (w *world) has(want ...string) {
+	w.t.Helper()
+	left := want
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		left = want
+		for _, call := range w.calls() {
+			if len(left) > 0 && strings.HasPrefix(call, left[0]) {
+				left = left[1:]
+			}
+		}
+		if len(left) == 0 {
+			return
+		}
+	}
+	w.t.Fatalf("not done, or not in this order, from %q on", left[0])
+}
+
+func TestDemo(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	first := w.next()
+	if !isHello(800, "avc1.640028")(first) {
+		t.Fatalf("the first message is no hello: %v", first)
+	}
+	begin := w.until("a picture", func(g got) bool { return g.picture != nil })
+	var states []string
+	for _, g := range begin {
+		if s, ok := g.message["state"].(string); ok && !slices.Contains(states, s) {
+			states = append(states, s)
+		}
+	}
+	// "running" and the first picture come from two sides, so the picture may be a little earlier.
+	if !slices.Equal(states, []string{booting, installing, launching, running}) && !slices.Equal(states, []string{booting, installing, launching}) {
+		t.Errorf("states: %v", states)
+	}
+	if last := begin[len(begin)-2]; !isKeyFrame(begin[len(begin)-1]) || last.message["t"] != "hello" && last.message["t"] != "state" {
+		t.Error("the first picture is no key frame, or nothing says its form")
+	}
+	if !slices.ContainsFunc(begin, func(g got) bool { return g.message["device"] == "iPhone 17" }) {
+		t.Error("the phone does not say its name")
+	}
+	w.has("xcrun simctl runtime dyld_shared_cache update --all", "xcrun simctl bootstatus SEVENTEEN -b", "screen SEVENTEEN 1744 30 2500",
+		"xcrun simctl install SEVENTEEN", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "screen: show")
+
+	if _, err := os.Stat(services("SEVENTEEN")); err != nil {
+		t.Errorf("the phone's own services were not switched off: %v", err)
+	}
+
+	w.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`, `{"t":"touch","phase":"up","x":0.5,"y":0.25,"id":0}`,
+		`{"t":"text","text":"Hi"}`, `{"t":"key","key":"enter"}`, `{"t":"text","text":"Grüße مرحبا"}`, `{"t":"key","key":"arrow-left"}`,
+		`{"t":"run","command":"id"}`, `{"t":"button","name":"home"}`, `{"t":"text","text":"-"}`, `{"t":"key","key":"tab"}`,
+		`{"t":"rotate","to":"landscape"}`)
+	w.has("screen: touch down 0 0.50000 0.25000", "screen: touch up 0 0.50000 0.25000", "screen: press 11 2", "screen: press 12 0", "screen: press 40 0",
+		"xcrun simctl pbcopy SEVENTEEN", "clipboard Grüße مرحبا", "screen: press 25 8", "screen: press 80 0", "screen: home", "screen: press 45 0", "screen: press 43 0", "screen: turn landscape")
+	w.until("the wide picture", isHello(1744, "avc1.640028"))
+	if g := w.next(); !isKeyFrame(g) {
+		t.Errorf("after hello comes no key frame: %v", g.message)
+	}
+
+	w.send(`{"t":"codec","want":"jpeg"}`)
+	w.until("JPEG", isHello(1744, "jpeg"))
+	if g := w.next(); !isKeyFrame(g) || g.picture[0] != wire.JPEG {
+		t.Errorf("no JPEG after the hello that says so")
+	}
+	w.send(`{"t":"quality","kbps":1500}`, `{"t":"keyframe"}`, `{"t":"restart"}`)
+	w.has("screen: kbps 1500", "screen: keyframe")
+	w.until("the app starts again", isState(launching))
+	w.until("the app runs again", isState(running))
+
+	if err := w.end(); err != nil {
+		t.Errorf("the end: %v", err)
+	}
+	for _, secret := range []string{key, "Grüße", "Hi", "0.25"} {
+		if strings.Contains(w.log.String(), secret) {
+			t.Errorf("the log has %q", secret)
+		}
+	}
+	for _, call := range w.calls() {
+		if strings.Contains(call, "THE KEY") || strings.Contains(call, key) {
+			t.Errorf("another program got the key: %s", call)
+		}
+		if strings.HasPrefix(call, "xcrun") && strings.Contains(call, "Grüße") {
+			t.Errorf("the text stands on a command line: %s", call)
+		}
+	}
+}
+
+func TestAppStops(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	w.until("running", isState(running))
+	w.demo.mu.Lock()
+	pid := w.demo.pid
+	w.demo.mu.Unlock()
+	must(t, syscall.Kill(pid, syscall.SIGKILL))
+	w.until("the app has stopped", isState(appStopped))
+	w.send(`{"t":"restart"}`)
+	w.until("the app runs again", isState(running))
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestScreenStartsAgain(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	w.demo.mu.Lock()
+	process := w.demo.screen.cmd.Process
+	w.demo.mu.Unlock()
+	must(t, process.Kill())
+	w.until("hello of the new one", isHello(800, "avc1.640028"))
+	if g := w.next(); !isKeyFrame(g) {
+		t.Errorf("no key frame after it: %v", g.message)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestConnectAgain(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	w.until("running", isState(running))
+	go func(c *websocket.Conn) { _ = c.Close(websocket.StatusServiceRestart, "") }(w.conn)
+	w.connected()
+	if g := w.next(); !isHello(800, "avc1.640028")(g) {
+		t.Fatalf("the second connection does not begin with hello: %v", g.message)
+	}
+	if g := w.next(); !isState(running)(g) {
+		t.Fatalf("then comes no state: %v", g.message)
+	}
+	w.until("a picture", func(g got) bool {
+		if g.picture != nil && !isKeyFrame(g) {
+			t.Fatal("the first picture is no key frame")
+		}
+		return isKeyFrame(g)
+	})
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTheRelaySaysNo(t *testing.T) {
+	for status, wrong := range map[int]bool{http.StatusConflict: true, http.StatusUnauthorized: true, http.StatusGone: false} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			w := newWorld(t)
+			w.connected()
+			w.next()
+			w.relay.say(status)
+			_ = w.conn.CloseNow()
+			if err := w.wait(); (err != nil) != wrong {
+				t.Errorf("%d: %v", status, err)
+			}
+		})
+	}
+	for code, wrong := range map[websocket.StatusCode]bool{4400: true, 4401: true, 4409: true, 1000: false} {
+		t.Run(strconv.Itoa(int(code)), func(t *testing.T) {
+			w := newWorld(t)
+			w.connected()
+			go func() { _ = w.conn.Close(code, "") }()
+			if err := w.wait(); (err != nil) != wrong {
+				t.Errorf("%d: %v", code, err)
+			}
+		})
+	}
+}
+
+func TestWrongApp(t *testing.T) {
+	t.Setenv("STAND_IN_PLATFORM", "iPhoneOS")
+	w := newWorld(t)
+	if err := w.wait(); !errors.Is(err, errRealIPhone) {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestEnvironment(t *testing.T) {
+	app := filepath.Join(t.TempDir(), "app.zip")
+	must(t, os.WriteFile(app, []byte("zip"), 0o600))
+	good := map[string]string{"DEMO_URL": "wss://build.example.org/v1/demos/1/device", "DEMO_DEVICE_KEY": key, "DEMO_APP": app, "DEMO_SECONDS": "600"}
+	for name, change := range map[string][2]string{
+		"good": {}, "on this machine": {"DEMO_URL", "ws://127.0.0.1:1/x"}, "bad: not encrypted": {"DEMO_URL", "ws://build.example.org/x"},
+		"bad: a name that looks like this machine": {"DEMO_URL", "ws://127.0.0.1.example.org/x"}, "bad: no address": {"DEMO_URL", ""},
+		"bad: no key": {"DEMO_DEVICE_KEY", ""}, "bad: no app": {"DEMO_APP", "/no/app.zip"}, "bad: no time": {"DEMO_SECONDS", "soon"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for k, v := range good {
+				if k == change[0] {
+					v = change[1]
+				}
+				t.Setenv(k, v)
+			}
+			s, seconds, err := fromEnvironment()
+			if (err != nil) != strings.HasPrefix(name, "bad") {
+				t.Fatal(err)
+			}
+			if err != nil && strings.Contains(err.Error(), key) {
+				t.Error("the error has the key")
+			}
+			if err == nil && (s.key != key || seconds != 600) {
+				t.Errorf("%+v, %d", s, seconds)
+			}
+			if os.Getenv("DEMO_DEVICE_KEY") != "" {
+				t.Error("the key is still in the environment")
+			}
+		})
+	}
+}
