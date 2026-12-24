@@ -415,7 +415,7 @@ func Middleware(v Verifier, logger *slog.Logger) func(http.Handler) http.Handler
 			// X-Iogrid-User-Id / X-Iogrid-User-Roles / -Email headers.
 			// This lets the Next.js web-plane Route Handlers proxy
 			// browser fetches to /api/v1/* without a real JWT.
-			if svcauth.Equal(tok, os.Getenv(ServiceTokenEnv)) {
+			if svcauth.Allowed(r, os.Getenv(ServiceTokenEnv)) {
 				if c, ok := claimsFromServiceHeaders(r); ok {
 					next.ServeHTTP(w, r.WithContext(withClaims(r.Context(), c)))
 					return

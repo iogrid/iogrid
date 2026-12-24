@@ -6,11 +6,11 @@ usage: check-public-routes.py <manifest.yaml>...
 Every method that callers outside the cluster need must reach its service, and
 nothing else of a service may be reachable. The table is the other half of
 docs/operator/public-api.md: whoever publishes a new method adds it in both
-places. Every such route takes the headers out by which a service inside says who
-the user is. Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
+places. Every rule that leads to a coordinator service, on whatever host, must have
+the middleware `from-outside`, and that must be there and set exactly OUTSIDE. Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. Needs PyYAML. It also takes what a cluster really has:
 
-    kubectl -n iogrid get ingressroute -o yaml > /dev/shm/live.yaml
+    kubectl -n iogrid get ingressroute,middleware -o yaml > /dev/shm/live.yaml
     scripts/check-public-routes.py /dev/shm/live.yaml
 """
 import re
@@ -20,6 +20,15 @@ import yaml
 
 U = "11111111-1111-4111-8111-111111111111"
 API, BUILD = "api.iogrid.org", "build.iogrid.org"
+
+# What the edge says about a request from outside, and what it does not let in.
+OUTSIDE = {
+    **dict.fromkeys(("X-Iogrid-User-Id", "X-Iogrid-User-Roles", "X-Iogrid-User-Email", "X-Iogrid-Session-Id",
+                     "Forwarded", "True-Client-Ip", "Cf-Connecting-Ip"), ""),
+    "X-Iogrid-From-Outside": "1",
+}
+# They build their own requests to the services and pass on no header of a client.
+SITES = {"web", "admin", "releases"}
 
 PUBLISHED = {
     (API, "providers-svc"): [
@@ -88,7 +97,8 @@ def matches(rule, host, path):
     expr = re.sub(r"`([^`]*)`", lambda m: repr(m.group(1)), rule)
     expr = expr.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
     return eval(" ".join(expr.split()), {"__builtins__": {}}, {  # our own manifests
-        "Host": lambda h: h == host,
+        "Host": lambda h: h.lower() == host,
+        "HostRegexp": lambda p: re.search(p, host) is not None,
         "Path": lambda p: p == path,
         "PathPrefix": path.startswith,
         "PathRegexp": lambda p: re.search(p, path) is not None,
@@ -107,7 +117,7 @@ def other_tokens(node):
 
 
 def main(files):
-    rules, bad = [], 0
+    rules, bad, outside = [], 0, None
     for f in files:
         with open(f) as fh:
             for doc in yaml.safe_load_all(fh):
@@ -118,10 +128,18 @@ def main(files):
                     if obj.get("kind") == "IngressRoute":
                         for r in obj["spec"]["routes"]:
                             rules.append((r.get("priority") or len(r["match"]), r["match"], r["services"][0]["name"]))
-                            if (API in r["match"] or BUILD in r["match"]) and "drop-internal-headers" not in [
-                                    m["name"] for m in r.get("middlewares", ())]:
+                            services = {s["name"] for s in r["services"]}
+                            if services - SITES and "from-outside" not in [m["name"] for m in r.get("middlewares", ())]:
                                 bad += 1
-                                print(f"{obj['metadata']['name']}: {r['match']} lets X-Iogrid-User-* in from outside")
+                                print(f"{obj['metadata']['name']}: {r['match']} has no middleware from-outside")
+                    if obj.get("kind") == "HTTPRoute":
+                        bad += 1
+                        print(f"HTTPRoute {obj['metadata']['name']}: this check reads only IngressRoutes")
+                    if obj.get("kind") == "Middleware" and obj["metadata"]["name"] == "from-outside":
+                        outside = obj["spec"].get("headers", {}).get("customRequestHeaders")
+    if outside != OUTSIDE:
+        bad += 1
+        print(f"the middleware from-outside sets {outside}, must set {OUTSIDE}")
     rules.sort(key=lambda r: -r[0])
 
     def target(host, path):

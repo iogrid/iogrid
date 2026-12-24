@@ -44,15 +44,17 @@ spec:
     addVaryHeader: true
 
 ---
-# The services trust X-Iogrid-User-* from a caller that has the service token:
-# with both, a request is any user and any role. Only callers inside the cluster
-# may say so. An empty value makes Traefik take the header out, so that the
-# token alone is worth nothing on a public host. Every public route of the
-# control plane has this (scripts/check-public-routes.py).
+# What only a caller inside the cluster may say. The services take the service
+# token, and with it X-Iogrid-User-*, from each other: X-Iogrid-From-Outside
+# makes them refuse that token (coordinator/shared/svcauth). An empty value
+# makes Traefik take a header out: who the user is, and the ways to name a
+# client address that Traefik does not set itself. Every public route to a
+# coordinator service has this (scripts/check-public-routes.py). Apply this file
+# before ingressroutes.yaml: Traefik drops a route whose middleware is missing.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
-  name: drop-internal-headers
+  name: from-outside
   namespace: iogrid
   labels:
     app.kubernetes.io/part-of: iogrid
@@ -62,6 +64,11 @@ spec:
       X-Iogrid-User-Id: ""
       X-Iogrid-User-Roles: ""
       X-Iogrid-User-Email: ""
+      X-Iogrid-Session-Id: ""
+      Forwarded: ""
+      True-Client-Ip: ""
+      Cf-Connecting-Ip: ""
+      X-Iogrid-From-Outside: "1"
 
 ---
 apiVersion: traefik.io/v1alpha1
