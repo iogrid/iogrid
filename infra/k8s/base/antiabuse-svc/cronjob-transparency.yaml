@@ -41,7 +41,8 @@ spec:
       template:
         metadata:
           labels:
-            app.kubernetes.io/name: antiabuse-svc
+            # Not antiabuse-svc: the Service and the NetworkPolicy of that name are not for this pod.
+            app.kubernetes.io/name: antiabuse-svc-transparency-report
             app.kubernetes.io/part-of: iogrid
             app.kubernetes.io/component: cronjob
         spec:
@@ -59,7 +60,7 @@ spec:
             - name: transparency-report
               # Rewritten to ghcr.io/iogrid/antiabuse-svc-transparency-report@sha256:<digest>
               # by .github/workflows/coordinator-ci.yml on every push to main. Refs #335.
-              image: harbor.openova.io/iogrid/antiabuse-svc-transparency-report@sha256:1219d8b20618efafcfe3ddd5d1648daaa5d5b4ce473cf52f90f7321c0b9bbe03
+              image: harbor.openova.io/iogrid/antiabuse-svc-transparency-report@sha256:95299c7c27c3d91873a930ba54b2b03287ea8e16469a9511e9f5445ffad9b598
               imagePullPolicy: Always
               args:
                 - "-bucket"

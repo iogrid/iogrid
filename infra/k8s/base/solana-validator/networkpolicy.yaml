@@ -1,0 +1,19 @@
+# Checked against infra/k8s/connections.yaml, where the reason for each rule is.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: solana-validator
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: solana-validator
+    app.kubernetes.io/part-of: iogrid
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: solana-validator
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: solana-grid-bootstrap}}
+      ports: [{protocol: TCP, port: 8899}]
+  egress: []

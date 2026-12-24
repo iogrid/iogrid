@@ -1,0 +1,23 @@
+# Checked against infra/k8s/connections.yaml, where the reason for each rule is.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: antiabuse-svc-transparency-report
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: antiabuse-svc-transparency-report
+    app.kubernetes.io/part-of: iogrid
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: antiabuse-svc-transparency-report
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
+      ports: [{protocol: TCP, port: 8080}]

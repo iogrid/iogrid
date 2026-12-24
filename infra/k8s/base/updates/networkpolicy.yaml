@@ -1,0 +1,16 @@
+# Checked against infra/k8s/connections.yaml, where the reason for each rule is.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: updates
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: updates
+    app.kubernetes.io/part-of: iogrid
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: updates
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []

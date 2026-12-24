@@ -1,18 +1,16 @@
 {{- if and .Values.networkPolicy.enabled .Values.networkPolicy.mutualAuth.enabled }}
 {{- range $name, $svc := .Values.services }}
+{{- $cfg := include "iogrid.svcConfig" (dict "Values" $.Values "svcName" $name "svcCfg" $svc) | fromYaml }}
 ---
 # SPIFFE-style mutual-auth CiliumNetworkPolicy for {{ $name }}.
 #
-# Companion to the plain k8s NetworkPolicy in `networkpolicy.yaml` (which
-# stays for defense-in-depth). This CNP adds Cilium's mutual-auth gate
-# (`authentication.mode: required`) on the :8080 control surface, so any
-# iogrid SPIFFE workload calling this service must complete a SPIRE-backed
-# mTLS handshake before the L7 path opens.
+# Companion to the plain k8s NetworkPolicy in `networkpolicy.yaml`, with the same
+# callers and ports: Cilium allows what either of them allows. It adds Cilium's
+# mutual-auth gate (`authentication.mode: required`), so a caller must complete a
+# SPIRE-backed mTLS handshake first.
 #
-# Public-facing services (proxy-gateway, build-gateway, gateway-bff) keep
-# an additional un-authed ingress from the ingress controller namespace
-# since end-customer traffic isn't a SPIFFE workload. See issue #35 and
-# `docs/SECURITY-mTLS.md`.
+# The ingress controller is let in without it, since end-customer traffic isn't
+# a SPIFFE workload. See issue #35 and `docs/SECURITY.md`.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -26,29 +24,25 @@ spec:
     matchLabels:
       {{- include "iogrid.selectorLabels" (dict "Release" $.Release "svcName" $name) | nindent 6 }}
   ingress:
-    # Intra-mesh: any iogrid SPIFFE workload in the same namespace (or
-    # only those in allowFrom), gated by Cilium mutual auth.
+    {{- range $svc.allowFrom }}
+    {{- $c := include "iogrid.connection" (dict "root" $ "entry" . "port" $cfg.service.targetPort) | fromYaml }}
     - fromEndpoints:
-        {{- if $svc.allowFrom }}
-        {{- range $svc.allowFrom }}
         - matchLabels:
-            app.kubernetes.io/name: {{ . }}
+            {{- if eq $c.who "ingress" }}
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.networkPolicy.ingressNamespace }}
+            {{- else }}
+            app.kubernetes.io/name: {{ $c.who }}
             app.kubernetes.io/part-of: iogrid
             k8s:io.kubernetes.pod.namespace: {{ $.Release.Namespace }}
-        {{- end }}
-        {{- else }}
-        - matchLabels:
-            app.kubernetes.io/part-of: iogrid
-            k8s:io.kubernetes.pod.namespace: {{ $.Release.Namespace }}
-        {{- end }}
+            {{- end }}
+      toPorts:
+        - ports: [{port: {{ $c.port | toString | quote }}, protocol: TCP}]
+      {{- if ne $c.who "ingress" }}
       authentication:
         mode: required
-    # Ingress controller may reach the public-facing services — different
-    # trust domain (end-customer), so no SPIFFE auth on this hop.
-    {{- if or (eq $name "gateway-bff") (eq $name "proxy-gateway") (eq $name "build-gateway") }}
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ $.Values.networkPolicy.ingressNamespace }}
+      {{- end }}
+    {{- else }}
+    []
     {{- end }}
 {{- end }}
 {{- end }}

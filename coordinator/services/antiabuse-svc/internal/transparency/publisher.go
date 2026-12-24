@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/shared/wait"
 )
 
 // publishErrors accumulates per-transport failures so we can return a
@@ -112,15 +114,19 @@ func (p *Publisher) postToBFF(ctx context.Context, body []byte) error {
 	if _, err := url.Parse(target); err != nil {
 		return fmt.Errorf("invalid BFFURL %q: %w", p.BFFURL, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
-	if err != nil {
+	var resp *http.Response
+	err := wait.For(ctx, "gateway-bff", func() error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if p.BFFAuthToken != "" {
+			req.Header.Set("Authorization", "Bearer "+p.BFFAuthToken)
+		}
+		resp, err = p.HTTPClient.Do(req)
 		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if p.BFFAuthToken != "" {
-		req.Header.Set("Authorization", "Bearer "+p.BFFAuthToken)
-	}
-	resp, err := p.HTTPClient.Do(req)
+	})
 	if err != nil {
 		return err
 	}

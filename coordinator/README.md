@@ -38,7 +38,7 @@ coordinator/
         ├── deployment.yaml
         ├── service.yaml
         ├── hpa.yaml                     # opt-in per service via autoscaling.enabled
-        └── networkpolicy.yaml           # intra-mesh + ingress only
+        └── networkpolicy.yaml           # per service, from allowFrom and allowTo
 ```
 
 ## Per-service shape
@@ -116,7 +116,9 @@ helm install iogrid coordinator/charts/iogrid \
 The chart's `values.yaml` carries `services.<name>` blocks for the nine
 original microservices. HPA is opt-in per service via
 `services.<name>.autoscaling.enabled=true`. NetworkPolicies are rendered
-per service (intra-mesh + ingress only).
+per service from its `allowFrom` and `allowTo`; `networkPolicy.peers` says
+where the stores are and `networkPolicy.ingressNamespace` where the ingress
+controller is.
 
 > Deployment in prod does **not** go through this chart today. iogrid is
 > **not Flux-wired** (its reference Kustomizations are suspended; reconciling

@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/synctest"
 )
 
 // fakeS3 captures puts.
@@ -131,6 +134,33 @@ func TestPublish_BFFAuthHeaderForwarded(t *testing.T) {
 	if seen != "Bearer shh" {
 		t.Errorf("Authorization = %q, want Bearer shh", seen)
 	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The pod of the job is new each time, and its first connections may be refused.
+func TestPublish_TriesAgainWhenRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var bodies []string
+		client := &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+			body, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(body))
+			if len(bodies) < 4 {
+				return nil, syscall.ECONNREFUSED
+			}
+			return &http.Response{StatusCode: http.StatusAccepted, Body: http.NoBody}, nil
+		})}
+		p := NewPublisher(Publisher{BFFURL: "http://bff", HTTPClient: client})
+		r, _ := NewGenerator(NewInMemory()).Generate(context.Background(), 2026, 1)
+		if err := p.Publish(context.Background(), r); err != nil {
+			t.Fatal(err)
+		}
+		if len(bodies) != 4 || bodies[0] == "" || bodies[3] != bodies[0] {
+			t.Errorf("%d tries, the first with %d bytes, the last with %d", len(bodies), len(bodies[0]), len(bodies[len(bodies)-1]))
+		}
+	})
 }
 
 func TestPublish_BFF500_ReturnsError(t *testing.T) {
