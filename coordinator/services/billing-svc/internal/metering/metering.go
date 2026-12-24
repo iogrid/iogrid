@@ -28,9 +28,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
@@ -46,6 +48,9 @@ const ConsumerName = "billing-svc-metering"
 // redeliverAfter is the pause before an event that the database did not take is
 // tried again.
 const redeliverAfter = 10 * time.Second
+
+// storeLimit is the time that the database has for one event.
+const storeLimit = 10 * time.Second
 
 // Event is the on-wire JSON envelope.
 type Event struct {
@@ -137,22 +142,35 @@ func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) {
 	if err == nil {
 		row, err = e.ToStoreEvent()
 	}
+	if err == nil {
+		// Without an end, one silent connection would hold all events after this one.
+		ctx, cancel := context.WithTimeout(ctx, storeLimit)
+		defer cancel()
+		err = c.store.RecordUsageEvent(ctx, row)
+		if err != nil && !unusable(err) {
+			c.logger.Error("metering: persist failed, will redeliver",
+				slog.String("workload_id", e.WorkloadID),
+				slog.String("error", err.Error()))
+			_ = msg.NakWithDelay(redeliverAfter)
+			return
+		}
+	}
 	if err != nil {
 		c.logger.Error("metering: event cannot be used, dropping it",
-			slog.String("workload_id", e.WorkloadID),
+			slog.String("event", string(msg.Data())),
 			slog.String("subject", msg.Subject()),
 			slog.String("error", err.Error()))
 		_ = msg.Term()
 		return
 	}
-	if err := c.store.RecordUsageEvent(ctx, row); err != nil {
-		c.logger.Error("metering: persist failed, will redeliver",
-			slog.String("workload_id", e.WorkloadID),
-			slog.String("error", err.Error()))
-		_ = msg.NakWithDelay(redeliverAfter)
-		return
-	}
 	_ = msg.Ack()
+}
+
+// unusable says that the database will never take this event, however often it is
+// tried: its values are not possible (class 22) or not allowed (class 23).
+func unusable(err error) bool {
+	var refused *pgconn.PgError
+	return errors.As(err, &refused) && (strings.HasPrefix(refused.Code, "22") || strings.HasPrefix(refused.Code, "23"))
 }
 
 // Close releases the NATS connection.

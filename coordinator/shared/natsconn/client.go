@@ -51,6 +51,11 @@ func Open(servers, name string, log *slog.Logger, streams ...Stream) (*Client, e
 		// Without a buffer Publish fails at once while NATS is away. With one, it
 		// would wait and the message would still be sent after its error.
 		nats.ReconnectBufSize(-1),
+		// A server that is silent and still connected is found out within half a
+		// minute. By default a write waits for ever, and a ping for minutes.
+		nats.PingInterval(10*time.Second),
+		nats.MaxPingsOutstanding(2),
+		nats.FlusherTimeout(5*time.Second),
 		nats.ConnectHandler(c.onConnect),
 		nats.ReconnectHandler(c.onConnect),
 		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {

@@ -830,7 +830,7 @@ func (s *Server) emitAudit(ctx context.Context, ev audit.AuditEvent) {
 		return
 	}
 	// The end of a relay is reported at shutdown too.
-	_ = s.Emitter.EmitAudit(context.WithoutCancel(ctx), ev)
+	s.Emitter.EmitAudit(context.WithoutCancel(ctx), ev)
 }
 
 // newSessionID returns a 16-hex-char random id.

@@ -14,15 +14,13 @@ import (
 func TestEmitter_SlogFallback(t *testing.T) {
 	e := New(Options{})
 	defer e.Close(context.Background())
-	if err := e.EmitAudit(context.Background(), AuditEvent{
+	e.EmitAudit(context.Background(), AuditEvent{
 		EventKind:   "accepted",
 		Protocol:    "socks5",
 		Destination: "example.com:443",
 		CustomerID:  "cust-1",
 		ProviderID:  "prov-1",
-	}); err != nil {
-		t.Fatalf("EmitAudit err: %v", err)
-	}
+	})
 }
 
 func TestSanitiseSubjectToken(t *testing.T) {
