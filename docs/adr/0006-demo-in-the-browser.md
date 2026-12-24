@@ -249,6 +249,11 @@ what was not read (INFERRED from how iOS scrolls, not tried with a real app). It
 back with the next letter or a tap on the field (measured on a Mac), so there is no button and no message for it. The page says it in
 one sentence under its field for text.
 
+### 11. The app, and nothing else of the phone
+
+The visitor is a stranger, and the phone uses the internet from the line of the Mac's owner. So the page has no button Home. What
+else leads out of an app is for the program in the machine to close.
+
 ## Not met yet
 
 - `demo-gateway` calls `build-gateway` with a static token only. The others show a token of the cluster too by now (`token: shown` in

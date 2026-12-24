@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Hand, Home, Keyboard, Power, RefreshCw, RotateCw } from "lucide-react";
+import { Hand, Keyboard, Power, RefreshCw, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -448,10 +448,7 @@ function Tools(props: {
     <div className="space-y-5 lg:col-start-2">
       <div>
         <div role="group" aria-label="iPhone" className="grid grid-cols-2 gap-2">
-          <Button variant="secondary" size="lg" onClick={() => tell({ t: "button", name: "home" })}>
-            <Home aria-hidden="true" className="h-4 w-4" /> Home
-          </Button>
-          <Button variant="secondary" size="lg" onClick={() => tell({ t: "rotate", to: wide ? "portrait" : "landscape" })}>
+          <Button variant="secondary" size="lg" className="col-span-2" onClick={() => tell({ t: "rotate", to: wide ? "portrait" : "landscape" })}>
             <RotateCw aria-hidden="true" className="h-4 w-4" /> Turn
           </Button>
           <Switch on={two} onChange={onTwo}>

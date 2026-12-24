@@ -13,7 +13,7 @@ import { freePort } from "../../../scripts/free-port.mjs";
 import { startStage, type Stage } from "./stage";
 
 /** The colour of the bar at the top of each part of the recording (record.mjs). */
-const COLOURS = { start: "66,87,245", tapped: "18,128,92", typed: "138,75,0", home: "31,41,55", wide: "109,40,217" };
+const COLOURS = { start: "66,87,245", tapped: "18,128,92", typed: "138,75,0", wide: "109,40,217" };
 
 let stage: Stage;
 test.beforeAll(async () => {
@@ -155,7 +155,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await hasColour(page, "start");
     await isLive(page);
     const icons = await page.getByRole("group", { name: "iPhone" }).locator("svg").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().width));
-    expect(icons, "each button has room for its icon").toEqual([16, 16, 16, 16, 16, 16]);
+    expect(icons, "each button has room for its icon").toEqual([16, 16, 16, 16, 16]);
     // The keyboard is where it is needed.
     await expect(screen(page)).toBeFocused();
     await accessible(page, "while it runs");
@@ -197,8 +197,8 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
       await expect(marks).toHaveCount(0);
     }
 
-    await page.getByRole("button", { name: "Home" }).click();
-    await hasColour(page, "home");
+    await page.getByRole("button", { name: "Start the app again" }).click();
+    await hasColour(page, "start");
     await expect(page.getByText("The app waits for a text.")).toBeHidden();
     await page.getByRole("button", { name: "Turn" }).click();
     await hasColour(page, "wide");
@@ -407,8 +407,8 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await keep(page, "computer-8-dark");
   await page.keyboard.type("x");
   await hasColour(page, "typed");
-  await press("Home", "Space"); // Tab leaves the screen
-  await hasColour(page, "home");
+  await press("Start the app again", "Space"); // Tab leaves the screen
+  await hasColour(page, "start");
 
   // A tap and a swipe, without a mouse: the picture changes only when a finger went up.
   await press("Tap with keys");
@@ -429,8 +429,8 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await page.keyboard.press("Enter");
   await hasColour(page, "tapped");
   await expect(page.getByText("The app waits for a text."), "the tap was where the point is").toBeVisible();
-  await press("Home", "Space");
-  await hasColour(page, "home");
+  await press("Start the app again", "Space");
+  await hasColour(page, "start");
   await page.keyboard.press("Shift+Tab");
   await expect(screen(page)).toBeFocused();
   await page.keyboard.press("Shift+ArrowUp");

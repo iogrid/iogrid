@@ -261,7 +261,7 @@ func (d *device) answer(ctx context.Context, m map[string]any) error {
 	case "button":
 		return errors.Join(d.to(ctx, "home"), d.say(ctx, map[string]any{"t": "keyboard", "shown": false}))
 	case "restart":
-		return d.to(ctx, "start")
+		return errors.Join(d.to(ctx, "start"), d.say(ctx, map[string]any{"t": "keyboard", "shown": false}))
 	case "rotate":
 		if m["to"] == "landscape" {
 			return d.to(ctx, "wide")

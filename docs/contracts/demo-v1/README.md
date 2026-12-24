@@ -40,7 +40,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}` | `down`, `move`, `up`; the place as a part of the picture as it is shown; `id` 0 or 1. When the visitor's connection ends, the relay lifts the fingers that are down |
 | `{"t":"text","text":"hello"}` | up to 1000 characters |
 | `{"t":"key","key":"enter"}` | `enter`, `delete`, `tab`, `escape`, `arrow-up`, `arrow-down`, `arrow-left`, `arrow-right` |
-| `{"t":"button","name":"home"}` | |
+| `{"t":"button","name":"home"}` | our page does not send it: a visitor gets the app, and nothing else of the phone |
 | `{"t":"rotate","to":"landscape"}` | or `portrait` |
 | `{"t":"restart"}` | end the app and start it again |
 | `{"t":"quality","kbps":1500}` | 200 to 6000 |
