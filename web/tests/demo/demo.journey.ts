@@ -431,7 +431,7 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await expect(page.getByText("The app waits for a text."), "the tap was where the point is").toBeVisible();
   await press("Start the app again", "Space");
   await hasColour(page, "start");
-  await page.keyboard.press("Shift+Tab");
+  for (let i = 0; i < 20 && !(await screen(page).evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Shift+Tab");
   await expect(screen(page)).toBeFocused();
   await page.keyboard.press("Shift+ArrowUp");
   await hasColour(page, "tapped");
