@@ -3,12 +3,17 @@
 #
 #   first time   the command with your code, from https://iogrid.org/onboard:
 #                  curl -fsSL https://iogrid.org/install/mac   | IOGRID_PAIR_CODE=<code> sh
-#                  curl -fsSL https://iogrid.org/install/linux | sudo IOGRID_PAIR_CODE=<code> sh
+#                  curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<code> sh
 #   update       the same command without the code
 #
-# It downloads the program, checks it, pairs this machine and starts the
-# service. An existing state folder is used as it is. If the new program does
-# not come up, the old one is put back.
+# Run it as yourself. It calls sudo for the steps that need root, so that the code is
+# on no command line and not in the environment of root. Where there is no sudo, root
+# can run it.
+#
+# It downloads the program, checks it, asks the server if the code is good, and
+# starts the service. If the new program does not come up, the old one is put back.
+# When it runs, the code is used and this machine is paired. An existing state folder
+# is used as it is.
 #
 # Options, given like IOGRID_PAIR_CODE. The program keeps the ones marked with *
 # in its settings, so an update does not need them again.
@@ -28,14 +33,16 @@
 #   IOGRID_BIN_DIR              folder of the program
 #   IOGRID_RELEASE_URL          other download server
 #   IOGRID_COORDINATOR_URL      other iogrid server to pair with
+#   IOGRID_CHANGE_ACCOUNT=1     the machine is paired, and the code comes from
+#                               another account: move the machine there
 #   IOGRID_PROGRAM_FILE         install this file instead of downloading one
 #                               (the macOS package uses it)
 #
 # Exit codes: 0 done, 1 cannot install here, 2 download or checksum failed,
-# 4 the code was refused, 3 the new program did not come up, 130 interrupted.
-# Unless it is 0, program, service, settings and what ran are as they were before.
-# Only a code that was accepted stays used; then the machine stays paired, and the
-# output says so.
+# 3 the new program did not come up, 4 the code was not accepted, 130 interrupted.
+# Unless it is 0, the code is unused, and program, service, settings and what ran are
+# as they were before. One exception: the pairing is the last step. If only that
+# fails, the new program stays, and the output says how to go on.
 #
 # POSIX sh. installer/README.md says how it is tested.
 
@@ -93,13 +100,12 @@ look_around() {
     SYSTEM=0
     if [ "$OS" = linux ]; then
         [ -d /run/systemd/system ] \
-            || die 1 "This system does not run systemd. Take the program from https://iogrid.org/install, pair it with 'iogridd pair <code>' and let your own service manager start 'iogridd run'."
+            || die 1 "This system does not run systemd. Take the program from https://iogrid.org/install, pair it with 'iogridd pair', which asks for the code, and let your own service manager start 'iogridd run'."
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/bin}/iogridd
         if [ "$WANT_VPN" = 1 ] || [ "$PERSON" = root ] || [ -d /var/lib/iogrid ] \
             || [ -d /var/lib/iogridd ] || { [ -f "$SYSTEM_UNIT" ] && ! is_dead_unit; }; then
             SYSTEM=1
             OWNER=root
-            [ "$(id -u)" = 0 ] || die 1 "This machine has or gets a system service: run this with sudo."
         fi
     else
         [ "$PERSON" != root ] || die 1 "Run this as yourself, not as root: the program runs in your account."
@@ -121,11 +127,26 @@ look_around() {
     LOG=$PERSON_HOME/Library/Logs/iogrid/iogridd.log
     DOMAIN=gui/$(id -u "$PERSON")
 
-    # Writing the program needs root, unless its folder is the person's own.
+    # A system service needs root, and so does the program, unless its folder is the
+    # person's own.
     SUDO=sudo
-    if [ "$(id -u)" = 0 ] || is_writable "$(dirname "$PROGRAM")"; then
+    if [ "$(id -u)" = 0 ] || { [ "$SYSTEM" = 0 ] && is_writable "$(dirname "$PROGRAM")"; }; then
         SUDO=
     fi
+}
+
+# "sudo true" and not "sudo -v": -v asks for a password where the rules need none
+# for any command, and there it often is that nobody has one.
+get_sudo() {
+    SUDO=sudo
+    if [ "$OS" = darwin ]; then
+        instead="The account must be an administrator of this Mac."
+    else
+        instead="Without sudo: become root with 'su -' and run the same command there."
+    fi
+    command -v sudo >/dev/null || die 1 "This needs root, and there is no sudo here. Nothing was changed. $instead"
+    say "Your password may be needed: $1"
+    sudo true || die 1 "Nothing was changed. Over ssh, sudo needs a terminal: ssh -t. $instead"
 }
 
 home_of() {
@@ -170,7 +191,13 @@ as_user() {
 
 as_owner() { as_user "$OWNER" "$@"; }
 
-# ask <as_root or as_owner> <line of shell> <its arguments>: $said becomes what the
+# Whoever may see the state folder: root for a system service, otherwise the one who
+# runs this, which is its owner or root.
+at_state() {
+    if [ "$SYSTEM" = 1 ]; then as_root "$@"; else "$@"; fi
+}
+
+# ask <as_root, as_owner or at_state> <line of shell> <its arguments>: $said becomes what the
 # line prints. A sudo that refuses prints nothing either, and that must never read
 # as "not there" or "empty". So every answer ends with a mark, and without it this
 # stops. Not inside $( ), where it could not stop anything.
@@ -186,7 +213,7 @@ printf ." - "$@") || true
     esac
 }
 
-# see <as_root or as_owner> <-d, -e or -s> <path>
+# see <as_root, as_owner or at_state> <-d, -e or -s> <path>
 see() {
     # shellcheck disable=SC2016 # expanded by the shell that answers
     ask "$1" 'test "$1" "$2" && echo yes' "$2" "$3"
@@ -208,13 +235,17 @@ iogridd_with() {
     as_owner env "IOGRID_STATE_DIR=$STATE" "$file" "$@"
 }
 
-# systemctl for the service of this installation.
+# systemctl for the service of this installation. Everybody may ask, so a sudo that
+# refuses is never taken for "not enabled".
 ctl() {
-    if [ "$SYSTEM" = 1 ]; then
-        systemctl "$@"
-    else
+    if [ "$SYSTEM" = 0 ]; then
         user_ctl "$@"
+        return
     fi
+    case "$1" in
+        is-active | is-enabled | show) systemctl "$@" ;;
+        *) as_root systemctl "$@" ;;
+    esac
 }
 
 # systemctl --user of the person, also from a sudo shell without their session.
@@ -246,6 +277,10 @@ check_options() {
         0 | 1) ;;
         *) die 1 "IOGRID_VPN is 0 or 1, not '$WANT_VPN'." ;;
     esac
+    case "${IOGRID_CHANGE_ACCOUNT:-0}" in
+        0 | 1) ;;
+        *) die 1 "IOGRID_CHANGE_ACCOUNT is 0 or 1, not '$IOGRID_CHANGE_ACCOUNT'." ;;
+    esac
     for path in "${IOGRID_STATE_DIR:-/}" "${IOGRID_BIN_DIR:-/}" "${PROGRAM_FILE:-/}"; do
         case "$path" in
             /*) ;;
@@ -254,10 +289,11 @@ check_options() {
     done
 }
 
-# Everything that can be refused is refused here, before the code is used.
+# Everything about this machine that can be refused is refused here.
 check_machine() {
     PAIRED=0
     ADOPT=
+    if [ "$SYSTEM" = 1 ] && [ -n "$SUDO" ]; then get_sudo "this machine has or gets a system service."; fi
     if has_identity "$STATE"; then
         PAIRED=1
     elif [ "$SYSTEM" = 1 ]; then
@@ -273,15 +309,12 @@ check_machine() {
     [ -n "$(processes)" ] || need_identity
 
     command -v curl >/dev/null || die 1 "curl is missing. Install it and run this again."
-    if [ -n "$SUDO" ]; then
-        command -v sudo >/dev/null || die 1 "Writing $PROGRAM needs root. Run this as root."
-        say "Your password may be needed to write $PROGRAM"
-        sudo -v || die 1 "Nothing was installed. Over ssh, sudo needs a terminal: ssh -t"
-    fi
+    if [ "$SYSTEM" = 0 ] && [ -n "$SUDO" ]; then get_sudo "the program goes into $(dirname "$PROGRAM")."; fi
 
     check_service
     look_at_running
     need_identity
+    ask_about_ios
     # Only a VPN exit has this key. One that was started by hand has no service.
     if [ -z "$named" ] && [ "$VPN" = 0 ] && see as_root -e "${ADOPT:-$STATE}/wg.key"; then
         ask_about_vpn "The provider in ${ADOPT:-$STATE}"
@@ -298,15 +331,15 @@ need_identity() {
     die 1 "Sign in at $ONBOARD_URL and run the command it shows."
 }
 
-# The state folder needs no sudo: whoever runs this is its owner, or root. One that
-# is not seen may still lie where this account may not look. Only root knows.
+# What this account does not see may still lie where it may not look. Only root knows.
 is_empty() {
-    if [ ! -d "$1" ]; then
-        ! see as_root -e "$1" || die 1 "$1 cannot be read. Nothing was changed."
-        return 0
-    fi
-    files=$(ls -A "$1") || die 1 "$1 cannot be read. Nothing was changed."
-    [ -z "$files" ]
+    # shellcheck disable=SC2016 # expanded by the shell that answers
+    ask at_state 'if test -d "$1"; then ls -A "$1" 2>/dev/null || echo /unreadable; else echo /none; fi' "$1"
+    case "$said" in
+        /none) ! see as_root -e "$1" || die 1 "$1 cannot be read. Nothing was changed." ;;
+        */unreadable) die 1 "$1 cannot be read. Nothing was changed." ;;
+        ?*) return 1 ;;
+    esac
 }
 
 same_file() {
@@ -336,7 +369,7 @@ check_service() {
             command -v "$tool" >/dev/null \
                 || die 1 "A VPN exit needs the command '$tool' (package iproute2 or iptables). Install it and run this again."
         done
-        [ -e /dev/net/tun ] || modprobe tun 2>/dev/null || true
+        [ -e /dev/net/tun ] || as_root modprobe tun 2>/dev/null || true
         [ -e /dev/net/tun ] || die 1 "A VPN exit needs /dev/net/tun, and this machine does not have it."
     fi
 }
@@ -344,6 +377,20 @@ check_service() {
 ask_about_vpn() {
     [ -z "$WANT_VPN" ] || return 0
     die 1 "$1 is a VPN exit, and this command would make an ordinary provider of it. Say what you want: IOGRID_VPN=1 keeps it a VPN exit (on Linux, as a system service), IOGRID_VPN=0 ends that."
+}
+
+# Older programs built the apps of others straight on this Mac when it had Xcode and
+# no Tart, and told nobody. This one does that only if its owner says so.
+ask_about_ios() {
+    if [ "$OS" != darwin ] || [ "$PAIRED" = 0 ] || [ -n "${IOGRID_IOS_RUNNER:-}" ]; then return 0; fi
+    read_config "${ADOPT:-$STATE}"
+    ! printf '%s\n' "$said" | grep -q '^ios_runner = ' || return 0
+    case "$(as_user "$PERSON" xcode-select -p 2>/dev/null)" in
+        "" | */CommandLineTools) return 0 ;; # no Xcode, so it never built anything
+    esac
+    # Where the program looks: the PATH of its LaunchAgent, see launch_agent.
+    ! env "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH" sh -c 'command -v tart' >/dev/null || return 0
+    die 1 "Until now this Mac could build iOS apps for others straight on its own system, without isolation, because it has Xcode and no Tart. The new program does that only if you say so. IOGRID_IOS_RUNNER=native keeps it. IOGRID_IOS_RUNNER=auto ends it; with Tart installed, each build then runs in a virtual machine. Put one of the two in front of 'sh' and run the command again. Nothing was changed."
 }
 
 # The network interface and the public address of a VPN exit.
@@ -426,7 +473,7 @@ remember() {
     uid=$(ps -o uid= -p "$1" | tr -d ' ')
     [ -n "$uid" ] || return 1
     if [ -z "$SUDO" ] && [ "$(id -u)" != 0 ] && [ "$(id -u)" != "$uid" ]; then
-        die 1 "Another account runs an iogridd (process $1). Stop it with 'sudo kill $1', then run this again."
+        get_sudo "another account runs an iogridd (process $1)."
     fi
     id -nu "$uid" >"$note.user"
     if [ "$OS" = linux ]; then
@@ -572,75 +619,110 @@ fetch() {
 # ---------------------------------------------------------------------------
 
 # The files that pairing and the options change. SAVED=0: nothing was changed. No
-# $WORK/state: there was nothing in the state folder. Like is_empty without sudo: what
-# is not seen here is deleted on the way back.
+# $WORK/saved: there was nothing in the state folder.
 STATE_FILES="config.toml cert.pem key.pem"
 
 save_state() {
-    WAS_PAIRED=$PAIRED
     if ! is_empty "$STATE"; then
-        mkdir "$WORK/state"
+        at_state mkdir -m 700 "$WORK/state"
         [ "$SYSTEM" = 0 ] || stat -c %u:%g "$STATE" >"$WORK/owner"
+        : >"$WORK/names"
         for file in $STATE_FILES; do
-            [ -e "$STATE/$file" ] || continue
-            cp -p "$STATE/$file" "$WORK/state/" \
+            see at_state -e "$STATE/$file" || continue
+            at_state cp -p "$STATE/$file" "$WORK/state/" \
                 || die 1 "$STATE/$file cannot be read. It must belong to $OWNER. Nothing was changed."
+            echo "$file" >>"$WORK/names"
         done
+        mv "$WORK/names" "$WORK/saved"
     elif [ "$PAIRED" = 1 ] && [ -z "$ADOPT" ]; then
         die 1 "The identity in $STATE cannot be read. Nothing was changed."
     fi
     SAVED=1
 }
 
+# sh -c "$RESTORE" - <saved file> <file>: a new file beside it and a rename, so that
+# the identity is whole at every moment. A file that did not change is not touched.
+# shellcheck disable=SC2016 # expanded by the shell that runs it
+RESTORE='cmp -s "$1" "$2" && exit 0
+cp -p "$1" "$2.back" && mv -f "$2.back" "$2" && exit 0
+rm -f "$2.back"
+exit 1'
+
 state_back() {
     [ "$SAVED" = 1 ] || return 0
-    if [ "$WAS_PAIRED" = 0 ] && [ -s "$STATE/key.pem" ] && [ -s "$STATE/cert.pem" ]; then
-        warn "The code was accepted, and this machine is paired now. When the reason is gone, run the same command again without the code."
-    elif [ ! -d "$WORK/state" ]; then
-        # All of it is from this run. What pair() copied may still belong to root.
-        rm -rf "$STATE" 2>/dev/null || as_root rm -rf "$STATE"
-    else
-        for file in $STATE_FILES; do
-            if [ -f "$WORK/state/$file" ]; then
-                cp -p "$WORK/state/$file" "$STATE/$file"
-            else
-                rm -f "$STATE/$file"
-            fi
-        done
-        [ "$SYSTEM" = 0 ] || chown -R "$(cat "$WORK/owner")" "$STATE"
+    if [ ! -f "$WORK/saved" ]; then
+        # All of it is from this run. What take_identity copied may belong to root.
+        at_state rm -rf "$STATE" 2>/dev/null || as_root rm -rf "$STATE" \
+            || warn "Please delete $STATE, it is from this try."
+        return 0
     fi
+    for file in $STATE_FILES; do
+        if grep -qx "$file" "$WORK/saved"; then
+            at_state sh -c "$RESTORE" - "$WORK/state/$file" "$STATE/$file" || LOST=1
+        else
+            at_state rm -f "$STATE/$file"
+        fi
+    done
+    [ "$SYSTEM" = 0 ] || as_root chown -R "$(cat "$WORK/owner")" "$STATE" || LOST=1
 }
 
-pair() {
+# Everything below goes into the state folder of the service.
+take_identity() {
     save_state
-    if [ -n "$ADOPT" ]; then
-        say "Using the identity in $ADOPT. That folder stays, and is not used any more."
-        as_root mkdir -p "$STATE"
-        as_root chmod 700 "$STATE"
-        # macOS says that it cannot copy the socket of a running program.
-        as_root cp -R "$ADOPT/." "$STATE/" || true
-        for file in key.pem cert.pem wg.key; do
-            ! see as_root -e "$ADOPT/$file" || same_file "$ADOPT/$file" "$STATE/$file" \
-                || die 1 "$ADOPT could not be copied."
-        done
-        as_root chown -R "$OWNER:$(id -gn "$OWNER")" "$STATE"
+    [ -n "$ADOPT" ] || return 0
+    say "Using the identity in $ADOPT. That folder stays until 'iogridd uninstall', and is not used any more."
+    as_root mkdir -p "$STATE"
+    as_root chmod 700 "$STATE"
+    # macOS says that it cannot copy the socket of a running program.
+    as_root cp -R "$ADOPT/." "$STATE/" || true
+    for file in key.pem cert.pem wg.key; do
+        ! see as_root -e "$ADOPT/$file" || same_file "$ADOPT/$file" "$STATE/$file" \
+            || die 1 "$ADOPT could not be copied."
+    done
+    printf '%s\n' "$ADOPT" | as_root tee "$STATE/adopted-from" >/dev/null
+    as_root chown -R "$OWNER:$(id -gn "$OWNER")" "$STATE"
+}
+
+# use_code <program file> <options>: "iogridd pair" with the code on its standard
+# input, because everybody on this machine can read a command line, and sudo writes it
+# into its log. $answer becomes what it says.
+use_code() {
+    file=$1
+    shift
+    [ "${IOGRID_CHANGE_ACCOUNT:-}" != 1 ] || set -- "$@" --change-account
+    [ -z "$COORDINATOR_URL" ] || set -- "$@" --coordinator-url "$COORDINATOR_URL"
+    answer=$(printf '%s\n' "$CODE" | iogridd_with "$file" pair "$@" 2>&1)
+}
+
+# Ask the server if it would take the code. This uses nothing up.
+check_code() {
+    REFUSED=
+    [ -n "$CODE" ] || return 0
+    rc=0
+    use_code "$NEW" --check || rc=$?
+    [ "$rc" != 0 ] || return 0
+    if [ "$rc" = 5 ]; then
+        warn "This machine is in one iogrid account, and the command comes from another one: from the account of the person who signed in at $ONBOARD_URL and copied it."
+        die 4 "Nothing was changed. If you did not copy it yourself, do not go on. If you want to move the machine to that account, put IOGRID_CHANGE_ACCOUNT=1 in front of 'sh' and run the command again."
     fi
-    if [ -n "$CODE" ]; then
-        set -- pair "$CODE"
-        if [ -n "$COORDINATOR_URL" ]; then
-            set -- "$@" --coordinator-url "$COORDINATOR_URL"
-        fi
-        if answer=$(iogridd_with "$NEW" "$@" 2>&1); then
-            PAIRED=1
-            say "$answer"
-        elif [ "$PAIRED" = 1 ]; then
-            warn "$answer"
-            warn "The code was refused, but this machine is paired already: going on with the update."
-        else
-            warn "$answer"
-            die 4 "Pairing failed. Nothing was changed. A code works once and only for some minutes: get a new command at $ONBOARD_URL"
-        fi
+    [ "$PAIRED" = 1 ] || die 4 "Nothing was installed. $answer"
+    warn "This machine is paired already: going on with the update, without the code. $answer"
+    REFUSED=$answer
+    CODE=
+}
+
+# The last step, when the new program runs. So a program that does not come up leaves no
+# entry on the server, neither in this account nor in another one.
+pair() {
+    if ! use_code "$PROGRAM"; then
+        runs="The program is installed and runs, but this machine is not paired yet."
+        [ "$PAIRED" = 0 ] || runs="The program is up to date and runs as the machine that it was."
+        die 4 "$runs $answer"
     fi
+    say "$answer"
+    PAIRED=1
+    if restart && wait_until_up; then return 0; fi
+    die 3 "This machine is paired, but the program does not run again. Please run the same command once more."
 }
 
 # Hand the options of this command to the program, which keeps them.
@@ -911,16 +993,16 @@ start_new() {
     elif [ "$SYSTEM" = 1 ]; then
         if ! id "$SERVICE_USER" >/dev/null 2>&1; then
             MADE_USER=1
-            useradd --system --user-group --no-create-home --home-dir "$STATE" \
+            as_root useradd --system --user-group --no-create-home --home-dir "$STATE" \
                 --shell "$(command -v nologin || echo /bin/false)" "$SERVICE_USER"
         fi
-        mkdir -p "$STATE"
-        chmod 700 "$STATE"
-        chown -R "$SERVICE_USER:$SERVICE_USER" "$STATE"
+        as_root mkdir -p "$STATE"
+        as_root chmod 700 "$STATE"
+        as_root chown -R "$SERVICE_USER:$SERVICE_USER" "$STATE"
         system_unit | write_file "$service"
-        systemctl daemon-reload
-        systemctl enable --quiet "$UNIT"
-        systemctl restart "$UNIT"
+        ctl daemon-reload
+        ctl enable --quiet "$UNIT"
+        ctl restart "$UNIT"
     else
         as_owner mkdir -p "$(dirname "$service")"
         user_unit | write_file "$service"
@@ -938,6 +1020,26 @@ start_new() {
         user_ctl restart "$UNIT"
     fi
 }
+
+# After the pairing, so that the program takes its identity. A Ctrl-C must not come
+# between stop and start.
+restart() {
+    trap '' HUP INT TERM
+    if [ "$OS" = darwin ]; then
+        launch_out "$LABEL"
+        stop_processes && start_launch_agent "$(service_files | head -n 1)"
+    elif [ "$SYSTEM" = 1 ]; then
+        # root wrote the certificate.
+        as_root chown -R "$SERVICE_USER:$SERVICE_USER" "$STATE" && ctl restart "$UNIT"
+    else
+        ctl restart "$UNIT"
+    fi
+    rc=$?
+    on_signals
+    return "$rc"
+}
+
+on_signals() { trap 'trap "" HUP INT TERM; exit 130' HUP INT TERM; }
 
 # start_launch_agent <plist>
 start_launch_agent() {
@@ -998,7 +1100,7 @@ wait_until_up() {
     if [ "$OS" = darwin ]; then
         tail -n 20 "$LOG" >&2 || true
     elif [ "$SYSTEM" = 1 ]; then
-        journalctl -u "$UNIT" -n 20 --no-pager >&2 || true
+        as_root journalctl -u "$UNIT" -n 20 --no-pager >&2 || true
     else
         as_owner journalctl --user -u "$UNIT" -n 20 --no-pager >&2 || true
     fi
@@ -1008,6 +1110,8 @@ wait_until_up() {
 # ---------------------------------------------------------------------------
 # Going back
 # ---------------------------------------------------------------------------
+
+by_yourself() { warn "A step of going back failed. Please do it yourself: $1"; }
 
 put_back() {
     warn "Going back to how it was."
@@ -1026,15 +1130,14 @@ put_back() {
         fi
     fi
     state_back
-    # A machine that this run paired keeps its state folder, and so its owner.
-    if [ "$MADE_USER" = 1 ] && [ "$WAS_PAIRED" = 1 ]; then userdel "$SERVICE_USER" 2>/dev/null; fi
+    [ "$MADE_USER" = 0 ] || as_root userdel "$SERVICE_USER" 2>/dev/null
     n=0
     service_files | while read -r file; do
         n=$((n + 1))
         if [ -f "$WORK/service.$n" ]; then
-            write_file "$file" <"$WORK/service.$n"
+            write_file "$file" <"$WORK/service.$n" || by_yourself "run this installer again, $file is not the old one"
         else
-            remove_file "$file" </dev/null
+            remove_file "$file" </dev/null || by_yourself "delete $file"
         fi
     done
 
@@ -1042,7 +1145,10 @@ put_back() {
         while read -r file; do (start_launch_agent "$file" </dev/null); done <"$WORK/running"
     else
         ctl daemon-reload
-        while read -r manager verb; do "$manager" "$verb" "$UNIT" </dev/null 2>/dev/null; done <"$WORK/running"
+        while read -r manager verb; do
+            case "$manager$SYSTEM" in ctl1) by_hand="sudo systemctl" ;; *) by_hand="systemctl --user" ;; esac
+            "$manager" "$verb" "$UNIT" </dev/null 2>/dev/null || by_yourself "$by_hand $verb $UNIT"
+        done <"$WORK/running"
     fi
     while read -r pid; do
         [ -n "$(processes)" ] || start_again "$pid"
@@ -1091,7 +1197,13 @@ finish() {
         state_back
     fi
     [ "$FETCHED" = 0 ] || [ ! -f "$NEW" ] || as_root rm -f "$NEW"
-    rm -rf "$WORK"
+    if [ "$LOST" = 1 ]; then
+        warn "Identity and settings could not be put back. They are in $WORK/state. Copy them: sudo cp -p '$WORK/state/'* '$STATE/'"
+        exit "$code"
+    fi
+    # For a system service this is root's.
+    [ ! -d "$WORK/state" ] || at_state rm -rf "$WORK/state"
+    rm -rf "$WORK" || warn "Please delete $WORK, it holds a copy of the identity: sudo rm -r '$WORK'"
     exit "$code"
 }
 
@@ -1127,6 +1239,8 @@ main() {
 
     cd /
     umask 022
+    # Debian has ip, iptables and nologin there, and not on the PATH of a person.
+    PATH=$PATH:/usr/sbin:/sbin
     check_options
     look_around
 
@@ -1135,20 +1249,22 @@ main() {
     CHANGED=0    # the old program may be stopped
     SWAPPED=0    # $PROGRAM may be the new one
     MADE_USER=0  # the account of the service is new
+    LOST=0       # the state folder could not be put back
     DONE=0
     RAN=0        # a program ran before
     LAUNCHD=1
     WORK=$(mktemp -d)
     trap 'finish $?' EXIT
-    trap 'trap "" HUP INT TERM; exit 130' HUP INT TERM
+    on_signals
     trap : PIPE
 
     check_machine
     fetch
-    pair
+    take_identity
+    check_code
     configure
     # The password may be asked again now, but not while nothing runs.
-    [ -z "$SUDO" ] || sudo -v
+    [ -z "$SUDO" ] || sudo true
 
     note_old
     CHANGED=1
@@ -1162,6 +1278,7 @@ main() {
     DONE=1
     CHANGED=0
     if [ "$OS" = darwin ] && [ -z "${IOGRID_BIN_DIR:-}" ]; then link_program; fi
+    [ -z "$CODE" ] || pair
 
     say "$STATUS"
     if [ "$PAIRED" = 0 ]; then
@@ -1169,6 +1286,7 @@ main() {
         return 0
     fi
     say "Done. It starts by itself from now on. To update it, run the same command without the code."
+    [ -z "$REFUSED" ] || warn "The code was not used. $REFUSED"
     if [ "$VPN" = 1 ]; then
         say "VPN exit: the internet must reach UDP port 51820 of this machine. Open it in the firewall"
         say "of the machine and of the hoster, and forward it if there is a router."

@@ -214,6 +214,9 @@ jobs:
         env:
           GOWORK: "off"
         run: go build -o ${{ runner.os == 'Windows' && '../../../providers-svc.exe' || '../../../providers-svc' }} ./cmd/providers-svc
+      - name: As on a person's machine, the folder of the program belongs to root
+        if: runner.os == 'Linux'
+        run: sudo chown root:root /usr/local/bin && sudo chmod 755 /usr/local/bin
       - name: Install, restart, update, go back, uninstall
         if: runner.os != 'Windows'
         run: |

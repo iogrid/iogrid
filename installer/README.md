@@ -6,7 +6,7 @@ token that works once and belongs to that person.
 
 ```bash
 curl -fsSL https://iogrid.org/install/mac   | IOGRID_PAIR_CODE=<token> sh         # macOS
-curl -fsSL https://iogrid.org/install/linux | sudo IOGRID_PAIR_CODE=<token> sh    # Linux
+curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<token> sh         # Linux
 ```
 
 ```powershell
@@ -15,24 +15,43 @@ $env:IOGRID_PAIR_CODE='<token>'; iwr -useb https://iogrid.org/install/win | iex 
 
 The same command without the token updates a paired machine.
 
+Everybody runs it as themselves. The script calls `sudo` for the steps that need root
+(Windows asks for permission), and the token gets on no command line and not into the
+environment of root: other people on the machine can read the first, and `sudo` writes
+it into its log. A Linux server without `sudo` runs the same command as root.
+
 ## What an installer does
 
 1. It looks at the machine and at every `iogridd` that runs on it, before the token
    is used. It stops here, changes nothing and says what to do when there is neither a
    token nor an identity, when a running program has another identity than the state
    folder, when a VPN exit was started by hand and the command does not say whether it
-   stays one, and when another program holds the port.
+   stays one, when a paired Mac built iOS apps without isolation until now and the
+   command does not say whether it goes on with that, and when another program holds the
+   port.
 2. It downloads the program and its `.sha256`. A wrong or missing checksum stops it.
-3. `iogridd pair <token>`: the program makes its key, and only a certificate
-   request leaves the machine. The identity goes into the state folder.
+3. It asks the server whether it would take the token (`iogridd pair --check`). This
+   uses nothing up. If not, the person reads the reason of the server.
 4. It stops the old service, the services of older installers and programs that were
    started by hand; then it puts the new program in place and starts the service.
-5. It waits until `iogridd status` says that the program is up and paired, and the
-   service keeps the same process.
+5. It waits until `iogridd status` says that the program is up, and the service keeps
+   the same process.
+6. Only now it uses the token (`iogridd pair`): the program makes its key, only a
+   certificate request leaves the machine, and the identity goes into the state folder.
+   Then the service starts again with it.
 
-If a step fails or somebody presses Ctrl-C, the old program, its service, its settings
-and what was started by hand come back. A token that was accepted cannot be used
-again: then the machine stays paired, and the same command without the token goes on.
+If a step before the last one fails or somebody presses Ctrl-C, the old program, its
+service, its settings and what was started by hand come back, and the token is unused:
+no machine that never reports stays on the server. If only the last step fails, the new
+program stays and the output says how to go on.
+
+Pairing can be repeated. The key is on the disk before the server sees it, and the
+server gives the same machine to the same token and key. So after a lost answer the same
+command goes on, and no second machine appears.
+
+A machine that is paired changes its account only with `IOGRID_CHANGE_ACCOUNT=1`. Without
+it a token of another account is refused before anything changes. The server says only
+that it is another account, not whose: a token does not entitle anybody to learn that.
 
 An existing state folder is used as it is; the identity of a program that was started by
 hand with another state folder is taken over. The options (`IOGRID_KEEP_AWAKE`,
@@ -54,7 +73,9 @@ Good to know:
   launchd until the person logs in.
 - **Building iOS apps for others:** `auto` and `tart` use Tart virtual machines;
   `native` builds straight on the Mac, without isolation, and is never chosen by
-  itself ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)).
+  itself ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)). Older programs built
+  natively without a word when a Mac had Xcode and no Tart. The update stops on such a
+  Mac and asks its owner.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Docker** is not installed: container work is switched off in the program.
@@ -63,7 +84,9 @@ Good to know:
 - **Windows on ARM** runs the amd64 program.
 
 `iogridd uninstall` stops the program and removes the service, the identity and the
-settings.
+settings. It finds the state folder in the service that is installed; with a system
+service (VPN exit) it is `sudo iogridd uninstall`. A folder that the installer took the
+identity from goes too.
 
 ## Files
 
@@ -106,6 +129,7 @@ about an unknown publisher; the command from the website does not run into that.
 with the program built in the same run, a local download server and the real
 providers-svc. It checks the first installation, a restart, an update, a wrong
 checksum, a program that does not come up, a `sudo` that refuses, Ctrl-C at the moments
-that matter, programs started by hand, the service of an older installer, a VPN exit
-and the removal. The scripts install and remove the
-program for real: run them only on a machine that can be thrown away.
+that matter, programs started by hand, the service of an older installer, a VPN exit,
+a token of another account, a suspended machine, that the token is on no command line,
+and the removal. The scripts install and remove the program for real: run them only on
+a machine that can be thrown away.

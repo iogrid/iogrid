@@ -14,8 +14,8 @@ providers_svc=$(realpath "$2")
 here=$(cd "$(dirname "$0")" && pwd)
 
 case "$(uname -s)" in
-    Darwin) os=darwin program=${IOGRID_BIN_DIR:-/usr/local/iogrid}/iogridd sudo=() ;;
-    Linux) os=linux program=${IOGRID_BIN_DIR:-/usr/local/bin}/iogridd sudo=(sudo) ;;
+    Darwin) os=darwin program=${IOGRID_BIN_DIR:-/usr/local/iogrid}/iogridd ;;
+    Linux) os=linux program=${IOGRID_BIN_DIR:-/usr/local/bin}/iogridd ;;
 esac
 case "$(uname -m)" in
     arm64 | aarch64) arch=arm64 ;;
@@ -32,6 +32,7 @@ coordinator=http://127.0.0.1:18080
 downloads=http://127.0.0.1:18090
 service_token=only-for-this-test
 owner=00000000-0000-0000-0000-0000000e2e00
+other_owner=00000000-0000-0000-0000-0000000e2e01
 
 work=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null || true; sudo rm -rf "$work"' EXIT
@@ -55,7 +56,7 @@ offer() { # <program file>: what the download server has from now on
     cp "$1" "$work/www/latest/$file"
     (cd "$work/www/latest" && { sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } >"$file.sha256")
 }
-# It pairs, but it does not come up.
+# The server takes its code, but it does not come up.
 cat >"$work/broken" <<EOF
 #!/bin/sh
 case "\$1" in
@@ -74,18 +75,40 @@ rpc() { # <method> <json>
     curl -fsS -H "Authorization: Bearer $service_token" -H 'Content-Type: application/json' \
         --data "$2" "$coordinator/iogrid.providers.v1.ProviderRegistrationService/$1"
 }
-code() { rpc IssuePairingToken "{\"owner_user_id\":{\"value\":\"$owner\"}}" | jq -er .pairingToken; }
+code() { # [account]
+    rpc IssuePairingToken "{\"owner_user_id\":{\"value\":\"${1:-$owner}\"}}" | jq -er .pairingToken
+}
+machines_of() { # <account>: the ids of its machines
+    rpc ListProviders "{\"owner_user_id\":{\"value\":\"$1\"}}" | jq -r '.providers[]?.id.value'
+}
+# Every command line and every variable that sudo and the program get, for whoever looks
+# for the code there.
+mkdir "$work/seen"
+cat >"$work/seen/sudo" <<EOF
+#!/usr/bin/env bash
+{ printf 'sudo %s\n' "\$*"; env; } >>"$work/seen/log"
+exec "$(command -v sudo)" "\$@"
+EOF
+cat >"$work/seen/program" <<EOF
+#!/usr/bin/env bash
+{ printf 'iogridd %s\n' "\$*"; env; } >>"$work/seen/log"
+exec "$iogridd" "\$@"
+EOF
+: >"$work/seen/log"
+chmod 755 "$work/seen/sudo" "$work/seen/program"
+chmod 666 "$work/seen/log"
 
 # ------------------------------------------------------------------ helpers
-install_with() { # NAME=value ...: runs the installer; $rc and $work/out say how it went
+install_with() { # [sudo] NAME=value ...: runs the installer; $rc and $work/out say how it went
+    root=()
+    if [ "${1:-}" = sudo ]; then root=(sudo) && shift; fi
     rc=0
     curl -fsSL "$downloads/install" \
-        | ${sudo[@]+"${sudo[@]}"} env "IOGRID_RELEASE_URL=$downloads" "IOGRID_COORDINATOR_URL=$coordinator" "$@" sh \
+        | ${root[@]+"${root[@]}"} env "IOGRID_RELEASE_URL=$downloads" "IOGRID_COORDINATOR_URL=$coordinator" "$@" sh \
             >"$work/out" 2>&1 || rc=$?
     sed 's/^/  | /' "$work/out"
 }
-# As on every Mac: without "sudo" in front, so that the installer calls it itself. In
-# a process group of its own, as in a terminal: $group. $work/out has the output.
+# In a process group of its own, as in a terminal: $group. $work/out has the output.
 start_install() { # NAME=value ...
     set -m
     curl -fsSL "$downloads/install" | env "IOGRID_RELEASE_URL=$downloads" "$@" sh >"$work/out" 2>&1 &
@@ -144,38 +167,59 @@ same "$rc" 1 "exit code"
 grep -q iogrid.org/onboard "$work/out" || fail "it does not say where to get the command"
 if [ -e "$program" ] || [ -e "$state" ]; then fail "something was installed"; fi
 
-step "Wrong code: nothing is installed"
+step "No sudo on this machine: nothing is installed, and it says what to do"
+mkdir "$work/no-sudo"
+tr : '\n' <<<"$PATH" | while read -r folder; do ln -s "$folder"/* "$work/no-sudo/" 2>/dev/null || true; done
+rm -f "$work/no-sudo/sudo"
+install_with "PATH=$work/no-sudo" IOGRID_BIN_DIR=/usr/sbin "IOGRID_PAIR_CODE=$(code)"
+same "$rc" 1 "exit code"
+grep -q "there is no sudo here" "$work/out" || fail "it does not say why"
+if [ -e "$program" ] || [ -e "$state" ]; then fail "something was installed"; fi
+
+step "Wrong code: nothing is installed, and it says what the server says"
 install_with IOGRID_PAIR_CODE=0123456789abcdef
 same "$rc" 4 "exit code"
 if [ -e "$program" ] || [ -e "$state" ]; then fail "something was installed"; fi
+grep -q "this code is wrong, was used by another machine or has expired" "$work/out" || fail "it does not say why"
 
-step "The first installation fails after the pairing: only the identity stays"
+step "The first installation fails: nothing stays, and the code is still good"
 offer "$work/broken"
-install_with "IOGRID_PAIR_CODE=$(code)"
+token=$(code)
+install_with "IOGRID_PAIR_CODE=$token"
 same "$rc" 3 "exit code"
-if [ -e "$program" ] || [ -n "$(processes)" ]; then fail "something was installed"; fi
-[ -s "$state/key.pem" ] || fail "the code is used up, and the identity is gone"
-grep -q "again without the code" "$work/out" || fail "it does not say how to go on"
+if [ -e "$program" ] || [ -e "$state" ] || [ -n "$(processes)" ]; then fail "something was installed"; fi
+same "$(machines_of "$owner")" "" "machines on the server"
 offer "$iogridd"
-install_with
+install_with "IOGRID_PAIR_CODE=$token"
 same "$rc" 0 "exit code of the second try"
 is_up || fail "status: $(cat "$work/status")"
+
+step "A machine that iogrid has suspended: it says so, and does not ask for a new code"
+rpc DeactivateProvider "{\"provider_id\":{\"value\":\"$(provider_id)\"},\"reason\":\"test\"}" >/dev/null
+install_with "IOGRID_PAIR_CODE=$(code)"
+grep -q "suspended or deactivated by iogrid" "$work/out" || fail "it does not say why"
+if grep -q "new command" "$work/out"; then fail "it sends the person for a new command"; fi
+
+step "Uninstall for the person who installed it"
 "$program" uninstall
 nothing_runs
 [ ! -e "$state" ] || fail "$state is still there"
+if "$program" uninstall >"$work/out" 2>&1; then fail "it says that it removed something"; fi
 sudo rm "$program"
 
-step "First installation"
+step "First installation: the code is on no command line and not in root's environment"
+offer "$work/seen/program"
 token=$(code)
-install_with "IOGRID_PAIR_CODE=$token" IOGRID_KEEP_AWAKE=1 IOGRID_IOS_RUNNER=tart
+install_with "PATH=$work/seen:$PATH" "IOGRID_PAIR_CODE=$token" IOGRID_KEEP_AWAKE=1 IOGRID_IOS_RUNNER=tart
 same "$rc" 0 "exit code"
 is_up || fail "status: $(cat "$work/status")"
 only_the_service "after the installation"
 id=$(provider_id)
 key=$(hash_of "$state/key.pem")
 [ -n "$id" ] || fail "no provider id in config.toml"
-rpc ListProviders "{\"owner_user_id\":{\"value\":\"$owner\"}}" >"$work/list"
-jq -e --arg id "$id" 'any(.providers[]?; .id.value == $id)' "$work/list" >/dev/null || fail "the machine is not in the list of its owner"
+machines_of "$owner" | grep -qx "$id" || fail "the machine is not in the list of its owner"
+grep -q '^iogridd pair' "$work/seen/log" || fail "nobody wrote down the calls"
+if grep -F "$token" "$work/seen/log"; then fail "the code can be read by others"; fi
 if [ "$os" = darwin ]; then
     pgrep -f "caffeinate -s -w $(service_pid)" >/dev/null || fail "IOGRID_KEEP_AWAKE=1 does not run caffeinate"
 fi
@@ -199,10 +243,63 @@ same "$(hash_of "$state/key.pem")" "$key" "key"
 grep -q '^keep_awake = true' "$state/config.toml" || fail "the update lost keep_awake"
 grep -q '^ios_runner = "tart"' "$state/config.toml" || fail "the update lost ios_runner"
 
-step "Used code on a paired machine: the update goes on"
-install_with "IOGRID_PAIR_CODE=$token"
+step "The same command once more, as root: the same machine"
+install_with sudo "IOGRID_PAIR_CODE=$token"
 same "$rc" 0 "exit code"
 same "$(provider_id)" "$id" "provider id"
+same "$(machines_of "$owner" | grep -cx "$id")" 1 "entries of this machine"
+
+step "A bad code on a paired machine: the update goes on, and says so"
+install_with IOGRID_PAIR_CODE=0123456789abcdef
+same "$rc" 0 "exit code"
+grep -q "The code was not used" "$work/out" || fail "it does not say that the code was not used"
+same "$(provider_id)" "$id" "provider id"
+
+step "A code of another account: nothing changes without an explicit word"
+files() { cat "$state/config.toml" "$state/cert.pem" "$state/key.pem" >"$work/files" && hash_of "$work/files"; }
+before=$(files)
+pid=$(service_pid)
+token=$(code "$other_owner")
+install_with "IOGRID_PAIR_CODE=$token"
+same "$rc" 4 "exit code"
+grep -q "IOGRID_CHANGE_ACCOUNT=1" "$work/out" || fail "it does not say how to change the account"
+same "$(files)" "$before" "identity and settings"
+same "$(service_pid)" "$pid" "process of the service"
+offer "$work/broken"
+install_with "IOGRID_PAIR_CODE=$token" IOGRID_CHANGE_ACCOUNT=1
+same "$rc" 3 "exit code when the new program does not come up"
+same "$(files)" "$before" "identity and settings"
+same "$(machines_of "$other_owner")" "" "machines of the other account"
+wait_up "after going back"
+offer "$work/second"
+install_with "IOGRID_PAIR_CODE=$token" IOGRID_CHANGE_ACCOUNT=1
+same "$rc" 0 "exit code with the word"
+same "$(machines_of "$other_owner")" "$(provider_id)" "machines of the other account"
+same "$(hash_of "$state/key.pem")" "$key" "key"
+is_up || fail "status: $(cat "$work/status")"
+install_with "IOGRID_PAIR_CODE=$(code)" IOGRID_CHANGE_ACCOUNT=1
+same "$rc" 0 "exit code of the way back"
+same "$(provider_id)" "$id" "provider id in the first account"
+
+if [ "$os" = darwin ]; then
+    step "A Mac that built without isolation: it asks, and changes nothing"
+    if PATH=/opt/homebrew/bin:/usr/local/bin:$PATH command -v tart >/dev/null; then
+        fail "this Mac has Tart, so the question cannot be tested"
+    fi
+    sed -i.bak '/^ios_runner = /d' "$state/config.toml"
+    rm "$state/config.toml.bak"
+    pid=$(service_pid)
+    install_with
+    same "$rc" 1 "exit code"
+    grep -q "IOGRID_IOS_RUNNER=native keeps it" "$work/out" || fail "it does not ask"
+    same "$(service_pid)" "$pid" "process of the service"
+    if grep -q '^ios_runner' "$state/config.toml"; then fail "it changed the settings"; fi
+    install_with IOGRID_IOS_RUNNER=native
+    same "$rc" 0 "exit code with an answer"
+    grep -q '^ios_runner = "native"' "$state/config.toml" || fail "it lost the answer"
+    install_with
+    same "$rc" 0 "exit code of the next update"
+fi
 
 step "Wrong checksum: refused, the old program stays"
 pid=$(service_pid)
@@ -217,14 +314,37 @@ same "$(hash_of "$program")" "$(hash_of "$work/second")" "installed program"
 same "$(service_pid)" "$pid" "process of the service"
 is_up || fail "status: $(cat "$work/status")"
 
-step "New program does not come up: the old one is back"
+step "New program does not come up: the old one is back, and nobody touched the key"
+untouched() { python3 -c 'import os, sys; s = os.stat(sys.argv[1]); print(s.st_ino, s.st_ctime_ns)' "$state/key.pem"; }
+before=$(files)
+touched=$(untouched)
 offer "$work/broken"
-install_with
+install_with IOGRID_REGION=elsewhere
 same "$rc" 3 "exit code"
 wait_up "after going back"
+same "$(files)" "$before" "identity and settings"
+same "$(untouched)" "$touched" "the file with the key"
 same "$(hash_of "$program")" "$(hash_of "$work/second")" "installed program"
 same "$(provider_id)" "$id" "provider id"
 only_the_service "after going back"
+
+step "The settings cannot be put back: it keeps the copy and says where it is"
+mkdir "$work/no-rename"
+cat >"$work/no-rename/mv" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *.back*) echo "mv: no space" >&2; exit 1 ;; esac
+exec "$(command -v mv)" "\$@"
+EOF
+chmod 755 "$work/no-rename/mv"
+install_with "PATH=$work/no-rename:$PATH" IOGRID_REGION=elsewhere
+same "$rc" 3 "exit code"
+copy=$(sed -n 's/.*They are in \(.*\)\. Copy them.*/\1/p' "$work/out")
+[ -s "$copy/key.pem" ] || fail "the copy is not in '$copy'"
+grep -q '^region = "elsewhere"' "$state/config.toml" || fail "config.toml is not whole"
+cp -p "$copy"/* "$state/"
+same "$(files)" "$before" "identity and settings from the copy"
+rm -r "$(dirname "$copy")"
+wait_up "after going back"
 
 step "sudo refuses once, at each question about the state folder: nothing is changed"
 mkdir "$work/refuse"
@@ -242,7 +362,6 @@ esac
 exec "$(command -v sudo)" "\$@"
 EOF
 chmod 755 "$work/refuse/sudo"
-files() { cat "$state/config.toml" "$state/cert.pem" "$state/key.pem" >"$work/files" && hash_of "$work/files"; }
 before=$(files)
 pid=$(service_pid)
 for at in $(seq 40); do
@@ -283,8 +402,7 @@ if [ "$os" = linux ]; then systemctl --user is-enabled iogridd >/dev/null || fai
 
 step "Ctrl-C twice, and nobody reads the output any more: the old one is back"
 set -m # a process group of its own, as in a terminal
-curl -fsSL "$downloads/install" \
-    | ${sudo[@]+"${sudo[@]}"} env "IOGRID_RELEASE_URL=$downloads" sh 2>&1 | tee "$work/out" >/dev/null &
+curl -fsSL "$downloads/install" | env "IOGRID_RELEASE_URL=$downloads" sh 2>&1 | tee "$work/out" >/dev/null &
 group=$(jobs -p %%)
 set +m
 for _ in $(seq 60); do
@@ -468,13 +586,17 @@ elif [ "$os" = linux ]; then
     sudo "$program" --state-dir $state status || fail "status"
 fi
 
-step "Uninstall"
-if [ "$os" = linux ]; then
-    sudo "$program" --state-dir "$state" uninstall
+step "Uninstall: it finds the identity by itself"
+if [ "$state" = /var/lib/iogrid ]; then
+    if "$program" uninstall >"$work/out" 2>&1; then fail "it says that it removed a service that belongs to root"; fi
+    grep -q "Run: sudo " "$work/out" || fail "it does not say what to do"
+    systemctl is-active --quiet iogridd || fail "it removed a half"
+    sudo "$program" uninstall
     if systemctl is-active --quiet iogridd; then fail "the service still runs"; fi
+    [ ! -e "$HOME/.iogrid" ] || fail "the copy that the identity came from is still there"
 else
     "$program" uninstall
-    if launchctl print "$domain/$label" >/dev/null 2>&1; then fail "the service is still loaded"; fi
+    if [ "$os" = darwin ] && launchctl print "$domain/$label" >/dev/null 2>&1; then fail "the service is still loaded"; fi
 fi
 for _ in $(seq 20); do
     [ -n "$(processes)" ] || break
