@@ -255,6 +255,8 @@ describe("words", () => {
     const others = ["not_found", "over", "lost", "key_spent"]; // they do not answer a start
     const start = all(/&Refusal\{"([a-z_]+)"/g).filter((c) => ![...maker, ...others].includes(c));
     expect(start.length).toBeGreaterThan(7);
+    // The routes themselves say it, not demos.go.
+    start.push(read("coordinator/services/build-gateway/internal/demos/http.go").match(/StatusRequestTimeout, "([a-z_]+)"/)![1]!);
     expect(Object.keys(REFUSALS).filter((c) => !["link_incomplete", "offline", "failed"].includes(c)).sort()).toEqual(start.sort());
   });
 
