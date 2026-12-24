@@ -220,14 +220,19 @@ mod unix {
     }
 
     /// Give the order, and wait until the program at the other end is Tart.
-    async fn begin(connection: UnixStream, order: &Order) -> Result<Running, String> {
+    pub(super) async fn begin(connection: UnixStream, order: &Order) -> Result<Running, String> {
         let order = serde_json::to_string(order).map_err(|e| e.to_string())? + "\n";
         let ask = async {
             connection.set_nonblocking(true)?;
             let mut connection = BufReader::new(tokio::net::UnixStream::from_std(connection)?);
-            connection.get_mut().write_all(order.as_bytes()).await?;
+            let sent = connection.get_mut().write_all(order.as_bytes()).await;
             let mut line = String::new();
-            (&mut connection).take(LONGEST).read_line(&mut line).await?;
+            let read = (&mut connection).take(LONGEST).read_line(&mut line).await;
+            // A program that has ended before it read the order may have said why.
+            if line.is_empty() {
+                sent?;
+                read?;
+            }
             io::Result::Ok((connection, line))
         };
         let no = |why: &str| format!("the virtual machine did not start: {why}");
@@ -365,6 +370,16 @@ mod tests {
         };
         let order = Order::new(BUILD, &blocked(), None);
         let why = old.start(&order).await.unwrap_err();
+        assert!(why.ends_with("does not answer: no such command"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_program_that_ended_before_the_order_says_why() {
+        let (ours, mut its) = std::os::unix::net::UnixStream::pair().unwrap();
+        std::io::Write::write_all(&mut its, b"no such command\n").unwrap();
+        drop(its);
+        let order = Order::new(BUILD, &blocked(), None);
+        let why = unix::begin(ours, &order).await.unwrap_err();
         assert!(why.ends_with("does not answer: no such command"), "{why}");
     }
 
