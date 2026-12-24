@@ -233,8 +233,13 @@ id=$(provider_id)
 key=$(hash_of "$state/key.pem")
 machines=$(machines_of "$owner")
 if [ "$os" = darwin ]; then
-    # A build needs more space than the machine of this test has.
-    { echo 'ios_min_free_gb = 1' && cat "$state/config.toml"; } >"$work/config"
+    # A build needs more space than the machine of this test has. And the program asks for
+    # builds only at an https address; nobody answers at this one.
+    {
+        echo 'ios_min_free_gb = 1'
+        sed 's|^coordinator_url = .*|coordinator_url = "https://127.0.0.1:9"|' "$state/config.toml"
+    } >"$work/config"
+    grep -q '^coordinator_url = "https:' "$work/config" || fail "no coordinator_url in config.toml"
     cat "$work/config" >"$state/config.toml"
 fi
 offer "$iogridd"
