@@ -13,7 +13,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
-	mathrand "math/rand/v2"
 	"net"
 	"net/url"
 	"os"
@@ -392,27 +391,6 @@ func eventually(t *testing.T, what string, ok func() bool) {
 		}
 	}
 	t.Fatalf("waited 30 s for %s", what)
-}
-
-var handedOut sync.Map
-
-// freeAddr returns an address for a program that may start much later. A port
-// that the kernel chooses could be taken by then: it is from the range that the
-// kernel also uses for outgoing connections. These are below that range.
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	for range 100 {
-		addr := fmt.Sprintf("127.0.0.1:%d", 15000+mathrand.IntN(17000))
-		if _, given := handedOut.LoadOrStore(addr, true); given {
-			continue
-		}
-		if l, err := net.Listen("tcp", addr); err == nil {
-			_ = l.Close()
-			return addr
-		}
-	}
-	t.Fatal("no free port")
-	return ""
 }
 
 // withDatabase sets the database number of a redis:// address.

@@ -42,7 +42,7 @@ export function startServer({ site, args }, env) {
   const s = { out: "", code: /** @type {number | undefined} */ (undefined), stop: () => p.kill("SIGKILL") };
   p.stdout.on("data", (d) => (s.out += d));
   p.stderr.on("data", (d) => (s.out += d));
-  p.on("exit", (code) => (s.code = code ?? -1));
+  p.on("close", (code) => (s.code = code ?? -1)); // after its last words
   return s;
 }
 
@@ -58,6 +58,20 @@ export async function eventually(what, fn, seconds = 60) {
     if (v) return v;
   }
   throw new Error(`waited ${seconds} s for ${what}`);
+}
+
+/**
+ * Waits until the server answers at `url`. Somebody else may listen there, and answer
+ * or say nothing at all: then this server has ended, and what it said is the error.
+ * @param {ReturnType<typeof startServer>} s
+ * @param {string} url
+ */
+export function ready(s, url) {
+  return eventually("the server", async () => {
+    const ok = await fetch(url, { signal: AbortSignal.timeout(5_000) }).then((r) => r.ok, () => false);
+    if (s.code !== undefined) throw new Error(`the server ended with ${s.code}:\n${s.out}`);
+    return ok;
+  });
 }
 
 /**
@@ -96,15 +110,6 @@ export async function startIdentity() {
   await new Promise((r) => server.listen(0, "127.0.0.1", () => r(undefined)));
   const { port } = /** @type {net.AddressInfo} */ (server.address());
   return { url: `http://127.0.0.1:${port}`, asked, close: () => server.close() };
-}
-
-/** @returns {Promise<number>} a port of 127.0.0.1 that nobody listens on */
-export async function freePort() {
-  const s = net.createServer();
-  await new Promise((r) => s.listen(0, "127.0.0.1", () => r(undefined)));
-  const { port } = /** @type {net.AddressInfo} */ (s.address());
-  await new Promise((r) => s.close(r));
-  return port;
 }
 
 /**
