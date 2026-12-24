@@ -45,6 +45,7 @@ one place with a fixed list, [`gate.go`](../../cmd/adhoc/gate.go):
 
 It talks to `api.appstoreconnect.apple.com` only, over HTTPS, and follows no redirect. What it
 sends to read carries a token that can only read, so that Apple, too, would refuse anything else.
+If Apple does not take such a token, it says so and goes on with one without that limit.
 
 ## Profiles
 
@@ -109,7 +110,7 @@ before that one are made already.
 | What it finds | What it does |
 |---|---|
 | no such identifier | makes it, with the capabilities of the plan |
-| the identifier with the same capabilities | uses it |
+| the identifier with the same capabilities | uses it, and says whether it has the name of the plan. If not, it may be somebody else's: look before `--make` |
 | the identifier with other capabilities | says which, and stops. It never changes one |
 | an identifier of your team that differs only in capital letters | says so and stops |
 | another team has the identifier | says so and stops |
@@ -123,8 +124,8 @@ that belongs to the capability (for `APPLE_ID_AUTH`, `APP_GROUPS`, `ASSOCIATED_D
 
 ### When it stops halfway
 
-**Only what Apple's own answer to this run names is ours.** If an answer is lost, or Apple answers
-500, an identifier that is there afterwards may be the one of a colleague who was quicker. Nobody
+**Only what Apple's own answer 201 to this run names is ours.** If an answer is lost, or Apple
+answers 500, an identifier that is there afterwards may be the one of a colleague who was quicker. Nobody
 can tell from the outside. The program does not touch it.
 
 It says by name what it has made, and what it may have made:
@@ -137,7 +138,7 @@ unknown: these may have been made
 
 | Exit code | |
 |---|---|
-| 0 | everything is there and written down |
+| 0 | with `--make`: everything is there and written down. Without: nothing is in the way. What is missing stands in the output |
 | 1 | something is not as it has to be. What was made is named |
 | 2 | the call or the plan is wrong. Apple was not asked |
 | 3 | **nobody can say who has made something at Apple.** Look at it on Apple's website first. The program says where, and what each thing that you may find means |
@@ -146,6 +147,7 @@ unknown: these may have been made
 |---|---|
 | a refusal (400, 403, 409 ...) | stops: nothing was made |
 | too many requests (429): refused, too | waits, looks whether somebody else has made it by now, and if not, sends it again |
+| any other than 201 with the new entry in it, such as 200, 202 or a redirect | stops with 3, also when it names an entry: nobody knows what it means |
 | none, or 500 and above, for an identifier or a capability | waits and looks. If an identifier is there now, it stops with 3. If not, it sends it again: Apple can hold it only once |
 | the same for a profile | looks and stops with 3. It does not send it again, because Apple may take two profiles of one name. The next run uses the one that is there, if it fits |
 
@@ -156,8 +158,9 @@ be deleted**: a profile that is of no use does no harm.
 ### What comes out
 
 In the folder of `--out`, readable for you alone: `<identifier>.mobileprovision` for each
-entry, and `apple-says.txt` if there is more to read, such as Apple's own words. The folder has to
-be new or empty, so that no profile of an earlier run is taken for a new one. **Both kinds of file
+entry, and `apple-says.txt` if there is more to read, such as Apple's own words, or what a run
+that stopped halfway has made (also after Ctrl-C or a closed terminal). The folder has to be new
+or empty, so that no profile of an earlier run is taken for a new one. **Both kinds of file
 can hold the numbers or the names of iPhones. Never publish them**, also not as an artifact of a
 workflow in a public repository.
 
@@ -186,15 +189,17 @@ iogrid build --command '
 ```
 
 `App.entitlements` is always the one of the app. The one of an extension has the name of its
-folder in `PlugIns`.
+folder in `PlugIns`. A part of the project without such a file needs one all the same: leave it
+out of the `cp`, and `PlistBuddy` makes a new file for it.
 
 **The entitlements in a project are not the whole list.** Xcode adds some when it signs, and here
 it does not sign:
 
 | | |
 |---|---|
-| `application-identifier` | the ten signs of the team, a point, and the identifier of the part. Without it no iPhone starts the app, so `package` refuses a file that lacks it, and one with the identifier of another app |
-| `com.apple.developer.team-identifier` | the ten signs of the team. `package` says when it is not there: then whoever signs has to add it |
+| `application-identifier` | the ten signs of the team, a point, and the identifier of the part. Whoever signs needs it, and a build without a signature does not add it. `package` refuses a file that lacks it, and one with the identifier of another app |
+| `com.apple.developer.team-identifier` | the ten signs of the team. `package` says when it is not there: then whoever signs has to add it. Another team than in `application-identifier` is refused |
+| `get-task-allow` | lets a debugger in and is for development. `package` refuses it, unless it is `false` |
 | `keychain-access-groups` | only if the project has some. Write out `$(AppIdentifierPrefix)`. `package` takes the groups of this app (`TEAM123456.org.example.app`, its extensions, and what begins with that and a point) and refuses every other one: such a group opens what another app has stored |
 
 It prints the names of all entitlements of each part. Compare them with what the app needs.
@@ -237,9 +242,10 @@ wrong. "Dry run" is the call without `--make`; what only an order can show is in
 
 | When something is made for the first time | What it means |
 |---|---|
-| `Apple answers 409 ... The identifier is not free` | another team has it. We expect `ENTITY_ERROR.ATTRIBUTE.INVALID (/data/attributes/identifier)`. With another code the reason may be another one: read `apple-says.txt` before you take another identifier |
+| `Apple answers 409 ... The identifier is not free` | another team has it, or somebody of yours has made it a moment ago and Apple's list is late: look on the website first. We expect `ENTITY_ERROR.ATTRIBUTE.INVALID (/data/attributes/identifier)`. With another code the reason may be another one: read `apple-says.txt` before you take another identifier |
 | `Apple answers 409` for a capability | perhaps it is on already. The program asks only for what the list does not show, so the list was late. Look on the website; if it is on, run it again |
-| `Apple took it, but does not show it as it was ordered` | Apple's lists are later than a minute. Nothing is wrong. Run it again in some minutes |
+| `the answer to POST ... is 200, and Apple documents only 201` | Apple does it in another way than it says. Look on the website what is there now. The program has to be changed before the next `--make` |
+| `Apple took it, but does not show it as it was ordered` | Apple's lists are later than a minute. For a profile: run it again in some minutes. For an identifier: look on the website and switch on by hand what is missing, then run it again |
 | `Apple answers 409` for a profile | two profiles cannot have one name, and somebody was quicker. Run it again: it takes a free name |
 | the first new profile is `without the right for` | half a minute was too short, or see the last line of the table above. Look into the profile before you make another one |
 

@@ -238,7 +238,7 @@ func TestIdentifierOfAnotherTeam(t *testing.T) {
 		t.Errorf("exit code %d", r.code)
 	}
 	a.wantMade(t, everything[:4]...)
-	r.has(t, "org.example.app.tunnel: Apple answers 409, ENTITY_ERROR.ATTRIBUTE.INVALID (/data/attributes/identifier). The identifier is not free: most likely another team has it",
+	r.has(t, "org.example.app.tunnel: Apple answers 409, ENTITY_ERROR.ATTRIBUTE.INVALID (/data/attributes/identifier). The identifier is not free: another team has it, or somebody of your own team has made it a moment ago. Look on Apple's website",
 		"made: 1 identifiers, 2 capabilities, 1 profiles", "profiles written: 1 of 2")
 	// Apple's own words name a device here. They are in the file and not in the log.
 	if kept := files(t, dir); len(kept) != 2 || !strings.Contains(kept["apple-says.txt"], "Alba's iPhone") {
@@ -500,8 +500,8 @@ func TestProfileWithoutItsRights(t *testing.T) {
 	r := a.run(t, aPlan(), dir, "--make")
 	r.has(t, `org.example.app: the profile "Example App ad hoc" is at Apple, but without the right for NETWORK_EXTENSIONS`, `Give this app another "profile" in the plan`,
 		"nothing has to be deleted", `  profile "Example App ad hoc" for org.example.app`, "profiles written: 0 of 2")
-	if r.code != exitStopped || len(files(t, dir)) > 0 {
-		t.Errorf("exit code %d, the folder holds %v", r.code, files(t, dir))
+	if kept := files(t, dir); r.code != exitStopped || len(kept) != 1 || kept["apple-says.txt"] == "" {
+		t.Errorf("exit code %d, the folder holds %v", r.code, kept)
 	}
 	a.wantMade(t, everything[:4]...)
 	// It does not make one more each time.

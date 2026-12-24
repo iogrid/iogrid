@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf16"
 )
@@ -198,6 +199,7 @@ const (
 	ownIdentifier = "application-identifier"
 	ofTheTeam     = "com.apple.developer.team-identifier"
 	keychain      = "keychain-access-groups"
+	debugger      = "get-task-allow"
 )
 
 var teamForm = regexp.MustCompile(`^[A-Z0-9]{10}$`)
@@ -208,13 +210,19 @@ var teamForm = regexp.MustCompile(`^[A-Z0-9]{10}$`)
 func checkRights(rights map[string]value, id, app string) (team string, err error) {
 	own, there := rights[ownIdentifier]
 	if !there {
-		return "", fmt.Errorf("lacks %s. No iPhone starts an app without it, and Xcode adds it only when it signs. Write into the file:\n  <key>%s</key><string>TEAM.%s</string>\nwith the ten signs of the team for TEAM", ownIdentifier, ownIdentifier, id)
+		return "", fmt.Errorf("lacks %s. Whoever signs needs it, and a build without a signature does not add it. Write into the file:\n  <key>%s</key><string>TEAM.%s</string>\nwith the ten signs of the team for TEAM", ownIdentifier, ownIdentifier, id)
 	}
 	if own.kind == "string" && !own.other && len(own.texts) == 1 {
 		team, _ = strings.CutSuffix(own.texts[0], "."+id)
 	}
 	if !teamForm.MatchString(team) {
 		return "", fmt.Errorf("has an %s that is not the ten signs of the team and .%s", ownIdentifier, id)
+	}
+	if of, there := rights[ofTheTeam]; there && (of.kind != "string" || !slices.Equal(of.texts, []string{team})) {
+		return "", fmt.Errorf("has a %s that is not the team in its %s", ofTheTeam, ownIdentifier)
+	}
+	if may, there := rights[debugger]; there && may.kind != "false" {
+		return "", fmt.Errorf("has %s switched on. It lets a debugger in, which is for development and not for an ad hoc signature. Take it out", debugger)
 	}
 	groups, there := rights[keychain]
 	if there && (groups.kind != "array" || groups.other) {

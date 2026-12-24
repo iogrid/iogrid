@@ -337,7 +337,7 @@ func TestPackageRefuses(t *testing.T) {
 		"the extension is lost": {map[string]string{app + "PlugIns/Tunnel.appex/Tunnel": "", app + "PlugIns/Tunnel.appex/Info.plist": ""},
 			`there are entitlements for "Tunnel"`},
 		"no application-identifier": {map[string]string{"App.entitlements": rights},
-			"App.entitlements lacks application-identifier. No iPhone starts an app without it, and Xcode adds it only when it signs. Write into the file:\n  <key>application-identifier</key><string>TEAM.org.example.app</string>"},
+			"App.entitlements lacks application-identifier. Whoever signs needs it, and a build without a signature does not add it. Write into the file:\n  <key>application-identifier</key><string>TEAM.org.example.app</string>"},
 		"none in the extension": {map[string]string{"Tunnel.entitlements": rights}, "Tunnel.entitlements lacks application-identifier"},
 		"that of the app in the extension": {map[string]string{"Tunnel.entitlements": rightsOf("org.example.app")},
 			"Tunnel.entitlements has an application-identifier that is not the ten signs of the team and .org.example.app.tunnel"},
@@ -352,6 +352,9 @@ func TestPackageRefuses(t *testing.T) {
 		"the keychain of another team":   {map[string]string{"Tunnel.entitlements": strings.Replace(rightsOf("org.example.app.tunnel"), "</dict>", "<key>keychain-access-groups</key><array><string>TEAM654321.org.example.app</string></array></dict>", 1)}, "asks for the keychain group"},
 		"a keychain that is no list":     {map[string]string{"App.entitlements": asks("<key>keychain-access-groups</key><string>TEAM123456.org.example.other</string>")}, "keychain-access-groups that are no list of texts"},
 		"a keychain in a deeper list":    {map[string]string{"App.entitlements": asks("<key>keychain-access-groups</key><array><array><string>TEAM123456.org.example.other</string></array></array>")}, "keychain-access-groups that are no list of texts"},
+		"another team beside it":         {map[string]string{"App.entitlements": asks("<key>com.apple.developer.team-identifier</key><string>TEAM654321</string>")}, "has a com.apple.developer.team-identifier that is not the team in its application-identifier"},
+		"a list of teams":                {map[string]string{"App.entitlements": asks("<key>com.apple.developer.team-identifier</key><array><string>TEAM123456</string></array>")}, "that is not the team in its application-identifier"},
+		"a door for a debugger":          {map[string]string{"Tunnel.entitlements": strings.Replace(rightsOf("org.example.app.tunnel"), "</dict>", "<key>get-task-allow</key><true/></dict>", 1)}, "Tunnel.entitlements has get-task-allow switched on"},
 		"a value without a name":         {map[string]string{"App.entitlements": asks("<true/>")}, "App.entitlements is no list of entitlements"},
 		"a name without a value":         {map[string]string{"App.entitlements": asks("<key>a</key>")}, "App.entitlements is no list of entitlements"},
 		"a name with a line break":       {map[string]string{"App.entitlements": asks("<key>a\n::set-output</key><true/>")}, "App.entitlements is no list of entitlements"},
@@ -421,13 +424,13 @@ func TestPackageOfAFrameworkThatItsMakerSigned(t *testing.T) {
 func TestPackageWithAKeychainOfItsOwn(t *testing.T) {
 	files := aBuild()
 	groups := "<key>keychain-access-groups</key><array><string>TEAM123456.org.example.app</string><string>TEAM123456.org.example.app.shared</string></array>"
-	files["App.entitlements"] = asks(groups + "<key>com.apple.developer.team-identifier</key><string>TEAM123456</string>")
+	files["App.entitlements"] = asks(groups + "<key>com.apple.developer.team-identifier</key><string>TEAM123456</string><key>get-task-allow</key><false/>")
 	files["Tunnel.entitlements"] = strings.Replace(files["Tunnel.entitlements"], "</dict>", groups+"</dict>", 1)
 	r := pack(t, lay(t, files, true))
 	if r.code != 0 || strings.Count(r.out, "whoever signs has to add") != 1 {
 		t.Errorf("exit code %d: %s", r.code, r.text())
 	}
-	r.has(t, "entitlements of org.example.app: application-identifier com.apple.developer.networking.networkextension com.apple.developer.team-identifier keychain-access-groups\n")
+	r.has(t, "entitlements of org.example.app: application-identifier com.apple.developer.networking.networkextension com.apple.developer.team-identifier get-task-allow keychain-access-groups\n")
 }
 
 func TestPackageFindsTheArchive(t *testing.T) {

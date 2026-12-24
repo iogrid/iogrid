@@ -58,6 +58,7 @@ func (o order) String() string {
 type state struct {
 	app
 	id      string // "" while the identifier is not there
+	called  string // its name at Apple
 	profile string // the id of a profile that fits
 	content []byte // of it
 }
@@ -133,13 +134,22 @@ func (j *job) run(ctx context.Context, makeThem bool) error {
 		}
 		written++
 	}
-	j.tell()
+	account := j.tell()
 	j.say("profiles written: %d of %d", written, len(j.apps))
+	if err != nil { // the terminal may be closed, and then nobody has seen it
+		j.note("This run stopped halfway.\n" + account + err.Error())
+	}
 	return err
 }
 
-// tell says by name what this run has made at Apple, and what it may have made.
-func (j *job) tell() {
+// tell says by name what this run has made at Apple, and what it may have made. It returns the
+// same as text.
+func (j *job) tell() string {
+	var account strings.Builder
+	say := func(format string, args ...any) {
+		j.say(format, args...)
+		_, _ = fmt.Fprintf(&account, format+"\n", args...)
+	}
 	count := map[string]int{}
 	for _, o := range j.made {
 		count[o.kind]++
@@ -148,16 +158,17 @@ func (j *job) tell() {
 	if len(j.unknown) > 0 {
 		certainly = "certainly "
 	}
-	j.say("%smade: %d identifiers, %d capabilities, %d profiles", certainly, count[anIdentifier], count[aCapability], count[aProfile])
+	say("%smade: %d identifiers, %d capabilities, %d profiles", certainly, count[anIdentifier], count[aCapability], count[aProfile])
 	for _, o := range j.made {
-		j.say("  %s", o)
+		say("  %s", o)
 	}
 	if len(j.unknown) > 0 {
-		j.say("unknown: these may have been made")
+		say("unknown: these may have been made")
 	}
 	for _, o := range j.unknown {
-		j.say("  %s", o)
+		say("  %s", o)
 	}
+	return account.String()
 }
 
 // look reads what is there and returns everything that does not fit the plan.
@@ -257,7 +268,7 @@ func (j *job) lookAtApps(ctx context.Context) (wrong []error, err error) {
 			}
 			continue
 		}
-		s.id = there.ID
+		s.id, s.called = there.ID, there.Attributes.Name
 		if p := there.Attributes.Platform; p != "IOS" && p != "UNIVERSAL" {
 			wrong = append(wrong, fmt.Errorf("%s is there, but not for iPhones", a.Identifier))
 		}
@@ -372,6 +383,11 @@ func (j *job) lookAtProfiles(ctx context.Context) error {
 		j.say("  identifier is there with the right capabilities: %s", yes(s.id != ""))
 		if s.id == "" {
 			j.say("  capabilities to switch on: %d", len(s.Capabilities))
+		} else {
+			j.say("  it has the name of the plan: %s", yes(s.called == s.Name))
+			if s.called != s.Name {
+				j.note(fmt.Sprintf("The identifier %s has the name %q at Apple, not %q as in the plan. If it is not yours, ask before you make a profile for it.", s.Identifier, s.called, s.Name))
+			}
 		}
 		j.say("  a profile that fits is there: %s", yes(s.profile != ""))
 		if s.profile == "" {
@@ -572,7 +588,7 @@ func (j *job) makeIdentifier(ctx context.Context, s *state) error {
 		if own, failed := j.spelledLike(ctx, s.Identifier); failed == nil && own != "" {
 			return fmt.Errorf("%s: %w", s.Identifier, unsure{fmt.Errorf("%w. Your own team has %s since a moment ago: somebody else has made it, or another run of this program. This run has changed nothing on it. Run this again when the other one is through", err, own), false})
 		}
-		return fmt.Errorf("%s: %w. The identifier is not free: most likely another team has it. Take another one", s.Identifier, err)
+		return fmt.Errorf("%s: %w. The identifier is not free: another team has it, or somebody of your own team has made it a moment ago. Look on Apple's website (Identifiers) before you take another one", s.Identifier, err)
 	}
 	return fmt.Errorf("%s: %w", s.Identifier, err)
 }
@@ -628,8 +644,8 @@ func (j *job) switchOn(ctx context.Context, s *state) error {
 		_, err := j.send(ctx, o, "/v1/bundleIdCapabilities",
 			document("bundleIdCapabilities", object{"capabilityType": c}, object{"bundleId": object{"data": ref("bundleIds", s.id)}}), isOn)
 		var open unsure
-		if errors.As(err, &open) && j.until(ctx, s.Identifier, isOn) == nil {
-			// The identifier is ours by Apple's own answer. So it is enough that this is on.
+		if errors.As(err, &open) && !errors.As(err, &odd{}) && j.until(ctx, s.Identifier, isOn) == nil {
+			// An answer was lost. The identifier is ours by Apple's own, so it is enough that this is on.
 			j.unknown = slices.DeleteFunc(j.unknown, func(u order) bool { return u == o })
 			j.made, err = append(j.made, o), nil
 		}

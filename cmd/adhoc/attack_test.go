@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -96,6 +97,11 @@ func TestAttackInterruptDuringACreate(t *testing.T) {
 	}
 	if r.has(t, "unknown: these may have been made\n  identifier org.example.app with"); r.code != exitUnsure {
 		t.Errorf("exit code %d", r.code)
+	}
+	// The terminal may be closed: the same is in the folder.
+	if kept := files(t, r.dir)["apple-says.txt"]; !strings.Contains(kept, "This run stopped halfway.\ncertainly made: 0 identifiers, 0 capabilities, 0 profiles\nunknown: these may have been made\n  identifier org.example.app with") ||
+		!strings.Contains(kept, "In some minutes look on Apple's website") {
+		t.Errorf("the account is not kept: %q", kept)
 	}
 }
 
@@ -430,4 +436,181 @@ func TestSecondAttackProfileNameTakenInBetween(t *testing.T) {
 		t.Error("the profile of somebody else was changed")
 	}
 	r.has(t, `its profile "Example App ad hoc": Apple answers 409`, "Run this again: it then takes a name that is free")
+}
+
+// Apple documents 201 for each of the three orders. Every other answer says nothing, also with
+// the entry of somebody else in it.
+func TestThirdOnly201IsOurs(t *testing.T) {
+	for path, c := range map[string]struct {
+		made    int
+		unknown string
+	}{
+		"/v1/bundleIds":            {0, `identifier org.example.app with the name "Example App"`},
+		"/v1/bundleIdCapabilities": {2, `capability "NETWORK_EXTENSIONS" for org.example.app`},
+		"/v1/profiles":             {4, `profile "Example App ad hoc" for org.example.app`},
+	} {
+		for _, answer := range []struct {
+			status int
+			body   string // "" for the entry that is there now
+		}{{200, ""}, {202, ""}, {204, " "}, {302, ""}, {201, "{}"}, {201, `{"data":{"type":"bundleIds"}}`}, {201, "<html>"}} {
+			a, orders := newApple(t), 0
+			var store *thing
+			r := runWith(t, a, t.Context(), func(next http.RoundTripper) http.RoundTripper {
+				return tripper(func(r *http.Request) (*http.Response, error) {
+					if r.Method != "POST" || r.URL.Path != path {
+						return next.RoundTrip(r)
+					}
+					orders++
+					say := func(body string) (*http.Response, error) {
+						if answer.body != "" {
+							body = answer.body
+						}
+						return &http.Response{StatusCode: answer.status, Header: http.Header{}, Request: r, Body: io.NopCloser(strings.NewReader(body))}, nil
+					}
+					if path != "/v1/bundleIds" { // this run makes it, and hears something odd
+						made, err := next.RoundTrip(r)
+						if err != nil {
+							return nil, err
+						}
+						raw, err := io.ReadAll(made.Body)
+						_ = made.Body.Close()
+						if err != nil {
+							return nil, err
+						}
+						return say(string(raw))
+					}
+					a.mu.Lock() // a sibling was quicker
+					defer a.mu.Unlock()
+					sibling := a.addBundle("org.example.app")
+					sibling.attributes["name"] = "Of a sibling"
+					store = a.addProfile("Store", sibling.id, "CERTLIVE03")
+					store.attributes["profileType"] = "IOS_APP_STORE"
+					return say(`{"data":{"type":"bundleIds","id":"` + sibling.id + `","attributes":{"identifier":"org.example.app","name":"Of a sibling","platform":"IOS"}}}`)
+				})
+			}, aPlan(), t.TempDir(), "--make")
+			what := fmt.Sprintf("POST %s answered %d %.20s", path, answer.status, answer.body)
+			if store != nil && (store.attributes["profileState"] != "ACTIVE" || len(a.bundles[0].related["bundleIdCapabilities"]) != 1) {
+				t.Errorf("%s: the entry of a sibling was changed", what)
+			}
+			if a.wantMade(t, everything[:c.made]...); r.code != exitUnsure || orders != 1 {
+				t.Errorf("%s: exit code %d after %d orders", what, r.code, orders)
+			}
+			r.has(t, "the answer to POST "+path+" ", "The order may have worked all the same", "unknown: these may have been made\n  "+c.unknown+"\n")
+			if answer.status != 201 {
+				r.has(t, fmt.Sprintf("the answer to POST %s is %d, and Apple documents only 201", path, answer.status))
+				if !strings.Contains(files(t, r.dir)["apple-says.txt"], fmt.Sprintf("POST %s: %d ", path, answer.status)) {
+					t.Errorf("%s: Apple's own words are not kept", what)
+				}
+			}
+		}
+	}
+}
+
+// A 201 that names another entry than the one that was ordered.
+func TestThirdAnswerNamesAnotherIdentifier(t *testing.T) {
+	a := newApple(t)
+	other := a.addBundle("org.example.other")
+	r := runWith(t, a, t.Context(), func(next http.RoundTripper) http.RoundTripper {
+		return tripper(func(r *http.Request) (*http.Response, error) {
+			if r.Method == "POST" && r.URL.Path == "/v1/bundleIds" {
+				return &http.Response{StatusCode: 201, Header: http.Header{}, Request: r, Body: io.NopCloser(strings.NewReader(`{"data":{"type":"bundleIds","id":"` + other.id + `"}}`))}, nil
+			}
+			return next.RoundTrip(r)
+		})
+	}, aPlan(), t.TempDir(), "--make")
+	t.Logf("THIRD 201 names another identifier: exit %d, made %v, that one has %v\n%s", r.code, a.made, other.related, r.err)
+	if len(a.made) > 0 {
+		t.Error("something was made on the wrong entry")
+	}
+}
+
+// Apple's lists are late: longer than the program waits.
+func TestThirdLateLists(t *testing.T) {
+	a := newApple(t)
+	a.hide = 5 + 40
+	r := a.run(t, aPlan(), t.TempDir(), "--make")
+	t.Logf("THIRD late lists: exit %d, Apple has %v\n%s", r.code, a.made, r.text()[strings.Index(r.text(), "made: "):])
+	r.has(t, "Apple took it, but does not show it as it was ordered", "The next run will not change it", "switch on by hand what is missing of NETWORK_EXTENSIONS PUSH_NOTIFICATIONS, then run this again")
+	if a.wantMade(t, everything[0]); r.code != exitStopped || strings.Contains(r.text(), "in some minutes") {
+		t.Errorf("exit code %d", r.code)
+	}
+	a.hide = 0
+	r = a.run(t, aPlan(), t.TempDir(), "--make")
+	t.Logf("THIRD the run after it: exit %d\n%s", r.code, r.err)
+	if a.wantMade(t, everything[0]); r.code != exitStopped {
+		t.Errorf("exit code %d", r.code)
+	}
+	// Two at once, and the list of the loser does not show yet what the other one has made.
+	a = newApple(t)
+	first := true
+	r = runWith(t, a, t.Context(), func(next http.RoundTripper) http.RoundTripper {
+		return tripper(func(r *http.Request) (*http.Response, error) {
+			if r.Method == "POST" && first {
+				first = false
+				a.mu.Lock()
+				a.addBundle("org.example.app").fresh = true
+				a.hide = 3
+				a.mu.Unlock()
+			}
+			return next.RoundTrip(r)
+		})
+	}, aPlan(), t.TempDir(), "--make")
+	t.Logf("THIRD two at once, late list: exit %d\n%s", r.code, r.err)
+	r.has(t, "another team has it, or somebody of your own team has made it a moment ago. Look on Apple's website (Identifiers) before you take another one")
+	if a.wantMade(t); r.code != exitStopped {
+		t.Errorf("exit code %d", r.code)
+	}
+}
+
+// The identifier of a sibling, with the right capabilities and another name.
+func TestThirdIdentifierOfASiblingThatFits(t *testing.T) {
+	a := newApple(t)
+	a.addBundle("org.example.app", "NETWORK_EXTENSIONS", "PUSH_NOTIFICATIONS").attributes["name"] = "Of a sibling"
+	r := a.run(t, aPlan(), "")
+	t.Logf("THIRD dry run, the identifier has another name than the plan: exit %d\n%s", r.code, r.text())
+	if !strings.Contains(r.text(), "name of the plan: no") {
+		t.Error("nothing says that the identifier has another name than in the plan")
+	}
+	dir := t.TempDir()
+	r = a.run(t, aPlan(), dir) // the name itself can be one that is not for everybody
+	if strings.Contains(r.text(), "Of a sibling") || !strings.Contains(files(t, dir)["apple-says.txt"], `org.example.app has the name "Of a sibling" at Apple, not "Example App"`) {
+		t.Errorf("the name belongs into the private file, and only there: %s", r.text())
+	}
+	a.bundles[0].attributes["name"] = "Example App"
+	if r = a.run(t, aPlan(), ""); !strings.Contains(r.text(), "name of the plan: yes") || strings.Contains(r.text(), "more to read") {
+		t.Errorf("it has the name of the plan now: %s", r.text())
+	}
+}
+
+// Rights of other apps that are no keychain group, and a team that does not fit.
+func TestThirdRights(t *testing.T) {
+	refused := map[string]string{
+		"another team in team-identifier": "has a com.apple.developer.team-identifier that is not the team in its application-identifier",
+		"get-task-allow":                  "has get-task-allow switched on",
+		"a keychain group with a star":    "asks for the keychain group",
+	}
+	for name, more := range map[string]string{
+		"an app group of another app":      `<key>com.apple.security.application-groups</key><array><string>group.org.example.other</string></array>`,
+		"another team in team-identifier":  `<key>com.apple.developer.team-identifier</key><string>OTHER12345</string>`,
+		"get-task-allow":                   `<key>get-task-allow</key><true/>`,
+		"a keychain group with a star":     `<key>keychain-access-groups</key><array><string>TEAM123456.*</string></array>`,
+		"a keychain group of the family":   `<key>keychain-access-groups</key><array><string>TEAM123456.org.example.app.shared</string></array>`,
+		"a comment in a group":             `<key>keychain-access-groups</key><array><string>TEAM123456.org.example.app<!-- x -->.shared</string></array>`,
+		"an empty list of keychain groups": `<key>keychain-access-groups</key><array/>`,
+	} {
+		files := aBuild()
+		files["App.entitlements"] = `<plist version="1.0"><dict><key>application-identifier</key><string>TEAM123456.org.example.app</string>` + more + `</dict></plist>`
+		r := pack(t, lay(t, files, true))
+		t.Logf("THIRD %s: exit %d %s", name, r.code, r.err)
+		if why := refused[name]; (r.code != 0) != (why != "") || !strings.Contains(r.err, why) {
+			t.Errorf("%s: exit code %d: %s", name, r.code, r.err)
+		}
+	}
+	files := aBuild()
+	files["App.entitlements"] = `<plist version="1.0"><dict/></plist>`
+	r := pack(t, lay(t, files, true))
+	t.Logf("THIRD no application-identifier: exit %d\n%s", r.code, r.err)
+	if r.code != exitStopped || strings.Contains(r.err, "iPhone") { // what an iPhone does then, nobody has read anywhere
+		t.Errorf("exit code %d: %s", r.code, r.err)
+	}
 }

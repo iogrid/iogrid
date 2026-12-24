@@ -257,16 +257,27 @@ func (c *client) ask(ctx context.Context, method string, u *url.URL, body, into 
 	if err != nil {
 		return lost(err)
 	}
-	if answer.StatusCode/100 != 2 {
-		c.note(fmt.Sprintf("%s %s: %d %.20000s", method, u.Path, answer.StatusCode, raw))
-		return newRefusal(answer.StatusCode, raw)
+	status := answer.StatusCode
+	orders := method == http.MethodPost
+	if status/100 != 2 || orders && status != http.StatusCreated {
+		c.note(fmt.Sprintf("%s %s: %d %.20000s", method, u.Path, status, raw))
+	}
+	switch {
+	case orders && status != http.StatusCreated && status < 400:
+		return odd{fmt.Errorf("the answer to POST %s is %d, and Apple documents only 201", u.Path, status)}
+	case status/100 != 2:
+		return newRefusal(status, raw)
 	}
 	if err := json.Unmarshal(raw, into); err != nil {
 		c.note(fmt.Sprintf("%s %s: %v", method, u.Path, err))
-		return fmt.Errorf("the answer to %s %s is not what Apple documents", method, u.Path)
+		return odd{fmt.Errorf("the answer to %s %s is not what Apple documents", method, u.Path)}
 	}
 	return nil
 }
+
+// odd is an answer that we do not understand. To an order it is no yes, whatever is in it: the
+// entry that it names can be one that somebody else has made.
+type odd struct{ error }
 
 const tries = 6
 
@@ -322,7 +333,7 @@ func (c *client) list(ctx context.Context, path string, query url.Values) (found
 // second one. Of profiles nobody has written that down.
 var onlyOnce = map[string]bool{"/v1/bundleIds": true, "/v1/bundleIdCapabilities": true}
 
-// create sends an order and returns what Apple's answer to it says was made. Nothing else is
+// create sends an order and returns what Apple's 201 to it says was made. Nothing else is
 // ours, not even what looks the same and is there right after an order without an answer:
 // somebody else of the team may have made it in that second.
 //
@@ -339,7 +350,7 @@ func (c *client) create(ctx context.Context, path string, body any, look func() 
 			if made.Data.ID != "" {
 				return &made.Data, nil
 			}
-			err = fmt.Errorf("the answer to POST %s is not what Apple documents", path)
+			err = odd{fmt.Errorf("the answer to POST %s names nothing that was made", path)}
 		}
 		maybe = maybe || !refused(err)
 		end := func(why error) error {
@@ -394,7 +405,7 @@ func (c *client) until(ctx context.Context, what string, is func() (bool, error)
 			return err
 		}
 		if n == tries {
-			return fmt.Errorf("%s: Apple took it, but does not show it as it was ordered. Run this again in some minutes", what)
+			return fmt.Errorf("%s: Apple took it, but does not show it as it was ordered", what)
 		}
 		if err := c.sleep(ctx, pause(n)); err != nil {
 			return err

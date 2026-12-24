@@ -25,7 +25,8 @@ const usage = `adhoc: prepare an iPhone app for an ad hoc signature
       there, and says what is missing. It makes nothing without --make.
       --make      makes what is missing, and writes one profile per identifier to --out
       --out DIR   a new or empty folder for the profiles, readable for you alone. If Apple
-                  refuses something, its own words are in DIR/apple-says.txt
+                  refuses something, its own words are in DIR/apple-says.txt, and so is what
+                  a run that stopped halfway has made
       The plan, the profiles and apple-says.txt name devices. None of them is taken from, or
       written to, a folder inside of a Git work tree. Do not publish them.
       The key is APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_ID and
@@ -66,7 +67,7 @@ func (p *program) fail(code int, err error) int {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := untilEnded()
 	p := &program{
 		apple: direct(), now: time.Now, getenv: os.Getenv, out: os.Stdout, err: os.Stderr,
 		sleep: func(ctx context.Context, d time.Duration) error {
@@ -81,6 +82,14 @@ func main() {
 	code := p.run(ctx, os.Args[1:])
 	stop()
 	os.Exit(code)
+}
+
+// untilEnded ends its context when somebody ends the program: with Ctrl-C, from outside, or by
+// closing the terminal. It then still tells what it has made. That its output goes nowhere any
+// more, as behind a tee that has ended first, must not end it before.
+func untilEnded() (context.Context, context.CancelFunc) {
+	signal.Ignore(syscall.SIGPIPE)
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 }
 
 func (p *program) run(ctx context.Context, args []string) int {
