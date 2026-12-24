@@ -32,7 +32,7 @@ curl -fsSL https://iogrid.org/install-cli.sh | sh
 export IOGRID_API_KEY=…
 cd my-app
 iogrid build \
-  --command 'xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build'
+  --command 'xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build build'
 ```
 
 This packs the folder, sends it, shows the log and puts the results into
@@ -55,6 +55,11 @@ out of time, 125 that ioGrid could not do its part, 130 that the build was cance
   the version that `resolves_to` names in the list at
   <https://build.iogrid.org/v1/xcode-versions>. A build waits until a Mac has its version;
   the tool says so while it does.
+- **Signing for the simulator:** say nothing about it, as above. Xcode then signs the app
+  locally, without a certificate or an Apple account, and gives it the rights that the keychain
+  asks for. With `CODE_SIGNING_ALLOWED=NO` the app starts, but each call of its keychain ends
+  with -34018, and with it many sign-ins. If your project names a certificate, add
+  `CODE_SIGN_IDENTITY=-`.
 - **What comes back** when your command ends with 0: without `--result` every `.ipa`,
   `.xcarchive` and simulator `.app` under `build/`. `--result 'out/**/*.ipa'` names
   others, for example an unsigned app for a device: `--result 'build/**/*-iphoneos/*.app'`.
@@ -243,7 +248,7 @@ curl -sS https://build.iogrid.org/v1/builds \
   -H "Authorization: Bearer $IOGRID_API_KEY" -H 'Content-Type: application/json' \
   --data '{
     "git_url": "https://github.com/example/app.git", "git_ref": "main",
-    "build_command": "xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build",
+    "build_command": "xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build build",
     "artifact_paths": ["build/**/*-iphonesimulator/*.app"]
   }'
 
@@ -276,12 +281,12 @@ public images have Node, CocoaPods and the `xcodeproj` gem, but no Go, so the bu
   xcodebuild build -workspace ios/iogrid.xcworkspace -scheme iogrid \
     -configuration Release -sdk iphonesimulator \
     -destination "generic/platform=iOS Simulator" \
-    -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO'
+    -derivedDataPath build ARCHS=arm64 CODE_SIGN_IDENTITY=-'
 ```
 
 `make` puts the library into the directory `xcodebuild` links from, so
 `CONFIGURATION_BUILD_DIR` and `-derivedDataPath` must stay in step.
 
-This is an unsigned simulator build. Signed TestFlight builds of this app come from
+This is a simulator build with a local signature, which needs no certificate. Signed TestFlight builds of this app come from
 the `mobile-ios-ci` workflow: the team's shared signing key signs every app of the
 team, so it is not given to a Mac of the grid (#839).

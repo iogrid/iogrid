@@ -62,8 +62,12 @@ The `iogrid` tool sends the folder you are in, shows the log and brings the resu
 
 ```bash
 iogrid build \
-  --command 'xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build'
+  --command 'xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build build'
 ```
+
+Say nothing about signing in a build for the simulator: Xcode signs it locally, without a
+certificate. With `CODE_SIGNING_ALLOWED=NO` the app's keychain would not work. If your project
+names a certificate, add `CODE_SIGN_IDENTITY=-`.
 
 For a public repository plain requests do as well:
 
@@ -74,7 +78,7 @@ curl -sS -X POST https://build.iogrid.org/v1/builds \
   --data '{
     "git_url": "https://github.com/myorg/myapp.git",
     "git_ref": "main",
-    "build_command": "xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build"
+    "build_command": "xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build build"
   }'
 ```
 

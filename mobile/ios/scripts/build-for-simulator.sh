@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the app for the iPhone simulator, starts it there and takes a picture.
-# Unsigned, so it needs no Apple account. Runs on any Mac with Apple silicon, Xcode, Node,
+# Signed locally, which needs no certificate and no Apple account, and without which the app's
+# keychain refuses every call. Runs on any Mac with Apple silicon, Xcode, Node,
 # CocoaPods and Go or Homebrew; .github/workflows/own-app.yml runs it on a Mac of ioGrid.
 #
 # Leaves in build/: ioGrid.app.tar.gz, screenshot.png.
@@ -29,7 +30,7 @@ quiet wireguard make -C vendor/wireguard-apple-swift6/Sources/WireGuardKitGo \
 part "VPN library"
 xcodebuild build -workspace ios/iogrid.xcworkspace -scheme iogrid -configuration Release \
   -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
-  -derivedDataPath build/xcode ARCHS=arm64 CODE_SIGNING_ALLOWED=NO >build/xcode.log 2>&1 ||
+  -derivedDataPath build/xcode ARCHS=arm64 CODE_SIGN_IDENTITY=- >build/xcode.log 2>&1 ||
   { grep -E "error:|FAILED" build/xcode.log | head -n 20 || true; tail -n 5 build/xcode.log; exit 1; }
 part "Xcode"
 
