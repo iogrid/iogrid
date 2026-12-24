@@ -13,6 +13,7 @@ on:
       - 'scripts/*check-public-routes*'
       - 'scripts/*check-network-policies*'
       - 'scripts/*check-workload-identity*'
+      - 'scripts/*workload-calls*'
       - 'coordinator/shared/workload/**'
       - 'web/src/lib/workload.ts'
       - 'admin/src/lib/workload.ts'
@@ -27,6 +28,7 @@ on:
       - 'scripts/*check-public-routes*'
       - 'scripts/*check-network-policies*'
       - 'scripts/*check-workload-identity*'
+      - 'scripts/*workload-calls*'
       - 'coordinator/shared/workload/**'
       - 'web/src/lib/workload.ts'
       - 'admin/src/lib/workload.ts'
@@ -185,6 +187,9 @@ jobs:
 
       - name: Every service can show which one it is, and no other one
         run: python3 scripts/check-workload-identity.py /tmp/chart.yaml /tmp/dev.yaml /tmp/staging.yaml /tmp/prod.yaml
+
+      - name: Self-test of the check of the count (docs/RUNBOOKS.md, section 6.1)
+        run: ./scripts/test-workload-calls.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5
