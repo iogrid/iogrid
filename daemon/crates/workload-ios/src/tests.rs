@@ -1577,6 +1577,7 @@ async fn a_download_that_stands_still_is_ended() {
     let images = Images::new(&settings);
     images.run(&job, |_| {}).await.unwrap();
     assert_eq!(mac.read("pulls"), "0\n25\n");
+    assert_eq!(mac.read("awake").lines().count(), 2, "the Mac may sleep");
 }
 
 #[tokio::test]
@@ -1886,7 +1887,9 @@ async fn making_goes_on_with_the_step_at_which_it_broke_off() {
     mac.has_xcode("26.5", "17F42");
     std::fs::create_dir_all(mac.path("faults")).unwrap();
     mac.write("faults/hang-gem", "");
-    let images = Images::new(&mac.settings());
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(50);
+    let images = Images::new(&settings);
     let job = xcode_of(&images).await;
     let (said, say) = listener();
     let killed = async {
@@ -1933,7 +1936,9 @@ async fn a_ruby_that_does_not_start_is_seen_before_xcode_comes_in() {
     mac.has_xcode("26.5", "17F42");
     std::fs::create_dir_all(mac.path("faults")).unwrap();
     mac.write("faults/fail-ruby", "999");
-    let images = Images::new(&mac.settings());
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(50);
+    let images = Images::new(&settings);
     let job = xcode_of(&images).await;
     let broken = images.run(&job, |_| {}).await.unwrap_err();
     let why = "removing what no build of an iPhone app needs failed: exit 1, ruby:";
