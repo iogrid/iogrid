@@ -223,8 +223,8 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 - **Daemon-to-coordinator:** persistent bi-directional gRPC stream over mTLS (re-establish on disconnect with exponential backoff, max 60 s).
 - **Inter-service async:** NATS JetStream for events. Two are consumed today: usage, by `billing-svc`, and what `proxy-gateway` blocks, by `providers-svc`.
   - *Transactional outbox:* `vpn-svc` and `build-gateway` keep usage in their database, and `proxy-gateway` in Valkey, until NATS has stored it.
-  - *At-least-once delivery, idempotent receiver:* an event may come twice and counts once. Usage has one row for each `workload_id`; a block has an id made from its bytes.
-  - *Dead letter channel:* an event that can never be stored goes to `iogrid.deadletter.<consumer>` with the reason, and only then is it acknowledged. `coordinator/shared/natsconn/consumers.go` has every consumer, how often it tries, and why. What to do with a letter: [`RUNBOOKS.md` section 9](./RUNBOOKS.md#9-dead-letters).
+  - *At-least-once delivery, idempotent receiver:* an event may come twice and counts once. Usage has one row for each `workload_id`; a block has a random id that `proxy-gateway` gives it. It is not made from the event, because the provider sees it and is not told the address of the customer.
+  - *Dead letter channel:* an event that can never be stored goes to `iogrid.deadletter.<consumer>` with the reason, and only then is it acknowledged. `coordinator/shared/natsconn/consumers.go` has every consumer, how often it tries, and why. Whoever plays one in again stands in `AUDIT` with his reason. An event that is tried again for more than an hour raises an alarm as well. What to do with a letter: [`RUNBOOKS.md` section 9](./RUNBOOKS.md#9-dead-letters).
 
 ### 3.4 Database strategy
 
