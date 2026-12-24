@@ -69,6 +69,9 @@ func (f *fakeStore) IssuePairingToken(context.Context, string, time.Duration) (s
 	panic("unused")
 }
 func (f *fakeStore) Pair(context.Context, string, *store.Provider) error { panic("unused") }
+func (f *fakeStore) PairingOwner(context.Context, string, []byte) (string, error) {
+	panic("unused")
+}
 func (f *fakeStore) GetPairing(context.Context, string, string) (store.PairingToken, error) {
 	panic("unused")
 }

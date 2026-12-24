@@ -583,18 +583,18 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	pairingID := PairingID(token)
 	var owner uuid.UUID
+	var pt PairingToken
+	// The lock makes a second use wait for the first one and see its result.
 	err = tx.QueryRow(ctx, `
-		UPDATE pairing_tokens
-		   SET consumed_at = $2
+		SELECT owner_user_id, expires_at, consumed_at, COALESCE(consumed_by::text, '')
+		  FROM pairing_tokens
 		 WHERE token = $1
-		   AND consumed_at IS NULL
-		   AND expires_at > $2
-		RETURNING owner_user_id`, pairingID, now).Scan(&owner)
+		   FOR UPDATE`, pairingID).Scan(&owner, &pt.ExpiresAt, &pt.ConsumedAt, &pt.ConsumedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrTokenInvalid
 	}
 	if err != nil {
-		return fmt.Errorf("consume pairing token: %w", err)
+		return fmt.Errorf("read pairing token: %w", err)
 	}
 
 	// One pairing of an owner at a time: name and primary flag depend on the
@@ -611,6 +611,10 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 		return fmt.Errorf("read the owner's providers: %w", err)
 	}
 
+	if !pt.takes(pr.PublicKey, owned, now) {
+		return ErrTokenInvalid
+	}
+
 	pr.OwnerUserID = owner.String()
 	known, err := mergePaired(pr, owned, now)
 	if err != nil {
@@ -624,13 +628,34 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE pairing_tokens SET consumed_by = $2 WHERE token = $1`, pairingID, pr.ID); err != nil {
-		return fmt.Errorf("note the paired provider: %w", err)
+	if _, err := tx.Exec(ctx, `
+		UPDATE pairing_tokens
+		   SET consumed_at = $2, consumed_by = $3
+		 WHERE token = $1`, pairingID, now, pr.ID); err != nil {
+		return fmt.Errorf("use up the pairing token: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit pairing: %w", err)
 	}
 	return nil
+}
+
+func (p *pgStore) PairingOwner(ctx context.Context, token string, publicKey []byte) (string, error) {
+	var owner uuid.UUID
+	err := p.pool.QueryRow(ctx, `
+		SELECT t.owner_user_id
+		  FROM pairing_tokens t
+		  LEFT JOIN providers u ON u.id = t.consumed_by
+		 WHERE t.token = $1
+		   AND ((t.consumed_at IS NULL AND t.expires_at > $2) OR u.public_key = $3)`,
+		PairingID(token), time.Now().UTC(), publicKey).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrTokenInvalid
+	}
+	if err != nil {
+		return "", fmt.Errorf("read pairing token: %w", err)
+	}
+	return owner.String(), nil
 }
 
 func (p *pgStore) GetPairing(ctx context.Context, ownerUserID, pairingID string) (PairingToken, error) {

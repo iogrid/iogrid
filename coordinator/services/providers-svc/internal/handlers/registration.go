@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -187,10 +188,9 @@ func (h *RegistrationHandler) pairDaemon(
 		if errors.Is(err, store.ErrBlocked) {
 			h.Log.Warn("pairing refused: the machine is suspended or deactivated",
 				slog.String("owner_user_id", p.OwnerUserID))
-			return nil, connect.NewError(connect.CodeFailedPrecondition,
-				errors.New("this machine was suspended or deactivated by iogrid and cannot be paired again"))
+			return nil, errMachineBlocked
 		}
-		return nil, mapStoreErr(err)
+		return nil, mapPairingErr(err)
 	}
 
 	leafPEM, err := h.CA.IssueDaemonCert(ca.IssueRequest{
@@ -217,6 +217,51 @@ func (h *RegistrationHandler) pairDaemon(
 		DaemonCertificate: leafPEM,
 		ServerCaBundle:    h.CA.Bundle(),
 	}), nil
+}
+
+var errMachineBlocked = connect.NewError(connect.CodeFailedPrecondition,
+	errors.New("this machine was suspended or deactivated by iogrid and cannot be paired again"))
+
+// checkAccount says what speaks against a pairing: the token, a machine that
+// is blocked, or one that is in another account while nobody asked for that
+// change. providerID is what the machine calls itself; it counts only with the
+// machine's own key. The answer names no account: a code does not entitle
+// anybody to learn who has the machine.
+func (h *RegistrationHandler) checkAccount(ctx context.Context, token string, publicKey []byte, providerID string, change bool) error {
+	owner, err := h.Store.PairingOwner(ctx, token, publicKey)
+	if err != nil {
+		return mapPairingErr(err)
+	}
+	if providerID == "" {
+		return nil
+	}
+	p, err := h.Store.GetProvider(ctx, providerID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return mapStoreErr(err)
+	}
+	if !bytes.Equal(p.PublicKey, publicKey) {
+		return nil
+	}
+	if p.Status == store.StatusSuspended || p.Status == store.StatusDeactivated {
+		return errMachineBlocked
+	}
+	if p.OwnerUserID != owner && !change {
+		return connect.NewError(connect.CodeAlreadyExists,
+			errors.New("this machine is in another iogrid account than this code"))
+	}
+	return nil
+}
+
+// mapPairingErr is mapStoreErr with words for the person at the machine.
+func mapPairingErr(err error) error {
+	if errors.Is(err, store.ErrTokenInvalid) {
+		return connect.NewError(connect.CodePermissionDenied,
+			errors.New("this code is wrong, was used by another machine or has expired"))
+	}
+	return mapStoreErr(err)
 }
 
 func (h *RegistrationHandler) UpdateHostInfo(

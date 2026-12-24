@@ -74,6 +74,83 @@ func testPairing(t *testing.T, s Store) {
 		count(t, owner, 1)
 	})
 
+	t.Run("the answer got lost: the same token and key give the same machine", func(t *testing.T) {
+		owner := uuid.NewString()
+		tok, err := s.IssuePairingToken(ctx, owner, 1500*time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := &Provider{DisplayName: "laptop", PublicKey: []byte("k1")}
+		if err := s.Pair(ctx, tok, first); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(1600 * time.Millisecond) // it has expired since
+		again := &Provider{DisplayName: "laptop", PublicKey: []byte("k1")}
+		if err := s.Pair(ctx, tok, again); err != nil {
+			t.Fatalf("the same machine once more: %v", err)
+		}
+		if again.ID != first.ID || again.DisplayName != "laptop" {
+			t.Errorf("got %s %q, want %s", again.ID, again.DisplayName, first.ID)
+		}
+		// Its program has not reported in by asking twice.
+		if pt, err := s.GetPairing(ctx, owner, PairingID(tok)); err != nil || !get(t, first.ID).LastSeenAt.Equal(*pt.ConsumedAt) {
+			t.Errorf("used token: %+v, %v", pt, err)
+		}
+		if got, err := s.PairingOwner(ctx, tok, []byte("k1")); err != nil || got != owner {
+			t.Errorf("owner for the same machine: %q, %v", got, err)
+		}
+		for _, key := range []string{"k2", ""} {
+			if _, err := s.PairingOwner(ctx, tok, []byte(key)); !errors.Is(err, ErrTokenInvalid) {
+				t.Errorf("owner for key %q: %v, want ErrTokenInvalid", key, err)
+			}
+		}
+		count(t, owner, 1)
+
+		// A blocked machine stays blocked on this way too.
+		again.Status = StatusSuspended
+		if err := s.UpdateProvider(ctx, again); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Pair(ctx, tok, &Provider{PublicKey: []byte("k1")}); !errors.Is(err, ErrBlocked) {
+			t.Errorf("suspended since: %v, want ErrBlocked", err)
+		}
+	})
+
+	t.Run("the same machine twice at the same time is one machine", func(t *testing.T) {
+		owner := uuid.NewString()
+		tok := issue(t, owner)
+		var wg sync.WaitGroup
+		errs := make([]error, 6)
+		for i := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = s.Pair(ctx, tok, &Provider{DisplayName: "laptop", PublicKey: []byte("k1")})
+			}()
+		}
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			t.Error(err)
+		}
+		count(t, owner, 1)
+	})
+
+	t.Run("PairingOwner uses nothing up", func(t *testing.T) {
+		owner := uuid.NewString()
+		tok := issue(t, owner)
+		for range 2 {
+			if got, err := s.PairingOwner(ctx, tok, []byte("k1")); err != nil || got != owner {
+				t.Errorf("owner: %q, %v", got, err)
+			}
+		}
+		if _, err := s.PairingOwner(ctx, "does-not-exist", []byte("k1")); !errors.Is(err, ErrTokenInvalid) {
+			t.Errorf("unknown token: %v, want ErrTokenInvalid", err)
+		}
+		if err := s.Pair(ctx, tok, &Provider{PublicKey: []byte("k1")}); err != nil {
+			t.Errorf("the token afterwards: %v", err)
+		}
+	})
+
 	t.Run("unknown, expired and stored values are no token", func(t *testing.T) {
 		owner := uuid.NewString()
 		expired, err := s.IssuePairingToken(ctx, owner, -time.Second)

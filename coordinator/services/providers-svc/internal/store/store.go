@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -220,9 +221,17 @@ type Store interface {
 	// does not, two machines may have the same host name; the second one gets
 	// a number. p comes back as it was stored, with LastSeenAt = ConsumedAt.
 	//
-	// ErrTokenInvalid: the token is unknown, used or expired. ErrBlocked: the
-	// machine was suspended or deactivated; the token stays unused.
+	// The answer to a pairing may get lost on its way. So the machine that used
+	// the token may use it again, also when it has expired since, and gets the
+	// same id again.
+	//
+	// ErrTokenInvalid: the token is unknown, expired, or another machine used
+	// it. ErrBlocked: the machine was suspended or deactivated; the token stays
+	// unused.
 	Pair(ctx context.Context, token string, p *Provider) error
+	// PairingOwner says to whose account Pair would add the machine with this
+	// key, and changes nothing. ErrTokenInvalid as for Pair.
+	PairingOwner(ctx context.Context, token string, publicKey []byte) (string, error)
 	// GetPairing returns what became of a token, by its PairingID. Somebody
 	// else's token is ErrNotFound.
 	GetPairing(ctx context.Context, ownerUserID, pairingID string) (PairingToken, error)
@@ -507,6 +516,17 @@ func PairingID(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// takes says if the machine with this key may use the token now. owned are the
+// machines of the token's owner.
+func (pt PairingToken) takes(publicKey []byte, owned []*Provider, now time.Time) bool {
+	if pt.ConsumedAt == nil {
+		return now.Before(pt.ExpiresAt)
+	}
+	return slices.ContainsFunc(owned, func(q *Provider) bool {
+		return q.ID == pt.ConsumedBy && bytes.Equal(q.PublicKey, publicKey)
+	})
+}
+
 // mergePaired completes p, a machine that pairs now, from the machines that its
 // owner has already. It says if p is one of them.
 func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err error) {
@@ -556,15 +576,9 @@ func (m *memStore) Pair(_ context.Context, token string, p *Provider) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now().UTC()
-	pt, ok := m.tokens[PairingID(token)]
-	if !ok || pt.ConsumedAt != nil || !now.Before(pt.ExpiresAt) {
-		return ErrTokenInvalid
-	}
-	var owned []*Provider
-	for _, q := range m.providers {
-		if q.OwnerUserID == pt.OwnerUserID {
-			owned = append(owned, q)
-		}
+	pt, owned, err := m.openPairing(token, p.PublicKey, now)
+	if err != nil {
+		return err
 	}
 	p.OwnerUserID = pt.OwnerUserID
 	if _, err := mergePaired(p, owned, now); err != nil {
@@ -574,6 +588,35 @@ func (m *memStore) Pair(_ context.Context, token string, p *Provider) error {
 	m.providers[p.ID] = &stored
 	pt.ConsumedAt, pt.ConsumedBy = &now, p.ID
 	return nil
+}
+
+func (m *memStore) PairingOwner(_ context.Context, token string, publicKey []byte) (string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	pt, _, err := m.openPairing(token, publicKey, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+	return pt.OwnerUserID, nil
+}
+
+// openPairing returns a token that the machine with this key may use, and the
+// machines of its owner. The caller holds the lock.
+func (m *memStore) openPairing(token string, publicKey []byte, now time.Time) (*PairingToken, []*Provider, error) {
+	pt, ok := m.tokens[PairingID(token)]
+	if !ok {
+		return nil, nil, ErrTokenInvalid
+	}
+	var owned []*Provider
+	for _, q := range m.providers {
+		if q.OwnerUserID == pt.OwnerUserID {
+			owned = append(owned, q)
+		}
+	}
+	if !pt.takes(publicKey, owned, now) {
+		return nil, nil, ErrTokenInvalid
+	}
+	return pt, owned, nil
 }
 
 func (m *memStore) GetPairing(_ context.Context, ownerUserID, pairingID string) (PairingToken, error) {
