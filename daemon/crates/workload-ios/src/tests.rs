@@ -7,7 +7,7 @@ use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path as UrlPath, RawQuery, State};
@@ -543,14 +543,16 @@ fn sha256(data: &[u8]) -> String {
 pub(crate) const NO_GUARD: &str = "me=$(exec sh -c 'echo $PPID'); \
      for p in $(pgrep -P $$); do [ $p = $me ] || kill -KILL $p; done;";
 
+/// A limit, not a pause. To make a whole image starts hundreds of programs, which takes
+/// half a minute on a busy machine. And a start that fails there is tried again after one.
+const PATIENCE: Duration = Duration::from_secs(180);
+
 async fn wait_for(what: &str, done: impl Fn() -> bool) {
-    for _ in 0..1500 {
-        if done() {
-            return;
-        }
+    let until = Instant::now() + PATIENCE;
+    while !done() {
+        assert!(Instant::now() < until, "waited too long for {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("waited too long for {what}");
 }
 
 fn build(attempt: &str, command: &str) -> Value {
@@ -2308,8 +2310,10 @@ async fn a_pause_ends_the_virtual_machines_of_an_image() {
     // The copy in which the image is tried ends too, and it is not there any more.
     std::fs::remove_file(vm("iogridd-making").join("home/hang-gem")).unwrap();
     set(false);
+    // While the first one is cleared away there is no number, but still its `ready`.
+    let another = |pid: String| !pid.is_empty() && pid != making;
     let again =
-        || vm("iogridd-making").join("ready").exists() && process("iogridd-making") != making;
+        || vm("iogridd-making").join("ready").exists() && another(process("iogridd-making"));
     wait_for("the next machine", again).await;
     mac.write("hang-boot", "");
     let copies = || {
@@ -2317,9 +2321,9 @@ async fn a_pause_ends_the_virtual_machines_of_an_image() {
         names.retain(|n| n.starts_with(PREFIX));
         names
     };
-    let copy = || copies().first().map(|n| vm(n).join("pid"));
-    wait_for("the copy", || copy().is_some_and(|p| p.exists())).await;
-    let copy = std::fs::read_to_string(copy().unwrap()).unwrap();
+    let copy = || copies().first().map(|n| process(n)).unwrap_or_default();
+    wait_for("the copy", || !copy().is_empty()).await;
+    let copy = copy();
     set(true);
     wait_for("the end of the copy", || !runs(&copy)).await;
     wait_for("its space", || copies().is_empty()).await;
