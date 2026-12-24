@@ -122,6 +122,7 @@ impl Poller {
             () = ended(&mut shutdown) => return,
             () = self.runner.sweep() => {}
         }
+        self.runner.tart.images.program_starts();
         let mut ticker = tokio::time::interval(self.runner.poll_interval());
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut state = String::new();

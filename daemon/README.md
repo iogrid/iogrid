@@ -202,7 +202,7 @@ network look into the VM of a build. It is one of a public app with the command
 | 6 | `iogridd status` | `iOS builds: ready, each build in its own virtual machine` |
 | 7 | Send a build of a public app with `artifact_paths` | it succeeds, the `.ipa` opens, `T list` shows no `iogridd-ios-` |
 | 8 | Send the build with `sleep 1800`. `ps -axo user,pid,ppid,command \| grep "[t]art run"` | it runs as `_iogrid`, its parent is process 1, `--net-softnet-block=` has `@host,224.0.0.0/4`, the home's own address outside with `/24` and `out proto tcp port 25`; no secret and no setting of the build |
-| 9 | `ps -axo user,command \| grep "[s]oftnet"` | it runs as `root`, once for each VM |
+| 9 | `ps -axo user,command \| grep "[s]oftnet"` | one for each VM. It runs as `_iogrid`: it needs the rights of root only for its start |
 | 10 | `T exec V curl -sI https://github.com` | `HTTP/2 200` |
 | 11 | Turn on Remote Login on the Mac. `T exec V route -n get default` shows the gateway, which is the Mac; `T exec V nc -z -G 5 <gateway> 22` | exit code 1 |
 | 12 | The same with the Mac's address at home (`ipconfig getifaddr en0`), port 22, and with the router's address (`route -n get default` on the Mac), port 80 | exit code 1 both times |

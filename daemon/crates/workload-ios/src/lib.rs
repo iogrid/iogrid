@@ -297,6 +297,9 @@ pub struct Settings {
     limits: Limits,
     catalog: &'static [images::Ready],
     guest: images::Guest,
+    /// When the file of this program was made: another one is another program, also with
+    /// the same version.
+    program: u64,
 }
 
 impl Settings {
@@ -340,6 +343,7 @@ impl Settings {
             limits: Limits::default(),
             catalog: images::CATALOG,
             guest: images::Guest::default(),
+            program: made_at(std::env::current_exe()).unwrap_or(0),
         }
     }
 
@@ -352,6 +356,12 @@ impl Settings {
         let for_vms = self.host.cpus.saturating_sub(CPUS_FOR_THE_OWNER);
         (for_vms / self.vms()).max(FEWEST_CPUS)
     }
+}
+
+/// In seconds since 1970.
+fn made_at(file: std::io::Result<PathBuf>) -> Option<u64> {
+    let made = file.ok()?.metadata().ok()?.modified().ok()?;
+    Some(made.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
 }
 
 /// `iogridd vm-host`, which launchd starts when this program wants a VM: it takes one

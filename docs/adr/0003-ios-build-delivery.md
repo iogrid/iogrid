@@ -146,10 +146,11 @@ refused.
 the VM. `403` on the source: this Mac is not trusted any more, stop. `400` on a
 result: it broke off, was too slow or arrived damaged, send it again. `413`: the result
 is too large, or too much is kept for this customer: report `failed` with exit code 1 and the
-reason in the body. `507`, or any `5xx` whose `error` has the word `store`: our store is
-full (`store_full`) or does not answer (`store_unavailable`). Report `failed` with exit code
+reason in the body. `507` with `store_full`: our store is full. Report `failed` with exit code
 -1 at once, without `retry`, and the reason in the body: ten minutes of tries would keep the
-Mac from its next build. `422`: nobody should unpack this archive
+Mac from its next build. `store_unavailable`, or any other `5xx` whose `error` has the word
+`store`: our store does not answer. Send the result again for two minutes, then report the
+same. `422`: nobody should unpack this archive
 (section 4), report `failed` with exit code 1 and the reason in the body. `401`, `404`, `429`, any other `5xx` or
 no answer: try again. That holds for `503 store_unavailable` on the source too; if it stays, the
 Mac reports `failed` with -1. `Retry-After` is set where we know it. A status is different: only the Mac knows

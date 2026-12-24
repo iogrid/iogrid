@@ -511,7 +511,7 @@ async fn take_result(
     let why = match answer {
         413 => json!({ "error": "too_much_stored", "message": "your store has 2500 MB" }),
         422 => json!({ "error": "package_ambiguous", "message": "two files of one name" }),
-        500 => json!({ "error": "no_object_store", "message": "the store is away" }),
+        500 => json!({ "error": "store_unavailable", "message": "the store is away" }),
         507 => json!({ "error": "store_full", "message": "the store is full" }),
         _ => json!({ "error": "busy", "message": "later" }),
     };
@@ -1356,11 +1356,21 @@ async fn a_result_is_sent_again_until_the_service_has_it() {
         program.end().await;
     }
 
-    // The store of the service is full or away: that is not his fault, and ten minutes of
-    // tries would only keep this Mac from the next build.
-    for (answer, why) in [(507, "the store is full"), (500, "the store is away")] {
+    // It may be away for a moment only.
+    let service = Service::new(vec![a.clone()]).await;
+    service.seen().result_answers = VecDeque::from([500; 8]);
+    let program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    program.end().await;
+
+    // The store of the service is full or stays away: that is not his fault, and ten
+    // minutes of tries would only keep this Mac from the next build.
+    for (answer, why, tries) in [
+        (507, "the store is full", 1),
+        (500, "the store is away", 9),
+    ] {
         let service = Service::new(vec![a.clone()]).await;
-        service.seen().result_answers = VecDeque::from([answer]);
+        service.seen().result_answers = VecDeque::from([answer; 20]);
         let program = mac.start(RunnerKind::Tart, &service);
         let end = service.end_of(ONE).await;
         assert_eq!(
@@ -1369,7 +1379,7 @@ async fn a_result_is_sent_again_until_the_service_has_it() {
         );
         let note = end["note"].as_str().unwrap();
         assert!(note.contains(why), "{note}");
-        assert_eq!(service.seen().result_tries, 1);
+        assert_eq!(service.seen().result_tries, tries);
         program.end().await;
     }
 }
@@ -1592,6 +1602,33 @@ async fn a_download_that_never_works_costs_the_home_no_more() {
     program.says("tries brought nothing").await;
     service.more_polls(10).await;
     assert_eq!(mac.count("pull"), pulls);
+    program.end().await;
+    // Another program may do better.
+    settings.program += 1;
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the next try", || mac.count("pull") > pulls).await;
+}
+
+#[tokio::test]
+async fn what_broke_off_goes_on_when_the_program_starts() {
+    let mac = Mac::without_image();
+    mac.write("break-pull", "25");
+    let mut settings = mac.settings();
+    settings.limits.check = Duration::from_millis(20);
+    settings.limits.again = Duration::from_secs(3600);
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the end of the first try", || {
+        mac.path("state/ios-image/failure.json").exists()
+    })
+    .await;
+    service.more_polls(5).await;
+    assert_eq!(mac.count("pull"), 1);
+    program.end().await;
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the next try", || mac.count("pull") == 2).await;
+    service.more_polls(5).await;
+    assert_eq!(mac.count("pull"), 2);
 }
 
 #[tokio::test]

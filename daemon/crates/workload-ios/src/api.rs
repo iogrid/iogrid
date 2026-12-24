@@ -194,13 +194,15 @@ impl Attempt {
         let Some(response) = response else {
             return Ok(answer);
         };
+        let pause = retry_after(&response);
         match response.status().as_u16() {
             // Too large, more than this customer may keep, or an archive that nobody
             // should unpack.
             413 | 422 => Err(NotTaken::Wrong(reason(response).await.1)),
             500.. => match reason(response).await {
+                (code, why) if code == "store_full" => Err(NotTaken::Full(why)),
                 (code, why) if code.split('_').any(|word| word == "store") => {
-                    Err(NotTaken::Store(why))
+                    Err(NotTaken::Away(why, pause))
                 }
                 _ => Ok(answer),
             },
@@ -214,9 +216,12 @@ impl Attempt {
 pub(crate) enum NotTaken {
     /// It is the customer's file.
     Wrong(String),
-    /// The store of the service is full or away: `store` is a word of its code. Trying
-    /// for minutes would only keep this Mac from its next build.
-    Store(String),
+    /// The store of the service is full. Trying again would only keep this Mac from its
+    /// next build.
+    Full(String),
+    /// Its store does not answer, perhaps only for a moment: `store` is a word of its
+    /// code. The next try is due after this time.
+    Away(String, Duration),
 }
 
 /// The code in `{"error": "<code>", "message": "..."}`, and both as words for a person.

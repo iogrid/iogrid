@@ -27,6 +27,8 @@ const SILENCE: Duration = Duration::from_secs(60);
 /// Tries without any progress: ten minutes with the usual pause. The service may
 /// be restarting, and that must not cost a finished build its results.
 const TRIES: u32 = 40;
+/// Tries while the store of the service does not answer: two minutes with that pause.
+const TRIES_WITHOUT_STORE: u32 = 9;
 
 /// How a build ended. Not `Debug`: a note may hold the last words of the build,
 /// and with them a secret. [`End::report`] masks them.
@@ -345,24 +347,31 @@ async fn send_result(
     size: u64,
     sha256: &str,
 ) -> Result<(), End> {
+    let no = |why: String| format!("{name} cannot be returned: {why}");
+    let mut without_store = 0;
     for _ in 0..TRIES {
         let content = place.read(scripts::RESULT).map_err(lost)?;
-        let answer = attempt.result(name, size, sha256, content).await;
-        let refused = |why| match why {
-            // It is what the build has made, so another try or another Mac changes nothing.
-            NotTaken::Wrong(why) => End::Refused(format!("{name} cannot be returned: {why}")),
-            NotTaken::Store(why) => End::Fault(format!("{name} cannot be returned: {why}")),
-        };
-        match answer.map_err(refused)? {
-            Answer::Taken => return Ok(()),
-            Answer::Over => return Err(End::Stopped(StopReason::Over)),
+        let pause = match attempt.result(name, size, sha256, content).await {
+            Ok(Answer::Taken) => return Ok(()),
+            Ok(Answer::Over) => return Err(End::Stopped(StopReason::Over)),
             // It broke off on the way or arrived damaged.
-            Answer::Refused(400) => tokio::time::sleep(Duration::from_secs(1)).await,
-            Answer::Refused(code) => {
+            Ok(Answer::Refused(400)) => Duration::from_secs(1),
+            Ok(Answer::Refused(code)) => {
                 return Err(End::Fault(format!("the service refused {name}: {code}")));
             }
-            Answer::Later(pause) => tokio::time::sleep(pause).await,
-        }
+            Ok(Answer::Later(pause)) => pause,
+            // It is what the build has made, so another try or another Mac changes nothing.
+            Err(NotTaken::Wrong(why)) => return Err(End::Refused(no(why))),
+            Err(NotTaken::Full(why)) => return Err(End::Fault(no(why))),
+            Err(NotTaken::Away(why, pause)) => {
+                without_store += 1;
+                if without_store >= TRIES_WITHOUT_STORE {
+                    return Err(End::Fault(no(why)));
+                }
+                pause
+            }
+        };
+        tokio::time::sleep(pause).await;
     }
     Err(End::Fault(format!("{name} could not be delivered")))
 }

@@ -235,7 +235,7 @@ impl Report {
 }
 
 /// Why the last job failed, and when the next one may begin. It is a file, because a
-/// restart of the program must not bring the next download forward.
+/// restart of the program must not bring the next big download forward.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Failure {
     why: String,
@@ -246,6 +246,9 @@ struct Failure {
     again: u64,
     /// What the broken-off job had on the disk.
     bytes: u64,
+    /// See [`Settings::program`].
+    #[serde(default)]
+    program: u64,
 }
 
 #[derive(Debug)]
@@ -269,6 +272,7 @@ pub(crate) struct Images {
     pub(crate) starter: Arc<dyn Starter>,
     keep: usize,
     pub(crate) min_free_gb: u64,
+    program: u64,
 }
 
 /// Folders in a VM. A test has others.
@@ -321,6 +325,7 @@ impl Images {
             outside: Outside::new(settings.coordinator_url.as_deref()),
             keep: settings.keep_images,
             min_free_gb: settings.min_free_gb,
+            program: settings.program,
         }
     }
 
@@ -575,10 +580,30 @@ impl Images {
             for_good,
             again: now() + pause.as_secs(),
             bytes,
+            program: self.program,
         };
-        let text = serde_json::to_vec(&failure).unwrap_or_default();
+        self.remember(&failure);
+    }
+
+    fn remember(&self, failure: &Failure) {
+        let text = serde_json::to_vec(failure).unwrap_or_default();
         if let Err(e) = write_whole(&self.file("failure.json"), &text) {
             tracing::warn!(error = %e, "cannot write down why the image failed");
+        }
+    }
+
+    /// The program has started. What broke off goes on at once, for it costs little. What
+    /// has failed for good would cost the whole download again, so only another program
+    /// tries it before its time.
+    pub(crate) fn program_starts(&self) {
+        let Some(mut last) = self.failure() else {
+            return;
+        };
+        if last.program != self.program {
+            let _ = std::fs::remove_file(self.file("failure.json"));
+        } else if last.times > 0 {
+            last.again = 0;
+            self.remember(&last);
         }
     }
 
