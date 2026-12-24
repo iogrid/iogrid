@@ -1,7 +1,6 @@
-// Package ratelimit implements a Redis-backed fixed-window rate limiter
-// for the magic-link endpoint: a window begins with its first call and ends
-// after its time, whatever comes meanwhile. We deliberately use a fixed
-// window (not a sliding log) so that each count is one number.
+// Package ratelimit is the fixed-window rate limiter of the mails with a
+// sign-in link. A window begins with the first call that is let through and
+// ends after its time, whatever comes meanwhile.
 package ratelimit
 
 import (
@@ -14,32 +13,27 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// Limit is how many calls one count lets through in a window.
+type Limit struct {
+	Key  string
+	Most int
+}
+
 // Limiter is the interface every rate-limit consumer talks to. The
 // production impl uses Redis; tests substitute an in-memory variant.
 type Limiter interface {
-	// Allow returns (allowed, retryAfter, error). When allowed=false,
-	// retryAfter holds the duration the caller should wait before
-	// retrying — useful for surfacing in HTTP 429 headers.
-	Allow(ctx context.Context, key string, max int, window time.Duration) (bool, time.Duration, error)
+	// Allow reports whether a call is within all of its limits. It is then
+	// counted in each of them, and otherwise in none: who is refused uses up
+	// nothing, neither for themselves nor for others.
+	Allow(ctx context.Context, window time.Duration, limits ...Limit) (bool, error)
 }
 
 // ErrLimiterUnavailable wraps any underlying transport / connection error
 // so callers can decide whether to fail open or closed.
 var ErrLimiterUnavailable = errors.New("ratelimit: limiter unavailable")
 
-// count adds one call to a window and returns the number of calls in it and the
-// milliseconds until it ends. The end is set once; a count without an end gets
-// one. As a script it runs alone, and on every version of Redis and Valkey.
-var count = redis.NewScript(`
-local calls = redis.call('INCR', KEYS[1])
-local left = redis.call('PTTL', KEYS[1])
-if left < 0 then
-  redis.call('PEXPIRE', KEYS[1], ARGV[1])
-  left = tonumber(ARGV[1])
-end
-return {calls, left}`)
-
-// RedisLimiter is the production implementation.
+// RedisLimiter is the production implementation: all replicas of a service
+// have one count.
 type RedisLimiter struct {
 	Client *redis.Client
 	// Prefix is prepended to every key so this limiter's namespace is
@@ -56,22 +50,35 @@ func NewRedis(url string, prefix string) (*RedisLimiter, error) {
 	return &RedisLimiter{Client: redis.NewClient(opts), Prefix: prefix}, nil
 }
 
+// take looks at every count and then raises them all. A script runs alone, so no
+// other call comes between. ARGV: the window in milliseconds, then the limits.
+// A count without an end gets one.
+var take = redis.NewScript(`
+for i, key in ipairs(KEYS) do
+  if redis.call('PTTL', key) == -1 then redis.call('PEXPIRE', key, ARGV[1]) end
+  if tonumber(redis.call('GET', key) or '0') >= tonumber(ARGV[i + 1]) then return 0 end
+end
+for _, key in ipairs(KEYS) do
+  if redis.call('INCR', key) == 1 then redis.call('PEXPIRE', key, ARGV[1]) end
+end
+return 1`)
+
 // Allow implements Limiter.
-func (l *RedisLimiter) Allow(ctx context.Context, key string, max int, window time.Duration) (bool, time.Duration, error) {
+func (l *RedisLimiter) Allow(ctx context.Context, window time.Duration, limits ...Limit) (bool, error) {
 	if l == nil || l.Client == nil {
 		// Fail open when no limiter wired (dev mode without Redis).
-		return true, 0, nil
+		return true, nil
 	}
-	fullKey := fmt.Sprintf("%s:%s", l.Prefix, key)
-
-	got, err := count.Run(ctx, l.Client, []string{fullKey}, window.Milliseconds()).Int64Slice()
+	keys, args := make([]string, len(limits)), []any{window.Milliseconds()}
+	for i, limit := range limits {
+		keys[i] = l.Prefix + ":" + limit.Key
+		args = append(args, limit.Most)
+	}
+	ok, err := take.Run(ctx, l.Client, keys, args...).Bool()
 	if err != nil {
-		return false, 0, fmt.Errorf("%w: %v", ErrLimiterUnavailable, err)
+		return false, fmt.Errorf("%w: %v", ErrLimiterUnavailable, err)
 	}
-	if calls := got[0]; calls <= int64(max) {
-		return true, 0, nil
-	}
-	return false, time.Duration(got[1]) * time.Millisecond, nil
+	return ok, nil
 }
 
 // --- in-memory limiter (tests / dev) --------------------------------------
@@ -80,7 +87,7 @@ func (l *RedisLimiter) Allow(ctx context.Context, key string, max int, window ti
 // across pods — production paths always use RedisLimiter.
 type MemoryLimiter struct {
 	mu      sync.Mutex
-	buckets map[string]*memBucket
+	buckets map[string]memBucket
 }
 
 type memBucket struct {
@@ -90,22 +97,28 @@ type memBucket struct {
 
 // NewMemory constructs an in-memory limiter.
 func NewMemory() *MemoryLimiter {
-	return &MemoryLimiter{buckets: make(map[string]*memBucket)}
+	return &MemoryLimiter{buckets: make(map[string]memBucket)}
 }
 
 // Allow implements Limiter.
-func (m *MemoryLimiter) Allow(_ context.Context, key string, max int, window time.Duration) (bool, time.Duration, error) {
+func (m *MemoryLimiter) Allow(_ context.Context, window time.Duration, limits ...Limit) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
-	b, ok := m.buckets[key]
-	if !ok || now.After(b.expires) {
-		m.buckets[key] = &memBucket{count: 1, expires: now.Add(window)}
-		return true, 0, nil
+	for _, limit := range limits {
+		b := m.buckets[limit.Key]
+		if !now.Before(b.expires) {
+			b = memBucket{expires: now.Add(window)}
+			m.buckets[limit.Key] = b
+		}
+		if b.count >= limit.Most {
+			return false, nil
+		}
 	}
-	b.count++
-	if b.count <= max {
-		return true, 0, nil
+	for _, limit := range limits {
+		b := m.buckets[limit.Key]
+		b.count++
+		m.buckets[limit.Key] = b
 	}
-	return false, time.Until(b.expires), nil
+	return true, nil
 }

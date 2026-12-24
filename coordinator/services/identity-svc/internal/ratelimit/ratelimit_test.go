@@ -2,65 +2,102 @@ package ratelimit
 
 import (
 	"context"
+	"crypto/rand"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestMemoryLimiter_AllowsUpToMax(t *testing.T) {
-	l := NewMemory()
-	ctx := context.Background()
-	for i := 0; i < 3; i++ {
-		ok, _, err := l.Allow(ctx, "k", 3, time.Minute)
-		if err != nil || !ok {
-			t.Fatalf("call %d: ok=%v err=%v", i, ok, err)
+// limiterTests hold for every Limiter: here the one in memory, in
+// redis_integration_test.go the one with a real server.
+func limiterTests(t *testing.T, l Limiter) {
+	run := rand.Text() // the server keeps the counts of an earlier run
+	key := func(name string) string { return run + ":" + name }
+	allow := func(t *testing.T, window time.Duration, limits ...Limit) bool {
+		t.Helper()
+		ok, err := l.Allow(context.Background(), window, limits...)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return ok
 	}
-	ok, retry, err := l.Allow(ctx, "k", 3, time.Minute)
-	if err != nil {
-		t.Fatalf("err: %v", err)
+	count := func(t *testing.T, n int, window time.Duration, limits ...Limit) (passed int) {
+		t.Helper()
+		for range n {
+			if allow(t, window, limits...) {
+				passed++
+			}
+		}
+		return passed
 	}
-	if ok {
-		t.Fatalf("4th call should have been blocked")
-	}
-	if retry <= 0 {
-		t.Fatalf("retry-after should be > 0, got %v", retry)
-	}
+
+	t.Run("each key has its own count", func(t *testing.T) {
+		for _, name := range []string{"alpha", "bravo"} {
+			if got := count(t, 5, time.Minute, Limit{key(name), 3}); got != 3 {
+				t.Errorf("%s: %d of 5 calls, want 3", name, got)
+			}
+		}
+	})
+
+	t.Run("a call is counted in every limit or in none", func(t *testing.T) {
+		caller, a, b := Limit{key("caller"), 4}, Limit{key("a"), 3}, Limit{key("b"), 3}
+		if got := count(t, 10, time.Minute, caller, a); got != 3 {
+			t.Errorf("%d of 10 calls for a, want 3", got)
+		}
+		if got := count(t, 10, time.Minute, caller, b); got != 1 {
+			t.Errorf("%d of 10 calls for b, want 1: the seven refused ones used up nothing", got)
+		}
+		if got := count(t, 10, time.Minute, Limit{key("another caller"), 4}, b); got != 2 {
+			t.Errorf("%d of 10 calls for b by another caller, want 2", got)
+		}
+	})
+
+	t.Run("a window ends after its time, whatever comes meanwhile", func(t *testing.T) {
+		const window = 600 * time.Millisecond
+		k := Limit{key("window"), 2}
+		begin := time.Now()
+		if got := count(t, 2, window, k); got != 2 {
+			t.Fatalf("%d of 2 calls", got)
+		}
+		for !allow(t, window, k) {
+			if time.Since(begin) > 10*window {
+				t.Fatal("the window never ends while somebody asks")
+			}
+			time.Sleep(window / 20)
+		}
+		if took := time.Since(begin); took < window {
+			t.Errorf("the window ended after %s", took)
+		}
+	})
+
+	t.Run("many calls at once", func(t *testing.T) {
+		var passed atomic.Int64
+		var wg sync.WaitGroup
+		for range 50 {
+			wg.Go(func() {
+				if ok, err := l.Allow(context.Background(), time.Minute, Limit{key("x"), 20}, Limit{key("y"), 7}); err != nil {
+					t.Error(err)
+				} else if ok {
+					passed.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if passed.Load() != 7 {
+			t.Errorf("%d of 50 calls, want 7", passed.Load())
+		}
+		if got := count(t, 20, time.Minute, Limit{key("x"), 20}); got != 13 {
+			t.Errorf("%d calls left in the other count, want 13", got)
+		}
+	})
 }
 
-func TestMemoryLimiter_DifferentKeysIndependent(t *testing.T) {
-	l := NewMemory()
-	ctx := context.Background()
-	ok1, _, _ := l.Allow(ctx, "alpha", 1, time.Minute)
-	ok2, _, _ := l.Allow(ctx, "bravo", 1, time.Minute)
-	if !ok1 || !ok2 {
-		t.Fatalf("different keys should be independent")
-	}
-	ok3, _, _ := l.Allow(ctx, "alpha", 1, time.Minute)
-	if ok3 {
-		t.Fatalf("second alpha call should have been blocked")
-	}
-}
-
-func TestMemoryLimiter_WindowExpires(t *testing.T) {
-	l := NewMemory()
-	ctx := context.Background()
-	for i := 0; i < 2; i++ {
-		l.Allow(ctx, "k", 2, 10*time.Millisecond)
-	}
-	ok, _, _ := l.Allow(ctx, "k", 2, 10*time.Millisecond)
-	if ok {
-		t.Fatalf("should have been rate-limited before window expiry")
-	}
-	time.Sleep(20 * time.Millisecond)
-	ok, _, _ = l.Allow(ctx, "k", 2, 10*time.Millisecond)
-	if !ok {
-		t.Fatalf("after window expiry should allow again")
-	}
-}
+func TestMemoryLimiter(t *testing.T) { limiterTests(t, NewMemory()) }
 
 func TestNilLimiter_FailsOpen(t *testing.T) {
 	var l *RedisLimiter
-	ok, _, err := l.Allow(context.Background(), "k", 1, time.Minute)
+	ok, err := l.Allow(context.Background(), time.Minute, Limit{"k", 1})
 	if err != nil {
 		t.Fatalf("nil limiter error: %v", err)
 	}

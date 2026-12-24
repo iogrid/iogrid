@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,6 +50,9 @@ type Service struct {
 	StepUpTTL                 time.Duration
 	MagicLinkPerEmailPerHour  int
 	MagicLinkPerIPPerHour     int
+	MagicLinkUnknownIPPerHour int
+
+	unknown server.UnknownCallers
 
 	// SiwsChallenges persists outstanding SIWS challenges with a 5-minute
 	// TTL. Production wires the Redis-backed implementation; dev / tests
@@ -78,11 +82,12 @@ type Options struct {
 	BaseURL            string
 	AllowedReturnHosts []string
 
-	MagicLinkTTL             time.Duration
-	RefreshTokenTTL          time.Duration
-	StepUpTTL                time.Duration
-	MagicLinkPerEmailPerHour int
-	MagicLinkPerIPPerHour    int
+	MagicLinkTTL              time.Duration
+	RefreshTokenTTL           time.Duration
+	StepUpTTL                 time.Duration
+	MagicLinkPerEmailPerHour  int
+	MagicLinkPerIPPerHour     int
+	MagicLinkUnknownIPPerHour int
 
 	// Apple Sign-in collaborators. Apple may be nil in dev / unit tests
 	// where the iOS path isn't exercised; CompleteAppleSignIn returns
@@ -109,6 +114,9 @@ func New(o Options) *Service {
 	if o.MagicLinkPerIPPerHour == 0 {
 		o.MagicLinkPerIPPerHour = 10
 	}
+	if o.MagicLinkUnknownIPPerHour == 0 {
+		o.MagicLinkUnknownIPPerHour = 300
+	}
 	hosts := make(map[string]struct{}, len(o.AllowedReturnHosts))
 	for _, h := range o.AllowedReturnHosts {
 		hosts[strings.ToLower(strings.TrimSpace(h))] = struct{}{}
@@ -117,21 +125,22 @@ func New(o Options) *Service {
 		o.Logger = slog.Default()
 	}
 	return &Service{
-		Store:                    o.Store,
-		Google:                   o.Google,
-		Mail:                     o.Mail,
-		Signer:                   o.Signer,
-		Limiter:                  o.Limiter,
-		Logger:                   o.Logger,
-		BaseURL:                  o.BaseURL,
-		AllowedReturnHosts:       hosts,
-		MagicLinkTTL:             o.MagicLinkTTL,
-		RefreshTokenTTL:          o.RefreshTokenTTL,
-		StepUpTTL:                o.StepUpTTL,
-		MagicLinkPerEmailPerHour: o.MagicLinkPerEmailPerHour,
-		MagicLinkPerIPPerHour:    o.MagicLinkPerIPPerHour,
-		Apple:                    o.Apple,
-		AppleSubSalt:             o.AppleSubSalt,
+		Store:                     o.Store,
+		Google:                    o.Google,
+		Mail:                      o.Mail,
+		Signer:                    o.Signer,
+		Limiter:                   o.Limiter,
+		Logger:                    o.Logger,
+		BaseURL:                   o.BaseURL,
+		AllowedReturnHosts:        hosts,
+		MagicLinkTTL:              o.MagicLinkTTL,
+		RefreshTokenTTL:           o.RefreshTokenTTL,
+		StepUpTTL:                 o.StepUpTTL,
+		MagicLinkPerEmailPerHour:  o.MagicLinkPerEmailPerHour,
+		MagicLinkPerIPPerHour:     o.MagicLinkPerIPPerHour,
+		MagicLinkUnknownIPPerHour: o.MagicLinkUnknownIPPerHour,
+		Apple:                     o.Apple,
+		AppleSubSalt:              o.AppleSubSalt,
 	}
 }
 
@@ -216,23 +225,15 @@ type MagicLinkResponse struct {
 // the raw token via SMTP.
 func (s *Service) RequestMagicLink(ctx context.Context, email, returnTo, sourceIP string, intent store.MagicLinkIntent) (MagicLinkResponse, error) {
 	// Read once: the count, the table, the mail and the log all have this value.
-	email, err := sharedmail.Address(strings.ToLower(email))
+	email, err := plainAddress(email)
 	if err != nil {
 		return MagicLinkResponse{}, fmt.Errorf("auth: %w", err)
 	}
 	if err := s.checkReturnTo(returnTo); err != nil {
 		return MagicLinkResponse{}, err
 	}
-	// Rate limit: per-email and per-IP, 1h fixed windows.
-	if s.Limiter != nil {
-		if ok, _, err := s.Limiter.Allow(ctx, "ml:email:"+email, s.MagicLinkPerEmailPerHour, time.Hour); err == nil && !ok {
-			return MagicLinkResponse{}, fmt.Errorf("auth: too many requests for this email")
-		}
-		if sourceIP != "" {
-			if ok, _, err := s.Limiter.Allow(ctx, "ml:ip:"+sourceIP, s.MagicLinkPerIPPerHour, time.Hour); err == nil && !ok {
-				return MagicLinkResponse{}, fmt.Errorf("auth: too many requests from this IP")
-			}
-		}
+	if err := s.limitMails(ctx, mailbox(email), sourceIP); err != nil {
+		return MagicLinkResponse{}, err
 	}
 	rawToken, err := tokens.Random32()
 	if err != nil {
@@ -464,9 +465,10 @@ func (s *Service) issueBundleTx(ctx context.Context, tx pgx.Tx, user *store.User
 	}, nil
 }
 
-// notifyJoined tells the owner of a user, at both addresses, that a sign-in
-// of a new kind now leads to it. Best effort, after the commit: a mail server
-// that is down must never block a sign-in.
+// notifyJoined tells the owner of a user that a sign-in of a new kind now leads
+// to it: at the addresses that the sign-in has proven, and at the primary one
+// when it is proven too. Best effort, after the commit: a mail server that is
+// down must never block a sign-in.
 func (s *Service) notifyJoined(found signedIn, email string) {
 	if s.Mail == nil || found.joinedBy == "" {
 		return
@@ -475,7 +477,17 @@ func (s *Service) notifyJoined(found signedIn, email string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		for _, addr := range dedup([]string{primaryEmail, email}) {
+		to := []string{found.joinedBy, email}
+		identifiers, err := s.Store.ListIdentifiersForUser(ctx, nil, found.user.ID)
+		if err != nil {
+			s.Logger.Warn("merge notice goes to the addresses of the sign-in alone", slog.String("error", err.Error()))
+		}
+		if slices.ContainsFunc(identifiers, func(known store.Identifier) bool {
+			return known.Verified && strings.EqualFold(known.Email, primaryEmail)
+		}) {
+			to = append(to, primaryEmail)
+		}
+		for _, addr := range dedup(to) {
 			subject, htmlBody, textBody, err := mail.RenderMergeNotice(mail.MergeNoticeData{
 				MatchedEmail: found.joinedBy,
 				PrimaryEmail: primaryEmail,

@@ -5,20 +5,49 @@ package ratelimit
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"net"
 	"os"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
-func newRedis(t *testing.T) *RedisLimiter {
-	t.Helper()
+// replicas asks one after the other, as the replicas of a service do.
+type replicas struct {
+	all  []*RedisLimiter
+	next *atomic.Int64
+}
+
+func (r replicas) Allow(ctx context.Context, window time.Duration, limits ...Limit) (bool, error) {
+	return r.all[int(r.next.Add(1))%len(r.all)].Allow(ctx, window, limits...)
+}
+
+func TestRedisLimiter(t *testing.T) {
 	url := os.Getenv("REDIS_URL")
 	if url == "" {
 		t.Skip("REDIS_URL is not set")
 	}
-	l, err := NewRedis(url, "iogrid:test:"+rand.Text()) // the server keeps the counts of an earlier run
+	r := replicas{next: new(atomic.Int64)}
+	for range 2 {
+		l, err := NewRedis(url, "iogrid:test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Client.Close() })
+		r.all = append(r.all, l)
+	}
+	limiterTests(t, r)
+}
+
+func newRedis(t *testing.T) *RedisLimiter {
+	url := os.Getenv("REDIS_URL")
+	if url == "" {
+		t.Skip("REDIS_URL is not set")
+	}
+	l, err := NewRedis(url, "iogrid:test:"+rand.Text())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,73 +55,53 @@ func newRedis(t *testing.T) *RedisLimiter {
 	return l
 }
 
-// The window has a fixed end: a try in between does not move it.
-func TestRedisLimiter_TheWindowHasAFixedEnd(t *testing.T) {
+// The first call of a window sets its end, and no later one moves it.
+func TestRedisLimiter_TheEndStays(t *testing.T) {
 	l, ctx := newRedis(t), context.Background()
-	const most, window = 3, time.Second
-	begin := time.Now()
-	for i := range most {
-		if ok, _, err := l.Allow(ctx, "k", most, window); err != nil || !ok {
+	const pause = 50 * time.Millisecond
+	for i := range 4 { // the last one is refused
+		if ok, err := l.Allow(ctx, time.Minute, Limit{"k", 3}); err != nil || ok != (i < 3) {
 			t.Fatalf("call %d: %v, %v", i+1, ok, err)
 		}
-	}
-	last := window
-	for {
-		ok, retry, err := l.Allow(ctx, "k", most, window)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if ok {
-			break
-		}
-		if retry <= 0 || retry > last {
-			t.Fatalf("after %s the end is %s away, a moment ago it was %s", time.Since(begin), retry, last)
-		}
-		if last = retry; time.Since(begin) > 5*window {
-			t.Fatal("the end moved")
-		}
-		time.Sleep(window / 20)
-	}
-	if took := time.Since(begin); took < window-10*time.Millisecond {
-		t.Errorf("the window ended after %s", took)
-	}
-	// A new window has begun, with this call in it.
-	for i := range most {
-		if ok, _, err := l.Allow(ctx, "k", most, time.Minute); err != nil || ok != (i < most-1) {
-			t.Errorf("call %d of the next window: %v, %v", i+2, ok, err)
+		time.Sleep(pause)
+		if left := l.Client.PTTL(ctx, l.Prefix+":k").Val(); left <= 0 || left > time.Minute-time.Duration(i+1)*pause {
+			t.Errorf("after call %d the window ends in %s", i+1, left)
 		}
 	}
 }
 
 func TestRedisLimiter_ACountWithoutAnEndGetsOne(t *testing.T) {
 	l, ctx := newRedis(t), context.Background()
-	if err := l.Client.Set(ctx, l.Prefix+":k", 7, 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	ok, retry, err := l.Allow(ctx, "k", 3, time.Minute)
-	if ok || err != nil || retry != time.Minute {
-		t.Errorf("%v, %s, %v", ok, retry, err)
-	}
-	if left := l.Client.PTTL(ctx, l.Prefix+":k").Val(); left <= 0 || left > time.Minute {
-		t.Errorf("the count ends in %s", left)
+	for name, calls := range map[string]int{"full": 7, "not full": 1} {
+		if err := l.Client.Set(ctx, l.Prefix+":"+name, calls, 0).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := l.Allow(ctx, time.Minute, Limit{name, 3}); err != nil || ok != (calls < 3) {
+			t.Errorf("%s: %v, %v", name, ok, err)
+		}
+		if left := l.Client.PTTL(ctx, l.Prefix+":"+name).Val(); left <= 0 || left > time.Minute {
+			t.Errorf("%s: the count ends in %s", name, left)
+		}
 	}
 }
 
-func TestRedisLimiter_ManyCallsAtOnce(t *testing.T) {
-	l := newRedis(t)
-	var passed atomic.Int64
-	var wg sync.WaitGroup
-	for range 50 {
-		wg.Go(func() {
-			if ok, _, err := l.Allow(context.Background(), "k", 7, time.Minute); err != nil {
-				t.Error(err)
-			} else if ok {
-				passed.Add(1)
-			}
-		})
+// A server that takes the connection and never answers holds nobody longer than
+// they want to wait.
+func TestRedisLimiter_AServerThatHangs(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	wg.Wait()
-	if passed.Load() != 7 {
-		t.Errorf("%d of 50 calls, want 7", passed.Load())
+	t.Cleanup(func() { _ = ln.Close() })
+	l := &RedisLimiter{Client: redis.NewClient(&redis.Options{Addr: ln.Addr().String(), ContextTimeoutEnabled: true})}
+	t.Cleanup(func() { _ = l.Client.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	begin := time.Now()
+	if _, err := l.Allow(ctx, time.Minute, Limit{"k", 1}); !errors.Is(err, ErrLimiterUnavailable) {
+		t.Errorf("%v, want ErrLimiterUnavailable", err)
+	}
+	if waited := time.Since(begin); waited > 2*time.Second {
+		t.Errorf("waited %s", waited)
 	}
 }

@@ -41,7 +41,7 @@ func TestRequestMagicLink_TheAddressIsReadOnce(t *testing.T) {
 	// A domain has one spelling, whoever asks.
 	for i := range 40 {
 		caller = fmt.Sprintf("198.51.100.%d", i)
-		for _, typed := range []string{fmt.Sprintf("kate@exam%cple.org", 0xE0100+i), "kate@ｅxample.org", "kate@example。org"} {
+		for _, typed := range []string{fmt.Sprintf("kate@exam%cple.org", 0xE0100+i), "kate@example。org"} {
 			if err := ask(typed); err == nil {
 				t.Errorf("%q was taken", typed)
 			}
@@ -52,7 +52,7 @@ func TestRequestMagicLink_TheAddressIsReadOnce(t *testing.T) {
 	}
 
 	caller = "203.0.113.7"
-	for i, typed := range []string{"kate@example.org", " Kate@Example.org", "KATE@EXAMPLE.ORG\n"} {
+	for i, typed := range []string{"kate@example.org", " Kate@Example.org", "KATE@ＥXAMPLE.ORG\n"} {
 		if err := ask(typed); err != nil {
 			t.Fatalf("%q: %v", typed, err)
 		}

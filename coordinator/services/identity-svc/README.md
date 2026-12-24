@@ -10,7 +10,15 @@ the UI until `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are configured.
 
 1. **Magic link** via Stalwart SMTP at `mail.openova.io`. One-shot,
    10-minute, SHA-256-hashed at rest. Rate-limited per-email + per-IP; an
-   hour begins with the first mail and ends an hour later.
+   hour begins with the first mail and ends an hour later. All callers whose IP
+   the edge does not pass on have one common limit in place of the one per IP
+   ([when that is so](../../../infra/k8s/traefik/README.md#what-the-services-believe-of-x-forwarded-for)).
+   The website and the admin console send such mails themselves and ask here
+   before each one, so all replicas of all three have the same counts; an
+   address has a count of its own at the console. A mail that a limit refuses
+   is counted nowhere. For the count alone, `name+tag@` is `name@`, and dots
+   in a Gmail name do not matter; for the sign-in each spelling is its own
+   address.
    One bare address, `name@domain`, is taken (`mail.Address` in
    `coordinator/shared/mail`) for a link, for a step-up, as a new
    `primary_email` and for an invitation to a workspace; a domain with letters
@@ -47,6 +55,7 @@ Tokens:
 | POST   | `/v1/auth/sign-out`                   | none        | Revokes the session                      |
 | POST   | `/v1/auth/step-up/request`            | bearer      | Sends step-up magic-link to primary email |
 | POST   | `/v1/auth/step-up/complete`           | none        | Redeems a step-up link                   |
+| POST   | `/internal/v1/sign-in-mails`          | service token | May this mail with a sign-in link go out? 204 and it is counted, 429 over a limit; not published |
 | GET    | `/v1/sessions/`                       | bearer      | Lists live sessions for caller           |
 | DELETE | `/v1/sessions/{id}`                   | bearer      | Revokes one session                      |
 | GET    | `/v1/users/{id}`                      | bearer      | Returns user + identifiers               |
@@ -151,6 +160,7 @@ STEP_UP_TTL=5m
 MAGIC_LINK_TTL=10m
 MAGIC_LINK_PER_EMAIL_PER_HOUR=3
 MAGIC_LINK_PER_IP_PER_HOUR=10
+MAGIC_LINK_UNKNOWN_IP_PER_HOUR=300         # all callers without a known IP together
 
 SMTP_HOST=mail.openova.io
 SMTP_PORT=587

@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/ratelimit"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 )
@@ -269,15 +270,16 @@ func TestPreferredLandingRoleAllowlist(t *testing.T) {
 	}
 }
 
-// ipLimiter refuses every address and keeps the keys it was asked for.
+// ipLimiter refuses everybody and keeps how the callers were counted.
 type ipLimiter struct{ keys map[string]int }
 
-func (l *ipLimiter) Allow(_ context.Context, key string, _ int, _ time.Duration) (bool, time.Duration, error) {
-	if !strings.HasPrefix(key, "ml:ip:") {
-		return true, 0, nil
+func (l *ipLimiter) Allow(_ context.Context, _ time.Duration, limits ...ratelimit.Limit) (bool, error) {
+	for _, limit := range limits {
+		if !strings.HasPrefix(limit.Key, "ml:email:") {
+			l.keys[limit.Key]++
+		}
 	}
-	l.keys[key]++
-	return false, time.Hour, nil
+	return false, nil
 }
 
 func TestRequestMagicLink_InventedAddressesAreOneClient(t *testing.T) {
@@ -299,5 +301,34 @@ func TestRequestMagicLink_InventedAddressesAreOneClient(t *testing.T) {
 	}
 	if len(l.keys) != 1 || l.keys["ml:ip:203.0.113.7"] != 10 {
 		t.Fatalf("clients counted: %v, want 203.0.113.7 ten times", l.keys)
+	}
+}
+
+// When the entry in front does not pass the caller's address on, no caller gets a
+// count of their own by inventing one.
+func TestRequestMagicLink_WithoutAnAddressNoneCanBeInvented(t *testing.T) {
+	l := &ipLimiter{keys: map[string]int{}}
+	r := chi.NewRouter()
+	New(auth.New(auth.Options{Limiter: l}), nil, nil).Mount(r)
+
+	for i, header := range []http.Header{
+		{},
+		{"X-Forwarded-For": {"10.42.0.1"}},
+		{"X-Forwarded-For": {"198.51.100.1, 10.42.0.1"}},
+		{"X-Forwarded-For": {"198.51.100.2", "fd00::1"}},
+		{"X-Real-Ip": {"198.51.100.3"}, "Forwarded": {"for=198.51.100.4"}},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/auth/magic-link/request",
+			strings.NewReader(fmt.Sprintf(`{"email":"user%d@example.com"}`, i)))
+		req.RemoteAddr = "10.42.0.9:4711"
+		req.Header = header
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusTooManyRequests {
+			t.Errorf("%v: status %d: %s", header, w.Code, w.Body)
+		}
+	}
+	if len(l.keys) != 1 || l.keys["ml:unknown-ip"] != 5 {
+		t.Errorf("callers counted: %v, want the common count five times", l.keys)
 	}
 }

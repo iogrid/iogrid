@@ -97,6 +97,7 @@ func main() {
 		if err != nil {
 			logger.Warn("REDIS_URL is not a valid address; falling back to in-memory")
 		} else {
+			opts.ContextTimeoutEnabled = true // or a server that hangs holds a call for its own time
 			redisClient = redis.NewClient(opts)
 			err := wait.For(ctx, "redis", func() error {
 				pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -186,19 +187,20 @@ func main() {
 
 	// --- auth service + handlers ------------------------------------
 	authSvc := auth.New(auth.Options{
-		Store:                    st,
-		Google:                   googleClient,
-		Mail:                     sender,
-		Signer:                   signer,
-		Limiter:                  limiter,
-		Logger:                   logger,
-		BaseURL:                  cfg.BaseURL,
-		AllowedReturnHosts:       cfg.AllowedReturnHosts,
-		MagicLinkTTL:             cfg.MagicLinkTTL,
-		RefreshTokenTTL:          cfg.RefreshTokenTTL,
-		StepUpTTL:                cfg.StepUpTTL,
-		MagicLinkPerEmailPerHour: cfg.MagicLinkPerEmailPerHour,
-		MagicLinkPerIPPerHour:    cfg.MagicLinkPerIPPerHour,
+		Store:                     st,
+		Google:                    googleClient,
+		Mail:                      sender,
+		Signer:                    signer,
+		Limiter:                   limiter,
+		Logger:                    logger,
+		BaseURL:                   cfg.BaseURL,
+		AllowedReturnHosts:        cfg.AllowedReturnHosts,
+		MagicLinkTTL:              cfg.MagicLinkTTL,
+		RefreshTokenTTL:           cfg.RefreshTokenTTL,
+		StepUpTTL:                 cfg.StepUpTTL,
+		MagicLinkPerEmailPerHour:  cfg.MagicLinkPerEmailPerHour,
+		MagicLinkPerIPPerHour:     cfg.MagicLinkPerIPPerHour,
+		MagicLinkUnknownIPPerHour: cfg.MagicLinkUnknownIPPerHour,
 	})
 
 	// --- SIWS challenge store --------------------------------------
