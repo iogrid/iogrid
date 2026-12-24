@@ -83,8 +83,9 @@ export function newBrowser(base) {
 }
 
 /**
- * A stand-in for identity-svc that knows everybody, by the website's id, and
- * answers `mayMail` to the question about a mail with a sign-in link.
+ * A stand-in for identity-svc that knows everybody, by the website's id. It
+ * answers `mayMail` before a sign-in link is made and `leaves` before its mail
+ * leaves.
  */
 export async function startIdentity() {
   const state = {
@@ -94,6 +95,7 @@ export async function startIdentity() {
     /** The mails it was asked about. @type {Record<string, any>[]} */
     mails: [],
     mayMail: 204,
+    leaves: 204,
     close: () => server.close(),
   };
   const server = http.createServer(async (req, res) => {
@@ -101,9 +103,10 @@ export async function startIdentity() {
     for await (const d of req) body += d;
     const { authorization, "x-forwarded-for": forwardedFor } = req.headers;
     const question = { path: req.url, authorization, ...JSON.parse(body) };
-    if (req.url === "/internal/v1/sign-in-mails") {
-      state.mails.push({ ...question, forwardedFor });
-      res.statusCode = state.mayMail;
+    const mail = req.url?.match(/^\/internal\/v1\/sign-in-mails(|\/leaves|\/failed)$/);
+    if (mail) {
+      state.mails.push({ ...question, step: mail[1], forwardedFor });
+      res.statusCode = mail[1] === "" ? state.mayMail : mail[1] === "/leaves" ? state.leaves : 204;
       res.end();
       return;
     }

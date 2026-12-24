@@ -37,6 +37,7 @@ export const authConfig = {
   pages: {
     signIn: "/account",
     error: "/account",
+    verifyRequest: "/account/verify-request",
   },
   callbacks: {
     /**

@@ -90,8 +90,16 @@ test.describe("WCAG 2.2 AA — /account surface", () => {
     await scan(page, "account");
   });
 
-  // The page after too many links, in both colour schemes.
+  // The pages after somebody has asked for a link, in both colour schemes.
   for (const colorScheme of ["light", "dark"] as const) {
+    test(`/account/verify-request (${colorScheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await page.goto("/account/verify-request", { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("heading", { name: "Check your mail" })).toBeVisible();
+      await expect(page.locator("html")).toHaveClass(colorScheme === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+      await scan(page, `account, check your mail, ${colorScheme}`);
+    });
+
     test(`/account says why there is no link (${colorScheme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme });
       await page.goto("/account?error=TooManyLinks", { waitUntil: "domcontentloaded" });

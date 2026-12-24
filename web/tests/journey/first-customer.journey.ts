@@ -260,12 +260,43 @@ test("a person is the same user at the API and on the website", async () => {
   expect(await userId(page)).toBe(fresh.id);
 });
 
+// Chromium makes xn-- of the letters, for a person who has the letters there.
+// Firefox sends the letters, which only a program can do here.
+test("a domain with letters outside ASCII is one person, as every browser sends it", async () => {
+  const letters = `kate.${run}@b\u00fccher.example`;
+  const asDNS = `kate.${run}@xn--bcher-kva.example`;
+  const page = await (await browser.newContext()).newPage();
+  const before = grid.mail.mails.length;
+  await page.goto(`${grid.webUrl}/customer`);
+  await page.getByLabel("Email").pressSequentially(letters);
+  expect(await page.getByLabel("Email").inputValue()).toBe(asDNS);
+  await page.getByRole("button", { name: "Send magic link" }).click();
+  await page.waitForURL(/verify-request/);
+  await expect(page.getByRole("heading", { name: "Check your mail" })).toBeVisible();
+  await page.goto(await grid.link(asDNS, WEB_LINK, before));
+  await expect(page.getByTestId("customer-dashboard")).toBeVisible();
+  const id = await userId(page);
+
+  const again = grid.mail.mails.length;
+  expect(await askAsAProgram(grid.web.url, letters)).toBe(200);
+  const other = await (await browser.newContext()).newPage();
+  await other.goto(await grid.link(asDNS, WEB_LINK, again));
+  await other.goto(`${grid.webUrl}/customer`);
+  await expect(other.getByTestId("customer-dashboard")).toBeVisible();
+  expect(await userId(other)).toBe(id);
+  expect(await workspace(other)).toBe(await workspace(page));
+  const kept = await inside("identity", (sql) => sql`SELECT email::text FROM identifiers WHERE user_id = ${id}`);
+  expect(kept.map((k) => k.email)).toEqual([letters]);
+});
+
 test("a sign-in says what is wrong, and the link works later", async () => {
   const page = await (await browser.newContext()).newPage();
+  // Mails that the mail server refuses do not count, however many there were.
   grid.mail.full = true;
-  await page.goto(`${grid.webUrl}/customer`);
-  await fillIn(page, FIRST);
-  await expect(page.getByText("could not send you a sign-in link")).toBeVisible();
+  for (let i = 0; i < LINKS_AN_HOUR + 2; i++) {
+    expect(await askAsAProgram(grid.web.url, FIRST)).toBe(200);
+    await expect.poll(() => grid.web.log(4_000).split("did not reach the mail server").length).toBe(i + 2);
+  }
   grid.mail.full = false;
 
   const link = await askForLink(page, `${grid.webUrl}/customer`, FIRST);
@@ -356,7 +387,22 @@ test("the scripts for a person with two users join them", async () => {
   expect(paid.map((p) => p.kind)).toEqual(["FREE_VPN"]);
 });
 
-test("an address gets so many links an hour, whichever way somebody asks", async () => {
+/** Asks for a link as a program does it, and returns the status. */
+async function askAsAProgram(url: string, email: string) {
+  const csrf = await fetch(`${url}/api/auth/csrf`);
+  const { csrfToken } = (await csrf.json()) as { csrfToken: string };
+  const res = await fetch(`${url}/api/auth/signin/nodemailer`, {
+    method: "POST",
+    headers: {
+      cookie: csrf.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "),
+      "x-auth-return-redirect": "1",
+    },
+    body: new URLSearchParams({ email, csrfToken, callbackUrl: grid.webUrl }),
+  });
+  return res.status;
+}
+
+test("an address gets so many links an hour at each door, and none uses up another's", async () => {
   const [name, domain] = ADMINISTRATOR.split("@");
   const mails = () => grid.mail.mails.filter((m) => m.to.toLowerCase().startsWith(name!)).length;
   const spellings = [ADMINISTRATOR, ADMINISTRATOR.toUpperCase(), `${name}+news@${domain}`];
@@ -368,26 +414,17 @@ test("an address gets so many links an hour, whichever way somebody asks", async
     });
     return res.status;
   };
-  /** As a program does it. */
-  const at = (url: string) => async (email: string) => {
-    const csrf = await fetch(`${url}/api/auth/csrf`);
-    const { csrfToken } = (await csrf.json()) as { csrfToken: string };
-    const res = await fetch(`${url}/api/auth/signin/nodemailer`, {
-      method: "POST",
-      headers: {
-        cookie: csrf.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "),
-        "x-auth-return-redirect": "1",
-      },
-      body: new URLSearchParams({ email, csrfToken, callbackUrl: grid.webUrl }),
-    });
-    return res.status;
-  };
-  const ways = [atTheApi, at(grid.web.url), at(grid.web2.url)];
-  const answers = await Promise.all(ways.flatMap((way) => [...spellings, ...spellings].map(way)));
-  const sent = answers.filter((status) => status === 200).length;
-  const refused = answers.filter((status) => status === 429).length;
-  expect([sent, refused]).toEqual([LINKS_AN_HOUR, answers.length - LINKS_AN_HOUR]);
-  expect(mails()).toBe(LINKS_AN_HOUR);
+  // The API first, until it says no: then the website still gives all of its own.
+  // Its two replicas have one count.
+  const many = [...spellings, ...spellings, ...spellings, ...spellings];
+  const atTheWebsite = (email: string, i: number) => askAsAProgram((i % 2 ? grid.web : grid.web2).url, email);
+  for (const [i, way] of [atTheApi, atTheWebsite].entries()) {
+    const answers = await Promise.all(many.map(way));
+    const given = answers.filter((status) => status === 200).length;
+    const refused = answers.filter((status) => status === 429).length;
+    expect([given, refused]).toEqual([LINKS_AN_HOUR, many.length - LINKS_AN_HOUR]);
+    await expect.poll(mails).toBe((i + 1) * LINKS_AN_HOUR);
+  }
 
   // A person reads why, each time anew, and can go on with another address.
   const page = await (await browser.newContext()).newPage();
@@ -398,7 +435,7 @@ test("an address gets so many links an hour, whichever way somebody asks", async
   await alert.evaluate((element) => element.setAttribute("data-read", ""));
   await fillIn(page, ADMINISTRATOR);
   await expect(alert).not.toHaveAttribute("data-read");
-  expect(mails()).toBe(LINKS_AN_HOUR);
+  expect(mails()).toBe(2 * LINKS_AN_HOUR);
   await fillIn(page, OTHER_ADDRESS);
   await page.waitForURL(/verify-request/);
 });
@@ -435,16 +472,19 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
   await alarms.getByRole("button", { name: "Close" }).click();
   await expect(alarms).toContainText("No open alarms.");
 
-  // Somebody else sees the same page and gets no mail. Neither does it matter to
-  // an administrator that identity-svc is away.
+  // Somebody else sees the same page and gets no mail. Without identity-svc nobody
+  // counts, so an administrator gets none either.
   const stranger = await (await browser.newContext()).newPage();
   const before = grid.mail.mails.length;
   await stranger.goto(`${grid.adminUrl}/providers`);
   await fillIn(stranger, SECOND);
   await stranger.waitForURL(/verify-request/);
   await grid.identity.stop();
-  const link = await askForLink(stranger, `${grid.adminUrl}/providers`, FORMER_ADMINISTRATOR);
+  await stranger.goto(`${grid.adminUrl}/providers`);
+  await fillIn(stranger, FORMER_ADMINISTRATOR);
+  await expect(stranger.getByText("could not send you a sign-in link")).toBeVisible();
   await grid.identity.start();
+  const link = await askForLink(stranger, `${grid.adminUrl}/providers`, FORMER_ADMINISTRATOR);
   expect(grid.mail.mails.slice(before).map((m) => m.to)).toEqual([FORMER_ADMINISTRATOR]);
 
   await grid.admin.stop();

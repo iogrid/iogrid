@@ -15,6 +15,7 @@ vi.mock("next-auth/providers/nodemailer", () => ({
     sendVerificationRequest: ({ identifier }: { identifier: string }) => mail.sendMail({ to: identifier }),
   }),
 }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("next/server", async (original) => ({
   ...(await original<object>()),
   after: (task: () => Promise<void>) => mail.later.push(task),
@@ -86,19 +87,27 @@ describe("a sign-in link", () => {
     expect(mail.sendMail.mock.calls.map(([m]) => m.to)).toEqual(["first@example.org"]);
   });
 
-  it("tells everybody when the mail server is away", async () => {
+  it("tells everybody when the mail server is away, and counts for nobody", async () => {
     mail.verify.mockRejectedValue(new Error("connect ECONNREFUSED"));
-    await expect(ask("first@example.org")).rejects.toThrow();
-    await expect(ask("third@example.org")).rejects.toThrow();
+    const fetcher = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetcher);
+    for (const email of ["first@example.org", "third@example.org"]) {
+      await expect(ask(email)).rejects.toThrow("ECONNREFUSED");
+      const [url, init] = fetcher.mock.lastCall!;
+      expect(url).toMatch(/\/internal\/v1\/sign-in-mails\/failed$/);
+      expect(JSON.parse(init.body as string)).toEqual({ email, console: true, left: false });
+    }
     mail.verify.mockResolvedValue(true);
   });
 
-  it("that the mail server refuses is in the log", async () => {
+  it("that the mail server refuses is in the log, and stays counted", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     mail.sendMail.mockRejectedValueOnce(new Error("452 no room for first@example.org"));
     await ask("first@example.org");
     await Promise.all(mail.later.map((task) => task()));
     const said = log.mock.calls.flat().join(" ");
+    // Only somebody on the list could get a count back, and who asks would see it.
+    expect(fetch).not.toHaveBeenCalled();
     expect(said).toContain("452 no room");
     expect(said).not.toContain("first@example.org");
     expect(said).not.toContain("secret");

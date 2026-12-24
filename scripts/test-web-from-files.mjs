@@ -270,7 +270,7 @@ async function main() {
         });
         const { status } = asked;
         const to = asked.headers.get("location") ?? "";
-        // The mail of the console leaves after the answer.
+        // The mail leaves after the answer.
         for (const end = Date.now() + 5_000; to.includes("/verify-request") && box.mails.length === before && Date.now() < end; ) await sleep(50);
         const link = box.mails.length > before && box.mails.at(-1).text.match(/https?:\/\/\S+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/);
         return link ? link[0].replaceAll("&amp;", "&") : { status, to, problem: `no mail; answer ${status} to ${to}` };
@@ -347,14 +347,34 @@ async function main() {
   // identity-svc decides about each mail, and nobody else.
   const place = app === "admin";
   await browser(base).ask(mail, " Person@Example.org", { "x-forwarded-for": "198.51.100.1, 203.0.113.7" });
-  const about = id.mails.at(-1);
-  check("identity-svc is asked before a mail, with the service token", about?.authorization === `Bearer ${serviceToken}` && about.email === "person@example.org" && about.console === place, JSON.stringify({ ...about, authorization: undefined }));
-  check("and hears what the proxies say about where the person is", about?.forwardedFor === "198.51.100.1, 203.0.113.7", about?.forwardedFor);
-  await browser(base).ask();
-  check("without a proxy it hears the address of the peer", /^(::ffff:)?127\.0\.0\.1$/.test(id.mails.at(-1).forwardedFor), id.mails.at(-1).forwardedFor);
+  // The console asks once: whoever is on its list gets the mail.
+  const steps = place ? [""] : ["", "/leaves"];
+  const abouts = id.mails.slice(-steps.length);
+  check("identity-svc is asked about a mail, with the service token", abouts.every((a) => a.authorization === `Bearer ${serviceToken}` && a.email === "person@example.org" && a.console === place), JSON.stringify(abouts.map((a) => ({ ...a, authorization: undefined }))));
+  check(`it is asked ${steps.length === 1 ? "once" : "before the link and before the mail"}`, abouts.map((a) => a.step).join() === steps.join(), abouts.map((a) => a.step).join());
+  if (app === "web") {
+    check("and hears what the proxies say about where the person is", id.mails.at(-1).forwardedFor === "198.51.100.1, 203.0.113.7", id.mails.at(-1).forwardedFor);
+    await browser(base).ask();
+    check("without a proxy it hears the address of the peer", /^(::ffff:)?127\.0\.0\.1$/.test(id.mails.at(-1).forwardedFor), id.mails.at(-1).forwardedFor);
+  }
   const program = { "x-auth-return-redirect": "1" };
   // Next.js writes localhost for 127.0.0.1.
   const saysWhy = (answer, error) => answer.status === 302 && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(answer.to.replace(`/account?error=${error}`, ""));
+  if (app === "web") {
+    const seen = await browser(base).ask(mail, "person@example.org", program).then(() => id.mails.length);
+    id.leaves = 429;
+    const stays = await browser(base).ask();
+    check("a mail that may not leave stays here, and the answer is the same", stays.status === 302 && stays.to?.includes("/api/auth/verify-request") && id.mails.length === seen + 2, stays.problem ?? "a mail");
+    id.leaves = 204;
+    mail.full = true;
+    const before = id.mails.length;
+    await browser(base).ask();
+    await eventually("the count to be given back", async () => id.mails.length === before + 3).catch(() => {});
+    check("a mail that the mail server refuses is given back", id.mails.at(-1).step === "/failed" && id.mails.at(-1).left === true, JSON.stringify(id.mails.slice(before).map((m) => m.step)));
+    mail.full = false;
+  }
+  const page2 = await (await browser(base).go(`${base}/api/auth/verify-request?provider=nodemailer&type=email`)).headers.get("location");
+  check("the page after that promises no mail", /\/account\/verify-request\?/.test(page2 ?? "") && (await (await fetch(base + "/account/verify-request")).text()).includes("If this address can get a sign-in link now"), `${page2}`);
   id.mayMail = 429;
   for (const email of ["person@example.org", "nobody@example.org"]) {
     const over = await browser(base).ask(mail, email);
@@ -364,8 +384,7 @@ async function main() {
   }
   id.mayMail = 503;
   const without = await browser(base).ask();
-  if (app === "web") check("without identity-svc there is no mail, and the page says so", saysWhy(without, "MailNotSent"), without.problem ?? "a mail");
-  else check("an administrator gets a link without identity-svc too", typeof without === "string", without.problem);
+  check("without identity-svc there is no mail, and the page says so", saysWhy(without, "MailNotSent"), without.problem ?? "a mail");
   check("the log says that identity-svc did not answer, and names nobody", s.out.includes("identity-svc has not counted a mail with a sign-in link: the answer is 503") && !s.out.includes("person@example.org"), s.out);
   id.mayMail = 204;
   const two = await browser(base).ask(mail, "person@example.org,example.com");
