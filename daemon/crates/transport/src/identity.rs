@@ -218,9 +218,8 @@ pub struct PairingRequest {
     /// daemon was reinstalled / the keypair was wiped on the same host),
     /// the coordinator UPDATES the existing row in-place instead of
     /// INSERTing a duplicate. Without this, every re-pair from the same
-    /// machine appeared as a fresh provider in /admin/providers — the
-    /// "Hatice's Mac" + "provider-a7a93576-…" duplicate Hatice spotted
-    /// on 2026-05-20 was exactly this bug.
+    /// machine appeared as a fresh provider in /admin/providers, once
+    /// under its name and once as `provider-<short-id>`.
     ///
     /// `#[serde(default, skip_serializing_if = "String::is_empty")]` so
     /// older daemons (or test harnesses) that ship an empty string get
@@ -244,7 +243,7 @@ pub struct PairingRequest {
 ///
 /// Normalisation:
 ///   * Strip a trailing `.local` (macOS bonjour suffix) so paired Macs
-///     show as `Hatices-Mac-mini-2` rather than `Hatices-Mac-mini-2.local`.
+///     show as `Studio-Mac-mini-2` rather than `Studio-Mac-mini-2.local`.
 ///   * Trim ASCII whitespace.
 ///   * Truncate to 64 chars (DB column is unconstrained TEXT, but the
 ///     operator-visible chrome looks bad past ~64 chars).
@@ -492,12 +491,12 @@ mod tests {
         let req = PairingRequest {
             pairing_token: "tok".into(),
             csr_pem: "csr".into(),
-            display_name: "Hatices-Mac-mini-2".into(),
+            display_name: "Studio-Mac-mini-2".into(),
             ..PairingRequest::default()
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(
-            json.contains("\"display_name\":\"Hatices-Mac-mini-2\""),
+            json.contains("\"display_name\":\"Studio-Mac-mini-2\""),
             "populated display_name must round-trip; got {json}"
         );
     }

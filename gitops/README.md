@@ -11,7 +11,7 @@
 > recipe below as historical context, not a runbook to execute against prod.
 
 This directory contains the **Phase 0 unblock** Flux manifests for getting
-the iogrid coordinator services running on the openova-io mothership
+the iogrid coordinator services running on the shared management
 cluster. It is the iogrid-side half of issue
 [#201](https://github.com/iogrid/iogrid/issues/201) Layer 2 (coordinator
 services not deployed).
@@ -19,8 +19,8 @@ services not deployed).
 > This directory is intentionally separate from `infra/k8s/flux/`, which
 > holds *reference copies* of the canonical Flux CRs that live in
 > `iogrid/iogrid-ops`. `gitops/flux/` is the **directly-applicable**,
-> founder-facing bootstrap set: one `kubectl apply -k` and Flux starts
-> reconciling the iogrid namespace on the mothership.
+> operator-facing bootstrap set: one `kubectl apply -k` and Flux starts
+> reconciling the iogrid namespace on that cluster.
 
 ---
 
@@ -39,12 +39,11 @@ gitops/
 
 ---
 
-## Quick-start (founder, on the mothership)
+## Quick-start (operator)
 
 Prerequisites:
 
-- `kubectl` configured against the mothership cluster (default kubeconfig
-  on the bastion: `~/.kube/config` → `https://45.151.123.50:6443`).
+- `kubectl` configured against the cluster.
 - Flux v2 already installed on the cluster (`flux check`).
 - CNPG operator installed (the iogrid base ships a `Cluster` CR).
 - Cilium with cluster-mesh + mutual-auth enabled (per
@@ -85,7 +84,7 @@ for the exact key set and inline `kubectl create secret` recipes:
 | # | Secret name              | Owner / how to obtain                                   |
 |---|--------------------------|---------------------------------------------------------|
 | 1 | `iogrid-google-oauth`    | Google Cloud Console > APIs & Services > Credentials   |
-| 2 | `iogrid-smtp`            | Stalwart admin (mail.openova.io) — create service principal |
+| 2 | `iogrid-smtp`            | admin of the mail server — create a service principal  |
 | 3 | `iogrid-database`        | wrap CNPG's auto-generated `iogrid-pg-app` Secret      |
 | 4 | `iogrid-nats`            | in-cluster URL; no creds needed for Phase 0            |
 | 5 | `iogrid-redis`           | bitnami Redis chart's auto-generated password          |
@@ -140,17 +139,13 @@ of the Phase 0 blocker need separate work:
   Ready, external clients hitting `https://api.iogrid.org/healthz` will
   still see the Traefik default cert + 404 until either (a) the
   `infra/k8s/gateways/*.yaml` manifests get translated to Traefik
-  `IngressRoute`/`IngressRouteTCP`, or (b) the mothership finishes the
-  Traefik → Cilium Gateway migration. This is mothership-side work; see
-  the Layer 3 section of [`docs/PHASE0-UNBLOCK.md`](../docs/archive/2026-05-21-phase0-unblock.md).
+  `IngressRoute`/`IngressRouteTCP`, or (b) the cluster finishes the
+  Traefik → Cilium Gateway migration. This is work on the cluster's side.
 
 - **Layer 1** (daemon not installed) — the owner of the machine runs the command
   from `https://iogrid.org/onboard` ([`installer/README.md`](../installer/README.md)),
   AFTER Layers 2 and 3 are green, so the daemon has a working coordinator to
   pair against.
-
-See [`docs/PHASE0-UNBLOCK.md`](../docs/archive/2026-05-21-phase0-unblock.md) for the full
-step-by-step runbook.
 
 ---
 
@@ -163,7 +158,7 @@ ignore patterns) require:
 
 1. Edit the relevant file in `gitops/flux/`.
 2. PR + merge.
-3. Founder re-runs `kubectl apply -k gitops/flux/` on the mothership.
+3. An operator re-runs `kubectl apply -k gitops/flux/`.
 
 Flux does NOT self-reconcile its own bootstrap CRs — by design. The
 authoritative copy lives in `iogrid/iogrid-ops` for cluster-bootstrap

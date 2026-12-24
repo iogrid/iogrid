@@ -1,4 +1,4 @@
-// Phase 0 customer demo — vCard LinkedIn enrichment via iogrid proxy.
+// Example customer — completes a contact card from a public LinkedIn page via the iogrid proxy.
 //
 // Build:
 //
@@ -7,8 +7,8 @@
 // Run:
 //
 //	IOGRID_API_KEY=ig_live_... \
-//	IOGRID_WORKSPACE=vcard-prod \
-//	./vcard-enrich -vanity satyanadella
+//	IOGRID_WORKSPACE=my-workspace \
+//	./vcard-enrich -vanity jane-doe
 //
 // What this binary does:
 //
@@ -86,9 +86,9 @@ type Config struct {
 
 func loadConfig(args []string) (*Config, error) {
 	fs := flag.NewFlagSet("vcard-enrich", flag.ContinueOnError)
-	vanity := fs.String("vanity", "", "LinkedIn vanity handle (required, e.g. 'satyanadella')")
+	vanity := fs.String("vanity", "", "LinkedIn vanity handle (required, e.g. 'jane-doe')")
 	timeout := fs.Duration("timeout", 10*time.Second, "per-request timeout")
-	ua := fs.String("user-agent", "Mozilla/5.0 (compatible; vCardEnrich/0.1; +https://vcard.dynolabs.io/bot)", "User-Agent header")
+	ua := fs.String("user-agent", "Mozilla/5.0 (compatible; vCardEnrich/0.1; +https://example.com/bot)", "User-Agent header")
 	dryRun := fs.Bool("dry-run", false, "skip the network round-trip (CI mode — uses bundled fixture HTML)")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -110,7 +110,7 @@ func loadConfig(args []string) (*Config, error) {
 	}
 	if !cfg.DryRun {
 		if cfg.APIKey == "" {
-			return nil, errors.New("IOGRID_API_KEY env var is required (issued by the customer onboarding flow — see docs/PHASE0_FIRST_CUSTOMER.md)")
+			return nil, errors.New("IOGRID_API_KEY env var is required (a key of your workspace: https://iogrid.org/customer)")
 		}
 		if cfg.Workspace == "" {
 			return nil, errors.New("IOGRID_WORKSPACE env var is required")
@@ -445,7 +445,7 @@ func ExtractProfile(body string) *EnrichResult {
 		}
 		switch prop {
 		case "og:title":
-			// "Satya Nadella - Chairman and CEO at Microsoft - Microsoft | LinkedIn"
+			// "Jane Doe - Head of Research at Example Corp - Example Corp | LinkedIn"
 			parts := splitMetaTitle(c)
 			if len(parts) > 0 && r.Name == "" {
 				r.Name = strings.TrimSpace(parts[0])
@@ -545,14 +545,14 @@ func enrichFixture(vanity string) *EnrichResult {
 const fixtureHTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta property="og:title" content="Satya Nadella - Chairman and CEO at Microsoft - Microsoft | LinkedIn">
-<meta property="og:description" content="As Chairman and Chief Executive Officer of Microsoft...">
-<title>Satya Nadella - Microsoft | LinkedIn</title>
+<meta property="og:title" content="Jane Doe - Head of Research at Example Corp - Example Corp | LinkedIn">
+<meta property="og:description" content="As Head of Research of Example Corp...">
+<title>Jane Doe - Example Corp | LinkedIn</title>
 </head>
 <body>
 <main>
-<h1 class="text-heading-xlarge">Satya Nadella</h1>
-<div class="text-body-medium break-words">Chairman and CEO at Microsoft</div>
+<h1 class="text-heading-xlarge">Jane Doe</h1>
+<div class="text-body-medium break-words">Head of Research at Example Corp</div>
 </main>
 </body>
 </html>`

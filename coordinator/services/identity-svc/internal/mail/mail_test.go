@@ -49,8 +49,8 @@ func TestRenderMagicLink_StepUp_HasConfirmCopy(t *testing.T) {
 
 func TestRenderMergeNotice_HasBothEmails(t *testing.T) {
 	subject, html, _, err := RenderMergeNotice(MergeNoticeData{
-		MatchedEmail: "alice@company.com",
-		PrimaryEmail: "alice@gmail.com",
+		MatchedEmail: "alice@work.example",
+		PrimaryEmail: "alice@example.com",
 	})
 	if err != nil {
 		t.Fatalf("RenderMergeNotice: %v", err)
@@ -58,7 +58,7 @@ func TestRenderMergeNotice_HasBothEmails(t *testing.T) {
 	if !strings.Contains(subject, "merged") {
 		t.Errorf("subject missing 'merged': %q", subject)
 	}
-	if !strings.Contains(html, "alice@company.com") || !strings.Contains(html, "alice@gmail.com") {
+	if !strings.Contains(html, "alice@work.example") || !strings.Contains(html, "alice@example.com") {
 		t.Errorf("html missing both addresses: %q", html)
 	}
 }

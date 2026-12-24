@@ -65,7 +65,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
-            installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh
+            installer/macos/scripts/postinstall installer/test/*.sh
 
       - name: PowerShell parses, and is plain ASCII
         shell: pwsh

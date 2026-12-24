@@ -84,7 +84,7 @@ Override knobs (all optional):
    IOGRID_API_KEY=ig_live_phase0_... \
    IOGRID_WORKSPACE=phase0-workspace \
    PROXY_URL=proxy.iogrid.org:443 \
-   ./vcard-enrich-linux-amd64 -vanity satyanadella -timeout 60s
+   ./vcard-enrich-linux-amd64 -vanity jane-doe -timeout 60s
    ```
 6. Expected output: JSON with `"proxy_used": true` and a real HTTP
    response from the destination (`200`/`403`/`429` all count — the

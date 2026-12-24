@@ -185,7 +185,7 @@ iOS native modal. After "Continue with Apple" tap:
 │        ╲           ╱        │
 │         ╰─────────╯         │
 │        🇩🇪 Frankfurt         │
-│      45.79.83.117           │
+│      203.0.113.117          │
 │                             │
 │   ↓ 1.2 MB                  │
 │   ↑ 248 KB                  │
@@ -242,7 +242,7 @@ iOS native modal. After "Continue with Apple" tap:
 │  ACCOUNT                    │
 │  ┌─────────────────────┐    │
 │  │ Signed in as      › │    │
-│  │ emrahbaysal@…       │    │
+│  │ jane.doe@…          │    │
 │  └─────────────────────┘    │
 │  ┌─────────────────────┐    │
 │  │ Wallet (ping)     › │    │

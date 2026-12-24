@@ -25,13 +25,13 @@ import (
 // path against the fixture HTML the production page ships in 2026-05.
 func TestExtractProfile_CanonicalSSR(t *testing.T) {
 	r := ExtractProfile(fixtureHTML)
-	if r.Name != "Satya Nadella" {
-		t.Fatalf("name: got %q want %q", r.Name, "Satya Nadella")
+	if r.Name != "Jane Doe" {
+		t.Fatalf("name: got %q want %q", r.Name, "Jane Doe")
 	}
-	if r.Title != "Chairman and CEO at Microsoft" {
+	if r.Title != "Head of Research at Example Corp" {
 		t.Fatalf("title: got %q", r.Title)
 	}
-	if r.Company != "Microsoft" {
+	if r.Company != "Example Corp" {
 		t.Fatalf("company: got %q", r.Company)
 	}
 }
@@ -62,10 +62,10 @@ func TestExtractProfile_TwoSegmentTitle(t *testing.T) {
 // back to a richer extractor.
 func TestExtractProfile_NoMetaFallbackToTitle(t *testing.T) {
 	html := `<!DOCTYPE html><html><head>
-<title>Tim Cook | LinkedIn</title>
+<title>John Doe | LinkedIn</title>
 </head><body></body></html>`
 	r := ExtractProfile(html)
-	if r.Name != "Tim Cook" {
+	if r.Name != "John Doe" {
 		t.Fatalf("name: got %q", r.Name)
 	}
 	if r.Title != "" || r.Company != "" {
@@ -86,7 +86,7 @@ func TestExtractProfile_NoSignal(t *testing.T) {
 
 // TestSplitMetaTitle_StripsLinkedInSuffix asserts the " | LinkedIn"
 // suffix is dropped before the dash-split. (Without this we'd surface
-// "Microsoft | LinkedIn" as the company.)
+// "Example Corp | LinkedIn" as the company.)
 func TestSplitMetaTitle_StripsLinkedInSuffix(t *testing.T) {
 	parts := splitMetaTitle("A - B - C | LinkedIn")
 	if len(parts) != 3 || parts[2] != "C" {
@@ -98,12 +98,12 @@ func TestSplitMetaTitle_StripsLinkedInSuffix(t *testing.T) {
 // deterministic result without making any network calls. This is what
 // CI uses to exercise the binary without actually scraping LinkedIn.
 func TestEnrichVanity_DryRun(t *testing.T) {
-	cfg := &Config{Vanity: "satyanadella", DryRun: true}
+	cfg := &Config{Vanity: "jane-doe", DryRun: true}
 	r, err := EnrichVanity(context.Background(), cfg, nil)
 	if err != nil {
 		t.Fatalf("dry-run enrich: %v", err)
 	}
-	if r.Name != "Satya Nadella" {
+	if r.Name != "Jane Doe" {
 		t.Fatalf("name: %q", r.Name)
 	}
 	if r.ProxyUsed {
@@ -117,7 +117,7 @@ func TestEnrichVanity_DryRun(t *testing.T) {
 func TestLoadConfig_RequiresAPIKey(t *testing.T) {
 	t.Setenv("IOGRID_API_KEY", "")
 	t.Setenv("IOGRID_WORKSPACE", "")
-	_, err := loadConfig([]string{"-vanity", "satyanadella"})
+	_, err := loadConfig([]string{"-vanity", "jane-doe"})
 	if err == nil {
 		t.Fatal("expected loadConfig to refuse wet-run without IOGRID_API_KEY")
 	}
@@ -146,7 +146,7 @@ func TestLoadConfig_DryRunSkipsCredentialCheck(t *testing.T) {
 // surfacing work — no SOCKS5 here (covered in the e2e smoke).
 func TestEnrichVanity_HTTPRoundTrip(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.URL.Path, "/in/satyanadella") {
+		if !strings.Contains(r.URL.Path, "/in/jane-doe") {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 		if r.Header.Get("User-Agent") == "" {
@@ -158,7 +158,7 @@ func TestEnrichVanity_HTTPRoundTrip(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cfg := &Config{Vanity: "satyanadella", UserAgent: "test/1.0"}
+	cfg := &Config{Vanity: "jane-doe", UserAgent: "test/1.0"}
 	// Override target via a custom client that rewrites the request URL.
 	hc := &http.Client{
 		Transport: rewriteTransport{base: http.DefaultTransport, rewriteTo: srv.URL},
@@ -167,7 +167,7 @@ func TestEnrichVanity_HTTPRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enrich: %v", err)
 	}
-	if r.Name != "Satya Nadella" {
+	if r.Name != "Jane Doe" {
 		t.Fatalf("name: %q", r.Name)
 	}
 	if !r.ProxyUsed {
@@ -211,7 +211,7 @@ func TestProxyClient_TLSWrappedSOCKS5(t *testing.T) {
 	// 1. Build a destination HTTP server pretending to be LinkedIn.
 	//    SOCKS5 CONNECT will tunnel to its address.
 	dest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.URL.Path, "/in/satyanadella") {
+		if !strings.Contains(r.URL.Path, "/in/jane-doe") {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 		w.Header().Set("X-Iogrid-Provider-Country", "DE")
@@ -252,7 +252,7 @@ func TestProxyClient_TLSWrappedSOCKS5(t *testing.T) {
 		APIKey:        "secret-key",
 		Workspace:     "workspace",
 		ProxyHostPort: gateAddr,
-		Vanity:        "satyanadella",
+		Vanity:        "jane-doe",
 		Timeout:       5 * time.Second,
 		UserAgent:     "test/1.0",
 	}
@@ -282,7 +282,7 @@ func TestProxyClient_TLSWrappedSOCKS5(t *testing.T) {
 	//    SOCKS5 + tunnelling exercised, but the URL host has to match
 	//    what the CONNECT request targets).
 	cfg2 := *cfg
-	cfg2.Vanity = "satyanadella"
+	cfg2.Vanity = "jane-doe"
 	// Patch: instead of asking the http.Client to dial linkedin.com, ask
 	// it to dial dest.URL — the CONNECT addr the client sends becomes
 	// destAddr, which is what fakeSocks5Serve accepts.
@@ -291,7 +291,7 @@ func TestProxyClient_TLSWrappedSOCKS5(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enrich: %v", err)
 	}
-	if r.Name != "Satya Nadella" {
+	if r.Name != "Jane Doe" {
 		t.Fatalf("name: %q", r.Name)
 	}
 	if !r.ProxyUsed {

@@ -33,7 +33,7 @@ func TestNATSEmitterPublishesBillingWireEnvelope(t *testing.T) {
 	err := em.Emit(context.Background(), Event{
 		BuildID:         "bld-xyz",
 		WorkspaceID:     "ws-1",
-		ProviderID:      "prov-hatice",
+		ProviderID:      "prov-a",
 		BillableMinutes: 4,
 		FinishedAt:      finished,
 		TerminalStatus:  "succeeded",
@@ -52,8 +52,8 @@ func TestNATSEmitterPublishesBillingWireEnvelope(t *testing.T) {
 	if got.WorkloadID != "bld-xyz" {
 		t.Errorf("workload_id = %q, want the build id", got.WorkloadID)
 	}
-	if got.ProviderID != "prov-hatice" {
-		t.Errorf("provider_id = %q, want prov-hatice (else earnings credit nobody)", got.ProviderID)
+	if got.ProviderID != "prov-a" {
+		t.Errorf("provider_id = %q, want prov-a (else earnings credit nobody)", got.ProviderID)
 	}
 	if got.WorkloadType != WireWorkloadType {
 		t.Errorf("workload_type = %q, want %q", got.WorkloadType, WireWorkloadType)

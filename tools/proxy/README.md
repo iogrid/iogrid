@@ -45,11 +45,11 @@ Connects through the SOCKS5 proxy to determine the provider's public IP address.
 ```bash
 # Get IPv4 address
 ./get-ip -ipversion ipv4
-# Output: 5.21.76.248
+# Output: 203.0.113.7
 
 # Get IPv6 address
 ./get-ip -ipversion ipv6
-# Output: 2a02:2908:4400:cbc:c036:4245:4da8:4dcd
+# Output: 2001:db8:1:2::7
 
 # Auto-detect (prefer IPv4, fall back to IPv6)
 ./get-ip -ipversion auto
@@ -112,11 +112,11 @@ VERBOSE=1 ./speed-test.sh latency
   Provider Routing Test
 ════════════════════════════════════════════════════════════════
 ℹ Testing IPv4 routing...
-  IPv4 via ipv4.icanhazip.com: 5.21.76.248
+  IPv4 via ipv4.icanhazip.com: 203.0.113.7
 ✓ IPv4 routing working
 
 ℹ Testing IPv6 routing...
-  IPv6 via ident.me: 2a02:2908:4400:cbc:c036:4245:4da8:4dcd
+  IPv6 via ident.me: 2001:db8:1:2::7
 ✓ IPv6 routing working
 ```
 
@@ -156,7 +156,7 @@ Automated database cleanup and verification pipeline for provider restoration.
 
 # Outputs:
 # ✓ Provider online (last_seen: 2s ago)
-# ✓ Snapshot saved: /tmp/hatice-pre-cleanup-1780245372.tsv
+# ✓ Snapshot saved: /tmp/provider-pre-cleanup.tsv
 # ✓ Cleanup transaction committed
 # ✓ TLS connection
 # ✓ SOCKS5 greeting

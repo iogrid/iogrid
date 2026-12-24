@@ -16,7 +16,7 @@ spec:
     solvers:
       - http01:
           gatewayHTTPRoute:
-            # §854 (OpenOva founder hard ban, openova-io/openova#5088):
+            # No NodePorts here, ever:
             # cert-manager defaults HTTP-01 solver Services to NodePort even
             # for gateway solvers — every pending challenge leaked one
             # (cm-acme-http-solver-* 8089:3xxxx). ClusterIP is all a
@@ -44,7 +44,7 @@ spec:
     solvers:
       - http01:
           gatewayHTTPRoute:
-            # §854 (OpenOva founder hard ban, openova-io/openova#5088):
+            # No NodePorts here, ever:
             # cert-manager defaults HTTP-01 solver Services to NodePort even
             # for gateway solvers — every pending challenge leaked one
             # (cm-acme-http-solver-* 8089:3xxxx). ClusterIP is all a

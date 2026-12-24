@@ -3,7 +3,7 @@
 #
 # 🔴 SUSPENDED — DO NOT UNSUSPEND / DO NOT COPY-AND-RECONCILE UNTIL #637's
 # off-prod validation passes. Reconciling overlays/prod onto the live
-# contabo-mkt cluster CRASHLOOPS the stack (caused a multi-service prod
+# cluster CRASHLOOPS the stack (caused a multi-service prod
 # incident 2026-06-03). Outstanding gates before this is safe to unsuspend:
 #   1. Per-svc SECRETS provisioned (identity-svc-secrets GOOGLE_CLIENT_ID/
 #      SECRET + IOGRID_SERVICE_TOKEN; proxy-gateway-secrets DEV_API_KEYS) —

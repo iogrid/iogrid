@@ -40,9 +40,9 @@ func TestCapabilityReportREST_RefreshesStaleRecord(t *testing.T) {
 
 	// A provider paired with NO capabilities (the real post-pairing state).
 	p := &store.Provider{
-		ID:          "c0138910-9f41-4a05-972f-c6915760e0f0",
+		ID:          "22222222-2222-2222-2222-222222222222",
 		OwnerUserID: "11111111-1111-1111-1111-111111111111",
-		DisplayName: "Hatices-Mac-mini-2",
+		DisplayName: "Studio-Mac-mini-2",
 		Capabilities: store.Capability{
 			SupportedTypes: []string{}, // empty == stale
 		},

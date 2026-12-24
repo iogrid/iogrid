@@ -4,7 +4,7 @@
 #
 # Closes the manual half of #452. The full chain is:
 #
-#   1. Run this script offline (founder's laptop, NOT bastion):
+#   1. Run this script offline (an operator's own laptop, no shared host):
 #         ./scripts/identity-svc-jwt-keypair-gen.sh ~/iogrid-jwt-keys
 #   2. The script writes private.pem (0600) + public.pem (0644) to that dir.
 #   3. Base64-encode each file and stage as Kubernetes Secret data:
@@ -20,7 +20,7 @@
 #         JWT_KEYPAIR_PUBLIC_PATH=/etc/identity-svc/jwt/public.pem
 #      + mount the secret at /etc/identity-svc/jwt/.
 #
-# The .pem files NEVER leave the founder's laptop unsealed. The script
+# The .pem files NEVER leave that laptop unsealed. The script
 # refuses to write to /tmp or any world-readable dir — the dir must be
 # user-owned with mode 0700 (or it creates one).
 #
