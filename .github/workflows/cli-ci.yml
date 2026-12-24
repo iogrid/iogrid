@@ -17,7 +17,9 @@ on:
     paths:
       - 'cmd/iogrid/**'
       - 'cmd/adhoc/**'
-      - '.gitignore'          # cmd/adhoc has a test that looks at it
+      - '.gitignore'          # cmd/adhoc has tests that look at these three
+      - 'scripts/adhoc-profiles.sh'
+      - '.github/workflows/adhoc-profiles.yml'
       - 'sdks/go/vpn/**'
       - '.github/workflows/cli-ci.yml'
   pull_request:
@@ -25,6 +27,8 @@ on:
       - 'cmd/iogrid/**'
       - 'cmd/adhoc/**'
       - '.gitignore'
+      - 'scripts/adhoc-profiles.sh'
+      - '.github/workflows/adhoc-profiles.yml'
       - 'sdks/go/vpn/**'
       - '.github/workflows/cli-ci.yml'
   workflow_dispatch: {}

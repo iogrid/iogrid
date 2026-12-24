@@ -42,6 +42,9 @@ org.example.app.tunnel
   the name of the plan is free for a new one: yes
 Apple takes a token that can only read: yes
 Whether another team has an identifier, Apple says only when it is made.
+identifiers: 0 made, 0 there already, 0 unknown
+capabilities: 0 made, 0 there already, 0 unknown
+profiles: 0 made, 0 there already, 0 unknown
 `
 	if r.out != want || r.err != "" {
 		t.Errorf("it says:\n%s%s\nnot:\n%s", r.out, r.err, want)
@@ -136,11 +139,14 @@ func TestDevices(t *testing.T) {
 		devices []string
 		want    string
 	}{
-		"nobody's":              {[]string{"DEVPHONE01", "Emil's iPhone"}, "devices[1] of the plan is not registered at Apple, and this program registers none"},
-		"an iPad":               {[]string{"DEVPAD0004"}, "devices[0] of the plan is no iPhone"},
-		"switched off":          {[]string{"DEVPHONE03"}, "is switched off at Apple"},
-		"a name of two":         {[]string{"iPhone"}, "is the name of more than one device"},
-		"one by id and by name": {[]string{"DEVPHONE01", "Alba's iPhone"}, "devices[1] of the plan is there twice"},
+		"nobody's":            {[]string{"Alba's iPhone", "Emil's iPhone"}, "devices[1] of the plan is not the name of an iPhone that is registered at Apple, and this program registers none"},
+		"other capitals":      {[]string{"alba's iPhone"}, "devices[0] of the plan is not the name of"},
+		"only its beginning":  {[]string{"Alba"}, "devices[0] of the plan is not the name of"},
+		"Apple's id":          {[]string{"DEVPHONE01"}, "devices[0] of the plan is not the name of"},
+		"an iPad":             {[]string{"Dora's iPad"}, "devices[0] of the plan is no iPhone"},
+		"switched off":        {[]string{"Cleo's old iPhone"}, "is switched off at Apple"},
+		"a name of two":       {[]string{"iPhone"}, "devices[0] of the plan is the name of more than one device"},
+		"a good one and that": {[]string{"Alba's iPhone", "iPhone"}, "devices[1] of the plan is the name of more than one device"},
 	} {
 		a, p := newApple(t), aPlan()
 		p.Devices = c.devices
@@ -150,11 +156,55 @@ func TestDevices(t *testing.T) {
 		}
 		r.has(t, c.want)
 	}
-	// One of two with the same name, by its id.
+	// One is enough, and no other one comes along, also not from a profile that is there.
 	a, p := newApple(t), aPlan()
-	p.Devices = []string{"DEVTWIN006"}
-	if r := a.run(t, p, t.TempDir(), "--make"); r.code != 0 || !slices.Equal(a.profiles[0].related["devices"], p.Devices) {
-		t.Errorf("exit code %d: %s", r.code, r.err)
+	p.Devices = []string{"Alba's iPhone"}
+	a.addProfile("Of three", a.addBundle("org.example.app.tunnel", "NETWORK_EXTENSIONS").id, "CERTLIVE03", "DEVPHONE01", "DEVPHONE02", "DEVTWIN005")
+	r := a.run(t, p, t.TempDir(), "--make")
+	if r.code != 0 || len(a.profiles) != 3 {
+		t.Fatalf("exit code %d, %d profiles: %s", r.code, len(a.profiles), r.err)
+	}
+	for _, made := range a.profiles[1:] {
+		if !slices.Equal(made.related["devices"], []string{"DEVPHONE01"}) {
+			t.Errorf("%v is for %v", made.attributes["name"], made.related["devices"])
+		}
+	}
+	r.has(t, "org.example.app.mobileprovision: ends 2027-07-11, iPhones: 1,", "org.example.app.tunnel.mobileprovision: ends 2027-07-11, iPhones: 1,")
+}
+
+// The first look: which iPhones are there. Only the private file has their names, and nothing
+// has their numbers.
+func TestIPhones(t *testing.T) {
+	a, dir := newApple(t), t.TempDir()
+	a.page = 2
+	r := a.run(t, noPlan, dir)
+	if want := "nothing is made at Apple\nregistered iPhones that a plan can name: 2\nthere is more to read, in apple-says.txt in the folder of --out\n"; r.code != 0 || r.text() != want {
+		t.Errorf("exit code %d, it says:\n%s", r.code, r.text())
+	}
+	const want = `The iPhones that are registered at Apple, by the name that a plan has to use:
+  "Alba's iPhone"
+  "Bruno's iPhone"
+  "Cleo's old iPhone"   not for a plan: it is switched off at Apple
+  "iPhone"   not for a plan: another device has the same name
+  "iPhone"   not for a plan: another device has the same name
+
+`
+	if got := files(t, dir); len(got) != 1 || got["apple-says.txt"] != want {
+		t.Errorf("it writes down:\n%v", got)
+	}
+	for _, r := range a.requests {
+		if r.Method+" "+r.URL.Path != "GET /v1/devices" {
+			t.Errorf("Apple was asked: %s %s", r.Method, r.URL.Path)
+		}
+	}
+	a.wantMade(t)
+	// What it cannot do: without a place for the names, with an old one, with --make.
+	asked := len(a.requests)
+	a.run(t, noPlan, "").has(t, "--out is needed")
+	a.run(t, noPlan, dir).has(t, "the folder of --out is not empty")
+	a.refuse["GET /v1/devices"] = []string{denied, denied}
+	if r := a.run(t, noPlan, t.TempDir()); r.code != exitStopped || strings.Contains(r.out, "registered") || len(a.requests) != asked+2 {
+		t.Errorf("exit code %d, %d requests: %s", r.code, len(a.requests)-asked, r.text())
 	}
 }
 
@@ -315,12 +365,12 @@ func TestProfileThatIsThere(t *testing.T) {
 	t.Run("more devices than Apple shows", func(t *testing.T) {
 		a, plan := newApple(t), aPlan()
 		plan.Apps, plan.Devices = plan.Apps[1:], nil
-		var ids []string
+		var ids, names []string
 		for i := range 60 {
 			d := device("DEVMANY"+strings.Repeat("0", i+1), "Phone "+strings.Repeat("I", i+1), "IPHONE", "ENABLED", 100+i)
-			a.devices, ids = append(a.devices, d), append(ids, d.id)
+			a.devices, ids, names = append(a.devices, d), append(ids, d.id), append(names, d.attributes["name"].(string))
 		}
-		plan.Devices = ids[:mostDevices]
+		plan.Devices = names[:mostDevices]
 		a.addProfile("Of all", a.addBundle("org.example.app.tunnel", "NETWORK_EXTENSIONS").id, "CERTLIVE03", ids...)
 		if r := a.run(t, plan, t.TempDir(), "--make"); r.code != 0 {
 			t.Errorf("exit code %d: %s", r.code, r.err)
@@ -677,14 +727,15 @@ func TestPlanIsRefused(t *testing.T) {
 		"one identifier twice":    {change(`"org.example.app"`, `"org.example.App.tunnel"`), "apps[1].identifier is there twice"},
 		"an unknown capability":   {change(`"PUSH_NOTIFICATIONS"`, `"Push Notifications"`), "apps[0].capabilities[1] is no capability that Apple's API knows"},
 		"one capability twice":    {change(`"PUSH_NOTIFICATIONS"`, `"NETWORK_EXTENSIONS"`), "apps[0].capabilities[1] is there twice"},
-		"no device":               {change(`["DEVPHONE02","Alba's iPhone"]`, `[]`), "devices is empty"},
-		"devices left out":        {change(`"devices":["DEVPHONE02","Alba's iPhone"],`, ``), "devices is empty"},
-		"all devices":             {change(`"DEVPHONE02"`, `"ALL"`), "there is no way to say all devices"},
-		"a star for devices":      {change(`"DEVPHONE02"`, `"*"`), "there is no way to say all devices"},
-		"an empty device":         {change(`"DEVPHONE02"`, `" "`), "devices[0] is empty"},
-		"the number of a device":  {change(`"DEVPHONE02"`, `"`+number(1)+`"`), "devices[0] is the number of a device"},
-		"an old number":           {change(`"DEVPHONE02"`, `"`+strings.Repeat("0a", 20)+`"`), "devices[0] is the number of a device"},
-		"one device twice":        {change(`"DEVPHONE02"`, `"Alba's iPhone"`), "devices[1] is there twice"},
+		"no device":               {change(`["Bruno's iPhone","Alba's iPhone"]`, `[]`), "devices is empty"},
+		"devices left out":        {change(`"devices":["Bruno's iPhone","Alba's iPhone"],`, ``), "devices is empty"},
+		"three devices":           {change(`"Alba's iPhone"`, `"Alba's iPhone","Cleo's old iPhone"`), "devices has more than 2 entries"},
+		"all devices":             {change(`"Bruno's iPhone"`, `"ALL"`), "there is no way to say all devices"},
+		"a star for devices":      {change(`"Bruno's iPhone"`, `"*"`), "there is no way to say all devices"},
+		"an empty device":         {change(`"Bruno's iPhone"`, `" "`), "devices[0] is empty"},
+		"the number of a device":  {change(`"Bruno's iPhone"`, `"`+number(1)+`"`), "devices[0] is the number of a device"},
+		"an old number":           {change(`"Bruno's iPhone"`, `"`+strings.Repeat("0a", 20)+`"`), "devices[0] is the number of a device"},
+		"one device twice":        {change(`"Bruno's iPhone"`, `"Alba's iPhone"`), "devices[1] is there twice"},
 		"no certificate":          {change(`"CERTLIVE03"`, `""`), "certificate needs the id or the serial"},
 		"an odd serial":           {change(`"serial":""`, `"serial":"the live one"`), "certificate.serial is no serial number"},
 		"no app":                  {`{"certificate":{"id":"CERTLIVE03"},"devices":["DEVPHONE01"],"apps":[]}`, "apps is empty"},
@@ -697,7 +748,7 @@ func TestPlanIsRefused(t *testing.T) {
 		"a field in capitals":     {change(`"devices"`, `"Devices"`), "the plan has a field that is not known"},
 		"a field elsewhere":       {change(`"devices"`, `"serial":"","devices"`), "the plan has a field that is not known"},
 		"a field too many":        {change(`"devices"`, `"allDevices":true,"devices"`), "the plan has a field that is not known"},
-		"a text for a list":       {change(`["DEVPHONE02","Alba's iPhone"]`, `"Alba's iPhone"`), "the plan: devices is not of the right kind"},
+		"a text for a list":       {change(`["Bruno's iPhone","Alba's iPhone"]`, `"Alba's iPhone"`), "the plan: devices is not of the right kind"},
 		"two plans":               {string(good) + string(good), "the plan goes on behind its end"},
 		"no JSON":                 {"Alba's iPhone", "the plan is no JSON"},
 		"nothing":                 {"", "the plan is no JSON"},

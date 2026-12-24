@@ -242,7 +242,7 @@ func TestAttackOldProfileStays(t *testing.T) {
 	a.run(t, aPlan(), dir, "--make")
 	before := files(t, dir)["org.example.app.mobileprovision"]
 	pl := aPlan()
-	pl.Devices = []string{"DEVPHONE01"}
+	pl.Devices = []string{"Alba's iPhone"}
 	a.refuse["POST /v1/profiles"] = []string{denied}
 	r := a.run(t, pl, dir, "--make")
 	t.Logf("ATTACK old profile, exit %d\n%s", r.code, r.text())

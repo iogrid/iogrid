@@ -20,6 +20,10 @@ import (
 
 const usage = `adhoc: prepare an iPhone app for an ad hoc signature
 
+  adhoc iphones --out DIR
+      Writes the names of the iPhones that are registered at Apple to DIR/apple-says.txt, and
+      prints none of them. A plan needs the names. It makes nothing.
+
   adhoc profiles --plan FILE [--out DIR] [--make]
       Looks at Apple whether the identifiers and the ad hoc profiles of the plan are
       there, and says what is missing. It makes nothing without --make.
@@ -99,6 +103,8 @@ func (p *program) run(ctx context.Context, args []string) int {
 	}
 	var err error
 	switch command {
+	case "iphones":
+		err = p.iphones(ctx, args)
 	case "profiles":
 		err = p.profiles(ctx, args)
 	case "package":
@@ -106,7 +112,7 @@ func (p *program) run(ctx context.Context, args []string) int {
 	case "help", "-h", "--help":
 		err = flag.ErrHelp
 	default:
-		err = wrongCall{errors.New("the first word is profiles or package; adhoc help shows more")}
+		err = wrongCall{errors.New("the first word is iphones, profiles or package; adhoc help shows more")}
 	}
 	var wrong wrongCall
 	var open unsure

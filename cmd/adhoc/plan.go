@@ -19,7 +19,7 @@ type plan struct {
 		ID     string `json:"id"`
 		Serial string `json:"serial"`
 	} `json:"certificate"`
-	Devices []string `json:"devices"` // Apple's id of an iPhone, or its name there
+	Devices []string `json:"devices"` // the names of iPhones at Apple, letter by letter
 	Apps    []app    `json:"apps"`
 }
 
@@ -77,8 +77,8 @@ var rightOf = map[string]string{
 // byApple are on for every identifier that is not a wildcard, without anybody's order.
 var byApple = []string{"GAME_CENTER", "IN_APP_PURCHASE"}
 
-// mostDevices: with more this program could not tell whether a profile has exactly these.
-const mostDevices = mostRelated - 1
+// mostDevices: an app that is tried is for the iPhones of the one person who tries it.
+const mostDevices = 2
 
 var (
 	identifierForm = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
@@ -184,7 +184,7 @@ func (p *plan) check() error {
 		bad("devices is empty")
 	}
 	if len(p.Devices) > mostDevices {
-		bad("devices has more than %d entries", mostDevices)
+		bad("devices has more than %d entries. It is for the iPhones of the one person who tries the app, never for those of others", mostDevices)
 	}
 	for i, d := range p.Devices {
 		switch {
@@ -193,7 +193,7 @@ func (p *plan) check() error {
 		case d == "*" || strings.EqualFold(d, "all"):
 			bad("devices[%d]: there is no way to say all devices, name each one", i)
 		case numberForm.MatchString(d):
-			bad("devices[%d] is the number of a device (UDID); give Apple's id of it, or its name there", i)
+			bad("devices[%d] is the number of a device (UDID); give its name at Apple", i)
 		case slices.Index(p.Devices, d) < i:
 			bad("devices[%d] is there twice", i)
 		}

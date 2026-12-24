@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -93,16 +92,21 @@ func (p *program) profiles(ctx context.Context, args []string) error {
 			return errors.New("the folder of --out does not take files")
 		}
 	}
-	var notes strings.Builder
+	var notes strings.Builder // what is not for the log
 	j := &job{plan: plan, out: *out, say: p.say, names: map[string]bool{}}
 	j.client = newClient(p, key, *makeThem, func(text string) { notes.WriteString(text + "\n\n") })
 	err = j.run(ctx, *makeThem)
+	return p.keep(*out, notes.String(), err)
+}
+
+// keep writes down what is not for the log, and returns err with what goes wrong here.
+func (p *program) keep(out, notes string, err error) error {
 	switch {
-	case notes.Len() == 0:
-	case *out == "":
+	case notes == "":
+	case out == "":
 		p.say("there is more to read; with --out DIR it is kept in a file")
 	default:
-		if noteErr := writePrivate(*out, "apple-says.txt", []byte(notes.String())); noteErr != nil {
+		if noteErr := writePrivate(out, "apple-says.txt", []byte(notes)); noteErr != nil {
 			return errors.Join(err, noteErr)
 		}
 		p.say("there is more to read, in apple-says.txt in the folder of --out")
@@ -123,12 +127,14 @@ func (j *job) run(ctx context.Context, makeThem bool) error {
 	if err != nil {
 		return fmt.Errorf("nothing was made at Apple:\n%w", err)
 	}
+	there := j.there()
 	if !makeThem {
 		j.say("Whether another team has an identifier, Apple says only when it is made.")
+		j.numbers(there)
 		return nil
 	}
 	written := 0
-	for _, s := range j.apps {
+	for _, s := range j.apps { // one after the other: what is wrong with one is not repeated with the next
 		if err = j.finish(ctx, s); err != nil {
 			break
 		}
@@ -136,10 +142,45 @@ func (j *job) run(ctx context.Context, makeThem bool) error {
 	}
 	account := j.tell()
 	j.say("profiles written: %d of %d", written, len(j.apps))
+	for i, s := range j.apps {
+		switch {
+		case i < written:
+			j.tellFinished(s)
+		case i > written:
+			j.say("  %s: not begun", s.Identifier)
+		}
+	}
+	j.numbers(there)
 	if err != nil { // the terminal may be closed, and then nobody has seen it
 		j.note("This run stopped halfway.\n" + account + err.Error())
 	}
 	return err
+}
+
+// there counts what of the plan is at Apple before anything is made.
+func (j *job) there() map[string]int {
+	count := map[string]int{}
+	for _, s := range j.apps {
+		if s.id != "" {
+			count[anIdentifier]++
+			count[aCapability] += len(s.Capabilities)
+		}
+		if s.profile != "" {
+			count[aProfile]++
+		}
+	}
+	return count
+}
+
+// numbers is all that scripts/adhoc-profiles.sh lets into a log that everybody can read. It
+// looks for these three lines letter by letter.
+func (j *job) numbers(there map[string]int) {
+	count := func(all []order, kind string) int {
+		return len(slices.DeleteFunc(slices.Clone(all), func(o order) bool { return o.kind != kind }))
+	}
+	for _, k := range []struct{ kind, many string }{{anIdentifier, "identifiers"}, {aCapability, "capabilities"}, {aProfile, "profiles"}} {
+		j.say("%s: %d made, %d there already, %d unknown", k.many, count(j.made, k.kind), there[k.kind], count(j.unknown, k.kind))
+	}
 }
 
 // tell says by name what this run has made at Apple, and what it may have made. It returns the
@@ -218,31 +259,25 @@ func (j *job) lookAtCertificate(ctx context.Context) (wrong []error, err error) 
 	return wrong, nil
 }
 
-// lookAtDevices does not ask for the numbers of the devices, so this program never has them.
+// lookAtDevices takes the iPhones that the plan names, and no other one.
 func (j *job) lookAtDevices(ctx context.Context) (wrong []error, err error) {
-	all, _, err := j.list(ctx, "/v1/devices", url.Values{"fields[devices]": {"name,deviceClass,status"}})
+	all, err := j.client.devices(ctx)
 	if err != nil {
 		return nil, err
 	}
 	bad := func(i int, text string) { wrong = append(wrong, fmt.Errorf("devices[%d] of the plan %s", i, text)) }
 	for i, want := range j.plan.Devices {
-		at := slices.IndexFunc(all, func(d resource) bool { return d.ID == want })
-		if at < 0 {
-			named := func(d resource) bool { return d.Attributes.Name == want }
-			if at = slices.IndexFunc(all, named); at >= 0 && slices.ContainsFunc(all[at+1:], named) {
-				bad(i, "is the name of more than one device; give Apple's id")
-				continue
-			}
-		}
+		named := func(d resource) bool { return d.Attributes.Name == want }
+		at := slices.IndexFunc(all, named)
 		switch {
 		case at < 0:
-			bad(i, "is not registered at Apple, and this program registers none")
+			bad(i, "is not the name of an iPhone that is registered at Apple, and this program registers none. The names have to be the same letter by letter: adhoc iphones writes them down")
+		case slices.ContainsFunc(all[at+1:], named):
+			bad(i, "is the name of more than one device. Give one of them another name on Apple's website (Devices)")
 		case all[at].Attributes.DeviceClass != "IPHONE":
 			bad(i, "is no iPhone")
 		case all[at].Attributes.Status != "ENABLED":
 			bad(i, "is switched off at Apple")
-		case slices.Contains(j.devices, all[at].ID):
-			bad(i, "is there twice, by its id and by its name")
 		default:
 			j.devices = append(j.devices, all[at].ID)
 		}
@@ -439,21 +474,22 @@ func (j *job) takeFitting(ctx context.Context, s *state, all []resource) error {
 		}
 		return b.Attributes.ExpirationDate.Compare(a.Attributes.ExpirationDate.Time)
 	})
-	var useless error // one of ours without its right
+	var useless error // one of ours with something wrong in it
 	for _, p := range good {
 		content, err := j.read(ctx, s, p.ID)
 		if err != nil {
 			return err
 		}
-		right, name := lacks(s, content), p.Attributes.Name
+		wrong, early := j.wrongIn(s, content)
+		name := p.Attributes.Name
 		switch {
-		case right == "":
+		case wrong == "":
 			s.profile, s.content = p.ID, content
 			return nil
 		case s.isNameOfPlan(name):
-			useless = withoutRight(s, name, right) // a new one each time would never end
+			useless = notUsable(s, name, wrong, early) // a new one each time would never end
 		}
-		j.note(fmt.Sprintf("The profile %q (Apple's id: %s) for %s would fit, but lacks the right for %s. It is not used, and it does no harm.", name, p.ID, s.Identifier, right))
+		j.note(fmt.Sprintf("The profile %q (Apple's id: %s) for %s would fit, but %s. It is not used, and it does no harm.", name, p.ID, s.Identifier, wrong))
 	}
 	return useless
 }
@@ -480,22 +516,6 @@ func (j *job) read(ctx context.Context, s *state, id string) ([]byte, error) {
 		err = fmt.Errorf("%s: Apple gives the profile without its content", s.Identifier)
 	}
 	return content, err
-}
-
-// lacks returns the first capability of the plan whose right the profile does not have. The
-// list of rights stands in it as text.
-func lacks(s *state, content []byte) string {
-	for _, c := range s.Capabilities {
-		if right := rightOf[c]; right != "" && !bytes.Contains(content, []byte("<key>"+right+"</key>")) {
-			return c
-		}
-	}
-	return ""
-}
-
-func withoutRight(s *state, name, right string) error {
-	return fmt.Errorf("%s: the profile %q is at Apple, but without the right for %s, so it was not written down. Most likely it was made before Apple had passed the capability on.\n"+
-		"Give this app another \"profile\" in the plan and run this again in some minutes. The old one can stay as it is: it does no harm, and nothing has to be deleted", s.Identifier, name, right)
 }
 
 // fits reports whether p is a valid ad hoc profile for s with exactly the certificate and the
@@ -712,8 +732,8 @@ func (j *job) makeProfile(ctx context.Context, s *state) error {
 	if err != nil {
 		return fmt.Errorf("the profile %q for %s is made, but was not written down: %w. Run this again: it is used then", name, s.Identifier, err)
 	}
-	if right := lacks(s, content); right != "" {
-		return withoutRight(s, name, right)
+	if wrong, early := j.wrongIn(s, content); wrong != "" {
+		return notUsable(s, name, wrong, early)
 	}
 	s.content = content
 	return nil

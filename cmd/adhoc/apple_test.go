@@ -42,12 +42,14 @@ type apple struct {
 	devices      []*thing
 	bundles      []*thing
 	profiles     []*thing
-	page         int                 // the most entries in one page
-	taken        map[string]bool     // identifiers of other teams
-	byItself     []string            // what a new identifier has at once
-	refuse       map[string][]string // "METHOD path": what to answer instead, once for each entry
-	late         bool                // new profiles do not have the rights of the capabilities yet
-	noScopes     bool                // it takes no token with a scope
+	page         int                                                // the most entries in one page
+	taken        map[string]bool                                    // identifiers of other teams
+	byItself     []string                                           // what a new identifier has at once
+	refuse       map[string][]string                                // "METHOD path": what to answer instead, once for each entry
+	late         bool                                               // new profiles do not have the rights of the capabilities yet
+	phones       func(identifier string, devices []string) []string // puts other ones into a profile that is made
+	spoil        func(identifier, content string) string            // changes a profile that is made
+	noScopes     bool                                               // it takes no token with a scope
 	time         func() time.Time
 	hide         int // so many lists do not show yet what was made last
 
@@ -117,15 +119,74 @@ func (a *apple) addBundle(identifier string, has ...string) *thing {
 	return b
 }
 
+// signedProfile is a profile as Apple's note TN3125 shows it: a list as text, in a signature.
+const signedProfile = `a signed profile %s with %s
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AppIDName</key>
+	<string>Some App</string>
+	<key>ApplicationIdentifierPrefix</key>
+	<array><string>TEAM123456</string></array>
+	<key>DER-Encoded-Profile</key>
+	<data>TUlJTg==</data>
+	<key>Entitlements</key>
+	<dict>
+		<key>application-identifier</key>
+		<string>TEAM123456.%s</string>
+		<key>keychain-access-groups</key>
+		<array><string>TEAM123456.*</string><string>com.apple.token</string></array>
+		<key>get-task-allow</key>
+		<false/>
+		<key>com.apple.developer.team-identifier</key>
+		<string>TEAM123456</string>
+		%s
+	</dict>
+	<key>ExpirationDate</key>
+	<date>%s</date>
+	<key>ProvisionedDevices</key>
+	<array>%s</array>
+	<key>TimeToLive</key>
+	<integer>199</integer>
+</dict>
+</plist>
+and the end of the signature`
+
+var rightsInProfile = map[string]string{
+	"APPLE_ID_AUTH":      "<array><string>Default</string></array>",
+	"APP_GROUPS":         "<array/>",
+	"ASSOCIATED_DOMAINS": "<string>*</string>",
+	"NETWORK_EXTENSIONS": "<array><string>app-proxy-provider</string><string>content-filter-provider</string><string>packet-tunnel-provider</string><string>dns-proxy</string></array>",
+	"PUSH_NOTIFICATIONS": "<string>production</string>",
+}
+
 func (a *apple) addProfile(name, bundle, certificate string, devices ...string) *thing {
 	id := fmt.Sprintf("PROFILE%03d", len(a.profiles)+1)
-	content := "a signed profile " + id + " with " + number(1)
+	of, rights := "", ""
 	for _, b := range a.bundles {
+		if b.id != bundle {
+			continue
+		}
+		of = b.attributes["identifier"].(string)
 		for _, c := range b.related["bundleIdCapabilities"] {
-			if b.id == bundle && !a.late {
-				content += "<key>" + rightOf[c] + "</key>"
+			if rightOf[c] != "" && !a.late {
+				rights += "<key>" + rightOf[c] + "</key>" + rightsInProfile[c]
 			}
 		}
+	}
+	if a.phones != nil {
+		devices = a.phones(of, devices)
+	}
+	numbers := ""
+	for _, d := range a.devices {
+		if slices.Contains(devices, d.id) {
+			numbers += "<string>" + d.attributes["udid"].(string) + "</string>"
+		}
+	}
+	content := fmt.Sprintf(signedProfile, id, number(1), of, rights, now.AddDate(0, 0, 199).Format(time.RFC3339), numbers)
+	if a.spoil != nil {
+		content = a.spoil(of, content)
 	}
 	p := &thing{id: id, attributes: map[string]any{
 		"name": name, "platform": "IOS", "profileType": adHoc, "profileState": "ACTIVE", "uuid": "uuid-" + id,
@@ -517,7 +578,9 @@ func runWith(t *testing.T, a *apple, ctx context.Context, wrap func(http.RoundTr
 		apple: wrap(standIn{server}), now: func() time.Time { return now }, getenv: func(n string) string { return env[n] }, out: &out, err: &errs,
 		sleep: func(ctx context.Context, d time.Duration) error { res.waits = append(res.waits, d); return ctx.Err() },
 	}
-	args = append([]string{"profiles", "--plan", file}, args...)
+	if args = append([]string{"profiles", "--plan", file}, args...); plan == noPlan {
+		args = []string{"iphones"}
+	}
 	if dir != "" {
 		args = append(args, "--out", dir)
 	}
@@ -571,9 +634,12 @@ func (a *apple) harmless(t *testing.T, r result) {
 	}
 }
 
+// noPlan is for the list of the registered iPhones.
+const noPlan = "adhoc iphones"
+
 // aPlan has an app with an extension, on two phones.
 func aPlan() *plan {
-	p := &plan{Devices: []string{"DEVPHONE02", "Alba's iPhone"}, Apps: []app{
+	p := &plan{Devices: []string{"Bruno's iPhone", "Alba's iPhone"}, Apps: []app{
 		{Identifier: "org.example.app", Name: "Example App", Capabilities: []string{"NETWORK_EXTENSIONS", "PUSH_NOTIFICATIONS"}, Profile: "Example App ad hoc"},
 		{Identifier: "org.example.app.tunnel", Name: "Example App Tunnel", Capabilities: []string{"NETWORK_EXTENSIONS"}, Profile: "Example Tunnel ad hoc"},
 	}}

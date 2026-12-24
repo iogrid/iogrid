@@ -57,7 +57,7 @@ The plan is a JSON file, for example `~/adhoc/adhoc-plan.json`. It names people'
 ```json
 {
   "certificate": { "serial": "0123456789ABCDEF0123456789ABCDEF" },
-  "devices": ["A1B2C3D4E5", "Test iPhone 2"],
+  "devices": ["Test iPhone"],
   "apps": [
     {
       "identifier": "org.example.app",
@@ -78,7 +78,7 @@ The plan is a JSON file, for example `~/adhoc/adhoc-plan.json`. It names people'
 | Field | |
 |---|---|
 | `certificate` | the one certificate that will sign: `serial`, or `id` (Apple's id of it), or both. It has to be there, for distribution, and valid. No other one is ever taken in its place |
-| `devices` | each iPhone by Apple's id of it or by its name there, 49 at most. Not its number (UDID). There is no way to say "all". An iPad, a device that is switched off, and a name that two devices have are refused |
+| `devices` | the iPhones of the one person who tries the app, one or two, each by its name at Apple, letter by letter. Not its number (UDID), and there is no way to say "all". A name that is not there, one that two devices have, an iPad, and a device that is switched off: it stops before it makes anything |
 | `apps` | one entry for the app and one for each extension |
 | `identifier` | the bundle ID, without a wildcard |
 | `name` | what Apple's website shows for it: letters, digits and spaces |
@@ -94,6 +94,15 @@ A team key of App Store Connect with the role Admin. The program finds it by the
 the environment or, with `_FILE` behind the name, in a file: `APP_STORE_CONNECT_ISSUER_ID`,
 `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_PRIVATE_KEY` (the `.p8` file, or the same as
 base64). It never shows them, also not in an error.
+
+### Which iPhones are registered
+
+```bash
+cd ~/adhoc && ./adhoc iphones --out iphones      # their names are then in iphones/apple-says.txt
+```
+
+It makes nothing, prints only how many there are, and never asks for their numbers. **Take only the
+iPhones of the person who tries the app**: others that are registered belong to other people.
 
 ### Look first, then make
 
@@ -118,9 +127,23 @@ before that one are made already.
 | a profile of that name that does not fit | leaves it alone, and makes one with a number behind the name |
 
 So a second run makes nothing. After it has switched on a capability it waits half a minute,
-because Apple may make a profile without it before that. It looks into each profile for the right
-that belongs to the capability (for `APPLE_ID_AUTH`, `APP_GROUPS`, `ASSOCIATED_DOMAINS`,
-`NETWORK_EXTENSIONS` and `PUSH_NOTIFICATIONS`) and does not write one down that lacks it.
+because Apple may make a profile without it before that.
+
+**It looks into each finished profile, new or old, before it writes it down:**
+
+| In the profile | It has to be |
+|---|---|
+| `application-identifier` | the ten signs of the team and the identifier of this entry. Not one for every app (`*`) |
+| `com.apple.developer.team-identifier` | the same team |
+| `get-task-allow` | `false`: `true` lets a debugger in and is for development |
+| `beta-reports-active` | not there: it is for TestFlight |
+| the rights for `APPLE_ID_AUTH`, `APP_GROUPS`, `ASSOCIATED_DOMAINS`, `NETWORK_EXTENSIONS`, `PUSH_NOTIFICATIONS` | there if the plan has the capability, and not there if it has not |
+| the right for `NETWORK_EXTENSIONS` | holds `packet-tunnel-provider` |
+| the iPhones | those of the plan and no other: Apple's list names the same ones, and the profile holds as many |
+
+If something of it is wrong, it says what, does not write that profile down, and **does not begin
+with the entries that come after it** in the plan. For each profile that is good it prints one line,
+with the day on which it ends and the number of its iPhones.
 
 ### When it stops halfway
 
@@ -168,8 +191,73 @@ Whoever signs may want the profiles under other names, such as `App.mobileprovis
 `App.entitlements`: rename them.
 
 What it prints names no person, no device and no key. **It does name the identifiers and the
-profiles of the plan.** If an app is not public yet, its identifier is not either: then do not run
-this where everybody reads the log.
+profiles of the plan.** If an app is not public yet, its identifier is not either: where everybody
+reads the log, run it only in the way of the next part.
+
+### On GitHub
+
+The workflow [`adhoc-profiles`](../../.github/workflows/adhoc-profiles.yml) does the same with the key
+that lies in the secrets of this repository. Everybody can read its log and its artifacts. So the log
+holds only an exit code and numbers, and all the rest is locked for one receiver:
+
+```text
+made: exit 0
+identifiers: 2 made, 0 there already, 0 unknown
+capabilities: 3 made, 0 there already, 0 unknown
+profiles: 2 made, 0 there already, 0 unknown
+```
+
+**Once: the receiver's pair of keys**, made on the receiver's own machine. The key never leaves it.
+The certificate is public, and so is the name in it: take no real one.
+
+```bash
+mkdir -m 700 ~/adhoc-key && cd ~/adhoc-key && umask 077     # so key.pem has the mode 600
+openssl req -x509 -newkey rsa:3072 -nodes -days 30 -subj /CN=adhoc -keyout key.pem -out recipient.pem
+gh variable set ADHOC_RECIPIENT --repo OWNER/REPOSITORY < recipient.pem   # never key.pem
+tr -d '\n' < ~/adhoc/adhoc-plan.json | gh secret set ADHOC_PLAN --repo OWNER/REPOSITORY
+```
+
+The plan goes there as one line, because GitHub hides a secret in a log only as a whole.
+
+Without the plan, or with a certificate that `openssl` does not take, the job stops before it asks Apple.
+
+**Then three runs, and each one only after somebody has read what the last one saw.** The first needs
+no plan yet. All that its log says is `listed: exit 0`.
+
+```bash
+gh workflow run adhoc-profiles --repo OWNER/REPOSITORY -f iphones=true  # the names, for the plan
+gh workflow run adhoc-profiles --repo OWNER/REPOSITORY                  # looks
+gh workflow run adhoc-profiles --repo OWNER/REPOSITORY -f make=true     # makes what is missing
+```
+
+There is an artifact after every run, also after one that failed, was cancelled or took too long. It
+is there for three days. The receiver opens it:
+
+```bash
+gh run list --repo OWNER/REPOSITORY --workflow adhoc-profiles   # the number of the run, for RUN
+mkdir ~/adhoc-key/RUN && cd ~/adhoc-key/RUN && umask 077
+gh run download RUN --repo OWNER/REPOSITORY --name adhoc-profiles
+openssl cms -decrypt -binary -inform DER -in adhoc-profiles.cms -inkey ../key.pem -recip ../recipient.pem -out result.tar
+tar -xf result.tar
+```
+
+| In `result/` | |
+|---|---|
+| `output.txt`, `errors.txt` | what the program said. Read both: the log says only the exit code |
+| `iphones/apple-says.txt` | the names of the registered iPhones, after the first run |
+| `profiles/` | the profiles, and `apple-says.txt` |
+| `shell.txt` | what the shell of the job complained about, or that the program was not started |
+
+**If a number stands before "unknown", or the exit code is 3: do not start it with `make` again.**
+
+1. Open the artifact. `errors.txt` says what to look at on Apple's website, and what each thing that
+   you may find means.
+2. Look there. Switch on by hand what is missing on an identifier that is yours. Delete nothing.
+3. Start the job without `make`. If it ends with 0, start it with `make`: it uses what is there.
+
+"no numbers" means that it stopped before it had read everything at Apple, so it has made nothing. With
+exit code 137 it was ended by force and could not say what it had made: do the same three steps, and
+look on the website for everything in the plan.
 
 ## Package
 
@@ -238,6 +326,7 @@ wrong. "Dry run" is the call without `--make`; what only an order can show is in
 | `your own team has ... already` | an identifier in other capital letters is there. Whether Apple takes both is not known. Use the one that is there |
 | an identifier is there `with other capabilities`, and "More" names some that nobody has chosen | Apple switches on more by itself than In-App Purchase and Game Center, the two that the program knows. Then every new identifier would stop with "which nobody has ordered". Add it to `byApple` in `plan.go` |
 | `a profile that fits is there: yes` for an app with capabilities | the program can read the rights in a real profile |
+| the profile ... `is in a form that this program cannot read` | the list in a real profile does not stand there as plain text in one piece. The program has to be changed; another profile would not help |
 | the profile ... `is at Apple, but without the right for` ... | either it lacks it, or the rights do not stand in a real profile as plain text in one piece. Get that profile from Apple's website and look: `security cms -D -i FILE` on a Mac. If the right is there, the program reads it wrongly and has to be changed; another profile would not help |
 
 | When something is made for the first time | What it means |
@@ -249,7 +338,7 @@ wrong. "Dry run" is the call without `--make`; what only an order can show is in
 | `Apple answers 409` for a profile | two profiles cannot have one name, and somebody was quicker. Run it again: it takes a free name |
 | the first new profile is `without the right for` | half a minute was too short, or see the last line of the table above. Look into the profile before you make another one |
 
-Two more things that no answer of Apple shows: which names it refuses (the program takes fewer
-signs than Apple), and which kinds of Network Extensions a profile allows. The program looks
-whether the right is there, not what it says. The signing side has to compare the profile with the
-entitlements before it signs.
+One more thing that no answer of Apple shows: which names it refuses. The program takes fewer signs
+than Apple. And of the kinds of Network Extensions it looks only for `packet-tunnel-provider`, and
+for no value of the other rights: the signing side has to compare the profile with the entitlements
+before it signs.
