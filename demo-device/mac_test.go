@@ -34,7 +34,7 @@ func TestOnMac(t *testing.T) {
 	for _, start := range []string{"first", "second"} {
 		step(start+" start of the phone", func() error { return errors.Join(p.begin(ctx), p.ready(ctx)) })
 		if start == "first" {
-			step("install", func() error { return p.install(ctx) })
+			step("install", func() error { return p.install(ctx, 5*time.Minute) })
 		}
 		step("launch", func() error {
 			pid, err := p.launch(ctx)

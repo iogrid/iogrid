@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// letters is the program letters/letters.swift inside the phone: it types what an American keyboard has
-// no key for. When it does not run, such a text is pasted, and iOS may put blanks around it.
+// letters is the program letters/letters.swift inside the phone, the visitor's keyboard. It does one thing after the
+// other, so that nothing that is typed can overtake anything else.
 type letters struct {
 	known chan struct{} // closed when it is clear whether it runs
 
@@ -59,8 +59,8 @@ func (l *letters) start(ctx context.Context, udid, program string) error {
 	return l.hear(ctx, "ready", time.Minute)
 }
 
-// write types a text and returns when the phone has all of it.
-func (l *letters) write(ctx context.Context, text string) error {
+// do gives it one line and returns when the phone has all of it.
+func (l *letters) do(ctx context.Context, line string) error {
 	select {
 	case <-l.known:
 	case <-ctx.Done():
@@ -71,7 +71,7 @@ func (l *letters) write(ctx context.Context, text string) error {
 	if l.in == nil {
 		return errNoLetters
 	}
-	_, _ = fmt.Fprintf(l.in, "%x\n", text) // when it has ended, that is heard as its answer
+	_, _ = fmt.Fprintln(l.in, line) // when it has ended, that is heard as its answer
 	return l.hear(ctx, "done", 10*time.Second)
 }
 

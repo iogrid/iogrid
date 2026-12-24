@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -60,8 +61,11 @@ type demo struct {
 	screen *screen // nil as long as the visitor sees nothing
 	number uint32
 	did    int
-	dashed bool // the last key was a dash; only act has it
-	pasted bool // it is in the log that texts are pasted; only act has it
+
+	// Only act has these.
+	inside bool      // the last thing went in through the program inside the phone
+	last   time.Time // when that was
+	pasted bool      // it is in the log that this program does not run
 }
 
 func newDemo(s settings) *demo {
@@ -131,7 +135,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		})
 		both.Go(func() {
 			if err := compile(ctx, true, filepath.Join(d.sources, "letters.swift"), lettersProgram, filepath.Join(d.reports, "compile-letters.txt")); err != nil && ctx.Err() == nil {
-				d.log("letters without a key will be pasted: %v", err)
+				d.log("what is typed will go in from outside: %v", err)
 			}
 		})
 		both.Wait()
@@ -201,9 +205,13 @@ func (d *demo) show(ctx context.Context) (err error) {
 		if err := d.letters.start(ctx, p.udid, lettersProgram); err == nil {
 			d.log("letters can be typed: %.1f s", time.Since(from).Seconds())
 		} else if ctx.Err() == nil {
-			d.log("letters without a key will be pasted: %v", err)
+			d.log("what is typed will go in from outside: %v", err)
 		}
 	})
+	// iOS takes an app before it has finished its own start. That start keeps all processors busy for a
+	// minute, and an install behind it took 22 s of the visitor's time.
+	installed := make(chan error, 1)
+	beside.Go(func() { installed <- p.install(ctx, 2*time.Minute) })
 	if err := p.ready(ctx); err != nil {
 		return err
 	}
@@ -211,9 +219,14 @@ func (d *demo) show(ctx context.Context) (err error) {
 	d.log("%s has started: %.1f s", p.name, time.Since(from).Seconds())
 
 	d.say(installing)
-	from = time.Now()
-	if err := p.install(ctx); err != nil {
-		return err
+	if err := <-installed; err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		d.log("the app did not get in while iOS started: %v", err)
+		if err := p.install(ctx, 5*time.Minute); err != nil {
+			return err
+		}
 	}
 	d.log("the app is installed: %.1f s", time.Since(from).Seconds())
 	d.say(launching)
@@ -370,24 +383,22 @@ func (d *demo) act(ctx context.Context) {
 		switch m.T {
 		case "touch":
 			if m.Phase == "down" || m.Phase == "move" || m.Phase == "up" {
-				d.tell("touch %s %d %.5f %.5f", m.Phase, m.ID, m.X, m.Y)
+				d.fromOutside(ctx, "touch %s %d %.5f %.5f", m.Phase, m.ID, m.X, m.Y)
 			}
 		case "text":
-			if m.Text != "" {
-				d.write(ctx, m.Text)
-			}
+			d.write(ctx, m.Text)
 		case "key":
 			if key, ok := named[m.Key]; ok {
-				d.press(key)
+				d.press(ctx, key)
 			}
 		case "button":
-			d.tell("home")
+			d.fromOutside(ctx, "home")
 		case "rotate":
 			d.mu.Lock()
 			d.wide = m.To == "landscape"
 			d.mu.Unlock()
 			if m.To == "landscape" || m.To == "portrait" {
-				d.tell("turn %s", m.To)
+				d.fromOutside(ctx, "turn %s", m.To)
 			}
 		case "restart":
 			d.restart(ctx)
@@ -395,53 +406,83 @@ func (d *demo) act(ctx context.Context) {
 	}
 }
 
-func (d *demo) press(key stroke) { d.tell("press %d %d", key.usage, key.held) }
-
-// An app needs a moment for each key and for a paste. Keys and letters go into the phone in two ways, and
-// what comes first has to be first.
+// An app needs a moment for each key and for a paste.
 const (
 	betweenKeys = 12 * time.Millisecond
 	betweenWays = 40 * time.Millisecond
 	afterPaste  = 250 * time.Millisecond
+	// The program in the phone needs 4 ms for a letter and has 10 s for a line, also on a busy machine.
+	longestLine = 200
 )
 
+// Fingers and buttons go into the phone from outside, all that is typed through the program inside it. The
+// two ways know nothing of each other, so when it changes, what went before gets a moment to arrive.
+func (d *demo) way(ctx context.Context, inside bool) {
+	if d.inside != inside {
+		wait(ctx, betweenWays-time.Since(d.last))
+	}
+}
+
+func (d *demo) fromOutside(ctx context.Context, format string, args ...any) {
+	d.way(ctx, false)
+	d.tell(format, args...)
+	d.inside, d.last = false, time.Now()
+}
+
+// fromInside is false when the program does not run. Then it has to go in from outside.
+func (d *demo) fromInside(ctx context.Context, line string) bool {
+	d.way(ctx, true)
+	err := d.letters.do(ctx, line)
+	if err == nil {
+		d.inside, d.last = true, time.Now()
+	} else if ctx.Err() == nil && !d.pasted {
+		d.pasted = true
+		d.log("what is typed goes in from outside: %v", err)
+	}
+	return err == nil || ctx.Err() != nil
+}
+
+func (d *demo) press(ctx context.Context, key int) {
+	if !d.fromInside(ctx, fmt.Sprintf("key %d", key)) {
+		d.fromOutside(ctx, "press %d 0", key)
+	}
+}
+
+var lineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// write types a text. The ends of its lines and fields are keys for an app, never letters.
 func (d *demo) write(ctx context.Context, text string) {
-	for len(text) > 0 && ctx.Err() == nil {
-		end := strings.IndexAny(text, "\n\t") // the ends of lines and fields are keys for an app, never letters
-		switch end {
-		case -1:
-			end = len(text)
-		case 0:
-			end = 1
+	letters := []rune(lineEnds.Replace(text))
+	for len(letters) > 0 && ctx.Err() == nil {
+		n := slices.IndexFunc(letters, func(r rune) bool { return r == '\n' || r == '\t' })
+		switch {
+		case n == 0 && letters[0] == '\n':
+			d.press(ctx, enterKey)
+			n = 1
+		case n == 0:
+			d.press(ctx, tabKey)
+			n = 1
+		default:
+			if n < 0 {
+				n = len(letters)
+			}
+			n = min(n, longestLine)
+			d.writeLine(ctx, string(letters[:n]))
 		}
-		d.writeLine(ctx, text[:end])
-		text = text[end:]
+		letters = letters[n:]
 	}
 }
 
 func (d *demo) writeLine(ctx context.Context, text string) {
-	keys, ok := strokes(text)
-	if d.dashed && text[0] == '-' {
-		ok = false // the second of two dashes, in a message of its own
+	if d.fromInside(ctx, fmt.Sprintf("text %x", text)) {
+		return
 	}
-	if ok {
-		d.dashed = keys[len(keys)-1] == dash
-		for i, key := range keys {
-			if i > 0 {
-				wait(ctx, betweenKeys)
-			}
-			d.press(key)
+	if keys, ok := strokes(text); ok {
+		for _, key := range keys {
+			d.fromOutside(ctx, "press %d %d", key.usage, key.held)
+			wait(ctx, betweenKeys)
 		}
 		return
-	}
-	d.dashed = strings.HasSuffix(text, "-")
-	wait(ctx, betweenWays)
-	if err := d.letters.write(ctx, text); err == nil {
-		wait(ctx, betweenWays)
-		return
-	} else if ctx.Err() == nil && !d.pasted {
-		d.pasted = true
-		d.log("a text is pasted: %v", err)
 	}
 	if err := d.phone.paste(ctx, text); err != nil {
 		if ctx.Err() == nil {
@@ -449,7 +490,7 @@ func (d *demo) writeLine(ctx context.Context, text string) {
 		}
 		return
 	}
-	d.press(pasteKey)
+	d.fromOutside(ctx, "press %d %d", pasteKey.usage, pasteKey.held)
 	wait(ctx, afterPaste) // the app reads it only now
 }
 

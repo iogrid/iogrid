@@ -258,8 +258,8 @@ func (p *phone) sign(ctx context.Context) error {
 	return nil
 }
 
-func (p *phone) install(ctx context.Context) error {
-	_, err := simctl(ctx, 5*time.Minute, "install", p.udid, p.app)
+func (p *phone) install(ctx context.Context, most time.Duration) error {
+	_, err := simctl(ctx, most, "install", p.udid, p.app)
 	return err
 }
 

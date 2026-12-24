@@ -71,6 +71,12 @@ func xcrun(args []string) error {
 	case "bootstatus":
 		long, _ := time.ParseDuration(os.Getenv("STAND_IN_BOOT"))
 		time.Sleep(long)
+		return note("iOS is ready")
+	case "install":
+		calls, err := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "calls"))
+		if os.Getenv("STAND_IN_INSTALL") == "late" && !strings.Contains(string(calls), "iOS is ready") {
+			return errors.Join(err, errors.New("no installer yet"))
+		}
 	case "list":
 		fmt.Println(phones)
 	case "spawn":
@@ -155,8 +161,18 @@ func fakeLetters() error {
 	time.Sleep(300 * time.Millisecond) // a visitor can be quicker
 	fmt.Println("ready")
 	for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
-		text, err := hex.DecodeString(lines.Text())
-		if err := errors.Join(err, note("letters: "+string(text))); err != nil {
+		if os.Getenv("STAND_IN_LETTERS") == "slow" {
+			time.Sleep(time.Duration(time.Now().UnixNano()%7) * time.Millisecond)
+		}
+		said := lines.Text()
+		if digits, ok := strings.CutPrefix(said, "text "); ok {
+			text, err := hex.DecodeString(digits)
+			if err != nil {
+				return err
+			}
+			said = "letters: " + string(text)
+		}
+		if err := note(said); err != nil {
 			return err
 		}
 		if os.Getenv("STAND_IN_LETTERS") == "one" {

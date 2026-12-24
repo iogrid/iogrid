@@ -8,8 +8,8 @@ the phone. The other end is `demo-gateway`. The messages between them are in
 ```
 demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor's browser
    |  xcrun simctl: start the phone, install and open the app
-   +- screen (Swift): picture out of the simulator's memory -> H.264; fingers, keys, turn -> the phone
-   +- letters (Swift, runs inside the phone): what has no key on an American keyboard
+   +- screen (Swift): picture out of the simulator's memory -> H.264; fingers, home, turn -> the phone
+   +- letters (Swift, runs inside the phone): the visitor's keyboard
 ```
 
 **Why two languages.** The program is Go, as the other end is, with the same WebSocket library: so the protocol, the order
@@ -27,10 +27,12 @@ change here. Neither is worth 2.5 s. One compile of both files while the image i
 
 1. It connects and says `hello` at once. The visitor sees how far it is, and the key is used up before the app, which is not
    ours, runs on this machine.
-2. It starts the newest plain iPhone, installs the app and opens it once. The screen program opens beside that. The image of the machine should have the shared
-   cache of iOS (`simctl runtime dyld_shared_cache update --all`); where it is missing it is made here. Measured with
-   Xcode 26.5 on macOS 26, 4 processors: the first start takes 422 s without it, 53 s with it, and making it 80 s. A phone
-   that was started once before is there after 10 s.
+2. It starts the newest plain iPhone, installs the app and opens it once. iOS keeps all processors busy for a minute after
+   its start, so nothing waits that need not: the screen program opens and the app is installed while iOS still starts.
+   The image of the machine should have the shared cache of iOS (`simctl runtime dyld_shared_cache update --all`) and a
+   phone that was started once; where the cache is missing it is made here. Measured with Xcode 26.5 on macOS 26,
+   4 processors: making the cache takes 75 s; without it the first start of iOS takes 422 s, with it 50 s, and every later
+   one 16 s.
 3. When the app is open, `running` and the pictures come. It does not wait until the phone has done all of its own work after
    a start: that takes 90 s and more, and touches were as quick before it was over.
 4. It ends with exit code 0 when the relay closes with 1000 or answers 410, and by itself 60 s after `DEMO_SECONDS`.
@@ -38,11 +40,13 @@ change here. Neither is worth 2.5 s. One compile of both files while the image i
 - **Pictures:** 800 x 1744, 30 a second while something moves, none while nothing does. A key frame only when somebody asks.
 - **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. So after
   a gap the first picture is always a key frame of what is now. The bits go down to 70 %, and slowly up again.
-- **Text** that an American keyboard has goes in by its keys. The phone has them at a cable: without it iOS forgets the keys
-  that are held, and every capital letter is small. Everything else, and quotes and double dashes, of which iOS makes other
-  signs, goes in as from a keyboard that sends Unicode (`letters/letters.swift`). Not by the clipboard: iOS puts blanks around
-  what is pasted beside a word, so "straße" became "stra ß e". Only when that program does not run, a text is pasted.
-- **The keyboard of glass** is asked to stay on the screen although keys come from a cable.
+- **What is typed** goes through a program inside the phone (`letters/letters.swift`), one thing after the other, so no
+  letter can overtake another. Letters go in as from a keyboard that sends Unicode: every script in the same way, capital
+  letters without a key that is held, and quotes and dashes stay as they were typed. Enter, delete, tab, escape and the arrows
+  are real keys. Not by the clipboard: iOS puts blanks around what is pasted beside a word, so "straße" became "stra ß e".
+  When that program does not run, keys go in from outside and the rest is pasted.
+- **The keyboard of glass** comes with a tap on a field. The phone also has a keyboard at a cable, and iOS takes the one of glass
+  away when a key of that is used, as an iPhone does. Nothing is lost by it.
 - **The phone's own work:** the one service that looks for faces in the sample photos is switched off before the phone starts
   (`services.go`): it took three of the four processors. All others stay on.
 - **Keychain:** an app that was built with `CODE_SIGNING_ALLOWED=NO` lacks the rights that the keychain asks for
@@ -60,4 +64,4 @@ both), and we do neither. No sound.
 |---|---|
 | `bash check.sh` | everything that needs no Mac, with stand-ins for Apple's programs |
 | `bash kit.sh kit.tar.gz` | the kit for `BUILD_GATEWAY_DEMO_KIT`, on Linux |
-| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, touch to picture, text, two fingers, turning, pictures a second, a slow visitor, JPEG, restart, a second start. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Before that the types of all Swift files (`build/types.txt`), and when the visitor cannot get the phone, the steps that need no screen program (`mac_test.go`). Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |
+| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, touch to picture, text in many scripts, typing while all processors are busy, a page of the web in the app, two fingers, turning, pictures a second, a slow visitor, JPEG, restart, a second start, and our own app when it lies there as `own.app.tar.gz`. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Before that the types of all Swift files (`build/types.txt`), and when the visitor cannot get the phone, the steps that need no screen program (`mac_test.go`). Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |
