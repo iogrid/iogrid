@@ -1,0 +1,161 @@
+/**
+ * The messages of a demo in the browser, as the page sees them
+ * (docs/contracts/demo-v1). demo-gateway has checked what comes from the device; still,
+ * nothing from outside is used here before its type is known.
+ */
+
+export const PROTOCOL = "iogrid-demo.v1";
+
+/** What a close code of demo-gateway means. All others: connect again. */
+export const CLOSE = { over: 1000, unknown: 4401, replaced: 4409 } as const;
+
+/** Where a demo stands. */
+export interface DemoState {
+  state: "waiting" | "starting" | "running" | "ended";
+  app: string;
+  reason?: string;
+  place?: number;
+  machine?: boolean;
+  waited_seconds: number;
+  typical_start_seconds?: number;
+  typical_of_starts?: number;
+  left_seconds?: number;
+}
+
+export interface Hello {
+  t: "hello";
+  width: number;
+  height: number;
+  codec: string;
+  device: string;
+}
+
+export type FromServer =
+  | ({ t: "demo" } & DemoState)
+  | { t: "warning"; reason: string; seconds: number }
+  | Hello
+  | { t: "state"; state: string }
+  | { t: "keyboard"; shown: boolean };
+
+export type Phase = "down" | "move" | "up";
+
+export type ToServer =
+  | { t: "view"; key: string }
+  | { t: "touch"; phase: Phase; x: number; y: number; id: 0 | 1 }
+  | { t: "text"; text: string }
+  | { t: "key"; key: string }
+  | { t: "button"; name: "home" }
+  | { t: "rotate"; to: "portrait" | "landscape" }
+  | { t: "restart" }
+  | { t: "quality"; kbps: number }
+  | { t: "codec"; want: "h264" | "jpeg" }
+  | { t: "keyframe" }
+  | { t: "stay" }
+  | { t: "end" };
+
+type Fields = Record<string, unknown>;
+const text = (v: unknown): v is string => typeof v === "string";
+const number = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+const known: Record<string, (m: Fields) => boolean> = {
+  demo: isDemoState,
+  warning: (m) => text(m.reason) && number(m.seconds),
+  hello: (m) => number(m.width) && number(m.height) && m.width > 0 && m.height > 0 && text(m.codec) && text(m.device),
+  state: (m) => text(m.state),
+  keyboard: (m) => typeof m.shown === "boolean",
+};
+
+export function isDemoState(m: Fields): boolean {
+  return text(m.state) && text(m.app) && number(m.waited_seconds);
+}
+
+/** Reads a short message. null: one that this page does not know. */
+export function readMessage(raw: string): FromServer | null {
+  let m: unknown;
+  try {
+    m = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof m !== "object" || m === null) return null;
+  const { t } = m as Fields;
+  return text(t) && Object.hasOwn(known, t) && known[t]!(m as Fields) ? (m as FromServer) : null;
+}
+
+export interface Picture {
+  jpeg: boolean;
+  /** It can be shown without the ones before it. */
+  key: boolean;
+  number: number;
+  /** In microseconds. */
+  time: number;
+  data: Uint8Array;
+}
+
+const HEAD = 16;
+
+/** Reads a binary message. null: one that this page does not know. */
+export function readPicture(raw: ArrayBuffer): Picture | null {
+  if (raw.byteLength <= HEAD) return null;
+  const head = new DataView(raw, 0, HEAD);
+  const kind = head.getUint8(0);
+  if (kind !== 1 && kind !== 2) return null;
+  return {
+    jpeg: kind === 2,
+    key: kind === 2 || (head.getUint8(1) & 1) === 1,
+    number: head.getUint32(4),
+    time: Number(head.getBigUint64(8)),
+    data: new Uint8Array(raw, HEAD),
+  };
+}
+
+/** So much of a text goes into one message: it holds up to 4 KiB, whatever the letters are. */
+const LETTERS = 250;
+
+/** A text as messages, however long it is. */
+export function textMessages(all: string): ToServer[] {
+  const letters = Array.from(all.replace(/\r\n?/g, "\n"));
+  const messages: ToServer[] = [];
+  for (let i = 0; i < letters.length; i += LETTERS) {
+    messages.push({ t: "text", text: letters.slice(i, i + LETTERS).join("") });
+  }
+  return messages;
+}
+
+const KEYS: Record<string, string> = {
+  Enter: "enter",
+  Backspace: "delete",
+  Escape: "escape",
+  ArrowUp: "arrow-up",
+  ArrowDown: "arrow-down",
+  ArrowLeft: "arrow-left",
+  ArrowRight: "arrow-right",
+};
+
+/**
+ * What a key does in the app. Nothing for Tab, which goes on to the next part of the page
+ * as everywhere (WCAG 2.1.2), and for what belongs to the browser.
+ */
+export function keyMessage(
+  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "isComposing"> & { getModifierState?(k: string): boolean },
+): ToServer | null {
+  // The right Alt key of many keyboards also says that Ctrl is down.
+  if (e.isComposing || e.metaKey || (e.ctrlKey && !e.getModifierState?.("AltGraph"))) return null;
+  if (Object.hasOwn(KEYS, e.key)) return { t: "key", key: KEYS[e.key]! };
+  return Array.from(e.key).length === 1 ? { t: "text", text: e.key } : null;
+}
+
+/**
+ * What has to be typed so that a text field that had `before` has `after`. Phones do not
+ * tell which key was pressed, and put in whole words, so this is what works everywhere.
+ */
+export function typed(before: string, after: string): ToServer[] {
+  const a = Array.from(before);
+  const b = Array.from(after);
+  let same = 0;
+  while (same < a.length && same < b.length && a[same] === b[same]) same++;
+  return [
+    ...a.slice(same).map((): ToServer => ({ t: "key", key: "delete" })),
+    ...textMessages(b.slice(same).join("")),
+  ];
+}

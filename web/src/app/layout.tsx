@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
-import { Toaster } from "sonner";
-import { SolanaWalletProvider } from "@/lib/solana/provider";
+import { headers } from "next/headers";
+import { SiteProviders } from "@/components/site-providers";
 import { ThemeProvider } from "@/components/theme-provider";
 import { siteUrl } from "@/lib/hosts";
 import "./globals.css";
@@ -103,11 +103,14 @@ const structuredData = (site: string) => ({
   ],
 });
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  // Only /demo has it (src/middleware.ts): a page for strangers with a strict policy, on
+  // which nothing runs that it does not need. No statistics, no wallet, no toasts.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     // `suppressHydrationWarning` is required by next-themes — the
     // provider mutates `<html class="...">` and `style.colorScheme`
@@ -121,7 +124,7 @@ export default function RootLayout({
             onboarding URL reaches the store.
             A plain deferred tag: next/script's ScriptProps lose `src` under
             this workspace's type resolution and fail the typecheck. */}
-        {siteUrl() === "https://iogrid.org" && (
+        {!nonce && siteUrl() === "https://iogrid.org" && (
           <script
             defer
             src="/_m/script.js"
@@ -130,37 +133,23 @@ export default function RootLayout({
             data-exclude-search="true"
           />
         )}
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData(siteUrl())) }}
-        />
+        {!nonce && (
+          <script
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData(siteUrl())) }}
+          />
+        )}
         {/* ThemeProvider thinly wraps next-themes so we can centralise
             its config (class-based strategy, `system` default,
             enableSystem). The Toaster and Solana provider sit inside
             so toast surfaces + wallet modals pick up the current
             theme automatically. */}
-        <ThemeProvider>
-          {/* SolanaWalletProvider mounts ConnectionProvider +
-              WalletProvider + WalletModalProvider so any client
-              component — wallet-bind flow, balance widget —
-              can call `useWallet()` / `useConnection()` without
-              re-wiring. Server Components inside still SSR; the
-              wallet subtree only hydrates on the client. */}
-          <SolanaWalletProvider>
-            {children}
-            {/* Sonner toast container — every mutation (block
-                category, save schedule, create API key, ...) routes
-                through `toast.*` so we can swap implementations
-                without touching call sites. `theme="system"` lets
-                Sonner follow the same `prefers-color-scheme` signal
-                as the rest of the UI. */}
-            <Toaster
-              richColors
-              closeButton
-              position="top-right"
-              theme="system"
-            />
-          </SolanaWalletProvider>
+        <ThemeProvider nonce={nonce}>
+          {nonce ? (
+            children
+          ) : (
+            <SiteProviders>{children}</SiteProviders>
+          )}
         </ThemeProvider>
       </body>
     </html>

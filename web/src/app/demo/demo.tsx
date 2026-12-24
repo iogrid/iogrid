@@ -1,0 +1,143 @@
+"use client";
+
+import * as React from "react";
+
+import { Button } from "@/components/ui/button";
+import { recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
+import type { DemoState } from "@/lib/demo/protocol";
+import { REFUSALS, type Words } from "@/lib/demo/words";
+
+import { FocusedHeading } from "./heading";
+import { Player } from "./player";
+
+type Stage =
+  | { at: "intro"; asking: boolean }
+  | { at: "message"; words: Words }
+  | { at: "elsewhere"; id: string; viewerKey: string }
+  | { at: "demo"; id: string; viewerKey: string; first?: DemoState };
+
+/**
+ * The page of a visitor. It asks our service nothing before he presses "Start": a program
+ * that only looks at links, as many chats and mail filters do, must not start a machine.
+ */
+export function Demo({ buildUrl }: { buildUrl: string }) {
+  const [stage, setStage] = React.useState<Stage | null>(null);
+
+  React.useEffect(() => {
+    const read = () => {
+      const given = takeReference();
+      let m = recall();
+      if (given !== undefined && given !== m.reference) {
+        m = { reference: given };
+        remember(m);
+      }
+      if (!m.reference) setStage({ at: "message", words: REFUSALS.link_incomplete! });
+      // This tab has a demo, and was loaded again.
+      else if (m.id && m.key) setStage({ at: "demo", id: m.id, viewerKey: m.key });
+      else setStage({ at: "intro", asking: false });
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+
+  const start = async () => {
+    const { reference } = recall();
+    if (!reference) {
+      setStage({ at: "message", words: REFUSALS.link_incomplete! });
+      return;
+    }
+    setStage({ at: "intro", asking: true });
+    const answer = await startDemo(buildUrl, reference);
+    if (recall().reference !== reference) return; // another link was opened meanwhile
+    if (!answer.ok) {
+      setStage({ at: "message", words: REFUSALS[answer.refused] ?? REFUSALS.failed! });
+      return;
+    }
+    const { id, viewer_key: viewerKey, ...first } = answer.value;
+    remember({ reference, id, key: viewerKey });
+    setStage({ at: "demo", id, viewerKey, first });
+  };
+
+  const over = React.useCallback((words: Words) => {
+    remember({ reference: recall().reference });
+    setStage({ at: "message", words });
+  }, []);
+
+  switch (stage?.at) {
+    case "message":
+      return (
+        <Message key={stage.words.title} title={stage.words.title} text={stage.words.text}>
+          {stage.words.again && <Button size="lg" onClick={start}>Start again</Button>}
+        </Message>
+      );
+    case "elsewhere":
+      return (
+        <Message title="This demo is open in another tab." text="Only one tab at a time can show it.">
+          <Button size="lg" onClick={() => setStage({ at: "demo", id: stage.id, viewerKey: stage.viewerKey })}>
+            Use it here
+          </Button>
+        </Message>
+      );
+    case "demo":
+      return (
+        <Player
+          key={stage.id}
+          buildUrl={buildUrl}
+          id={stage.id}
+          viewerKey={stage.viewerKey}
+          first={stage.first}
+          onOver={over}
+          onElsewhere={() => setStage({ at: "elsewhere", id: stage.id, viewerKey: stage.viewerKey })}
+        />
+      );
+    default:
+      return <Intro ready={stage !== null} asking={stage?.asking ?? false} onStart={start} />;
+  }
+}
+
+function Intro({ ready, asking, onStart }: { ready: boolean; asking: boolean; onStart: () => void }) {
+  return (
+    <div className="container-page max-w-3xl py-10 sm:py-16">
+      <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Try an iPhone app in your browser</h1>
+      <p className="mt-4 text-lg text-muted-foreground">
+        The maker of an app gave you this link. The app runs on a simulated iPhone on a Mac. You see its screen here
+        and use it with your mouse, your finger or your keyboard. You need no iPhone and no account.
+      </p>
+
+      <div className="mt-8">
+        {/* Not `disabled`: the focus would be lost while it asks. */}
+        <Button size="lg" className="min-w-40 aria-disabled:opacity-60" disabled={!ready} aria-disabled={asking} onClick={asking ? undefined : onStart}>
+          {asking ? "One moment …" : "Start"}
+        </Button>
+      </div>
+      <p role="status" className="sr-only">
+        {asking ? "One moment. We ask for a machine." : ""}
+      </p>
+
+      <h2 className="mt-10 text-xl font-semibold tracking-tight">What happens</h2>
+      <ol className="mt-3 list-decimal space-y-2 pl-6 marker:text-muted-foreground">
+        <li>You press Start. Before that, nothing happens.</li>
+        <li>A Mac prepares a fresh machine for you. This can take a few minutes. You see how long you have waited.</li>
+        <li>You use the app. A demo usually lasts 10 minutes. It ends earlier when nobody touches the app for a while.</li>
+        <li>The machine is deleted, with everything that you typed. We do not store the picture or your touches.</li>
+      </ol>
+
+      <h2 className="mt-8 text-xl font-semibold tracking-tight">Good to know</h2>
+      <ul className="mt-3 list-disc space-y-2 pl-6 marker:text-muted-foreground">
+        <li>A simulated iPhone has no camera, no push messages, no VPN and no phone calls.</li>
+        <li>The app is not ours. Do not type a real password or a card number into it.</li>
+      </ul>
+    </div>
+  );
+}
+
+function Message({ title, text, children }: { title: string; text: string; children?: React.ReactNode }) {
+  return (
+    <div className="container-page max-w-3xl py-16 sm:py-24">
+      <FocusedHeading className="text-3xl font-bold tracking-tight sm:text-4xl">{title}</FocusedHeading>
+      <p className="mt-4 text-lg text-muted-foreground">{text}</p>
+      <div className="mt-8">{children}</div>
+    </div>
+  );
+}

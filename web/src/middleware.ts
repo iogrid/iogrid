@@ -6,6 +6,7 @@ import {
 } from "next/server";
 
 import { authConfig } from "@/auth.config";
+import { buildUrl } from "@/lib/hosts";
 
 /**
  * Edge-runtime middleware — protects /provider, /customer and /onboard
@@ -81,6 +82,42 @@ const gate = auth(function gate(req, _event: NextFetchEvent) {
 });
 
 /**
+ * What the page of a demo may do (ADR 0006). An app of a stranger is shown to a stranger
+ * there, and the page has the keys to a machine. So it runs only our own scripts, which
+ * carry a number that is new for each answer, and it speaks to build-gateway only.
+ */
+function demoPage(request: NextRequest): NextResponse {
+  const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
+  const { origin, protocol, host } = new URL(buildUrl());
+  const socket = `${protocol === "https:" ? "wss" : "ws"}://${host}`;
+  // `next dev` compiles in the browser, and puts styles into the page.
+  const [evaluate, inline] =
+    process.env.NODE_ENV === "development" ? [" 'unsafe-eval'", "'unsafe-inline'"] : ["", `'nonce-${nonce}'`];
+  const policy = [
+    "default-src 'none'",
+    // Browsers that know 'strict-dynamic' leave out 'self'. It is for older ones.
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${evaluate}`,
+    `style-src 'self' ${inline}`,
+    "img-src 'self'",
+    "font-src 'self'",
+    `connect-src ${origin} ${socket}`,
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+  const headers = new Headers(request.headers);
+  headers.set("content-security-policy", policy); // Next.js takes the number for its scripts from here
+  headers.set("x-nonce", nonce); // src/app/layout.tsx
+  const answer = NextResponse.next({ request: { headers } });
+  answer.headers.set("content-security-policy", policy);
+  answer.headers.set("referrer-policy", "no-referrer");
+  answer.headers.set("x-content-type-options", "nosniff");
+  answer.headers.set("cross-origin-opener-policy", "same-origin");
+  answer.headers.set("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+  return answer;
+}
+
+/**
  * Reads the session and never writes it: only a sign-in gives one, for 30 days.
  * `auth` would renew the cookie with each answer. Then a link that was loaded
  * in advance, or a slow page in another tab, could bring a session with it
@@ -90,6 +127,7 @@ export default async function middleware(
   request: NextRequest,
   event: NextFetchEvent,
 ) {
+  if (request.nextUrl.pathname === "/demo") return demoPage(request);
   const answer = await gate(request, event);
   answer?.headers.delete("set-cookie");
   return answer;
@@ -103,5 +141,6 @@ export const config = {
     "/onboard/:path*",
     "/welcome/:path*",
     "/vpn/upgrade/:path*",
+    "/demo",
   ],
 };

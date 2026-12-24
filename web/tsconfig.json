@@ -39,6 +39,7 @@
     "test-results",
     "tests/**/*.spec.ts",
     "tests/journey",
+    "tests/demo",
     "src/**/*.stories.tsx",
     ".storybook"
   ]

@@ -1,0 +1,101 @@
+import { CLOSE, PROTOCOL, readMessage, readPicture, type FromServer, type Picture, type ToServer } from "./protocol";
+
+export interface Handlers {
+  message(m: FromServer): void;
+  picture(p: Picture): void;
+  /** `tries` is how often in a row it did not work. */
+  link(state: "open" | "lost", tries: number): void;
+  closed(why: "over" | "unknown" | "elsewhere"): void;
+}
+
+const FIRST_WAIT = 500;
+const LONGEST_WAIT = 8_000;
+/** So much may lie in the browser before fingers that move are left out. */
+const PILE = 32 << 10;
+
+/**
+ * The visitor's end of a demo. It connects again by itself until the demo is over, the key
+ * is not known, or the page is open somewhere else.
+ */
+export class Connection {
+  private socket?: WebSocket;
+  private timer?: ReturnType<typeof setTimeout>;
+  private tries = 0;
+  private stopped = false;
+
+  constructor(
+    private readonly url: string,
+    private readonly key: string,
+    private readonly on: Handlers,
+  ) {}
+
+  start(): void {
+    window.addEventListener("online", this.now);
+    document.addEventListener("visibilitychange", this.now);
+    this.connect();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    window.removeEventListener("online", this.now);
+    document.removeEventListener("visibilitychange", this.now);
+    this.socket?.close(1000);
+    this.socket = undefined;
+  }
+
+  send(m: ToServer): void {
+    const s = this.socket;
+    if (s?.readyState !== WebSocket.OPEN) return;
+    if (m.t === "touch" && m.phase === "move" && s.bufferedAmount > PILE) return;
+    s.send(JSON.stringify(m));
+  }
+
+  /** A phone that wakes up need not wait for the next try. */
+  private readonly now = () => {
+    if (this.timer !== undefined && document.visibilityState === "visible") {
+      clearTimeout(this.timer);
+      this.connect();
+    }
+  };
+
+  private connect(): void {
+    this.timer = undefined;
+    const s = new WebSocket(this.url, PROTOCOL);
+    this.socket = s;
+    s.binaryType = "arraybuffer";
+    // Nothing secret is in the address or the protocol: both end up in logs.
+    s.onopen = () => s.send(JSON.stringify({ t: "view", key: this.key } satisfies ToServer));
+    s.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
+      if (this.socket !== s) return;
+      if (typeof e.data !== "string") {
+        const p = readPicture(e.data);
+        if (p) this.on.picture(p);
+        return;
+      }
+      const m = readMessage(e.data);
+      if (!m) return;
+      if (m.t === "demo") {
+        // The first answer to the key: from here on it works.
+        this.tries = 0;
+        this.on.link("open", 0);
+      }
+      this.on.message(m);
+    };
+    s.onclose = (e) => {
+      if (this.socket !== s || this.stopped) return;
+      this.socket = undefined;
+      const why = ({ [CLOSE.over]: "over", [CLOSE.unknown]: "unknown", [CLOSE.replaced]: "elsewhere" } as const)[e.code as 1000];
+      if (why) {
+        this.stop();
+        this.on.closed(why);
+        return;
+      }
+      this.tries++;
+      const wait = Math.min(FIRST_WAIT * 2 ** (this.tries - 1), LONGEST_WAIT);
+      // Not all pages at once after a roll-out.
+      this.timer = setTimeout(() => this.connect(), wait * (0.5 + Math.random() / 2));
+      this.on.link("lost", this.tries);
+    };
+  }
+}

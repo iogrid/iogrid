@@ -1,0 +1,81 @@
+import type { DemoState } from "./protocol";
+
+/** What the page says. One place, so that each word of the server has a sentence. */
+export interface Words {
+  title: string;
+  text: string;
+  /** Starting again can help. */
+  again: boolean;
+}
+
+const say = (title: string, text: string, again = true): Words => ({ title, text, again });
+
+/** For each reason with which a demo ends (ADR 0006). */
+export const REASONS: Record<string, Words> = {
+  ended_by_visitor: say("You have ended the demo.", "The machine is deleted, with everything that you typed."),
+  left: say("The demo has ended.", "Your browser was away for more than half a minute, so the machine was deleted."),
+  idle: say("The demo has ended.", "Nobody touched the app for a while. We need the machine for the next person."),
+  time_over: say("The time is over.", "Each demo has the same length. The machine is deleted, with everything that you typed."),
+  device_lost: say("The machine is gone.", "The Mac that showed the app does not answer any more. That was not your fault. The start does not count."),
+  start_failed: say("The app did not start.", "No picture came in time. The start does not count. If it happens again, tell the person who gave you the link."),
+  no_machine: say("No Mac was free.", "All Macs were busy for a long time. The start does not count. Please try again later."),
+  link_ended: say("The link is closed.", "The maker of the app has ended this link. Ask for a new one.", false),
+  switched_off: say("Demos are switched off at the moment.", "That is for all demos, not only for yours. The start does not count. Please try again later."),
+  interrupted: say("The demo was interrupted.", "Something on our side stopped. The start does not count. Please start again."),
+};
+
+/** For each answer that is a no (docs/how-to/show-an-app-in-the-browser.md). */
+export const REFUSALS: Record<string, Words> = {
+  link_incomplete: say("This link is not complete.", "Open the whole link that you were given. It has a long part after the # sign.", false),
+  link_unknown: say("This link does not work.", "There is no app behind it. Perhaps a letter is missing. Ask for the link again.", false),
+  link_expired: say("This link is over.", "Links work for a few days only, and their maker can close them. Ask for a new one.", false),
+  link_used_up: say("This link is used up.", "It has been started as often as it may be. Ask for a new one.", false),
+  app_gone: say("The app is not there any more.", "Its maker has to build it again and give you a new link.", false),
+  already_running: say("Somebody is using this link now.", "One person at a time can use a link. If that was you in another tab, wait half a minute."),
+  too_many_for_workspace: say("Too many demos of this maker.", "Too many are running now, or were started today. Please try again later."),
+  busy: say("Too many people are here now.", "Please try again in a few minutes."),
+  switched_off: say("Demos are switched off at the moment.", "Please try again later."),
+  offline: say("There is no connection.", "We could not reach our service. Look at your network, then try again."),
+  failed: say("That did not work.", "The fault is on our side. Please try again in a minute."),
+};
+
+/** The demo that this tab had is not known any more. */
+export const UNKNOWN = say("This demo is not there any more.", "It has ended, and its machine is deleted.");
+
+/** The states of the device while there is no picture. */
+const STEPS: Record<string, string> = {
+  booting: "The simulated iPhone starts.",
+  installing: "The app is installed.",
+  launching: "The app opens.",
+  running: "The first picture is on its way.",
+};
+
+/** What happens now, before the first picture. */
+export function waitingFor(s: DemoState, device?: string): string {
+  if (s.state === "waiting") {
+    if (s.machine) return "It is your turn. We wait for a free Mac.";
+    return s.place && s.place > 1 ? `You are number ${s.place} in the line.` : "You are the next one in the line.";
+  }
+  return (device && STEPS[device]) || "A Mac prepares a fresh machine for you.";
+}
+
+/** 0:07, 12:30 */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** "about 4 minutes", for a length that was measured. */
+export function about(seconds: number): string {
+  if (seconds < 90) return `about ${Math.max(10, Math.round(seconds / 10) * 10)} seconds`;
+  return `about ${Math.round(seconds / 60)} minutes`;
+}
+
+/** How long it takes, only if that was measured. */
+export function typical(s: DemoState): string {
+  const { typical_start_seconds: seconds, typical_of_starts: starts } = s;
+  if (!seconds || !starts) return "We have not measured yet how long it takes, so we do not name a time.";
+  return starts === 1
+    ? `The last start took ${about(seconds)}, counted from its turn.`
+    : `Half of the last ${starts} starts took ${about(seconds)} or less, counted from their turn.`;
+}

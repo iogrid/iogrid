@@ -1,0 +1,223 @@
+/**
+ * Starts what a demo in the browser needs: build-gateway and demo-gateway on an empty
+ * database, this website, and an edge in front of the two services. The Mac is this test:
+ * it takes the order, and runs its script with the made-up device in a folder.
+ *
+ * Needs Go, psql's server in DATABASE_URL (a THROWAWAY one; the database `journey_demo` is
+ * dropped), scripts/with-s3.sh around it, tar and python3; `pnpm install
+ * --ignore-workspace` and `pnpm build` done in web/.
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import postgres from "postgres";
+
+import { eventually, freePort, layOut } from "../../../scripts/built-app.mjs";
+import { Service } from "../journey/services";
+
+const root = path.resolve(__dirname, "../../..");
+const services = path.join(root, "coordinator/services");
+
+export type Stage = Awaited<ReturnType<typeof startStage>>;
+
+export async function startStage(settings: Record<string, string> = {}) {
+  const s3 = process.env.BUILD_GATEWAY_TEST_S3_ENDPOINT;
+  if (!s3) throw new Error("run this behind scripts/with-s3.sh");
+  const tmp = mkdtempSync(path.join(tmpdir(), "demo-"));
+  const program = (service: string, name: string, to: string) =>
+    execFileSync("go", ["build", "-o", to, `./cmd/${name}`], {
+      cwd: path.join(services, service),
+      env: { ...process.env, GOWORK: "off", CGO_ENABLED: "0" },
+      stdio: "inherit",
+    });
+  program("build-gateway", "build-gateway", path.join(tmp, "build-gateway"));
+  program("demo-gateway", "demo-gateway", path.join(tmp, "demo-gateway"));
+
+  const kit = path.join(tmp, "kit");
+  mkdirSync(kit);
+  program("demo-gateway", "made-up-device", path.join(kit, "made-up-device"));
+  for (const f of ["run.sh", "recording.bin"]) copyFileSync(path.join(services, "demo-gateway/testdata", f), path.join(kit, f));
+  execFileSync("tar", ["-czf", path.join(tmp, "kit.tar.gz"), "-C", kit, "."]);
+
+  mkdirSync(path.join(tmp, "Shop.app"));
+  writeFileSync(path.join(tmp, "Shop.app/Info.plist"), "<plist><array><string>iPhoneSimulator</string></array></plist>");
+  writeFileSync(path.join(tmp, "Shop.app/Shop"), "a program");
+  execFileSync("python3", ["-m", "zipfile", "-c", "Shop.app.zip", "Shop.app"], { cwd: tmp });
+  const app = readFileSync(path.join(tmp, "Shop.app.zip"));
+
+  const db = new URL(process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/postgres");
+  const sql = postgres(db.href, { max: 1, onnotice: () => {} });
+  await sql.unsafe("DROP DATABASE IF EXISTS journey_demo WITH (FORCE)");
+  await sql.unsafe("CREATE DATABASE journey_demo");
+  await sql.end();
+  db.pathname = "/journey_demo";
+
+  const [builds, demos, pods, web, edge] = await Promise.all([freePort(), freePort(), freePort(), freePort(), freePort()]);
+  const site = `http://localhost:${web}`;
+  const outside = `http://127.0.0.1:${edge}`;
+  const token = randomBytes(24).toString("hex");
+  const dispatch = randomBytes(24).toString("hex");
+  const apiKey = randomBytes(24).toString("hex");
+  const run = (name: string, port: number, env: Record<string, string>) =>
+    new Service(name, port, { file: path.join(tmp, name), args: [], cwd: tmp }, { LISTEN_ADDR: `127.0.0.1:${port}`, DEMO_GATEWAY_TOKEN: token, ...env }, "/readyz");
+  const all = {
+    // Without WORKLOADS_SVC_URL no Mac gets an order by itself: this test takes them.
+    builds: run("build-gateway", builds, {
+      DATABASE_URL: db.href,
+      BUILD_GATEWAY_STATIC_API_KEY: apiKey,
+      BUILD_GATEWAY_DISPATCH_TOKEN: dispatch,
+      BUILD_GATEWAY_SECRETS_KEY: randomBytes(32).toString("hex"),
+      BUILD_GATEWAY_S3_ENDPOINT: s3,
+      BUILD_GATEWAY_S3_REGION: "us-east-1",
+      BUILD_GATEWAY_S3_BUCKET: "builds",
+      BUILD_GATEWAY_S3_ACCESS_KEY_ID: "test",
+      BUILD_GATEWAY_S3_SECRET_ACCESS_KEY: "test-secret",
+      BUILD_GATEWAY_DEMOS: "on",
+      BUILD_GATEWAY_DEMO_PAGE_URL: `${site}/demo`,
+      BUILD_GATEWAY_DEMO_DEVICE_URL: outside.replace("http", "ws"),
+      BUILD_GATEWAY_DEMO_KIT: path.join(tmp, "kit.tar.gz"),
+      ...settings,
+    }),
+    demos: run("demo-gateway", demos, {
+      POD_IP: "127.0.0.1",
+      DEMO_GATEWAY_PODS_ADDR: `127.0.0.1:${pods}`,
+      BUILD_GATEWAY_URL: `http://127.0.0.1:${builds}`,
+      DEMO_GATEWAY_ORIGINS: site,
+    }),
+    web: (() => {
+      const { site: cwd, args } = layOut(path.join(root, "web"), path.join(tmp, "web"));
+      return new Service("web", web, { file: process.execPath, args, cwd }, {
+        PORT: String(web),
+        HOSTNAME: "127.0.0.1",
+        AUTH_URL: site,
+        AUTH_TRUST_HOST: "true",
+        AUTH_SECRET: randomBytes(24).toString("hex"),
+        IOGRID_BUILD_URL: outside,
+      }, "/healthz");
+    })(),
+  };
+  const front = await startEdge(edge, { builds, demos });
+
+  /** A call of the maker, or of workloads-svc for a Mac. */
+  const call = async (method: string, address: string, body?: BodyInit, headers: Record<string, string> = {}) => {
+    const key: Record<string, string> = address.startsWith("/internal")
+      ? { "X-Iogrid-Dispatch-Token": dispatch }
+      : { Authorization: `Bearer ${apiKey}` };
+    const r = await fetch(all.builds.url + address, { method, body, headers: { ...key, ...headers } });
+    if (!r.ok) throw new Error(`${method} ${address}: ${r.status} ${await r.text()}`);
+    return r;
+  };
+  const status = (id: string, state: string, code = 0) =>
+    call("POST", `/internal/v1/builds/${id}/status`, JSON.stringify({ status: state, provider_id: "a-mac", exit_code: code }));
+
+  const stop = async () => {
+    front.close();
+    await Promise.all(Object.values(all).map((s) => s.stop()));
+    rmSync(tmp, { recursive: true, force: true });
+  };
+  try {
+    await all.builds.start();
+    await Promise.all([all.demos.start(), all.web.start()]);
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+
+  const taken = new Set<string>();
+  return {
+    ...all,
+    site,
+    outside,
+    /** What was asked of the edge, without what is in it. */
+    asked: front.asked,
+    stop,
+    log: () => Object.values(all).map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
+
+    /** A finished build for the simulator, and a link to it. */
+    async link(): Promise<string> {
+      const order = { git_url: "https://example.com/app.git", git_ref: "main", build_command: "make", artifact_paths: ["build/*.app"] };
+      const { build_id: id } = (await (await call("POST", "/v1/builds", JSON.stringify(order))).json()) as { build_id: string };
+      taken.add(id);
+      await status(id, "running");
+      await call("PUT", `/internal/v1/builds/${id}/artifacts/Shop.app.zip`, app, { "X-Iogrid-Sha256": createHash("sha256").update(app).digest("hex") });
+      await status(id, "succeeded");
+      const link = (await (await call("POST", `/v1/builds/${id}/demo-links`)).json()) as { url: string };
+      return link.url;
+    },
+
+    /** The Mac takes the next order, and runs its script until the end. */
+    async mac() {
+      type Order = { id: string; status: string };
+      let order: Order | undefined;
+      let job = { env: {} as Record<string, string>, secrets: {} as Record<string, string>, source_sha256: "" };
+      await eventually("the order of a demo", async () => {
+        const { builds: list } = (await (await call("GET", "/v1/builds")).json()) as { builds: Order[] };
+        order = list.find((b) => !taken.has(b.id) && !["succeeded", "failed", "cancelled", "timed_out", "rejected"].includes(b.status));
+        if (!order) return false;
+        job = (await (await call("GET", `/internal/v1/builds/${order.id}/job`)).json()) as typeof job;
+        return Boolean(job.source_sha256); // before that the source is on its way
+      });
+      const id = order!.id;
+      taken.add(id);
+      const dir = path.join(tmp, `vm-${id}`);
+      mkdirSync(dir);
+      const source = await (await call("GET", `/internal/v1/builds/${id}/source`)).arrayBuffer();
+      writeFileSync(`${dir}.tar.gz`, Buffer.from(source));
+      execFileSync("tar", ["-xzf", `${dir}.tar.gz`, "-C", dir]);
+      await status(id, "running");
+      await sleep(1500); // the machine starts
+      const child = spawn("bash", ["demo/run.sh"], { cwd: dir, env: { ...process.env, ...job.env, ...job.secrets } });
+      let said = "";
+      child.stdout.on("data", (d) => (said += d));
+      child.stderr.on("data", (d) => (said += d));
+      const ended = new Promise<number>((done) => child.once("exit", (code) => done(code ?? -1)));
+      void ended.then((code) => status(id, code === 0 ? "succeeded" : "failed", code).catch(() => {}));
+      return { ended, kill: () => child.kill("SIGKILL"), said: () => said, key: job.secrets.DEMO_DEVICE_KEY! };
+    },
+  };
+}
+
+/** Stands in for the public edge: two services on one address, told apart by the path. */
+async function startEdge(port: number, to: { builds: number; demos: number }) {
+  const asked: string[] = [];
+  const target = (url: string) => (/^\/v1\/demos\/[^/]+\/(view|device)$/.test(url) ? to.demos : to.builds);
+  const server = http.createServer((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    const up = http.request({ host: "127.0.0.1", port: target(req.url!), method: req.method, path: req.url, headers: req.headers }, (r) => {
+      res.writeHead(r.statusCode!, r.headers);
+      r.pipe(res);
+    });
+    up.on("error", () => res.writeHead(502).end());
+    req.pipe(up);
+  });
+  const open = new Set<net.Socket>();
+  server.on("upgrade", (req, a: net.Socket, head: Buffer) => {
+    asked.push(`${req.method} ${req.url}`);
+    const b = net.connect(target(req.url!), "127.0.0.1", () => {
+      const lines = req.rawHeaders.reduce((s, v, i) => s + v + (i % 2 ? "\r\n" : ": "), "");
+      b.write(`${req.method} ${req.url} HTTP/1.1\r\n${lines}\r\n`);
+      b.write(head);
+      a.pipe(b).pipe(a);
+    });
+    for (const s of [a, b]) {
+      open.add(s);
+      s.on("error", () => (a.destroy(), b.destroy()));
+      s.on("close", () => (a.destroy(), b.destroy(), open.delete(s)));
+    }
+  });
+  await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
+  return {
+    asked,
+    close() {
+      open.forEach((s) => s.destroy());
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}

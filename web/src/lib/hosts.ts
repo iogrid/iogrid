@@ -18,6 +18,14 @@ export function apiUrl(): string {
   );
 }
 
+/** Where build-gateway is, for builds and for demos in the browser, without a slash at the end. */
+export function buildUrl(): string {
+  return (process.env.IOGRID_BUILD_URL || "https://build.iogrid.org").replace(
+    /\/+$/,
+    "",
+  );
+}
+
 /**
  * Host and port of the proxy that customers connect to; empty when this
  * installation has none. gateway-bff has the same setting for the answer to a

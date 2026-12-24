@@ -66,6 +66,38 @@ describe("the middleware", () => {
   });
 });
 
+describe("the page of a demo", () => {
+  const get = () =>
+    middleware(
+      new NextRequest("http://localhost:3000/demo", { headers: { "x-nonce": "mine", host: "localhost:3000" } }),
+      {} as NextFetchEvent,
+    );
+
+  it("speaks to build-gateway only, and runs only our scripts", async () => {
+    vi.stubEnv("IOGRID_BUILD_URL", "https://build.example/");
+    const [a, b] = [await get(), await get()];
+    vi.unstubAllEnvs();
+    const policy = a!.headers.get("content-security-policy")!;
+    const nonce = /'nonce-([^']{24})'/.exec(policy)![1]!;
+    expect(policy.replaceAll(nonce, "N").split("; ")).toEqual([
+      "default-src 'none'",
+      "script-src 'self' 'nonce-N' 'strict-dynamic'",
+      "style-src 'self' 'nonce-N'",
+      "img-src 'self'",
+      "font-src 'self'",
+      "connect-src https://build.example wss://build.example",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+    ]);
+    expect(b!.headers.get("content-security-policy")).not.toContain(nonce);
+    expect(a!.headers.get("referrer-policy")).toBe("no-referrer");
+    // What the layout and Next.js get, whatever the browser has sent.
+    expect(a!.headers.get("x-middleware-request-x-nonce")).toBe(nonce);
+    expect(a!.headers.get("x-middleware-request-content-security-policy")).toBe(policy);
+  });
+});
+
 it("a session says when it really ends", async () => {
   const end = "2030-01-02T03:04:05.000Z";
   const shown = await authConfig.callbacks.session({

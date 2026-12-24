@@ -79,7 +79,7 @@ export function Nav() {
   );
 }
 
-function Logo() {
+export function Logo() {
   return (
     <svg
       width="28"

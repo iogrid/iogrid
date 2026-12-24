@@ -1,0 +1,182 @@
+/** The page of a visitor, with a made-up service. web/tests/demo has the real one. */
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Demo } from "@/app/demo/demo";
+import type { ToServer } from "@/lib/demo/protocol";
+
+const REFERENCE = "r".repeat(43);
+const demo = { state: "waiting", app: "Shop", place: 2, waited_seconds: 5 };
+const started = { id: "d1", viewer_key: "k".repeat(43), ...demo };
+
+class Socket {
+  static all: Socket[] = [];
+  static readonly OPEN = 1;
+  readyState = 1;
+  bufferedAmount = 0;
+  sent: ToServer[] = [];
+  onopen?: () => void;
+  onmessage?: (e: { data: string }) => void;
+  onclose?: (e: { code: number }) => void;
+  constructor(readonly url: string) {
+    Socket.all.push(this);
+  }
+  send(m: string) {
+    this.sent.push(JSON.parse(m) as ToServer);
+  }
+  close() {}
+}
+
+let answer: () => Response | Promise<Response>;
+const fetched = vi.fn((_url: string, _init: RequestInit) => Promise.resolve(answer()));
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+const say = (m: object) => act(() => Socket.all.at(-1)!.onmessage!({ data: JSON.stringify(m) }));
+const open = (hash: string) => {
+  window.history.replaceState(null, "", `/demo${hash}`);
+  return render(<Demo buildUrl="https://build.example" />);
+};
+const press = async (name: string) => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  });
+};
+
+beforeEach(() => {
+  sessionStorage.clear();
+  Socket.all = [];
+  fetched.mockClear();
+  answer = () => json(201, started);
+  vi.stubGlobal("fetch", fetched);
+  vi.stubGlobal("WebSocket", Socket);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("a link to a demo", () => {
+  it("starts nothing by itself, and leaves the address at once", async () => {
+    open(`#${REFERENCE}`);
+    expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
+    expect(window.location.href).not.toContain(REFERENCE);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(Socket.all).toHaveLength(0);
+
+    await press("Start");
+    expect(fetched).toHaveBeenCalledOnce();
+    const [url, init] = fetched.mock.calls[0]!;
+    expect([url, init.body, init.credentials]).toEqual(["https://build.example/v1/demos", `{"reference":"${REFERENCE}"}`, "omit"]);
+    expect(Socket.all[0]!.url).toBe("wss://build.example/v1/demos/d1/view");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("You are number 2 in the line.");
+  });
+
+  it.each(["", "#", "#short", `#${REFERENCE}x`])("without a whole reference there is no start: %j", async (hash) => {
+    open(hash);
+    expect(await screen.findByRole("heading", { name: "This link is not complete." })).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    ["link_expired", "This link is over.", false],
+    ["busy", "Too many people are here now.", true],
+    ["a_new_word", "That did not work.", true],
+  ])("says why not: %s", async (error, title, again) => {
+    answer = () => json(503, { error });
+    open(`#${REFERENCE}`);
+    await press("Start");
+    expect(screen.getByRole("heading", { name: title })).toHaveFocus();
+    expect(screen.queryAllByRole("button", { name: "Start again" })).toHaveLength(again ? 1 : 0);
+  });
+
+  it("says when there is no connection", async () => {
+    answer = () => Promise.reject(new TypeError("no network"));
+    open(`#${REFERENCE}`);
+    await press("Start");
+    expect(screen.getByRole("heading", { name: "There is no connection." })).toBeVisible();
+    answer = () => json(201, started);
+    await press("Start again");
+    expect(Socket.all).toHaveLength(1);
+  });
+
+  it("goes on with its demo after a reload", async () => {
+    sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d1", key: "k" }));
+    open("");
+    expect(Socket.all).toHaveLength(1);
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("another link in the same tab is another app", async () => {
+    sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d1", key: "k" }));
+    open("");
+    const other = "o".repeat(43);
+    act(() => {
+      window.history.replaceState(null, "", `/demo#${other}`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(screen.getByRole("button", { name: "Start" })).toBeVisible();
+    expect(sessionStorage.getItem("iogrid-demo")).toBe(`{"reference":"${other}"}`);
+  });
+});
+
+describe("a demo", () => {
+  beforeEach(async () => {
+    open(`#${REFERENCE}`);
+    await press("Start");
+  });
+
+  it("says what happens while the machine starts", () => {
+    say({ t: "demo", ...demo, state: "starting", typical_start_seconds: 240, typical_of_starts: 20 });
+    say({ t: "state", state: "installing" });
+    expect(screen.getByRole("status")).toHaveTextContent("The app is installed.");
+    expect(screen.getByText(/last 20 starts took about 4 minutes/)).toBeVisible();
+  });
+
+  it("the warning has a button that keeps it", async () => {
+    say({ t: "demo", ...demo, state: "running", left_seconds: 600 });
+    say({ t: "warning", reason: "idle", seconds: 30 });
+    expect(screen.getByRole("alert")).toHaveTextContent("The demo ends in 30 seconds.");
+    await press("I am still here");
+    expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "stay" });
+    say({ t: "warning", reason: "none", seconds: 0 });
+    expect(screen.queryByRole("alert")).toBeNull();
+    say({ t: "warning", reason: "time_over", seconds: 30 });
+    expect(screen.queryByRole("button", { name: "I am still here" })).toBeNull();
+  });
+
+  it("says why it is over, and forgets the key", async () => {
+    say({ t: "demo", ...demo, state: "ended", reason: "device_lost" });
+    expect(screen.getByRole("heading", { name: "The machine is gone." })).toHaveFocus();
+    expect(sessionStorage.getItem("iogrid-demo")).toBe(`{"reference":"${REFERENCE}"}`);
+    await press("Start again");
+    expect(fetched).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks without the socket when that says nothing", async () => {
+    answer = () => json(200, { ...demo, state: "ended", reason: "link_ended" });
+    await act(async () => Socket.all[0]!.onclose!({ code: 1000 }));
+    expect(screen.getByRole("heading", { name: "The link is closed." })).toBeVisible();
+    const [url, init] = fetched.mock.calls.at(-1)!;
+    expect([url, (init.headers as Record<string, string>).Authorization]).toEqual(["https://build.example/v1/demos/d1/state", `Bearer ${started.viewer_key}`]);
+  });
+
+  it("open in another tab: here or there", async () => {
+    act(() => Socket.all[0]!.onclose!({ code: 4409 }));
+    await press("Use it here");
+    expect(Socket.all).toHaveLength(2);
+  });
+
+  it("a network without sockets gets its own sentence", async () => {
+    vi.useFakeTimers();
+    answer = () => json(200, { ...demo, state: "waiting" });
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        Socket.all.at(-1)!.onclose!({ code: 1006 });
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+    }
+    vi.useRealTimers();
+    expect(screen.getByText(/does not let this page keep a connection open/)).toBeVisible();
+  });
+});
