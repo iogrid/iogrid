@@ -692,16 +692,20 @@ func TestTidy(t *testing.T) {
 	}
 }
 
-// Several pods start at the same time.
+// Several pods start at the same time, and no table is there yet.
 func TestEnsureSchema_ManyAtOnce(t *testing.T) {
 	e := newEnv(t)
-	var wg sync.WaitGroup
-	for range 5 {
-		wg.Go(func() {
-			if err := e.pod().EnsureSchema(bg); err != nil {
-				t.Error(err)
-			}
-		})
+	for range 10 {
+		e.sql(`DROP TABLE build_gateway_demos, build_gateway_demo_links`)
+		var wg sync.WaitGroup
+		for range 5 {
+			s := e.pod()
+			wg.Go(func() {
+				if err := s.EnsureSchema(bg); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 }
