@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -63,6 +64,57 @@ func TestEnsureSchema_ThreePodsAtOnce(t *testing.T) {
 		}
 		pool.Close()
 		if _, err := admin.Exec(ctx, "DROP SCHEMA "+name+" CASCADE"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Orders of one customer and files of all that come at the same moment, on several pods:
+// each has to see those before it, or the limit does not hold.
+func TestLimits_OneAfterTheOther(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s := NewPostgres(testPool(t), nil)
+	if err := s.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// atOnce calls try 40 times and returns how often it was not refused.
+	atOnce := func(refusal error, try func(n int) error) (taken int) {
+		t.Helper()
+		begin, done := make(chan struct{}), make(chan error)
+		for n := range 40 {
+			go func() { <-begin; done <- try(n) }()
+		}
+		close(begin)
+		for range 40 {
+			if err := <-done; err == nil {
+				taken++
+			} else if !errors.Is(err, refusal) {
+				t.Error(err)
+			}
+		}
+		return taken
+	}
+	for round := range 5 {
+		name := fmt.Sprintf("limits-%d-%d", time.Now().UnixNano(), round)
+		if n := atOnce(builds.ErrTooManyBuilds, func(n int) error {
+			return s.Create(ctx, &builds.Build{ID: fmt.Sprint(name, "-", n), WorkspaceID: name}, 5)
+		}); n != 5 {
+			t.Errorf("%d builds taken, 5 allowed", n)
+		}
+		if n := atOnce(builds.ErrStoreFull, func(n int) error {
+			f := builds.StoredFile{Key: fmt.Sprint(name, "/", n), Place: fmt.Sprint(n), BuildID: name, WorkspaceID: name, Bytes: 100}
+			return s.Reserve(ctx, f, func(with builds.Usage) error {
+				time.Sleep(5 * time.Millisecond) // time for the others to look as well
+				if with.Customer > 1000 {
+					return builds.ErrStoreFull
+				}
+				return nil
+			})
+		}); n != 10 {
+			t.Errorf("%d files taken, there is room for 10", n)
+		}
+		if err := s.Release(ctx, name); err != nil {
 			t.Fatal(err)
 		}
 	}

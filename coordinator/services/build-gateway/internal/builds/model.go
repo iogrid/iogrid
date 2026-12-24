@@ -250,8 +250,10 @@ type Job struct {
 	// SealedSecrets is only read by Store.Create. A build that comes from a store
 	// never has it: Store.Secrets does.
 	SealedSecrets []byte `json:"-"`
-	// StoreFull: a result of the Mac that has the build found no room in our store.
-	StoreFull bool `json:"-"`
+	// StoreFailed are the files that our store did not take from the Mac that has the build,
+	// or did not give it, by StoredFile.Place, each with the reason as the customer reads
+	// it. A file that goes through after all is taken out again.
+	StoreFailed map[string]string `json:"-"`
 	// GivenBack is what workloadclient.State says, as far as it is known here.
 	GivenBack int `json:"-"`
 	// PurgedAt is when results and log were deleted.

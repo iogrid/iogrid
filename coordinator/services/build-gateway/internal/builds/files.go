@@ -32,8 +32,8 @@ var (
 	ErrNoObjectStore = errors.New("this installation has no object store configured, so it can neither take a source nor return results")
 	// ErrNoSecretsKey: secrets could not be encrypted.
 	ErrNoSecretsKey = errors.New("this installation has no key to encrypt secrets with, so it refuses them")
-	// ErrBusy: too many uploads at once.
-	ErrBusy = errors.New("too many files are being transferred at the moment, try again shortly")
+	// ErrBusy: all places for transfers, or for readers of a log, are taken.
+	ErrBusy = errors.New("too many transfers are under way at the moment, try again shortly")
 	// ErrChecksum: what arrived is not what was sent.
 	ErrChecksum = errors.New("the file does not match its checksum in X-Iogrid-Sha256")
 	// ErrBrokenOff: the sender went away, or stood still.
@@ -71,7 +71,12 @@ const (
 	// average, once we have waited slowGrace for it.
 	minSpeed  = 50 << 10
 	slowGrace = time.Minute
+	// silent is when a file that no build names, and whose entry in the count nobody has
+	// touched, is what a stopped pod has left. A pod touches its own every touchEvery.
+	silent = 5 * time.Minute
 )
+
+var touchEvery = 30 * time.Second // a test shortens it
 
 // slots counts what is under way, so that nobody takes all the places.
 type slots struct {
@@ -81,19 +86,20 @@ type slots struct {
 	all        int
 }
 
-// take returns false if there is no place for owner. After a true comes a release.
-func (s *slots) take(owner string) bool {
+// take returns false if there is no place for owner; own says that they have all of theirs.
+// After a true comes a release.
+func (s *slots) take(owner string) (ok, own bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.all >= s.most || s.taken[owner] >= s.each {
-		return false
+	if own = s.taken[owner] >= s.each; own || s.all >= s.most {
+		return false, own
 	}
 	if s.taken == nil {
 		s.taken = map[string]int{}
 	}
 	s.all++
 	s.taken[owner]++
-	return true
+	return true, false
 }
 
 func (s *slots) release(owner string) {
@@ -156,6 +162,7 @@ func (c *checkedReader) Read(p []byte) (int, error) {
 // incoming is a file on its way into the store.
 type incoming struct {
 	key, contentType     string
+	place                string // see StoredFile
 	buildID, workspaceID string
 	// sum is its SHA-256 in hex, and size what the sender says, below 0 for nothing.
 	sum  string
@@ -180,7 +187,7 @@ func (s *Service) upload(ctx context.Context, places *slots, f incoming) (int64,
 	if f.size > f.limit {
 		return 0, tooLarge
 	}
-	if !places.take(f.workspaceID) {
+	if ok, _ := places.take(f.workspaceID); !ok {
 		return 0, ErrBusy
 	}
 	defer places.release(f.workspaceID)
@@ -188,7 +195,7 @@ func (s *Service) upload(ctx context.Context, places *slots, f incoming) (int64,
 	// told to drop what it has got.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), transferLimit)
 	defer cancel()
-	counted := StoredFile{Key: f.key, BuildID: f.buildID, WorkspaceID: f.workspaceID, Bytes: f.size}
+	counted := StoredFile{Key: f.key, Place: f.place, BuildID: f.buildID, WorkspaceID: f.workspaceID, Bytes: f.size}
 	if f.size < 0 {
 		counted.Bytes = f.limit
 	}
@@ -206,8 +213,12 @@ func (s *Service) upload(ctx context.Context, places *slots, f incoming) (int64,
 		s.logger.Error("the object store takes nothing more, although there should be room; is its quota, or its disk, smaller than BUILD_GATEWAY_MAX_STORED_MB?",
 			slog.String("error", err.Error()))
 		err = ErrStoreFull
-	case err == nil && r.end == nil:
-		err = errors.New("the object store took only a part of the file")
+	case err != nil && ctx.Err() != nil && r.waited > transferLimit/2:
+		err = fmt.Errorf("%w: it took longer than %s", ErrBrokenOff, transferLimit)
+	case err != nil:
+		err = s.away(f.key, err)
+	case r.end == nil:
+		err = s.away(f.key, errors.New("it took only a part of the file"))
 	}
 	if err != nil {
 		s.release(ctx, f.key) // the store has kept nothing of it
@@ -228,6 +239,48 @@ func (s *Service) upload(ctx context.Context, places *slots, f incoming) (int64,
 	return r.n, nil
 }
 
+// begin says that the file with this key is on its way, until end is called. Its entry in
+// the count is touched meanwhile, so that no pod takes it for what a stopped one has left.
+func (s *Service) begin(key string) (end func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.onTheirWay.Store(key, nil)
+	go func() {
+		tick := time.NewTicker(touchEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if err := s.store.Touch(ctx, key); err != nil && ctx.Err() == nil {
+					s.logger.Warn("a transfer could not be marked as alive", slog.String("key", key), slog.String("error", err.Error()))
+				}
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		s.onTheirWay.Delete(key)
+	}
+}
+
+// Wait returns when no file is on its way through this process any more. It is for the end
+// of the program: a transfer that was cut off still has to tell the store and the count.
+func (s *Service) Wait(ctx context.Context) error {
+	for {
+		left := 0
+		s.onTheirWay.Range(func(any, any) bool { left++; return true })
+		if left == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%d transfers have not ended: %w", left, ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 // reserve counts f before its first byte comes, or again with its real size.
 func (s *Service) reserve(ctx context.Context, f StoredFile) error {
 	return s.store.Reserve(ctx, f, func(with Usage) error {
@@ -244,8 +297,15 @@ func (s *Service) release(ctx context.Context, prefix string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err := s.store.Release(ctx, prefix); err != nil {
-		s.logger.Warn("a file is still counted", slog.String("key", prefix), slog.String("error", err.Error())) // see Purge
+		s.logger.Warn("a file is still counted", slog.String("key", prefix), slog.String("error", err.Error())) // see Sweep
 	}
+}
+
+// away writes down why the store did not do what it should, and returns what others may
+// read about that.
+func (s *Service) away(key string, why error) error {
+	s.logger.Error("the object store does not work", slog.String("key", key), slog.String("error", why.Error()))
+	return ErrStoreAway
 }
 
 // checkArchive is for a result that is an .ipa or .zip. It returns an *archive.Problem
@@ -259,10 +319,15 @@ func (s *Service) checkArchive(ctx context.Context, key string) error {
 	}
 	f, size, err := s.storage.Open(ctx, key)
 	if err != nil {
-		return err
+		return s.away(key, err)
 	}
 	defer f.Close()
-	return archive.Check(f, size, isIPA(key))
+	err = archive.Check(f, size, isIPA(key))
+	var problem *archive.Problem
+	if err != nil && !errors.As(err, &problem) {
+		return s.away(key, err)
+	}
+	return err
 }
 
 func isIPA(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".ipa") }
@@ -273,14 +338,19 @@ func isArchive(name string) bool {
 
 // remove deletes an object that turned out not to be needed.
 func (s *Service) remove(ctx context.Context, key string) {
+	if err := s.drop(ctx, key); err != nil {
+		s.logger.Warn("object not deleted yet", slog.String("error", err.Error())) // see Sweep
+	}
+}
+
+func (s *Service) drop(ctx context.Context, key string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	if err := s.storage.DeletePrefix(ctx, key); err != nil {
-		// Purge tries it again. Until then it counts.
-		s.logger.Warn("object not deleted yet", slog.String("key", key), slog.String("error", err.Error()))
-		return
+		return fmt.Errorf("delete %s: %w", key, err)
 	}
 	s.release(ctx, key)
+	return nil
 }
 
 // PutSource takes the source of a build that waits for it, and queues the build. size is
@@ -308,8 +378,9 @@ func (s *Service) PutSource(ctx context.Context, workspaceID, id, sum string, si
 	if err != nil || done {
 		return b, errors.Join(err, refused)
 	}
+	defer s.begin(key)()
 	size, err = s.upload(ctx, &s.sources, incoming{
-		key: key, contentType: "application/gzip", buildID: id, workspaceID: workspaceID,
+		key: key, place: placeSource, contentType: "application/gzip", buildID: id, workspaceID: workspaceID,
 		sum: sum, size: size, limit: s.limits.Source, what: "a source", body: body,
 	})
 	if err != nil {
@@ -365,10 +436,39 @@ func (s *Service) OpenSource(ctx context.Context, id string) (*Build, io.ReadSee
 		return nil, nil, ErrNoSuchFile
 	}
 	if s.storage == nil {
+		s.storeFailed(ctx, b.ID, placeSource, b.GivenBack, ErrNoObjectStore)
 		return nil, nil, ErrNoObjectStore
 	}
+	failed := func(why error) error {
+		if ctx.Err() != nil {
+			return why // the Mac went away
+		}
+		err := s.away(b.SourceKey, why)
+		s.storeFailed(ctx, b.ID, placeSource, b.GivenBack, err)
+		return err
+	}
 	f, _, err := s.storage.Open(ctx, b.SourceKey)
-	return b, f, err
+	if err != nil {
+		return nil, nil, failed(err)
+	}
+	if b.StoreFailed[placeSource] != "" {
+		s.storeFailed(ctx, b.ID, placeSource, b.GivenBack, nil)
+	}
+	return b, &sourceReader{f, failed}, nil
+}
+
+// sourceReader tells when the store fails in the middle of a file.
+type sourceReader struct {
+	io.ReadSeekCloser
+	failed func(why error) error
+}
+
+func (r *sourceReader) Read(p []byte) (int, error) {
+	n, err := r.ReadSeekCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = r.failed(err)
+	}
+	return n, err
 }
 
 // resultName is a file name that is safe in a path, in a header and on any disk.
@@ -418,7 +518,9 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, size int6
 	if err := mayAdd(b, max(size, 0)); err != nil {
 		return nil, err
 	}
+	place := placeOfResult(name)
 	if s.storage == nil {
+		s.storeFailed(ctx, id, place, from.Round, ErrNoObjectStore)
 		return nil, ErrNoObjectStore
 	}
 	contentType := "application/octet-stream"
@@ -427,15 +529,16 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, size int6
 	}
 	key := objectPrefix(id) + "results/" + randomHexID() + "/" + name
 	f := incoming{
-		key: key, contentType: contentType, buildID: id, workspaceID: b.WorkspaceID,
+		key: key, place: place, contentType: contentType, buildID: id, workspaceID: b.WorkspaceID,
 		sum: sum, size: size, limit: s.limits.Result, what: "a result", body: body,
 	}
 	if isArchive(name) {
 		f.check = s.checkArchive
 	}
+	defer s.begin(key)()
 	size, err = s.upload(ctx, &s.results, f)
-	if errors.Is(err, ErrStoreFull) {
-		s.markStoreFull(ctx, id, from)
+	if errors.Is(err, ErrStoreFull) || errors.Is(err, ErrStoreAway) {
+		s.storeFailed(ctx, id, place, from.Round, err)
 	}
 	if err != nil {
 		return nil, err
@@ -460,6 +563,7 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, size int6
 			return a.Name == name
 		})
 		curr.Artifacts = append(curr.Artifacts, art)
+		delete(curr.StoreFailed, place)
 		return nil
 	})
 	if err != nil {
@@ -472,18 +576,25 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, size int6
 	return &art, nil
 }
 
-// markStoreFull records that a result of the build found no room, so that nobody pays for
-// it (paysProvider).
-func (s *Service) markStoreFull(ctx context.Context, id string, from Origin) {
+// storeFailed records why our store did not take a file of the build or did not give it
+// out, so that nobody pays for a build that ends by it (paysProvider). A nil why takes that
+// back: the file went through after all.
+func (s *Service) storeFailed(ctx context.Context, id, place string, round int, why error) {
 	_, err := s.store.Update(context.WithoutCancel(ctx), id, func(curr *Build) error {
-		if curr.Status.Terminal() || curr.GivenBack != from.Round {
+		if curr.Status.Terminal() || curr.GivenBack != round {
 			return ErrInvalidTransition
 		}
-		curr.StoreFull = true
+		delete(curr.StoreFailed, place)
+		if why != nil && len(curr.StoreFailed) <= MaxResults {
+			if curr.StoreFailed == nil {
+				curr.StoreFailed = map[string]string{}
+			}
+			curr.StoreFailed[place] = why.Error()
+		}
 		return nil
 	})
 	if err != nil && !errors.Is(err, ErrInvalidTransition) {
-		s.logger.Error("a build will be charged although our store was full",
+		s.logger.Error("it is not recorded how our store did, and what this build costs depends on it",
 			slog.String("build_id", id), slog.String("error", err.Error()))
 	}
 }
@@ -518,8 +629,11 @@ func (s *Service) OpenResult(ctx context.Context, workspaceID, id, name string) 
 		return nil, nil, ErrNoObjectStore
 	}
 	f, _, err := s.storage.Open(ctx, b.Artifacts[i].Key)
-	if errors.Is(err, s3artifact.ErrNotFound) {
+	switch {
+	case errors.Is(err, s3artifact.ErrNotFound):
 		err = ErrNoSuchFile // the bucket may have a rule of its own
+	case err != nil && ctx.Err() == nil:
+		err = s.away(b.Artifacts[i].Key, err)
 	}
 	return &b.Artifacts[i], f, err
 }
@@ -553,22 +667,34 @@ func (s *Service) dropSource(ctx context.Context, b *Build) {
 // not keep all later ones for ever; with many the store itself is away.
 const purgeFailures = 10
 
-// uncounted is when a file that no build names is taken for the rest of a transfer that a
-// stopped pod has left.
-const uncounted = 2 * time.Hour // every transfer is over by then
-
-// Purge deletes results and logs that are older than the retention time, and what stopped
-// transfers have left.
-func (s *Service) Purge(ctx context.Context) error {
-	if s.storage != nil {
-		keys, err := s.store.Unclaimed(ctx, s.now().Add(-uncounted), 100)
-		if err != nil {
-			return err
+// Sweep deletes what the transfers of stopped pods have left, and what could not be deleted
+// before.
+func (s *Service) Sweep(ctx context.Context) error {
+	if s.storage == nil {
+		return nil
+	}
+	keys, err := s.store.Unclaimed(ctx, s.now().Add(-silent), 100)
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for _, key := range keys {
+		if _, ours := s.onTheirWay.Load(key); ours {
+			continue // it could not be touched
 		}
-		for _, key := range keys {
-			s.remove(ctx, key)
+		if err := s.drop(ctx, key); err != nil {
+			_ = s.store.Touch(ctx, key) // the next time others come first
+			failed = append(failed, err)
+		}
+		if len(failed) == purgeFailures || ctx.Err() != nil {
+			break
 		}
 	}
+	return errors.Join(failed...)
+}
+
+// Purge deletes results and logs that are older than the retention time.
+func (s *Service) Purge(ctx context.Context) error {
 	failed := map[string]error{}
 	for {
 		expired, err := s.store.ListExpired(ctx, s.now().Add(-s.retention), 100)

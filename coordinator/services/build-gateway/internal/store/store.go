@@ -59,6 +59,7 @@ func clone(b *builds.Build) *builds.Build {
 	c.EnvVars = maps.Clone(b.EnvVars)
 	c.Artifacts = slices.Clone(b.Artifacts)
 	c.ArtifactPaths = slices.Clone(b.ArtifactPaths)
+	c.StoreFailed = maps.Clone(b.StoreFailed)
 	if b.Webhook != nil {
 		w := *b.Webhook
 		c.Webhook = &w
@@ -107,6 +108,18 @@ func (s *InMemory) Create(_ context.Context, b *builds.Build, maxOpen int) error
 		s.secrets[b.ID] = b.SealedSecrets
 	}
 	return nil
+}
+
+// CountOpen implements Store.
+func (s *InMemory) CountOpen(_ context.Context, workspaceID string) (n int, _ error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, b := range s.items {
+		if b.WorkspaceID == workspaceID && !b.Status.Terminal() && len(b.ArtifactPaths) > 0 {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // Get implements Store.
@@ -259,31 +272,43 @@ func (s *InMemory) DeleteLogs(_ context.Context, id string) error {
 func (s *InMemory) Reserve(_ context.Context, f builds.StoredFile, may func(builds.Usage) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	with := s.usage(f.WorkspaceID, f.Key)
+	with := s.usage(f.WorkspaceID, f)
 	with.Customer += f.Bytes
 	with.All += f.Bytes
 	if err := may(with); err != nil {
 		return err
 	}
-	at := s.now()
-	if old, ok := s.files[f.Key]; ok {
-		at = old.at
-	}
-	s.files[f.Key] = storedFile{f, at}
+	s.files[f.Key] = storedFile{f, s.now()}
 	return nil
 }
 
-func (s *InMemory) usage(workspaceID, except string) (u builds.Usage) {
-	for key, f := range s.files {
-		if key == except {
-			continue
+func (s *InMemory) usage(workspaceID string, except builds.StoredFile) (u builds.Usage) {
+	type file struct{ build, place string }
+	largest := map[file]builds.StoredFile{}
+	for _, f := range s.files {
+		if at := (file{f.BuildID, f.Place}); f.Bytes > largest[at].Bytes {
+			largest[at] = f.StoredFile
 		}
+	}
+	delete(largest, file{except.BuildID, except.Place})
+	for _, f := range largest {
 		u.All += f.Bytes
 		if f.WorkspaceID == workspaceID {
 			u.Customer += f.Bytes
 		}
 	}
 	return u
+}
+
+// Touch implements Store.
+func (s *InMemory) Touch(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f, ok := s.files[key]; ok {
+		f.at = s.now()
+		s.files[key] = f
+	}
+	return nil
 }
 
 // Release implements Store.
@@ -298,7 +323,7 @@ func (s *InMemory) Release(_ context.Context, prefix string) error {
 func (s *InMemory) Usage(_ context.Context, workspaceID string) (builds.Usage, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.usage(workspaceID, ""), nil
+	return s.usage(workspaceID, builds.StoredFile{}), nil
 }
 
 // Unclaimed implements Store.
