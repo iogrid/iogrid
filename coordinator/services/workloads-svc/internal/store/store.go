@@ -10,7 +10,6 @@ package store
 import (
 	"context"
 	"errors"
-	"math"
 	"sort"
 	"strconv"
 	"sync"
@@ -94,13 +93,13 @@ func (w *Workload) NeedsVM() bool { return w.Labels["needs_vm"] == "true" }
 // HasSecrets: what its Mac says in its own words may hold one of them.
 func (w *Workload) HasSecrets() bool { return w.Labels["has_secrets"] == "true" }
 
-// MinProtocol is what the program on the Mac has to understand.
-func (w *Workload) MinProtocol() int {
-	n, err := strconv.Atoi(w.Labels["min_protocol"])
-	if err != nil && w.Labels["min_protocol"] != "" {
-		return math.MaxInt // whatever it is, nobody here knows it
+// Timeout is how long the build may take from the "running" report of its Mac to the
+// final one. The Mac ends it then.
+func (w *Workload) Timeout() time.Duration {
+	if s, err := strconv.Atoi(w.Labels["timeout_secs"]); err == nil && s > 0 {
+		return time.Duration(s) * time.Second
 	}
-	return n
+	return 2 * time.Hour // the most that the build-gateway allows
 }
 
 // Mac is a provider that polls for iOS builds.
@@ -221,9 +220,10 @@ type BuildAttempt struct {
 	Started bool
 }
 
-// Began reports whether the provider said that the build runs.
+// Began reports whether the provider said that the build runs, or that it succeeded.
 func (a BuildAttempt) Began() bool {
-	return a.Accepted && (a.Started || a.LatestStatus == StatusRejected) // the latter came back
+	return a.LatestStatus == StatusSucceeded ||
+		a.Accepted && (a.Started || a.LatestStatus == StatusRejected) // the latter came back
 }
 
 // Event captures every workload-status transition; tail of the list is
@@ -437,7 +437,8 @@ func (m *memStore) CancelWorkload(ctx context.Context, id, reason string) error 
 
 // cancelWorkload is CancelWorkload for both stores. The workload and its live
 // attempt end together: a cancelled build is no longer handed to a polling
-// daemon, and a late report on it is refused.
+// daemon, and a late report on it is refused. An iOS build that ran ends at the last
+// sign of life of its Mac: until then the customer pays.
 func cancelWorkload(ctx context.Context, s Store, id, reason string) error {
 	err := s.UpdateAttempt(ctx, id, "", func(w *Workload, a *Assignment) (*Assignment, error) {
 		if w.Status == StatusCancelled {
@@ -452,6 +453,12 @@ func cancelWorkload(ctx context.Context, s Store, id, reason string) error {
 		w.Result = &Result{TerminalStatus: string(StatusCancelled), ExitCode: -1, Note: reason, CompletedAt: now}
 		if a == nil || a.LatestStatus.Terminal() {
 			return nil, nil
+		}
+		if w.Type == TypeIOSBuild && !w.StartedAt.IsZero() && a.LastSeenAt.Before(now) {
+			w.FinishedAt = a.LastSeenAt
+			if w.FinishedAt.Before(w.StartedAt) {
+				w.FinishedAt = w.StartedAt
+			}
 		}
 		a.LatestStatus = StatusCancelled
 		a.RejectionReason = reason

@@ -50,13 +50,13 @@ type SubmitRequest struct {
 	Upload bool
 	// NeedsTrustedMac: only a Mac that an administrator marked may get the build.
 	NeedsTrustedMac bool
-	// NeedsProtocol2: only a Mac whose program knows ADR 0003 may get the build.
-	NeedsProtocol2 bool
 	// NeedsVM: not even the owner of a Mac may run the build there without a VM.
 	NeedsVM bool
 	// HasSecrets: what the Mac says about the build may hold one, so workloads-svc
 	// must not keep it.
 	HasSecrets bool
+	// TimeoutSecs is builds.Job.TimeoutSecs.
+	TimeoutSecs int
 }
 
 // SubmitResponse carries back the workloads-svc-assigned attempt id.
@@ -311,15 +311,14 @@ func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitRe
 	labels := map[string]string{
 		// build_id is the routing key for the status forwarder.
 		"build_id": req.BuildID,
+		// workloads-svc ends a build whose Mac does not.
+		"timeout_secs": strconv.Itoa(req.TimeoutSecs),
 	}
 	if req.Upload {
 		labels["source"] = "upload"
 	}
 	if req.NeedsTrustedMac {
 		labels["needs_trusted_mac"] = "true"
-	}
-	if req.NeedsProtocol2 {
-		labels["min_protocol"] = "2"
 	}
 	if req.NeedsVM {
 		labels["needs_vm"] = "true"

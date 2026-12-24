@@ -140,10 +140,19 @@ Their owners could change what the build returns: do not ship such a result.
 One build runs on a Mac at a time; the others wait in order of arrival. The tool
 says what a build waits for and its place in the queue. The API has the same in
 `waiting_reason` and `queue_position`. After 24 hours without a Mac a build ends as
-`rejected`; `--max-wait` sets an earlier end. Waiting costs nothing. Neither does a
-build that fails through our fault (exit code -1 in the API, 125 from the tool). If a
-Mac disappears with a running build, another one starts it anew, once. If a Mac cannot
-even begin it, the build simply waits on.
+`rejected`; `--max-wait` sets an earlier end. If a Mac disappears with a running build,
+another one starts it anew, once. If a Mac cannot even begin it, the build simply waits on.
+
+## What it costs
+
+You pay for the time from `started_at` to `finished_at`: fetching the source, your command
+and returning the results. Every minute that began counts, at least one, and never more than
+`timeout_secs`. A build that you cancel costs what it has run until then.
+
+Waiting costs nothing. Neither does a build that never began, nor the time on a Mac that
+disappeared. The exit code changes nothing about the price, not even -1, with which a Mac
+says that it could not do its part (125 from the tool): a build command can bring that about
+too. If it was our fault, tell us, and we give the charge back.
 
 ## The API
 
@@ -170,13 +179,21 @@ Fields of `POST /v1/builds`:
 | `xcode_version` | one of the list; without it the default |
 | `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`; a secret has at least 4 characters, and there are at most 100. `secrets` never appears in an answer |
 | `artifact_paths` | patterns of the results: `*` matches in one folder, `**` any number of folders; at most 50 patterns with 16 `*` each. `[]`: none. Left out: the three under `build/` |
-| `timeout_secs` | limit for the command, 60 to 7200, default 3600 |
+| `timeout_secs` | limit for the build from `running` to its end: source, command and results together. 60 to 7200, default 3600 |
 | `signing_team_id` | reaches the build as `IOGRID_SIGNING_TEAM_ID` |
 | `webhook_url`, `webhook_secret` | signed calls when the status changes (plans pro and enterprise) |
 
 The status goes `awaiting_source` (only with `upload`), `queued`, `dispatched`,
 `running`, and then to one of `succeeded`, `failed`, `timed_out`, `cancelled`,
 `rejected`. `status_note` says why.
+
+Each entry of `artifacts` has `name`, `size_bytes`, `sha256` and `uploaded_at`, and says where
+the file was made: `build_id`, `attempt_id` and `provider_id`, the Mac. An `.ipa` or `.zip`
+that nobody should unpack is not returned. The build ends as `failed`, and `status_note` has
+one of these reasons: `package_not_an_app` (no readable archive), `package_unsafe_path` (a path
+or a link that leads out, or any link in an app for iOS), `package_ambiguous` (two files of one
+name, or a list of files that does not fit the files) or `package_too_large` (more than 100,000
+files, or 4 GiB unpacked).
 
 ## A public repository without the tool
 
@@ -187,14 +204,6 @@ curl -sS https://build.iogrid.org/v1/builds \
     "git_url": "https://github.com/example/app.git", "git_ref": "main",
     "build_command": "xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build",
     "artifact_paths": ["build/**/*-iphonesimulator/*.app"]
-Each entry of `artifacts` has `name`, `size_bytes`, `sha256` and `uploaded_at`, and says where
-the file was made: `build_id`, `attempt_id` and `provider_id`, the Mac. An `.ipa` or `.zip`
-that nobody should unpack is not returned. The build ends as `failed`, and `status_note` has
-one of these reasons: `package_not_an_app` (no readable archive), `package_unsafe_path` (a path
-or a link that leads out, or any link in an app for iOS), `package_ambiguous` (two files of one
-name, or a list of files that does not fit the files) or `package_too_large` (more than 100,000
-files, or 4 GiB unpacked).
-
   }'
 
 curl -sS -H "Authorization: Bearer $IOGRID_API_KEY" -O \

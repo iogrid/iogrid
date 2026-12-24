@@ -37,12 +37,12 @@ const (
 	// ProviderSilentLimit is how long a provider holding a build may go
 	// without a poll or a report (it polls every 10s, also while building).
 	ProviderSilentLimit = 15 * time.Minute
-	// MaxBuildTime bounds a build a live provider never reports the end of. The
-	// Mac itself limits every step: 3h to load an image, 1h for the source, 2h for
-	// the command, 1h for the results. A program from before protocol 2 stops a
-	// build after 60 minutes, and forgets it when it is restarted.
-	MaxBuildTime    = 8 * time.Hour
-	MaxOldBuildTime = 75 * time.Minute
+	// BeginWithin and ReportWithin bound a build that a live Mac forgot. Until it
+	// begins it may load an image for three hours, and other builds may be before it.
+	// Then it ends the build itself after Workload.Timeout; what it does after that,
+	// such as deleting the VM, takes less than ReportWithin.
+	BeginWithin  = 8 * time.Hour
+	ReportWithin = 20 * time.Minute
 	// RestartGrace is how long a replica must have been sweeping without an
 	// error before it gives a build up. Daemons need that time to reconnect
 	// and to deliver what they could not report while the service was away.
@@ -52,6 +52,9 @@ const (
 	// maxNotBegun is how often a build may come back from Macs that did not even
 	// begin it. That is no fault of the build, so it does not count as its one return.
 	maxNotBegun = 5
+	// minProtocol is ADR 0003. A program from before that reads neither the time limit
+	// nor what is to be returned, and may begin without a word.
+	minProtocol = 2
 	// A Mac that did not begin the last restAfter builds with an image gets none with
 	// that image for restFor. restLook attempts are looked at for that.
 	restAfter = 3
@@ -111,7 +114,7 @@ var waitingFor = map[fit]string{
 	noMac:       "no Mac is connected",
 	oldMacOS:    "the macOS of the connected Macs is too old for this Xcode version",
 	notTrusted:  "no trusted Mac is connected; private code and secrets go to trusted Macs only",
-	oldProgram:  "the program on the Macs is too old for this build; it waits for one that is updated",
+	oldProgram:  "the program on the connected Macs is too old; it waits for one that is updated",
 	noVM:        "the connected Macs build without a virtual machine, which is only for builds of their owners without a signing certificate",
 	cannotBuild: "the Macs that could run it have a problem at the moment",
 	noRoom:      "the Macs that could run it cannot load the image of this Xcode version at the moment",
@@ -124,7 +127,7 @@ func entrusted(m store.Mac, w *store.Workload) fit {
 	switch {
 	case w.NeedsTrustedMac() && !m.Trusted:
 		return notTrusted
-	case w.MinProtocol() > m.Protocol:
+	case m.Protocol < minProtocol:
 		return oldProgram
 	case m.Native && (w.NeedsVM() || !nativeAllowed(m, w)):
 		return noVM
@@ -200,7 +203,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			d.takeAway(ctx, a, waitingFor[f])
 			continue
 		} else if f == fits {
-			job, err := d.job(ctx, m, w)
+			job, err := d.job(ctx, w)
 			if err == nil {
 				handovers = append(handovers, Handover{Attempt: a, Build: w, Job: job, NativeAllowed: nativeAllowed(m, w)})
 			} else {
@@ -226,7 +229,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			}
 		}
 		// Before the build is taken from the queue: if this fails, it stays there.
-		job, err := d.job(ctx, m, w)
+		job, err := d.job(ctx, w)
 		if errors.Is(err, ErrNoJob) || errors.Is(err, store.ErrInvalidState) {
 			d.jobFailed(w, err)
 			continue
@@ -331,18 +334,11 @@ func (d *D) trust(ctx context.Context, providerID string) (Trust, error) {
 	return t, nil
 }
 
-// job asks the build-gateway for what a Mac with protocol 2 gets besides the old
-// fields. It returns nil for a build that has only those.
-func (d *D) job(ctx context.Context, m store.Mac, w *store.Workload) (map[string]json.RawMessage, error) {
-	if id := w.Labels["build_id"]; m.Protocol >= 2 && id != "" && d.Job != nil {
-		job, err := d.Job(ctx, id)
-		if !errors.Is(err, ErrNoJob) {
-			return job, err
-		}
-		// Also the answer of a build-gateway from before ADR 0003.
-	}
-	if w.MinProtocol() >= 2 {
-		return nil, ErrNoJob
+// job asks the build-gateway for what a Mac gets besides the old fields. It returns nil
+// for a build that did not come from there.
+func (d *D) job(ctx context.Context, w *store.Workload) (map[string]json.RawMessage, error) {
+	if id := w.Labels["build_id"]; id != "" && d.Job != nil {
+		return d.Job(ctx, id)
 	}
 	return nil, nil
 }
@@ -355,7 +351,7 @@ func (d *D) jobFailed(w *store.Workload, err error) {
 func (d *D) takeAway(ctx context.Context, a *store.Assignment, why string) {
 	back, err := d.GiveBack(ctx, a.WorkloadID, a.ID, why)
 	if err == nil && !back {
-		err = d.Report(ctx, a.WorkloadID, a.ID, store.StatusFailed, why, &store.Result{ExitCode: -1})
+		err = d.Report(ctx, a.WorkloadID, a.ID, store.StatusFailed, why, &store.Result{ExitCode: -1, Abandoned: true})
 	}
 	if err != nil {
 		d.Log.Warn("attempt not taken away", slog.String("attempt_id", a.ID), slog.String("error", err.Error()))
@@ -441,11 +437,7 @@ func (d *D) GiveBack(ctx context.Context, workloadID, attemptID, why string) (bo
 // does declining a build that is already running.
 func (d *D) Report(ctx context.Context, workloadID, attemptID string, st store.Status, note string, result *store.Result) error {
 	now := d.now()
-	protocol, err := d.protocols(ctx)
-	if err != nil {
-		return err
-	}
-	err = d.Store.UpdateAttempt(ctx, workloadID, attemptID, func(w *store.Workload, a *store.Assignment) (*store.Assignment, error) {
+	err := d.Store.UpdateAttempt(ctx, workloadID, attemptID, func(w *store.Workload, a *store.Assignment) (*store.Assignment, error) {
 		if a == nil {
 			return nil, store.ErrNotFound
 		}
@@ -475,20 +467,10 @@ func (d *D) Report(ctx context.Context, workloadID, attemptID string, st store.S
 		if a.DeliveredAt.IsZero() {
 			a.DeliveredAt = now // it reports on it, so it has it
 		}
-		if w.StartedAt.IsZero() {
-			switch st {
-			case store.StatusRunning:
-				w.StartedAt = now
-			case store.StatusRejected, store.StatusCancelled:
-			default:
-				// The customer pays from StartedAt on. A program with protocol 2 begins
-				// only after its "running" report has arrived: without that nothing ran.
-				// From an older one the report may be lost. It started at the earliest
-				// when it collected the attempt.
-				if st == store.StatusSucceeded || protocol[a.ProviderID] < 2 {
-					w.StartedAt = a.DeliveredAt
-				}
-			}
+		// The customer pays from StartedAt on. A Mac begins only after this report has
+		// arrived, so without it nothing ran.
+		if st == store.StatusRunning && w.StartedAt.IsZero() {
+			w.StartedAt = now
 		}
 		a.LastSeenAt = now
 		a.LatestStatus = st
@@ -513,16 +495,6 @@ func (d *D) Report(ctx context.Context, workloadID, attemptID string, st store.S
 	return d.Store.AppendEvent(ctx, store.Event{WorkloadID: workloadID, NewStatus: string(st), Note: note})
 }
 
-// protocols tells what the program on each Mac understands.
-func (d *D) protocols(ctx context.Context) (map[string]int, error) {
-	macs, err := d.Store.Macs(ctx, time.Time{})
-	protocol := make(map[string]int, len(macs))
-	for _, m := range macs {
-		protocol[m.ProviderID] = m.Protocol
-	}
-	return protocol, err
-}
-
 // RunSweeper calls Sweep on a ticker until ctx ends.
 func (d *D) RunSweeper(ctx context.Context) {
 	t := time.NewTicker(SweepInterval)
@@ -544,10 +516,6 @@ func (d *D) RunSweeper(ctx context.Context) {
 // time.
 func (d *D) Sweep(ctx context.Context) error {
 	builds, err := d.Store.ListLiveIOSBuilds(ctx)
-	var protocol map[string]int
-	if err == nil {
-		protocol, err = d.protocols(ctx)
-	}
 	if err != nil {
 		// Nobody could poll or report meanwhile either: start the grace anew.
 		d.sweepingSince = time.Time{}
@@ -559,7 +527,7 @@ func (d *D) Sweep(ctx context.Context) error {
 	}
 	sweeping := now.Sub(d.sweepingSince)
 	for _, w := range builds {
-		if err := d.sweepBuild(ctx, w.ID, protocol, now, sweeping); err != nil && !errors.Is(err, errUnchanged) {
+		if err := d.sweepBuild(ctx, w.ID, now, sweeping); err != nil && !errors.Is(err, errUnchanged) {
 			d.Log.Warn("sweep build failed",
 				slog.String("workload_id", w.ID), slog.String("error", err.Error()))
 		}
@@ -569,13 +537,13 @@ func (d *D) Sweep(ctx context.Context) error {
 
 // sweepBuild is Sweep for one build. sweeping is how long this replica has been
 // at it: for that long the daemons have been able to poll and report.
-func (d *D) sweepBuild(ctx context.Context, workloadID string, protocol map[string]int, now time.Time, sweeping time.Duration) error {
+func (d *D) sweepBuild(ctx context.Context, workloadID string, now time.Time, sweeping time.Duration) error {
 	var event store.Event
 	err := d.Store.UpdateAttempt(ctx, workloadID, "", func(w *store.Workload, a *store.Assignment) (*store.Assignment, error) {
 		if w.Status.Terminal() {
 			return nil, errUnchanged
 		}
-		a, why := sweepAttempt(w, a, protocol, now, sweeping, d.attemptTimeout)
+		a, why := sweepAttempt(w, a, now, sweeping, d.attemptTimeout)
 		if why == "" {
 			return nil, errUnchanged
 		}
@@ -594,7 +562,7 @@ func (d *D) sweepBuild(ctx context.Context, workloadID string, protocol map[stri
 
 // sweepAttempt changes w and its newest attempt a if a limit has passed. It returns
 // the attempt if that has changed too, and the reason, "" if nothing has changed.
-func sweepAttempt(w *store.Workload, a *store.Assignment, protocol map[string]int, now time.Time, sweeping, attemptTimeout time.Duration) (*store.Assignment, string) {
+func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweeping, attemptTimeout time.Duration) (*store.Assignment, string) {
 	if a != nil && a.LatestStatus.Terminal() && !waiting(w, a) {
 		endWithAttempt(w, a, now)
 		return nil, w.Result.Note
@@ -626,12 +594,7 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, protocol map[string]in
 	if sweeping < RestartGrace {
 		return nil, ""
 	}
-	limit, begun := MaxBuildTime, a.LatestStatus == store.StatusRunning
-	if protocol[a.ProviderID] < 2 {
-		// It may have begun without a word, see Report.
-		limit, begun = MaxOldBuildTime, true
-	}
-	started := cmp.Or(w.StartedAt, a.DeliveredAt)
+	begun := a.LatestStatus == store.StatusRunning
 	switch {
 	case now.Sub(a.LastSeenAt) >= ProviderSilentLimit:
 		why := fmt.Sprintf("lost contact with the Mac (nothing heard for %s)", ProviderSilentLimit)
@@ -644,9 +607,14 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, protocol map[string]in
 			why += ", and no other one could begin the build"
 		}
 		giveUp(w, store.StatusFailed, now, why+"; submit it again")
-	case now.Sub(started) >= limit:
+	case !begun && now.Sub(a.DeliveredAt) >= BeginWithin:
 		giveUp(w, store.StatusTimedOut, now, fmt.Sprintf(
-			"the provider did not report a result within %s of starting; submit it again", limit))
+			"the Mac did not begin the build within %s; submit it again", BeginWithin))
+	case begun && now.Sub(cmp.Or(w.StartedAt, a.DeliveredAt)) >= w.Timeout()+ReportWithin:
+		giveUp(w, store.StatusTimedOut, now, fmt.Sprintf(
+			"the build ran out of time (%s), and its Mac did not report the end", w.Timeout()))
+		// It had all its time, so it is charged like one that the Mac ended.
+		w.Result.ExitCode, w.Result.Abandoned = 124, false
 	default:
 		return nil, ""
 	}

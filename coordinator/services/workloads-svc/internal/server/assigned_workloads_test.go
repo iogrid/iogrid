@@ -203,7 +203,7 @@ func TestAssignedWorkloadsPoll(t *testing.T) {
 	defer srv.Close()
 
 	t.Run("provider A gets its pending iOS build", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/v1/providers/" + provA + "/assigned-workloads")
+		resp, err := http.Get(srv.URL + "/v1/providers/" + provA + "/assigned-workloads?protocol=2")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,7 +241,7 @@ func TestAssignedWorkloadsPoll(t *testing.T) {
 			t.Fatalf("status POST: want 200, got %d", resp.StatusCode)
 		}
 		// poll again → att-1 no longer dispatched.
-		r2, err := http.Get(srv.URL + "/v1/providers/" + provA + "/assigned-workloads")
+		r2, err := http.Get(srv.URL + "/v1/providers/" + provA + "/assigned-workloads?protocol=2")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -267,7 +267,7 @@ func TestAssignedWorkloadsPoll(t *testing.T) {
 	})
 
 	t.Run("provider B gets nothing", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/v1/providers/" + provB + "/assigned-workloads")
+		resp, err := http.Get(srv.URL + "/v1/providers/" + provB + "/assigned-workloads?protocol=2")
 		if err != nil {
 			t.Fatal(err)
 		}

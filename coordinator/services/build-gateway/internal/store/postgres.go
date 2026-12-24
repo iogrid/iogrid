@@ -74,12 +74,10 @@ type persistedJob struct {
 	QueuedAt      *time.Time          `json:"queued_at,omitempty"`
 	TimeoutSecs   int                 `json:"timeout_secs"`
 	ArtifactPaths []string            `json:"artifact_paths"`
-	ImplicitPaths bool                `json:"implicit_paths,omitempty"`
 	ResultsNote   string              `json:"results_note,omitempty"`
 	Artifacts     []persistedArtifact `json:"artifacts,omitempty"`
 	HasSecrets    bool                `json:"has_secrets,omitempty"`
 	NeedsVM       bool                `json:"needs_vm,omitempty"`
-	Collected     bool                `json:"collected,omitempty"`
 	GivenBack     int                 `json:"given_back,omitempty"`
 	PurgedAt      *time.Time          `json:"purged_at,omitempty"`
 }
@@ -89,11 +87,11 @@ type persistedArtifact struct {
 	SizeBytes   int64     `json:"size_bytes"`
 	Key         string    `json:"key"`
 	ContentType string    `json:"content_type"`
+	SHA256      string    `json:"sha256"`
+	UploadedAt  time.Time `json:"uploaded_at"`
 	BuildID     string    `json:"build_id,omitempty"`
 	ProviderID  string    `json:"provider_id,omitempty"`
 	AttemptID   string    `json:"attempt_id,omitempty"`
-	SHA256      string    `json:"sha256"`
-	UploadedAt  time.Time `json:"uploaded_at"`
 	Round       int       `json:"round"`
 }
 
@@ -101,8 +99,8 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 	p := &persistedJob{
 		Source: j.Source, SourceKey: j.SourceKey, SourceSHA256: j.SourceSHA256, SourceSize: j.SourceSize,
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
-		ArtifactPaths: j.ArtifactPaths, ImplicitPaths: j.ImplicitPaths, ResultsNote: j.ResultsNote,
-		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, Collected: j.Collected, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
+		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote,
+		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
 	}
 	for _, a := range j.Artifacts {
 		p.Artifacts = append(p.Artifacts, persistedArtifact(a))
@@ -114,8 +112,8 @@ func (p *persistedJob) toJob() builds.Job {
 	j := builds.Job{
 		Source: p.Source, SourceKey: p.SourceKey, SourceSHA256: p.SourceSHA256, SourceSize: p.SourceSize,
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
-		ArtifactPaths: p.ArtifactPaths, ImplicitPaths: p.ImplicitPaths, ResultsNote: p.ResultsNote,
-		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, Collected: p.Collected, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
+		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote,
+		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
 	}
 	for _, a := range p.Artifacts {
 		j.Artifacts = append(j.Artifacts, builds.Artifact(a))

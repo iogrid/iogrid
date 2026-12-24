@@ -117,7 +117,7 @@ func TestUpload_BuildIsQueuedOnlyWithItsSource(t *testing.T) {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	subs := e.disp.Submissions()
-	if len(subs) != 1 || !subs[0].Upload || !subs[0].NeedsTrustedMac || !subs[0].NeedsProtocol2 || subs[0].GitURL != "" {
+	if len(subs) != 1 || !subs[0].Upload || !subs[0].NeedsTrustedMac || subs[0].GitURL != "" {
 		t.Fatalf("submissions = %+v", subs)
 	}
 	// The answer got lost, and the customer sends it again.
@@ -392,7 +392,7 @@ func TestSecrets_ReachTheMacAndNobodyElse(t *testing.T) {
 	if err != nil || len(sealed) == 0 || bytes.Contains(sealed, []byte("t0ps3cret")) {
 		t.Fatalf("in the database: %q, %v", sealed, err)
 	}
-	if s := e.disp.Submissions()[0]; !s.NeedsTrustedMac || !s.NeedsProtocol2 {
+	if s := e.disp.Submissions()[0]; !s.NeedsTrustedMac || !s.HasSecrets {
 		t.Fatalf("any Mac could get it: %+v", s)
 	}
 
@@ -479,41 +479,37 @@ func TestSubmit_WhatTheInstallationCannotDo(t *testing.T) {
 	}
 }
 
-// Only a Mac whose program knows the new fields may get a build that needs them.
+// workloads-svc chooses the Mac, so it has to know what the build needs.
 func TestSubmit_SaysWhatTheBuildNeeds(t *testing.T) {
 	with := func(f func(*builds.SubmitRequest)) builds.SubmitRequest {
 		req := validSubmit()
 		f(&req)
 		return req
 	}
+	secret := func(name string) builds.SubmitRequest {
+		return with(func(r *builds.SubmitRequest) { r.Secrets = map[string]string{name: "bcde"} })
+	}
 	for name, c := range map[string]struct {
-		req               builds.SubmitRequest
-		new2, trusted, vm bool
+		req         builds.SubmitRequest
+		trusted, vm bool
+		timeout     int
 	}{
-		"nothing new":     {validSubmit(), false, false, false},
-		"no results":      {with(func(r *builds.SubmitRequest) { r.ArtifactPaths = []string{} }), false, false, false},
-		"results":         {with(func(r *builds.SubmitRequest) { r.ArtifactPaths = []string{"build/*.ipa"} }), true, false, false},
-		"settings":        {with(func(r *builds.SubmitRequest) { r.EnvVars = map[string]string{"A": "b"} }), true, false, false},
-		"signing team":    {with(func(r *builds.SubmitRequest) { r.SigningTeamID = "T" }), true, false, false},
-		"own time limit":  {with(func(r *builds.SubmitRequest) { r.TimeoutSecs = 600 }), true, false, false},
-		"same time limit": {with(func(r *builds.SubmitRequest) { r.TimeoutSecs = 3600 }), false, false, false},
-		"secrets":         {with(func(r *builds.SubmitRequest) { r.Secrets = map[string]string{"A": "bcde"} }), true, true, false},
-		"certificate":     {with(func(r *builds.SubmitRequest) { r.Secrets = map[string]string{"IOS_CERTIFICATE_P12": "bcde"} }), true, true, true},
-		"profile":         {with(func(r *builds.SubmitRequest) { r.Secrets = map[string]string{"IOS_PROVISIONING_PROFILE": "bcde"} }), true, true, true},
+		"nothing special": {validSubmit(), false, false, 3600},
+		"own time limit":  {with(func(r *builds.SubmitRequest) { r.TimeoutSecs = 600 }), false, false, 600},
+		"secrets":         {secret("A"), true, false, 3600},
+		"certificate":     {secret("IOS_CERTIFICATE_P12"), true, true, 3600},
+		"profile":         {secret("IOS_PROVISIONING_PROFILE"), true, true, 3600},
 	} {
 		e := newRestartEnv(t)
 		e.submitted(t, c.req)
-		if s := e.disp.Submissions()[0]; s.NeedsProtocol2 != c.new2 || s.NeedsTrustedMac != c.trusted || s.NeedsVM != c.vm || s.HasSecrets != c.trusted {
+		if s := e.disp.Submissions()[0]; s.NeedsTrustedMac != c.trusted || s.NeedsVM != c.vm || s.HasSecrets != c.trusted || s.TimeoutSecs != c.timeout {
 			t.Errorf("%s: %+v", name, s)
 		}
 		// A workloads-svc from before cannot be trusted to observe it.
 		e = newRestartEnv(t)
 		e.disp.Outdate()
-		b := e.submitted(t, c.req)
-		if want := map[bool]builds.Status{false: builds.StatusDispatched, true: builds.StatusRejected}[c.new2]; b.Status != want {
-			t.Errorf("%s, old workloads-svc: %s, want %s", name, b.Status, want)
-		} else if c.new2 && !slices.Contains(e.disp.Cancels(), b.ID) {
-			t.Errorf("%s: not taken back from the old workloads-svc", name)
+		if b := e.submitted(t, c.req); b.Status != builds.StatusRejected || !slices.Contains(e.disp.Cancels(), b.ID) {
+			t.Errorf("%s, old workloads-svc: %s, taken back: %v", name, b.Status, e.disp.Cancels())
 		}
 	}
 }
@@ -601,6 +597,10 @@ func TestResults_RoundTrip(t *testing.T) {
 		t.Fatal("another customer could download it")
 	}
 	if _, _, err := e.gateway().OpenResult(bg, "ws-1", b.ID, "Other.ipa"); !errors.Is(err, builds.ErrNoSuchFile) {
+		t.Fatalf("a file that is not there: %v", err)
+	}
+}
+
 // zipped is an archive of these files: name, content, and once more.
 func zipped(t *testing.T, files ...string) string {
 	t.Helper()
@@ -648,10 +648,6 @@ func TestResults_ArchivesAreChecked(t *testing.T) {
 	}
 }
 
-		t.Fatalf("a file that is not there: %v", err)
-	}
-}
-
 func TestResults_NoteSaysWhyThereAreNone(t *testing.T) {
 	e := newRestartEnv(t)
 	explicit := validSubmit()
@@ -659,21 +655,14 @@ func TestResults_NoteSaysWhyThereAreNone(t *testing.T) {
 	none := validSubmit()
 	none.ArtifactPaths = []string{}
 	for name, c := range map[string]struct {
-		req     builds.SubmitRequest
-		collect bool
-		want    string
+		req  builds.SubmitRequest
+		want string
 	}{
-		"old program on the Mac": {validSubmit(), false, "too old"},
-		"nothing matched":        {validSubmit(), true, "no file"},
-		"nothing matched a list": {explicit, true, "no file"},
-		"none wanted":            {none, true, ""},
+		"nothing matched":        {validSubmit(), "no file"},
+		"nothing matched a list": {explicit, "no file"},
+		"none wanted":            {none, ""},
 	} {
 		b := e.submitted(t, c.req)
-		if c.collect {
-			if _, err := e.gateway().Job(bg, b.ID); err != nil {
-				t.Fatal(err)
-			}
-		}
 		e.report(t, b.ID, builds.StatusRunning, 0)
 		got := e.report(t, b.ID, builds.StatusSucceeded, 0)
 		if c.want == "" && got.ResultsNote != "" || !strings.Contains(got.ResultsNote, c.want) {
@@ -737,16 +726,48 @@ func TestGivenBack_TheSecondMacStartsAnew(t *testing.T) {
 	}
 }
 
-// -1 is what a Mac reports when it could not do its part.
-func TestNobodyPaysForAFaultOfOurs(t *testing.T) {
-	for code, paid := range map[int32]int{-1: 0, 65: 1} {
-		e := newRestartEnv(t)
-		b := e.submitted(t, validSubmit())
-		e.report(t, b.ID, builds.StatusRunning, 0)
-		e.clock.Advance(7 * time.Minute)
-		e.report(t, b.ID, builds.StatusFailed, code)
-		if len(e.paid) != paid || len(e.meter.Events()) != paid {
-			t.Errorf("exit code %d: settled %d, metered %d, want %d", code, len(e.paid), len(e.meter.Events()), paid)
+// Who pays, and how much (ADR 0004, section 5). What workloads-svc says counts, whether
+// its report arrives or is read back later.
+func TestWhoPays(t *testing.T) {
+	const m = time.Minute
+	for name, c := range map[string]struct {
+		st     workloadclient.State
+		begun  bool
+		took   time.Duration
+		charge int64 // minutes; 0: nothing
+	}{
+		"succeeded":                 {workloadclient.State{Status: "succeeded"}, true, 7 * m, 7},
+		"failed":                    {workloadclient.State{Status: "failed", ExitCode: 65}, true, 6*m + 1, 7},
+		"over at once":              {workloadclient.State{Status: "failed", ExitCode: 1}, true, 0, 1},
+		"-1 can be made by a build": {workloadclient.State{Status: "failed", ExitCode: -1}, true, 7 * m, 7},
+		"time over":                 {workloadclient.State{Status: "timed_out", ExitCode: 124}, true, 61 * m, 60},
+		"ended by workloads-svc":    {workloadclient.State{Status: "timed_out", ExitCode: 124}, true, 80 * m, 60},
+		"cancelled":                 {workloadclient.State{Status: "cancelled", ExitCode: -1}, true, 3 * m, 3},
+		"given up":                  {workloadclient.State{Status: "failed", ExitCode: -1, Abandoned: true}, true, 7 * m, 0},
+		"never begun":               {workloadclient.State{Status: "failed", ExitCode: -1}, false, 7 * m, 0},
+		"never begun, cancelled":    {workloadclient.State{Status: "cancelled", ExitCode: -1}, false, 7 * m, 0},
+	} {
+		for _, reported := range []bool{true, false} {
+			e := newRestartEnv(t)
+			b := e.submitted(t, validSubmit())
+			if c.begun {
+				c.st.StartedAt = e.clock.Now()
+			}
+			c.st.ProviderID, c.st.FinishedAt = "mac-1", e.clock.Now().Add(c.took)
+			e.clock.Advance(3 * time.Hour) // the report was on its way for long
+			e.disp.SetState(b.ID, c.st)
+			if reported {
+				e.report(t, b.ID, builds.Status(c.st.Status), c.st.ExitCode)
+			} else {
+				e.reconcile(t, b.ID)
+			}
+			var got int64
+			for _, ev := range e.meter.Events() {
+				got += ev.BillableMinutes
+			}
+			if got != c.charge || len(e.paid) != min(1, int(c.charge)) {
+				t.Errorf("%s, reported=%v: charged %d minutes, want %d; settled %+v", name, reported, got, c.charge, e.paid)
+			}
 		}
 	}
 }

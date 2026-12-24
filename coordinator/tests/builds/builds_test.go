@@ -440,43 +440,18 @@ func failedCommand(t *testing.T, w *world) {
 	}
 }
 
-// A Mac whose program does not know the new fields gets what it got before, and no
-// build that needs more. That program is not here any more, so the test asks itself.
+// A Mac whose program does not know ADR 0003 gets no build, and the customer reads why
+// theirs waits. That program is not here any more, so the test asks itself.
 func oldProgram(t *testing.T, w *world) {
 	m := w.mac(t, 1)
-	const plain = `"git_url":"https://example.com/app.git","git_ref":"main","build_command":"make"`
-	newer := w.submit(t, `{`+plain+`,"env_vars":{"A":"b"}}`)
-	older := w.submit(t, `{`+plain+`}`)
-	poll := func() (raw string, jobs []map[string]any) {
-		code, raw := m.call(t, "GET", "", "")
-		var answer struct{ Assignments []map[string]any }
-		if err := json.Unmarshal([]byte(raw), &answer); code != 200 || err != nil {
+	id := w.submit(t, `{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"make"}`)
+	eventually(t, "the reason why it waits", func() bool {
+		if code, raw := m.call(t, "GET", "", ""); code != 200 || !strings.Contains(raw, `"assignments":[]`) {
 			t.Fatalf("poll: %d %s", code, raw)
 		}
-		return raw, answer.Assignments
-	}
-	eventually(t, "the reason why it waits", func() bool {
-		poll()
-		return strings.Contains(w.build(t, newer).WaitingReason, "too old for this build")
+		return strings.Contains(w.build(t, id).WaitingReason, "is too old")
 	})
-	raw, jobs := poll()
-	if len(jobs) != 1 || jobs[0]["repo_url"] != "https://example.com/app.git" || jobs[0]["git_ref"] != "main" || jobs[0]["build_command"] != "make" {
-		t.Fatalf("poll = %s", raw)
-	}
-	for _, field := range []string{"protocol", "secrets", "artifact_paths", "source", "env", "native_allowed"} {
-		if _, there := jobs[0][field]; there {
-			t.Errorf("an old program gets %q: %s", field, raw)
-		}
-	}
-	for _, status := range []string{"running", "succeeded"} {
-		if code, body := m.call(t, "POST", fmt.Sprintf("/%s/status", jobs[0]["attempt_id"]), `{"status":"`+status+`"}`); code != 200 {
-			t.Fatalf("%s: %d %s", status, code, body)
-		}
-	}
-	if v := w.build(t, older); v.Status != "succeeded" {
-		t.Fatalf("build = %+v", v)
-	}
-	if code, body := w.ask(t, w.apiKey, "DELETE", "/"+newer, ""); code != 202 {
+	if code, body := w.ask(t, w.apiKey, "DELETE", "/"+id, ""); code != 202 {
 		t.Fatalf("cancel: %d %s", code, body)
 	}
 }

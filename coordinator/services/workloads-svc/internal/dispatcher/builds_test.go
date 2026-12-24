@@ -278,7 +278,7 @@ func TestQueue_OrderAndLimit(t *testing.T) {
 
 // Who may run it, and what the customer reads while nobody can.
 func TestQueue_OnlyMacsThatCan(t *testing.T) {
-	trusted := []string{"min_protocol=2", "needs_trusted_mac=true"}
+	trusted := []string{"needs_trusted_mac=true"}
 	for _, c := range []struct {
 		name   string
 		labels []string
@@ -286,9 +286,11 @@ func TestQueue_OnlyMacsThatCan(t *testing.T) {
 		want   fit
 	}{
 		{"nobody", nil, func(*buildEnv) []store.Mac { return nil }, noMac},
-		{"old program, plain build", nil, func(*buildEnv) []store.Mac { return []store.Mac{{ProviderID: "a"}} }, fits},
-		{"old program", []string{"min_protocol=2"}, func(*buildEnv) []store.Mac { return []store.Mac{{ProviderID: "a"}} }, oldProgram},
-		{"program from the future needed", []string{"min_protocol=x"}, func(*buildEnv) []store.Mac { return []store.Mac{newMac("a")} }, oldProgram},
+		{"old program", nil, func(*buildEnv) []store.Mac { return []store.Mac{{ProviderID: "a", Protocol: 1}} }, oldProgram},
+		{"old program, its owner is the customer", nil, func(e *buildEnv) []store.Mac {
+			e.trusted["a"] = Trust{Trusted: true, OwnerUserID: "customer"}
+			return []store.Mac{{ProviderID: "a"}}
+		}, oldProgram},
 		{"macOS too old", nil, func(e *buildEnv) []store.Mac { _ = e.st.SetMacOS(bg, "a", 14); return []store.Mac{newMac("a")} }, oldMacOS},
 		{"macOS new enough", nil, func(e *buildEnv) []store.Mac { _ = e.st.SetMacOS(bg, "a", 26); return []store.Mac{newMac("a")} }, fits},
 		{"not trusted", trusted, func(*buildEnv) []store.Mac { return []store.Mac{newMac("a")} }, notTrusted},
@@ -368,7 +370,7 @@ func TestQueue_OnlyMacsThatCan(t *testing.T) {
 					t.Fatalf("waits for %q (%v), want %q", why, err, waitingFor[c.want])
 				}
 				// It does not hold up the ones behind it.
-				if c.want == notTrusted || c.want == oldProgram {
+				if c.want == notTrusted {
 					e.elapsed = time.Second
 					next := e.submit(d)
 					if h := e.poll(d, macs[0]); len(h) != 1 || h[0].Build.ID != next.ID {
@@ -388,7 +390,7 @@ func TestQueue_OnlyMacsThatCan(t *testing.T) {
 func TestTrust_CheckedAtEveryHandover(t *testing.T) {
 	e := newBuildEnv(t)
 	d := e.replica()
-	w := e.submit(d, "min_protocol=2", "needs_trusted_mac=true")
+	w := e.submit(d, "needs_trusted_mac=true")
 	e.trusted["mac-1"] = Trust{Trusted: true}
 	a := e.take(d, "mac-1", w)
 	if err := d.CheckTrust(bg, w, "mac-1"); err != nil {
@@ -423,22 +425,19 @@ func TestJob_HandedOverOrNotAtAll(t *testing.T) {
 		name   string
 		err    error
 		labels []string
-		mac    store.Mac
 		want   string // "" nothing, "old" only the old fields, "job"
 	}{
-		{"new Mac", nil, nil, newMac("a"), "job"},
-		{"old Mac", nil, nil, store.Mac{ProviderID: "a"}, "old"},
-		{"not from the build-gateway", nil, []string{"build_id="}, newMac("a"), "old"},
-		{"old build-gateway", ErrNoJob, nil, newMac("a"), "old"},
-		{"old build-gateway, new build", ErrNoJob, []string{"min_protocol=2"}, newMac("a"), ""},
-		{"ended there", store.ErrInvalidState, nil, newMac("a"), ""},
-		{"away", errors.New("connection refused"), nil, newMac("a"), ""},
+		{"as usual", nil, nil, "job"},
+		{"not from the build-gateway", nil, []string{"build_id="}, "old"},
+		{"old build-gateway", ErrNoJob, nil, ""},
+		{"ended there", store.ErrInvalidState, nil, ""},
+		{"away", errors.New("connection refused"), nil, ""},
 	} {
 		e := newBuildEnv(t)
 		d := e.replica()
 		w := e.submit(d, c.labels...)
 		e.jobErr[w.ID] = c.err
-		got, is := e.poll(d, c.mac), ""
+		got, is := e.poll(d, newMac("a")), ""
 		if len(got) == 1 {
 			is = "old"
 			if got[0].Job != nil {
@@ -469,30 +468,17 @@ func TestJob_HandedOverOrNotAtAll(t *testing.T) {
 	e.take(d, "a", e.submit(d))
 }
 
-// A Mac that disappears gives its build back, once. One with an old program may have
-// begun without that anybody knows.
+// A Mac that disappears gives its build back: once, if the build had begun there.
 func TestBuild_GivenBackOnceWhenTheMacIsGone(t *testing.T) {
 	for _, running := range []bool{false, true} {
 		e := newBuildEnv(t)
-		poll := func(d *D, mac string, w *store.Workload) *store.Assignment {
-			t.Helper()
-			m := newMac(mac)
-			if !running {
-				m.Protocol = 0
-			}
-			got := e.poll(d, m)
-			if len(got) != 1 || got[0].Build.ID != w.ID {
-				t.Fatalf("%s gets %+v, want build %s", mac, got, w.ID)
-			}
-			return got[0].Attempt
-		}
 		d := e.replica()
 		w := e.submit(d)
 		e.elapsed = time.Second
 		later := e.submit(d)
 		lost := func(mac string) *store.Assignment {
 			t.Helper()
-			a := poll(d, mac, w)
+			a := e.take(d, mac, w)
 			if running {
 				e.report(d, a, store.StatusRunning)
 			}
@@ -514,18 +500,22 @@ func TestBuild_GivenBackOnceWhenTheMacIsGone(t *testing.T) {
 		}
 		lost("mac-1")
 		got := e.want(w, store.StatusQueued)
-		if got.GivenBack != 1 || !got.StartedAt.IsZero() {
-			t.Fatalf("given back %d times, started %v", got.GivenBack, got.StartedAt)
+		if got.GivenBack+got.NotBegun != 1 || (got.GivenBack == 1) != running || !got.StartedAt.IsZero() {
+			t.Fatalf("given back %d times, not begun %d, started %v", got.GivenBack, got.NotBegun, got.StartedAt)
 		}
 		if place, _, _ := d.Waiting(bg, w); place != 1 {
 			t.Fatalf("it lost its place in the queue: %d", place)
 		}
 		lost("mac-2")
+		if !running {
+			e.want(w, store.StatusQueued)
+			continue
+		}
 		got = e.want(w, store.StatusFailed)
 		if !got.Result.Abandoned || got.Result.ExitCode != -1 || !strings.Contains(got.Result.Note, "second time") {
 			t.Fatalf("result %+v", got.Result)
 		}
-		poll(d, "mac-1", later) // that one may go on with something else
+		e.take(d, "mac-1", later) // that one may go on with something else
 	}
 }
 
@@ -680,23 +670,40 @@ func TestBuild_WaitsAnewAfterItCameBack(t *testing.T) {
 	}
 }
 
-// The Mac polls on, but forgot the build. A program from before protocol 2 ends
-// each build within an hour, so it gets less time.
+// The Mac polls on, but forgot the build. Until it begins that costs nothing, and it may
+// take long: an image is loaded for hours. After that the time of the build counts.
 func TestBuild_TimesOutWhenLiveProviderNeverReports(t *testing.T) {
-	for protocol, limit := range map[int]time.Duration{1: MaxOldBuildTime, 2: MaxBuildTime} {
+	for _, c := range []struct {
+		labels []string
+		begun  bool
+		limit  time.Duration
+	}{
+		{nil, false, BeginWithin},
+		{[]string{"timeout_secs=60"}, false, BeginWithin},
+		{[]string{"timeout_secs=60"}, true, 21 * time.Minute},
+		{[]string{"timeout_secs=7200"}, true, 140 * time.Minute},
+		{nil, true, 140 * time.Minute}, // submitted by a build-gateway from before
+	} {
 		e := newBuildEnv(t)
 		d := e.replica()
-		w := e.submit(d)
-		m := newMac("mac-1")
-		m.Protocol = protocol
-		a := e.poll(d, m)[0].Attempt
-		e.report(d, a, store.StatusRunning)
-		e.sweep(d)
-		for at, want := range []store.Status{store.StatusRunning, store.StatusTimedOut} {
-			e.elapsed = limit - time.Minute + time.Duration(at)*2*time.Minute
+		w := e.submit(d, c.labels...)
+		a, status := e.take(d, "mac-1", w), store.StatusDispatched
+		if c.begun {
+			e.elapsed, status = 2*time.Hour, store.StatusRunning // the image took so long
 			e.seen(d, a)
 			e.sweep(d)
-			e.want(w, want)
+			e.report(d, a, store.StatusRunning)
+		}
+		e.sweep(d)
+		e.elapsed += c.limit - time.Minute
+		e.seen(d, a)
+		e.sweep(d)
+		e.want(w, status)
+		e.elapsed += 2 * time.Minute
+		e.seen(d, a)
+		e.sweep(d)
+		if got := e.want(w, store.StatusTimedOut); got.Result.Abandoned == c.begun || got.StartedAt.IsZero() == c.begun {
+			t.Errorf("%+v: started %v, result %+v", c, got.StartedAt, got.Result)
 		}
 	}
 }
@@ -720,53 +727,63 @@ func TestBuild_NothingGivenUpRightAfterRestart(t *testing.T) {
 	e.want(w, store.StatusSucceeded)
 }
 
-// What the customer pays for begins with the "running" report. If that got lost,
-// it begins when the Mac collected the build. A repeated final report is fine.
+// What the customer pays for begins with the "running" report. A Mac begins only when that
+// has arrived: if it never sent one the build did not run, whatever its end says. A
+// repeated report is fine.
 func TestBuild_StartOfTheBuild(t *testing.T) {
-	for reported, want := range map[bool]time.Duration{true: 5 * time.Minute, false: 7 * time.Minute} {
-		e := newBuildEnv(t)
-		d := e.replica()
-		w := e.submit(d)
-		a := e.take(d, "mac-1", w)
-		if reported {
-			e.elapsed = 2 * time.Minute
-			e.report(d, a, store.StatusRunning)
-			e.elapsed = 3 * time.Minute
-			e.report(d, a, store.StatusRunning) // the answer got lost
-		}
-		e.elapsed = 7 * time.Minute
-		for range 2 {
-			e.report(d, a, store.StatusSucceeded)
-			e.elapsed += time.Minute
-		}
-		got := e.want(w, store.StatusSucceeded)
-		if took := got.FinishedAt.Sub(got.StartedAt).Round(time.Minute); took != want {
-			t.Fatalf("running reported=%v: build took %s, want %s", reported, took, want)
+	for _, st := range []store.Status{store.StatusSucceeded, store.StatusFailed, store.StatusTimedOut} {
+		for _, reported := range []bool{true, false} {
+			e := newBuildEnv(t)
+			d := e.replica()
+			w := e.submit(d)
+			a := e.take(d, "mac-1", w)
+			if reported {
+				e.elapsed = 2 * time.Minute
+				e.report(d, a, store.StatusRunning)
+				e.elapsed = 3 * time.Minute
+				e.report(d, a, store.StatusRunning) // the answer got lost
+			}
+			e.elapsed = 7 * time.Minute
+			for range 2 {
+				e.report(d, a, st)
+				e.elapsed += time.Minute
+			}
+			got := e.want(w, st)
+			if !reported {
+				if !got.StartedAt.IsZero() {
+					t.Errorf("%s: a start was made up: %v", st, got.StartedAt)
+				}
+			} else if took := got.FinishedAt.Sub(got.StartedAt).Round(time.Minute); took != 5*time.Minute {
+				t.Errorf("%s: build took %s, want 5 minutes", st, took)
+			}
 		}
 	}
 }
 
-// A Mac with protocol 2 begins after its "running" report has arrived. If it never sent
-// one, the build did not run, and nobody pays, whatever the exit code says.
-func TestBuild_NotBegunCostsNothing(t *testing.T) {
-	for _, c := range []struct {
-		protocol int
-		st       store.Status
-		paid     bool
-	}{
-		{2, store.StatusFailed, false}, {2, store.StatusTimedOut, false}, {2, store.StatusSucceeded, true},
-		{1, store.StatusFailed, true}, {1, store.StatusTimedOut, true}, {1, store.StatusSucceeded, true},
-	} {
+// The customer cancels: what counts is the time until the Mac was last heard of.
+func TestBuild_CancelledEndsWithTheLastSignOfLife(t *testing.T) {
+	for _, begun := range []bool{true, false} {
 		e := newBuildEnv(t)
+		e.elapsed = -20 * time.Minute
 		d := e.replica()
-		w, m := e.submit(d), newMac("mac-1")
-		m.Protocol = c.protocol
-		a := e.poll(d, m)[0].Attempt
-		if err := d.Report(bg, w.ID, a.ID, c.st, "", &store.Result{ExitCode: 1}); err != nil {
+		w := e.submit(d)
+		a := e.take(d, "mac-1", w)
+		e.elapsed += 5 * time.Minute
+		if begun {
+			e.report(d, a, store.StatusRunning)
+		}
+		e.elapsed += 7 * time.Minute
+		e.seen(d, a)
+		if err := e.st.CancelWorkload(bg, w.ID, "customer"); err != nil {
 			t.Fatal(err)
 		}
-		if got := e.want(w, c.st); got.StartedAt.IsZero() == c.paid {
-			t.Errorf("%+v: started at %v", c, got.StartedAt)
+		got := e.want(w, store.StatusCancelled)
+		if begun {
+			if took := got.FinishedAt.Sub(got.StartedAt).Round(time.Minute); took != 7*time.Minute {
+				t.Errorf("it took %s, want 7 minutes", took)
+			}
+		} else if !got.StartedAt.IsZero() || got.FinishedAt.IsZero() {
+			t.Errorf("not begun: from %v to %v", got.StartedAt, got.FinishedAt)
 		}
 	}
 }
@@ -982,9 +999,8 @@ func TestBuild_GivenUpIsNotConfirmedByLateReport(t *testing.T) {
 	d := e.replica()
 	w := e.submit(d)
 	a := e.take(d, "mac-1", w)
-	e.report(d, a, store.StatusRunning)
 	e.sweep(d)
-	e.elapsed = MaxBuildTime + time.Minute
+	e.elapsed = BeginWithin + time.Minute
 	e.seen(d, a)
 	e.sweep(d)
 	e.want(w, store.StatusTimedOut)

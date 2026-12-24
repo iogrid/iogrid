@@ -2,6 +2,7 @@ package builds
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
 )
 
@@ -63,10 +64,10 @@ const (
 	// sends, and one build returns, at most uploadsPerOwner of them.
 	parallelUploads = 6
 	uploadsPerOwner = 2
-	// minSpeed is how many bytes a second the sender of a file must manage on the
 	// parallelChecks is the same for the archives that are looked through. The list of
 	// the files in one takes up to 60 MB.
 	parallelChecks = 2
+	// minSpeed is how many bytes a second the sender of a file must manage on the
 	// average, once we have waited slowGrace for it.
 	minSpeed  = 50 << 10
 	slowGrace = time.Minute
@@ -179,14 +180,13 @@ func (s *Service) upload(ctx context.Context, places *slots, owner, key, content
 	case r.end == nil:
 		return 0, errors.New("the object store took only a part of the file")
 	}
-	return r.n, nil
 	if err := check(ctx, key); err != nil {
 		s.remove(ctx, key)
 		return 0, err
 	}
+	return r.n, nil
 }
 
-// remove deletes an object that turned out not to be needed.
 func unchecked(context.Context, string) error { return nil }
 
 // checkArchive is for a result that is an .ipa or .zip. It returns an *archive.Problem
@@ -212,6 +212,7 @@ func isArchive(name string) bool {
 	return isIPA(name) || strings.HasSuffix(strings.ToLower(name), ".zip")
 }
 
+// remove deletes an object that turned out not to be needed.
 func (s *Service) remove(ctx context.Context, key string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
@@ -308,7 +309,6 @@ func (s *Service) OpenSource(ctx context.Context, id string) (*Build, io.ReadSee
 // resultName is a file name that is safe in a path, in a header and on any disk.
 var resultName = regexp.MustCompile(`^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}$`)
 
-// PutResult stores a file the build returns. A file of the same name is replaced.
 // Origin says which attempt at a build a result comes from.
 type Origin struct {
 	// Round is how many Macs had disappeared with the build when this one got it.
@@ -317,6 +317,7 @@ type Origin struct {
 	ProviderID, AttemptID string
 }
 
+// PutResult stores a file the build returns. A file of the same name is replaced.
 func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Origin, body io.Reader) (*Artifact, error) {
 	if !resultName.MatchString(name) {
 		return nil, &ErrValidation{Field: "name", Message: "1 to 128 characters from A-Z a-z 0-9 . _ + -, not beginning with a dot"}
@@ -503,27 +504,16 @@ func (s *Service) Job(ctx context.Context, id string) (*JobDetails, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !b.Collected {
-		if _, err := s.store.Update(ctx, id, func(curr *Build) error {
-			curr.Collected = true
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-	}
 	version, _, _ := xcode.Resolve(b.XcodeVersion)
 	job := &JobDetails{
 		Source: b.Source, SourceSHA256: b.SourceSHA256, SourceSize: b.SourceSize,
 		Env: map[string]string{}, Secrets: map[string]string{}, ArtifactPaths: append([]string{}, b.ArtifactPaths...),
-		TimeoutSecs: b.TimeoutSecs, XcodeVersion: version,
+		TimeoutSecs: cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs), XcodeVersion: version,
 	}
 	maps.Copy(job.Env, b.EnvVars)
 	maps.Copy(job.Secrets, secrets)
 	if b.SigningTeamID != "" {
 		job.Env["IOGRID_SIGNING_TEAM_ID"] = b.SigningTeamID
-	}
-	if job.TimeoutSecs == 0 { // submitted to a gateway from before ADR 0003
-		job.TimeoutSecs = DefaultTimeoutSecs
 	}
 	return job, nil
 }

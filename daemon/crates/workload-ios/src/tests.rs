@@ -491,17 +491,21 @@ async fn the_exit_code_of_the_command_is_the_result() {
 
 #[tokio::test]
 async fn a_build_that_takes_too_long_is_stopped() {
-    let mac = Mac::new();
-    let mut a = build(ONE, "sleep 60");
-    a["timeout_secs"] = 1.into();
-    let service = Service::new(vec![a]).await;
-    let _program = mac.start(RunnerKind::Tart, &service);
-    let end = service.end_of(ONE).await;
-    assert_eq!(
-        (&end["status"], &end["exit_code"]),
-        (&json!("timed_out"), &json!(124))
-    );
-    assert_eq!(mac.left(), [""; 0]);
+    // The command itself, or what comes after it: the limit is for both.
+    for command in ["sleep 60", "echo 'sleep 60' >> ~/.profile"] {
+        let mac = Mac::new();
+        let mut a = build(ONE, command);
+        a["timeout_secs"] = 1.into();
+        a["artifact_paths"] = json!(["*.ipa"]);
+        let service = Service::new(vec![a]).await;
+        let _program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        assert_eq!(
+            (&end["status"], &end["exit_code"]),
+            (&json!("timed_out"), &json!(124))
+        );
+        assert_eq!(mac.left(), [""; 0]);
+    }
 }
 
 #[tokio::test]
@@ -810,10 +814,6 @@ async fn an_image_with_two_names_is_the_only_one() {
     );
 }
 
-    settings.limits.again = Duration::from_millis(300);
-    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
-    service.end_of(ONE).await;
-    mac.write("hang-clone", "");
 #[tokio::test]
 async fn a_trial_start_ends_with_the_program() {
     let mac = Mac::new();
@@ -821,6 +821,10 @@ async fn a_trial_start_ends_with_the_program() {
     mac.write("images", &format!("{IMAGE}\n{OTHER_IMAGE}\n"));
     let service = Service::new(vec![build(ONE, "true")]).await;
     let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(300);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    service.end_of(ONE).await;
+    mac.write("hang-clone", "");
     let clones = mac.read("calls").matches("clone ").count();
     let trial = || mac.read("calls").matches("clone ").count() > clones;
     wait_for("the trial", trial).await;
@@ -1038,15 +1042,30 @@ async fn a_result_is_sent_again_until_the_service_has_it() {
 
     a["source"] = "git".into();
 
-    let service = Service::new(vec![a]).await;
+    let service = Service::new(vec![a.clone()]).await;
     service.seen().result_answers = VecDeque::from([413]);
-    let _program = mac.start(RunnerKind::Tart, &service);
+    let program = mac.start(RunnerKind::Tart, &service);
     let end = service.end_of(ONE).await;
     assert_eq!(end["exit_code"], -1);
     assert!(end["note"]
         .as_str()
         .unwrap()
         .contains("larger than a result may be"));
+    drop(program);
+
+    // An archive that nobody should unpack is the work of the build: it ends at once,
+    // and the customer reads why.
+    let service = Service::new(vec![a]).await;
+    service.seen().result_answers = VecDeque::from([422]);
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["status"], "failed");
+    assert_eq!(end["exit_code"], 1);
+    let note = end["note"].as_str().unwrap();
+    assert!(
+        note.contains("App.ipa cannot be returned: two files of one name (package_ambiguous)"),
+        "{note}"
+    );
 }
 
 #[tokio::test]

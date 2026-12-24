@@ -51,7 +51,7 @@ Options:
                         environment. Shown in answers and logs
   --secret NAME         a secret for the build. Its value comes from your environment,
                         never from the command line; *** stands for it in the log
-  --timeout DURATION    limit for the command, 1m to 2h (default: 1h)
+  --timeout DURATION    limit for the build, from its begin to its results, 1m to 2h (default: 1h)
   --max-wait DURATION   cancel if no Mac has begun by then (default: 24h)
   --allow-key-file PATH send this file although it looks like a key; can be repeated
   --attach BUILD_ID     go on with a build that was started before. Ctrl-C then only

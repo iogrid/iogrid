@@ -12,6 +12,7 @@
 package builds
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -101,7 +102,7 @@ type SubmitRequest struct {
 	// ArtifactPaths are the patterns of the results. nil means that the customer
 	// said nothing about them, an empty list that they want none.
 	ArtifactPaths []string
-	// TimeoutSecs limits the build command; 0 for DefaultTimeoutSecs.
+	// TimeoutSecs limits the build, see Job; 0 for DefaultTimeoutSecs.
 	TimeoutSecs int
 	// WebhookURL and WebhookSecret are optional; if either is set the
 	// other must also be set (we'll refuse partial config).
@@ -131,8 +132,8 @@ type Service struct {
 	retention            time.Duration
 	// sources are the uploads of customers, by workspace; results those of Macs, by build.
 	sources, results slots
-}
 	checks           chan struct{} // see parallelChecks
+}
 
 // Options bundles dependencies for NewService.
 type Options struct {
@@ -211,8 +212,8 @@ func NewService(opts Options) *Service {
 		maxSource:       opts.MaxSource,
 		maxResult:       opts.MaxResult,
 		retention:       opts.Retention,
-	}
 		checks:          make(chan struct{}, parallelChecks),
+	}
 }
 
 // rejectTimeout bounds what Submit still does for a build workloads-svc did not
@@ -246,7 +247,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 	}
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
-			b.ArtifactPaths, b.ImplicitPaths = defaultArtifactPaths, true
+			b.ArtifactPaths = defaultArtifactPaths
 		} else {
 			b.ResultsNote = ErrNoObjectStore.Error()
 		}
@@ -311,11 +312,11 @@ func (s *Service) submit(ctx context.Context, b *Build) (workloadclient.SubmitRe
 		BuildCommand:      b.BuildCommand,
 		Upload:            b.Source == SourceUpload,
 		NeedsTrustedMac:   b.NeedsTrustedMac(),
-		NeedsProtocol2:    b.NeedsProtocol2(),
 		NeedsVM:           b.NeedsVM,
 		HasSecrets:        b.HasSecrets,
+		TimeoutSecs:       cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs),
 	})
-	if err == nil && b.NeedsProtocol2() && !resp.Understood {
+	if err == nil && !resp.Understood {
 		err = errOldDispatcher
 	}
 	return resp, err
@@ -535,8 +536,7 @@ type statusUpdate struct {
 	note       string
 	providerID string
 	exitCode   int32
-	// startedAt / finishedAt are used where the record has none yet; zero
-	// means now (startedAt only when the build goes running).
+	// startedAt is zero for a build that has not begun. A finishedAt of zero means now.
 	startedAt, finishedAt time.Time
 	// abandoned: no provider reported this outcome (see paysProvider).
 	abandoned bool
@@ -547,23 +547,15 @@ type statusUpdate struct {
 	onlyFrom Status
 }
 
-// paysProvider is the payout policy: whether a build that has just ended is
-// metered and settled, i.e. whether its provider is paid (and its customer
-// charged) for the time from StartedAt to FinishedAt.
+// paysProvider reports whether a build that has just ended is metered and settled, that
+// is whether its customer is charged for the time from StartedAt to FinishedAt (ADR 0004,
+// section 5): every build that has begun, whatever its exit code says, for the command of
+// the customer can bring about each of them.
 //
-// OWNER DECISION (#843): a build nobody reported the end of is not paid for.
-// That is a build workloads-svc gave up (its provider silent for 15 minutes, or
-// no result 75 minutes after the start) or ReapStale failed: nobody knows
-// whether, or for how long, it really ran. Before #843 the provider was paid for
-// the whole time until the reaping. To return to that, drop the condition on
-// abandoned here.
-//
-// A build that failed with exit code -1 is not paid for either: with that the Mac
-// says that it could not do its part (ADR 0003).
-func paysProvider(b *Build, abandoned bool) bool {
-	ourFault := b.Status == StatusFailed && b.ExitCode < 0
-	return !abandoned && !ourFault && b.StartedAt != nil
-}
+// Not so a build that was given up (OWNER DECISION, #843): its Mac was silent for 15
+// minutes or stopped its program, for the second time, or ReapStale failed the build.
+// Nobody knows whether, or for how long, it really ran.
+func paysProvider(b *Build, abandoned bool) bool { return !abandoned && b.StartedAt != nil }
 
 // UpdateStatus applies a provider-reported status transition. Called by the
 // workloads-svc stream listener; exposed here so tests can drive the
@@ -581,10 +573,10 @@ func (s *Service) UpdateStatus(ctx context.Context, id string, next Status, note
 	}
 	u := statusUpdate{next: next, note: s.maskNote(ctx, b, note), providerID: providerID, exitCode: exitCode}
 	// A rejected build never started. For the others workloads-svc knows when the
-	// Mac started, also if the "running" report was lost in a restart, and whether
-	// it is still the first Mac; without that the build could not be billed. If it
-	// cannot be asked now, the build stays open: the report is stored there, and
-	// ReapStale reads it back together with the start (#843).
+	// Mac started and ended, also if the "running" report was lost in a restart, whether
+	// it is still the first Mac, and whether it gave up; what the customer pays depends
+	// on that. If it cannot be asked now, the build stays open: the report is stored
+	// there, and ReapStale reads it back together with the times (#843).
 	if !b.Status.Terminal() && (next == StatusRunning || next.Terminal() && next != StatusRejected) {
 		st, err := s.dispatcher.Lookup(ctx, id)
 		if err != nil && !errors.Is(err, workloadclient.ErrUnknownBuild) {
@@ -596,6 +588,12 @@ func (s *Service) UpdateStatus(ctx context.Context, id string, next Status, note
 			}
 		}
 		u.startedAt = st.StartedAt
+		if err != nil && next == StatusRunning {
+			u.startedAt = s.now() // not known there: then this report is all there is
+		}
+		if Status(st.Status) == next {
+			u.finishedAt, u.abandoned = st.FinishedAt, st.Abandoned
+		}
 	}
 	return s.applyStatus(ctx, id, u)
 }
@@ -638,12 +636,8 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 			curr.ProviderID = u.providerID
 		}
 		now := s.now()
-		if curr.StartedAt == nil {
-			if started := u.startedAt; !started.IsZero() {
-				curr.StartedAt = &started
-			} else if next == StatusRunning {
-				curr.StartedAt = &now
-			}
+		if started := u.startedAt; curr.StartedAt == nil && !started.IsZero() {
+			curr.StartedAt = &started
 		}
 		if next.Terminal() && curr.FinishedAt == nil {
 			finished := u.finishedAt
@@ -655,13 +649,8 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		if u.withdraw {
 			curr.WithdrawDue = true
 		}
-		if next.Terminal() && len(curr.ArtifactPaths) > 0 && len(curr.Artifacts) == 0 {
-			switch {
-			case curr.ImplicitPaths && !curr.Collected:
-				curr.ResultsNote = "the program on the Mac is too old to return files"
-			case next == StatusSucceeded:
-				curr.ResultsNote = "the build left no file that matches artifact_paths"
-			}
+		if next == StatusSucceeded && len(curr.ArtifactPaths) > 0 && len(curr.Artifacts) == 0 {
+			curr.ResultsNote = "the build left no file that matches artifact_paths"
 		}
 		if next.Terminal() && paysProvider(curr, u.abandoned) {
 			due := now.Add(settleRetry)
@@ -1104,8 +1093,7 @@ func (s *Service) emitMetering(ctx context.Context, b *Build) error {
 }
 
 const (
-	// DefaultTimeoutSecs is the limit for the build command, and the only one that a
-	// Mac with a program from before ADR 0003 knows.
+	// DefaultTimeoutSecs is the limit for a build that names none.
 	DefaultTimeoutSecs = 3600
 	minTimeoutSecs     = 60
 	maxTimeoutSecs     = 7200

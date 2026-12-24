@@ -252,7 +252,7 @@ func TestPostgres_MigrationOnLegacyRows(t *testing.T) {
 		if e.elapsed == 0 {
 			// Only what nobody has had yet may be collected now.
 			for _, mac := range []string{"mac-3", "mac-4"} {
-				for _, got := range e.poll(a, store.Mac{ProviderID: mac}) {
+				for _, got := range e.poll(a, newMac(mac)) {
 					for i, sh := range shapes {
 						if ids[i] == got.Build.ID && !sh.dispatch {
 							t.Errorf("%s: started on %s", sh.name, mac)
@@ -263,7 +263,7 @@ func TestPostgres_MigrationOnLegacyRows(t *testing.T) {
 		}
 	}
 	for _, mac := range []string{"mac-1", "mac-2", "mac-3", "mac-4"} {
-		if got := e.poll(a, store.Mac{ProviderID: mac}); len(got) != 0 {
+		if got := e.poll(a, newMac(mac)); len(got) != 0 {
 			t.Errorf("%s still gets %d builds", mac, len(got))
 		}
 	}

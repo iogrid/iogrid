@@ -251,7 +251,7 @@ func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
 		w := &store.Workload{Type: store.TypeIOSBuild, Status: store.StatusQueued,
 			SubmittedAt: time.Now().Add(-time.Minute), IOSBuild: &store.IOSBuildSpec{RepoURL: "x"}}
 		_ = s.CreateWorkload(ctx, w)
-		_, got, err := d.Poll(ctx, store.Mac{ProviderID: mac})
+		_, got, err := d.Poll(ctx, store.Mac{ProviderID: mac, Protocol: 2})
 		if err != nil || len(got) != 1 || got[0].Build.ID != w.ID {
 			t.Fatalf("poll: %+v, %v", got, err)
 		}

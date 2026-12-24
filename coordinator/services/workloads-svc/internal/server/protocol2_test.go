@@ -26,7 +26,7 @@ func TestProtocol2(t *testing.T) {
 	st := store.NewInMemory()
 	if err := st.CreateWorkload(ctx, &store.Workload{
 		ID: "wl", Type: store.TypeIOSBuild, Status: store.StatusQueued,
-		Labels:   map[string]string{"build_id": "bld", "source": "upload", "needs_trusted_mac": "true", "min_protocol": "2", "has_secrets": "true"},
+		Labels:   map[string]string{"build_id": "bld", "source": "upload", "needs_trusted_mac": "true", "has_secrets": "true"},
 		IOSBuild: &store.IOSBuildSpec{BuildCommand: "make"},
 	}); err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestProtocol2(t *testing.T) {
 	check("result of the second Mac", code, body, 200, "round 1")
 	code, body = call("POST", macB, "/"+attempt+"/status", `{"status":"failed","exit_code":-1,"note":"no VM hunter22","retry":true}`)
 	check("failed for good", code, body, 200, "")
-	if w, _ := st.GetWorkload(ctx, "wl"); w.Status != store.StatusFailed || w.Result.Note != "" {
+	if w, _ := st.GetWorkload(ctx, "wl"); w.Status != store.StatusFailed || w.Result.Note != "" || !w.Result.Abandoned {
 		t.Fatalf("build = %s, %+v", w.Status, w.Result)
 	}
 	if c := fwd.calls[len(fwd.calls)-1]; c.status != "failed" || c.exitCode != -1 || c.providerID != macB || c.note != "no VM hunter22" {

@@ -1,6 +1,5 @@
 //! One build from its source to its results, the same in a VM and on the Mac.
 
-use std::future::Future;
 use std::time::Duration;
 
 use bytes::BytesMut;
@@ -12,12 +11,9 @@ use crate::place::Place;
 use crate::scripts::{self, Pattern, Results};
 use crate::StopReason;
 
-/// Limit for a build command when the service names none.
+/// Limit for a build when the service names none.
 const BUILD_LIMIT: u64 = 3600;
-const SOURCE_LIMIT: Duration = Duration::from_secs(3600);
-const SIGNING_LIMIT: Duration = Duration::from_secs(300);
 const LISTING_LIMIT: Duration = Duration::from_secs(300);
-const RESULTS_LIMIT: Duration = Duration::from_secs(3600);
 /// How long the service may be away when a build is to begin. After that another Mac
 /// can have it.
 const BEGIN_LIMIT: Duration = Duration::from_secs(600);
@@ -37,7 +33,7 @@ const TRIES: u32 = 40;
 pub(crate) enum End {
     /// The command ran to its end: its exit code, and a remark.
     Exited(i32, String),
-    /// The command ran out of time.
+    /// The build ran out of time.
     TimedOut,
     /// The customer asked for something that does not work.
     Refused(String),
@@ -50,14 +46,16 @@ pub(crate) enum End {
 }
 
 impl End {
-    /// The final report, `None` when nobody wants one. Exit code -1 means that
-    /// the customer does not pay.
+    /// The final report, `None` when nobody wants one. Exit code -1 means that this Mac
+    /// could not do its part. Who pays is decided elsewhere (ADR 0004).
     pub(crate) fn report(&self, masker: &Masker) -> Option<serde_json::Value> {
         let interrupted = "the program on the Mac was stopped during the build";
+        let out_of_time = "the build ran out of time; timeout_secs is for the source, the \
+                           command and the results together";
         let (status, exit_code, note, again) = match self {
             Self::Exited(0, note) => ("succeeded", 0, note.as_str(), false),
             Self::Exited(code, note) => ("failed", *code, note.as_str(), false),
-            Self::TimedOut => ("timed_out", 124, "the build command ran out of time", false),
+            Self::TimedOut => ("timed_out", 124, out_of_time, false),
             Self::Refused(note) => ("failed", 1, note.as_str(), false),
             Self::Fault(note) => ("failed", -1, note.as_str(), false),
             Self::NotBegun(note) => ("failed", -1, note.as_str(), true),
@@ -102,40 +100,36 @@ pub(crate) async fn steps(
     }
 
     report_begin(attempt).await?;
-    within(
-        SOURCE_LIMIT,
-        "the source",
-        fetch_source(place, a, attempt, logs),
-    )
-    .await?;
-    if let Some(script) = signing {
-        let load = run(place, &script, logs);
-        if within(SIGNING_LIMIT, "the signing certificate", load).await? != 0 {
-            let why = "the signing certificate or the profile could not be loaded, see the log";
-            return Err(End::Refused(why.into()));
-        }
-    }
-
-    logs.say("running the build command");
+    // The customer pays from here to the end, so the limit is for all of it.
     let limit = if a.timeout_secs > 0 {
         a.timeout_secs
     } else {
         BUILD_LIMIT
     };
-    let limit = Duration::from_secs(limit);
-    let line = |stream, l: &[u8]| logs.line(stream, l);
-    let command = place.run(&command, logs.masker(), line);
-    let code = match tokio::time::timeout(limit, command).await {
-        Ok(Ok(code)) => code,
-        Ok(Err(why)) => return Err(broken(place, why).await),
-        Err(_) => return Ok(End::TimedOut),
+    let work = async {
+        fetch_source(place, a, attempt, logs).await?;
+        if let Some(script) = signing {
+            if run(place, &script, logs).await? != 0 {
+                let why = "the signing certificate or the profile could not be loaded, see the log";
+                return Err(End::Refused(why.into()));
+            }
+        }
+
+        logs.say("running the build command");
+        let line = |stream, l: &[u8]| logs.line(stream, l);
+        let code = match place.run(&command, logs.masker(), line).await {
+            Ok(code) => code,
+            Err(why) => return Err(broken(place, why).await),
+        };
+        if code != 0 || patterns.is_empty() {
+            return Ok(End::Exited(code, String::new()));
+        }
+        let note = return_results(place, &patterns, attempt, logs).await?;
+        Ok(End::Exited(0, note))
     };
-    if code != 0 || patterns.is_empty() {
-        return Ok(End::Exited(code, String::new()));
-    }
-    let send = return_results(place, &patterns, attempt, logs);
-    let note = within(RESULTS_LIMIT, "the results", send).await?;
-    Ok(End::Exited(0, note))
+    tokio::time::timeout(Duration::from_secs(limit), work)
+        .await
+        .unwrap_or(Ok(End::TimedOut))
 }
 
 /// From this report on the customer pays. So it comes after the image and the
@@ -156,20 +150,6 @@ async fn report_begin(attempt: &Attempt) -> Result<(), End> {
     tokio::time::timeout(BEGIN_LIMIT, report)
         .await
         .unwrap_or_else(|_| Err(End::NotBegun("the service could not be reached".into())))
-}
-
-/// Our own steps have a limit too, and running into it is not the customer's fault.
-async fn within<T>(
-    limit: Duration,
-    what: &str,
-    work: impl Future<Output = Result<T, End>>,
-) -> Result<T, End> {
-    tokio::time::timeout(limit, work).await.unwrap_or_else(|_| {
-        let minutes = limit.as_secs() / 60;
-        Err(End::Fault(format!(
-            "{what} took longer than {minutes} minutes"
-        )))
-    })
 }
 
 /// Run a script whose output the customer sees.

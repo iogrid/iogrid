@@ -233,13 +233,12 @@ type Job struct {
 	// QueuedAt is when the build could first be dispatched: at its submission, or
 	// when the source had arrived.
 	QueuedAt *time.Time `json:"-"`
-	// TimeoutSecs limits the build command.
+	// TimeoutSecs limits the time from the "running" report of the Mac to the final one:
+	// source, command and results together. 0 if a gateway from before ADR 0003 took the
+	// build; that means DefaultTimeoutSecs.
 	TimeoutSecs int `json:"timeout_secs"`
 	// ArtifactPaths are the patterns of what the build returns; nil for nothing.
 	ArtifactPaths []string `json:"artifact_paths"`
-	// ImplicitPaths: the customer did not ask for results. They get the usual ones
-	// from a Mac that can return them, and the build may run on any other as well.
-	ImplicitPaths bool `json:"-"`
 	// ResultsNote says why nothing comes back.
 	ResultsNote string     `json:"results_note,omitempty"`
 	Artifacts   []Artifact `json:"artifacts,omitempty"`
@@ -251,27 +250,18 @@ type Job struct {
 	// SealedSecrets is only read by Store.Create. A build that comes from a store
 	// never has it: Store.Secrets does.
 	SealedSecrets []byte `json:"-"`
-	// Collected: a Mac that speaks protocol 2 has fetched the details of the build.
-	Collected bool `json:"-"`
 	// GivenBack counts the Macs that disappeared with the build.
 	GivenBack int `json:"-"`
 	// PurgedAt is when results and log were deleted.
 	PurgedAt *time.Time `json:"-"`
 }
 
-// NeedsProtocol2 reports whether a Mac with a program from before ADR 0003 would
-// build something else than the customer asked for.
-func (b *Build) NeedsProtocol2() bool {
-	return b.NeedsTrustedMac() || len(b.EnvVars) > 0 || b.SigningTeamID != "" ||
-		b.TimeoutSecs != 0 && b.TimeoutSecs != DefaultTimeoutSecs ||
-		len(b.ArtifactPaths) > 0 && !b.ImplicitPaths
-}
-
 // NeedsTrustedMac: private code and secrets go to trusted Macs only.
 func (b *Build) NeedsTrustedMac() bool { return b.Source == SourceUpload || b.HasSecrets }
 
 // BillableMinutes is the wall-clock duration the build occupied a provider,
-// rounded up to the nearest whole minute. Used by the metering hook.
+// rounded up to the nearest whole minute. Used by the metering hook. It is at least one,
+// and never more than TimeoutSecs: what a Mac needs beyond that is not the customer's.
 //
 // Builds that never started bill zero. Builds that started but haven't
 // finished yet bill against "now" — useful for in-progress quota
@@ -285,12 +275,8 @@ func (b *Build) BillableMinutes(now time.Time) int64 {
 		end = *b.FinishedAt
 	}
 	d := end.Sub(*b.StartedAt)
-	if d <= 0 {
-		return 0
+	if b.TimeoutSecs > 0 {
+		d = min(d, time.Duration(b.TimeoutSecs)*time.Second)
 	}
-	minutes := int64(d / time.Minute)
-	if d%time.Minute > 0 {
-		minutes++
-	}
-	return minutes
+	return max(1, int64((d+time.Minute-1)/time.Minute))
 }

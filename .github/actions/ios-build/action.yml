@@ -41,7 +41,7 @@ inputs:
     description: One of https://build.iogrid.org/v1/xcode-versions. Default is the newest.
     default: ''
   timeout:
-    description: Limit for the command, for example 45m. From 1m to 2h.
+    description: Limit for the build with source and results, for example 45m. From 1m to 2h. Default is 1h.
     default: ''
   max-wait:
     description: Cancel the build if no Mac has begun by then, for example 30m.

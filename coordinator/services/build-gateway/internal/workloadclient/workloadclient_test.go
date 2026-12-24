@@ -69,17 +69,17 @@ func TestConnectClient_AddressesTheBuildsWorkload(t *testing.T) {
 	defer srv.Close()
 	c, ctx := NewConnect(srv.URL, srv.Client()), context.Background()
 
-	resp, err := c.Submit(ctx, SubmitRequest{BuildID: testBuildID, GitURL: "https://x/y.git", BuildCommand: "make"})
+	resp, err := c.Submit(ctx, SubmitRequest{BuildID: testBuildID, GitURL: "https://x/y.git", BuildCommand: "make", TimeoutSecs: 600})
 	if err != nil || f.submitted != testWorkloadID || resp.AttemptID != testWorkloadID {
 		t.Fatalf("Submit: id %q, attempt %q, err %v", f.submitted, resp.AttemptID, err)
 	}
-	if !resp.Understood || len(f.labels) != 1 || f.labels["build_id"] != testBuildID {
+	if !resp.Understood || !maps.Equal(f.labels, map[string]string{"build_id": testBuildID, "timeout_secs": "600"}) {
 		t.Fatalf("Submit of a plain build: %+v, labels %v", resp, f.labels)
 	}
 	f.outdated = true
-	resp, err = c.Submit(ctx, SubmitRequest{BuildID: testBuildID, BuildCommand: "make", Upload: true, NeedsTrustedMac: true, NeedsProtocol2: true,
-		NeedsVM: true, HasSecrets: true})
-	want := map[string]string{"build_id": testBuildID, "source": "upload", "needs_trusted_mac": "true", "min_protocol": "2",
+	resp, err = c.Submit(ctx, SubmitRequest{BuildID: testBuildID, BuildCommand: "make", Upload: true, NeedsTrustedMac: true,
+		NeedsVM: true, HasSecrets: true, TimeoutSecs: 7200})
+	want := map[string]string{"build_id": testBuildID, "source": "upload", "needs_trusted_mac": "true", "timeout_secs": "7200",
 		"needs_vm": "true", "has_secrets": "true"}
 	if err != nil || resp.Understood || !maps.Equal(f.labels, want) {
 		t.Fatalf("Submit of private code: %+v, %v, labels %v", resp, err, f.labels)

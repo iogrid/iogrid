@@ -14,9 +14,16 @@ trusted.
 
 This ADR is the contract between the coordinator (`build-gateway`,
 `workloads-svc`, `providers-svc`), the program on the Mac (`iogridd`) and the
-customer's side (`iogrid build`, the GitHub action).
+customer's side (`iogrid build`, the GitHub action). Who pays for a build is decided
+in ADR 0004, "Paying for builds".
 
 ## Decision
+
+**One door.** A build is ordered only with `POST /v1/builds` of `build-gateway`. The tool,
+the action and the website all use it; `workloads-svc` takes builds from `build-gateway`
+alone. So one place decides who may order what, and later who has the credit for it: with
+ADR 0004 a new build first has the status `awaiting_credit`, until its price is reserved.
+Only then does it wait for its source or for a Mac. No build has that status yet.
 
 ### 1. Source
 
@@ -70,7 +77,8 @@ each log line is searched for every one of them. A file is best sent as one line
 base64.
 
 `signing_team_id` reaches the build as `IOGRID_SIGNING_TEAM_ID`. `timeout_secs`
-limits the build command: 60 to 7200, default 3600.
+limits the time from `running` to the final status, so source, command and results
+together: 60 to 7200, default 3600. That is exactly the time that is charged.
 
 ### 3. The Mac's calls
 
@@ -83,7 +91,7 @@ tells what it can do, and gets the first builds of the queue that fit:
 
 | Parameter | Meaning |
 |---|---|
-| `protocol` | what the program understands. Without it the answer is the one from before, and the Mac gets only builds that need nothing new |
+| `protocol` | what the program understands: 2 is this ADR. With less, or without it, a Mac gets no builds |
 | `runner` | `tart` (default) or `native`: it builds without a VM |
 | `max_builds` | how many builds it takes at a time (default 1); our own limit counts as well |
 | `cannot_build` | why it can take none now, in its own words. It then gets none |
@@ -91,7 +99,7 @@ tells what it can do, and gets the first builds of the queue that fit:
 | `images` | with `cannot_fetch`: the names of the images it has, with commas between them |
 | `cannot_start` | names of images with which no VM starts on this Mac while it can build with others, with commas between them. It gets no build that needs one of them |
 
-With `protocol=2` each assignment has these fields besides the old ones:
+Each assignment has these fields besides the old ones:
 
 | Field | Meaning |
 |---|---|
@@ -100,7 +108,7 @@ With `protocol=2` each assignment has these fields besides the old ones:
 | `source_sha256`, `source_size_bytes` | of the archive, with `upload` |
 | `env`, `secrets` | maps, never `null`. Secrets stay in memory: not on the Mac's disk, not on a command line |
 | `artifact_paths` | patterns of the results, already resolved. Empty: nothing is returned |
-| `timeout_secs` | limit for the build command |
+| `timeout_secs` | limit from `running` to the final status; the Mac ends the build then |
 | `xcode_version` | the version, never `latest`. The image is in `tart_image`, as before |
 | `native_allowed` | whether the build may run without a VM: only if the owner of this Mac submitted it. The trust mark changes nothing about that. A Mac with `runner=native` gets no others, and none with a signing certificate |
 
@@ -123,7 +131,8 @@ the same name again replaces it. A name has 1 to 128 characters from
 **Order.** `running` when the VM is up, then the results, then the final status.
 Log lines may come before `running`, for example while the image is loaded. The
 customer pays from `running` on, so the Mac must not send it before it has loaded
-the image. It begins only when `running` was accepted; after ten minutes without that
+the image. It begins only when `running` was accepted. Without that report a build has no
+start, whatever its end says, and costs nothing. After ten minutes without an answer
 it gives the build back. The final status closes the build: what comes later is
 refused.
 
@@ -142,13 +151,15 @@ it, so nothing but `409` is a final answer to it. The Mac repeats the final one 
 | What happened | `status` | `exit_code` |
 |---|---|---|
 | the command ended | `succeeded` for 0, else `failed` | the command's |
-| the command ran out of time | `timed_out` | 124 |
+| `timeout_secs` have passed since `running`, in whichever step | `timed_out` | 124 |
 | the command ended the shell that ran it, and the VM still answers | `failed` | 137 |
 | the Mac could not do its part: no VM, source not loaded, result not delivered, its disk nearly full (below 15 GB) | `failed` | -1 |
 
-`-1` means our side: the customer does not pay for it. `"retry": true` with it says
+`-1` says that the Mac could not do its part. It does not say who pays: the command rules
+the VM and can bring that about as well (ADR 0004, section 5). `"retry": true` with it says
 that another Mac could do better (the VM did not start, the program was
-restarted): the build goes back to its place in the queue, see section 6.
+restarted): the build goes back to its place in the queue, see section 6. When it may not
+go back any more, it ends as `failed` and is marked as given up, and nobody pays for it.
 
 ### 4. Results
 
@@ -159,8 +170,8 @@ returned when the command did not end with 0; the log is.
 
 | `artifact_paths` | What is returned |
 |---|---|
-| left out | `build/**/*.ipa`, `build/**/*.xcarchive`, `build/**/*-iphonesimulator/*.app`, if the Mac can and a store is configured. Otherwise the build runs as before, and `results_note` says that nothing comes back |
-| a list | exactly these. The build waits for a Mac that can return them. Without a store it is refused |
+| left out | `build/**/*.ipa`, `build/**/*.xcarchive`, `build/**/*-iphonesimulator/*.app`, if a store is configured. Otherwise the build runs as before, and `results_note` says that nothing comes back |
+| a list | exactly these. Without a store it is refused |
 | `[]` | nothing |
 
 The first line keeps old requests valid. `iogrid build` and the action always send
@@ -175,17 +186,6 @@ Results lie in an S3 bucket for 30 days (setting), as `builds/<id>/results/…`.
 they are deleted. `GET /v1/builds/{id}/artifacts/{name}` returns the **file
 itself**, with the customer's API key; `Range` works. Before, it answered with JSON
 and a pre-signed address that never worked.
-
-One client serves SeaweedFS and MinIO. The settings are `BUILD_GATEWAY_S3_*`, or
-the files of the platform's object-storage contract v1 in
-`OBJECT_STORAGE_BINDING_DIR`. Without a store the service starts and refuses
-builds that need one with `503 no_object_store`. Nothing is kept in memory only.
-
-The log is kept in the database as long as the results, 64 MiB for a build, where each
-line counts with its text and 200 bytes more. So it
-can be read after the end, and a restart loses no line. The stream of
-`GET /v1/builds/{id}/logs` ends with `event: end`. A stream that ends without it was
-interrupted: ask again with `Last-Event-ID`.
 
 Whoever downloads a result, a phone too, must be able to rely on it:
 
@@ -204,6 +204,17 @@ Whoever downloads a result, a phone too, must be able to rely on it:
 | `package_too_large` | more than 100,000 files, or more than 4 GiB when it is unpacked |
 
 This says nothing about the app itself: not who signed it, nor what it does.
+
+One client serves SeaweedFS and MinIO. The settings are `BUILD_GATEWAY_S3_*`, or
+the files of the platform's object-storage contract v1 in
+`OBJECT_STORAGE_BINDING_DIR`. Without a store the service starts and refuses
+builds that need one with `503 no_object_store`. Nothing is kept in memory only.
+
+The log is kept in the database as long as the results, 64 MiB for a build, where each
+line counts with its text and 200 bytes more. So it
+can be read after the end, and a restart loses no line. The stream of
+`GET /v1/builds/{id}/logs` ends with `event: end`. A stream that ends without it was
+interrupted: ask again with `Last-Event-ID`.
 
 ### 5. Trust
 
@@ -224,7 +235,7 @@ builds of others: a build without a VM could read what the next one brings, so a
 without VMs builds for its owner only, trusted or not.
 
 `build-gateway` tells `workloads-svc` what a build needs with labels of the workload:
-`source`, `needs_trusted_mac`, `min_protocol`, `needs_vm` (it has a certificate or a
+`source`, `needs_trusted_mac`, `timeout_secs`, `needs_vm` (it has a certificate or a
 profile) and `has_secrets`.
 
 ### 6. Queue
@@ -242,8 +253,18 @@ then it ends as `rejected`. If `workloads-svc` cannot be reached when a build is
 over to it, the build stays `queued` and is handed over later.
 
 A Mac that has the build and is silent for 15 minutes loses it. A Mac that comes back
-gets `409` and stops. A Mac that keeps polling but never reports an end loses the build
-after 8 hours (`timed_out`, 75 minutes with an old program).
+gets `409` and stops.
+
+A Mac that keeps polling can still forget a build, so `workloads-svc` has limits of its
+own. Each ends the build as `timed_out`; a report that comes before that counts.
+
+| | Limit | Who pays |
+|---|---|---|
+| before `running` | 8 hours from the hand-over: an image alone may take 3 | nobody |
+| from `running` on | 20 minutes after `timeout_secs`, which `build-gateway` sends along | the customer, for `timeout_secs` at most |
+
+A cancelled build ends at the last sign of life of its Mac: the last poll or report before
+the cancellation.
 
 A build that a Mac loses or gives back returns to its place in the queue:
 
@@ -268,8 +289,10 @@ nowhere must not stop a Mac for everybody else. So a failure is counted for the 
 - A build whose image can have no such name ends as `failed`: no Mac could run it.
 
 The customer pays from the `running` report of the Mac that finished the build
-until its final status. Waiting, a Mac that disappeared, a build that never began, and
-`exit_code` -1 cost nothing.
+until its final status: every minute that began, at least one, and never more than
+`timeout_secs`. Waiting, a Mac that disappeared, and a build that never began or was given up
+cost nothing. ADR 0004, section 5, has the whole table. Both times come from one answer of
+`workloads-svc`; `build-gateway` makes up neither.
 
 ### 7. Signing
 
@@ -324,14 +347,16 @@ upload the code.
 - `workloads-svc` must be updated before `build-gateway`. The other way round
   `build-gateway` notices that its requirements were not understood, takes the
   build back and ends it as `rejected`.
-- Macs with an old program go on building public code without settings, secrets or
-  results. Everything else waits for a new one.
+- Macs with an old program get no builds any more. The builds wait for one that is updated,
+  and `waiting_reason` says so.
 - Three things changed for customers: `git_url` with ssh is refused, a download
   returns the file, and a build waits up to 24 hours for a Mac instead of 30
   minutes.
 - A bucket and two secrets (the store's key, the key for the secrets) are needed
   before customers can use it. The bucket should have a rule that removes
   unfinished multipart uploads after a day.
+- `workloads-svc` ends every build that `build-gateway` does not. It learns `timeout_secs`
+  from a label; for a build without it, it takes the longest limit, two hours.
 - Losing the key for the secrets loses only the secrets of builds that wait at that
   moment. They end as `failed` and are not charged.
 

@@ -270,7 +270,7 @@ func TestGuard_PollRoutes(t *testing.T) {
 			n, len(g.fwd.logCalls), g.status(t, workA), g.status(t, workB))
 	}
 
-	if code, body := g.call(t, "GET", listA, g.credA, ""); code != 200 || !strings.Contains(body, attA) || strings.Contains(body, attB) {
+	if code, body := g.call(t, "GET", listA+"?protocol=2", g.credA, ""); code != 200 || !strings.Contains(body, attA) || strings.Contains(body, attB) {
 		t.Errorf("own list: %d %s", code, body)
 	}
 	if code, body := g.call(t, "POST", logsA, g.credA, line); code != 202 {

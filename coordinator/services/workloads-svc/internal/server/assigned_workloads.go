@@ -181,7 +181,10 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 			back, err = deps.Dispatcher.GiveBack(r.Context(), a.WorkloadID, a.ID, cmp.Or(note, "the Mac gave the build back"))
 		}
 		if err == nil && !back {
-			err = deps.Dispatcher.Report(r.Context(), a.WorkloadID, a.ID, st, note, &store.Result{ExitCode: in.ExitCode})
+			// A Mac that wants to give the build back, although it came back before: the
+			// customer does not pay for what was no end of the build.
+			gaveUp := in.Retry && st == store.StatusFailed
+			err = deps.Dispatcher.Report(r.Context(), a.WorkloadID, a.ID, st, note, &store.Result{ExitCode: in.ExitCode, Abandoned: gaveUp})
 		}
 		if errors.Is(err, store.ErrInvalidState) {
 			http.Error(w, "the build has already ended", http.StatusConflict)

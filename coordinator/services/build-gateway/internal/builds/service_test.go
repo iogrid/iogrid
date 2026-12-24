@@ -141,8 +141,8 @@ func TestSubmit_HappyPath(t *testing.T) {
 	if subs[0].TartImage == "" || !strings.Contains(subs[0].TartImage, "macos") {
 		t.Fatalf("unexpected tart image: %s", subs[0].TartImage)
 	}
-	if subs[0].NeedsProtocol2 || subs[0].NeedsTrustedMac || subs[0].Upload {
-		t.Fatalf("a build of public code that asks for nothing new must fit every Mac: %+v", subs[0])
+	if subs[0].NeedsVM || subs[0].NeedsTrustedMac || subs[0].Upload {
+		t.Fatalf("a build of public code without secrets must fit every Mac: %+v", subs[0])
 	}
 }
 
