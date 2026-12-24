@@ -84,8 +84,8 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: vpn-gateway
-            - name: SERVER_ENDPOINT
-              value: vpn.iogrid.org:51820
+            # No SERVER_ENDPOINT: nothing outside the cluster reaches the UDP port (infra/k8s/README.md),
+            # so /api/v1/vpn/config-for-platform answers 503 and says why.
             # Blocklist file mounted via ConfigMap. The vpn-gateway
             # binary refreshes it weekly from BLOCKLIST_URL (set in
             # the secret) when one is configured.
