@@ -239,6 +239,23 @@ impl<F: Filter + 'static> Socks5Server<F> {
     }
 }
 
+/// Small pieces of a customer's traffic leave at once (TCP_NODELAY). Otherwise the
+/// kernel keeps a small one back until the other side has acknowledged the one before,
+/// and Linux may take 40 ms for that. A connection that cannot be set so is slower, and
+/// that is no error.
+pub(crate) fn at_once(sock: TcpStream) -> TcpStream {
+    if let Err(err) = sock.set_nodelay(true) {
+        tracing::debug!(%err, "small pieces may wait on this connection");
+    }
+    sock
+}
+
+/// The next customer, see [`at_once`].
+async fn accept(listener: &TcpListener) -> std::io::Result<(TcpStream, SocketAddr)> {
+    let (sock, peer) = listener.accept().await?;
+    Ok((at_once(sock), peer))
+}
+
 #[async_trait]
 impl<F: Filter + 'static> SocksAcceptor for Socks5Server<F> {
     async fn serve(&self, addr: SocketAddr) -> Result<(), RoutingError> {
@@ -247,7 +264,7 @@ impl<F: Filter + 'static> SocksAcceptor for Socks5Server<F> {
             .map_err(|source| RoutingError::BindFailed { addr, source })?;
         tracing::info!(%addr, "socks5 acceptor listening");
         loop {
-            let (sock, peer) = match listener.accept().await {
+            let (sock, peer) = match accept(&listener).await {
                 Ok(x) => x,
                 Err(err) => {
                     tracing::warn!(%err, "accept failed");
@@ -653,6 +670,27 @@ mod tests {
         let dialled = network.dialled.lock().unwrap().clone();
         assert_eq!(dialled, ["1.2.3.4:80".parse().unwrap()]);
         assert_eq!(meter.blocked.load(Ordering::Relaxed), 3);
+    }
+
+    #[tokio::test]
+    async fn small_pieces_to_a_customer_leave_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let customer = TcpStream::connect(listener.local_addr().unwrap());
+        let (accepted, _customer) = tokio::join!(accept(&listener), customer);
+        assert!(accepted.unwrap().0.nodelay().unwrap());
+    }
+
+    /// This one is no TCP connection, so the kernel refuses the option.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_connection_that_cannot_be_set_so_goes_on() {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        let ours = std::os::fd::OwnedFd::from(ours);
+        let sock = TcpStream::from_std(ours.into()).unwrap();
+        assert!(sock.set_nodelay(true).is_err());
+        at_once(sock).write_all(b"piece").await.unwrap();
+        assert_eq!(std::io::read_to_string(theirs).unwrap(), "piece");
     }
 
     #[tokio::test]
