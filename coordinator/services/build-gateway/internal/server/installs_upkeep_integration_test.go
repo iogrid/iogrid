@@ -308,7 +308,7 @@ func TestInstalls_WithdrawTheFile(t *testing.T) {
 	for query, why := range map[string]string{
 		"?file=Other.ipa": "unknown_result", "?file=demo.xcarchive.zip": "unknown_result", "?file=Demo.xcarchive": "unknown_result",
 		"?flie=Demo.xcarchive.zip": "invalid_query", "?file=": "invalid_query", "?file": "invalid_query", "?file=Demo.xcarchive.zip&x=1": "invalid_query",
-		"?file=Demo.xcarchive.zip&file=Other.ipa": "invalid_query", "?file=%zz": "invalid_query",
+		"?file=Demo.xcarchive.zip&file=Other.ipa": "invalid_query", "?file=%zz": "invalid_query", "?file=Demo.xcarchive.zip&%zz": "invalid_query",
 	} {
 		raw := p.wants("a slip: "+query, 400, why, "DELETE", linksOf(full)+query, "key-of-ada", "")
 		if !strings.Contains(string(raw), "nothing was taken back") {
