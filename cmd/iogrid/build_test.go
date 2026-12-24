@@ -414,8 +414,12 @@ func TestBuild_SurvivesLostConnections(t *testing.T) {
 	if err != nil || !bytes.Equal(got, app) {
 		t.Fatalf("result: %d bytes, %v", len(got), err)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(dir, "out")); len(entries) != 1 {
+	if entries, _ := os.ReadDir(filepath.Join(dir, "out")); len(entries) != 2 {
 		t.Fatalf("left behind: %v", entries)
+	}
+	// The next build may put its results elsewhere.
+	if names, err := listFiles(context.Background(), dir); err != nil || !slices.Equal(names, []string{"a.swift"}) {
+		t.Fatalf("the next build sends %v, %v", names, err)
 	}
 	if s.got.Source != "upload" || s.got.BuildCommand != "make" || s.got.TimeoutSecs != 600 || s.got.Secrets["PW"] != "hunter22" || len(s.source) == 0 {
 		t.Fatalf("sent %+v and %d bytes", s.got, len(s.source))

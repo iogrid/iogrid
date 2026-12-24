@@ -78,7 +78,7 @@ AUTH=(-H "Authorization: Bearer ${IOGRID_API_KEY}")
 
 echo "==> iogrid build-gateway: ${BASE}"
 echo "==> discovering approved Xcode versions"
-curl -fsS "${BASE}/v1/xcode-versions" "${AUTH[@]}" || true
+curl --fail-with-body -sS "${BASE}/v1/xcode-versions" "${AUTH[@]}" || true
 echo
 
 # Build the JSON submit body. xcode_version is omitted when unset so the server
@@ -99,8 +99,9 @@ EOF
 )
 
 echo "==> POST /v1/builds"
-resp=$(curl -fsS -X POST "${BASE}/v1/builds" "${AUTH[@]}" \
-  -H 'Content-Type: application/json' --data "$body")
+# A refusal says why in its body.
+resp=$(curl --fail-with-body -sS -X POST "${BASE}/v1/builds" "${AUTH[@]}" \
+  -H 'Content-Type: application/json' --data "$body") || { echo "$resp" >&2; exit 1; }
 echo "$resp" | { have_jq && jq . || cat; }
 
 BUILD_ID=$(get_field "$resp" build_id)
@@ -113,7 +114,7 @@ echo "==> build_id: ${BUILD_ID}"
 # Tail live logs in the background (best-effort; SSE stream).
 if [[ "$TAIL_LOGS" == "1" ]]; then
   echo "==> tailing logs (Ctrl-C to stop the tail; the build keeps running)"
-  ( curl -fsS -N "${BASE}/v1/builds/${BUILD_ID}/logs" "${AUTH[@]}" 2>/dev/null \
+  ( curl --fail-with-body -sS -N "${BASE}/v1/builds/${BUILD_ID}/logs" "${AUTH[@]}" 2>/dev/null \
       | sed -n 's/^data: //p' || true ) &
   LOGS_PID=$!
   trap '[[ -n "${LOGS_PID:-}" ]] && kill "$LOGS_PID" 2>/dev/null || true' EXIT
@@ -124,7 +125,7 @@ echo "==> polling GET /v1/builds/${BUILD_ID}"
 deadline=$(( $(date +%s) + TIMEOUT_SECS ))
 status=""
 while :; do
-  rec=$(curl -fsS "${BASE}/v1/builds/${BUILD_ID}" "${AUTH[@]}")
+  rec=$(curl --fail-with-body -sS "${BASE}/v1/builds/${BUILD_ID}" "${AUTH[@]}")
   status=$(get_field "$rec" status)
   echo "    status=${status}"
   case "$status" in
@@ -140,7 +141,7 @@ done
 [[ -n "${LOGS_PID:-}" ]] && kill "$LOGS_PID" 2>/dev/null || true
 
 echo "==> terminal status: ${status}"
-curl -fsS "${BASE}/v1/builds/${BUILD_ID}" "${AUTH[@]}" | { have_jq && jq . || cat; }
+curl --fail-with-body -sS "${BASE}/v1/builds/${BUILD_ID}" "${AUTH[@]}" | { have_jq && jq . || cat; }
 
 if [[ "$status" != "succeeded" ]]; then
   echo "build did not succeed (status=${status})" >&2
@@ -150,7 +151,8 @@ fi
 if [[ -n "$ARTIFACT" ]]; then
   out="./${ARTIFACT}"
   echo "==> downloading ${ARTIFACT} -> ${out}"
-  curl -fsS -o "$out" "${BASE}/v1/builds/${BUILD_ID}/artifacts/${ARTIFACT}" "${AUTH[@]}"
+  curl --fail-with-body -sS -o "$out" "${BASE}/v1/builds/${BUILD_ID}/artifacts/${ARTIFACT}" "${AUTH[@]}" ||
+    { cat "$out" >&2; rm -f "$out"; exit 1; }
   ls -lh "$out"
 fi
 

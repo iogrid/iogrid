@@ -413,8 +413,17 @@ func fetchResults(ctx context.Context, c *buildClient, b *buildView, o *buildOpt
 		}
 		return nil
 	}
+	_, err := os.Stat(o.out)
+	isNew := errors.Is(err, os.ErrNotExist)
 	if err := os.MkdirAll(o.out, 0o755); err != nil {
 		return err
+	}
+	if isNew {
+		// Git leaves the folder out then, and so do we: these results are no source of the
+		// next build, wherever that puts its own.
+		if err := os.WriteFile(filepath.Join(o.out, ".gitignore"), []byte("*\n"), 0o644); err != nil {
+			return err
+		}
 	}
 	for _, a := range b.Artifacts {
 		if err := c.download(ctx, b.ID, a, o.out); err != nil {
