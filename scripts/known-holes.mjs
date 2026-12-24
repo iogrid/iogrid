@@ -52,9 +52,10 @@ for (const type of ["reviewed", "malware"]) {
       const res = await fetch(url, { headers }).catch((e) => stop(e.message));
       if (!res.ok) stop(`${res.status} from the advisory database`);
       for (const a of await res.json()) {
-        // CWE-506, embedded malicious code: GitHub withdraws the malware entry
-        // of some of these for a reviewed one that is only rated high.
-        const malware = type === "malware" || a.cwes?.some((c) => c.cwe_id === "CWE-506");
+        // GitHub withdraws the malware entry of some releases for a reviewed one that
+        // is only rated high. That one has CWE-506, embedded malicious code, or says it.
+        const malware =
+          type === "malware" || a.cwes?.some((c) => c.cwe_id === "CWE-506") || /\bmalware\b/i.test(a.summary);
         if (!a.withdrawn_at) found.set(a.ghsa_id, malware ? { ...a, severity: "critical" } : a);
       }
       url = /<([^>]+)>; rel="next"/.exec(res.headers.get("link") ?? "")?.[1];
