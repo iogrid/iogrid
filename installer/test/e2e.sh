@@ -671,7 +671,9 @@ is_up || fail "status: $(cat "$work/status")"
 kill "$parent"
 wait "$parent" || true
 
-if [ "$os" = linux ]; then
+if [ "$os" = linux ] && [ "$(sudo id -u)" != 0 ]; then
+    step "SKIPPED, needs root: started by hand by root"
+elif [ "$os" = linux ]; then
     step "Started by hand by root with another state folder: the machine stays the same"
     stop_service
     mkdir "$work/root"
@@ -679,6 +681,18 @@ if [ "$os" = linux ]; then
     by_hand sudo env "HOME=$work/root" "./$file" run
     wait_up "started by hand" "$work/root/.iogrid"
     offer "$work/broken"
+    install_with "IOGRID_PAIR_CODE=$(code)"
+    same "$rc" 3 "exit code"
+    # The person can change that file. So root does not start it, and the installer says how it ran.
+    same "$(processes)" "" "programs after going back"
+    grep -q "so this does not start a program there as root" "$work/out" || fail "it does not say why"
+    grep -q "It ran in $work/by hand as: $work/by hand/$file run" "$work/out" || fail "it does not say how it ran"
+    # In a folder of root it runs again.
+    of_root=/var/lib/started-by-root
+    sudo mkdir -m 755 "$of_root"
+    sudo install -m 755 "$iogridd" "$of_root/$file"
+    by_hand sudo env "HOME=$work/root" "$of_root/$file" run
+    wait_up "started by root" "$work/root/.iogrid"
     install_with "IOGRID_PAIR_CODE=$(code)"
     same "$rc" 3 "exit code"
     [ ! -e "$state" ] || fail "$state is still there"
@@ -689,6 +703,7 @@ if [ "$os" = linux ]; then
     same "$rc" 0 "exit code"
     is_up || fail "status: $(cat "$work/status")"
     only_the_service "after a start by root"
+    sudo rm -r "$of_root"
     same "$(provider_id)" "$id" "provider id"
     same "$(hash_of "$state/key.pem")" "$key" "key"
 fi
