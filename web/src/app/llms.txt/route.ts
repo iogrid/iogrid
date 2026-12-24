@@ -9,7 +9,7 @@ const products = ALL_PRODUCTS.map(
 /** The summary of the site for AI assistants (llmstxt.org). */
 const TEXT = `# iogrid
 
-> iogrid (ioGrid) is a distributed compute and bandwidth mesh that turns idle home PCs and Macs into a shared, schedulable fleet. Customers buy the residential proxy, with iOS builds, containers and GPU jobs planned; providers earn $GRID. iogrid is a product of Manassa (https://manassa.om), an Omani technology company.
+> iogrid (ioGrid) is a distributed compute and bandwidth mesh that turns idle home PCs and Macs into a shared, schedulable fleet. Customers buy the residential proxy; iOS builds are in preparation, containers and GPU jobs are planned. Providers earn $GRID. iogrid is a product of Manassa (https://manassa.om), an Omani technology company.
 
 - Company: iogrid is a product of Manassa (Manassa Technologies LLC, Muscat, Oman).
 - Status: private beta. The marketing site and pricing are public; customer and provider accounts open with the beta.

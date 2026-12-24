@@ -1,5 +1,5 @@
 import type { BrowserContext } from "@playwright/test";
-import { encode } from "@auth/core/jwt";
+import { encode } from "next-auth/jwt";
 
 const COOKIE = "authjs.session-token";
 

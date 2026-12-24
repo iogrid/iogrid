@@ -2,7 +2,7 @@
 
 **Distributed compute + bandwidth mesh for the post-cloud era.**
 
-iogrid is a peer-to-peer network where home PC and Mac owners share their idle compute and bandwidth with paying enterprise customers. Providers earn cash, free unlimited VPN, or charity contributions in return. Customers get residential-IP proxy, Docker compute, GPU inference, and macOS-native iOS builds at a fraction of cloud prices.
+iogrid is a peer-to-peer network where home PC and Mac owners share their bandwidth with paying enterprise customers and earn $GRID in return. Customers get a residential-IP proxy today; iOS builds on real Macs are in preparation, containers and GPU jobs are planned.
 
 Mobile users (iOS / Android) are VPN consumers only — they never share resources, only consume them.
 
@@ -12,26 +12,20 @@ Mobile users (iOS / Android) are VPN consumers only — they never share resourc
 
 ### To providers — home PC and Mac owners
 
-A single one-command install turns your always-on home device into an earner. Pick how you get paid:
+A single one-command install turns your always-on home device into an earner. You are paid in $GRID; cash, a free VPN and a donation to a charity are planned.
 
-- **Cash** — ~$10–50/month per device (payouts are not open yet)
-- **Free unlimited VPN** for all your devices (iOS, Android, Mac, Windows, Linux) — mesh-swap economics
-- **Charity donation** — bandwidth-share revenue is forwarded to EFF, Tor Project, Wikipedia, etc.
-
-You see every byte flowing through your IP in real-time, categorized. You block any category, destination, or customer you don't want. You revoke consent and uninstall any time.
+You see every byte flowing through your IP in real-time, categorized. The machine passes on customer traffic as long as the program on it runs; you can stop or uninstall it any time. Blocking a single category, destination, or customer is planned.
 
 Mobile devices cannot be providers (iOS / Android platform policy prohibits background bandwidth-sharing).
 
 ### To customers — businesses that need residential IPs or affordable compute
 
-Four workload types, one API:
-
-| Workload | Use cases | Price |
+| Workload | Use cases | State |
 |----------|-----------|-------|
-| **Bandwidth proxy** | E-commerce monitoring, SEO tracking, ad verification, social intelligence | $0.30–0.60 / GB |
-| **Docker compute** | Batch processing, ML inference, internal jobs | $0.02–0.10 / CPU-hour |
-| **GPU / AI inference** | LLM serving, vision models | $0.20–2.00 / GPU-hour |
-| **iOS builds** | Xcode CI on real Mac hardware | **$0.04 / minute** (50% under GitHub Actions) |
+| **Residential proxy** | E-commerce monitoring, SEO tracking, ad verification | available, $0.40 per GB |
+| **iOS builds** | Xcode CI on real Mac hardware | in preparation, planned price $0.04 per minute |
+| **Containers** | Batch processing, internal jobs | planned |
+| **GPU jobs** | LLM serving, vision models | planned |
 
 Geo-targeting by country, session stickiness, real-time telemetry, audit logs.
 
@@ -108,9 +102,9 @@ Existing distributed-compute networks focus narrowly on GPUs for gamers or crypt
 
 iogrid bundles both into one platform with three explicit differentiators:
 
-1. **Radical transparency** — providers see every byte flowing through their IP, categorized, in real-time, in a dashboard. Block any category, destination, or customer with one click.
-2. **Multi-currency incentives** — providers choose cash, free VPN, or charity. We don't lock you into a payment model.
-3. **First-class iOS-build workload** — solving a real CI/CD pain point for the world's iOS developers, at half the going rate.
+1. **Radical transparency** — providers see every byte flowing through their IP, categorized, in real-time, in a dashboard.
+2. **Multi-currency incentives** (planned) — cash, a free VPN, or charity besides $GRID.
+3. **First-class iOS-build workload** (in preparation) — solving a real CI/CD pain point for the world's iOS developers, at half the going rate.
 
 ---
 

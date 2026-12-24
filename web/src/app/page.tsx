@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { PRODUCTS, label } from "@/content/products";
+import { ALL_PRODUCTS, PRODUCTS, label } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { Hero } from "@/components/marketing-rich/Hero";
 import { FeatureGrid } from "@/components/marketing-rich/FeatureGrid";
@@ -20,8 +20,8 @@ export default function LandingPage() {
         }
         subtitle={
           <>
-            Share your bandwidth or a few hours of Mac time. See exactly what
-            your hardware is doing in real time. Get paid in $GRID.
+            Share your bandwidth. See exactly what your hardware is doing in
+            real time. Get paid in $GRID.
           </>
         }
         primaryCta={{ href: "/providers", label: "Become a provider" }}
@@ -33,25 +33,8 @@ export default function LandingPage() {
 
       <FeatureGrid
         title="Four networks. One mesh."
-        subtitle="One program on each machine. Today it shares bandwidth and, on a suitable Mac, builds iOS apps. Docker and GPU work are planned."
-        features={[
-          {
-            title: "Bandwidth proxy",
-            body: "Residential proxy with live per-byte category labels.",
-          },
-          {
-            title: "Docker compute (planned)",
-            body: "Run OCI containers on home Linux + Mac providers. gVisor-isolated.",
-          },
-          {
-            title: "GPU inference (planned)",
-            body: "Consumer GPUs (4090, 5090, Apple Silicon MLX) for batch inference + fine-tuning.",
-          },
-          {
-            title: label(PRODUCTS.iosBuild),
-            body: PRODUCTS.iosBuild.summary,
-          },
-        ]}
+        subtitle="One program on each machine. Today it shares bandwidth. iOS builds are in preparation, containers and GPU jobs are planned."
+        features={ALL_PRODUCTS.map((p) => ({ title: label(p), body: p.summary }))}
         columns={4}
       />
 

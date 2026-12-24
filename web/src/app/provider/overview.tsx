@@ -186,7 +186,7 @@ export function ProvideOverview() {
         <StatsCard
           label="Bandwidth used"
           value={formatBytes(usage?.bandwidthUsedBytesThisMonth ?? "0")}
-          hint="Against current cap"
+          hint="This month"
         />
         <StatsCard
           label="CPU / Memory"
@@ -231,7 +231,7 @@ export function ProvideOverview() {
 
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <QuickLink href="/provider/audit" label="Transparency feed" description="Live events" />
-        <QuickLink href="/provider/schedule" label="Edit schedule" description="Caps + calendar + opt-ins" />
+        <QuickLink href="/provider/schedule" label="Edit schedule" description="Saved, not applied to the machines yet" />
         <QuickLink href="/provider/earnings" label="Earnings + payouts" description="Daily / weekly / monthly" />
       </section>
     </div>

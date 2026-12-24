@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import robots from "@/app/robots";
 import { PRODUCTS, type Product } from "@/content/products";
-import { UNTIL_PROVIDER_PAIRING } from "./until-provider-pairing";
 
 /**
  * Nobody may be sold work that cannot be ordered. What can be ordered stands in
@@ -19,6 +18,11 @@ import { UNTIL_PROVIDER_PAIRING } from "./until-provider-pairing";
  *    above it or as a badge in the same card.
  *
  * And the proxy has one price everywhere.
+ *
+ * Nor may a provider be promised what does not exist yet: a cap on the traffic,
+ * a pay-out in anything but $GRID, or blocking a customer, a category or a
+ * destination. Whoever names one of these says in the same place that it is
+ * planned.
  */
 
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
@@ -73,6 +77,11 @@ const sentences = (text: string) => text.split(/(?<=[.!?])\s+/);
 /** "We sell A, with B planned" says nothing about the state of A. */
 const clauses = (sentence: string) =>
   sentence.split(/;\s+|,\s+(?=(?:with|while|but|and)\b)/);
+
+/** What a provider cannot have or do yet. */
+const NOT_YET_FOR_PROVIDERS =
+  /\bcharity\b|\bStripe Connect\b|\b(?:default|daily|current) cap\b|^(?!Customers can).*\b(?:block|refuse|revoke)\b[^.]*\b(?:categor(?:y|ies)|customers?(?!-)|destinations?)\b/i;
+const NOT_YET = /\b(?:cannot|not)\b.*\byet\b/i;
 
 // ------------------------------------------------------- a page as its reader
 
@@ -201,6 +210,18 @@ function findings(body: Element, route = ""): Finding[] {
   return out;
 }
 
+/** Promises to providers without their state, in the sentence or at the start of a text beside it. */
+function emptyPromises(body: Element): Finding[] {
+  return blocks(body).flatMap(({ el, text }) =>
+    sentences(text)
+      .filter((s) => NOT_YET_FOR_PROVIDERS.test(s) && !STATE.test(s) && !NOT_YET.test(s))
+      .filter(
+        () => !blocks(cardOf(el)).some((b) => /^(?:planned|not available yet)\b/i.test(b.text)),
+      )
+      .map((s) => ({ text: s, why: "promises a provider what does not exist yet" })),
+  );
+}
+
 function isPlannedPrice(sentence: string, about: Key[]): boolean {
   const [p, ...others] = about.map(product);
   return (
@@ -307,15 +328,10 @@ async function render(file: string, route: string): Promise<Element[]> {
   return [parse(html), ...strings(mod.metadata ?? (await mod.generateMetadata?.(props)))];
 }
 
-/** All findings are new, and what is left to the other branch is still there. */
 function expectHonest(where: string, bodies: Element[]) {
-  const all = bodies.flatMap((b) => findings(b, where));
-  const known = UNTIL_PROVIDER_PAIRING[where] ?? [];
-  expect(all.filter((f) => !known.includes(f.text)), where).toEqual([]);
-  expect(
-    known.filter((text) => !all.some((f) => f.text === text)),
-    "gone from the page: take them out of until-provider-pairing.ts",
-  ).toEqual([]);
+  // The privacy policy names all that we may store, also for what is planned.
+  const promises = where === "/privacy" ? [] : bodies.flatMap(emptyPromises);
+  expect([...bodies.flatMap((b) => findings(b, where)), ...promises], where).toEqual([]);
 }
 
 // ----------------------------------------------------------------- the tests
@@ -345,13 +361,14 @@ describe("work that cannot be ordered is not sold", () => {
     expectHonest(`/${name}`, markdown(fs.readFileSync(file, "utf8")));
   });
 
-  it("finds the pages, and leaves nothing to a page that does not exist", () => {
-    const routes = PUBLIC.map((p) => p.route);
-    expect(routes).toEqual(
+  it("nor promised to a provider in the README", () => {
+    const readme = fs.readFileSync(path.resolve(SRC, "../../README.md"), "utf8");
+    expect(markdown(readme).flatMap(emptyPromises)).toEqual([]);
+  });
+
+  it("finds the pages", () => {
+    expect(PUBLIC.map((p) => p.route)).toEqual(
       expect.arrayContaining(["/", ...KEYS.map((k) => product(k).page)]),
-    );
-    expect([...routes, "layout", "/llms.txt"]).toEqual(
-      expect.arrayContaining(Object.keys(UNTIL_PROVIDER_PAIRING)),
     );
   });
 });
@@ -402,5 +419,23 @@ describe("the rules themselves", () => {
     "<p>No more than 10 requests/second.</p>",
   ])("leave %s alone", (html) => {
     expect(found(html)).toEqual([]);
+  });
+
+  it.each([
+    "<p>Default cap: 50 GB / month / device.</p>",
+    "<p>Choose: USD via Stripe Connect or $GRID.</p>",
+    "<p>You can block any destination / category / customer at any time.</p>",
+    "<p>Providers can revoke consent for any category at any time.</p>",
+    "<dl><dt>Containers</dt><dd>They are planned. You block any customer.</dd></dl>",
+  ])("find the promise in %s", (html) => {
+    expect(emptyPromises(parse(html))).not.toEqual([]);
+  });
+
+  it.each([
+    "<p>Cash and a donation to a charity are planned.</p>",
+    "<p>You cannot block a category or a customer yet.</p>",
+    "<div><h3>Charity</h3><p>Not available yet: a donation of your earnings.</p></div>",
+  ])("leave the honest %s alone", (html) => {
+    expect(emptyPromises(parse(html))).toEqual([]);
   });
 });

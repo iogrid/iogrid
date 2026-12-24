@@ -38,7 +38,7 @@ const OPTIONS: PersonaOption[] = [
     badge: "Provider",
     title: "Share my hardware and earn.",
     blurb:
-      "Add a Mac, Linux or Windows machine with one command. It shares bandwidth while nobody uses it and earns $GRID. Per-byte audit, stop anytime.",
+      "Add a Mac, Linux or Windows machine with one command. It shares bandwidth and earns $GRID. Per-byte audit, stop anytime.",
     cta: "Add a machine",
   },
   {
@@ -47,7 +47,7 @@ const OPTIONS: PersonaOption[] = [
     badge: "Customer",
     title: "Build with iogrid services.",
     blurb:
-      "Bandwidth proxy and iOS builds on real Macs. SDKs in TS / Python / Go / Java. Pay by usage.",
+      "Residential proxy. SDKs in TS / Python / Go / Java. Pay by usage.",
     cta: "Start building",
   },
   {

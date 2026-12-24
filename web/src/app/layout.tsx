@@ -28,7 +28,7 @@ export const metadata: Metadata = {
     template: "%s — iogrid",
   },
   description:
-    "iogrid turns idle home PCs and Macs into a shared, schedulable fleet: residential proxy and iOS build CI for customers, $GRID for providers, and a VPN. A product of Manassa.",
+    "iogrid turns idle home PCs and Macs into a shared, schedulable fleet: a residential proxy for customers, $GRID for providers, and a VPN. A product of Manassa.",
   applicationName: "iogrid",
   publisher: "Manassa Technologies",
   icons: {

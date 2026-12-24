@@ -54,7 +54,7 @@ const HARDWARE = [
   },
   {
     title: "Apple Silicon Mac",
-    body: "Sharing 30 GB + 4 idle Xcode hours per day: roughly $154 / month combined (bandwidth + iOS-build CI), in $GRID. 15× the economics of a bandwidth-only network.",
+    body: "Sharing 30 GB / month of bandwidth: roughly $9 / month in $GRID. iOS builds are in preparation.",
   },
   {
     title: "Homelab / always-on box",
@@ -88,7 +88,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "What about my electricity bill?",
-    a: "Bandwidth-only providers see no measurable change. iOS builds draw real power on a Mac while they run.",
+    a: "Sharing bandwidth makes no measurable change.",
   },
   {
     q: "Can a customer see who I am?",
@@ -134,10 +134,9 @@ export default function ProvidersPage() {
             What it is
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
-            iogrid pays you for bandwidth or Xcode hours on hardware you
-            already own. The program is a single binary, audited per byte. You
-            see exactly what your IP is doing, and you can stop the program at
-            any time.
+            iogrid pays you for the bandwidth of hardware you already own. The
+            program is a single binary, audited per byte. You see exactly what
+            your IP is doing, and you can stop the program at any time.
           </p>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground">
             Power asymmetry favours the supplier. Providers can leave at any
