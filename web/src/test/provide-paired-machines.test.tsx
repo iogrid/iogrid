@@ -13,8 +13,8 @@ import type { ProviderRef } from "@/lib/types";
 const NOW_MS = 1_779_222_754_000; // 2026-05-20T... (after the seconds in the fixture)
 
 const mac: ProviderRef = {
-  id: { value: "11111111-79c1-4390-8cc6-87c5ce5a94d8" },
-  ownerUserId: { value: "22222222-aebb-453e-bfc5-f9c31514e9da" },
+  id: { value: "11111111-0000-4000-8000-0000000094d8" },
+  ownerUserId: { value: "22222222-0000-4000-8000-000000000002" },
   displayName: "Studio Mac",
   status: "PROVIDER_STATUS_ACTIVE",
   hostInfo: {

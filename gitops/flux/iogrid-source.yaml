@@ -1,7 +1,7 @@
 # iogrid Flux v2 GitRepository source.
 #
-# Phase 0 unblock — applied by the founder on the mothership cluster
-# (45.151.123.50:6443) to wire the iogrid repo into the cluster's Flux
+# Phase 0 unblock — applied once by an operator of the cluster
+# to wire the iogrid repo into the cluster's Flux
 # reconciliation loop. Pairs with iogrid-kustomization.yaml in this
 # directory.
 #

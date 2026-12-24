@@ -37,13 +37,11 @@ func (a *API) ListAbuseQueue(w http.ResponseWriter, r *http.Request) {
 // is RequireRole("ADMIN") at the router plus the mustAdmin re-check
 // here (defence-in-depth, fail-closed).
 //
-// Why this exists (#758): the founder is the platform operator and his
-// own account owns a DIFFERENT provider than the one that ran the real
-// iOS builds — so /provide/earnings legitimately shows $0 for him, and
-// there was previously NO UI path to see another provider's settled
-// $GRID. The admin /providers list calls this per row to surface the
-// real on-chain earnings (e.g. Hatice's provider 808ce330 = 11.05 $GRID
-// across 14 settled builds).
+// Why this exists (#758): an operator's own account owns a DIFFERENT
+// provider than the one that ran an iOS build — so /provide/earnings
+// legitimately shows $0 there, and there was previously NO UI path to see
+// another provider's settled $GRID. The admin /providers list calls this
+// per row to surface the real on-chain earnings.
 //
 //	GET /api/v1/admin/providers/{id}/earnings
 //	-> 200 { summary: { totalEarned, settledGrid, settledBuilds, ... } }

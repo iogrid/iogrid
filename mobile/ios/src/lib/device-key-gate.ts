@@ -4,12 +4,11 @@
  * `TunnelControlModule.tunnelManagerDecision` in
  * `modules/TunnelControl/ios/TunnelControl.swift`.
  *
- * ── THE BUG (diagnosed by agent a5a5bcce, proven on-wire 2026-06-14) ──
+ * ── THE BUG (seen on the wire 2026-06-14) ──
  *
- * The founder's iOS Network Extension kept retrying an OLD client WG key
- * (`l2bXKoVtjk8dg5tCImHH1qz3LasZr1pkm47I30tuLgE=`, left over from expired
- * Jun-12 sessions) even though the app's NEWEST registered sessions used a
- * DIFFERENT key (`+MOn…`, Jun-13). The app registered a newer key but the NE
+ * A phone's iOS Network Extension kept retrying an OLD client WG key (left
+ * over from expired sessions) even though the app's NEWEST registered
+ * sessions used a DIFFERENT key. The app registered a newer key but the NE
  * never adopted it, so the daemon had no peer for the key the NE actually
  * signed with and dropped every handshake ("did not decapsulate against any
  * known peer").
@@ -36,7 +35,7 @@
  *   2. RECREATE ON CLIENT-KEY DRIFT. The reuse-vs-recreate gate REUSES the
  *      installed manager ONLY when the key baked into it still equals the
  *      current device key (and the server key + endpoint also match). ANY
- *      drift — a stale baked client key (the `l2bX…` case), a stale server
+ *      drift — a stale baked client key (the #789 case), a stale server
  *      key, an endpoint change, or a leftover legacy manager — forces a full
  *      teardown + fresh manager so iOS installs the CURRENT key into the NE.
  *      A stale baked client key can therefore never survive a Connect.

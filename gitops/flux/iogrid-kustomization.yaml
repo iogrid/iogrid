@@ -1,8 +1,8 @@
 # iogrid Flux v2 Kustomization.
 #
 # Phase 0 unblock — wires the iogrid GitRepository (source.yaml) to the
-# in-repo Kustomize base under `infra/k8s/base`. Applied by the founder
-# on the mothership cluster (45.151.123.50:6443).
+# in-repo Kustomize base under `infra/k8s/base`. Applied once by an
+# operator of the cluster.
 #
 # Issue: https://github.com/iogrid/iogrid/issues/201 (Layer 2)
 #
@@ -15,7 +15,7 @@
 #   - targetNamespace=iogrid: forces all namespaced resources into the
 #     iogrid namespace regardless of what their manifest says.
 #   - postBuild.substituteFrom: pulls cluster-side variables out of a
-#     ConfigMap `iogrid-flux-vars` (founder creates this once with
+#     ConfigMap `iogrid-flux-vars` (an operator creates it once with
 #     non-secret env values — e.g. PUBLIC_API_BASE, MOTHERSHIP_REGION).
 #     Anything in `${VAR}` form inside the manifests gets substituted.
 #

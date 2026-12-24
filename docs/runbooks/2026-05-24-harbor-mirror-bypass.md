@@ -23,7 +23,7 @@ repositories' workflows can pull a given container package. Some
 iogrid container packages (identity-svc, workloads-svc seen in
 practice; others occasionally) have an ACL that excludes the
 iogrid/iogrid repo workflow_token. Result: pulling from the cluster
-returns 403 even though my user PAT is admin on the org (gh API
+returns 403 even for an admin of the org (gh API
 endpoint to flip this is web-UI-only — same class as #426).
 
 The Harbor mirror sits inside the cluster (`openova-harbor`

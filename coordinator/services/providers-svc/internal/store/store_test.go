@@ -61,7 +61,7 @@ func TestMemStore_UpdateLastSeen(t *testing.T) {
 
 	p := &Provider{
 		OwnerUserID: "owner-1",
-		DisplayName: "hatice mbp",
+		DisplayName: "studio mbp",
 		HostInfo:    HostInfo{Platform: PlatformMacOS},
 	}
 	if err := s.CreateProvider(ctx, p); err != nil {

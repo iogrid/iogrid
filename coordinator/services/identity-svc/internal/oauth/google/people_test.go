@@ -23,9 +23,9 @@ func TestFetchVerifiedSecondaries_ParsesAndFilters(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
 			"emailAddresses": [
-				{"value": "alice@gmail.com",   "metadata": {"verified": true,  "primary": true}},
-				{"value": "alice@company.com", "metadata": {"verified": true,  "primary": false}},
-				{"value": "old@invalid.com",   "metadata": {"verified": false, "primary": false}}
+				{"value": "alice@example.com",  "metadata": {"verified": true,  "primary": true}},
+				{"value": "alice@work.example", "metadata": {"verified": true,  "primary": false}},
+				{"value": "old@old.example",    "metadata": {"verified": false, "primary": false}}
 			]
 		}`))
 	}))
@@ -43,7 +43,7 @@ func TestFetchVerifiedSecondaries_ParsesAndFilters(t *testing.T) {
 	if len(emails) != 2 {
 		t.Fatalf("expected 2 verified, got %d: %v", len(emails), emails)
 	}
-	if emails[0] != "alice@gmail.com" || emails[1] != "alice@company.com" {
+	if emails[0] != "alice@example.com" || emails[1] != "alice@work.example" {
 		t.Errorf("order/value mismatch: %v", emails)
 	}
 }

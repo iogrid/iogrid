@@ -45,8 +45,8 @@ vi.mock("@/lib/api", () => ({
   browserApi: () => ({ get: apiGet, del: apiDel }),
 }));
 
-const ID_VALUE = "720a2323-8f8f-43a9-a90d-ed5202800dd7";
-const USER_ID = "18c9fd5d-0000-0000-0000-000000000000";
+const ID_VALUE = "bbbbbbbb-0000-4000-8000-00000000000b";
+const USER_ID = "aaaaaaaa-0000-4000-8000-00000000000a";
 
 describe("IdentifiersPanel", () => {
   beforeEach(() => {
@@ -57,13 +57,13 @@ describe("IdentifiersPanel", () => {
   it("renders a verified magic-link row from the canonical proto3-JSON shape (#801)", async () => {
     // This is exactly what gateway-bff GetMe now emits via protojson.
     apiGet.mockResolvedValueOnce({
-      user: { id: { value: USER_ID }, primaryEmail: "emrah.baysal@openova.io" },
+      user: { id: { value: USER_ID }, primaryEmail: "jane.doe@example.org" },
       identifiers: [
         {
           id: { value: ID_VALUE },
           userId: { value: USER_ID },
           kind: "IDENTIFIER_KIND_MAGIC_LINK",
-          verifiedEmail: "emrah.baysal@openova.io",
+          verifiedEmail: "jane.doe@example.org",
           subject: "",
           createdAt: "2026-06-14T05:14:45Z",
           lastUsedAt: "2026-06-14T05:14:45Z",
@@ -75,7 +75,7 @@ describe("IdentifiersPanel", () => {
 
     // The whole point of #801: the email row renders — NOT the empty state.
     await waitFor(() =>
-      expect(screen.getByText("emrah.baysal@openova.io")).toBeInTheDocument(),
+      expect(screen.getByText("jane.doe@example.org")).toBeInTheDocument(),
     );
     expect(screen.getByText("Verified")).toBeInTheDocument();
     expect(screen.getByText(/Magic-link email/)).toBeInTheDocument();

@@ -6,10 +6,9 @@
 # Source of truth is infra/dynadot/iogrid-org-records.json — edit it,
 # run this script, verify with `dig @1.1.1.1 iogrid.org A`.
 #
-# Allowlisting: Dynadot's API allowlists by client IP. The mothership
-# Contabo IP (45.151.123.50) is allowlisted; the bastion is not. So we
-# kubectl-run a one-shot pod on the mothership which inherits the
-# node's outbound IP.
+# Allowlisting: Dynadot's API allowlists by client IP. The cluster's
+# outbound IP is allowlisted, a workstation is not. So we kubectl-run a
+# one-shot pod on the cluster, which inherits the node's outbound IP.
 #
 # Reads creds from secret/dynadot-api-credentials in openova-system.
 #
@@ -63,11 +62,11 @@ fi
 #   domain=<apex>
 #   ttl=<zone-wide TTL>          # applied to all records in this call
 #   main_record_type0=a          # apex's primary A record
-#   main_record0=45.151.123.50
+#   main_record0=203.0.113.10
 #   main_recordx0=0              # priority slot, 0 for non-MX
 #   subdomain0=www               # subdomain entry 0
 #   sub_record_type0=a
-#   sub_record0=45.151.123.50
+#   sub_record0=203.0.113.10
 #   sub_recordx0=0
 #   subdomain1=api
 #   ...
@@ -109,7 +108,7 @@ if [[ "$MODE" != "--apply" ]]; then
 fi
 
 POD_NAME="dynadot-apply-iogrid-$(date +%s)"
-echo "=== Applying $DOMAIN DNS via mothership pod $POD_NAME ==="
+echo "=== Applying $DOMAIN DNS via cluster pod $POD_NAME ==="
 
 KEY="$(kubectl get secret -n openova-system dynadot-api-credentials -o jsonpath='{.data.api-key}' | base64 -d)"
 

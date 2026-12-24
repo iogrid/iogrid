@@ -423,7 +423,7 @@ func (a *API) GetProviderEarnings(w http.ResponseWriter, r *http.Request) {
 //
 // Replaces the pre-#325 "first ACTIVE" pick, which was indeterminate
 // for owners with ≥2 paired daemons because ListProviders ordered by
-// id ASC — Hatice's manual-test daemon happened to win against her real
+// id ASC — an owner's manual-test daemon happened to win against their real
 // Mac, so /provide/schedule rendered the wrong caps. Issue #325 (family
 // of #305).
 func (a *API) resolveOwnedProviderID(w http.ResponseWriter, r *http.Request, callerUserID string) (string, []*providersv1.Provider, bool) {

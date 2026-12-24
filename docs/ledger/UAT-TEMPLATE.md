@@ -1,6 +1,6 @@
 # UAT — `<PRODUCT>` — `<YYYY-MM-DD>`
 
-> **Standard User-Acceptance-Test template.** Copy this file to `docs/ledger/UAT-<date>.md` (or a per-release name), fill the metadata block, and walk every step. One file = one walk = one verdict. Worked, fully-linked examples: [`UAT-SAMPLE-web-provider-customer.md`](UAT-SAMPLE-web-provider-customer.md) (web) and [`UAT-SAMPLE-mobile-vpn.md`](UAT-SAMPLE-mobile-vpn.md) (native iOS app).
+> **Standard User-Acceptance-Test template.** Copy it into a comment of the issue, fill the metadata block, and walk every step. One copy = one walk = one verdict. The issue is public: no names of persons, no private mail addresses, and no account, address or machine name on a screenshot.
 >
 > **Golden rule — this document is 100% the end-user's experience.** Every step is something a person does with their **thumb or mouse** on the shipped **mobile app or web UI**. If a step needs a terminal, `kubectl`, an API/RPC call, a log grep, a DB query, an env var, or reading source code — **it does not belong in this file.** Unit, integration, contract, and CI checks are the dev team's job and live elsewhere (see *Out of scope*). A non-technical beta tester must be able to follow every row verbatim and reach the same verdict.
 
@@ -14,7 +14,7 @@
 | **Build under test** | `<git SHA, image tag, or store build number — what a user actually runs>` |
 | **Environment** | `<the live URL or store/TestFlight link the tester opens>` |
 | **Surface(s)** | `<iOS app · Android app · responsive web · desktop web>` |
-| **Tester** | `<agent @-handle or human name — who actually walked it>` |
+| **Tester** | `<GitHub handle of who actually walked it>` |
 | **Walk date** | `<YYYY-MM-DD>` |
 | **Overall verdict** | ⬜ NOT STARTED · 🟡 IN PROGRESS · 🟢 PASS · 🔴 FAIL · ⚠️ CONDITIONAL *(fill the roll-up below first)* |
 
@@ -33,7 +33,7 @@
 | ☐ | **NOT WALKED** | Untouched. The starting state of every cell. |
 
 **Rules for the agent (or human) executing this walk:**
-1. **No ✅ without evidence.** A pass cell with an empty Evidence cell is invalid — treat it as ☐. Put a **clickable link** in the Evidence column, never a bare path — format `[📷 <step-id>](evidence/<step-id>.png)`, with the screenshot committed under `evidence/` (web) or `evidence-mobile/` (app) next to this file. Every PNG you reference must resolve.
+1. **No ✅ without evidence.** A pass cell with an empty Evidence cell is invalid — treat it as ☐. Put a **clickable link** in the Evidence column, never a bare path — format `[📷 <step-id>](<link>)`, with the screenshot attached to the same issue, never committed to the repository. Every picture you reference must open.
 2. **Walk top-to-bottom, in order.** Journeys assume the prior step happened. If a step blocks, mark downstream steps ⛔, don't skip-and-pass.
 3. **Never edit product code to make your own walk pass.** The executor is read-only on the product. Fix-authoring is a separate role on a separate issue.
 4. **Report what you saw, not what should happen.** If the screen differs from *Expected result* even slightly, it's ❌ or ⚠️ — describe the actual screen in notes.
@@ -61,7 +61,7 @@ A walk is written for the surface in the journey's **Surface** field. Both surfa
   - **Offline / Airplane mode** behavior and the reconnect/sync banner.
   - **Backgrounding & deep-links** — send the app to background, reopen, follow a universal/app link.
   - **Device matrix** — note the exact device + OS in Metadata (e.g. *iPhone 15 / iOS 18.2*); a pass on one does not imply the other.
-- Evidence is still mandatory: a device **screenshot** per ✅ step, committed under `evidence-mobile/`.
+- Evidence is still mandatory: a device **screenshot** per ✅ step, attached to the issue.
 
 > **Same product, two surfaces?** Give each surface its own `TC-NN` journeys (e.g. `TC-01` web sign-in, `TC-10` iOS-app sign-in) and tag the Surface field — don't try to make one row mean two things.
 
@@ -80,7 +80,7 @@ A walk is written for the surface in the journey's **Surface** field. Both surfa
 
 | # | Screen you're on | What you do | What you must see | Result | Evidence |
 |---|---|---|---|---|---|
-| 1 | `<URL or screen name the user lands on>` | `<the single tap/type/swipe — name the real button/field label>` | `<the exact on-screen outcome — a screen, a toast, a value>` | ☐ | `[📷 tc01-1](evidence/tc01-1.png)` |
+| 1 | `<URL or screen name the user lands on>` | `<the single tap/type/swipe — name the real button/field label>` | `<the exact on-screen outcome — a screen, a toast, a value>` | ☐ | `[📷 tc01-1](<link to the attached screenshot>)` |
 | 2 | `<...>` | `<...>` | `<...>` | ☐ | |
 | 3 | `<...>` | `<...>` | `<...>` | ☐ | |
 
@@ -97,7 +97,7 @@ A walk is written for the surface in the journey's **Surface** field. Both surfa
 
 | # | Screen you're on | What you do | What you must see | Result | Evidence |
 |---|---|---|---|---|---|
-| 1 | Home screen (springboard) | Tap the **`<App>`** icon | Splash → app opens on the **Welcome** screen | ☐ | `[📷 tc10-1](evidence-mobile/tc10-1.png)` |
+| 1 | Home screen (springboard) | Tap the **`<App>`** icon | Splash → app opens on the **Welcome** screen | ☐ | `[📷 tc10-1](<link to the attached screenshot>)` |
 | 2 | Welcome | Tap **Continue** (`testID: onboarding-welcome-continue`) | Next onboarding screen | ☐ | |
 | 3 | Sign in | Tap **Sign in with Apple** (`testID: sign-in-with-apple-button`) | The Apple system sheet (Face ID) appears | ☐ | |
 | 4 | Apple sheet | Complete the Face ID scan | Lands on the **Home** screen, signed in | ☐ | |
@@ -140,4 +140,4 @@ If a capability has *no* user-facing surface, it has *no* UAT row — it is veri
 
 ---
 
-_Template v1 — `docs/ledger/UAT-TEMPLATE.md`. Mirrors the OpenOva standard. Every row is one thumb/mouse action a real user could repeat. Copy → fill metadata → walk → record verdict on the issue._
+_Template v1 — `docs/ledger/UAT-TEMPLATE.md`. Every row is one thumb/mouse action a real user could repeat. Copy → fill metadata → walk → record verdict on the issue._

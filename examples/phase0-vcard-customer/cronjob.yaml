@@ -1,15 +1,14 @@
-# Phase 0 reference deployment — vCard LinkedIn enrichment as a CronJob.
+# Reference deployment of the example customer as a CronJob.
 #
-# Fires every 6 hours, reads a list of LinkedIn vanities from a ConfigMap,
-# enriches each via iogrid bandwidth proxy, and POSTs the results to a
-# webhook (typically vcard-api's /v1/enrich/import endpoint).
+# Fires every 6 hours and reads one public profile page per Pod through the
+# iogrid bandwidth proxy.
 #
 # Apply:
 #   kubectl create namespace vcard-enrich
 #   kubectl create secret generic iogrid-creds \
 #     -n vcard-enrich \
 #     --from-literal=api-key=ig_live_xxxx \
-#     --from-literal=workspace=vcard-prod
+#     --from-literal=workspace=my-workspace
 #   kubectl apply -k examples/phase0-vcard-customer
 #
 # The CronJob runs as a single-shot Pod per vanity — fan-out is done by
@@ -44,7 +43,7 @@ spec:
         spec:
           restartPolicy: OnFailure
           # No special service account — the demo only egresses to
-          # the iogrid proxy + posts back to the customer webhook.
+          # the iogrid proxy.
           containers:
             - name: enrich
               image: ghcr.io/iogrid/example-vcard-enrich:latest

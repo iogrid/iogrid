@@ -193,12 +193,12 @@ func TestGetProviderEarningsSummary_OwnedProvider(t *testing.T) {
 // surface (#758): an ADMIN caller can read ANY provider's earnings by
 // path UUID — NOT gated on ownership — and the on-chain settled $GRID +
 // settled-build count survive the proto3-JSON round-trip. This is the
-// regression guard for "the founder can't SEE Hatice's grids": the
-// provider whose builds settled (808ce330) is owned by a DIFFERENT
+// regression guard for "an operator can't SEE a provider's grids": the
+// provider whose builds settled is owned by a DIFFERENT
 // account than the operator, so the owner-scoped /provide path returns
 // the operator's own zero — this admin path returns the real number.
 func TestGetAdminProviderEarnings_AnyProvider(t *testing.T) {
-	const pid = "808ce330-79c1-4390-8cc6-87c5ce5a94d8"
+	const pid = "aaaaaaaa-0000-4000-8000-00000000000a"
 	called := false
 	set := &clients.Set{
 		// Deliberately NO ProvidersRegistration: the admin handler must
@@ -265,7 +265,7 @@ func TestGetAdminProviderEarnings_RequiresAdmin(t *testing.T) {
 		},
 	}
 	api := newAPI(t, set)
-	const pid = "808ce330-79c1-4390-8cc6-87c5ce5a94d8"
+	const pid = "aaaaaaaa-0000-4000-8000-00000000000a"
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/providers/"+pid+"/earnings", nil)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", pid)

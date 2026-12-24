@@ -29,7 +29,7 @@ import { test, expect } from "@playwright/test";
  * (web/src/test/bff-proxy.test.ts) where we can mock `auth()`
  * directly. Asserting the cross-origin contract end-to-end requires
  * a real signed session AND a trusted host AND a live gateway-bff,
- * which lives in the post-deploy smoke set (PHASE0-UNBLOCK step 4d).
+ * which lives in the post-deploy smoke set.
  */
 
 // Admin BFF routes (/api/v1/admin/*) moved to the independent admin/

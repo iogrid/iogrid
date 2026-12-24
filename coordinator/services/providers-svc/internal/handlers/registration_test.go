@@ -339,7 +339,7 @@ func TestSetPrimaryProvider_AtomicSwap(t *testing.T) {
 }
 
 // TestSetPrimaryProvider_PermissionDeniedForNonOwner is the regression
-// receipt for the "Hatice cannot promote someone else's daemon" surface.
+// receipt for "nobody can promote someone else's daemon".
 // providers-svc validates ownership in the WHERE clause; a mismatch
 // translates to PermissionDenied so non-owners cannot probe by id.
 func TestSetPrimaryProvider_PermissionDeniedForNonOwner(t *testing.T) {

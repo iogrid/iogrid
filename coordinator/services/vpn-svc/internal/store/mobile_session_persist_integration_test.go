@@ -36,7 +36,7 @@ func TestPostgres_CreateSession_PersistsCustomerWgKey(t *testing.T) {
 	providerID := uuid.New()
 	seedProviderRow(t, ctx, p, providerID)
 
-	const deviceKey = "l2bXKoVtjk8dg5tCImHH1qz3LasZr1pkm47I30tuLgE="
+	const deviceKey = "ZGV2aWNlLWtleS1tYWRlLXVwLWZvci10aGlzLXRlc3Q="
 	expires := time.Now().Add(24 * time.Hour).UTC()
 	sess := &Session{
 		ID:                  uuid.New(),

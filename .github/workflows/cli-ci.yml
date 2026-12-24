@@ -67,6 +67,11 @@ jobs:
             -ldflags="-s -w -X 'main.version=${GITHUB_REF_NAME}' -X 'main.commit=${GITHUB_SHA}'" \
             -o ../../iogrid-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }} .
 
+      - name: Test the VPN client
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        working-directory: sdks/go/vpn
+        run: go test -race ./...
+
       - name: Test iogrid CLI
         if: matrix.os == 'linux' && matrix.arch == 'amd64'
         working-directory: cmd/iogrid

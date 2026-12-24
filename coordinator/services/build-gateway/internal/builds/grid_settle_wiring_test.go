@@ -148,7 +148,7 @@ func TestService_TerminalStatus_ThreadsProviderWallet(t *testing.T) {
 	rec := &recordingSettler{}
 	const custWallet = "7gWxQ3iogridCustomerWalletXXXXXXXXXXXXXXXXXX"
 	const provWallet = "2ctXibVyProviderPayoutWalletXXXXXXXXXXXXXXXX"
-	const providerID = "prov-c0138910"
+	const providerID = "prov-a"
 
 	svc := builds.NewService(builds.Options{
 		Store:           store.NewInMemory(clock.Now),

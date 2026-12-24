@@ -103,7 +103,7 @@ https://appstoreconnect.apple.com → My Apps → iogrid → TestFlight
 → Pick the most-recent PROCESSED build (version 1.0.0, build = run number)
 → Apple prompts for "What to Test" + "Test Information" → fill in:
   What to Test: "VPN client backed by residential peers. Connect → toggle Personal VPN on → traffic egresses through a paired iogrid daemon."
-  Email:        emrahbaysal@gmail.com
+  Email:        <contact address>
   Privacy URL:  https://iogrid.org/legal/mobile-privacy
   License URL:  https://iogrid.org/legal/mobile-eula
 → Submit for Beta Review (if not auto-submitted by CI already)

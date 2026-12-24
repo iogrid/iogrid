@@ -6,8 +6,8 @@
 #
 #   1. Top-level docs/*.md count is ≤ 10 (target after the consolidation;
 #      we started at 19).
-#   2. No date-stamped files in flat docs/ (those belong in archive/ or
-#      sessions/).
+#   2. No date-stamped files in flat docs/ (a dated playbook belongs in
+#      runbooks/, a diary into no folder: Git's history keeps it).
 #   3. Every keeper that the consolidation plan promised exists on disk.
 #   4. No flat docs/<deleted-orphan>.md re-introduced (TOKENOMICS, MARKET,
 #      etc. — the 6 strategy orphans that PR #β folded).
@@ -36,11 +36,11 @@ if [ "$count" -gt 10 ]; then
     fail "Top-level docs/*.md count is $count (limit: 10)."
 fi
 
-# (2) No date-stamped files in flat docs/. Sessions + archive carry the
+# (2) No date-stamped files in flat docs/. Playbooks in runbooks/ carry the
 # YYYY-MM-DD prefix; the flat directory is for canonical keepers only.
 dated=$(find docs -maxdepth 1 -type f -name '*.md' | grep -E '20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]' || true)
 if [ -n "$dated" ]; then
-    fail "Date-stamped file(s) in flat docs/ (move to archive/ or sessions/):
+    fail "Date-stamped file(s) in flat docs/ (a playbook goes to docs/runbooks/, a diary goes away):
 $dated"
 fi
 
@@ -87,7 +87,7 @@ orphans=(
 )
 for o in "${orphans[@]}"; do
     if [ -e "$o" ]; then
-        fail "Folded orphan re-introduced: $o (delete it; fold target lives in BUSINESS-STRATEGY / ARCHITECTURE / RUNBOOKS / SECURITY / archive)."
+        fail "Folded orphan re-introduced: $o (delete it; fold target lives in BUSINESS-STRATEGY / ARCHITECTURE / RUNBOOKS / SECURITY / ledger)."
     fi
 done
 

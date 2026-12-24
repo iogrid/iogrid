@@ -265,10 +265,10 @@ All four rotate via the OpenBao "auto-rotate" hook, which writes a new token the
 
 Operationally, only two human accounts can decrypt secrets from OpenBao for break-glass:
 
-- The founder's `emrah.baysal@openova.io` MFA-bound account.
+- The founder's MFA-bound account.
 - A break-glass account whose credentials live in a sealed envelope (physical safe), never used in normal ops.
 
-All other operators (including hatice.yildiz@openova.io and any future ops staff) receive secrets via projected ESO mounts on a per-pod basis — they can never `vault kv get` the raw secret.
+All other operators receive secrets via projected ESO mounts on a per-pod basis — they can never `vault kv get` the raw secret.
 
 ### 4.5 Bootstrap (sealed-secrets) — Phase 0 only
 
@@ -288,7 +288,7 @@ The full user-facing identity model (User → Identifier, magic-link, Google OAu
 ### 5.1 Authn-vs-authz split
 
 - **identity-svc** owns authentication (issuing JWTs).
-- **Every other service** owns its own authorisation (RBAC, ownership checks, rate limits). identity-svc never returns "can hatice edit provider 808ce330?" — providers-svc decides that.
+- **Every other service** owns its own authorisation (RBAC, ownership checks, rate limits). identity-svc never returns "can this user edit that provider?" — providers-svc decides that.
 - gateway-bff is the only service that translates user identity into the SVID-bridge headers (`X-Iogrid-User-Id`, `X-Iogrid-Session-Id`, `X-Iogrid-User-Roles`, `X-Iogrid-User-Email`) forwarded to upstream services. Those headers are trusted ONLY because they cross an SVID-authenticated hop — the upstream service trusts gateway-bff's SVID, not the headers themselves.
 
 ### 5.2 Session management

@@ -115,7 +115,7 @@ gh run watch $(gh run list --workflow=mobile-ios-ci.yml --limit 1 --json databas
 
 First build takes ~15 min cold. Subsequent: ~6 min (Pod cache warm).
 
-## Step 5 — Invite emrahbaysal@gmail.com as external beta tester
+## Step 5 — Invite the first external beta tester
 
 After Step 4's `altool` upload completes, the build appears in App Store
 Connect under TestFlight → iOS within 5-15 minutes (Apple's processing).
@@ -126,9 +126,9 @@ Once it shows up:
 ```
 https://appstoreconnect.apple.com → TestFlight → iogrid → Internal Testing
 → "+" → Add Tester
-  Email: emrahbaysal@gmail.com
-  First name: Emrah
-  Last name: Baysal
+  Email: <address of the tester's Apple ID>
+  First name: <first name>
+  Last name: <last name>
 → "Add"
 ```
 
@@ -143,12 +143,25 @@ script the invite via the included helper:
 ```bash
 cd ~/repos/iogrid/mobile/ios
 # Requires: $ASC_KEY_ID, $ASC_ISSUER_ID, and the .p8 file at ~/private_keys/
-./scripts/invite-testflight-tester.sh emrahbaysal@gmail.com Emrah Baysal
+./scripts/invite-testflight-tester.sh <tester's address> <first name> <last name>
 ```
 
-## Step 6 — Founder verifies on iPhone
+### Option C — by CI, after every upload
 
-1. Open the TestFlight invite email on iPhone (Apple ID = emrahbaysal@gmail.com)
+`mobile-ios-ci.yml` puts one tester into the group `vpn-beta` and names the same person to
+Apple as the contact for the beta review. The repository is public, so it reads who that is
+from three secrets. They are set since 24 December 2026. To name another person, set them again;
+without them CI skips the invitation and leaves the contact as it is in App Store Connect:
+
+```bash
+gh secret set TESTFLIGHT_TESTER_EMAIL      --repo iogrid/iogrid   # prompts for the value
+gh secret set TESTFLIGHT_TESTER_FIRST_NAME --repo iogrid/iogrid
+gh secret set TESTFLIGHT_TESTER_LAST_NAME  --repo iogrid/iogrid
+```
+
+## Step 6 — The tester verifies on an iPhone
+
+1. Open the TestFlight invite email on iPhone (signed in with the invited Apple ID)
 2. Tap "View in TestFlight"
 3. Tap "Install" — installs the iogrid app
 4. Open iogrid

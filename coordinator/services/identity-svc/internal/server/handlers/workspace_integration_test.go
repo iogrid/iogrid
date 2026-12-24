@@ -397,7 +397,7 @@ func TestWorkspace_EnsurePersonalWorkspace_AutoCreated(t *testing.T) {
 	st := store.New(pool)
 	ctx := context.Background()
 
-	user := &store.User{PrimaryEmail: "x@y.com", DisplayName: "X"}
+	user := &store.User{PrimaryEmail: "x@example.org", DisplayName: "X"}
 	if err := st.CreateUser(ctx, nil, user); err != nil {
 		t.Fatalf("create user: %v", err)
 	}

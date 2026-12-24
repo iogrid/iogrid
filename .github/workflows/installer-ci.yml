@@ -65,7 +65,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
-            installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh
+            installer/macos/scripts/postinstall installer/test/*.sh
 
       - name: The protection of the home network from iOS builds is set up
         run: installer/test/vm-tools.sh

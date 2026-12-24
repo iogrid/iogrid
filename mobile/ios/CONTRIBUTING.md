@@ -276,9 +276,8 @@ dropped both, flow 04 cold-restarts. Flow 05 already self-contained.
 ### 24. Keychain search list must NOT append login keychain
 
 macos-latest runners are sometimes reused across jobs. The login
-keychain can carry stale "Apple Distribution: HATICE YILDIZ BAYSAL"
-certs from prior CI runs on sibling team projects (vcard / cinova /
-ping all share the Dynolabs Apple Developer team). When xcodebuild
+keychain can carry stale "Apple Distribution: …" certs from prior CI
+runs of other projects of the same Apple Developer team. When xcodebuild
 manual signing looks up `CODE_SIGN_IDENTITY="Apple Distribution"`
 it matches by GENERIC NAME — and picks the FIRST one in the search
 list.
@@ -295,12 +294,12 @@ security list-keychains -d user -s "$KEYCHAIN_PATH"
 ```
 
 iter 11 (run 26789507723) carries the fix. Confirmed by iter 10
-failure: fastlane created cert 9NK3S33W6K but xcodebuild signed
-with a DIFFERENT serial 1CE647F4992DFD0CEAA4528443705912.
+failure: fastlane created one certificate but xcodebuild signed
+with a DIFFERENT one.
 
 ## Iterating CI locally
 
-You can't iterate Xcode 26 builds on the bastion (no macOS). The
+You can't iterate Xcode 26 builds on a Linux host (no macOS). The
 fastest feedback loop:
 
 1. Push to a feature branch
@@ -312,8 +311,8 @@ Average wall time per iteration: ~4-5 min once CocoaPods cache is warm.
 
 ### 25. NEVER create or revoke a Distribution certificate in CI
 
-The Apple Developer team is shared across iogrid / vcard / cinova / ping / …
-and all of them sign with the same Apple Distribution certificates. Apple
+The Apple Developer team is shared with other apps, and all of them sign
+with the same Apple Distribution certificates. Apple
 expires a TestFlight build the moment its certificate is revoked.
 
 What did not work:
@@ -340,13 +339,12 @@ record. ONE row per email, shared across ALL apps in the team.
 `DELETE /v1/betaTesters/{id}` removes the row entirely — and with
 it, every app's beta-group association for that email.
 
-Symptom caught 2026-06-02 during iogrid #575 UAT recovery:
-founder reported "only iogrid is there" in TestFlight on iPhone —
-all 10 other team apps gone (vCard, Cinova, Ping, 6 Bank Dhofar
-apps, Phrasely). Earlier iteration in `fix-575-deep.yml` called
+Symptom caught 2026-06-02 during iogrid #575 UAT recovery: a tester
+saw only iogrid in TestFlight on the iPhone, all other apps of the
+team were gone. An earlier iteration in `fix-575-deep.yml` called
 DELETE on 3 "stale" tester records to clean up before recreate.
-Those records were the canonical ones for the other 10 apps;
-deleting them revoked founder's TestFlight access across the team.
+Those records were the canonical ones for the other apps too;
+deleting them revoked the tester's access across the team.
 
 Rules:
 
@@ -567,8 +565,8 @@ Refs: golang/go#47228 (same root cause for Mac Catalyst), #610.
 
 ## Maestro flows
 
-Numbered + orchestrated via `00-all.yaml` (vcard convention — never
-parallelize, scenarios reuse state). Add a new flow as `06-…yaml`
+Numbered + orchestrated via `00-all.yaml` (never parallelize,
+scenarios reuse state). Add a new flow as `06-…yaml`
 and add it to `00-all.yaml`. Use `takeScreenshot:` directives for
 CI artifact evidence — they land in `$RUNNER_TEMP/maestro-screenshots/`
 and get uploaded by the workflow's artifact step.

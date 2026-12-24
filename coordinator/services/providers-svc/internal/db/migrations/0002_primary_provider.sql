@@ -6,9 +6,8 @@
 --   ACTIVE one. With one daemon per user that's stable; with two or
 --   more it became position-of-the-day: ListProviders ordered by id
 --   ASC, so the daemon that happened to receive the smaller UUID
---   answered for the user. Hatice (manual-test + her real Mac) was
---   the operator who hit it on the EPIC #309 walk — the schedule UI
---   showed the wrong daemon's caps.
+--   answered for the user. A provider with two daemons hit it on the
+--   EPIC #309 walk — the schedule UI showed the wrong daemon's caps.
 --
 -- Fix
 --   Introduce an explicit per-owner primary flag with a partial
