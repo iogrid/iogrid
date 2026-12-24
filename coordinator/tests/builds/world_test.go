@@ -26,7 +26,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -43,6 +42,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/mr-tron/base58"
+
+	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 )
 
 const admin = "33333333-3333-4333-8333-333333333333"
@@ -53,16 +54,6 @@ func random() string {
 		panic(err)
 	}
 	return hex.EncodeToString(b)
-}
-
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().String()
 }
 
 func eventually(t *testing.T, what string, ok func() bool) {
@@ -180,11 +171,11 @@ func newWorld(t *testing.T) *world {
 	billing := httptest.NewServer(&w.billing)
 	t.Cleanup(billing.Close)
 
-	w.identity = &service{name: "identity-svc", addr: freeAddr(t)}
-	w.providers = &service{name: "providers-svc", addr: freeAddr(t)}
-	w.workloads = &service{name: "workloads-svc", addr: freeAddr(t)}
-	w.gateway = &service{name: "build-gateway", addr: freeAddr(t)}
-	w.demos = &service{name: "demo-gateway", addr: freeAddr(t)}
+	w.identity = &service{name: "identity-svc", addr: freeport.Addr(t)}
+	w.providers = &service{name: "providers-svc", addr: freeport.Addr(t)}
+	w.workloads = &service{name: "workloads-svc", addr: freeport.Addr(t)}
+	w.gateway = &service{name: "build-gateway", addr: freeport.Addr(t)}
+	w.demos = &service{name: "demo-gateway", addr: freeport.Addr(t)}
 	w.front = newFront(t, append(w.services(), w.demos)...)
 	w.client = w.front.client(t)
 
@@ -218,7 +209,7 @@ func newWorld(t *testing.T) *world {
 		"BUILD_GATEWAY_DEMO_DEVICE_URL=" + strings.Replace(w.front.build, "https://", "wss://", 1), "DEMO_GATEWAY_TOKEN=" + demoToken,
 	}, common...)
 	w.demos.env = []string{"BUILD_GATEWAY_URL=" + w.gateway.url(), "DEMO_GATEWAY_TOKEN=" + demoToken,
-		"POD_IP=127.0.0.1", "DEMO_GATEWAY_PODS_ADDR=" + freeAddr(t), "GOMEMLIMIT=200MiB"}
+		"POD_IP=127.0.0.1", "DEMO_GATEWAY_PODS_ADDR=" + freeport.Addr(t), "GOMEMLIMIT=200MiB"}
 	t.Cleanup(w.demos.kill)
 	w.demos.start(t, w.bin)
 	for _, s := range []*service{w.providers, w.workloads, w.gateway} {

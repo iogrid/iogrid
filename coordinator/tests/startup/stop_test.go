@@ -27,6 +27,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
+	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 )
 
 func TestStop(t *testing.T) {
@@ -180,7 +181,7 @@ func stopWithAnOpenStream(t *testing.T, w *world) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := find(t, w, name, "stream", freeAddr(t))
+			r := find(t, w, name, "stream", freeport.Addr(t))
 			if name == "build-gateway" {
 				r.env["BUILD_GATEWAY_STATIC_WORKSPACE"] = uuid.NewString()
 			}
@@ -213,12 +214,12 @@ func stopWhileNATSIsAway(t *testing.T, w *world) {
 	for i, how := range []string{"it starts again", "it crashes and another one goes on"} {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
-			addr, workspace := freeAddr(t), uuid.NewString()
+			addr, workspace := freeport.Addr(t), uuid.NewString()
 			billing := find(t, w, "billing-svc", fmt.Sprint("stop", i), addr)
 			billing.start(t, "billing-svc")
 			billing.ready(t)
 			p, address := startPeers(t)
-			valkeyAddr := freeAddr(t) // at first Valkey is away too
+			valkeyAddr := freeport.Addr(t) // at first Valkey is away too
 			proxy, other := findProxy(t, w, "stop", addr, address, workspace), findProxy(t, w, "other", addr, address, workspace)
 			valkey := proxy.withValkey(t, valkeyAddr, 9+i)
 			other.withValkey(t, valkeyAddr, 9+i)
@@ -327,7 +328,7 @@ func sentAgain(t *testing.T, addr string, valkey *redis.Client, billing *run, bi
 
 // Then the usage is only in memory, and the stop gives NATS a little time.
 func stopWithoutValkey(t *testing.T, w *world) {
-	addr, workspace := freeAddr(t), uuid.NewString()
+	addr, workspace := freeport.Addr(t), uuid.NewString()
 	p, address := startPeers(t)
 	billing, proxy := find(t, w, "billing-svc", "memory", addr), findProxy(t, w, "memory", addr, address, workspace)
 	t.Cleanup(func() {
@@ -416,7 +417,7 @@ func stopInSilence(t *testing.T, w *world) {
 	for i, how := range []string{"from the start", "after both have worked"} {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
-			addr := freeAddr(t)
+			addr := freeport.Addr(t)
 			openNATS(t, addr)
 			nats, natsAddr := startBetween(t, "127.0.0.1:0", addr)
 			valkey, valkeyAddr := startBetween(t, "127.0.0.1:0", w.valkey.admin.Options().Addr)
@@ -458,7 +459,7 @@ func stopInSilence(t *testing.T, w *world) {
 // Customers do not wait for a Valkey that takes connections and does not answer,
 // nor does what they have used, nor the stop.
 func silentValkey(t *testing.T, w *world) {
-	addr := freeAddr(t)
+	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js := admin(t, addr)
 	p, address := startPeers(t)
@@ -512,7 +513,7 @@ func valkeyTakesNoWrite(t *testing.T, w *world) {
 		},
 	} {
 		t.Run(c.answer, func(t *testing.T) {
-			addr, workspace := freeAddr(t), uuid.NewString()
+			addr, workspace := freeport.Addr(t), uuid.NewString()
 			p, address := startPeers(t)
 			proxy := findProxy(t, w, fmt.Sprint("no-write", i), addr, address, workspace)
 			valkey := proxy.withValkey(t, server.Options().Addr, 14+i)

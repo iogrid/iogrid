@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, devices, expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 
-import { freePort } from "../../../scripts/built-app.mjs";
+import { freePort } from "../../../scripts/free-port.mjs";
 import { startStage, type Stage } from "./stage";
 
 /** The colour of the bar at the top of each part of the recording (record.mjs). */

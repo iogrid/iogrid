@@ -18,7 +18,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import postgres from "postgres";
 
-import { eventually, freePort, layOut } from "../../../scripts/built-app.mjs";
+import { eventually, layOut } from "../../../scripts/built-app.mjs";
+import { freePort, onFreePorts } from "../../../scripts/free-port.mjs";
 import { Service } from "../journey/services";
 
 const root = path.resolve(__dirname, "../../..");
@@ -26,7 +27,9 @@ const services = path.join(root, "coordinator/services");
 
 export type Stage = Awaited<ReturnType<typeof startStage>>;
 
-export async function startStage(settings: Record<string, string> = {}) {
+export const startStage = (settings: Record<string, string> = {}) => onFreePorts(() => begin(settings));
+
+async function begin(settings: Record<string, string>) {
   const s3 = process.env.BUILD_GATEWAY_TEST_S3_ENDPOINT;
   if (!s3) throw new Error("run this behind scripts/with-s3.sh");
   const tmp = mkdtempSync(path.join(tmpdir(), "demo-"));
@@ -217,7 +220,7 @@ async function startEdge(port: number, to: { builds: number; demos: number }) {
       s.on("close", () => (a.destroy(), b.destroy(), open.delete(s)));
     }
   });
-  await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
+  await new Promise<void>((listens, fails) => server.once("error", fails).listen(port, "127.0.0.1", listens));
   return {
     asked,
     lines: {

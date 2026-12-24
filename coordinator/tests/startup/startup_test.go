@@ -34,6 +34,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/iogrid/iogrid/coordinator/shared/db"
+	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 )
@@ -96,7 +97,7 @@ func (o *output) String() string {
 
 func table(t *testing.T) []service {
 	const token = "IOGRID_SERVICE_TOKEN"
-	tmp, pods := t.TempDir(), freeAddr(t)
+	tmp, pods := t.TempDir(), freeport.Addr(t)
 	return []service{
 		{
 			name: "identity-svc", database: true, table: "goose_db_version", valkeyDB: 1,
@@ -272,7 +273,7 @@ func newRun(t *testing.T, w *world, s service) *run {
 		healthEnv = "LISTEN_ADDR"
 	}
 	for _, k := range []string{"LISTEN_ADDR", healthEnv} {
-		r.env[k] = freeAddr(t)
+		r.env[k] = freeport.Addr(t)
 	}
 	r.health = r.env[healthEnv]
 	for _, name := range s.secrets {
@@ -287,7 +288,7 @@ func newRun(t *testing.T, w *world, s service) *run {
 		case "JWT_SIGNING_SECRET", "JWT_PREVIOUS_SIGNING_SECRET":
 			value += value // at least 32 characters
 		case "SOLANA_RPC_URL":
-			value = "http://" + freeAddr(t) + "/?api-key=" + value // nobody is there
+			value = "http://" + freeport.Addr(t) + "/?api-key=" + value // nobody is there
 		}
 		r.value[name] = value
 		if name != "SMTP_USERNAME" { // no secret, only kept with one
@@ -661,7 +662,7 @@ func TestPasswordThatIsNotEscaped(t *testing.T) {
 				two, mark2 := newSecret("", "")
 				password := strings.NewReplacer("ONE", one, "TWO", two).Replace(password)
 				r := &run{
-					w: w, health: freeAddr(t), marks: map[string]string{"the first half": mark1, "the second half": mark2},
+					w: w, health: freeport.Addr(t), marks: map[string]string{"the first half": mark1, "the second half": mark2},
 					env: map[string]string{
 						c.setting + "_FILE": writeFile(t, t.TempDir(), "address", c.scheme+"://user:"+password+"@localhost:1/x\n"),
 						"STUN_LISTEN_ADDR":  "127.0.0.1:0",
@@ -669,7 +670,7 @@ func TestPasswordThatIsNotEscaped(t *testing.T) {
 				}
 				r.env["LISTEN_ADDR"], r.env["HEALTH_ADDR"] = r.health, r.health
 				if c.service == "proxy-gateway" {
-					r.env["LISTEN_ADDR"] = freeAddr(t)
+					r.env["LISTEN_ADDR"] = freeport.Addr(t)
 				}
 				r.start(t, c.service)
 				eventually(t, "a line about the address", func() bool {
@@ -698,7 +699,7 @@ func TestRPCAddress(t *testing.T) {
 			r := newRun(t, w, vpn)
 			r.marks["the first secret"], r.marks["the second secret"] = mark1, mark2
 			r.env["SOLANA_RPC_URL_FILE"] = writeFile(t, t.TempDir(), "rpc",
-				strings.NewReplacer("ONE", one, "TWO", two, "HOST", freeAddr(t)).Replace(shape))
+				strings.NewReplacer("ONE", one, "TWO", two, "HOST", freeport.Addr(t)).Replace(shape))
 			r.start(t, "vpn-svc")
 			r.ready(t)
 			if !strings.Contains(r.out.String(), `"solana_rpc":`) {

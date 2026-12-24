@@ -14,6 +14,7 @@ on:
       - "coordinator/shared/**"
       - "docs/contracts/demo-v1/**"
       - "scripts/built-app.mjs"
+      - "scripts/free-port.mjs"
       - "scripts/with-s3.sh"
       - ".github/workflows/demo-journey.yml"
   pull_request:
@@ -24,6 +25,7 @@ on:
       - "coordinator/shared/**"
       - "docs/contracts/demo-v1/**"
       - "scripts/built-app.mjs"
+      - "scripts/free-port.mjs"
       - "scripts/with-s3.sh"
       - ".github/workflows/demo-journey.yml"
 
