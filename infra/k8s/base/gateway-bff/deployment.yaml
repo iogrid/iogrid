@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T13:38:17Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T14:10:17Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -49,7 +49,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gateway-bff
-          image: harbor.openova.io/iogrid/gateway-bff@sha256:5b291ffe9bd1df5ea17a40cd85e73f0233b904af8d03a3c13e67c9b28aae959c
+          image: harbor.openova.io/iogrid/gateway-bff@sha256:29f8209c78390dc990a12663ae92c3d3074f61ef53a7abf5d49a1af6eb4c9da4
           imagePullPolicy: Always
           ports:
             - name: http
