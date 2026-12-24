@@ -69,7 +69,7 @@ type guarded struct {
 
 // startGuarded runs the service with one build assigned to each of two paired
 // providers.
-func startGuarded(t *testing.T, serviceToken string) guarded {
+func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler) http.Handler) guarded {
 	t.Helper()
 	g := guarded{store: store.NewInMemory(), fwd: &lockedForwarder{}}
 	ctx, keys := context.Background(), map[string][]byte{}
@@ -106,6 +106,7 @@ func startGuarded(t *testing.T, serviceToken string) guarded {
 	}
 	g.disp = dispatcher.New(g.store, nil)
 	r := chi.NewRouter()
+	r.Use(before...)
 	MountGuarded(Deps{Store: g.store, Dispatcher: g.disp, BuildGateway: g.fwd}, serviceToken, dspToken,
 		func(_ context.Context, id string) ([]byte, error) {
 			if k, ok := keys[id]; ok {

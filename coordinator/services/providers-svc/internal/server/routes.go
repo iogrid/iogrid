@@ -23,6 +23,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // Deps bundles the injected dependencies so tests can swap them out.
@@ -82,7 +83,7 @@ func Mount(deps Deps) func(chi.Router) {
 			func() (string, http.Handler) { return providersv1connect.NewDashboardServiceHandler(dash, limit) },
 		} {
 			path, h := mount()
-			r.Mount(path, h)
+			r.Mount(path, sharedserver.EndlessBody(h, providersv1connect.SchedulingServiceStreamHeartbeatsProcedure))
 		}
 	}
 }
