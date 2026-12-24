@@ -114,9 +114,12 @@ then run it again: it cannot know its own half identifier from one of somebody e
 ### What comes out
 
 In the folder of `--out`, readable for you alone: `<identifier>.mobileprovision` for each
-entry, and `apple-says.txt` if Apple refused something. Whoever signs may want the profiles
-under other names, such as `App.mobileprovision` beside `App.entitlements`: rename them. **Both hold the numbers or the names of
-iPhones. Never publish them**, also not as an artifact of a workflow in a public repository.
+entry, and `apple-says.txt` if Apple refused something. **Both kinds of file can hold the
+numbers or the names of iPhones. Never publish them**, also not as an artifact of a workflow in
+a public repository.
+
+Whoever signs may want the profiles under other names, such as `App.mobileprovision` beside
+`App.entitlements`: rename them.
 
 What it prints is harmless: counts, identifiers, yes and no.
 
