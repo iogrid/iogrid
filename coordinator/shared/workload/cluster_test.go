@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math/big"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -168,7 +169,7 @@ func TestOldKeysCountForAnHour(t *testing.T) {
 
 				// It is back: the next call is judged by its answer.
 				s.set(nil, 10*time.Millisecond, "a")
-				time.Sleep(fetchTime + pause)
+				time.Sleep(pause)
 				if p, _, err := c.key("a", true); err != nil || p.stale {
 					t.Errorf("the API server answers: stale %v, %v", p.stale, err)
 				}
@@ -256,6 +257,18 @@ func TestAPIServerThatHangs(t *testing.T) {
 		time.Sleep(firstPause)
 		mustKnow(t, c, "a")
 	})
+}
+
+// Whoever sends a header of a megabyte does not make us take it apart.
+func TestLongHeaderIsNotTakenApart(t *testing.T) {
+	raw := strings.Repeat(".", 1<<20)
+	if n := testing.AllocsPerRun(10, func() {
+		if _, good := parse(raw); good {
+			t.Error("it is a token")
+		}
+	}); n != 0 {
+		t.Errorf("it takes memory %v times", n)
+	}
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
