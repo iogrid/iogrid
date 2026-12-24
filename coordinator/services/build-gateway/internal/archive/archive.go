@@ -7,6 +7,9 @@
 // programs differ in which they read. So an archive passes only if both agree, if
 // nothing lies between the files, and if every file is what the list says. It also may
 // not write outside of its folder, nor unpack to more than an app can be.
+//
+// Repack makes the one file for the installation on an iPhone out of such an archive, and
+// looks into the app for that: see app.go.
 package archive
 
 import (
@@ -36,6 +39,17 @@ const (
 	UnsafePath = "package_unsafe_path"
 	Ambiguous  = "package_ambiguous"
 	TooLarge   = "package_too_large"
+
+	// Only Repack says these.
+	ForSimulator   = "package_for_simulator"
+	NotForIPhone   = "package_not_for_iphone"
+	StoreCopy      = "package_store_copy"
+	AlreadySigned  = "package_already_signed"
+	ContainsApp    = "package_contains_app"
+	MisplacedCode  = "package_misplaced_code"
+	CannotBeSigned = "package_cannot_be_signed"
+	Damaged        = "package_damaged"
+	SigningTool    = "package_signing_tool"
 )
 
 var texts = map[string]string{
@@ -43,6 +57,16 @@ var texts = map[string]string{
 	UnsafePath: "it contains a file that would be written outside of the app",
 	Ambiguous:  "it does not show the same files to every reader",
 	TooLarge:   "it unpacks to more than an app can be",
+
+	ForSimulator:   "it was built for the simulator",
+	NotForIPhone:   "it has no code for the iPhones of today",
+	StoreCopy:      "it is an encrypted copy from the App Store",
+	AlreadySigned:  "it already has a signature or a profile",
+	ContainsApp:    "it contains a further app, for a watch for example",
+	MisplacedCode:  "it contains code where no signature covers it",
+	CannotBeSigned: "it cannot be signed",
+	Damaged:        "a file in it cannot be unpacked",
+	SigningTool:    "it has the identifier of a tool that signs apps",
 }
 
 // Problem says what is wrong with the archive. Any other error of Check says that the
@@ -64,9 +88,14 @@ type limits struct {
 	files    int
 	unpacked uint64
 	list     uint64 // the list of the files in the archive; it is held in memory
+
+	// The rest is for the app on an iPhone.
+	program  uint64 // one program or library
+	infoList int64  // one Info.plist
+	values   int64  // the values of all of them, in memory
 }
 
-var usual = limits{files: 100_000, unpacked: 4 << 30, list: 16 << 20}
+var usual = limits{files: 100_000, unpacked: 4 << 30, list: 16 << 20, program: 500 << 20, infoList: 1 << 20, values: 16 << 20}
 
 const (
 	longestPath = 1024 // of macOS and iOS
@@ -103,6 +132,7 @@ type entry struct {
 	raw                 string // the name as it stands there
 	path                string // readable, without a slash at the end
 	kind                kind
+	program             bool // it may be started, or the archive does not say whether
 	flags, method       uint16
 	crc                 uint32
 	packed, size, start uint64
@@ -136,7 +166,13 @@ type checker struct {
 	size    uint64
 	app     bool
 	most    limits
+	damaged string        // the word for a file that cannot be unpacked, NotAnApp if empty
 	inflate io.ReadCloser // used again for each file
+}
+
+// broken is a file that cannot be unpacked, or is another one then.
+func (c *checker) broken(e *entry) error {
+	return problem(cmp.Or(c.damaged, NotAnApp), "%.100q is damaged", e.raw)
 }
 
 // at returns the archive from the position on.
@@ -334,7 +370,7 @@ func (e *entry) read(mode uint32) error {
 		slices.ContainsFunc(strings.Split(e.path, "/"), func(p string) bool { return !isPart(p) }) {
 		return problem(UnsafePath, "%.100q", e.raw)
 	}
-	e.kind = file
+	e.kind, e.program = file, mode == 0 || mode&0o111 != 0
 	if strings.HasSuffix(e.raw, "/") {
 		e.kind = folder
 	}
@@ -424,7 +460,7 @@ func (c *checker) files(entries []entry, listStart uint64) error {
 		if e.start != position || next < position || next > listStart {
 			return problem(Ambiguous, "something stands before %.100q that is not in its list", e.raw)
 		}
-		if err := c.file(r, e, next-position); err != nil {
+		if err := c.checked(r, e, next-position); err != nil {
 			return err
 		}
 		position = next
@@ -435,8 +471,22 @@ func (c *checker) files(entries []entry, listStart uint64) error {
 	return nil
 }
 
-// file reads e, which has to take up exactly room bytes.
-func (c *checker) file(r *bufio.Reader, e *entry, room uint64) error {
+// checked reads e. If it is a link, it also looks where that leads.
+func (c *checker) checked(r *bufio.Reader, e *entry, room uint64) error {
+	if e.kind != link {
+		return c.file(r, e, room, nil, nil)
+	}
+	var target bytes.Buffer
+	if err := c.file(r, e, room, nil, func(content io.Reader) { _, _ = target.ReadFrom(content) }); err != nil {
+		return err
+	}
+	return c.link(e, target.String())
+}
+
+// file reads e, which has to take up exactly room bytes. look gets the unpacked content and
+// may read as much of it as it likes; what it reads can be wrong until file returns nil.
+// packedTo gets the content as it lies in the archive. Both may be nil.
+func (c *checker) file(r *bufio.Reader, e *entry, room uint64, packedTo *bufio.Writer, look func(content io.Reader)) error {
 	differs := problem(Ambiguous, "%.100q is not what its list says", e.raw)
 	if room < fileLen {
 		return differs
@@ -467,13 +517,7 @@ func (c *checker) file(r *bufio.Reader, e *entry, room uint64) error {
 		return differs
 	}
 
-	content := &part{r: r, left: e.packed}
-	sum := crc32.NewIEEE()
-	var target bytes.Buffer
-	var to io.Writer = sum
-	if e.kind == link {
-		to = io.MultiWriter(sum, &target)
-	}
+	content := &part{r: r, left: e.packed, to: packedTo}
 	var from io.Reader = content
 	if e.method == 8 {
 		if c.inflate == nil {
@@ -483,23 +527,23 @@ func (c *checker) file(r *bufio.Reader, e *entry, room uint64) error {
 		}
 		from = c.inflate
 	}
-	n, err := io.CopyN(to, from, int64(e.size)+1)
+	sum := crc32.NewIEEE()
+	unpacked := &counted{r: io.TeeReader(from, sum)}
+	if look != nil {
+		look(io.LimitReader(unpacked, int64(e.size)))
+	}
+	_, err = io.CopyN(io.Discard, unpacked, int64(e.size-unpacked.n)+1)
 	switch {
 	case content.err != nil:
 		return fmt.Errorf("archive: %w", content.err)
 	case err == nil:
 		return problem(Ambiguous, "%.100q unpacks to more than its list says", e.raw)
 	case !errors.Is(err, io.EOF):
-		return problem(NotAnApp, "%.100q is damaged", e.raw)
-	case uint64(n) != e.size || content.left != 0:
+		return c.broken(e)
+	case unpacked.n != e.size || content.left != 0:
 		return differs
 	case sum.Sum32() != e.crc:
-		return problem(NotAnApp, "%.100q is damaged", e.raw)
-	}
-	if e.kind == link {
-		if err := c.link(e, target.String()); err != nil {
-			return err
-		}
+		return c.broken(e)
 	}
 
 	behind := problem(Ambiguous, "something stands behind %.100q", e.raw)
@@ -569,7 +613,8 @@ func inPhoneApp(p string) bool {
 type part struct {
 	r    *bufio.Reader
 	left uint64
-	err  error // of the store
+	to   *bufio.Writer // gets all that is read, if it is there
+	err  error         // of the store
 }
 
 func (p *part) Read(b []byte) (int, error) {
@@ -578,6 +623,9 @@ func (p *part) Read(b []byte) (int, error) {
 	}
 	n, err := p.r.Read(b[:min(uint64(len(b)), p.left)])
 	p.left -= uint64(n)
+	if p.to != nil && err == nil {
+		_, err = p.to.Write(b[:n])
+	}
 	return n, p.failed(err)
 }
 
@@ -588,6 +636,9 @@ func (p *part) ReadByte() (byte, error) {
 	b, err := p.r.ReadByte()
 	if err == nil {
 		p.left--
+		if p.to != nil {
+			err = p.to.WriteByte(b)
+		}
 	}
 	return b, p.failed(err)
 }
@@ -600,4 +651,16 @@ func (p *part) failed(err error) error {
 		p.err = err
 	}
 	return err
+}
+
+// counted counts what is read through it.
+type counted struct {
+	r io.Reader
+	n uint64
+}
+
+func (c *counted) Read(b []byte) (int, error) {
+	n, err := c.r.Read(b)
+	c.n += uint64(n)
+	return n, err
 }
