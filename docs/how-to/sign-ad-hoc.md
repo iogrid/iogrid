@@ -27,7 +27,7 @@ cd ~/adhoc && ./adhoc help
 
 The program refuses a plan and a folder for results inside of a Git work tree, of any repository.
 `.gitignore` names these files too, and `iogrid build` does not send them (tools after
-`v0.1.3-cli`).
+`v0.1.4-cli`).
 
 ## What it cannot do
 
