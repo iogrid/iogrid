@@ -6,6 +6,7 @@ import base64
 import contextlib
 import datetime
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -218,7 +219,8 @@ class VerifyCert(unittest.TestCase):
 
     def test_apple_outage_is_retried_and_blames_no_secret(self):
         err = urllib.error.HTTPError("u", 503, "Unavailable", None, None)
-        self.assertEqual(self.run_main([err, urllib.error.URLError("reset")])[0], 0)
+        self.assertEqual(self.run_main([err, urllib.error.URLError("reset"),
+                                        http.client.RemoteDisconnected("no answer")])[0], 0)
         rc, out = self.run_main([err] * 4)
         self.assertEqual(rc, 1)
         self.assertIn("::error title=iOS signing::", out)

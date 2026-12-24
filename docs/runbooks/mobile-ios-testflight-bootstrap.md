@@ -95,7 +95,8 @@ install it → export as above. Apple caps these certificates per team. When the
 cap is reached, a certificate has to be revoked by hand first. **Revoking one
 expires every TestFlight build signed with it, in every app of the team**
 (2026-06-18 incident), so revoke only one that nobody signs with. The same page
-of the portal lists the live ones, each with its last day.
+of the portal lists the live ones, each with its last day. So does a look of
+[`adhoc-profiles`](../how-to/sign-ad-hoc.md#on-github), without a sign-in there.
 
 Refresh both secrets when the certificate expires (yearly) or is revoked. The
 release job checks this first and names the secret to refresh.
@@ -154,14 +155,13 @@ gh workflow run testflight-build.yml --repo iogrid/iogrid -f build=NUMBER -f gro
 ```
 
 The first call shows the newest builds, their state at Apple and which of them each
-group has. Start the second one only when it shows the build as `VALID`. For
+group has. Start the second one only when it shows the build as `VALID`. It cannot
+take a build away again. For
 `vpn-beta`, which is outside the team, it sends the build to the beta review, too.
 Tested against a stand-in for Apple only (25 December 2026): read the log of the first
 look before you give anything.
 
-Then invite:
-
-### Option A — via App Store Connect web UI (recommended for first invite)
+Then invite the tester, in App Store Connect. No script or workflow does it:
 
 ```
 https://appstoreconnect.apple.com → TestFlight → iogrid → Internal Testing
@@ -174,17 +174,6 @@ https://appstoreconnect.apple.com → TestFlight → iogrid → Internal Testing
 
 Tester gets the TestFlight invite email; tap the link, install the
 TestFlight app, install iogrid.
-
-### Option B — via the App Store Connect API (scriptable)
-
-After Steps 1-2 leave you with the `.p8` + Key ID + Issuer ID, you can
-script the invite via the included helper:
-
-```bash
-cd ~/repos/iogrid/mobile/ios
-# Requires: $ASC_KEY_ID, $ASC_ISSUER_ID, and the .p8 file at ~/private_keys/
-./scripts/invite-testflight-tester.sh <tester's address> <first name> <last name>
-```
 
 ## Step 6 — The tester verifies on an iPhone
 
