@@ -298,17 +298,11 @@ const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ a
 
 /** Shows where a finger is while one pointer is two. */
 function Finger({ at }: { at: Point }) {
-  const ref = React.useRef<HTMLSpanElement>(null);
-  React.useLayoutEffect(() => {
-    // Not as an attribute: the policy of the page takes no styles that are written into it.
-    const s = ref.current!.style;
-    s.left = `calc(0.625rem + ${at.x} * (100% - 1.25rem))`;
-    s.top = `calc(0.625rem + ${at.y} * (100% - 1.25rem))`;
-  });
+  const place = (part: number) => `calc(0.625rem + ${part} * (100% - 1.25rem))`; // inside the frame
   return (
     <span
-      ref={ref}
       aria-hidden="true"
+      style={{ left: place(at.x), top: place(at.y) }}
       className="pointer-events-none absolute -ml-4 -mt-4 h-8 w-8 rounded-full border-2 border-white bg-neutral-900/50"
     />
   );

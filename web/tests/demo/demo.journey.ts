@@ -132,6 +132,24 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     else await screen(page).press("h");
     await hasColour(page, "typed");
 
+    // Two fingers with one mouse: they are seen, on both sides of the middle.
+    if (!options.hasTouch) {
+      await page.keyboard.down("Alt");
+      await page.mouse.move(box.x + 0.3 * box.width, box.y + 0.3 * box.height);
+      await page.mouse.down();
+      const marks = screen(page).locator("xpath=following-sibling::span");
+      await expect(marks).toHaveCount(2);
+      const middles = await marks.evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => [r.x + r.width / 2, r.y + r.height / 2]));
+      for (const [i, part] of [0.3, 0.7].entries()) {
+        expect(Math.abs(middles[i]![0]! - box.x - part * box.width)).toBeLessThan(3);
+        expect(Math.abs(middles[i]![1]! - box.y - part * box.height)).toBeLessThan(3);
+      }
+      await keep(page, `${name}-10-two-fingers`);
+      await page.mouse.up();
+      await page.keyboard.up("Alt");
+      await expect(marks).toHaveCount(0);
+    }
+
     await page.getByRole("button", { name: "Home" }).click();
     await hasColour(page, "home");
     await expect(page.getByText("The app waits for a text.")).toBeHidden();
