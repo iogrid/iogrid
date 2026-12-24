@@ -10,7 +10,7 @@
 #   1. base64-encodes the .p8 + pushes 4 Apple secrets to GitHub Actions
 #      (APP_STORE_CONNECT_PRIVATE_KEY, APP_STORE_CONNECT_KEY_ID,
 #       APP_STORE_CONNECT_ISSUER_ID, APPLE_TEAM_ID)
-#   2. Triggers an empty commit to fire the mobile-ios-ci pipeline
+#   2. Starts the mobile-ios-ci workflow
 #   3. Tails the run until TestFlight upload completes
 #   4. After Apple processing (~5-15 min), invites the tester (TESTER_EMAIL) to
 #      the vpn-beta external beta group via the App Store Connect API
@@ -68,9 +68,7 @@ gh secret list --repo "$REPO" | grep -E "APPLE|APP_STORE" | sed 's/^/    /'
 
 echo
 echo "==> Step 2/4: triggering CI"
-cd "$(git rev-parse --show-toplevel)"
-git commit --allow-empty -m "ci: trigger mobile-ios-ci after Apple secrets land (bootstrap-testflight.sh)"
-git push origin HEAD:main
+gh workflow run mobile-ios-ci.yml --repo "$REPO" --ref main
 
 RUN_ID=$(sleep 5; gh run list --workflow=mobile-ios-ci.yml --repo "$REPO" --limit 1 --json databaseId -q '.[0].databaseId')
 echo "  ✓ run $RUN_ID started — https://github.com/$REPO/actions/runs/$RUN_ID"

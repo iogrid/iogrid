@@ -90,6 +90,10 @@ func New(opts Options) *Forwarder {
 
 // Start binds the TCP listener and spawns the accept loop. Returns the
 // resolved local address (useful for tests using `:0`).
+//
+// When ctx ends the listener closes: a new connection is then refused, and the
+// proxy-gateway places its order again, which reaches another pod. The tunnels
+// that are open stay.
 func (f *Forwarder) Start(ctx context.Context) (net.Addr, error) {
 	if f.opts.Dispatcher == nil {
 		return nil, errors.New("forwarder: dispatcher is required")
@@ -102,8 +106,9 @@ func (f *Forwarder) Start(ctx context.Context) (net.Addr, error) {
 	f.opts.Log.Info("tcp-over-dispatch forwarder listening",
 		slog.String("addr", ln.Addr().String()))
 
+	context.AfterFunc(ctx, func() { _ = ln.Close() })
 	f.wg.Add(1)
-	go f.acceptLoop(ctx)
+	go f.acceptLoop(context.WithoutCancel(ctx))
 	return ln.Addr(), nil
 }
 
@@ -115,7 +120,9 @@ func (f *Forwarder) Close() error {
 	}
 	var err error
 	if f.listener != nil {
-		err = f.listener.Close()
+		if err = f.listener.Close(); errors.Is(err, net.ErrClosed) {
+			err = nil // Start's context has ended before
+		}
 	}
 	drained := make(chan struct{})
 	go func() {
@@ -135,7 +142,7 @@ func (f *Forwarder) acceptLoop(ctx context.Context) {
 	for {
 		c, err := f.listener.Accept()
 		if err != nil {
-			if f.closed.Load() {
+			if errors.Is(err, net.ErrClosed) {
 				return
 			}
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
@@ -181,7 +188,12 @@ func (f *Forwarder) handleConn(ctx context.Context, c net.Conn) {
 	}
 
 	pipe := newTunnelPipe(c, br, conn, attemptID, f.opts.Log)
-	f.opts.Dispatcher.RegisterTunnel(attemptID, pipe)
+	if !f.opts.Dispatcher.RegisterTunnel(conn, attemptID, pipe) {
+		f.opts.Log.Warn("forwarder: the daemon is moving to another pod",
+			slog.String("attempt_id", attemptID),
+			slog.String("provider_id", providerID))
+		return
+	}
 	defer f.opts.Dispatcher.UnregisterTunnel(attemptID)
 
 	if err := conn.SendTunnelOpen(attemptID, targetHostPort); err != nil {

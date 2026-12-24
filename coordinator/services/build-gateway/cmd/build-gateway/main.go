@@ -232,7 +232,8 @@ func main() {
 // TTL (a dead daemon, or a poll assignment never picked up) get failed instead
 // of leaking the slot forever. Interval and TTL are env-tunable:
 //
-//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 30s. "0" disables.
+//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 30s. "0" disables. At
+//	                             most 2m, or no lease ever ends.
 //	BUILD_GATEWAY_STALE_TTL      a build's max non-terminal age, default 60m
 //	                             (builds.DefaultStaleTTL).
 //
@@ -288,9 +289,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) builds.Store {
 			slog.String("impact", "builds are LOST on pod restart; set DATABASE_URL for prod"))
 		return store.NewInMemory(nil)
 	}
-	pool, err := db.NewPool(ctx, db.Config{URL: dsn})
+	pool, err := db.Connect(ctx, db.Config{URL: dsn})
 	if err != nil {
-		logger.Error("postgres pool create failed", slog.String("error", err.Error()))
+		logger.Error("postgres connect failed", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 	pg := store.NewPostgres(pool, nil)

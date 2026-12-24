@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -224,6 +225,31 @@ func TestSetNotificationPrefs_RejectsNonObject(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+// An address is read at the edge, before anything else sees it.
+func TestAddressesAreReadAtTheEdge(t *testing.T) {
+	me := uuid.New()
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(authmw.WithAuthedUser(r.Context(), me)))
+		})
+	})
+	New(auth.New(auth.Options{}), nil, nil).Mount(r)
+	for _, call := range []struct{ method, path, field string }{
+		{http.MethodPost, "/v1/auth/magic-link/request", "email"},
+		{http.MethodPatch, "/v1/users/" + me.String(), "primary_email"},
+	} {
+		for _, typed := range []string{"kate", "Kate <kate@example.org>", "kate@example.org (a\r\nb)", "kate@xn--bcher-kva.example", "kate@example.org,ann@example.org"} {
+			body, _ := json.Marshal(map[string]string{call.field: typed})
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(call.method, call.path, bytes.NewReader(body)))
+			if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "kate") {
+				t.Errorf("%s with %q: %d %s", call.path, typed, w.Code, w.Body)
+			}
+		}
 	}
 }
 

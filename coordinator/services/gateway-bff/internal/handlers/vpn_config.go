@@ -48,6 +48,7 @@ func NewVPNGatewayProxy(baseURL string) *VPNGatewayProxy {
 //	   401 unauthenticated
 //	   400 bad_request
 //	   502 upstream_error
+//	   503 this installation has no VPN server for other WireGuard programs
 //
 // Supported platforms: ios, android, mac, windows, linux.
 //

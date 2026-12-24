@@ -14,8 +14,8 @@ import (
 
 // A final status posted to the internal routes is recorded as the provider's
 // share. They take the dispatch token only, and nothing at all when no token is
-// configured. (There is no build service here: a call that gets past the check
-// panics.)
+// configured. (There is no build service and no build b1 here: a call that gets past the
+// check gets another answer.)
 func TestInternalRoutesFailClosed(t *testing.T) {
 	keys := auth.NewStaticValidator()
 	keys.Add("customer-key", auth.Identity{WorkspaceID: "ws"})
