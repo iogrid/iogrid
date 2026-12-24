@@ -47,10 +47,10 @@ func TestIdleLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { conn.Close() })
-		fmt.Fprintf(conn, "PUT %s HTTP/1.1\r\nHost: x\r\nContent-Length: 8\r\n\r\n", path)
+		t.Cleanup(func() { _ = conn.Close() })
+		_, _ = fmt.Fprintf(conn, "PUT %s HTTP/1.1\r\nHost: x\r\nContent-Length: 8\r\n\r\n", path)
 		for _, p := range parts {
-			fmt.Fprint(conn, p)
+			_, _ = fmt.Fprint(conn, p) // the answer says whether it arrived
 			time.Sleep(limit / 2)
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -74,7 +74,7 @@ func TestIdleLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	select {
 	case <-wrote:
 	case <-time.After(10 * time.Second):
