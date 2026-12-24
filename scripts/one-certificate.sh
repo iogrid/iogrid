@@ -83,27 +83,27 @@ github() {
 # Whatever is not a whole and clear answer counts as an order: a lost one costs a day, and a second
 # certificate is there for good.
 ask() {
-  local before="It stopped before the first call to Apple." runs="" jobs="" id none
+  local before="It stopped before the first call to Apple." runs id none
   local step="Ask whether one was ordered" # its name in the workflow, and so in GitHub's answer
   local unclear="GitHub does not say clearly whether an earlier run has sent an order, so this one sends none. $before"
   first_attempt "$before" || exit 2
-  runs=$(github "workflows/one-certificate.yml/runs?per_page=100") && runs=$(jq -nr --argjson me "${GITHUB_RUN_ID:?}" '
+  runs=$(github "workflows/one-certificate.yml/runs?per_page=100" | jq -nr --argjson me "${GITHUB_RUN_ID:?}" '
     input
     | if (.workflow_runs | length) != ([.total_count, 100] | min) then error("the list is not whole") else . end
     | if [.workflow_runs[] | select(.id == $me)] | length != 1 then error("this run is not in the list") else . end
     | [.workflow_runs[] | select(.id != $me and (.updated_at | fromdateiso8601) > now - 86400).id]
-    | if length > 98 then error("there may be more of them on the next page") else .[] end' <<< "$runs") || {
+    | if length > 98 then error("there may be more of them on the next page") else .[] end') || {
     echo "$unclear"
     exit 2
   }
   for id in $runs; do
     # Every attempt counts: a re-run hides the first one otherwise. This step is "skipped" in a look
     # and in a job that has failed before it, and "failure" where it has refused.
-    jobs=$(github "runs/$id/jobs?filter=all&per_page=100") && none=$(jq -n --arg step "$step" '
+    none=$(github "runs/$id/jobs?filter=all&per_page=100" | jq -n --arg step "$step" '
       input
       | if .total_count == 0 or .total_count != (.jobs | length) then error("not every job is there") else . end
       | all(.jobs[]; .conclusion == "skipped" or
-          ([.steps[] | select(.name == $step).conclusion] | . == ["skipped"] or . == ["failure"]))' <<< "$jobs") || {
+          ([.steps[] | select(.name == $step).conclusion] | . == ["skipped"] or . == ["failure"]))') || {
       echo "$unclear"
       exit 2
     }

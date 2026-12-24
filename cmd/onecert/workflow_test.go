@@ -445,6 +445,9 @@ func TestTheJobIsCancelled(t *testing.T) {
 			(!strings.Contains(got["errors.txt"], kept) || !strings.Contains(got["onecert/apple-says.txt"], kept)) {
 			t.Errorf("%v: the account is not kept: %v", s, got)
 		}
+		if s == syscall.SIGKILL && got["onecert/apple-says.txt"] != "the order goes out now\n" {
+			t.Errorf("%v: the folder does not say that the order went out: %v", s, got)
+		}
 		if a.made != 1 || a.orders() != 1 {
 			t.Errorf("%v: made %d with %d orders", s, a.made, a.orders())
 		}

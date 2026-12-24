@@ -79,21 +79,78 @@ func TestMakeOne(t *testing.T) {
 	}
 }
 
-// Look and order say which request they hold, in the sum that the guide lets its owner compute.
+// guide returns the commands of the one block in the guide that has these words.
+func guide(t *testing.T, words string) string {
+	t.Helper()
+	var found []string
+	for _, part := range strings.Split(string(must(os.ReadFile("../../docs/how-to/sign-ad-hoc.md"))), "\n```bash\n")[1:] {
+		if block, _, _ := strings.Cut(part, "\n```\n"); strings.Contains(block, words) {
+			found = append(found, block)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("the guide has %d blocks with %q", len(found), words)
+	}
+	return found[0]
+}
+
+// Look and order say which request they hold, in the sum that the guide lets its owner compute: from
+// the request, and from the key.
 func TestSumOfTheRequest(t *testing.T) {
-	const command = "openssl req -in request.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r"
 	for _, key := range []*rsa.PrivateKey{newKey, oldKey} {
 		request, dir := requestOf(key), t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "request.pem"), []byte(request), 0o600); err != nil {
-			t.Fatal(err)
+		for name, content := range map[string]string{"request.pem": request, "distribution.key": p8(key)} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		c := exec.Command("bash", "-o", "pipefail", "-c", command)
+		c := exec.Command("bash", "-o", "pipefail", "-c", guide(t, "openssl dgst"))
 		c.Dir = dir
-		theirs, _, _ := strings.Cut(string(must(c.Output())), " ")
+		lines := strings.Fields(string(must(c.Output()))) // twice a sum and a name
+		if len(lines) != 4 || lines[0] != lines[2] {
+			t.Fatalf("the two commands say %q", lines)
+		}
+		theirs := lines[0]
 		for _, args := range [][]string{nil, {"--make"}} {
 			if r := newApple(t).run(t, request, args...); len(theirs) != 64 || !strings.Contains(r.out, "\nSHA-256 of its public key: "+theirs+"\n") {
 				t.Errorf("%v: the sum is not %s:\n%s", args, theirs, r.out)
 			}
+		}
+	}
+}
+
+// The first step of the guide never writes over a key, wherever and however often somebody types it.
+func TestGuideKeepsTheKey(t *testing.T) {
+	home, bin := t.TempDir(), t.TempDir()
+	here := filepath.Join(home, "repository")
+	typed := "#!/bin/sh\nexec '" + must(exec.LookPath("openssl")) + "' \"$@\" -passout \"pass:$TYPED\"\n" // for the one who types the password
+	step := guide(t, "-keyout distribution.key")
+	key, request := filepath.Join(home, "onecert", "distribution.key"), filepath.Join(home, "onecert", "request.pem")
+	if err := errors.Join(os.Mkdir(here, 0o700), os.WriteFile(filepath.Join(bin, "openssl"), []byte(typed), 0o700),
+		os.Mkdir(filepath.Dir(key), 0o700), os.WriteFile(key, nil, 0o600)); err != nil { // openssl leaves this behind after a password that it refuses
+		t.Fatal(err)
+	}
+	do := func(commands, password string) string {
+		c := exec.Command("bash", "-c", commands)
+		c.Dir, c.Env = here, []string{"HOME=" + home, "PATH=" + bin + ":" + os.Getenv("PATH"), "TYPED=" + password}
+		out, _ := c.CombinedOutput()
+		if left := must(os.ReadDir(here)); len(left) > 0 {
+			t.Fatalf("%v lands where somebody stood", left)
+		}
+		return string(out)
+	}
+	do(step, "a password")
+	first := [2]string{string(must(os.ReadFile(key))), string(must(os.ReadFile(request)))}
+	if !strings.Contains(first[0], "ENCRYPTED PRIVATE KEY") || must(os.Stat(key)).Mode().Perm() != 0o600 {
+		t.Fatal("there is no key that has a password and is for its owner alone")
+	}
+	if _, err := readRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	for _, again := range []string{step, step + "\n" + step} { // in a new terminal, and in the same one
+		said := do(again, "another password")
+		if now := [2]string{string(must(os.ReadFile(key))), string(must(os.ReadFile(request)))}; now != first || !strings.Contains(said, "There is a key already") {
+			t.Errorf("the key or the request is another one now. It says: %s", said)
 		}
 	}
 }
@@ -351,7 +408,7 @@ func TestKeyThatHasACertificate(t *testing.T) {
 		}
 		for _, args := range [][]string{nil, {"--make"}} {
 			r := a.run(t, requestOf(newKey), args...)
-			r.has(t, "a certificate with the key of this request is there: yes", "nothing was made at Apple", "ake a new key and a new request")
+			r.has(t, "a certificate with the key of this request is there: yes", "nothing was made at Apple", map[bool]string{true: "ake a new key and a new request", false: "Nothing more is to be ordered. A person has to look"}[len(c.kinds) == 1])
 			if said := strings.Contains(r.out, "this program would refuse --make now: yes\n"); said != (args == nil) {
 				t.Errorf("%s, %v: it says beforehand that it would refuse: %v", name, args, said)
 			}
@@ -580,6 +637,22 @@ func TestCertificateThatCannotBeWritten(t *testing.T) {
 	}, requestOf(newKey), "--make", "--out", func() string { folder = filepath.Join(t.TempDir(), "out"); return folder }())
 	if r.has(t, "certificates made: 1", "the certificate is made, but certificate.cer could not be written", "A look with the same request and another folder writes it down"); r.code != exitStopped {
 		t.Errorf("exit code %d", r.code)
+	}
+}
+
+// If the folder takes nothing any more, no order goes out.
+func TestNoOrderWithoutAMark(t *testing.T) {
+	a, folder := newApple(t), filepath.Join(t.TempDir(), "out")
+	r := a.runWith(t, t.Context(), func(next http.RoundTripper) http.RoundTripper {
+		return tripper(func(q *http.Request) (*http.Response, error) {
+			if err := os.MkdirAll(filepath.Join(folder, notesFile), 0o700); err != nil {
+				t.Error(err)
+			}
+			return next.RoundTrip(q)
+		})
+	}, requestOf(newKey), "--make", "--out", folder)
+	if r.has(t, "nothing was made at Apple:\napple-says.txt could not be written"); r.code != exitStopped || a.orders() != 0 || strings.Contains(r.out, "goes out") {
+		t.Errorf("exit code %d, %d orders: %s", r.code, a.orders(), r.text())
 	}
 }
 

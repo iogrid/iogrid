@@ -18,11 +18,12 @@ on:
       - 'cmd/iogrid/**'
       - 'cmd/adhoc/**'
       - 'cmd/onecert/**'
-      - '.gitignore'          # cmd/adhoc and cmd/onecert have tests that look at these five
+      - '.gitignore'          # cmd/adhoc and cmd/onecert have tests that look at these six
       - 'scripts/adhoc-profiles.sh'
       - '.github/workflows/adhoc-profiles.yml'
       - 'scripts/one-certificate.sh'
       - '.github/workflows/one-certificate.yml'
+      - 'docs/how-to/sign-ad-hoc.md'
       - 'sdks/go/vpn/**'
       - '.github/workflows/cli-ci.yml'
   pull_request:
@@ -35,6 +36,7 @@ on:
       - '.github/workflows/adhoc-profiles.yml'
       - 'scripts/one-certificate.sh'
       - '.github/workflows/one-certificate.yml'
+      - 'docs/how-to/sign-ad-hoc.md'
       - 'sdks/go/vpn/**'
       - '.github/workflows/cli-ci.yml'
   workflow_dispatch: {}

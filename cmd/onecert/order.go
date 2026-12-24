@@ -115,7 +115,13 @@ func (j *job) run(ctx context.Context) error {
 		j.say("nothing is in the way of one that this program can see. Whether Apple gives one more, it says only when it is ordered.")
 		return nil
 	}
-	j.say("the order goes out now") // if nothing stands behind this, nobody knows
+	// If nothing stands behind this, nobody knows. In the folder it also stops a second start with the same
+	// folder. The account of the run takes its place there, unless somebody ends the program by force.
+	const goes = "the order goes out now"
+	if err := writePrivate(j.out, notesFile, []byte(goes+"\n")); err != nil {
+		return fmt.Errorf("nothing was made at Apple:\n%w", err)
+	}
+	j.say(goes)
 	return j.makeOne(ctx)
 }
 
@@ -123,7 +129,10 @@ func (j *job) run(ctx context.Context) error {
 // be the one of an earlier run whose answer was lost, or somebody has taken an old key.
 func (j *job) isThere(same []certificate) error {
 	const what = "nothing was made at Apple:\na certificate with the key of this request is there already"
-	if len(same) > 1 || j.wrongIn(same[0]) != "" {
+	if len(same) > 1 {
+		return fmt.Errorf(what+", and not only one: %d. Nothing more is to be ordered. A person has to look at Apple's website (Certificates)", len(same))
+	}
+	if j.wrongIn(same[0]) != "" {
 		return errors.New(what + ", and it is not one valid certificate for distribution. Make a new key and a new request")
 	}
 	if err := j.keep(same[0]); err != nil {
