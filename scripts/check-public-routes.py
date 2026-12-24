@@ -35,7 +35,8 @@ OUTSIDE = {
     "X-Iogrid-From-Outside": "1",
 }
 # They build their own requests to the services and pass on no header of a client.
-SITES = {"web", "admin", "releases", "docs-site"}
+# noop@internal is Traefik itself: releases.iogrid.org only redirects.
+SITES = {"web", "admin", "docs-site", "noop@internal"}
 # The services behind the public hosts. proxy-gateway is not one: it speaks TLS and SOCKS5 itself.
 COORDINATOR = {f"{s}-svc" for s in ("antiabuse", "billing", "identity", "providers", "telemetry", "vpn", "workloads")} | {
     "gateway-bff", "build-gateway"}
