@@ -14,6 +14,7 @@ on:
       - 'scripts/*check-network-policies*'
       - 'scripts/*check-workload-identity*'
       - 'scripts/*workload-calls*'
+      - 'scripts/*workload-patch*'
       - 'coordinator/shared/workload/**'
       - 'web/src/lib/workload.ts'
       - 'admin/src/lib/workload.ts'
@@ -29,6 +30,7 @@ on:
       - 'scripts/*check-network-policies*'
       - 'scripts/*check-workload-identity*'
       - 'scripts/*workload-calls*'
+      - 'scripts/*workload-patch*'
       - 'coordinator/shared/workload/**'
       - 'web/src/lib/workload.ts'
       - 'admin/src/lib/workload.ts'
@@ -190,6 +192,9 @@ jobs:
 
       - name: Self-test of the check of the count (docs/RUNBOOKS.md, section 6.1)
         run: ./scripts/test-workload-calls.sh
+
+      - name: Self-test of the patch that gives a running workload its tokens (the same section)
+        run: ./scripts/test-workload-patch.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5

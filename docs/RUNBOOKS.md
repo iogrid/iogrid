@@ -834,7 +834,7 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 | 8 | `vpn-gateway`, `vpn-svc`, `build-gateway`, `proxy-gateway` | New VPN sessions, iOS builds and their webhooks, proxy customers |
 | 9 | `workloads-svc`, `providers-svc`, `billing-svc` | Work for the provider machines, their heartbeats, metering, payments with Stripe, credit and the mails about alarms. `billing-svc` may have a policy for its callers already: the new one adds the way out |
 | 10 | `identity-svc`, `gateway-bff`, `admin`, `web` | Sign-in and its mails, the API, both websites |
-| - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job |
+| - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job. The two Jobs have the rule for the API server too, as `/spec/egress/1`: with `kubernetesApi` narrow it as that of `gateway-bff` above, or delete the policy together with the finished Job |
 
 A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
 
@@ -842,7 +842,9 @@ At the end: `kubectl -n iogrid delete pod probe`, and step 1 once more.
 
 ### 6.1 Which service calls
 
-A caller shows with a token of the cluster which service it is, and the receiver counts what it finds ([ARCHITECTURE §5.4](./ARCHITECTURE.md#54-service-mtls-spiffe-style-identities-via-cilium)). **Nobody is refused because of it**, so nothing here can stop a call. This order has the fewest lines in the logs; two things in it are fixed: the addresses in the policies before anything uses them, and the account of the report before its CronJob, which without it makes no pod.
+A caller shows with a token of the cluster which service it is, and the receiver counts what it finds ([ARCHITECTURE §5.4](./ARCHITECTURE.md#54-service-mtls-spiffe-style-identities-via-cilium)). **Nobody is refused because of the token**, whatever is in it or not. This order has the fewest lines in the logs; two things in it are fixed: the addresses in the policies before anything uses them, and the account of the report before its CronJob, which without it makes no pod.
+
+**First section 6, to its end.** Step 2 applies six of its policies anew, and they close more than they open: the four stores and the two things of its step 5 come before them. An installation without network policies has nothing to open and leaves step 2 out.
 
 **1. Can a service read the keys?** Nothing is changed yet.
 
@@ -850,6 +852,7 @@ A caller shows with a token of the cluster which service it is, and the receiver
 kubectl auth can-i get /openid/v1/jwks --as=system:serviceaccount:iogrid:billing-svc --as-group=system:serviceaccounts   # yes: every account may, by a role that Kubernetes brings
 kubectl -n default get endpoints kubernetes      # the addresses and the port for the next step
 # The key that signs a token is one that the API server names. The two commands print ids of keys, no token.
+# "not found": `web` runs under another account here. Make this one before `web` gets its volume in step 5.
 kubectl -n iogrid create token web --audience=iogrid/gateway-bff | jq -rR 'split(".")[0] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson.kid'
 kubectl get --raw /openid/v1/jwks | jq -r '.keys[].kid'
 ```
@@ -858,10 +861,13 @@ kubectl get --raw /openid/v1/jwks | jq -r '.keys[].kid'
 
 ```bash
 caller billing-svc kubernetes.default.svc 443    # open, and so for the other four
+caller billing-svc 203.0.113.7 6443              # FILL IN each address and the port: the line above tries only one of several
 python3 scripts/check-network-policies.py --installation infra/k8s/installation.local.yaml /dev/shm/net.yaml    # read anew, step 1 above
 ```
 
 "closed" with the right addresses is a network plugin that takes no node by its address (Cilium, unless `policy-cidr-match-mode` has `nodes`). Then leave `kubernetesApi` and its patches out: the rule is for every address on this port.
+
+**When the API server gets another address**, by one more server node or because a managed cluster changes it: first the new one into the file and the overlay, beside the old one, then these six policies, and only then the change. Else the database loses the API server at once, and the five count `keys` after an hour.
 
 **3. The edge** takes the header out of what comes from outside, as it does with the user's:
 
@@ -875,23 +881,34 @@ With the Gateway API it is the filter in `infra/k8s/gateways/` or `infra/k8s/bas
 
 **4. The images.** The usual reroll brings them, also that of the transparency report. It starts no run of it: the CronJob has the new image at its next one. It does not bring `web`, which is applied from another repository. A new image without its volume works, and a volume without the new image does nothing.
 
-**5. The volumes**, one workload after the other, each with a rollout of its pods. First the account of the transparency report, which had that of `antiabuse-svc`:
+**5. The volumes**, one workload after the other, each with a rollout of its pods. Not by `kubectl apply -f` of a manifest: that brings also its image, its size and its settings, in place of those that this installation has of its own. This takes from the manifest the volume `workload`, its mount and the service account, and prints them first:
 
 ```bash
-kubectl apply -f infra/k8s/base/antiabuse-svc/serviceaccount.yaml
-one() {   # <kind> <name>: what the overlay makes, and once, for the way back, what runs now
-  local f="/dev/shm/$2" own='.status, .metadata.resourceVersion, .metadata.uid, .metadata.generation, .metadata.creationTimestamp'
-  kubectl kustomize ../installation | yq "select(.kind == \"$1\" and .metadata.name == \"$2\")" > "$f.yaml"
-  [ -s "$f.before.yaml" ] || kubectl -n iogrid get "$1" "$2" -o yaml | yq "del($own)" > "$f.before.yaml"
-  kubectl diff -f "$f.yaml"
+preview() {   # <manifest> [--back]: the patch, and what it would change here. Nothing is changed yet
+  python3 scripts/workload-patch.py ${2-} "$1" | tee /dev/shm/patch.yaml
+  diff -u <(kubectl get -f "$1" -o yaml) <(kubectl patch -f "$1" --patch-file /dev/shm/patch.yaml --dry-run=server -o yaml)
 }
-one Deployment build-gateway     # read it: the volume `workload` and its mount, and nothing else. An image in it: write the running one into the file
-kubectl apply -f /dev/shm/build-gateway.yaml && kubectl -n iogrid rollout status deploy/build-gateway --timeout=3m
-# then workloads-svc, gateway-bff, admin, and: one CronJob antiabuse-svc-transparency-report
+m=infra/k8s/base/build-gateway/deployment.yaml
+preview $m     # the difference: the volume, its mount and the number `generation`, and nothing else
+kubectl patch -f $m --patch-file /dev/shm/patch.yaml && kubectl rollout status -f $m --timeout=3m
+# then so for workloads-svc, gateway-bff and admin
+
+# The report. It had the account of antiabuse-svc, so its own one comes first. The difference shows `serviceAccountName` and
+# `automountServiceAccountToken` too. There is no rollout: its next run has it. Do it before that one, or it counts as `missing`.
+kubectl apply -f infra/k8s/base/antiabuse-svc/serviceaccount.yaml
+m=infra/k8s/base/antiabuse-svc/cronjob-transparency.yaml
+preview $m
+kubectl patch -f $m --patch-file /dev/shm/patch.yaml
+# It also needs the service token that gateway-bff knows. This prints the name of the Secret it comes from: identity-svc-secrets
+kubectl get -f $m -o jsonpath='{..env[?(@.name=="IOGRID_SERVICE_TOKEN")].valueFrom.secretKeyRef.name}{"\n"}'
+# Another name, in a CronJob from before #848:
+kubectl -n iogrid set env cronjob/antiabuse-svc-transparency-report --from=secret/identity-svc-secrets --keys=IOGRID_SERVICE_TOKEN
 
 kubectl -n iogrid get deployment,statefulset,daemonset,job,cronjob,pod,serviceaccount -o yaml > /dev/shm/pods.yaml
 python3 scripts/check-workload-identity.py /dev/shm/pods.yaml     # 0 wrong
 ```
+
+When the difference of one of the four shows a service account too, its pods run under another one now. To keep that one, take the two lines about it out of `/dev/shm/patch.yaml` and name it in `IOGRID_WORKLOAD_ACCOUNTS` of the receivers (section 5). Else the one of the manifest must be there first. Who applies a whole overlay instead writes into it first what runs here, until `kubectl diff` shows only what `preview` shows.
 
 `web`, and whatever else is applied from another repository, needs it there: `serviceAccountName`, the volume `workload` and its mount, as in `infra/k8s/base/web/deployment.yaml`. Applied by hand here, that repository takes it back.
 
@@ -902,7 +919,7 @@ python3 scripts/workload-calls.py start ~/calls.json      # now
 python3 scripts/workload-calls.py check ~/calls.json      # a day later. Exit 0: everybody has. 1: it says who has not, or what else was counted
 ```
 
-The count lives in the pod. After a rollout of one of the five receivers, also by the reroll, it says so, and the day begins anew: remove the file. These calls happen on a quiet day only when somebody makes them:
+The count lives in the pod. After a rollout of one of the five receivers it says so, and the day begins anew: remove the file. **Such a day has to be made**, because each merge that builds an image of one of the five rolls it. So before `start` decide on one of two: nothing is merged for a day, or the line of the reroll is taken out of its crontab for a day (its heartbeat is red then, as it should be) and put back after `check`. These calls happen on a quiet day only when somebody makes them:
 
 | Caller and receiver | One call on purpose |
 |---|---|
@@ -939,7 +956,7 @@ kubectl -n iogrid logs -l app.kubernetes.io/name=billing-svc --tail=-1 | grep 'a
 
 Only the calls in the table of the ADR are counted. What comes from outside with a user's own login, and what `proxy-gateway`, `vpn-svc` and `providers-svc` call, is not in it.
 
-**The way back** is the file from before: `kubectl apply -f /dev/shm/build-gateway.before.yaml`, and so for the others and for the report, whose new account may stay. It takes out what the new file had brought. Not `kubectl replace`, which wants the version of now. The calls go on either way. Remove the files when the day of step 6 is over: they have the images of today.
+**The way back** takes the volume and its mount out again and nothing else, so an image that the reroll has brought since then stays: `preview $m --back`, then `kubectl patch -f $m --patch-file /dev/shm/patch.yaml` as before. The report keeps its account, which it needs for nothing else. The calls go on either way.
 
 ---
 
