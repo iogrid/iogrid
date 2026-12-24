@@ -56,6 +56,7 @@ export async function POST() {
     listRes = await fetch(workspacesURL, {
       method: "GET",
       headers: baseHeaders,
+      redirect: "error", // it would take the tokens to another host
     });
   } catch (err) {
     return NextResponse.json(
@@ -105,6 +106,7 @@ export async function POST() {
     createRes = await fetch(workspacesURL, {
       method: "POST",
       headers: baseHeaders,
+      redirect: "error",
       body: JSON.stringify({ name: defaultName, plan: "FREE" }),
     });
   } catch (err) {

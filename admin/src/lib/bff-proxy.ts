@@ -183,6 +183,8 @@ export async function proxyToBff(
       body,
       // SSE: never cache.
       cache: "no-store",
+      // It would take who we and the user are to another host.
+      redirect: "error",
       // Hint Node fetch to keep the connection alive for streaming.
       // @ts-expect-error — `duplex` is Node-specific but required for
       // streaming the response body back; ignored by TS dom-fetch.

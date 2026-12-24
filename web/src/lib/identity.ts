@@ -50,6 +50,7 @@ export async function signInAtIdentity(person: {
       picture: person.picture ?? "",
       web_id: UUID.test(person.webId ?? "") ? person.webId : undefined,
     }),
+    redirect: "error", // it would take the tokens to another host
     signal: AbortSignal.timeout(10_000),
   });
   if (res.status === 409) {

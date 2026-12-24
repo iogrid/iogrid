@@ -10,18 +10,18 @@ import { POST as init } from "@/app/api/customer/workspaces/init/route";
 import { auth } from "@/lib/auth";
 import { signInAtIdentity } from "@/lib/identity";
 
-// Both calls to identity-svc show who makes them; the bridge to gateway-bff is in
-// workload.test.ts.
+// Both calls to identity-svc show who makes them, and follow no redirect with it; the
+// bridge to gateway-bff is in workload.test.ts.
 const dir = mkdtempSync(path.join(tmpdir(), "workload-"));
 afterAll(() => rmSync(dir, { recursive: true }));
-const sent = vi.fn((_header: string | null) => {});
+const sent = vi.fn((_header: string | null, _redirect?: RequestRedirect) => {});
 
 beforeEach(() => {
   writeFileSync(path.join(dir, "identity-svc"), "s3cr3t.i.d");
   vi.stubEnv("IOGRID_WORKLOAD_DIR", dir);
   vi.stubEnv("IOGRID_SERVICE_TOKEN", "service");
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-    sent(new Headers(init.headers).get("x-iogrid-workload"));
+    sent(new Headers(init.headers).get("x-iogrid-workload"), init.redirect);
     return Response.json(init.method === "GET" ? { workspaces: [] } : { id: "w1", name: "a" });
   });
   vi.mocked(auth as unknown as () => Promise<unknown>).mockResolvedValue({
@@ -36,12 +36,12 @@ afterEach(() => {
 
 it("a sign-in shows it", async () => {
   await signInAtIdentity({ kind: "magic_link", email: "a@example.org" });
-  expect(sent.mock.calls).toEqual([["s3cr3t.i.d"]]);
+  expect(sent.mock.calls).toEqual([["s3cr3t.i.d", "error"]]);
 });
 
 it("the list of workspaces and a new one show it, and the browser does not get it", async () => {
   const answer = await init();
   expect(answer.status).toBe(200);
-  expect(sent.mock.calls).toEqual([["s3cr3t.i.d"], ["s3cr3t.i.d"]]);
+  expect(sent.mock.calls).toEqual([["s3cr3t.i.d", "error"], ["s3cr3t.i.d", "error"]]);
   expect(JSON.stringify([...answer.headers]) + (await answer.text())).not.toContain("s3cr3t");
 });

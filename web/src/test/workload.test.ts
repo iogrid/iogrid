@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
@@ -104,6 +106,32 @@ describe("the bridge to gateway-bff", () => {
       expect(await everything(answer)).not.toContain("s3cr3t");
     }
   });
+});
+
+it("follows no redirect: the token is for gateway-bff alone", async () => {
+  token("s3cr3t.s3cr3t.s3cr3t");
+  const seen: unknown[] = [];
+  const serve = async (answer: RequestListener) => {
+    const server = createServer((req, res) => {
+      seen.push(req.headers[HEADER]);
+      answer(req, res);
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  };
+  const other = await serve((_req, res) => res.end("{}"));
+  const bff = await serve((_req, res) => res.writeHead(307, { location: other.url }).end());
+  vi.stubEnv("IOGRID_GATEWAY_BFF_URL", bff.url);
+  try {
+    for (const stream of [false, true]) {
+      const answer = await proxyToBff(new NextRequest("http://site.test/api/v1/x"), { stream });
+      expect(answer.status).toBe(502);
+    }
+    expect(seen).toEqual(["s3cr3t.s3cr3t.s3cr3t", "s3cr3t.s3cr3t.s3cr3t"]);
+  } finally {
+    bff.server.close();
+    other.server.close();
+  }
 });
 
 // What a browser loads begins at the files with "use client".
