@@ -565,6 +565,10 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err
 		known = true
 		p.ID, p.RegisteredAt, p.IsPrimary = q.ID, q.RegisteredAt, q.IsPrimary
 		p.Capabilities, p.BuildTrust = q.Capabilities, q.BuildTrust
+		if p.HostInfo.Platform == PlatformUnspecified {
+			// The pairing of the installer does not say what the machine is.
+			p.HostInfo = q.HostInfo
+		}
 	}
 	name := p.DisplayName
 	if name == "" {

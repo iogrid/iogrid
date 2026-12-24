@@ -14,23 +14,32 @@
 // admin / provider dashboard forever.
 //
 // This shim lets the daemon push its live capability snapshot on every
-// startup. Like rest_pair.go it translates the daemon's lean flat-JSON
-// shape into the canonical Connect `UpdateCapabilityInventory` RPC and
-// invokes the in-process handler, so the RegistrationHandler stays the
-// single source of truth.
+// startup. RegistrationHandler.report stores it, as it does for the Connect
+// `UpdateCapabilityInventory` RPC.
+//
+// ## What the machine is
+//
+// Pairing does not say it either, so the same report carries it: system,
+// processor, memory and the version of the program (HostFacts). It is what the
+// machine says of itself and only shown, to its owner and to operations.
+// Nothing may be decided by it.
 package handlers
 
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
-	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 )
 
 // capabilityRESTRequest mirrors the daemon's CapabilityReportBody serde
@@ -49,6 +58,71 @@ type capabilityRESTRequest struct {
 	// HostMacosVersion is the host macOS MAJOR version (14 = Sonoma, 15 =
 	// Sequoia); 0 = unknown / not macOS.
 	HostMacosVersion uint32 `json:"host_macos_version"`
+	// Nil if the report has none of them: programs before 0.1.4 do not say them.
+	*HostFacts
+}
+
+// HostFacts mirrors the daemon's struct of that name
+// (daemon/crates/core/src/host.rs). A test compares the two.
+type HostFacts struct {
+	Platform        string `json:"platform"`     // macos, linux or windows
+	Architecture    string `json:"architecture"` // arm64 or amd64
+	OSVersion       string `json:"os_version"`
+	DaemonVersion   string `json:"daemon_version"`
+	TotalMemoryMiB  uint64 `json:"total_memory_mib"`
+	CPUModel        string `json:"cpu_model"`
+	CPULogicalCores uint32 `json:"cpu_logical_cores"`
+}
+
+// What a machine may say of itself. The bounds are far above every real one: they
+// keep nonsense off the pages that show it, and inside of what the columns hold.
+const (
+	maxFactLen      = 128
+	maxMemoryMiB    = 64 << 20 // 64 TiB
+	maxLogicalCores = 4096
+	maxMacosVersion = 999
+)
+
+func (in *capabilityRESTRequest) check() error {
+	if in.HostMacosVersion > maxMacosVersion {
+		return fmt.Errorf("host_macos_version: at most %d", maxMacosVersion)
+	}
+	f := in.HostFacts
+	if f == nil {
+		return nil
+	}
+	for _, text := range []struct{ name, value string }{
+		{"platform", f.Platform},
+		{"architecture", f.Architecture},
+		{"os_version", f.OSVersion},
+		{"daemon_version", f.DaemonVersion},
+		{"cpu_model", f.CPUModel},
+	} {
+		// Letters that turn the direction of a line around are not printable either.
+		hidden := func(r rune) bool { return !unicode.IsPrint(r) }
+		if utf8.RuneCountInString(text.value) > maxFactLen || strings.ContainsFunc(text.value, hidden) {
+			return fmt.Errorf("%s: at most %d printable characters", text.name, maxFactLen)
+		}
+	}
+	if f.TotalMemoryMiB > maxMemoryMiB {
+		return fmt.Errorf("total_memory_mib: at most %d", maxMemoryMiB)
+	}
+	if f.CPULogicalCores > maxLogicalCores {
+		return fmt.Errorf("cpu_logical_cores: at most %d", maxLogicalCores)
+	}
+	return nil
+}
+
+// putInto changes what the report says and leaves the rest, such as the GPUs.
+func (f *HostFacts) putInto(h *store.HostInfo) {
+	// A name that this version does not know counts as none, as for the kinds of work.
+	h.Platform = platformToStore(platformToProto(store.Platform(f.Platform)))
+	h.Architecture = archToStore(archToProto(f.Architecture))
+	h.OSVersion = strings.TrimSpace(f.OSVersion)
+	h.DaemonVersion = strings.TrimSpace(f.DaemonVersion)
+	h.TotalMemoryMiB = f.TotalMemoryMiB
+	h.CPUModel = strings.TrimSpace(f.CPUModel)
+	h.CPULogicalCores = f.CPULogicalCores
 }
 
 // CapabilityReportREST upserts a paired provider's capability record from
@@ -75,31 +149,38 @@ func (h *RegistrationHandler) CapabilityReportREST(w http.ResponseWriter, r *htt
 		writeJSONError(w, http.StatusBadRequest, "malformed json: "+err.Error())
 		return
 	}
+	if err := in.check(); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
-	// Translate the slug list into proto WorkloadType enums. The daemon
-	// sends UPPER-case slugs ("BANDWIDTH", "IOS_BUILD") from
-	// eligible_workload_types(); slugToWorkloadType keys on lower-case, so
-	// normalise. Unknown slugs are dropped (UNSPECIFIED) rather than
-	// failing the whole request — forward-compat with a newer daemon that
-	// advertises a type this server build doesn't know yet.
-	types := make([]commonv1.WorkloadType, 0, len(in.SupportedTypes))
+	// The daemon sends UPPER-case slugs ("BANDWIDTH", "IOS_BUILD") from
+	// eligible_workload_types(). Unknown slugs are dropped rather than failing
+	// the whole request — forward-compat with a newer daemon that advertises a
+	// type this server build doesn't know yet.
+	can := store.Capability{
+		SupportedTypes:   make([]string, 0, len(in.SupportedTypes)),
+		GPUEnabled:       in.GPUEnabled,
+		IOSBuildEnabled:  in.IOSBuildEnabled,
+		HostMacosVersion: in.HostMacosVersion,
+	}
 	for _, s := range in.SupportedTypes {
-		if t := slugToWorkloadType(strings.ToLower(strings.TrimSpace(s))); t != commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED {
-			types = append(types, t)
+		s = strings.ToLower(strings.TrimSpace(s))
+		known := slugToWorkloadType(s) != commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED
+		if known && !slices.Contains(can.SupportedTypes, s) {
+			can.SupportedTypes = append(can.SupportedTypes, s)
 		}
 	}
-
-	req := &providersv1.UpdateCapabilityInventoryRequest{
-		ProviderId: uuidProto(providerID),
-		Capabilities: &providersv1.CapabilityInventory{
-			SupportedWorkloadTypes: types,
-			GpuEnabled:             in.GPUEnabled,
-			IosBuildEnabled:        in.IOSBuildEnabled,
-			HostMacosVersion:       in.HostMacosVersion,
-		},
+	host := func(is *store.HostInfo) {
+		if in.HostFacts == nil {
+			// An older program runs there now, and does not say which one.
+			is.DaemonVersion = ""
+			return
+		}
+		in.putInto(is)
 	}
 
-	if _, err := h.UpdateCapabilityInventory(r.Context(), connect.NewRequest(req)); err != nil {
+	if _, err := h.report(r.Context(), providerID, can, host); err != nil {
 		var ce *connect.Error
 		if errors.As(err, &ce) {
 			writeJSONError(w, connectCodeToHTTP(ce.Code()), ce.Message())

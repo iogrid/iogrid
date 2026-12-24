@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -139,7 +140,11 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 	p := &Provider{
 		OwnerUserID: owner,
 		DisplayName: "my mac",
-		HostInfo:    HostInfo{Platform: PlatformMacOS, CPULogicalCores: 8},
+		HostInfo: HostInfo{
+			Platform: PlatformMacOS, Architecture: "arm64", OSVersion: "macOS 26.5.1 Tahoe",
+			DaemonVersion: "0.1.4", TotalMemoryMiB: 16384, CPUModel: "Apple M1", CPULogicalCores: 8,
+			GPUModels: []string{},
+		},
 		Capabilities: Capability{
 			SupportedTypes:   []string{"bandwidth", "ios_build"},
 			IOSBuildEnabled:  true,
@@ -160,7 +165,7 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 	if got.DisplayName != "my mac" {
 		t.Fatalf("wrong display name %q", got.DisplayName)
 	}
-	if got.HostInfo.Platform != PlatformMacOS || got.HostInfo.CPULogicalCores != 8 {
+	if !reflect.DeepEqual(got.HostInfo, p.HostInfo) {
 		t.Fatalf("host info round-trip: %+v", got.HostInfo)
 	}
 	if len(got.Capabilities.SupportedTypes) != 2 || !got.Capabilities.IOSBuildEnabled {
@@ -175,6 +180,9 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 		t.Fatalf("update: %v", err)
 	}
 	after, _ := s.GetProvider(ctx, p.ID)
+	if !reflect.DeepEqual(after.HostInfo, p.HostInfo) {
+		t.Fatalf("host info after an update: %+v", after.HostInfo)
+	}
 	if after.DisplayName != "renamed" {
 		t.Fatalf("update did not stick: %q", after.DisplayName)
 	}
