@@ -483,6 +483,7 @@ is an image that the Mac makes itself, `iogridd ios-image make`:
 | Xcode | the Mac's own `/Applications/Xcode.app`. Its signature must be Apple's, before the copy and after it | 5 GB |
 | the iOS platform: SDK parts and one simulator runtime | Apple, by `xcodebuild -downloadPlatform iOS` in the VM, a download of 9.4 GB. No Apple account is needed | 9 to 12 GB |
 | CocoaPods | rubygems.org | less than 1 GB |
+| the libraries of iOS in one file, and an iPhone that was started once | macOS itself, see "The simulator has been started" below | not measured yet |
 
 **Measured** on a Mac mini with an M1 processor and macOS 26.5.1, where the same steps were
 done by hand: 46 GB in all with Xcode 26.5, iOS 26.5, CocoaPods and Node 24. The platform
@@ -505,6 +506,31 @@ so do the libraries of Homebrew that Ruby is linked against.
   finished step is noted, so a making that broke off goes on where it was.
 - **It proves itself.** A copy is started and has to show Xcode, the simulator runtime and a
   device. Only then the image counts.
+- **The simulator has been started,** or each build would do again what macOS does once per
+  version of iOS. The programs in a simulator find the libraries of iOS in one big file, and
+  macOS puts that file together at the first start of a simulator; until it is there, each
+  program loads hundreds of files from the disk image of iOS. The last step of the making
+  runs the command that Apple names for it (`xcrun simctl runtime dyld_shared_cache update
+  --all`, release notes of Xcode 26.1), which ends when the file is there: below
+  `/Library/Developer/CoreSimulator/Caches/dyld`, on the disk of the image. It belongs to one
+  build of macOS and one runtime, and an image has one of each. Then an iPhone 17 is started,
+  an app and a page in Safari are opened, and the step waits until the processors rest, a
+  quarter of an hour at most. It says what it waited for. Then the iPhone is shut down like a
+  real one. The trial in a copy does the same start again and says how long it took.
+  Measured before this: a walk through an app took 565 seconds the first time in a machine
+  and 161 the second time. Then the command alone was tried on the Mac named above, with
+  Xcode 26.5 and 4 processors, each time in a fresh copy of the image: without the file the
+  first start of an iPhone took 422 seconds. The command took 80 seconds, and after it the
+  first start took 53. A second start in the same machine took 15. An image made with this
+  step has not been measured yet.
+- **An image has the number of its recipe** (`RECIPE` in `make.rs`). It goes up when images
+  that are there lack something. The Mac then makes a new one beside the old one: a copy of
+  the old one, which shares its blocks, gets only the steps that are new, so nothing is
+  downloaded and 12 GB are enough on the way. The new one has to prove itself like the first,
+  then it takes the place of the old one. Builds use the old one until then, also when the new
+  one fails or there is no room for it; `iogridd ios-image list` says so. Only while the VM of
+  the new one runs does the Mac take no build, because it has memory for one VM: they wait at
+  the service or go to other Macs. After three failed tries it rests for a day.
 - **It is written down** what it was made of: digest of the base, build of Xcode, runtime,
   macOS (`iogrid.json` beside the disk, `iogridd ios-image list`).
 - **One making or download at a time,** and it belongs to the program, not to a build. A

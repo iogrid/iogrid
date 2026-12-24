@@ -223,7 +223,9 @@ network look into the VM of a build. It is one of a public app with the command
 | 21 | Send a build with the command `mkfile -n 200g big; dd if=/dev/zero of=fill bs=1m`, on a Mac with about 60 GB free, and watch `df -g ~` | near 15 GB free the build ends with exit code -1 and a note about the space, the VM is gone, and the space is back a minute later |
 | 22 | Send a build with the command `pkill -9 -f tart-guest-agent; sleep 60`, and one with `kill -9 $PPID` | what ends each of them: exit code 137 if the VM still answers, -1 if macOS does not start the agent again |
 | 23 | With one image there and less than 125 GB free, send a build with an older Xcode version | it waits because no Mac has the image, and builds with the first version still run |
-| 24 | `iogridd uninstall`, then `id _iogrid` | it names what it removed and what stays; `no such user`; `/usr/local/libexec/iogrid` and `/private/var/iogrid` are gone, a Tart of the owner is untouched |
+| 24 | Send a build with the command `time xcrun simctl bootstatus "iPhone 17" -b`, once with an image that an older version has made and once with the new one | the new one is minutes faster, and as fast as the making said for its copy |
+| 25 | On a Mac whose image an older version has made: the install command, then `iogridd ios-image list` every few minutes, and a build with `sleep 60` while it says that the image is an older one | the build runs in the older image. Nothing is downloaded. The new image takes the place of the old one, and `T list` shows one image |
+| 26 | `iogridd uninstall`, then `id _iogrid` | it names what it removed and what stays; `no such user`; `/usr/local/libexec/iogrid` and `/private/var/iogrid` are gone, a Tart of the owner is untouched |
 
 ## Auto-update (issue #59)
 
