@@ -219,6 +219,20 @@ func TestWhatTheJobSays(t *testing.T) {
 	if a.made != 1 || a.orders() != 3 {
 		t.Errorf("made %d with %d orders", a.made, a.orders())
 	}
+	// Made and not written: with a full disk there may be no locked file either, only this line.
+	full, temp := newApple(t), make(chan string, 1)
+	j := newJob(t, to, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			if err := os.Mkdir(filepath.Join(<-temp, "result", "onecert", certificateFile), 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+		full.ServeHTTP(w, r)
+	}), map[string]string{"MAKE": "true"})
+	temp <- j.temp
+	if j.says(t, "run", "ordered: exit 4\n", 4); full.made != 1 {
+		t.Errorf("made %d", full.made)
+	}
 }
 
 const (

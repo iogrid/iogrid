@@ -73,6 +73,9 @@ func (p *program) order(ctx context.Context, file, out string, makeOne bool, sum
 			notes.WriteString(err.Error() + "\n")
 		}
 		if noteErr := writePrivate(out, notesFile, []byte(notes.String())); noteErr != nil {
+			if err == nil && makeOne {
+				return unwritten{fmt.Errorf("the certificate is made and in %s, but %w", certificateFile, noteErr)}
+			}
 			return errors.Join(err, noteErr)
 		}
 		p.say("there is more to read, in " + notesFile + " in the folder of --out")
@@ -115,7 +118,7 @@ func (j *job) run(ctx context.Context) error {
 		return no
 	}
 	if j.order == nil {
-		j.say("nothing is in the way of one that this program can see. Whether Apple gives one more, it says only when it is ordered.")
+		j.say("one more can be ordered, as far as this program can see. Whether a place is free, Apple says only when it gets the order.")
 		return nil
 	}
 	// If nothing stands behind this, nobody knows. In the folder it also stops a second start with the same
@@ -191,6 +194,12 @@ func (u unsure) Error() string {
 		". Look at Apple's website (Certificates) before this is started again. If one is there, a look with the same request writes it down"
 }
 
+// unwritten ends a run that has made a certificate and could not write a file. In a log with nothing but
+// the exit code it must not look like a run that has made none.
+type unwritten struct{ error }
+
+func (u unwritten) Unwrap() error { return u.error }
+
 // saw keeps what Apple has shown, for whoever has to find out why it was not enough.
 func (j *job) saw(what string, c certificate) {
 	a := c.Attributes
@@ -201,7 +210,7 @@ func (j *job) saw(what string, c certificate) {
 func (j *job) written(c certificate) error {
 	j.say("certificates made: 1")
 	if err := j.keep(c); err != nil {
-		return fmt.Errorf("the certificate is made, but %w. A look with the same request and another folder writes it down", err)
+		return unwritten{fmt.Errorf("the certificate is made, but %w. A look with the same request and another folder writes it down", err)}
 	}
 	j.say("it is in " + certificateFile + " in the folder of --out")
 	return nil

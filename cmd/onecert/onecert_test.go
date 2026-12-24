@@ -47,7 +47,7 @@ func TestLookMakesNothing(t *testing.T) {
 	a := newApple(t)
 	r := a.run(t, requestOf(newKey))
 	want := "dry run: yes, nothing is made at Apple\n" + theLook + "this program would refuse --make now: no\n" +
-		"nothing is in the way of one that this program can see. Whether Apple gives one more, it says only when it is ordered.\n" + moreToRead
+		"one more can be ordered, as far as this program can see. Whether a place is free, Apple says only when it gets the order.\n" + moreToRead
 	if r.code != 0 || r.text() != want || a.orders() != 0 {
 		t.Errorf("exit code %d, %d orders:\n%s\nnot:\n%s", r.code, a.orders(), r.text(), want)
 	}
@@ -582,7 +582,7 @@ func TestEveryFaultAtEveryRequest(t *testing.T) {
 					t.Errorf("one is made, and it says that none is: %s", what)
 				case r.code == exitUnsure && a.orders() != 1:
 					t.Errorf("no order was sent, and it does not know that: %s", what)
-				case r.code == exitUsage:
+				case r.code == exitUsage || r.code == exitMade:
 					t.Error(what)
 				}
 				// The next run with the same request makes no second one of what is there.
@@ -637,22 +637,28 @@ func TestFolder(t *testing.T) {
 	}
 }
 
-// The disk is full after the order: it says that one is made, and the next look writes it down.
+// The disk is full after the order: it says that one is made, with an exit code of its own.
 func TestCertificateThatCannotBeWritten(t *testing.T) {
-	a, folder := newApple(t), ""
-	r := a.runWith(t, t.Context(), func(next http.RoundTripper) http.RoundTripper {
-		return tripper(func(q *http.Request) (*http.Response, error) {
-			answer, err := next.RoundTrip(q)
-			if q.Method == http.MethodPost {
-				if err := os.Mkdir(filepath.Join(folder, certificateFile), 0o700); err != nil {
-					t.Error(err)
+	for name, want := range map[string]string{
+		certificateFile: "the certificate is made, but certificate.cer could not be written to the folder of --out. A look with the same request and another folder writes it down",
+		notesFile:       "the certificate is made and in certificate.cer, but apple-says.txt could not be written to the folder of --out",
+	} {
+		a, folder := newApple(t), filepath.Join(t.TempDir(), "out")
+		r := a.runWith(t, t.Context(), func(next http.RoundTripper) http.RoundTripper {
+			return tripper(func(q *http.Request) (*http.Response, error) {
+				answer, err := next.RoundTrip(q)
+				if q.Method == http.MethodPost { // a folder of that name takes the place of the file
+					_ = os.Remove(filepath.Join(folder, name))
+					if err := os.Mkdir(filepath.Join(folder, name), 0o700); err != nil {
+						t.Error(err)
+					}
 				}
-			}
-			return answer, err
-		})
-	}, requestOf(newKey), "--make", "--out", func() string { folder = filepath.Join(t.TempDir(), "out"); return folder }())
-	if r.has(t, "certificates made: 1", "the certificate is made, but certificate.cer could not be written", "A look with the same request and another folder writes it down"); r.code != exitStopped {
-		t.Errorf("exit code %d", r.code)
+				return answer, err
+			})
+		}, requestOf(newKey), "--make", "--out", folder)
+		if r.has(t, "certificates made: 1", want); r.code != exitMade || strings.Contains(r.text(), "nothing was made") {
+			t.Errorf("%s: exit code %d: %s", name, r.code, r.text())
+		}
 	}
 }
 

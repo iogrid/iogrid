@@ -428,10 +428,11 @@ gh workflow run one-certificate --repo OWNER/REPOSITORY -f make=true -f sum=SUM
 
 | Exit code | |
 |---|---|
-| 0 | after a look: nothing is in the way that can be seen. After an order: the certificate is in `certificate.cer` |
-| 1 | nothing was made, unless it says `certificates made: 1` (in the job in `output.txt`). Then one is made, and a file could not be written: a look with the same request writes it down. If Apple has refused, its words are in `apple-says.txt`. Also when a certificate with the key of this request is there already: then it is in `certificate.cer`, and if this request was ever ordered, the work is done |
+| 0 | after a look: one more can be ordered, as far as can be seen. After an order: the certificate is in `certificate.cer` |
+| 1 | nothing was made. If Apple has refused, its words are in `apple-says.txt`. Also when a certificate with the key of this request is there already: then it is in `certificate.cer`, and if this request was ever ordered, the work is done |
 | 2 | the call, the request or the key for Apple is wrong, or the job has refused an order: its log says why. Apple was not asked |
-| 3; and also 2, a higher one or none at all, if it has said `the order goes out now` (in the job in `output.txt`) or nobody can read what it has said | **nobody can say whether a certificate was made. Do not start it again**, and not with "Re-run jobs" either. Keep `request.pem` and its key. Look at Apple's website (Certificates) first. If there is a new one, a look with the same request finds it by its key, writes it down and ends with 1. If there is none, look again the next day, there and with the program. Only then a person decides about another order, with the same request and never with a new one |
+| 4 | the certificate is made, and a file could not be written. A look with the same request writes it down and ends with 1 |
+| 3; and also 2, one above 4 or none at all, if it has said `the order goes out now` (in the job in `output.txt`) or nobody can read what it has said | **nobody can say whether a certificate was made. Do not start it again**, and not with "Re-run jobs" either. Keep `request.pem` and its key. Look at Apple's website (Certificates) first. If there is a new one, a look with the same request finds it by its key, writes it down and ends with 1. If there is none, look again the next day, there and with the program. Only then a person decides about another order, with the same request and never with a new one |
 
 **The job sends no second order within a day.** Apple's list may not show at once what an order has made, and
 until then the program cannot see it. So before an order the job asks GitHub whether an earlier run has come
@@ -439,6 +440,14 @@ that far within the last day. If one has, or if GitHub gives no clear answer, it
 earlier one has made nothing. "Re-run jobs" does nothing at all. A look is free at any time. Whoever deletes
 a run at GitHub takes this protection away. On a machine of your own only the folder of the first order
 remembers it: the same line again stops, because `made` is not empty. Do not take another name for it.
+
+**After exit code 0, take the request away from GitHub.** Nobody needs it there any more, and without it every
+later start stops before Apple is asked. Not after 3 or 4: the look that finds the certificate needs the same
+request.
+
+```bash
+gh secret delete ONECERT_REQUEST --repo OWNER/REPOSITORY
+```
 
 It orders nothing if a certificate with the key of the request is there already, of whatever kind, if the
 team has none or more than one for distribution, or if it cannot see all certificates.

@@ -38,13 +38,15 @@ const usage = `onecert: order one Apple Distribution certificate for a signing r
       APP_STORE_CONNECT_PRIVATE_KEY in the environment, or each as a file that <name>_FILE names.
 
 Exit code: 0, 1 when something is not as it has to be, 2 for a wrong call or request, 3 when
-nobody can say whether Apple has made one: look at it there before you go on.
+nobody can say whether Apple has made one: look at it there before you go on. 4 when one is made and
+a file could not be written: a look with the same request and another folder writes it down.
 `
 
 const (
 	exitStopped = 1
 	exitUsage   = 2
 	exitUnsure  = 3
+	exitMade    = 4
 )
 
 // program is what a run needs from outside; a test gives its own.
@@ -110,6 +112,7 @@ func (p *program) run(ctx context.Context, args []string) int {
 	err = p.order(ctx, *request, *out, *makeOne, *sum)
 	var wrong wrongCall
 	var open unsure
+	var made unwritten
 	switch {
 	case err == nil:
 		return 0
@@ -117,6 +120,8 @@ func (p *program) run(ctx context.Context, args []string) int {
 		return p.fail(exitUsage, err)
 	case errors.As(err, &open):
 		return p.fail(exitUnsure, err)
+	case errors.As(err, &made):
+		return p.fail(exitMade, err)
 	}
 	return p.fail(exitStopped, err)
 }
