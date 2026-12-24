@@ -20,7 +20,7 @@ import (
 const website = "https://iogrid.org"
 
 // kit makes what BUILD_GATEWAY_DEMO_KIT names: here the made-up device, which plays a
-// recording (coordinator/services/demo-gateway/cmd/made-up-device).
+// recording (coordinator/services/demo-gateway/internal/made-up-device).
 func (w *world) kit(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -85,7 +85,9 @@ func demo(t *testing.T, w *world) {
 	m := w.mac(t, 1)
 	m.trust(t)
 	m.start(t)
-	r := w.tool(t, t.TempDir(), nil, "--result", "build/*.app", "--command",
+	dir := t.TempDir()
+	write(t, dir, "Shop/main.swift", "the app")
+	r := w.tool(t, dir, nil, "--result", "build/*.app", "--command",
 		"mkdir -p build/Shop.app; echo '<plist>iPhoneSimulator</plist>' > build/Shop.app/Info.plist; echo app > build/Shop.app/Shop")
 	r.exits(t, 0)
 	id := r.id(t)

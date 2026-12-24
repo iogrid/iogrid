@@ -22,7 +22,7 @@ and when somebody left. Pictures, touches, keys and text are never in a log, a m
 | `internal/relay` | sockets, sessions, the line towards the visitor, passing on to the pod that holds a demo, the end |
 | `internal/control` | the one call to `build-gateway`: take, renew and give back the lease |
 | `cmd/demo-gateway` | settings (listed at the top of `main.go`) and the start |
-| `cmd/made-up-device` | plays a recording and answers touches, for tests and for a try without a Mac |
+| `internal/made-up-device` | plays a recording and answers touches, for tests and for a try without a Mac |
 
 ## Try it without a Mac
 

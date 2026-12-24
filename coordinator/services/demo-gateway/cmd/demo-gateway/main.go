@@ -39,10 +39,10 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 )
 
-const service = "demo-gateway"
+const serviceName = "demo-gateway"
 
 func main() {
-	logger := log.Setup(service)
+	logger := log.Setup(serviceName)
 	settings.LoadOrExit(logger)
 	if err := run(context.Background(), logger); err != nil {
 		logger.Error("demo-gateway stopped", slog.String("error", err.Error()))
@@ -51,7 +51,7 @@ func main() {
 }
 
 func run(ctx context.Context, logger *slog.Logger) error {
-	stopTraces, err := otel.Setup(ctx, service, "0.0.1")
+	stopTraces, err := otel.Setup(ctx, serviceName, "0.0.1")
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 
 	// It returns after the signal to stop, when no new socket can come from outside. Those
 	// that are there are not its business any more.
-	err = sharedserver.Run(ctx, sharedserver.Options{ServiceName: service, Logger: logger, LongLivedStreams: true, Mount: func(r chi.Router) { hub.Public(r) }})
+	err = sharedserver.Run(ctx, sharedserver.Options{ServiceName: serviceName, Logger: logger, LongLivedStreams: true, Mount: func(r chi.Router) { hub.Public(r) }})
 	limit, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopFor)
 	defer cancel()
 	hub.Stop(limit)

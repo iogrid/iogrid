@@ -11,6 +11,8 @@
 // The recording was made by web/tests/demo/record.mjs. It has each part in H.264 and JPEG.
 // What the visitor does is printed as a number of events, never as itself: the maker of an
 // app can read the log.
+//
+// It is not under cmd/: what lies there is a service, with files for its secrets.
 package main
 
 import (
