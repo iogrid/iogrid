@@ -47,12 +47,13 @@ const UsageWorkloadType = "BANDWIDTH"
 const providerShareCentsPerGiB = 28
 
 const (
-	bytesPerGiB = 1 << 30
-	usageKey    = "iogrid:proxy:usage" // the hash in Valkey: events by workload_id
-	usageMemory = 10_000               // events that neither NATS nor Valkey has taken
-	usageLimit  = time.Second          // for one call to either of them
-	usagePause  = 2 * time.Second      // between two rounds
-	auditLimit  = 5 * time.Second
+	bytesPerGiB  = 1 << 30
+	usageKey     = "iogrid:proxy:usage" // the hash in Valkey: events by workload_id
+	usageMemory  = 10_000               // events that neither NATS nor Valkey has taken
+	usageLimit   = time.Second          // for one call to either of them
+	usagePause   = 2 * time.Second      // between two rounds
+	auditLimit   = 5 * time.Second
+	auditsAtOnce = 1000                 // entries of the audit on their way to NATS
 )
 
 // AuditEvent is the legal-retention audit payload. Mirrors the antiabuse
@@ -120,7 +121,8 @@ type Emitter struct {
 	quit    context.CancelFunc
 	done    chan struct{} // closed when the rounds have ended
 
-	natsFails atomic.Bool // the last event that was sent did not get into NATS
+	natsFails atomic.Bool   // the last event that was sent did not get into NATS
+	audits    chan struct{} // one place for each entry of the audit on its way
 
 	mu       sync.Mutex
 	closed   bool
@@ -149,10 +151,10 @@ func New(opts Options) *Emitter {
 	}
 	e := &Emitter{
 		logger: logger, valkey: opts.Valkey, limit: usageLimit, pause: usagePause,
-		memory: map[string]unsent{}, fraction: map[string]uint64{},
+		audits: make(chan struct{}, auditsAtOnce), memory: map[string]unsent{}, fraction: map[string]uint64{},
 	}
 	if opts.NATSURL == "" {
-		logger.Info("proxy audit/billing emitter using slog fallback (NATS_URL unset)")
+		logger.Error("NATS_URL is not set: usage only goes to the log, so no customer is billed and no provider is paid")
 		return e
 	}
 	client, err := natsconn.Open(opts.NATSURL, "iogrid-proxy-gateway", logger, natsconn.Audit, natsconn.Billing)
@@ -183,6 +185,12 @@ func (e *Emitter) Close(ctx context.Context) {
 	case <-e.done:
 	case <-ctx.Done():
 	}
+	for range cap(e.audits) { // all places are free: nothing is on its way
+		select {
+		case e.audits <- struct{}{}:
+		case <-ctx.Done():
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.closed = true
@@ -192,9 +200,9 @@ func (e *Emitter) Close(ctx context.Context) {
 	clear(e.memory)
 }
 
-// EmitAudit publishes an AuditEvent. Always logs at INFO so even if
-// JetStream is unavailable the operator gets a structured line.
-func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) error {
+// EmitAudit writes an AuditEvent to the log and publishes it. No customer waits for
+// NATS: what it does not take in time is only in the log.
+func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) {
 	if ev.Timestamp.IsZero() {
 		ev.Timestamp = time.Now()
 	}
@@ -210,19 +218,20 @@ func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) error {
 		slog.String("trace_id", ev.TraceID),
 	)
 	if e.publish == nil {
-		return nil
+		return
 	}
-	body, err := json.Marshal(ev)
-	if err != nil {
-		return err
+	select {
+	case e.audits <- struct{}{}:
+	default:
+		return
 	}
-	subj := AuditSubject + "." + sanitiseSubjectToken(ev.EventKind)
-	err = e.send(ctx, auditLimit, subj, body)
-	if err != nil && !errors.Is(err, context.Canceled) {
-		e.logger.Warn("proxy audit publish failed", slog.String("error", err.Error()))
-		return err
-	}
-	return nil
+	body, _ := json.Marshal(ev) // strings and a time
+	go func() {
+		defer func() { <-e.audits }()
+		if err := e.send(ctx, auditLimit, AuditSubject+"."+sanitiseSubjectToken(ev.EventKind), body); err != nil {
+			e.logger.Warn("proxy audit publish failed", slog.String("error", err.Error()))
+		}
+	}()
 }
 
 // EmitUsage reports the traffic of a finished relay. Nothing else has a record of
@@ -258,12 +267,12 @@ func (e *Emitter) EmitUsage(r Relay) {
 	b, _ := json.Marshal(ev) // strings and numbers
 	id, body := ev.WorkloadID, string(b)
 	e.mu.Lock()
-	room := !e.closed && len(e.memory) < usageMemory
-	if room {
+	closed, room := e.closed, len(e.memory) < usageMemory
+	if !closed && room {
 		e.memory[id] = unsent{body: body}
 	}
 	e.mu.Unlock()
-	if !room {
+	if closed {
 		e.lost(body)
 		return
 	}
@@ -272,13 +281,24 @@ func (e *Emitter) EmitUsage(r Relay) {
 	if e.natsFails.Load() { // NATS may be silent, and only the first events wait for that
 		first, second = second, first
 	}
-	stored := first() == nil || second() == nil
+	switch {
+	case first() == nil || second() == nil:
+		e.forget(id)
+	case room:
+		e.mu.Lock()
+		e.memory[id] = unsent{body: body, left: true}
+		e.mu.Unlock()
+	default:
+		e.lost(body)
+	}
+}
+
+// forget removes events that are stored from memory.
+func (e *Emitter) forget(ids ...string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if stored {
+	for _, id := range ids {
 		delete(e.memory, id)
-	} else {
-		e.memory[id] = unsent{body: body, left: true}
 	}
 }
 
@@ -392,7 +412,7 @@ func (e *Emitter) round(ctx context.Context, sent map[string]struct{}) error {
 
 // storeMemory goes on with the events that EmitUsage could not store. Valkey takes
 // all of them in one call.
-func (e *Emitter) storeMemory() (err error) {
+func (e *Emitter) storeMemory() error {
 	events := map[string]string{}
 	e.mu.Lock()
 	for id, u := range e.memory {
@@ -404,18 +424,14 @@ func (e *Emitter) storeMemory() (err error) {
 	if len(events) == 0 {
 		return nil
 	}
-	stored := slices.Collect(maps.Keys(events))
 	if refused := e.keep(events); refused != nil {
-		if stored, err = e.sendAll(context.Background(), events); err != nil {
-			err = fmt.Errorf("it is only in memory: %w; Valkey: %w", err, refused)
+		if _, err := e.sendAll(context.Background(), events); err != nil {
+			return fmt.Errorf("it is only in memory: %w; Valkey: %w", err, refused)
 		}
+		return nil
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, id := range stored {
-		delete(e.memory, id)
-	}
-	return err
+	e.forget(slices.Collect(maps.Keys(events))...)
+	return nil
 }
 
 // sendAll sends events until one does not get into NATS, or for the time of five
@@ -432,6 +448,7 @@ func (e *Emitter) sendAll(ctx context.Context, events map[string]string) (stored
 		if err := e.sendUsage(body); err != nil {
 			return stored, fmt.Errorf("NATS: %w", err)
 		}
+		e.forget(id) // at once: new events need its place
 		stored = append(stored, id)
 	}
 	return stored, nil

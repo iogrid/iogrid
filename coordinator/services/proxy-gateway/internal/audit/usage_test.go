@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,7 +195,7 @@ func newTest(n *fakeNATS, v *fakeValkey) (*Emitter, *output) {
 	out := &output{}
 	e := &Emitter{
 		logger: slog.New(slog.NewJSONHandler(out, nil)), publish: n.publish, limit: testLimit, pause: testLimit,
-		memory: map[string]unsent{}, fraction: map[string]uint64{},
+		audits: make(chan struct{}, 3), memory: map[string]unsent{}, fraction: map[string]uint64{},
 	}
 	if v.mood != missing {
 		v.hash = map[string]string{}
@@ -446,13 +447,51 @@ func TestClose(t *testing.T) {
 	})
 }
 
+// A full memory costs nothing while one of the two stores works, and otherwise the
+// event leaves a trace.
 func TestMemoryIsLimited(t *testing.T) {
-	e, out := newTest(&fakeNATS{mood: works}, &fakeValkey{mood: missing})
+	n := &fakeNATS{mood: works}
+	e, out := newTest(n, &fakeValkey{mood: missing})
 	for i := range usageMemory {
-		e.memory[fmt.Sprint(i)] = unsent{left: true}
+		e.memory[fmt.Sprint(i)] = unsent{body: `{"workload_id":"old"}`, left: true}
 	}
+	e.EmitUsage(relay("in time"))
+	if n.count("in time") != 1 || strings.Contains(out.String(), "in time") {
+		t.Errorf("%d times in NATS: %s", n.count("in time"), out)
+	}
+	n.set(refuses)
 	e.EmitUsage(relay("too much"))
-	if !strings.Contains(out.String(), "too much") {
-		t.Errorf("no trace of it: %s", out)
+	if !strings.Contains(out.String(), "too much") || len(e.memory) != usageMemory {
+		t.Errorf("%d in memory, no trace of it: %s", len(e.memory), out)
+	}
+	n.set(slow) // what is stored makes room before the others are
+	err := e.storeMemory()
+	if left := usageMemory - len(e.memory); err == nil || left == 0 {
+		t.Errorf("%d events have left the memory: %v", left, err)
+	}
+}
+
+// Nobody waits for the audit, only a few entries hang at once, and Close lets those
+// on their way arrive.
+func TestAuditBesideTheRelay(t *testing.T) {
+	var arrived atomic.Int32
+	free := make(chan struct{})
+	e, _ := newTest(&fakeNATS{mood: works}, &fakeValkey{mood: missing})
+	e.start(func(context.Context, string, []byte) error {
+		<-free
+		arrived.Add(1)
+		return nil
+	})
+	start := time.Now()
+	for range 10 {
+		e.EmitAudit(context.Background(), AuditEvent{EventKind: "relay_started"})
+	}
+	if took := time.Since(start); took > testLimit {
+		t.Errorf("a customer waits %s", took)
+	}
+	time.AfterFunc(testLimit, func() { close(free) })
+	inTime(t, "Close", func() { e.Close(context.Background()) })
+	if n := arrived.Load(); n != 3 {
+		t.Errorf("%d entries arrived, want 3", n)
 	}
 }
