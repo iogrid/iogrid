@@ -77,7 +77,7 @@ func (e *InMemory) Events() []Event {
 // --- NATS / billing-svc wire ------------------------------------------------
 
 // Subject is the BILLING JetStream subject billing-svc subscribes to via
-// `BILLING.metering.>` (metering.SubjectMetering). Keep the prefix in sync.
+// `BILLING.metering.>` (natsconn.Metering). Keep the prefix in sync.
 const Subject = "BILLING.metering.ios_build"
 
 // WireWorkloadType is the workload_type slug billing-svc stores on the

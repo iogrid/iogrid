@@ -93,10 +93,10 @@ func TestNATSComesAndGoes(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	got := make(chan string, 10)
-	go c.Consume(ctx, natsconn.Billing, jetstream.ConsumerConfig{Durable: "test", AckPolicy: jetstream.AckExplicitPolicy},
-		func(_ context.Context, m jetstream.Msg) {
+	go c.Consume(ctx, natsconn.Consumer{Name: "test", Stream: natsconn.Billing, Subject: "BILLING.metering.>", Pause: time.Second},
+		func(_ context.Context, m jetstream.Msg) error {
 			got <- string(m.Data())
-			_ = m.Ack()
+			return nil
 		})
 	for _, round := range []string{"first", "second"} {
 		start := time.Now()

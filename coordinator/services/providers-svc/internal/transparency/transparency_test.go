@@ -3,12 +3,16 @@ package transparency
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
 // TestBridge_ApplyEvent_ProjectsToAuditEvent — the canonical happy
@@ -103,13 +107,59 @@ func TestBridge_ApplyEvent_DropsEventsWithoutProviderID(t *testing.T) {
 	}
 }
 
-// TestBridge_ApplyEvent_BadPayload — malformed JSON must return an
-// error so the NATS layer can NAK (and after MaxDeliver, drop). The
-// in-process path surfaces that as a decode error.
-func TestBridge_ApplyEvent_BadPayload(t *testing.T) {
+// An event that can never be stored becomes a dead letter. Its reason names no value,
+// and no key of a map either.
+func TestBridge_ApplyEvent_Unusable(t *testing.T) {
+	const mark = "203.0.113.7"
 	b := &Bridge{Store: store.NewInMemory()}
-	if _, err := b.ApplyEvent(context.Background(), []byte("not-json")); err == nil {
-		t.Fatal("expected decode error")
+	for payload, want := range map[string]string{
+		mark:                              "it is not JSON of the agreed form",
+		`{"provider_id":"` + mark + `"}`:  "provider_id is not a UUID",
+		`{"reason":["` + mark + `"]}`:     `the field "reason" has the wrong type`,
+		`{"metadata":{"` + mark + `":1}}`: `the field "metadata" has the wrong type`,
+		`{"timestamp":"` + mark + `"}`:    "it is not JSON of the agreed form",
+	} {
+		_, err := b.ApplyEvent(context.Background(), []byte(payload))
+		var unusable natsconn.Unusable
+		if !errors.As(err, &unusable) || unusable.Reason != want {
+			t.Errorf("%s: %v, want %q", payload, err, want)
+		}
+	}
+}
+
+type refusing struct {
+	store.Store
+	err error
+}
+
+func (r refusing) AppendAuditEvent(context.Context, store.AuditEvent) error { return r.err }
+
+func TestBridge_ApplyEvent_StoreErrors(t *testing.T) {
+	payload := []byte(`{"provider_id":"` + uuid.NewString() + `"}`)
+	for code, forGood := range map[string]bool{"22021": true, "57P01": false} {
+		b := &Bridge{Store: refusing{err: fmt.Errorf("insert audit event: %w", &pgconn.PgError{Code: code})}}
+		_, err := b.ApplyEvent(context.Background(), payload)
+		var unusable natsconn.Unusable
+		if err == nil || errors.As(err, &unusable) != forGood {
+			t.Errorf("%s: %v", code, err)
+		}
+	}
+}
+
+// The stream delivers at least once, and a dead letter can be played in again.
+func TestBridge_ApplyEvent_TwiceIsOnce(t *testing.T) {
+	st, pid := store.NewInMemory(), uuid.NewString()
+	sub, cancel := st.SubscribeAuditEvents(pid)
+	defer cancel()
+	b := &Bridge{Store: st}
+	for _, at := range []string{"01", "02", "01"} {
+		if _, err := b.ApplyEvent(context.Background(), []byte(`{"timestamp":"2026-12-25T00:00:`+at+`Z","provider_id":"`+pid+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, _, err := st.ListAuditEvents(context.Background(), pid, store.AuditQuery{})
+	if err != nil || len(events) != 2 || len(sub) != 2 {
+		t.Errorf("%d rows, %d sent to the page, want 2 and 2 (%v)", len(events), len(sub), err)
 	}
 }
 

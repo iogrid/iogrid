@@ -36,6 +36,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
@@ -50,6 +51,13 @@ const (
 func main() {
 	logger := log.Setup(serviceName)
 	settings.LoadOrExit(logger)
+	if len(os.Args) > 1 && os.Args[1] == "dead-letters" { // for a person; see docs/RUNBOOKS.md
+		if err := natsconn.DeadLetterCommand(context.Background(), os.Getenv("NATS_URL"), os.Args[2:], os.Stdout); err != nil {
+			logger.Error("dead-letters", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		return
+	}
 	logger.Info("starting billing-svc", slog.String("version", serviceVersion))
 
 	ctx := context.Background()
@@ -104,7 +112,7 @@ func main() {
 
 	// Metering consumer — only runs when NATS_URL configured.
 	if cfg.NATSURL != "" {
-		cons, err := metering.NewConsumer(cfg.NATSURL, st, logger)
+		cons, err := metering.NewConsumer(cfg.NATSURL, st, ledger.New(pool, cfg.CreditLimits), logger)
 		if err != nil {
 			logger.Error("metering consumer setup failed",
 				slog.String("error", err.Error()))
