@@ -30,7 +30,7 @@ jobs:
           set +e
           SERVICES="identity-svc providers-svc workloads-svc antiabuse-svc \
                     billing-svc telemetry-svc gateway-bff proxy-gateway \
-                    build-gateway vpn-gateway web admin"
+                    build-gateway vpn-gateway web admin releases"
           fail=0
           for svc in $SERVICES; do
             HTTP=$(curl -sS -u "$HARBOR_USER:$HARBOR_PASS" \
@@ -48,4 +48,4 @@ jobs:
             echo "::error::$fail services missing from harbor mirror"
             exit 1
           fi
-          echo "All 12 services present in harbor mirror."
+          echo "All 13 services present in harbor mirror."
