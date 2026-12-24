@@ -141,7 +141,7 @@ func TestNoRedirectIsFollowed(t *testing.T) {
 			// The same for something that is made: 307 would send it a second time.
 			a = newApple(t)
 			a.refuse["POST /v1/bundleIds"] = []string{strconv.Itoa(code) + " " + to}
-			if r := a.run(t, aPlan(), t.TempDir(), "--make"); r.code != exitStopped || len(a.made) != 0 {
+			if r := a.run(t, aPlan(), t.TempDir(), "--make"); r.code != exitUnsure || len(a.made) != 0 {
 				t.Errorf("%d for a POST to %s: exit code %d, made %v", code, to, r.code, a.made)
 			}
 		}
@@ -151,7 +151,7 @@ func TestNoRedirectIsFollowed(t *testing.T) {
 func TestNextPageElsewhereIsRefused(t *testing.T) {
 	for _, next := range []string{
 		"https://example.org/v1/certificates?cursor=1", "http://" + appleHost + "/v1/certificates?cursor=1",
-		"https://" + appleHost + "/v1/certificates/CERTLIVE03", "//example.org/v1/certificates", "/v1/users",
+		"https://" + appleHost + "/v1/certificates/CERTLIVE03", "//example.org/v1/certificates", "/v1/users", "/v1/devices",
 	} {
 		a := newApple(t)
 		a.refuse["GET /v1/certificates"] = []string{`200 {"data":[],"links":{"next":"` + next + `"}}`}
@@ -237,9 +237,8 @@ func TestTokenLivesTenMinutesAndIsRenewed(t *testing.T) {
 
 // Over a long run each request has a token that Apple still takes.
 func TestLongRunRenewsItsToken(t *testing.T) {
-	a := newApple(t)
-	a.public = &testKey.PublicKey
-	clock := now
+	a, clock := newApple(t), now
+	a.time = func() time.Time { return clock }
 	env := testEnv()
 	key, err := readKey(func(n string) string { return env[n] })
 	if err != nil {
@@ -249,13 +248,31 @@ func TestLongRunRenewsItsToken(t *testing.T) {
 	defer server.Close()
 	c := newClient(&program{apple: standIn{server}, now: func() time.Time { return clock }}, key, false, func(string) {})
 	for range 5 {
-		if _, _, err := c.list(t.Context(), "/v1/devices", url.Values{}); err != nil && clock.Equal(now) {
+		if _, _, err := c.list(t.Context(), "/v1/devices", url.Values{}); err != nil {
 			t.Fatal(err)
 		}
 		clock = clock.Add(5 * time.Minute)
 	}
 	if len(a.tokens) != 3 { // minutes 0 and 5, 10 and 15, 20
 		t.Errorf("%d tokens in 20 minutes", len(a.tokens))
+	}
+}
+
+// A token that reads can do nothing else, and one that orders is sent with orders only.
+func TestTokensThatCanOnlyRead(t *testing.T) {
+	a := newApple(t) // it looks at the scope of every request
+	r := a.run(t, aPlan(), t.TempDir(), "--make")
+	r.has(t, "Apple takes a token that can only read: yes")
+	if r.code != 0 {
+		t.Error(r.err)
+	}
+	// If Apple reads its documentation in another way than we, it goes on without.
+	a = newApple(t)
+	a.noScopes = true
+	r = a.run(t, aPlan(), t.TempDir())
+	r.has(t, "Apple takes a token that can only read: no")
+	if r.code != 0 || a.requests[0].URL.String() != a.requests[1].URL.String() || a.requests[1].URL.String() == a.requests[2].URL.String() {
+		t.Errorf("exit code %d, %d requests: %s", r.code, len(a.requests), r.err)
 	}
 }
 

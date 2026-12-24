@@ -13,19 +13,29 @@ nothing itself.
 | `adhoc package` | from the results of a build: the unsigned app in one file, its SHA-256, the commit, the entitlements |
 
 **State on 24 December 2026: tested against a stand-in for Apple only.** Nobody has run
-`adhoc profiles` against Apple. [What is not known yet](#what-is-not-known-yet) lists what
-the first run will show.
+`adhoc profiles` against Apple. [Look at this in the first dry run](#look-at-this-in-the-first-dry-run)
+lists what the first runs will show.
+
+Build it into a folder of its own, **outside of every repository**. The plan and the profiles
+name people's iPhones, and this repository is public:
 
 ```bash
-cd cmd/adhoc && go build -o adhoc . && ./adhoc help
+mkdir -m 700 ~/adhoc
+(cd cmd/adhoc && go build -o ~/adhoc/adhoc .)
+cd ~/adhoc && ./adhoc help
 ```
+
+The program refuses a plan and a folder for results inside of a Git work tree, of any repository.
+`.gitignore` names these files too, and `iogrid build` does not send them (tools after
+`v0.1.3-cli`).
 
 ## What it cannot do
 
-A distribution certificate signs all apps of a team. Whoever revokes it stops each of them
-on every iPhone at once. Tools that look after certificates by themselves (`fastlane cert`,
-`match`, Xcode's automatic signing) may do that. This one cannot. Everything that it sends
-goes through one place with a fixed list, [`gate.go`](../../cmd/adhoc/gate.go):
+A distribution certificate signs all apps of a team. Whoever revokes it stops every app that is
+signed ad hoc with it, on every iPhone at once. Other tools can do that or make new ones:
+`fastlane match nuke` revokes them, `fastlane cert` and Xcode's automatic signing make one when
+they find none that they can use. This one can do neither. Everything that it sends goes through
+one place with a fixed list, [`gate.go`](../../cmd/adhoc/gate.go):
 
 | | certificates | devices | identifiers | capabilities | profiles |
 |---|---|---|---|---|---|
@@ -33,13 +43,15 @@ goes through one place with a fixed list, [`gate.go`](../../cmd/adhoc/gate.go):
 | make | **no** | **no** | with `--make` | with `--make` | with `--make` |
 | change, delete, revoke | **no** | **no** | **no** | **no** | **no** |
 
-It talks to `api.appstoreconnect.apple.com` only, over HTTPS, and follows no redirect.
+It talks to `api.appstoreconnect.apple.com` only, over HTTPS, and follows no redirect. What it
+sends to read carries a token that can only read, so that Apple, too, would refuse anything else.
 
 ## Profiles
 
 ### The plan
 
-The plan is a JSON file. It names people's iPhones, so **keep it out of every repository**.
+The plan is a JSON file, for example `~/adhoc/adhoc-plan.json`. It names people's iPhones, so
+**keep it out of every repository**.
 
 ```json
 {
@@ -85,43 +97,76 @@ base64). It never shows them, also not in an error.
 ### Look first, then make
 
 ```bash
-./adhoc profiles --plan plan.json                       # only reads, and says what is missing
-./adhoc profiles --plan plan.json --out new --make      # makes it, and writes the profiles
+cd ~/adhoc
+./adhoc profiles --plan adhoc-plan.json                        # only reads, and says what is missing
+./adhoc profiles --plan adhoc-plan.json --out profiles --make  # makes it, and writes the profiles
 ```
 
-It reads everything first. If one thing is not as the plan says, it makes nothing at all.
+It reads everything first. If one thing is not as the plan says, it makes nothing at all. One
+thing it can learn only while it makes: whether another team has an identifier. Then the entries
+before that one are made already.
 
 | What it finds | What it does |
 |---|---|
 | no such identifier | makes it, with the capabilities of the plan |
 | the identifier with the same capabilities | uses it |
 | the identifier with other capabilities | says which, and stops. It never changes one |
-| another team has the identifier | says so and stops. Apple tells this only when it is made |
+| an identifier of your team that differs only in capital letters | says so and stops |
+| another team has the identifier | says so and stops |
 | an ad hoc profile for exactly this certificate and these iPhones, still valid | uses it, whatever its name is |
 | a profile of that name that does not fit | leaves it alone, and makes one with a number behind the name |
 
-So a second run makes nothing. When Apple does not answer, the program tries again with
-growing pauses, and before it sends an order again it looks whether the first one has worked.
+So a second run makes nothing. After it has switched on a capability it waits half a minute,
+because Apple may make a profile without it before that. It looks into each profile for the right
+that belongs to the capability (for `APPLE_ID_AUTH`, `APP_GROUPS`, `ASSOCIATED_DOMAINS`,
+`NETWORK_EXTENSIONS` and `PUSH_NOTIFICATIONS`) and does not write one down that lacks it.
 
-After it has switched on a capability it waits half a minute, because Apple may make a profile
-without it before that. It looks into each profile for the right that belongs to the capability
-(for `APPLE_ID_AUTH`, `APP_GROUPS`, `ASSOCIATED_DOMAINS`, `NETWORK_EXTENSIONS` and
-`PUSH_NOTIFICATIONS`) and does not write one down that lacks it.
+### When it stops halfway
 
-If it stops between an identifier and its capabilities, it says so. Switch them on by hand,
-then run it again: it cannot know its own half identifier from one of somebody else.
+**Only what Apple's own answer to this run names is ours.** If an answer is lost, or Apple answers
+500, an identifier that is there afterwards may be the one of a colleague who was quicker. Nobody
+can tell from the outside. The program does not touch it.
+
+It says by name what it has made, and what it may have made:
+
+```text
+certainly made: 0 identifiers, 0 capabilities, 0 profiles
+unknown: these may have been made
+  identifier org.example.app with the name "Example App"
+```
+
+| Exit code | |
+|---|---|
+| 0 | everything is there and written down |
+| 1 | something is not as it has to be. What was made is named |
+| 2 | the call or the plan is wrong. Apple was not asked |
+| 3 | **nobody can say who has made something at Apple.** Look at it on Apple's website first. The program says where, and what each thing that you may find means |
+
+| Apple's answer to an order | What the program does |
+|---|---|
+| a refusal (400, 403, 409 ...) | stops: nothing was made |
+| too many requests (429): refused, too | waits, looks whether somebody else has made it by now, and if not, sends it again |
+| none, or 500 and above, for an identifier or a capability | waits and looks. If an identifier is there now, it stops with 3. If not, it sends it again: Apple can hold it only once |
+| the same for a profile | looks and stops with 3. It does not send it again, because Apple may take two profiles of one name. The next run uses the one that is there, if it fits |
+
+An identifier that this run has made and that lacks capabilities is not finished by the next run:
+that one cannot know whose it is. Switch them on by hand, then run it again. **Nothing ever has to
+be deleted**: a profile that is of no use does no harm.
 
 ### What comes out
 
 In the folder of `--out`, readable for you alone: `<identifier>.mobileprovision` for each
-entry, and `apple-says.txt` if Apple refused something. **Both kinds of file can hold the
-numbers or the names of iPhones. Never publish them**, also not as an artifact of a workflow in
-a public repository.
+entry, and `apple-says.txt` if there is more to read, such as Apple's own words. The folder has to
+be new or empty, so that no profile of an earlier run is taken for a new one. **Both kinds of file
+can hold the numbers or the names of iPhones. Never publish them**, also not as an artifact of a
+workflow in a public repository.
 
 Whoever signs may want the profiles under other names, such as `App.mobileprovision` beside
 `App.entitlements`: rename them.
 
-What it prints is harmless: counts, identifiers, yes and no.
+What it prints names no person, no device and no key. **It does name the identifiers and the
+profiles of the plan.** If an app is not public yet, its identifier is not either: then do not run
+this where everybody reads the log.
 
 ## Package
 
@@ -132,14 +177,27 @@ the extension `Tunnel.appex`:
 iogrid build --command '
   xcodebuild -scheme App -destination generic/platform=iOS -archivePath build/App.xcarchive \
     archive CODE_SIGNING_ALLOWED=NO &&
-  cp App/App.entitlements Tunnel/Tunnel.entitlements build/' \
+  cp App/App.entitlements Tunnel/Tunnel.entitlements build/ &&
+  /usr/libexec/PlistBuddy -c "Add :application-identifier string TEAM123456.org.example.app" build/App.entitlements &&
+  /usr/libexec/PlistBuddy -c "Add :application-identifier string TEAM123456.org.example.app.tunnel" build/Tunnel.entitlements' \
   --result build/App.xcarchive --result 'build/*.entitlements'
 
-adhoc package --results iogrid-results --commit "$(git rev-parse HEAD)" --out package
+~/adhoc/adhoc package --results iogrid-results --commit "$(git rev-parse HEAD)" --out ~/adhoc/package
 ```
 
 `App.entitlements` is always the one of the app. The one of an extension has the name of its
-folder in `PlugIns`. If a part has none on purpose, say `--no-entitlements Tunnel`.
+folder in `PlugIns`.
+
+**The entitlements in a project are not the whole list.** Xcode adds some when it signs, and here
+it does not sign:
+
+| | |
+|---|---|
+| `application-identifier` | the ten signs of the team, a point, and the identifier of the part. Without it no iPhone starts the app, so `package` refuses a file that lacks it, and one with the identifier of another app |
+| `com.apple.developer.team-identifier` | the ten signs of the team. `package` says when it is not there: then whoever signs has to add it |
+| `keychain-access-groups` | only if the project has some. Write out `$(AppIdentifierPrefix)`. `package` takes the groups of this app (`TEAM123456.org.example.app`, its extensions, and what begins with that and a point) and refuses every other one: such a group opens what another app has stored |
+
+It prints the names of all entitlements of each part. Compare them with what the app needs.
 
 `package/` then holds:
 
@@ -154,24 +212,38 @@ Give the SHA-256 that it prints to whoever signs **on another way than the file*
 the file could swap a checksum beside it.
 
 It refuses a build for the simulator or for another processor, an app with a signature or a
-profile in it, links, odd file names, two files that a Mac takes for one, more than 500 MB, an
-app inside of the app (such as one for a watch), entitlements that are missing or that belong to
-no part, and those with a variable such as `$(AppIdentifierPrefix)`. A framework that its maker
+profile in it, links, odd file names, two files that a Mac takes for one, more than 500 MB or
+100,000 files and folders, an app inside of the app (such as one for a watch), entitlements that
+are missing or that belong to no part, and those with a variable such as
+`$(AppIdentifierPrefix)`. A framework that its maker
 has signed is allowed and named: whoever signs the app replaces that signature.
 
-## What is not known yet
+## Look at this in the first dry run
 
 Read in Apple's documentation: the addresses, the fields and their values, the token, the
-paging, the status codes and the form of an error. It does not say the following. The program
-is built so that a wrong guess makes it stop, not make something wrong.
+paging, the status codes and the form of an error. It does not say the following; only Apple's
+real answers do. The program is built so that a wrong guess makes it stop, not make something
+wrong. "Dry run" is the call without `--make`; what only an order can show is in the second table.
 
-- **What Apple answers for an identifier of another team.** We expect 409 with
-  `ENTITY_ERROR.ATTRIBUTE.INVALID`. Any other 409 is told as "most likely another team has it", too.
-- **Whether two profiles can have one name.** The program never tries.
-- **Whether a list shows at once what was made a moment ago.** It asks up to six times.
-- **Which names Apple refuses.** The program takes fewer signs than Apple.
-- **Which capabilities a new identifier has by itself.** In-App Purchase, by Apple's help pages;
-  Game Center, by older ones. Both are never counted as a difference.
-- **Which kinds of Network Extensions the profile then allows.** The program looks whether the right
-  is there, not what it says. The signing side has to compare the profile with the entitlements
-  before it signs.
+| In the dry run | What it means |
+|---|---|
+| It ends with 0 and says "yes" for the certificate and the iPhones | the addresses, the fields, the paging and the key are as we read them |
+| `Apple answers 400` | Apple does not take a question as we ask it, most likely `limit[bundleIdCapabilities]`. Nothing can be made. The program has to be changed |
+| `Apple takes a token that can only read: no` | Apple reads the scope of a token in another way than we. The program goes on with a token without one, and still sends no order without `--make`. No reason to stop |
+| `your own team has ... already` | an identifier in other capital letters is there. Whether Apple takes both is not known. Use the one that is there |
+| an identifier is there `with other capabilities`, and "More" names some that nobody has chosen | Apple switches on more by itself than In-App Purchase and Game Center, the two that the program knows. Then every new identifier would stop with "which nobody has ordered". Add it to `byApple` in `plan.go` |
+| `a profile that fits is there: yes` for an app with capabilities | the program can read the rights in a real profile |
+| the profile ... `is at Apple, but without the right for` ... | either it lacks it, or the rights do not stand in a real profile as plain text in one piece. Get that profile from Apple's website and look: `security cms -D -i FILE` on a Mac. If the right is there, the program reads it wrongly and has to be changed; another profile would not help |
+
+| When something is made for the first time | What it means |
+|---|---|
+| `Apple answers 409 ... The identifier is not free` | another team has it. We expect `ENTITY_ERROR.ATTRIBUTE.INVALID (/data/attributes/identifier)`. With another code the reason may be another one: read `apple-says.txt` before you take another identifier |
+| `Apple answers 409` for a capability | perhaps it is on already. The program asks only for what the list does not show, so the list was late. Look on the website; if it is on, run it again |
+| `Apple took it, but does not show it as it was ordered` | Apple's lists are later than a minute. Nothing is wrong. Run it again in some minutes |
+| `Apple answers 409` for a profile | two profiles cannot have one name, and somebody was quicker. Run it again: it takes a free name |
+| the first new profile is `without the right for` | half a minute was too short, or see the last line of the table above. Look into the profile before you make another one |
+
+Two more things that no answer of Apple shows: which names it refuses (the program takes fewer
+signs than Apple), and which kinds of Network Extensions a profile allows. The program looks
+whether the right is there, not what it says. The signing side has to compare the profile with the
+entitlements before it signs.

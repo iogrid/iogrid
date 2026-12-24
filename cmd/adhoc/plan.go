@@ -12,8 +12,8 @@ import (
 	"strings"
 )
 
-// plan says what is wanted. It names people's devices, so it is no file of a repository, and
-// what is wrong with it is told by the place and never by the value.
+// plan says what is wanted. It names people's devices, so readPlan takes none out of a
+// repository, and what is wrong with it is told by the place and never by the value.
 type plan struct {
 	Certificate struct {
 		ID     string `json:"id"`
@@ -91,11 +91,18 @@ var (
 )
 
 func readPlan(path string) (*plan, error) {
+	if inGit(path) {
+		return nil, errors.New("the plan" + isInGit)
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, errors.New("the plan cannot be read")
 	}
 	in := json.NewDecoder(bytes.NewReader(raw))
+	if err := checkFields(in); err != nil {
+		return nil, planError(err, in.InputOffset())
+	}
+	in = json.NewDecoder(bytes.NewReader(raw))
 	in.DisallowUnknownFields()
 	p := &plan{}
 	if err := in.Decode(p); err != nil {
@@ -107,11 +114,54 @@ func readPlan(path string) (*plan, error) {
 	return p, p.check()
 }
 
+var (
+	fieldNames = []string{"certificate", "id", "serial", "devices", "apps", "identifier", "name", "capabilities", "profile"}
+	errUnknown = errors.New("json: unknown field")
+	errTwice   = errors.New("twice")
+)
+
+// checkFields wants each field at most once in its object, and spelled as we spell it. The
+// decoder would take the last of two, and "Devices" for "devices".
+func checkFields(in *json.Decoder) error {
+	begin, err := in.Token()
+	if err != nil {
+		return err
+	}
+	if begin != json.Delim('{') && begin != json.Delim('[') {
+		return nil
+	}
+	seen := map[string]bool{}
+	for in.More() {
+		if begin == json.Delim('{') {
+			field, err := in.Token()
+			if err != nil {
+				return err
+			}
+			name, _ := field.(string)
+			if !slices.Contains(fieldNames, name) {
+				return errUnknown
+			}
+			if seen[name] {
+				return errTwice
+			}
+			seen[name] = true
+		}
+		if err := checkFields(in); err != nil {
+			return err
+		}
+	}
+	_, err = in.Token()
+	return err
+}
+
 // planError leaves out what the decoder quotes from the file.
 func planError(err error, at int64) error {
 	var kind *json.UnmarshalTypeError
 	if errors.As(err, &kind) {
 		return fmt.Errorf("the plan: %s is not of the right kind", kind.Field)
+	}
+	if errors.Is(err, errTwice) {
+		return fmt.Errorf("the plan says something twice, before byte %d", at)
 	}
 	if strings.HasPrefix(err.Error(), "json: unknown field") {
 		return fmt.Errorf("the plan has a field that is not known, before byte %d", at)

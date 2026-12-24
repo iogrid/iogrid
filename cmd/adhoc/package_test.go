@@ -110,11 +110,21 @@ const (
 `
 )
 
+// rightsOf is the same for a signature: with the identifier, as Xcode would add it.
+func rightsOf(id string) string {
+	return strings.Replace(rights, "<dict>\n", "<dict>\n\t<key>application-identifier</key>\n\t<string>TEAM123456."+id+"</string>\n", 1)
+}
+
+// asks is rightsOf the app with one more entitlement.
+func asks(more string) string {
+	return strings.Replace(rightsOf("org.example.app"), "</dict>", more+"</dict>", 1)
+}
+
 // aBuild is what a build of an app with an extension and a framework gives back.
 func aBuild() map[string]string {
 	return map[string]string{
-		"App.entitlements":                             rights,
-		"Tunnel.entitlements":                          rights,
+		"App.entitlements":                             rightsOf("org.example.app"),
+		"Tunnel.entitlements":                          rightsOf("org.example.app.tunnel"),
 		"App.xcarchive/Info.plist":                     "of the archive",
 		"App.xcarchive/dSYMs/Example.app.dSYM/x":       "symbols",
 		inApp + "Example":                              program64,
@@ -223,6 +233,10 @@ func TestPackage(t *testing.T) {
 	want := `app: org.example.app
 extensions: 1
   org.example.app.tunnel
+entitlements of org.example.app: application-identifier com.apple.developer.networking.networkextension
+  whoever signs has to add com.apple.developer.team-identifier
+entitlements of org.example.app.tunnel: application-identifier com.apple.developer.networking.networkextension
+  whoever signs has to add com.apple.developer.team-identifier
 files: 8, programs: 3
 for an iPhone: yes, signed already: no
 commit: ` + builtFrom + `
@@ -230,7 +244,7 @@ SHA-256 of App.tar.gz: ` + hexSum + "\n"
 	if r.out != want {
 		t.Errorf("it says:\n%s\nnot:\n%s", r.out, want)
 	}
-	if read(t, r.dir, "COMMIT") != builtFrom+"\n" || read(t, r.dir, "App.entitlements") != rights || read(t, r.dir, "Tunnel.entitlements") != rights ||
+	if read(t, r.dir, "COMMIT") != builtFrom+"\n" || read(t, r.dir, "App.entitlements") != aBuild()["App.entitlements"] || read(t, r.dir, "Tunnel.entitlements") != aBuild()["Tunnel.entitlements"] ||
 		!strings.Contains(read(t, r.dir, "SHA256SUMS"), hexSum+"  App.tar.gz\n") || strings.Count(read(t, r.dir, "SHA256SUMS"), "\n") != 4 {
 		t.Errorf("the package is not whole: %s", read(t, r.dir, "SHA256SUMS"))
 	}
@@ -317,26 +331,46 @@ func TestPackageRefuses(t *testing.T) {
 		"an option for a name":           {map[string]string{app + "-rf": "x"}, "has a name with other signs"},
 		"two names that a Mac mixes up":  {map[string]string{app + "assets.CAR": "x"}, "two files are called"},
 		"a watch app":                    {map[string]string{app + "Watch/W.app/W": program64}, "is an app inside of the app"},
-		"no entitlements of the app":     {map[string]string{"App.entitlements": ""}, "org.example.app: there is no App.entitlements beside the archive. If it has none on purpose, say --no-entitlements App"},
+		"no entitlements of the app":     {map[string]string{"App.entitlements": ""}, "org.example.app: there is no App.entitlements beside the archive. Each part needs one, at least with its application-identifier"},
 		"none of the extension":          {map[string]string{"Tunnel.entitlements": ""}, "org.example.app.tunnel: there is no Tunnel.entitlements"},
 		"some for nobody":                {map[string]string{"Share.entitlements": rights}, `there are entitlements for "Share", and the app has no such extension`},
 		"the extension is lost": {map[string]string{app + "PlugIns/Tunnel.appex/Tunnel": "", app + "PlugIns/Tunnel.appex/Info.plist": ""},
 			`there are entitlements for "Tunnel"`},
-		"entitlements with a variable":  {map[string]string{"App.entitlements": strings.Replace(rights, "packet", "$(AppIdentifierPrefix)x", 1)}, "App.entitlements has a variable"},
-		"entitlements that are none":    {map[string]string{"App.entitlements": "{}"}, "App.entitlements is no list of entitlements"},
-		"entitlements that are cut":     {map[string]string{"App.entitlements": rights[:150]}, "App.entitlements is no list of entitlements"},
-		"another list":                  {map[string]string{"App.entitlements": "<plist><array/></plist>"}, "App.entitlements is no list of entitlements"},
-		"an entitlement twice":          {map[string]string{"App.entitlements": "<plist><dict><key>a</key><true/><key>a</key><false/></dict></plist>"}, "names an entitlement twice"},
-		"no Info.plist":                 {map[string]string{app + "Info.plist": ""}, `"Example.app" has no Info.plist`},
-		"an Info.plist as text":         {map[string]string{app + "Info.plist": rights}, "is not in the binary form"},
-		"a damaged Info.plist":          {map[string]string{app + "Info.plist": "bplist00" + strings.Repeat("\xff", 60)}, "Info.plist is damaged"},
-		"an Info.plist with two ids":    {map[string]string{app + "Info.plist": info("CFBundleIdentifier", "org.example.app", "CFBundleIdentifier", "org.example.other")}, "says something twice"},
-		"no identifier":                 {map[string]string{app + "Info.plist": info("CFBundleExecutable", "Example")}, "has no identifier of its own"},
-		"one identifier for two":        {map[string]string{app + "PlugIns/Tunnel.appex/Info.plist": infoOf("org.example.app", "Tunnel")}, "has no identifier of its own"},
-		"the program is not there":      {map[string]string{app + "Example": ""}, "the program that its Info.plist names is not there"},
-		"the program is no program":     {map[string]string{app + "Example": "#!/bin/sh"}, "the program that its Info.plist names is not there"},
-		"two apps":                      {map[string]string{"App.xcarchive/Products/Applications/Other.app/Info.plist": "x"}, "there is not exactly one app"},
-		"something else beside the app": {map[string]string{"App.xcarchive/Products/Applications/README": "x"}, "there is not exactly one app"},
+		"no application-identifier": {map[string]string{"App.entitlements": rights},
+			"App.entitlements lacks application-identifier. No iPhone starts an app without it, and Xcode adds it only when it signs. Write into the file:\n  <key>application-identifier</key><string>TEAM.org.example.app</string>"},
+		"none in the extension": {map[string]string{"Tunnel.entitlements": rights}, "Tunnel.entitlements lacks application-identifier"},
+		"that of the app in the extension": {map[string]string{"Tunnel.entitlements": rightsOf("org.example.app")},
+			"Tunnel.entitlements has an application-identifier that is not the ten signs of the team and .org.example.app.tunnel"},
+		"that of another app":            {map[string]string{"App.entitlements": rightsOf("org.example.other")}, "is not the ten signs of the team and .org.example.app"},
+		"one for all apps":               {map[string]string{"App.entitlements": rightsOf("*")}, "is not the ten signs of the team"},
+		"one without a team":             {map[string]string{"App.entitlements": strings.Replace(rightsOf("org.example.app"), "TEAM123456.", "", 1)}, "is not the ten signs of the team"},
+		"one that is no text":            {map[string]string{"App.entitlements": "<plist><dict><key>application-identifier</key><array><string>TEAM123456.org.example.app</string></array></dict></plist>"}, "is not the ten signs"},
+		"two teams":                      {map[string]string{"Tunnel.entitlements": strings.Replace(rightsOf("org.example.app.tunnel"), "TEAM123456", "TEAM654321", 1)}, "Tunnel.entitlements is of another team than App.entitlements"},
+		"the keychain of another app":    {map[string]string{"App.entitlements": asks("<key>keychain-access-groups</key><array><string>TEAM123456.org.example.app</string><string>TEAM123456.org.example.other</string></array>")}, `asks for the keychain group "TEAM123456.org.example.other", which is not one of org.example.app`},
+		"one with a name that begins so": {map[string]string{"App.entitlements": asks("<key>keychain-access-groups</key><array><string>TEAM123456.org.example.apple</string></array>")}, "asks for the keychain group"},
+		"all keychains":                  {map[string]string{"App.entitlements": asks("<key>keychain-access-groups</key><array><string>TEAM123456.*</string></array>")}, "asks for the keychain group"},
+		"the keychain of another team":   {map[string]string{"Tunnel.entitlements": strings.Replace(rightsOf("org.example.app.tunnel"), "</dict>", "<key>keychain-access-groups</key><array><string>TEAM654321.org.example.app</string></array></dict>", 1)}, "asks for the keychain group"},
+		"a keychain that is no list":     {map[string]string{"App.entitlements": asks("<key>keychain-access-groups</key><string>TEAM123456.org.example.other</string>")}, "keychain-access-groups that are no list of texts"},
+		"a keychain in a deeper list":    {map[string]string{"App.entitlements": asks("<key>keychain-access-groups</key><array><array><string>TEAM123456.org.example.other</string></array></array>")}, "keychain-access-groups that are no list of texts"},
+		"a value without a name":         {map[string]string{"App.entitlements": asks("<true/>")}, "App.entitlements is no list of entitlements"},
+		"a name without a value":         {map[string]string{"App.entitlements": asks("<key>a</key>")}, "App.entitlements is no list of entitlements"},
+		"a name with a line break":       {map[string]string{"App.entitlements": asks("<key>a\n::set-output</key><true/>")}, "App.entitlements is no list of entitlements"},
+		"entitlements without an end":    {map[string]string{"App.entitlements": asks("<!--" + strings.Repeat("x", 1<<20) + "-->")}, "App.entitlements is larger than 1 MB"},
+		"entitlements with a variable":   {map[string]string{"App.entitlements": strings.Replace(rights, "packet", "$(AppIdentifierPrefix)x", 1)}, "App.entitlements has a variable"},
+		"entitlements that are none":     {map[string]string{"App.entitlements": "{}"}, "App.entitlements is no list of entitlements"},
+		"entitlements that are cut":      {map[string]string{"App.entitlements": rights[:150]}, "App.entitlements is no list of entitlements"},
+		"another list":                   {map[string]string{"App.entitlements": "<plist><array/></plist>"}, "App.entitlements is no list of entitlements"},
+		"an entitlement twice":           {map[string]string{"App.entitlements": "<plist><dict><key>a</key><true/><key>a</key><false/></dict></plist>"}, "names an entitlement twice"},
+		"no Info.plist":                  {map[string]string{app + "Info.plist": ""}, `"Example.app" has no Info.plist`},
+		"an Info.plist as text":          {map[string]string{app + "Info.plist": rights}, "is not in the binary form"},
+		"a damaged Info.plist":           {map[string]string{app + "Info.plist": "bplist00" + strings.Repeat("\xff", 60)}, "Info.plist is damaged"},
+		"an Info.plist with two ids":     {map[string]string{app + "Info.plist": info("CFBundleIdentifier", "org.example.app", "CFBundleIdentifier", "org.example.other")}, "says something twice"},
+		"no identifier":                  {map[string]string{app + "Info.plist": info("CFBundleExecutable", "Example")}, "has no identifier of its own"},
+		"one identifier for two":         {map[string]string{app + "PlugIns/Tunnel.appex/Info.plist": infoOf("org.example.app", "Tunnel")}, "has no identifier of its own"},
+		"the program is not there":       {map[string]string{app + "Example": ""}, "the program that its Info.plist names is not there"},
+		"the program is no program":      {map[string]string{app + "Example": "#!/bin/sh"}, "the program that its Info.plist names is not there"},
+		"two apps":                       {map[string]string{"App.xcarchive/Products/Applications/Other.app/Info.plist": "x"}, "there is not exactly one app"},
+		"something else beside the app":  {map[string]string{"App.xcarchive/Products/Applications/README": "x"}, "there is not exactly one app"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := aBuild()
@@ -383,18 +417,17 @@ func TestPackageOfAFrameworkThatItsMakerSigned(t *testing.T) {
 	r.has(t, "frameworks with the signature of their maker, which has to be replaced: 1")
 }
 
-func TestPackageWithoutEntitlements(t *testing.T) {
+// What an app and its extension share, and what the signer would have to add otherwise.
+func TestPackageWithAKeychainOfItsOwn(t *testing.T) {
 	files := aBuild()
-	delete(files, "App.entitlements")
-	r := pack(t, lay(t, files, true), "--no-entitlements", "App")
-	if r.code != 0 {
-		t.Fatal(r.err)
+	groups := "<key>keychain-access-groups</key><array><string>TEAM123456.org.example.app</string><string>TEAM123456.org.example.app.shared</string></array>"
+	files["App.entitlements"] = asks(groups + "<key>com.apple.developer.team-identifier</key><string>TEAM123456</string>")
+	files["Tunnel.entitlements"] = strings.Replace(files["Tunnel.entitlements"], "</dict>", groups+"</dict>", 1)
+	r := pack(t, lay(t, files, true))
+	if r.code != 0 || strings.Count(r.out, "whoever signs has to add") != 1 {
+		t.Errorf("exit code %d: %s", r.code, r.text())
 	}
-	if read(t, r.dir, "App.entitlements") != noEntitlements || checkEntitlements([]byte(noEntitlements)) != nil {
-		t.Error("App.entitlements is no empty list")
-	}
-	pack(t, lay(t, aBuild(), true), "--no-entitlements", "App").has(t, "but App.entitlements is there")
-	pack(t, lay(t, files, true), "--no-entitlements", "App", "--no-entitlements", "Share").has(t, "the app has no such extension")
+	r.has(t, "entitlements of org.example.app: application-identifier com.apple.developer.networking.networkextension com.apple.developer.team-identifier keychain-access-groups\n")
 }
 
 func TestPackageFindsTheArchive(t *testing.T) {

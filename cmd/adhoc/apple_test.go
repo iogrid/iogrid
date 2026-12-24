@@ -47,7 +47,9 @@ type apple struct {
 	byItself     []string            // what a new identifier has at once
 	refuse       map[string][]string // "METHOD path": what to answer instead, once for each entry
 	late         bool                // new profiles do not have the rights of the capabilities yet
-	hide         int                 // so many lists do not show yet what was made last
+	noScopes     bool                // it takes no token with a scope
+	time         func() time.Time
+	hide         int // so many lists do not show yet what was made last
 
 	made     []string // "path name", in order
 	requests []*http.Request
@@ -72,7 +74,7 @@ const (
 )
 
 func newApple(t *testing.T) *apple {
-	return &apple{t: t, page: 200, taken: map[string]bool{}, byItself: []string{"IN_APP_PURCHASE"},
+	return &apple{t: t, public: &testKey.PublicKey, time: func() time.Time { return now }, page: 200, taken: map[string]bool{}, byItself: []string{"IN_APP_PURCHASE"},
 		refuse: map[string][]string{}, tokens: map[string]bool{},
 		certificates: []*thing{
 			certificate("CERTDEV001", "DEVELOPMENT", "0AAA01", 300),
@@ -163,6 +165,7 @@ func (a *apple) serve(w *httptest.ResponseRecorder, r *http.Request) {
 		a.refuse[what] = next[1:]
 		status, body, _ := strings.Cut(next[0], " ")
 		if code, err := strconv.Atoi(status); err == nil {
+			a.noScopes = a.noScopes || code == 401 || code == 403 // then the program asks once without
 			if code/100 == 3 {
 				w.Header().Set("Location", body)
 			}
@@ -207,6 +210,7 @@ func (a *apple) knows(r *http.Request) bool {
 	var body struct {
 		Iss, Aud string
 		Iat, Exp int64
+		Scope    []string
 	}
 	for i, into := range []any{&head, &body} {
 		raw, err := base64.RawURLEncoding.DecodeString(parts[i])
@@ -214,12 +218,36 @@ func (a *apple) knows(r *http.Request) bool {
 			return false
 		}
 	}
+	if body.Scope != nil && (a.noScopes || !slices.ContainsFunc(body.Scope, func(s string) bool { return allows(s, r) })) {
+		return false
+	}
+	if body.Scope == nil && r.Method == http.MethodGet && !a.noScopes {
+		a.t.Errorf("a token that can do everything was sent to read %s", r.URL.Path)
+	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
 	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	return err == nil && len(signature) == 64 &&
 		ecdsa.Verify(a.public, sum[:], new(big.Int).SetBytes(signature[:32]), new(big.Int).SetBytes(signature[32:])) &&
 		head.Alg == "ES256" && head.Typ == "JWT" && head.Kid == testKeyID && body.Iss == testIssuer &&
-		body.Aud == "appstoreconnect-v1" && body.Exp-body.Iat <= 20*60 && body.Exp > now.Unix() && body.Iat <= now.Unix()
+		body.Aud == "appstoreconnect-v1" && body.Exp-body.Iat <= 20*60 && body.Exp > a.time().Unix() && body.Iat <= a.time().Unix()
+}
+
+// allows is the stricter way to read "Determine the Scope of the Token": GET only, and the
+// query has to be the same but for limit, cursor and sort.
+func allows(scope string, r *http.Request) bool {
+	path, query, _ := strings.Cut(scope, "?")
+	want := r.URL.Query()
+	for _, k := range []string{"limit", "cursor", "sort"} {
+		want.Del(k)
+	}
+	for _, entry := range strings.Split(query, "&") {
+		k, v, _ := strings.Cut(entry, "=")
+		if query != "" && want.Get(k) != v {
+			return false
+		}
+		want.Del(k)
+	}
+	return r.Method == http.MethodGet && path == "GET "+r.URL.Path && len(want) == 0
 }
 
 func problem(w http.ResponseWriter, status int, code, pointer string) {
@@ -463,6 +491,12 @@ func (r result) has(t *testing.T, texts ...string) {
 // run starts the program with a plan and looks after every run whether its log is harmless.
 func (a *apple) run(t *testing.T, plan any, dir string, args ...string) result {
 	t.Helper()
+	return runWith(t, a, t.Context(), func(next http.RoundTripper) http.RoundTripper { return next }, plan, dir, args...)
+}
+
+// runWith does so with something around the way to the stand-in, and until ctx ends.
+func runWith(t *testing.T, a *apple, ctx context.Context, wrap func(http.RoundTripper) http.RoundTripper, plan any, dir string, args ...string) result {
+	t.Helper()
 	raw, ok := plan.(string)
 	if !ok {
 		b, err := json.Marshal(plan)
@@ -475,20 +509,19 @@ func (a *apple) run(t *testing.T, plan any, dir string, args ...string) result {
 	if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a.public = &testKey.PublicKey
 	server := httptest.NewTLSServer(a)
 	defer server.Close()
 	env, res := testEnv(), result{dir: dir}
 	var out, errs bytes.Buffer
 	p := &program{
-		apple: standIn{server}, now: func() time.Time { return now }, getenv: func(n string) string { return env[n] }, out: &out, err: &errs,
+		apple: wrap(standIn{server}), now: func() time.Time { return now }, getenv: func(n string) string { return env[n] }, out: &out, err: &errs,
 		sleep: func(ctx context.Context, d time.Duration) error { res.waits = append(res.waits, d); return ctx.Err() },
 	}
 	args = append([]string{"profiles", "--plan", file}, args...)
 	if dir != "" {
 		args = append(args, "--out", dir)
 	}
-	res.code = p.run(t.Context(), args)
+	res.code = p.run(ctx, args)
 	res.out, res.err = out.String(), errs.String()
 	a.harmless(t, res)
 	return res

@@ -36,6 +36,7 @@ type apiKey struct {
 	key        *ecdsa.PrivateKey
 
 	signed string // the present token
+	scope  string // of it
 	until  time.Time
 }
 
@@ -92,9 +93,10 @@ func parseKey(text string) *ecdsa.PrivateKey {
 	return nil
 }
 
-// token returns the present token, or a new one when that has nearly ended.
-func (k *apiKey) token(now time.Time) (string, error) {
-	if now.Before(k.until) {
+// token returns the present token, or a new one when that has nearly ended or is for something
+// else. Without a scope it is good for everything that the key may do.
+func (k *apiKey) token(now time.Time, scope ...string) (string, error) {
+	if now.Before(k.until) && strings.Join(scope, " ") == k.scope {
 		return k.signed, nil
 	}
 	issued := now.Add(-clockSlack)
@@ -103,8 +105,11 @@ func (k *apiKey) token(now time.Time) (string, error) {
 		raw, _ := json.Marshal(v) // texts and numbers
 		return base64.RawURLEncoding.EncodeToString(raw)
 	}
-	text := part(map[string]any{"alg": "ES256", "kid": k.id, "typ": "JWT"}) + "." +
-		part(map[string]any{"iss": k.issuer, "iat": issued.Unix(), "exp": ends.Unix(), "aud": "appstoreconnect-v1"})
+	claims := map[string]any{"iss": k.issuer, "iat": issued.Unix(), "exp": ends.Unix(), "aud": "appstoreconnect-v1"}
+	if len(scope) > 0 {
+		claims["scope"] = scope
+	}
+	text := part(map[string]any{"alg": "ES256", "kid": k.id, "typ": "JWT"}) + "." + part(claims)
 	sum := sha256.Sum256([]byte(text))
 	r, s, err := ecdsa.Sign(rand.Reader, k.key, sum[:])
 	if err != nil {
@@ -113,6 +118,6 @@ func (k *apiKey) token(now time.Time) (string, error) {
 	var signature [64]byte // r and s, 32 bytes each: RFC 7518, 3.4
 	r.FillBytes(signature[:32])
 	s.FillBytes(signature[32:])
-	k.signed, k.until = text+"."+base64.RawURLEncoding.EncodeToString(signature[:]), ends.Add(-tokenSpare)
+	k.signed, k.scope, k.until = text+"."+base64.RawURLEncoding.EncodeToString(signature[:]), strings.Join(scope, " "), ends.Add(-tokenSpare)
 	return k.signed, nil
 }

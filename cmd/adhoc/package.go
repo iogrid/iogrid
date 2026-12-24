@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,7 +25,7 @@ import (
 // Whoever signs unpacks the package beside a key, so it holds nothing that programs read in
 // different ways: plain files with plain names, and no more than an app can be.
 const (
-	mostFiles = 100_000
+	mostFiles = 100_000   // and folders
 	mostBytes = 500 << 20 // unpacked
 )
 
@@ -48,16 +49,9 @@ type built struct {
 	frameworks int // that carry the signature of their maker
 }
 
-type names []string
-
-func (n *names) String() string     { return strings.Join(*n, ",") }
-func (n *names) Set(v string) error { *n = append(*n, v); return nil }
-
 func (p *program) pack(args []string) (err error) {
 	flags := flag.NewFlagSet("package", flag.ContinueOnError)
 	results, commit, out := flags.String("results", "", ""), flags.String("commit", "", ""), flags.String("out", "", "")
-	var without names
-	flags.Var(&without, "no-entitlements", "")
 	if err := parse(flags, args, "results", "commit", "out"); err != nil {
 		return err
 	}
@@ -66,6 +60,9 @@ func (p *program) pack(args []string) (err error) {
 	}
 	if _, err := os.Lstat(*out); !errors.Is(err, fs.ErrNotExist) {
 		return wrongCall{errors.New("the folder of --out is there already. A new one holds nothing of an earlier package")}
+	}
+	if inGit(*out) { // the profiles come to lie beside the package
+		return wrongCall{errors.New("--out" + isInGit)}
 	}
 	archive, err := findArchive(*results)
 	if err != nil {
@@ -90,7 +87,7 @@ func (p *program) pack(args []string) (err error) {
 	if err := app.writeTo(filepath.Join(work, "App.tar.gz")); err != nil {
 		return err
 	}
-	identifiers, err := app.entitlements(filepath.Dir(archive), work, without)
+	parts, err := app.entitlements(filepath.Dir(archive), work)
 	if err != nil {
 		return err
 	}
@@ -105,10 +102,16 @@ func (p *program) pack(args []string) (err error) {
 		return err
 	}
 
-	p.say("app: %s", identifiers[0])
-	p.say("extensions: %d", len(identifiers)-1)
-	for _, id := range identifiers[1:] {
-		p.say("  %s", id)
+	p.say("app: %s", parts[0].id)
+	p.say("extensions: %d", len(parts)-1)
+	for _, part := range parts[1:] {
+		p.say("  %s", part.id)
+	}
+	for _, part := range parts {
+		p.say("entitlements of %s: %s", part.id, strings.Join(slices.Sorted(maps.Keys(part.rights)), " "))
+		if _, there := part.rights[ofTheTeam]; !there {
+			p.say("  whoever signs has to add %s", ofTheTeam)
+		}
 	}
 	p.say("files: %d, programs: %d", app.count, len(app.programs))
 	p.say("for an iPhone: yes, signed already: no")
@@ -225,6 +228,8 @@ func (b *built) writeTo(target string) error {
 	return errors.Join(err, tw.Close(), zw.Close(), f.Close())
 }
 
+var errTooMuch = fmt.Errorf("the app has more than %d files and folders or %d MB", mostFiles, mostBytes>>20)
+
 // look refuses what cannot be signed, or is signed, and returns the content of a file.
 func (b *built) look(p string, d fs.DirEntry) ([]byte, error) {
 	base := path.Base(path.Join(b.name, p))
@@ -236,6 +241,9 @@ func (b *built) look(p string, d fs.DirEntry) ([]byte, error) {
 		return nil, fmt.Errorf("two files are called %.200q for a Mac", p)
 	}
 	b.seen[low] = true
+	if len(b.seen) > mostFiles {
+		return nil, errTooMuch
+	}
 	inFramework := strings.Contains(p, ".framework/")
 	if base == "_CodeSignature" && !inFramework || strings.HasSuffix(base, ".mobileprovision") {
 		return nil, fmt.Errorf("the app is signed already: it has %.200q", p)
@@ -284,8 +292,8 @@ func (b *built) read(p string) ([]byte, error) {
 		return nil, fmt.Errorf("the archive cannot be read: %w", err)
 	}
 	b.count, b.bytes = b.count+1, b.bytes+int64(len(content))
-	if b.count > mostFiles || b.bytes > mostBytes {
-		return nil, fmt.Errorf("the app has more than %d files or %d MB", mostFiles, mostBytes>>20)
+	if b.bytes > mostBytes {
+		return nil, errTooMuch
 	}
 	return content, nil
 }
@@ -354,11 +362,18 @@ func readProgram(raw []byte) (is, signed bool, err error) {
 	return true, false, errors.New("is not built for an iPhone")
 }
 
+// identity is a part of the app and what its entitlements ask for.
+type identity struct {
+	id     string
+	rights map[string]value
+}
+
 // entitlements copies the file of the app and of each extension from beside the archive, and
-// returns their identifiers, that of the app first.
-func (b *built) entitlements(from, to string, without names) ([]string, error) {
-	var identifiers []string
+// returns whose they are, that of the app first.
+func (b *built) entitlements(from, to string) ([]identity, error) {
+	var found []identity
 	var used []string
+	team := ""
 	for _, part := range b.parts {
 		raw, err := fs.ReadFile(b.files, path.Join(part, "Info.plist"))
 		if err != nil {
@@ -369,13 +384,12 @@ func (b *built) entitlements(from, to string, without names) ([]string, error) {
 			return nil, fmt.Errorf("%q: Info.plist %w", path.Join(b.name, part), err)
 		}
 		id, program := info["CFBundleIdentifier"], info["CFBundleExecutable"]
-		if !identifierForm.MatchString(id) || slices.Contains(identifiers, id) {
+		if !identifierForm.MatchString(id) || slices.ContainsFunc(found, func(o identity) bool { return o.id == id }) {
 			return nil, fmt.Errorf("%q has no identifier of its own", path.Join(b.name, part))
 		}
 		if !b.programs[path.Join(part, program)] {
 			return nil, fmt.Errorf("%s: the program that its Info.plist names is not there", id)
 		}
-		identifiers = append(identifiers, id)
 
 		name := "App"
 		if part != "." {
@@ -385,40 +399,60 @@ func (b *built) entitlements(from, to string, without names) ([]string, error) {
 			return nil, fmt.Errorf("%s: another part has the name %s, too", id, name)
 		}
 		used = append(used, name)
-		content, err := os.ReadFile(filepath.Join(from, name+".entitlements"))
-		none := slices.Contains(without, name)
-		switch {
-		case errors.Is(err, fs.ErrNotExist) && none:
-			content = []byte(noEntitlements)
-		case errors.Is(err, fs.ErrNotExist):
-			return nil, fmt.Errorf("%s: there is no %s.entitlements beside the archive. If it has none on purpose, say --no-entitlements %s", id, name, name)
-		case err != nil:
-			return nil, err
-		case none:
-			return nil, fmt.Errorf("%s: --no-entitlements %s, but %s.entitlements is there", id, name, name)
+		file := name + ".entitlements"
+		content, err := readBeside(filepath.Join(from, file))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%s: there is no %s beside the archive. Each part needs one, at least with its %s", id, file, ownIdentifier)
 		}
-		if err := checkEntitlements(content); err != nil {
-			return nil, fmt.Errorf("%s.entitlements %w", name, err)
+		if err != nil {
+			return nil, fmt.Errorf("%s %w", file, err)
 		}
-		if err := os.WriteFile(filepath.Join(to, name+".entitlements"), content, 0o644); err != nil {
+		rights, err := readEntitlements(content)
+		if err != nil {
+			return nil, fmt.Errorf("%s %w", file, err)
+		}
+		found = append(found, identity{id, rights})
+		of, err := checkRights(rights, id, found[0].id)
+		if err != nil {
+			return nil, fmt.Errorf("%s %w", file, err)
+		}
+		if team == "" {
+			team = of
+		}
+		if of != team {
+			return nil, fmt.Errorf("%s is of another team than App.entitlements", file)
+		}
+		if err := os.WriteFile(filepath.Join(to, file), content, 0o644); err != nil {
 			return nil, err
 		}
 	}
 	// A file for a part that is not there: the build has lost an extension, or a name is wrong.
-	left := slices.Clone(without)
 	beside, err := filepath.Glob(filepath.Join(from, "*.entitlements"))
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range beside {
-		left = append(left, strings.TrimSuffix(filepath.Base(f), ".entitlements"))
-	}
-	for _, name := range left {
-		if !slices.Contains(used, name) {
+		if name := strings.TrimSuffix(filepath.Base(f), ".entitlements"); !slices.Contains(used, name) {
 			return nil, fmt.Errorf("there are entitlements for %.100q, and the app has no such extension", name)
 		}
 	}
-	return identifiers, nil
+	return found, nil
+}
+
+const mostBeside = 1 << 20
+
+// readBeside reads a plain file of the results. A link could bring in one from outside of them.
+func readBeside(name string) ([]byte, error) {
+	info, err := os.Lstat(name)
+	switch {
+	case err != nil:
+		return nil, err
+	case !info.Mode().IsRegular():
+		return nil, errors.New("is a link or something else that is no plain file")
+	case info.Size() > mostBeside:
+		return nil, errors.New("is larger than 1 MB")
+	}
+	return os.ReadFile(name)
 }
 
 // writeSums writes the SHA-256 of every file in dir and returns that of App.tar.gz.

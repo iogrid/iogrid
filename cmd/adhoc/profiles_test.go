@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,6 +40,7 @@ org.example.app.tunnel
   capabilities to switch on: 1
   a profile that fits is there: no
   the name of the plan is free for a new one: yes
+Apple takes a token that can only read: yes
 Whether another team has an identifier, Apple says only when it is made.
 `
 	if r.out != want || r.err != "" {
@@ -52,7 +56,17 @@ func TestMakeOnceAndNotTwice(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit code %d: %s", r.code, r.err)
 	}
-	r.has(t, "dry run: no", "made: 2 identifiers, 3 capabilities, 2 profiles", "profiles written: 2 of 2")
+	r.has(t, "dry run: no", `
+made: 2 identifiers, 3 capabilities, 2 profiles
+  identifier org.example.app with the name "Example App"
+  capability "NETWORK_EXTENSIONS" for org.example.app
+  capability "PUSH_NOTIFICATIONS" for org.example.app
+  profile "Example App ad hoc" for org.example.app
+  identifier org.example.app.tunnel with the name "Example App Tunnel"
+  capability "NETWORK_EXTENSIONS" for org.example.app.tunnel
+  profile "Example Tunnel ad hoc" for org.example.app.tunnel
+profiles written: 2 of 2
+`)
 	a.wantMade(t, everything...)
 	for _, p := range a.profiles {
 		devices := slices.Sorted(slices.Values(p.related["devices"]))
@@ -65,6 +79,7 @@ func TestMakeOnceAndNotTwice(t *testing.T) {
 		t.Errorf("the folder holds %v", first)
 	}
 
+	dir = t.TempDir()
 	r = a.run(t, aPlan(), dir, "--make")
 	r.has(t, "made: 0 identifiers, 0 capabilities, 0 profiles", "profiles written: 2 of 2", "a profile that fits is there: yes")
 	a.wantMade(t, everything...)
@@ -158,7 +173,7 @@ func TestIdentifierThatIsThere(t *testing.T) {
 		has  []string
 		want string
 	}{
-		"one is missing":        {[]string{"NETWORK_EXTENSIONS"}, "Missing: PUSH_NOTIFICATIONS. More: none"},
+		"one is missing":        {[]string{"NETWORK_EXTENSIONS"}, "Missing: PUSH_NOTIFICATIONS. More: none. It has the name of the plan: no"},
 		"one more":              {[]string{"NETWORK_EXTENSIONS", "PUSH_NOTIFICATIONS", "APP_GROUPS"}, "Missing: none. More: APP_GROUPS"},
 		"one that is not known": {[]string{"NETWORK_EXTENSIONS", "PUSH_NOTIFICATIONS", "SOMETHING_NEW"}, "Missing: none. More: SOMETHING_NEW"},
 		"others":                {[]string{"WALLET"}, "Missing: NETWORK_EXTENSIONS PUSH_NOTIFICATIONS. More: WALLET"},
@@ -236,8 +251,11 @@ func TestIdentifierOfAnotherTeam(t *testing.T) {
 	// After a try that was lost nobody can be sure who has it.
 	a = newApple(t)
 	a.taken["org.example.app"], a.refuse["POST /v1/bundleIds"] = true, []string{busy}
-	a.run(t, aPlan(), t.TempDir(), "--make").has(t, "most likely another team has it", "An earlier try may have worked all the same")
-	a.wantMade(t)
+	r = a.run(t, aPlan(), t.TempDir(), "--make")
+	r.has(t, "Apple answers 409", "The order may have worked all the same", "It was not seen at Apple up to now", "unknown: these may have been made\n  identifier org.example.app with")
+	if a.wantMade(t); r.code != exitUnsure {
+		t.Errorf("exit code %d", r.code)
+	}
 
 	a, p := newApple(t), aPlan()
 	p.Apps[0].Name = "Forbidden"
@@ -290,7 +308,7 @@ func TestProfileThatIsThere(t *testing.T) {
 			}
 			// And again: now there is one that fits.
 			made := slices.Clone(a.made)
-			a.run(t, plan, dir, "--make").has(t, "made: 0 identifiers, 0 capabilities, 0 profiles")
+			a.run(t, plan, t.TempDir(), "--make").has(t, "made: 0 identifiers, 0 capabilities, 0 profiles")
 			a.wantMade(t, made...)
 		})
 	}
@@ -322,6 +340,7 @@ func TestProfileThatIsThere(t *testing.T) {
 			t.Errorf("it took %q", got)
 		}
 		a.addProfile("Example Tunnel ad hoc", id, "CERTLIVE03", "DEVPHONE01", "DEVPHONE02").attributes["expirationDate"] = now.AddDate(0, 0, 10).Format(time.RFC3339)
+		dir = t.TempDir()
 		a.run(t, plan, dir, "--make")
 		if got := files(t, dir)["org.example.app.tunnel.mobileprovision"]; !strings.Contains(got, "PROFILE004") {
 			t.Errorf("it took %q", got)
@@ -357,8 +376,8 @@ func TestRetries(t *testing.T) {
 		limited: {tries, "Apple answers 429, RATE_LIMIT_EXCEEDED. The key has used up its requests of this hour"},
 		busy:    {tries, "Apple answers 500. That is a problem at Apple"},
 		cut:     {tries, "Apple does not answer"},
-		denied:  {1, "Apple answers 403, FORBIDDEN_ERROR. The key may not do this"},
-		`401 {"errors":[{"code":"NOT_AUTHORIZED"}]}`: {1, "Apple answers 401, NOT_AUTHORIZED. It does not accept the key"},
+		denied:  {2, "Apple answers 403, FORBIDDEN_ERROR. The key is revoked, or it may not do this"},
+		`401 {"errors":[{"code":"NOT_AUTHORIZED"}]}`: {2, "Apple answers 401, NOT_AUTHORIZED. It does not accept the key"},
 		"200 <html>": {1, "is not what Apple documents"},
 	} {
 		a := newApple(t)
@@ -371,65 +390,237 @@ func TestRetries(t *testing.T) {
 	}
 }
 
-// A create that was lost is never sent again without a look: it may have worked.
+// An order whose answer was lost: what is there afterwards may be somebody else's. Only an
+// answer of Apple makes something ours.
 func TestLostCreates(t *testing.T) {
-	for _, what := range []string{"POST /v1/bundleIds", "POST /v1/bundleIdCapabilities", "POST /v1/profiles"} {
-		for name, answers := range map[string][]string{
-			"it was not made":                 {busy},
-			"it was not made, several times":  {busy, limited, "503 ", busy},
-			"it was made, the answer is lost": {lost},
-			"it was made, the line is cut":    {cut},
-			"first not, then made and lost":   {busy, lost},
-		} {
-			t.Run(what+", "+name, func(t *testing.T) {
-				a := newApple(t)
-				a.refuse[what] = answers
-				if r := a.run(t, aPlan(), t.TempDir(), "--make"); r.code != 0 {
-					t.Errorf("exit code %d: %s", r.code, r.err)
-				}
-				a.wantMade(t, everything...)
-				for i := 1; i < len(a.requests); i++ {
-					if a.requests[i-1].Method == "POST" && a.requests[i].Method == "POST" && a.requests[i-1].URL.Path == a.requests[i].URL.Path && strings.HasPrefix(a.answers[i-1], "<html>") {
-						t.Errorf("request %d was sent again without a look", i)
-					}
-				}
-			})
-		}
-		t.Run(what+", it was made and the lists show it later", func(t *testing.T) {
+	const identifiers, switches, profiles = "POST /v1/bundleIds", "POST /v1/bundleIdCapabilities", "POST /v1/profiles"
+	for name, c := range map[string]struct {
+		what    string
+		answers []string
+		code    int
+		made    int // of everything
+		text    string
+	}{
+		"identifier, too many requests":            {identifiers, []string{limited, limited}, 0, 7, "\nmade: 2 identifiers"},
+		"identifier, not made":                     {identifiers, []string{busy}, 0, 7, "\nmade: 2 identifiers"},
+		"identifier, not made several times":       {identifiers, []string{busy, limited, "503 ", busy}, 0, 7, "\nmade: 2 identifiers"},
+		"identifier, made and the answer is lost":  {identifiers, []string{lost}, exitUnsure, 1, "org.example.app is there now. Nobody can say whether this run has made it"},
+		"identifier, made and the line is cut":     {identifiers, []string{cut}, exitUnsure, 1, "It has the name of the plan: yes. Switched on beside the plan: none"},
+		"identifier, not made, then made and lost": {identifiers, []string{busy, lost}, exitUnsure, 1, "switch on NETWORK_EXTENSIONS PUSH_NOTIFICATIONS there by hand"},
+		"identifier, never":                        {identifiers, slices.Repeat([]string{busy}, 50), exitUnsure, 0, "Apple answers 500. That is a problem at Apple: try again later. The order may have worked all the same"},
+		"identifier, never, too many requests":     {identifiers, slices.Repeat([]string{limited}, 50), exitStopped, 0, "\nmade: 0 identifiers, 0 capabilities, 0 profiles\nprofiles"},
+		"capability, too many requests":            {switches, []string{limited}, 0, 7, "\nmade: 2 identifiers, 3 capabilities"},
+		"capability, not made":                     {switches, []string{busy, "503 "}, 0, 7, "\nmade: 2 identifiers, 3 capabilities"},
+		"capability, made and the answer is lost":  {switches, []string{lost}, 0, 7, "\nmade: 2 identifiers, 3 capabilities"},
+		"capability, made and the line is cut":     {switches, []string{busy, cut}, 0, 7, "\nmade: 2 identifiers, 3 capabilities"},
+		"capability, never":                        {switches, slices.Repeat([]string{busy}, 50), exitUnsure, 1, "unknown: these may have been made\n  capability \"NETWORK_EXTENSIONS\" for org.example.app\n"},
+		"profile, too many requests":               {profiles, []string{limited}, 0, 7, "\nmade: 2 identifiers, 3 capabilities, 2 profiles"},
+		"profile, not made":                        {profiles, []string{busy}, exitUnsure, 3, "One of that name was not seen at Apple up to now"},
+		"profile, made and the answer is lost":     {profiles, []string{lost}, exitUnsure, 4, "One of that name is there now, and nobody can say whether this run has made it"},
+		"profile, made and the line is cut":        {profiles, []string{cut}, exitUnsure, 4, "unknown: these may have been made\n  profile \"Example App ad hoc\" for org.example.app\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
 			a := newApple(t)
-			a.refuse[what], a.hide = []string{lost}, 9 // the first five are before anything is made
-			if r := a.run(t, aPlan(), t.TempDir(), "--make"); r.code != 0 {
-				t.Errorf("exit code %d: %s", r.code, r.err)
-			}
-			a.wantMade(t, everything...)
-		})
-		t.Run(what+", never", func(t *testing.T) {
-			a := newApple(t)
-			a.refuse[what] = slices.Repeat([]string{busy}, 50)
+			a.refuse[c.what] = c.answers
 			r := a.run(t, aPlan(), t.TempDir(), "--make")
-			if r.code != exitStopped || strings.Contains(r.out, "profiles written: 2") {
+			r.has(t, c.text)
+			a.wantMade(t, everything[:c.made]...)
+			if r.code != c.code || strings.Contains(r.out, "certainly made") != (c.code == exitUnsure) || strings.Contains(r.text(), "may have worked") != (c.code == exitUnsure) {
 				t.Errorf("exit code %d: %s", r.code, r.text())
 			}
-			r.has(t, "Apple answers 500", "An earlier try may have worked all the same")
+			for i := 1; i < len(a.requests); i++ {
+				if a.requests[i-1].Method == "POST" && a.requests[i].Method == "POST" && a.requests[i-1].URL.Path == a.requests[i].URL.Path && strings.HasPrefix(a.answers[i-1], "<html>") {
+					t.Errorf("request %d was sent again without a look", i)
+				}
+			}
+			if c.code != exitUnsure || c.what == switches {
+				return
+			}
+			// Then a person looks, and does by hand what the program has said.
+			if c.made == 1 {
+				a.bundles[0].related["bundleIdCapabilities"] = []string{"NETWORK_EXTENSIONS", "PUSH_NOTIFICATIONS"}
+			}
+			a.refuse = map[string][]string{}
+			if r := a.run(t, aPlan(), t.TempDir(), "--make"); r.code != 0 || len(a.bundles) != 2 || len(a.profiles) != 2 {
+				t.Errorf("the next run: exit code %d, %d identifiers, %d profiles: %s", r.code, len(a.bundles), len(a.profiles), r.err)
+			}
 		})
 	}
+	t.Run("identifier, made, and the lists do not show it", func(t *testing.T) {
+		a := newApple(t)
+		a.refuse[identifiers], a.hide = []string{lost}, 1000
+		r := a.run(t, aPlan(), t.TempDir(), "--make")
+		r.has(t, "Apple answers 409", "It was not seen at Apple up to now", "with the name \"Example App\"")
+		if a.wantMade(t, everything[0]); r.code != exitUnsure {
+			t.Errorf("exit code %d", r.code)
+		}
+	})
+	t.Run("the lists show it later", func(t *testing.T) {
+		a := newApple(t)
+		a.hide = 11
+		if r := a.run(t, aPlan(), t.TempDir(), "--make"); r.code != 0 {
+			t.Errorf("exit code %d: %s", r.code, r.err)
+		}
+		a.wantMade(t, everything...)
+	})
+	t.Run("another entry than ours", func(t *testing.T) {
+		a := newApple(t)
+		a.refuse[identifiers] = []string{`201 {"data":{"type":"bundleIds","id":"BUNDLE9999"}}`}
+		wrap := func(next http.RoundTripper) http.RoundTripper {
+			return tripper(func(r *http.Request) (*http.Response, error) {
+				if r.Method == "POST" {
+					a.mu.Lock()
+					a.addBundle("org.example.app")
+					a.mu.Unlock()
+				}
+				return next.RoundTrip(r)
+			})
+		}
+		r := runWith(t, a, t.Context(), wrap, aPlan(), t.TempDir(), "--make")
+		r.has(t, "at Apple there is another entry for it than the one of this run")
+		if a.wantMade(t); r.code != exitUnsure {
+			t.Errorf("exit code %d", r.code)
+		}
+	})
+	t.Run("a new identifier has what nobody has ordered", func(t *testing.T) {
+		a := newApple(t)
+		a.byItself = []string{"IN_APP_PURCHASE", "WALLET"}
+		r := a.run(t, aPlan(), t.TempDir(), "--make")
+		r.has(t, "it has WALLET, which nobody has ordered")
+		if a.wantMade(t, everything[0]); r.code != exitStopped {
+			t.Errorf("exit code %d", r.code)
+		}
+	})
 }
 
 // A profile that was made too early lacks a right, and it looks as if it fits.
 func TestProfileWithoutItsRights(t *testing.T) {
 	a, dir := newApple(t), t.TempDir()
 	a.late = true
-	for range 2 {
-		r := a.run(t, aPlan(), dir, "--make")
-		r.has(t, "org.example.app: its profile is there, but without the right for NETWORK_EXTENSIONS", "delete that profile by hand", "profiles written: 0 of 2")
-		if r.code != exitStopped || len(files(t, dir)) > 0 {
-			t.Errorf("exit code %d, the folder holds %v", r.code, files(t, dir))
+	r := a.run(t, aPlan(), dir, "--make")
+	r.has(t, `org.example.app: the profile "Example App ad hoc" is at Apple, but without the right for NETWORK_EXTENSIONS`, `Give this app another "profile" in the plan`,
+		"nothing has to be deleted", `  profile "Example App ad hoc" for org.example.app`, "profiles written: 0 of 2")
+	if r.code != exitStopped || len(files(t, dir)) > 0 {
+		t.Errorf("exit code %d, the folder holds %v", r.code, files(t, dir))
+	}
+	a.wantMade(t, everything[:4]...)
+	// It does not make one more each time.
+	a.profiles[0].attributes["name"] = "Example App ad hoc 2"
+	for _, args := range [][]string{nil, {"--make"}} {
+		r = a.run(t, aPlan(), t.TempDir(), args...)
+		r.has(t, `the profile "Example App ad hoc 2" is at Apple, but without the right`, "nothing was made at Apple")
+		if r.code != exitStopped {
+			t.Errorf("exit code %d", r.code)
 		}
 	}
 	a.wantMade(t, everything[:4]...)
-	a.late, a.profiles = false, nil // somebody has deleted it
+	// What the advice says helps, and the old one stays.
+	a.late = false
+	p := aPlan()
+	p.Apps[0].Profile = "Example App second"
+	if r := a.run(t, p, t.TempDir(), "--make"); r.code != 0 || len(a.profiles) != 3 {
+		t.Errorf("exit code %d, %d profiles: %s", r.code, len(a.profiles), r.err)
+	}
+	// Now there is a good one, so the old plan works, too.
+	if r := a.run(t, aPlan(), t.TempDir(), "--make"); r.code != 0 || len(a.profiles) != 3 {
+		t.Errorf("exit code %d, %d profiles: %s", r.code, len(a.profiles), r.err)
+	}
+}
+
+func TestSpelledLikeOneOfTheTeam(t *testing.T) {
+	a := newApple(t)
+	a.addBundle("org.example.App", "NETWORK_EXTENSIONS", "PUSH_NOTIFICATIONS")
+	r := a.run(t, aPlan(), "")
+	r.has(t, "org.example.app: your own team has org.example.App already")
+	if r.code != exitStopped {
+		t.Errorf("exit code %d", r.code)
+	}
+}
+
+// The plan and the profiles name people's iPhones: never in a place that a commit takes up.
+func TestNothingInAGitWorkTree(t *testing.T) {
+	outside := t.TempDir()
+	clone := filepath.Join(outside, "clone")
+	second := filepath.Join(outside, "second") // of git worktree add, or a submodule: .git is a file
+	inside := filepath.Join(clone, "cmd", "adhoc")
+	into := filepath.Join(outside, "link")
+	nowhere := filepath.Join(outside, "to-nothing")
+	if err := errors.Join(os.MkdirAll(filepath.Join(clone, ".git"), 0o755), os.MkdirAll(inside, 0o755), os.MkdirAll(second, 0o755),
+		os.WriteFile(filepath.Join(second, ".git"), []byte("gitdir: ../clone/.git/worktrees/second\n"), 0o600), os.Symlink(inside, into),
+		os.Symlink(filepath.Join(clone, "not-yet"), nowhere)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(aPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		path string
+		in   bool
+	}{
+		"the top of a clone":           {clone, true},
+		"a folder in it":               {inside, true},
+		"a folder that is not there":   {filepath.Join(inside, "new", "folder"), true},
+		"through a link":               {into, true},
+		"behind a link, not there yet": {filepath.Join(into, "new"), true},
+		"a link to what is not there":  {nowhere, true},
+		"a second work tree":           {filepath.Join(second, "new"), true},
+		"back out of it":               {filepath.Join(inside, "..", "..", "..", "free"), false},
+		"beside it":                    {filepath.Join(outside, "clone-2"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if inGit(c.path) != c.in {
+				t.Fatalf("inside of a work tree: %v", !c.in)
+			}
+			if !c.in {
+				return
+			}
+			a := newApple(t)
+			for _, args := range [][]string{nil, {"--make"}} {
+				r := a.run(t, aPlan(), c.path, args...)
+				if r.has(t, "--out lies inside of a Git work tree"); r.code != exitUsage || len(a.requests) > 0 {
+					t.Errorf("--out: exit code %d after %d requests", r.code, len(a.requests))
+				}
+			}
+			var out, errs strings.Builder
+			p := &program{out: &out, err: &errs, getenv: func(string) string { return "" }}
+			if code := p.run(t.Context(), []string{"package", "--results", lay(t, aBuild(), false), "--commit", builtFrom, "--out", filepath.Join(c.path, "package")}); code != exitUsage || !strings.Contains(errs.String(), "Git work tree") {
+				t.Errorf("package: exit code %d, %s", code, errs.String())
+			}
+		})
+	}
+	for _, path := range []string{filepath.Join(inside, "plan.json"), filepath.Join(into, "plan.json")} {
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readPlan(path); err == nil || !strings.Contains(err.Error(), "the plan lies inside of a Git work tree") {
+			t.Errorf("a plan in a work tree: %v", err)
+		}
+	}
+	// The second lock: Git does not take them up by itself.
+	lock, err := os.ReadFile("../../.gitignore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"*.mobileprovision", "*.provisionprofile", "apple-says.txt", "*adhoc-plan*.json", "/cmd/adhoc/adhoc"} {
+		if !strings.Contains(string(lock), "\n"+line+"\n") {
+			t.Errorf(".gitignore does not name %s", line)
+		}
+	}
+}
+
+// A folder that holds something may hold profiles of an earlier run, under the same names.
+func TestOutIsANewFolder(t *testing.T) {
+	a, dir := newApple(t), t.TempDir()
 	if r := a.run(t, aPlan(), dir, "--make"); r.code != 0 {
-		t.Errorf("exit code %d: %s", r.code, r.err)
+		t.Fatal(r.err)
+	}
+	before, requests := files(t, dir), len(a.requests)
+	for _, args := range [][]string{nil, {"--make"}} {
+		r := a.run(t, aPlan(), dir, args...)
+		if r.has(t, "the folder of --out is not empty"); r.code != exitUsage || len(a.requests) != requests || !maps.Equal(files(t, dir), before) {
+			t.Errorf("exit code %d", r.code)
+		}
 	}
 }
 
@@ -439,9 +630,10 @@ func TestHalfAnIdentifier(t *testing.T) {
 	a := newApple(t)
 	a.refuse["POST /v1/bundleIdCapabilities"] = []string{denied}
 	r := a.run(t, aPlan(), t.TempDir(), "--make")
-	r.has(t, "org.example.app was made, but not all of its capabilities: NETWORK_EXTENSIONS: Apple answers 403", "Switch them on by hand", "made: 1 identifiers, 0 capabilities, 0 profiles")
+	r.has(t, "this run has made org.example.app, but not all of its capabilities: NETWORK_EXTENSIONS: Apple answers 403",
+		"switch on by hand what is missing of NETWORK_EXTENSIONS PUSH_NOTIFICATIONS", "\nmade: 1 identifiers, 0 capabilities, 0 profiles")
 	a.wantMade(t, everything[0])
-	a.run(t, aPlan(), t.TempDir(), "--make").has(t, "Missing: NETWORK_EXTENSIONS PUSH_NOTIFICATIONS")
+	a.run(t, aPlan(), t.TempDir(), "--make").has(t, "Missing: NETWORK_EXTENSIONS PUSH_NOTIFICATIONS. More: none. It has the name of the plan: yes")
 	a.wantMade(t, everything[0])
 }
 
@@ -500,6 +692,10 @@ func TestPlanIsRefused(t *testing.T) {
 		"a name that Apple hates": {change(`"Example App"`, `"Example & App"`), "apps[0].name has to be"},
 		"no profile":              {change(`"Example App ad hoc"`, `""`), "apps[0].profile has to be"},
 		"one profile twice":       {change(`"Example App ad hoc"`, `"Example Tunnel ad hoc"`), "apps[1].profile is there twice"},
+		"a field twice":           {change(`"devices"`, `"devices":["DEVTWIN005"],"devices"`), "the plan says something twice"},
+		"a field twice in an app": {change(`"name":"Example App"`, `"name":"Example App","name":"Other"`), "the plan says something twice"},
+		"a field in capitals":     {change(`"devices"`, `"Devices"`), "the plan has a field that is not known"},
+		"a field elsewhere":       {change(`"devices"`, `"serial":"","devices"`), "the plan has a field that is not known"},
 		"a field too many":        {change(`"devices"`, `"allDevices":true,"devices"`), "the plan has a field that is not known"},
 		"a text for a list":       {change(`["DEVPHONE02","Alba's iPhone"]`, `"Alba's iPhone"`), "the plan: devices is not of the right kind"},
 		"two plans":               {string(good) + string(good), "the plan goes on behind its end"},
@@ -528,8 +724,16 @@ func TestCalls(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r := a.run(t, aPlan(), file, "--make"); r.code != exitStopped || len(a.requests) > 0 {
+	if r := a.run(t, aPlan(), file, "--make"); r.code != exitUsage || len(a.requests) > 0 {
 		t.Errorf("--out is a file: exit code %d after %d requests", r.code, len(a.requests))
+	}
+	if closed := t.TempDir(); os.Geteuid() != 0 {
+		if err := os.Chmod(closed, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		if r := a.run(t, aPlan(), closed, "--make"); r.code != exitStopped || len(a.requests) > 0 {
+			t.Errorf("--out cannot be written: exit code %d after %d requests", r.code, len(a.requests))
+		}
 	}
 	for _, args := range [][]string{{}, {"sign"}, {"profiles"}, {"profiles", "--plan"}, {"profiles", "--plan", "x", "y"}, {"profiles", "--all"}, {"package"}} {
 		var out, errs strings.Builder

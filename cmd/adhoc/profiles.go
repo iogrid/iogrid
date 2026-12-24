@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -32,7 +33,25 @@ type job struct {
 	devices     []string // sorted
 	apps        []*state
 	names       map[string]bool // of all profiles of the team
-	made        struct{ identifiers, capabilities, profiles int }
+
+	made    []order // Apple's answer says so
+	unknown []order // sent, and nobody knows whether they have worked
+}
+
+// order is something to be made at Apple. All of it is from the plan, so it may be told.
+type order struct{ kind, name, identifier string }
+
+const (
+	anIdentifier = "identifier"
+	aCapability  = "capability"
+	aProfile     = "profile"
+)
+
+func (o order) String() string {
+	if o.kind == anIdentifier {
+		return fmt.Sprintf("identifier %s with the name %q", o.identifier, o.name)
+	}
+	return fmt.Sprintf("%s %q for %s", o.kind, o.name, o.identifier)
 }
 
 // state is an app of the plan and what of it is at Apple already.
@@ -40,6 +59,7 @@ type state struct {
 	app
 	id      string // "" while the identifier is not there
 	profile string // the id of a profile that fits
+	content []byte // of it
 }
 
 func (p *program) profiles(ctx context.Context, args []string) error {
@@ -50,6 +70,11 @@ func (p *program) profiles(ctx context.Context, args []string) error {
 	}
 	if *makeThem && *out == "" {
 		return wrongCall{errors.New("--make needs --out, a folder for the profiles")}
+	}
+	if *out != "" {
+		if err := checkOut(*out); err != nil {
+			return wrongCall{err}
+		}
 	}
 	plan, err := readPlan(*planFile)
 	if err != nil {
@@ -74,12 +99,12 @@ func (p *program) profiles(ctx context.Context, args []string) error {
 	switch {
 	case notes.Len() == 0:
 	case *out == "":
-		p.say("Apple said more; with --out DIR it is kept in a file")
+		p.say("there is more to read; with --out DIR it is kept in a file")
 	default:
 		if noteErr := writePrivate(*out, "apple-says.txt", []byte(notes.String())); noteErr != nil {
 			return errors.Join(err, noteErr)
 		}
-		p.say("Apple said more; it is in apple-says.txt in the folder of --out")
+		p.say("there is more to read, in apple-says.txt in the folder of --out")
 	}
 	return err
 }
@@ -90,7 +115,11 @@ func (j *job) run(ctx context.Context, makeThem bool) error {
 	} else {
 		j.say("dry run: yes, nothing is made at Apple")
 	}
-	if err := j.look(ctx); err != nil {
+	err := j.look(ctx)
+	if j.took || j.plain {
+		j.say("Apple takes a token that can only read: %s", yes(j.took))
+	}
+	if err != nil {
 		return fmt.Errorf("nothing was made at Apple:\n%w", err)
 	}
 	if !makeThem {
@@ -98,16 +127,37 @@ func (j *job) run(ctx context.Context, makeThem bool) error {
 		return nil
 	}
 	written := 0
-	var err error
 	for _, s := range j.apps {
 		if err = j.finish(ctx, s); err != nil {
 			break
 		}
 		written++
 	}
-	j.say("made: %d identifiers, %d capabilities, %d profiles", j.made.identifiers, j.made.capabilities, j.made.profiles)
+	j.tell()
 	j.say("profiles written: %d of %d", written, len(j.apps))
 	return err
+}
+
+// tell says by name what this run has made at Apple, and what it may have made.
+func (j *job) tell() {
+	count := map[string]int{}
+	for _, o := range j.made {
+		count[o.kind]++
+	}
+	certainly := ""
+	if len(j.unknown) > 0 {
+		certainly = "certainly "
+	}
+	j.say("%smade: %d identifiers, %d capabilities, %d profiles", certainly, count[anIdentifier], count[aCapability], count[aProfile])
+	for _, o := range j.made {
+		j.say("  %s", o)
+	}
+	if len(j.unknown) > 0 {
+		j.say("unknown: these may have been made")
+	}
+	for _, o := range j.unknown {
+		j.say("  %s", o)
+	}
 }
 
 // look reads what is there and returns everything that does not fit the plan.
@@ -212,35 +262,69 @@ func (j *job) lookAtApps(ctx context.Context) (wrong []error, err error) {
 			wrong = append(wrong, fmt.Errorf("%s is there, but not for iPhones", a.Identifier))
 		}
 		if err := a.differs(has); err != nil {
-			wrong = append(wrong, fmt.Errorf("%w. This program does not change it: ask who uses it, then change it by hand or change the plan", err))
+			wrong = append(wrong, fmt.Errorf("%w. It has the name of the plan: %s. This program does not change it: ask who uses it, then change it by hand or change the plan",
+				err, yes(there.Attributes.Name == a.Name)))
+		}
+	}
+	for _, s := range j.apps {
+		if s.id != "" {
+			continue
+		}
+		other, err := j.spelledLike(ctx, s.Identifier)
+		if err != nil {
+			return nil, err
+		}
+		if other != "" {
+			wrong = append(wrong, fmt.Errorf("%s: your own team has %s already. Whether Apple takes both, nobody knows: use that one or another one", s.Identifier, other))
 		}
 	}
 	return wrong, nil
 }
 
-// differs says how the capabilities that an identifier has are not those of the plan.
-func (a app) differs(has []string) error {
-	missing := slices.DeleteFunc(slices.Clone(a.Capabilities), func(c string) bool { return slices.Contains(has, c) })
-	more := slices.DeleteFunc(slices.Clone(has), func(c string) bool {
+// spelledLike returns the identifier of the team that is this one but for capital letters, or "".
+func (j *job) spelledLike(ctx context.Context, identifier string) (string, error) {
+	all, _, err := j.list(ctx, "/v1/bundleIds", url.Values{"fields[bundleIds]": {"identifier"}})
+	if err != nil {
+		return "", err
+	}
+	for _, r := range all {
+		if strings.EqualFold(r.Attributes.Identifier, identifier) {
+			return r.Attributes.Identifier, nil
+		}
+	}
+	return "", nil
+}
+
+// compare returns what of the plan is not switched on, and what is switched on beside the plan.
+func (a app) compare(has []string) (missing, more []string) {
+	missing = slices.DeleteFunc(slices.Clone(a.Capabilities), func(c string) bool { return slices.Contains(has, c) })
+	more = slices.DeleteFunc(slices.Clone(has), func(c string) bool {
 		return slices.Contains(a.Capabilities, c) || slices.Contains(byApple, c)
 	})
+	return missing, more
+}
+
+// differs says how the capabilities that an identifier has are not those of the plan.
+func (a app) differs(has []string) error {
+	missing, more := a.compare(has)
 	if len(missing)+len(more) == 0 {
 		return nil
 	}
-	list := func(c []string) string {
-		if len(c) == 0 {
-			return "none"
-		}
-		return strings.Join(c, " ")
+	return fmt.Errorf("%s is there with other capabilities than in the plan. Missing: %s. More: %s", a.Identifier, orNone(missing), orNone(more))
+}
+
+func orNone(c []string) string {
+	if len(c) == 0 {
+		return "none"
 	}
-	return fmt.Errorf("%s is there with other capabilities than in the plan. Missing: %s. More: %s", a.Identifier, list(missing), list(more))
+	return strings.Join(c, " ")
 }
 
 // readIdentifier returns nil if the team does not have it, and what is switched on for it.
 func (j *job) readIdentifier(ctx context.Context, identifier string) (*resource, []string, error) {
 	found, included, err := j.list(ctx, "/v1/bundleIds", url.Values{
 		"filter[identifier]":           {identifier},
-		"fields[bundleIds]":            {"identifier,platform,bundleIdCapabilities"},
+		"fields[bundleIds]":            {"identifier,name,platform,bundleIdCapabilities"},
 		"include":                      {"bundleIdCapabilities"},
 		"fields[bundleIdCapabilities]": {"capabilityType"},
 		"limit[bundleIdCapabilities]":  {fmt.Sprint(mostRelated)},
@@ -280,7 +364,7 @@ func (j *job) lookAtProfiles(ctx context.Context) error {
 	}
 	for _, s := range j.apps {
 		if s.id != "" {
-			if s.profile, err = j.fitting(s, all); err != nil {
+			if err = j.takeFitting(ctx, s, all); err != nil {
 				return err
 			}
 		}
@@ -317,26 +401,85 @@ func (j *job) readProfiles(ctx context.Context, id string) ([]resource, error) {
 	return found, err
 }
 
-// fitting returns the id of a profile for s, or "". The one with the name of the plan is
+// takeFitting looks for a profile for s that is there. The one with the name of the plan is
 // taken first, then the one that lasts longest.
-func (j *job) fitting(s *state, all []resource) (string, error) {
-	var best *resource
+func (j *job) takeFitting(ctx context.Context, s *state, all []resource) error {
+	var good []resource
 	for i := range all {
-		p := &all[i]
-		fits, err := j.fits(s, p)
+		fits, err := j.fits(s, &all[i])
 		if err != nil {
-			return "", err
+			return err
 		}
-		if !fits || p.Attributes.Name != s.Profile && best != nil &&
-			(best.Attributes.Name == s.Profile || !p.Attributes.ExpirationDate.After(best.Attributes.ExpirationDate.Time)) {
-			continue
+		if fits {
+			good = append(good, all[i])
 		}
-		best = p
 	}
-	if best == nil {
-		return "", nil
+	slices.SortStableFunc(good, func(a, b resource) int {
+		if of := a.Attributes.Name == s.Profile; of != (b.Attributes.Name == s.Profile) {
+			if of {
+				return -1
+			}
+			return 1
+		}
+		return b.Attributes.ExpirationDate.Compare(a.Attributes.ExpirationDate.Time)
+	})
+	var useless error // one of ours without its right
+	for _, p := range good {
+		content, err := j.read(ctx, s, p.ID)
+		if err != nil {
+			return err
+		}
+		right, name := lacks(s, content), p.Attributes.Name
+		switch {
+		case right == "":
+			s.profile, s.content = p.ID, content
+			return nil
+		case s.isNameOfPlan(name):
+			useless = withoutRight(s, name, right) // a new one each time would never end
+		}
+		j.note(fmt.Sprintf("The profile %q (Apple's id: %s) for %s would fit, but lacks the right for %s. It is not used, and it does no harm.", name, p.ID, s.Identifier, right))
 	}
-	return best.ID, nil
+	return useless
+}
+
+// isNameOfPlan is true for the name of the plan, also with the number that makeProfile adds.
+func (a app) isNameOfPlan(name string) bool {
+	number, longer := strings.CutPrefix(name, a.Profile+" ")
+	_, err := strconv.Atoi(number)
+	return name == a.Profile || longer && err == nil
+}
+
+// read returns the content of a profile that fits s.
+func (j *job) read(ctx context.Context, s *state, id string) ([]byte, error) {
+	var content []byte
+	err := j.until(ctx, s.Identifier+", its profile", func() (bool, error) {
+		found, err := j.readProfiles(ctx, id)
+		if err != nil || len(found) != 1 {
+			return false, err
+		}
+		content = found[0].Attributes.ProfileContent
+		return j.fits(s, &found[0])
+	})
+	if err == nil && len(content) == 0 {
+		err = fmt.Errorf("%s: Apple gives the profile without its content", s.Identifier)
+	}
+	return content, err
+}
+
+// lacks returns the first capability of the plan whose right the profile does not have. The
+// list of rights stands in it as text.
+func lacks(s *state, content []byte) string {
+	for _, c := range s.Capabilities {
+		if right := rightOf[c]; right != "" && !bytes.Contains(content, []byte("<key>"+right+"</key>")) {
+			return c
+		}
+	}
+	return ""
+}
+
+func withoutRight(s *state, name, right string) error {
+	return fmt.Errorf("%s: the profile %q is at Apple, but without the right for %s, so it was not written down. Most likely it was made before Apple had passed the capability on.\n"+
+		"Give this app another \"profile\" in the plan and run this again in some minutes. The old one can stay as it is: it does no harm, and nothing has to be deleted", s.Identifier, name, right)
 }
 
 // fits reports whether p is a valid ad hoc profile for s with exactly the certificate and the
@@ -370,12 +513,13 @@ func (j *job) finish(ctx context.Context, s *state) error {
 			return err
 		}
 		if err := j.switchOn(ctx, s); err != nil {
-			return fmt.Errorf("%s was made, but not all of its capabilities: %w.\n"+
-				"This program does not change an identifier that is there. Switch them on by hand on Apple's website (Identifiers), then run this again", s.Identifier, err)
+			return fmt.Errorf("this run has made %s, but not all of its capabilities: %w.\n"+
+				"The next run will not change it: it cannot know that it is ours. Look at it on Apple's website (Identifiers) and switch on by hand what is missing of %s, then run this again",
+				s.Identifier, err, orNone(s.Capabilities))
 		}
 		if len(s.Capabilities) > 0 {
 			if err := j.sleep(ctx, settle); err != nil {
-				return err
+				return fmt.Errorf("%s has no profile yet: %w. Run this again", s.Identifier, err)
 			}
 		}
 	}
@@ -384,49 +528,75 @@ func (j *job) finish(ctx context.Context, s *state) error {
 			return err
 		}
 	}
-	var content []byte
-	err := j.until(ctx, s.Identifier+", its profile", func() (bool, error) {
-		found, err := j.readProfiles(ctx, s.profile)
-		if err != nil || len(found) != 1 {
-			return false, err
-		}
-		content = found[0].Attributes.ProfileContent
-		return j.fits(s, &found[0])
-	})
-	if err != nil {
-		return err
+	return writePrivate(j.out, s.Identifier+".mobileprovision", s.content)
+}
+
+// send sends an order and keeps account of it.
+func (j *job) send(ctx context.Context, o order, path string, body object, look func() (bool, error)) (*resource, error) {
+	made, err := j.create(ctx, path, body, look)
+	var open unsure
+	switch {
+	case err == nil:
+		j.made = append(j.made, o)
+	case errors.As(err, &open) && open.maybe:
+		j.unknown = append(j.unknown, o)
 	}
-	if len(content) == 0 {
-		return fmt.Errorf("%s: Apple gives the profile without its content", s.Identifier)
-	}
-	for _, c := range s.Capabilities {
-		// The list of rights stands in the profile as text.
-		if right := rightOf[c]; right != "" && !bytes.Contains(content, []byte("<key>"+right+"</key>")) {
-			return fmt.Errorf("%s: its profile is there, but without the right for %s. Most likely it was made before Apple had passed the capability on.\n"+
-				"This program deletes nothing: delete that profile by hand on Apple's website (Profiles), then run this again", s.Identifier, c)
-		}
-	}
-	return writePrivate(j.out, s.Identifier+".mobileprovision", content)
+	return made, err
 }
 
 func (j *job) makeIdentifier(ctx context.Context, s *state) error {
-	made, err := j.create(ctx, "/v1/bundleIds",
-		document("bundleIds", object{"identifier": s.Identifier, "name": s.Name, "platform": "IOS"}, nil),
-		func() (*resource, error) {
-			there, _, err := j.readIdentifier(ctx, s.Identifier)
-			return there, err
-		})
-	switch {
-	case isConflict(err) && strings.Contains(err.Error(), "/attributes/name"):
-		return fmt.Errorf("%s: %w. Apple does not take the name in the plan", s.Identifier, err)
-	case isConflict(err):
-		return fmt.Errorf("%s: %w. The identifier is not free: most likely another team has it. Take another one", s.Identifier, err)
-	case err != nil:
-		return fmt.Errorf("%s: %w", s.Identifier, err)
+	var there *resource
+	var has []string
+	var failed error
+	look := func() (bool, error) {
+		there, has, failed = j.readIdentifier(ctx, s.Identifier)
+		return there != nil, failed
 	}
-	s.id = made.ID
-	j.made.identifiers++
-	return nil
+	made, err := j.send(ctx, order{anIdentifier, s.Name, s.Identifier}, "/v1/bundleIds",
+		document("bundleIds", object{"identifier": s.Identifier, "name": s.Name, "platform": "IOS"}, nil), look)
+	if err == nil {
+		s.id = made.ID
+		return nil
+	}
+	var open unsure
+	if errors.As(err, &open) {
+		if there == nil && failed == nil {
+			_, _ = look()
+		}
+		return fmt.Errorf("%s: %w.\n%s", s.Identifier, err, j.whose(s, there, has, open.maybe))
+	}
+	if isConflict(err) && strings.Contains(err.Error(), "/attributes/name") {
+		return fmt.Errorf("%s: %w. Apple does not take the name in the plan", s.Identifier, err)
+	}
+	if isConflict(err) {
+		if own, failed := j.spelledLike(ctx, s.Identifier); failed == nil && own != "" {
+			return fmt.Errorf("%s: %w", s.Identifier, unsure{fmt.Errorf("%w. Your own team has %s since a moment ago: somebody else has made it, or another run of this program. This run has changed nothing on it. Run this again when the other one is through", err, own), false})
+		}
+		return fmt.Errorf("%s: %w. The identifier is not free: most likely another team has it. Take another one", s.Identifier, err)
+	}
+	return fmt.Errorf("%s: %w", s.Identifier, err)
+}
+
+// whose says what a person has to look at when an identifier may be of this run or of somebody
+// else. There is nil if it was not seen.
+func (j *job) whose(s *state, there *resource, has []string, maybe bool) string {
+	missing, more := s.compare(has)
+	then := "run this again"
+	if len(missing) > 0 {
+		then = "switch on " + strings.Join(missing, " ") + " there by hand, then run this again"
+	}
+	if there == nil {
+		return fmt.Sprintf("It was not seen at Apple up to now. In some minutes look on Apple's website (Identifiers) for %s with the name %q. If it is not there, run this again. "+
+			"If it is there and nobody else of your team has made it, it is yours: %s", s.Identifier, s.Name, then)
+	}
+	j.note(fmt.Sprintf("The identifier %s that is there now has the name %q and Apple's id %s.", s.Identifier, there.Attributes.Name, there.ID))
+	who := "This run has not made it: Apple has refused its order"
+	if maybe {
+		who = "Nobody can say whether this run has made it or somebody else of your team"
+	}
+	return fmt.Sprintf("%s is there now. %s. This run has changed nothing on it. It has the name of the plan: %s. Switched on beside the plan: %s.\n"+
+		"Look at it on Apple's website (Identifiers). If somebody else has made it, it is theirs: ask them, or take another one. If nobody else has, it is yours: %s",
+		s.Identifier, who, yes(there.Attributes.Name == s.Name), orNone(more), then)
 }
 
 // switchOn gives an identifier that this run has made the capabilities of the plan.
@@ -435,27 +605,37 @@ func (j *job) switchOn(ctx context.Context, s *state) error {
 	read := func() (bool, error) {
 		there, now, err := j.readIdentifier(ctx, s.Identifier)
 		has = now
+		if there != nil && there.ID != s.id {
+			return false, unsure{errors.New("at Apple there is another entry for it than the one of this run"), false}
+		}
 		return there != nil, err
 	}
 	if err := j.until(ctx, s.Identifier, read); err != nil {
 		return err
 	}
+	if _, more := s.compare(has); len(more) > 0 {
+		return fmt.Errorf("it has %s, which nobody has ordered", strings.Join(more, " "))
+	}
 	for _, c := range s.Capabilities {
 		if slices.Contains(has, c) {
 			continue // Apple has done it already
 		}
-		_, err := j.create(ctx, "/v1/bundleIdCapabilities",
-			document("bundleIdCapabilities", object{"capabilityType": c}, object{"bundleId": object{"data": ref("bundleIds", s.id)}}),
-			func() (*resource, error) {
-				if _, err := read(); err != nil || !slices.Contains(has, c) {
-					return nil, err
-				}
-				return &resource{}, nil
-			})
+		isOn := func() (bool, error) {
+			_, err := read()
+			return err == nil && slices.Contains(has, c), err
+		}
+		o := order{aCapability, c, s.Identifier}
+		_, err := j.send(ctx, o, "/v1/bundleIdCapabilities",
+			document("bundleIdCapabilities", object{"capabilityType": c}, object{"bundleId": object{"data": ref("bundleIds", s.id)}}), isOn)
+		var open unsure
+		if errors.As(err, &open) && j.until(ctx, s.Identifier, isOn) == nil {
+			// The identifier is ours by Apple's own answer. So it is enough that this is on.
+			j.unknown = slices.DeleteFunc(j.unknown, func(u order) bool { return u == o })
+			j.made, err = append(j.made, o), nil
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", c, err)
 		}
-		j.made.capabilities++
 	}
 	err := j.until(ctx, s.Identifier, func() (bool, error) {
 		there, err := read()
@@ -483,28 +663,43 @@ func (j *job) makeProfile(ctx context.Context, s *state) error {
 		}
 		return object{"data": data}
 	}
-	made, err := j.create(ctx, "/v1/profiles",
+	isThere := func() (bool, error) {
+		all, err := j.readProfiles(ctx, "")
+		return slices.ContainsFunc(all, func(p resource) bool { return p.Attributes.Name == name }), err
+	}
+	made, err := j.send(ctx, order{aProfile, name, s.Identifier}, "/v1/profiles",
 		document("profiles", object{"name": name, "profileType": adHoc}, object{
 			"bundleId":     object{"data": ref("bundleIds", s.id)},
 			"certificates": refs("certificates", j.certificate),
 			"devices":      refs("devices", j.devices...),
-		}),
-		func() (*resource, error) {
-			all, err := j.readProfiles(ctx, "")
-			if err != nil {
-				return nil, err
+		}), isThere)
+	var open unsure
+	switch {
+	case errors.As(err, &open):
+		seen := "One of that name was not seen at Apple up to now"
+		if there, failed := isThere(); failed == nil && there {
+			seen = "One of that name is there now, and nobody can say whether this run has made it or somebody else of your team"
+			if !open.maybe {
+				seen = "One of that name is there now, and this run has not made it: Apple has refused its order"
 			}
-			id, err := j.fitting(s, all)
-			if id == "" {
-				return nil, err
-			}
-			return &resource{ID: id}, nil
-		})
-	if err != nil {
-		return fmt.Errorf("%s, its profile: %w", s.Identifier, err)
+		}
+		return fmt.Errorf("%s, its profile %q: %w.\n%s.\n"+
+			"Look on Apple's website (Profiles) for that name with the App ID %s, then run this again in some minutes: it uses a profile that fits, whoever has made it, and makes one if there is none. Nothing has to be deleted",
+			s.Identifier, name, err, seen, s.Identifier)
+	case isConflict(err):
+		return fmt.Errorf("%s, its profile %q: %w. Perhaps somebody has made one of that name a moment ago. Run this again: it then takes a name that is free", s.Identifier, name, err)
+	case err != nil:
+		return fmt.Errorf("%s, its profile %q: %w", s.Identifier, name, err)
 	}
 	s.profile = made.ID
-	j.made.profiles++
+	content, err := j.read(ctx, s, made.ID)
+	if err != nil {
+		return fmt.Errorf("the profile %q for %s is made, but was not written down: %w. Run this again: it is used then", name, s.Identifier, err)
+	}
+	if right := lacks(s, content); right != "" {
+		return withoutRight(s, name, right)
+	}
+	s.content = content
 	return nil
 }
 
@@ -525,25 +720,4 @@ func yes(is bool) string {
 		return "yes"
 	}
 	return "no"
-}
-
-// writePrivate puts a file into dir that only its owner can read, whole or not at all.
-func writePrivate(dir, name string, content []byte) error {
-	failed := func() error { return fmt.Errorf("%s could not be written to the folder of --out", name) }
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return failed()
-	}
-	f, err := os.CreateTemp(dir, ".new-*") // mode 600
-	if err != nil {
-		return failed()
-	}
-	_, err = f.Write(content)
-	if err = errors.Join(err, f.Close()); err == nil {
-		err = os.Rename(f.Name(), filepath.Join(dir, name))
-	}
-	if err != nil {
-		_ = os.Remove(f.Name())
-		return failed()
-	}
-	return nil
 }

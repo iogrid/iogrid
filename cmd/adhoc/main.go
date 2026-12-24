@@ -24,25 +24,28 @@ const usage = `adhoc: prepare an iPhone app for an ad hoc signature
       Looks at Apple whether the identifiers and the ad hoc profiles of the plan are
       there, and says what is missing. It makes nothing without --make.
       --make      makes what is missing, and writes one profile per identifier to --out
-      --out DIR   the profiles, readable for you alone. If Apple refuses something, its own
-                  words are in DIR/apple-says.txt. Both name devices: do not publish them
+      --out DIR   a new or empty folder for the profiles, readable for you alone. If Apple
+                  refuses something, its own words are in DIR/apple-says.txt
+      The plan, the profiles and apple-says.txt name devices. None of them is taken from, or
+      written to, a folder inside of a Git work tree. Do not publish them.
       The key is APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_ID and
       APP_STORE_CONNECT_PRIVATE_KEY in the environment, or each as a file that
       <name>_FILE names.
 
-  adhoc package --results DIR --commit SHA --out DIR [--no-entitlements NAME]
+  adhoc package --results DIR --commit SHA --out DIR
       Makes App.tar.gz from the one unsigned .xcarchive (or .xcarchive.zip) in the results
       of a build, with its SHA-256, the commit, and the entitlements of the app and of each
       extension. Those lie beside the archive: App.entitlements for the app and
-      <NAME>.entitlements for <NAME>.appex.
-      --no-entitlements NAME   App or an extension that has none on purpose; can be repeated
+      <NAME>.entitlements for <NAME>.appex. Each has to hold the application-identifier.
 
-Exit code: 0, 1 when something is not as it has to be, 2 for a wrong call or plan.
+Exit code: 0, 1 when something is not as it has to be, 2 for a wrong call or plan, 3 when
+nobody can say who has made something at Apple: look at it there before you go on.
 `
 
 const (
 	exitStopped = 1
 	exitUsage   = 2
+	exitUnsure  = 3
 )
 
 // program is what the commands need from outside; a test gives its own.
@@ -97,6 +100,7 @@ func (p *program) run(ctx context.Context, args []string) int {
 		err = wrongCall{errors.New("the first word is profiles or package; adhoc help shows more")}
 	}
 	var wrong wrongCall
+	var open unsure
 	switch {
 	case err == nil:
 		return 0
@@ -105,6 +109,8 @@ func (p *program) run(ctx context.Context, args []string) int {
 		return 0
 	case errors.As(err, &wrong):
 		return p.fail(exitUsage, err)
+	case errors.As(err, &open):
+		return p.fail(exitUnsure, err)
 	}
 	return p.fail(exitStopped, err)
 }

@@ -5,7 +5,10 @@ import (
 	"encoding/binary"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
+	"regexp"
+	"strings"
 	"unicode/utf16"
 )
 
@@ -107,57 +110,121 @@ func (b *plistFile) text(ref uint64) (string, bool) {
 	return "", false
 }
 
-const noEntitlements = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-</dict>
-</plist>
-`
+// value is what a list of entitlements says to one of them.
+type value struct {
+	kind  string   // string, array, true, ...
+	texts []string // the string, or those directly in the array
+	other bool     // the array holds something else, too
+}
 
-// checkEntitlements wants a property list as text, with nothing left in it for Xcode to fill in.
-func checkEntitlements(raw []byte) error {
+var entitlementForm = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}$`)
+
+// readEntitlements wants a property list as text, with nothing left in it for Xcode to fill in.
+func readEntitlements(raw []byte) (map[string]value, error) {
 	if bytes.Contains(raw, []byte("$(")) || bytes.Contains(raw, []byte("${")) {
-		return errors.New("has a variable such as $(AppIdentifierPrefix), which only a signature by Xcode fills in. Write out what it stands for")
+		return nil, errors.New("has a variable such as $(AppIdentifierPrefix), which only a signature by Xcode fills in. Write out what it stands for")
 	}
 	none := errors.New("is no list of entitlements (a property list as text)")
 	d := xml.NewDecoder(bytes.NewReader(raw))
 	var open []string
-	keys, key, dicts := map[string]bool{}, "", 0
+	found, key, text, dicts := map[string]value{}, "", "", 0
 	for {
 		token, err := d.Token()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return none
+			return nil, none
 		}
 		switch t := token.(type) {
 		case xml.StartElement:
-			open = append(open, t.Name.Local)
-			if len(open) == 1 && open[0] != "plist" || len(open) == 2 && open[1] != "dict" {
-				return none
-			}
-			if len(open) == 2 {
-				dicts++
-			}
-			key = ""
-		case xml.CharData:
-			if len(open) == 3 && open[2] == "key" {
-				key += string(t)
-			}
-		case xml.EndElement:
-			if len(open) == 3 && open[2] == "key" {
-				if keys[key] {
-					return errors.New("names an entitlement twice")
+			name := t.Name.Local
+			open = append(open, name)
+			switch len(open) {
+			case 1:
+				if name != "plist" {
+					return nil, none
 				}
-				keys[key] = true
+			case 2:
+				if dicts++; name != "dict" || dicts > 1 {
+					return nil, none
+				}
+			case 3: // a key and a value in turn
+				if (name == "key") != (key == "") {
+					return nil, none
+				}
+				if name != "key" {
+					found[key] = value{kind: name}
+				}
+			case 4:
+				if v := found[key]; name != "string" {
+					v.other = true
+					found[key] = v
+				}
+			}
+			text = ""
+		case xml.CharData:
+			text += string(t)
+		case xml.EndElement:
+			name := open[len(open)-1]
+			switch {
+			case len(open) == 3 && name == "key":
+				if key = text; !entitlementForm.MatchString(key) {
+					return nil, none
+				}
+				if _, twice := found[key]; twice {
+					return nil, errors.New("names an entitlement twice")
+				}
+			case len(open) == 3 || len(open) == 4 && name == "string":
+				if v := found[key]; name == "string" {
+					v.texts = append(v.texts, text)
+					found[key] = v
+				}
+				if len(open) == 3 {
+					key = ""
+				}
 			}
 			open = open[:len(open)-1]
+			text = ""
 		}
 	}
-	if dicts != 1 {
-		return none
+	if dicts != 1 || key != "" {
+		return nil, none
 	}
-	return nil
+	return found, nil
+}
+
+const (
+	ownIdentifier = "application-identifier"
+	ofTheTeam     = "com.apple.developer.team-identifier"
+	keychain      = "keychain-access-groups"
+)
+
+var teamForm = regexp.MustCompile(`^[A-Z0-9]{10}$`)
+
+// checkRights looks whether the entitlements are those of the part id of app, and returns the
+// ten signs in front of its identifier. A keychain group is a door to the secrets that an app
+// has stored, so only those of this app are taken.
+func checkRights(rights map[string]value, id, app string) (team string, err error) {
+	own, there := rights[ownIdentifier]
+	if !there {
+		return "", fmt.Errorf("lacks %s. No iPhone starts an app without it, and Xcode adds it only when it signs. Write into the file:\n  <key>%s</key><string>TEAM.%s</string>\nwith the ten signs of the team for TEAM", ownIdentifier, ownIdentifier, id)
+	}
+	if own.kind == "string" && !own.other && len(own.texts) == 1 {
+		team, _ = strings.CutSuffix(own.texts[0], "."+id)
+	}
+	if !teamForm.MatchString(team) {
+		return "", fmt.Errorf("has an %s that is not the ten signs of the team and .%s", ownIdentifier, id)
+	}
+	groups, there := rights[keychain]
+	if there && (groups.kind != "array" || groups.other) {
+		return "", fmt.Errorf("has %s that are no list of texts", keychain)
+	}
+	for _, g := range groups.texts {
+		of, isOurs := strings.CutPrefix(g, team+".")
+		if !isOurs || of != id && of != app && !strings.HasPrefix(of, app+".") {
+			return "", fmt.Errorf("asks for the keychain group %.200q, which is not one of %s. It opens what another app has stored", g, app)
+		}
+	}
+	return team, nil
 }

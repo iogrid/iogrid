@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -86,6 +88,9 @@ type client struct {
 	sleep func(context.Context, time.Duration) error
 	// note keeps what is not for the log: Apple's own words can name a person's device.
 	note func(string)
+	// took: Apple has accepted a token that can only read. plain: it has not, so the reads go
+	// on with one that names no limits.
+	took, plain bool
 }
 
 func newClient(p *program, key *apiKey, mayMake bool, note func(string)) *client {
@@ -96,9 +101,20 @@ func newClient(p *program, key *apiKey, mayMake bool, note func(string)) *client
 			// A redirect is then an answer like any other that is not the expected one.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		key: key, now: p.now, sleep: p.sleep, note: note,
+		key: key, now: p.now, note: note,
+		sleep: func(ctx context.Context, d time.Duration) error {
+			if p.sleep(ctx, d) != nil {
+				return errEnded
+			}
+			return nil
+		},
 	}
 }
+
+var errEnded = errors.New("this program was ended from outside")
+
+// unsent is an error of a request that has not left this program.
+type unsent struct{ error }
 
 // noAnswer says that nobody knows whether Apple got the request.
 type noAnswer struct{ error }
@@ -120,7 +136,7 @@ func (r *refusal) Error() string {
 	case r.status == http.StatusUnauthorized:
 		text += ". It does not accept the key: look at the issuer, the key id, the key itself and the clock of this machine"
 	case r.status == http.StatusForbidden:
-		text += ". The key may not do this: it has to be a team key with the role Admin. Or an agreement waits for the account holder"
+		text += ". The key is revoked, or it may not do this: it has to be a team key with the role Admin. Or an agreement waits for the account holder"
 	case r.status == http.StatusTooManyRequests:
 		text += ". The key has used up its requests of this hour: try again in an hour"
 	case r.status >= 500:
@@ -136,6 +152,12 @@ func passing(err error) bool {
 	var no *refusal
 	return errors.As(err, &noAnswer{}) ||
 		errors.As(err, &no) && (no.status == http.StatusTooManyRequests || no.status >= 500)
+}
+
+// notAccepted reports whether Apple did not accept the token, or not for this.
+func notAccepted(err error) bool {
+	var no *refusal
+	return errors.As(err, &no) && (no.status == http.StatusUnauthorized || no.status == http.StatusForbidden)
 }
 
 func isConflict(err error) bool {
@@ -169,23 +191,47 @@ func newRefusal(status int, raw []byte) *refusal {
 
 const mostOfAnAnswer = 64 << 20
 
+// scope is what the token of a request allows. That of a read allows this read and nothing
+// else, so that Apple, too, refuses every order with it; Apple knows scopes for GET only. The
+// documentation does not say whether an entry without the query is enough for a request that
+// has one, so there is one of each kind.
+func (c *client) scope(method string, u *url.URL) []string {
+	if method != http.MethodGet || c.plain {
+		return nil
+	}
+	entries := []string{"GET " + u.Path}
+	values, query := u.Query(), []string(nil)
+	for _, k := range slices.Sorted(maps.Keys(values)) {
+		if !slices.Contains([]string{"limit", "cursor", "sort"}, k) { // Apple does not look at these
+			query = append(query, k+"="+values.Get(k))
+		}
+	}
+	if len(query) > 0 {
+		entries = append(entries, entries[0]+"?"+strings.Join(query, "&"))
+	}
+	return entries
+}
+
 // ask sends one request, once.
 func (c *client) ask(ctx context.Context, method string, u *url.URL, body, into any) error {
+	if ctx.Err() != nil {
+		return unsent{errEnded}
+	}
 	var content io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return unsent{err}
 		}
 		content = bytes.NewReader(raw)
 	}
 	r, err := http.NewRequestWithContext(ctx, method, u.String(), content)
 	if err != nil {
-		return errors.New("this program made a request that is none")
+		return unsent{errors.New("this program made a request that is none")}
 	}
-	token, err := c.key.token(c.now())
+	token, err := c.key.token(c.now(), c.scope(method, u)...)
 	if err != nil {
-		return err
+		return unsent{err}
 	}
 	r.Header.Set("Authorization", "Bearer "+token)
 	if body != nil {
@@ -193,7 +239,7 @@ func (c *client) ask(ctx context.Context, method string, u *url.URL, body, into 
 	}
 	lost := func(err error) error {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errEnded
 		}
 		c.note(fmt.Sprintf("%s %s: %v", method, u.Path, err))
 		return noAnswer{err}
@@ -242,7 +288,12 @@ func (c *client) list(ctx context.Context, path string, query url.Values) (found
 		}
 		for n := 1; ; n++ {
 			err := c.ask(ctx, http.MethodGet, at, nil, &page)
+			if !c.took && !c.plain && notAccepted(err) {
+				c.plain = true
+				err = c.ask(ctx, http.MethodGet, at, nil, &page)
+			}
 			if err == nil {
+				c.took = !c.plain
 				break
 			}
 			if !passing(err) || n == tries {
@@ -260,54 +311,80 @@ func (c *client) list(ctx context.Context, path string, query url.Values) (found
 		if at, err = at.Parse(page.Links.Next); err != nil {
 			return nil, nil, fmt.Errorf("the address of the next page of %s is none", path)
 		}
+		if at.Path != path {
+			return nil, nil, forbidden{"a question for a next page that is not one of " + path}
+		}
 	}
 	return nil, nil, fmt.Errorf("%s has more than 100 pages", path)
 }
 
-// create makes something and returns it. After an answer that was lost nobody knows whether it
-// was made, so find looks for it before each further try; it returns nil if it is not there.
-func (c *client) create(ctx context.Context, path string, body any, find func() (*resource, error)) (*resource, error) {
+// onlyOnce is what Apple can hold only once, so that a second order for the same cannot make a
+// second one. Of profiles nobody has written that down.
+var onlyOnce = map[string]bool{"/v1/bundleIds": true, "/v1/bundleIdCapabilities": true}
+
+// create sends an order and returns what Apple's answer to it says was made. Nothing else is
+// ours, not even what looks the same and is there right after an order without an answer:
+// somebody else of the team may have made it in that second.
+//
+// It sends an order again when Apple has refused it for a passing reason (429), and when nobody
+// knows whether it has worked only if that is onlyOnce. Before that look says whether it is
+// there now. If it is, that is the end.
+func (c *client) create(ctx context.Context, path string, body any, look func() (bool, error)) (*resource, error) {
 	at := &url.URL{Scheme: "https", Host: appleHost, Path: path}
+	maybe := false // an order has gone out of which nobody knows whether it has worked
 	for n := 1; ; n++ {
 		var made struct{ Data resource }
 		err := c.ask(ctx, http.MethodPost, at, body, &made)
 		if err == nil {
-			if made.Data.ID == "" {
-				return nil, fmt.Errorf("the answer to POST %s is not what Apple documents", path)
+			if made.Data.ID != "" {
+				return &made.Data, nil
 			}
-			return &made.Data, nil
+			err = fmt.Errorf("the answer to POST %s is not what Apple documents", path)
 		}
-		collides := isConflict(err) && n > 1 // perhaps with what a lost try has made
-		if !passing(err) && !collides {
-			return nil, err
+		maybe = maybe || !refused(err)
+		end := func(why error) error {
+			if maybe {
+				return unsure{err, true}
+			}
+			return why
 		}
-		for look := n; ; look++ {
-			if err := c.sleep(ctx, pause(look)); err != nil {
-				return nil, err
-			}
-			if there, err := find(); err != nil || there != nil {
-				return there, err
-			}
-			if !collides {
-				break
-			}
-			if look == tries {
-				return nil, unsure{err}
-			}
+		if n == tries || !passing(err) || maybe && !onlyOnce[path] {
+			return nil, end(err)
 		}
-		if n == tries {
-			return nil, unsure{err}
+		if ended := c.sleep(ctx, pause(n)); ended != nil {
+			return nil, end(ended)
+		}
+		if there, failed := look(); failed != nil {
+			return nil, end(failed)
+		} else if there {
+			return nil, unsure{err, maybe}
 		}
 	}
 }
 
-// unsure is an error after a try of which nobody knows whether it worked.
-type unsure struct{ error }
+// refused reports whether it is certain that an order has made nothing: Apple says so (4xx), or
+// it has never left this program.
+func refused(err error) bool {
+	var no *refusal
+	if errors.As(err, &no) {
+		return no.status/100 == 4
+	}
+	return errors.As(err, &forbidden{}) || errors.As(err, &unsent{})
+}
+
+// unsure ends a run after which a person has to look at Apple's website before anybody goes on.
+type unsure struct {
+	error
+	maybe bool // an order of this run may have worked, although no answer of Apple says so
+}
 
 func (u unsure) Unwrap() error { return u.error }
 
 func (u unsure) Error() string {
-	return u.error.Error() + ". An earlier try may have worked all the same: before anything else run this again in some minutes"
+	if !u.maybe {
+		return u.error.Error()
+	}
+	return u.error.Error() + ". The order may have worked all the same"
 }
 
 // until looks until is says yes: what was made a moment ago may not be in Apple's lists yet.
