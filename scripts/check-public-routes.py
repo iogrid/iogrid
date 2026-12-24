@@ -8,8 +8,9 @@ nothing else of a service may be reachable. The table is the other half of
 docs/operator/public-api.md: whoever publishes a new method adds it in both
 places. Every rule that leads to a coordinator service, on whatever host, must have
 the middleware `from-outside`; that must be there once, set exactly OUTSIDE, and no
-other may touch those headers. An HTTPRoute has a filter for it. Which paths an
-HTTPRoute publishes is not checked; no other kind of route may lead to a service.
+other may touch those headers. An HTTPRoute has a filter for it, and one that leads
+to build-gateway must publish all its paths of the table; what others publish is not
+checked. No other kind of route may lead to a service.
 Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. That no workload
 names the Secret with the key of the test chain's payer: no service pays out. And
@@ -81,7 +82,7 @@ PUBLISHED = {
         "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/b1", "/v1/builds/b1/logs", "/v1/builds/b1/source",
-        "/v1/builds/b1/artifacts/App.ipa", "/v1/builds/b1/install-links",
+        "/v1/builds/b1/lease", "/v1/builds/b1/artifacts/App.ipa", "/v1/builds/b1/install-links",
         "/v1/builds/b1/install-links/0123456789abcdef0123456789abcdef",
         "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app", "/v1/installs/current/rights",
     ],
@@ -127,6 +128,10 @@ CLOSED = [
     (BUILD, "/v1/installs/x"),
     (BUILD, "/v1/installs/x/app"),
 ]
+
+# When a new version takes over, the edge still sends calls to the old pod for some seconds.
+# Not workloads-svc: a home's stream lives in one pod, so there the old one has to go at once.
+OVERLAP = ({s for _, s in PUBLISHED} | {"admin", "proxy-gateway"}) - {"workloads-svc"}
 
 PAYER_SECRET = "iogrid-solana-payout"
 PAYER = "settlement-worker"
@@ -193,6 +198,14 @@ def strings(node):
         yield node
     for child in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
         yield from strings(child)
+
+
+def takes(match, path):
+    """Does the path match of an HTTPRoute take this path?"""
+    kind, value = match.get("type", "PathPrefix"), match.get("value", "/")
+    if kind == "RegularExpression":
+        return re.fullmatch(value, path) is not None
+    return path == value or kind == "PathPrefix" and path.startswith(value.rstrip("/") + "/")
 
 
 def is_service(obj, service):
@@ -291,6 +304,12 @@ def main(files):
 
             for token in other_tokens(spec):
                 wrong(f"takes IOGRID_SERVICE_TOKEN from {token}")
+            if kind == "Deployment" and name in OVERLAP:
+                pod = spec["template"]["spec"]
+                waits = min(((c.get("lifecycle") or {}).get("preStop") or {}).get("sleep", {}).get("seconds", 0)
+                            for c in pod.get("containers") or [{}])
+                if waits < 10 or pod.get("terminationGracePeriodSeconds", 30) < waits + 25:
+                    wrong("cuts calls when a new version takes over: preStop sleep of 10 s, and 25 s more to end")
             if any(PAYER_SECRET in s for s in strings(spec)) or is_service(obj, PAYER):
                 wrong("can pay out")
             if obj in workloads and is_service(obj, "billing-svc"):
@@ -331,6 +350,10 @@ def main(files):
                           *(f["requestMirror"]["backendRef"] for f in r.get("filters") or () if f.get("requestMirror"))]
                     if {b["name"] if b.get("kind", "Service") == "Service" else b["kind"] for b in to} - SITES and (not marks(r) or any(b.get("filters") for b in to)):
                         wrong("has a rule without the headers of from-outside")
+                    if any(is_name(b["name"], "build-gateway") for b in to):
+                        for path in PUBLISHED[BUILD, "build-gateway"]:
+                            if not any(takes(m.get("path") or {}, path) for m in r.get("matches") or [{}]):
+                                wrong(f"does not publish {path}")
             if kind in OTHER_ROUTES and any(is_name(s, c) for s in strings(spec) for c in COORDINATOR):
                 wrong("leads to a service past the headers of from-outside")
             if kind == "Middleware":

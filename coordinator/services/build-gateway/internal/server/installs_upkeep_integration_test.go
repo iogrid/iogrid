@@ -252,7 +252,7 @@ func TestInstalls_WithdrawALink(t *testing.T) {
 	path := func(build, id string) string { return linksOf(build) + "/" + id }
 
 	for what, c := range map[string][2]string{"somebody else": {path(build, back.ID), "key-of-bob"}, "of another build": {path(other, back.ID), "key-of-ada"},
-		"no such link": {path(build, strings.Repeat("0", 32)), "key-of-ada"}, "no such build": {path("nothing", back.ID), "key-of-ada"}} {
+		"no such link": {path(build, strings.Repeat("0", 32)), "key-of-ada"}, "no such build": {path(strings.Repeat("0", 32), back.ID), "key-of-ada"}} {
 		p.wants(what, 404, "link_unknown", "DELETE", c[0], c[1], "")
 	}
 	p.wants("without a key", 401, "missing_api_key", "DELETE", path(build, back.ID), "", "")

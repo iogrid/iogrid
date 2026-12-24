@@ -29,6 +29,8 @@ spec:
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
+      # The 10 s of the hook below, and the calls that are under way.
+      terminationGracePeriodSeconds: 45
       serviceAccountName: admin
       automountServiceAccountToken: false
       securityContext:
@@ -45,7 +47,7 @@ spec:
           # admin-ci pushed (sha-d85e56b). The admin-ci.yml deploy-bot
           # step that should auto-bump this on each main push is a
           # separate gap tracked in the same fix.
-          image: harbor.openova.io/iogrid/admin@sha256:6a78192617ffda72a67ef70bb88df478a7af3cc884688b7b7386cf867bac793f
+          image: harbor.openova.io/iogrid/admin@sha256:79475ed5baae9c8b11d2c78503f9fc604b8c810f2c7b0e57f297aa784e633c21
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -150,6 +152,11 @@ spec:
             limits:
               cpu: 1000m
               memory: 512Mi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             httpGet:
               path: /healthz
@@ -162,7 +169,9 @@ spec:
             httpGet:
               path: /readyz
               port: http
-            initialDelaySeconds: 5
+            # It says ready without having reached anything, and its network rules open some
+            # seconds after its start.
+            initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3

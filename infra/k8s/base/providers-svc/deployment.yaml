@@ -31,10 +31,12 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T13:37:11Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T14:09:25Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
+      # The 10 s of the hook below, and 5 s, because its streams never end by themselves.
+      terminationGracePeriodSeconds: 45
       serviceAccountName: providers-svc
       automountServiceAccountToken: true
       securityContext:
@@ -137,7 +139,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: providers-svc
-          image: harbor.openova.io/iogrid/providers-svc@sha256:7ac6cdfeca3e010767bd2b9b93f187131951fb5d829d544ab442982e32e945e9
+          image: harbor.openova.io/iogrid/providers-svc@sha256:0e3180596b935e68dfe8b27eb4f7106b34dca535c036790fa3eef6d1c2a6e4f2
           imagePullPolicy: Always
           ports:
             - name: http
@@ -207,6 +209,11 @@ spec:
             limits:
               cpu: 1000m
               memory: 512Mi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             httpGet:
               path: /healthz

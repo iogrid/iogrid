@@ -208,6 +208,7 @@ type buildRequest struct {
 	Secrets       map[string]string `json:"secrets,omitempty"`
 	ArtifactPaths []string          `json:"artifact_paths"`
 	TimeoutSecs   int               `json:"timeout_secs,omitempty"`
+	LeaseSecs     int               `json:"lease_secs,omitempty"`
 }
 
 type submitted struct {
@@ -240,6 +241,12 @@ func (c *buildClient) get(ctx context.Context, id string) (*buildView, error) {
 func (c *buildClient) cancel(ctx context.Context, id string) error {
 	var b buildView
 	return c.call(ctx, "cancelling the build", http.MethodDelete, buildPath(id)+"?reason=cancelled+with+the+tool", nil, &b)
+}
+
+// endLease lets the build go on without the tool. One that has ended stays as it is.
+func (c *buildClient) endLease(ctx context.Context, id string) error {
+	var b buildView
+	return c.call(ctx, "asking for the build", http.MethodDelete, buildPath(id)+"/lease", nil, &b)
 }
 
 func (c *buildClient) upload(ctx context.Context, id string, src *source) error {
@@ -316,9 +323,13 @@ func (c *buildClient) follow(ctx context.Context, id string, out io.Writer) erro
 				return nil
 			}
 			var line struct {
-				Text string `json:"text"`
+				Text string    `json:"text"`
+				At   time.Time `json:"at"`
 			}
 			if data != "" && json.Unmarshal([]byte(data), &line) == nil {
+				if strings.HasPrefix(line.Text, "[iogrid] ") && !line.At.IsZero() { // the Mac says what it does
+					line.Text = line.At.Local().Format(time.TimeOnly) + " " + line.Text
+				}
 				if _, err := fmt.Fprintln(out, line.Text); err != nil {
 					return err
 				}

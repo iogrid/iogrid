@@ -330,7 +330,8 @@ spec:
 #
 # Customer-facing iOS-build CI API: POST /v1/builds (Authorization: Bearer
 # <api_key> or X-Iogrid-Api-Key), PUT .../source (the customer's archive), GET
-# /v1/builds/{id}, GET .../logs (SSE), GET .../artifacts/{name} (the file itself).
+# and DELETE /v1/builds/{id}, GET .../logs (SSE), DELETE .../lease, GET
+# .../artifacts/{name} (the file itself).
 # An iPhone comes without an API key (ADR 0005): POST /v1/install-links/lookup and
 # /v1/installs with a link in the body, GET /v1/installs/current/app and /rights with its own key.
 # No CORS middleware: this is a server-to-server /
@@ -351,7 +352,7 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+|/install-links(/[0-9a-f]{32})?)?)?$`) || Path(`/v1/xcode-versions`) || Path(`/v1/install-links/lookup`) || Path(`/v1/installs`) || Path(`/v1/installs/current/app`) || Path(`/v1/installs/current/rights`))
+    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/install-links(/[0-9a-f]{32})?)?)?$`) || Path(`/v1/xcode-versions`) || Path(`/v1/install-links/lookup`) || Path(`/v1/installs`) || Path(`/v1/installs/current/app`) || Path(`/v1/installs/current/rights`))
     middlewares:
     - name: from-outside
     priority: 100
