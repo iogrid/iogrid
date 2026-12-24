@@ -75,7 +75,7 @@ Notes:
 ```json
 {
   "build_id":  "f7a3c1b9e2d44801a0e6b8d9c2a5f413",
-  "status":    "dispatched",
+  "status":    "queued",
   "status_url": "/v1/builds/f7a3c1b9.../",
   "logs_url":  "/v1/builds/f7a3c1b9.../logs",
   "build":     { ... full Build record ... }

@@ -74,7 +74,7 @@ curl -sS -X POST https://build.iogrid.org/v1/builds \
   --data '{
     "git_url": "https://github.com/myorg/myapp.git",
     "git_ref": "main",
-    "build_command": "xcodebuild -workspace MyApp.xcworkspace -scheme MyApp -destination \"platform=iOS Simulator,name=iPhone 16 Pro\" build"
+    "build_command": "xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build"
   }'
 ```
 
@@ -92,7 +92,8 @@ Response (`202 Accepted`):
 
 `build_command` is one shell command that runs after the clone and the checkout.
 What your project needs first goes into it too, for example
-`pod install && xcodebuild ...`. A field that the API does not know is refused
+`pod install && xcodebuild ...`. Without `artifact_paths` you get back every `.ipa`,
+`.xcarchive` and simulator `.app` under `build/`. A field that the API does not know is refused
 with `400`. All fields are in the
 [full guide](https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md#the-api).
 
