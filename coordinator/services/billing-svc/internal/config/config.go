@@ -70,6 +70,8 @@ type Config struct {
 	// AlarmMailTo gets a mail about each new alarm; empty sends none.
 	AlarmMailTo string
 	SMTP        mail.Config
+	// SMTPError is what is wrong with SMTP. It ends the mails, not the service.
+	SMTPError error
 }
 
 // Defaults applied when env vars are empty.
@@ -123,9 +125,14 @@ func Load() (*Config, error) {
 		GrantsPerDay:        int64(number("IOGRID_CREDIT_GRANTS_PER_DAY", 10000)) * ledger.Grid,
 	}
 	cfg.AlarmMailTo = os.Getenv("IOGRID_ALARM_MAIL_TO")
+	port := strings.TrimSpace(getenv("SMTP_PORT", "587"))
+	smtpPort, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || smtpPort == 0 {
+		cfg.SMTPError = fmt.Errorf("SMTP_PORT=%q is not a port", port)
+	}
 	cfg.SMTP = mail.Config{
 		Host:     os.Getenv("SMTP_HOST"),
-		Port:     number("SMTP_PORT", 587),
+		Port:     int(smtpPort),
 		From:     os.Getenv("SMTP_FROM"),
 		FromName: "ioGrid",
 		Username: os.Getenv("SMTP_USERNAME"),

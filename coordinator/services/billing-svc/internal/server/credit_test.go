@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -64,6 +65,34 @@ func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 	}
 }
 
+// The database refuses some of these texts and a mail server others, however often they come.
+func TestTheLedgerTakesOnlyPlainTexts(t *testing.T) {
+	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{}), Logger: slog.New(slog.DiscardHandler)}
+	const ws = `"workspace_id":"` + aWorkspace + `"`
+	for _, c := range []struct {
+		path, body string // %s: the text
+		longest    int
+	}{
+		{aHold, `{` + ws + `,"api_key":"%s","timeout_secs":60}`, 200},
+		{aHold + "/refund", `{"by":"%s","reason":"x"}`, 200},
+		{aHold + "/refund", `{"by":"x","reason":"%s"}`, 2000},
+		{"/v1/credit/grants", `{"id":"` + aWorkspace + `",` + ws + `,"amount":"5","by":"x","reason":"%s"}`, 2000},
+		{"/v1/credit/accounts/" + aWorkspace + "/freeze", `{"frozen":true,"by":"x","reason":"%s"}`, 2000},
+		{"/v1/alarms", `{"kind":"%s","reference":"x","text":"x"}`, 200},
+		{"/v1/alarms", `{"kind":"x","reference":"%s","text":"x"}`, 200},
+		{"/v1/alarms", `{"kind":"x","reference":"x","text":"%s"}`, 2000},
+		{"/v1/alarms/7/close", `{"by":"%s"}`, 200},
+	} {
+		for name, text := range map[string]string{
+			"a NUL": `a\u0000b`, "a new line": `a\nb`, "only spaces": "  ", "too long": strings.Repeat("ä", c.longest+1),
+		} {
+			if w := asService(d, http.MethodPost, c.path, fmt.Sprintf(c.body, text)); w.Code != http.StatusBadRequest {
+				t.Errorf("%s %s with %s: %d %s", c.path, c.body, name, w.Code, w.Body)
+			}
+		}
+	}
+}
+
 func TestTheLedgerRefusesHalfARequest(t *testing.T) {
 	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{}), Logger: slog.New(slog.DiscardHandler)}
 	const ws, id = `"workspace_id":"` + aWorkspace + `"`, `"id":"` + aWorkspace + `"`
@@ -84,6 +113,10 @@ func TestTheLedgerRefusesHalfARequest(t *testing.T) {
 		{aHold + "/close", `{` + ws + `,"finishedAt":"2026-12-24T10:05:00Z"}`},
 		{aHold + "/close", `{` + ws + `,"started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T10:05:00Z"}`},
 		{aHold + "/close", `{` + ws + `,"started_at":"2026-12-24T10:06:00Z","finished_at":"2026-12-24T10:05:00Z","provider_id":"` + aWorkspace + `"}`},
+		// A start that was never set, in Go and in Unix time.
+		{aHold + "/close", `{` + ws + `,"started_at":"0001-01-01T00:00:00Z","finished_at":"0001-01-01T00:00:00Z","provider_id":"` + aWorkspace + `"}`},
+		{aHold + "/close", `{` + ws + `,"started_at":"0001-01-01T00:00:00Z","finished_at":"2026-12-24T10:05:00Z","provider_id":"` + aWorkspace + `"}`},
+		{aHold + "/close", `{` + ws + `,"started_at":"1970-01-01T00:00:00Z","finished_at":"2026-12-24T10:05:00Z","provider_id":"` + aWorkspace + `"}`},
 		{aHold + "/refund", `{"by":"x"}`},
 		{aHold + "/refund", `{"by":"x","reason":" "}`},
 		{aHold + "/refund", `{"reason":"x"}`},

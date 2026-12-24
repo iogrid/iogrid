@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"testing"
@@ -36,6 +37,15 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 	d := &CreditDeps{ServiceToken: "token", Logger: slog.New(slog.DiscardHandler), Ledger: ledger.New(pool, ledger.Limits{
 		MinutesPerDay: 100, OpenBuilds: 5, BuildsPerHour: 100, WorkspaceOpenBuilds: 5, GrantMax: 100 * ledger.Grid, GrantsPerDay: 100_000 * ledger.Grid,
 	})}
+
+	// wide returns n different characters of four bytes: nothing takes more room in an index.
+	wide := func(n int) string {
+		s := make([]rune, n)
+		for i := range s {
+			s[i] = rune(0x20000 + rand.IntN(40000))
+		}
+		return string(s)
+	}
 
 	const mac = "33333333-3333-4333-8333-333333333333"
 	ws, grant := uuid.NewString(), uuid.NewString()
@@ -86,6 +96,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		{"refund", "POST", hold("2") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{"charged": "3000000000", "refunded": true}},
 		{"refund, unknown", "POST", hold("8") + "/refund", `{"by":"op","reason":"x"}`, 404, map[string]any{"code": "unknown_build"}},
 		{"alarm of another service", "POST", "/v1/alarms", `{"kind":"not_closed","reference":"b9","text":"Build b9 is not closed."}`, 200, nil},
+		{"alarm with the longest texts", "POST", "/v1/alarms", `{"kind":"` + wide(200) + `","reference":"` + wide(200) + `","text":"` + wide(2000) + `"}`, 200, nil},
 		{"no such alarm", "POST", "/v1/alarms/999999999/close", `{"by":"op"}`, 404, map[string]any{"code": "unknown_alarm"}},
 	} {
 		w := asService(d, c.method, c.path, c.body)
@@ -121,7 +132,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		t.Errorf("overview: %+v", overview)
 	}
 
-	// The close with other numbers, the charge nobody knows and the one of build-gateway.
+	// The close with other numbers, the charge nobody knows, the one of build-gateway and the longest.
 	list := func() (alarms []struct {
 		ID        json.Number `json:"id"`
 		Reference string      `json:"reference"`
@@ -136,13 +147,13 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		return alarms
 	}
 	open := list()
-	if len(open) != 3 || open[0].Reference != "b9" {
+	if len(open) != 4 || open[1].Reference != "b9" {
 		t.Fatalf("alarms: %+v", open)
 	}
-	if w := asService(d, "POST", "/v1/alarms/"+open[0].ID.String()+"/close", `{"by":"op"}`); w.Code != http.StatusOK {
+	if w := asService(d, "POST", "/v1/alarms/"+open[1].ID.String()+"/close", `{"by":"op"}`); w.Code != http.StatusOK {
 		t.Errorf("close an alarm: %d %s", w.Code, w.Body)
 	}
-	if left := list(); len(left) != 2 {
+	if left := list(); len(left) != 3 {
 		t.Errorf("alarms after one was closed: %+v", left)
 	}
 

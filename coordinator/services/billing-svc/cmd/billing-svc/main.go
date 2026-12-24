@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"time"
@@ -159,7 +160,7 @@ func alarmMail(cfg *config.Config, logger *slog.Logger) ledger.Mail {
 		return nil
 	}
 	sender, err := mail.NewSMTP(cfg.SMTP)
-	if err != nil {
+	if err = errors.Join(cfg.SMTPError, err); err != nil {
 		logger.Error("nobody gets a mail about an alarm", slog.String("error", err.Error()))
 		return nil
 	}

@@ -55,6 +55,24 @@ func TestLoadPriceIDs(t *testing.T) {
 	}
 }
 
+// The mails are optional, so a wrong port must not stop the service.
+func TestThePortOfTheMailServer(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
+	for port, want := range map[string]int{
+		"": 587, "25": 25, "587\n": 587, " 2525 ": 2525, "submission": 0, "0": 0, "-1": 0, "65536": 0, "5 87": 0,
+	} {
+		t.Setenv("SMTP_PORT", port)
+		cfg, err := Load()
+		if err != nil {
+			t.Errorf("SMTP_PORT=%q stops the service: %v", port, err)
+			continue
+		}
+		if (cfg.SMTPError == nil) != (want != 0) || want != 0 && cfg.SMTP.Port != want {
+			t.Errorf("SMTP_PORT=%q: port %d, %v", port, cfg.SMTP.Port, cfg.SMTPError)
+		}
+	}
+}
+
 func TestTheLimitsOfTheCredit(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
 	want := ledger.Limits{

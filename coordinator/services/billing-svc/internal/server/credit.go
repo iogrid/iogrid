@@ -6,9 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -133,6 +136,22 @@ func badRequest(w http.ResponseWriter, msg string) {
 	svcauth.Error(w, http.StatusBadRequest, "bad_request", msg)
 }
 
+// plain reports whether each text says something, is no longer than so many characters and
+// has no control character. The database or a mail server would refuse the others for ever.
+func plain(longest int, texts ...string) bool {
+	return !slices.ContainsFunc(texts, func(s string) bool {
+		return strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > longest || strings.ContainsFunc(s, unicode.IsControl)
+	})
+}
+
+// The longest text, and the longest name: names are in an index, which has less room.
+const (
+	longestText = 2000
+	longestName = 200
+)
+
+const plainly = ": no control characters, a name of at most 200 and a text of at most 2,000 characters"
+
 // read decodes the body. Unknown fields are refused, so that a typing error in the
 // name of an optional one is not taken for "nothing".
 func read(w http.ResponseWriter, r *http.Request, into any) bool {
@@ -165,8 +184,8 @@ func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
 	if !ok || !read(w, r, &in) {
 		return
 	}
-	if in.WorkspaceID == uuid.Nil || in.APIKey == "" || in.TimeoutSecs < 1 || in.TimeoutSecs > 86400 {
-		badRequest(w, "workspace_id, api_key and timeout_secs (1 to 86400) are needed")
+	if in.WorkspaceID == uuid.Nil || !plain(longestName, in.APIKey) || in.TimeoutSecs < 1 || in.TimeoutSecs > 86400 {
+		badRequest(w, "workspace_id, api_key and timeout_secs (1 to 86400) are needed"+plainly)
 		return
 	}
 	h, err := d.Ledger.Reserve(r.Context(), ledger.Order{
@@ -196,6 +215,9 @@ func (d *CreditDeps) good(w http.ResponseWriter, r *http.Request) {
 	d.answer(w, out, err)
 }
 
+// longestRun is more than any build may take: a longer one has a start that was never set.
+const longestRun = 3 * 24 * time.Hour
+
 // closeHold takes either nothing but the workspace, or the start, the end and the Mac.
 func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
 	id, ok := buildID(w, r)
@@ -214,8 +236,9 @@ func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "workspace_id is needed")
 		return
 	case in.StartedAt == nil && in.FinishedAt == nil && in.ProviderID == nil:
-	case in.StartedAt == nil || in.FinishedAt == nil || in.ProviderID == nil || in.FinishedAt.Before(*in.StartedAt):
-		badRequest(w, "a charge needs started_at, a finished_at that is not earlier, and provider_id")
+	case in.StartedAt == nil || in.FinishedAt == nil || in.ProviderID == nil || in.StartedAt.IsZero() ||
+		in.FinishedAt.Before(*in.StartedAt) || in.FinishedAt.Sub(*in.StartedAt) > longestRun:
+		badRequest(w, "a charge needs started_at, a finished_at that is not earlier and at most three days later, and provider_id")
 		return
 	default:
 		run = &ledger.Run{Started: *in.StartedAt, Finished: *in.FinishedAt, ProviderID: *in.ProviderID}
@@ -231,8 +254,8 @@ type said struct {
 }
 
 func (s said) complete(w http.ResponseWriter) bool {
-	if s.By == "" || strings.TrimSpace(s.Reason) == "" {
-		badRequest(w, `"by" and "reason" are needed`)
+	if !plain(longestName, s.By) || !plain(longestText, s.Reason) {
+		badRequest(w, `"by" and "reason" are needed`+plainly)
 		return false
 	}
 	return true
@@ -325,8 +348,8 @@ func (d *CreditDeps) raise(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	if in.Kind == "" || in.Reference == "" || in.Text == "" {
-		badRequest(w, "kind, reference and text are needed")
+	if !plain(longestName, in.Kind, in.Reference) || !plain(longestText, in.Text) {
+		badRequest(w, "kind, reference and text are needed"+plainly)
 		return
 	}
 	d.answer(w, struct{}{}, d.Ledger.Raise(r.Context(), in.Kind, in.Reference, in.Text))
@@ -362,8 +385,8 @@ func (d *CreditDeps) closeAlarm(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	if in.By == "" {
-		badRequest(w, `"by" is needed`)
+	if !plain(longestName, in.By) {
+		badRequest(w, `"by" is needed`+plainly)
 		return
 	}
 	d.answer(w, struct{}{}, d.Ledger.CloseAlarm(r.Context(), id, in.By))
