@@ -108,7 +108,7 @@ func (h *handlers) mount(r chi.Router) {
 
 	// Customer-facing subtree under /v1/builds — wraps the auth middleware.
 	r.Route("/v1/builds", func(r chi.Router) {
-		r.Use(auth.Middleware(h.deps.Validator, writeError))
+		r.Use(noStoreForLinks, auth.Middleware(h.deps.Validator, writeError))
 		r.With(limit).Post("/", h.submitBuild)
 		r.With(limit).Get("/", h.listBuilds)
 		r.With(limit).Get("/{id}", h.getBuild)
@@ -116,7 +116,10 @@ func (h *handlers) mount(r chi.Router) {
 		r.With(idle).Put("/{id}/source", h.putSource)
 		r.With(idle).Get("/{id}/logs", h.streamLogs)
 		r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
-		r.With(noStore, h.needInstalls, limit).Post("/{id}/install-links", h.createLink)
+		h.linkRoutes(r.With(h.needInstalls, limit), makerWaits, func(r *http.Request) string {
+			id, _ := auth.IdentityFrom(r.Context())
+			return id.WorkspaceID
+		})
 	})
 	h.mountInstalls(r, limit, idle)
 

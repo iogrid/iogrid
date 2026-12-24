@@ -1,7 +1,6 @@
 package install
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -51,26 +50,16 @@ func (s *Service) fileOf(ctx context.Context, b *builds.Build, result string, wa
 	}
 	f, created, err := s.Store.Begin(ctx, &File{
 		ID: newID(), WorkspaceID: b.WorkspaceID, BuildID: b.ID, Result: art.Name, ResultSHA256: art.SHA256,
-		ProviderID: art.ProviderID, AttemptID: art.AttemptID, State: Making, Bytes: art.SizeBytes + slack, Facts: facts, MadeAt: s.Now(),
-	}, s.Now().Add(-silent), s.room)
+		ProviderID: art.ProviderID, AttemptID: art.AttemptID, State: Making, Facts: facts, MadeAt: s.Now(),
+	}, s.Now().Add(-silent))
 	if err != nil {
 		return nil, err
 	}
 	if created {
-		select {
-		case s.places <- struct{}{}:
-			// It goes on if the person does not wait for the answer. The copy is for the
-			// work, f for the answer.
-			work := *f
-			s.making.Go(func() {
-				defer func() { <-s.places }()
-				s.make(&work, b, art.SizeBytes)
-			})
-		default:
-			f.State = Gone
-			s.finish(ctx, f)
-			return nil, ErrBusy
-		}
+		// It goes on if the person does not wait for the answer. The copy is for the work, f
+		// for the answer.
+		work := *f
+		s.making.Go(func() { s.make(&work, b, art.SizeBytes) })
 	}
 	return s.wait(ctx, f, wait)
 }
@@ -118,13 +107,30 @@ func choose(results []builds.Artifact, name string) (*builds.Artifact, error) {
 	return nil, ErrNoApp
 }
 
+// room says whether there is room for u. A maker who has no more than the part that everybody
+// has for sure is never told that the store is full: what the others keep above theirs has a
+// limit of its own, so they cannot take that part away.
 func (s *Service) room(u Usage) error {
+	sure, common := s.Limits.StoredBytes/50, s.Limits.StoredBytes/10*3
+	taken := max(0, u.Customer-sure)
+	inParts := min(u.Customer, sure)
+	for _, n := range u.Others {
+		taken += max(0, n-sure)
+		inParts += min(n, sure)
+	}
+	// Half of the store is meant for iPhones: the common part, and this one.
+	if meant := s.Limits.StoredBytes/2 - common; inParts > meant/10*8 {
+		s.Logger.Warn("the makers use most of the room that each of them has for sure; the store has to grow with their number",
+			slog.Int64("used_mb", inParts>>20), slog.Int64("meant_mb", meant>>20))
+	}
 	switch {
 	case u.Customer > s.Limits.CustomerBytes:
 		return ErrTooMuchStored
-	case u.Installs > s.Limits.StoredBytes/2 || u.All > s.Limits.StoredBytes:
-		s.Logger.Warn("the store has no room for another app", slog.Int64("apps_mb", u.Installs>>20),
-			slog.Int64("used_mb", u.All>>20), slog.Int64("limit_mb", s.Limits.StoredBytes>>20))
+	case u.Customer <= sure:
+		return nil
+	case taken > common || u.All > s.Limits.StoredBytes:
+		s.Logger.Warn("the store has no room for another app of a maker with much in it", slog.Int64("common_mb", taken>>20),
+			slog.Int64("common_limit_mb", common>>20), slog.Int64("used_mb", u.All>>20), slog.Int64("limit_mb", s.Limits.StoredBytes>>20))
 		return ErrStoreFull
 	}
 	return nil
@@ -141,7 +147,7 @@ func (s *Service) wait(ctx context.Context, f *File, wait time.Duration) (*File,
 		case Refused:
 			return nil, f.Refusal
 		case Gone:
-			return nil, ErrStoreAway
+			return nil, f.whyGone()
 		}
 		select {
 		case <-ctx.Done():
@@ -161,45 +167,99 @@ func (s *Service) wait(ctx context.Context, f *File, wait time.Duration) (*File,
 	}
 }
 
+func (f *File) whyGone() error {
+	if f.Refusal == nil {
+		return ErrStoreAway
+	}
+	switch f.Refusal.Code {
+	case noRoom:
+		return fmt.Errorf("%w%s", ErrTooMuchStored, f.Refusal.Detail)
+	case storeFull:
+		return ErrStoreFull
+	case withdrawn:
+		return ErrWithdrawn
+	}
+	return ErrStoreAway
+}
+
 // make fills f and stores what became of it.
 func (s *Service) make(f *File, b *builds.Build, size int64) {
-	ctx, cancel := context.WithTimeout(s.running, makeLimit)
+	ctx, cancel := context.WithCancel(s.running)
 	defer cancel()
 	s.making.Go(func() { s.keepAlive(ctx, cancel, f.ID) })
-	began := time.Now()
 	log := s.Logger.With(slog.String("file_id", f.ID), slog.String("build_id", f.BuildID))
-	err := s.fill(ctx, f, b, size)
+	began := time.Now()
+	var rights Rights
+	// The places are given out in the order in which the files came, and a maker has one of
+	// them at a time (Begin). So the makers take turns, whoever asks most often.
+	err := s.places.Acquire(ctx, 1)
+	if err == nil {
+		defer s.places.Release(1)
+		work, stop := context.WithTimeout(ctx, makeLimit)
+		defer stop()
+		began = time.Now()
+		rights, err = s.fill(work, f, b, size)
+	}
 	var problem *archive.Problem
+	f.State = Gone
 	switch {
 	case err == nil:
 		f.State = Ready
 		log.Info("the file for the iPhone is ready", slog.Int64("bytes", f.Bytes), slog.Duration("took", time.Since(began)))
 	case errors.As(err, &problem):
-		f.State, f.Refusal, f.Bytes = Refused, problem, 0
+		f.State, f.Refusal = Refused, problem
 		log.Info("this app cannot be installed on an iPhone", slog.String("reason", problem.Code))
+	case errors.Is(err, ErrTooMuchStored):
+		f.Refusal = &archive.Problem{Code: noRoom, Detail: s.largest(ctx, f.WorkspaceID)}
+		log.Info("the maker has no room for this app")
+	case errors.Is(err, ErrStoreFull):
+		f.Refusal = &archive.Problem{Code: storeFull}
+	case errors.Is(err, ErrNoFile), ctx.Err() != nil:
+		// The program ends, or the file was given up from outside: its maker has withdrawn it, or
+		// another replica took us for dead.
+		log.Info("the file for the iPhone is not made any further")
 	default:
-		f.State = Gone
 		log.Error("the file for the iPhone could not be made", slog.String("error", err.Error()))
 	}
-	s.finish(ctx, f)
+	if f.State != Ready {
+		f.Bytes = 0 // the store has nothing of it
+	}
+	s.finish(ctx, f, rights)
+}
+
+// largest says what a maker could withdraw.
+func (s *Service) largest(ctx context.Context, makerID string) string {
+	files, err := s.Store.Largest(ctx, makerID, 3)
+	if err != nil {
+		s.Logger.Warn("what takes the room of a maker is not known", slog.String("error", err.Error()))
+	}
+	var each []string
+	for _, f := range files {
+		each = append(each, fmt.Sprintf("%s %s of the build %s (%d MB)", f.Facts.App.Name, f.Facts.App.Version, f.BuildID, (f.Bytes+1<<20-1)>>20))
+	}
+	if each == nil {
+		return ""
+	}
+	return ". The most is kept for " + strings.Join(each, ", ")
 }
 
 // finish stores what became of f, also when the program is about to end.
-func (s *Service) finish(ctx context.Context, f *File) {
+func (s *Service) finish(ctx context.Context, f *File, r Rights) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	kept, err := s.Store.Finish(ctx, f)
+	kept, gone, err := s.Store.Finish(ctx, f, r)
 	if err != nil {
 		// It counts as being made until it was silent for a while, and is then deleted.
 		s.Logger.Warn("what became of a file for the iPhone is not stored", slog.String("file_id", f.ID), slog.String("error", err.Error()))
 		return
 	}
 	if !kept && f.State == Ready {
-		// Another replica took us for gone, and may have deleted what was there by then.
+		// It was given up from outside, and what was there by then may be deleted already.
 		if err := s.Storage.DeletePrefix(ctx, prefix(f.ID)); err != nil {
 			s.Logger.Error("a file that nobody knows is left in the store", slog.String("key", f.key()), slog.String("error", err.Error()))
 		}
 	}
+	s.clear(ctx, gone)
 }
 
 // keepAlive tells the other replicas that f is still being made, and ends the work if they
@@ -228,16 +288,27 @@ func (s *Service) keepAlive(ctx context.Context, giveUp func(), id string) {
 var errCutOff = errors.New("the other end has failed")
 
 // fill makes the object of f, and finds out what f says about it.
-func (s *Service) fill(ctx context.Context, f *File, b *builds.Build, size int64) error {
-	var err error
-	if f.Facts.Rights, f.Facts.RightsKnown, err = s.rights(ctx, b); err != nil {
-		return err
+func (s *Service) fill(ctx context.Context, f *File, b *builds.Build, size int64) (Rights, error) {
+	lists, err := s.lists(ctx, b)
+	if err != nil {
+		return Rights{}, err
 	}
 	_, from, err := s.Builds.OpenResult(ctx, b.WorkspaceID, b.ID, f.Result)
 	if err != nil {
-		return fmt.Errorf("open the result: %w", err)
+		return Rights{}, fmt.Errorf("open the result: %w", err)
 	}
 	defer func() { _ = from.Close() }()
+	app, err := archive.Open(from, size)
+	if err != nil {
+		return Rights{}, err
+	}
+	// Now it is known which app it is, and how much of the archive that is.
+	if err := s.Store.KeepRoom(ctx, f.ID, app.BundleID, app.Bytes, s.room); err != nil {
+		return Rights{}, err
+	}
+	if err := s.unchanged(from, f); err != nil {
+		return Rights{}, err
+	}
 
 	// One reads and packs, the other one stores. Nothing holds the whole file. The store keeps
 	// it only if the end of the pipe is a regular one, so an app that is refused, also for its
@@ -246,18 +317,19 @@ func (s *Service) fill(ctx context.Context, f *File, b *builds.Build, size int64
 	sum := sha256.New()
 	written := &counter{}
 	type packed struct {
-		app *archive.App
-		err error
+		app      *archive.App
+		programs []archive.Program
+		err      error
 	}
 	done := make(chan packed, 1)
 	go func() {
-		app, err := archive.Repack(from, size, io.MultiWriter(in, sum, written))
+		facts, programs, err := app.Repack(io.MultiWriter(in, sum, written))
 		if err != nil {
 			in.CloseWithError(errCutOff)
 		} else {
 			err = in.Close()
 		}
-		done <- packed{app, err}
+		done <- packed{facts, programs, err}
 	}()
 	stored := s.Storage.Put(ctx, f.key(), "application/octet-stream", out)
 	out.CloseWithError(errCutOff)
@@ -265,11 +337,28 @@ func (s *Service) fill(ctx context.Context, f *File, b *builds.Build, size int64
 	var problem *archive.Problem
 	switch {
 	case errors.As(p.err, &problem):
-		return problem
+		return Rights{}, problem
 	case p.err != nil || stored != nil:
-		return errors.Join(p.err, stored)
+		return Rights{}, errors.Join(p.err, stored)
 	}
 	f.Facts.App, f.SHA256, f.Bytes = *p.app, hex.EncodeToString(sum.Sum(nil)), written.n
+	return rightsOf(p.programs, lists), nil
+}
+
+// unchanged reads the whole result and compares it with what the Mac delivered.
+func (s *Service) unchanged(from io.ReadSeeker, f *File) error {
+	sum := sha256.New()
+	_, err := from.Seek(0, io.SeekStart)
+	if err == nil {
+		_, err = io.Copy(sum, from)
+	}
+	if err != nil {
+		return fmt.Errorf("read the result: %w", err)
+	}
+	if hex.EncodeToString(sum.Sum(nil)) != f.ResultSHA256 {
+		s.Logger.Error("a result in the store is not the one that the Mac delivered", slog.String("build_id", f.BuildID), slog.String("result", f.Result))
+		return &archive.Problem{Code: archive.Damaged, Detail: "it is not the file any more that the Mac delivered; build it again"}
+	}
 	return nil
 }
 
@@ -278,56 +367,4 @@ type counter struct{ n int64 }
 func (c *counter) Write(p []byte) (int, error) {
 	c.n += int64(len(p))
 	return len(p), nil
-}
-
-// Right is one that an app was built for, by the name that Apple gives it.
-type Right struct {
-	Name string `json:"name"`
-	// FreeAccount: also a person without a paid membership gets it from Apple. Without a
-	// right the app starts, and what needs the right does not work.
-	FreeAccount bool `json:"free_account"`
-}
-
-// freeRights are those that Apple gives to an account without a paid membership.
-var freeRights = []string{
-	// These three are in every profile.
-	"application-identifier", "com.apple.developer.team-identifier", "get-task-allow",
-	"com.apple.developer.default-data-protection", "com.apple.developer.healthkit", "com.apple.developer.healthkit.access",
-	"com.apple.developer.healthkit.background-delivery", "com.apple.developer.homekit", "com.apple.developer.maps",
-	"com.apple.external-accessory.wireless-configuration", "com.apple.security.application-groups", "inter-app-audio",
-	"keychain-access-groups",
-}
-
-// rights reads the names of the rights from the .entitlements that the build returned beside
-// the app, of the app and its extensions together. known is false without one that can be
-// read: then nobody may say that the app needs none.
-func (s *Service) rights(ctx context.Context, b *builds.Build) (all []Right, known bool, err error) {
-	for _, a := range b.Artifacts {
-		if !strings.HasSuffix(a.Name, ".entitlements") {
-			continue
-		}
-		names, ok, err := s.names(ctx, b, a.Name)
-		if err != nil {
-			return nil, false, err
-		}
-		if !ok {
-			s.Logger.Info("an .entitlements file cannot be read", slog.String("build_id", b.ID))
-			return nil, false, nil
-		}
-		known = true
-		for _, name := range names {
-			all = append(all, Right{Name: archive.OneLine(name, 100), FreeAccount: slices.Contains(freeRights, name)})
-		}
-	}
-	slices.SortFunc(all, func(a, b Right) int { return cmp.Compare(a.Name, b.Name) })
-	return slices.Compact(all), known, nil
-}
-
-func (s *Service) names(ctx context.Context, b *builds.Build, result string) ([]string, bool, error) {
-	_, f, err := s.Builds.OpenResult(ctx, b.WorkspaceID, b.ID, result)
-	if err != nil {
-		return nil, false, fmt.Errorf("open the rights: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	return archive.Names(f)
 }

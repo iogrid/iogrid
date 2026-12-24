@@ -50,6 +50,9 @@ const (
 	CannotBeSigned = "package_cannot_be_signed"
 	Damaged        = "package_damaged"
 	SigningTool    = "package_signing_tool"
+
+	// TooManyRights is said by the package install: no archive has the rights of its app.
+	TooManyRights = "package_too_many_rights"
 )
 
 var texts = map[string]string{
@@ -65,8 +68,9 @@ var texts = map[string]string{
 	ContainsApp:    "it contains a further app, for a watch for example",
 	MisplacedCode:  "it contains code where no signature covers it",
 	CannotBeSigned: "it cannot be signed",
-	Damaged:        "a file in it cannot be unpacked",
+	Damaged:        "it is not whole",
 	SigningTool:    "it has the identifier of a tool that signs apps",
+	TooManyRights:  "its .entitlements files name more rights than an app has",
 }
 
 // Problem says what is wrong with the archive. Any other error of Check says that the
@@ -300,6 +304,9 @@ func (c *checker) list() (entries []entry, start uint64, err error) {
 		}
 		if err := e.read(u32(h[38:]) >> 16); err != nil {
 			return nil, 0, err
+		}
+		if e.start >= start {
+			return nil, 0, problem(Ambiguous, "its list says that %.100q begins behind all files", e.raw)
 		}
 		if e.size > c.most.unpacked-unpacked {
 			return nil, 0, problem(TooLarge, "more than %d MB", c.most.unpacked>>20)

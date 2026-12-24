@@ -32,6 +32,9 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `GET` | `/v1/builds/{id}/logs` | Server-Sent Events stream of `stdout`/`stderr`, also after the end. Supports `Last-Event-ID` for resume; ends with `event: end`. |
 | `GET` | `/v1/builds/{id}/artifacts/{name}` | The result itself. Supports `Range`. |
 | `POST` | `/v1/builds/{id}/install-links` | A link that installs the app of the build on an iPhone. |
+| `GET` | `/v1/builds/{id}/install-links` | What became of the links, without the links themselves. |
+| `DELETE` | `/v1/builds/{id}/install-links/{link}` | Takes a link back, or ends the installation from it. |
+| `DELETE` | `/v1/builds/{id}/install-links` | Takes back all that the build has on iPhones, with the file. `?file=` for one result. |
 | `GET` | `/v1/xcode-versions` | Discovery: approved Xcode versions + default. |
 
 Without an API key, for the iPhone; every answer has `Cache-Control: no-store`:
@@ -41,8 +44,9 @@ Without an API key, for the iPhone; every answer has `Cache-Control: no-store`:
 | `POST` | `/v1/install-links/lookup` | What a link is for. The link is in the body, never in the address. |
 | `POST` | `/v1/installs` | Uses a link up and gives the key of the installation. |
 | `GET` | `/v1/installs/current/app` | The file, with that key as Bearer. Supports `Range`. |
+| `GET` | `/v1/installs/current/rights` | What the app was built for, as its build says it. |
 
-`POST /internal/v1/workspaces/{workspace}/builds/{id}/install-links` is the first one for people who are signed in on the website; `gateway-bff` calls it with the service token.
+The same four requests below `/internal/v1/workspaces/{workspace}/builds/{id}/install-links` are for people who are signed in on the website; `gateway-bff` calls them with the service token.
 
 Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never by customers or Macs):
 
@@ -186,7 +190,7 @@ The random part keeps a repeated upload from changing a file that is being read.
 | `BUILD_GATEWAY_MAX_BUILD_MB`, `BUILD_GATEWAY_MAX_BUILD_FILES` | `1000`, `50` | The results of one build together. |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB`, `BUILD_GATEWAY_MAX_STORED_MB` | `2500`, `5000` | What is kept for one customer, and for all together. The second is below the quota of the bucket. |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS`, `BUILD_GATEWAY_MAX_LOG_READERS`, `BUILD_GATEWAY_MAX_LIST` | `20`, `20`, `100` | Builds of a customer that have not ended, their connections that follow a log, builds in one list. |
-| `BUILD_GATEWAY_MAX_INSTALL_MB` | `1000` | The files for the iPhones of one customer together. |
+| `BUILD_GATEWAY_MAX_INSTALL_MB` | `1000` | The files for the iPhones of one customer together. A fiftieth of `BUILD_GATEWAY_MAX_STORED_MB` each customer has for sure. |
 | `BUILD_GATEWAY_INSTALL_BASE_URL` | `https://iogrid.org` | The host in the links for iPhones, `https://<host>` and nothing more. |
 | `BUILD_GATEWAY_RETENTION_DAYS` | `3` | How long results and logs are kept. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Standard OTel envvar for trace export. |

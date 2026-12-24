@@ -27,18 +27,29 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive/apptest"
 )
 
-// The whole way of an app, from the end of its build to an iPhone (ADR 0005): two processes of
-// this program as in production, a PostgreSQL and an S3 server. Only what knows the Macs is a
+// The secrets of the processes below, and the only Mac.
+const (
+	apiKey, serviceToken, dispatchToken = "an-api-key-with-many-characters", "the-service-token", "the-dispatch-token"
+	mac                                 = "00000000-0000-4000-8000-000000000001"
+)
+
+// pod is a process of this program as in production.
+type pod struct {
+	*testing.T
+	url  string
+	id   int
+	log  *bytes.Buffer
+	stop func() error // returns how it ended
+}
+
+// startPods starts them with a PostgreSQL and an S3 server. Only what knows the Macs is a
 // stand-in.
-func TestInstall_TheWholeWay(t *testing.T) {
+func startPods(t *testing.T, number int, env ...string) []pod {
+	t.Helper()
 	dsn, s3 := os.Getenv("BUILD_GATEWAY_TEST_DATABASE_URL"), os.Getenv("BUILD_GATEWAY_TEST_S3_ENDPOINT")
 	if dsn == "" || s3 == "" {
 		t.Skip("BUILD_GATEWAY_TEST_DATABASE_URL and BUILD_GATEWAY_TEST_S3_ENDPOINT are not both set")
 	}
-	const (
-		apiKey, serviceToken, dispatchToken = "an-api-key-with-many-characters", "the-service-token", "the-dispatch-token"
-		mac                                 = "00000000-0000-4000-8000-000000000001"
-	)
 	macs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/internal/v1/providers/"+mac+"/build-trust" || r.Header.Get("Authorization") != "Bearer "+serviceToken {
 			http.NotFound(w, r)
@@ -46,8 +57,7 @@ func TestInstall_TheWholeWay(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"trusted":true,"owner_user_id":"x","trusted_at":"2026-01-02T03:04:05.678901Z","trusted_by":"y"}`)
 	}))
-	defer macs.Close()
-
+	t.Cleanup(macs.Close)
 	program := filepath.Join(t.TempDir(), "build-gateway")
 	args := []string{"build", "-o", program}
 	if raceEnabled {
@@ -56,11 +66,8 @@ func TestInstall_TheWholeWay(t *testing.T) {
 	if out, err := exec.Command("go", append(args, ".")...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	var pods [2]string
-	var ids [2]int
-	var logs [2]*bytes.Buffer
-	var ended [2]func() error
-	for i := range pods {
+	var pods []pod
+	for range number {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -68,75 +75,120 @@ func TestInstall_TheWholeWay(t *testing.T) {
 		address := listener.Addr().String()
 		_ = listener.Close()
 		cmd := exec.Command(program)
-		logs[i] = &bytes.Buffer{}
-		cmd.Stdout, cmd.Stderr = logs[i], logs[i]
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LISTEN_ADDR=" + address, "DATABASE_URL=" + dsn, "GOMEMLIMIT=400MiB",
+		log := &bytes.Buffer{}
+		cmd.Stdout, cmd.Stderr = log, log
+		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LISTEN_ADDR=" + address, "DATABASE_URL=" + dsn, "GOMEMLIMIT=400MiB",
 			"BUILD_GATEWAY_S3_ENDPOINT=" + s3, "BUILD_GATEWAY_S3_REGION=us-east-1", "BUILD_GATEWAY_S3_BUCKET=builds",
 			"BUILD_GATEWAY_S3_ACCESS_KEY_ID=test", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY=test-secret",
 			"BUILD_GATEWAY_STATIC_API_KEY=" + apiKey, "BUILD_GATEWAY_STATIC_WORKSPACE=ada", "BUILD_GATEWAY_DISPATCH_TOKEN=" + dispatchToken,
 			"IOGRID_SERVICE_TOKEN=" + serviceToken, "PROVIDERS_SVC_URL=" + macs.URL, "BUILD_GATEWAY_INSTALL_BASE_URL=https://example.org",
-			"GORACE=halt_on_error=1"}
+			"GORACE=halt_on_error=1"}, env...)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		pods[i], ids[i] = "http://"+address, cmd.Process.Pid
-		var once sync.Once
-		var result error
-		ended[i] = func() error {
-			once.Do(func() { _ = cmd.Process.Signal(syscall.SIGTERM); result = cmd.Wait() })
-			return result
-		}
-		defer func() { _ = ended[i]() }()
+		p := pod{t, "http://" + address, cmd.Process.Pid, log, sync.OnceValue(func() error { _ = cmd.Process.Signal(syscall.SIGTERM); return cmd.Wait() })}
+		t.Cleanup(func() { _ = p.stop() })
 		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if resp, err := http.Get(pods[i] + "/readyz"); err == nil {
+			if resp, err := http.Get(p.url + "/readyz"); err == nil {
 				resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {
 					break
 				}
 			}
 			if time.Now().After(deadline) {
-				_ = ended[i]()
-				t.Fatalf("it does not start: %s", logs[i])
+				_ = p.stop()
+				t.Fatalf("it does not start: %s", log)
 			}
 		}
+		pods = append(pods, p)
 	}
-	// call returns the status and the body. key is sent as in "Authorization: Bearer".
-	call := func(pod int, method, path, key string, body []byte, headers ...string) (int, []byte, http.Header) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, method, pods[pod]+path, bytes.NewReader(body))
-		if err != nil {
-			t.Error(err)
-			return 0, nil, nil
-		}
-		if key != "" {
-			req.Header.Set("Authorization", "Bearer "+key)
-		}
-		for i := 0; i < len(headers); i += 2 {
-			req.Header.Set(headers[i], headers[i+1])
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Error(err)
-			return 0, nil, nil
-		}
-		defer resp.Body.Close()
-		raw, err := io.ReadAll(resp.Body)
-		if err != nil {
-			t.Error(err)
-		}
-		return resp.StatusCode, raw, resp.Header
+	return pods
+}
+
+// call returns the status and the body. key is sent as in "Authorization: Bearer".
+func (p pod) call(method, path, key string, body []byte, headers ...string) (int, []byte, http.Header) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, p.url+path, bytes.NewReader(body))
+	if err != nil {
+		p.Error(err)
+		return 0, nil, nil
 	}
-	must := func(status, pod int, method, path, key string, body []byte, headers ...string) map[string]any {
-		t.Helper()
-		got, raw, _ := call(pod, method, path, key, body, headers...)
-		if got != status {
-			t.Fatalf("%s %s: %d, want %d: %.500s", method, path, got, status, raw)
-		}
-		var out map[string]any
-		_ = json.Unmarshal(raw, &out)
-		return out
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		p.Error(err)
+		return 0, nil, nil
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		p.Error(err)
+	}
+	return resp.StatusCode, raw, resp.Header
+}
+
+func (p pod) must(status int, method, path, key string, body []byte, headers ...string) map[string]any {
+	p.Helper()
+	got, raw, _ := p.call(method, path, key, body, headers...)
+	if got != status {
+		p.Fatalf("%s %s: %d, want %d: %.500s", method, path, got, status, raw)
+	}
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+// build is one that has succeeded and returned these results.
+func (p pod) build(results map[string][]byte) string {
+	p.Helper()
+	id := fmt.Sprint(p.must(202, "POST", "/v1/builds", apiKey, []byte(`{"git_url":"https://example.org/app.git","git_ref":"main","build_command":"make","artifact_paths":["build/*"]}`))["build_id"])
+	in := "/internal/v1/builds/" + id
+	p.must(200, "POST", in+"/status", "", []byte(`{"status":"running","provider_id":"`+mac+`"}`), "X-Iogrid-Dispatch-Token", dispatchToken)
+	for name, content := range results {
+		sum := sha256.Sum256(content)
+		p.must(201, "PUT", in+"/artifacts/"+name, "", content, "X-Iogrid-Dispatch-Token", dispatchToken,
+			"X-Iogrid-Sha256", hex.EncodeToString(sum[:]), "X-Iogrid-Given-Back", "0", "X-Iogrid-Provider-Id", mac, "X-Iogrid-Attempt-Id", "a")
+	}
+	p.must(200, "POST", in+"/status", "", []byte(`{"status":"succeeded","provider_id":"`+mac+`"}`), "X-Iogrid-Dispatch-Token", dispatchToken)
+	return id
+}
+
+// staysSmall fails if the process has ever taken more than 300 MB. Its pod has 512.
+func (p pod) staysSmall(what string) {
+	p.Helper()
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", p.id))
+	if err != nil {
+		p.Log("the memory is not measured: ", err) // not on Linux
+		return
+	}
+	_, peak, _ := strings.Cut(string(status), "VmHWM:")
+	kb, _ := strconv.Atoi(strings.Fields(peak)[0])
+	p.Logf("process %d: at most %d MB, %s", p.id, kb>>10, what)
+	if kb>>10 > 300 && !raceEnabled {
+		p.Errorf("process %d has taken %d MB", p.id, kb>>10)
+	}
+}
+
+// reference is that of the link in an answer.
+func reference(t *testing.T, answer map[string]any) string {
+	t.Helper()
+	ref, ok := strings.CutPrefix(fmt.Sprint(answer["link"]), "https://example.org/install/b#")
+	if !ok || len(ref) != 43 {
+		t.Fatalf("answer: %v", answer)
+	}
+	return ref
+}
+
+// The whole way of an app, from the end of its build to an iPhone (ADR 0005), with two processes.
+func TestInstall_TheWholeWay(t *testing.T) {
+	pods := startPods(t, 2)
+	one, two := pods[0], pods[1]
 
 	// The build: 60 MB that cannot be packed, so several parts in the store.
 	size := 60
@@ -145,23 +197,12 @@ func TestInstall_TheWholeWay(t *testing.T) {
 	}
 	film := make([]byte, size<<20)
 	_, _ = rand.Read(film)
-	app := apptest.Archive("My Demo", "org.example.demo", "1.0", map[string][]byte{"film.mov": film})
-	sum := sha256.Sum256(app)
-	id := fmt.Sprint(must(202, 0, "POST", "/v1/builds", apiKey, []byte(`{"git_url":"https://example.org/app.git","git_ref":"main","build_command":"make","artifact_paths":["build/*"]}`))["build_id"])
-	in := "/internal/v1/builds/" + id
-	must(200, 0, "POST", in+"/status", "", []byte(`{"status":"running","provider_id":"`+mac+`"}`), "X-Iogrid-Dispatch-Token", dispatchToken)
-	must(201, 1, "PUT", in+"/artifacts/Demo.xcarchive.zip", "", app, "X-Iogrid-Dispatch-Token", dispatchToken,
-		"X-Iogrid-Sha256", hex.EncodeToString(sum[:]), "X-Iogrid-Given-Back", "0", "X-Iogrid-Provider-Id", mac, "X-Iogrid-Attempt-Id", "a")
-	must(200, 0, "POST", in+"/status", "", []byte(`{"status":"succeeded","provider_id":"`+mac+`"}`), "X-Iogrid-Dispatch-Token", dispatchToken)
+	id := one.build(map[string][]byte{"Demo.xcarchive.zip": apptest.Archive("My Demo", "org.example.demo", "1.0", map[string][]byte{"film.mov": film})})
 
 	// The link, and a look at it from the other process.
-	answer := must(201, 0, "POST", "/v1/builds/"+id+"/install-links", apiKey, nil)
-	ref, ok := strings.CutPrefix(fmt.Sprint(answer["link"]), "https://example.org/install/b#")
-	if !ok || len(ref) != 43 {
-		t.Fatalf("answer: %v", answer)
-	}
+	ref := reference(t, one.must(201, "POST", "/v1/builds/"+id+"/install-links", apiKey, nil))
 	body := []byte(`{"reference":"` + ref + `"}`)
-	if got := must(200, 1, "POST", "/v1/install-links/lookup", "", body); got["name"] != "My Demo" || got["usable"] != true {
+	if got := two.must(200, "POST", "/v1/install-links/lookup", "", body); got["name"] != "My Demo" || got["usable"] != true {
 		t.Fatalf("look: %v", got)
 	}
 
@@ -173,7 +214,7 @@ func TestInstall_TheWholeWay(t *testing.T) {
 	for i := range status {
 		both.Go(func() {
 			<-start
-			status[i], bodies[i], _ = call(i, "POST", "/v1/installs", "", body)
+			status[i], bodies[i], _ = pods[i].call("POST", "/v1/installs", "", body)
 		})
 	}
 	close(start)
@@ -200,46 +241,86 @@ func TestInstall_TheWholeWay(t *testing.T) {
 	// The file, in two pieces, the second one from the other process.
 	const half = 31_234_567
 	path := "/v1/installs/current/app?sha256=" + installed.Statement.SHA256
-	got, first, _ := call(0, "GET", path, installed.Key, nil, "Range", fmt.Sprintf("bytes=0-%d", half-1))
+	got, first, _ := one.call("GET", path, installed.Key, nil, "Range", fmt.Sprintf("bytes=0-%d", half-1))
 	if got != 206 || len(first) != half {
 		t.Fatalf("the first piece: %d, %d bytes", got, len(first))
 	}
-	got, rest, h := call(1, "GET", path, installed.Key, nil, "Range", fmt.Sprintf("bytes=%d-", half), "If-Range", `"`+installed.Statement.SHA256+`"`)
+	got, rest, h := two.call("GET", path, installed.Key, nil, "Range", fmt.Sprintf("bytes=%d-", half), "If-Range", `"`+installed.Statement.SHA256+`"`)
 	if got != 206 || h.Get("ETag") != `"`+installed.Statement.SHA256+`"` {
 		t.Fatalf("the rest: %d, %v", got, h)
 	}
-	sum = sha256.Sum256(append(first, rest...))
+	sum := sha256.Sum256(append(first, rest...))
 	if hex.EncodeToString(sum[:]) != installed.Statement.SHA256 || int64(len(first)+len(rest)) != installed.Statement.Size || len(first)+len(rest) < len(film) {
 		t.Errorf("%d and %d bytes are not the file with %d", len(first), len(rest), installed.Statement.Size)
 	}
 
-	// Whatever the size of the app, a process stays far below the 512 MB that its pod has.
-	for i, id := range ids {
-		status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", id))
-		if err != nil {
-			t.Log("the memory is not measured: ", err) // not on Linux
-			continue
-		}
-		_, peak, _ := strings.Cut(string(status), "VmHWM:")
-		kb, _ := strconv.Atoi(strings.Fields(peak)[0])
-		t.Logf("process %d: at most %d MB with an app of %d MB", i, kb>>10, size)
-		if kb>>10 > 300 && !raceEnabled {
-			t.Errorf("process %d has taken %d MB", i, kb>>10)
-		}
+	for _, p := range pods {
+		p.staysSmall(fmt.Sprintf("with an app of %d MB", size))
 	}
 
 	// Both end as they should, and neither has written down a secret.
-	for i := range pods {
-		if err := ended[i](); err != nil {
-			t.Errorf("process %d: %v\n%s", i, err, logs[i])
+	for i, p := range pods {
+		if err := p.stop(); err != nil {
+			t.Errorf("process %d: %v\n%s", i, err, p.log)
 		}
 		for what, secret := range map[string]string{"the reference": ref, "the key": installed.Key, "the mark": installed.Mark, "the API key": apiKey, "a token": serviceToken} {
-			if len(secret) < 10 || strings.Contains(logs[i].String(), secret) {
+			if len(secret) < 10 || strings.Contains(p.log.String(), secret) {
 				t.Errorf("process %d has written down %s", i, what)
 			}
 		}
 	}
-	if !strings.Contains(logs[0].String(), "the file for the iPhone is ready") {
-		t.Errorf("the log says nothing: %s", logs[0])
+	if !strings.Contains(one.log.String(), "the file for the iPhone is ready") {
+		t.Errorf("the log says nothing: %s", one.log)
 	}
+}
+
+// What a build returns is read for callers without an account, many at once. Here it is as much
+// as a build can return, and the process has one processor, as in its pod.
+func TestInstall_ALotFromABuild(t *testing.T) {
+	p := startPods(t, 1, "GOMAXPROCS=1")[0]
+	rights := func(first, n, letters int) []byte {
+		var all []string
+		for i := range n {
+			all = append(all, fmt.Sprintf("r%0*d", letters-1, first+i), "<true/>")
+		}
+		return []byte(apptest.List(all...))
+	}
+	at32 := func(status int, method, path, key string, body []byte) {
+		t.Helper()
+		var all sync.WaitGroup
+		for range 32 {
+			all.Go(func() {
+				if got, raw, _ := p.call(method, path, key, body); got != status {
+					t.Errorf("%s: %d, want %d: %.200s", path, got, status, raw)
+				}
+			})
+		}
+		all.Wait()
+	}
+
+	// 48 files with 45,000 rights in each.
+	results := map[string][]byte{"Demo.xcarchive.zip": apptest.Archive("Demo", "org.example.demo", "1.0", nil)}
+	for i := range 48 {
+		results[fmt.Sprintf("r%d.entitlements", i)] = rights(i*45000, 45000, 9)
+	}
+	if got := p.must(422, "POST", "/v1/builds/"+p.build(results)+"/install-links", apiKey, nil); got["error"] != "package_too_many_rights" {
+		t.Errorf("48 files: %v", got)
+	}
+	// One of them alone is short enough to be read, and still has too many.
+	one := map[string][]byte{"Demo.xcarchive.zip": results["Demo.xcarchive.zip"], "Demo.entitlements": rights(0, 38000, 9)}
+	if got := p.must(422, "POST", "/v1/builds/"+p.build(one)+"/install-links", apiKey, nil); got["error"] != "package_too_many_rights" {
+		t.Errorf("one file: %v", got)
+	}
+	p.staysSmall("with too many rights")
+
+	// As many as there may be.
+	one["Demo.entitlements"] = rights(0, 500, 131)
+	ref := reference(t, p.must(201, "POST", "/v1/builds/"+p.build(one)+"/install-links", apiKey, nil))
+	body := []byte(`{"reference":"` + ref + `"}`)
+	at32(200, "POST", "/v1/install-links/lookup", "", body)
+	key := fmt.Sprint(p.must(201, "POST", "/v1/installs", "", body)["installation_key"])
+	at32(410, "POST", "/v1/installs", "", body)
+	at32(200, "GET", "/v1/installs/current/app", key, nil)
+	at32(200, "GET", "/v1/installs/current/rights", key, nil)
+	p.staysSmall("with 500 rights and 32 callers at once")
 }

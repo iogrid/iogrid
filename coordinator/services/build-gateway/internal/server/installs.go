@@ -1,18 +1,19 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
@@ -42,18 +43,47 @@ var perSecret = 300 // a test changes it
 
 func (h *handlers) mountInstalls(r chi.Router, limit func(http.Handler) http.Handler, idle func(http.Handler) http.Handler) {
 	h.often = &secretLimit{most: perSecret, now: time.Now}
-	r.Group(func(r chi.Router) {
+	// Each path has a router of its own, so that noStore also sees what no route takes.
+	r.Route("/v1/install-links", func(r chi.Router) {
 		r.Use(noStore, h.needInstalls)
-		r.With(limit).Post("/v1/install-links/lookup", h.lookupLink)
-		r.With(limit).Post("/v1/installs", h.redeemLink)
-		r.With(idle).Get("/v1/installs/current/app", h.installedFile)
+		r.With(limit).Post("/lookup", h.lookupLink)
+	})
+	r.Route("/v1/installs", func(r chi.Router) {
+		r.Use(noStore, h.needInstalls)
+		r.With(limit).Post("/", h.redeemLink)
+		r.With(limit).Get("/current/rights", h.installedRights)
+		r.With(idle).Get("/current/app", h.installedFile)
 	})
 	// For gateway-bff, which has checked that the person is a member of the workspace.
-	r.Route("/internal/v1/workspaces/{workspace}", func(r chi.Router) {
+	r.Route("/internal/v1/workspaces/{workspace}/builds", func(r chi.Router) {
 		r.Use(noStore, h.serviceTokenMiddleware, h.needInstalls)
-		r.With(limit).Post("/builds/{id}/install-links", func(w http.ResponseWriter, r *http.Request) {
-			h.newLink(w, r, chi.URLParam(r, "workspace"), frontWaits)
-		})
+		h.linkRoutes(r.With(limit), frontWaits, func(r *http.Request) string { return chi.URLParam(r, "workspace") })
+	})
+}
+
+// linkRoutes are the calls of a maker about the links for one build. wait is how long the first
+// one may take.
+func (h *handlers) linkRoutes(r chi.Router, wait time.Duration, maker func(*http.Request) string) {
+	r.Post("/{id}/install-links", func(w http.ResponseWriter, r *http.Request) { h.newLink(w, r, maker(r), wait) })
+	r.Get("/{id}/install-links", func(w http.ResponseWriter, r *http.Request) { h.listLinks(w, r, maker(r)) })
+	r.Delete("/{id}/install-links", func(w http.ResponseWriter, r *http.Request) {
+		h.withdrew(w, r, h.deps.Installs.Withdraw(r.Context(), maker(r), chi.URLParam(r, "id"), r.URL.Query().Get("file")))
+	})
+	r.Delete("/{id}/install-links/{link}", func(w http.ResponseWriter, r *http.Request) {
+		h.withdrew(w, r, h.deps.Installs.WithdrawLink(r.Context(), maker(r), chi.URLParam(r, "id"), chi.URLParam(r, "link")))
+	})
+}
+
+// noStoreForLinks is noStore for the paths of linkRoutes. It stands in front of the sign-in,
+// which refuses as well.
+func noStoreForLinks(next http.Handler) http.Handler {
+	noStored := noStore(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/install-links") {
+			noStored.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -85,7 +115,7 @@ func (h *handlers) serviceTokenMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// --- POST /v1/builds/{id}/install-links -------------------------------------
+// --- /v1/builds/{id}/install-links -------------------------------------------
 
 type appJSON struct {
 	Name       string `json:"name"`
@@ -97,30 +127,17 @@ type appJSON struct {
 	SHA256     string `json:"sha256"`
 }
 
-type rightsJSON struct {
-	// Known is false if the build did not return its .entitlements. An empty list means then
-	// that nobody knows, and not that the app needs none.
-	Known bool            `json:"known"`
-	List  []install.Right `json:"list"`
-}
-
-func rightsOf(f *install.File) rightsJSON {
-	return rightsJSON{Known: f.Facts.RightsKnown, List: append([]install.Right{}, f.Facts.Rights...)}
-}
-
 type linkAnswer struct {
 	// Status is "making" while the file is not ready, and then "ready", with all the rest.
-	Status    string     `json:"status"`
-	Link      string     `json:"link"`
-	Kind      string     `json:"kind"`
-	ExpiresAt time.Time  `json:"expires_at"`
-	App       appJSON    `json:"app"`
-	Rights    rightsJSON `json:"rights"`
-}
-
-func (h *handlers) createLink(w http.ResponseWriter, r *http.Request) {
-	id, _ := auth.IdentityFrom(r.Context())
-	h.newLink(w, r, id.WorkspaceID, makerWaits)
+	Status string `json:"status"`
+	// ID is what the maker calls the link by later. It is no secret, unlike what stands behind
+	// the # in Link.
+	ID        string         `json:"id"`
+	Link      string         `json:"link"`
+	Kind      string         `json:"kind"`
+	ExpiresAt time.Time      `json:"expires_at"`
+	App       appJSON        `json:"app"`
+	Rights    install.Rights `json:"rights"`
 }
 
 func (h *handlers) newLink(w http.ResponseWriter, r *http.Request, workspaceID string, wait time.Duration) {
@@ -144,11 +161,40 @@ func (h *handlers) newLink(w http.ResponseWriter, r *http.Request, workspaceID s
 	}
 	app := offer.File.Facts.App
 	writeJSON(w, http.StatusCreated, linkAnswer{
-		Status: "ready", Link: h.deps.InstallBase + "/install/b#" + offer.Reference.Reveal(), Kind: offer.Kind, ExpiresAt: offer.ExpiresAt.UTC(),
+		Status: "ready", ID: offer.ID, Link: h.deps.InstallBase + "/install/b#" + offer.Reference.Reveal(), Kind: offer.Kind, ExpiresAt: offer.ExpiresAt.UTC(),
 		App: appJSON{Name: app.Name, BundleID: app.BundleID, Version: app.Version, Build: app.Build, MinimumIOS: app.MinimumOS,
 			Size: offer.File.Bytes, SHA256: offer.File.SHA256},
-		Rights: rightsOf(offer.File),
+		Rights: offer.Rights,
 	})
+}
+
+type linkState struct {
+	ID        string     `json:"id"`
+	State     string     `json:"state"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	UsedAt    *time.Time `json:"used_at,omitempty"`
+}
+
+func (h *handlers) listLinks(w http.ResponseWriter, r *http.Request, workspaceID string) {
+	links, err := h.deps.Installs.Links(r.Context(), workspaceID, chi.URLParam(r, "id"))
+	if err != nil {
+		h.installError(w, r, err)
+		return
+	}
+	out := make([]linkState, len(links))
+	for i, l := range links {
+		out[i] = linkState(l)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"links": out})
+}
+
+func (h *handlers) withdrew(w http.ResponseWriter, r *http.Request, err error) {
+	if err != nil {
+		h.installError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // --- POST /v1/install-links/lookup and POST /v1/installs ---------------------
@@ -207,7 +253,6 @@ type installAnswer struct {
 	MinimumIOS string `json:"minimum_ios"`
 	// Statement is our own word so far. That of the Mac, with its signature, comes beside it.
 	Statement       statementJSON `json:"statement"`
-	Rights          rightsJSON    `json:"rights"`
 	InstallationKey string        `json:"installation_key"`
 	MakerMark       string        `json:"maker_mark,omitempty"`
 }
@@ -227,11 +272,25 @@ func (h *handlers) redeemLink(w http.ResponseWriter, r *http.Request) {
 		Kind: in.Kind, Name: app.Name, MinimumIOS: app.MinimumOS,
 		Statement: statementJSON{SHA256: in.File.SHA256, Size: in.File.Bytes, BundleID: app.BundleID, Version: app.Version, Build: app.Build,
 			BuiltAt: in.File.Facts.BuiltAt.UTC()},
-		Rights: rightsOf(in.File), InstallationKey: in.Key.Reveal(), MakerMark: in.Mark.Reveal(),
+		InstallationKey: in.Key.Reveal(), MakerMark: in.Mark.Reveal(),
 	})
 }
 
-// --- GET /v1/installs/current/app -------------------------------------------
+// --- GET /v1/installs/current/rights and .../app -----------------------------
+
+// installedRights is a call of its own, so that no other one has to read the list.
+func (h *handlers) installedRights(w http.ResponseWriter, r *http.Request) {
+	key := svcauth.Bearer(r.Header)
+	if h.tooOften(w, key) {
+		return
+	}
+	rights, err := h.deps.Installs.Rights(r.Context(), key)
+	if err != nil {
+		h.installError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rights)
+}
 
 func (h *handlers) installedFile(w http.ResponseWriter, r *http.Request) {
 	key := svcauth.Bearer(r.Header)
@@ -259,8 +318,11 @@ func (h *handlers) installError(w http.ResponseWriter, r *http.Request, err erro
 		{install.ErrLinkUnknown, http.StatusNotFound, "link_unknown", 0},
 		{install.ErrLinkUsed, http.StatusGone, "link_used", 0},
 		{install.ErrLinkExpired, http.StatusGone, "link_expired", 0},
+		{install.ErrLinkReplaced, http.StatusGone, "link_replaced", 0},
+		{install.ErrLinkWithdrawn, http.StatusGone, "link_withdrawn", 0},
 		{install.ErrKeyUnknown, http.StatusUnauthorized, "key_unknown", 0},
 		{install.ErrReplaced, http.StatusGone, "replaced", 0},
+		{install.ErrWithdrawn, http.StatusGone, "withdrawn", 0},
 		{install.ErrOtherFile, http.StatusNotFound, "no_such_file", 0},
 		{install.ErrNotFinished, http.StatusConflict, "build_not_succeeded", 0},
 		{install.ErrSeveralApps, http.StatusConflict, "several_apps", 0},
@@ -285,8 +347,9 @@ func (h *handlers) installError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, known.status, known.code, err.Error())
 		return
 	}
-	if r.Context().Err() != nil {
+	if errors.Is(r.Context().Err(), context.Canceled) {
 		h.deps.Logger.Info("a client went away", slog.String("path", r.URL.Path))
+		return
 	}
 	h.serviceError(w, r, err) // what the builds say, and an app that cannot be installed
 }

@@ -280,10 +280,23 @@ func demo(root string, more ...f) []f {
 
 const gone = 1 // the mode of a file that the app does not have
 
+func repack(most limits, f io.ReadSeeker, size int64, to io.Writer) (*App, []Program, error) {
+	p, err := open(most, f, size)
+	if err != nil {
+		return nil, nil, err
+	}
+	written := &counting{}
+	app, programs, err := p.Repack(io.MultiWriter(to, written))
+	if err == nil && (p.BundleID != app.BundleID || written.n > p.Bytes || p.Bytes-written.n > int64(100+60*len(p.entries))) {
+		err = fmt.Errorf("it was %q with at most %d bytes, and is %q with %d", p.BundleID, p.Bytes, app.BundleID, written.n)
+	}
+	return app, programs, err
+}
+
 func repacked(t *testing.T, b []byte, most limits) ([]byte, *App, string) {
 	t.Helper()
 	var out bytes.Buffer
-	app, err := repack(most, bytes.NewReader(b), int64(len(b)), &out)
+	app, _, err := repack(most, bytes.NewReader(b), int64(len(b)), &out)
 	var p *Problem
 	switch {
 	case err == nil:
@@ -372,18 +385,29 @@ func TestRepack_Refused(t *testing.T) {
 		return f{name: "Info.plist", content: infoOf("org.example.Demo", "Demo", more...)}
 	}
 	nested := strings.Repeat("a.framework/", 17)
+	longest := ".example." + strings.Repeat("abcdefg", 21)[:143]
+	longest = "org" + longest
 	for name, c := range map[string]struct {
 		more []f
 		want string
 	}{
-		"nothing wrong":           {nil, ""},
-		"no list":                 {[]f{{name: "Info.plist", mode: gone}}, NotAnApp},
-		"list unreadable":         {[]f{{name: "Info.plist", content: "a list"}}, NotAnApp},
-		"list too long":           {[]f{{name: "Info.plist", content: xmlOf("a", str(strings.Repeat("x", 1<<20)))}}, TooLarge},
-		"no iOS":                  {[]f{list()}, NotAnApp},
-		"iOS in words":            {[]f{list("MinimumOSVersion", str("new"))}, NotAnApp},
-		"no identifier":           {[]f{{name: "Info.plist", content: xmlOf("CFBundleExecutable", str("Demo"))}}, NotAnApp},
-		"identifier of one word":  {[]f{{name: "Info.plist", content: infoOf("demo", "Demo")}}, NotAnApp},
+		"nothing wrong":          {nil, ""},
+		"no list":                {[]f{{name: "Info.plist", mode: gone}}, NotAnApp},
+		"list unreadable":        {[]f{{name: "Info.plist", content: "a list"}}, NotAnApp},
+		"list too long":          {[]f{{name: "Info.plist", content: xmlOf("a", str(strings.Repeat("x", 1<<20)))}}, TooLarge},
+		"no iOS":                 {[]f{list()}, NotAnApp},
+		"iOS in words":           {[]f{list("MinimumOSVersion", str("new"))}, NotAnApp},
+		"no identifier":          {[]f{{name: "Info.plist", content: xmlOf("CFBundleExecutable", str("Demo"))}}, NotAnApp},
+		"identifier of one word": {[]f{{name: "Info.plist", content: infoOf("demo", "Demo")}}, NotAnApp},
+		"longest identifier": {[]f{{name: "Info.plist", content: infoOf(longest, "Demo", "MinimumOSVersion", str("17.0"))},
+			{name: "PlugIns/Share.appex/Info.plist", mode: gone}, {name: "PlugIns/Share.appex/Share", mode: gone}}, ""},
+		"identifier too long": {[]f{{name: "Info.plist", content: infoOf(longest+"g", "Demo", "MinimumOSVersion", str("17.0"))},
+			{name: "PlugIns/Share.appex/Info.plist", mode: gone}, {name: "PlugIns/Share.appex/Share", mode: gone}}, NotAnApp},
+		"too long inside":         {[]f{{name: "PlugIns/Share.appex/Info.plist", content: infoOf("org.example.Demo"+longest[:140], "Share")}}, NotAnApp},
+		"too long in a framework": {[]f{{name: "Frameworks/Kit.framework/Info.plist", content: infoOf(longest+"g", "Kit")}}, NotAnApp},
+		"identifier with a sign":  {[]f{{name: "Info.plist", content: infoOf("org.example.D_mo", "Demo")}}, NotAnApp},
+		"identifier with accents": {[]f{{name: "Info.plist", content: infoOf("org.example.D\u00e9mo", "Demo")}}, NotAnApp},
+		"accents inside":          {[]f{{name: "PlugIns/Share.appex/Info.plist", content: infoOf("org.example.Demo.sh\u00e4re", "Share")}}, NotAnApp},
 		"program elsewhere":       {[]f{{name: "Info.plist", content: infoOf("org.example.Demo", "../Demo")}}, NotAnApp},
 		"extension of another":    {[]f{{name: "PlugIns/Share.appex/Info.plist", content: infoOf("org.other.share", "Share")}}, NotAnApp},
 		"extension without list":  {[]f{{name: "PlugIns/Share.appex/Info.plist", mode: gone}}, NotAnApp},
@@ -475,6 +499,63 @@ func TestRepack_Refused(t *testing.T) {
 	}
 }
 
+// The programs with rights of their own: the app first, whatever its name, and no framework.
+func TestRepack_Programs(t *testing.T) {
+	b := zipOf(t, demo("Demo.app/",
+		f{name: "Extensions/About.appex/Info.plist", content: infoOf("org.example.Demo.about", "AboutMe")}, f{name: "Extensions/About.appex/AboutMe", content: string(machO(cpuARM64, forPhone))})...)
+	_, programs, err := repack(usual, bytes.NewReader(b), int64(len(b)), io.Discard)
+	want := []Program{{"org.example.Demo", "Demo"}, {"org.example.Demo.about", "AboutMe"}, {"org.example.Demo.share", "Share"}}
+	if err != nil || !slices.Equal(programs, want) {
+		t.Errorf("%v, %v", programs, err)
+	}
+}
+
+// A list can name any place in the archive, or none. That is the fault of the archive, and
+// never that of the store.
+func TestRepack_PlacesThatAreNone(t *testing.T) {
+	raw := zipOf(t, demo("Demo.app/")...)
+	list := int(binary.LittleEndian.Uint32(raw[len(raw)-endLen+16:]))
+	for at := list; string(raw[at:at+4]) == listSig; at += listLen + int(u16(raw[at+28:])) + int(u16(raw[at+30:])) + int(u16(raw[at+32:])) {
+		for _, start := range []int{list, list + 1, len(raw) - 1, len(raw), len(raw) + 1000, 1<<32 - 2} {
+			broken := bytes.Clone(raw)
+			binary.LittleEndian.PutUint32(broken[at+42:], uint32(start))
+			if _, _, code := repacked(t, broken, usual); code != Ambiguous {
+				t.Errorf("a start at %d of %d: %q", start, len(raw), code)
+			}
+		}
+	}
+}
+
+// Whatever is in the archive: it can be read, so no error may speak of the store.
+func FuzzRepack(f *testing.F) {
+	small := func(files ...string) []byte {
+		var b bytes.Buffer
+		w := zip.NewWriter(&b)
+		for i := 0; i < len(files); i += 2 {
+			x, err := w.Create(files[i])
+			if err == nil {
+				_, err = io.WriteString(x, files[i+1])
+			}
+			if err != nil {
+				f.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			f.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	f.Add(small("Demo.app/Info.plist", infoOf("org.example.Demo", "Demo", "MinimumOSVersion", str("17.0")), "Demo.app/Demo", string(machO(cpuARM64, forPhone))))
+	f.Add(small("Payload/Demo.app/Info.plist", infoOf("org.example.Demo", "Demo"), "x", "y"))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		_, _, err := repack(limits{files: 100, unpacked: 1 << 20, list: 1 << 16, program: 1 << 20, infoList: 1 << 16, values: 1 << 16}, bytes.NewReader(b), int64(len(b)), io.Discard)
+		var p *Problem
+		if err != nil && (!errors.As(err, &p) || texts[p.Code] == "") {
+			t.Error(err)
+		}
+	})
+}
+
 func TestRepack_Facts(t *testing.T) {
 	for _, c := range []struct {
 		more []string
@@ -527,11 +608,11 @@ func TestRepack_StoreFails(t *testing.T) {
 		}
 	}
 	for _, after := range []int{0, 1, 3, 5, 10} {
-		_, err := Repack(&failing{ReadSeeker: bytes.NewReader(b), reads: after}, int64(len(b)), io.Discard)
+		_, _, err := repack(usual, &failing{ReadSeeker: bytes.NewReader(b), reads: after}, int64(len(b)), io.Discard)
 		try(fmt.Sprintf("%d reads", after), err)
 	}
 	for _, after := range []int{0, 1, 5} {
-		_, err := Repack(bytes.NewReader(b), int64(len(b)), &full{writes: after})
+		_, _, err := repack(usual, bytes.NewReader(b), int64(len(b)), &full{writes: after})
 		try(fmt.Sprintf("%d writes", after), err)
 	}
 }
@@ -583,7 +664,7 @@ func TestRepack_Memory(t *testing.T) {
 		go func() {
 			h := &hollow{head: raw[:start], tail: tail, hole: size}
 			written := &counting{}
-			app, err := Repack(h, h.size(), written)
+			app, _, err := repack(forOneApp, h, h.size(), written)
 			if err == nil && (app.BundleID != "org.example.Demo" || written.n < size) {
 				err = fmt.Errorf("%+v, %d bytes", app, written.n)
 			}

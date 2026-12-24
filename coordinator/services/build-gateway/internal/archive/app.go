@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -33,6 +34,12 @@ type App struct {
 	MinimumOS string // of iOS, as "17.0"
 }
 
+// Program is what gets rights of its own from iOS: the app itself, or one of its extensions.
+type Program struct {
+	BundleID string
+	Name     string // of its file
+}
+
 const (
 	infoList = "Info.plist"
 	seals    = "_CodeSignature"
@@ -42,9 +49,11 @@ const (
 	deepestBundle = 16 // how many bundles may lie inside each other
 	// mostBundles is our own limit, far above any app: what is kept about each one would
 	// else grow faster than the list of the archive.
-	mostBundles    = 2000
-	longestName    = 50
-	longestVersion = 20
+	mostBundles = 2000
+	// longestBundleID is Apple's limit for an identifier.
+	longestBundleID = 155
+	longestName     = 50
+	longestVersion  = 20
 	// Over a gap up to this long it is cheaper to read on than to ask the store again.
 	worthReading = 1 << 20
 )
@@ -61,19 +70,30 @@ var extensionPlace = regexp.MustCompile(`^(PlugIns|Extensions)/[^/]+\.appex/$`)
 
 const deepestApp = 4 // in an .xcarchive it is the fourth name of the path
 
-// Repack reads the app in an archive of size bytes and writes it to `to` as the only thing in
-// a new one, Payload/<name>.app/... The files are taken over as they are packed, so the same
-// archive always gives the same bytes. What it has written is of no use after an error; a
-// *Problem says that no such file can be made.
-func Repack(f io.ReadSeeker, size int64, to io.Writer) (*App, error) {
-	return repack(forOneApp, f, size, to)
+// Package is an archive with one app in it, of which only the names were read so far.
+type Package struct {
+	// BundleID is the identifier of the app. It is empty if there is none that can be right:
+	// Repack says then what is wrong.
+	BundleID string
+	// Bytes is the most that the new archive can have.
+	Bytes int64
+
+	c         *checker
+	root      string
+	entries   []entry
+	listStart uint64
+	in        *inside
 }
 
 // forOneApp is as usual, with a shorter list: 60,000 files with names of 90 letters are
 // enough for an app, and two files that are made at once have to fit into the memory.
 var forOneApp = func() limits { l := usual; l.list = 8 << 20; return l }()
 
-func repack(most limits, f io.ReadSeeker, size int64, to io.Writer) (*App, error) {
+// Open finds the app in an archive of size bytes. A *Problem says that no file for an iPhone
+// can be made of it.
+func Open(f io.ReadSeeker, size int64) (*Package, error) { return open(forOneApp, f, size) }
+
+func open(most limits, f io.ReadSeeker, size int64) (*Package, error) {
 	c := &checker{f: f, size: uint64(max(size, 0)), app: true, most: most, damaged: Damaged}
 	entries, listStart, err := c.list()
 	if err != nil {
@@ -93,32 +113,91 @@ func repack(most limits, f io.ReadSeeker, size int64, to io.Writer) (*App, error
 	if err := in.names(root, entries); err != nil {
 		return nil, err
 	}
-
-	out := zip.NewWriter(to)
-	packed := bufio.NewWriterSize(nil, 64<<10)
-	var r *bufio.Reader
-	var position uint64
+	p := &Package{Bytes: endLen + end64Len + locator64Len, c: c, root: root, entries: entries, listStart: listStart, in: in}
 	for i := range entries {
 		e := &entries[i]
 		name, ok := below(root, e.path)
 		if !ok || leftOut(name, e) {
 			continue
 		}
-		next := listStart
-		if i+1 < len(entries) {
-			next = entries[i+1].start
+		// Its name stands in front of it and in the list, each time with up to 28 bytes for
+		// large numbers.
+		p.Bytes += int64(e.packed) + fileLen + listLen + 2*int64(len(p.newName(name))+1+28)
+		if name == infoList && e.kind == file {
+			if p.BundleID, err = p.identifier(i); err != nil {
+				return nil, err
+			}
 		}
+	}
+	return p, nil
+}
+
+func (p *Package) newName(name string) string {
+	return "Payload/" + path.Base(p.root) + "/" + name
+}
+
+// next is where the entry behind the one with this number begins, or the list.
+func (p *Package) next(i int) uint64 {
+	if i+1 < len(p.entries) {
+		return p.entries[i+1].start
+	}
+	return p.listStart
+}
+
+// identifier reads the list of the app, the entry with this number.
+func (p *Package) identifier(i int) (string, error) {
+	e := &p.entries[i]
+	if e.size > uint64(p.in.most.infoList) {
+		return "", nil
+	}
+	r, err := p.c.at(e.start)
+	if err != nil {
+		return "", err
+	}
+	id := ""
+	err = p.c.file(r, e, p.next(i)-e.start, nil, func(content io.Reader) {
+		b, _ := io.ReadAll(content)
+		left := room(p.in.most.values)
+		l, _ := readList(b, &left)
+		if id = l.text("CFBundleIdentifier"); !isBundleID(id) {
+			id = ""
+		}
+	})
+	var wrong *Problem
+	if errors.As(err, &wrong) {
+		return "", nil // Repack comes to it as well, and to what is before it
+	}
+	return id, err
+}
+
+// Repack writes the app to `to` as the only thing in a new archive, Payload/<name>.app/... The
+// files are taken over as they are packed, so the same archive always gives the same bytes.
+// What it has written is of no use after an error. programs has first the app itself, and then
+// its extensions. Call it once.
+func (p *Package) Repack(to io.Writer) (app *App, programs []Program, err error) {
+	c, in, entries := p.c, p.in, p.entries
+	out := zip.NewWriter(to)
+	packed := bufio.NewWriterSize(nil, 64<<10)
+	var r *bufio.Reader
+	var position uint64
+	for i := range entries {
+		e := &entries[i]
+		name, ok := below(p.root, e.path)
+		if !ok || leftOut(name, e) {
+			continue
+		}
+		next := p.next(i)
 		if gap := e.start - position; r != nil && gap <= worthReading {
 			if _, err := r.Discard(int(gap)); err != nil {
-				return nil, fmt.Errorf("archive: %w", err)
+				return nil, nil, fmt.Errorf("archive: %w", err)
 			}
 		} else if r, err = c.at(e.start); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		position = next
-		raw, err := out.CreateRaw(e.header("Payload/" + path.Base(root) + "/" + name))
+		raw, err := out.CreateRaw(e.header(p.newName(name)))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if e.kind == folder {
 			err = c.file(r, e, next-e.start, nil, nil)
@@ -130,14 +209,13 @@ func repack(most limits, f io.ReadSeeker, size int64, to io.Writer) (*App, error
 			}
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	app, err := in.app()
-	if err != nil {
-		return nil, err
+	if app, programs, err = in.app(); err != nil {
+		return nil, nil, err
 	}
-	return app, out.Close()
+	return app, programs, out.Close()
 }
 
 // findApp returns the folder of the one app.
@@ -393,25 +471,25 @@ func (in *inside) look(name string, size uint64, content io.Reader) {
 }
 
 // app says at the end what the app is, or why it cannot be installed.
-func (in *inside) app() (*App, error) {
+func (in *inside) app() (*App, []Program, error) {
 	if len(in.large) > 0 {
-		return nil, problem(TooLarge, "%.100q, or all such lists together", slices.Min(in.large))
+		return nil, nil, problem(TooLarge, "%.100q, or all such lists together", slices.Min(in.large))
 	}
 	for _, name := range slices.Sorted(maps.Keys(in.lists)) {
 		id := in.lists[name].text("CFBundleIdentifier")
 		if slices.ContainsFunc(signingTools, func(tool string) bool { return strings.EqualFold(tool, id) }) {
-			return nil, problem(SigningTool, "%.100q says that it is %s", name, id)
+			return nil, nil, problem(SigningTool, "%.100q says that it is %s", name, id)
 		}
 	}
-	first, programs, err := in.bundles()
+	programs, signed, err := in.bundles()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := in.programs(programs); err != nil {
-		return nil, err
+	if err := in.programs(signed); err != nil {
+		return nil, nil, err
 	}
-	if in.code[first].signed {
-		return nil, problem(AlreadySigned, "%.100q", first)
+	if first := programs[0].Name; in.code[first].signed {
+		return nil, nil, problem(AlreadySigned, "%.100q", first)
 	}
 	l := in.lists[infoList]
 	// Of these iOS prefers the one that is for an iPhone only.
@@ -425,7 +503,7 @@ func (in *inside) app() (*App, error) {
 	}
 	minimum, ok := iosVersion(text("MinimumOSVersion"))
 	if !ok {
-		return nil, problem(NotAnApp, "%s has no MinimumOSVersion such as 17.0", infoList)
+		return nil, nil, problem(NotAnApp, "%s has no MinimumOSVersion such as 17.0", infoList)
 	}
 	app := &App{
 		BundleID: l.text("CFBundleIdentifier"), MinimumOS: minimum,
@@ -434,13 +512,13 @@ func (in *inside) app() (*App, error) {
 	}
 	app.Name = cmp.Or(OneLine(text("CFBundleDisplayName"), longestName), OneLine(text("CFBundleName"), longestName),
 		OneLine(l.text("CFBundleExecutable"), longestName), app.BundleID)
-	return app, nil
+	return app, programs, nil
 }
 
-// bundles returns the programs that get a signature: first that of the app, and all, with
-// those of its extensions and of its frameworks.
-func (in *inside) bundles() (first string, programs map[string]bool, err error) {
-	programs = map[string]bool{}
+// bundles returns the app itself and its extensions, and by their paths all files that get a
+// signature: the programs of those, and what lies in the frameworks.
+func (in *inside) bundles() (programs []Program, signed map[string]bool, err error) {
+	signed = map[string]bool{}
 	appID, extensions := "", map[string]bool{}
 	for _, folder := range slices.Sorted(maps.Keys(in.folders)) {
 		kind := theApp
@@ -451,16 +529,16 @@ func (in *inside) bundles() (first string, programs map[string]bool, err error) 
 		}
 		l, there := in.lists[folder+infoList]
 		if there && l == nil {
-			return "", nil, problem(NotAnApp, "%.100q cannot be read", folder+infoList)
+			return nil, nil, problem(NotAnApp, "%.100q cannot be read", folder+infoList)
 		}
 		id, program := l["CFBundleIdentifier"], l["CFBundleExecutable"]
 		if id == nil || program == nil {
 			if kind == framework {
 				continue // a folder with pictures; code in it is refused later
 			}
-			return "", nil, problem(NotAnApp, "%.100q does not name an identifier and a program", folder+infoList)
+			return nil, nil, problem(NotAnApp, "%.100q does not name an identifier and a program", folder+infoList)
 		}
-		fits := *id != ""
+		fits := *id != "" && len(*id) <= longestBundleID
 		switch kind {
 		case theApp:
 			appID, fits = *id, isBundleID(*id)
@@ -470,20 +548,21 @@ func (in *inside) bundles() (first string, programs map[string]bool, err error) 
 			extensions[strings.ToLower(*id)] = true
 		}
 		if !fits || *program == "" || *program == "." || *program == ".." || strings.Contains(*program, "/") {
-			return "", nil, problem(NotAnApp, "the identifier or the program in %.100q cannot be right", folder+infoList)
+			return nil, nil, problem(NotAnApp, "the identifier or the program in %.100q cannot be right; "+
+				"an identifier has at most %d characters: letters without accents, digits, hyphens and dots", folder+infoList, longestBundleID)
 		}
 		if name := in.folders[folder]; name != "" {
-			return "", nil, problem(CannotBeSigned, "%.100q is in the way of the signature", name)
+			return nil, nil, problem(CannotBeSigned, "%.100q is in the way of the signature", name)
 		}
 		if !in.files[folder+*program] {
-			return "", nil, problem(CannotBeSigned, "there is no program %.100q", folder+*program)
+			return nil, nil, problem(CannotBeSigned, "there is no program %.100q", folder+*program)
 		}
-		if folder == "" {
-			first = *program
+		if kind != framework {
+			programs = append(programs, Program{*id, *program}) // the folder "" of the app comes first
 		}
-		programs[folder+*program] = true
+		signed[folder+*program] = true
 	}
-	return first, programs, nil
+	return programs, signed, nil
 }
 
 // programs checks that all code lies where a signature covers it. iOS runs no other code, and
@@ -507,7 +586,7 @@ func (in *inside) programs(signed map[string]bool) error {
 
 var bundleID = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
 
-func isBundleID(s string) bool { return bundleID.MatchString(s) }
+func isBundleID(s string) bool { return len(s) <= longestBundleID && bundleID.MatchString(s) }
 
 // iosVersion returns the first two numbers.
 func iosVersion(s string) (string, bool) {

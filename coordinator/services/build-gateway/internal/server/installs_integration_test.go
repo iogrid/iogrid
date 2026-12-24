@@ -8,6 +8,7 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -19,7 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"slices"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -162,13 +163,10 @@ func demoApp(bundleID, version string) map[string][]byte {
 }
 
 type linkBody struct {
-	Status, Link, Kind string
-	ExpiresAt          time.Time `json:"expires_at"`
-	App                map[string]any
-	Rights             struct {
-		Known bool
-		List  []install.Right
-	}
+	ID, Status, Link, Kind string
+	ExpiresAt              time.Time `json:"expires_at"`
+	App                    map[string]any
+	Rights                 install.Rights
 }
 
 // link returns the reference of a new link for a build.
@@ -512,7 +510,14 @@ func TestNoSecretInARecord(t *testing.T) {
 	p.wants("used", 410, "link_used", "POST", "/v1/installs", "", refBody(ref))
 	p.wants("no JSON", 404, "link_unknown", "POST", "/v1/installs", "", unused)
 	p.wants("the file", 200, "", "GET", "/v1/installs/current/app", in.Key, "")
+	p.wants("the rights", 200, "", "GET", "/v1/installs/current/rights", in.Key, "")
 	p.wants("a reference as a key", 401, "key_unknown", "GET", "/v1/installs/current/app", unused, "")
+	for prefix, key := range map[string]string{"/v1/builds/": apiKey, "/internal/v1/workspaces/ada/builds/": serviceToken} {
+		links := prefix + build + "/install-links"
+		p.wants("the links", 200, "", "GET", links, key, "")
+		p.wants("withdraw one", 204, "", "DELETE", links+"/"+p.linkAnswer(apiKey, build, "").ID, key, "")
+		p.wants("withdraw nothing", 204, "", "DELETE", links+"?file=nothing", key, "")
+	}
 	// Everything that fails on our side writes more into the log.
 	p.askingFails(errors.New("who knows the Macs is away"))
 	p.wants("trust unknown", 503, "trust_unknown", "POST", "/v1/installs", "", refBody(unused))
@@ -563,20 +568,21 @@ func TestNoSecretInARecord(t *testing.T) {
 			}
 		}
 	}
-	// The only variable parts of the paths are the build and the workspace.
+	// The only variable parts of the paths are the build, the workspace and what the maker calls
+	// a link by.
 	seen := 0
 	_ = chi.Walk(router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if !strings.Contains(route, "install") {
 			return nil
 		}
 		seen++
-		if strings.ContainsAny(strings.NewReplacer("builds/{id}", "", "workspaces/{workspace}", "").Replace(route), "{*") {
+		if strings.ContainsAny(strings.NewReplacer("builds/{id}", "", "workspaces/{workspace}", "", "install-links/{link}", "", "/*/", "/").Replace(route), "{*") {
 			t.Errorf("%s %s has a place for something else", method, route)
 		}
 		return nil
 	})
-	if seen != 5 {
-		t.Errorf("%d routes, not 5: does each of them have its request above?", seen)
+	if seen != 12 {
+		t.Errorf("%d routes, not 12: does each of them have its request above?", seen)
 	}
 }
 
@@ -598,7 +604,6 @@ func TestInstalls_Answers(t *testing.T) {
 	p := newPhones(t, install.Limits{}, nil)
 	results := demoApp("org.example.demo", "1.0")
 	results["Demo.entitlements"] = []byte(apptest.List("aps-environment", apptest.Text("production"), "com.apple.security.application-groups", "<array/>"))
-	results["Share.entitlements"] = []byte(apptest.List("com.apple.security.application-groups", "<array/>"))
 	build := p.build("key-of-ada", results)
 	l := p.linkAnswer("key-of-ada", build, "")
 	sum, _ := l.App["sha256"].(string)
@@ -606,8 +611,9 @@ func TestInstalls_Answers(t *testing.T) {
 	if want := map[string]any{"name": "My Demo", "bundle_id": "org.example.demo", "version": "1.0", "build": "57", "minimum_ios": "17.0", "sha256": sum, "size": size}; fmt.Sprint(l.App) != fmt.Sprint(want) {
 		t.Errorf("app: %v", l.App)
 	}
-	rights := []install.Right{{Name: "aps-environment"}, {Name: "com.apple.security.application-groups", FreeAccount: true}}
-	if l.Status != "ready" || l.Kind != "own" || !l.Rights.Known || !slices.Equal(l.Rights.List, rights) {
+	rights := install.Rights{Known: true, Programs: []install.ProgramRights{{BundleID: "org.example.demo",
+		List: []install.Right{{Name: "aps-environment"}, {Name: "com.apple.security.application-groups", FreeAccount: true}}}}}
+	if l.Status != "ready" || l.Kind != "own" || len(l.ID) != 32 || !reflect.DeepEqual(l.Rights, rights) {
 		t.Errorf("answer: %+v", l)
 	}
 	if left := time.Until(l.ExpiresAt); left < 23*time.Hour || left > 24*time.Hour {
@@ -618,10 +624,6 @@ func TestInstalls_Answers(t *testing.T) {
 		installed
 		MinimumIOS string `json:"minimum_ios"`
 		Statement  map[string]any
-		Rights     struct {
-			Known bool
-			List  []install.Right
-		}
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
@@ -634,9 +636,16 @@ func TestInstalls_Answers(t *testing.T) {
 	if want := map[string]any{"bundle_id": "org.example.demo", "version": "1.0", "build": "57", "sha256": sum, "size": size, "maker": ""}; fmt.Sprint(got.Statement) != fmt.Sprint(want) {
 		t.Errorf("statement: %v", got.Statement)
 	}
-	if got.Kind != "own" || got.Name != "My Demo" || got.MinimumIOS != "17.0" || !got.Rights.Known || !slices.Equal(got.Rights.List, rights) || len(got.Key) != 43 || len(got.Mark) != 43 {
+	if got.Kind != "own" || got.Name != "My Demo" || got.MinimumIOS != "17.0" || len(got.Key) != 43 || len(got.Mark) != 43 {
 		t.Errorf("answer: %s", raw)
 	}
+
+	want := `{"known":true,"programs":[{"bundle_id":"org.example.demo","list":[{"name":"aps-environment","free_account":false},` +
+		`{"name":"com.apple.security.application-groups","free_account":true}]}]}`
+	if raw := p.wants("the rights", 200, "", "GET", "/v1/installs/current/rights", got.Key, ""); strings.TrimSpace(string(raw)) != want {
+		t.Errorf("rights: %s", raw)
+	}
+	p.wants("the rights without a key", 401, "key_unknown", "GET", "/v1/installs/current/rights", "", "")
 
 	// The file, in one piece and in two.
 	status, _, whole, h := p.ask(1, "GET", "/v1/installs/current/app?sha256="+sum, got.Key, "")
@@ -875,48 +884,9 @@ func TestInstalls_NoLinkWithoutItsFile(t *testing.T) {
 	}
 }
 
-func TestInstalls_Room(t *testing.T) {
-	app := demoApp("org.example.demo", "1.0")
-	// While it is made a file takes 2 MB more than the result.
-	p := newPhones(t, install.Limits{CustomerBytes: 3 << 20, StoredBytes: 100 << 20}, nil)
-	big := demoApp("org.example.big", "1.0")
-	big["Demo.xcarchive.zip"] = apptest.Archive("Big", "org.example.big", "1.0", map[string][]byte{"film": randomBytes(900 << 10)})
-	build := p.build("key-of-ada", big)
-	p.link("key-of-ada", build)
-	other := "/v1/builds/" + p.build("key-of-ada", app) + "/install-links"
-	p.link("key-of-ada", build) // the same file
-	p.wants("a second one fits", 201, "", "POST", other, "key-of-ada", "")
-	third := "/v1/builds/" + p.build("key-of-ada", big) + "/install-links"
-	p.wants("a third one", 413, "too_much_stored", "POST", third, "key-of-ada", "")
-	p.link("key-of-bob", p.build("key-of-bob", big))
-	p.later(25 * time.Hour)
-	p.sweep()
-	p.wants("when the links have expired", 201, "", "POST", third, "key-of-ada", "")
-
-	p = newPhones(t, install.Limits{StoredBytes: 6 << 20}, nil) // half of it is 3 MB
-	p.link("key-of-ada", p.build("key-of-ada", big))
-	p.wants("no room for anybody", 507, "store_full", "POST", "/v1/builds/"+p.build("key-of-bob", big)+"/install-links", "key-of-bob", "")
-
-	// The files for iPhones count for the builds as well.
-	st := store.NewPostgres(p.pool, nil)
-	u, err := st.Usage(context.Background(), "ada")
-	if n := int64(len(big["Demo.xcarchive.zip"])); err != nil || u.Customer < n || u.Customer > n+1<<10 || u.All < 2*n+n/2 {
-		t.Errorf("usage %+v, %v", u, err)
-	}
-
-	// Little of it is for iPhones, but the results of builds have taken the rest.
-	p = newPhones(t, install.Limits{StoredBytes: 8 << 20}, nil)
-	for left := 6 << 20; left > 0; left -= len(big["Demo.xcarchive.zip"]) {
-		build = p.build("key-of-ada", big)
-	}
-	p.wants("no room beside the builds", 507, "store_full", "POST", "/v1/builds/"+build+"/install-links", "key-of-ada", "")
-}
-
 func randomBytes(n int) []byte { // that do not get smaller when they are packed
-	var b []byte
-	for len(b) < n {
-		b = append(b, install.NewSecret().Reveal()...)
-	}
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
 	return b
 }
 

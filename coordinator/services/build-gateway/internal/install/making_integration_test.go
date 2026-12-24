@@ -5,11 +5,13 @@ package install_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,13 +28,13 @@ import (
 // slowStore takes a file only when it is told to.
 type slowStore struct {
 	*s3artifact.InMemory
-	begun chan struct{}
+	begun chan string // gets the key of each
 	goOn  chan struct{}
 	atEnd func() // when it has the file, and before it says so
 }
 
 func (s *slowStore) Put(ctx context.Context, key, contentType string, body io.Reader) error {
-	s.begun <- struct{}{}
+	s.begun <- key
 	select {
 	case <-s.goOn:
 		defer s.atEnd()
@@ -48,7 +50,7 @@ type oneApp struct{ app []byte }
 func (o oneApp) Get(_ context.Context, workspaceID, id string) (*builds.Build, error) {
 	began := time.Now()
 	return &builds.Build{ID: id, WorkspaceID: workspaceID, Status: builds.StatusSucceeded, StartedAt: &began,
-		Job: builds.Job{Artifacts: []builds.Artifact{{Name: "Demo.xcarchive.zip", SizeBytes: int64(len(o.app)), ProviderID: "a-mac"}}}}, nil
+		Job: builds.Job{Artifacts: []builds.Artifact{{Name: "Demo.xcarchive.zip", SizeBytes: int64(len(o.app)), SHA256: fmt.Sprintf("%x", sha256.Sum256(o.app)), ProviderID: "a-mac"}}}}, nil
 }
 
 func (o oneApp) OpenResult(context.Context, string, string, string) (*builds.Artifact, io.ReadSeekCloser, error) {
@@ -76,7 +78,7 @@ func TestMaking_ALongWork(t *testing.T) {
 	if err := st.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	files := &slowStore{s3artifact.NewInMemory(), make(chan struct{}, 9), make(chan struct{}, 9), func() {}}
+	files := &slowStore{s3artifact.NewInMemory(), make(chan string, 9), make(chan struct{}, 9), func() {}}
 	replica := func() *install.Service {
 		s := install.New(install.Options{Store: st, Builds: oneApp{apptest.Archive("Demo", "org.example.demo", "1", nil)}, Storage: files, Now: now,
 			TrustedSince: func(context.Context, string) (time.Time, error) { return time.Unix(1, 0), nil }, Logger: slog.New(slog.DiscardHandler)})
@@ -151,8 +153,8 @@ func TestMaking_ALongWork(t *testing.T) {
 	if s := state(build); s != "" {
 		t.Errorf("the row is still there: %q", s)
 	}
-	if n := len(files.Keys("installs/")); n != 2 {
-		t.Errorf("%d files, want the 2 that are ready", n)
+	if n := len(files.Keys("installs/")); n != 1 {
+		t.Errorf("%d files, want the newest one that is ready", n)
 	}
 
 	// The same just when the file is there.
@@ -166,18 +168,74 @@ func TestMaking_ALongWork(t *testing.T) {
 	for deadline := time.Now().Add(5 * time.Second); !one.Idle() && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if n, s := len(files.Keys("installs/")), state(build); n != 2 || s != "gone" {
-		t.Errorf("%d files, want the 2 that are ready; the late one is %q", n, s)
+	if n, s := len(files.Keys("installs/")), state(build); n != 1 || s != "gone" {
+		t.Errorf("%d files, want the newest one that is ready; the late one is %q", n, s)
 	}
 
-	// Each file takes memory, so a replica makes two at a time. The third one leaves no trace.
-	begin("bob")
+	// Each file takes memory, so a replica makes two at a time. The others wait for their turn,
+	// and that is by maker: whoever asks again and again is behind those who came in between.
+	files.atEnd = func() {}
+	bob := begin("bob")
 	begin("eve")
-	build = newBuild()
-	if _, err := one.NewLink(ctx, "joe", build, "", 0); !errors.Is(err, install.ErrBusy) {
-		t.Errorf("a third one at a time: %v", err)
+	waits := map[string]string{}
+	ask := func(maker string) {
+		t.Helper()
+		waits[maker] = newBuild()
+		if _, err := one.NewLink(ctx, maker, waits[maker], "", 0); !errors.Is(err, install.ErrMaking) {
+			t.Fatalf("%s: %v", maker, err)
+		}
+		time.Sleep(50 * time.Millisecond) // it stands in the line
 	}
-	if s := state(build); s != "gone" {
-		t.Errorf("the third one is %q", s)
+	ask("joe")
+	ask("kim")
+	for range 3 {
+		if _, err := one.NewLink(ctx, "bob", newBuild(), "", 0); !errors.Is(err, install.ErrBusy) {
+			t.Errorf("a second one of a maker: %v", err)
+		}
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM build_gateway_install_files WHERE workspace_id = 'bob' OR workspace_id = 'joe' AND bytes <> 0`).Scan(&rows); err != nil || rows != 1 {
+		t.Errorf("who waits or is refused has taken room: %d rows, %v", rows, err)
+	}
+	// Whoever began first ends first here.
+	for _, maker := range []string{"joe", "kim", "bob"} {
+		files.goOn <- struct{}{}
+		key := <-files.begun
+		var got string
+		if err := pool.QueryRow(ctx, `SELECT workspace_id FROM build_gateway_install_files WHERE id = $1`, strings.Split(key, "/")[1]).Scan(&got); err != nil || got != maker {
+			t.Errorf("the next one is of %q, not of %s, %v", got, maker, err)
+		}
+		if maker == "joe" {
+			if _, err := one.NewLink(ctx, "bob", bob, "", 10*time.Second); err != nil {
+				t.Errorf("the first one: %v", err)
+			}
+			ask("bob") // and kim waits already
+		}
+	}
+	files.goOn <- struct{}{}
+	files.goOn <- struct{}{}
+	for maker, build := range waits {
+		if _, err := two.NewLink(ctx, maker, build, "", 10*time.Second); err != nil {
+			t.Errorf("%s: %v", maker, err)
+		}
+	}
+
+	// Its maker takes it back while it is being made, and somebody waits for it.
+	there := len(files.Keys("installs/"))
+	build = begin("dan")
+	answer := make(chan error, 1)
+	go func() { _, err := two.NewLink(ctx, "dan", build, "", 10*time.Second); answer <- err }()
+	time.Sleep(50 * time.Millisecond)
+	if err := two.Withdraw(ctx, "dan", build, ""); err != nil {
+		t.Error(err)
+	}
+	if err := <-answer; !errors.Is(err, install.ErrWithdrawn) {
+		t.Errorf("whoever waited: %v", err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); !one.Idle() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n, s := len(files.Keys("installs/")), state(build); n != there || s != "gone" || !one.Idle() {
+		t.Errorf("%d files, want %d; the one that was taken back is %q", n, there, s)
 	}
 }

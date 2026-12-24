@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
@@ -46,9 +48,8 @@ const (
 	answerLife = 10 * time.Minute
 	// unclaimed is how long a file stays that no link and no installation needs.
 	unclaimed = time.Hour
-	// slack is what the new archive can have more than the old one: "Payload/" in front of
-	// each name, twice for each of the 100,000 files there may be.
-	slack = 2 << 20
+	// mostLinks is how many links of a build a list has.
+	mostLinks = 100
 )
 
 var touchEvery = 30 * time.Second // a test shortens it
@@ -58,17 +59,23 @@ var (
 	ErrLinkUnknown = errors.New("this link is not known; a part of it may have got lost on the way")
 	ErrLinkUsed    = errors.New("this link was used already; it works once")
 	ErrLinkExpired = errors.New("this link can no longer be used")
+	// ErrLinkReplaced: there is a newer version of the app.
+	ErrLinkReplaced = errors.New("the maker has made a newer version of this app, with a new link")
+	// ErrLinkWithdrawn: the maker does not want it any more.
+	ErrLinkWithdrawn = errors.New("the maker has withdrawn this link")
 	// ErrKeyUnknown: the request has no key of an installation.
 	ErrKeyUnknown = errors.New("the key of the installation is missing or not known")
 	// ErrReplaced: the app was installed again with a newer link.
 	ErrReplaced = errors.New("this app was installed again with a newer link; only that one goes on")
+	// ErrWithdrawn: the maker does not want the app to go on there.
+	ErrWithdrawn = errors.New("the maker has withdrawn this app")
 	// ErrOtherFile: the installation has no file with the SHA-256 that was asked for.
 	ErrOtherFile = errors.New("this installation has no such file")
 
 	// ErrMaking: the file is not ready yet.
 	ErrMaking = errors.New("the file for the iPhone is being made; ask again in a few seconds")
-	// ErrBusy: all places for making files are taken, or the customer has one.
-	ErrBusy = errors.New("other files are being made at the moment; try again shortly")
+	// ErrBusy: the maker has another file that is being made, or waits for its turn.
+	ErrBusy = errors.New("another app of yours is being made ready for an iPhone; ask again when that is done")
 	// ErrNotFinished: only a build that succeeded has an app.
 	ErrNotFinished = errors.New("only a build that has succeeded can be installed")
 	// ErrNoApp: nothing that the build returned has an app in it.
@@ -83,8 +90,8 @@ var (
 	// ErrTooManyLinks: the maker has made very many today.
 	ErrTooManyLinks = errors.New("too many links were made in the last 24 hours")
 	// ErrTooMuchStored: the maker has no room left.
-	ErrTooMuchStored = errors.New("too much is kept already for the iPhones of your apps; a file goes when its app is installed anew, or when nobody uses its link")
-	// ErrStoreFull: nobody has.
+	ErrTooMuchStored = errors.New("too much is kept already for the iPhones of your apps; withdraw what is not needed any more")
+	// ErrStoreFull: there is no more room for those who have used up what every maker has.
 	ErrStoreFull = errors.New("our store for apps is full at the moment; try again later")
 	// ErrStoreAway: the store did not do what it should.
 	ErrStoreAway = errors.New("our store for apps does not answer at the moment; try again shortly")
@@ -103,8 +110,8 @@ type State string
 const (
 	Making  State = "making"
 	Ready   State = "ready"
-	Refused State = "refused" // no such file can be made
-	Gone    State = "gone"    // it only waits for its object to be deleted
+	Refused State = "refused" // no such file can be made of this result
+	Gone    State = "gone"    // it only waits to be deleted, and a new one can be made
 )
 
 // File is the file for the iPhone, made out of one result of a build. It is a copy of its
@@ -121,18 +128,22 @@ type File struct {
 	Bytes  int64
 	SHA256 string
 	Facts  Facts
-	// Refusal is why it cannot be made.
+	// Refusal is why it cannot be made, or in the state Gone why it was not: one of the words
+	// noRoom, storeFull and withdrawn, and nil if it was our fault.
 	Refusal *archive.Problem
 	MadeAt  time.Time
 }
 
-// Facts is what we know about the app in a file.
+const (
+	noRoom    = "too_much_stored"
+	storeFull = "store_full"
+	withdrawn = "withdrawn"
+)
+
+// Facts is what we know about the app in a file. It is read for every look at a link and for
+// every piece of a download, so nothing belongs here that a build can make long.
 type Facts struct {
 	App archive.App `json:"app"`
-	// Rights are the names of those that the app was built for. RightsKnown is false if the
-	// build did not return its .entitlements: an app without a signature does not say them.
-	Rights      []Right `json:"rights,omitempty"`
-	RightsKnown bool    `json:"rights_known"`
 	// Commit is set if the build was ordered for one commit, and not for a branch.
 	Commit       string    `json:"commit,omitempty"`
 	SourceSHA256 string    `json:"source_sha256,omitempty"`
@@ -182,43 +193,80 @@ type Hash [sha256.Size]byte
 
 // Link is a link as it is stored.
 type Link struct {
-	Hash       Hash
+	Hash Hash
+	// ID is what its maker calls it by. It opens nothing.
+	ID         string
 	Kind       string
 	MakerID    string
+	BuildID    string
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	RedeemedAt *time.Time
+	// End is set if it ended before its time and nobody had used it.
+	End End
 	// File is nil when it is no longer there.
 	File *File
+}
+
+// End is why a link or an installation has ended before its time.
+type End string
+
+const (
+	Replaced  End = "replaced" // by a newer version, or by a newer link for the same app
+	Withdrawn End = withdrawn  // by its maker
+)
+
+// LinkState is what its maker is told about a link.
+type LinkState struct {
+	ID string
+	// State is "open", "expired", "installed" while the installation from it goes on, "used" if
+	// nothing is known about that any more, or an End.
+	State                string
+	CreatedAt, ExpiresAt time.Time
+	UsedAt               *time.Time
 }
 
 // Installation is an app on an iPhone, as far as we know it: a key, and what it is for. We
 // know neither the iPhone nor the person.
 type Installation struct {
-	Kind    string
-	EndedAt *time.Time
-	File    *File
+	Kind string
+	End  End // empty while it goes on
+	File *File
 }
 
-// Usage is what is kept, in bytes: for the iPhones of one customer, for all iPhones, and
-// together with the files of builds.
-type Usage struct{ Customer, Installs, All int64 }
+// Usage is what is kept, in bytes. Of the files of one app only the largest one counts for its
+// maker: a new version takes the place of the one before it.
+type Usage struct {
+	Customer int64   // for the iPhones of this maker
+	Others   []int64 // the same for each other maker
+	All      int64   // all that is there, also twice, and with the files of builds
+}
 
 // Store keeps all this. Each call is one transaction.
 type Store interface {
 	// Begin returns the file for f.BuildID and f.Result if there is one, whatever its state.
-	// Else it stores f if may agrees with what is kept then, f included, and created is true.
-	// ErrBusy if the customer has another file that is being made. A file that is being made
-	// and was not touched since silentSince is taken for gone.
-	Begin(ctx context.Context, f *File, silentSince time.Time, may func(Usage) error) (stored *File, created bool, err error)
+	// Else it stores f, and created is true. ErrBusy if the maker has another file that is
+	// being made. A file that is being made and was not touched since silentSince is taken for
+	// gone.
+	Begin(ctx context.Context, f *File, silentSince time.Time) (stored *File, created bool, err error)
+	// KeepRoom keeps bytes for a file that is being made, of the app with this identifier, if
+	// may agrees with what is kept then, this file included. ErrNoFile if it is not being made
+	// any more.
+	KeepRoom(ctx context.Context, id, bundleID string, bytes int64, may func(Usage) error) error
 	// TouchFile says that f is still being made. It returns false if the store does not think
 	// so.
 	TouchFile(ctx context.Context, id string) (bool, error)
 	// Finish stores what became of a file that was being made. It returns false, and changes
-	// nothing, if it is not being made any more.
-	Finish(ctx context.Context, f *File) (bool, error)
+	// nothing, if it is not being made any more. When it is ready it takes the place of the
+	// others of the same app of the same maker: links to those end, and those that no
+	// installation needs are gone. Their ids are returned.
+	Finish(ctx context.Context, f *File, r Rights) (kept bool, gone []string, err error)
 	// File returns ErrNoFile if there is none.
 	File(ctx context.Context, id string) (*File, error)
+	// Rights returns those of a file.
+	Rights(ctx context.Context, id string) (Rights, error)
+	// Largest returns the files that take most of the maker's room.
+	Largest(ctx context.Context, makerID string, most int) ([]*File, error)
 	// ReadyFiles are those of a build that can be handed out.
 	ReadyFiles(ctx context.Context, buildID string) ([]*File, error)
 	// AddLink stores l for the file with this id. ErrNoFile if that is not ready,
@@ -227,9 +275,19 @@ type Store interface {
 	AddLink(ctx context.Context, l Link, fileID string, mark Secret, most int) error
 	// Link returns ErrLinkUnknown if there is none.
 	Link(ctx context.Context, h Hash) (*Link, error)
+	// Links returns what became of the links for a build of this maker, the newest first.
+	Links(ctx context.Context, makerID, buildID string, at time.Time, most int) ([]LinkState, error)
+	// WithdrawLink ends a link of this maker or, if it was used, the installation from it. It
+	// changes nothing if both have ended already. ErrLinkUnknown if there is no such link for
+	// this build.
+	WithdrawLink(ctx context.Context, makerID, buildID, id string, at time.Time) error
+	// WithdrawFiles ends the files made of a build of this maker, of one result or of all if
+	// that is empty, with all links to them and all installations. It returns the ids of the
+	// files whose objects can be deleted at once.
+	WithdrawFiles(ctx context.Context, makerID, buildID, result string, at time.Time) ([]string, error)
 	// Redeem uses up a link and stores an installation for it with the hash of its key, both
-	// or neither. ErrLinkUnknown, ErrLinkUsed or ErrLinkExpired if it cannot be used. An
-	// installation of the same kind of the same app of the same maker ends by it.
+	// or neither. One of the errors ErrLink… if it cannot be used. An installation of the same
+	// kind of the same app of the same maker ends by it.
 	Redeem(ctx context.Context, link, key Hash, at time.Time) (l *Link, mark Secret, err error)
 	// Installation returns ErrKeyUnknown if there is none. It counts as a sign of life.
 	Installation(ctx context.Context, key Hash, at time.Time) (*Installation, error)
@@ -259,8 +317,8 @@ type Limits struct {
 	// CustomerBytes is for the files of one maker, default 1000 MB.
 	CustomerBytes int64
 	// StoredBytes is for the files of all builds and iPhones together, as in builds.Limits.
-	// Files for iPhones may take half of it: they can stay for a year, and the others only
-	// for days.
+	// Every maker has a fiftieth of it for sure. Above that they share three tenths of it: files
+	// for iPhones can stay for a year, and those of builds need room again every day.
 	StoredBytes int64
 	// DailyLinks is how many links one maker can make in 24 hours, default 100.
 	DailyLinks int
@@ -282,7 +340,7 @@ type Options struct {
 // Service is safe for concurrent use, also by several replicas on one Store.
 type Service struct {
 	Options
-	places  chan struct{}
+	places  *semaphore.Weighted
 	running context.Context
 	stop    context.CancelFunc
 	making  sync.WaitGroup
@@ -299,7 +357,7 @@ func New(o Options) *Service {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	s := &Service{Options: o, places: make(chan struct{}, parallel)}
+	s := &Service{Options: o, places: semaphore.NewWeighted(parallel)}
 	s.running, s.stop = context.WithCancel(context.Background())
 	return s
 }
@@ -320,10 +378,12 @@ func (s *Service) Close(ctx context.Context) error {
 
 // Offer is a new link.
 type Offer struct {
+	ID        string
 	Reference Secret
 	Kind      string
 	ExpiresAt time.Time
 	File      *File
+	Rights    Rights
 }
 
 // NewLink makes a link for the app of a build. The first time this makes the file as well:
@@ -340,9 +400,11 @@ func (s *Service) NewLink(ctx context.Context, workspaceID, buildID, result stri
 		return nil, err
 	}
 	now := s.Now()
-	o := &Offer{Reference: NewSecret(), Kind: KindOwn, ExpiresAt: now.Add(LinkLife), File: f}
-	l := Link{Hash: o.Reference.Hash(), Kind: o.Kind, MakerID: workspaceID, CreatedAt: now, ExpiresAt: o.ExpiresAt}
-	err = s.Store.AddLink(ctx, l, f.ID, NewSecret(), s.Limits.DailyLinks)
+	o := &Offer{ID: newID(), Reference: NewSecret(), Kind: KindOwn, ExpiresAt: now.Add(LinkLife), File: f}
+	l := Link{Hash: o.Reference.Hash(), ID: o.ID, Kind: o.Kind, MakerID: workspaceID, BuildID: b.ID, CreatedAt: now, ExpiresAt: o.ExpiresAt}
+	if o.Rights, err = s.Store.Rights(ctx, f.ID); err == nil {
+		err = s.Store.AddLink(ctx, l, f.ID, NewSecret(), s.Limits.DailyLinks)
+	}
 	if errors.Is(err, ErrNoFile) {
 		err = ErrMaking // nobody needed it and it was deleted just now; the next call makes it again
 	}
@@ -382,6 +444,8 @@ func (s *Service) Lookup(ctx context.Context, reference string) (*Link, error) {
 		return nil, err
 	case l.RedeemedAt != nil:
 		return nil, ErrLinkUsed
+	case l.End != "":
+		return nil, l.End.link()
 	case !l.ExpiresAt.After(s.Now()) || l.File == nil || l.File.State != Ready:
 		return nil, ErrLinkExpired
 	}
@@ -423,30 +487,113 @@ func (s *Service) Redeem(ctx context.Context, reference string) (*Redeemed, erro
 	return r, nil
 }
 
-// Open returns the file of the installation that has this key. sum is the SHA-256 that the
-// caller expects, or empty.
-func (s *Service) Open(ctx context.Context, key, sum string) (*File, io.ReadSeekCloser, error) {
+// installed returns the file of the installation that has this key.
+func (s *Service) installed(ctx context.Context, key string) (*File, error) {
 	k, ok := ParseSecret(key)
 	if !ok {
-		return nil, nil, ErrKeyUnknown
+		return nil, ErrKeyUnknown
 	}
 	in, err := s.Store.Installation(ctx, k.Hash(), s.Now())
 	switch {
 	case err != nil:
+		return nil, err
+	case in.End == Withdrawn:
+		return nil, ErrWithdrawn
+	case in.End != "":
+		return nil, ErrReplaced
+	case in.File == nil || in.File.State != Ready:
+		return nil, ErrOtherFile
+	}
+	return in.File, nil
+}
+
+// Rights returns what the app of the installation with this key was built for.
+func (s *Service) Rights(ctx context.Context, key string) (Rights, error) {
+	f, err := s.installed(ctx, key)
+	if err != nil {
+		return Rights{}, err
+	}
+	r, err := s.Store.Rights(ctx, f.ID)
+	if errors.Is(err, ErrNoFile) {
+		err = ErrOtherFile // withdrawn or replaced just now; the next call says which
+	}
+	return r, err
+}
+
+// Open returns the file of the installation that has this key. sum is the SHA-256 that the
+// caller expects, or empty.
+func (s *Service) Open(ctx context.Context, key, sum string) (*File, io.ReadSeekCloser, error) {
+	in, err := s.installed(ctx, key)
+	if err != nil {
 		return nil, nil, err
-	case in.EndedAt != nil:
-		return nil, nil, ErrReplaced
-	case in.File == nil || in.File.State != Ready || sum != "" && sum != in.File.SHA256:
+	}
+	if sum != "" && sum != in.SHA256 {
 		return nil, nil, ErrOtherFile
 	}
-	f, _, err := s.Storage.Open(ctx, in.File.key())
+	f, _, err := s.Storage.Open(ctx, in.key())
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Logger.Error("the file of an installation cannot be read", slog.String("file_id", in.File.ID), slog.String("error", err.Error()))
+			s.Logger.Error("the file of an installation cannot be read", slog.String("file_id", in.ID), slog.String("error", err.Error()))
 		}
 		return nil, nil, ErrStoreAway
 	}
-	return in.File, f, nil
+	return in, f, nil
+}
+
+func (e End) link() error {
+	if e == Withdrawn {
+		return ErrLinkWithdrawn
+	}
+	return ErrLinkReplaced
+}
+
+// Links returns what became of the links for a build, the newest first.
+func (s *Service) Links(ctx context.Context, workspaceID, buildID string) ([]LinkState, error) {
+	if _, err := s.Builds.Get(ctx, workspaceID, buildID); err != nil {
+		return nil, err
+	}
+	return s.Store.Links(ctx, workspaceID, buildID, s.Now(), mostLinks)
+}
+
+// WithdrawLink takes a link back or, if it was used, ends the installation from it. Nothing
+// happens on the iPhone: the helper there hears it when it asks for the app the next time.
+func (s *Service) WithdrawLink(ctx context.Context, workspaceID, buildID, id string) error {
+	return s.Store.WithdrawLink(ctx, workspaceID, buildID, id, s.Now())
+}
+
+// Withdraw takes back all links for a build, ends all installations from it and deletes the
+// file, for one result of the build or for all. A new link makes the file anew, as long as the
+// build has its results.
+func (s *Service) Withdraw(ctx context.Context, workspaceID, buildID, result string) error {
+	if _, err := s.Builds.Get(ctx, workspaceID, buildID); err != nil {
+		return err
+	}
+	gone, err := s.Store.WithdrawFiles(ctx, workspaceID, buildID, result, s.Now())
+	if err != nil {
+		return err
+	}
+	s.clear(ctx, gone)
+	return nil
+}
+
+// clear deletes files that are gone, so that their maker has the room at once. What it does not
+// manage is left to Sweep.
+func (s *Service) clear(ctx context.Context, ids []string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	for _, id := range ids {
+		if err := s.delete(ctx, id); err != nil {
+			s.Logger.Warn("a file that nobody needs is still there", slog.String("file_id", id), slog.String("error", err.Error()))
+			return
+		}
+	}
+}
+
+func (s *Service) delete(ctx context.Context, id string) error {
+	if err := s.Storage.DeletePrefix(ctx, prefix(id)); err != nil {
+		return fmt.Errorf("delete the file %s: %w", id, err)
+	}
+	return s.Store.Drop(ctx, id)
 }
 
 // Sweep deletes the files that nobody needs any more, and what is older than Keep.
@@ -457,12 +604,8 @@ func (s *Service) Sweep(ctx context.Context) error {
 	}
 	var failed []error
 	for _, id := range ids {
-		err := s.Storage.DeletePrefix(ctx, prefix(id))
-		if err == nil {
-			err = s.Store.Drop(ctx, id)
-		}
-		if err != nil {
-			failed = append(failed, fmt.Errorf("delete the file %s: %w", id, err))
+		if err := s.delete(ctx, id); err != nil {
+			failed = append(failed, err)
 		}
 		if len(failed) == 10 || ctx.Err() != nil {
 			break // the store itself is away
