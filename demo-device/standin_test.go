@@ -41,7 +41,7 @@ func note(line string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if os.Getenv("DEMO_DEVICE_KEY") != "" {
 		line = "THE KEY IS IN THE ENVIRONMENT " + line
 	}

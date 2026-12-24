@@ -60,7 +60,7 @@ func check(t *testing.T, before, after []byte, list []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	s := f.Section(XML)
 	if s == nil {
 		t.Fatal("no section with the rights")
@@ -76,7 +76,7 @@ func check(t *testing.T, before, after []byte, list []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer old.Close()
+	defer func() { _ = old.Close() }()
 	if len(f.Loads) != len(old.Loads) || len(before) != len(after) {
 		t.Fatalf("%d commands and %d bytes, before %d and %d", len(f.Loads), len(after), len(old.Loads), len(before))
 	}

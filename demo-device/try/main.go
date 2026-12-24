@@ -94,7 +94,7 @@ func (v *visitor) run(app string, command []string) error {
 	if err != nil {
 		return err
 	}
-	defer film.Close()
+	defer func() { _ = film.Close() }()
 	v.film = film
 
 	// A small memory for what arrives, as if the visitor were far away: then a stop of him is felt.

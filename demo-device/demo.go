@@ -331,8 +331,10 @@ const (
 
 func (d *demo) write(ctx context.Context, text string) {
 	keys, ok := strokes(text)
-	// The second of two dashes may come in a message of its own.
-	if ok && !(d.dashed && text[0] == '-') {
+	if d.dashed && text[0] == '-' {
+		ok = false // the second of two dashes, in a message of its own
+	}
+	if ok {
 		d.dashed = keys[len(keys)-1] == dash
 		for i, key := range keys {
 			if i > 0 {
