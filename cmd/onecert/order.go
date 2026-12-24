@@ -20,6 +20,15 @@ const (
 	notesFile       = "apple-says.txt"
 )
 
+// thereBefore is how many certificates for distribution a team has to have before an order, not more
+// and not less: this program is for one second certificate and no further one. Apple has only a few
+// places, and one that is taken by mistake is free again only after a revoke. With this number a
+// second start does no harm, also with another request, once Apple's list shows the first result.
+//
+// It is no option, because an option can be given wrong. Whoever needs another number changes it here,
+// where others read the change.
+const thereBefore = 1
+
 // job is one run.
 type job struct {
 	*client
@@ -81,14 +90,25 @@ func (j *job) run(ctx context.Context) error {
 		return fmt.Errorf("nothing was made at Apple:\n%w", err)
 	}
 	j.note(byKind("Certificates of the team before this run", all))
-	j.say("certificates for distribution at Apple: %d", len(slices.DeleteFunc(slices.Clone(all), func(c certificate) bool { return !forDistribution(c) })))
+	count := len(slices.DeleteFunc(slices.Clone(all), func(c certificate) bool { return !forDistribution(c) }))
+	j.say("certificates for distribution at Apple: %d", count)
 	same, err := j.withThisKey(all)
 	if err != nil {
 		return fmt.Errorf("nothing was made at Apple:\n%w", err)
 	}
 	j.say("a certificate with the key of this request is there: %s", yes(len(same) > 0))
-	if len(same) > 0 {
-		return j.isThere(same)
+	var no error // why this program orders none now
+	switch {
+	case len(same) > 0: // first, or nobody could finish a run whose answer was lost
+		no = j.isThere(same)
+	case count != thereBefore:
+		no = fmt.Errorf("nothing was made at Apple:\nthe team has %d certificates for distribution, and this program orders one only for a team that has exactly %d. It is for one second certificate and no further one. Counted are the kinds that sign iPhone apps for others: Apple Distribution, iOS Distribution, and the one that Apple keeps for a team, also if they have ended", count, thereBefore)
+	}
+	if j.order == nil {
+		j.say("this program would refuse --make now: %s", yes(no != nil))
+	}
+	if no != nil {
+		return no
 	}
 	if j.order == nil {
 		j.say("nothing is in the way of one that this program can see. Whether Apple gives one more, it says only when it is ordered.")
@@ -221,8 +241,10 @@ func holds(content []byte, key *rsa.PublicKey) (bool, error) {
 	return bytes.Contains(content, key.N.Bytes()), nil
 }
 
-// forDistribution reports whether a certificate signs apps for others. Apple's documentation does
-// not know DISTRIBUTION_MANAGED, but its lists have it: one that Apple keeps for the team.
+// forDistribution reports whether a certificate signs iPhone apps for others, and so counts for
+// thereBefore: these kinds seem to share the few places. Apple's documentation does not know
+// DISTRIBUTION_MANAGED, but its lists have it: one that Apple keeps for the team. One that has ended
+// counts as long as Apple shows it: then the program refuses once too often, and not once too little.
 func forDistribution(c certificate) bool {
 	return slices.Contains([]string{distribution, "IOS_DISTRIBUTION", "DISTRIBUTION_MANAGED"}, c.Attributes.CertificateType)
 }

@@ -354,6 +354,11 @@ and seems to take a place, too. If no place is free, Apple refuses the order and
 go is a question for a person, never for a program: whoever revokes one stops every app that is
 signed ad hoc with it.
 
+**This is for one second certificate and no further one.** The program orders only if the team has exactly
+one for distribution. Apple Distribution, iOS Distribution and `DISTRIBUTION_MANAGED` count, also if they
+have ended and Apple still shows them. The number is fixed in [`order.go`](../../cmd/onecert/order.go) and no
+option, so that nobody takes a place by a second start.
+
 **1. The pair of keys**, on the machine of whoever will sign, and nowhere else. It asks for a password.
 Apple puts its own names into the certificate, so take no real one here.
 
@@ -372,25 +377,39 @@ SHA-256 of the public key in the request. The owner of the key gets the same 64 
 openssl req -in request.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r
 ```
 
-**2. Look, then order.** Here:
+**2. The request goes where the program runs**, together with its sum, which its owner sends on another
+way. The steps are the same on a machine of your own and on GitHub. On GitHub it is the workflow
+[`one-certificate`](../../.github/workflows/one-certificate.yml). It runs only on main, takes the key for
+Apple from the secrets, and locks all that comes out for the receiver of [the other job](#on-github),
+whose variable `ADHOC_RECIPIENT` it uses. Its log has one line, such as `looked: exit 0`.
 
 ```bash
-(cd cmd/onecert && go build -o ~/onecert/onecert .)
-cd ~/onecert && ./onecert --request request.pem --out look             # makes nothing
-./onecert --request request.pem --out made --make                      # one order
+(cd cmd/onecert && go build -o ~/onecert/onecert .)                     # here, or
+gh secret set ONECERT_REQUEST --repo OWNER/REPOSITORY < request.pem     # on GitHub. Never distribution.key
 ```
 
-or on GitHub, with the workflow [`one-certificate`](../../.github/workflows/one-certificate.yml). It runs
-only on main, takes the key for Apple from the secrets, and locks all that comes out for the
-receiver of [the other job](#on-github), whose variable `ADHOC_RECIPIENT` it uses. Its log has one line,
-such as `looked: exit 0`.
+**3. Look, and read what it says.** It makes nothing.
 
 ```bash
-gh secret set ONECERT_REQUEST --repo OWNER/REPOSITORY < request.pem     # never distribution.key
-gh workflow run one-certificate --repo OWNER/REPOSITORY                 # looks
-gh workflow run one-certificate --repo OWNER/REPOSITORY -f make=true    # one order
+cd ~/onecert && ./onecert --request request.pem --out look              # here, or
+gh workflow run one-certificate --repo OWNER/REPOSITORY                 # on GitHub, and then
 gh run download RUN_ID --repo OWNER/REPOSITORY --name one-certificate
 openssl cms -decrypt -binary -inform DER -in one-certificate.cms -inkey ~/adhoc-key/key.pem | tar -xf -
+```
+
+Go on only if all of this is so:
+
+| | |
+|---|---|
+| `SHA-256 of its public key` | is the sum that the owner of the key has sent. Otherwise it is another request |
+| `Certificates of the team before this run`, in `apple-says.txt` | are the ones that you expect, of each kind |
+| `this program would refuse --make now` | `no`. It orders only for a team that has exactly one certificate for distribution |
+
+**4. Only then order, once.**
+
+```bash
+./onecert --request request.pem --out made --make                       # here, or
+gh workflow run one-certificate --repo OWNER/REPOSITORY -f make=true    # on GitHub
 ```
 
 | Exit code | |
@@ -400,11 +419,17 @@ openssl cms -decrypt -binary -inform DER -in one-certificate.cms -inkey ~/adhoc-
 | 2 | the call, the request or the key for Apple is wrong. Apple was not asked |
 | 3, or 137 if it was ended by force | **nobody can say whether a certificate was made. Do not start it again.** Look at Apple's website (Certificates) first. If there is a new one, a look with the same request finds it by its key and writes it down |
 
-It orders nothing if a certificate with the key of the request is there already, of whatever kind, or if
-it cannot see all certificates. So the same request twice does not make two, unless Apple's list is
-late: that is why the last line of the table says what it says.
+It orders nothing if a certificate with the key of the request is there already, of whatever kind, if the
+team has none or more than one for distribution, or if it cannot see all certificates. So a second start
+does not make a second one, unless Apple's list is late: that is why the last line of the table says what
+it says.
 
-**3. Use it.** `apple-says.txt` has Apple's id and the serial number of the new certificate, one of which
+**5. In the same hour, write down** the serial number, the last day and where the private key lies, in the
+place where your team keeps that, and tell whoever watches the certificates. Otherwise somebody takes the
+new one for a stranger's and revokes it. The owner of the key checks that the certificate belongs to the key
+and that Apple has issued it.
+
+**6. Use it.** `apple-says.txt` has Apple's id and the serial number of the new certificate, one of which
 belongs into the plan for `adhoc profiles`. Profiles name their certificate, so those of the first one
 stay as they are, and the new one needs profiles of its own.
 

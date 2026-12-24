@@ -27,7 +27,7 @@ import (
 
 var theLook = `the signing request is as it has to be: yes
 SHA-256 of its public key: ` + sumOf(newKey) + `
-certificates for distribution at Apple: 2
+certificates for distribution at Apple: 1
 a certificate with the key of this request is there: no
 `
 
@@ -40,13 +40,13 @@ func sumOf(key *rsa.PrivateKey) string {
 func in(days int) string { return now.AddDate(0, 0, days).Format(time.DateOnly) }
 
 func before() string {
-	return fmt.Sprintf("Certificates of the team before this run: 3\n  \"DEVELOPMENT\" until %s\n  \"DISTRIBUTION\" until %s\n  \"DISTRIBUTION_MANAGED\" until %s\n\n", in(300), in(199), in(100))
+	return fmt.Sprintf("Certificates of the team before this run: 3\n  \"DEVELOPMENT\" until %s\n  \"DISTRIBUTION\" until %s\n  \"PASS_TYPE_ID\" until %s\n\n", in(300), in(199), in(100))
 }
 
 func TestLookMakesNothing(t *testing.T) {
 	a := newApple(t)
 	r := a.run(t, requestOf(newKey))
-	want := "dry run: yes, nothing is made at Apple\n" + theLook +
+	want := "dry run: yes, nothing is made at Apple\n" + theLook + "this program would refuse --make now: no\n" +
 		"nothing is in the way of one that this program can see. Whether Apple gives one more, it says only when it is ordered.\n" + moreToRead
 	if r.code != 0 || r.text() != want || a.orders() != 0 {
 		t.Errorf("exit code %d, %d orders:\n%s\nnot:\n%s", r.code, a.orders(), r.text(), want)
@@ -349,9 +349,59 @@ func TestKeyThatHasACertificate(t *testing.T) {
 		for _, args := range [][]string{nil, {"--make"}} {
 			r := a.run(t, requestOf(newKey), args...)
 			r.has(t, "a certificate with the key of this request is there: yes", "nothing was made at Apple", "ake a new key and a new request")
+			if said := strings.Contains(r.out, "this program would refuse --make now: yes\n"); said != (args == nil) {
+				t.Errorf("%s, %v: it says beforehand that it would refuse: %v", name, args, said)
+			}
 			if r.code != exitStopped || a.orders() != 0 || r.isFor(newKey) != c.taken || len(r.files) != map[bool]int{true: 2, false: 1}[c.taken] {
 				t.Errorf("%s, %v: exit code %d, %d orders, %d files", name, args, r.code, a.orders(), len(r.files))
 			}
+		}
+	}
+}
+
+// One second certificate and no further one: with another number nothing is ordered, and the look says
+// so beforehand.
+func TestOnlyASecondOne(t *testing.T) {
+	const ios, managed = "IOS_DISTRIBUTION", "DISTRIBUTION_MANAGED"
+	for _, c := range []struct {
+		kinds []string
+		days  int
+		count int
+	}{
+		{nil, 300, 0},
+		{[]string{"DEVELOPMENT", "PASS_TYPE_ID"}, 300, 0},
+		{[]string{distribution}, 300, 1},
+		{[]string{ios}, 300, 1},
+		{[]string{managed}, 300, 1},
+		{[]string{distribution, "DEVELOPMENT", "IOS_DEVELOPMENT", "PASS_TYPE_ID", "MAC_APP_DISTRIBUTION", "DEVELOPER_ID_APPLICATION"}, 300, 1},
+		{[]string{distribution, distribution}, 300, 2},
+		{[]string{distribution, ios}, 300, 2},
+		{[]string{distribution, managed}, 300, 2},
+		{[]string{distribution, distribution}, -1, 2}, // they have ended, and Apple still shows them
+		{[]string{distribution, ios, managed}, 300, 3},
+	} {
+		a := newApple(t)
+		a.certificates, a.places = nil, 9 // Apple would give one more
+		for _, kind := range c.kinds {
+			a.add(kind, certified(&oldKey.PublicKey, c.days), c.days)
+		}
+		refused := fmt.Sprintf("nothing was made at Apple:\nthe team has %d certificates for distribution, and this program orders one only for a team that has exactly 1.", c.count)
+		look, order := a.run(t, requestOf(newKey)), a.run(t, requestOf(newKey), "--make")
+		if c.count != 1 {
+			look.has(t, "this program would refuse --make now: yes\n", refused)
+			if order.has(t, refused); look.code != exitStopped || order.code != exitStopped || a.orders() != 0 {
+				t.Errorf("%v: exit codes %d and %d, %d orders", c.kinds, look.code, order.code, a.orders())
+			}
+			continue
+		}
+		look.has(t, "this program would refuse --make now: no\n")
+		if look.code != 0 || order.code != 0 || a.made != 1 {
+			t.Errorf("%v: exit codes %d and %d, made %d", c.kinds, look.code, order.code, a.made)
+		}
+		// And then never again, also for another key.
+		again := a.run(t, requestOf(must(rsa.GenerateKey(rand.Reader, 2048))), "--make")
+		if again.has(t, "the team has 2 certificates for distribution"); again.code != exitStopped || a.made != 1 || a.orders() != 1 {
+			t.Errorf("%v, a second start: exit code %d, made %d with %d orders", c.kinds, again.code, a.made, a.orders())
 		}
 	}
 }

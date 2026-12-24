@@ -29,8 +29,9 @@ const usage = `onecert: order one Apple Distribution certificate for a signing r
                       it. A file that holds a private key is refused
       --out DIR       a new or empty folder outside of every Git work tree, readable for you alone,
                       for certificate.cer and for what is not for a log (apple-says.txt)
-      --make          sends one order for one certificate. There is never a second one: if Apple's
-                      answer is not clear, it only reads whether the certificate is there now
+      --make          sends one order for one certificate, and only if the team has exactly one for
+                      distribution so far. There is never a second order: if Apple's answer is not
+                      clear, it only reads whether the certificate is there now
       The key for Apple is APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_ID and
       APP_STORE_CONNECT_PRIVATE_KEY in the environment, or each as a file that <name>_FILE names.
 

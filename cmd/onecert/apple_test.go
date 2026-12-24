@@ -107,7 +107,7 @@ func newApple(t *testing.T) *apple {
 	a := &apple{t: t, page: 200, places: 3, answers: map[string][]string{}}
 	a.add("DEVELOPMENT", certified(&otherKey.PublicKey, 300), 300)
 	a.add(distribution, certified(&oldKey.PublicKey, 199), 199)
-	a.add("DISTRIBUTION_MANAGED", certified(&otherKey.PublicKey, 100), 100)
+	a.add("PASS_TYPE_ID", certified(&otherKey.PublicKey, 100), 100)
 	return a
 }
 
