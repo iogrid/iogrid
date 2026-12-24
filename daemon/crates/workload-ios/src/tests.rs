@@ -2544,8 +2544,8 @@ async fn a_build_ends_when_the_home_gets_another_address() {
     // The service is silent, and then the line has a neighbouring address.
     for now in [None, Some(vec![[198, 51, 100, 200].into()])] {
         *known.lock().unwrap() = now;
-        tokio::time::sleep(settings.limits.space * 3).await;
-        assert!(service.running_only());
+        tokio::time::sleep(settings.limits.space * 5).await;
+        assert_eq!(mac.count("stop"), 0);
     }
     *known.lock().unwrap() = Some(vec![[198, 51, 100, 9].into(), [192, 0, 2, 7].into()]);
     let end = service.end_of(ONE).await;
