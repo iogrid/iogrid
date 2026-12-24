@@ -74,6 +74,11 @@ type Deps struct {
 	Transport http.RoundTripper
 }
 
+// LargerBodies is the webhook of the partners, as long as billing-svc takes it.
+var LargerBodies = map[string]int64{
+	"POST /api/v1/webhooks/offramp/{providerName}": 1 << 20,
+}
+
 // Mount builds the routes from the supplied Deps. Pass the returned
 // function as shared.server.Options.Mount.
 func Mount(deps Deps) func(chi.Router) {

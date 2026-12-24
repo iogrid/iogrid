@@ -208,6 +208,7 @@ func main() {
 		// Files and the live log take longer than the limits for a plain request;
 		// internal/server sets its own.
 		LongLivedStreams: true,
+		LargerBodies:     server.LargerBodies,
 	})
 	// A transfer that Run has cut off still tells the store and the count. Run takes 5 of the
 	// 35 seconds that Kubernetes leaves (45, of which its hook takes 10).

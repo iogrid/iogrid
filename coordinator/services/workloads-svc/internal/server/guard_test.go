@@ -28,6 +28,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 const (
@@ -107,6 +108,7 @@ func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler
 	g.disp = dispatcher.New(g.store, nil)
 	r := chi.NewRouter()
 	r.Use(before...)
+	r.Use(sharedserver.BodySize(LargerBodies))
 	MountGuarded(Deps{Store: g.store, Dispatcher: g.disp, BuildGateway: g.fwd}, serviceToken, dspToken,
 		func(_ context.Context, id string) ([]byte, error) {
 			if k, ok := keys[id]; ok {

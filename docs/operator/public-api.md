@@ -63,6 +63,11 @@ providers-svc makes a new CA at every start.
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body |
 | **gateway-bff** (every other path) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature). `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
 
+Every service answers a body above 64 KB with 413, also before a login, and a compressed one
+with 415. What takes more is in `LargerBodies` in its `internal/server/routes.go`: the report
+and the log of a Mac (4 MB), an order (1 MB), the webhook of a partner (1 MB), and what counts
+for itself: files, and the services of Connect with 4 MB for each message.
+
 Note 1: the released iOS app sends no key with this call and now gets 401. It
 sends it once, ignores the answer, and got an error before as well: the call
 needs a $GRID escrow, and `/sessions/mobile` never opens one.
