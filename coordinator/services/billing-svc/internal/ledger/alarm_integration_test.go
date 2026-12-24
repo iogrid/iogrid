@@ -106,17 +106,37 @@ func TestSeveralReplicasMailAnAlarmOnce(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var all strings.Builder
-	for _, err := range l.atOnce(t, 10, func(int) error {
-		return l.mailAlarms(context.Background(), func(_ context.Context, _, text string) error {
-			mu.Lock()
-			all.WriteString(text)
-			mu.Unlock()
-			time.Sleep(200 * time.Millisecond)
-			return nil
-		})
-	}) {
-		refused(t, err, "", "")
+	tenReplicas := func() {
+		for _, err := range l.atOnce(t, 10, func(int) error {
+			return l.mailAlarms(context.Background(), func(_ context.Context, _, text string) error {
+				mu.Lock()
+				defer mu.Unlock()
+				all.WriteString(text)
+				return nil
+			})
+		}) {
+			refused(t, err, "", "")
+		}
 	}
+
+	// All ten find the rows locked: whoever waited for them would mail them after another.
+	tx, err := l.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM alarm FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	unlocked := make(chan error)
+	go func() {
+		time.Sleep(time.Second)
+		unlocked <- tx.Rollback(context.Background())
+	}()
+	tenReplicas()
+	if err := <-unlocked; err != nil {
+		t.Fatal(err)
+	}
+	tenReplicas()
 	for _, b := range names {
 		if n := strings.Count(all.String(), "about "+b); n != 1 {
 			t.Errorf("%d mails about %s, want 1", n, b)
