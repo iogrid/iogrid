@@ -242,8 +242,14 @@ mod tests {
             (Reason::UserActive, "Traffic waits now: somebody uses"),
             (Reason::CpuCapReached, "Traffic waits now: its processors"),
             (Reason::MemoryCapReached, "Traffic waits now: its memory"),
-            (Reason::BandwidthCapReached, "Traffic waits now: what you give"),
-            (Reason::OutsideCalendarWindow, "Traffic waits now: this is not"),
+            (
+                Reason::BandwidthCapReached,
+                "Traffic waits now: what you give",
+            ),
+            (
+                Reason::OutsideCalendarWindow,
+                "Traffic waits now: this is not",
+            ),
             (Reason::ManuallyPaused, "You have paused this machine"),
             (Reason::OperationsPause, "iogrid has paused this machine"),
         ] {
@@ -257,7 +263,11 @@ mod tests {
             let (said, code) = report(&cfg).await;
             let second = said.lines().nth(1).unwrap();
             assert!(second.starts_with(words), "{reason:?}: {said}");
-            assert_eq!(said.contains("paused"), !second.starts_with("Traffic"), "{said}");
+            assert_eq!(
+                said.contains("paused"),
+                !second.starts_with("Traffic"),
+                "{said}"
+            );
             assert_eq!(code, 0);
         }
     }
