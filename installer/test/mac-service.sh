@@ -158,10 +158,10 @@ stand_in mv <<'EOF'
 for to in "$@"; do :; done
 [ "$ME_NOW" != _iogrid ] || printf '%s\t_iogrid:_iogrid\n' "$to" >>"$MAC/owners"
 EOF
-# With a file $MAC/half the way back of the key breaks off in the middle.
+# With a file $MAC/half the way back of the key breaks off, after as many bytes as it says.
 stand_in cat <<'EOF'
 #!/bin/sh
-case "$1" in */state/key.pem) if [ -e "$MAC/half" ]; then head -c 4 "$1"; exit 1; fi ;; esac
+case "$1" in */state/key.pem) if [ -e "$MAC/half" ]; then read -r n <"$MAC/half"; head -c "$n" "$1"; exit 1; fi ;; esac
 exec /bin/cat "$@"
 EOF
 # With a file $MAC/swap somebody changes the program between the check and the copy.
@@ -311,10 +311,14 @@ case "$1" in
     configure) echo "ios_runner = \"$IOGRID_IOS_RUNNER\"" >"$state/config.toml" ;;
 esac
 EOF
-offer() { # <version> [broken]: what the download server has
-    broken=:
-    # It leaves something behind before it ends.
-    [ $# = 1 ] || broken='echo changed >"$state/key.pem"; echo new >"$state/wg.key"; exit 1'
+offer() { # <version> [broken, quiet or empty]: what the download server has
+    case "${2:-}" in
+        "") broken=: ;;
+        # It leaves something behind before it ends.
+        broken) broken='echo changed >"$state/key.pem"; echo new >"$state/wg.key"; exit 1' ;;
+        quiet) broken='exit 1' ;;
+        empty) broken=': >"$state/key.pem"; exit 1' ;;
+    esac
     sed -e "s/VERSION/$1/" -e "s|BROKEN|$broken|" "$work/iogridd" >"$work/www/latest/iogridd-darwin-arm64"
     sha256sum "$work/www/latest/iogridd-darwin-arm64" >"$work/www/latest/iogridd-darwin-arm64.sha256"
 }
@@ -529,7 +533,7 @@ same "$(owner "$state/key.pem")" _iogrid:_iogrid "owner of the key after going b
 root_writes_nothing "going back"
 # The key does not come back whole. Then none takes the place of the one that is there.
 mkdir "$work/tmp"
-touch "$MAC/half"
+echo 4 >"$MAC/half"
 go me "TMPDIR=$work/tmp"
 same "$rc" 3 "a way back that breaks off"
 same "$(cat "$state/key.pem")" changed "the key after a way back that broke off"
@@ -539,6 +543,39 @@ rm "$MAC/half"
 ME_NOW=me run_with bash -c "$by_hand"
 root_writes_nothing "what it says is to be done by hand"
 same "$(cat "$state/key.pem")" "a new key" "the key after what it says was done"
+# The new program has emptied the key, and then nothing comes back.
+a_service
+offer 0.1.5 empty
+echo 0 >"$MAC/half"
+go me "TMPDIR=$work/tmp"
+same "$rc" 3 "a way back on which nothing comes"
+grep -q "could not be put back" "$work/out" || fail "it does not say that the key is gone"
+# What did not change is not written again: the same file, with the same times.
+a_service
+offer 0.1.5 quiet
+untouched() { /usr/bin/stat -c '%i %z' "$state/key.pem"; }
+touched=$(untouched)
+go me IOGRID_IOS_RUNNER=native
+same "$rc" 3 "a program that ends at once"
+same "$(untouched)" "$touched" "the file with the key"
+if grep '^sudo sh .* cmp ' "$MAC/calls"; then fail "root opens the files of the service"; fi
+same "$(cat "$state/config.toml")" 'ios_runner = "off"' "the settings after going back"
+# A link is not the file that was saved, whatever it leads to.
+a_service
+mv "$state/cert.pem" "$MAC/elsewhere"
+ln -s "$MAC/elsewhere" "$state/cert.pem"
+go me
+same "$rc" 3 "an update with a link"
+[ ! -L "$state/cert.pem" ] || fail "a link counts as the file that was saved"
+same "$(cat "$state/cert.pem")" "a certificate" "the certificate after going back"
+# More than a pipe holds.
+a_service
+head -c 300000 /dev/zero | tr '\0' k >"$state/key.pem"
+snapshot "$state" >"$work/before"
+go me
+same "$rc" 3 "an update with a large file"
+same "$(snapshot "$state")" "$(cat "$work/before")" "the state folder with a large file"
+if grep -i "broken pipe" "$work/out"; then fail "somebody stops reading before the end"; fi
 echo "passed: an update that fails leaves the identity as it was"
 
 # Whoever was in the account of the service has left a link to a file of root, and hopes

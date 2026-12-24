@@ -459,19 +459,21 @@ only_the_service "after going back"
 
 step "The settings cannot be put back: it keeps the copy and says where it is"
 mkdir "$work/no-rename"
+# Only there: on a Mac the copy is made with a rename too.
 cat >"$work/no-rename/mv" <<EOF
 #!/usr/bin/env bash
-case "\$*" in *.back*) echo "mv: no space" >&2; exit 1 ;; esac
+case "\$*" in *"$state/"*.back*) echo "mv: no space" >&2; exit 1 ;; esac
 exec "$(command -v mv)" "\$@"
 EOF
-chmod 755 "$work/no-rename/mv"
+# On a Mac the account of the service runs it.
+chmod 755 "$work/no-rename" "$work/no-rename/mv"
 install_with "PATH=$work/no-rename:$PATH" IOGRID_REGION=elsewhere
 same "$rc" 3 "exit code"
 copy=$(sed -n 's/.*They are in \(.*\)\. Copy them.*/\1/p' "$work/out")
 as_state test -s "$copy/key.pem" || fail "the copy is not in '$copy'"
 as_state grep -q '^region = "elsewhere"' "$state/config.toml" || fail "config.toml is not whole"
-# shellcheck disable=SC2016 # the other shell may look into that folder
-as_state sh -c 'cp -p "$1"/* "$2/"' - "$copy" "$state"
+# As the person does it.
+sh -c "$(sed -n 's/.*They are in .* Copy them: //p' "$work/out")"
 same "$(files)" "$before" "identity and settings from the copy"
 as_state rm -r "$(dirname "$copy")"
 wait_up "after going back"
@@ -587,7 +589,8 @@ for _ in $(seq 120); do
     sleep 0.5
 done
 kill -INT -- "-$group"
-for _ in $(seq 60); do
+# On a Mac it may first have to end what else runs in the account of the service.
+for _ in $(seq 150); do
     if [ -n "$(processes)" ] && [ "$(processes)" != "$pid" ] && is_up "${hand[1]:-}"; then break; fi
     sleep 0.2
 done

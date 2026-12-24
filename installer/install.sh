@@ -999,13 +999,29 @@ state_back() {
         if ! grep -qx "$file" "$WORK/saved"; then
             at_state rm -f "$STATE/$file"
         elif [ "$OS" = darwin ]; then
-            hand_over as_root "$WORK/state/$file" as_service "$STATE/$file" || LOST=1
+            give_back "$WORK/state/$file" "$STATE/$file" || LOST=1
         else
             at_state sh -c "$RESTORE" - "$WORK/state/$file" "$STATE/$file" || LOST=1
         fi
     done
     # On a Mac the account of the service has written them itself.
     [ "$SYSTEM$OS" != 1linux ] || as_root chown -R "$(cat "$WORK/owner")" "$STATE" || LOST=1
+}
+
+# sh -c "$SAME" - <file> <cksum of what comes on the standard input>: is that in the file
+# already? All of it is read, also when it is not: whoever sends it would end with an error.
+# shellcheck disable=SC2016 # expanded by the shell that runs it
+SAME='test -f "$1" && ! test -L "$1" && [ "$(cksum <"$1")" = "$2" ] && cmp -s - "$1"
+same=$?
+cat >/dev/null
+exit "$same"'
+
+# give_back <saved file> <file>, macOS: RESTORE, but root opens only what it has saved, and
+# the account of the service only its own file.
+give_back() {
+    sum=$(sum_for as_root "$1") || return 1
+    if as_root cat "$1" | as_service sh -c "$SAME" - "$2" "$sum"; then return 0; fi
+    hand_over as_root "$1" as_service "$2"
 }
 
 # sh -c "$TAKE" - <file> <cksum of what comes on the standard input>
@@ -1020,10 +1036,13 @@ exit 1'
 # files. What another one has in its folder may be a link to a file that this one may
 # read and the other may not. The new file is there whole or as it was.
 hand_over() {
-    # shellcheck disable=SC2016 # expanded by the shell that reads
-    sum=$("$1" sh -c 'test -f "$1" && cksum <"$1"' - "$2") || return 1
+    sum=$(sum_for "$1" "$2") || return 1
     "$1" cat "$2" | "$3" sh -c "$TAKE" - "$4" "$sum"
 }
+
+# sum_for <who reads> <file>
+# shellcheck disable=SC2016 # expanded by the shell that reads
+sum_for() { "$1" sh -c 'test -f "$1" && cksum <"$1"' - "$2"; }
 
 # Everything below goes into the state folder of the service.
 take_identity() {
@@ -1777,8 +1796,9 @@ finish() {
     [ "$FETCHED" = 0 ] || [ ! -f "$NEW" ] || as_root rm -f "$NEW"
     if [ "$LOST" = 1 ]; then
         copy="sudo sh -c \"cp -p '$WORK/state/'* '$STATE/'\""
-        # Root writes nothing into the folder of the service, also not by hand.
-        [ "$OS" = linux ] || copy="sudo tar -cf - -C '$WORK/state' . | sudo -u $SERVICE_USER tar -xf - -C '$STATE'"
+        # Root writes nothing into the folder of the service, also not by hand. Not with
+        # tar: the one of macOS can add files of its own.
+        [ "$OS" = linux ] || copy="for f in $(tr '\n' ' ' <"$WORK/saved"); do sudo cat '$WORK/state/'\$f | sudo -u $SERVICE_USER tee '$STATE/'\$f >/dev/null; done"
         warn "Identity and settings could not be put back. They are in $WORK/state. Copy them: $copy"
         exit "$code"
     fi
