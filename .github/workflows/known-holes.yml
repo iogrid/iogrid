@@ -3,8 +3,9 @@ name: known-holes
 # Is there a published security hole in what the two websites, the docs site and
 # the phone app are made of? Every day, because a hole is published long after the
 # code was merged, and on each change of the packages. Red: a critical or a high
-# one. Repair it the same day. A pull request is not red for a hole that has no
-# repaired version yet. dependency-review.yml looks at what a pull request brings.
+# one, and a release that is itself malware. Repair it the same day. A pull request
+# is not red for a hole that has no repaired version yet; for malware it always is.
+# dependency-review.yml looks at what a pull request brings.
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -20,7 +21,7 @@ on:
       - "docs-site/pnpm-lock.yaml"
       - "mobile/ios/package.json"
       - "mobile/ios/package-lock.json"
-      - "scripts/known-holes.mjs"
+      - "scripts/*known-holes*"
       - ".github/workflows/known-holes.yml"
   pull_request:
     paths:
@@ -32,13 +33,24 @@ on:
       - "docs-site/pnpm-lock.yaml"
       - "mobile/ios/package.json"
       - "mobile/ios/package-lock.json"
-      - "scripts/known-holes.mjs"
+      - "scripts/*known-holes*"
       - ".github/workflows/known-holes.yml"
 
 permissions:
   contents: read
 
 jobs:
+  # Red when it must be? Needs no network.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/test-known-holes.mjs
+
   apps:
     runs-on: ubuntu-latest
     timeout-minutes: 10
