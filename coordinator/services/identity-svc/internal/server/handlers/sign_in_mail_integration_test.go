@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -174,17 +175,18 @@ func TestSignInMail_TheWebsiteAsks(t *testing.T) {
 	}
 }
 
-// untilGone answers when the one who asked no longer waits.
-type untilGone struct {
+// givenUp is a limiter during whose answer the one who asked goes away.
+type givenUp struct {
 	*ratelimit.MemoryLimiter
-	request chan context.Context
+	leave   atomic.Pointer[context.CancelFunc]
+	request atomic.Pointer[http.Request]
 }
 
-func (l untilGone) Allow(ctx context.Context, window time.Duration, limits ...ratelimit.Limit) (string, error) {
-	select {
-	case request := <-l.request:
-		<-request.Done()
-	default:
+func (l *givenUp) Allow(ctx context.Context, window time.Duration, limits ...ratelimit.Limit) (string, error) {
+	if leave := l.leave.Swap(nil); leave != nil {
+		request := l.request.Load()
+		(*leave)()
+		<-request.Context().Done()
 	}
 	return l.MemoryLimiter.Allow(ctx, window, limits...)
 }
@@ -192,7 +194,7 @@ func (l untilGone) Allow(ctx context.Context, window time.Duration, limits ...ra
 // A site that no longer waits for the answer makes no link, and sends no mail.
 func TestSignInMail_ASiteThatHasGivenUp(t *testing.T) {
 	const token = "the-service-token"
-	l := untilGone{ratelimit.NewMemory(), make(chan context.Context, 1)}
+	l := &givenUp{MemoryLimiter: ratelimit.NewMemory()}
 	api := New(auth.New(auth.Options{Limiter: l}), nil, nil)
 	for what, c := range map[string]struct {
 		route http.HandlerFunc
@@ -201,44 +203,42 @@ func TestSignInMail_ASiteThatHasGivenUp(t *testing.T) {
 		"before the link":  {api.InternalSignInMail(token, nil), `{"email":"kate@example.org"}`},
 		"after the answer": {api.InternalSignInMailLeaves(token, nil), `{"email":"kate@example.org","console":true}`},
 	} {
-		waits, ended := false, make(chan struct{}, 1)
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			defer func() { ended <- struct{}{} }()
-			if waits {
-				l.request <- r.Context()
-			}
+			l.request.Store(r)
 			c.route(w, r)
 		}))
-		ask := func(ctx context.Context) int {
+		ask := func(givesUp bool) int {
 			t.Helper()
+			ctx, leave := context.WithTimeout(context.Background(), 10*time.Second)
+			defer leave()
+			if l.leave.Store(nil); givesUp {
+				l.leave.Store(&leave)
+			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.URL, strings.NewReader(c.body))
 			if err != nil {
 				t.Fatal(err)
 			}
 			req.Header.Set("Authorization", "Bearer "+token)
-			resp, err := http.DefaultClient.Do(req)
-			<-ended
+			resp, err := s.Client().Do(req)
 			if err != nil {
 				return 0
 			}
 			_ = resp.Body.Close()
 			return resp.StatusCode
 		}
-		waits = true
-		for range 5 {
-			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-			if got := ask(ctx); got != 0 {
-				t.Errorf("%s: %d, and nobody waited", what, got)
+		for i := range 5 {
+			if got := ask(true); got != 0 {
+				t.Errorf("%s: ask %d: %d, and nobody waited", what, i+1, got)
 			}
-			cancel()
 		}
-		waits = false
+		s.Close() // waits until all of them are over
+		s = httptest.NewServer(s.Config.Handler)
 		for i := range 4 {
 			want := http.StatusNoContent
 			if i == 3 {
 				want = http.StatusTooManyRequests
 			}
-			if got := ask(context.Background()); got != want {
+			if got := ask(false); got != want {
 				t.Errorf("%s: ask %d after that: %d, want %d", what, i+1, got, want)
 			}
 		}
