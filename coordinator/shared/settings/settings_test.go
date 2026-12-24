@@ -31,7 +31,7 @@ func start(t *testing.T) {
 		t.Setenv(name, "")
 		t.Setenv(name+fileSuffix, "")
 	}
-	for _, name := range []string{bindingDir, storageDir, storageCA, redisPassword, natsCredentials} {
+	for _, name := range []string{bindingDir, storageDir, storageCA, redisPassword, natsCredentials, settingsFiles} {
 		t.Setenv(name, "")
 	}
 	for name := range storageSettings {
@@ -44,7 +44,7 @@ func start(t *testing.T) {
 
 func file(t *testing.T, content string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "value")
+	path := filepath.Join(t.TempDir(), "a=b")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +126,45 @@ func TestEverySettingHasAFileForm(t *testing.T) {
 				t.Errorf("the plain variable became %q", got)
 			}
 		})
+	}
+}
+
+func TestListOfFiles(t *testing.T) {
+	start(t)
+	t.Setenv("REDIS_URL", "redis://cache:6379")
+	t.Setenv("NATS_URL", "nats://product@nats:4222")
+	t.Setenv("ADMIN_TOKEN_FILE", file(t, "alone"))
+	t.Setenv(settingsFiles, "IOGRID_SERVICE_TOKEN="+file(t, "a=b\n")+
+		"\n  REDIS_PASSWORD="+file(t, "one")+" NATS_CREDENTIALS="+file(t, "two")+"\n")
+	mustLoad(t)
+	for name, want := range map[string]string{
+		"IOGRID_SERVICE_TOKEN": "a=b",
+		"ADMIN_TOKEN":          "alone",
+		"REDIS_URL":            "redis://:one@cache:6379",
+		"NATS_URL":             "nats://product:two@nats:4222",
+	} {
+		if got := os.Getenv(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestListOfFilesThatCannotBeUsed(t *testing.T) {
+	good := "ADMIN_TOKEN=" + file(t, "x")
+	for list, want := range map[string]string{
+		good + " sup3r-s3cret":                 "entry 2",
+		good + " LOG_LEVEL=/x":                 "entry 2",
+		good + " ADMIN_TOKEN_FILE=/x":          "entry 2",
+		"IOGRID_SERVICE_TOKEN=":                "entry 1",
+		"=/x":                                  "entry 1",
+		good + " " + good:                      "ADMIN_TOKEN_FILE is set twice",
+		"IOGRID_SERVICE_TOKEN=/sup3r-s3cret":   "IOGRID_SERVICE_TOKEN_FILE: the file cannot be read",
+		"DATABASE_URL=" + file(t, "postgres:"): "DATABASE_URL and DATABASE_URL_FILE are both set",
+	} {
+		start(t)
+		t.Setenv("DATABASE_URL", "plain")
+		t.Setenv(settingsFiles, list)
+		refused(t, want)
 	}
 }
 

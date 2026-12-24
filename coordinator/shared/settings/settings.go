@@ -3,6 +3,8 @@
 // docs/RUNBOOKS.md §5, "Secrets as files".
 //
 //	X_FILE                  a file with the value of the setting X, for every X in fileForm
+//	SETTINGS_FILES          many of them in one variable: X=<path> Y=<path>. For clusters whose
+//	                        policy refuses a variable that is named like a secret, whatever it holds
 //	DATABASE_BINDING_DIR    a folder with the files of the platform's postgres contract v1
 //	OBJECT_STORAGE_BINDING_DIR
 //	                        a folder with the files of the platform's object-storage contract v1
@@ -37,6 +39,7 @@ const (
 	storageCA       = "BUILD_GATEWAY_S3_CA_FILE"
 	redisPassword   = "REDIS_PASSWORD_FILE"
 	natsCredentials = "NATS_CREDENTIALS_FILE"
+	settingsFiles   = "SETTINGS_FILES"
 	fileSuffix      = "_FILE"
 )
 
@@ -120,6 +123,9 @@ func LoadOrExit(log *slog.Logger) {
 // from them. Its errors name the setting, never a value or a path: whoever
 // swaps X and X_FILE by mistake has the secret where the path should be.
 func Load() error {
+	if err := loadList(); err != nil {
+		return err
+	}
 	if err := loadDatabase(); err != nil {
 		return err
 	}
@@ -151,6 +157,25 @@ func Load() error {
 	}
 	for _, name := range names {
 		hideSetting(fileForm[name], os.Getenv(name))
+	}
+	return nil
+}
+
+// loadList makes X_FILE=<path> of every X=<path> in SETTINGS_FILES.
+func loadList() error {
+	for i, entry := range strings.Fields(os.Getenv(settingsFiles)) {
+		name, path, _ := strings.Cut(entry, "=")
+		_, known := fileForm[name]
+		name += fileSuffix
+		if !known && name != redisPassword && name != natsCredentials || path == "" {
+			return fmt.Errorf("%s: entry %d is not <setting>=<path> with a setting that can come from a file", settingsFiles, i+1)
+		}
+		if os.Getenv(name) != "" {
+			return fmt.Errorf("%s is set twice: once in %s", name, settingsFiles)
+		}
+		if err := set(name, path); err != nil {
+			return err
+		}
 	}
 	return nil
 }

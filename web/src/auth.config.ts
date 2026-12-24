@@ -1,6 +1,8 @@
 import type { NextAuthConfig } from "next-auth";
 import type { JWT } from "next-auth/jwt";
 
+import { authLogger } from "@/lib/auth-logger";
+
 /**
  * A session carries the user's id of identity-svc (`src/lib/auth.ts`). Older
  * ones carry the id of the website's own table, which the other services may
@@ -30,6 +32,7 @@ export function keepSession(token: JWT): JWT | null {
  */
 export const authConfig = {
   providers: [],
+  logger: authLogger,
   session: { strategy: "jwt" },
   pages: {
     signIn: "/account",
