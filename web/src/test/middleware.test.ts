@@ -21,9 +21,13 @@ const session = (idp: string) =>
   });
 
 const ask = async (path: string, cookie?: string) => {
-  const headers: Record<string, string> = cookie
-    ? { cookie: `${COOKIE}=${cookie}` }
-    : {};
+  // Next.js sets the first two. Without them NextAuth takes the address for
+  // https and looks for the cookie of another name.
+  const headers: Record<string, string> = {
+    host: "localhost:3000",
+    "x-forwarded-proto": "http",
+    ...(cookie && { cookie: `${COOKIE}=${cookie}` }),
+  };
   const answer = await middleware(
     new NextRequest(`http://localhost:3000${path}`, { headers }),
     {} as NextFetchEvent,
