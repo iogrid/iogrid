@@ -312,7 +312,12 @@ fn who_can_change(folder: &Path) -> Option<(u32, u32)> {
     let mut path: Vec<PathBuf> = Vec::new();
     for folder in [Some(folder.to_owned()), folder.canonicalize().ok()] {
         let above = path.len();
-        path.extend(folder.iter().flat_map(|it| it.ancestors()).map(Path::to_owned));
+        path.extend(
+            folder
+                .iter()
+                .flat_map(|it| it.ancestors())
+                .map(Path::to_owned),
+        );
         path[above..].reverse();
     }
     path.into_iter().find_map(|folder| {
