@@ -117,6 +117,22 @@ const INTERNET: &str = "for host in www.apple.com github.com; do\n\
     }\n\
   done\n";
 
+/// The Ruby of the image is built there, against libraries of Homebrew. If one of them is
+/// gone, it ends before its first line.
+const RUBY_STARTS: &str = "for ruby in ~/.rbenv/versions/*/bin/ruby; do\n\
+    \"$ruby\" -ropenssl -rpsych -e 1 || exit\n\
+  done\n";
+
+/// Homebrew does not know that Ruby needs these libraries. `install` brings what is missing
+/// and marks the rest as wanted, or it would take them away in a customer's build, after
+/// any `brew uninstall`. Whether all is well then says Ruby itself.
+const LIBRARIES_OF_RUBY: &str = "export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1\n\
+  export HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1\n\
+  names=\"$(find ~/.rbenv/versions -type f \\( -path '*/bin/ruby' -o -name '*.bundle' \\\n\
+      -o -name '*.dylib' \\) -exec otool -L {} + |\n\
+    sed -n 's|^[[:space:]]*/opt/homebrew/opt/\\([^/]*\\)/.*|\\1|p' | sort -u)\"\n\
+  [ -z \"$names\" ] || brew install $names\n";
+
 fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
     let step = |id, what: &str, loads, script: String| Step {
         id,
@@ -146,12 +162,13 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
             "room",
             "removing what no build of an iPhone app needs",
             false,
-            "export HOMEBREW_NO_AUTO_UPDATE=1\n\
+            // Each `uninstall` and `cleanup` would take away what Homebrew believes that
+            // nobody needs, and so the libraries of Ruby.
+            "export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1\n\
              for name in awscli gitlab-runner buildkite-agent otel-cli git-credential-manager \
                 gcc cmake wget mise; do\n\
                brew uninstall --force --ignore-dependencies \"$name\" >/dev/null 2>&1 || true\n\
              done\n\
-             brew autoremove >/dev/null 2>&1 || true\n\
              now=\"$(rbenv global 2>/dev/null || true)\"\n\
              for version in $(rbenv versions --bare 2>/dev/null || true); do\n\
                [ \"$version\" = \"$now\" ] || rbenv uninstall --force \"$version\" || true\n\
@@ -159,8 +176,10 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
              rm -rf ~/actions-runner ~/hostedtoolcache\n\
              brew cleanup --prune=all -s >/dev/null 2>&1 || true\n\
              rm -rf ~/Library/Caches/* ~/.npm\n\
-             sudo -n rm -rf /Library/Caches/*"
-                .into(),
+             sudo -n rm -rf /Library/Caches/*\n"
+                .to_string()
+                + RUBY_STARTS
+                + "node --version",
         ),
         // ditto and cp stop at the first symbolic link in a folder that a Mac lends to its
         // VM ("Too many levels of symbolic links"): they ask for its attributes. tar does
@@ -201,7 +220,10 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
             "tools",
             "CocoaPods",
             true,
-            "gem install cocoapods --no-document --silent && pod --version".into(),
+            // An image that was begun may lack them.
+            LIBRARIES_OF_RUBY.to_string()
+                + RUBY_STARTS
+                + "gem install cocoapods --no-document --silent && pod --version",
         ),
         step(
             "tidy",
@@ -225,10 +247,11 @@ const SIZES: &str = "for part in {app} /Library/Developer /System/Library/Assets
                      | tail -n 1)\"\n\
                      echo \"macos $(sw_vers -productVersion)\"";
 
-/// What a build finds in a copy of the image.
+/// What a build finds in a copy of the image. `pod install` loads ffi, a gem with a native
+/// part, and `pod --version` does not.
 const PROOF: &str = "xcodebuild -version && xcrun simctl list runtimes | grep '^iOS ' && \
                      xcrun simctl list devices available | grep -m 1 iPhone && node --version && \
-                     pod --version";
+                     pod --version && ruby -ropenssl -rpsych -rffi -e 1";
 
 /// Make the image, or go on with it.
 pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Result<Image, Broken> {

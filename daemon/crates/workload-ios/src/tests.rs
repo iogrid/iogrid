@@ -1847,6 +1847,10 @@ async fn a_mac_with_xcode_makes_its_own_image_and_builds_with_it() {
     let link = std::fs::read_link(mac.path("apps/Xcode_26.5.app/Contents/Current"));
     assert_eq!(link.unwrap(), Path::new("Developer"));
     let done = std::fs::read_to_string(folder.join("home/guest-calls")).unwrap();
+    // Nobody but Ruby needs it, and no later `brew uninstall` may take it.
+    let gmp = std::fs::read_to_string(folder.join("home/brew/gmp")).unwrap();
+    assert_eq!(gmp, "asked\n");
+    assert!(!folder.join("home/brew/gcc").exists());
     let mut rest = done.as_str();
     for step in [
         "brew uninstall --force --ignore-dependencies awscli",
@@ -1905,6 +1909,8 @@ async fn making_goes_on_with_the_step_at_which_it_broke_off() {
     }
     let home = mac.path("state/tart/vms/iogridd-making/home");
     std::fs::remove_file(home.join("hang-gem")).unwrap();
+    // An image that was begun may lack a library of Ruby. The step that saw it is done.
+    std::fs::remove_file(home.join("brew/gmp")).unwrap();
     let image = images.run(&job, |_| {}).await.unwrap();
     assert!(image.record.done.is_empty());
     let calls = mac
@@ -1922,12 +1928,30 @@ async fn making_goes_on_with_the_step_at_which_it_broke_off() {
 }
 
 #[tokio::test]
+async fn a_ruby_that_does_not_start_is_seen_before_xcode_comes_in() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/fail-ruby", "999");
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    let why = "removing what no build of an iPhone app needs failed: exit 1, ruby:";
+    assert!(
+        matches!(&broken, Broken::Off(words) if words.contains(why)),
+        "{broken:?}"
+    );
+    let calls = mac.read("state/tart/vms/iogridd-making/home/guest-calls");
+    assert!(!calls.contains("--hfsCompression"), "{calls}");
+}
+
+#[tokio::test]
 async fn an_image_with_which_no_build_would_work_does_not_count() {
     let mac = Mac::without_image();
     mac.has_xcode("26.5", "17F42");
     std::fs::create_dir_all(mac.path("faults")).unwrap();
-    // Only the copy that is tried asks for it.
-    mac.write("faults/fail-node", "999");
+    // The first call is in the making, the next one in the copy that is tried.
+    mac.write("faults/fail-node", "0 999");
     let images = Images::new(&mac.settings());
     let job = xcode_of(&images).await;
     let broken = images.run(&job, |_| {}).await.unwrap_err();

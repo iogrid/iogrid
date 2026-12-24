@@ -21,6 +21,22 @@ fi
 last="${*: -1}"
 # Its name server would be the Mac, and Softnet closes the Mac to it.
 finds() { [ -e "$HOME/name-servers" ]; }
+# Each formula of Homebrew is a file in ~/brew. In it is who needs it, or `asked`. What
+# nobody needs any more goes, also after `uninstall` and `cleanup`.
+unused() {
+  for file in "$HOME"/brew/*; do
+    by="$(cat "$file")"
+    [ "$by" = asked ] || [ -e "$HOME/brew/$by" ] || rm "$file"
+  done
+}
+ruby_starts() {
+  for library in gmp libyaml openssl@3; do
+    if ! [ -e "$HOME/brew/$library" ]; then
+      echo "dyld: Library not loaded: /opt/homebrew/opt/$library/lib/x.dylib" >&2
+      exit 134
+    fi
+  done
+}
 # What `xcode-select -s` has chosen.
 plist() { sed -n "s/^$1=//p" "$(cat "$HOME/selected")/../version.plist"; }
 case "$name" in
@@ -94,10 +110,34 @@ case "$name" in
         echo "== Devices =="
         if [ -e "$HOME/runtime" ]; then echo "    iPhone 17 (0-0) (Shutdown)"; fi ;;
     esac ;;
+  brew)
+    case "$1" in
+      uninstall) rm -f "$HOME/brew/$last" ;;
+      install)
+        finds || { echo "Error: Failed to download" >&2; exit 1; }
+        for formula in "${@:2}"; do echo asked > "$HOME/brew/$formula"; done ;;
+    esac
+    if [ "$1" = autoremove ] || [ -z "$HOMEBREW_NO_AUTOREMOVE" ]; then unused; fi ;;
+  otool)
+    for file in "${@:2}"; do
+      echo "$file:"
+      case "$file" in
+        */bin/ruby) of=gmp ;;
+        */openssl.bundle) of=openssl@3 ;;
+        */psych.bundle) of=libyaml ;;
+        *) continue ;;
+      esac
+      printf '\t/opt/homebrew/opt/%s/lib/x.dylib (compatibility version 1.0.0)\n' "$of"
+      printf '\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n'
+    done ;;
+  ruby)
+    ruby_starts ;;
   gem)
+    ruby_starts
     finds || { echo "ERROR:  Could not find a valid gem 'cocoapods'" >&2; exit 2; }
     touch "$HOME/pod" ;;
   pod)
+    ruby_starts
     [ -e "$HOME/pod" ] && echo 1.16.2 ;;
   node)
     echo v24.1.0 ;;

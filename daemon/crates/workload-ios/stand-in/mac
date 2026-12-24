@@ -75,9 +75,18 @@ new_vm() {
   else
     mkdir -p "$tart/vms/$1/home/bin"
     for name in git networksetup sudo ditto tar shasum security plutil uuidgen df chown \
-      codesign xcode-select xcodebuild xcrun gem pod node brew sw_vers shutdown curl; do
+      codesign xcode-select xcodebuild xcrun gem pod node brew sw_vers shutdown curl \
+      ruby otool; do
       ln -s "$programs/guest" "$tart/vms/$1/home/bin/$name"
     done
+    # The base has a Ruby that was built there, against libraries of Homebrew.
+    ruby="$tart/vms/$1/home/.rbenv/versions/4.0.10"
+    mkdir -p "$ruby/bin" "$ruby/lib" "$tart/vms/$1/home/brew"
+    cp "$programs/guest" "$ruby/bin/ruby"
+    touch "$ruby/lib/openssl.bundle" "$ruby/lib/psych.bundle"
+    for formula in gcc awscli libyaml; do echo asked > "$tart/vms/$1/home/brew/$formula"; done
+    echo gcc > "$tart/vms/$1/home/brew/gmp"
+    echo awscli > "$tart/vms/$1/home/brew/openssl@3"
     if has faults; then cp "$here"/faults/* "$tart/vms/$1/home"; fi
     # A login shell sets its own PATH first.
     echo "PATH=\"\$HOME/bin:\$PATH\"" > "$tart/vms/$1/home/.profile"
