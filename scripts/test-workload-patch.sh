@@ -80,6 +80,12 @@ for manifest in "$BASE"/{web,admin,gateway-bff,build-gateway,workloads-svc}/depl
   say "$name: back, as it was${account:+, but the account}" $rc
 done
 
+manifest="$BASE/web/deployment.yaml"
+running "$manifest"
+sed 's/serviceAccountName: web$/serviceAccountName: shop-web/' "$WORK/new.yaml" >"$WORK/there.yaml"
+rc=0; { patched "$WORK/there.yaml" "$WORK/back.yaml" --back && same "$WORK/back.yaml" "$WORK/old.yaml" 'p["serviceAccountName"] = "shop-web"'; } || rc=1
+say "back, where the installation has kept its own account: it stays" $rc
+
 manifest="$BASE/billing-svc/deployment.yaml"
 rc=0; python3 "$SCRIPTS/workload-patch.py" "$manifest" >"$WORK/out" 2>&1 && rc=1; grep -q "no volume with a token" "$WORK/out" || rc=1
 say "a workload that shows itself to nobody" $rc
