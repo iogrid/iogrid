@@ -288,10 +288,10 @@ How to apply them to a running system, one at a time:
   manifest, and `serviceType: ClusterIP` on every HTTP-01 solver
 - `kustomize build` for `base`, `overlays/staging`, `overlays/prod`,
   and `overlays/dev`
-- `scripts/check-network-policies.py`: the NetworkPolicies of the overlays, the chart
-  and the two set-up Jobs against `connections.yaml`
 - `scripts/check-workload-identity.py`: the volumes with the tokens against the rows with
   `token: shown`, and the self-tests of the two scripts of `docs/RUNBOOKS.md` section 6.1
+- `scripts/check-network-policies.py`: the NetworkPolicies of the overlays, the chart
+  and the two set-up Jobs against `connections.yaml`
 - `kubeval --strict` against each rendered manifest. A schema that cannot be
   fetched fails the step; kinds without a published schema are listed in
   `KUBEVAL_FLAGS`
