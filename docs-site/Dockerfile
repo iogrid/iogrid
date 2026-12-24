@@ -10,10 +10,10 @@ RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 # astro.config.mjs can read them at build time.
 COPY brand           ./brand
 COPY proto           ./proto
-COPY docs-site/package.json docs-site/pnpm-lock.yaml* ./docs-site/
+COPY docs-site/package.json docs-site/pnpm-lock.yaml ./docs-site/
 
 WORKDIR /app/docs-site
-RUN pnpm install --frozen-lockfile || pnpm install
+RUN pnpm install --frozen-lockfile
 
 COPY docs-site/ ./
 ENV NODE_ENV=production
