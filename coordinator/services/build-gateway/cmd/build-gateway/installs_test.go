@@ -1,0 +1,48 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+// Only a clear yes with its time makes a Mac a trusted one. What is no clear answer is an
+// error, and then nobody gets a link and none is used up.
+func TestTrustedSince(t *testing.T) {
+	since := time.Date(2026, 1, 2, 3, 4, 5, 678901000, time.UTC)
+	for name, c := range map[string]struct {
+		status int
+		body   string
+		want   time.Time
+		fails  bool
+	}{
+		"trusted":          {200, `{"trusted":true,"owner_user_id":"x","trusted_at":"2026-01-02T03:04:05.678901Z","trusted_by":"y"}`, since, false},
+		"not trusted":      {200, `{"trusted":false,"owner_user_id":"x"}`, time.Time{}, false},
+		"without its time": {200, `{"trusted":true}`, time.Time{}, true},
+		"no JSON":          {200, `<html>`, time.Time{}, true},
+		"not known":        {404, `{}`, time.Time{}, true},
+		"it fails":         {500, `{"trusted":true,"trusted_at":"2026-01-02T03:04:05Z"}`, time.Time{}, true},
+	} {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.EscapedPath() != "/internal/v1/providers/a%2Fb/build-trust" || r.Header.Get("Authorization") != "Bearer token" {
+				t.Errorf("%s: %s, %s", name, r.URL.EscapedPath(), r.Header.Get("Authorization"))
+			}
+			w.WriteHeader(c.status)
+			_, _ = io.WriteString(w, c.body)
+		}))
+		got, err := trustedSince(ts.URL+"/", "token")(context.Background(), "a/b")
+		if !got.Equal(c.want) || (err != nil) != c.fails {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+		ts.Close()
+		if _, err := trustedSince(ts.URL, "token")(context.Background(), "a/b"); err == nil {
+			t.Errorf("%s: no error when nobody answers", name)
+		}
+	}
+	if _, err := trustedSince("", "token")(context.Background(), "a"); err == nil {
+		t.Error("no error without an address")
+	}
+}

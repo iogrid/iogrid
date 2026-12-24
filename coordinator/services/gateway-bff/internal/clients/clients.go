@@ -192,6 +192,8 @@ type Set struct {
 	ProvidersRaw IdentityRawForwarder
 	// BillingRaw is the same for the ledger and the alarms of billing-svc.
 	BillingRaw IdentityRawForwarder
+	// BuildsRaw is the same for build-gateway.
+	BuildsRaw IdentityRawForwarder
 }
 
 // IdentityRawForwarder lets handlers reach identity-svc's JSON HTTP
@@ -213,6 +215,7 @@ type Config struct {
 	WorkloadsURL string
 	AntiabuseURL string
 	BillingURL   string
+	BuildsURL    string
 	Timeout      time.Duration
 	Retries      int
 	// ServiceToken is the shared secret identity-svc's Phase 0 shim
@@ -272,6 +275,11 @@ func New(cfg Config, httpClient *http.Client) *Set {
 		},
 		BillingRaw: IdentityRawForwarder{
 			BaseURL:      cfg.BillingURL,
+			ServiceToken: cfg.ServiceToken,
+			HTTPClient:   httpClient,
+		},
+		BuildsRaw: IdentityRawForwarder{
+			BaseURL:      cfg.BuildsURL,
 			ServiceToken: cfg.ServiceToken,
 			HTTPClient:   httpClient,
 		},
