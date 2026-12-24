@@ -52,9 +52,13 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
     let mut words = match &health {
         Health::Ready(view) => {
             let mut words = format!(
-                "iogridd {} runs and is paired as provider {} ({})",
-                view.version, view.provider_id, view.state
+                "iogridd {} runs and is paired as provider {}",
+                view.version, view.provider_id
             );
+            match view.pause_reason.as_deref() {
+                Some(reason) => words += &format!("\n{}", why_it_waits(reason)),
+                None => words += &format!(" ({})", view.state),
+            }
             if !view.ios_builds.is_empty() {
                 words += &format!("\niOS builds: {}", view.ios_builds);
             }
@@ -72,6 +76,28 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
         words += &format!("\nstate folder: {} ({paired})", cfg.state_dir.display());
     }
     (words, health.exit_code())
+}
+
+/// Only the first two are a pause for the owner. The others hold back traffic and no
+/// builds. The reasons are those of [`iogrid_scheduler::PauseReason::slug`].
+fn why_it_waits(reason: &str) -> String {
+    let why = match reason {
+        "manually_paused" => {
+            return "You have paused this machine: it takes no builds and no traffic. To go on: \
+                    iogridd resume"
+                .into()
+        }
+        "operations_pause" => {
+            return "iogrid has paused this machine: it takes no builds and no traffic now".into()
+        }
+        "user_active" => "somebody uses this machine (idle_only)",
+        "cpu_cap" => "its processors are busy (cpu_cap_pct)",
+        "memory_cap" => "its memory is in use (memory_cap_pct)",
+        "bandwidth_cap" => "what you give in a month is used up (bandwidth_cap_gb)",
+        "outside_calendar" => "this is not one of the hours that you have set (calendar)",
+        other => other,
+    };
+    format!("Traffic waits now: {why}")
 }
 
 /// Pause this machine or let it go on, through the web interface of the daemon that
@@ -156,13 +182,17 @@ mod tests {
 
     /// A bridge as the daemon serves it, on a free port.
     async fn serve(provider_id: &str, bearer: Option<&str>) -> std::net::SocketAddr {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let bridge = BridgeState::new(DaemonStateView {
+        let view = DaemonStateView {
             provider_id: provider_id.into(),
             ..Default::default()
-        })
-        .with_bearer_token(bearer.map(String::from));
+        };
+        serve_view(view, bearer).await
+    }
+
+    async fn serve_view(view: DaemonStateView, bearer: Option<&str>) -> std::net::SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let bridge = BridgeState::new(view).with_bearer_token(bearer.map(String::from));
         tokio::spawn(iogrid_ui_bridge::serve(listener, bridge));
         addr
     }
@@ -202,6 +232,34 @@ mod tests {
         assert_eq!(check(&cfg).await.exit_code(), 3);
         IdentityBundle::save_bearer(dir.path(), "secret").unwrap();
         assert_eq!(check(&cfg).await.exit_code(), 0);
+    }
+
+    #[tokio::test]
+    async fn only_a_pause_is_called_a_pause() {
+        use crate::SchedPauseReason as Reason;
+        let dir = tempfile::tempdir().unwrap();
+        for (reason, words) in [
+            (Reason::UserActive, "Traffic waits now: somebody uses"),
+            (Reason::CpuCapReached, "Traffic waits now: its processors"),
+            (Reason::MemoryCapReached, "Traffic waits now: its memory"),
+            (Reason::BandwidthCapReached, "Traffic waits now: what you give"),
+            (Reason::OutsideCalendarWindow, "Traffic waits now: this is not"),
+            (Reason::ManuallyPaused, "You have paused this machine"),
+            (Reason::OperationsPause, "iogrid has paused this machine"),
+        ] {
+            let view = DaemonStateView {
+                provider_id: ID.into(),
+                state: "paused".into(),
+                pause_reason: Some(reason.slug().into()),
+                ..Default::default()
+            };
+            let cfg = machine(dir.path(), serve_view(view, None).await, true);
+            let (said, code) = report(&cfg).await;
+            let second = said.lines().nth(1).unwrap();
+            assert!(second.starts_with(words), "{reason:?}: {said}");
+            assert_eq!(said.contains("paused"), !second.starts_with("Traffic"), "{said}");
+            assert_eq!(code, 0);
+        }
     }
 
     #[tokio::test]
