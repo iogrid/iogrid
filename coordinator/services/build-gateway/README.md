@@ -27,6 +27,7 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `GET` | `/v1/builds` | List recent builds for the calling workspace. Supports `?status=` and `?limit=`. |
 | `GET` | `/v1/builds/{id}` | Fetch the current state + artifact metadata. |
 | `DELETE` | `/v1/builds/{id}` | Request cancellation. Returns 202. The Mac stops at its next poll; the status becomes `cancelled` within half a minute (`BUILD_GATEWAY_REAP_INTERVAL`). |
+| `DELETE` | `/v1/builds/{id}/lease` | The build goes on although its customer does not ask for it any more (`lease_secs`, see the ADR, section 6). |
 | `PUT` | `/v1/builds/{id}/source` | Takes the source of a build with `"source": "upload"`, one `tar.gz`, with `X-Iogrid-Sha256`. |
 | `GET` | `/v1/builds/{id}/logs` | Server-Sent Events stream of `stdout`/`stderr`, also after the end. Supports `Last-Event-ID` for resume; ends with `event: end`. |
 | `GET` | `/v1/builds/{id}/artifacts/{name}` | The result itself. Supports `Range`. |
@@ -58,6 +59,7 @@ Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never b
   },
   "artifact_paths": ["build/**/*.ipa"],
   "timeout_secs":   3600,
+  "lease_secs":     300,
   "webhook_url":    "https://customer.example.com/iogrid-webhook",
   "webhook_secret": "rotate-this-32-byte-secret"
 }
@@ -67,6 +69,7 @@ Notes:
 - `git_url` is for public repositories: `https://` without a login. Private code comes with `"source": "upload"` instead of `git_url` and `git_ref`.
 - `xcode_version` is restricted to the approved list returned by `GET /v1/xcode-versions` (`internal/xcode`). `latest` or nothing is the default named there.
 - `signing_team_id` is optional and reaches the build as `IOGRID_SIGNING_TEAM_ID`.
+- `lease_secs` is optional: the customer promises to ask for the build at least that often, and it is cancelled when they do not. Without it nobody has to ask.
 - Names in `env_vars` and `secrets` may NOT start with `IOGRID_` — that prefix is reserved for gateway-injected values.
 - `webhook_url` requires the `pro` or `enterprise` plan; the secret must be at least 16 characters.
 

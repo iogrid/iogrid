@@ -3,6 +3,9 @@
 # settings are the environment variables in action.yml.
 set -euo pipefail
 
+# Only the tool gets them, none of the programs that are started before it.
+export -n IOGRID_API_KEY IOGRID_BUILD_SECRETS
+
 fail() {
   echo "::error::$1"
   exit 125
@@ -48,4 +51,5 @@ args=(--dir "${PROJECT_DIR:-.}" --out "${OUTPUT_DIR:-iogrid-results}")
 [ -z "${XCODE_VERSION:-}" ] || args+=(--xcode "$XCODE_VERSION")
 [ -z "${TIMEOUT:-}" ] || args+=(--timeout "$TIMEOUT")
 [ -z "${MAX_WAIT:-}" ] || args+=(--max-wait "$MAX_WAIT")
+export IOGRID_API_KEY IOGRID_BUILD_SECRETS
 exec "$tool" build "${args[@]}"
