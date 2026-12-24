@@ -400,7 +400,8 @@ async function main() {
       };
     });
     const answer = browser(base).ask(mail, "person@example.org", {}, gone.signal).then(() => "an answer", () => "none");
-    await asked;
+    await Promise.race([asked, answer]); // a site that does not ask answers at once
+    id.wait = () => {};
     gone.abort();
     return answer;
   };
