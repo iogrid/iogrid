@@ -16,11 +16,15 @@ on:
     tags: ['v*']            # fire on v0.1.0-cli etc so the release job uploads binaries
     paths:
       - 'cmd/iogrid/**'
+      - 'cmd/adhoc/**'
+      - '.gitignore'          # cmd/adhoc has a test that looks at it
       - 'sdks/go/vpn/**'
       - '.github/workflows/cli-ci.yml'
   pull_request:
     paths:
       - 'cmd/iogrid/**'
+      - 'cmd/adhoc/**'
+      - '.gitignore'
       - 'sdks/go/vpn/**'
       - '.github/workflows/cli-ci.yml'
   workflow_dispatch: {}
@@ -84,6 +88,33 @@ jobs:
           path: iogrid-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
           if-no-files-found: error
           retention-days: 30
+
+  # cmd/adhoc can make things at Apple. That it can never touch a certificate is what its
+  # tests say, so no change of it goes in without them. They need no secret and get none:
+  # Apple is a stand-in on the same machine.
+  adhoc:
+    name: cmd/adhoc
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: cmd/adhoc/go.mod
+          cache: false
+
+      - name: Test
+        working-directory: cmd/adhoc
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race -count=1 ./...
 
   release:
     name: attach to release
