@@ -1,6 +1,6 @@
 # billing-svc
 
-Bounded context: API keys, metering aggregation, the **$GRID** record of sessions and builds, Stripe top-up / subscription checkout, fiat off-ramp redirects, quarterly 1099 generation.
+Bounded context: API keys, metering aggregation, the ledger of prepaid credit, the alarms for operators, the **$GRID** record of sessions and builds, Stripe top-up / subscription checkout, fiat off-ramp redirects, quarterly 1099 generation.
 
 **It pays nothing out** and holds no key that could ([RUNBOOKS §1](../../../docs/RUNBOOKS.md#1-grid-nothing-pays-out)). Its callers are `gateway-bff`, `build-gateway`, `proxy-gateway` and `vpn-svc`; its network policy lets in nobody else (`infra/k8s/base/billing-svc/networkpolicy.yaml`).
 
@@ -10,6 +10,8 @@ $GRID amounts have **9 decimals** (never 6). See `docs/BUSINESS-STRATEGY.md` §4
 
 | Subsystem | Status | File |
 |-----------|--------|------|
+| Credit per workspace, holds for iOS builds, limits, grants, refunds, freezing (`/v1/credit/…`, [ADR 0004](../../../docs/adr/0004-paying-for-builds.md)) | Wired; `build-gateway` does not reserve yet | `internal/ledger/ledger.go`, `internal/server/credit.go` |
+| Alarms for operators (`/v1/alarms`), with a mail about each | Wired | `internal/ledger/alarm.go` |
 | $GRID record of VPN sessions and iOS builds, split 85/15 (`/v1/grid/session-end`, `/v1/grid/build-end`) | Wired; nobody pays from it | `internal/grid/session_meter.go`, `internal/grid/build_meter.go` |
 | `/v1/grid/balance` | Always 503: no balance to show | `internal/server/grid_handlers.go` |
 | Stripe Checkout (customer subscriptions / top-up) | Production-ready | `internal/stripeapi/stripe.go` |
@@ -32,6 +34,9 @@ $GRID amounts have **9 decimals** (never 6). See `docs/BUSINESS-STRATEGY.md` §4
 | `LISTEN_ADDR` | no | `:8080` | chi listener |
 | `DATABASE_URL` | **yes** | — | libpq DSN for billing-svc's logical database |
 | `NATS_URL` | no | — | When empty, metering consumer is disabled. The service starts without NATS and consumes when it is there |
+| `IOGRID_SERVICE_TOKEN` | for the ledger | — | The token of the services. When empty, `/v1/credit` and `/v1/alarms` refuse everybody |
+| `IOGRID_CREDIT_*` | no | as in `infra/k8s/base/billing-svc/configmap.yaml` | The limits of [RUNBOOKS §8](../../../docs/RUNBOOKS.md#8-credit-for-ios-builds-and-alarms). One that is no whole number above 0 stops the start |
+| `IOGRID_ALARM_MAIL_TO`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS` | no | —, —, `587`, —, —, —, `true` | Where a mail about each new alarm goes, and the server that sends it. Without them an alarm stands on the first page of `admin` alone |
 | `STRIPE_SECRET_KEY` | no* | — | When empty, Stripe routes return 503 |
 | `STRIPE_WEBHOOK_SECRET` | no* | — | Required for webhook signature validation |
 | `STRIPE_PRICE_PAYG` | no* | — | Stripe Price id for the PAYG plan |
@@ -64,8 +69,8 @@ $GRID amounts have **9 decimals** (never 6). See `docs/BUSINESS-STRATEGY.md` §4
 # Unit tests (fast, no network)
 go test ./...
 
-# Integration tests (httptest-faked Stripe; tagged). The ones in
-# internal/grid, internal/store and internal/server wipe the Postgres 16 that
+# Integration tests (httptest-faked Stripe; tagged). The ones in internal/grid,
+# internal/ledger, internal/store and internal/server wipe the Postgres 16 that
 # DATABASE_URL points at and are skipped without one; -p 1 because they share it.
 DATABASE_URL=postgres://… go test -tags integration -p 1 ./...
 ```
