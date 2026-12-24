@@ -33,9 +33,10 @@ inputs:
     default: ''
   allow-key-files:
     description: |
-      Files to send although they look like keys or logins, such as .env.production,
-      one path in each line, relative to the project folder. Without this the build
-      does not start when the checkout has such a file.
+      Files to send although they look like keys or logins, such as .env.production
+      or a text with a token of GitHub in it, one path in each line, relative to the
+      project folder. Without this the build does not start when the checkout has such
+      a file.
     default: ''
   xcode-version:
     description: One of https://build.iogrid.org/v1/xcode-versions. Default is what resolves_to says there.

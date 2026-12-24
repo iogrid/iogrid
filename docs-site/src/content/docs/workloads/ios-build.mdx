@@ -65,6 +65,10 @@ iogrid build \
   --command 'xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build'
 ```
 
+Files that look like keys, and texts with a token in them, stop it before anything is sent.
+If the tool disappears, the build is cancelled 5 minutes later; with `--detach` it goes on
+without the tool.
+
 For a public repository plain requests do as well:
 
 ```bash

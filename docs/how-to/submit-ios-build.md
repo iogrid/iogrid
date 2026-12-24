@@ -24,8 +24,8 @@ Actions as a secret. Never commit it.
 
 ## From your own machine
 
-Install the tool (Linux and macOS), then build. It has to be `v0.1.3-cli` or newer
-(`iogrid version`); an older one answers `unknown command: build`.
+Install the tool (Linux and macOS), then build. It has to be `v0.1.4-cli` or newer
+(`iogrid version`); an older one does not do all that is written here.
 
 ```bash
 curl -fsSL https://iogrid.org/install-cli.sh | sh
@@ -36,17 +36,23 @@ iogrid build \
 ```
 
 This packs the folder, sends it, shows the log and puts the results into
-`iogrid-results/`. The exit code is the one of your command; 124 means that it ran
-out of time, 125 that ioGrid could not do its part, 130 that the build was cancelled.
+`iogrid-results/`. Lines of the log that begin with a time and `[iogrid]` say what the Mac
+does; the others are from your command. The exit code is the one of your command; 124 means
+that it ran out of time, 125 that ioGrid could not do its part, 130 that the build was
+cancelled.
 
 - **What is sent:** what Git would commit, so what `.gitignore` names stays with you.
   The limit is 300 MB, packed. Results that the tool has fetched before stay with you too:
   the folder it makes for them has a `.gitignore` of its own.
 - **Files that look like a key** (`.p12`, `.p8`, `.keystore`, `.env.production`, SSH keys
-  and others) stop the tool before anything is sent. Two ways out:
+  and others) stop the tool before anything is sent. So does a text with a token in it: one of
+  GitHub, GitLab, Slack or AWS, a live key of Stripe, or an API key of ioGrid. The tool names
+  the file and the kind of key, and never shows it. It does not look into binary files, and it
+  does not know every kind. Two ways out:
   - It is a secret: name it in `.gitignore`, and if it is committed already also run
     `git rm --cached FILE` and commit that. `.gitignore` alone does nothing for a
     committed file. What the build needs from it goes into `--secret`.
+    A token goes there too instead of into a text.
   - It is meant to be sent, such as an `.env.production` with public addresses:
     `--allow-key-file .env.production`, in the GitHub action `allow-key-files`.
 
@@ -62,8 +68,15 @@ out of time, 125 that ioGrid could not do its part, 130 that the build was cance
 - **Settings and secrets:** `--env NAME=value` and `--secret NAME`. A secret's value
   comes from your environment. It is encrypted at our side, given to the one Mac that
   runs the build, deleted when the build ends, and shown as `***` in the log.
-- **Lost connection:** the tool goes on by itself. If the tool itself was ended, the
-  build runs on: `iogrid build --attach BUILD_ID`. Ctrl-C cancels the build.
+- **Lost connection:** the tool goes on by itself. Ctrl-C cancels the build.
+- **If the tool is gone** without a word, because its machine was switched off, a laptop was
+  closed or somebody killed it, ioGrid cancels the build 5 minutes after the last sign of it:
+  nobody would fetch the result. It costs what a cancelled build costs. If only the connection
+  is away, that counts the same. Two ways to let a build go on without the tool:
+  - `iogrid build --detach …` ends as soon as the source is sent, and prints the id of the
+    build.
+  - `iogrid build --attach BUILD_ID` shows a build again, from any machine, and brings its
+    results. From then on the build needs no tool any more, and Ctrl-C only ends the tool.
 
 `iogrid build --help` has all options.
 
@@ -108,7 +121,17 @@ released `iogrid` tool in the version and with the checksum that are written in 
 version; before that one the action ends with `has no tool for`.
 All inputs are in
 [`action.yml`](../../.github/actions/ios-build/action.yml). Cancelling the job
-cancels the build.
+cancels the build. If GitHub ends the job without telling the tool, ioGrid does it 5 minutes
+later.
+
+**What your build prints is only text for GitHub.** The tool puts it between
+`::stop-commands::<word>` and `::<word>::`, with a random word that the build does not get, so
+a package in the build cannot set variables or outputs of the job.
+
+**The API key and the secrets** are not in the environment of the other programs that the
+action and the tool start, such as curl and Git. On Linux the running tool is also closed to
+other programs of the same user; root can still read them. On macOS any program of the same
+user can see what the tool was started with.
 
 Each line of `secrets` is one secret, so a value has to be on one line. Store a file, or a
 text of several lines, as base64 without line breaks: `base64 -w0 FILE` on Linux,
@@ -158,7 +181,8 @@ another one starts it anew, once. If a Mac cannot even begin it, the build simpl
 
 You pay for the time from `started_at` to `finished_at`: fetching the source, your command
 and returning the results. Every minute that began counts, at least one, and never more than
-`timeout_secs`. A build that you cancel costs what it has run until then.
+`timeout_secs`. A build that you cancel costs what it has run until then, and so does one that
+ioGrid cancels because its customer is gone.
 
 Waiting costs nothing. Neither does a build that never began, nor the time on a Mac that
 disappeared, nor a build that failed because our store was full or did not answer
@@ -208,6 +232,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
 | `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
+| `DELETE /v1/builds/{id}/lease` | the build goes on although nobody asks for it, see `lease_secs` |
 | `GET /v1/builds` | your latest builds, without their `env_vars` (`?status=`, `?limit=`, at most 100) |
 
 Fields of `POST /v1/builds`:
@@ -221,6 +246,7 @@ Fields of `POST /v1/builds`:
 | `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`; a secret has at least 4 characters, and there are at most 100. `secrets` never appears in an answer |
 | `artifact_paths` | patterns of the results: `*` matches in one folder, `**` any number of folders; at most 50 patterns with 16 `*` each. `[]`: none. Left out: the three under `build/` |
 | `timeout_secs` | limit for the build from `running` to its end: source, command and results together. 60 to 7200, default 3600 |
+| `lease_secs` | you promise to ask for the build at least this often, 10 to 3600, and ioGrid cancels it when you do not. `GET /v1/builds/{id}` counts, and opening the log does; a log that stays open does not. The time before the source is there does not count. Left out: nobody has to ask. The tool sends 300 |
 | `signing_team_id` | reaches the build as `IOGRID_SIGNING_TEAM_ID` |
 | `webhook_url`, `webhook_secret` | signed calls when the status changes (plans pro and enterprise) |
 
