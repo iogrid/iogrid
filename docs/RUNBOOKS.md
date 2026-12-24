@@ -689,9 +689,11 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 
 The access key needs read, write, list and delete in this one bucket, nothing else. Give the bucket a rule that removes unfinished multipart uploads after a day.
 
+**A customer's API key for builds** is made by hand until billing-svc does it: a long random text (`openssl rand -hex 32`) as one more line `key=workspace:user:plan` in `BUILD_GATEWAY_STATIC_API_KEYS` of build-gateway, then a restart. `user` is the customer's user id; without it nobody can be charged. The key goes to the customer on a private way, never into Git or an issue. A key of the VPN page is unknown there and gets `401 invalid_api_key`.
+
 ### 6.2 The edge
 
-A source of 1 GB and a result of 2 GB pass the ingress as one request. Traefik 3 breaks a request off that takes longer than `entryPoints.websecure.transport.respondingTimeouts.readTimeout`, by default 60 seconds: set it to `3600s`. The services themselves end a transfer in which nothing moves for a minute.
+A source of 1 GB and a result of 2 GB pass the ingress as one request. Traefik 3 breaks a request off that takes longer than `entryPoints.websecure.transport.respondingTimeouts.readTimeout`, by default 60 seconds: set it to `3600s`. The services themselves end a transfer in which nothing moves for a minute, or that stays below 50 KB a second.
 
 ### 6.3 Order of an update
 

@@ -10,12 +10,22 @@ this page is [ADR 0003](../adr/0003-ios-build-delivery.md).
 | in a public repository | [one request](#a-public-repository-without-the-tool) with its address | any; trusted ones only if it has secrets |
 | | or the same as for private code | trusted Macs only |
 
-You need an API key: `iogrid login` stores one, or set `IOGRID_API_KEY`. Never commit
-it.
+## The API key
+
+You need an API key for builds. There is no page that makes one yet: write to
+<support@iogrid.org>, and ioGrid sends you one for your workspace. The key from
+`iogrid.org/customer/vpn`, which `iogrid login` stores, is for the VPN. With it, or with
+any other unknown key, the service answers `401 invalid_api_key`.
+
+Give the key to the tool in the environment variable `IOGRID_API_KEY`, and in GitHub
+Actions as a secret. Never commit it.
 
 ## From your own machine
 
+Install the tool (Linux and macOS), then build:
+
 ```bash
+curl -fsSL https://iogrid.org/install-cli.sh | sh
 export IOGRID_API_KEY=…
 cd my-app
 iogrid build \
@@ -27,8 +37,16 @@ This packs the folder, sends it, shows the log and puts the results into
 out of time, 125 that ioGrid could not do its part, 130 that the build was cancelled.
 
 - **What is sent:** what Git would commit, so what `.gitignore` names stays with you.
-  Files that look like a key (`.p12`, `.p8`, `.env`, SSH keys and others) stop the
-  tool; `--allow-key-file PATH` sends one all the same. The limit is 1 GB.
+  The limit is 1 GB.
+- **Files that look like a key** (`.p12`, `.p8`, `.keystore`, `.env.production`, SSH keys
+  and others) stop the tool before anything is sent. Two ways out:
+  - It is a secret: name it in `.gitignore`, and if it is committed already also run
+    `git rm --cached FILE` and commit that. `.gitignore` alone does nothing for a
+    committed file. What the build needs from it goes into `--secret`.
+  - It is meant to be sent, such as an `.env.production` with public addresses:
+    `--allow-key-file .env.production`, in the GitHub action `allow-key-files`.
+
+  React Native's public `android/app/debug.keystore` does not stop the tool.
 - **What comes back** when your command ends with 0: without `--result` every `.ipa`,
   `.xcarchive` and simulator `.app` under `build/`. `--result 'out/**/*.ipa'` names
   others, `--no-results` wants none. Folders come as `.zip`. We keep them for 30 days.
@@ -65,6 +83,9 @@ jobs:
             API_BASE=https://api.example.com
           secrets: |
             NPM_TOKEN=${{ secrets.NPM_TOKEN }}
+          # Only if the project has such a file in Git:
+          allow-key-files: |
+            .env.production
           max-wait: 60m
       - uses: actions/upload-artifact@v4
         with:
@@ -78,6 +99,10 @@ All inputs are in
 [`action.yml`](../../.github/actions/ios-build/action.yml). Cancelling the job
 cancels the build.
 
+Each line of `secrets` is one secret, so a value has to be on one line. Store a file, or a
+text of several lines, as base64 without line breaks: `base64 -w0 FILE` on Linux,
+`base64 < FILE | tr -d '\n'` on any system.
+
 ## Signing
 
 **The normal way: sign on your side.** Build with `CODE_SIGNING_ALLOWED=NO`, get the
@@ -88,11 +113,15 @@ you. That step needs `codesign`, so a Mac of yours or a short job on a Mac runne
 names. The Mac puts them into a keychain inside the VM, which is deleted with it:
 
 ```bash
-export IOS_CERTIFICATE_P12="$(base64 < dist.p12)" IOS_PROVISIONING_PROFILE="$(base64 < app.mobileprovision)"
+export IOS_CERTIFICATE_P12="$(base64 < dist.p12 | tr -d '\n')"
+export IOS_PROVISIONING_PROFILE="$(base64 < app.mobileprovision | tr -d '\n')"
 export IOS_CERTIFICATE_PASSWORD=…
 iogrid build --command '…' \
   --secret IOS_CERTIFICATE_P12 --secret IOS_CERTIFICATE_PASSWORD --secret IOS_PROVISIONING_PROFILE
 ```
+
+In GitHub Actions store the same one-line texts as secrets of the repository, and pass
+each as `NAME=${{ secrets.NAME }}` in `secrets`.
 
 ### What the owner of a Mac could see
 
@@ -113,7 +142,8 @@ says what a build waits for and its place in the queue. The API has the same in
 `waiting_reason` and `queue_position`. After 24 hours without a Mac a build ends as
 `rejected`; `--max-wait` sets an earlier end. Waiting costs nothing. Neither does a
 build that fails through our fault (exit code -1 in the API, 125 from the tool). If a
-Mac disappears, the build goes to another one, once.
+Mac disappears with a running build, another one starts it anew, once. If a Mac cannot
+even begin it, the build simply waits on.
 
 ## The API
 
@@ -123,7 +153,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 |---|---|
 | `GET /v1/xcode-versions` | the Xcode versions, newest first, and the default |
 | `POST /v1/builds` | submits a build: `202` with `build_id`, `status`, and `source_url` if it waits for your source |
-| `PUT /v1/builds/{id}/source` | takes the source as one `tar.gz`, with `X-Iogrid-Sha256` |
+| `PUT /v1/builds/{id}/source` | takes the source as one `tar.gz`, with `X-Iogrid-Sha256`; at most two at a time for one workspace, otherwise `503` with `Retry-After` |
 | `GET /v1/builds/{id}` | status, place in the queue, results |
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself; `Range` works |
@@ -138,8 +168,8 @@ Fields of `POST /v1/builds`:
 | `source` | `git` (default) or `upload` |
 | `git_url`, `git_ref` | with `git`: a public `https://` address without a login, and a branch, tag or commit |
 | `xcode_version` | one of the list; without it the default |
-| `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`; a secret has at least 4 characters. `secrets` never appears in an answer |
-| `artifact_paths` | patterns of the results: `*` matches in one folder, `**` any number of folders. `[]`: none. Left out: the three under `build/` |
+| `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`; a secret has at least 4 characters, and there are at most 100. `secrets` never appears in an answer |
+| `artifact_paths` | patterns of the results: `*` matches in one folder, `**` any number of folders; at most 50 patterns with 16 `*` each. `[]`: none. Left out: the three under `build/` |
 | `timeout_secs` | limit for the command, 60 to 7200, default 3600 |
 | `signing_team_id` | reaches the build as `IOGRID_SIGNING_TEAM_ID` |
 | `webhook_url`, `webhook_secret` | signed calls when the status changes (plans pro and enterprise) |

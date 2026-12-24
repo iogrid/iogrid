@@ -123,7 +123,13 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
   15 or newer, and somebody must be logged in on the screen. `installer/install.sh`
   sets up what it can.
 - With `ios_runner = "native"` a build runs in a folder below `ios-builds` in the state
-  folder instead, and signing certificates are refused.
+  folder instead. The Mac then gets only builds that its owner has submitted, also when it
+  is trusted, and none with a signing certificate.
+- While a build runs the program looks at the free space every five seconds. Below 15 GB
+  it stops the build and deletes the VM; the customer does not pay.
+- After a VM that did not start the Mac takes no build until a trial start works. The
+  first trial comes after one minute, the next ones later and later, at least every half
+  hour.
 
 | Setting in `config.toml` | Option of `iogridd ... configure` | Normally |
 |---|---|---|
@@ -168,6 +174,11 @@ on it. `$IMAGE` is an image with Xcode that fits the Mac's macOS, for example
 | 16 | Send a build with a certificate and a profile made for this test, and the command `security find-identity -v -p codesigning && xcodebuild ... archive` | the identity is listed, the archive is signed |
 | 17 | Log out on the screen, and over ssh `iogridd status` | not running, or `cannot build: nobody is logged in on the screen` |
 | 18 | `brew reinstall openai/tools/softnet`, `iogridd status` one minute later, then the install command again | first `cannot build: Softnet ... has no administrator rights`, then `ready` |
+| 19 | Send a build with the command `mkfile -n 200g big; dd if=/dev/zero of=fill bs=1m`, on a Mac with about 60 GB free, and watch `df -g ~` | near 15 GB free the build ends with exit code -1 and a note about the space, the VM is gone, and the space is back a minute later |
+| 20 | Send a build with the command `pkill -9 -f tart-guest-agent; sleep 60`, and one with `kill -9 $PPID` | what ends each of them: exit code 137 if the VM still answers, -1 if macOS does not start the agent again |
+| 21 | `chmod 000 ~/.tart/cache/OCIs/<host>/<name>/<tag>/disk.img` for the image of a build, send the build, later `chmod 644` | the build waits again (`given back` in the log), `iogridd status` says `cannot build: ...`, and `ready` within half an hour after the repair. `tart list` shows no `iogridd-ios-` after each trial |
+| 22 | With one image there and less than 90 GB free, send a build with an older Xcode version | it waits with `cannot load the image of this Xcode version`, and builds with the first version still run |
+| 23 | `ls -li ~/.tart/cache/OCIs/<host>/<name>/` before and after `tart pull` of the same image by hand, after `tart delete` of it | the tag has another number (inode) the second time, and the program does not delete that image when it needs room |
 
 ## Auto-update (issue #59)
 

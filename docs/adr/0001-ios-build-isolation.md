@@ -3,7 +3,7 @@
 Status: accepted · 2026-06-11
 
 ## Contents
-- **Decision** — Tart VM (untrusted) vs native (trusted) vs containers (impossible for macOS)
+- **Decision** — Tart VM (all builds of others) vs native (the owner's own builds) vs containers (impossible for macOS)
 - **Footprint** — what's in the ~80 GB, slimmable to ~35 GB
 - **Per-provider prerequisites** — Apple Silicon · macOS 13+ · ~35 GB free
 - **Add. 1** — customer-source confidentiality (the other threat direction) + the truth about stranger Macs
@@ -42,8 +42,9 @@ footprint so onboarding a Mac is easy.
 - **Untrusted, multi-tenant builds → Tart VM** (option 2). Isolation is
   mandatory; the host's Xcode version becomes irrelevant because the image
   carries a pinned one — so the version mismatch can never surface again.
-- **First-party/trusted builds → native** is acceptable as a lighter fast path
-  (only when the owner says so: `ios_runner = "native"`, Addendum 11).
+- **The owner's own builds → native** is acceptable as a lighter fast path
+  (only when the owner says so: `ios_runner = "native"`, Addendum 11). Trust in the
+  Mac is no reason for it: see the correction in Addendum 8.
 - **Apple Silicon required.** Intel Macs can't virtualize macOS → not supported
   as iOS-build providers.
 
@@ -290,6 +291,13 @@ has a real one. You cannot harden native into having a boundary.
 - A provider's own native Xcode is for HIS work; to host CUSTOMERS' builds he runs
   Tart (sealed). The two coexist with no conflict.
 
+**Correction (2026-12-24, #861).** "Trusted tier" above mixed two things. That the owner
+of a Mac is trusted protects a customer from the owner. It does not protect one customer
+from another: a native build runs in the owner's account and can leave something behind
+that reads the next build, its secrets and its signing key. So the mark never allows a
+native build. Without a VM a Mac builds only what its own owner has submitted, also in the
+trusted tier, and everybody else's builds go to Macs with Tart.
+
 Consequence: `auto_runner()`'s native fallback (#727 warns on it) should be
 gated to trusted providers only; the open pool requires a provisioned Tart
 toolchain (provision-mac-provider.sh / provision::ensure_provisioned). Done for
@@ -316,8 +324,9 @@ One table answering the operator's actual question per approach (max-hardened).
 **The one-line answer:** on native the owner can read **everything** (source,
 artifacts, memory) trivially; a sealed VM blocks casual access and forces active
 introspection (strong, not provable); only the trusted tier (host you control)
-is safe for crown-jewel source. → **Tart-only for the untrusted pool; native
-gated to trusted; trusted tier for secret source** (Addendum 8).
+is safe for crown-jewel source. → **Tart for everybody's builds; native only for the
+owner's own; trusted tier, with Tart, for secret source** (Addendum 8 with its
+correction).
 
 ## Addendum 10 — the host-macOS-version constraint (a third provider-eligibility axis)
 
@@ -368,7 +377,7 @@ had decided that. Addendum 8 is now in the program: `ios_runner` in `config.toml
 - `auto` (default): Tart if it is installed, otherwise no iOS builds;
 - `tart`: only Tart;
 - `native`: straight on the Mac, without isolation. Only an explicit choice of the
-  owner, for a Mac of the trusted tier.
+  owner, and only for the owner's own builds.
 
 What this does not solve: the coordinator does not know which runner a Mac has, so
 it cannot keep the builds of strangers away from a native one. (Since #861 the Mac
@@ -424,7 +433,8 @@ program at home. A build can use that for the time of its limit.
 **Native** builds have no such protection, and no other: the build command can read
 what the owner's account can read and reach what the Mac can reach. Therefore the
 service says in each assignment whether it may run without a VM (`native_allowed`):
-it is the owner's own build, or the Mac is trusted. Otherwise the program refuses
-it. A coordinator from before protocol 2 does not say it; its builds run as before.
+only the owner's own build may, whatever trust the Mac has. Otherwise the program
+refuses it. A coordinator from before protocol 2 does not say it, so a native Mac takes
+no build from one.
 The folder of a native build is removed in every case, but Xcode and the package
 managers keep caches elsewhere in the home folder.
