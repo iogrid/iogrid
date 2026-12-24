@@ -67,7 +67,7 @@ cd "$REPO_ROOT"
 SERVICES=(
   gateway-bff billing-svc identity-svc providers-svc vpn-svc
   workloads-svc vpn-gateway telemetry-svc proxy-gateway build-gateway antiabuse-svc
-  admin
+  admin demo-gateway
 )
 
 # One reading for all: "<deployment> <container> <image>". A cluster that cannot be

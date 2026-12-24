@@ -40,7 +40,8 @@ connections:
   - {from: edge, to: providers-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:126"}
   - {from: edge, to: vpn-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:173"}
   - {from: edge, to: workloads-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:201"}
-  - {from: edge, to: build-gateway, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:352"}
+  - {from: edge, to: build-gateway, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:358"}
+  - {from: edge, to: demo-gateway, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:373"}
   - {from: edge, to: proxy-gateway, port: 8443, at: "infra/k8s/traefik/ingressroutetcp-proxy-passthrough.yaml:57"}
   # Provider machines and VPN customers, once these ports are published.
   - {from: anywhere, to: vpn-svc, port: 3478/UDP, at: "daemon/crates/core/src/vpn_wiring.rs:590"}
@@ -77,8 +78,8 @@ connections:
   - {from: providers-svc, to: internet, port: 443, at: "infra/k8s/base/providers-svc/deployment.yaml:83"}
 
   - {from: workloads-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:73"}
-  - {from: workloads-svc, to: providers-svc, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:162"}
-  - {from: workloads-svc, to: build-gateway, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:119"}
+  - {from: workloads-svc, to: providers-svc, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:183"}
+  - {from: workloads-svc, to: build-gateway, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:143"}
 
   - {from: billing-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/billing-svc/cmd/billing-svc/main.go:75"}
   - {from: billing-svc, to: nats, port: 4222, at: "coordinator/services/billing-svc/internal/metering/metering.go:120"}
@@ -100,16 +101,20 @@ connections:
   - {from: proxy-gateway, to: billing-svc, port: 8080, at: "coordinator/services/proxy-gateway/cmd/proxy-gateway/main.go:212"}
   - {from: proxy-gateway, to: nats, port: 4222, at: "coordinator/services/proxy-gateway/internal/audit/audit.go:160"}
 
-  - {from: build-gateway, to: billing-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:127"}
-  - {from: build-gateway, to: identity-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:134"}
-  - {from: build-gateway, to: providers-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:147"}
-  - {from: build-gateway, to: workloads-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:276"}
-  - {from: build-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:258"}
-  - {from: build-gateway, to: nats, port: 4222, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:314"}
+  - {from: build-gateway, to: billing-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:151"}
+  - {from: build-gateway, to: identity-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:158"}
+  - {from: build-gateway, to: providers-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:171"}
+  - {from: build-gateway, to: workloads-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:325"}
+  - {from: build-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:297"}
+  - {from: build-gateway, to: nats, port: 4222, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:353"}
   # The webhooks of customers.
   - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/webhook/webhook.go:171"}
   # The source and the results of builds, in a bucket of their own.
-  - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:120"}
+  - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:181"}
+
+  - {from: demo-gateway, to: build-gateway, port: 8080, at: "coordinator/services/demo-gateway/internal/control/control.go:112"}
+  # The pod that got a socket passes it on to the one that holds the demo.
+  - {from: demo-gateway, to: demo-gateway, port: 8081, at: "coordinator/services/demo-gateway/internal/relay/pass.go:30"}
 
   # Lists of bad addresses. Its settings for Redis, NATS and Postgres are not used here.
   - {from: antiabuse-svc, to: internet, port: 443, at: "coordinator/services/antiabuse-svc/internal/filters/openphish/openphish.go:102"}

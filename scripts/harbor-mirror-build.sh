@@ -29,7 +29,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 ALL_COORD=(
   identity-svc providers-svc workloads-svc antiabuse-svc billing-svc
-  telemetry-svc gateway-bff proxy-gateway build-gateway vpn-gateway
+  telemetry-svc gateway-bff proxy-gateway build-gateway demo-gateway vpn-gateway
 )
 FRONTEND=(web admin)             # dir-context Dockerfiles
 

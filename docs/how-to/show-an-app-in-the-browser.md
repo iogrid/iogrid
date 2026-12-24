@@ -1,0 +1,87 @@
+# Show an app in the browser
+
+You have built an app for the iOS simulator with ioGrid. Make a link to it: whoever has the
+link can use the app in a browser, without an iPhone and without an account. The app runs on a
+simulated iPhone on one of our Macs, in a virtual machine that is deleted afterwards. How it
+works and why: [ADR 0006](../adr/0006-demo-in-the-browser.md).
+
+Demos are switched off until one has worked on a real Mac. Until then every call here answers
+`503 switched_off`. The website has no button for it: there is no page of a build yet (#868).
+
+## Make the link
+
+1. Build for the simulator, with the app as a result. No signature is needed:
+
+   ```bash
+   iogrid build --result 'build/**/*-iphonesimulator/*.app' \
+     --command 'xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build'
+   ```
+
+   An app for a real iPhone (`-sdk iphoneos`, an `.ipa`) does not run there.
+
+2. Ask for a link, with the id of the build and your API key for builds:
+
+   ```bash
+   curl -sS -X POST -H "Authorization: Bearer $IOGRID_API_KEY" \
+     "https://build.iogrid.org/v1/builds/$BUILD_ID/demo-links"
+   ```
+
+   ```json
+   {"id": "5c0e…", "url": "https://iogrid.org/demo#wq3…", "build_id": "f7a3…", "artifact": "App.app.zip",
+    "app": "App", "created_at": "…", "expires_at": "…", "starts_left": 20}
+   ```
+
+   When the build has more than one app for the simulator, name one:
+   `--data '{"artifact": "App.app.zip"}'`.
+
+3. Give the whole `url` to whom you want. **It is shown once.** The part after `#` is the key: who has it can use the
+   app, at your cost. We keep only a hash of it, so a lost link is replaced by a new one.
+
+| Request | What it does |
+|---|---|
+| `POST /v1/builds/{id}/demo-links` | makes a link: `201` with the fields above |
+| `GET /v1/builds/{id}/demo-links` | the links of a build with the starts that are left, without their `url` |
+| `DELETE /v1/builds/{id}/demo-links/{link}` | ends a link at once, and the demo that runs with it: `204` |
+
+| Answer | Why |
+|---|---|
+| `404 not_found` | the build is not one of yours |
+| `409 build_not_ready` | it has not succeeded |
+| `409 too_many_links` | it has five links; end one |
+| `410 app_gone` | its results are deleted already (3 days after the end) |
+| `422 no_app` | no result is an app for the simulator, or there is more than one |
+| `422 app_too_large` | the app has more than 250 MB, packed |
+
+## What your visitor sees
+
+A page that tells what happens. Nothing starts before he presses **Start**. Then he waits for a
+fresh machine and sees for how long already, and how long others have waited. He taps and
+swipes with the mouse or a finger, types, turns the phone, and starts the app again. The page
+works with a keyboard alone. What is *inside* the picture cannot be read by a screen reader:
+it is a film of your app, so describe the app to a visitor who does not see.
+
+A demo lasts 10 minutes, and ends after 2 minutes without a touch. A simulated iPhone has no camera, no push messages,
+no VPN and no phone calls.
+
+## Limits and cost
+
+| | At most |
+|---|---|
+| a link | 7 days, 20 starts, one visitor at a time |
+| links of one build | 5 |
+| your demos at a time | 2; and 100 starts a day |
+| the app, packed | 250 MB |
+
+A demo runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like
+those of a build, and its log is yours to read. You pay from the begin on the Mac to the end.
+A start that failed on our side is given back to the link. The results of the build are
+kept as long as a link to it works, and count into
+[what we keep for you](./submit-ios-build.md#limits) until then.
+
+## What is kept, and what your app can see
+
+- We store no picture, no touch and no text of a visitor, and write none into a log.
+- **Your app sees what he types**, as on any phone. It may send it anywhere. The page tells
+  the visitor not to type a real password. Give demos test accounts and test data only.
+- The app starts empty each time. What it needs, such as a login for a demo, has to be in it.
+- The visitor does not learn where the Mac is, and cannot reach anything on it but the app.

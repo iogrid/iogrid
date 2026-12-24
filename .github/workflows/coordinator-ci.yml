@@ -178,6 +178,8 @@ jobs:
             manifest: infra/k8s/base/proxy-gateway/deployment.yaml
           - service: build-gateway
             manifest: infra/k8s/base/build-gateway/deployment.yaml
+          - service: demo-gateway
+            manifest: infra/k8s/base/demo-gateway/deployment.yaml
           - service: vpn-gateway
             manifest: infra/k8s/base/vpn-gateway/deployment.yaml
           - service: vpn-svc

@@ -176,9 +176,14 @@ no third-party script, and takes the reference out of the address bar before any
 - Traces have no span per message, on purpose. Metrics are on `/metrics`, as with the other services here.
 - A device that loses its connection for a second loses the demo. A key to resume is possible later without a new version.
 - No sound.
+- A screen reader gets everything around the picture and nothing inside it: the device sends a film. The simulator has the
+  texts of the app (its accessibility tree), so a later message can carry them.
 
 ## Consequences
 
+- `demo-gateway` has no pod and the switch is off until a demo has worked on a real Mac. The page `/demo` exists; nothing links to it.
+- The program for the device comes from a Mac, not from the build of our images. `build-gateway` reads it as a file at its start: from
+  the ConfigMap `demo-kit`, which holds up to 1 MiB, or from any other volume. A new version is a new file and a restart.
 - One more service to run: 32 MiB at rest, one replica, up to 12 minutes to stop.
 - While demos are the only work of a Mac, a build that comes in waits up to 12 minutes for a VM slot if one Mac has only one.
 - The time from "Start" to the picture is that of a fresh VM. The page shows the middle of the last 20 real starts, and says

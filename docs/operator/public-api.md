@@ -21,6 +21,8 @@ id or a map from the client goes into [its own table](#gateway-bff-what-a-login-
 | Provider credential: `Authorization: Bearer iogridp1.<provider id>.<signature>` | paired daemon: the signature is made with `key.pem` from its state directory | `coordinator/shared/providerauth`, against the public key stored at pairing |
 | Service token: `Authorization: Bearer $IOGRID_SERVICE_TOKEN` | coordinator services, web, admin; inside the cluster only | `coordinator/shared/svcauth`, constant time; refused with `X-Iogrid-From-Outside`, which the edge sets |
 | Dispatch token: `X-Iogrid-Dispatch-Token` | workloads-svc and build-gateway, each towards the other | build-gateway `internal/server/routes.go`; workloads-svc `internal/server/guard.go`, for an iOS build and for a workload with a `build_id` label |
+| Token of the demos: `Authorization: Bearer $DEMO_GATEWAY_TOKEN` | demo-gateway, towards build-gateway and between its pods; inside the cluster only | build-gateway `internal/demos/http.go`, demo-gateway `internal/relay/hub.go`; refused with `X-Iogrid-From-Outside` |
+| Keys of a demo in the browser: the reference of a link, the key of the visitor, the key of the device; 256 random bits each | whoever has the link; one tab; one virtual machine | build-gateway `internal/demos`, against their hashes ([ADR 0006](../adr/0006-demo-in-the-browser.md)) |
 
 A service without its token, or without the address it checks a credential at,
 refuses the call (503). There is no switch that turns a check off.
@@ -126,8 +128,13 @@ else. Handlers are in
 | Host | Methods | Asks for |
 |---|---|---|
 | `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/artifacts/{name}` | API key for iOS builds, given out by the operator; builds of the key's workspace only. iOS builds enter nowhere else |
+| | `/v1/builds/{id}/demo-links`, `…/demo-links/{link}` | the same API key |
+| | `POST /v1/demos` | the reference of a link, in the body. From a web page only the website's own, by its `Origin` |
+| | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |
+| | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |
+| | WebSocket `/v1/demos/{id}/device` (demo-gateway) | the key of the device, once; no `Origin` |
 | | `GET /v1/xcode-versions` | open: a static list |
-| | not published: `/internal/v1/builds/*` | dispatch token |
+| | not published: `/internal/v1/builds/*`; `/internal/v1/demos/*` of both services | dispatch token; token of the demos |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |

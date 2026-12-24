@@ -81,6 +81,13 @@ spec:
                 secretKeyRef:
                   name: identity-svc-secrets
                   key: IOGRID_SERVICE_TOKEN
+            # What demo-gateway shows. Needed when BUILD_GATEWAY_DEMOS is on.
+            - name: DEMO_GATEWAY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: demo-gateway-secrets
+                  key: DEMO_GATEWAY_TOKEN
+                  optional: true
           envFrom:
             - configMapRef:
                 name: build-gateway-config
@@ -120,9 +127,17 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            # The program for the machines of demos (docs/RUNBOOKS.md, 7.6).
+            - name: demo-kit
+              mountPath: /etc/iogrid/demo-kit
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: demo-kit
+          configMap:
+            name: demo-kit
+            optional: true
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

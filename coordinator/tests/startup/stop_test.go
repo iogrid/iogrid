@@ -44,7 +44,7 @@ func TestStop(t *testing.T) {
 // NATS takes the connection and never says a word, as behind a broken network:
 // the start of a service then takes seconds.
 func stopWhileItStarts(t *testing.T, w *world) {
-	for _, s := range table(t.TempDir()) {
+	for _, s := range table(t) {
 		for _, after := range []time.Duration{20 * time.Millisecond, 100 * time.Millisecond, 1500 * time.Millisecond} {
 			t.Run(fmt.Sprint(s.name, " after ", after), func(t *testing.T) {
 				t.Parallel()

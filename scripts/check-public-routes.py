@@ -40,7 +40,7 @@ OUTSIDE = {
 SITES = {"web", "admin", "docs-site", "noop@internal"}
 # The services behind the public hosts. proxy-gateway is not one: it speaks TLS and SOCKS5 itself.
 COORDINATOR = {f"{s}-svc" for s in ("antiabuse", "billing", "identity", "providers", "telemetry", "vpn", "workloads")} | {
-    "gateway-bff", "build-gateway"}
+    "gateway-bff", "build-gateway", "demo-gateway"}
 
 # They cannot carry the headers.
 OTHER_ROUTES = {"Ingress", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute", "IngressRouteTCP", "IngressRouteUDP"}
@@ -81,8 +81,10 @@ PUBLISHED = {
         "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/b1", "/v1/builds/b1/logs", "/v1/builds/b1/source",
-        "/v1/builds/b1/artifacts/App.ipa",
+        "/v1/builds/b1/artifacts/App.ipa", "/v1/builds/b1/demo-links", "/v1/builds/b1/demo-links/l1",
+        "/v1/demos", "/v1/demos/d1/state",
     ],
+    (BUILD, "demo-gateway"): ["/v1/demos/d1/view", "/v1/demos/d1/device"],
 }
 
 # On api.iogrid.org these must end at gateway-bff, which answers 404, and never
@@ -115,6 +117,12 @@ CLOSED = [
     (BUILD, "/internal/v1/builds/b1/source"),
     (BUILD, "/internal/v1/builds/b1/artifacts/App.ipa"),
     (BUILD, "/v1/builds/b1/artifacts"),
+    (BUILD, "/v1/demos/d1"),
+    (BUILD, "/v1/demos/d1/hold"),
+    (BUILD, "/v1/demos/d1/view/x"),
+    (BUILD, "/internal/v1/demos/d1/hold"),
+    (BUILD, "/internal/v1/demos/d1/view"),
+    (BUILD, "/internal/v1/demos/d1/device"),
 ]
 
 PAYER_SECRET = "iogrid-solana-payout"

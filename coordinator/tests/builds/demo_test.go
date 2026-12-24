@@ -1,0 +1,227 @@
+//go:build integration
+
+package builds
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+const website = "https://iogrid.org"
+
+// kit makes what BUILD_GATEWAY_DEMO_KIT names: here the made-up device, which plays a
+// recording (coordinator/services/demo-gateway/cmd/made-up-device).
+func (w *world) kit(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	recording, err := os.ReadFile("../../services/demo-gateway/testdata/recording.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := os.ReadFile(filepath.Join(w.bin, "made-up-device"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Our public edge has a certificate that nobody else knows.
+	script := "#!/usr/bin/env bash\nexport SSL_CERT_FILE='" + w.ca + "'\nexec \"$(dirname \"$0\")/made-up-device\"\n"
+	for name, content := range map[string][]byte{"run.sh": []byte(script), "recording.bin": recording, "made-up-device": program} {
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(w.bin, "demo-kit.tar.gz")
+	if out, err := exec.Command("tar", "-czf", file, "-C", dir, ".").CombinedOutput(); err != nil {
+		t.Fatalf("tar: %v\n%s", err, out)
+	}
+	return file
+}
+
+// ofVisitor is a call from the page of a demo: no login, only the website's name.
+func (w *world) ofVisitor(t *testing.T, path, key, body string, out any) (code int, answer string) {
+	t.Helper()
+	req, err := http.NewRequest("POST", w.front.build+"/v1/demos"+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", website)
+	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := w.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var raw json.RawMessage
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode < 300 {
+		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != website {
+			t.Errorf("Access-Control-Allow-Origin of %s = %q", path, got)
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return resp.StatusCode, string(raw)
+}
+
+// A stranger tries an app in the browser (docs/adr/0006): the maker builds it and makes a
+// link, the demo runs as an order on a trusted Mac in a virtual machine of its own, and what
+// the stranger does and types goes through the public edge to the app and stays nowhere.
+func demo(t *testing.T, w *world) {
+	m := w.mac(t, 1)
+	m.trust(t)
+	m.start(t)
+	r := w.tool(t, t.TempDir(), nil, "--result", "build/*.app", "--command",
+		"mkdir -p build/Shop.app; echo '<plist>iPhoneSimulator</plist>' > build/Shop.app/Info.plist; echo app > build/Shop.app/Shop")
+	r.exits(t, 0)
+	id := r.id(t)
+
+	var link struct{ ID, URL string }
+	code, body := w.ask(t, w.apiKey, "POST", "/"+id+"/demo-links", "")
+	if err := json.Unmarshal([]byte(body), &link); code != 201 || err != nil {
+		t.Fatalf("link: %d %s", code, body)
+	}
+	if code, body := w.ask(t, w.foreignKey, "POST", "/"+id+"/demo-links", ""); code != 404 {
+		t.Errorf("a link to somebody else's app: %d %s", code, body)
+	}
+	page, reference, _ := strings.Cut(link.URL, "#")
+	if page != website+"/demo" || len(reference) != 43 {
+		t.Fatalf("the link is %s", strings.ReplaceAll(link.URL, reference, "<the reference>"))
+	}
+
+	var visit struct {
+		ID        string
+		ViewerKey string `json:"viewer_key"`
+	}
+	if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, &visit); code != 201 {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	address := strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + visit.ID
+	conn, _, err := websocket.Dial(ctx, address+"/view", &websocket.DialOptions{
+		HTTPClient: w.client, HTTPHeader: http.Header{"Origin": {website}}, Subprotocols: []string{"iogrid-demo.v1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(2 << 20)
+	say := func(message map[string]any) {
+		t.Helper()
+		raw, _ := json.Marshal(message)
+		if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// until reads up to the message that ok says yes to, and counts the pictures before it.
+	until := func(what string, ok func(picture bool, m map[string]any) bool) {
+		t.Helper()
+		for {
+			kind, raw, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatalf("waiting for %s: %v", what, err)
+			}
+			var m map[string]any
+			if kind == websocket.MessageText {
+				if err := json.Unmarshal(raw, &m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ok(kind == websocket.MessageBinary, m) {
+				return
+			}
+		}
+	}
+	say(map[string]any{"t": "view", "key": visit.ViewerKey})
+	until("the app", func(_ bool, m map[string]any) bool { return m["t"] == "hello" })
+	shown := 0
+	until("a picture that moves", func(picture bool, _ map[string]any) bool {
+		if picture {
+			shown++
+		}
+		return shown == 10
+	})
+
+	// The machine is one of a build, on the Mac that is trusted, and the maker sees it.
+	var list struct {
+		Builds []struct {
+			ID, Status string
+		}
+	}
+	_, body = w.ask(t, w.apiKey, "GET", "", "")
+	if err := json.Unmarshal([]byte(body), &list); err != nil || list.Builds[0].ID == id || list.Builds[0].Status != "running" {
+		t.Fatalf("builds of the maker: %s", body)
+	}
+	order := list.Builds[0].ID
+	if vms := m.vms(t); len(vms) != 1 {
+		t.Fatalf("virtual machines: %v", vms)
+	}
+
+	// The device answers a tap into its text field with the keyboard, and a turn with a wide picture.
+	typed := "typed-" + random()
+	for _, phase := range []string{"down", "up"} {
+		say(map[string]any{"t": "touch", "phase": phase, "x": 0.5, "y": 0.8, "id": 0})
+	}
+	until("the answer to the touch", func(_ bool, m map[string]any) bool { return m["t"] == "keyboard" && m["shown"] == true })
+	say(map[string]any{"t": "text", "text": typed})
+	say(map[string]any{"t": "rotate", "to": "landscape"})
+	until("the wide picture", func(_ bool, m map[string]any) bool {
+		return m["t"] == "hello" && m["width"].(float64) > m["height"].(float64)
+	})
+
+	say(map[string]any{"t": "end"})
+	reason := ""
+	for err == nil {
+		var raw []byte
+		if _, raw, err = conn.Read(ctx); err == nil {
+			var m struct{ T, State, Reason string }
+			if json.Unmarshal(raw, &m) == nil && m.T == "demo" && m.State == "ended" {
+				reason = m.Reason
+			}
+		}
+	}
+	if websocket.CloseStatus(err) != websocket.StatusNormalClosure || reason != "ended_by_visitor" {
+		t.Errorf("the end: %v, reason %q", err, reason)
+	}
+	eventually(t, "the end of the order", func() bool { s := w.build(t, order).Status; return s == "succeeded" || s == "cancelled" })
+	w.paid(t, order, m) // by the maker, like each build
+
+	// Its key is worth nothing after the end, for the device too.
+	if _, resp, err := websocket.Dial(ctx, address+"/device", &websocket.DialOptions{
+		HTTPClient: w.client, HTTPHeader: http.Header{"Authorization": {"Bearer " + visit.ViewerKey}}, Subprotocols: []string{"iogrid-demo.v1"}}); err == nil || resp == nil || resp.StatusCode != 401 {
+		t.Errorf("a device after the end: %v %v", resp, err)
+	}
+	if code, body := w.ask(t, w.apiKey, "DELETE", "/"+id+"/demo-links/"+link.ID, ""); code != 204 {
+		t.Errorf("DELETE of the link: %d %s", code, body)
+	}
+	if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, nil); code != 410 || !strings.Contains(body, "link_expired") {
+		t.Errorf("start with a link that was ended: %d %s", code, body)
+	}
+
+	m.nothingLeft(t, reference, visit.ViewerKey, typed)
+	for _, s := range w.services() {
+		s.nothingLeft(t, reference, visit.ViewerKey, typed)
+	}
+	for _, text := range []string{reference, visit.ViewerKey, typed} {
+		if strings.Contains(w.demos.out.String(), text) {
+			t.Error("demo-gateway printed what only the visitor knows")
+		}
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Error("it took more than two minutes")
+	}
+}

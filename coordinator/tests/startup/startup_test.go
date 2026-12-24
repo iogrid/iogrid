@@ -9,9 +9,12 @@
 package startup
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -91,8 +94,9 @@ func (o *output) String() string {
 	return o.b.String()
 }
 
-func table(tmp string) []service {
+func table(t *testing.T) []service {
 	const token = "IOGRID_SERVICE_TOKEN"
+	tmp, pods := t.TempDir(), freeAddr(t)
 	return []service{
 		{
 			name: "identity-svc", database: true, table: "goose_db_version", valkeyDB: 1,
@@ -152,13 +156,27 @@ func table(tmp string) []service {
 			name: "build-gateway", database: true, table: "build_gateway_builds", nats: true,
 			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "BUILD_GATEWAY_DISPATCH_TOKEN",
 				"BUILD_GATEWAY_STATIC_API_KEY", "BUILD_GATEWAY_STATIC_API_KEYS",
-				"BUILD_GATEWAY_SECRETS_KEY", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY"},
+				"BUILD_GATEWAY_SECRETS_KEY", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY", "DEMO_GATEWAY_TOKEN"},
 			// It starts without its object store, and says so.
 			env: map[string]string{"BUILD_GATEWAY_S3_ENDPOINT": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_REGION": "test",
-				"BUILD_GATEWAY_S3_BUCKET": "test", "BUILD_GATEWAY_S3_ACCESS_KEY_ID": "test"},
+				"BUILD_GATEWAY_S3_BUCKET": "test", "BUILD_GATEWAY_S3_ACCESS_KEY_ID": "test",
+				"BUILD_GATEWAY_DEMOS": "on", "BUILD_GATEWAY_DEMO_PAGE_URL": "https://iogrid.org/demo",
+				"BUILD_GATEWAY_DEMO_DEVICE_URL": "wss://build.iogrid.org", "BUILD_GATEWAY_DEMO_KIT": demoKit(t, tmp)},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "GET", "/v1/builds", "Authorization", "Bearer "+r.value["BUILD_GATEWAY_STATIC_API_KEY"], "")
 				r.guarded(t, "POST", "/internal/v1/builds/none/heartbeat", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"], "{}")
+				r.guarded(t, "POST", "/internal/v1/demos/none/hold", "Authorization", "Bearer "+r.value["DEMO_GATEWAY_TOKEN"], "{}")
+			},
+		},
+		{
+			name: "demo-gateway", secrets: []string{"DEMO_GATEWAY_TOKEN"},
+			env: map[string]string{"POD_IP": "127.0.0.1", "DEMO_GATEWAY_PODS_ADDR": pods, "BUILD_GATEWAY_URL": "http://127.0.0.1:1"},
+			check: func(t *testing.T, r *run) {
+				// The way from pod to pod has a listener of its own.
+				outside := r.health
+				r.health = pods
+				r.guarded(t, "GET", "/internal/v1/demos/"+strings.Repeat("0", 32)+"/view", "Authorization", "Bearer "+r.value["DEMO_GATEWAY_TOKEN"], "")
+				r.health = outside
 			},
 		},
 		{
@@ -201,6 +219,18 @@ func table(tmp string) []service {
 			env: map[string]string{"BLOCKLIST_URL": "http://127.0.0.1:1/"},
 		},
 	}
+}
+
+// demoKit writes the smallest file that BUILD_GATEWAY_DEMO_KIT may name.
+func demoKit(t *testing.T, dir string) string {
+	t.Helper()
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	w := tar.NewWriter(z)
+	if err := errors.Join(w.WriteHeader(&tar.Header{Name: "run.sh", Mode: 0o755, Typeflag: tar.TypeReg}), w.Close(), z.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return writeFile(t, dir, "demo-kit.tar.gz", b.String())
 }
 
 func newWorld(t *testing.T) *world {
@@ -395,7 +425,7 @@ func connect(t *testing.T, addr, key string) string {
 func TestStartFromFiles(t *testing.T) {
 	w := newWorld(t)
 	tested := map[string]bool{"transparency-report": true}
-	for _, s := range table(t.TempDir()) {
+	for _, s := range table(t) {
 		tested[s.name] = true
 		t.Run(s.name, func(t *testing.T) {
 			r := newRun(t, w, s)
@@ -474,7 +504,7 @@ func TestStartFromFiles(t *testing.T) {
 // refusedAtFirst starts the services that run without their store, too. A new pod is
 // refused until the network policies know its address, and must not stay without it.
 func refusedAtFirst(t *testing.T, w *world) {
-	for _, s := range table(t.TempDir()) {
+	for _, s := range table(t) {
 		if s.name != "identity-svc" && s.name != "telemetry-svc" {
 			continue
 		}

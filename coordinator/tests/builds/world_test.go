@@ -116,6 +116,7 @@ type world struct {
 	*front
 
 	identity, providers, workloads, gateway *service
+	demos                                   *service // it has no database
 }
 
 func (w *world) services() []*service {
@@ -183,10 +184,11 @@ func newWorld(t *testing.T) *world {
 	w.providers = &service{name: "providers-svc", addr: freeAddr(t)}
 	w.workloads = &service{name: "workloads-svc", addr: freeAddr(t)}
 	w.gateway = &service{name: "build-gateway", addr: freeAddr(t)}
-	w.front = newFront(t, w.services()...)
+	w.demos = &service{name: "demo-gateway", addr: freeAddr(t)}
+	w.front = newFront(t, append(w.services(), w.demos)...)
 	w.client = w.front.client(t)
 
-	identityToken := random()
+	identityToken, demoToken := random(), random()
 	common := []string{"IOGRID_SERVICE_TOKEN=" + w.serviceToken, "BUILD_GATEWAY_DISPATCH_TOKEN=" + random(),
 		// As in infra/k8s: the container has 512Mi.
 		"GOMEMLIMIT=400MiB"}
@@ -212,7 +214,13 @@ func newWorld(t *testing.T) *world {
 		"BUILD_GATEWAY_SECRETS_KEY=" + random() + random(), "BUILD_GATEWAY_REAP_INTERVAL=1s",
 		"BUILD_GATEWAY_S3_ENDPOINT=" + s3, "BUILD_GATEWAY_S3_REGION=us-east-1", "BUILD_GATEWAY_S3_BUCKET=builds",
 		"BUILD_GATEWAY_S3_ACCESS_KEY_ID=test", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY=test-secret",
+		"BUILD_GATEWAY_DEMOS=on", "BUILD_GATEWAY_DEMO_PAGE_URL=" + website + "/demo", "BUILD_GATEWAY_DEMO_KIT=" + w.kit(t),
+		"BUILD_GATEWAY_DEMO_DEVICE_URL=" + strings.Replace(w.front.build, "https://", "wss://", 1), "DEMO_GATEWAY_TOKEN=" + demoToken,
 	}, common...)
+	w.demos.env = []string{"BUILD_GATEWAY_URL=" + w.gateway.url(), "DEMO_GATEWAY_TOKEN=" + demoToken,
+		"POD_IP=127.0.0.1", "DEMO_GATEWAY_PODS_ADDR=" + freeAddr(t), "GOMEMLIMIT=200MiB"}
+	t.Cleanup(w.demos.kill)
+	w.demos.start(t, w.bin)
 	for _, s := range []*service{w.providers, w.workloads, w.gateway} {
 		s.database(t)
 		t.Cleanup(s.kill)
@@ -246,6 +254,7 @@ func (w *world) compile(t *testing.T) {
 	for name, pkg := range map[string]string{
 		"identity-svc": "../../services/identity-svc/cmd/identity-svc", "providers-svc": "../../services/providers-svc/cmd/providers-svc",
 		"workloads-svc": "../../services/workloads-svc/cmd/workloads-svc", "build-gateway": "../../services/build-gateway/cmd/build-gateway",
+		"demo-gateway": "../../services/demo-gateway/cmd/demo-gateway", "made-up-device": "../../services/demo-gateway/cmd/made-up-device",
 		"iogrid": "../../../cmd/iogrid",
 	} {
 		builds[name] = func() error {

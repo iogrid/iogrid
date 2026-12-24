@@ -1,0 +1,118 @@
+# The sockets of demos in the browser (docs/adr/0006-demo-in-the-browser.md).
+#
+# No pod until demos are switched on (docs/RUNBOOKS.md, 7.6): without the Secret
+# demo-gateway-secrets one would not start. Then an installation sets `replicas: 1`.
+# One is enough for a hundred demos. There is no autoscaler: a pod that is taken away
+# would first go on for as long as its demos last.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-gateway
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: demo-gateway
+    app.kubernetes.io/part-of: iogrid
+    app.kubernetes.io/component: gateway
+spec:
+  replicas: 0
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: demo-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: demo-gateway
+        app.kubernetes.io/part-of: iogrid
+        app.kubernetes.io/component: gateway
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: demo-gateway
+      automountServiceAccountToken: false
+      # A pod that stops goes on with the demos it has: a minute more than
+      # DEMO_GATEWAY_STOP_MINUTES (11).
+      terminationGracePeriodSeconds: 720
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: demo-gateway
+          image: harbor.openova.io/iogrid/demo-gateway:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            # For the other pods of this service, by the address of the pod. No Service has it.
+            - name: pods
+              containerPort: 8081
+              protocol: TCP
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: LOG_LEVEL
+              value: info
+            - name: BUILD_GATEWAY_URL
+              value: http://build-gateway.iogrid.svc.cluster.local:8080
+            # The websites whose pages may connect.
+            - name: DEMO_GATEWAY_ORIGINS
+              value: https://iogrid.org
+            # The memory in use is bounded by the program: about 5 MiB for each demo.
+            - name: GOMEMLIMIT
+              value: 200MiB
+            # build-gateway has it from the same Secret.
+            - name: DEMO_GATEWAY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: demo-gateway-secrets
+                  key: DEMO_GATEWAY_TOKEN
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 1000m
+              memory: 256Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: demo-gateway

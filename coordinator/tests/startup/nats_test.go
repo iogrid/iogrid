@@ -303,7 +303,7 @@ func (r *run) withValkey(t *testing.T, addr string, db int) *redis.Client {
 // which run at the same time have their own databases. NATS is at addr.
 func find(t *testing.T, w *world, name, suffix, addr string) *run {
 	t.Helper()
-	for _, s := range table(t.TempDir()) {
+	for _, s := range table(t) {
 		if s.name == name {
 			s.name, s.nats, s.valkeyDB = name+"-"+suffix, false, 0
 			r := newRun(t, w, s)

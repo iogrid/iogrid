@@ -2,8 +2,8 @@
 #
 # The iOS-build workload (Tart macOS VMs on provider Macs) and the
 # Docker/GPU build orchestrator both register here. Customers upload
-# build context and poll status via REST; long-running build attaches
-# go over WebSocket on /ws.
+# build context and poll status via REST. The sockets of a demo in the browser
+# go to demo-gateway.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -21,7 +21,10 @@ spec:
     - matches:
         - path:
             type: RegularExpression
-            value: "/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+)?)?"
+            value: "/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+|/demo-links(/[^/]+)?)?)?"
+        - path:
+            type: RegularExpression
+            value: "/v1/demos(/[^/]+/state)?"
         - path:
             type: Exact
             value: /v1/xcode-versions
@@ -35,6 +38,27 @@ spec:
             remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
       backendRefs:
         - name: build-gateway
+          port: 8080
+          weight: 1
+    # The two WebSockets of a demo in the browser (ADR 0006). The longest one is the
+    # device's: 15 minutes to start, 10 with a picture. A gateway that counts the time of an
+    # upgraded connection must not cut it; one that is cut connects again.
+    - matches:
+        - path:
+            type: RegularExpression
+            value: "/v1/demos/[^/]+/(view|device)"
+      timeouts:
+        request: 45m
+      filters:
+        # As the Traefik middleware `from-outside` (../traefik/middlewares.yaml).
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Iogrid-From-Outside
+                value: "1"
+            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
+      backendRefs:
+        - name: demo-gateway
           port: 8080
           weight: 1
 ---
