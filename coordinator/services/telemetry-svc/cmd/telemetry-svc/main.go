@@ -33,7 +33,6 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
-	"github.com/iogrid/iogrid/coordinator/shared/wait"
 )
 
 const (
@@ -107,18 +106,14 @@ func main() {
 	// Postgres backend lights up automatically.
 	var incidentStore incidents.Store
 	if cfg.DatabaseURL != "" {
-		pool, err := shareddb.NewPool(ctx, shareddb.Config{URL: cfg.DatabaseURL})
+		pool, err := shareddb.Connect(ctx, shareddb.Config{URL: cfg.DatabaseURL})
 		if err != nil {
 			logger.Warn("db pool failed; falling back to in-memory incident store",
 				slog.String("error", err.Error()))
 			incidentStore = incidents.NewInMemory()
 		} else {
 			defer pool.Close()
-			err := wait.For(ctx, "the database", shareddb.PingProbe(pool))
-			if err == nil {
-				err = incidents.Apply(ctx, cfg.DatabaseURL)
-			}
-			if err != nil {
+			if err := incidents.Apply(ctx, cfg.DatabaseURL); err != nil {
 				logger.Warn("incident database failed; falling back to in-memory",
 					slog.String("error", err.Error()))
 				incidentStore = incidents.NewInMemory()

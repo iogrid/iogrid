@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,12 +57,19 @@ type fixture struct {
 }
 
 type fakeClock struct {
+	mu  sync.Mutex
 	now time.Time
 }
 
 func newClock(t time.Time) *fakeClock { return &fakeClock{now: t} }
-func (c *fakeClock) Now() time.Time   { return c.now }
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
 func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
 }
 

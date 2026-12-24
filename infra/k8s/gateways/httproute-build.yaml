@@ -21,7 +21,7 @@ spec:
     - matches:
         - path:
             type: RegularExpression
-            value: "/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+)?)?"
+            value: "/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+)?)?"
         - path:
             type: Exact
             value: /v1/xcode-versions

@@ -25,7 +25,11 @@ import (
 
 func newTestServer(t *testing.T) (*httptest.Server, *testHooks) {
 	t.Helper()
-	st := store.NewInMemory(nil)
+	return newTestServerOn(t, store.NewInMemory(nil))
+}
+
+func newTestServerOn(t *testing.T, st builds.Store) (*httptest.Server, *testHooks) {
+	t.Helper()
 	disp := workloadclient.NewInMemory(nil)
 	storage := s3artifact.NewInMemory()
 	rec := webhook.NewRecorder()
@@ -270,6 +274,98 @@ func TestCancel_HappyPath(t *testing.T) {
 	resp2 := doReq(t, ts, http.MethodDelete, "/v1/builds/"+id, "api-key-pro", "", nil)
 	if resp2.StatusCode != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d", resp2.StatusCode)
+	}
+}
+
+// askedStore is a database that fails the test when it is asked for a build.
+type askedStore struct {
+	builds.Store
+	t *testing.T
+}
+
+func (s askedStore) Get(_ context.Context, _, id string) (*builds.Build, error) {
+	return s.GetByIDInternal(context.Background(), id)
+}
+
+func (s askedStore) GetByIDInternal(_ context.Context, id string) (*builds.Build, error) {
+	s.t.Errorf("the database is asked for the build %q", id)
+	return nil, store.ErrNotFound
+}
+
+func (s askedStore) Update(_ context.Context, id string, _ func(*builds.Build) error) (*builds.Build, error) {
+	return s.GetByIDInternal(context.Background(), id)
+}
+
+// What cannot be the id of a build is not there, and nobody has to look for it.
+func TestRoutes_NoID(t *testing.T) {
+	ts, _ := newTestServerOn(t, askedStore{store.NewInMemory(nil), t})
+	body := `{"status": "running", "text": "x"}`
+	for _, call := range []string{
+		"GET /v1/builds/%s", "DELETE /v1/builds/%s", "DELETE /v1/builds/%s/lease", "PUT /v1/builds/%s/source",
+		"GET /v1/builds/%s/logs", "GET /v1/builds/%s/artifacts/App.ipa",
+		"POST /internal/v1/builds/%s/status", "POST /internal/v1/builds/%s/logs", "POST /internal/v1/builds/%s/heartbeat",
+		"GET /internal/v1/builds/%s/job", "GET /internal/v1/builds/%s/source", "PUT /internal/v1/builds/%s/artifacts/App.ipa",
+	} {
+		method, path, _ := strings.Cut(call, " ")
+		sent := ""
+		if method == http.MethodPost {
+			sent = body
+		}
+		id := strings.Repeat("0123456789abcdef", 2)
+		for _, no := range []string{"%00", "none", "%FF", id[1:], id + "0", id + "%00", id + "%0A", strings.ToUpper(id), id[1:] + "%2F"} {
+			resp := doReq(t, ts, method, fmt.Sprintf(path, no), "api-key-pro", sent, map[string]string{"X-Iogrid-Dispatch-Token": "secret-dispatch-token"})
+			if got := decodeBody[map[string]string](t, resp); resp.StatusCode != http.StatusNotFound || got["error"] != "not_found" {
+				t.Errorf(call+": %d %v", no, resp.StatusCode, got)
+			}
+		}
+	}
+}
+
+// Asking for the state and opening the log are the signs of a customer; the lease ends
+// with a call of its own.
+func TestLease_Routes(t *testing.T) {
+	ts, hooks := newTestServer(t)
+	order := strings.Replace(validBody(), "{", `{"lease_secs": 300,`, 1)
+	for _, path := range []string{"", "/logs"} {
+		id, _ := decodeBody[map[string]any](t, doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", order, nil))["build_id"].(string)
+		seen := func() *time.Time {
+			b, err := hooks.svc.Get(context.Background(), "ws-pro", id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b.SeenAt
+		}
+		if seen() != nil {
+			t.Fatal("there was no sign yet")
+		}
+		if resp := doReq(t, ts, http.MethodGet, "/v1/builds/"+id+path, "api-key-pro", "", nil); resp.StatusCode != http.StatusOK || seen() == nil {
+			t.Errorf("GET %q: %d, seen %v", path, resp.StatusCode, seen())
+		}
+		if v := decodeBody[builds.Build](t, doReq(t, ts, http.MethodGet, "/v1/builds/"+id, "api-key-pro", "", nil)); v.LeaseSecs != 300 {
+			t.Errorf("lease_secs = %d", v.LeaseSecs)
+		}
+		resp := doReq(t, ts, http.MethodDelete, "/v1/builds/"+id+"/lease", "api-key-pro", "", nil)
+		if v := decodeBody[builds.Build](t, resp); resp.StatusCode != http.StatusOK || v.LeaseSecs != 0 || v.Status.Terminal() {
+			t.Errorf("%d, %+v", resp.StatusCode, v)
+		}
+	}
+}
+
+// Behind a proxy a log stays open for long after its reader is gone.
+func TestLease_OpenLogIsNoSign(t *testing.T) {
+	ts, hooks := newTestServer(t)
+	order := strings.Replace(validBody(), "{", `{"lease_secs": 10,`, 1) // a sign is stored after a second
+	id, _ := decodeBody[map[string]any](t, doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", order, nil))["build_id"].(string)
+	if resp := doReq(t, ts, http.MethodGet, "/v1/builds/"+id+"/logs", "api-key-pro", "", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("log: %d", resp.StatusCode)
+	}
+	opened, err := hooks.svc.Get(context.Background(), "ws-pro", id)
+	if err != nil || opened.SeenAt == nil {
+		t.Fatalf("%+v, %v", opened, err)
+	}
+	time.Sleep(3500 * time.Millisecond) // three rounds of the log
+	if b, err := hooks.svc.Get(context.Background(), "ws-pro", id); err != nil || !b.SeenAt.Equal(*opened.SeenAt) {
+		t.Errorf("seen %s and %s, %v", opened.SeenAt, b.SeenAt, err)
 	}
 }
 
