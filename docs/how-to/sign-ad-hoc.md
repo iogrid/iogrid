@@ -12,9 +12,9 @@ nothing itself.
 | `adhoc profiles` | at Apple: the identifier of the app and of each extension, and one ad hoc profile for each |
 | `adhoc package` | from the results of a build: the unsigned app in one file, its SHA-256, the commit, the entitlements |
 
-**State on 25 December 2026: only looks have run against Apple, and nothing was made there.** The rest is
-tested against a stand-in for Apple. [Look at this in the first dry run](#look-at-this-in-the-first-dry-run)
-lists what the first runs will show.
+**State on 25 December 2026: run against Apple once with `--make`.** It made three identifiers
+with two capabilities, and three profiles. [Look at this in the first dry
+run](#look-at-this-in-the-first-dry-run) says what to read before the first run of another team.
 
 Build it into a folder of its own, **outside of every repository**. The plan and the profiles
 name people's iPhones, and this repository is public:
@@ -27,7 +27,7 @@ cd ~/adhoc && ./adhoc help
 
 The program refuses a plan and a folder for results inside of a Git work tree, of any repository.
 `.gitignore` names these files too, and `iogrid build` does not send them (tools after
-`v0.1.3-cli`).
+`v0.1.4-cli`).
 
 ## What it cannot do
 
@@ -183,7 +183,8 @@ be deleted**: a profile that is of no use does no harm.
 
 In the folder of `--out`, readable for you alone: `<identifier>.mobileprovision` for each
 entry, and `apple-says.txt` if there is more to read, such as Apple's own words, or what a run
-that stopped halfway has made (also after Ctrl-C or a closed terminal). The folder has to be new
+that stopped halfway has made (also after Ctrl-C or a closed terminal). After a look it says how many
+certificates your team has, of which kind each is and when it ends. The folder has to be new
 or empty, so that no profile of an earlier run is taken for a new one. **Both kinds of file
 can hold the numbers or the names of iPhones. Never publish them**, also not as an artifact of a
 workflow in a public repository.
@@ -243,9 +244,13 @@ identifier of your team which is there already and has capabilities. Never start
 
 | It says | |
 |---|---|
-| `does not show all of its capabilities`, `comes without its` ... or `shows only` ... `of its` ... `entries` | **no `make`.** The program has to be changed first |
+| `have no name that this program can read`, `Apple shows it` ... `times`, `comes without its` ... , `shows only` ... `of its` ... `entries`, or `Apple answers 400` | **no `make`.** The program has to be changed first. `apple-says.txt` has what Apple has shown |
 | nothing, exit code 0 | the program reads it as it is. Go on |
 | `is there with other capabilities than in the plan` | it can read them. Correct the plan for the look by what stands behind "Missing" and "More", and look again until it ends with 0: only then it reads the profiles, too. If "More" names one that nobody has chosen, see `byApple` in the table [below](#look-at-this-in-the-first-dry-run) before any `make` |
+
+`output.txt` then says `a profile that is there can be read: yes` with the number of its certificates and
+devices: the program has read one profile of your team in the same way as it will read the new ones.
+Does it say 0 certificates, look at that profile on Apple's website before any `make`.
 
 Then put the real plan into `ADHOC_PLAN` again.
 
@@ -405,17 +410,22 @@ the program stops before it orders anything.
 ## Look at this in the first dry run
 
 Read in Apple's documentation: the addresses, the fields and their values, the token, the
-paging, the status codes and the form of an error. It does not say the following; only Apple's
-real answers do. The program is built so that a wrong guess makes it stop, not make something
-wrong. "Dry run" is the call without `--make`; what only an order can show is in the second table.
+paging, the status codes and the form of an error. Read in real answers that others have published
+(`cmd/adhoc/recorded_test.go` names them), and not in the documentation: beside an entry of a list
+Apple writes `"total": 0` for what belongs to it, however many there are, so the program reads the
+capabilities of an identifier and the certificates and devices of a profile as lists of their own.
+Neither says the following; only Apple's answers to you do. The program is built so that a wrong
+guess makes it stop, not make something wrong. "Dry run" is the call without `--make`; what only an
+order can show is in the second table.
 
 | In the dry run | What it means |
 |---|---|
 | It ends with 0 and says "yes" for the certificate and the iPhones | the addresses, the fields, the paging and the key are as we read them |
-| `Apple answers 400` | Apple does not take a question as we ask it, most likely `limit[bundleIdCapabilities]`. Nothing can be made. The program has to be changed |
+| `Apple answers 400` | Apple does not take a question as we ask it. Nothing can be made. The program has to be changed |
 | `Apple takes a token that can only read: no` | Apple reads the scope of a token in another way than we. The program goes on with a token without one, and still sends no order without `--make`. No reason to stop |
 | `Apple shows only ... of its ... entries` | a list is shorter than Apple's own number for it, also after a minute. Nothing can be made: a list that is cut could hide that two iPhones have one name. If it stays so, the number means something else than we think, and the program has to be changed |
-| `Apple does not say how many entries` ... in `apple-says.txt` | then the program cannot see whether a list is cut. Compare the names of the iPhones with Apple's website (Devices) before `--make` |
+| `Apple does not say how many entries` ... , or `Apple says that` ... `has 0 entries, and shows` ... in `apple-says.txt` | then the program cannot see whether a list is cut. Compare the names of the iPhones with Apple's website (Devices) before `--make` |
+| `a profile that is there can be read: none is active` | your team has no valid profile yet. Whether the program can read one shows only after it has made the first |
 | `your own team has ... already` | an identifier in other capital letters is there. Whether Apple takes both is not known. Use the one that is there |
 | an identifier is there `with other capabilities`, and "More" names some that nobody has chosen | Apple switches on more by itself than In-App Purchase and Game Center, the two that the program knows. Then every new identifier would stop with "which nobody has ordered". Add it to `byApple` in `plan.go` |
 | `a profile that fits is there: yes` for an app with capabilities | the program can read the rights in a real profile |

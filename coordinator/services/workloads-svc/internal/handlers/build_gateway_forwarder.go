@@ -18,6 +18,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // BuildGatewayForwarder pushes iOS-build status updates back to the
@@ -66,14 +67,17 @@ type HTTPBuildGatewayForwarder struct {
 	// routes (X-Iogrid-Dispatch-Token). May be empty in dev.
 	DispatchToken string
 	client        *http.Client
+	files         http.RoundTripper
 }
 
 // NewHTTPBuildGatewayForwarder wires a forwarder.
 func NewHTTPBuildGatewayForwarder(baseURL, dispatchToken string) *HTTPBuildGatewayForwarder {
+	to := map[string]string{workload.BuildGateway: baseURL}
 	return &HTTPBuildGatewayForwarder{
 		BaseURL:       strings.TrimRight(baseURL, "/"),
 		DispatchToken: dispatchToken,
-		client:        &http.Client{Timeout: 5 * time.Second},
+		client:        &http.Client{Timeout: 5 * time.Second, Transport: workload.Transport(nil, to)},
+		files:         workload.Transport(fileTransport, to),
 	}
 }
 
@@ -145,7 +149,7 @@ func (f *HTTPBuildGatewayForwarder) ServeFile(w http.ResponseWriter, r *http.Req
 		return
 	}
 	proxy := &httputil.ReverseProxy{
-		Transport: fileTransport,
+		Transport: f.files,
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL, p.Out.Host = target, target.Host
 			// Only what a file needs. The credential of the Mac stays here.

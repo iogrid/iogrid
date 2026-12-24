@@ -49,6 +49,7 @@ func TestGateIsTheListAndNothingElse(t *testing.T) {
 	// Written out a second time, so that a change of the list has to be made twice.
 	want := map[string]bool{
 		"GET /v1/certificates": false, "GET /v1/devices": false, "GET /v1/bundleIds": false, "GET /v1/profiles": false,
+		"GET /v1/bundleIds/{id}/bundleIdCapabilities": false, "GET /v1/profiles/{id}/certificates": false, "GET /v1/profiles/{id}/devices": false,
 		"POST /v1/bundleIds": true, "POST /v1/bundleIdCapabilities": true, "POST /v1/profiles": true,
 	}
 	if !maps.Equal(allowed, want) {
@@ -62,7 +63,13 @@ func TestGateIsTheListAndNothingElse(t *testing.T) {
 		"/v1/users", "/v1/apps", "/v1/builds", "/v1/betaTesters/T1", "/v2/certificates", "/v1/passTypeIds", "/v1/merchantIds",
 		"", "/", "/v1", "/v1/", "/v1/certificates/", "//v1/certificates", "/v1//certificates", "/v1/profiles/../certificates",
 		"/v1/bundleIds/../certificates/CERTLIVE03", "/v1/Certificates", "/V1/certificates", "/v1/certificates?x", "/v1/certificates%2FCERTLIVE03",
+		"/v1/profiles/P1/devices", "/v1/profiles/P1/bundleId", "/v1/profiles/P1/relationships/devices", "/v1/profiles/{id}/devices", "/v1/profiles//devices",
+		"/v1/profiles/../devices", "/v1/profiles/P1/devices/", "/v1/profiles/P1/devices\n", "/v1/profiles/P 1/devices", "/v1/profiles/P1/x/devices", "/v1/profiles/P1?a=/devices",
+		"/v1/devices/P1/certificates", "/v1/certificates/P1/devices", "/v1/bundleIds/P1/devices", "/v2/profiles/P1/devices", "/x/v1/profiles/P1/devices",
+		"/v1/profiles/" + strings.Repeat("P", 65) + "/devices",
 	}
+	ofOne := map[string]string{"/v1/bundleIds/B1/bundleIdCapabilities": "/v1/bundleIds/{id}/bundleIdCapabilities",
+		"/v1/profiles/P1/certificates": "/v1/profiles/{id}/certificates", "/v1/profiles/P1/devices": "/v1/profiles/{id}/devices"}
 	for _, mayMake := range []bool{false, true} {
 		passed := &carried{}
 		c := testClient(t, passed, mayMake)
@@ -70,6 +77,11 @@ func TestGateIsTheListAndNothingElse(t *testing.T) {
 		for _, method := range methods {
 			for _, path := range paths {
 				makes, known := want[method+" "+path]
+				if with, one := ofOne[path]; one {
+					makes, known = want[method+" "+with]
+				} else if strings.Contains(path, "{") {
+					known = false
+				}
 				before := len(passed.requests)
 				_, err := c.http.Do(&http.Request{Method: method, Host: appleHost, URL: &url.URL{Scheme: "https", Host: appleHost, Path: path}, Header: http.Header{}})
 				went := len(passed.requests) > before
@@ -85,7 +97,7 @@ func TestGateIsTheListAndNothingElse(t *testing.T) {
 				tried++
 			}
 		}
-		if want := map[bool]int{false: 4, true: 7}[mayMake]; len(passed.requests) != want {
+		if want := map[bool]int{false: 7, true: 10}[mayMake]; len(passed.requests) != want {
 			t.Errorf("make %v: %d of %d requests left the program, not %d", mayMake, len(passed.requests), tried, want)
 		}
 	}
@@ -254,7 +266,7 @@ func TestLongRunRenewsItsToken(t *testing.T) {
 	defer server.Close()
 	c := newClient(&program{apple: standIn{server}, now: func() time.Time { return clock }}, key, false, func(string) {})
 	for range 5 {
-		if _, _, err := c.list(t.Context(), "/v1/devices", url.Values{}); err != nil {
+		if _, err := c.list(t.Context(), "/v1/devices", url.Values{}); err != nil {
 			t.Fatal(err)
 		}
 		clock = clock.Add(5 * time.Minute)
@@ -284,7 +296,7 @@ func TestListsThatAreCut(t *testing.T) {
 		return func(next http.RoundTripper) http.RoundTripper {
 			return tripper(func(r *http.Request) (*http.Response, error) {
 				answer, err := next.RoundTrip(r)
-				if err != nil || r.Method != http.MethodGet || r.URL.Path != path || times == 0 {
+				if err != nil || r.Method != http.MethodGet || route(r.URL.Path) != path || times == 0 {
 					return answer, err
 				}
 				var page map[string]any
@@ -306,6 +318,9 @@ func TestListsThatAreCut(t *testing.T) {
 		"/v1/devices":      "/v1/devices: Apple shows only 5 of its 6 entries",
 		"/v1/bundleIds":    "/v1/bundleIds: Apple shows only 0 of its 1 entries",
 		"/v1/profiles":     "/v1/profiles: Apple shows only 0 of its 1 entries",
+		"/v1/bundleIds/{id}/bundleIdCapabilities": "org.example.app.tunnel, its capabilities: /v1/bundleIds/{id}/bundleIdCapabilities: Apple shows only 1 of its 2 entries",
+		"/v1/profiles/{id}/certificates":          "the certificates of a profile: /v1/profiles/{id}/certificates: Apple shows only 0 of its 1 entries",
+		"/v1/profiles/{id}/devices":               "the devices of a profile: /v1/profiles/{id}/devices: Apple shows only 0 of its 1 entries",
 	} {
 		there := func() (*apple, *plan) {
 			a, p := newApple(t), aPlan()
@@ -316,8 +331,12 @@ func TestListsThatAreCut(t *testing.T) {
 		if path == "/v1/devices" {
 			p.Devices = []string{"iPhone"} // two have that name, and the second one is not shown
 		}
-		r := runWith(t, a, t.Context(), cut(path, -1), p, t.TempDir(), "--make")
+		dir := t.TempDir()
+		r := runWith(t, a, t.Context(), cut(path, -1), p, dir, "--make")
 		r.has(t, want, "nothing was made at Apple")
+		if says := files(t, dir)["apple-says.txt"]; !strings.Contains(says, path+", which has ") || strings.Contains(says, "DEVPHONE") {
+			t.Errorf("%s: it keeps what it was shown, and of a device nothing: %q", path, says)
+		}
 		if r.code != exitStopped || len(r.waits) != tries-1 {
 			t.Errorf("%s: exit code %d after %d waits", path, r.code, len(r.waits))
 		}
@@ -331,13 +350,19 @@ func TestListsThatAreCut(t *testing.T) {
 	a, dir := newApple(t), t.TempDir()
 	r := runWith(t, a, t.Context(), cut("/v1/devices", -1), noPlan, dir)
 	r.has(t, "Apple shows only 5 of its 6 entries")
-	if r.code != exitStopped || len(files(t, dir)) != 0 {
-		t.Errorf("exit code %d, the folder holds %v", r.code, files(t, dir))
+	if kept := files(t, dir); r.code != exitStopped || len(kept) != 1 || strings.Contains(kept["apple-says.txt"], "iPhone") {
+		t.Errorf("exit code %d, the folder holds %v", r.code, kept)
 	}
 	// Without a number there is nothing to compare. It says so, once.
 	a, dir = newApple(t), t.TempDir()
 	a.refuse["GET /v1/devices"] = []string{`200 {"data":[{"type":"devices","id":"D","attributes":{"name":"One","deviceClass":"IPHONE","status":"ENABLED"}}],"links":{}}`}
 	if r := a.run(t, noPlan, dir); r.code != 0 || strings.Count(files(t, dir)["apple-says.txt"], "Apple does not say how many entries /v1/devices has.") != 1 {
+		t.Errorf("exit code %d, the folder holds %v", r.code, files(t, dir))
+	}
+	// A number that cannot be true is none. Beside an entry Apple writes 0 for everything.
+	a, dir = newApple(t), t.TempDir()
+	a.refuse["GET /v1/devices"] = []string{`200 {"data":[{"type":"devices","id":"D","attributes":{"name":"One","deviceClass":"IPHONE","status":"ENABLED"}}],"links":{},"meta":{"paging":{"total":0,"limit":200}}}`}
+	if r := a.run(t, noPlan, dir); r.code != 0 || strings.Count(files(t, dir)["apple-says.txt"], "Apple says that /v1/devices has 0 entries, and shows 1.") != 1 {
 		t.Errorf("exit code %d, the folder holds %v", r.code, files(t, dir))
 	}
 }

@@ -32,7 +32,7 @@ module.exports = {
           isolatedModules: true,
           strict: false,
           skipLibCheck: true,
-          jsx: 'react',
+          jsx: 'react-jsx',
           types: [],
         },
       },
@@ -42,6 +42,8 @@ module.exports = {
   // mocks in src/lib/mocks/. These also serve as the runtime contract
   // tests assert against (e.g. capturing the openURL() argument).
   moduleNameMapper: {
+    '^iogrid-tunnel-control$': '<rootDir>/modules/TunnelControl/src/index.ts',
+    '^expo-modules-core$': '<rootDir>/src/lib/mocks/expo-modules-core.ts',
     '^expo-linking$': '<rootDir>/src/lib/mocks/expo-linking.ts',
     '^expo-crypto$': '<rootDir>/src/lib/mocks/expo-crypto.ts',
     '^expo-router$': '<rootDir>/src/lib/mocks/expo-router.ts',
@@ -54,8 +56,7 @@ module.exports = {
     '^react-native$': '<rootDir>/src/lib/mocks/react-native.ts',
     '^react-native-reanimated$': '<rootDir>/src/lib/mocks/empty-module.ts',
     '^react-native-worklets$': '<rootDir>/src/lib/mocks/empty-module.ts',
-    '^react-native-safe-area-context$':
-      '<rootDir>/src/lib/mocks/empty-module.ts',
+    '^react-native-safe-area-context$': '<rootDir>/src/lib/mocks/react-native.ts',
     '^react-native-gesture-handler$': '<rootDir>/src/lib/mocks/empty-module.ts',
     '^react-native-screens$': '<rootDir>/src/lib/mocks/empty-module.ts',
     '^expo-image$': '<rootDir>/src/lib/mocks/empty-module.ts',

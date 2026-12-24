@@ -231,7 +231,7 @@ export default function SettingsScreen() {
                 styles.rowLast,
               ]}
             >
-              <ThemedText style={[styles.rowLabel, { color: theme.error }]}>
+              <ThemedText style={[styles.rowLabel, { color: theme.errorText }]}>
                 Sign out
               </ThemedText>
             </Pressable>

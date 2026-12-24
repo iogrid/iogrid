@@ -46,6 +46,10 @@ spec:
               value: "info"
             - name: DEPLOY_ENV
               value: {{ $.Release.Namespace | quote }}
+            {{- if has "kubernetes-api" $svc.allowTo }}
+            - name: IOGRID_WORKLOAD_ACCOUNTS
+              value: {{ include "iogrid.workloadAccounts" $ | quote }}
+            {{- end }}
             {{- with $cfg.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -57,12 +61,29 @@ spec:
             {{- toYaml $cfg.resources | nindent 12 }}
           securityContext:
             {{- toYaml $cfg.containerSecurityContext | nindent 12 }}
-          {{- with $cfg.volumeMounts }}
+          {{- if or $cfg.volumeMounts $svc.showsItselfTo }}
           volumeMounts:
+            {{- with $cfg.volumeMounts }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- if $svc.showsItselfTo }}
+            - name: workload
+              mountPath: /var/run/secrets/iogrid-workload
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- with $cfg.volumes }}
+      {{- if or $cfg.volumes $svc.showsItselfTo }}
       volumes:
+        {{- with $cfg.volumes }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with $svc.showsItselfTo }}
+        - name: workload
+          projected:
+            sources:
+              {{- range . }}
+              - serviceAccountToken: {audience: iogrid/{{ . }}, path: {{ . }}, expirationSeconds: 600}
+              {{- end }}
+        {{- end }}
       {{- end }}
 {{- end }}

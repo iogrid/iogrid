@@ -4,7 +4,7 @@
  * #684 pass 5: the connecting arcs run infinite Animated.loops, which
  * (a) ignore a system-wide accessibility preference and (b) are the
  * documented reason Maestro burns 4–5s per interaction waiting for the
- * hierarchy to "settle" (see the 12s-hold comment in app/index.tsx).
+ * hierarchy to "settle".
  * Consumers render a static state when this returns true.
  */
 

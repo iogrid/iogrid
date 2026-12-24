@@ -44,6 +44,23 @@ follow .Values.defaults but with per-service overrides applied. Use as:
 {{- end -}}
 
 {{/*
+IOGRID_WORKLOAD_ACCOUNTS: the service account of each caller that shows who it is and
+whose account is not called like the service. Those outside this chart are in
+workloadAccounts.
+*/}}
+{{- define "iogrid.workloadAccounts" -}}
+{{- $accounts := deepCopy .Values.workloadAccounts -}}
+{{- range $name, $svc := .Values.services -}}
+{{- if $svc.showsItselfTo -}}
+{{- $_ := set $accounts $name (include "iogrid.fullname" (dict "Release" $.Release "svcName" $name)) -}}
+{{- end -}}
+{{- end -}}
+{{- $list := list -}}
+{{- range $name, $account := $accounts -}}{{- $list = append $list (printf "%s=%s" $name $account) -}}{{- end -}}
+{{- join " " $list -}}
+{{- end -}}
+
+{{/*
 One entry of allowFrom or allowTo, "<who>" or "<who>:<port>", as {who, port, peers}.
 <who> is `ingress`, a key of networkPolicy.peers, or the name of a service. One that
 is not in this chart is known by its name only. Use as:
