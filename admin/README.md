@@ -47,7 +47,7 @@ The admin app uses port `3001` in dev (web/ uses `3000`) so both can run side-by
 
 | Var | Purpose |
 |---|---|
-| `IOGRID_ADMIN_EMAILS` | Comma-separated allowlist of admin email addresses. Required: without it nobody gets in. Checked by the middleware and again by every route that sends a request on. |
+| `IOGRID_ADMIN_EMAILS` | Comma-separated allowlist of admin email addresses. Required: without it nobody gets in. An address whose domain has letters outside ASCII stands there in both forms, `kate@bücher.example` and `kate@xn--bcher-kva.example`, because browsers send one or the other. Checked by the middleware and again by every route that sends a request on. |
 | `IOGRID_ADMIN_HOST` | The host this app is served from. Used for cookie-domain pinning. Default `admin.iogrid.org`. |
 | `IOGRID_GATEWAY_BFF_URL` | Internal URL for gateway-bff. Default `http://gateway-bff.iogrid.svc.cluster.local:8080`. |
 | `IOGRID_SERVICE_TOKEN` | Shared bearer token for the BFF identity-shim. |

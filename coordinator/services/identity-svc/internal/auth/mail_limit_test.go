@@ -102,6 +102,7 @@ const home = "203.0.113.7"
 // other spellings of its mailbox share one of their own, so they use up nothing of
 // it. There is no database here: nothing of this looks who has an account.
 func TestCountMail(t *testing.T) {
+	const gmail, googlemail = "@gmail.com", "@googlemail.com"
 	synctest.Test(t, func(t *testing.T) {
 		s := New(Options{Limiter: ratelimit.NewMemory(), Logger: slog.New(slog.DiscardHandler)})
 		check := func(what string, got, want asked) {
@@ -117,8 +118,8 @@ func TestCountMail(t *testing.T) {
 						[]string{"kate+1@example.org", "kate+2@example.org", "KATE+3@example.org", "kate+4@example.org", "kate+5@example.org"}},
 					{[]string{"kate@xn--bcher-kva.example", "kate@bücher.example", "Kate@BÜCHER.example", "kate@XN--BCHER-KVA.example"},
 						[]string{"kate+1@bücher.example", "kate+2@xn--bcher-kva.example", "kate+3@bücher.example", "kate+4@bücher.example"}},
-					{[]string{"katesmith@gmail.com", "KateSmith@gmail.com", "katesmith@gmail.com", "katesmith@gmail.com"},
-						[]string{"kate.smith@gmail.com", "k.atesmith@gmail.com", "katesmith@googlemail.com", "kates.mith+x@gmail.com"}},
+					{[]string{"kate" + gmail, "KATE" + gmail, "Kate" + gmail, "kate" + gmail},
+						[]string{"k.ate" + gmail, "ka.te" + gmail, "kate" + googlemail, "kat.e+x" + gmail}},
 				} {
 					what := string(door) + ": " + box.spellings[0]
 					check(what+", other spellings", count(t, s, door, home, box.others...), asked{3, len(box.others) - 3, 0})
