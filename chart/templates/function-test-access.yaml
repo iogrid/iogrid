@@ -1,0 +1,76 @@
+{{- /*
+What the pod of the function test needs (templates/tests/function-test.yaml): its account, and two policies
+that let it reach what it tests. They belong to the release and are no hooks: whoever runs the test for an
+Organization may have the right to start a pod and nothing else. They open nothing while no such pod runs.
+*/ -}}
+{{- if include "iogrid.bound" . }}
+{{- $me := dict "root" . "name" "function-test" }}
+{{- $tested := list "identity-svc" "providers-svc" "workloads-svc" "vpn-svc" "vpn-gateway" "billing-svc" "antiabuse-svc" "gateway-bff" "web" "admin" "events" }}
+{{- $external := get (include "iogrid.network" . | fromJson) "vpn-svc" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-function-test
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-function-test
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "iogrid.selector" $me | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    {{- include "iogrid.dnsRule" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bp-iogrid
+              app.kubernetes.io/instance: {{ .Release.Name }}
+            matchExpressions:
+              - {key: app.kubernetes.io/component, operator: In, values: {{ toJson $tested }}}
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 3000}
+        - {protocol: TCP, port: 4222}
+    {{- if not .Values.events.install }}
+    {{- range $external.peers }}
+    {{- if eq (int .port) (int $.Values.events.port) }}
+    - to: {{- toYaml .to | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ int .port }}}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-function-test-in
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: bp-iogrid
+      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: {{ toJson $tested }}}
+  # Names are looked up by all of them anyway; here so that this policy is complete on its own.
+  policyTypes: [Ingress, Egress]
+  egress: {{- include "iogrid.dnsRule" . | nindent 4 }}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "iogrid.selector" $me | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 3000}
+        - {protocol: TCP, port: 4222}
+{{- end }}

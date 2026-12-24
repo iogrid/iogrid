@@ -108,7 +108,10 @@ kind: Deployment
 metadata:
   name: {{ $root.Release.Name }}-{{ $name }}
   namespace: {{ $root.Release.Namespace }}
-  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+  labels:
+    {{- include "iogrid.labels" $me | nindent 4 }}
+    # One pod on purpose, in the platform's words: a second one would be a second store.
+    openova.io/singleton-db: "true"
 spec:
   replicas: 1
   revisionHistoryLimit: 3

@@ -22,4 +22,3 @@ events: {install: true}
 secretsBirth: {install: true}
 admins:
   emails: [operator@example.org]
-mail: {logBody: true}

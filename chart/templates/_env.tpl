@@ -1,21 +1,27 @@
 {{- /*
 iogrid.env: the environment of one workload. Secrets are never in it, only the paths of their files; a
-service stops at start when a file is missing or empty, or when a setting comes twice. Every address
+service stops at start when a file is missing or empty, or when a setting comes twice. SETTINGS_FILES names
+all of them, X=<path> Y=<path>: the platform's policy secret-not-in-env refuses a variable that is named like
+a secret and has a value, and a path is a value. Every address
 another release would have by default is set here, also when a feature is off. Arguments: root, name.
 */ -}}
 {{- define "iogrid.env" -}}
 {{- $w := get (include "iogrid.workloads" .root | fromYaml) .name }}
 {{- $v := .root.Values }}
 - {name: LOG_LEVEL, value: {{ $v.logLevel | quote }}}
-{{- if has .name (list "gateway-bff" "identity-svc" "providers-svc") }}
-# These three count, record or place a caller by address. For a later version of them: today none reads it.
-- {name: CALLER_ADDRESS_KNOWN, value: {{ $v.callerAddressKnown | quote }}}
-{{- end }}
 {{- if and $w.database (hasKey $v.bindings $w.database) }}
 - {name: DATABASE_BINDING_DIR, value: /bindings/{{ $w.database }}}
 {{- end }}
+{{- $files := list }}
 {{- range include "iogrid.files" . | fromJsonArray }}
+{{- if hasSuffix "_FILE" .env }}{{ $files = append $files (printf "%s=/var/run/secrets/iogrid/%s" (trimSuffix "_FILE" .env) .file) }}
+{{- else }}
 - {name: {{ .env }}, value: /var/run/secrets/iogrid/{{ .file }}}
+{{- end }}
+{{- end }}
+{{- if include "iogrid.signsIn" . }}{{ $files = append $files "IOGRID_OIDC_CLIENT_SECRET=/var/run/secrets/iogrid-sign-in/client-secret" }}{{ end }}
+{{- with $files }}
+- {name: SETTINGS_FILES, value: {{ join " " . | quote }}}
 {{- end }}
 {{- if has "cache" ($w.uses | default list) }}
 - {name: REDIS_URL, value: {{ include "iogrid.cacheAddress" .root | quote }}}
@@ -60,13 +66,14 @@ https://{{ include "iogrid.host" . }}
 - {name: SMTP_FROM_NAME, value: ioGrid}
 - {name: SMTP_STARTTLS, value: {{ $m.tls | quote }}}
 - {name: SMTP_USERNAME, value: {{ $m.username | quote }}}
-# For a later version: today neither this service nor web and admin read it.
-- {name: MAIL_LOG_BODY, value: {{ $m.logBody | quote }}}
 - {name: GOOGLE_CLIENT_ID, value: {{ .Values.google.clientId | quote }}}
 - {name: GOOGLE_REDIRECT_URL, value: {{ include "iogrid.url" (dict "root" . "name" "web") }}/api/auth/callback/google}
 {{- end }}
 
 {{- define "iogrid.env.providers-svc" -}}
+{{- with .Values.carrierNatAddresses }}
+- {name: CARRIER_NAT_ADDRESSES, value: {{ join "," . | quote }}}
+{{- end }}
 {{- end }}
 
 {{- define "iogrid.env.workloads-svc" -}}
@@ -76,31 +83,20 @@ https://{{ include "iogrid.host" . }}
 - {name: FORWARDER_LISTEN_ADDR, value: ":9091"}
 - {name: WORKLOADS_SVC_PROVIDER_ENDPOINT, value: "{{ .Release.Name }}-workloads-svc:9091"}
 - {name: BUILD_GATEWAY_INTERNAL_URL, value: {{ include "iogrid.address" (dict "root" . "name" "build-gateway") }}}
+{{ include "iogrid.filesEnv" . }}
+{{- end }}
+
+{{- /* iogrid.filesEnv: the files of builds pass through this service. Below resources.<name>.limits.memory. */ -}}
+{{- define "iogrid.filesEnv" -}}
+- {name: GOMEMLIMIT, value: 400MiB}
 {{- end }}
 
 {{- define "iogrid.env.antiabuse-svc" -}}
 - {name: BLOCK_DOMAINS, value: {{ join "," .Values.blockedDomains | quote }}}
 {{- end }}
 
-{{- /*
-billing-svc and settlement-worker compare the chain they are given with the one on record and refuse to
-pay when it differs, so both get the same settings.
-*/ -}}
 {{- define "iogrid.env.billing-svc" -}}
-{{- $s := .Values.settlement }}
 - {name: WEB_BASE_URL, value: {{ include "iogrid.url" (dict "root" . "name" "web") | quote }}}
-# Empty: no chain, so no balances of tokens and no payouts.
-- {name: SOLANA_RPC_URL, value: {{ ternary $s.rpcAddress "" $s.enabled | quote }}}
-- {name: GRID_TOKEN_MINT_ADDRESS, value: {{ ternary $s.mint "" $s.enabled | quote }}}
-- {name: GRID_TOKEN_PROGRAM, value: token-2022}
-# Written here and not a value on purpose: this loop pays yesterday again at every start.
-- {name: DAILY_PAYOUT_ENABLED, value: "false"}
-{{- end }}
-
-{{- define "iogrid.env.settlement-worker" -}}
-{{ include "iogrid.env.billing-svc" . }}
-- {name: SETTLEMENT_TICK, value: 5m}
-- {name: SETTLEMENT_BATCH_LIMIT, value: "500"}
 {{- end }}
 
 {{- define "iogrid.env.gateway-bff" -}}
@@ -139,12 +135,10 @@ pay when it differs, so both get the same settings.
 - {name: EMAIL_SERVER_PORT, value: {{ int $m.port | quote }}}
 - {name: EMAIL_SERVER_USER, value: {{ $m.username | quote }}}
 - {name: EMAIL_FROM, value: {{ include "iogrid.mailSender" . | quote }}}
-- {name: MAIL_LOG_BODY, value: {{ $m.logBody | quote }}}
 - {name: GOOGLE_CLIENT_ID, value: {{ .Values.google.clientId | quote }}}
 {{- if .Values.signIn.enabled }}
 - {name: IOGRID_OIDC_ISSUER, value: {{ .Values.signIn.issuer | quote }}}
 - {name: IOGRID_OIDC_CLIENT_ID, value: {{ .Release.Name | quote }}}
-- {name: IOGRID_OIDC_CLIENT_SECRET_FILE, value: /var/run/secrets/iogrid-sign-in/client-secret}
 - {name: IOGRID_OIDC_NAME, value: {{ .Values.signIn.name | quote }}}
 {{- end }}
 {{- end }}
@@ -156,6 +150,7 @@ pay when it differs, so both get the same settings.
 - {name: PROXY_ENDPOINT, value: {{ .Values.proxy.address | quote }}}
 - {name: IOGRID_GATEWAY_BFF_URL, value: {{ include "iogrid.address" (dict "root" . "name" "gateway-bff") }}}
 - {name: IOGRID_IDENTITY_SVC_URL, value: {{ include "iogrid.address" (dict "root" . "name" "identity-svc") }}}
+- {name: IOGRID_PRIVATE_BETA, value: {{ .Values.privateBeta | quote }}}
 {{- end }}
 
 {{- define "iogrid.env.admin" -}}
@@ -173,7 +168,14 @@ pay when it differs, so both get the same settings.
 {{- range $env, $name := dict "IDENTITY_SVC_URL" "identity-svc" "PROVIDERS_SVC_URL" "providers-svc" "WORKLOADS_SVC_URL" "workloads-svc" "BILLING_SVC_URL" "billing-svc" }}
 - {name: {{ $env }}, value: {{ include "iogrid.address" (dict "root" $ "name" $name) }}}
 {{- end }}
+{{ include "iogrid.filesEnv" . }}
 - {name: BUILD_GATEWAY_S3_ENDPOINT, value: {{ $b.storageAddress | quote }}}
+- {name: BUILD_GATEWAY_S3_BUCKET, value: {{ $b.storageBucket | quote }}}
+{{- with $b.storageRegion }}
+- {name: BUILD_GATEWAY_S3_REGION, value: {{ . | quote }}}
+{{- end }}
+- {name: BUILD_GATEWAY_S3_PATH_STYLE, value: {{ $b.storagePathStyle | quote }}}
+- {name: BUILD_GATEWAY_MAX_STORED_MB, value: {{ int $b.storageMegabytes | quote }}}
 - {name: BUILD_GATEWAY_STATIC_WORKSPACE, value: {{ $b.workspace | quote }}}
 - {name: BUILD_GATEWAY_STATIC_USER, value: {{ $b.user | quote }}}
 {{- end }}

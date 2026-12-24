@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Render check of the function test of bp-iogrid (templates/tests/function-test.yaml). The contract is
+# Render check of the function test of bp-iogrid (templates/tests/function-test.yaml, templates/function-test-access.yaml). The contract is
 # docs/RUNBOOKS.md section 4.5; scripts/check-function-test.py checks it. Here also: the pod runs the
 # script of files/function-test.js with the files and addresses it reads, and reaches what it tests.
 # Needs helm, yq, jq and python3 with PyYAML (the checker).
@@ -29,6 +29,12 @@ mark="$(yq -N 'select(.kind == "HTTPRoute") | .spec.rules[].filters[].requestHea
 [ "$mark" = "x-iogrid-from-outside=1" ] || fail "the public routes write another mark: $mark"
 grep -qF "headers[\"${mark%=*}\"] = \"${mark#*=}\"" "$TMP/script.js" || fail "the script does not send the mark of the public routes"
 [ "$(grep -c 'outside: true' "$TMP/script.js")" = 5 ] || fail "the script does not call all five services that take the token as from outside"
+# Whoever runs the test for an Organization may start a pod and nothing else, so everything the pod needs belongs to the release.
+[ "$(yq -N 'select(.metadata.annotations."helm.sh/hook" != null) | .kind + " " + .metadata.name + " " + .metadata.annotations."helm.sh/hook"' "$TMP/on.yaml" | grep -v secrets-birth | tr '\n' ',')" = "Pod grid-function-test test," ] \
+  || fail "something else than the pod is a hook of the test"
+for needed in "ServiceAccount grid-function-test" "NetworkPolicy grid-function-test" "NetworkPolicy grid-function-test-in" "SecretProviderClass $class"; do
+  [ "$(NEEDED="$needed" yq -N 'select((.kind + " " + .metadata.name) == strenv(NEEDED)) | .metadata.annotations."helm.sh/hook" // "of the release"' "$TMP/on.yaml")" = "of the release" ] || fail "$needed is no object of the release"
+done
 [ "$(yq '.metadata.labels."app.kubernetes.io/component"' "$TMP/pod.yaml")" = "function-test" ] || fail "a Service would select the test Pod"
 # Every service the script waits for exists, and both policies name it.
 grep -o 'const names = .*' "$TMP/script.js" | grep -oE '"[a-z-]+"' | tr -d '"' > "$TMP/names"

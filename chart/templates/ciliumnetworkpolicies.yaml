@@ -39,9 +39,13 @@ spec:
   {{- end }}
   {{- if $signsIn }}
   # The issuer, by its name and nothing else of the internet. Cilium learns the addresses of the name from the
-  # answers of the DNS server, so it has to see them.
+  # answers of the DNS server, so it has to see them. When the issuer sits behind the gateway of this same
+  # cluster, Cilium sees the gateway and not an address: that is the entity ingress.
   egress:
     - toFQDNs: [{matchName: {{ (urlParse $root.Values.signIn.issuer).host | quote }}}]
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+    - toEntities: [ingress]
       toPorts:
         - ports: [{port: "443", protocol: TCP}]
     - toEndpoints:

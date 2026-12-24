@@ -23,9 +23,10 @@ INNER='["x-iogrid-user-id", "x-iogrid-user-roles", "x-iogrid-user-email", "x-iog
 cat > "$TMP/open" <<END
 $WEB web / /sign-in /api/v1/me
 $ADMIN admin / /account
-$API providers-svc /api/v1/providers/pair /api/v1/providers/$U/capabilities /iogrid.providers.v1.SchedulingService/StreamHeartbeats
+$API providers-svc /api/v1/providers/pair /api/v1/providers/address /api/v1/providers/$U/capabilities /iogrid.providers.v1.SchedulingService/StreamHeartbeats
 $API workloads-svc /iogrid.workloads.v1.WorkloadDispatchService/Dispatch /v1/providers/$U/assigned-workloads
 $API workloads-svc /v1/providers/$U/assigned-workloads/$U/status /v1/providers/$U/assigned-workloads/$U/logs
+$API workloads-svc /v1/providers/$U/assigned-workloads/$U/source /v1/providers/$U/assigned-workloads/$U/artifacts/App.ipa
 $API vpn-svc /v1/vpn/regions /v1/vpn/regions/us-east-1/providers /v1/vpn/sessions /v1/vpn/sessions/mobile /v1/vpn/sessions/$U
 $API vpn-svc /v1/vpn/sessions/$U/confirm /v1/vpn/sessions/$U/refresh /v1/vpn/sessions/$U/terminate /v1/vpn/sessions/$U/failover
 $API vpn-svc /v1/vpn/sessions/$U/heartbeat /v1/vpn/sessions/$U/bind-provider /v1/vpn/sessions/$U/bind-customer-wg-key
@@ -34,7 +35,7 @@ $API vpn-svc /v1/vpn/providers/$U/register /v1/vpn/providers/$U/candidates /v1/v
 $API vpn-svc /v1/vpn/providers/$U/assigned-sessions /v1/vpn/providers/$U/bound-sessions
 $API identity-svc /v1/auth/magic-link/request /v1/auth/magic-link/complete /v1/auth/refresh /v1/auth/sign-out
 $API gateway-bff /healthz /api/v1/me /api/v1/provide/pairing-tokens /status/transparency/2026/4 /status/posture /status/uptime
-$BUILD build-gateway /v1/xcode-versions /v1/builds /v1/builds/b1 /v1/builds/b1/logs /v1/builds/b1/artifacts/App.ipa
+$BUILD build-gateway /v1/xcode-versions /v1/builds /v1/builds/b1 /v1/builds/b1/logs /v1/builds/b1/source /v1/builds/b1/artifacts/App.ipa
 END
 # Behind the API host these may end at gateway-bff, which knows no such path, and nowhere else.
 cat > "$TMP/closed" <<END
@@ -52,7 +53,8 @@ $API /iogrid.providers.v1.DashboardService/ListAuditEvents /iogrid.identity.v1.I
 $API /iogrid.antiabuse.v1.AbuseFilterService/CheckDomain /iogrid.billing.v1.BillingService/GetBalance
 $API /internal/v1/providers/$U/public-key /internal/v1/users/$U/wallet /internal/v1/users/sign-in
 $API /v1/users/$U /v1/auth/siws/complete /v1/auth/magic-link /v1/vpn/sessions/$U/settle /v1/vpn/anything-new
-$API /v1/providers/$U/anything-new /api/v1/providers/$U/anything-new
+$API /v1/providers/$U/anything-new /api/v1/providers/$U/anything-new /api/v1/providers/address/x
+$API /v1/providers/$U/assigned-workloads/j1/artifacts /v1/providers/$U/assigned-workloads/j1/anything-new
 $BUILD / /metrics /internal/v1/builds/b1/status /internal/v1/builds/b1/logs /v1/builds/b1/artifacts /v1/anything-new
 END
 
@@ -75,6 +77,8 @@ judge() {
     + [$api as $h | "/metrics" as $p | target($h; $p) as $t | select($t != null) | "\($h)\($p) is public, at \($t.to)"]
     + [("/iogrid.workloads.v1.WorkloadDispatchService/Dispatch", "/iogrid.providers.v1.SchedulingService/StreamHeartbeats") as $p | target($api; $p) as $t
       | select($t.limit != "0s" or $speaks["\($t.to):\($t.port)"] != "kubernetes.io/h2c") | "\($p) needs HTTP/2 to its service and no time limit"]
+    # Streams stay open for days, and the files of a build have up to 500 MB.
+    + [$rules[] | select(.limit != "0s") | "\(.route): \(.value) has a time limit"]
     + [$rules[] | select(.type == "RegularExpression" and (.value | test("^\\^.*\\$$") | not)) | "\(.route): \(.value) needs ^ and $"]
     + [$rules[] | select(.hosts == []) | "\(.route) names no host"]
     + [.[] | select(.kind == "HTTPRoute") | .metadata.name as $n | .spec.rules[] | "\($n) to \(.backendRefs[0].name)" as $rule
@@ -85,7 +89,7 @@ judge() {
     ) | unique[]' "$1"
 }
 render() { helm template grid "$CHART" -n default -f "$CI" --set builds.enabled=true --set builds.databaseCredential=d --set builds.storageAddress=https://o.example.org \
-  --set builds.apiKeyCredential=k --set builds.workspace=$U --set builds.user=$U "$@" > "$TMP/raw.yaml"; yq -o=json -I=0 '.' "$TMP/raw.yaml" | jq -s 'map(select(. != null))'; }
+  --set builds.apiKeyCredential=k --set builds.workspace=$U --set builds.user=$U --set builds.storageBucket=grid-builds --set builds.storageKeyIdCredential=i --set builds.storageKeyCredential=s "$@" > "$TMP/raw.yaml"; yq -o=json -I=0 '.' "$TMP/raw.yaml" | jq -s 'map(select(. != null))'; }
 
 bad=0
 render > "$TMP/all.json"
@@ -110,6 +114,7 @@ sees "the internal sign-in at its service" "/internal/v1/users/sign-in is public
 sees "a path forgotten" "goes to nobody, must go to grid-identity-svc" "$API_ROUTE.spec.rules |= map(select(.backendRefs[0].name != \"grid-identity-svc\"))"
 sees "a regular expression without an end" "needs ^ and" "$API_ROUTE.spec.rules |= map(.matches |= map(if .path.type == \"RegularExpression\" then .path.value |= rtrimstr(\"\$\") else . end))"
 sees "a time limit on the streams" "needs HTTP/2 to its service and no time limit" "$API_ROUTE.spec.rules |= map(.timeouts.request = \"60s\")"
+sees "a time limit on the files of a build" "grid-build: ^/v1/builds" '(.[] | select(.kind == "HTTPRoute" and .metadata.name == "grid-build")).spec.rules[].timeouts.request = "60s"'
 sees "a service that is not told to speak HTTP/2" "needs HTTP/2 to its service and no time limit" 'del(.[] | select(.kind == "Service") | .spec.ports[].appProtocol)'
 sees "a rule without the mark" "grid-api to grid-gateway-bff: no mark that a request comes from outside" "$API_ROUTE.spec.rules |= map(if .backendRefs[0].name == \"grid-gateway-bff\" then del(.filters) else . end)"
 sees "a mark that can be another one" "no mark that a request comes from outside" "$API_ROUTE.spec.rules[].filters[].requestHeaderModifier.set[].value = \"0\""

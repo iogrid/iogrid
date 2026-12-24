@@ -8,7 +8,10 @@ test are all made from this table; a new call between two workloads needs a line
   calls     whom it calls; <name>:<port> is one more port of a workload already named
   uses      cache, events, mail, google, sign-in, internet: what else it reaches, when that is configured
   files     its secret files, by their names in iogrid.secretFiles
-  image     the image, when it has another name
+  copies    2: two pods on two nodes, and a disruption budget. Only for a service that keeps nothing in memory
+            that the other one needs; ../README.md, "Copies", has the reason for each. Default 1
+  rolling   true: an update starts a new pod before it stops an old one. Only for a service of which two
+            versions may run at the same time; the others change their tables at start
   idle      true: no pod, because the product is not told to run it
   kind      job or store: rendered by a template of its own
 */ -}}
@@ -35,8 +38,9 @@ antiabuse-svc:
   # Lists of phishing sites.
   uses: [cache, events, internet]
 billing-svc:
+  copies: 2
   database: billing
-  uses: [events{{ if .Values.settlement.enabled }}, internet{{ end }}]
+  uses: [events]
 gateway-bff:
   public: true
   calls: [identity-svc, providers-svc, workloads-svc, vpn-svc, vpn-gateway, billing-svc, antiabuse-svc]
@@ -50,6 +54,8 @@ vpn-svc:
   files: [service-token]
 vpn-gateway: {}
 web:
+  copies: 2
+  rolling: true
   public: true
   port: 3000
   database: web
@@ -57,6 +63,8 @@ web:
   uses: [mail, google, sign-in]
   files: [service-token, web-session]
 admin:
+  copies: 2
+  rolling: true
   public: true
   port: 3000
   database: admin
@@ -70,23 +78,19 @@ build-gateway:
   calls: [identity-svc, providers-svc, workloads-svc, billing-svc]
   # internet: the addresses customers want to be told at.
   uses: [events, internet]
-  files: [service-token, identity-internal, dispatch-token, build-database, build-api-key]
+  files: [service-token, identity-internal, dispatch-token, build-database, build-api-key, build-storage-id, build-storage-secret, build-secrets-key]
 proxy-gateway:
   idle: {{ not .Values.proxy.enabled }}
   port: 8443
   calls: [workloads-svc, "workloads-svc:9091", billing-svc, antiabuse-svc]
   uses: [cache, events]
   files: [service-token, proxy-certificate, proxy-key]
-settlement-worker:
-  idle: {{ not .Values.settlement.enabled }}
-  image: billing-svc
-  database: billing
-  uses: [internet]
-  files: [wallet]
+{{- if .Values.transparencyReport.enabled }}
 report:
   kind: job
   calls: [gateway-bff]
   files: [service-token]
+{{- end }}
 {{- if .Values.cache.install }}
 cache:
   kind: store
@@ -130,9 +134,14 @@ app-mail-password: {env: EMAIL_SERVER_PASSWORD_FILE, stored: {{ $v.mail.credenti
 google-secret: {env: GOOGLE_CLIENT_SECRET_FILE, stored: {{ $v.google.credential | quote }}}
 build-database: {env: DATABASE_URL_FILE, stored: {{ ternary "" $v.builds.databaseCredential (hasKey ($v.bindings | default dict) "build") | quote }}}
 build-api-key: {env: BUILD_GATEWAY_STATIC_API_KEY_FILE, stored: {{ $v.builds.apiKeyCredential | quote }}}
+build-storage-id: {env: BUILD_GATEWAY_S3_ACCESS_KEY_ID_FILE, stored: {{ $v.builds.storageKeyIdCredential | quote }}}
+build-storage-secret: {env: BUILD_GATEWAY_S3_SECRET_ACCESS_KEY_FILE, stored: {{ $v.builds.storageKeyCredential | quote }}}
+{{- if $v.builds.enabled }}
+# What customers' signing keys are encrypted with. Without it their open builds cannot be read any more.
+build-secrets-key: {env: BUILD_GATEWAY_SECRETS_KEY_FILE, generated: 64, only: build-gateway}
+{{- end }}
 proxy-certificate: {env: TLS_CERT_PATH, stored: {{ $v.proxy.certificateCredential | quote }}}
 proxy-key: {env: TLS_KEY_PATH, stored: {{ $v.proxy.keyCredential | quote }}}
-wallet: {env: SOLANA_HOT_WALLET_KEYPAIR_PATH, stored: {{ $v.settlement.walletCredential | quote }}}
 {{- end }}
 
 {{- /*
@@ -151,7 +160,7 @@ iogrid.files: the secret files of one workload, or of the function test, as a JS
 {{- $area := printf "mounted/data/%s" $root.Release.Namespace }}
 {{- $out := list }}
 {{- range $n := $names }}
-{{- $s := get $all $n }}
+{{- $s := get $all $n | default dict }}
 {{- if $s.generated }}
 {{- $of := ternary (printf "sa/%s-%s" $root.Release.Name $s.only) "shared" (hasKey $s "only") }}
 {{- $out = append $out (dict "file" $n "env" $s.env "path" (printf "%s/%s/%s-%s/e%d" $area $of $root.Release.Name $n (include "iogrid.epoch" (dict "root" $root "name" $n) | int)) "key" "password") }}
@@ -201,7 +210,7 @@ the old passwords. A class with a new name does not exist yet, and the pod waits
 {{- /*
 iogrid.bound: "true" when the databases are bound, else empty: then no template renders an object.
 Once they are, everything else must be there too. What is missing is said at once and in full, because a
-half-configured product would start, take customers' traffic and lose what it owes the providers.
+half-configured product would start, take customers' traffic and lose the record of it.
 */ -}}
 {{- define "iogrid.bound" -}}
 {{- $v := .Values }}
@@ -217,8 +226,9 @@ half-configured product would start, take customers' traffic and lose what it ow
 {{- $b := get $bindings $alias }}
 {{- if kindIs "map" $b }}
 {{- if ne (printf "%v/%v" $b.capability $b.contract) "postgres/v1" }}{{ $no = append $no (printf "bindings.%s is %v/%v, not postgres/v1" $alias $b.capability $b.contract) }}{{ end }}
-{{- /* The platform names it after the alias; whoever installs by hand may have ordered it under another name. */ -}}
-{{- if not (regexMatch (printf "^mounted/data/%s/shared/binding-[a-z0-9]([-a-z0-9]*[a-z0-9])?/e[1-9][0-9]*$" $.Release.Namespace) (toString $b.path)) }}{{ $no = append $no (printf "bindings.%s.path %q is not mounted/data/%s/shared/binding-<name>/e<number>" $alias (toString $b.path) $.Release.Namespace) }}
+{{- /* The platform names it after the alias; whoever installs by hand may have ordered it under another name.
+     The namespace is not compared: the store lets a pod read its own alone, and the sample renders in any. */ -}}
+{{- if not (regexMatch "^mounted/data/[a-z0-9]([-a-z0-9]*[a-z0-9])?/shared/binding-[a-z0-9]([-a-z0-9]*[a-z0-9])?/e[1-9][0-9]*$" (toString $b.path)) }}{{ $no = append $no (printf "bindings.%s.path %q is not mounted/data/<namespace>/shared/binding-<name>/e<number>" $alias (toString $b.path)) }}
 {{- else if hasKey $paths $b.path }}{{ $no = append $no (printf "bindings.%s.path is also bindings.%s.path: each service needs a database of its own" $alias (get $paths $b.path)) }}
 {{- else }}{{ $_ := set $paths $b.path $alias }}{{ end }}
 {{- if ne (toString $b.mountPath) (printf "/bindings/%s" $alias) }}{{ $no = append $no (printf "bindings.%s.mountPath %q is not /bindings/%s" $alias (toString $b.mountPath) $alias) }}{{ end }}
@@ -241,19 +251,17 @@ half-configured product would start, take customers' traffic and lose what it ow
 {{- if and $v.events.host (ne (empty $v.events.username) (empty $v.events.credential)) }}{{ $no = append $no "events.username and events.credential belong together: the stored value is the password of that user" }}{{ end }}
 {{- if ne (empty $v.mail.username) (empty $v.mail.credential) }}{{ $no = append $no "mail.username and mail.credential belong together: set both or neither" }}{{ end }}
 {{- if and $v.mail.username (not $v.mail.tls) }}{{ $no = append $no "mail.tls is off, but the services never send mail.username and its password without encryption: switch it on, or use a server that needs no login" }}{{ end }}
-{{- if and $v.mail.logBody $v.mail.host }}{{ $no = append $no "mail.logBody is only for an installation without a mail server: empty mail.host or switch it off" }}{{ end }}
 {{- if and $v.signIn.issuer (not (regexMatch "^https://([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z0-9-]+/realms/[a-z0-9-]+$" $v.signIn.issuer)) }}{{ $no = append $no "signIn.issuer is not of the form https://<host>/realms/<realm>" }}{{ end }}
 {{- if and $v.signIn.enabled (not (and $v.signIn.issuer $v.signIn.name)) }}{{ $no = append $no "signIn.enabled needs signIn.issuer and signIn.name" }}{{ end }}
 {{- if ne (empty $v.google.clientId) (empty $v.google.credential) }}{{ $no = append $no "google.clientId and google.credential belong together: set both or neither" }}{{ end }}
 {{- if $v.builds.enabled }}
 {{- if not (or (hasKey $bindings "build") $v.builds.databaseCredential) }}{{ $no = append $no "builds.enabled needs a database: bindings.build or builds.databaseCredential" }}{{ end }}
-{{- range $k := list "storageAddress" "apiKeyCredential" "workspace" "user" }}{{ if not (get $v.builds $k) }}{{ $no = append $no (printf "builds.enabled needs builds.%s" $k) }}{{ end }}{{ end }}
+{{- range $k := list "storageAddress" "storageBucket" "storageKeyIdCredential" "storageKeyCredential" "apiKeyCredential" "workspace" "user" }}{{ if not (get $v.builds $k) }}{{ $no = append $no (printf "builds.enabled needs builds.%s" $k) }}{{ end }}{{ end }}
+{{- if and $v.builds.storageAddress (not (regexMatch "^https://([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z0-9-]+/?$" $v.builds.storageAddress)) }}{{ $no = append $no "builds.storageAddress is not of the form https://<host>: the network policy opens port 443 alone" }}{{ end }}
+{{- if lt (int $v.builds.storageMegabytes) 500 }}{{ $no = append $no "builds.storageMegabytes is below 500, the largest result of one build" }}{{ end }}
 {{- end }}
 {{- if $v.proxy.enabled }}
 {{- range $k := list "address" "certificateCredential" "keyCredential" }}{{ if not (get $v.proxy $k) }}{{ $no = append $no (printf "proxy.enabled needs proxy.%s" $k) }}{{ end }}{{ end }}
-{{- end }}
-{{- if $v.settlement.enabled }}
-{{- range $k := list "rpcAddress" "mint" "walletCredential" }}{{ if not (get $v.settlement $k) }}{{ $no = append $no (printf "settlement.enabled needs settlement.%s" $k) }}{{ end }}{{ end }}
 {{- end }}
 {{- $secrets := include "iogrid.secretFiles" . | fromYaml }}
 {{- range $name, $number := $v.secretsBirth.epochs | default dict }}
@@ -262,6 +270,10 @@ half-configured product would start, take customers' traffic and lose what it ow
 {{- end }}
 {{- range $v.databaseRanges }}
 {{- if not (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/([89]|[12][0-9]|3[0-2])$" (toString .)) }}{{ $no = append $no (printf "databaseRanges: %q is not an address range with a prefix from /8 to /32, such as 10.20.0.0/16" (toString .)) }}{{ end }}
+{{- end }}
+{{- range $v.carrierNatAddresses }}
+{{- if not (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(/([89]|[12][0-9]|3[0-2]))?$" (toString .)) }}{{ $no = append $no (printf "carrierNatAddresses: %q is neither an address nor a range such as 203.0.113.0/24" (toString .)) }}
+{{- else if regexMatch "^(0|10|127|169[.]254|192[.]168|172[.](1[6-9]|2[0-9]|3[01])|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))[.]" (toString .) }}{{ $no = append $no (printf "carrierNatAddresses: %q is private, so it is a load balancer and no carrier: homes would be told a wrong address" (toString .)) }}{{ end }}
 {{- end }}
 {{- range $f, $s := $secrets }}
 {{- if and $s.stored (not (regexMatch "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$" $s.stored)) }}{{ $no = append $no (printf "%q is not the name of a stored credential: at most 40 small letters, digits and hyphens" $s.stored) }}{{ end }}
@@ -352,13 +364,13 @@ imagePullSecrets: {{- toYaml . | nindent 2 }}
 securityContext: {{- include "iogrid.podSecurity" . | nindent 2 }}
 {{- end }}
 
-{{- /* iogrid.mounts and iogrid.volumes: the secret files, the database binding and /tmp. Arguments: root, name; database. */ -}}
 {{- /* iogrid.signsIn: not empty for a workload that signs people in at the platform. Arguments: root, name. */ -}}
 {{- define "iogrid.signsIn" -}}
 {{- $w := get (include "iogrid.workloads" .root | fromYaml) .name | default dict }}
 {{- if and .root.Values.signIn.enabled (has "sign-in" ($w.uses | default list)) }}true{{ end }}
 {{- end }}
 
+{{- /* iogrid.mounts and iogrid.volumes: the secret files, the database binding and /tmp. Arguments: root, name; database. */ -}}
 {{- define "iogrid.mounts" -}}
 {{- if include "iogrid.files" . | fromJsonArray }}
 - {name: files, mountPath: /var/run/secrets/iogrid, readOnly: true}
@@ -430,15 +442,17 @@ admin:
   - service: admin
     paths: [{PathPrefix: /}]
 api:
-  # The two streams of a provider machine, open for days, and what it reports.
+  # The two streams of a provider machine, open for days, what it reports, and the files of its builds.
   - service: workloads-svc
     paths:
       - {Exact: /iogrid.workloads.v1.WorkloadDispatchService/Dispatch}
-      - {RegularExpression: "^/v1/providers/[^/]+/assigned-workloads(/[^/]+/(status|logs))?$"}
+      - {RegularExpression: "^/v1/providers/[^/]+/assigned-workloads(/[^/]+/(status|logs|source|artifacts/[^/]+))?$"}
   - service: providers-svc
     paths:
       - {Exact: /iogrid.providers.v1.SchedulingService/StreamHeartbeats}
       - {Exact: /api/v1/providers/pair}
+      # Tells a home the address it comes from; without it the home offers neither proxy nor VPN.
+      - {Exact: /api/v1/providers/address}
       - {RegularExpression: "^/api/v1/providers/[^/]+/capabilities$"}
   - service: vpn-svc
     paths:
@@ -463,6 +477,6 @@ build:
   - service: build-gateway
     paths:
       - {Exact: /v1/xcode-versions}
-      - {RegularExpression: "^/v1/builds(/[^/]+(/logs|/artifacts/[^/]+)?)?$"}
+      - {RegularExpression: "^/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+)?)?$"}
 {{- end }}
 {{- end }}

@@ -39,23 +39,15 @@ mail:
   # Only for a mail server in the cluster: its namespace (empty: the own one) and the labels of its pods.
   namespace: ""
   podLabels: {}
-  # NO EFFECT YET: the services of this version do not know it. Meant to write each sign-in link to the
-  # log, for test users only and only without a mail server: whoever can read the log can sign in as them.
-  logBody: false
-
-# Sign-in at the platform's Keycloak (OpenID Connect). With an issuer, https://<host>/realms/<realm>, the
-# release registers itself there and the platform makes the Secret <release>-oidc. `enabled` puts the button
-# on the sign-in pages: switch it on when that Secret exists, the two applications do not start without it.
-# Never in the order form: whoever names the issuer decides who owns an e-mail address.
-signIn:
-  issuer: ""
-  name: ""
-  enabled: false
 
 # Sign-in with Google: the client id, and the name under which its secret is stored. Both or neither.
 google:
   clientId: ""
   credential: ""
+
+# true: the website shows that ioGrid is in private beta wherever people would sign in. It hides the pages
+# and is no lock: whoever knows the address of a sign-in can still use it.
+privateBeta: false
 
 # Domains that customers' traffic may not reach, for example "*.example.org".
 blockedDomains: []
@@ -91,7 +83,8 @@ secretsBirth:
   install: false
   # Raise the number of a value to replace it, for example {service-token: 2}. Missing: 1. The names:
   # service-token, identity-internal, dispatch-token, jwt-signing, web-session, admin-session, and
-  # cache-password and events-password with a cache and an event server of this release.
+  # cache-password and events-password with a cache and an event server of this release, build-secrets-key
+  # with builds.
   epochs: {}
 
 # iOS builds on Macs of the network. Needs a database and a bucket of its own (README.md).
@@ -100,12 +93,24 @@ builds:
   # Name under which the address of its database is stored, postgres://…, while the platform cannot
   # bind a ninth one. A binding with the alias `build` is taken first.
   databaseCredential: ""
-  # Address of the object storage in the download links.
+  # The bucket for the files of builds: https://<host>, its name, and the names under which the id and
+  # the secret of a key for this bucket alone are stored. Path style: https://<host>/<bucket>/.
   storageAddress: ""
+  storageRegion: ""
+  storageBucket: ""
+  storagePathStyle: true
+  storageKeyIdCredential: ""
+  storageKeyCredential: ""
+  # What all builds together may keep there. Below the quota of the bucket.
+  storageMegabytes: 5000
   # The one API key it accepts: the name under which it is stored, and whose builds they are.
   apiKeyCredential: ""
   workspace: ""
   user: ""
+
+# Public addresses and ranges behind which a carrier puts many homes. Without them three owners under one
+# address are taken for a mistake, and their homes offer neither proxy nor VPN.
+carrierNatAddresses: []
 
 # The proxy for customers' connections. Needs a public TLS address of its own (README.md).
 proxy:
@@ -116,25 +121,23 @@ proxy:
   certificateCredential: ""
   keyCredential: ""
 
-# NO EFFECT YET: the services of this version do not know it. Today they always believe the address in
-# X-Forwarded-For: a caller can make one up, and behind a load balancer that hides addresses all people
-# share one limit. false is meant to say that the address is not known, so that no limit is counted by it.
-callerAddressKnown: false
-
-# Sends traces to the platform's collector.
+# The services send traces to the platform's collector (telemetryAddress). They do not wait for it.
 telemetry:
-  enabled: false
+  enabled: true
 
 # ── Not settings of an Application ──────────────────────────────────────────
 
-# Pays providers in tokens. It moves money, so no order can switch it on: it is not in configSchema.
-settlement:
+# Sign-in at the platform's Keycloak (OpenID Connect). It is not in configSchema: whoever names the issuer
+# decides who owns an e-mail address, also the one of an administrator. ../README.md, "Sign-in at the
+# platform", has the two steps.
+signIn:
+  # https://<host>/realms/<realm>. Set, the release registers itself there, and the platform makes the
+  # Secret <release>-oidc.
+  issuer: ""
+  # The whole text on the button, for example "Sign in with Acme".
+  name: ""
+  # Puts the button on the sign-in pages. Only once that Secret exists: without it web and admin do not start.
   enabled: false
-  # Address of the chain, and the token it pays with.
-  rpcAddress: ""
-  mint: ""
-  # Name under which the wallet is stored.
-  walletCredential: ""
 
 # Empty tag: appVersion of Chart.yaml. Set digest (sha256:…) as well once an image is published.
 images:
@@ -190,7 +193,7 @@ vpnCountries: [US, CA, MX, BR, AR, GB, IE, DE, FR, NL, BE, ES, IT, PT, CH, AT, D
 logLevel: info
 
 # The quarterly report about abuse, in UTC. Off, because the program that writes it does not count yet: it
-# would publish zeros as the figures of a quarter.
+# would publish zeros as the figures of a quarter. While it is off none of its objects exist.
 transparencyReport:
   enabled: false
   schedule: "0 3 1 1,4,7,10 *"
@@ -211,17 +214,19 @@ resources:
     requests: {cpu: 20m, memory: 64Mi}
     limits: {cpu: 250m, memory: 192Mi}
   providers-svc: *service
-  workloads-svc: *service
+  # Files of up to 500 MB pass through this service and build-gateway: see GOMEMLIMIT in _env.tpl.
+  workloads-svc: &files
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: "1", memory: 512Mi}
   antiabuse-svc: *service
   billing-svc: *service
   gateway-bff: *service
   vpn-svc: *service
   vpn-gateway: *service
-  build-gateway: *service
+  build-gateway: *files
   proxy-gateway:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "1", memory: 512Mi}
-  settlement-worker: *service
   report: *service
   web: &app
     requests: {cpu: 50m, memory: 128Mi}

@@ -1,5 +1,5 @@
-{{- /* The quarterly report about abuse. It reads and publishes through gateway-bff. */ -}}
-{{- if include "iogrid.bound" . }}
+{{- /* The quarterly report about abuse. It reads and publishes through gateway-bff. Nothing of it exists while it is off. */ -}}
+{{- if and (include "iogrid.bound" .) .Values.transparencyReport.enabled }}
 {{- $me := dict "root" . "name" "report" }}
 apiVersion: v1
 kind: ServiceAccount
@@ -16,7 +16,6 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels: {{- include "iogrid.labels" $me | nindent 4 }}
 spec:
-  suspend: {{ not .Values.transparencyReport.enabled }}
   schedule: {{ .Values.transparencyReport.schedule | quote }}
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid

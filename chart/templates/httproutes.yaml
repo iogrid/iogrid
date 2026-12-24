@@ -39,7 +39,8 @@ spec:
               - {name: X-Iogrid-From-Outside, value: "1"}
             # Who the caller is, and the ways to name an address that the gateway does not write itself.
             remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, Forwarded, True-Client-Ip, Cf-Connecting-Ip, X-Real-Ip]
-      # No limit: the stream of a machine and the live lists of the website stay open for days.
+      # No limit: the stream of a machine and the live lists of the website stay open for days, and the files
+      # of a build have up to 500 MB.
       timeouts: {request: 0s}
       backendRefs:
         - {name: {{ $root.Release.Name }}-{{ $rule.service }}, port: {{ ternary 3000 8080 (has $rule.service (list "web" "admin")) }}}

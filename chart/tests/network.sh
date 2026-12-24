@@ -20,21 +20,20 @@ render() {
 }
 
 CALLS="admin gateway-bff:8080 postgres providers-svc:8080
-antiabuse-svc cache:6379 events:4222 internet:443 postgres
-billing-svc events:4222 postgres
-build-gateway billing-svc:8080 events:4222 identity-svc:8080 internet:443 postgres providers-svc:8080 workloads-svc:8080
+antiabuse-svc cache:6379 events:4222 internet:443 opentelemetry/:4317 postgres
+billing-svc events:4222 opentelemetry/:4317 postgres
+build-gateway billing-svc:8080 events:4222 identity-svc:8080 internet:443 opentelemetry/:4317 postgres providers-svc:8080 workloads-svc:8080
 cache
 events
-gateway-bff antiabuse-svc:8080 billing-svc:8080 identity-svc:8080 providers-svc:8080 vpn-gateway:8080 vpn-svc:8080 workloads-svc:8080
-identity-svc cache:6379 postgres
-providers-svc events:4222 postgres
-proxy-gateway antiabuse-svc:8080 billing-svc:8080 cache:6379 events:4222 workloads-svc:8080 workloads-svc:9091
+gateway-bff antiabuse-svc:8080 billing-svc:8080 identity-svc:8080 opentelemetry/:4317 providers-svc:8080 vpn-gateway:8080 vpn-svc:8080 workloads-svc:8080
+identity-svc cache:6379 opentelemetry/:4317 postgres
+providers-svc events:4222 opentelemetry/:4317 postgres
+proxy-gateway antiabuse-svc:8080 billing-svc:8080 cache:6379 events:4222 opentelemetry/:4317 workloads-svc:8080 workloads-svc:9091
 report gateway-bff:8080
-settlement-worker internet:443 postgres
-vpn-gateway
-vpn-svc billing-svc:8080 events:4222 postgres providers-svc:8080
+vpn-gateway opentelemetry/:4317
+vpn-svc billing-svc:8080 events:4222 opentelemetry/:4317 postgres providers-svc:8080
 web gateway-bff:8080 identity-svc:8080 postgres
-workloads-svc build-gateway:8080 postgres providers-svc:8080"
+workloads-svc build-gateway:8080 opentelemetry/:4317 postgres providers-svc:8080"
 PUBLIC="admin:3000 gateway-bff:8080 identity-svc:8080 providers-svc:8080 vpn-svc:8080 web:3000 workloads-svc:8080"
 
 POLICIES='def name: ltrimstr("grid-");
@@ -51,23 +50,25 @@ out() { jq -r "$POLICIES"'[policies | (.metadata.name | name) + " " + (ways("egr
 in_() { jq -r "$POLICIES"'[policies | (.metadata.name | name) as $me | ways("ingress"; "from")[] | "\(split(":")[0]) \($me):\(split(":")[1])"] | sort[]' "$1"; }
 
 echo "== NetworkPolicies"
-render "$TMP/ci.json"
+render "$TMP/ci.json" --set transparencyReport.enabled=true
 same "every workload calls exactly these" "$CALLS" "$(out "$TMP/ci.json")"
-same "and exactly these may call it" "$(printf '%s\n' "$CALLS" | awk '{for (i = 2; i <= NF; i++) if ($i ~ /:/ && $i !~ /^internet/) print $1, $i}' | sort)" "$(in_ "$TMP/ci.json" | sort)"
+same "and exactly these may call it" "$(printf '%s\n' "$CALLS" | awk '{for (i = 2; i <= NF; i++) if ($i ~ /:/ && $i !~ /^(internet|opentelemetry)/) print $1, $i}' | sort)" "$(in_ "$TMP/ci.json" | sort)"
 same "every policy closes both directions and selects one workload" "" "$(jq -r "$POLICIES"'policies
   | select(.spec.policyTypes != ["Ingress", "Egress"] or .spec.podSelector.matchLabels["app.kubernetes.io/component"] != (.metadata.name | name)) | .metadata.name' "$TMP/ci.json")"
 same "every pod is selected by a policy" "" "$(jq -r '[.[] | select(.kind == "NetworkPolicy") | .spec.podSelector.matchLabels["app.kubernetes.io/component"]] as $have
   | .[] | select(.kind == "Deployment" or .kind == "CronJob") | (.spec.template // .spec.jobTemplate.spec.template).metadata.labels["app.kubernetes.io/component"] | select(. as $c | $have | index($c) | not)' "$TMP/ci.json")"
 
-echo "== with mail, Google, payments, telemetry, databases outside, and another cache"
-render "$TMP/more.json" --set mail.logBody=false --set mail.host=mail.example.org --set google.clientId=c --set google.credential=g --set settlement.enabled=true \
-  --set settlement.rpcAddress=https://c.example.org --set settlement.mint=m --set settlement.walletCredential=w --set telemetry.enabled=true \
+echo "== with mail, Google, databases outside, and another cache"
+render "$TMP/more.json" --set mail.host=mail.example.org --set google.clientId=c --set google.credential=g \
   --set-json 'databaseRanges=["192.0.2.0/24"]' --set cache.install=false --set cache.host=c.other.svc --set cache.namespace=other --set cache.podLabels.app=cache
 of() { out "$1" | grep "^$2 "; }
 same "identity-svc" "identity-svc cidr 192.0.2.0/24:5432 internet:443 internet:587 opentelemetry/:4317 other/app=cache:6379 postgres" "$(of "$TMP/more.json" identity-svc)"
 same "web" "web cidr 192.0.2.0/24:5432 gateway-bff:8080 identity-svc:8080 internet:443 internet:587 postgres" "$(of "$TMP/more.json" web)"
-same "billing-svc" "billing-svc cidr 192.0.2.0/24:5432 events:4222 internet:443 opentelemetry/:4317 postgres" "$(of "$TMP/more.json" billing-svc)"
+same "billing-svc" "billing-svc cidr 192.0.2.0/24:5432 events:4222 opentelemetry/:4317 postgres" "$(of "$TMP/more.json" billing-svc)"
 same "gateway-bff" "gateway-bff antiabuse-svc:8080 billing-svc:8080 identity-svc:8080 opentelemetry/:4317 providers-svc:8080 vpn-gateway:8080 vpn-svc:8080 workloads-svc:8080" "$(of "$TMP/more.json" gateway-bff)"
+
+render "$TMP/quiet.json" --set transparencyReport.enabled=true --set telemetry.enabled=false
+same "without telemetry nobody reaches the collector, and nothing else changes" "$(printf '%s\n' "$CALLS" | sed 's| opentelemetry/:4317||')" "$(out "$TMP/quiet.json")"
 
 echo "== Cilium"
 CNP='.[] | select(.kind == "CiliumNetworkPolicy") | (.metadata.name | ltrimstr("grid-")) as $me | .spec'
@@ -77,7 +78,7 @@ same "and is kept from every other one" "$(printf '%s\n' "$CALLS" | awk '{print 
 same "no policy of Cilium closes more than it names" "" "$(jq -r "$CNP | select(.enableDefaultDeny != {ingress: false, egress: false}) | \$me" "$TMP/ci.json")"
 same "every selector of a deny is about pods of clusters" "" "$(jq -r "$CNP | (.ingressDeny[]?.fromEndpoints[]?, .egressDeny[]?.toEndpoints[]?)
   | select(.matchExpressions | any(. == {key: \"io.cilium.k8s.policy.cluster\", operator: \"Exists\"}) | not) | \$me" "$TMP/ci.json")"
-same "nobody reaches the API server" 16 "$(jq -r "[$CNP | select(.egressDeny[0].toEntities == [\"kube-apiserver\"])] | length" "$TMP/ci.json")"
+same "nobody reaches the API server" 15 "$(jq -r "[$CNP | select(.egressDeny[0].toEntities == [\"kube-apiserver\"])] | length" "$TMP/ci.json")"
 # What the deny rules leave, for every pod of the release and three neighbours, both ends together.
 cat > "$TMP/left.jq" <<'END'
 def norm: ltrimstr("k8s:");
@@ -91,6 +92,7 @@ def pod($c): {"app.kubernetes.io/name": "bp-iogrid", "app.kubernetes.io/instance
 | ($pods + {
     "database": {"cnpg.io/podRole": "instance", "io.kubernetes.pod.namespace": "default", "io.cilium.k8s.policy.cluster": "c"},
     "dns": {"k8s-app": "kube-dns", "io.kubernetes.pod.namespace": "kube-system", "io.cilium.k8s.policy.cluster": "c"},
+    "collector": {"app.kubernetes.io/name": "x", "io.kubernetes.pod.namespace": "opentelemetry", "io.cilium.k8s.policy.cluster": "c"},
     "neighbour": {"app.kubernetes.io/name": "x", "app.kubernetes.io/instance": "x", "io.kubernetes.pod.namespace": "default", "io.cilium.k8s.policy.cluster": "c"},
     "twin": (pod("gateway-bff") + {"app.kubernetes.io/instance": "other"}),
     "stranger": (pod("gateway-bff") + {"io.kubernetes.pod.namespace": "other"}),
@@ -102,7 +104,7 @@ def pod($c): {"app.kubernetes.io/name": "bp-iogrid", "app.kubernetes.io/instance
 | "\($from.key) \($to.key)"
 END
 want() {
-  printf '%s\n' "$CALLS" | awk '{print $1, "dns"; for (i = 2; i <= NF; i++) { sub(/:.*/, "", $i); if ($i == "postgres") print $1, "database"; else if ($i != "internet") print $1, $i } }' | sort -u
+  printf '%s\n' "$CALLS" | awk '{print $1, "dns"; for (i = 2; i <= NF; i++) { sub(/:.*/, "", $i); if ($i == "postgres") print $1, "database"; else if ($i == "opentelemetry/") print $1, "collector"; else if ($i != "internet") print $1, $i } }' | sort -u
 }
 same "the deny rules leave exactly the same ways" "$(want)" "$(jq -r -f "$TMP/left.jq" "$TMP/ci.json" | sort -u)"
 
@@ -110,6 +112,28 @@ render "$TMP/open.json" --set networkPolicy.denyOthers=false
 same "denyOthers off: only the way of the gateway" "7 0" "$(jq -r "[$CNP] | \"\(length) \(map(select(.ingressDeny or .egressDeny)) | length)\"" "$TMP/open.json")"
 helm template grid "$CHART" -n default -f "$CI" > "$TMP/raw.yaml"
 same "without Cilium in the cluster none of its objects" "0" "$(yq -N '.kind' "$TMP/raw.yaml" | grep -c Cilium || true)"
+
+echo "== sign-in at the platform"
+SIGN_IN=(--set signIn.issuer=https://auth.example.org/realms/acme --set signIn.name=Acme --set signIn.enabled=true)
+# <render>: what Cilium opens to whom outside the release
+opens() { jq -r "[$CNP | .egress // [] | .[] | [(.toFQDNs[]? | .matchName // .matchPattern), (.toEntities[]? | \"the \" + .), (.toEndpoints[]? | .matchLabels | map_values(tostring) | join(\"/\"))] as \$to
+  | \"\(\$me) \(\$to | join(\"+\")):\([.toPorts[].ports[] | .port] | join(\",\"))\"] | sort[]" "$1"; }
+same "without it nobody has a way out beside the list" "" "$(opens "$TMP/ci.json")"
+render "$TMP/sign-in.json" "${SIGN_IN[@]}" --set transparencyReport.enabled=true
+same "web and admin reach the issuer by its name, the gateway of the cluster and the DNS server" "admin auth.example.org:443
+admin kube-system/kube-dns:53
+admin the ingress:443
+web auth.example.org:443
+web kube-system/kube-dns:53
+web the ingress:443" "$(opens "$TMP/sign-in.json")"
+same "and not the rest of the internet" "$(out "$TMP/ci.json")" "$(out "$TMP/sign-in.json")"
+same "nothing else opens" "$(jq -r -f "$TMP/left.jq" "$TMP/ci.json" | sort -u)" "$(jq -r -f "$TMP/left.jq" "$TMP/sign-in.json" | sort -u)"
+render "$TMP/sign-in-open.json" "${SIGN_IN[@]}" --set networkPolicy.denyOthers=false
+same "also when the neighbours are not denied" "$(opens "$TMP/sign-in.json")" "$(opens "$TMP/sign-in-open.json")"
+helm template grid "$CHART" -n default -f "$CI" "${SIGN_IN[@]}" > "$TMP/raw.yaml"
+yq -o=json -I=0 '.' "$TMP/raw.yaml" | jq -s 'map(select(. != null))' > "$TMP/plain.json"
+same "without Cilium the two reach port 443 of the internet, for no policy can name a host" "admin gateway-bff:8080 internet:443 postgres providers-svc:8080
+web gateway-bff:8080 identity-svc:8080 internet:443 postgres" "$(out "$TMP/plain.json" | grep internet: | grep -v antiabuse-svc | grep -v build-gateway)"
 
 echo "== the checks themselves"
 sees() { # <what> <out|in|left> <jq change>
