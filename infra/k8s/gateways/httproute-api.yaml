@@ -22,6 +22,14 @@ spec:
         - path:
             type: PathPrefix
             value: /
+      filters:
+        # As the Traefik middleware `from-outside` (../traefik/middlewares.yaml).
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Iogrid-From-Outside
+                value: "1"
+            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
       backendRefs:
         - name: gateway-bff
           port: 8080

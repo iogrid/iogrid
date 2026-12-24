@@ -181,6 +181,29 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 	}
 }
 
+// A copy of the service token is worth nothing outside the cluster.
+func TestGuard_TheServiceTokenDoesNotCountFromOutside(t *testing.T) {
+	g := bootGuarded(t, twoKeys{}, svcToken)
+	for from, want := range map[string]int{"": http.StatusOK, "1": http.StatusUnauthorized} {
+		req, err := http.NewRequest(http.MethodGet, g.url+g.path("/v1/vpn/customers/{customerID}/sessions"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+svcToken)
+		if from != "" {
+			req.Header.Set("X-Iogrid-From-Outside", from)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("X-Iogrid-From-Outside %q: %d, want %d", from, resp.StatusCode, want)
+		}
+	}
+}
+
 func TestGuard_LegitimateCallers(t *testing.T) {
 	g := bootGuarded(t, twoKeys{}, svcToken)
 	const auth, own = "Authorization", "Bearer " + keyOne

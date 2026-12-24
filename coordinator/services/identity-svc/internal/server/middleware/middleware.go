@@ -78,7 +78,7 @@ func VerifyBearer(signer *tokens.Signer) func(http.Handler) http.Handler {
 			token := strings.TrimSpace(authz[len("bearer "):])
 
 			// BFF service-token short-circuit (Phase 0 stop-gap).
-			if svcauth.Equal(token, os.Getenv(devServiceTokenEnv)) {
+			if svcauth.Allowed(r, os.Getenv(devServiceTokenEnv)) {
 				rawUID := r.Header.Get(devUserHeader)
 				if rawUID == "" {
 					next.ServeHTTP(w, r)
