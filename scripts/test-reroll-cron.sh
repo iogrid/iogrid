@@ -33,6 +33,7 @@ case "$*" in
 *"set image deploy/${REFUSED:-none} "* | *"set image cronjob/${REFUSED:-none} "*) exit 1 ;;
 *"set image cronjob/antiabuse-svc-transparency-report job=harbor.openova.io/iogrid/antiabuse-svc-transparency-report@sha256:bbbb") echo "SET IMAGE" ;;
 *"set image deploy/"*) echo "SET IMAGE" ;;
+*"rollout status deploy/antiabuse-svc-transparency-"*) exit 1 ;; # those are CronJobs
 *"rollout status deploy/"*) [ "${READY:-ok}" = ok ] ;;
 *) exit 9 ;;
 esac

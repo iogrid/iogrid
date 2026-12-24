@@ -513,14 +513,16 @@ func TestAnswersOfTheAPIServer(t *testing.T) {
 		status         int
 		document, keys string
 		issuer, want   string // of the token
+		namespace      string // as the pod has it
 	}{
-		"good":                   {200, document, jwks, workloadtest.Issuer, "web ok"},
-		"a page of a proxy":      {502, document, jwks, workloadtest.Issuer, "unknown keys"},
-		"a refusal with content": {403, document, jwks, workloadtest.Issuer, "unknown keys"},
-		"no issuer":              {200, `{}`, jwks, "", "unknown keys"},
-		"no key":                 {200, document, `{"keys":[]}`, workloadtest.Issuer, "unknown keys"},
-		"a document too long":    {200, long + document[1:], jwks, workloadtest.Issuer, "unknown keys"},
-		"keys too long":          {200, document, long + jwks[1:], workloadtest.Issuer, "unknown keys"},
+		"good":                   {200, document, jwks, workloadtest.Issuer, "web ok", workloadtest.Namespace},
+		"a page of a proxy":      {502, document, jwks, workloadtest.Issuer, "unknown keys", workloadtest.Namespace},
+		"a refusal with content": {403, document, jwks, workloadtest.Issuer, "unknown keys", workloadtest.Namespace},
+		"no issuer":              {200, `{}`, jwks, "", "unknown keys", workloadtest.Namespace},
+		"no key":                 {200, document, `{"keys":[]}`, workloadtest.Issuer, "unknown keys", workloadtest.Namespace},
+		"no namespace":           {200, document, jwks, workloadtest.Issuer, "unknown keys", "\n"},
+		"a document too long":    {200, long + document[1:], jwks, workloadtest.Issuer, "unknown keys", workloadtest.Namespace},
+		"keys too long":          {200, document, long + jwks[1:], workloadtest.Issuer, "unknown keys", workloadtest.Namespace},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var kept atomic.Bool
@@ -538,7 +540,7 @@ func TestAnswersOfTheAPIServer(t *testing.T) {
 			defer api.Close()
 			dir := t.TempDir()
 			for file, content := range map[string]string{
-				"ca.crt": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})), "token": "token-of-the-pod", "namespace": workloadtest.Namespace,
+				"ca.crt": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})), "token": "token-of-the-pod", "namespace": tc.namespace,
 			} {
 				if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
 					t.Fatal(err)

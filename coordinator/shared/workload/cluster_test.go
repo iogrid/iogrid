@@ -177,6 +177,18 @@ func TestOldKeysCountForAnHour(t *testing.T) {
 			})
 		})
 	}
+	t.Run("the hour ends while a call waits", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, c := newStand("a")
+			start := time.Now()
+			mustKnow(t, c, "a")
+			s.set(nil, time.Hour, "a")
+			time.Sleep(time.Hour - fetchTime/2 - time.Since(start))
+			if p, _, err := c.key("a", true); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("after %s: stale %v, %v, want the error of the API server", time.Since(start), p.stale, err)
+			}
+		})
+	})
 }
 
 // A key that the cluster has taken out is good for ten minutes, and not for one call
