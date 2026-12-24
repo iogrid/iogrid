@@ -22,6 +22,7 @@ types() { # <sdk> <options and file...>
 types macosx demo/screen.swift > build/types.txt || wrong=1
 types iphonesimulator -target arm64-apple-ios17.0-simulator demo/letters.swift >> build/types.txt || wrong=1
 types iphonesimulator -parse-as-library -target arm64-apple-ios17.0-simulator probe/Probe.swift >> build/types.txt || wrong=1
+{ echo "== sign.m"; xcrun --sdk iphonesimulator clang -fsyntax-only -Wall -fobjc-arc -target arm64-apple-ios17.0-simulator demo/sign.m; echo "== exit $?"; } >> build/types.txt 2>&1
 grep -E '^(==|[^ ]+: error:)' build/types.txt
 
 # The probe is built without a signature, as many apps come: the device has to repair its keychain.
@@ -43,11 +44,26 @@ busy > build/busy.txt 2>&1 &
 looking=$!
 trap 'kill "$looking"' EXIT
 
+# The image of the machine has a phone that was started once, when all programs of iOS were still there. So the covers of the
+# demo before are taken away, and it starts without a demo.
+as_in_the_image() {
+  xcrun simctl shutdown all
+  mount | sed -n 's/^.* on \(.*RuntimeRoot.*\) (tmpfs.*$/\1/p' | while IFS= read -r folder; do sudo -n umount -f "$folder" < /dev/null; done
+  mount | grep -c 'RuntimeRoot.*(tmpfs'
+  local udid
+  udid="$(sed -n 's/^phone //p' build/closed.txt)"
+  xcrun simctl boot "$udid" && xcrun simctl bootstatus "$udid" -b | tail -n 1
+  sleep 5
+  xcrun simctl shutdown all
+}
+
 ./try work/app.zip build bash demo/run.sh 2>&1 | tee build/log.txt
 [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
 xcrun simctl shutdown all
 if grep -q 'the visitor has the phone' build/log.txt; then
   # Once more with a phone that was started before, as in an image of the machine that is prepared.
+  cp build/closed.txt build/memory.txt build/again/ 2> /dev/null
+  as_in_the_image > build/again/image.txt 2>&1
   TRY=start ./try work/app.zip build/again bash demo/run.sh 2>&1 | tee build/log-again.txt
   [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
   if [ -f own.app.tar.gz ]; then

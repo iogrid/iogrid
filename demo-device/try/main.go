@@ -6,8 +6,8 @@
 // turn. The app is the small one in probe/, which writes down what has arrived in it, and starts afresh
 // for each test. Everything is in results.json; the exit code is 1 when something did not do what it
 // should. Where an answer is missing for 5 s, look/ says what the app and the phone did then. With
-// TRY=start only the first seconds, touches and text are tried, with TRY=own the app is our own, which says nothing itself.
-// film.txt has the times for film.h264.
+// TRY=start only the first seconds, touches, text and the ways out of the app are tried, with TRY=own the app is our own, which
+// says nothing itself. film.txt has the times for film.h264, memory.txt what our programs need.
 package main
 
 import (
@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -60,11 +61,14 @@ type visitor struct {
 	times  *os.File // of the pictures in it
 	heard  string   // the file of the probe
 	looks  int
+	rate   atomic.Int64 // of the line to the relay, in bytes a second; 0 = as quick as it is
 
 	mu       sync.Mutex
 	pictures []picture
 	messages []said
 	pause    bool
+	dark     bool  // it is not filmed any more
+	lost     error // the connection
 
 	results map[string]any
 	wrong   []string
@@ -126,7 +130,7 @@ func (v *visitor) run(app string, command []string) error {
 	}
 	const key = "a-key-for-this-machine-only"
 	go func() {
-		_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = http.Serve(slowLine{l, &v.rate}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer "+key {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
@@ -160,6 +164,7 @@ func (v *visitor) run(app string, command []string) error {
 		return errors.New("the device does not connect within 20 s")
 	}
 	go v.read()
+	go v.memory()
 
 	started := make(chan bool, 1)
 	go func() {
@@ -187,10 +192,12 @@ func (v *visitor) run(app string, command []string) error {
 		v.results["own_app"] = answer
 		return v.over(ended)
 	}
-	parts := []part{{"first_seconds", v.firstSeconds}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}, {"busy", v.busy}, {"web", v.web}}
+	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"home_screen", v.homeScreen}, {"touch", v.touches}, {"keys", v.keys},
+		{"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
-		parts = append(parts, []part{{"two_fingers", v.twoFingers}, {"turn", v.turns}, {"moving", v.moving},
-			{"slow_visitor", v.slow}, {"jpeg", v.jpeg}, {"home_and_again", v.again}, {"app_ends", v.appEnds}}...)
+		parts = append(parts, []part{{"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
+			{"moving", v.moving}, {"slow_visitor", v.slow}, {"slow_line", v.slowLine}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
+			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}}...)
 	}
 	frozen := map[string][]float64{}
 	for _, part := range parts {
@@ -249,13 +256,16 @@ func (v *visitor) read() {
 		}
 		kind, raw, err := v.conn.Read(context.Background())
 		if err != nil {
+			v.mu.Lock()
+			v.lost = err
+			v.mu.Unlock()
 			return
 		}
 		at := time.Now()
 		v.mu.Lock()
 		if kind == websocket.MessageBinary && len(raw) > 16 {
 			v.pictures = append(v.pictures, picture{at, raw[0], raw[1] == 1, binary.BigEndian.Uint64(raw[8:]), len(raw) - 16})
-			if raw[0] == wire.H264 {
+			if raw[0] == wire.H264 && !v.dark {
 				_, _ = v.film.Write(raw[16:])
 				_, _ = fmt.Fprintln(v.times, at.Sub(v.from).Milliseconds(), len(raw)-16, raw[1])
 			}
@@ -712,6 +722,24 @@ func (v *visitor) busy() (any, error) {
 	if got != want {
 		return answers, fmt.Errorf("%q arrived as %q", want, got)
 	}
+	// A long text at once, and something behind it. Once, whole, and in this order.
+	long := ""
+	for n := range 40 {
+		long += fmt.Sprintf("%03dß ", n)
+	}
+	at = time.Now()
+	v.send(`{"t":"text","text":%s}`, quote(long))
+	v.send(`{"t":"key","key":"delete"}`)
+	v.send(`{"t":"text","text":"."}`)
+	want += strings.TrimSuffix(long, " ") + "."
+	for end := time.Now().Add(40 * time.Second); time.Now().Before(end) && got != want; time.Sleep(20 * time.Millisecond) {
+		v.last("text", &got)
+	}
+	answers["200_letters_ms"] = ms(time.Since(at))
+	v.verdict(got == want, "a text of 200 letters on a busy machine: %.0f ms", ms(time.Since(at)))
+	if got != want {
+		return answers, fmt.Errorf("%q arrived as %q", want, got)
+	}
 	return answers, nil
 }
 
@@ -1016,21 +1044,12 @@ func (v *visitor) jpeg() (any, error) {
 }
 
 func (v *visitor) again() (any, error) {
-	at := v.send(`{"t":"button","name":"home"}`)
-	time.Sleep(2 * time.Second)
-	v.shot("home")
-	v.mu.Lock()
-	changed := v.first(at, func(picture) bool { return true }) != nil
-	v.mu.Unlock()
-	at = time.Now()
+	at := time.Now()
 	if err := v.fresh(); err != nil {
 		return nil, err
 	}
 	took := ms(time.Since(at))
 	_, err := v.places()
-	if !changed {
-		err = errors.Join(err, errors.New("home changes nothing"))
-	}
 	return map[string]any{"start_again_ms": took}, err
 }
 
@@ -1043,9 +1062,23 @@ func (v *visitor) appEnds() (any, error) {
 		return nil, errors.New("the visitor does not hear that the app has ended")
 	}
 	took := ms(time.Since(at))
+	// The home screen is there now, and it is not for him.
+	time.Sleep(time.Second)
+	v.shot("ended")
+	from := time.Now()
+	v.tap(dockSafari[0], dockSafari[1])
+	time.Sleep(2 * time.Second)
+	v.mu.Lock()
+	moved := v.first(from, func(picture) bool { return true }) != nil
+	v.mu.Unlock()
+	v.shot("ended-and-touched")
+	v.verdict(!moved, "the app has ended, and he touches the dock: nothing moves (pictures ended.png, ended-and-touched.png)")
 	v.send(`{"t":"restart"}`)
 	if !v.until(time.Minute, func() bool { return v.state() == "running" }) {
 		return nil, errors.New("the app does not start again")
+	}
+	if moved {
+		return nil, errors.New("he touched the home screen")
 	}
 	return map[string]any{"heard_after_ms": took}, nil
 }

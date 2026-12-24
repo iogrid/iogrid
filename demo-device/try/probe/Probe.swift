@@ -2,6 +2,9 @@
 // keychain, its first picture, and when its main thread does not answer. One line of JSON each in
 // Documents/heard.jsonl, with the time; the driver reads that file from outside. A finger in the lower
 // left corner makes a list scroll by itself, one in the lower right corner opens a page of the web with a field for text.
+// A line in Documents/do names a way out of the app, and it goes that way: a link, the share sheet, a page of the web in
+// Safari's own view, or the home screen.
+import SafariServices
 import Security
 import UIKit
 import WebKit
@@ -128,6 +131,33 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
+        center.addObserver(self, selector: #selector(front(_:)), name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(front(_:)), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        Timer.scheduledTimer(timeInterval: 0.1, target: self, selector: #selector(leave), userInfo: nil, repeats: true)
+    }
+
+    @objc private func front(_ note: Notification) {
+        Heard.tell(note.name == UIApplication.didBecomeActiveNotification ? "front" : "away", true)
+    }
+
+    @objc private func leave() {
+        let path = NSHomeDirectory() + "/Documents/do"
+        guard let way = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        try? FileManager.default.removeItem(atPath: path)
+        guard let page = URL(string: "https://example.org/") else { return }
+        switch way {
+        case "home":
+            // No public way leads there. An app that uses this one is the worst case: it lives, and the home screen is in front.
+            UIApplication.shared.perform(NSSelectorFromString("suspend"))
+        case "share":
+            let sheet = UIActivityViewController(activityItems: ["A page", page], applicationActivities: nil)
+            present(sheet, animated: true) { Heard.tell("sheet", way) }
+        case "page":
+            present(SFSafariViewController(url: page), animated: true) { Heard.tell("sheet", way) }
+        default:
+            guard let link = URL(string: way) else { return }
+            UIApplication.shared.open(link, options: [:]) { opened in Heard.tell("opened", opened) }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {

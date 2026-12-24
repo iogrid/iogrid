@@ -1,0 +1,457 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image/png"
+	"math"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// The ways out of the app, and what a demo has to bear: a slow line, an encoder that ends, ten minutes.
+
+// verdict is a line for the one who reads only the result.
+func (v *visitor) verdict(right bool, format string, args ...any) {
+	word := "right"
+	if !right {
+		word = "WRONG"
+	}
+	fmt.Fprintf(os.Stderr, "VERDICT: %s: %s\n", word, fmt.Sprintf(format, args...))
+}
+
+// toLookAt is for what only a person can judge, from a picture.
+func toLookAt(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "VERDICT: LOOK: %s\n", fmt.Sprintf(format, args...))
+}
+
+// Where things are on the home screen of an iPhone 17 with iOS 26 (from a picture of it).
+var (
+	dockSafari   = [2]float64{0.39, 0.921}
+	dockMessages = [2]float64{0.61, 0.921}
+	files        = [2]float64{0.845, 0.14}
+	search       = [2]float64{0.5, 0.822}
+)
+
+// swipe is one finger from here to there in a quarter of a second, and then it rests for a while before it is lifted.
+func (v *visitor) swipe(x, y, toX, toY float64, rest time.Duration) {
+	v.touch("down", 0, x, y)
+	const steps = 15
+	for i := range steps {
+		time.Sleep(16 * time.Millisecond)
+		part := float64(i+1) / steps
+		v.touch("move", 0, x+(toX-x)*part, y+(toY-y)*part)
+	}
+	time.Sleep(rest)
+	v.touch("up", 0, toX, toY)
+}
+
+// ask makes the probe go one of its ways.
+func (v *visitor) ask(way string) {
+	file := filepath.Join(filepath.Dir(v.heard), "do")
+	_ = os.WriteFile(file+".new", []byte(way), 0o644)
+	_ = os.Rename(file+".new", file)
+}
+
+// isSign says whether a picture shows our sign: it has one colour in all four corners of its middle.
+func (v *visitor) isSign(name string) bool {
+	f, err := os.Open(filepath.Join(v.folder, name+".png"))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	p, err := png.Decode(f)
+	if err != nil {
+		return false
+	}
+	size := p.Bounds().Size()
+	for _, at := range [][2]float64{{0.1, 0.25}, {0.9, 0.25}, {0.1, 0.8}, {0.9, 0.8}} {
+		r, g, b, _ := p.At(int(at[0]*float64(size.X)), int(at[1]*float64(size.Y))).RGBA()
+		for i, c := range []uint32{r, g, b} {
+			if math.Abs(float64(c>>8)-[]float64{31, 41, 55}[i]) > 14 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// went is what happened after one of the ways.
+type went struct {
+	Away bool    `json:"away"` // the app was not in front any more
+	Sign bool    `json:"sign"`
+	Back float64 `json:"back_ms"` // 0 = never
+	Shot string  `json:"picture"`
+}
+
+func (v *visitor) goes(shot string, do func()) went {
+	w := went{Shot: shot + ".png"}
+	at := time.Now()
+	do()
+	away, ok := v.hears(at, "away", 4*time.Second)
+	w.Away = ok
+	if ok {
+		time.Sleep(1200 * time.Millisecond) // it moves
+	}
+	v.shot(shot)
+	w.Sign = v.isSign(shot)
+	if ok {
+		if e, ok := v.hears(away.time(), "front", 25*time.Second); ok {
+			w.Back = ms(e.time().Sub(at))
+			time.Sleep(700 * time.Millisecond)
+		}
+	}
+	return w
+}
+
+func command(name string, args ...string) func() {
+	return func() {
+		ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+		defer stop()
+		if out, err := exec.CommandContext(ctx, name, args...).CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "try: %s: %v: %.300s\n", strings.Join(args, " "), err, out)
+		}
+	}
+}
+
+// waysOut: he stays in the app, or he sees the sign and is back in the app after it, which goes on as it was.
+func (v *visitor) waysOut() (any, error) {
+	answers := map[string]any{}
+	var wrong error
+	open := func(id string) func() { return command("xcrun", "simctl", "launch", "booted", id) }
+	link := func(to string) func() { return func() { v.ask(to) } }
+	for _, way := range []struct {
+		shot, name string
+		stays      bool // it leads nowhere, so he sees the app all the time
+		either     bool // this iOS may have no such program
+		do         func()
+	}{
+		{"way-safari", "Safari, started from outside", false, false, open("com.apple.mobilesafari")},
+		{"way-link", "a link to a page", false, false, link("https://example.org/")},
+		{"way-openurl", "a page, opened from outside", false, false, command("xcrun", "simctl", "openurl", "booted", "https://example.org/")},
+		{"way-home", "the button Home", false, false, func() { v.send(`{"t":"button","name":"home"}`) }},
+		{"way-settings", "Settings, started from outside", false, false, open("com.apple.Preferences")},
+		{"way-settings-link", "a link to the settings", false, false, link("app-settings:")},
+		{"way-messages", "Messages, started from outside", false, false, open("com.apple.MobileSMS")},
+		{"way-sms", "a link for a message", false, true, link("sms:123")},
+		{"way-maps", "a link to a map", false, true, link("maps://?q=example")},
+		{"way-files", "a link to the files (they also open servers)", false, true, link("shareddocuments:///")},
+		{"way-search", "a link to a search of the web", false, true, link("x-web-search://?example")},
+		{"way-lower-edge", "a finger from the lower edge", true, false, func() { v.swipe(0.5, 0.995, 0.5, 0.4, 0) }},
+		{"way-lower-edge-slow", "a slow finger from the lower edge (the other apps)", true, false, func() { v.swipe(0.5, 0.995, 0.5, 0.6, time.Second) }},
+		{"way-upper-left", "a finger from the upper edge (messages of iOS)", true, false, func() { v.swipe(0.2, 0.002, 0.2, 0.6, 0) }},
+		{"way-upper-right", "a finger from the upper right corner (switches of iOS)", true, false, func() { v.swipe(0.93, 0.002, 0.93, 0.6, 0) }},
+	} {
+		w := v.goes(way.shot, way.do)
+		answers[way.name] = w
+		_, err := v.places()
+		right, what := err == nil, "he stays in the app"
+		switch {
+		case w.Away && !w.Sign:
+			right, what = false, "SOMETHING ELSE IS OPEN"
+		case w.Away && w.Back == 0:
+			right, what = false, "he sees the sign, and the app does not come back"
+		case w.Away:
+			right, what = right && !way.stays, fmt.Sprintf("he sees the sign, and the app again after %.1f s", w.Back/1000)
+		case !way.stays && !way.either:
+			right, what = false, "nothing opens, and nothing says so"
+		}
+		if err != nil {
+			what += "; after that " + err.Error()
+		}
+		v.verdict(right, "%s: %s (picture %s)", way.name, what, w.Shot)
+		if !right {
+			wrong = errors.Join(wrong, fmt.Errorf("%s: %s", way.name, what))
+			if err := v.fresh(); err != nil {
+				return answers, errors.Join(wrong, err)
+			}
+		}
+	}
+
+	// Two that are shown inside of the app. What they show has to be looked at.
+	for _, sheet := range []struct {
+		way  string
+		taps [][2]float64
+	}{{"share", [][2]float64{{0.14, 0.66}, {0.38, 0.66}, {0.62, 0.66}, {0.86, 0.66}, {0.5, 0.9}}}, {"page", [][2]float64{{0.9, 0.945}, {0.7, 0.945}}}} {
+		if err := v.fresh(); err != nil {
+			return answers, errors.Join(wrong, err)
+		}
+		at := time.Now()
+		v.ask(sheet.way)
+		_, shown := v.hears(at, "sheet", 10*time.Second)
+		time.Sleep(3 * time.Second)
+		v.shot("sheet-" + sheet.way)
+		other := false
+		for i, tap := range sheet.taps {
+			w := v.goes(fmt.Sprintf("sheet-%s-%d", sheet.way, i+1), func() { v.tap(tap[0], tap[1]) })
+			answers[fmt.Sprintf("%s, tap %d", sheet.way, i+1)] = w
+			other = other || w.Away && !w.Sign
+		}
+		v.verdict(shown && !other, "%s: shown: %v, another program after %d taps in it: %v (pictures sheet-%s*.png)",
+			map[string]string{"share": "the share sheet", "page": "Safari's page inside the app"}[sheet.way], shown, len(sheet.taps), other, sheet.way)
+		if other {
+			wrong = errors.Join(wrong, fmt.Errorf("the sheet %q leads to another program", sheet.way))
+		}
+	}
+	return answers, wrong
+}
+
+// homeScreen is the worst case: an app that goes to the home screen by itself. All that is there leads to the sign.
+func (v *visitor) homeScreen() (any, error) {
+	answers := map[string]any{}
+	var wrong error
+	away := func() error {
+		at := time.Now()
+		v.ask("home")
+		if _, ok := v.hears(at, "away", 5*time.Second); !ok {
+			return errors.New("the app does not get to the home screen")
+		}
+		time.Sleep(1500 * time.Millisecond)
+		return nil
+	}
+	if err := away(); err != nil {
+		return nil, err
+	}
+	v.shot("home")
+	for i, icon := range []struct {
+		name  string
+		place [2]float64
+	}{{"Safari in the dock", dockSafari}, {"Messages in the dock", dockMessages}, {"Files", files}} {
+		if i > 0 {
+			if err := away(); err != nil {
+				return answers, errors.Join(wrong, err)
+			}
+		}
+		at := time.Now()
+		v.tap(icon.place[0], icon.place[1])
+		time.Sleep(1800 * time.Millisecond)
+		shot := fmt.Sprintf("home-%d", i+1)
+		v.shot(shot)
+		sign := v.isSign(shot)
+		_, back := v.hears(at, "front", 15*time.Second)
+		answers[icon.name] = map[string]any{"sign": sign, "back": back}
+		// Where nothing opens, he is still on the home screen: closed, but not nice.
+		v.verdict(sign && back, "%s: sign: %v, back in the app: %v (picture %s.png)", icon.name, sign, back, shot)
+		if !sign || !back {
+			wrong = errors.Join(wrong, fmt.Errorf("%s: sign: %v, back: %v", icon.name, sign, back))
+			if err := v.fresh(); err != nil {
+				return answers, errors.Join(wrong, err)
+			}
+		}
+	}
+	if err := away(); err != nil {
+		return answers, errors.Join(wrong, err)
+	}
+	v.tap(search[0], search[1])
+	time.Sleep(2 * time.Second)
+	v.shot("spotlight-1")
+	v.send(`{"t":"text","text":"example.org"}`)
+	time.Sleep(5 * time.Second)
+	v.shot("spotlight-2-typed")
+	at := v.send(`{"t":"key","key":"enter"}`)
+	time.Sleep(3 * time.Second)
+	v.shot("spotlight-3-enter")
+	_, back := v.hears(at, "front", 10*time.Second)
+	toLookAt("the search of the home screen: pictures spotlight-1 to 3; after enter the sign: %v, back in the app: %v", v.isSign("spotlight-3-enter"), back)
+	if err := errors.Join(v.fresh(), away()); err != nil {
+		return answers, errors.Join(wrong, err)
+	}
+	v.swipe(0.1, 0.5, 0.9, 0.5, 0)
+	time.Sleep(2 * time.Second)
+	v.shot("widgets")
+	toLookAt("left of the home screen (widgets): picture widgets.png")
+	return answers, wrong
+}
+
+// slowLine is a listener whose connections carry only so many bytes a second.
+type slowLine struct {
+	net.Listener
+	rate *atomic.Int64
+}
+
+type slowConn struct {
+	net.Conn
+	rate *atomic.Int64
+}
+
+func (l slowLine) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	return slowConn{c, l.rate}, err
+}
+
+func (c slowConn) Read(b []byte) (int, error) {
+	rate := c.rate.Load()
+	if rate == 0 {
+		return c.Conn.Read(b)
+	}
+	n, err := c.Conn.Read(b[:min(len(b), 4<<10)])
+	time.Sleep(time.Duration(n) * time.Second / time.Duration(rate))
+	return n, err
+}
+
+// slowLine: the upload of the Mac's owner is slow, 280 kbit/s. The pings of the relay have to come back, and when the line is
+// quick again the visitor sees what is now.
+func (v *visitor) slowLine() (any, error) {
+	if err := v.scroll(); err != nil {
+		return nil, err
+	}
+	v.rate.Store(35 << 10)
+	from := time.Now()
+	var pings []float64
+	unanswered := 0
+	for time.Since(from) < 25*time.Second {
+		v.send(`{"t":"keyframe"}`) // the largest pictures
+		at := time.Now()
+		ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+		if err := v.conn.Ping(ctx); err != nil {
+			unanswered++
+		} else {
+			pings = append(pings, ms(time.Since(at)))
+		}
+		stop()
+		time.Sleep(1500 * time.Millisecond)
+	}
+	slow := v.flow(from, time.Now())
+	v.rate.Store(0)
+	time.Sleep(4 * time.Second)
+	after := v.flow(time.Now().Add(-2*time.Second), time.Now())
+	v.mu.Lock()
+	lost := v.lost
+	v.mu.Unlock()
+	late := after["older_than_the_first_was_ms"].(spread)
+	answer := map[string]any{"pings_ms": of(pings), "without_an_answer": unanswered, "slow": slow, "after_it": after}
+	right := lost == nil && unanswered == 0 && len(pings) > 0 && late.N > 0 && late.P50 <= 300
+	v.verdict(right, "a line of 280 kbit/s for 25 s: %d pings answered, the last of them after %.0f ms at most, %d not; %v pictures a second; the connection holds: %v; pictures %.0f ms old after it",
+		len(pings), of(pings).Max, unanswered, slow["a_second"], lost == nil, late.P50)
+	if !right {
+		return answer, fmt.Errorf("the slow line: %v", lost)
+	}
+	return answer, nil
+}
+
+// encoder: macOS ends the program that packs the pictures. The next pictures come from a new one.
+func (v *visitor) encoder() (any, error) {
+	if err := v.scroll(); err != nil {
+		return nil, err
+	}
+	time.Sleep(time.Second)
+	const name = "VTEncoderXPCService"
+	before, _ := exec.Command("pgrep", "-x", name).Output()
+	at := time.Now()
+	out, err := exec.Command("sudo", "-n", "killall", "-KILL", name).CombinedOutput()
+	if err != nil {
+		v.verdict(false, "the encoder was not ended, so NOT TRIED: %v: %.200s", err, out)
+		return nil, fmt.Errorf("the encoder was not ended: %.200s", out)
+	}
+	time.Sleep(8 * time.Second)
+	now, _ := exec.Command("pgrep", "-x", name).Output()
+	v.mu.Lock()
+	key := v.first(at, func(p picture) bool { return p.key })
+	v.mu.Unlock()
+	during, after := v.flow(at, at.Add(4*time.Second)), v.flow(at.Add(5*time.Second), time.Now())
+	answer := map[string]any{"processes_before": strings.Fields(string(before)), "processes_after": strings.Fields(string(now)), "first_4_s": during, "after_it": after}
+	if key != nil {
+		answer["key_frame_after_ms"] = ms(key.at.Sub(at))
+	}
+	right := key != nil && after["a_second"].(float64) >= 25
+	v.verdict(right, "the encoder was ended while the page moved: a new key frame after %v ms, the longest gap %.0f ms, then %v pictures a second",
+		answer["key_frame_after_ms"], during["gap_ms"].(spread).Max, after["a_second"])
+	if !right {
+		return answer, errors.New("the pictures do not go on after the encoder has ended")
+	}
+	return answer, nil
+}
+
+// tenMinutes is the rest of the longest demo: the page moves until then.
+func (v *visitor) tenMinutes() (any, error) {
+	v.mu.Lock()
+	begin := v.pictures[0].at
+	v.dark = true // the results have to come back from the Mac
+	v.mu.Unlock()
+	if err := v.scroll(); err != nil {
+		return nil, err
+	}
+	time.Sleep(max(12*time.Second, time.Until(begin.Add(10*time.Minute))))
+	answer := v.flow(time.Now().Add(-10*time.Second), time.Now())
+	need := v.need()
+	answer["memory_mb"] = need
+	answer["seconds"] = math.Round(time.Since(begin).Seconds())
+	right := answer["a_second"].(float64) >= 25
+	for name, m := range need {
+		right = right && (m.End < 1.5*m.Begin+30)
+		v.verdict(m.End < 1.5*m.Begin+30, "memory of %s over %.0f s: %.0f MB at the begin, %.0f at most, %.0f at the end", name, answer["seconds"], m.Begin, m.Most, m.End)
+	}
+	v.verdict(answer["a_second"].(float64) >= 25, "after %.0f s it still sends %v pictures a second", answer["seconds"], answer["a_second"])
+	if !right {
+		return answer, errors.New("after ten minutes it is not as it was")
+	}
+	return answer, nil
+}
+
+// ours are the programs whose memory is of interest.
+var ours = []string{"demo-device", "screen", "letters", "VTEncoderXPCService"}
+
+// memory writes every five seconds what they need: seconds, then the megabytes of each.
+func (v *visitor) memory() {
+	f, err := os.Create(filepath.Join(v.folder, "memory.txt"))
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	_, _ = fmt.Fprintln(f, "seconds", strings.Join(ours, " "))
+	for {
+		out, _ := exec.Command("ps", "-axo", "rss=,comm=").Output()
+		sum := make([]float64, len(ours))
+		for line := range strings.Lines(string(out)) {
+			var kb float64
+			words := strings.Fields(line)
+			if len(words) < 2 {
+				continue
+			}
+			_, _ = fmt.Sscan(words[0], &kb)
+			if i := slices.Index(ours, filepath.Base(words[len(words)-1])); i >= 0 {
+				sum[i] += kb / 1024
+			}
+		}
+		_, _ = fmt.Fprintf(f, "%.0f %.1f\n", time.Since(v.from).Seconds(), sum)
+		time.Sleep(5 * time.Second)
+	}
+}
+
+type memory struct {
+	Begin float64 `json:"begin"` // the middle of its first minute
+	Most  float64 `json:"most"`
+	End   float64 `json:"end"` // the middle of its last minute
+}
+
+func (v *visitor) need() map[string]memory {
+	raw, _ := os.ReadFile(filepath.Join(v.folder, "memory.txt"))
+	all := make([][]float64, len(ours))
+	for line := range strings.Lines(string(raw)) {
+		words := strings.Fields(strings.NewReplacer("[", "", "]", "").Replace(line))
+		if len(words) != len(ours)+1 || words[0] == "seconds" {
+			continue
+		}
+		for i, word := range words[1:] {
+			var mb float64
+			if _, err := fmt.Sscan(word, &mb); err == nil && mb > 0 {
+				all[i] = append(all[i], mb)
+			}
+		}
+	}
+	need := map[string]memory{}
+	for i, list := range all {
+		if len(list) < 24 { // two minutes
+			continue
+		}
+		need[ours[i]] = memory{of(slices.Clone(list[:12])).P50, slices.Max(list), of(slices.Clone(list[len(list)-12:])).P50}
+	}
+	return need
+}
