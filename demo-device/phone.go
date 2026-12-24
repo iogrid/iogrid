@@ -153,6 +153,7 @@ var (
 	errNoApp      = errors.New("the zip of the app has not exactly one .app at its top")
 	errRealIPhone = errors.New("this app was built for a real iPhone. A demo needs the build for the simulator: -sdk iphonesimulator")
 	errIntel      = errors.New("this app was built for Macs with Intel processors only. Build it with ARCHS=arm64")
+	errBroken     = errors.New("the program of this app is missing or broken")
 )
 
 // unpack opens the zip and looks at the app in it.
@@ -185,29 +186,43 @@ func (p *phone) unpack(ctx context.Context, zip, into string) error {
 	return p.giveRights(ctx, filepath.Join(p.app, filepath.Base(program)))
 }
 
+// theProgram reads the app's program. A stranger has made it, so it can be a link to anything, also to
+// a file without an end.
+func theProgram(path string) ([]byte, error) {
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 1<<30 {
+		return nil, errBroken
+	}
+	return os.ReadFile(path)
+}
+
 // giveRights repairs an app that was built without a signature: its keychain would refuse every call.
 // No certificate and no account has to do with it. An app that has its rights stays as it is.
 func (p *phone) giveRights(ctx context.Context, program string) error {
-	file, err := os.ReadFile(program)
+	file, err := theProgram(program)
 	if err != nil {
 		return err
 	}
-	if bytes.HasPrefix(file, []byte{0xca, 0xfe, 0xba, 0xbe}) {
+	// For more than one processor, in one of its two forms.
+	if bytes.HasPrefix(file, []byte{0xca, 0xfe, 0xba, 0xbe}) || bytes.HasPrefix(file, []byte{0xca, 0xfe, 0xba, 0xbf}) {
 		if _, err := run(ctx, time.Minute, "", "lipo", program, "-thin", "arm64", "-output", program); err != nil {
 			return errIntel
 		}
-		if file, err = os.ReadFile(program); err != nil {
+		if file, err = theProgram(program); err != nil {
 			return err
 		}
 	}
 	made, err := rights.Add(file, rights.Section{Name: rights.XML, Data: rights.For(p.bundle)})
-	if errors.Is(err, rights.ErrHasRights) {
+	switch {
+	case errors.Is(err, rights.ErrHasRights):
 		return nil
-	}
-	if err != nil {
+	case errors.Is(err, rights.ErrNoRoom):
 		// The app runs without them, and most apps never ask the keychain.
 		log.Printf("the app was built unsigned, so its keychain will not work: %v", err)
 		return nil
+	case errors.Is(err, rights.ErrIntel):
+		return errIntel
+	case err != nil:
+		return fmt.Errorf("%w: %w", errBroken, err)
 	}
 	if err := os.WriteFile(program, made, 0o755); err != nil {
 		return err

@@ -22,6 +22,9 @@ import (
 	"time"
 )
 
+// grace is how much longer than the demo this program can run.
+var grace = 60 * time.Second // another one in tests
+
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("demo ")
@@ -42,7 +45,7 @@ func start() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds+60)*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second+grace)
 	defer cancel()
 	return newDemo(s).run(ctx)
 }

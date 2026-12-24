@@ -245,7 +245,7 @@ final class Maker {
         let upright = kept(&small, landscape ? height : width, landscape ? width : height)
         guard shrink(whole, into: upright) else { return nil }
         guard landscape else { return upright }
-        // The picture stays upright in the simulator when the phone is turned; its lower edge is then at the right.
+        // The picture stays upright in the simulator when the phone is turned; its lower edge comes to the left.
         let wide = kept(&turned, width, height)
         let failed = locked(upright, .readOnly) { source in
             locked(wide, []) { target -> vImage_Error in
@@ -311,16 +311,13 @@ final class Encoder {
     let height: Int
     private let session: VTCompressionSession
 
-    init?(width: Int, height: Int, kbps: Int) {
+    init(width: Int, height: Int, kbps: Int) {
         var made: VTCompressionSession?
         let status = VTCompressionSessionCreate(
             allocator: kCFAllocatorDefault, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
             encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil,
             outputCallback: Encoder.packed, refcon: nil, compressionSessionOut: &made)
-        guard status == noErr, let session = made else {
-            note("no encoder for \(width)x\(height): \(status)")
-            return nil
-        }
+        guard status == noErr, let session = made else { fail("no encoder for \(width)x\(height): \(status)") }
         self.session = session
         self.width = width
         self.height = height
@@ -512,7 +509,10 @@ later.resume()
 
 for screen in screens {
     let name = NSSelectorFromString("registerScreenCallbacksWithUUID:callbackQueue:frameCallback:surfacesChangedCallback:propertiesChangedCallback:")
-    guard screen.responds(to: name), let code = class_getMethodImplementation(type(of: screen), name) else { continue }
+    guard screen.responds(to: name), let code = class_getMethodImplementation(type(of: screen), name) else {
+        note("this Xcode does not say when the phone draws, so there are ten looks a second")
+        continue
+    }
     let drawn: @convention(block) () -> Void = { work.async { look() } }
     let other: @convention(block) () -> Void = { work.async { findSurface(); look() } }
     let nothing: @convention(block) () -> Void = {}

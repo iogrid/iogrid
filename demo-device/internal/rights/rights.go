@@ -18,6 +18,7 @@ import (
 
 const (
 	magic         = 0xfeedfacf // a program for one processor with 64 bits
+	arm64         = 0x0100000c
 	loadSegment   = 0x19
 	loadSignature = 0x1d
 	fileHeader    = 32
@@ -42,6 +43,8 @@ var (
 	ErrHasRights = errors.New("the program has rights already")
 	// ErrNoRoom says that this way is closed for this program.
 	ErrNoRoom = errors.New("there is no free room for the rights in the program")
+	// ErrIntel says that it cannot run on a Mac with Apple's own processor.
+	ErrIntel = errors.New("it is no program for Apple's processors")
 )
 
 type section struct {
@@ -58,12 +61,21 @@ type text struct {
 	sections     []section
 }
 
+// inside says whether these bytes are in the file. The two numbers come from the maker of the app.
+func inside(file []byte, from, length uint64) bool {
+	all := uint64(len(file))
+	return from <= all && length <= all-from
+}
+
 func name(b []byte) string { return string(bytes.TrimRight(b[:16], "\x00")) }
 
 func read(file []byte) (*text, error) {
 	le := binary.LittleEndian
 	if len(file) < fileHeader || le.Uint32(file) != magic {
 		return nil, errors.New("it is no program for one processor with 64 bits")
+	}
+	if le.Uint32(file[4:]) != arm64 {
+		return nil, ErrIntel
 	}
 	var found *text
 	signed := false
@@ -83,12 +95,16 @@ func read(file []byte) (*text, error) {
 		case kind == loadSegment && size >= segmentSize && name(c[8:]) == "__TEXT":
 			t := &text{at: at, size: size, address: le.Uint64(c[24:]), from: le.Uint64(c[40:]), length: le.Uint64(c[48:])}
 			count := uint64(le.Uint32(c[64:]))
-			if segmentSize+count*sectionSize > size || t.from+t.length > uint64(len(file)) {
+			if segmentSize+count*sectionSize > size || !inside(file, t.from, t.length) {
 				return nil, errors.New("its segment __TEXT is broken")
 			}
 			for i := range count {
 				s := c[segmentSize+i*sectionSize:]
-				t.sections = append(t.sections, section{name(s), uint64(le.Uint32(s[48:])), le.Uint64(s[40:])})
+				place := section{name(s), uint64(le.Uint32(s[48:])), le.Uint64(s[40:])}
+				if place.offset != 0 && !inside(file, place.offset, place.size) {
+					return nil, errors.New("its segment __TEXT is broken")
+				}
+				t.sections = append(t.sections, place)
 			}
 			found = t
 		}

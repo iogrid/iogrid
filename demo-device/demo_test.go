@@ -85,22 +85,7 @@ func (s *safe) String() string              { s.mu.Lock(); defer s.mu.Unlock(); 
 
 // newWorld starts a demo with stand-ins and returns when the relay has its connection.
 func newWorld(t *testing.T) *world {
-	w := &world{t: t, folder: t.TempDir(), relay: newRelay(t), ended: make(chan error, 1), log: &safe{}}
-	bin := filepath.Join(w.folder, "bin")
-	self, err := os.Executable()
-	must(t, errors.Join(err, os.Mkdir(bin, 0o700)))
-	for name := range standIns {
-		if name != "screen" { // that one is compiled
-			must(t, os.Symlink(self, filepath.Join(bin, name)))
-		}
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	t.Setenv(standInFolder, w.folder)
-	t.Setenv("GORACE", "atexit_sleep_ms=0") // else each stand-in takes a second to end
-	if os.Getenv("STAND_IN_PLATFORM") == "" {
-		t.Setenv("STAND_IN_PLATFORM", "iPhoneSimulator")
-	}
-	launchdFolder = w.folder
+	w := &world{t: t, folder: standInsFor(t), relay: newRelay(t), ended: make(chan error, 1), log: &safe{}}
 	log.SetFlags(0)
 	log.SetOutput(w.log)
 	t.Cleanup(func() {
@@ -114,6 +99,27 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(cancel)
 	go func() { w.ended <- w.demo.run(ctx) }()
 	return w
+}
+
+// standInsFor puts the stand-ins into the way of this test. They write what they are asked into the folder.
+func standInsFor(t *testing.T) string {
+	folder := t.TempDir()
+	bin := filepath.Join(folder, "bin")
+	self, err := os.Executable()
+	must(t, errors.Join(err, os.Mkdir(bin, 0o700)))
+	for name := range standIns {
+		if name != "screen" { // that one is compiled
+			must(t, os.Symlink(self, filepath.Join(bin, name)))
+		}
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv(standInFolder, folder)
+	t.Setenv("GORACE", "atexit_sleep_ms=0") // else each stand-in takes a second to end
+	if os.Getenv("STAND_IN_PLATFORM") == "" {
+		t.Setenv("STAND_IN_PLATFORM", "iPhoneSimulator")
+	}
+	launchdFolder = folder
+	return folder
 }
 
 func must(t *testing.T, err error) {
@@ -251,6 +257,8 @@ func TestDemo(t *testing.T) {
 	}
 	w.has("xcrun simctl runtime dyld_shared_cache update --all", "xcrun simctl bootstatus SEVENTEEN -b", "screen SEVENTEEN 1744 30 2500",
 		"screen: keyboard show", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "screen: show")
+	inner := "codesign --force --sign - --timestamp=none " + filepath.Join(w.demo.work, "app", "Shop.app", "Frameworks", "Inner.framework")
+	w.has("ditto", inner, strings.TrimSuffix(inner, "/Frameworks/Inner.framework"), "xcrun simctl bootstatus SEVENTEEN -b")
 	w.has("xcrun --sdk macosx swiftc", "xcrun simctl bootstatus SEVENTEEN -b", "xcrun simctl install SEVENTEEN", "xcrun simctl launch")
 
 	if _, err := os.Stat(services("SEVENTEEN")); err != nil {
@@ -259,10 +267,11 @@ func TestDemo(t *testing.T) {
 
 	w.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`, `{"t":"touch","phase":"up","x":0.5,"y":0.25,"id":0}`,
 		`{"t":"text","text":"Hi"}`, `{"t":"key","key":"enter"}`, `{"t":"text","text":"Grüße مرحبا"}`, `{"t":"key","key":"arrow-left"}`,
+		`{"t":"touch","phase":"down","x":0.75,"y":0.5,"id":1}`,
 		`{"t":"run","command":"id"}`, `{"t":"button","name":"home"}`, `{"t":"text","text":"-"}`, `{"t":"key","key":"tab"}`,
 		`{"t":"rotate","to":"landscape"}`)
 	w.has("screen: touch down 0 0.50000 0.25000", "screen: touch up 0 0.50000 0.25000", "screen: press 11 2", "screen: press 12 0", "screen: press 40 0",
-		"xcrun simctl pbcopy SEVENTEEN", "clipboard Grüße مرحبا", "screen: press 25 8", "screen: press 80 0", "screen: home", "screen: press 45 0", "screen: press 43 0", "screen: turn landscape")
+		"xcrun simctl pbcopy SEVENTEEN", "clipboard Grüße مرحبا", "screen: press 25 8", "screen: press 80 0", "screen: touch down 1 0.75000 0.50000", "screen: home", "screen: press 45 0", "screen: press 43 0", "screen: turn landscape")
 	w.until("the wide picture", isHello(1744, "avc1.640028"))
 	if g := w.next(); !isKeyFrame(g) {
 		t.Errorf("after hello comes no key frame: %v", g.message)
@@ -316,11 +325,14 @@ func TestScreenStartsAgain(t *testing.T) {
 	w := newWorld(t)
 	w.connected()
 	w.until("a picture", isKeyFrame)
+	w.send(`{"t":"rotate","to":"landscape"}`)
+	w.until("the wide picture", isHello(1744, "avc1.640028"))
 	w.demo.mu.Lock()
 	process := w.demo.screen.cmd.Process
 	w.demo.mu.Unlock()
 	must(t, process.Kill())
-	w.until("hello of the new one", isHello(800, "avc1.640028"))
+	w.has("screen SEVENTEEN", "screen: turn landscape", "screen SEVENTEEN", "screen: turn landscape", "screen: show")
+	w.until("hello of the new one", isHello(1744, "avc1.640028"))
 	if g := w.next(); !isKeyFrame(g) {
 		t.Errorf("no key frame after it: %v", g.message)
 	}
@@ -412,11 +424,68 @@ func TestTheRelaySaysNo(t *testing.T) {
 	}
 }
 
+// What a stranger has built wrong ends the demo with an error that says it, before the phone starts.
 func TestWrongApp(t *testing.T) {
-	t.Setenv("STAND_IN_PLATFORM", "iPhoneOS")
+	for app, want := range map[string]error{"for a real one": errRealIPhone, "no program": errBroken, "no end": errBroken, "text": errBroken,
+		"broken": errBroken, "Intel": errIntel, "outside": errBroken} {
+		t.Run(app, func(t *testing.T) {
+			t.Setenv("STAND_IN_APP", app)
+			if app == "for a real one" {
+				t.Setenv("STAND_IN_PLATFORM", "iPhoneOS")
+			}
+			w := newWorld(t)
+			outside := filepath.Join(w.demo.work, "outside") // two folders above the app
+			must(t, os.WriteFile(outside, tiny(0x0100000c), 0o600))
+			if err := w.wait(); !errors.Is(err, want) {
+				t.Errorf("%v", err)
+			}
+			if slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "bootstatus") }) {
+				t.Error("the phone was started")
+			}
+			if raw, _ := os.ReadFile(outside); !bytes.Equal(raw, tiny(0x0100000c)) {
+				t.Error("a program outside of the app was changed")
+			}
+		})
+	}
+}
+
+// Before the visitor sees the phone nothing of what he does reaches it.
+func TestNoTouchBeforeThePhoneIsThere(t *testing.T) {
+	t.Setenv("STAND_IN_BOOT", "300ms")
 	w := newWorld(t)
-	if err := w.wait(); !errors.Is(err, errRealIPhone) {
+	w.connected()
+	w.send(`{"t":"touch","phase":"down","x":0.125,"y":0.5,"id":0}`)
+	w.until("a picture", isKeyFrame)
+	w.send(`{"t":"touch","phase":"down","x":0.375,"y":0.5,"id":0}`)
+	w.has("screen: touch down 0 0.37500 0.50000")
+	if slices.ContainsFunc(w.calls(), func(call string) bool { return strings.Contains(call, "0.12500") }) {
+		t.Error("a touch from before went into the phone")
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// The program ends by itself when nobody ends the demo, and leaves nothing of it on the disk.
+func TestEndsByItself(t *testing.T) {
+	standInsFor(t)
+	relay := newRelay(t)
+	before := grace
+	grace = 0
+	t.Cleanup(func() { grace = before })
+	folder := t.TempDir()
+	t.Chdir(folder)
+	must(t, os.Mkdir("tmp", 0o700))
+	must(t, os.WriteFile("app.zip", []byte("zip"), 0o600))
+	for name, value := range map[string]string{"DEMO_URL": "ws" + strings.TrimPrefix(relay.URL, "http"), "DEMO_DEVICE_KEY": key,
+		"DEMO_APP": filepath.Join(folder, "app.zip"), "DEMO_SECONDS": "1", "TMPDIR": filepath.Join(folder, "tmp"), "LC_ALL": ""} {
+		t.Setenv(name, value)
+	}
+	if err := start(); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("%v", err)
+	}
+	if left, err := os.ReadDir("tmp"); err != nil || len(left) > 0 {
+		t.Errorf("it leaves %v: %v", left, err)
 	}
 }
 

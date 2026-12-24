@@ -105,6 +105,20 @@ func TestOutboxAfterAStandstill(t *testing.T) {
 	}
 }
 
+// A visitor who takes nothing for a minute: what waits for him does not grow, and is never old.
+func TestOutboxHasAnEnd(t *testing.T) {
+	now := time.Unix(1000, 0)
+	o := newOutbox(func() {}, func() {})
+	o.now = func() time.Time { return now }
+	for range 60 * perSecond {
+		o.picture([]byte("p"), false)
+		if len(o.waiting) > perSecond/2+2 {
+			t.Fatalf("%d pictures wait, from more than half a second", len(o.waiting))
+		}
+		now = now.Add(time.Second / perSecond)
+	}
+}
+
 func TestOutboxKeyFrameReplacesWhatWaits(t *testing.T) {
 	o := newOutbox(func() {}, func() {})
 	o.picture([]byte("K1"), true)
