@@ -1,0 +1,51 @@
+name: own app on ioGrid
+
+# ioGrid's own iPhone app, ordered like a customer orders it: this Linux machine sends
+# the project, a Mac of the network builds it in a virtual machine of its own, starts it
+# on a simulated iPhone, and the app and a picture come back.
+#
+# By hand, and never for a pull request: the key would be in reach of its code. Who may
+# write to this repository can also start it for a branch, with the code of that branch.
+on:
+  workflow_dispatch:
+    inputs:
+      tool-version:
+        description: A release of the iogrid tool other than the pinned one. Needs its SHA-256.
+        default: ''
+      tool-sha256:
+        description: SHA-256 of iogrid-linux-amd64 in that release.
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: own-app
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ios-build
+        with:
+          api-key: ${{ secrets.IOGRID_API_KEY }}
+          project-directory: mobile/ios
+          command: bash scripts/build-for-simulator.sh
+          results: |
+            build/ioGrid.app.tar.gz
+            build/screenshot.png
+          xcode-version: '26.5'
+          timeout: 1h
+          max-wait: 45m
+          version: ${{ inputs.tool-version }}
+          sha256: ${{ inputs.tool-sha256 }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-for-the-simulator
+          path: iogrid-results
+          if-no-files-found: error
