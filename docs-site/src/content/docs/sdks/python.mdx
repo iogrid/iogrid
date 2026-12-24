@@ -79,7 +79,7 @@ result = client.workloads.wait(job.id)
 print(f"exited with code {result.exit_code}")
 ```
 
-## Example 3: async client + iOS build
+## Example 3: async client
 
 ```python
 import asyncio, os
@@ -87,22 +87,21 @@ from iogrid import AsyncIogridClient
 
 async def main():
     async with AsyncIogridClient(api_key=os.environ["IOGRID_API_KEY"]) as client:
-        build = await client.workloads.create(
-            type="ios-build",
-            git_url="https://github.com/myorg/myapp",
-            git_ref="main",
-            xcode_version="16.2",
-            build_command="xcodebuild -scheme MyApp archive",
-            artifacts=["build/MyApp.xcarchive"],
-            time_limit_seconds=1800,
+        job = await client.workloads.create(
+            type="docker",
+            image="ghcr.io/myorg/etl:v1.4.2",
+            command=["python", "-m", "etl"],
         )
-        finished = await client.workloads.wait(build.id)
-        if finished.status == "succeeded":
-            for art in finished.artifacts:
-                print(f"download {art.name}: {art.download_url}")
+        result = await client.workloads.wait(job.id)
+        print(f"exited with code {result.exit_code}")
 
 asyncio.run(main())
 ```
+
+## iOS builds
+
+The SDK does not submit iOS builds. They have
+[an API of their own](/workloads/ios-build/#submit-a-build).
 
 ## Configuration
 

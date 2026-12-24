@@ -111,22 +111,23 @@ curl -X POST https://api.iogrid.org/v1/workloads \
   </TabItem>
   <TabItem label="iOS build">
 
+iOS builds have an API and keys of their own. Write to
+[support@iogrid.org](mailto:support@iogrid.org) for a key: one made in the
+dashboard does not work here yet.
+
 ```bash
-curl -X POST https://api.iogrid.org/v1/workloads \
-  -H "Authorization: Bearer sk_live_..." \
-  -H "Content-Type: application/json" \
-  -d '{
-    "type": "ios-build",
-    "git_url": "https://github.com/myorg/myapp",
+curl -sS -X POST https://build.iogrid.org/v1/builds \
+  -H "Authorization: Bearer $IOGRID_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{
+    "git_url": "https://github.com/myorg/myapp.git",
     "git_ref": "main",
-    "xcode_version": "16.2",
-    "build_command": "xcodebuild -scheme MyApp -archivePath build/MyApp.xcarchive archive",
-    "artifacts": ["build/MyApp.xcarchive"],
-    "time_limit_seconds": 1800
+    "build_command": "xcodebuild -workspace MyApp.xcworkspace -scheme MyApp -destination \"platform=iOS Simulator,name=iPhone 16 Pro\" build"
   }'
 ```
 
-Artifacts upload to your iogrid S3 bucket and surface as signed URLs.
+The answer has the build id and the address of the live logs. More in the
+[iOS build guide](/workloads/ios-build/).
 
   </TabItem>
 </Tabs>
