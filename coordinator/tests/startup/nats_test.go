@@ -317,7 +317,7 @@ func find(t *testing.T, w *world, name, suffix, addr string) *run {
 }
 
 // query asks the database of a service.
-func (r *run) query(t *testing.T, sql string, args ...any) pgx.Rows {
+func (r *run) query(t *testing.T, sql string, args ...any) [][]any {
 	t.Helper()
 	ctx := context.Background()
 	cfg := r.w.pg.admin.Config().Copy()
@@ -326,12 +326,16 @@ func (r *run) query(t *testing.T, sql string, args ...any) pgx.Rows {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = conn.Close(ctx) })
+	defer func() { _ = conn.Close(ctx) }() // not at the end of the test: eventually asks again and again
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s: %v", sql, err)
 	}
-	return rows
+	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) ([]any, error) { return row.Values() })
+	if err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return all
 }
 
 // startOrders has each of the names in each place, and each pair in both orders.
@@ -374,12 +378,8 @@ func usageReachesBilling(t *testing.T, w *world, n int, order []string) {
 	vpn.start(t, "vpn-svc")
 	vpn.ready(t)
 	vpn.stop(t)
-	inserted := vpn.query(t, `INSERT INTO vpn_sessions (id, customer_id, region, primary_provider_id, current_provider_id, state, bytes_in, bytes_out, terminated_at)
+	vpn.query(t, `INSERT INTO vpn_sessions (id, customer_id, region, primary_provider_id, current_provider_id, state, bytes_in, bytes_out, terminated_at)
 		VALUES ($1, $2, 'eu', $3, $3, 'TERMINATING', $4, 1, now())`, session, workspace, vpnProvider, int64(tunneled))
-	inserted.Close()
-	if err := inserted.Err(); err != nil {
-		t.Fatal(err)
-	}
 
 	want := map[string]string{
 		session: fmt.Sprintf("BANDWIDTH_VPN %s %s %d 140", workspace, vpnProvider, int64(tunneled)),
@@ -426,18 +426,9 @@ func usageArrives(t *testing.T, billing *run, want map[string]string) {
 	var got map[string]string
 	for deadline := time.Now().Add(3 * time.Minute); len(got) < len(want) && time.Now().Before(deadline); time.Sleep(time.Second) {
 		got = map[string]string{}
-		rows := billing.query(t, `SELECT workload_id::text, concat_ws(' ', workload_type, workspace_id, provider_id, quantity, cost_cents) FROM usage_event`)
-		for rows.Next() {
-			var id, row string
-			if err := rows.Scan(&id, &row); err != nil {
-				t.Fatal(err)
-			}
-			got[id] = row
+		for _, row := range billing.query(t, `SELECT workload_id::text, concat_ws(' ', workload_type, workspace_id, provider_id, quantity, cost_cents) FROM usage_event`) {
+			got[row[0].(string)] = row[1].(string)
 		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		_ = rows.Conn().Close(context.Background())
 	}
 	for id, row := range want {
 		if !strings.HasPrefix(got[id], row) {

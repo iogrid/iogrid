@@ -427,15 +427,6 @@ func (r *run) alarmsOf(t *testing.T, kind string) (texts []string) {
 	return texts
 }
 
-func (r *run) exec(t *testing.T, sql string) {
-	t.Helper()
-	rows := r.query(t, sql)
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		t.Fatalf("%s: %v", sql, err)
-	}
-}
-
 // Usage that billing-svc cannot store is put aside with an alarm, comes back when
 // somebody plays it in, and counts once. Usage that it cannot store now waits.
 func TestUsageThatCannotBeStored(t *testing.T) {
@@ -460,22 +451,13 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	count := func(workload string) (n int) {
+	count := func(workload string) int64 {
 		t.Helper()
-		rows := billing.query(t, "SELECT count(*) FROM usage_event WHERE workload_id = $1", workload)
-		for rows.Next() {
-			if err := rows.Scan(&n); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		return n
+		return billing.query(t, "SELECT count(*) FROM usage_event WHERE workload_id = $1", workload)[0][0].(int64)
 	}
 
 	// A rule that the database gets for the test, so that it can be taken away again.
-	billing.exec(t, "ALTER TABLE usage_event ADD CONSTRAINT no_gpu CHECK (workload_type <> 'GPU')")
+	billing.query(t, "ALTER TABLE usage_event ADD CONSTRAINT no_gpu CHECK (workload_type <> 'GPU')")
 	fine, refused, waits := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	bad := []string{"not JSON " + mark, usage(mark, "DOCKER"), usage(uuid.NewString(), mark+"\x00"), usage(refused, "GPU")}
 	for _, event := range append(slices.Clone(bad), usage(fine, "DOCKER")) {
@@ -512,17 +494,17 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 
 	// Closed too early: the next letter of the day opens the alarm again, also when the
 	// database cannot take the alarm at the first try.
-	billing.exec(t, "UPDATE alarm SET closed_at = now(), closed_by = 'somebody'")
+	billing.query(t, "UPDATE alarm SET closed_at = now(), closed_by = 'somebody'")
 	if a := billing.alarms(t); len(a) != 0 {
 		t.Errorf("closed, and still there: %q", a)
 	}
-	billing.exec(t, "ALTER TABLE alarm RENAME TO alarm_away")
+	billing.query(t, "ALTER TABLE alarm RENAME TO alarm_away")
 	send(bad[1])
 	eventually(t, "a second try of the alarm", func() bool {
 		c, err := js.Consumer(ctx, "DEADLETTERS", "billing-svc-dead-letters")
 		return err == nil && c.CachedInfo().NumRedelivered == 1
 	})
-	billing.exec(t, "ALTER TABLE alarm_away RENAME TO alarm")
+	billing.query(t, "ALTER TABLE alarm_away RENAME TO alarm")
 	eventually(t, "the alarm to be open again", func() bool {
 		a := billing.alarms(t)
 		return len(a) == 1 && strings.Contains(a[0], "as dead letter 5: workload_id is not a UUID.")
@@ -569,7 +551,7 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 	if l := letters(t, js); len(l) != 4 || l[3].Sequence != 6 || string(l[3].Data) != event {
 		t.Fatalf("after a replay that was too early: %v", l)
 	}
-	billing.exec(t, "ALTER TABLE usage_event DROP CONSTRAINT no_gpu")
+	billing.query(t, "ALTER TABLE usage_event DROP CONSTRAINT no_gpu")
 	again("6")
 	if n, l := count(refused), letters(t, js); n != 1 || len(l) != 3 {
 		t.Errorf("after the replay the usage is there %d times, with %d letters", n, len(l))
@@ -594,13 +576,13 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 	}
 
 	// The table is away for a while, as before a migration.
-	billing.exec(t, "ALTER TABLE usage_event RENAME TO usage_event_away")
+	billing.query(t, "ALTER TABLE usage_event RENAME TO usage_event_away")
 	send(usage(waits, "DOCKER"))
 	eventually(t, "a second try", func() bool {
 		c, err := js.Consumer(ctx, "BILLING", "billing-svc-metering")
 		return err == nil && c.CachedInfo().NumRedelivered == 1
 	})
-	billing.exec(t, "ALTER TABLE usage_event_away RENAME TO usage_event")
+	billing.query(t, "ALTER TABLE usage_event_away RENAME TO usage_event")
 	eventually(t, "the usage to be stored", func() bool { return count(waits) == 1 })
 	if l := letters(t, js); len(l) != 3 {
 		t.Errorf("%d letters: a reason that passes made one", len(l))
@@ -633,7 +615,7 @@ func TestUsageThatWaitsTooLong(t *testing.T) {
 	if a := billing.alarmsOf(t, "event_waits"); len(a) != 0 {
 		t.Errorf("nothing waits, and the alarms are %q", a)
 	}
-	billing.exec(t, "ALTER TABLE usage_event RENAME TO usage_event_away")
+	billing.query(t, "ALTER TABLE usage_event RENAME TO usage_event_away")
 	ack, err := js.Publish(ctx, "BILLING.metering.test", []byte(usage(uuid.NewString(), "DOCKER")))
 	if err != nil {
 		t.Fatal(err)
