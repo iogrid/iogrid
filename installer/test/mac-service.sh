@@ -398,7 +398,7 @@ owner() { run_with stat -f %u:%g "$1"; }
 # In the folder of the service another account may have put a link.
 root_writes_nothing() {
     if grep -v '^sudo -u _iogrid ' "$MAC/calls" \
-        | grep -E "\.back.* $state/|(cp|mv|tee|install|ln) .*$state/[^ ]*\$|env IOGRID_STATE_DIR=$state "; then
+        | grep -E "\.back.* $state/|(cp|mv|tee|install|ln) .*$state/[^ ]* *\$|env IOGRID_STATE_DIR=$state "; then
         fail "$1: root writes into the folder of the service"
     fi
 }
@@ -537,6 +537,7 @@ by_hand=$(sed -n 's/.*could not be put back.* Copy them: //p' "$work/out")
 [ -n "$by_hand" ] || fail "it does not say what to do"
 rm "$MAC/half"
 ME_NOW=me run_with bash -c "$by_hand"
+root_writes_nothing "what it says is to be done by hand"
 same "$(cat "$state/key.pem")" "a new key" "the key after what it says was done"
 echo "passed: an update that fails leaves the identity as it was"
 
