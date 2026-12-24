@@ -47,7 +47,7 @@ when `NATS_URL` is unset.
 | `GSB_API_KEY` | _empty_ | Google Safe Browsing v4 lookup API key; empty disables the backend |
 | `PHOTODNA_API_KEY` | _empty_ | NCMEC PhotoDNA key; empty puts the backend in stub mode (warning logged on first call) |
 | `REDIS_URL` | _empty_ | Redis connection URL for rate limiting; empty uses in-memory fallback (NOT safe for multi-replica deploys) |
-| `NATS_URL` | _empty_ | NATS JetStream URL for audit emission; empty falls back to slog |
+| `NATS_URL` | _empty_ | NATS JetStream URL for audit emission; empty falls back to slog. The service starts without NATS and connects when it is there; an event from before that is only in the log |
 | `AUDIT_POSTGRES_DSN` | _empty_ | pgx DSN for the optional relational audit mirror; when set, the 90-day retention pruner runs nightly DELETEs in batches of 10_000 |
 | `AUDIT_RETENTION_DAYS` | `90` | Retention horizon for the JetStream stream + Postgres mirror. Clamped up to the 90-day legal floor — values below 90 are coerced to 90 |
 | `PHOTODNA_BLOOM_REFRESH` | `168h` | Cadence at which the NCMEC published-hash bloom filter is rebuilt (7 days matches NCMEC's export cycle) |
@@ -159,8 +159,8 @@ The 90-day retention requirement in `docs/BUSINESS-STRATEGY.md` §6 is enforced 
 three layers:
 
 1. **JetStream `MaxAge`** — the `AUDIT` stream is configured with
-   `MaxAge = 90d` at creation. The pruner re-applies this every 24h
-   in case of config drift.
+   `MaxAge = AUDIT_RETENTION_DAYS`. The service re-applies this whenever
+   it connects to NATS and every minute after that.
 2. **Postgres mirror DELETE** — when `AUDIT_POSTGRES_DSN` is set the
    pruner runs a bounded-batch DELETE (`LIMIT 10_000` per pass) keyed
    on a `created_at` index, every 24h. The index is created

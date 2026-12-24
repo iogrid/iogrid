@@ -18,20 +18,21 @@ const services = "../../services"
 
 // noSecret has the settings that are only named like a secret.
 var noSecret = map[string]string{
-	"ACCESS_TOKEN_TTL":          "a duration",
-	"AUTHED_BURST":              "a number",
-	"AUTHED_RATE_PER_SEC":       "a number",
-	"BUILD_GATEWAY_STATIC_USER": "the id of a user",
-	"GRID_TOKEN_PROGRAM_ID":     "a public address",
-	"JWT_KEYPAIR_AUTOGEN":       "a switch",
-	"JWT_KEY_ID":                "the public name of a key",
-	"JWT_PRIVATE_KEY_PATH":      "a file already",
-	"JWT_PUBLIC_KEY_PATH":       "a file already",
-	"REFRESH_TOKEN_TTL":         "a duration",
-	"SERVER_PUBLIC_KEY_B64":     "a public key",
-	"TLS_KEY_PATH":              "a file already",
-	"USER_ROLE_ADMIN":           "no setting: a value of an enum",
-	"USER_ROLE_PROVIDER":        "no setting: a value of an enum",
+	"ACCESS_TOKEN_TTL":              "a duration",
+	"AUTHED_BURST":                  "a number",
+	"AUTHED_RATE_PER_SEC":           "a number",
+	"BUILD_GATEWAY_STATIC_USER":     "the id of a user",
+	"GRID_TOKEN_PROGRAM_ID":         "a public address",
+	"JWT_KEYPAIR_AUTOGEN":           "a switch",
+	"JWT_KEY_ID":                    "the public name of a key",
+	"JWT_PRIVATE_KEY_PATH":          "a file already",
+	"JWT_PUBLIC_KEY_PATH":           "a file already",
+	"JWT_VERIFIER_PUBLIC_KEY_PATHS": "public keys",
+	"REFRESH_TOKEN_TTL":             "a duration",
+	"SERVER_PUBLIC_KEY_B64":         "a public key",
+	"TLS_KEY_PATH":                  "a file already",
+	"USER_ROLE_ADMIN":               "no setting: a value of an enum",
+	"USER_ROLE_PROVIDER":            "no setting: a value of an enum",
 }
 
 var (
@@ -122,15 +123,18 @@ func TestEveryServiceLoadsTheFilesFirst(t *testing.T) {
 	}
 }
 
-// A login file is only used by package natsconn.
+// A login file is only used by package natsconn, and a stream has one definition:
+// a service with its own took the subjects of the others out of it.
 func TestEveryNATSConnectionGoesThroughNatsconn(t *testing.T) {
 	err := filepath.WalkDir(services, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
 		}
 		src, err := os.ReadFile(path)
-		if err == nil && strings.Contains(string(src), "nats.Connect(") {
-			t.Errorf("%s: use natsconn.Connect", path)
+		for _, own := range []string{"nats.Connect(", "natsconn.Connect(", "StreamConfig{", "DeleteStream("} {
+			if err == nil && strings.Contains(string(src), own) {
+				t.Errorf("%s has %s: use natsconn.Open and the streams of natsconn", path, own)
+			}
 		}
 		return err
 	})

@@ -14,7 +14,7 @@ type capturingPublisher struct {
 	data    []byte
 }
 
-func (c *capturingPublisher) Publish(subject string, data []byte) error {
+func (c *capturingPublisher) Publish(_ context.Context, subject string, data []byte) error {
 	c.subject = subject
 	c.data = data
 	return nil

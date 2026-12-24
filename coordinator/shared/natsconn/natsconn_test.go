@@ -1,6 +1,7 @@
 package natsconn
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -54,6 +55,26 @@ func TestListsThatAreValid(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "NATS_URL is not a valid address") {
 			t.Errorf("%s: refused", servers)
+		}
+	}
+}
+
+// The tests with a real server are in ../../tests/startup.
+
+func TestExtend(t *testing.T) {
+	for _, c := range []struct{ have, want, out []string }{
+		{nil, []string{"a.>"}, []string{"a.>"}},
+		{[]string{"a.>"}, []string{"a.>"}, []string{"a.>"}},
+		{[]string{"old.>"}, []string{"a.>", "b.*"}, []string{"old.>", "a.>", "b.*"}},
+		{[]string{">"}, []string{"a.>"}, []string{">"}},
+		{[]string{"a.*.c"}, []string{"a.b.c"}, []string{"a.*.c"}},
+		{[]string{"a.b.c", "x", "a.d"}, []string{"a.>"}, []string{"x", "a.>"}},
+		{[]string{"a"}, []string{"a.>"}, []string{"a", "a.>"}},
+		{[]string{"a.b.c"}, []string{"a.*"}, []string{"a.b.c", "a.*"}},
+		{[]string{"a.*"}, []string{"a.>"}, []string{"a.>"}},
+	} {
+		if got := extend(c.have, c.want); !slices.Equal(got, c.out) {
+			t.Errorf("extend(%q, %q) = %q, want %q", c.have, c.want, got, c.out)
 		}
 	}
 }

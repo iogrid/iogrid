@@ -13,6 +13,8 @@ export default defineConfig({
     globals: true,
     include: ["src/**/*.test.{ts,tsx}"],
     exclude: ["tests/**", "node_modules/**", ".next/**"],
+    // It imports "next/server", which only a bundler finds.
+    server: { deps: { inline: ["next-auth"] } },
   },
   resolve: {
     alias: {

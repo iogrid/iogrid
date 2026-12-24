@@ -42,3 +42,24 @@ func TestLoad_RejectsZeroRate(t *testing.T) {
 		t.Fatal("expected rejection")
 	}
 }
+
+// An empty value is an answer: there is no proxy here.
+func TestLoad_ProxyEndpoint(t *testing.T) {
+	load := func() string {
+		t.Helper()
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.ProxyEndpoint
+	}
+	if got := load(); got != "proxy.iogrid.org:443" {
+		t.Errorf("without the setting: %q", got)
+	}
+	for _, want := range []string{"", "proxy.example.org:1443"} {
+		t.Setenv("PROXY_ENDPOINT", want)
+		if got := load(); got != want {
+			t.Errorf("set to %q: %q", want, got)
+		}
+	}
+}

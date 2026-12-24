@@ -60,10 +60,6 @@ type Config struct {
 	// event emission. Empty falls back to slog-only emission.
 	NATSURL string
 
-	// MeterBytesEvery is the byte interval at which the relay loop emits
-	// a billing event. Default 1 MiB (per task spec).
-	MeterBytesEvery uint64
-
 	// MaxFailoverAttempts caps how many providers a single connection
 	// will try before giving up. Default 3 (per task spec).
 	MaxFailoverAttempts int
@@ -76,6 +72,11 @@ type Config struct {
 	// assignment AND the daemon endpoint to accept our TCP connect.
 	// Default 10 seconds.
 	DialTimeout time.Duration
+
+	// StopTimeout is how long everything together may take after SIGTERM. Usage
+	// that neither NATS nor Redis has by then is written to the log. It must be
+	// some seconds less than the grace period of the pod. Default 20 seconds.
+	StopTimeout time.Duration
 
 	// AllowPorts is the set of TCP destination ports the proxy will
 	// forward. Empty means "all ports allowed except the explicit
@@ -95,10 +96,10 @@ func Defaults() Config {
 		ListenAddr:          ":443",
 		HealthAddr:          ":8080",
 		SessionTTL:          30 * time.Minute,
-		MeterBytesEvery:     1 << 20, // 1 MiB
 		MaxFailoverAttempts: 3,
 		IdleTimeout:         5 * time.Minute,
 		DialTimeout:         10 * time.Second,
+		StopTimeout:         20 * time.Second,
 		// docs/LEGAL.md mandatory outbound port restrictions.
 		BlockPorts: []int{25, 465, 587, 2525, 6667, 6697, 9001, 9030},
 	}
@@ -118,10 +119,10 @@ func Load() Config {
 	c.RedisURL = os.Getenv("REDIS_URL")
 	c.SessionTTL = durationEnv("SESSION_TTL", c.SessionTTL)
 	c.NATSURL = os.Getenv("NATS_URL")
-	c.MeterBytesEvery = uint64(intEnv("METER_BYTES_EVERY", int(c.MeterBytesEvery)))
 	c.MaxFailoverAttempts = intEnv("MAX_FAILOVER_ATTEMPTS", c.MaxFailoverAttempts)
 	c.IdleTimeout = durationEnv("IDLE_TIMEOUT", c.IdleTimeout)
 	c.DialTimeout = durationEnv("DIAL_TIMEOUT", c.DialTimeout)
+	c.StopTimeout = durationEnv("STOP_TIMEOUT", c.StopTimeout)
 	if v := os.Getenv("ALLOW_PORTS"); v != "" {
 		c.AllowPorts = intCSV(v)
 	}

@@ -2,11 +2,13 @@
 
 import * as React from "react";
 import { toast } from "sonner";
+import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { browserApi } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import type { UUIDValue, WorkloadType } from "@/lib/types";
+import { useWorkspace } from "@/lib/use-workspace";
 
 interface RecentRow {
   id: string;
@@ -32,11 +34,7 @@ export function WorkloadsPanel() {
   const [submitting, setSubmitting] = React.useState(false);
   const [recent, setRecent] = React.useState<RecentRow[]>([]);
   const [filter, setFilter] = React.useState<string>("all");
-  const [wsId, setWsId] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    setWsId(localStorage.getItem("iogrid_workspace_id"));
-  }, []);
+  const { id: wsId, error: wsError } = useWorkspace();
 
   // Server-backed dispatch list (#677): before this, `recent` was purely
   // browser-local state, so a customer's workloads vanished on refresh or
@@ -89,7 +87,7 @@ export function WorkloadsPanel() {
             // Stamp the workspace so the workload lands in (and lists from)
             // this workspace — the live probe showed it persisting with an
             // empty workspaceId otherwise, invisible to the filtered list.
-            ...(wsId ? { workspaceId: { value: wsId } } : {}),
+            workspaceId: { value: wsId },
             ...payload,
           },
         },
@@ -121,6 +119,8 @@ export function WorkloadsPanel() {
 
   const filtered =
     filter === "all" ? recent : recent.filter((r) => r.type === filter);
+
+  if (!wsId) return <WorkspaceNotice error={wsError} />;
 
   return (
     <div className="space-y-6">

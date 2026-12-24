@@ -29,7 +29,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -247,7 +246,7 @@ func (s *Set) LoadURL(ctx context.Context, url string) (int, error) {
 	return s.Load(resp.Body)
 }
 
-// Refresher runs Load periodically. Cancel ctx to stop.
+// Refresher runs Load periodically until Stop, or until its ctx ends.
 //
 // StevenBlack publishes daily; we refresh weekly so a freshly-deployed
 // gateway always has an up-to-date list within 7 days of any new ad
@@ -257,7 +256,7 @@ type Refresher struct {
 	URL      string
 	Interval time.Duration
 	OnReload func(count int, err error)
-	stopOnce sync.Once
+	cancel   context.CancelFunc
 	done     chan struct{}
 }
 
@@ -268,6 +267,7 @@ func (r *Refresher) Start(ctx context.Context) {
 	if r.Interval == 0 {
 		r.Interval = 7 * 24 * time.Hour
 	}
+	ctx, r.cancel = context.WithCancel(ctx)
 	r.done = make(chan struct{})
 	go func() {
 		defer close(r.done)
@@ -287,14 +287,13 @@ func (r *Refresher) Start(ctx context.Context) {
 	}()
 }
 
-// Stop blocks until the background refresh loop has exited. Safe to call
+// Stop ends the background refresh loop and waits for it. Safe to call
 // multiple times.
 func (r *Refresher) Stop() {
-	r.stopOnce.Do(func() {
-		if r.done != nil {
-			<-r.done
-		}
-	})
+	if r.done != nil {
+		r.cancel()
+		<-r.done
+	}
 }
 
 // ErrEmpty is returned by LoadFromAny when no source could be loaded.

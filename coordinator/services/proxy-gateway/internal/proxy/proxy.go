@@ -16,13 +16,13 @@
 //     (with sticky_provider_hint propagated).
 //  6. Dial the chosen provider tunnel endpoint.
 //  7. Send the SOCKS5/HTTP "success" reply to the customer.
-//  8. relay.Run bidirectional with metering every 1 MiB.
+//  8. relay.Run bidirectional; its totals are reported when it ends.
 //  9. On provider drop or relay error, re-dispatch up to N times
 //     (configurable; default 3) — invisible to the customer except
 //     for a one-time connection reset.
 //
 // Everything emits structured AuditEvents to JetStream AUDIT and
-// metering BillingEvents to JetStream BILLING.
+// usage events to JetStream BILLING.
 package proxy
 
 import (
@@ -91,6 +91,7 @@ type Server struct {
 	mu       sync.Mutex
 	listener net.Listener
 	closed   atomic.Bool
+	conns    sync.WaitGroup
 }
 
 // New constructs a Server with sane defaults.
@@ -125,18 +126,24 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("proxy: listen %q: %w", addr, err)
 	}
-	s.mu.Lock()
-	s.listener = ln
-	s.mu.Unlock()
-	s.Logger.Info("proxy listener ready",
-		slog.String("addr", ln.Addr().String()),
-		slog.Bool("tls", s.TLSConfig != nil),
-	)
 	return s.Serve(ctx, ln)
 }
 
 // Serve runs the accept loop on an externally-provided listener (test seam).
+// When ctx ends it returns after the open connections, which end with it: their
+// traffic is reported at the end of each.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	s.mu.Lock()
+	s.listener = ln
+	closed := s.closed.Load()
+	s.mu.Unlock()
+	if closed { // told to stop while it was still starting
+		return ln.Close()
+	}
+	s.Logger.Info("proxy listener ready",
+		slog.String("addr", ln.Addr().String()),
+		slog.Bool("tls", s.TLSConfig != nil),
+	)
 	go func() {
 		<-ctx.Done()
 		_ = s.Close()
@@ -145,6 +152,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		conn, err := ln.Accept()
 		if err != nil {
 			if s.closed.Load() {
+				s.conns.Wait()
 				return nil
 			}
 			var ne net.Error
@@ -153,22 +161,22 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			}
 			return err
 		}
-		go s.handle(ctx, conn)
+		s.conns.Add(1)
+		go func() {
+			defer s.conns.Done()
+			s.handle(ctx, conn)
+		}()
 	}
 }
 
-// Close stops accepting new connections.
+// Close stops accepting new connections, also when it comes before Serve.
 func (s *Server) Close() error {
-	if !s.closed.CompareAndSwap(false, true) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed.Swap(true) || s.listener == nil {
 		return nil
 	}
-	s.mu.Lock()
-	ln := s.listener
-	s.mu.Unlock()
-	if ln != nil {
-		return ln.Close()
-	}
-	return nil
+	return s.listener.Close()
 }
 
 // Addr returns the bound address (test helper).
@@ -190,6 +198,8 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 		_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now().Add(-time.Second)) })
+	defer stop()
 
 	br := bufio.NewReader(conn)
 	first, err := br.Peek(1)
@@ -345,7 +355,7 @@ func (s *Server) handleSocks5(ctx context.Context, conn net.Conn, br *bufio.Read
 		return
 	}
 
-	asg, providerConn, err := s.dialWithFailover(ctx, customer, destination, req.Host, uint32(req.Port), sessionID, logger)
+	asg, providerConn, err := s.dialWithFailover(ctx, customer, stickyProviderID, destination, req.Host, uint32(req.Port), sessionID, logger)
 	if err != nil {
 		code := byte(socks5.ReplyHostUnreachable)
 		if errors.Is(err, dispatch.ErrNoEligibleProvider) {
@@ -388,7 +398,7 @@ func (s *Server) handleSocks5(ctx context.Context, conn net.Conn, br *bufio.Read
 		TraceID:     traceID,
 	})
 
-	counters := s.runRelay(ctx, conn, providerConn, customer, asg, sessionID)
+	counters := s.runRelay(ctx, conn, providerConn, customer, asg)
 	s.emitAudit(ctx, audit.AuditEvent{
 		EventKind:   "relay_ended",
 		Protocol:    "socks5",
@@ -513,7 +523,7 @@ func (s *Server) handleHTTPConnect(ctx context.Context, conn net.Conn, br *bufio
 		return
 	}
 
-	asg, providerConn, err := s.dialWithFailover(ctx, customer, req.Target(), req.Host, uint32(req.Port), sessionID, logger)
+	asg, providerConn, err := s.dialWithFailover(ctx, customer, stickyProviderID, req.Target(), req.Host, uint32(req.Port), sessionID, logger)
 	if err != nil {
 		_ = httpconnect.WriteError(conn, 502, "Bad Gateway")
 		s.emitAudit(ctx, audit.AuditEvent{
@@ -552,7 +562,7 @@ func (s *Server) handleHTTPConnect(ctx context.Context, conn net.Conn, br *bufio
 		TraceID:     traceID,
 	})
 
-	counters := s.runRelay(ctx, conn, providerConn, customer, asg, sessionID)
+	counters := s.runRelay(ctx, conn, providerConn, customer, asg)
 	s.emitAudit(ctx, audit.AuditEvent{
 		EventKind:   "relay_ended",
 		Protocol:    "http_connect",
@@ -659,21 +669,14 @@ func (s *Server) portAllowed(port int) bool {
 	return true
 }
 
-// dialWithFailover walks dispatch + dial. Tries up to MaxFailoverAttempts.
-func (s *Server) dialWithFailover(ctx context.Context, c *auth.Customer, destination, host string, port uint32, sessionID string, logger *slog.Logger) (*dispatch.Assignment, net.Conn, error) {
+// dialWithFailover walks dispatch + dial, with the sticky provider first if there
+// is one. Tries up to MaxFailoverAttempts.
+func (s *Server) dialWithFailover(ctx context.Context, c *auth.Customer, sticky, destination, host string, port uint32, sessionID string, logger *slog.Logger) (*dispatch.Assignment, net.Conn, error) {
 	max := s.Config.MaxFailoverAttempts
 	if max <= 0 {
 		max = 3
 	}
 	excluded := map[string]struct{}{}
-
-	// Honour sticky binding if available.
-	sticky := ""
-	if s.Sessions != nil && c != nil {
-		if b, err := s.Sessions.Get(ctx, c.CustomerID, destination); err == nil {
-			sticky = b.ProviderID
-		}
-	}
 
 	for attempt := 0; attempt < max; attempt++ {
 		req := dispatch.Request{
@@ -800,23 +803,18 @@ func writeForwarderPreamble(c net.Conn, attemptID, host string, port uint32, tim
 	return err
 }
 
-// runRelay runs the bidirectional copy + metering.
-func (s *Server) runRelay(ctx context.Context, customer, provider net.Conn, c *auth.Customer, asg *dispatch.Assignment, sessionID string) relay.Counters {
-	counters, _ := relay.Run(ctx, customer, provider, relay.Options{
-		MeterEvery:  s.Config.MeterBytesEvery,
-		IdleTimeout: s.Config.IdleTimeout,
-		Meter: func(ctx context.Context, bytesIn, bytesOut uint64) error {
-			return s.emitBilling(ctx, audit.BillingEvent{
-				CustomerID:  c.CustomerID,
-				WorkspaceID: c.WorkspaceID,
-				ProviderID:  asg.ProviderID,
-				BytesIn:     bytesIn,
-				BytesOut:    bytesOut,
-				SessionID:   sessionID,
-				WorkloadID:  asg.WorkloadID,
-			})
-		},
-	})
+// runRelay runs the bidirectional copy and reports its traffic.
+func (s *Server) runRelay(ctx context.Context, customer, provider net.Conn, c *auth.Customer, asg *dispatch.Assignment) relay.Counters {
+	counters, _ := relay.Run(ctx, customer, provider, relay.Options{IdleTimeout: s.Config.IdleTimeout})
+	if s.Emitter != nil {
+		s.Emitter.EmitUsage(audit.Relay{
+			WorkloadID:  asg.WorkloadID,
+			WorkspaceID: c.WorkspaceID,
+			ProviderID:  asg.ProviderID,
+			BytesIn:     counters.BytesIn,
+			BytesOut:    counters.BytesOut,
+		})
+	}
 	return counters
 }
 
@@ -831,14 +829,8 @@ func (s *Server) emitAudit(ctx context.Context, ev audit.AuditEvent) {
 	if s.Emitter == nil {
 		return
 	}
-	_ = s.Emitter.EmitAudit(ctx, ev)
-}
-
-func (s *Server) emitBilling(ctx context.Context, ev audit.BillingEvent) error {
-	if s.Emitter == nil {
-		return nil
-	}
-	return s.Emitter.EmitBilling(ctx, ev)
+	// The end of a relay is reported at shutdown too.
+	s.Emitter.EmitAudit(context.WithoutCancel(ctx), ev)
 }
 
 // newSessionID returns a 16-hex-char random id.

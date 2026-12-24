@@ -16,6 +16,13 @@ describe("CategoryGrid", () => {
     expect(screen.getAllByRole("checkbox")).toHaveLength(CATEGORIES.length);
   });
 
+  it("shows no number that nobody has counted", () => {
+    const { container } = render(
+      <CategoryGrid categories={CATEGORIES} selected={[]} onToggle={() => {}} />,
+    );
+    expect(container.textContent).not.toMatch(/\d+ customers/);
+  });
+
   it("toggles a category through onToggle", () => {
     const onToggle = vi.fn();
     render(

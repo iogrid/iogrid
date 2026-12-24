@@ -265,9 +265,8 @@ func (a *API) RemoveMyIdentifier(w http.ResponseWriter, r *http.Request) {
 
 // DeleteMyAccount soft-deletes the caller's user record + revokes every
 // session. Requires the body to carry a step_up_token minted within the
-// last 5 minutes via /api/v1/account/step-up/*; the dummy "confirmation
-// phrase" the panel collects exists only to defend against accidental
-// clicks — the cryptographic guard is the step-up token.
+// last 5 minutes by identity-svc (/v1/auth/step-up/*). A session of the
+// website has none, so the website does not offer this.
 //
 //	DELETE /api/v1/me  { step_up_token, reason? }
 //	-> 200 {deleted_at, sessions_revoked}

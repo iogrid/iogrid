@@ -18,13 +18,14 @@ vi.mock("@/lib/api", () => ({
   browserApi: () => ({ get: apiGet, post: apiPost }),
 }));
 
+vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: "ws1" }) }));
+
 describe("WorkloadsPanel", () => {
   beforeEach(() => {
     apiGet.mockReset().mockResolvedValue({
       workloads: [{ id: "w1", type: "WORKLOAD_TYPE_IOS_BUILD", status: "SUCCEEDED" }],
     });
     apiPost.mockReset().mockResolvedValue({ workloadId: { value: "w2" } });
-    localStorage.setItem("iogrid_workspace_id", "ws1");
   });
 
   it("still lists and filters the iOS builds of before", async () => {

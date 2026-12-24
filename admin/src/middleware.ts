@@ -2,6 +2,7 @@ import NextAuth from "next-auth";
 import { NextResponse } from "next/server";
 
 import { authConfig } from "@/auth.config";
+import { isAdminEmail } from "@/lib/admin-emails";
 
 /**
  * Edge-runtime middleware for the admin/ app.
@@ -24,21 +25,6 @@ import { authConfig } from "@/auth.config";
  * Node's `stream` module and crashes the edge runtime.
  */
 const { auth } = NextAuth(authConfig);
-
-function adminEmails(): Set<string> {
-  const raw = process.env.IOGRID_ADMIN_EMAILS ?? "";
-  return new Set(
-    raw
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean),
-  );
-}
-
-function isAdminEmail(email: string | null | undefined): boolean {
-  if (!email) return false;
-  return adminEmails().has(email.toLowerCase());
-}
 
 export default auth(function middleware(req) {
   const { pathname } = req.nextUrl;
@@ -69,7 +55,7 @@ export default auth(function middleware(req) {
       JSON.stringify({
         code: "forbidden",
         message:
-          "This email is not on the iogrid admin allowlist. Sign out and sign in with an admin account, or use iogrid.org for non-admin surfaces.",
+          "This email is not on the iogrid admin allowlist. Sign out and sign in with an admin account, or use the public website for everything else.",
       }),
       {
         status: 403,

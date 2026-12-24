@@ -73,6 +73,8 @@ type Forwarder struct {
 	listener net.Listener
 	wg       sync.WaitGroup
 	closed   atomic.Bool
+
+	drainLimit time.Duration // for the tunnels that are open at Close
 }
 
 // New builds a Forwarder. The listener is NOT bound yet — call Start.
@@ -83,7 +85,7 @@ func New(opts Options) *Forwarder {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	return &Forwarder{opts: opts}
+	return &Forwarder{opts: opts, drainLimit: 10 * time.Second}
 }
 
 // Start binds the TCP listener and spawns the accept loop. Returns the
@@ -105,7 +107,8 @@ func (f *Forwarder) Start(ctx context.Context) (net.Addr, error) {
 	return ln.Addr(), nil
 }
 
-// Close stops the listener and waits for in-flight connections to drain.
+// Close stops the listener and lets the open tunnels finish, but no longer than
+// drainLimit: they last for as long as the customer likes.
 func (f *Forwarder) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {
 		return nil
@@ -114,7 +117,16 @@ func (f *Forwarder) Close() error {
 	if f.listener != nil {
 		err = f.listener.Close()
 	}
-	f.wg.Wait()
+	drained := make(chan struct{})
+	go func() {
+		f.wg.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(f.drainLimit):
+		f.opts.Log.Warn("forwarder: tunnels are still open and end with the service")
+	}
 	return err
 }
 

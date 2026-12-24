@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 func TestWriteEvent_AllFields(t *testing.T) {
@@ -80,6 +85,57 @@ func TestHandler_StreamsAndStopsOnCancel(t *testing.T) {
 	}
 	if !strings.Contains(out, "event: tick") {
 		t.Fatalf("missing event: %q", out)
+	}
+}
+
+// The server waits for every open call when it is told to stop.
+func TestHandler_EndsWithTheService(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	open := make(chan struct{})
+	p := ProducerFunc(func(ctx context.Context, _ string, _ func(Event) error) error {
+		close(open)
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- server.Run(ctx, server.Options{ListenAddr: addr, Mount: func(r chi.Router) { r.Get("/", Handler(p, 0)) }})
+	}()
+	body := make(chan string, 1)
+	go func() {
+		for i := 0; i < 100; i++ {
+			if resp, err := http.Get("http://" + addr); err == nil {
+				b, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				body <- string(b)
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	select {
+	case <-open:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no stream")
+	}
+	stop()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the service waits for the stream")
+	}
+	if got := <-body; got != ": open\n\n" {
+		t.Errorf("the browser got %q", got)
 	}
 }
 

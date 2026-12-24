@@ -66,11 +66,6 @@ export interface ProxyToBffOptions {
    * Override the request method. Defaults to the incoming method.
    */
   method?: string;
-  /**
-   * Override the upstream path. Defaults to the request URL's
-   * pathname + search.
-   */
-  upstreamPath?: string;
 }
 
 /**
@@ -114,11 +109,9 @@ export async function proxyToBff(
   }
 
   const reqUrl = new URL(req.url);
-  // `upstreamPath` overrides the URL path entirely (used by /admin/
-  // providers/list which fans Connect-RPC). When omitted, the
-  // same-origin path is forwarded verbatim. Search params (provider_id,
-  // start, end, ...) are kept intact.
-  const path = opts.upstreamPath ?? reqUrl.pathname + reqUrl.search;
+  // Always the same path as here. A test of gateway-bff compares the two
+  // (frontend_routes_test.go).
+  const path = reqUrl.pathname + reqUrl.search;
   const upstreamURL = trimSlash(upstreamBase) + path;
 
   // Build the outbound headers. Session is the source of truth for

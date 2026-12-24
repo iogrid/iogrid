@@ -1,10 +1,13 @@
 package metering
 
 import (
+	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestEventToStoreEvent_Happy(t *testing.T) {
@@ -77,5 +80,16 @@ func TestEventToStoreEvent_NoProvider(t *testing.T) {
 	}
 	if row.ProviderID != nil {
 		t.Errorf("expected nil ProviderID for bandwidth pool workload")
+	}
+}
+
+func TestUnusable(t *testing.T) {
+	for code, want := range map[string]bool{"22021": true, "23514": true, "40001": false, "53300": false, "57P01": false} {
+		if got := unusable(fmt.Errorf("insert: %w", &pgconn.PgError{Code: code})); got != want {
+			t.Errorf("%s: %v", code, got)
+		}
+	}
+	if unusable(context.DeadlineExceeded) {
+		t.Error("a slow database is no reason to drop an event")
 	}
 }

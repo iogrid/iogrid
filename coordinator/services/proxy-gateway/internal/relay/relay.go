@@ -1,14 +1,13 @@
 // Package relay implements the bidirectional byte pump between the
 // customer-facing connection and the chosen provider's tunnel endpoint.
 //
-// Two goroutines copy bytes in each direction. Every N bytes (default
-// 1 MiB per task spec) the relay emits a BillingEvent. The relay never
-// inspects content — neither headers nor TLS payload — consistent with
-// the docs/LEGAL.md common-carrier defence.
+// Two goroutines copy bytes in each direction. The relay never inspects
+// content — neither headers nor TLS payload — consistent with the
+// docs/LEGAL.md common-carrier defence.
 //
 // On either side EOF the relay closes the other half-duplex with a TCP
 // half-close so any in-flight bytes flush cleanly, then returns the
-// final counters so the caller can emit a terminal BillingEvent.
+// final counters.
 package relay
 
 import (
@@ -33,19 +32,8 @@ type Counters struct {
 	Duration time.Duration
 }
 
-// MeterFunc is invoked every MeterEvery bytes (and once on terminate)
-// with the running totals so the caller can emit BillingEvents.
-//
-// The relay does NOT block on MeterFunc; if it returns an error the
-// relay logs and continues — billing is best-effort.
-type MeterFunc func(ctx context.Context, bytesIn, bytesOut uint64) error
-
 // Options configure Run.
 type Options struct {
-	// MeterEvery is the byte interval between meter callbacks. 0 = 1 MiB.
-	MeterEvery uint64
-	// Meter, if non-nil, is invoked on every threshold crossing.
-	Meter MeterFunc
 	// IdleTimeout terminates the relay if no bytes flow in either
 	// direction for the supplied duration. 0 disables idle-timeout.
 	IdleTimeout time.Duration
@@ -65,10 +53,6 @@ func Run(ctx context.Context, customer, provider net.Conn, opts Options) (Counte
 	if bufSize <= 0 {
 		bufSize = 32 << 10
 	}
-	meterEvery := opts.MeterEvery
-	if meterEvery == 0 {
-		meterEvery = 1 << 20
-	}
 
 	var (
 		bytesIn, bytesOut uint64
@@ -87,27 +71,6 @@ func Run(ctx context.Context, customer, provider net.Conn, opts Options) (Counte
 			firstErr = err
 		}
 		errMu.Unlock()
-	}
-
-	// emit fires the meter callback when a threshold is crossed. Uses
-	// atomic loads so either goroutine can call it.
-	var emittedTotal atomic.Uint64
-	emit := func(force bool) {
-		in := atomic.LoadUint64(&bytesIn)
-		out := atomic.LoadUint64(&bytesOut)
-		sum := in + out
-		prev := emittedTotal.Load()
-		if !force && sum-prev < meterEvery {
-			return
-		}
-		if opts.Meter != nil {
-			emittedTotal.Store(sum)
-			if err := opts.Meter(ctx, in, out); err != nil {
-				// don't capture as a relay error — billing is
-				// best-effort, never blocks data plane.
-				_ = err
-			}
-		}
 	}
 
 	startedAt := time.Now()
@@ -152,7 +115,6 @@ func Run(ctx context.Context, customer, provider net.Conn, opts Options) (Counte
 					closeWrite(provider)
 					return
 				}
-				emit(false)
 			}
 			if err != nil {
 				captureErr(err)
@@ -175,7 +137,6 @@ func Run(ctx context.Context, customer, provider net.Conn, opts Options) (Counte
 					closeWrite(customer)
 					return
 				}
-				emit(false)
 			}
 			if err != nil {
 				captureErr(err)
@@ -201,9 +162,6 @@ func Run(ctx context.Context, customer, provider net.Conn, opts Options) (Counte
 	if watchdogStop != nil {
 		close(watchdogStop)
 	}
-
-	// Final terminal meter emission so billing sees the tail.
-	emit(true)
 
 	return Counters{
 		BytesIn:  atomic.LoadUint64(&bytesIn),

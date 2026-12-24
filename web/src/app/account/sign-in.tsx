@@ -11,11 +11,14 @@ export function SignInPanel({
   signInWithGoogle,
   signInWithEmail,
   callbackUrl,
+  message,
   googleEnabled = true,
 }: {
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (data: FormData) => Promise<void>;
   callbackUrl?: string;
+  /** Why the last attempt did not work. */
+  message?: string;
   /**
    * Whether Google OAuth is actually configured (real client id, not the
    * phase0 placeholder). Decided server-side; when false we hide the
@@ -35,6 +38,15 @@ export function SignInPanel({
         {googleEnabled ? " Google or email" : " email"} — your role (provider /
         customer / both) is chosen after first login.
       </p>
+
+      {message ? (
+        <p
+          role="alert"
+          className="mt-6 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          {message}
+        </p>
+      ) : null}
 
       <div className="mt-8 space-y-3">
         {googleEnabled ? (

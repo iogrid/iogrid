@@ -1,53 +1,17 @@
 "use client";
 
 /**
- * TierLockupCard — surfaces the provider's $GRID earnings-lockup tier +
- * the rolling per-payout vesting schedule (whitepaper §7). Two honest
- * states (issue #634 / #417 anti-fake guardrail):
- *
- *   - When the staking backend reports a real opted-in tier, we
- *     highlight it in the ladder + show the staked-$GRID headline.
- *   - When the backend is the Phase-0 empty stub (opted_in:false,
- *     stake_amount:0 — gateway-bff routes.go emptyStakingState), we do
- *     NOT fabricate a staked balance or a fake vest %. We render the
- *     mandatory Standard tier as the active row + the tier ladder as a
- *     "what you'd get if you upgrade" reference, with an explicit
- *     "No live vesting positions yet" note.
+ * TierLockupCard — the lockup of a provider's $GRID earnings and the vesting
+ * schedule of every payout (whitepaper §7). Everybody is on the Standard tier:
+ * no service offers the others yet.
  */
 
-import * as React from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import {
-  PROVIDER_TIERS,
-  tierByName,
-  type ProviderTier,
-} from "@/lib/provider-tiers";
+import { DEFAULT_TIER, PROVIDER_TIERS } from "@/lib/provider-tiers";
 
-export interface StakingState {
-  /** UI-amount of $GRID currently locked/staked, or null when unknown. */
-  stakeAmountUi: number | null;
-  /** Whether the provider has opted into a tier above Standard. */
-  optedIn: boolean;
-  /** Active tier name reported by the backend, if any. */
-  tierName: string | null;
-}
-
-export function TierLockupCard({ state }: { state: StakingState | null }) {
-  const loading = state === null;
-  // Standard is the mandatory base lockup — it's the active tier whenever
-  // the provider hasn't opted up (or the backend can't tell us yet).
-  const activeTier: ProviderTier = state?.optedIn
-    ? tierByName(state.tierName)
-    : tierByName("Standard");
-
-  // Honest staked headline: only show a number when the backend actually
-  // returned one (> 0). The Phase-0 stub returns 0 — we render an
-  // explicit empty note instead of "0 $GRID staked" which reads like a
-  // real position.
-  const hasRealStake =
-    typeof state?.stakeAmountUi === "number" && (state?.stakeAmountUi ?? 0) > 0;
-
+export function TierLockupCard() {
+  const activeTier = DEFAULT_TIER;
   return (
     <Card data-testid="tier-lockup-card">
       <CardHeader>
@@ -59,37 +23,16 @@ export function TierLockupCard({ state }: { state: StakingState | null }) {
         </p>
       </CardHeader>
       <CardContent className="space-y-5">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Stat
-            label="Staked / locked $GRID"
-            value={
-              loading
-                ? "…"
-                : hasRealStake
-                  ? `${state!.stakeAmountUi!.toLocaleString()} $GRID`
-                  : "—"
-            }
-            hint={
-              loading || hasRealStake
-                ? undefined
-                : "No live vesting positions yet"
-            }
-          />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Stat
             label="Current tier"
-            value={loading ? "…" : activeTier.name}
-            hint={
-              loading
-                ? undefined
-                : state?.optedIn
-                  ? "Opted-in"
-                  : "Mandatory base lockup"
-            }
+            value={activeTier.name}
+            hint="Mandatory base lockup"
           />
           <Stat
             label="Rewards multiplier"
-            value={loading ? "…" : `${activeTier.multiplier.toFixed(2)}×`}
-            hint={loading ? undefined : "Applied to effective work weight"}
+            value={`${activeTier.multiplier.toFixed(2)}×`}
+            hint="Applied to effective work weight"
           />
         </div>
 
@@ -149,7 +92,7 @@ export function TierLockupCard({ state }: { state: StakingState | null }) {
           <p className="mt-2 text-xs text-muted-foreground">
             Rolling, per-payout: each distribution starts its own clock —
             0% during the cliff, then linear to 100% over the vest window.
-            Upgrades ratchet upward only and apply to future payouts.
+            The longer tiers cannot be chosen yet.
           </p>
         </div>
       </CardContent>

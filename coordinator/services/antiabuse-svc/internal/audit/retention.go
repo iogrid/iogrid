@@ -1,18 +1,11 @@
 // Package audit — retention enforcement.
 //
 // docs/LEGAL.md mandates 90-day retention of audit events. JetStream's
-// native MaxAge handles in-stream pruning, but two cases need explicit
-// help:
-//
-//  1. A Postgres mirror (when the operator points us at one via
-//     AUDIT_POSTGRES_DSN). Stream-side MaxAge does not propagate into
-//     the relational mirror; we run a daily DELETE keyed on created_at
-//     plus an explicit index so the DELETE is index-only.
-//  2. Recovery from a JetStream config drift. We periodically purge any
-//     remnant pre-retention messages whose age exceeds the configured
-//     window. This is belt-and-braces — a corrupt JetStream config or
-//     a misapplied stream update could otherwise let stale audit
-//     events linger.
+// native MaxAge handles in-stream pruning, and natsconn.Audit.KeptFor keeps
+// it at the configured value. It does not propagate into the Postgres mirror
+// (when the operator points us at one via AUDIT_POSTGRES_DSN); there we run a
+// daily DELETE keyed on created_at plus an explicit index so the DELETE is
+// index-only.
 //
 // The pruner runs as a single goroutine on a 24h tick. Each pass is
 // bounded (LIMIT 10_000 per DELETE batch) so memory growth is capped
@@ -22,12 +15,9 @@ package audit
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/nats-io/nats.go/jetstream"
 )
 
 // DefaultRetentionDays mirrors the docs/LEGAL.md value.
@@ -48,17 +38,8 @@ type PrunerOptions struct {
 	// Batch caps the LIMIT on each Postgres DELETE (default 10_000).
 	Batch int
 	// DB is an optional *sql.DB pointing at the audit-mirror schema.
-	// When nil only the JetStream-side enforcement runs.
+	// When nil there is nothing to prune.
 	DB *sql.DB
-	// Stream is an optional JetStream stream handle. When non-nil the
-	// pruner re-applies the MaxAge on each pass so a drifted config
-	// self-heals.
-	Stream jetstream.Stream
-	// JS is the JetStream context used to issue the UpdateStream call
-	// (the Stream type itself is read-only at the SDK level). Optional;
-	// when nil, MaxAge drift detection runs without remediation and a
-	// warning is logged instead.
-	JS jetstream.JetStream
 	// Logger defaults to slog.Default.
 	Logger *slog.Logger
 }
@@ -134,8 +115,7 @@ func (p *Pruner) EnsureIndex(ctx context.Context) error {
 
 // Start launches the background pruner goroutine.
 //
-// On boot it (a) ensures the Postgres index exists when DB is set and
-// (b) re-asserts the JetStream MaxAge when Stream is set. Then it
+// On boot it ensures the Postgres index exists when DB is set. Then it
 // schedules a tick every opts.Interval. The goroutine exits when ctx
 // is cancelled.
 func (p *Pruner) Start(ctx context.Context) {
@@ -173,53 +153,14 @@ func (p *Pruner) loop(ctx context.Context) {
 // endpoint or unit test can trigger an out-of-band sweep.
 func (p *Pruner) RunOnce(ctx context.Context) error {
 	horizon := time.Now().UTC().Add(-time.Duration(p.opts.RetentionDays) * 24 * time.Hour)
-	var (
-		deleted int64
-		errs    []error
-	)
-
-	// 1. JetStream stream — re-assert MaxAge in case a config drift
-	//    extended the window. Best-effort; failure logs a warn.
-	if p.opts.Stream != nil {
-		info, err := p.opts.Stream.Info(ctx)
-		if err == nil {
-			cfg := info.Config
-			want := time.Duration(p.opts.RetentionDays) * 24 * time.Hour
-			if cfg.MaxAge != want {
-				cfg.MaxAge = want
-				if p.opts.JS != nil {
-					if _, err := p.opts.JS.UpdateStream(ctx, cfg); err != nil {
-						errs = append(errs, err)
-					} else {
-						p.logger.Info("audit pruner re-applied JetStream MaxAge",
-							slog.Duration("max_age", want))
-					}
-				} else {
-					p.logger.Warn("audit pruner detected JetStream MaxAge drift but JS handle missing — cannot remediate",
-						slog.Duration("current_max_age", info.Config.MaxAge),
-						slog.Duration("desired_max_age", want))
-				}
-			}
-		}
-	}
-
-	// 2. Postgres mirror — DELETE in bounded batches.
+	var deleted int64
+	var err error
 	if p.opts.DB != nil {
-		n, err := p.prunePostgres(ctx, horizon)
-		if err != nil {
-			errs = append(errs, err)
-		}
-		deleted += n
+		deleted, err = p.prunePostgres(ctx, horizon)
 	}
 
 	p.mu.Lock()
-	p.lastRun = time.Now()
-	p.lastDeleted = deleted
-	if len(errs) > 0 {
-		p.lastErr = errors.Join(errs...)
-	} else {
-		p.lastErr = nil
-	}
+	p.lastRun, p.lastDeleted, p.lastErr = time.Now(), deleted, err
 	p.mu.Unlock()
 
 	if deleted > 0 {
@@ -228,10 +169,7 @@ func (p *Pruner) RunOnce(ctx context.Context) error {
 			slog.Time("horizon", horizon),
 		)
 	}
-	if len(errs) > 0 {
-		return errors.Join(errs...)
-	}
-	return nil
+	return err
 }
 
 // prunePostgres deletes rows older than horizon in capped batches.
@@ -274,12 +212,3 @@ func (p *Pruner) Status() (lastRun time.Time, deleted int64, lastErr error) {
 	defer p.mu.Unlock()
 	return p.lastRun, p.lastDeleted, p.lastErr
 }
-
-// Stream exposes the JetStream handle so the transparency report can
-// query it for stream-level statistics (last-MaxAge config, message
-// count, etc).
-func (e *Emitter) Stream() jetstream.Stream { return e.stream }
-
-// JS exposes the JetStream context (used by the Pruner for stream
-// remediation). Returns nil in slog-fallback mode.
-func (e *Emitter) JS() jetstream.JetStream { return e.js }

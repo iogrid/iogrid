@@ -18,3 +18,6 @@ data:
   ANTIABUSE_SVC_URL: "http://antiabuse-svc.iogrid.svc.cluster.local:8080"
   WORKLOADS_SVC_URL: "http://workloads-svc.iogrid.svc.cluster.local:8080"
   BILLING_SVC_URL: "http://billing-svc.iogrid.svc.cluster.local:8080"
+  # Without it no customer is billed. Usage waits in memory while NATS is away; set
+  # REDIS_URL only to a Valkey of its own (the service's README says which kind).
+  NATS_URL: "nats://nats.iogrid.svc.cluster.local:4222"

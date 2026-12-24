@@ -31,7 +31,7 @@ $GRID amounts have **9 decimals** (never 6). See `docs/BUSINESS-STRATEGY.md` §4
 |----------|----------|---------|-------|
 | `LISTEN_ADDR` | no | `:8080` | chi listener |
 | `DATABASE_URL` | **yes** | — | libpq DSN for billing-svc's logical database |
-| `NATS_URL` | no | — | When empty, metering consumer is disabled |
+| `NATS_URL` | no | — | When empty, metering consumer is disabled. The service starts without NATS and consumes when it is there |
 | `STRIPE_SECRET_KEY` | no* | — | When empty, Stripe routes return 503 |
 | `STRIPE_WEBHOOK_SECRET` | no* | — | Required for webhook signature validation |
 | `STRIPE_PRICE_PAYG` | no* | — | Stripe Price id for the PAYG plan |

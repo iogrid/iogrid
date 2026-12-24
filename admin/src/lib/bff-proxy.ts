@@ -39,6 +39,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 
+import { isAdminEmail } from "@/lib/admin-emails";
 import { auth } from "@/lib/auth";
 
 /** Options for a single proxy call. */
@@ -62,11 +63,6 @@ export interface ProxyToBffOptions {
    * Override the request method. Defaults to the incoming method.
    */
   method?: string;
-  /**
-   * Override the upstream path. Defaults to the request URL's
-   * pathname + search.
-   */
-  upstreamPath?: string;
 }
 
 /**
@@ -83,6 +79,14 @@ export async function proxyToBff(
     return NextResponse.json(
       { code: "unauthenticated", message: "sign in first" },
       { status: 401 },
+    );
+  }
+  // Also here and not only in the middleware: this is where a request gets the
+  // ADMIN role.
+  if (!isAdminEmail(session.user.email)) {
+    return NextResponse.json(
+      { code: "forbidden", message: "not an administrator" },
+      { status: 403 },
     );
   }
   const userId = (session.user as { id?: string }).id ?? "";
@@ -110,11 +114,9 @@ export async function proxyToBff(
   }
 
   const reqUrl = new URL(req.url);
-  // `upstreamPath` overrides the URL path entirely (used by /admin/
-  // providers/list which fans Connect-RPC). When omitted, the
-  // same-origin path is forwarded verbatim. Search params (provider_id,
-  // start, end, ...) are kept intact.
-  const path = opts.upstreamPath ?? reqUrl.pathname + reqUrl.search;
+  // Always the same path as here. A test of gateway-bff compares the two
+  // (frontend_routes_test.go).
+  const path = reqUrl.pathname + reqUrl.search;
   const upstreamURL = trimSlash(upstreamBase) + path;
 
   // Build the outbound headers. Session is the source of truth for

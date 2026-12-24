@@ -1,7 +1,7 @@
 // Package auth provides the JWT validation middleware for gateway-bff.
 //
 // The middleware extracts a Bearer token from the Authorization header,
-// validates it against the RSA public key(s) fetched from identity-svc's
+// validates it against the public key(s) fetched from identity-svc's
 // JWKS endpoint, and stuffs the parsed claims into the request context.
 //
 // Handlers downstream of the middleware retrieve the active user via
@@ -16,6 +16,8 @@ package auth
 
 import (
 	"context"
+	"crypto"
+	"crypto/ed25519"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
@@ -150,20 +152,21 @@ func NewContextForTesting(ctx context.Context, c *Claims) context.Context {
 // --- key set --------------------------------------------------------------
 
 // KeyResolver returns the verification key for a given JWT `kid` header.
-// Implementations are expected to cache and refresh as appropriate.
+// Implementations are expected to cache and refresh as appropriate. The key is
+// an *rsa.PublicKey or an ed25519.PublicKey.
 type KeyResolver interface {
-	Resolve(kid string) (*rsa.PublicKey, error)
+	Resolve(kid string) (crypto.PublicKey, error)
 }
 
 // StaticKeyResolver always returns the same key regardless of kid. Used
 // in tests + in environments where identity-svc has a single signing key
 // mounted from a sealed Secret.
 type StaticKeyResolver struct {
-	Key *rsa.PublicKey
+	Key crypto.PublicKey
 }
 
 // Resolve implements KeyResolver.
-func (s *StaticKeyResolver) Resolve(_ string) (*rsa.PublicKey, error) {
+func (s *StaticKeyResolver) Resolve(_ string) (crypto.PublicKey, error) {
 	if s == nil || s.Key == nil {
 		return nil, errors.New("static key resolver: nil key")
 	}
@@ -180,7 +183,7 @@ type JWKSResolver struct {
 	Logger          *slog.Logger
 
 	mu      sync.RWMutex
-	keys    map[string]*rsa.PublicKey
+	keys    map[string]crypto.PublicKey
 	lastFetch time.Time
 }
 
@@ -201,7 +204,7 @@ func NewJWKSResolver(url string, refresh time.Duration, hc *http.Client, logger 
 		HTTPClient:      hc,
 		RefreshInterval: refresh,
 		Logger:          logger,
-		keys:            map[string]*rsa.PublicKey{},
+		keys:            map[string]crypto.PublicKey{},
 	}
 }
 
@@ -213,6 +216,8 @@ type jwk struct {
 	Alg string `json:"alg"`
 	N   string `json:"n"`
 	E   string `json:"e"`
+	Crv string `json:"crv"`
+	X   string `json:"x"`
 	// Some servers serve PEM directly under a non-standard key for
 	// easier debugging. We accept it as a fallback.
 	X5c []string `json:"x5c,omitempty"`
@@ -225,7 +230,7 @@ type jwks struct {
 
 // Resolve implements KeyResolver. Returns the cached key if present, or
 // re-fetches the JWKS to pick up new rotations.
-func (j *JWKSResolver) Resolve(kid string) (*rsa.PublicKey, error) {
+func (j *JWKSResolver) Resolve(kid string) (crypto.PublicKey, error) {
 	j.mu.RLock()
 	k, ok := j.keys[kid]
 	stale := time.Since(j.lastFetch) > j.RefreshInterval
@@ -278,9 +283,9 @@ func (j *JWKSResolver) Refresh() error {
 	if err := json.NewDecoder(resp.Body).Decode(&ks); err != nil {
 		return fmt.Errorf("jwks decode: %w", err)
 	}
-	out := make(map[string]*rsa.PublicKey, len(ks.Keys))
+	out := make(map[string]crypto.PublicKey, len(ks.Keys))
 	for _, k := range ks.Keys {
-		pub, err := jwkToRSA(k)
+		pub, err := publicKey(k)
 		if err != nil {
 			j.Logger.Warn("jwks: skip key", slog.String("kid", k.Kid), slog.String("error", err.Error()))
 			continue
@@ -295,6 +300,19 @@ func (j *JWKSResolver) Refresh() error {
 	j.lastFetch = time.Now()
 	j.mu.Unlock()
 	return nil
+}
+
+// publicKey converts a JWK entry to an *rsa.PublicKey or, for the type OKP of
+// RFC 8037, to an ed25519.PublicKey.
+func publicKey(k jwk) (crypto.PublicKey, error) {
+	if k.Kty != "OKP" {
+		return jwkToRSA(k)
+	}
+	x, err := base64.RawURLEncoding.DecodeString(k.X)
+	if err != nil || k.Crv != "Ed25519" || len(x) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("not an Ed25519 key (crv %q)", k.Crv)
+	}
+	return ed25519.PublicKey(x), nil
 }
 
 // jwkToRSA converts a JWK entry to an *rsa.PublicKey. Supports both
@@ -365,11 +383,23 @@ type JWTVerifier struct {
 func (v *JWTVerifier) Verify(token string) (*Claims, error) {
 	c := &Claims{}
 	parsed, err := jwt.ParseWithClaims(token, c, func(t *jwt.Token) (any, error) {
-		if t.Method.Alg() != jwt.SigningMethodRS256.Alg() {
-			return nil, fmt.Errorf("unexpected alg %q", t.Method.Alg())
-		}
 		kid, _ := t.Header["kid"].(string)
-		return v.Resolver.Resolve(kid)
+		key, err := v.Resolver.Resolve(kid)
+		if err != nil {
+			return nil, err
+		}
+		// The key decides the algorithm, the header of the token does not.
+		var want jwt.SigningMethod
+		switch key.(type) {
+		case *rsa.PublicKey:
+			want = jwt.SigningMethodRS256
+		case ed25519.PublicKey:
+			want = jwt.SigningMethodEdDSA
+		}
+		if t.Method != want {
+			return nil, fmt.Errorf("unexpected alg %q for a %T", t.Method.Alg(), key)
+		}
+		return key, nil
 	}, jwt.WithIssuer(v.Issuer))
 	if err != nil {
 		return nil, err

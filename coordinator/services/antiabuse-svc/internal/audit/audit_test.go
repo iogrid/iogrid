@@ -13,7 +13,7 @@ import (
 func TestEmit_NATSLessFallback(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	e, err := New(context.Background(), Options{Logger: logger})
+	e, err := New(Options{Logger: logger})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

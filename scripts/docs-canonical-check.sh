@@ -64,7 +64,7 @@ done
 #
 # NOTE (2026-06-03): docs/TOKENOMICS.md and docs/MULTI_TENANT_MATRIX.md were
 # REMOVED from this blocklist — they are legitimately-reinstated canonical docs
-# (TOKENOMICS is referenced by contracts/tests/*, web staking.ts, mobile
+# (TOKENOMICS is referenced by contracts/tests/*, mobile
 # ping-pay.ts, SOLANA-ADDRESSES; MULTI_TENANT_MATRIX by the AASA route +
 # BUSINESS-STRATEGY). They live in the flat docs/ dir by design now; the stale
 # blocklist was failing CI on every docs commit. The genuinely-folded strategy

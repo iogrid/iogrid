@@ -70,7 +70,7 @@ Other failure replies:
                                                                        |
 +------------------+    +-----------------+    +-------------------+   |
 | relay (bidir +   |<-- | dial provider   |<-- | dispatch          |<--+
-|  metering 1MiB)  |    | (failover x3)   |    | (workloads-svc +  |
+|  metering)       |    | (failover x3)   |    | (workloads-svc +  |
 +------------------+    +-----------------+    |  sticky-session)  |
         |                                      +-------------------+
         v
@@ -93,6 +93,13 @@ to the **same provider** for up to 30 minutes (configurable via `SESSION_TTL`).
 The ledger lives in Redis (`REDIS_URL`) when set, falling back to an in-memory
 map. Sticky bindings are invalidated automatically when the bound provider's
 endpoint refuses connection, transparently failing over to the next provider.
+
+When Redis does not answer, a customer waits 0.25 seconds for each of the two calls
+and is then served without a sticky provider: the destination can see another
+address than before. The API key, the anti-abuse check and the bill do not depend on
+the ledger and stay as strict as ever. One thing is missing in that time: the entry of
+a blocked connection in the AUDIT stream names no provider, so no provider sees it in
+the activity feed.
 
 ### Anti-abuse pre-flight
 
@@ -120,24 +127,36 @@ this looks like a single one-time connection reset followed by working relay.
 
 ### Metering
 
-Every `METER_BYTES_EVERY` bytes (default 1 MiB) the relay emits a
-`BillingEvent` to the JetStream `BILLING` stream on subject
-`iogrid.billing.bandwidth.bandwidth`. A terminal emission is forced when the
-relay ends.
+A relay that ends and has carried bytes becomes one usage event on the subject
+`BILLING.metering.bandwidth`, in the form that every service reports usage in and
+billing-svc stores (`coordinator/services/billing-svc/internal/metering`):
+workload type `BANDWIDTH`, the bytes of the larger direction, and what the provider
+earns for them, at the rate of vpn-svc. The parts of a cent are carried over to the
+provider's next relay.
 
-```json
-{
-  "timestamp": "2026-05-19T12:34:56.789Z",
-  "customer_id": "cust-...",
-  "workspace_id": "ws-...",
-  "provider_id": "prov-...",
-  "workload_type": "bandwidth",
-  "bytes_in": 1048576,
-  "bytes_out": 524288,
-  "session_id": "...",
-  "workload_id": "..."
-}
-```
+The event goes to NATS at once. When NATS does not take it within a second it goes
+to Valkey (`REDIS_URL`), into the hash `iogrid:proxy:usage`, about 0.4 KB for each
+relay. Every proxy-gateway looks there every 2 seconds and sends what it finds, also
+what one left behind that was stopped or has crashed. So this Valkey has to write to
+disk, must not evict keys that have no expiry (`maxmemory-policy noeviction`), and
+must be a single primary: the client does not speak the cluster protocol.
+
+| NATS | Valkey | Where the event is | What a crash loses |
+|------|--------|--------------------|--------------------|
+| takes it | whatever it does | in NATS | what ended in the last round trip |
+| away, or silent for a while | takes it | in Valkey | the same |
+| has just fallen silent | takes it | in Valkey after a second | what ended in that second |
+| does not take it | does not take it, or is not set | in memory, tried again every 2 seconds | all of it |
+
+Up to 10,000 events wait in memory; one more is written to the log as lost. An event
+can come to NATS more than once, when an answer is late, when two proxy-gateways send
+what waits in Valkey, or after a crash. billing-svc stores one row for each
+`workload_id`, so it is billed once.
+
+A stop has `STOP_TIMEOUT` for everything together: open connections, usage that is
+only in memory, traces. It ends as soon as these are done. What is only in memory when
+the time is over is written to the log as lost, and that line is its only trace. Leave
+the grace period of the pod some seconds longer.
 
 ### Audit emission
 
@@ -158,13 +177,13 @@ Retention: 90 days per `docs/BUSINESS-STRATEGY.md` §6.
 | `WORKLOADS_SVC_URL` | (empty) | Base URL of `workloads-svc` Connect-RPC. Empty enables in-memory static pool (DEV ONLY). |
 | `ANTIABUSE_SVC_URL` | (empty) | Base URL of `antiabuse-svc`. Empty bypasses anti-abuse (DEV ONLY — warns at startup). |
 | `BILLING_SVC_URL` | (empty) | Base URL of `billing-svc`. Empty falls back to `DEV_API_KEYS`. |
-| `REDIS_URL` | (empty) | Redis sticky-session ledger. Empty falls back to in-memory map. |
-| `NATS_URL` | (empty) | NATS JetStream for AUDIT + BILLING streams. Empty falls back to slog. |
+| `REDIS_URL` | (empty) | Redis or Valkey for the sticky-session ledger and for usage that NATS does not take. Empty: both are only in memory, and a stop while NATS is away loses that usage. |
+| `NATS_URL` | (empty) | NATS JetStream for AUDIT + BILLING streams. Empty: only the log has the events, and no provider earns anything. |
 | `SESSION_TTL` | `30m` | Sticky-session ledger TTL. |
-| `METER_BYTES_EVERY` | `1048576` (1 MiB) | Byte interval between BillingEvent emissions. |
 | `MAX_FAILOVER_ATTEMPTS` | `3` | Cap on dispatch + dial retries per accepted connection. |
 | `IDLE_TIMEOUT` | `5m` | Tear down the relay if no bytes flow in either direction. |
 | `DIAL_TIMEOUT` | `10s` | Per-provider dial deadline. |
+| `STOP_TIMEOUT` | `20s` | The longest time from SIGTERM to the end. Keep it some seconds under the grace period of the pod. |
 | `ALLOW_PORTS` | (empty) | When set, comma-separated whitelist of destination ports. |
 | `BLOCK_PORTS` | `25,465,587,2525,6667,6697,9001,9030` | docs/BUSINESS-STRATEGY.md §6 outbound port blocklist (SMTP, IRC, Tor exit). |
 | `DEV_API_KEYS` | (empty) | Dev-only seed `key=workspace;key=workspace`. |
@@ -229,10 +248,7 @@ dispatch → relay flow end-to-end, plus blocked-destination, blocked-port,
 - **Copy buffer.** 32 KiB per direction is the default — large enough to keep
   syscall overhead amortised, small enough that 10K concurrent sessions fit
   comfortably in 640 MiB of buffer memory.
-- **Metering granularity.** Default 1 MiB threshold gives ≤1 publish per MiB
-  per direction → ~1 NATS publish/sec/customer at 8 Mbps sustained. NATS
-  JetStream handles 100K msg/sec on a single 50 MiB pod, so we have ~5 orders
-  of magnitude of headroom before metering becomes the bottleneck.
+- **Metering granularity.** One NATS publish per relay, when it ends.
 - **Anti-abuse RPC.** One `CheckUrl` per accepted connection (NOT per byte).
   At antiabuse-svc's published budget of 1000 RPS per pod, a single
   proxy-gateway Pod can sustain ~1000 new-connection-per-second peak with one
@@ -264,7 +280,7 @@ dispatch → relay flow end-to-end, plus blocked-destination, blocked-port,
 | `internal/abuse/abuse.go` | antiabuse-svc Connect-RPC client wrapper. |
 | `internal/dispatch/dispatch.go` | workloads-svc Connect-RPC client + StaticPool failover dispatcher. |
 | `internal/sessions/sessions.go` | Redis + in-memory sticky-session ledger. |
-| `internal/relay/relay.go` | Bidirectional byte pump with periodic meter callback. |
+| `internal/relay/relay.go` | Bidirectional byte pump that counts. |
 | `internal/audit/audit.go` | JetStream AUDIT + BILLING emitter (slog fallback). |
 
 ---
@@ -283,9 +299,11 @@ dispatch → relay flow end-to-end, plus blocked-destination, blocked-port,
     the proxy uses an empty `StaticPool` and every dispatch returns
     `ErrNoEligibleProvider`. Set `DEV_PROVIDER_ENDPOINT` for local smoke tests.
 - **Bytes flow but no BILLING events show up in JetStream.**
-  - Check `NATS_URL` and that the `BILLING` stream was created at boot
-    (the binary logs `proxy audit/billing emitter using NATS JetStream` on
-    success). Without `NATS_URL` the events fall back to slog-only at DEBUG.
+  - Check `NATS_URL`. The binary logs `connected to NATS` once it is, and
+    `NATS cannot be reached yet` until then; it creates the streams itself.
+    An event is sent when its relay ends, not before. `HLEN iogrid:proxy:usage`
+    in Valkey is the number of events that still wait, and the log says why:
+    `proxy usage waits, trying goes on`.
 - **Sticky session keeps flipping providers.**
   - `REDIS_URL` is probably unset and the in-memory ledger doesn't survive
     pod restarts. In multi-replica deployments this also means each replica

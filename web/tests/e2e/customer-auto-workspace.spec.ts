@@ -14,20 +14,16 @@ import { encode } from "@auth/core/jwt";
  * had no workspace and no provisioning flow, so they were dead-ended.
  *
  * Post-fix behaviour:
- *   1. The CustomerOverview mounts, sees no cached `iogrid_workspace_id`,
- *      and POSTs `/api/customer/workspaces/init`.
- *   2. The BFF returns a fresh workspace id (creating one in
- *      identity-svc on the fly).
+ *   1. The CustomerOverview mounts and POSTs `/api/customer/workspaces/init`.
+ *   2. The BFF returns the workspace id (creating one in identity-svc when
+ *      there is none).
  *   3. The dashboard renders inline within 5 seconds.
- *   4. The paste-UUID form is NOT rendered as the primary surface; it
- *      lives inside a collapsed <details> in the fallback panel that
- *      only appears when auto-init declines.
  *
  * This test stubs both the NextAuth session cookie (so middleware lets
  * us through to /customer) AND the workspaces/init route (so we don't
  * need a live identity-svc on CI). The contract under test is the
- * CLIENT logic — we assert what the user sees, not the BFF wiring,
- * which has its own Go-side coverage in middleware_test.go.
+ * CLIENT logic — we assert what the user sees. tests/journey does the same
+ * with the real services.
  */
 
 const FAKE_WORKSPACE_ID = "11111111-2222-3333-4444-555555555555";
@@ -55,6 +51,7 @@ async function mintSessionCookie(opts: {
       uid: opts.userId,
       name: "Test User",
       email: opts.email,
+      idp: "identity-svc",
     },
     secret: opts.secret,
     salt: SESSION_COOKIE_NAME,
@@ -149,15 +146,6 @@ test.describe("customer dashboard — first-login auto workspace (#232)", () => 
       timeout: 5_000,
     });
 
-    // The legacy paste-UUID form must NOT be the primary surface.
-    await expect(page.getByTestId("workspace-setup-fallback")).toHaveCount(0);
-
-    // The workspace id is persisted for subsequent loads.
-    const cached = await page.evaluate(() =>
-      window.localStorage.getItem("iogrid_workspace_id"),
-    );
-    expect(cached).toBe(FAKE_WORKSPACE_ID);
-
     // Quick-link cards confirm the dashboard is fully wired, not a
     // half-rendered loading shell. Each label now appears twice (a sidebar
     // nav link + the dashboard quick-link card), so scope to `.first()` —
@@ -172,50 +160,5 @@ test.describe("customer dashboard — first-login auto workspace (#232)", () => 
     await expect(
       page.getByRole("link", { name: /billing/i }).first(),
     ).toBeVisible();
-  });
-
-  test("cached workspace id short-circuits the BFF round-trip", async ({
-    page,
-    context,
-  }) => {
-    let initCalls = 0;
-    await context.unroute("**/api/customer/workspaces/init");
-    await context.route("**/api/customer/workspaces/init", async (route) => {
-      initCalls++;
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          workspace_id: FAKE_WORKSPACE_ID,
-          name: "alice",
-          created: false,
-        }),
-      });
-    });
-
-    // Pre-seed the cache, then navigate. We expect zero calls to the
-    // init proxy on this load.
-    await page.goto("/customer", { waitUntil: "domcontentloaded" });
-    if (/\/account/.test(page.url())) {
-      test.skip(
-        true,
-        "middleware redirected to /account; minted session-cookie did not decode",
-      );
-      return;
-    }
-    await page.evaluate(
-      (v) => window.localStorage.setItem("iogrid_workspace_id", v),
-      FAKE_WORKSPACE_ID,
-    );
-    const callsBefore = initCalls;
-    await page.reload({ waitUntil: "domcontentloaded" });
-
-    await expect(page.getByTestId("customer-dashboard")).toBeVisible({
-      timeout: 5_000,
-    });
-    expect(
-      initCalls - callsBefore,
-      "init must not be called when cache is warm",
-    ).toBe(0);
   });
 });

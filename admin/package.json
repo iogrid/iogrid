@@ -2,7 +2,7 @@
   "name": "@iogrid/admin",
   "version": "0.1.0",
   "private": true,
-  "description": "iogrid admin console — independent Next.js 15 App Router (EPIC #422 Phase 1). Renders ONLY admin surfaces (providers, abuse, billing, health) on admin.iogrid.org. Never mixes with the user-facing /provide /customer /vpn surfaces — those live in web/. Separate codebase, separate image (ghcr.io/iogrid/admin), separate Deployment, separate cookie scope.",
+  "description": "iogrid admin console — independent Next.js 15 App Router (EPIC #422 Phase 1). Renders ONLY admin surfaces (providers, abuse) on admin.iogrid.org. Never mixes with the user-facing /provide /customer /vpn surfaces — those live in web/. Separate codebase, separate image (ghcr.io/iogrid/admin), separate Deployment, separate cookie scope.",
   "scripts": {
     "dev": "next dev -p 3001",
     "build": "next build",

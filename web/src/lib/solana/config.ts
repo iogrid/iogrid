@@ -37,14 +37,6 @@ export const USDC_MINT_ADDRESS: string =
   "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 /**
- * The Solana well-known burn address (incinerator). All buyback-and-burn
- * transfers terminate here; the on-chain log is queried by the public
- * burn dashboard.
- */
-export const SOLANA_INCINERATOR_ADDRESS: string =
-  "1nc1nerator11111111111111111111111111111111";
-
-/**
  * Parse a base58 pubkey string into a PublicKey. Returns `null` on the
  * placeholder dummy so callers can short-circuit before TGE.
  */

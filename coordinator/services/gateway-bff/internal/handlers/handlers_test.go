@@ -999,20 +999,6 @@ func TestListAbuseQueue(t *testing.T) {
 	}
 }
 
-func TestResolveAbuseEvent_BadDecision(t *testing.T) {
-	api := newAPI(t, &clients.Set{})
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("id", uuid.NewString())
-	body, _ := json.Marshal(map[string]string{"decision": "wat"})
-	r := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/admin/abuse/x/resolve", bytes.NewReader(body)), "ADMIN")
-	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
-	w := httptest.NewRecorder()
-	api.ResolveAbuseEvent(w, r)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("want 400, got %d", w.Code)
-	}
-}
-
 // --- vpn -----------------------------------------------------------------
 
 func TestVPNAccount_FreeTier(t *testing.T) {

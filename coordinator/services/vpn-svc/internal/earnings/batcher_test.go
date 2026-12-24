@@ -20,7 +20,7 @@ type fakePublisher struct {
 	calls  int
 }
 
-func (p *fakePublisher) Publish(_ string, body []byte) error {
+func (p *fakePublisher) Publish(_ context.Context, _ string, body []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls++

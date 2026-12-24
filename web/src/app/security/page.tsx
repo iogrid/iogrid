@@ -19,7 +19,7 @@ const PILLARS = [
   },
   {
     h: "mTLS everywhere",
-    body: "Pod-to-pod traffic is mTLS-wrapped via Cilium WireGuard at the kernel layer. Cert rotation is hands-off (every 24h). Public surfaces (iogrid.org / api.iogrid.org / proxy.iogrid.org) use Let's Encrypt ECDSA via cert-manager DNS-01 challenges.",
+    body: "Pod-to-pod traffic is mTLS-wrapped via Cilium WireGuard at the kernel layer. Cert rotation is hands-off (every 24h). Public surfaces use Let's Encrypt ECDSA via cert-manager DNS-01 challenges.",
   },
   {
     h: "Secrets",

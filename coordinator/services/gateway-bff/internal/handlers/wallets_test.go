@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -313,6 +314,27 @@ func TestUnbindWallet_MapsNotFound(t *testing.T) {
 	srv.ServeHTTP(w, r)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("want 404, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+// A page that asks the user to sign again, as for the 412 of a challenge, would
+// send them in a circle.
+func TestUnbindWallet_MapsLastIdentifier(t *testing.T) {
+	set := &clients.Set{
+		Auth: &mockAuth{
+			unbindWallet: func(_ context.Context, _ *identityv1.UnbindWalletRequest) (*identityv1.UnbindWalletResponse, error) {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the last one"))
+			},
+		},
+	}
+	api := newAPI(t, set)
+	srv := chi.NewRouter()
+	srv.Delete("/api/v1/account/wallets/{address}", api.UnbindWallet)
+	r := withAuth(httptest.NewRequest(http.MethodDelete, "/api/v1/account/wallets/MyAddr", nil))
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, r)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "last_identifier") {
+		t.Fatalf("want 409 last_identifier, got %d body=%s", w.Code, w.Body.String())
 	}
 }
 
