@@ -547,7 +547,7 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 | `BUILD_GATEWAY_MAX_SOURCE_MB`, `BUILD_GATEWAY_MAX_RESULT_MB` | build-gateway | Largest source (1024) and largest result (2048). |
 | `BUILD_GATEWAY_RETENTION_DAYS` | build-gateway | How long results and logs are kept (30). |
 | `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time: 1 (default) or 2. |
-| `BUILD_GATEWAY_INTERNAL_URL`, `BUILD_GATEWAY_DISPATCH_TOKEN` | workloads-svc | Address of `build-gateway` in the cluster, and the token that both services have. Without them a build with uploaded source, settings, secrets or results is never handed to a Mac. |
+| `BUILD_GATEWAY_INTERNAL_URL`, `BUILD_GATEWAY_DISPATCH_TOKEN` | workloads-svc | Address of `build-gateway` in the cluster, and the token that both services have. Without them no build is taken or handed to a Mac. |
 
 The access key needs read, write, list and delete in this one bucket, nothing else. Give the bucket a rule that removes unfinished multipart uploads after a day.
 
@@ -559,9 +559,11 @@ A source of 1 GB and a result of 2 GB pass the ingress as one request. Traefik 3
 
 ### 6.3 Order of an update
 
-1. `providers-svc` and `workloads-svc`: they keep serving the old `build-gateway` and Macs with an old program.
-2. `build-gateway`.
-3. The program on the Macs. Until then a Mac gets only builds of public code without settings, secrets or a list of results.
+No build is lost on the way. From step 1 to step 3 they wait in the queue.
+
+1. `providers-svc`, then `workloads-svc`, which asks it whether a Mac is trusted.
+2. `build-gateway`. A build that the old one took is handed over from here on.
+3. The program on the Macs. One with an old program gets no builds, and `waiting_reason` says so to the customer.
 4. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`.
 
 ### 6.4 Mark a Mac as trusted

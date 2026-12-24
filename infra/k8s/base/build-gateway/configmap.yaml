@@ -9,7 +9,10 @@
 #
 # The object store (docs/RUNBOOKS.md, section 6) is not set here yet. Until
 # BUILD_GATEWAY_S3_ENDPOINT, _REGION and _BUCKET are, builds with an uploaded source or
-# with results to return are refused; the others run as before.
+# with results to return are refused; the others run as before. All of its settings can
+# also come from one mounted folder, OBJECT_STORAGE_BINDING_DIR, and each secret from a
+# file, <name>_FILE. BUILD_GATEWAY_MAX_SOURCE_MB, _MAX_RESULT_MB and _RETENTION_DAYS are not
+# set either: the service has defaults.
 #
 # Each URL turns on a real production path (see cmd/build-gateway/main.go):
 #   WORKLOADS_SVC_URL  -> ConnectClient dispatches builds to workloads-svc (the

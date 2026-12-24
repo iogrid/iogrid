@@ -19,11 +19,12 @@ in ADR 0004, "Paying for builds".
 
 ## Decision
 
-**One door.** A build is ordered only with `POST /v1/builds` of `build-gateway`. The tool,
-the action and the website all use it; `workloads-svc` takes builds from `build-gateway`
-alone. So one place decides who may order what, and later who has the credit for it: with
-ADR 0004 a new build first has the status `awaiting_credit`, until its price is reserved.
-Only then does it wait for its source or for a Mac. No build has that status yet.
+**One door.** A build is ordered only with `POST /v1/builds` of `build-gateway`. The tool
+and the action use it. The website's form and `POST /api/v1/customer/workloads` refuse iOS
+builds, and `workloads-svc` takes them from `build-gateway` alone (#868). So one place
+decides who may order what, and later who has the credit for it: with ADR 0004 a new build
+first has the status `awaiting_credit`, until its price is reserved. Only then does it wait
+for its source or for a Mac. No build has that status yet.
 
 ### 1. Source
 
@@ -344,9 +345,10 @@ upload the code.
 
 ## Consequences
 
-- `workloads-svc` must be updated before `build-gateway`. The other way round
-  `build-gateway` notices that its requirements were not understood, takes the
-  build back and ends it as `rejected`.
+- `workloads-svc` must be updated before `build-gateway`. In between builds wait: it hands
+  over only what the new `build-gateway` tells it. The other way round `build-gateway`
+  notices that its requirements were not understood, takes the build back and ends it as
+  `rejected`.
 - Macs with an old program get no builds any more. The builds wait for one that is updated,
   and `waiting_reason` says so.
 - Three things changed for customers: `git_url` with ssh is refused, a download
