@@ -55,7 +55,7 @@ use build::End;
 use logs::Logs;
 use native::Native;
 use place::Place;
-use tart::{Limits, Offer, Tart, Vm};
+use tart::{is_image, Limits, Offer, Tart, Vm};
 
 /// Every VM and folder of a build is called this and the attempt's id. Nothing
 /// else on the Mac is ever deleted.
@@ -408,12 +408,21 @@ impl Runner {
         if let Err(why) = self.ready().await {
             return End::NotBegun(format!("this Mac cannot build: {why}"));
         }
+        let image = &a.tart_image;
         match self.kind {
+            // No Mac can do it, so it must not go to another one.
+            RunnerKind::Tart if !is_image(image) => {
+                End::Refused(format!("{image:?} is not the name of an image"))
+            }
             RunnerKind::Tart => {
+                if let Some(why) = self.tart.trouble_with(image) {
+                    let why = format!("this Mac cannot build with {image}: {why}");
+                    return End::NotBegun(why);
+                }
                 let mut vm = Vm::new(a.attempt_id);
                 let end = {
                     let work = async {
-                        let start = self.tart.start(&a.tart_image, a.cpu, &mut vm, logs);
+                        let start = self.tart.start(image, a.cpu, &mut vm, logs);
                         let place = start.await.map_err(End::NotBegun)?;
                         let steps = build::steps(&place, a, attempt, logs);
                         self.while_there_is_space(steps).await

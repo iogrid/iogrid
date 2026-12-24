@@ -61,12 +61,14 @@ case "$verb" in
     for name in git networksetup sudo ditto shasum security plutil uuidgen; do
       ln -s "$(dirname "$(readlink "$0")")/guest" "$vm/home/bin/$name"
     done
+    echo "$1" > "$vm/image"
     # A login shell sets its own PATH first.
     echo "PATH=\"\$HOME/bin:\$PATH\"" > "$vm/home/.profile" ;;
   run)
     if has fail-run; then die "$(cat "$here/fail-run")"; fi
     vm="$here/vms/${*: -1}"
     [ -d "$vm" ] || die "no such VM"
+    if has fail-image && grep -qxF -- "$(cat "$vm/image")" "$here/fail-image"; then die "a broken image"; fi
     echo $$ > "$vm/pid"
     if ! has hang-boot; then touch "$vm/ready"; fi
     hang ;;

@@ -168,7 +168,7 @@ impl Poller {
             self.check_at = Instant::now() + CHECK_INTERVAL;
         }
         if self.trial.is_none() {
-            if let Some(image) = self.runner.tart.trial() {
+            if let Some(image) = self.runner.tart.trial().await {
                 let stop = Stop::default();
                 self.trial = Some(stop.clone());
                 let (runner, free) = (Arc::clone(&self.runner), Arc::clone(&self.free));
@@ -197,6 +197,9 @@ impl Poller {
         if let Some(why) = &self.offer.cannot_fetch {
             query.push(("cannot_fetch", why.clone()));
             query.push(("images", self.offer.images.join(",")));
+        }
+        if !self.offer.cannot_start.is_empty() {
+            query.push(("cannot_start", self.offer.cannot_start.join(",")));
         }
         let request = self.http.get(&self.url).query(&query);
         let response = request.timeout(REQUEST_TIMEOUT).send().await;
@@ -232,6 +235,10 @@ impl Poller {
             match serde_json::from_value::<Assignment>(value) {
                 Ok(a) => {
                     tracing::info!(attempt_id = %build, "took an iOS build");
+                    // It may need the place, and a trial can wait.
+                    if let Some(trial) = &self.trial {
+                        trial.now(StopReason::Over);
+                    }
                     let (runner, free) = (Arc::clone(&self.runner), Arc::clone(&self.free));
                     self.begin(build, |stop| async move {
                         let masker = Arc::new(Masker::new(&a.secrets));
@@ -303,7 +310,14 @@ impl Poller {
         }
         match (&self.problem, self.runner.kind) {
             (Some(why), _) => format!("cannot build: {why}"),
-            (None, RunnerKind::Tart) => "ready, each build in its own virtual machine".into(),
+            (None, RunnerKind::Tart) => {
+                let mut ready = "ready, each build in its own virtual machine".to_string();
+                if !self.offer.cannot_start.is_empty() {
+                    let images = self.offer.cannot_start.join(", ");
+                    ready += &format!("; none starts with {images}");
+                }
+                ready
+            }
             (None, RunnerKind::Native) => "ready, straight on this Mac".into(),
         }
     }

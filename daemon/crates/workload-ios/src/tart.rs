@@ -1,6 +1,6 @@
 //! A fresh Tart VM for each build, deleted afterwards.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -30,6 +30,8 @@ const EXEC_LIMIT: Duration = Duration::from_secs(20);
 const STOP_GRACE: &str = "5";
 /// The longest pause before something that failed is tried again.
 const LONGEST_PAUSE: Duration = Duration::from_secs(1800);
+/// The same for an image that does not start while others do.
+const LONGEST_PAUSE_OF_IMAGE: Duration = Duration::from_secs(8 * 3600);
 
 /// Times that a test makes short.
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +67,8 @@ pub(crate) struct Offer {
     pub(crate) images: Vec<String>,
     /// Why it cannot fetch another one.
     pub(crate) cannot_fetch: Option<String>,
+    /// Images with which no VM starts here, while the Mac can do it with others.
+    pub(crate) cannot_start: Vec<String>,
 }
 
 /// An image that this program has fetched.
@@ -81,9 +85,42 @@ struct Fetched {
 #[derive(Debug)]
 struct Trouble {
     why: String,
-    image: String,
     pause: Duration,
     again: Instant,
+}
+
+impl Trouble {
+    /// The first pause is `first`, and each one after it twice as long.
+    fn new(why: &str, last: Option<&Self>, first: Duration, longest: Duration) -> Self {
+        let pause = last.map_or(first, |t| (t.pause * 2).min(longest));
+        Self {
+            why: why.to_string(),
+            pause,
+            again: Instant::now() + pause,
+        }
+    }
+}
+
+/// An image with which the last VM did not start.
+#[derive(Debug)]
+struct Failed {
+    trouble: Trouble,
+    times: u32,
+    /// See [`Tart::copy_of`].
+    copy: u64,
+}
+
+/// What the VMs that this program has started say about the Mac and about each image.
+#[derive(Debug, Default)]
+struct Starts {
+    /// Images with which one has started.
+    good: BTreeSet<String>,
+    /// This Mac begins no build with these. Only a trial that works takes one out: a
+    /// customer's build is not there to find it out.
+    failed: BTreeMap<String, Failed>,
+    /// No VM starts at all, as far as can be seen. Only one that starts clears it: a Mac
+    /// that takes builds and cannot begin them would use up the whole queue.
+    none: Option<Trouble>,
 }
 
 #[derive(Debug)]
@@ -101,8 +138,7 @@ pub(crate) struct Tart {
     in_use: Mutex<Vec<String>>,
     /// The last image could not be fetched.
     no_image: Mutex<Option<Trouble>>,
-    /// The last VM did not start.
-    no_vm: Mutex<Option<Trouble>>,
+    starts: Mutex<Starts>,
     /// VMs of builds that are over which still have to be deleted. `None` until
     /// this program has looked what an earlier run of it left. No build starts
     /// before that.
@@ -137,7 +173,7 @@ impl Tart {
             images: tokio::sync::Mutex::new(()),
             in_use: Mutex::default(),
             no_image: Mutex::default(),
-            no_vm: Mutex::default(),
+            starts: Mutex::default(),
             old: tokio::sync::Mutex::new(None),
         }
     }
@@ -165,9 +201,11 @@ impl Tart {
             return Err(mac::too_little_space(free, needed));
         }
         let cannot_fetch = self.cannot_fetch(&images, free);
+        let cannot_start = lock(&self.starts).failed.keys().cloned().collect();
         Ok(Offer {
             images,
             cannot_fetch,
+            cannot_start,
         })
     }
 
@@ -191,24 +229,56 @@ impl Tart {
         (most < needed).then(|| mac::too_little_space(free, needed))
     }
 
-    /// Why this Mac starts no VM. Only a VM that starts clears it: a Mac that takes
-    /// builds and cannot begin them would use up the whole queue.
+    /// Why this Mac starts no VM.
     pub(crate) fn trouble(&self) -> Option<String> {
-        lock(&self.no_vm).as_ref().map(|t| t.why.clone())
+        lock(&self.starts).none.as_ref().map(|t| t.why.clone())
     }
 
-    /// The image for a trial start, when it is time for one. It is another one than the
-    /// one that did not start, if there is one: a broken image must not stop all builds.
-    pub(crate) fn trial(&self) -> Option<String> {
-        let mut no_vm = lock(&self.no_vm);
-        let trouble = no_vm.as_mut().filter(|t| Instant::now() >= t.again)?;
-        trouble.again = Instant::now() + trouble.pause;
-        let mut others = self.stored_images();
-        others.retain(|f| f.name != trouble.image);
-        let image = others
-            .pop()
-            .map_or_else(|| trouble.image.clone(), |f| f.name);
-        Some(image)
+    /// Why it starts none with this image.
+    pub(crate) fn trouble_with(&self, image: &str) -> Option<String> {
+        let starts = lock(&self.starts);
+        starts.failed.get(image).map(|f| f.trouble.why.clone())
+    }
+
+    /// The image for a trial start, when it is time for one. When no VM starts, it is
+    /// each time another one of all that are here, those of the owner too: a broken image
+    /// must not stop all builds.
+    pub(crate) async fn trial(&self) -> Option<String> {
+        let now = Instant::now();
+        let due = {
+            let starts = lock(&self.starts);
+            match &starts.none {
+                Some(t) => now >= t.again,
+                None => starts.failed.values().any(|f| now >= f.trouble.again),
+            }
+        };
+        if !due {
+            return None;
+        }
+        let mut there = self.names("oci").await.ok()?;
+        let mut starts = lock(&self.starts);
+        let Starts { good, failed, none } = &mut *starts;
+        // One that is gone or was fetched again says nothing any more.
+        failed.retain(|image, f| there.contains(image) && f.copy == self.copy_of(image));
+        let Some(none) = none else {
+            let (image, f) = failed.iter_mut().find(|(_, f)| now >= f.trouble.again)?;
+            f.trouble.again = now + f.trouble.pause;
+            return Some(image.clone());
+        };
+        none.again = now + none.pause;
+        let mut places = HashSet::new();
+        there.retain(|image| places.insert(self.real_place(image)));
+        // One that has started a VM comes before one of which nothing is known.
+        let image = there.into_iter().min_by_key(|image| {
+            let (unknown, f) = (!good.contains(image), failed.get(image));
+            let times = f.map_or(0, |f| f.times) + u32::from(unknown);
+            (times, unknown, f.map(|f| f.trouble.again))
+        });
+        if image.is_none() {
+            // Nothing is left to try, so the next build has to show it.
+            starts.none = None;
+        }
+        image
     }
 
     /// Clone the image, start the VM and wait until it answers.
@@ -222,8 +292,41 @@ impl Tart {
         let blocked = mac::blocked(&self.tools.ifconfig).await?;
         self.fetch(image, vm, logs).await?;
         let place = self.boot(image, cpus, vm, &blocked, logs).await;
-        self.remember(&self.no_vm, image, place.as_ref().err());
+        match &place {
+            Ok(_) => {
+                let mut starts = lock(&self.starts);
+                starts.good.insert(image.to_string());
+                starts.failed.remove(image);
+                starts.none = None;
+            }
+            Err(why) => {
+                let there = self.names("oci").await;
+                let same = |other: &String| self.real_place(other) == self.real_place(image);
+                let only = there.is_ok_and(|there| there.iter().all(same));
+                self.did_not_start(image, why, only);
+            }
+        }
         place
+    }
+
+    /// The image or the Mac? The next trials tell, with other images. If this is the
+    /// `only` one here, that cannot be told, and the Mac goes on with builds for others.
+    fn did_not_start(&self, image: &str, why: &str, only: bool) {
+        tracing::warn!(image, why, "a virtual machine did not start");
+        let mut starts = lock(&self.starts);
+        let first = self.limits.again;
+        let last = starts.failed.get(image);
+        let failed = Failed {
+            trouble: Trouble::new(why, last.map(|f| &f.trouble), first, LONGEST_PAUSE_OF_IMAGE),
+            times: last.map_or(0, |f| f.times) + 1,
+            copy: self.copy_of(image),
+        };
+        let may_be_the_image = last.is_some() || only && !starts.good.contains(image);
+        if starts.none.is_some() || !may_be_the_image {
+            let none = Trouble::new(why, starts.none.as_ref(), first, LONGEST_PAUSE);
+            starts.none = Some(none);
+        }
+        starts.failed.insert(image.to_string(), failed);
     }
 
     async fn boot(
@@ -261,24 +364,9 @@ impl Tart {
         }
     }
 
-    /// Remember what failed, or that it works.
-    fn remember(&self, slot: &Mutex<Option<Trouble>>, image: &str, why: Option<&String>) {
-        let mut slot = lock(slot);
-        let longer = slot.as_ref().map(|t| (t.pause * 2).min(LONGEST_PAUSE));
-        let pause = longer.unwrap_or(self.limits.again);
-        *slot = why.map(|why| Trouble {
-            why: why.clone(),
-            image: image.to_string(),
-            pause,
-            again: Instant::now() + pause,
-        });
-    }
-
     /// Fetch the image if this Mac does not have it.
     async fn fetch(&self, image: &str, vm: &mut Vm, logs: &Logs) -> Result<(), String> {
-        // Without a slash it would be a VM of the owner.
-        let known = |c: char| c.is_ascii_alphanumeric() || "._-/:@".contains(c);
-        if !image.contains('/') || image.starts_with('-') || !image.chars().all(known) {
+        if !is_image(image) {
             return Err(format!("{image:?} is not the name of an image"));
         }
         let _one_at_a_time = self.images.lock().await;
@@ -286,7 +374,12 @@ impl Tart {
         let mut fetched = self.fetched_images(&there);
         if !there.iter().any(|t| t == image) {
             let pulled = self.pull(image, &mut fetched, logs).await;
-            self.remember(&self.no_image, image, pulled.as_ref().err());
+            {
+                let mut slot = lock(&self.no_image);
+                let first = self.limits.again;
+                let new = |why: &String| Trouble::new(why, slot.as_ref(), first, LONGEST_PAUSE);
+                *slot = pulled.as_ref().err().map(new);
+            }
             pulled?;
             fetched.push(Fetched {
                 used: 0,
@@ -379,11 +472,21 @@ impl Tart {
     /// number of the link or folder in which Tart keeps it. 0 if it is not where it is
     /// expected.
     fn copy_of(&self, image: &str) -> u64 {
+        mac::file_number(&self.place(image)).unwrap_or(0)
+    }
+
+    /// Where Tart keeps an image.
+    fn place(&self, image: &str) -> PathBuf {
         let cache = self.tools.tart_home.join("cache/OCIs");
         // ghcr.io/a/b:tag is in ghcr.io/a/b/tag, and ghcr.io/a/b@sha256:1 in .../sha256:1.
         let (folder, name) = image.rsplit_once('/').unwrap_or(("", image));
-        let place = cache.join(folder).join(name.replacen(['@', ':'], "/", 1));
-        mac::file_number(&place).unwrap_or(0)
+        cache.join(folder).join(name.replacen(['@', ':'], "/", 1))
+    }
+
+    /// The same for all names of one image: Tart lists a tag and the digest behind it.
+    fn real_place(&self, image: &str) -> PathBuf {
+        let place = self.place(image);
+        place.canonicalize().unwrap_or(place)
     }
 
     fn run(
@@ -526,6 +629,12 @@ impl Tart {
 /// What is in there is a whole at any time, so a panic elsewhere does not matter.
 fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Can this be an image? Without a slash it would be a VM of the owner.
+pub(crate) fn is_image(name: &str) -> bool {
+    let known = |c: char| c.is_ascii_alphanumeric() || "._-/:@".contains(c);
+    name.contains('/') && !name.starts_with('-') && name.chars().all(known)
 }
 
 /// `None` leaves what the image says.

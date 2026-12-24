@@ -129,7 +129,9 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
   it stops the build and deletes the VM; the customer does not pay.
 - After a VM that did not start the Mac takes no build until a trial start works. The
   first trial comes after one minute, the next ones later and later, at least every half
-  hour.
+  hour. Each takes another image that is on the Mac, also one that its owner fetched.
+  When one starts, only builds with the images that failed go to other Macs, and those
+  images get trials of their own, later and later, up to every eight hours.
 
 | Setting in `config.toml` | Option of `iogridd ... configure` | Normally |
 |---|---|---|

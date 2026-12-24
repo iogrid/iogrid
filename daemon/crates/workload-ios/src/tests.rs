@@ -71,6 +71,12 @@ impl Mac {
         names
     }
 
+    /// How often a VM was made from this image.
+    fn clones(&self, image: &str) -> usize {
+        let made = format!("clone {image} ");
+        self.read("calls").matches(&made).count()
+    }
+
     fn settings(&self) -> Settings {
         let program = |name| self.path(name).to_str().unwrap().to_string();
         let mut settings = Settings::new(self.path("state"), 1, 2, 40);
@@ -667,21 +673,15 @@ async fn a_build_that_fills_the_disk_of_the_mac_is_stopped() {
 async fn a_mac_whose_vm_did_not_start_builds_only_after_one_that_does() {
     let mac = Mac::new();
     mac.write("fail-run", "the disk is broken");
-    // Another image, which the trial takes: a broken image must not stop the Mac.
-    let other = "ghcr.io/a/other:1";
-    mac.write("images", &format!("{IMAGE}\n{other}\n"));
-    mac.write("state/ios-images", &format!("100 0 {other}\n"));
+    mac.write("images", &format!("{IMAGE}\n{OTHER_IMAGE}\n"));
     let service = Service::new(vec![build(ONE, "true")]).await;
     let mut settings = mac.settings();
     settings.limits.again = Duration::from_millis(300);
     let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
     assert_eq!(service.end_of(ONE).await["retry"], true);
-    let trials = || {
-        mac.read("calls")
-            .matches(&format!("clone {other} "))
-            .count()
-    };
-    wait_for("three trials", || trials() >= 3).await;
+    // Each of the two images has its turn.
+    wait_for("the trials", || mac.clones(OTHER_IMAGE) >= 2).await;
+    assert!(mac.clones(IMAGE) >= 2, "{}", mac.read("calls"));
     service.more_polls(2).await;
     let cannot = || {
         let seen = service.seen();
@@ -703,10 +703,122 @@ async fn a_trial_start_ends_with_the_program() {
     mac.write("fail-run", "the disk is broken");
     let service = Service::new(vec![build(ONE, "true")]).await;
     let mut settings = mac.settings();
+// A customer chooses the image. One that does not start must not stop the builds of the
+// others, whoever has fetched the image that works.
+#[tokio::test]
+async fn a_broken_image_stops_only_its_own_builds() {
+    for before in [true, false] {
+        let mac = Mac::new();
+        mac.write("fail-image", OTHER_IMAGE);
+        let mut first = vec![];
+        let mut bad = build(TWO, "true");
+        bad["tart_image"] = OTHER_IMAGE.into();
+        if before {
+            first.push(build(ONE, "true"));
+        } else {
+            first.push(bad.clone());
+        }
+        let service = Service::new(first).await;
+        let mut settings = mac.settings();
+        settings.limits.again = Duration::from_millis(300);
+        let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        if before {
+            assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+            service.give(vec![bad]);
+        }
+        assert_eq!(service.end_of(TWO).await["retry"], true);
+        // The trial takes the image of the owner, and then the Mac is ready again.
+        let says = format!("&cannot_start={}", OTHER_IMAGE.replace(['/', ':'], "%"));
+        let ready = || {
+            let polls = &service.seen().polls;
+            let last = polls
+                .last()
+                .unwrap()
+                .replace("%2F", "%")
+                .replace("%3A", "%");
+            last.ends_with(&says)
+        };
+        wait_for("a Mac that builds with other images", ready).await;
+        assert!(mac.clones(IMAGE) >= 1);
+        let state = || program.state.lock().unwrap().clone();
+        wait_for("the state", || state().ends_with(OTHER_IMAGE)).await;
+        assert!(state().starts_with("ready"), "{}", state());
+        service.give(vec![build(THREE, "true")]);
+        assert_eq!(service.end_of(THREE).await["status"], "succeeded");
+
+        // It is tried again now and then, and never at the cost of a build.
+        std::fs::remove_file(mac.path("fail-image")).unwrap();
+        wait_for("a trial that works", || {
+            !service
+                .seen()
+                .polls
+                .last()
+                .unwrap()
+                .contains("cannot_start")
+        })
+        .await;
+        assert_eq!(
+            service
+                .seen()
+                .statuses
+                .iter()
+                .filter(|(a, _)| a == TWO)
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_new_mac_goes_on_after_a_broken_image() {
+    let mac = Mac::new();
+    mac.write("images", "");
+    mac.write("fail-image", OTHER_IMAGE);
+    let mut bad = build(ONE, "true");
+    bad["tart_image"] = OTHER_IMAGE.into();
+    let service = Service::new(vec![bad.clone()]).await;
+    let program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["retry"], true);
+    // The service hands it the next one all the same.
+    bad["attempt_id"] = TWO.into();
+    service.give(vec![bad]);
+    let end = service.end_of(TWO).await;
+    let note = end["note"].as_str().unwrap();
+    assert!(note.contains("cannot build with ghcr.io/"), "{note}");
+    assert_eq!((&end["retry"], mac.clones(OTHER_IMAGE)), (&json!(true), 1));
+
+    service.give(vec![build(THREE, "true")]);
+    assert_eq!(service.end_of(THREE).await["status"], "succeeded");
+    let state = || program.state.lock().unwrap().clone();
+    wait_for("the state", || state().contains("none starts with")).await;
+}
+
+// Tart lists a tag and the digest behind it. That is one image.
+#[tokio::test]
+async fn an_image_with_two_names_is_the_only_one() {
+    let mac = Mac::new();
+    let cache = mac.path(".tart/cache/OCIs/ghcr.io/example/macos-xcode");
+    std::fs::create_dir_all(cache.join("sha256:1")).unwrap();
+    symlink("sha256:1", cache.join("26.5")).unwrap();
+    let digest = "ghcr.io/example/macos-xcode@sha256:1";
+    mac.write("images", &format!("{digest}\n{IMAGE}\n"));
+    mac.write("fail-image", IMAGE);
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["retry"], true);
+    service.more_polls(3).await;
+    let last = service.seen().polls.last().unwrap().clone();
+    assert!(
+        last.contains("&cannot_start=") && !last.contains("cannot_build"),
+        "{last}"
+    );
+}
+
     settings.limits.again = Duration::from_millis(300);
     let program = mac.start_with(RunnerKind::Tart, &settings, &service);
     service.end_of(ONE).await;
     mac.write("hang-clone", "");
+    mac.write("images", &format!("{IMAGE}\n{OTHER_IMAGE}\n"));
     let clones = mac.read("calls").matches("clone ").count();
     let trial = || mac.read("calls").matches("clone ").count() > clones;
     wait_for("the trial", trial).await;
@@ -1144,12 +1256,12 @@ async fn a_vm_of_the_owner_is_not_an_image() {
     let service = Service::new(vec![a]).await;
     let _program = mac.start(RunnerKind::Tart, &service);
     let end = service.end_of(ONE).await;
-    assert!(
-        end["note"]
-            .as_str()
-            .unwrap()
-            .contains("not the name of an image"),
-        "{end}"
+    let note = end["note"].as_str().unwrap();
+    assert!(note.contains("not the name of an image"), "{end}");
+    // No Mac can do it.
+    assert_eq!(
+        (&end["exit_code"], &end["retry"]),
+        (&json!(1), &Value::Null)
     );
 }
 
