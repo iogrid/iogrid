@@ -19,6 +19,5 @@ infra/k8s/base/admin/deployment.yaml mail 2 | the same list
 CLAUDE.md home 1 | instructions of the agent sessions, a script of their machine
 
 # To be cleaned: an open branch changes these files (24 December 2026).
-daemon/crates/routing/src/boringtun_impl.rs address 3 | next change of the file
 docs/ARCHITECTURE.md address 14 | next change of the file
 docs/ARCHITECTURE.md mail 4 | next change of the file

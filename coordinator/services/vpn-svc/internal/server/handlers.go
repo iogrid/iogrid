@@ -1096,6 +1096,8 @@ func writeSessionList(w http.ResponseWriter, providerID uuid.UUID, sessions []*s
 // /assigned-sessions hides. The daemon polls this on startup + on a slow
 // reconcile tick to repopulate its boringtun peer map after a restart, so
 // previously-bound customers aren't stranded ("did not decapsulate").
+// The daemon also removes every peer that is not in the answer (#855), so a
+// list that is not complete must be an error and never a shorter list.
 type ListBoundSessions struct {
 	st     store.Store
 	logger *slog.Logger
