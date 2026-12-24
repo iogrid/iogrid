@@ -16,7 +16,8 @@ export default function VerifyRequestPage() {
       </p>
       <p className="mt-4 text-sm text-muted-foreground">
         No mail after a few minutes? Look in your spam folder and check the
-        address. If you have asked several times, try again in an hour.
+        address. We send only a few links an hour: the last one that you got
+        still works, or try again in an hour.
       </p>
       <p className="mt-6">
         <Link href="/account" className="text-sm font-medium underline">

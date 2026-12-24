@@ -58,7 +58,7 @@ connections:
   - {from: admin, to: providers-svc, port: 8080, at: "admin/src/app/api/v1/providers/list/route.ts"}
   - {from: admin, to: iogrid-pg, port: 5432, at: "admin/src/db/client.ts"}
   # The operator names the mail server, which may run in the same cluster.
-  - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/admin-mail.ts"}
+  - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/link-mail.ts"}
 
   - {from: gateway-bff, to: identity-svc, port: 8080, token: shown, at: "coordinator/services/gateway-bff/internal/config/config.go"}
   - {from: gateway-bff, to: providers-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go"}

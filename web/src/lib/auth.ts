@@ -8,7 +8,7 @@ import { plainAddress } from "@/lib/address";
 import { signInAdapter } from "@/lib/auth-adapter";
 import { addressIsProven, provenPerson } from "@/lib/google-oauth";
 import { signInAtIdentity } from "@/lib/identity";
-import { mailLink } from "@/lib/link-mail";
+import { mailLink, withLinks } from "@/lib/link-mail";
 import { mailServer } from "@/lib/mail-server";
 import { organizationProviders } from "@/lib/organization";
 import { mayMailLink } from "@/lib/sign-in-mail";
@@ -35,7 +35,7 @@ import { mayMailLink } from "@/lib/sign-in-mail";
  */
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
-  adapter: db ? signInAdapter(db) : undefined,
+  adapter: db ? withLinks(signInAdapter(db)) : undefined,
   providers: [
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID,
@@ -49,7 +49,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       server: mailServer(),
       from: process.env.EMAIL_FROM,
       normalizeIdentifier: plainAddress,
-      sendVerificationRequest: mailLink,
+      sendVerificationRequest: mailLink("website"),
     }),
   ],
   callbacks: {

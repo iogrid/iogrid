@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("next/server", async (original) => ({ ...(await original<object>()), after: () => {} }));
 
 import { POST as init } from "@/app/api/customer/workspaces/init/route";
 import { auth } from "@/lib/auth";
@@ -16,6 +17,7 @@ import { countedMail, mayMailLink } from "@/lib/sign-in-mail";
 // bridge to gateway-bff is in workload.test.ts.
 const dir = mkdtempSync(path.join(tmpdir(), "workload-"));
 afterAll(() => rmSync(dir, { recursive: true }));
+let status: number | undefined; // of an answer without a body
 const sent = vi.fn((_header: string | null, _redirect?: RequestRedirect) => {});
 
 beforeEach(() => {
@@ -24,6 +26,7 @@ beforeEach(() => {
   vi.stubEnv("IOGRID_SERVICE_TOKEN", "service");
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     sent(new Headers(init.headers).get("x-iogrid-workload"), init.redirect);
+    if (status) return new Response(null, { status });
     return Response.json(init.method === "GET" ? { workspaces: [] } : { id: "w1", name: "a" });
   });
   vi.mocked(auth as unknown as () => Promise<unknown>).mockResolvedValue({
@@ -34,6 +37,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   sent.mockClear();
+  status = undefined;
 });
 
 it("a sign-in shows it", async () => {
@@ -42,11 +46,12 @@ it("a sign-in shows it", async () => {
 });
 
 it("the three questions about a mail with a sign-in link show it", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {}); // 200 is no answer to them
+  status = 202;
   await mayMailLink("a@example.org", "website");
   const counted = await countedMail("a@example.org", "website");
+  status = 204;
   await counted.leaves();
-  await counted.failed(true);
+  await counted.failed();
   expect(sent.mock.calls).toEqual(Array(3).fill(["s3cr3t.i.d", "error"]));
 });
 

@@ -299,10 +299,12 @@ describe("the app", () => {
     "src/lib/auth-logger.ts",
     "src/lib/find-by-address.ts",
     "src/lib/google-oauth.ts",
+    "src/lib/link-mail.ts",
     "src/lib/mail-server.ts",
     "src/lib/organization.ts",
     "src/lib/sign-in-mail.ts",
     "src/lib/sign-in-message.ts",
+    "src/test/link-mail.test.ts",
     "src/test/settings-from-files.test.ts",
   ])("has the same %s in web and admin", (name) => {
     const [web, admin] = ["web", "admin"].map((a) =>

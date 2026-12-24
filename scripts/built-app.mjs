@@ -31,13 +31,13 @@ export function layOut(dir, to) {
 
 /**
  * Starts what `layOut` returned. `out` is what it has written so far, `code` its
- * exit code once it has ended.
+ * exit code once it has ended. `end` tells it to end, as a cluster does.
  * @param {{ site: string, args: string[] }} app
  * @param {Record<string, string>} env
  */
 export function startServer({ site, args }, env) {
   const p = spawn(process.execPath, args, { cwd: site, env: { NODE_ENV: "production", HOSTNAME: "127.0.0.1", ...env } });
-  const s = { out: "", code: /** @type {number | undefined} */ (undefined), stop: () => p.kill("SIGKILL") };
+  const s = { out: "", code: /** @type {number | undefined} */ (undefined), stop: () => p.kill("SIGKILL"), end: () => p.kill("SIGTERM") };
   p.stdout.on("data", (d) => (s.out += d));
   p.stderr.on("data", (d) => (s.out += d));
   p.on("close", (code) => (s.code = code ?? -1)); // after its last words
@@ -96,8 +96,8 @@ export function newBrowser(base) {
 
 /**
  * A stand-in for identity-svc that knows everybody, by the website's id. It
- * answers `mayMail` before a sign-in link is made and `leaves` before its mail
- * leaves.
+ * answers `mayMail` before a sign-in link is made, after `wait`, and `leaves` when
+ * it is asked again. It counts no mail of the console before that.
  */
 export async function startIdentity() {
   const state = {
@@ -107,6 +107,8 @@ export async function startIdentity() {
     /** The mails it was asked about. @type {Record<string, any>[]} */
     mails: [],
     mayMail: 204,
+    /** @type {() => unknown} */
+    wait: () => {},
     leaves: 204,
     close: () => server.close(),
   };
@@ -118,7 +120,9 @@ export async function startIdentity() {
     const mail = req.url?.match(/^\/internal\/v1\/sign-in-mails(|\/leaves|\/failed)$/);
     if (mail) {
       state.mails.push({ ...question, step: mail[1], forwardedFor });
-      res.statusCode = mail[1] === "" ? state.mayMail : mail[1] === "/leaves" ? state.leaves : 204;
+      const before = question.console && state.mayMail === 204 ? 202 : state.mayMail;
+      if (mail[1] === "") await state.wait();
+      res.statusCode = mail[1] === "" ? before : mail[1] === "/leaves" ? state.leaves : 204;
       res.end();
       return;
     }
@@ -147,6 +151,8 @@ export async function startMailServer({ login, cert } = {}) {
     logins: [],
     /** While true, no mail is taken. */
     full: false,
+    /** While true, nobody hears a word. */
+    silent: false,
     close: () => server.close(),
   };
 
@@ -160,6 +166,7 @@ export async function startMailServer({ login, cert } = {}) {
     /** @param {string[]} lines */
     const say = (...lines) => c.write(lines.map((l) => `${l}\r\n`).join(""));
     c.on("error", () => {});
+    if (state.silent) return;
     if (!encrypted) say("220 test");
     /** @param {Buffer} d */
     function hear(d) {

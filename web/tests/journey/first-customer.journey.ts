@@ -295,7 +295,7 @@ test("a sign-in says what is wrong, and the link works later", async () => {
   grid.mail.full = true;
   for (let i = 0; i < LINKS_AN_HOUR + 2; i++) {
     expect(await askAsAProgram(grid.web.url, FIRST)).toBe(200);
-    await expect.poll(() => grid.web.log(4_000).split("did not reach the mail server").length).toBe(i + 2);
+    await expect.poll(() => grid.web.log(4_000).split("a sign-in link was not sent").length).toBe(i + 2);
   }
   grid.mail.full = false;
 
@@ -387,8 +387,8 @@ test("the scripts for a person with two users join them", async () => {
   expect(paid.map((p) => p.kind)).toEqual(["FREE_VPN"]);
 });
 
-/** Asks for a link as a program does it, and returns the status. */
-async function askAsAProgram(url: string, email: string) {
+/** Asks for a link as a program does it, and returns the status. It waits so many ms. */
+async function askAsAProgram(url: string, email: string, patience = 60_000) {
   const csrf = await fetch(`${url}/api/auth/csrf`);
   const { csrfToken } = (await csrf.json()) as { csrfToken: string };
   const res = await fetch(`${url}/api/auth/signin/nodemailer`, {
@@ -398,14 +398,20 @@ async function askAsAProgram(url: string, email: string) {
       "x-auth-return-redirect": "1",
     },
     body: new URLSearchParams({ email, csrfToken, callbackUrl: grid.webUrl }),
+    signal: AbortSignal.timeout(patience),
   });
   return res.status;
 }
 
+/** So many times the same, one after the other. */
+const times = <T,>(n: number, value: T): T[] => Array.from({ length: n }, () => value);
+
+const [NAME, DOMAIN] = ADMINISTRATOR.split("@");
+/** The mails to this address, however it is written, or to all with a tag. */
+const mailsTo = (tag: "" | "+" = "") =>
+  grid.mail.mails.filter((m) => m.to.toLowerCase().startsWith(`${NAME}${tag || "@"}`)).length;
+
 test("an address gets so many links an hour at each door, and none uses up another's", async () => {
-  const [name, domain] = ADMINISTRATOR.split("@");
-  const mails = () => grid.mail.mails.filter((m) => m.to.toLowerCase().startsWith(name!)).length;
-  const spellings = [ADMINISTRATOR, ADMINISTRATOR.toUpperCase(), `${name}+news@${domain}`];
   const atTheApi = async (email: string) => {
     const res = await fetch(`${grid.identity.url}/v1/auth/magic-link/request`, {
       method: "POST",
@@ -415,15 +421,17 @@ test("an address gets so many links an hour at each door, and none uses up anoth
     return res.status;
   };
   // The API first, until it says no: then the website still gives all of its own.
-  // Its two replicas have one count.
-  const many = [...spellings, ...spellings, ...spellings, ...spellings];
+  // Its two replicas have one count. Other spellings of the mailbox come before the
+  // address itself, share one count, and use up nothing of it.
+  const others = Array.from({ length: LINKS_AN_HOUR + 4 }, (_, i) => `${NAME}+${i}@${DOMAIN}`);
+  const same = [ADMINISTRATOR, ADMINISTRATOR.toUpperCase()].flatMap((address) => times(LINKS_AN_HOUR, address));
   const atTheWebsite = (email: string, i: number) => askAsAProgram((i % 2 ? grid.web : grid.web2).url, email);
   for (const [i, way] of [atTheApi, atTheWebsite].entries()) {
-    const answers = await Promise.all(many.map(way));
-    const given = answers.filter((status) => status === 200).length;
-    const refused = answers.filter((status) => status === 429).length;
-    expect([given, refused]).toEqual([LINKS_AN_HOUR, many.length - LINKS_AN_HOUR]);
-    await expect.poll(mails).toBe((i + 1) * LINKS_AN_HOUR);
+    expect(await Promise.all(others.map(way))).toEqual(times(others.length, 200));
+    await expect.poll(() => mailsTo("+")).toBe((i + 1) * LINKS_AN_HOUR);
+    const answers = await Promise.all(same.map(way));
+    expect(answers.toSorted()).toEqual([...times(LINKS_AN_HOUR, 200), ...times(LINKS_AN_HOUR, 429)]);
+    await expect.poll(() => mailsTo()).toBe((i + 1) * LINKS_AN_HOUR);
   }
 
   // A person reads why, each time anew, and can go on with another address.
@@ -435,9 +443,25 @@ test("an address gets so many links an hour at each door, and none uses up anoth
   await alert.evaluate((element) => element.setAttribute("data-read", ""));
   await fillIn(page, ADMINISTRATOR);
   await expect(alert).not.toHaveAttribute("data-read");
-  expect(mails()).toBe(2 * LINKS_AN_HOUR);
+  expect([mailsTo(), mailsTo("+")]).toEqual([2 * LINKS_AN_HOUR, 2 * LINKS_AN_HOUR]);
   await fillIn(page, OTHER_ADDRESS);
   await page.waitForURL(/verify-request/);
+});
+
+test("a person who does not wait for the answer gets the mail, and one count for it", async () => {
+  const email = `no.time.${run}@example.org`;
+  const mails = () => grid.mail.mails.filter((m) => m.to === email).length;
+  // Nobody can write a link down, so there is no answer before they have gone.
+  await inside("web", (sql) =>
+    sql.begin(async (tx) => {
+      await tx`LOCK TABLE "verificationToken"`;
+      const goesAway = () => askAsAProgram(grid.webUrl, email, 1_000).catch(() => "gone");
+      const answers = await Promise.all(times(LINKS_AN_HOUR, goesAway).map((go) => go()));
+      expect(answers).toEqual(times(LINKS_AN_HOUR, "gone"));
+    }),
+  );
+  await expect.poll(mails).toBe(LINKS_AN_HOUR);
+  expect(await askAsAProgram(grid.webUrl, email)).toBe(429);
 });
 
 // The website has just used up the links of this address. The console has its own.
