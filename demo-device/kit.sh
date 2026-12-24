@@ -16,7 +16,7 @@ fill() {
   mkdir -p "$1"
   build . "$1/demo-device"
   install -m 0755 "$here/run.sh" "$1/run.sh"
-  install -m 0644 "$here/screen/screen.swift" "$here/letters/letters.swift" "$here/THIRD_PARTY.md" "$1/"
+  install -m 0644 "$here/screen/screen.swift" "$here/letters/letters.swift" "$here/sign/sign.m" "$here/THIRD_PARTY.md" "$1/"
   mkdir -p "$1/licenses"
   install -m 0644 "$here"/licenses/* "$1/licenses/"
 }
@@ -35,5 +35,5 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 fill "$work"
-tar -C "$work" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --format=ustar -cf - run.sh demo-device screen.swift letters.swift THIRD_PARTY.md licenses |
+tar -C "$work" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --format=ustar -cf - run.sh demo-device screen.swift letters.swift sign.m THIRD_PARTY.md licenses |
   gzip -9 -n > "$1"

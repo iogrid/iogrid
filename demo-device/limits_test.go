@@ -4,11 +4,20 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
 // The key is for one address. Whoever answers there cannot send the device, and the key, elsewhere.
@@ -36,6 +45,19 @@ func TestNoRedirect(t *testing.T) {
 	}
 }
 
+// A relay that says no is not asked again.
+func TestNoIsNo(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusConflict, http.StatusNotFound} {
+		asked := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked++; w.WriteHeader(status) }))
+		d := newDemo(settings{url: "ws" + strings.TrimPrefix(server.URL, "http"), key: key, again: 1500 * time.Millisecond})
+		if _, err := d.connect(t.Context()); err == nil || asked != 1 {
+			t.Errorf("%d: asked %d times: %v", status, asked, err)
+		}
+		server.Close()
+	}
+}
+
 // A program of Apple's that hangs is stopped when its time is over.
 func TestStepHasALimit(t *testing.T) {
 	from := time.Now()
@@ -52,5 +74,197 @@ func TestScreenNamesALengthThatIsNone(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "a picture of") {
 			t.Errorf("%v: %v", head, err)
 		}
+	}
+}
+
+// A program of 1 GB and one byte is none that we read into our memory.
+func TestProgramHasALimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Shop")
+	must(t, errors.Join(os.WriteFile(path, nil, 0o600), os.Truncate(path, 1<<30+1)))
+	if _, err := theProgram(path); !errors.Is(err, errBroken) {
+		t.Errorf("%v", err)
+	}
+}
+
+// A screen program that never gets ready is ended.
+func TestScreenIsNeverReady(t *testing.T) {
+	before := screenTime
+	screenTime = 300 * time.Millisecond
+	defer func() { screenTime = before }()
+	t.Setenv("STAND_IN_SCREEN", "silent")
+	self, err := os.Executable()
+	program := filepath.Join(standInsFor(t), "screen")
+	must(t, errors.Join(err, os.Symlink(self, program)))
+	from := time.Now()
+	_, _, err = startScreen(t.Context(), program, "SEVENTEEN", 1000, func(wire.Form) {}, func(byte, bool, []byte) {})
+	if err == nil || !strings.Contains(err.Error(), "not ready") || time.Since(from) > 10*time.Second {
+		t.Errorf("after %s: %v", time.Since(from), err)
+	}
+}
+
+// deafRelay takes the connection of a device and reads nothing from it.
+func deafRelay(t *testing.T) (*httptest.Server, <-chan *websocket.Conn) {
+	conns := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{wire.Protocol}}); err == nil {
+			conns <- c
+			<-r.Context().Done()
+		}
+	}))
+	t.Cleanup(server.CloseClientConnections)
+	return server, conns
+}
+
+// What the relay sends is short. More than that is not read into our memory.
+func TestMessageHasALimit(t *testing.T) {
+	server, conns := deafRelay(t)
+	conn, err := newDemo(settings{url: "ws" + strings.TrimPrefix(server.URL, "http"), key: key}).connect(t.Context())
+	must(t, err)
+	defer func() { _ = conn.CloseNow() }()
+	relay := <-conns
+	go func() {
+		_ = relay.Write(t.Context(), websocket.MessageText, bytes.Repeat([]byte(" "), wire.MaxMessage+1))
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, raw, err := conn.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Errorf("a message of %d bytes: %v", len(raw), err)
+	}
+}
+
+// A relay that takes nothing does not hold the program, and little of what waits lies in the memory of the system, where
+// nobody can drop it any more.
+func TestRelayTakesNothing(t *testing.T) {
+	before := pictureTime
+	pictureTime = 300 * time.Millisecond
+	defer func() { pictureTime = before }()
+	server, _ := deafRelay(t)
+	var size int
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		raw, err := info.Conn.(*net.TCPConn).SyscallConn()
+		if err == nil {
+			err = raw.Control(func(fd uintptr) { size, err = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_SNDBUF) })
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}})
+	conn, err := newDemo(settings{url: "ws" + strings.TrimPrefix(server.URL, "http"), key: key}).connect(ctx)
+	must(t, err)
+	defer func() { _ = conn.CloseNow() }()
+	if size == 0 || size > 2*128<<10 { // Linux says twice what it was asked for
+		t.Errorf("%d bytes can wait in the system", size)
+	}
+	from := time.Now()
+	if err := send(t.Context(), conn, websocket.MessageBinary, make([]byte, 16<<20)); err == nil || time.Since(from) > 5*time.Second {
+		t.Errorf("after %s: %v", time.Since(from), err)
+	}
+}
+
+// slowLine carries only so many bytes a second to the relay, as the line of a home does.
+type slowLine struct{ net.Listener }
+
+type slowConn struct {
+	net.Conn
+	from time.Time
+	came int
+}
+
+func (l slowLine) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &slowConn{Conn: c, from: time.Now()}, c.(*net.TCPConn).SetReadBuffer(16 << 10)
+}
+
+func (c *slowConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b[:min(len(b), 4<<10)])
+	c.came += n
+	time.Sleep(time.Until(c.from.Add(time.Duration(c.came) * time.Second / (60 << 10))))
+	return n, err
+}
+
+// A ping of the relay comes while a large picture is on a slow line. The answer must not wait for all of the picture: after
+// 5 s the library would give up the connection.
+func TestPingBesideALargePicture(t *testing.T) {
+	t.Parallel()
+	conns := make(chan *websocket.Conn, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{wire.Protocol}}); err == nil {
+			c.SetReadLimit(wire.MaxPicture)
+			conns <- c
+			<-r.Context().Done()
+		}
+	}))
+	server.Listener = slowLine{server.Listener}
+	server.Start()
+	defer server.CloseClientConnections()
+	d := newDemo(settings{url: "ws" + strings.TrimPrefix(server.URL, "http"), key: key})
+	conn, err := d.connect(t.Context())
+	must(t, err)
+	defer func() { _ = conn.CloseNow() }()
+	relay, got, ended := <-conns, make(chan int, 1), make(chan error, 1)
+	go func() { _, raw, _ := relay.Read(context.Background()); got <- len(raw) }()
+	go func() { ended <- d.read(t.Context(), conn) }()
+	time.AfterFunc(300*time.Millisecond, func() { _ = relay.Ping(t.Context()) })
+	const size = 640 << 10
+	if err := send(t.Context(), conn, websocket.MessageBinary, make([]byte, size)); err != nil {
+		t.Errorf("the picture: %v", err)
+	}
+	select {
+	case err := <-ended:
+		t.Errorf("the connection is given up: %v", err)
+	case n := <-got:
+		if n != size {
+			t.Errorf("the relay has %d bytes", n)
+		}
+	}
+}
+
+// Somebody takes the connection and says nothing. That must not last as long as the whole demo.
+func TestHandshakeHasALimit(t *testing.T) {
+	before := handshake
+	handshake = 100 * time.Millisecond
+	defer func() { handshake = before }()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	defer func() { _ = l.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	d := newDemo(settings{url: "ws://" + l.Addr().String() + "/x", key: key})
+	if _, err := d.connect(ctx); err == nil || ctx.Err() != nil {
+		t.Errorf("it waits for ever: %v", err)
+	}
+}
+
+// The maker of the app reads the log: no address of the relay, of the machine or of a name server.
+func TestErrorHasNoAddress(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	at := l.Addr().String()
+	_ = l.Close()
+	for _, url := range []string{"ws://" + at + "/v1/demos/ID/device", "wss://no-such-name.invalid/v1/demos/ID/device"} {
+		_, err := newDemo(settings{url: url, key: key}).connect(t.Context())
+		if err == nil || strings.ContainsAny(strings.TrimPrefix(err.Error(), "no connection to the relay:"), "/:.0123456789") {
+			t.Errorf("%v", err)
+		}
+	}
+}
+
+// What is in the app can read the key where this program began. So the app stays outside until the key is used up.
+func TestNoAppBeforeTheKeyIsUsedUp(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	defer func() { _ = l.Close() }()
+	folder := standInsFor(t)
+	d := newDemo(settings{url: "ws://" + l.Addr().String() + "/x", key: key, app: "app.zip", sources: "swift",
+		work: t.TempDir(), reports: filepath.Join(folder, "build"), again: time.Minute})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_ = d.run(ctx)
+	raw, err := os.ReadFile(filepath.Join(folder, "calls"))
+	if err != nil || !strings.Contains(string(raw), "iOS is ready") || strings.Contains(string(raw), "simctl install") {
+		t.Errorf("%v, calls:\n%s", err, raw)
 	}
 }

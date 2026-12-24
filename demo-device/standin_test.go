@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +25,7 @@ import (
 const standInFolder = "STAND_IN_FOLDER"
 
 var standIns = map[string]func(args []string) error{
-	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "screen": fakeScreen,
+	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "sudo": sudo, "screen": fakeScreen,
 }
 
 func TestMain(m *testing.M) {
@@ -59,6 +60,9 @@ func xcrun(args []string) error {
 	if err := nothing(args); err != nil {
 		return err
 	}
+	if slices.Contains(args, "clang") {
+		return errors.Join(os.WriteFile(args[len(args)-1], []byte("our sign"), 0o700), note("compiled "+args[len(args)-3]))
+	}
 	if slices.Contains(args, "swiftc") {
 		if said := os.Getenv("STAND_IN_COMPILER"); said != "" {
 			return errors.New(said)
@@ -79,6 +83,11 @@ func xcrun(args []string) error {
 			return errors.Join(err, errors.New("no installer yet"))
 		}
 	case "list":
+		if args[2] == "runtimes" {
+			fmt.Printf(`{"runtimes":[{"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-18-6","runtimeRoot":"/no/such/iOS"},
+				{"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5","runtimeRoot":%q}]}`, runtimeRoot(os.Getenv(standInFolder)))
+			return nil
+		}
 		fmt.Println(phones)
 	case "spawn":
 		if filepath.Base(args[3]) == "letters" {
@@ -91,6 +100,9 @@ func xcrun(args []string) error {
 		}
 		fmt.Printf("%s: %d\n", args[len(args)-1], app.Process.Pid)
 	case "pbcopy":
+		if os.Getenv("STAND_IN_PASTE") == "fails" {
+			return errors.New("no clipboard")
+		}
 		text, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return err
@@ -103,7 +115,7 @@ func xcrun(args []string) error {
 // ditto unpacks an app. STAND_IN_APP says what is wrong with it.
 func ditto(args []string) error {
 	app := filepath.Join(args[len(args)-1], "Shop.app")
-	if err := os.MkdirAll(filepath.Join(app, "Frameworks", "Inner.framework"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(app, "Frameworks", "Inner.framework", "Frameworks", "Deep.framework"), 0o700); err != nil {
 		return err
 	}
 	program := filepath.Join(app, "Shop")
@@ -114,6 +126,10 @@ func ditto(args []string) error {
 		return os.Symlink("/dev/zero", program)
 	case "text":
 		return os.WriteFile(program, []byte("no program"), 0o600)
+	case "link":
+		return os.Symlink(filepath.Join("..", "..", "outside"), program)
+	case "two":
+		return os.Mkdir(filepath.Join(filepath.Dir(app), "Other.app"), 0o700)
 	case "broken":
 		file := tiny(0x0100000c)
 		file[155] = 0x40 // its section begins behind the file
@@ -145,12 +161,78 @@ func tiny(processor uint32) []byte {
 }
 
 func plutil(args []string) error {
+	if args[0] == "-convert" {
+		raw, err := os.ReadFile(args[len(args)-1])
+		fmt.Print(string(raw))
+		return err
+	}
 	answers := map[string]string{"CFBundleSupportedPlatforms.0": os.Getenv("STAND_IN_PLATFORM"), "CFBundleIdentifier": "com.example.shop", "CFBundleExecutable": "Shop"}
 	if os.Getenv("STAND_IN_APP") == "outside" {
 		answers["CFBundleExecutable"] = "../../outside"
 	}
 	fmt.Println(answers[args[1]])
 	return nil
+}
+
+// runtimeRoot is where the stand-in for iOS lies.
+func runtimeRoot(folder string) string {
+	return filepath.Join(folder, "iOS 26.5.simruntime", "RuntimeRoot")
+}
+
+// spoiler breaks something in an iOS before the demo sees it.
+var spoiler func(root string)
+
+// systemApps lays out the programs of an iOS. Nobody can write into their folders.
+func systemApps(t *testing.T, folder string) {
+	root := runtimeRoot(folder)
+	t.Cleanup(func() { // else nobody could remove them
+		_ = filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(path, 0o755)
+			}
+			return nil
+		})
+	})
+	apps, other := filepath.Join(root, "Applications"), filepath.Join(root, "System/Cryptexes/App/Applications")
+	must(t, errors.Join(os.MkdirAll(apps, 0o755), os.MkdirAll(other, 0o755)))
+	for name, id := range map[string]string{"Preferences": preferences, "MobileSMS": "com.apple.MobileSMS", "PosterBoard": "com.apple.PosterBoard",
+		"Family": "com.apple.family", "MobileSafari": safari} {
+		at := filepath.Join(apps, name+".app")
+		if name == "MobileSafari" { // the real one is a link too
+			at = filepath.Join(other, name+".app")
+			must(t, os.Symlink("../System/Cryptexes/App/Applications/"+name+".app", filepath.Join(apps, name+".app")))
+		}
+		must(t, os.MkdirAll(filepath.Join(at, "PlugIns", name+"Widget.appex"), 0o755))
+		info := map[string]any{"CFBundleIdentifier": id, "CFBundleExecutable": name, "CFBundleVersion": "8621.2",
+			"CFBundleURLTypes": []any{map[string]any{"CFBundleURLSchemes": []any{"http", "https"}}}}
+		if name == "Family" {
+			info["SBAppTags"] = []any{"hidden"}
+		}
+		must(t, errors.Join(os.WriteFile(filepath.Join(at, name), []byte("Apple's "+name), 0o755),
+			os.WriteFile(filepath.Join(at, "Info.plist"), writePlist(info), 0o644), os.Chmod(at, 0o555)))
+	}
+	if spoiler != nil {
+		spoiler(root)
+	}
+}
+
+// sudo lays an empty folder over another one, or gives it away.
+func sudo(args []string) error {
+	if err := nothing(args); err != nil {
+		return err
+	}
+	if os.Getenv("STAND_IN_SUDO") == "no" {
+		return errors.New("sudo: a password is required")
+	}
+	folder := args[len(args)-1]
+	switch args[1] {
+	case "/sbin/mount_tmpfs":
+		aside := folder + " covered"
+		return errors.Join(os.Rename(folder, aside), os.Mkdir(folder, 0o555))
+	case "/usr/sbin/chown":
+		return os.Chmod(folder, 0o755)
+	}
+	return fmt.Errorf("sudo %v", args)
 }
 
 // fakeLetters is the program inside the phone.
@@ -160,7 +242,7 @@ func fakeLetters() error {
 		return errors.New("it has ended")
 	}
 	time.Sleep(300 * time.Millisecond) // a visitor can be quicker
-	fmt.Println("ready")
+	fmt.Println("ready", os.Getpid())
 	for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
 		if os.Getenv("STAND_IN_LETTERS") == "slow" {
 			time.Sleep(time.Duration(time.Now().UnixNano()%7) * time.Millisecond)
@@ -175,6 +257,12 @@ func fakeLetters() error {
 		}
 		if err := note(said); err != nil {
 			return err
+		}
+		if os.Getenv("STAND_IN_LETTERS") == "late" {
+			time.Sleep(700 * time.Millisecond)
+			if err := note("late, and still there"); err != nil {
+				return err
+			}
 		}
 		if os.Getenv("STAND_IN_LETTERS") == "one" {
 			return errors.New("it ends beside its first text")
@@ -192,6 +280,9 @@ func fakeLetters() error {
 func fakeScreen(args []string) error {
 	if err := nothing(args); err != nil {
 		return err
+	}
+	if os.Getenv("STAND_IN_SCREEN") == "silent" {
+		time.Sleep(time.Minute)
 	}
 	var mu sync.Mutex
 	kind, width, height, key, shown := byte(1), 800, 1744, true, false

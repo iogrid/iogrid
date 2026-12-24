@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -62,6 +64,10 @@ type demo struct {
 	number uint32
 	did    int
 
+	spent     chan struct{} // closed when the relay has our hello
+	spentOnce sync.Once
+	sign      string // the file that says: the visitor sees the sign, not the app
+
 	// Only act has these.
 	inside bool      // the last thing went in through the program inside the phone
 	last   time.Time // when that was
@@ -69,9 +75,9 @@ type demo struct {
 }
 
 func newDemo(s settings) *demo {
-	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), device: "iPhone", state: booting, codec: "h264",
+	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), spent: make(chan struct{}), device: "iPhone", state: booting, codec: "h264",
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
-		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.640028"}}
+		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.640028"}, sign: filepath.Join(s.work, "sign-is-seen")}
 	d.out = newOutbox(d.slower, func() { d.tell("keyframe") })
 	return d
 }
@@ -121,24 +127,29 @@ func (d *demo) show(ctx context.Context) (err error) {
 		stop(nil)
 		beside.Wait()
 	}()
-	// Beside what comes before the phone. Without the screen program nothing of that is of use any more.
-	screenProgram, lettersProgram := filepath.Join(d.work, "screen"), filepath.Join(d.work, "letters")
+	// Beside what comes before the phone. Without the screen program and the sign nothing of that is of use any more.
+	screenProgram, lettersProgram, signProgram := filepath.Join(d.work, "screen"), filepath.Join(d.work, "letters"), filepath.Join(d.work, "sign")
 	compiled := make(chan struct{})
 	beside.Go(func() {
 		defer close(compiled)
 		from := time.Now()
-		var both sync.WaitGroup
-		both.Go(func() {
-			if err := compile(ctx, false, filepath.Join(d.sources, "screen.swift"), screenProgram, filepath.Join(d.reports, "compile.txt")); err != nil {
+		var three sync.WaitGroup
+		three.Go(func() {
+			if err := compile(ctx, forMac, filepath.Join(d.sources, "screen.swift"), screenProgram, filepath.Join(d.reports, "compile.txt")); err != nil {
 				stop(err)
 			}
 		})
-		both.Go(func() {
-			if err := compile(ctx, true, filepath.Join(d.sources, "letters.swift"), lettersProgram, filepath.Join(d.reports, "compile-letters.txt")); err != nil && ctx.Err() == nil {
+		three.Go(func() {
+			if err := compile(ctx, asApp, filepath.Join(d.sources, "sign.m"), signProgram, filepath.Join(d.reports, "compile-sign.txt")); err != nil {
+				stop(err)
+			}
+		})
+		three.Go(func() {
+			if err := compile(ctx, forPhone, filepath.Join(d.sources, "letters.swift"), lettersProgram, filepath.Join(d.reports, "compile-letters.txt")); err != nil && ctx.Err() == nil {
 				d.log("what is typed will go in from outside: %v", err)
 			}
 		})
-		both.Wait()
+		three.Wait()
 		if ctx.Err() == nil {
 			d.log("our programs are compiled: %.0f s", time.Since(from).Seconds())
 		}
@@ -154,12 +165,20 @@ func (d *demo) show(ctx context.Context) (err error) {
 		d.log("no shared cache of the libraries: %v", err)
 	}
 	d.log("shared cache of the libraries: %.0f s", time.Since(from).Seconds())
+	if err := p.find(ctx); err != nil {
+		return err
+	}
 	// Alone the compiler needs 2 to 8 s. Beside a phone that starts it needed 49.
 	<-compiled
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 
+	from = time.Now()
+	if err := d.close(ctx, p, signProgram); err != nil {
+		return err
+	}
+	d.log("the visitor can use the app and nothing else of the phone: %.1f s", time.Since(from).Seconds())
 	from = time.Now()
 	if err := p.begin(ctx); err != nil {
 		return err
@@ -211,7 +230,16 @@ func (d *demo) show(ctx context.Context) (err error) {
 	// iOS takes an app before it has finished its own start. That start keeps all processors busy for a
 	// minute, and an install behind it took 22 s of the visitor's time.
 	installed := make(chan error, 1)
-	beside.Go(func() { installed <- p.install(ctx, 2*time.Minute) })
+	beside.Go(func() {
+		// From here on iOS may start what is in the app, and that can read the key where this program began. By then
+		// the key has to be worth nothing.
+		select {
+		case <-d.spent:
+			installed <- p.install(ctx, 2*time.Minute)
+		case <-ctx.Done():
+			installed <- ctx.Err()
+		}
+	})
 	if err := p.ready(ctx); err != nil {
 		return err
 	}
@@ -276,6 +304,18 @@ func (d *demo) show(ctx context.Context) (err error) {
 	}
 }
 
+// close covers the other programs of the phone. The list of them is a result of the order.
+func (d *demo) close(ctx context.Context, p *phone, signProgram string) error {
+	if err := os.WriteFile(filepath.Join(d.reports, "closed.txt"), list(p), 0o644); err != nil {
+		d.log("the list of what is closed could not be kept: %v", err)
+	}
+	sign, err := os.ReadFile(signProgram)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errOpen, err)
+	}
+	return cover(ctx, p.others, sign, d.sign)
+}
+
 func (d *demo) openScreen(ctx context.Context, program string) (*screen, <-chan error, error) {
 	return startScreen(ctx, program, d.phone.udid, d.pace.kbps(), d.newForm, d.picture)
 }
@@ -330,11 +370,18 @@ func (d *demo) slower() {
 	}
 }
 
-// watch looks whether the app still runs, and whether the connection can carry more again.
+// toRead is how long the visitor has for the words of the sign.
+const toRead = 3 * time.Second
+
+// back is a message of our own in the queue of the visitor's: the app comes to the front again.
+const back = "back"
+
+// watch looks whether the app still runs, whether the visitor sees the sign, and whether the connection can carry more again.
 func (d *demo) watch(ctx context.Context) {
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
-	for n := 0; ; n++ {
+	var seen time.Time // the sign, for the first time
+	for {
 		select {
 		case <-ctx.Done():
 			return
@@ -345,31 +392,46 @@ func (d *demo) watch(ctx context.Context) {
 		}
 		d.mu.Lock()
 		ended := d.state == running && !alive(d.pid)
-		stopped := d.state == appStopped
 		if ended {
 			d.state = appStopped
 		}
 		d.mu.Unlock()
-		switch {
-		case ended:
+		if ended {
 			d.log("the app has stopped")
 			d.out.message(wire.State(appStopped))
-		case stopped && n%6 == 0:
-			// The visitor can open it from the home screen himself.
-			if pid := d.phone.find(ctx); pid != 0 {
-				d.back(pid)
-			}
+		}
+		switch err := os.Remove(d.sign); {
+		case err == nil && seen.IsZero():
+			d.log("something led out of the app, to the sign")
+			seen = time.Now()
+		case !seen.IsZero() && time.Since(seen) >= toRead:
+			seen = time.Time{}
+			d.hands.put(wire.Message{T: back})
 		}
 	}
 }
 
-// back is when the app runs again. A restart may have been quicker.
-func (d *demo) back(pid int) {
+// inApp is false when the app has ended: then the home screen is there, and that is not for the visitor.
+func (d *demo) inApp() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.state == appStopped {
-		d.pid, d.state = pid, running
-		d.out.message(wire.State(running))
+	return d.state == running && alive(d.pid)
+}
+
+// comeBack brings the app to the front, as it was.
+func (d *demo) comeBack(ctx context.Context) {
+	for range 3 {
+		pid, err := d.phone.open(ctx, 30*time.Second, d.phone.udid, d.phone.bundle)
+		if err == nil {
+			d.mu.Lock()
+			d.pid = pid
+			d.mu.Unlock()
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		d.log("the app does not come back: %v", err)
 	}
 }
 
@@ -379,6 +441,9 @@ func (d *demo) act(ctx context.Context) {
 		m, err := d.hands.take(ctx)
 		if err != nil {
 			return
+		}
+		if lifts := m.T == "touch" && m.Phase == "up"; m.T != "restart" && !lifts && !d.inApp() {
+			continue
 		}
 		switch m.T {
 		case "touch":
@@ -392,7 +457,14 @@ func (d *demo) act(ctx context.Context) {
 				d.press(ctx, key)
 			}
 		case "button":
-			d.fromOutside(ctx, "home")
+			// There is no home screen for him. He sees the sign, which says so, and then the app again.
+			if m.Name == "home" {
+				if _, err := d.phone.open(ctx, 30*time.Second, d.phone.udid, safari); err != nil && ctx.Err() == nil {
+					d.log("there is no sign: %v", err)
+				}
+			}
+		case back:
+			d.comeBack(ctx)
 		case "rotate":
 			d.mu.Lock()
 			d.wide = m.To == "landscape"
@@ -429,17 +501,24 @@ func (d *demo) fromOutside(ctx context.Context, format string, args ...any) {
 	d.inside, d.last = false, time.Now()
 }
 
-// fromInside is false when the program does not run. Then it has to go in from outside.
+// fromInside is false when the program does not run. Then it has to go in from outside. A line that the program had must not:
+// it would be there twice.
 func (d *demo) fromInside(ctx context.Context, line string) bool {
 	d.way(ctx, true)
 	err := d.letters.do(ctx, line)
-	if err == nil {
-		d.inside, d.last = true, time.Now()
-	} else if ctx.Err() == nil && !d.pasted {
-		d.pasted = true
-		d.log("what is typed goes in from outside: %v", err)
+	switch {
+	case ctx.Err() != nil:
+	case errors.Is(err, errNoLetters):
+		if !d.pasted {
+			d.pasted = true
+			d.log("what is typed goes in from outside: %v", err)
+		}
+		return false
+	case err != nil:
+		d.log("something that was typed may not be there as a whole: %v", err)
 	}
-	return err == nil || ctx.Err() != nil
+	d.inside, d.last = true, time.Now()
+	return true
 }
 
 func (d *demo) press(ctx context.Context, key int) {
@@ -556,7 +635,8 @@ func (d *demo) connect(ctx context.Context) (*websocket.Conn, error) {
 		return errors.Join(err, set)
 	}}
 	client := &http.Client{
-		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second},
+		Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second,
+			ResponseHeaderTimeout: handshake},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // the key is for this address only
 	}
 	end := time.Now().Add(d.again)
@@ -576,13 +656,37 @@ func (d *demo) connect(ctx context.Context) (*websocket.Conn, error) {
 			}
 		}
 		if time.Now().After(end) {
-			return nil, fmt.Errorf("no connection to the relay: %w", err)
+			return nil, fmt.Errorf("no connection to the relay: %s", why(err, res))
 		}
 		wait(ctx, time.Second)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// handshake is how long the relay may think about a connection.
+var handshake = 10 * time.Second // another one in tests
+
+// why is the reason without the addresses that an error of the network names: the maker of the app reads the log.
+func why(err error, res *http.Response) string {
+	var number syscall.Errno
+	var name *net.DNSError
+	var late net.Error
+	var trust *tls.CertificateVerificationError
+	switch {
+	case res != nil:
+		return res.Status
+	case errors.As(err, &trust):
+		return "its certificate is not good"
+	case errors.As(err, &name):
+		return "its name is not known"
+	case errors.As(err, &number):
+		return number.Error()
+	case errors.As(err, &late) && late.Timeout():
+		return "no answer in time"
+	}
+	return "it does not speak as it should"
 }
 
 // serve sends and reads until one of the two ends.
@@ -610,6 +714,7 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
 			if err := send(ctx, conn, kind, p.data); err != nil {
 				return
 			}
+			d.spentOnce.Do(func() { close(d.spent) }) // the first one is our hello
 		}
 	}()
 	err := d.read(ctx, conn)
@@ -618,10 +723,24 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
 	return err
 }
 
+// pictureTime is for one message. A relay that takes a picture so slowly shows the visitor nothing any more.
+var pictureTime = 20 * time.Second // another one in tests
+
+// send writes a message in parts. The library answers a ping of the relay only between two of them, and when it has to
+// wait for longer than 5 s it gives the connection up, and with it the demo.
 func send(ctx context.Context, conn *websocket.Conn, kind websocket.MessageType, data []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, pictureTime)
 	defer cancel()
-	return conn.Write(ctx, kind, data)
+	w, err := conn.Writer(ctx, kind)
+	if err != nil {
+		return err
+	}
+	for part := range slices.Chunk(data, 16<<10) {
+		if _, err := w.Write(part); err != nil {
+			return err
+		}
+	}
+	return w.Close()
 }
 
 func (d *demo) read(ctx context.Context, conn *websocket.Conn) error {

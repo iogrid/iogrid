@@ -7,7 +7,7 @@
 // around what is pasted beside a word, and some fields refuse it.
 //
 // Standard input, a line for each: "text <its UTF-8 as hexadecimal digits>" or "key <number in the HID table 7>" for
-// enter, delete and the like. Standard output: "ready", then "done" for each line; "no: ..." and an end when it cannot
+// enter, delete and the like. Standard output: "ready <its process number>", then "done" for each line; "no: ..." and an end when it cannot
 // type. The end of standard input ends it. It never says what it types.
 // The service for input events is made as tapflow (MIT) does it: THIRD_PARTY.md.
 
@@ -127,7 +127,7 @@ _ = makeUnicode
 _ = makeKey
 _ = keyboard
 usleep(300_000) // iOS drops what comes in the first moment of a new service: 50 ms were too early, 100 were not
-answer("ready")
+answer("ready \(getpid())")
 while let line = readLine() {
     let words = line.split(separator: " ")
     if words.count == 2, words[0] == "text", let text = text(words[1]) {

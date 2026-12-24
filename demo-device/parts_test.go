@@ -192,6 +192,25 @@ func TestHands(t *testing.T) {
 	}
 }
 
+// Whoever sends without an end only fills his own line, and that has one.
+func TestHandsHaveAnEnd(t *testing.T) {
+	h := newHands()
+	for range 100 {
+		h.put(wire.Message{T: "text", Text: strings.Repeat("好", 1000)})
+	}
+	for _, m := range h.waiting {
+		if len(m.Text) > 13_000 {
+			t.Errorf("a text of %d bytes", len(m.Text))
+		}
+	}
+	for range 3000 {
+		h.put(wire.Message{T: "key", Key: "enter"})
+	}
+	if len(h.waiting) > 1000 {
+		t.Errorf("%d wait", len(h.waiting))
+	}
+}
+
 func TestStrokes(t *testing.T) {
 	for text, want := range map[string][]stroke{
 		"aZ 1!":        {{4, 0}, {29, shift}, {44, 0}, {30, 0}, {30, shift}},
@@ -217,7 +236,7 @@ func TestStrokes(t *testing.T) {
 
 func TestQuieten(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "device", "disabled.plist")
-	const off = "\t<key>com.apple.mediaanalysisd</key>\n\t<true/>\n"
+	const off = "\t<key>com.apple.mediaanalysisd</key>\n\t<true/>\n\t<key>com.apple.parsecd</key>\n\t<true/>\n\t<key>com.apple.parsec-fbf</key>\n\t<true/>\n"
 	must(t, quieten(file))
 	first, err := os.ReadFile(file)
 	must(t, err)
@@ -225,11 +244,12 @@ func TestQuieten(t *testing.T) {
 		t.Errorf("a new file: %s", first)
 	}
 	for before, after := range map[string]string{
-		// What the phone has written itself stays, also when it says something else.
 		string(first): string(first),
+		// The phone has switched one of them on, and another one off. Only the first is ours.
 		"<dict>\n\t<key>com.example</key>\n\t<true/>\n</dict>\n</plist>": "<dict>\n\t<key>com.example</key>\n\t<true/>\n" + off + "</dict>\n</plist>",
-		"<dict><key>com.apple.mediaanalysisd</key><false/></dict>":       "<dict><key>com.apple.mediaanalysisd</key><false/></dict>",
-		"<plist version=\"1.0\">\n<dict/>\n</plist>\n":                   "<plist version=\"1.0\">\n<dict>\n" + off + "</dict>\n</plist>\n",
+		strings.Replace(string(first), "parsecd</key>\n\t<true/>", "parsecd</key><false/>\n\t<key>com.example</key>\n\t<false/>", 1): strings.Replace(string(first),
+			"parsecd</key>\n\t<true/>", "parsecd</key>\n\t<true/>\n\t<key>com.example</key>\n\t<false/>", 1),
+		"<plist version=\"1.0\">\n<dict/>\n</plist>\n": "<plist version=\"1.0\">\n<dict>\n" + off + "</dict>\n</plist>\n",
 	} {
 		must(t, os.WriteFile(file, []byte(before), 0o600))
 		must(t, quieten(file))

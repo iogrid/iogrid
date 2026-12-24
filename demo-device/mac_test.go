@@ -31,6 +31,7 @@ func TestOnMac(t *testing.T) {
 	p := &phone{}
 	step("unpack the app, rights and signature", func() error { return p.unpack(ctx, zip, filepath.Join(t.TempDir(), "app")) })
 	step("shared cache", func() error { return makeCache(ctx) })
+	step("find the phone", func() error { return p.find(ctx) })
 	for _, start := range []string{"first", "second"} {
 		step(start+" start of the phone", func() error { return errors.Join(p.begin(ctx), p.ready(ctx)) })
 		if start == "first" {
@@ -38,8 +39,8 @@ func TestOnMac(t *testing.T) {
 		}
 		step("launch", func() error {
 			pid, err := p.launch(ctx)
-			if err == nil && (!alive(pid) || p.find(ctx) != pid) {
-				t.Errorf("the app does not run, or is not found: %d, %d", pid, p.find(ctx))
+			if err == nil && !alive(pid) {
+				t.Errorf("the app does not run: %d", pid)
 			}
 			return err
 		})
@@ -51,6 +52,7 @@ func TestOnMac(t *testing.T) {
 			if start == "first" {
 				p.asks(t)
 			}
+			p.runs = false
 			_, err = simctl(ctx, 2*time.Minute, "shutdown", p.udid)
 			return err
 		})

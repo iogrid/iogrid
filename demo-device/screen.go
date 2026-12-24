@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -33,15 +34,19 @@ type screen struct {
 	in  io.WriteCloser
 }
 
-// compile makes a program with the Xcode of this machine: for the machine itself, or for the phone in it.
-// So no program that somebody else has built lies in the repository, and it always fits the simulator
-// beside it. All that the compiler says goes into the file report; the error has its first one.
-func compile(ctx context.Context, forPhone bool, source, to, report string) error {
-	args := []string{"--sdk", "macosx", "swiftc", "-O"}
-	if forPhone {
-		args = []string{"--sdk", "iphonesimulator", "swiftc", "-O", "-target", "arm64-apple-ios17.0-simulator"}
-	}
-	out, wrong, err := runAll(ctx, 10*time.Minute, "", "xcrun", append(args, source, "-o", to)...)
+// How a program is compiled: for the machine itself, or for the phone in it.
+var (
+	forMac   = []string{"--sdk", "macosx", "swiftc", "-O"}
+	forPhone = []string{"--sdk", "iphonesimulator", "swiftc", "-O", "-target", "arm64-apple-ios17.0-simulator"}
+	asApp    = []string{"--sdk", "iphonesimulator", "clang", "-O2", "-fobjc-arc", "-target", "arm64-apple-ios17.0-simulator",
+		"-framework", "Foundation", "-framework", "UIKit"}
+)
+
+// compile makes a program with the Xcode of this machine. So no program that somebody else has built lies in the
+// repository, and it always fits the simulator beside it. All that the compiler says goes into the file report; the error
+// has its first one.
+func compile(ctx context.Context, how []string, source, to, report string) error {
+	out, wrong, err := runAll(ctx, 10*time.Minute, "", "xcrun", append(slices.Clone(how), source, "-o", to)...)
 	whole := wrong + out
 	if kept := errors.Join(os.MkdirAll(filepath.Dir(report), 0o755), os.WriteFile(report, []byte(whole), 0o644)); kept != nil {
 		log.Printf("what the compiler said could not be kept: %v", kept)
@@ -67,6 +72,9 @@ type heard struct {
 	Ready bool `json:"ready"`
 	wire.Form
 }
+
+// screenTime is how long it may need until it is ready.
+var screenTime = 5 * time.Minute // another one in tests
 
 // startScreen starts it and returns when it knows the screen of the phone; iOS may still be starting then.
 // on gets each picture, and said each new form, one after the other.
@@ -107,9 +115,9 @@ func startScreen(ctx context.Context, program, udid string, kbps int, said func(
 		return s, ended, nil
 	case err := <-ended:
 		return nil, nil, err
-	case <-time.After(5 * time.Minute):
+	case <-time.After(screenTime):
 		_ = cmd.Process.Kill()
-		return nil, nil, fmt.Errorf("the screen program is not ready after five minutes: %w", <-ended)
+		return nil, nil, fmt.Errorf("the screen program is not ready after %v: %w", screenTime, <-ended)
 	}
 }
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -61,8 +60,11 @@ func simctl(ctx context.Context, most time.Duration, args ...string) (string, er
 // phone is the simulated iPhone with the app.
 type phone struct {
 	udid, name string
-	app        string // its folder
-	bundle     string // its name for iOS
+	runs       bool      // before we have switched it on
+	root       string    // where the files of its iOS are
+	others     []program // the programs of iOS beside the app
+	app        string    // its folder
+	bundle     string    // its name for iOS
 }
 
 // makeCache puts the libraries of iOS into one file, if that is not there yet. The image of the
@@ -77,6 +79,7 @@ type simulated struct {
 	UDID  string `json:"udid"`
 	Name  string `json:"name"`
 	State string `json:"state"`
+	iOS   string // the identifier of its runtime
 }
 
 var number = regexp.MustCompile(`\d+`)
@@ -119,6 +122,7 @@ func choose(list string) (simulated, error) {
 			}
 			if slices.Compare(rank[:], most[:]) > 0 || rank == most && p.UDID < best.UDID {
 				best, most = p, rank
+				best.iOS = runtime
 			}
 		}
 	}
@@ -128,8 +132,8 @@ func choose(list string) (simulated, error) {
 	return best, nil
 }
 
-// begin chooses the phone and switches it on.
-func (p *phone) begin(ctx context.Context) error {
+// find chooses the phone, and looks which programs iOS has for it.
+func (p *phone) find(ctx context.Context) error {
 	list, err := simctl(ctx, 5*time.Minute, "list", "devices", "available", "--json")
 	if err != nil {
 		return err
@@ -138,14 +142,29 @@ func (p *phone) begin(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p.udid, p.name = chosen.UDID, chosen.Name
-	if chosen.State != "Shutdown" {
-		return nil
+	p.udid, p.name, p.runs = chosen.UDID, chosen.Name, chosen.State != "Shutdown"
+	if list, err = simctl(ctx, time.Minute, "list", "runtimes", "--json"); err != nil {
+		return err
 	}
+	if p.root, err = rootOf(list, chosen.iOS); err != nil {
+		return err
+	}
+	p.others, err = p.programs(ctx)
+	return err
+}
+
+// begin switches it on. One that runs already may have a program open that was covered later, so it starts again.
+func (p *phone) begin(ctx context.Context) error {
+	if p.runs {
+		if _, err := simctl(ctx, 2*time.Minute, "shutdown", p.udid); err != nil {
+			return err
+		}
+	}
+	p.runs = true
 	if err := quieten(services(p.udid)); err != nil {
-		log.Printf("the phone looks through its photos: %v", err)
+		return err
 	}
-	_, err = simctl(ctx, 5*time.Minute, "boot", p.udid)
+	_, err := simctl(ctx, 5*time.Minute, "boot", p.udid)
 	return err
 }
 
@@ -263,9 +282,14 @@ func (p *phone) install(ctx context.Context, most time.Duration) error {
 	return err
 }
 
-// launch opens the app, a second time from its beginning. simctl answers "<bundle>: <pid>".
+// launch opens the app, a second time from its beginning.
 func (p *phone) launch(ctx context.Context) (pid int, err error) {
-	said, err := simctl(ctx, 5*time.Minute, "launch", "--terminate-running-process", p.udid, p.bundle)
+	return p.open(ctx, 5*time.Minute, "--terminate-running-process", p.udid, p.bundle)
+}
+
+// open brings a program to the front, as it was when it runs already. simctl answers "<bundle>: <pid>".
+func (p *phone) open(ctx context.Context, most time.Duration, args ...string) (pid int, err error) {
+	said, err := simctl(ctx, most, append([]string{"launch"}, args...)...)
 	if err != nil {
 		return 0, err
 	}
@@ -278,22 +302,6 @@ func (p *phone) launch(ctx context.Context) (pid int, err error) {
 
 // alive says whether a program is there. A program of the phone is one of this machine.
 func alive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == nil }
-
-// find looks for the app after it had ended: a visitor can open it from the home screen himself.
-func (p *phone) find(ctx context.Context) (pid int) {
-	said, err := simctl(ctx, 20*time.Second, "spawn", p.udid, "launchctl", "list")
-	if err != nil {
-		return 0
-	}
-	for lines := bufio.NewScanner(strings.NewReader(said)); lines.Scan(); {
-		words := strings.Fields(lines.Text())
-		if len(words) == 3 && strings.HasPrefix(words[2], "UIKitApplication:"+p.bundle+"[") {
-			pid, _ = strconv.Atoi(words[0]) // "-" when it does not run
-			return pid
-		}
-	}
-	return 0
-}
 
 // paste puts text into the phone's clipboard. It goes through standard input: command lines can be seen.
 func (p *phone) paste(ctx context.Context, text string) error {
