@@ -60,6 +60,9 @@ PARTS = {
     "{...}": (r"[\x00-\xff]*", "x"), # all that is below
 }
 
+# The kinds of a Middleware that leave the path as this check has seen it.
+SAME_PATH = {"headers", "redirectRegex", "redirectScheme", "rateLimit", "inFlightReq", "ipAllowList", "buffering", "compress"}
+
 PUBLISHED = {
     (API, "providers-svc"): [
         "/api/v1/providers/pair",
@@ -446,7 +449,7 @@ def callers(workload, policies, workloads):
 
 def main(files):
     rules, bad, outside = [], 0, []
-    ways, changing = [], set()  # (route, middleware) on the way to a service, and the middlewares that change the path
+    ways, harmless = [], set()  # (route, middleware) on the way to a service, and the middlewares that leave the path alone
     for f in files:
         with open(f) as fh:
             objs = [obj for doc in yaml.safe_load_all(fh) if doc for obj in doc.get("items") or [doc]]
@@ -536,12 +539,12 @@ def main(files):
                     wrong("touches the headers of from-outside")
                 elif {"errors", "forwardAuth"} & set(spec):
                     wrong("can lead to a service, or set its headers")
-                if {"addPrefix", "chain", "plugin", "replacePath", "replacePathRegex", "stripPrefix", "stripPrefixRegex"} & set(spec):
-                    changing.add((name, obj["metadata"].get("namespace")))
+                if set(spec) <= SAME_PATH:
+                    harmless.add((name, obj["metadata"].get("namespace")))
     for title, middleware in ways:
-        if middleware in changing:
+        if middleware not in harmless:
             bad += 1
-            print(f"{title} leads to a service through {middleware[0]}, which changes the path behind this check")
+            print(f"{title} leads to a service through {middleware[0]}, which may change the path behind this check, or is in no file")
     if outside != [OUTSIDE]:
         bad += 1
         print(f"the middleware from-outside sets {outside}, must be there once and set {OUTSIDE}")

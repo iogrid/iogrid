@@ -218,9 +218,11 @@ done
 late() { # <what it does>
   printf '{kind: Middleware, metadata: {name: late, namespace: iogrid}, spec: {%s}}' "$1"
 }
-for change in 'stripPrefix: {prefixes: [/v1]}' 'stripPrefixRegex: {regex: [/v1]}' 'replacePath: {path: /metrics}' 'replacePathRegex: {regex: ., replacement: /}' 'addPrefix: {prefix: /internal}' 'chain: {middlewares: [{name: x}]}' 'plugin: {x: {}}'; do
-  written fail "a middleware with ${change%%:*}" "leads to a service through late, which changes the path" "$built"' && Path(`/v1/builds`)' '' late "$(late "$change")"
+for change in 'stripPrefix: {prefixes: [/v1]}' 'stripPrefixRegex: {regex: [/v1]}' 'replacePath: {path: /metrics}' 'replacePathRegex: {regex: ., replacement: /}' 'addPrefix: {prefix: /internal}' 'chain: {middlewares: [{name: x}]}' 'plugin: {x: {}}' 'somethingNew: {}' 'headers: {}, stripPrefix: {prefixes: [/v1]}'; do
+  written fail "a middleware with ${change%%:*}" "leads to a service through late, which may change the path" "$built"' && Path(`/v1/builds`)' '' late "$(late "$change")"
 done
+written fail "a middleware that is in no file" "through late, which may change the path behind this check, or is in no file" "$built"' && Path(`/v1/builds`)' '' late
+written pass "a middleware that leaves the path alone" ", 0 wrong" "$built"' && Path(`/v1/builds`)' '' late "$(late 'rateLimit: {average: 10}')"
 expect pass "such a middleware in front of a site" ", 0 wrong" "$(route 'Host(`www.iogrid.org`)' '{name: web}' '{name: late}')" "$(late 'stripPrefix: {prefixes: [/x]}')"
 expect fail "a TraefikService that ends like a service" "publishes TraefikService x-build-gateway at build.iogrid.org/v1/builds" \
   "$(route "$built"' && Path(`/v1/builds`)' '{name: x-build-gateway, kind: TraefikService}' '{name: from-outside}')"
