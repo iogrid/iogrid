@@ -320,6 +320,10 @@ func (r *run) ready(t *testing.T) {
 	t.Fatalf("not ready after 60 s:\n%s", &r.out)
 }
 
+// stopLimit is for how long a service may take to end, whatever goes on. Then
+// Kubernetes kills it: TestPodsWaitForTheStop.
+const stopLimit = 30 * time.Second
+
 func (r *run) stop(t *testing.T) {
 	t.Helper()
 	_ = r.cmd.Process.Signal(syscall.SIGTERM)
@@ -328,8 +332,8 @@ func (r *run) stop(t *testing.T) {
 		if err != nil {
 			t.Errorf("it ended with %v:\n%s", err, &r.out)
 		}
-	case <-time.After(40 * time.Second):
-		t.Error("it did not stop")
+	case <-time.After(stopLimit):
+		t.Errorf("it goes on %s after the signal", stopLimit)
 	}
 }
 
