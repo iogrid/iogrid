@@ -152,17 +152,19 @@ func TestLimits_Answers(t *testing.T) {
 	}
 	hooks.files.Fail(nil)
 
-	for range 2 { // follow the log
+	for _, want := range []int{200, 200, 429} { // follow the log
 		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/builds/"+id+"/logs", nil)
 		req.Header.Set("Authorization", "Bearer api-key-pro")
 		resp, err := http.DefaultClient.Do(req)
-		if err != nil || resp.StatusCode != 200 {
-			t.Fatal(resp, err)
+		if err != nil || resp.StatusCode != want {
+			t.Fatalf("want %d: %v, %v", want, resp, err)
 		}
 		defer resp.Body.Close()
-	}
-	if b, h := expect(t, ts, 429, "GET", "/v1/builds/"+id+"/logs", "api-key-pro", "", nil); !strings.Contains(b, `"too_many_log_readers"`) || h.Get("Retry-After") == "" {
-		t.Errorf("a third reader: %s, %v", b, h)
+		if want == 429 {
+			if b, _ := io.ReadAll(resp.Body); !strings.Contains(string(b), `"too_many_log_readers"`) || resp.Header.Get("Retry-After") == "" {
+				t.Errorf("a third reader: %s, %v", b, resp.Header)
+			}
+		}
 	}
 
 	for range 3 {

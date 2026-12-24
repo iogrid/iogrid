@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -34,18 +35,35 @@ func testPool(t *testing.T) *pgxpool.Pool {
 
 // The autoscaler starts several pods at once.
 func TestEnsureSchema_ThreePodsAtOnce(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	s := NewPostgres(testPool(t), nil)
-	for range 20 {
-		started := make(chan error, 3)
-		for range cap(started) {
-			go func() { started <- s.EnsureSchema(ctx) }()
+	admin := testPool(t)
+	for range 10 {
+		name := fmt.Sprintf("pods_%d", time.Now().UnixNano())
+		if _, err := admin.Exec(ctx, "CREATE SCHEMA "+name); err != nil {
+			t.Fatal(err)
 		}
-		for range cap(started) {
-			if err := <-started; err != nil {
-				t.Fatal(err)
+		cfg := admin.Config()
+		cfg.ConnConfig.RuntimeParams["search_path"] = name
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := NewPostgres(pool, nil)
+		for _, when := range []string{"without any table", "with all tables"} {
+			started := make(chan error, 3)
+			for range cap(started) {
+				go func() { started <- s.EnsureSchema(ctx) }()
 			}
+			for range cap(started) {
+				if err := <-started; err != nil {
+					t.Errorf("%s: %v", when, err)
+				}
+			}
+		}
+		pool.Close()
+		if _, err := admin.Exec(ctx, "DROP SCHEMA "+name+" CASCADE"); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

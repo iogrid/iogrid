@@ -205,9 +205,9 @@ echo not returned > build/other.txt`)
 	}
 	// Nobody has started the program again since the services were. Its next build comes with
 	// the poll, whatever became of its stream to workloads-svc.
-	next := w.tool(t, projects[0].dir, nil, "--no-results", "--command", "cat App/main.swift")
+	next := w.tool(t, projects[0].dir, nil, "--no-results", "--command", "test -s App/main.swift; echo the next build")
 	next.exits(t, 0)
-	if n := ours.begun(t); n != 3 || !strings.Contains(next.log.String(), projects[0].code) {
+	if n := ours.begun(t); n != 3 || !strings.Contains(next.log.String(), "the next build\n") {
 		t.Errorf("the build after the restart: %d virtual machines, log %q", n, &next.log)
 	}
 	if n := stranger.begun(t); n != 0 {

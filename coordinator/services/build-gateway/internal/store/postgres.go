@@ -202,7 +202,10 @@ var _ builds.Store = (*Postgres)(nil)
 // EnsureSchema creates what is missing. It is idempotent and safe to call on every
 // boot, also while pods of the release before are still running.
 func (s *Postgres) EnsureSchema(ctx context.Context) error {
+	// One pod after the other: IF NOT EXISTS does not help two that create the same table
+	// at the same moment. One text is one transaction, and the lock ends with it.
 	const ddl = `
+SELECT pg_advisory_xact_lock(hashtextextended('build-schema', 0));
 CREATE TABLE IF NOT EXISTS build_gateway_builds (
     id            TEXT PRIMARY KEY,
     workspace_id  TEXT NOT NULL,
