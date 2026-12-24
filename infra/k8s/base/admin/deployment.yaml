@@ -187,6 +187,9 @@ spec:
             - name: mail
               mountPath: /run/secrets/mail
               readOnly: true
+            - name: workload
+              mountPath: /var/run/secrets/iogrid-workload
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
@@ -195,6 +198,12 @@ spec:
             secretName: iogrid-smtp
             defaultMode: 0440
             items: [{key: password, path: password}]
+        # Signed by the cluster: shows the services that this one calls who it is, a token
+        # for each (docs/adr/0004-paying-for-builds.md, section 8).
+        - name: workload
+          projected:
+            sources:
+              - serviceAccountToken: {audience: iogrid/gateway-bff, path: gateway-bff, expirationSeconds: 600}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
