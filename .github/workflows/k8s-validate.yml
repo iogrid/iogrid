@@ -8,6 +8,7 @@ on:
       - 'infra/**'
       - 'gitops/**'
       - 'coordinator/charts/**'
+      - 'scripts/*kubeval.sh'
       - 'scripts/*check-no-nodeports.sh'
       - 'scripts/*server-dry-run.sh'
       - 'scripts/*check-public-routes*'
@@ -18,6 +19,7 @@ on:
       - 'infra/**'
       - 'gitops/**'
       - 'coordinator/charts/**'
+      - 'scripts/*kubeval.sh'
       - 'scripts/*check-no-nodeports.sh'
       - 'scripts/*server-dry-run.sh'
       - 'scripts/*check-public-routes*'
@@ -37,7 +39,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Self-test of the guard
         run: ./scripts/test-check-no-nodeports.sh
@@ -49,22 +53,14 @@ jobs:
     name: kubectl + kubeval + kustomize build
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      # kubeval's default schema site is gone. These are maintained, one set per
-      # Kubernetes release; -v is the version prod runs.
-      KUBEVAL_SCHEMA_LOCATION: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master
-      # Never --ignore-missing-schemas: with it, an unreachable schema site skips
-      # every object and still passes. List a kind without a schema here instead;
-      # these come from operators, and the server-side dry-run validates them.
-      KUBEVAL_FLAGS: >-
-        -v 1.34.4 --strict --skip-kinds
-        Cluster,Certificate,ClusterIssuer,Gateway,HTTPRoute,TLSRoute,ReferenceGrant,GitRepository,Kustomization,PrometheusRule,ServiceMonitor,PodMonitor,CiliumNetworkPolicy,SealedSecret,IngressRoute,IngressRouteTCP,Middleware,ServersTransport
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install kubectl
-        uses: azure/setup-kubectl@v4
+        uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4.0.1
         with:
           version: latest
 
@@ -82,48 +78,51 @@ jobs:
           sudo install /tmp/kustomize /usr/local/bin/kustomize
           kustomize version
 
-      - name: Install kubeval
-        run: |
-          wget -qO- https://github.com/instrumenta/kubeval/releases/latest/download/kubeval-linux-amd64.tar.gz | tar xz
-          sudo mv kubeval /usr/local/bin/
-          kubeval --version
-
       - name: Spin up kind cluster with required CRDs
         # We need the CRDs available so `kubectl apply --dry-run=client` can
         # resolve kind→resource mappings (TLSRoute experimental, CNPG Cluster,
         # cert-manager Certificate/ClusterIssuer, Flux GitRepository/Kustomization).
-        uses: helm/kind-action@v1
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
         with:
           cluster_name: iogrid-validate
           version: v0.24.0
 
       - name: Install CRDs (Gateway-API experimental, CNPG, cert-manager, Flux, prometheus-operator)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # A file of another repository, read with the token of this run:
+          # raw.githubusercontent.com counts who has none by the address, which many
+          # runners share, and refuses with 429 when they are too many.
+          crds() { # <owner/repository> <tag or branch> <file>
+            gh api "repos/$1/contents/$3?ref=$2" -H "Accept: application/vnd.github.raw" >/tmp/crds.yaml &&
+              kubectl apply --server-side -f /tmp/crds.yaml
+          }
           # Gateway-API experimental channel includes TLSRoute v1alpha2
           kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.0/experimental-install.yaml
           # CNPG operator CRDs only (not the full operator)
-          kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.24/releases/cnpg-1.24.1.yaml || true
+          crds cloudnative-pg/cloudnative-pg release-1.24 releases/cnpg-1.24.1.yaml || true
           # cert-manager CRDs only
           kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.16.1/cert-manager.crds.yaml
           # Flux CRDs
           kubectl apply -f https://github.com/fluxcd/flux2/releases/download/v2.4.0/install.yaml || true
           # prometheus-operator CRDs (PrometheusRule, ServiceMonitor, PodMonitor, etc.)
           # — needed for telemetry-svc manifests to resolve kind→resource mappings.
-          kubectl apply --server-side -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.78.2/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml
-          kubectl apply --server-side -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.78.2/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml
-          kubectl apply --server-side -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.78.2/example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml
+          crds prometheus-operator/prometheus-operator v0.78.2 example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml
+          crds prometheus-operator/prometheus-operator v0.78.2 example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml
+          crds prometheus-operator/prometheus-operator v0.78.2 example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml
           # Cilium CRDs (CiliumNetworkPolicy) — needed for issue #35 SPIFFE
           # mutual-auth policies to resolve kind→resource mappings.
-          kubectl apply --server-side -f https://raw.githubusercontent.com/cilium/cilium/v1.16.3/pkg/k8s/apis/cilium.io/client/crds/v2/ciliumnetworkpolicies.yaml || true
+          crds cilium/cilium v1.16.3 pkg/k8s/apis/cilium.io/client/crds/v2/ciliumnetworkpolicies.yaml || true
           # SealedSecret CRD (bitnami) — base now ships SealedSecrets for the
           # per-svc + backup-store creds (#640, #642); without this CRD the
           # dry-runs can't resolve the SealedSecret kind→resource mapping.
-          kubectl apply -f https://raw.githubusercontent.com/bitnami-labs/sealed-secrets/v0.27.1/helm/sealed-secrets/crds/bitnami.com_sealedsecrets.yaml || \
+          crds bitnami-labs/sealed-secrets v0.27.1 helm/sealed-secrets/crds/bitnami.com_sealedsecrets.yaml || \
             kubectl apply -f https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.27.1/controller.yaml || true
           # Traefik CRDs (IngressRoute / IngressRouteTCP / Middleware /
           # ServersTransport) — base now ships the working Traefik routing layer
           # (infra/k8s/traefik, #637), so the dry-runs need these kind mappings.
-          kubectl apply -f https://raw.githubusercontent.com/traefik/traefik/v3.1/docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml || true
+          crds traefik/traefik v3.1 docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml || true
           # Wait briefly for API discovery to refresh
           sleep 5
           kubectl api-resources | grep -E "(tlsroutes|certificates|clusters.postgresql|kustomizations.kustomize.toolkit|prometheusrules|servicemonitors)" || true
@@ -174,20 +173,16 @@ jobs:
 
       - name: kubeval dev
         run: |
-          kubeval $KUBEVAL_FLAGS /tmp/dev.yaml
+          ./scripts/kubeval.sh /tmp/dev.yaml
 
       - name: kubeval staging
-        run: kubeval $KUBEVAL_FLAGS /tmp/staging.yaml
+        run: ./scripts/kubeval.sh /tmp/staging.yaml
 
       - name: kubeval prod
-        run: kubeval $KUBEVAL_FLAGS /tmp/prod.yaml
+        run: ./scripts/kubeval.sh /tmp/prod.yaml
 
-      - name: kubeval fails when it cannot fetch the schemas
-        run: |
-          if KUBEVAL_SCHEMA_LOCATION=http://127.0.0.1:9 kubeval $KUBEVAL_FLAGS /tmp/dev.yaml; then
-            echo "::error::kubeval passed without any schema"
-            exit 1
-          fi
+      - name: Self-test of kubeval.sh
+        run: ./scripts/test-kubeval.sh
 
       - name: kubectl dry-run dev
         run: |
@@ -230,8 +225,13 @@ jobs:
       # apply cleanly here (the 1 miss was a missing CNPG controller — which
       # THIS step installs). Wire this green as the precondition for Flux.
       - name: Install full CNPG operator (for prod Cluster webhook validation)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.24/releases/cnpg-1.24.1.yaml
+          # With the token, as for the CRDs above.
+          gh api "repos/cloudnative-pg/cloudnative-pg/contents/releases/cnpg-1.24.1.yaml?ref=release-1.24" \
+            -H "Accept: application/vnd.github.raw" >/tmp/cnpg.yaml
+          kubectl apply --server-side -f /tmp/cnpg.yaml
           echo "Waiting for the CNPG operator to be Ready (its webhook must answer)…"
           kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=180s || \
             kubectl rollout status deploy/cnpg-controller-manager -A --timeout=180s || true

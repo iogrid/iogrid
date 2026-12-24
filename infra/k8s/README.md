@@ -281,9 +281,9 @@ How to apply them to a running system, one at a time:
   and `overlays/dev`
 - `scripts/check-network-policies.py`: the NetworkPolicies of the overlays, the chart
   and the two set-up Jobs against `connections.yaml`
-- `kubeval --strict` against each rendered manifest. A schema that cannot be
-  fetched fails the step; kinds without a published schema are listed in
-  `KUBEVAL_FLAGS`
+- `scripts/kubeval.sh`: each rendered manifest strictly against the schemas in
+  [`schemas/`](schemas/README.md), without any server. A kind without a schema fails;
+  the kinds of operators are listed in `SKIP` of the script
 - `kubectl apply --dry-run=client`, then for staging and prod
   `scripts/server-dry-run.sh`, against a kind cluster pre-loaded with every
   relevant CRD set
