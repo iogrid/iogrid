@@ -1,0 +1,154 @@
+//go:build integration
+
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"os"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
+	shareddb "github.com/iogrid/iogrid/coordinator/shared/db"
+)
+
+// What build-gateway and an operator get to read, call by call, on a real database.
+func TestTheAnswersOfTheLedger(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	if err := shareddb.MigrateUpFS(t.Context(), dsn, store.Migrations, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	d := &CreditDeps{ServiceToken: "token", Logger: slog.New(slog.DiscardHandler), Ledger: ledger.New(pool, ledger.Limits{
+		MinutesPerDay: 100, OpenBuilds: 5, BuildsPerHour: 100, WorkspaceOpenBuilds: 5, GrantMax: 100 * ledger.Grid, GrantsPerDay: 100_000 * ledger.Grid,
+	})}
+
+	const mac = "33333333-3333-4333-8333-333333333333"
+	ws, grant := uuid.NewString(), uuid.NewString()
+	hold := func(n string) string { return "/v1/credit/holds/" + n + "0123456789abcdef0123456789abcde" }
+	want := func(secs string) string {
+		return `{"workspace_id":"` + ws + `","api_key":"ci","timeout_secs":` + secs + `}`
+	}
+	run := func(end string) string {
+		return `{"workspace_id":"` + ws + `","started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T` + end + `Z","provider_id":"` + mac + `"}`
+	}
+	give := func(amount string) string {
+		return `{"id":"` + grant + `","workspace_id":"` + ws + `","amount":"` + amount + `","by":"op","reason":"trial"}`
+	}
+
+	for _, c := range []struct {
+		name, method, path, body string
+		status                   int
+		says                     map[string]any // these fields, among others
+	}{
+		{"no credit yet", "POST", hold("1"), want("600"), 402,
+			map[string]any{"code": "insufficient_credit", "needed": "5000000000", "available": "0"}},
+		{"grant", "POST", "/v1/credit/grants", give("20000000000"), 200, nil},
+		{"grant, again", "POST", "/v1/credit/grants", give("20000000000"), 200, nil},
+		{"grant, other content", "POST", "/v1/credit/grants", give("30000000000"), 409, map[string]any{"code": "other_content"}},
+		{"grant, too large", "POST", "/v1/credit/grants", `{"id":"` + mac + `","workspace_id":"` + ws + `","amount":"100000000001","by":"op","reason":"x"}`, 403,
+			map[string]any{"code": "grant_too_large"}},
+		{"late, after the no", "POST", hold("1"), want("600"), 402, map[string]any{"code": "insufficient_credit"}},
+
+		{"reserve", "POST", hold("2"), want("601"), 200, map[string]any{
+			"state": "open", "price_per_minute": "500000000", "reserved_minutes": 11.0, "reserved": "5500000000", "charged": "0", "refunded": false}},
+		{"reserve, again", "POST", hold("2"), want("601"), 200, map[string]any{"state": "open"}},
+		{"reserve, other content", "POST", hold("2"), want("60"), 409, map[string]any{"code": "other_content"}},
+		{"later", "POST", hold("3"), want("1800"), 429, map[string]any{"code": "try_again_later", "reason": "credit"}},
+		{"too long for a day", "POST", hold("4"), want("6001"), 402, map[string]any{"code": "insufficient_credit"}},
+		{"good", "GET", hold("2"), "", 200, map[string]any{"good": true}},
+		{"unknown", "GET", hold("9"), "", 200, map[string]any{"good": false, "reason": "unknown_build"}},
+		{"freeze", "POST", "/v1/credit/accounts/" + ws + "/freeze", `{"frozen":true,"by":"op","reason":"abuse"}`, 200, nil},
+		{"not good while frozen", "GET", hold("2"), "", 200, map[string]any{"good": false, "reason": "account_frozen"}},
+		{"frozen", "POST", hold("5"), want("60"), 403, map[string]any{"code": "account_frozen"}},
+		{"thaw", "POST", "/v1/credit/accounts/" + ws + "/freeze", `{"frozen":false,"by":"op","reason":"a mistake"}`, 200, nil},
+
+		{"close", "POST", hold("2") + "/close", run("10:05:01"), 200, map[string]any{"state": "closed", "charged_minutes": 6.0, "charged": "3000000000"}},
+		{"close, again", "POST", hold("2") + "/close", run("10:05:01"), 200, map[string]any{"charged": "3000000000"}},
+		{"close, other numbers", "POST", hold("2") + "/close", run("10:08:01"), 409, map[string]any{"code": "other_content"}},
+		{"close with nothing, unknown", "POST", hold("6") + "/close", `{"workspace_id":"` + ws + `"}`, 200, map[string]any{"state": "closed", "reserved": "0"}},
+		{"reserve after it", "POST", hold("6"), want("60"), 409, map[string]any{"code": "hold_closed"}},
+		{"a charge nobody knows", "POST", hold("7") + "/close", run("10:05:01"), 404, map[string]any{"code": "unknown_build"}},
+		{"refund", "POST", hold("2") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{"charged": "3000000000", "refunded": true}},
+		{"refund, unknown", "POST", hold("8") + "/refund", `{"by":"op","reason":"x"}`, 404, map[string]any{"code": "unknown_build"}},
+		{"alarm of another service", "POST", "/v1/alarms", `{"kind":"not_closed","reference":"b9","text":"Build b9 is not closed."}`, 200, nil},
+		{"no such alarm", "POST", "/v1/alarms/999999999/close", `{"by":"op"}`, 404, map[string]any{"code": "unknown_alarm"}},
+	} {
+		w := asService(d, c.method, c.path, c.body)
+		var got map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != c.status {
+			t.Errorf("%s: %d %s, want %d", c.name, w.Code, w.Body, c.status)
+			continue
+		}
+		for field, value := range c.says {
+			if got[field] != value {
+				t.Errorf("%s: %s is %v, want %v", c.name, field, got[field], value)
+			}
+		}
+		if (w.Code == http.StatusTooManyRequests) != (w.Header().Get("Retry-After") != "") {
+			t.Errorf("%s: %d with Retry-After %q", c.name, w.Code, w.Header().Get("Retry-After"))
+		}
+	}
+
+	var overview struct {
+		Accounts []struct {
+			WorkspaceID string `json:"workspace_id"`
+			Available   string `json:"available"`
+			Reserved    string `json:"reserved"`
+			FrozenAt    string `json:"frozen_at"`
+		} `json:"accounts"`
+		OpenHolds []any `json:"open_holds"`
+	}
+	if err := json.Unmarshal(asService(d, "GET", "/v1/credit", "").Body.Bytes(), &overview); err != nil {
+		t.Fatal(err)
+	}
+	if len(overview.Accounts) == 0 || overview.Accounts[0].WorkspaceID != ws || overview.Accounts[0].Available != "20000000000" ||
+		overview.Accounts[0].Reserved != "0" || overview.Accounts[0].FrozenAt != "" || overview.OpenHolds == nil {
+		t.Errorf("overview: %+v", overview)
+	}
+
+	// The close with other numbers, the charge nobody knows and the one of build-gateway.
+	list := func() (alarms []struct {
+		ID        json.Number `json:"id"`
+		Reference string      `json:"reference"`
+	}) {
+		var out struct{ Alarms json.RawMessage }
+		if err := json.Unmarshal(asService(d, "GET", "/v1/alarms", "").Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(out.Alarms, &alarms); err != nil {
+			t.Fatal(err)
+		}
+		return alarms
+	}
+	open := list()
+	if len(open) != 3 || open[0].Reference != "b9" {
+		t.Fatalf("alarms: %+v", open)
+	}
+	if w := asService(d, "POST", "/v1/alarms/"+open[0].ID.String()+"/close", `{"by":"op"}`); w.Code != http.StatusOK {
+		t.Errorf("close an alarm: %d %s", w.Code, w.Body)
+	}
+	if left := list(); len(left) != 2 {
+		t.Errorf("alarms after one was closed: %+v", left)
+	}
+
+	// The database is away: nobody knows, so try again.
+	pool.Close()
+	if w := asService(d, "POST", hold("2"), want("601")); w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
+		t.Errorf("without a database: %d %s", w.Code, w.Body)
+	}
+}

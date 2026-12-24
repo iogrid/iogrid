@@ -8,8 +8,13 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
 	"strings"
+
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // Config is the resolved runtime configuration for billing-svc.
@@ -57,6 +62,14 @@ type Config struct {
 	// package's body without changing the offramp.Provider interface.
 	CashWebhookSecret string
 	CashBaseURL       string
+
+	// What a key, a workspace and the operators may do with credit
+	// (docs/adr/0004-paying-for-builds.md, sections 6 and 7).
+	CreditLimits ledger.Limits
+
+	// AlarmMailTo gets a mail about each new alarm; empty sends none.
+	AlarmMailTo string
+	SMTP        mail.Config
 }
 
 // Defaults applied when env vars are empty.
@@ -89,7 +102,37 @@ func Load() (*Config, error) {
 		return nil, errors.New("DATABASE_URL is required")
 	}
 
-	return cfg, nil
+	var bad []error
+	number := func(name string, def int) int {
+		v := os.Getenv(name)
+		if v == "" {
+			return def
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1_000_000_000 {
+			bad = append(bad, fmt.Errorf("%s=%q is not a whole number from 1 to 1000000000", name, v))
+		}
+		return n
+	}
+	cfg.CreditLimits = ledger.Limits{
+		MinutesPerDay:       number("IOGRID_CREDIT_MINUTES_PER_DAY", 1200),
+		OpenBuilds:          number("IOGRID_CREDIT_OPEN_BUILDS", 10),
+		BuildsPerHour:       number("IOGRID_CREDIT_BUILDS_PER_HOUR", 100),
+		WorkspaceOpenBuilds: number("IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS", 20),
+		GrantMax:            int64(number("IOGRID_CREDIT_GRANT_MAX", 1000)) * ledger.Grid,
+		GrantsPerDay:        int64(number("IOGRID_CREDIT_GRANTS_PER_DAY", 10000)) * ledger.Grid,
+	}
+	cfg.AlarmMailTo = os.Getenv("IOGRID_ALARM_MAIL_TO")
+	cfg.SMTP = mail.Config{
+		Host:     os.Getenv("SMTP_HOST"),
+		Port:     number("SMTP_PORT", 587),
+		From:     os.Getenv("SMTP_FROM"),
+		FromName: "ioGrid",
+		Username: os.Getenv("SMTP_USERNAME"),
+		Password: os.Getenv("SMTP_PASSWORD"),
+		StartTLS: getenv("SMTP_STARTTLS", "true") == "true",
+	}
+	return cfg, errors.Join(bad...)
 }
 
 // StripeEnabled is true when STRIPE_SECRET_KEY is configured. In test

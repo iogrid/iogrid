@@ -36,6 +36,8 @@ type Deps struct {
 	// Grid is the $GRID collaborator (Track 5 / #597). nil disables the
 	// /v1/grid routes.
 	Grid *GridDeps
+	// Credit is the ledger. nil disables the /v1/credit and /v1/alarms routes.
+	Credit *CreditDeps
 }
 
 // Mount attaches the billing-svc routes onto the shared chi router.
@@ -104,6 +106,7 @@ func Mount(d Deps) func(chi.Router) {
 		// because the call sequence already established the sub-router;
 		// the helper attaches via the outer r).
 		mountGrid(r, d.Grid)
+		mountCredit(r, d.Credit)
 	}
 }
 

@@ -1,7 +1,10 @@
 package config
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 )
 
 func TestLoadRequiresDatabaseURL(t *testing.T) {
@@ -49,5 +52,28 @@ func TestLoadPriceIDs(t *testing.T) {
 	}
 	if _, ok := m["STARTER"]; ok {
 		t.Errorf("STARTER should be omitted when empty")
+	}
+}
+
+func TestTheLimitsOfTheCredit(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
+	want := ledger.Limits{
+		MinutesPerDay: 1200, OpenBuilds: 10, BuildsPerHour: 100, WorkspaceOpenBuilds: 20,
+		GrantMax: 1000 * ledger.Grid, GrantsPerDay: 10_000 * ledger.Grid,
+	}
+	if cfg, err := Load(); err != nil || cfg.CreditLimits != want {
+		t.Errorf("without settings: %+v %v", cfg, err)
+	}
+	t.Setenv("IOGRID_CREDIT_OPEN_BUILDS", "3")
+	t.Setenv("IOGRID_CREDIT_GRANT_MAX", "50")
+	want.OpenBuilds, want.GrantMax = 3, 50*ledger.Grid
+	if cfg, err := Load(); err != nil || cfg.CreditLimits != want {
+		t.Errorf("with settings: %+v %v", cfg, err)
+	}
+	for _, bad := range []string{"0", "-1", "1.5", "1e3", "ten", "1000000001"} {
+		t.Setenv("IOGRID_CREDIT_OPEN_BUILDS", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "IOGRID_CREDIT_OPEN_BUILDS") {
+			t.Errorf("%q was accepted: %v", bad, err)
+		}
 	}
 }
