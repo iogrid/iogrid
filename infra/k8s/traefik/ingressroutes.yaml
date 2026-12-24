@@ -142,8 +142,8 @@ spec:
       port: 8080
       responseForwarding:
         flushInterval: 100ms
-      scheme: h2c
-      serversTransport: long-lived-bidi
+      scheme: http
+      serversTransport: plain-calls
   tls:
     secretName: iogrid-tls
 
@@ -176,8 +176,8 @@ spec:
       port: 8080
       responseForwarding:
         flushInterval: 100ms
-      scheme: h2c
-      serversTransport: long-lived-bidi
+      scheme: http
+      serversTransport: plain-calls
   tls:
     secretName: iogrid-tls
 

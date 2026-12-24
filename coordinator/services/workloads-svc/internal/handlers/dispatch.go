@@ -238,10 +238,9 @@ func (h *DispatchHandler) Dispatch(
 	// and the first Assignment — so for a REMOTE daemon the idle reverse
 	// half went stale at the Traefik edge and the Assignment frame was
 	// never delivered (proven in-cluster-fine by the #708 bisect; the bug
-	// is the idle edge). Neither h2-PING path is usable here (the daemon's
-	// own keepalive was removed in #273's reconnect-loop fix; Traefik's
-	// readIdleTimeout is 0 because its PINGs through h2c don't get an ACK,
-	// #367), so we keep the reverse half alive at the APPLICATION layer.
+	// is the idle edge). No h2 PING does this: the daemon's own keepalive was
+	// removed in #273's reconnect-loop fix, and Traefik's goes to this service
+	// only. So we keep the reverse half alive at the APPLICATION layer.
 	//
 	// The daemon also takes a ping as a sign that its line still has the
 	// address the stream was opened from. After two missing ones it asks

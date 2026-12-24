@@ -16,3 +16,4 @@ resources:
   - certificates.yaml
   - ingressroutetcp-proxy-passthrough.yaml
   - serverstransport-long-lived.yaml
+  - serverstransport-plain-calls.yaml
