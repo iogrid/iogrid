@@ -221,7 +221,10 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 - **Service-to-service:** gRPC over mTLS via Cilium service-mesh policies. Each service has a SPIFFE-style identity (`spiffe://iogrid/ns/iogrid/sa/billing-svc`). Identity-aware policy + SPIRE-backed mutual auth implemented as `CiliumNetworkPolicy` per service with `authentication.mode: required` — see §5.4 below.
 - **Service-to-daemon:** Connect-Go (gRPC-compatible, HTTP/2 with JSON fallback for easier debugging).
 - **Daemon-to-coordinator:** persistent bi-directional gRPC stream over mTLS (re-establish on disconnect with exponential backoff, max 60 s).
-- **Inter-service async:** NATS JetStream for events (provider-came-online, workload-completed, abuse-flag-raised, payout-eligible).
+- **Inter-service async:** NATS JetStream for events. Two are consumed today: usage, by `billing-svc`, and what `proxy-gateway` blocks, by `providers-svc`.
+  - *Transactional outbox:* `vpn-svc` and `build-gateway` keep usage in their database, and `proxy-gateway` in Valkey, until NATS has stored it.
+  - *At-least-once delivery, idempotent receiver:* an event may come twice and counts once. Usage has one row for each `workload_id`; a block has an id made from its bytes.
+  - *Dead letter channel:* an event that can never be stored goes to `iogrid.deadletter.<consumer>` with the reason, and only then is it acknowledged. `coordinator/shared/natsconn/consumers.go` has every consumer, how often it tries, and why. What to do with a letter: [`RUNBOOKS.md` section 9](./RUNBOOKS.md#9-dead-letters).
 
 ### 3.4 Database strategy
 
