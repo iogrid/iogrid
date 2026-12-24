@@ -6,7 +6,8 @@ usage: check-public-routes.py <manifest.yaml>...
 Every method that callers outside the cluster need must reach its service, and
 nothing else of a service may be reachable. The table is the other half of
 docs/operator/public-api.md: whoever publishes a new method adds it in both
-places. Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
+places. Every such route takes the headers out by which a service inside says who
+the user is. Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. Needs PyYAML. It also takes what a cluster really has:
 
     kubectl -n iogrid get ingressroute -o yaml > /dev/shm/live.yaml
@@ -117,6 +118,10 @@ def main(files):
                     if obj.get("kind") == "IngressRoute":
                         for r in obj["spec"]["routes"]:
                             rules.append((r.get("priority") or len(r["match"]), r["match"], r["services"][0]["name"]))
+                            if (API in r["match"] or BUILD in r["match"]) and "drop-internal-headers" not in [
+                                    m["name"] for m in r.get("middlewares", ())]:
+                                bad += 1
+                                print(f"{obj['metadata']['name']}: {r['match']} lets X-Iogrid-User-* in from outside")
     rules.sort(key=lambda r: -r[0])
 
     def target(host, path):
