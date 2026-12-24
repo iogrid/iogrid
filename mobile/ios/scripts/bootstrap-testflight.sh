@@ -12,7 +12,7 @@
 #       APP_STORE_CONNECT_ISSUER_ID, APPLE_TEAM_ID)
 #   2. Triggers an empty commit to fire the mobile-ios-ci pipeline
 #   3. Tails the run until TestFlight upload completes
-#   4. After Apple processing (~5-15 min), invites emrahbaysal@gmail.com to
+#   4. After Apple processing (~5-15 min), invites the tester (TESTER_EMAIL) to
 #      the vpn-beta external beta group via the App Store Connect API
 #
 # What the operator must do FIRST (one-time Apple Developer Portal work):
@@ -23,8 +23,8 @@
 #   - Create the App Store Connect app record for io.iogrid.app (Apple's
 #     web UI only — gives you the numeric App ID)
 #
-# Usage:
-#   ./scripts/bootstrap-testflight.sh \
+# Usage (TESTER_EMAIL is required, TESTER_FIRST and TESTER_LAST are optional):
+#   TESTER_EMAIL=<address> ./scripts/bootstrap-testflight.sh \
 #       <path-to-AuthKey_XXX.p8> \
 #       <KEY_ID> \
 #       <ISSUER_ID> \
@@ -32,7 +32,7 @@
 #       <NUMERIC_APP_ID>
 #
 # Example:
-#   ./scripts/bootstrap-testflight.sh \
+#   TESTER_EMAIL=tester@example.com ./scripts/bootstrap-testflight.sh \
 #       ~/Downloads/AuthKey_9F8K7T6L4M.p8 \
 #       9F8K7T6L4M \
 #       69a6de70-03db-47e3-e053-5b8c7c11a4d1 \
@@ -48,9 +48,9 @@ TEAM_ID="${4:?Apple Team ID required (10 alphanumeric chars from developer.apple
 APP_ID="${5:?numeric App ID required (from App Store Connect app URL)}"
 
 REPO="${REPO:-iogrid/iogrid}"
-TESTER_EMAIL="${TESTER_EMAIL:-emrahbaysal@gmail.com}"
-TESTER_FIRST="${TESTER_FIRST:-Emrah}"
-TESTER_LAST="${TESTER_LAST:-Baysal}"
+TESTER_EMAIL="${TESTER_EMAIL:?TESTER_EMAIL required (Apple ID address of the first tester)}"
+TESTER_FIRST="${TESTER_FIRST:-Beta}"
+TESTER_LAST="${TESTER_LAST:-Tester}"
 
 if [[ ! -f "$P8_PATH" ]]; then
   echo "✗ .p8 file not found at: $P8_PATH" >&2

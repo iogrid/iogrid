@@ -371,8 +371,8 @@ func (h *RegistrationHandler) ListProviders(
 
 // SetPrimaryProvider promotes one owned provider to the per-owner
 // primary slot. Closes the multi-daemon ownership ambiguity introduced
-// by #305 — when Hatice paired her real Mac alongside the manual-test
-// daemon, gateway-bff's "first ACTIVE" pick was undefined. See #325.
+// by #305 — when a provider paired a second daemon,
+// gateway-bff's "first ACTIVE" pick was undefined. See #325.
 //
 // Authorization model: providers-svc trusts gateway-bff to set
 // owner_user_id to the authenticated principal. We re-validate inside

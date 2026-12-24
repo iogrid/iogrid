@@ -11,8 +11,8 @@ import type { ProviderRef } from "@/lib/types";
  * (issue #325, family of #305).
  *
  * Rendered above the schedule form when the caller owns ≥2 paired
- * daemons. Hatice (manual-test + her real Mac) was the founder operator
- * who hit the wrong-daemon-selected bug on the EPIC #309 DoD walk: the
+ * daemons. An owner with two of them (a manual test + a real Mac) hit
+ * the wrong-daemon-selected bug on the EPIC #309 DoD walk: the
  * BFF used to pick "first ACTIVE" non-deterministically, so the editor
  * showed the wrong daemon's caps. The fix is two-fold:
  *

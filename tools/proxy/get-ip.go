@@ -59,7 +59,7 @@ func main() {
 
 func tryGetIP(service string, apiKey string) string {
 	tlsConfig := &tls.Config{ServerName: "proxy.iogrid.org"}
-	conn, err := tls.Dial("tcp", "45.151.123.50:443", tlsConfig)
+	conn, err := tls.Dial("tcp", "proxy.iogrid.org:443", tlsConfig)
 	if err != nil {
 		return ""
 	}

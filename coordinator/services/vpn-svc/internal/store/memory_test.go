@@ -329,8 +329,8 @@ func TestMemoryStore_SelectTopProvidersInRegion(t *testing.T) {
 	freshMs := now.UnixMilli()
 	st.candidates[pA] = []*pb.IceCandidate{
 		{Foundation: "1", Transport: "udp", CandidateType: "host", ConnectionAddress: "10.0.0.1", ConnectionPort: 51820, LatencyMs: 20, DiscoveredAtUnixMs: freshMs},
-		{Foundation: "2", Transport: "udp", CandidateType: "srflx", ConnectionAddress: "1.2.3.4", ConnectionPort: 51820, LatencyMs: 60, DiscoveredAtUnixMs: freshMs},
-		{Foundation: "3", Transport: "udp", CandidateType: "relay", ConnectionAddress: "5.6.7.8", ConnectionPort: 51820, LatencyMs: 200, DiscoveredAtUnixMs: freshMs},
+		{Foundation: "2", Transport: "udp", CandidateType: "srflx", ConnectionAddress: "203.0.113.4", ConnectionPort: 51820, LatencyMs: 60, DiscoveredAtUnixMs: freshMs},
+		{Foundation: "3", Transport: "udp", CandidateType: "relay", ConnectionAddress: "198.51.100.8", ConnectionPort: 51820, LatencyMs: 200, DiscoveredAtUnixMs: freshMs},
 	}
 	st.candidates[pC] = []*pb.IceCandidate{
 		{Foundation: "1", Transport: "udp", CandidateType: "host", ConnectionAddress: "10.0.0.5", ConnectionPort: 51820, LatencyMs: 40, DiscoveredAtUnixMs: freshMs},

@@ -4,11 +4,10 @@
  * provider by UUID: lifetime / last_30d / last_7d / pending + the
  * settled on-chain $GRID half + the settled-build count.
  *
- * This is the OPERATOR surface: the founder's own account owns a
- * different daemon than the one that ran the real iOS builds, so the
- * owner-scoped /provide/earnings shows him $0 — this admin path lets
- * him SEE another provider's real settled $GRID (e.g. Hatice's
- * 808ce330 = 11.05 $GRID across 14 settled builds).
+ * This is the OPERATOR surface: an operator's own account owns other
+ * machines than the one that ran a build, so the owner-scoped
+ * /provide/earnings shows them $0 — this admin path lets them SEE
+ * another provider's settled $GRID.
  *
  * The route path mirrors the gateway-bff path exactly so proxyToBff
  * forwards `reqUrl.pathname` verbatim and hits

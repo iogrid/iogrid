@@ -68,8 +68,8 @@ func TestReadCredentials_BadVersion(t *testing.T) {
 }
 
 func TestReadConnectRequest_IPv4(t *testing.T) {
-	// VER=5 CMD=1 RSV=0 ATYP=1 IP=1.2.3.4 PORT=443
-	payload := []byte{Version5, CmdConnect, 0x00, AtypIPv4, 1, 2, 3, 4, 0x01, 0xbb}
+	// VER=5 CMD=1 RSV=0 ATYP=1 IP=198.51.100.4 PORT=443
+	payload := []byte{Version5, CmdConnect, 0x00, AtypIPv4, 198, 51, 100, 4, 0x01, 0xbb}
 	req, code, err := ReadConnectRequest(bytes.NewReader(payload))
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -77,10 +77,10 @@ func TestReadConnectRequest_IPv4(t *testing.T) {
 	if code != ReplySucceeded {
 		t.Fatalf("code = 0x%02x, want succeeded", code)
 	}
-	if req.Host != "1.2.3.4" || req.Port != 443 {
+	if req.Host != "198.51.100.4" || req.Port != 443 {
 		t.Fatalf("req = %+v", req)
 	}
-	if got := req.String(); got != "1.2.3.4:443" {
+	if got := req.String(); got != "198.51.100.4:443" {
 		t.Fatalf("req.String() = %q", got)
 	}
 }

@@ -5,8 +5,8 @@
 // stay in lockstep). The G1 bug they guard against: the iOS Network
 // Extension signs with the `clientPrivateKey` baked into the INSTALLED
 // NETunnelProviderManager, and iOS won't push an updated providerConfiguration
-// into an already-installed tunnel — so a STALE baked client key (the
-// founder's `l2bX…` left over from an expired session) keeps signing every
+// into an already-installed tunnel — so a STALE baked client key (one
+// left over from an expired session) keeps signing every
 // handshake even after the app registers a newer key, and the daemon drops it
 // ("did not decapsulate against any known peer").
 //
@@ -24,15 +24,14 @@ import {
   type TunnelManagerDecisionInput,
 } from '../device-key-gate';
 
-// Realistic base64 WG keys from the actual #789 incident, so the test data
-// reads like the bug it guards.
-const STALE_CLIENT_PRIV = 'kCYFw4kQ1h0p9hQ7gQ2rM3sT5uV7wX9yA1bC3dE5f8='; // pub == l2bX…
-const STALE_CLIENT_PUB = 'l2bXKoVtjk8dg5tCImHH1qz3LasZr1pkm47I30tuLgE='; // the retried-forever key
-const CURRENT_CLIENT_PRIV = 'aB2cD4eF6gH8iJ0kL2mN4oP6qR8sT0uV2wX4yZ6A8c='; // pub == +MOn…
-const CURRENT_CLIENT_PUB = '+MOnQ1w2e3r4t5y6u7i8o9p0aSdFgHjKlZxCvBnM1q='; // newest registered key
+// Invented keys, base64 of 32 letters: nobody's key.
+const STALE_CLIENT_PRIV = 'c3RhbGUtY2xpZW50LXByaXZhdGUtb2YtdGhlLXRlc3Q='; // pub == STALE_CLIENT_PUB
+const STALE_CLIENT_PUB = 'c3RhbGUtY2xpZW50LXB1YmxpYy0tb2YtdGhlLXRlc3Q='; // the retried-forever key
+const CURRENT_CLIENT_PRIV = 'ZnJlc2gtY2xpZW50LXByaXZhdGUtb2YtdGhlLXRlc3Q='; // pub == CURRENT_CLIENT_PUB
+const CURRENT_CLIENT_PUB = 'ZnJlc2gtY2xpZW50LXB1YmxpYy0tb2YtdGhlLXRlc3Q='; // newest registered key
 
-const SERVER_PUB = 'cM9MQfzK6sPlGqaW4dFh2j3k4l5m6n7o8p9q0rStUvGzs=';
-const ENDPOINT = '188.135.27.125:51820';
+const SERVER_PUB = 'c2VydmVyLXB1YmxpYy1rZXktb2YtdGhpcy10ZXN0LS0=';
+const ENDPOINT = '203.0.113.125:51820';
 
 /** A fully-matching steady-state input (every baked field == desired). */
 function steadyState(): TunnelManagerDecisionInput {
@@ -49,9 +48,9 @@ function steadyState(): TunnelManagerDecisionInput {
 
 describe('decideTunnelManagerAction — reuse-vs-recreate gate (#789)', () => {
   // ── The core #789 case ──────────────────────────────────────────────
-  it('RECREATEs when the installed manager baked a STALE client key (the l2bX symptom)', () => {
-    // The NE still has the old `l2bX…` private baked; the device has rotated
-    // to the `+MOn…` key the app just registered. The gate MUST tear it down.
+  it('RECREATEs when the installed manager baked a STALE client key (the #789 symptom)', () => {
+    // The NE still has the old private key baked; the device has rotated
+    // to the key the app just registered. The gate MUST tear it down.
     const input: TunnelManagerDecisionInput = {
       ...steadyState(),
       bakedClientPriv: STALE_CLIENT_PRIV, // what the NE keeps signing with
@@ -150,8 +149,8 @@ describe('decideTunnelManagerAction — reuse-vs-recreate gate (#789)', () => {
   it('a fresh session whose peer config differs from the baked one always recreates', () => {
     const freshSessions = [
       { peerPub: 'freshKeyA===', endpoint: '1.1.1.1:51820' },
-      { peerPub: 'freshKeyB===', endpoint: '2.2.2.2:51820' },
-      { peerPub: SERVER_PUB, endpoint: '3.3.3.3:51820' }, // same key, new endpoint
+      { peerPub: 'freshKeyB===', endpoint: '203.0.113.2:51820' },
+      { peerPub: SERVER_PUB, endpoint: '203.0.113.3:51820' }, // same key, new endpoint
     ];
     for (const s of freshSessions) {
       const input: TunnelManagerDecisionInput = {
@@ -181,16 +180,16 @@ describe('registeredKeyMatchesSigningKey — single-source-of-truth invariant (#
   };
 
   it('TRUE when the registered public key is the public half of the signing private key', () => {
-    // The whole point of the fix: ensureDeviceKeypair registered pub(+MOn…)
-    // and startTunnel bakes the matching +MOn… private → they agree.
+    // The whole point of the fix: ensureDeviceKeypair registered the current
+    // public key and startTunnel bakes the matching private → they agree.
     expect(
       registeredKeyMatchesSigningKey(CURRENT_CLIENT_PUB, CURRENT_CLIENT_PRIV, derive),
     ).toBe(true);
   });
 
   it('FALSE when the app registered a NEW pub but the NE would sign with the STALE priv (the bug)', () => {
-    // Registered the +MOn… pub, but the manager still bakes the l2bX… priv:
-    // pub(l2bX-priv) == l2bX-pub != +MOn-pub → mismatch caught.
+    // Registered the current pub, but the manager still bakes the stale priv:
+    // pub(stale priv) == stale pub != current pub → mismatch caught.
     expect(
       registeredKeyMatchesSigningKey(CURRENT_CLIENT_PUB, STALE_CLIENT_PRIV, derive),
     ).toBe(false);

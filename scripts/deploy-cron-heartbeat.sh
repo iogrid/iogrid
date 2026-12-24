@@ -8,14 +8,12 @@
 # merged-PR → prod path (CI has no cluster creds; iogrid has no own Flux
 # Kustomization). It was found NEVER INSTALLED → coordinator prod silently froze
 # at May-21 images for ~25 days. Nothing alerted. This heartbeat makes the
-# freshness of that cron VISIBLE on the founder-facing dashboard.
+# freshness of that cron VISIBLE to a person.
 #
-# HOW IT'S SURFACED: the DoD-dashboard refresher
-# (`/home/openova/bin/refresh-dod-dashboard.sh`, every 15 min — an INDEPENDENT
-# cron, so it keeps running even if the reroll cron dies) calls this and appends
-# the emitted line into `docs/ledger/TRACKER.md`, which is committed+pushed to
-# main and is what the founder reads. A separate watchdog cron means a dead
-# deploy cron is reported by a process that is NOT itself dead.
+# HOW IT'S SURFACED: a second, INDEPENDENT job calls this and shows the line, so
+# a dead deploy cron is reported by a process that is NOT itself dead. That job
+# is not in this repository. It must not write into `docs/ledger/TRACKER.md`:
+# that page is kept by hand.
 #
 # CONTRACT: prints exactly ONE markdown line to stdout. Green needs a run that
 # SUCCEEDED: a line "<time> [reroll-cron] reroll exit=0" younger than STALE. That

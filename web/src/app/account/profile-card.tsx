@@ -14,7 +14,7 @@ export function ProfileCard({
 }) {
   // Magic-link users have no display name. Cold "Unnamed account" + a "?"
   // avatar read like an error state (UAT TC-11 polish note) — derive a warm
-  // default from the email local-part instead: "emrah.baysal" → "Emrah Baysal".
+  // default from the email local-part instead: "jane.doe" → "Jane Doe".
   const derivedName =
     name ||
     (email

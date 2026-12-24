@@ -85,8 +85,7 @@ func (h *DashboardHandler) ListAuditEvents(
 // workload events) leaves the gateway-bff Connect client blocked in
 // Receive() until the per-call timeout fires, surfacing as
 // deadline_exceeded at the BFF and a permanent "Connecting…" pill in
-// the web /provide/audit feed. Hatice flagged this on the DoD walk for
-// EPIC #309.
+// the web /provide/audit feed. Found on the DoD walk for EPIC #309.
 //
 // While the subscription is alive we additionally tick a KEEPALIVE
 // every streamKeepaliveInterval to defeat intermediate proxy idle

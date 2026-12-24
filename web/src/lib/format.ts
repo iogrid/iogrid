@@ -122,7 +122,7 @@ export function formatProtoTimestampAbsolute(
 
 /**
  * Truncate a long identifier (UUID, hash, etc.) middle-style:
- * "808ce330-79c1...5a94d8". Keeps `head` chars at the front and
+ * "aaaaaaaa-0000...00000a". Keeps `head` chars at the front and
  * `tail` chars at the end. Pure / side-effect free.
  */
 export function truncateMiddle(

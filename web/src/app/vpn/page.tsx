@@ -8,14 +8,14 @@ import { siteUrl } from "@/lib/hosts";
 export const metadata: Metadata = {
   title: "iogrid VPN — Free 2 GB / month, Plus $2.99, Pro $4.99",
   description:
-    "Mesh VPN funded by enterprise customers, not your data. Free 2 GB / month, $2.99 Plus, $4.99 Pro. No logs sold. Command-line program for Mac and Linux.",
+    "Mesh VPN funded by enterprise customers, not your data. Free 2 GB / month, $2.99 Plus, $4.99 Pro. No logs sold. Command-line program for Linux.",
 };
 
 const steps = (site: string) => [
   {
     n: "1",
     title: "Install the CLI (one line)",
-    body: `On a Mac or Linux box, run: curl -fsSL ${site}/install-cli.sh | sh. The iogrid CLI is a small static binary — no daemon, no system tray, no autostart. There is no Windows version yet, and the phone apps are not in the App Store or the Play Store yet.`,
+    body: `On a Linux machine, run: curl -fsSL ${site}/install-cli.sh | sh. The iogrid CLI is a small static binary — no daemon, no system tray, no autostart. There is no version for macOS or Windows yet, and the phone apps are not in the App Store or the Play Store yet.`,
   },
   {
     n: "2",
@@ -94,7 +94,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "Which platforms?",
-    a: "macOS and Linux, with the command-line program. The iOS app is in a closed beta test. Windows and Android are planned. Phones only use the VPN; they never share bandwidth.",
+    a: "Linux, with the command-line program. The iOS app is in a closed beta test. macOS, Windows and Android are planned. Phones only use the VPN; they never share bandwidth.",
   },
   {
     q: "Free tier cap — what happens at 2 GB?",
@@ -269,7 +269,7 @@ export default function VpnPage() {
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
             Sign in, mint a VPN key and install the command-line program on your
-            Mac or Linux machine. The free tier needs no signup beyond an email; Plus and Pro
+            Linux machine. The free tier needs no signup beyond an email; Plus and Pro
             unlock through Stripe Checkout.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">

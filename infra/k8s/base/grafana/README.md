@@ -1,8 +1,8 @@
 # Mothership Grafana dashboard provisioning for iogrid
 
 iogrid does NOT run its own Grafana — it federates into the OpenOva
-mothership Grafana running under `monitoring/grafana` on the bastion
-k3s cluster (`45.151.123.50:6443`).
+mothership Grafana running under `monitoring/grafana` of the
+same cluster.
 
 That Grafana already runs the kiwigrid `k8s-sidecar` container
 watching every namespace for ConfigMaps with the label
@@ -44,7 +44,7 @@ k -n monitoring logs deploy/grafana -c grafana-sc-dashboard | grep iogrid
 # 3. The dashboard shows up in Grafana under the "iogrid" folder.
 curl -fsS \
   -H "Authorization: Bearer $GRAFANA_API_KEY" \
-  https://grafana.openova.io/api/search?folderIds=0\&query=iogrid \
+  https://<grafana-host>/api/search?folderIds=0\&query=iogrid \
   | jq '.[].title'
 ```
 

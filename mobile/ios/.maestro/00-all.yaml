@@ -4,8 +4,7 @@ appId: io.iogrid.app
 # dependency order. `maestro test .maestro/` parallelizes flows which
 # breaks chained scenarios (later flows reuse state from earlier ones).
 #
-# CI invokes this single file, NOT the directory (vcard pattern that
-# learned this the hard way).
+# CI invokes this single file, NOT the directory.
 #
 # v2 coverage (8 flows replacing the v1 set):
 #   01 — onboarding (welcome → privacy → sign-in)

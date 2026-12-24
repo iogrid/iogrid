@@ -15,6 +15,9 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
       ASC_KEY:       ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
       BUILD_ID:      ${{ inputs.build_id }}
+      CONTACT_EMAIL: ${{ secrets.TESTFLIGHT_TESTER_EMAIL }}
+      CONTACT_FIRST: ${{ secrets.TESTFLIGHT_TESTER_FIRST_NAME }}
+      CONTACT_LAST:  ${{ secrets.TESTFLIGHT_TESTER_LAST_NAME }}
     steps:
       - uses: actions/checkout@v4
       - name: Set privacyPolicyUrl on appInfoLocalization + PATCH review-details + submit
@@ -31,6 +34,15 @@ jobs:
           BASE = 'https://api.appstoreconnect.apple.com'
           APP_ID = '6775617937'
           BUILD_ID = os.environ['BUILD_ID']
+          CONTACT = [os.environ[k] for k in ('CONTACT_EMAIL', 'CONTACT_FIRST', 'CONTACT_LAST')]
+          # The log is public: of the contact it says only which fields are set.
+          def show(attrs):
+              for k in ('contactEmail', 'contactFirstName', 'contactLastName', 'contactPhone', 'notes'):
+                  print(f"  {k}: {'set' if attrs.get(k) else 'not set'}")
+          def codes(r):  # of a refusal; its text can repeat what was sent
+              return [e.get('code') for e in r.json().get('errors', [])] if r.status_code >= 400 else ''
+          if not all(CONTACT):
+              print('::error::set the secrets TESTFLIGHT_TESTER_EMAIL, _FIRST_NAME and _LAST_NAME first'); sys.exit(1)
 
           # === 1) Find the en-US appInfoLocalization that needs privacyPolicyUrl
           infos = requests.get(f'{BASE}/v1/apps/{APP_ID}/appInfos', headers=H, timeout=20).json()
@@ -66,9 +78,9 @@ jobs:
               'type': 'betaAppReviewDetails',
               'id': rad_id,
               'attributes': {
-                  'contactEmail': 'emrahbaysal@gmail.com',
-                  'contactFirstName': 'Emrah',
-                  'contactLastName': 'Baysal',
+                  'contactEmail': CONTACT[0],
+                  'contactFirstName': CONTACT[1],
+                  'contactLastName': CONTACT[2],
                   'contactPhone': '+1 415 555 0100',
                   'demoAccountName': '',
                   'demoAccountPassword': '',
@@ -77,13 +89,12 @@ jobs:
               },
           }}
           r = requests.patch(f'{BASE}/v1/betaAppReviewDetails/{rad_id}', headers=H, json=payload, timeout=20)
-          print(f'\nPATCH betaAppReviewDetails → HTTP {r.status_code}: {r.text[:300]}')
+          print(f'\nPATCH betaAppReviewDetails → HTTP {r.status_code} {codes(r)}')
 
           # Verify readback
           rad2 = requests.get(f'{BASE}/v1/betaAppReviewDetails/{rad_id}', headers=H, timeout=20).json()
           print(f'\nReadback attrs:')
-          for k, v in rad2['data']['attributes'].items():
-              print(f'  {k}={v!r}')
+          show(rad2['data']['attributes'])
 
           # === 3) Submit Beta Review
           payload = {'data': {

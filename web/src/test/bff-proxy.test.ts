@@ -122,7 +122,7 @@ describe("proxyToBff (#237)", () => {
 
     const req = fakeReq(
       "DELETE",
-      "/api/v1/customer/api-keys/36359fba-1241-4e1e-b066-e7b06df16541?workspace_id=e7745e37-357f-42a4-bc67-00850cdd8c66",
+      "/api/v1/customer/api-keys/dddddddd-0000-4000-8000-00000000000d?workspace_id=eeeeeeee-0000-4000-8000-00000000000e",
     );
     const resp = await proxyToBff(req);
     expect(resp.status).toBe(204);

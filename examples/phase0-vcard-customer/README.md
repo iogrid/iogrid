@@ -1,34 +1,28 @@
-# Phase 0 customer demo — vCard LinkedIn enrichment
+# Example customer — completing a contact card (vCard)
 
-This is the runnable companion to [`docs/PHASE0_FIRST_CUSTOMER.md`](../../docs/archive/2026-05-21-phase0-first-customer.md)
-and the canonical example of iogrid's first internal customer per
-[`docs/ROADMAP.md`](../../docs/ROADMAP.md) Phase 0.
+A runnable example of a customer of the bandwidth proxy, for Phase 0 of
+[`docs/ROADMAP.md`](../../docs/ROADMAP.md). What works today stands in
+[`docs/ledger/TRACKER.md`](../../docs/ledger/TRACKER.md).
 
 ## The scenario
 
-[Dynolabs vCard](https://dynolabs.io/vcard) is OpenOva's contacts app.
-When a user imports a contact by email, vCard's `/v1/enrich/email`
-handler currently calls Apollo — which returns an empty payload
-without a paid plan, so titles + companies + photos never land in the
-user's contact card.
+An app keeps contact cards. A user adds a contact, and the app completes
+the card with name, title and company from a public LinkedIn profile page.
 
-**Phase 0 makes vCard route a LinkedIn-profile-page fetch through
-iogrid's bandwidth proxy.** A residential IP from the iogrid mesh
-fronts the request, evades the per-datacenter-IP rate limit LinkedIn
-applies to AWS / Hetzner / GCP egress, and returns the rendered HTML
-to vCard. vCard then parses name / title / company out of the public
-profile page with a permissive HTML walker — no headless browser, no
-JavaScript execution, no logged-in scraping.
+**It fetches that page through iogrid's bandwidth proxy.** The request
+leaves from a residential IP of the iogrid mesh; the app gets the
+rendered HTML and parses it with a permissive HTML walker — no headless
+browser, no JavaScript execution, no logged-in scraping.
 
-This validates three things end-to-end:
+This exercises three things:
 
 1. **Routing works** — customer API key → proxy-gateway → provider
    daemon → destination, with the byte stream tunnelled.
 2. **Anti-abuse filter is sound** — LinkedIn is an opt-in category
    (`social-intel`) and only providers who consented to it receive
    the request.
-3. **Latency is acceptable** — p95 under 600 ms (versus Proxycurl's
-   ~1 s) measured against a representative sample.
+3. **Latency is acceptable** — the target is a p95 under 600 ms. It has
+   not been measured.
 
 ## What's in this directory
 
@@ -38,28 +32,27 @@ This validates three things end-to-end:
 | `client_test.go` | Unit tests for the HTML extraction (uses fixture HTML, no network). |
 | `Dockerfile` | Containerises the demo. Single static binary, ~12 MB image. |
 | `kustomization.yaml` | Kustomize overlay for running the demo as a `CronJob` on the cluster. |
-| `cronjob.yaml` | Reference `CronJob` manifest — fires every 6 hours, posts results to a webhook. |
+| `cronjob.yaml` | Reference `CronJob` manifest — fires every 6 hours. |
 
 ## Quick start (local)
 
 ```bash
-# 1. Set credentials (issued by the iogrid customer-onboarding flow — see
-#    docs/PHASE0_FIRST_CUSTOMER.md for the self-service walkthrough)
+# 1. Set credentials (the workspace and an API key from https://iogrid.org/customer)
 export IOGRID_API_KEY=ig_live_xxxx
-export IOGRID_WORKSPACE=vcard-prod
+export IOGRID_WORKSPACE=my-workspace
 export PROXY_URL=proxy.iogrid.org:443
 
 # 2. Enrich a single profile
 go run ./examples/phase0-vcard-customer \
-  -vanity satyanadella \
+  -vanity jane-doe \
   -timeout 10s
 
 # Example output (JSON to stdout):
 # {
-#   "vanity":   "satyanadella",
-#   "name":     "Satya Nadella",
-#   "title":    "Chairman and CEO at Microsoft",
-#   "company":  "Microsoft",
+#   "vanity":   "jane-doe",
+#   "name":     "Jane Doe",
+#   "title":    "Head of Research at Example Corp",
+#   "company":  "Example Corp",
 #   "latency_ms": 542,
 #   "proxy_used": true,
 #   "provider_country": "US"
@@ -69,8 +62,8 @@ go run ./examples/phase0-vcard-customer \
 ## How the proxy is wired
 
 ```
-   vCard worker          Traefik edge          iogrid proxy-gateway      provider daemon
-   (this Go binary)     (TLS terminator,      (in-cluster Service,      (home Mac, WG tunnel)
+   the app's worker      Traefik edge          iogrid proxy-gateway      provider daemon
+   (this Go binary)     (TLS terminator,      (in-cluster Service,      (home machine)
                         proxy.iogrid.org:443)  speaks SOCKS5 on TCP)
        │                        │                       │                         │
        │  TCP SYN/SYN-ACK       │                       │                         │
@@ -133,8 +126,7 @@ Key points:
 
 ## Latency benchmark assumptions
 
-The "p95 < 600 ms" target in `docs/PHASE0_FIRST_CUSTOMER.md` is built
-on these assumptions:
+The "p95 < 600 ms" target is built on these assumptions, none of them measured:
 
 | Hop | Budget |
 |---|---|
@@ -148,16 +140,6 @@ on these assumptions:
 | **Total p50** | **~430 ms** |
 | **+ tail latency budget (network jitter + scheduling churn)** | **+170 ms** |
 | **Total p95** | **~600 ms** |
-
-Comparison to industry benchmarks:
-
-- Proxycurl (LinkedIn enrichment SaaS): ~1 s p50 per profile, $0.49/call
-- ScrapingBee (general residential proxy + JS render): ~1.5 s p50, ~$0.005/call
-- iogrid Phase 0 target: ~430 ms p50, ~$0.30/GB (so a 250 KB profile
-  costs roughly **$0.000075** — ~6500× cheaper than Proxycurl per call)
-
-The Proxycurl comparison is the canonical pitch line: same data,
-~10× cheaper at expected usage volumes, half the latency.
 
 ## LinkedIn ToS / scraping gray area
 
@@ -185,12 +167,6 @@ generally):
   it commercially against LinkedIn is a customer-level decision and
   carries the customer's own ToS-compliance responsibility.
 
-For Phase 0 specifically (Dynolabs vCard as the customer): the
-founder is the operator, the use case is enriching the founder's own
-contacts on their own product, and the traffic volume is low (single-
-digit profiles per minute). This is the same risk profile every other
-LinkedIn-enrichment tool operates under.
-
 ## Why a plain HTML parser, not headless Chrome?
 
 - **Smaller blast radius.** A headless Chrome image is 1 GB+ and runs
@@ -215,15 +191,10 @@ kubectl apply -k examples/phase0-vcard-customer
 kubectl -n vcard-enrich logs -l job-name=vcard-linkedin-enrich --tail=100 -f
 ```
 
-The CronJob picks up a list of vanities from a ConfigMap, batches them,
-fires them through iogrid in parallel (semaphore = 4), and POSTs the
-JSON results back to a webhook (default `https://vcard-api.dynolabs.io/v1/enrich/import`).
+The CronJob runs one Pod per profile, up to four at the same time. Each prints
+its result as JSON on standard output.
 
 ## Next steps
 
-- For the marketing-facing customer success story see the
-  [iogrid landing page customers section](../../marketing/app/page.tsx).
-- For the full Phase 0 onboarding walkthrough see
-  [`docs/PHASE0_FIRST_CUSTOMER.md`](../../docs/archive/2026-05-21-phase0-first-customer.md).
 - For the proxy workload docs see
   [docs.iogrid.org/workloads/proxy](../../docs-site/src/content/docs/workloads/proxy.mdx).

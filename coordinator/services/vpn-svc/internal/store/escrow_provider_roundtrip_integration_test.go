@@ -162,7 +162,7 @@ func TestPostgresProvider_RoundTrip(t *testing.T) {
 		Status:       "healthy",
 		LastSeenAt:   lastSeen,
 		SessionCount: 7,
-		WgPublicKey:  "l2bXKoVtjk8dg5tCImHH1qz3LasZr1pkm47I30tuLgE=",
+		WgPublicKey:  "ZGV2aWNlLWtleS1tYWRlLXVwLWZvci10aGlzLXRlc3Q=",
 	}
 	if err := p.RegisterProvider(ctx, want); err != nil {
 		t.Fatalf("RegisterProvider: %v", err)

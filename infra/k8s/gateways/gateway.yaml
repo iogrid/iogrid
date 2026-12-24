@@ -5,7 +5,7 @@
 # matching listener via `parentRefs[].sectionName`.
 #
 # Topology:
-#   45.151.123.50  (mothership Hetzner Cloud LB, single-VM today)
+#   the public address of iogrid.org (infra/dynadot/iogrid-org-records.json)
 #     │
 #     ├─ :80   listener "http"        → ACME-only, redirects all else
 #     ├─ :443  listener "https-app"   → app.iogrid.org   (TLS terminate)

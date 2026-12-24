@@ -14,14 +14,14 @@ import (
 // IOSBuildEnabled). Regression for "no eligible provider" on a real Mac.
 func TestSnapshotFromHello_IOSBuildIsSchedulable(t *testing.T) {
 	dh := &workloadsv1.DaemonHello{
-		ProviderId: &commonv1.UUID{Value: "c0138910-9f41-4a05-972f-c6915760e0f0"},
+		ProviderId: &commonv1.UUID{Value: "11111111-1111-1111-1111-111111111111"},
 		EligibleTypes: []commonv1.WorkloadType{
 			commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH,
 			commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD,
 		},
 		MaxConcurrent: 4,
 	}
-	snap := snapshotFromHello("c0138910-9f41-4a05-972f-c6915760e0f0", dh)
+	snap := snapshotFromHello("11111111-1111-1111-1111-111111111111", dh)
 	if !snap.IOSBuildEnabled {
 		t.Fatal("IOSBuildEnabled must be true when IOS_BUILD advertised")
 	}
@@ -55,11 +55,11 @@ func TestSnapshotFromHello_CarriesHostMacosVersionAndRoutes(t *testing.T) {
 		return snapshotFromHello(id, dh)
 	}
 
-	sonoma := mk("c0138910-9f41-4a05-972f-c6915760e0f0", 14)
+	sonoma := mk("11111111-1111-1111-1111-111111111111", 14)
 	if sonoma.HostMacosVersion != 14 {
 		t.Fatalf("snapshot HostMacosVersion = %d, want 14", sonoma.HostMacosVersion)
 	}
-	sequoia := mk("d0138910-9f41-4a05-972f-c6915760e0f0", 15)
+	sequoia := mk("22222222-2222-2222-2222-222222222222", 15)
 
 	// A Sequoia-Xcode image needs host macOS >= 15.
 	job := scheduler.WorkloadRequest{

@@ -215,7 +215,7 @@ func TestWorkspaceJSON_RoutesMounted(t *testing.T) {
 		{"PATCH", "/v1/workspaces/" + wsID, `{"name":"new"}`},
 		{"DELETE", "/v1/workspaces/" + wsID, ""},
 		{"GET", "/v1/workspaces/" + wsID + "/members", ""},
-		{"POST", "/v1/workspaces/" + wsID + "/members", `{"user_email":"a@b.com","role":"ADMIN"}`},
+		{"POST", "/v1/workspaces/" + wsID + "/members", `{"user_email":"a@example.org","role":"ADMIN"}`},
 		{"PATCH", "/v1/workspaces/" + wsID + "/members/" + userID, `{"role":"ADMIN"}`},
 		{"DELETE", "/v1/workspaces/" + wsID + "/members/" + userID, ""},
 	}

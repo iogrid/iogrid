@@ -3,7 +3,7 @@
 > ## 🔴 DO NOT UNSUSPEND / DO NOT RECONCILE onto prod yet (#637)
 >
 > The `iogrid-prod` and `iogrid-staging` Kustomizations here are **`suspend:
-> true`** on purpose. Reconciling `overlays/prod` onto the live contabo-mkt
+> true`** on purpose. Reconciling `overlays/prod` onto the live
 > cluster **crashloops the stack** — it caused a multi-service prod incident on
 > 2026-06-03 (`iogrid.org` 502 + identity/providers/vpn/proxy-gateway
 > CrashLoopBackOff). `kubectl diff` / `--dry-run=server` are **NOT** sufficient
@@ -43,8 +43,8 @@ on a specific branch, and selects an overlay path:
 
 | Cluster                 | Branch | Overlay path                              |
 |-------------------------|--------|--------------------------------------------|
-| `contabo-mothership`    | `main` | `infra/k8s/overlays/prod`                  |
-| `staging`               | `main` | `infra/k8s/overlays/staging`               |
+| production              | `main` | `infra/k8s/overlays/prod`                  |
+| staging                 | `main` | `infra/k8s/overlays/staging`               |
 
 The `iogrid-ops` repo additionally holds:
 

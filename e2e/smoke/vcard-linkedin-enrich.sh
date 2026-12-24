@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# vcard-linkedin-enrich.sh — exercises the Phase 0 vCard LinkedIn-
-# enrichment customer flow end-to-end against the kind cluster.
+# vcard-linkedin-enrich.sh — exercises the flow of the example customer
+# (completing a contact card) against the kind cluster.
 #
 # Real prod flow (recap):
-#   1. Customer (vcard-api worker) signs up via POST /api/v1/onboard/customer.
+#   1. Customer (the app's worker) signs up via POST /api/v1/onboard/customer.
 #   2. Gateway issues a workspace_id + first API key.
 #   3. Customer dials proxy.iogrid.org:443 with SOCKS5 USERPASS using
 #      the workspace handle + API key.
@@ -30,7 +30,7 @@
 FLOW_NAME=vcard-linkedin-enrich
 . "$(dirname "$0")/_lib.sh"
 
-flow_log "starting vCard LinkedIn enrichment smoke"
+flow_log "starting contact-card enrichment smoke"
 
 flow_log "checking gateway-bff + proxy-gateway are reachable"
 # The gateway-bff scaffold image isn't part of the seeded set yet (it
@@ -122,14 +122,14 @@ out=$(curl -sS --max-time 8 \
   --proxy "socks5h://$ws_id:$api_key@$PROXY_HOST:$PROXY_PORT" \
   -H "User-Agent: vCardEnrich/0.1-e2e" \
   -o /dev/null -w 'http_code=%{http_code} exitcode=%{exitcode}\n' \
-  https://www.linkedin.com/in/satyanadella 2>&1 || true)
+  https://www.linkedin.com/in/jane-doe 2>&1 || true)
 flow_log "curl: $out"
 
 # --- step 4: assert the audit log captured the request --------------------
 flow_log "asserting proxy-gateway audit log captured destination + workspace"
 $KUBECTL logs -l app.kubernetes.io/name=proxy-gateway --tail=400 \
   | tee /tmp/proxy-logs-vcard.txt | head -60
-audit_hit=$(grep -cE 'linkedin\.com|/in/satyanadella|workspace|api_key|customer_id|category' /tmp/proxy-logs-vcard.txt || true)
+audit_hit=$(grep -cE 'linkedin\.com|/in/jane-doe|workspace|api_key|customer_id|category' /tmp/proxy-logs-vcard.txt || true)
 if [ "${audit_hit:-0}" -ge 1 ]; then
   flow_log "PASS: proxy-gateway emitted at least one audit-related line referencing the request"
 else

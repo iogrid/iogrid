@@ -30,7 +30,7 @@ func TestPropagateClaimsMiddleware_AttachesClaims(t *testing.T) {
 	want := &auth.Claims{}
 	want.Subject = wantUID.String()
 	want.ID = wantSID
-	want.PrimaryEmail = "hatice@example.org"
+	want.PrimaryEmail = "provider-a@example.org"
 	want.Roles = []string{"USER_ROLE_ADMIN"}
 
 	var got *auth.Claims

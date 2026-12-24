@@ -143,6 +143,8 @@ func connectToWgProvider(t *testing.T) (*BastionClient, *wgProvider) {
 	server := httptest.NewServer(provider)
 	t.Cleanup(server.Close)
 	client := NewBastionClientWith(server.URL, "cust", "key", unprivilegedTunnels{NewRealTunnelManager()})
+	defer func(was string) { platform = was }(platform)
+	platform = "linux" // these tunnels need no routes
 	if err := client.Connect(context.Background(), "us-east-1"); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}

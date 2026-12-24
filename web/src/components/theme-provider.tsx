@@ -16,7 +16,7 @@ import { ThemeProvider as NextThemesProvider } from "next-themes";
  *     `prefers-color-scheme`, so we don't override the OS-level
  *     choice until the user picks an explicit value via the toggle.
  *   - `storageKey="iogrid-theme"` — namespaced localStorage key so a
- *     sibling app on the same origin (mothership console, future
+ *     sibling app on the same origin (another console, future
  *     dashboards) can't collide.
  *   - `disableTransitionOnChange={false}` — we DO want the brief
  *     150ms cross-fade defined in `globals.css` (.theme-transitioning)

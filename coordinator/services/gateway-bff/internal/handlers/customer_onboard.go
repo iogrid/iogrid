@@ -133,7 +133,7 @@ type CustomerOnboardResponse struct {
 	APIKey          APIKey  `json:"api_key"`
 	ProxyAvailable  bool    `json:"proxy_available"`  // false: no proxy is offered here
 	ProxyEndpoint   string  `json:"proxy_endpoint"`   // host:port, empty without a proxy
-	OnboardingGuide string  `json:"onboarding_guide"` // link to docs/PHASE0_FIRST_CUSTOMER.md
+	OnboardingGuide string  `json:"onboarding_guide"` // a page of the documentation site
 	CreatedAt       string  `json:"created_at"`
 }
 
