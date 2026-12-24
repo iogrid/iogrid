@@ -16,6 +16,9 @@
 import CryptoKit
 import ExpoModulesCore
 import NetworkExtension
+#if targetEnvironment(simulator)
+import UIKit
+#endif
 
 public class TunnelControlModule: Module {
   /// PacketTunnelProvider extension bundle identifier — must match the
@@ -36,21 +39,20 @@ public class TunnelControlModule: Module {
   /// (CONTRIBUTING gotcha #17 / #22.)
   private var statusObserver: NSObjectProtocol?
 
-  /// Stats poll timer — when JS has at least one onStatsUpdate listener
-  /// we poll the App Group UserDefaults every `statsPollIntervalMs` and
-  /// emit each new tick. nil when no JS listeners (saves battery during
-  /// idle screens that don't render stats).
+  /// The VPN configuration as last read. Kept, because iOS reports status changes
+  /// only for a connection that somebody holds, and the stats poll needs its session.
+  private var manager: NETunnelProviderManager?
+
+  /// Asks the extension for WireGuard's counters while JS listens. iOS stops the
+  /// timer with the app, so nothing is asked in the background.
   private var statsTimer: DispatchSourceTimer?
-  private var lastStatsCapturedAtUnixMs: Int64 = 0
-  private static let statsAppGroup    = "group.io.iogrid.app"
-  private static let statsDefaultsKey = "io.iogrid.PacketTunnelProvider.stats.latest"
   private static let statsPollIntervalMs: Int = 1_000
 
-  /// App-Group UserDefaults keys for the device's persistent WireGuard
-  /// keypair. The keypair is generated ONCE per install (here, in the
-  /// app process) and shared with the PacketTunnelProvider extension via
-  /// the App Group, so the device's public key is stable across sessions
-  /// and the app can hand it to vpn-svc at session-request time. (#701:
+  /// UserDefaults keys for the device's persistent WireGuard keypair. The
+  /// keypair is generated ONCE per install (here, in the app process) and
+  /// reaches the PacketTunnelProvider extension in providerConfiguration,
+  /// so the device's public key is stable across sessions and the app can
+  /// hand it to vpn-svc at session-request time. (#701:
   /// before this, the app sent a stub public key and started the tunnel
   /// with an EMPTY peerPublicKey — the extension's WGTunnel build then
   /// threw `missingField("peerPublicKey")`, so the tunnel never resolved
@@ -66,8 +68,8 @@ public class TunnelControlModule: Module {
 
     // Ensure a stable device WireGuard keypair exists and return its
     // base64 PUBLIC key. The private key never leaves native code: it is
-    // persisted in the App Group and injected into the tunnel config by
-    // `startTunnel` below. WireGuard keys are raw 32-byte Curve25519,
+    // persisted in the app's own UserDefaults and injected into the tunnel
+    // config by `startTunnel` below. WireGuard keys are raw 32-byte Curve25519,
     // base64-encoded — exactly CryptoKit's Curve25519.KeyAgreement raw
     // representation, so no WireGuardKit dependency is needed here.
     AsyncFunction("ensureDeviceKeypair") { (promise: Promise) in
@@ -118,7 +120,10 @@ public class TunnelControlModule: Module {
     // MARK: - status -----------------------------------------------------------
 
     AsyncFunction("getStatus") { (promise: Promise) in
-      Self.loadManager { manager, error in
+      #if targetEnvironment(simulator)
+      if PlayedTunnel.isOn { return promise.resolve("connected") }
+      #endif
+      self.loadManager { manager, error in
         if let error = error {
           promise.reject("LOAD_FAILED", error.localizedDescription)
           return
@@ -134,7 +139,7 @@ public class TunnelControlModule: Module {
     // MARK: - startTunnel ------------------------------------------------------
 
     AsyncFunction("startTunnel") { (config: TunnelConfig, promise: Promise) in
-      Self.loadManager { manager, _ in
+      self.loadManager { manager, _ in
         // ── G1 root cause (#701, proven 2026-06-14 via on-wire decrypt) ──
         //
         // The Network Extension handshakes using ONLY the values baked into
@@ -183,18 +188,15 @@ public class TunnelControlModule: Module {
         let bakedPeerEndpoint = bakedConfig?["peerEndpoint"] as? String
 
         // The reuse-vs-recreate verdict is a PURE function of the baked vs.
-        // desired identity fields (#789). It lives in `tunnelManagerDecision`
-        // (static, below) so the exact rule is auditable AND mirrored 1:1 by
-        // the jest-tested `decideTunnelManagerAction` in
-        // src/lib/device-key-gate.ts. The rule: REUSE only when an installed
-        // manager exists AND we hold a current device key AND every
+        // desired identity fields (#789), in TunnelManagerDecision.swift. The
+        // rule: REUSE only when an installed manager exists AND we hold a current device key AND every
         // identity-bearing field baked into it (clientPrivateKey, peerPublicKey,
         // peerEndpoint) already equals what we're about to configure. ANY
         // client-key drift (the #789 symptom), server-key drift,
         // endpoint change, or a leftover manager whose baked client key is
         // absent/mismatched → RECREATE (awaited remove + fresh manager). A
         // stale baked client key can therefore NEVER survive a Connect.
-        let decision = Self.tunnelManagerDecision(
+        let decision = TunnelManagerDecision.decide(
           hasManager: manager != nil,
           currentClientPriv: currentPriv,
           bakedClientPriv: bakedPriv,
@@ -206,6 +208,7 @@ public class TunnelControlModule: Module {
 
         // Configure + save + start a (possibly fresh) manager.
         let configureAndStart: (NETunnelProviderManager) -> Void = { mgr in
+          self.manager = mgr
           let proto = NETunnelProviderProtocol()
           proto.providerBundleIdentifier = TunnelControlModule.extensionBundleIdentifier
           proto.serverAddress = config.peerEndpoint  // arbitrary display string for system VPN list
@@ -286,7 +289,14 @@ public class TunnelControlModule: Module {
     // MARK: - stopTunnel ------------------------------------------------------
 
     AsyncFunction("stopTunnel") { (promise: Promise) in
-      Self.loadManager { manager, error in
+      #if targetEnvironment(simulator)
+      if PlayedTunnel.isOn {
+        PlayedTunnel.isOn = false
+        self.sendEvent("status", ["status": "disconnected"])
+        return promise.resolve(nil)
+      }
+      #endif
+      self.loadManager { manager, error in
         if let error = error {
           promise.reject("LOAD_FAILED", error.localizedDescription)
           return
@@ -308,7 +318,7 @@ public class TunnelControlModule: Module {
     // extension's handleAppMessage receives.
 
     AsyncFunction("sendProviderMessage") { (command: String, promise: Promise) in
-      Self.loadManager { manager, _ in
+      self.loadManager { manager, _ in
         // #577 MINOR 3 fix: previously assembled JSON via string
         // interpolation — one careless caller with a quote or
         // backslash in `command` produced invalid JSON. Use
@@ -336,16 +346,23 @@ public class TunnelControlModule: Module {
       }
     }
 
+    // MARK: - ask -------------------------------------------------------------
+    //
+    // The answer is not read here: it shows in the counters, like any other data
+    // that comes back.
+
+    Function("ask") { () -> Void in
+      TunnelQuestion.ask()
+    }
+
     // MARK: - status change events --------------------------------------------
     //
     // Emit "status" events whenever NETunnelProviderManager's
     // connection changes state. JS subscribes via the Expo module
     // event API.
     //
-    // ALSO emit "stats" events every ~1s with the latest WireGuard
-    // stats from the PacketTunnelProvider extension (#587). The
-    // extension writes to App Group UserDefaults; we poll + diff on
-    // capturedAtUnixMs so we only emit when there's a new tick.
+    // ALSO emit "stats" events every ~1s with WireGuard's counters, as
+    // the PacketTunnelProvider extension answers them (#587).
 
     Events("status", "stats")
 
@@ -364,9 +381,6 @@ public class TunnelControlModule: Module {
         self.sendEvent("status", ["status": statusString(connection.status)])
       }
 
-      // Stats poll — every statsPollIntervalMs, read latest extension
-      // tick from App Group UserDefaults + emit if its
-      // capturedAtUnixMs is newer than what we last emitted.
       self.startStatsPolling()
     }
 
@@ -396,87 +410,92 @@ public class TunnelControlModule: Module {
   private func stopStatsPolling() {
     statsTimer?.cancel()
     statsTimer = nil
-    lastStatsCapturedAtUnixMs = 0
   }
 
   private func pollStats() {
-    guard let defaults = UserDefaults(suiteName: Self.statsAppGroup),
-          let str = defaults.string(forKey: Self.statsDefaultsKey),
-          let data = str.data(using: .utf8),
-          let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-          let captured = (dict["captured_at_unix_ms"] as? NSNumber)?.int64Value
+    #if targetEnvironment(simulator)
+    if PlayedTunnel.isOn { return sendEvent("stats", PlayedTunnel.stats()) }
+    #endif
+    guard let session = manager?.connection as? NETunnelProviderSession,
+          session.status == .connected || session.status == .reasserting,
+          let question = try? JSONSerialization.data(withJSONObject: ["command": "getStats"])
     else {
       return
     }
-    if captured <= lastStatsCapturedAtUnixMs { return }
-    lastStatsCapturedAtUnixMs = captured
-    // Forward the parsed dict as-is — JS layer's index.ts types it as
-    // { sessionId, sent, received, latency, handshakeAge, ... }.
-    sendEvent("stats", dict)
+    // It throws when the extension has just ended; the status event says so.
+    try? session.sendProviderMessage(question) { [weak self] answer in
+      guard let answer = answer,
+            let stats = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any]
+      else {
+        return
+      }
+      // JS types it as { session_id, bytes_sent, ... } (src/index.ts).
+      self?.sendEvent("stats", stats)
+    }
   }
 
   // ── Helpers ─────────────────────────────────────────────────────
 
-  private static func loadManager(completion: @escaping (NETunnelProviderManager?, Error?) -> Void) {
+  private func loadManager(completion: @escaping (NETunnelProviderManager?, Error?) -> Void) {
     NETunnelProviderManager.loadAllFromPreferences { managers, error in
       if let error = error {
         completion(nil, error)
         return
       }
-      // Single-VPN-config-per-app pattern: take the first if any.
-      completion(managers?.first, nil)
+      // The app keeps one configuration. Should iOS have several, the one in use counts.
+      let inUse = managers?.first {
+        $0.connection.status != .disconnected && $0.connection.status != .invalid
+      }
+      self.manager = inUse ?? managers?.first
+      completion(self.manager, nil)
     }
   }
+}
 
-  // ── Reuse-vs-recreate decision (#789 G1 client durable fix) ──────────
-  //
-  // The verdict for whether `startTunnel` may REUSE the already-installed
-  // NETunnelProviderManager or must RECREATE it from scratch. Pulled out as
-  // a pure (side-effect-free, input→output) static so the rule is auditable
-  // in isolation and mirrored 1:1 by the jest-tested
-  // `decideTunnelManagerAction` in src/lib/device-key-gate.ts (RN/native
-  // can't be imported under jest, so the canonical regression guard lives in
-  // TS; this Swift copy and that TS copy MUST stay in lockstep — change both
-  // or neither).
-  enum TunnelManagerDecision {
-    /// Reuse the installed manager untouched (steady state, no system prompt).
-    case reuse
-    /// Tear down any installed manager + install a fresh one (drift / legacy).
-    case recreate
+#if targetEnvironment(simulator)
+// ── A tunnel for pictures ──────────────────────────────────────────
+
+/// The simulator has no VPN. Started with `-playTunnel YES`, the app gets the counters of
+/// a made-up tunnel here instead: answers come back, stop, and return. What the screen
+/// makes of them is the app's own code. Compiled for the simulator only, so no build for a
+/// phone holds it. scripts/build-for-simulator.sh takes the pictures and reads the words.
+enum PlayedTunnel {
+  static var isOn = UserDefaults.standard.bool(forKey: "playTunnel")
+  private static let began = Date()
+  /// Seconds without answers. The home still takes packets and keeps WireGuard alive.
+  private static let silence = 12...45
+
+  static func stats() -> [String: Any] {
+    noteWords()
+    let now = Date()
+    let seconds = Int(now.timeIntervalSince(began))
+    let silent = min(max(seconds - silence.lowerBound, 0), silence.count)
+    let answering = seconds - silent
+    return [
+      "session_id": "played",
+      "bytes_sent": 48_200 + answering * 2_310 + silent * 96,
+      "bytes_received": 731_500 + answering * 18_640 + silent / 10 * 32,
+      "handshake_age_seconds": 20 + seconds % 100,
+      "path_latency_ms": -1,
+      "captured_at_unix_ms": Int(now.timeIntervalSince1970 * 1000),
+    ]
   }
 
-  /// Decide reuse vs. recreate from the baked vs. desired identity fields.
-  ///
-  /// REUSE iff ALL of:
-  ///   - an installed manager exists (`hasManager`), AND
-  ///   - we hold a non-empty current device private key, AND
-  ///   - the manager's baked clientPrivateKey == that current device key
-  ///     (this is the #789 guard: a STALE baked client key — e.g. one
-  ///     left over from an expired session — forces
-  ///     recreate so iOS installs the current key into the NE), AND
-  ///   - the baked peerPublicKey == the desired server key, AND
-  ///   - the baked peerEndpoint == the desired endpoint.
-  /// Otherwise RECREATE. A leftover manager with no baked client key
-  /// (`bakedClientPriv == nil`, e.g. an older build's config) also recreates
-  /// because `nil != currentClientPriv` for any non-empty current key.
-  static func tunnelManagerDecision(
-    hasManager: Bool,
-    currentClientPriv: String,
-    bakedClientPriv: String?,
-    bakedPeerPub: String?,
-    bakedPeerEndpoint: String?,
-    desiredPeerPub: String,
-    desiredPeerEndpoint: String
-  ) -> TunnelManagerDecision {
-    let canReuse =
-      hasManager &&
-      !currentClientPriv.isEmpty &&
-      bakedClientPriv == currentClientPriv &&
-      bakedPeerPub == desiredPeerPub &&
-      bakedPeerEndpoint == desiredPeerEndpoint
-    return canReuse ? .reuse : .recreate
+  /// Writes down what is on the screen, one text per line.
+  private static func noteWords() {
+    let windows = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+    let words = windows.flatMap { texts(in: $0) }.joined(separator: "\n")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("words.txt")
+    try? words.write(to: file, atomically: true, encoding: .utf8)
+  }
+
+  private static func texts(in view: UIView) -> [String] {
+    let own = view.accessibilityLabel.map { [$0] } ?? []
+    return own + view.subviews.flatMap { texts(in: $0) }
   }
 }
+#endif
 
 // ── Record types ───────────────────────────────────────────────────
 

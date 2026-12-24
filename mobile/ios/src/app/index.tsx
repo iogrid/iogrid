@@ -4,22 +4,21 @@
  * v2 rewrite per mobile/ios/docs/ux-wireframes-v2.md Screens 5/6/7.
  * Drops the iOS Switch + tiny status text in favor of:
  *
- *   - Giant 180pt ConnectButton (Mullvad-style) with 3 states
+ *   - Giant 180pt ConnectButton (Mullvad-style)
  *   - Region card (tap → /regions)
  *   - Wallet card with $GRID balance + burn ticker when CONNECTED
  *   - Settings affordance in the top-right
  *   - Egress IP + live stats card shown only in CONNECTED state
  *
- * State machine driven by `TunnelControl.onStatusChange`. The legacy
- * 3000ms CONNECTING-hold workaround stays in the FAILURE path only —
- * once the real WireGuard data plane lands (#587), success transitions
- * are driven by the OS NEVPNStatusDidChange notification and no hold
- * is needed.
+ * What the screen says about the tunnel comes from src/lib/tunnel-monitor.ts:
+ * "Connected" only while answers come back, "No connection" with one button to
+ * switch the VPN off when they stop. Before a person connects it says when no
+ * home is online.
  *
  * Refs #580, #591.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
@@ -27,6 +26,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { ConnectButton } from '@/components/connect-button';
 import { GearIcon } from '@/components/icons';
+import { ConnectionNotice } from '@/components/connection-notice';
 import {
   ConnectionStatus,
   DEFAULT_CONNECTING_STEPS,
@@ -34,43 +34,66 @@ import {
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Card, Spacing, TypeScale } from '@/constants/theme';
+import { useAnnouncement } from '@/hooks/use-announcement';
 import { useTheme } from '@/hooks/use-theme';
 import { AUTO_REGION_SENTINEL } from '@/app/regions';
 import { loadOrCreateIdentity } from '@/lib/account';
-import { requestMobileSession } from '@/lib/coordinator';
+import { listRegions, requestMobileSession, type RegionRow } from '@/lib/coordinator';
 import {
   failActiveConnectingStep,
+  lastConnectingStep,
   tunnelToConnectState,
 } from '@/lib/connection-steps';
+import { canSwitchOff } from '@/lib/connection-gate';
 import {
-  evaluateGate,
-  HANDSHAKE_TIMEOUT_MS,
-  type NativeTunnelStatus,
-  type TunnelState,
-} from '@/lib/connection-gate';
+  connectionNotice,
+  homesOnline,
+  noHomeFree,
+  problemNotice,
+  SPOKEN,
+  type Notice,
+} from '@/lib/connection-notice';
 import { formatBytes } from '@/lib/format-bytes';
+import { FIRST_VIEW, TunnelMonitor } from '@/lib/tunnel-monitor';
 import * as Clipboard from 'expo-clipboard';
-import { TunnelControl, type TunnelStats } from 'iogrid-tunnel-control';
+import { TunnelControl } from 'iogrid-tunnel-control';
 
 const SELECTED_REGION_KEY = 'iogrid.region.selected';
+/** How often the screen looks whether a home is online, while the VPN is off. */
+const LOOK_FOR_HOMES_MS = 30_000;
+/** A failed attempt shows its failed step at least this long before the alert covers it. */
+const FAILURE_VISIBLE_MS = 1_500;
+
+/** Runs only forward, also when a person sets the clock of the phone. */
+const now = () => performance.now();
+
+const showAlert = ({ title, text }: Notice) => Alert.alert(title, text);
 
 export default function MainScreen() {
   const theme = useTheme();
-  const [state, setState] = useState<TunnelState>('OFF');
-  const [region, setRegion] = useState<string>('Best (auto)');
-  // Stats are populated by Track 3's `TunnelControl.onStatsUpdate`
-  // event once the real WireGuard tunnel is live. For now, they stay
-  // null and render skeleton placeholders in CONNECTED state.
+  const [view, setView] = useState(FIRST_VIEW);
+  const [monitor] = useState(
+    () =>
+      new TunnelMonitor({
+        control: TunnelControl,
+        now,
+        onView: setView,
+        onProblem: (problem) => showAlert(problemNotice(problem)),
+      }),
+  );
+  useEffect(() => monitor.start(), [monitor]);
+  const { state } = view;
+
+  /** The region the person chose; null for "Best (auto)". */
+  const [chosenRegion, setChosenRegion] = useState<string | null>(null);
+  const region = chosenRegion ?? 'Best (auto)';
+  // Nothing fills these yet; the lines that show them stay hidden.
   const [stats] = useState<{
-    sentBytes: number;
-    receivedBytes: number;
     egressIP: string | null;
     city: string | null;
     flag: string | null;
     latencyMs: number | null;
   }>({
-    sentBytes: 0,
-    receivedBytes: 0,
     egressIP: null,
     city: null,
     flag: null,
@@ -80,161 +103,43 @@ export default function MainScreen() {
   useFocusEffect(
     useCallback(() => {
       AsyncStorage.getItem(SELECTED_REGION_KEY)
-        .then((v) => {
-          if (!v || v === AUTO_REGION_SENTINEL) {
-            setRegion('Best (auto)');
-          } else {
-            setRegion(v);
-          }
-        })
+        .then((v) => setChosenRegion(v && v !== AUTO_REGION_SENTINEL ? v : null))
         .catch(() => undefined);
     }, []),
   );
 
-  // ── Status machine sync — NE status + handshake gate (#701) ──────
-  //
-  // The OS reports `connected` the instant the PacketTunnelProvider's
-  // tunnel INTERFACE comes up — BEFORE any WireGuard handshake. A
-  // black-hole tunnel (wrong/dead peer) therefore sits in OS-`connected`
-  // forever while no traffic flows. We refuse to show the green
-  // "Connected / Protected" affordance on OS-`connected` alone: it is
-  // promoted to the user-facing CONNECTED state ONLY once a stats tick
-  // proves a real handshake (recent `handshakeAge`, `received > 0`, or a
-  // real `latency` probe sample). Until then we hold at VERIFYING; if no
-  // evidence arrives within HANDSHAKE_TIMEOUT_MS we fail the tunnel
-  // honestly. All gating lives in the pure `evaluateGate` (src/lib —
-  // unit-tested); this effect just feeds it live inputs + applies the
-  // verdict. The happy path is unchanged: a real handshake still reaches
-  // CONNECTED (now via a stats tick rather than the bare OS status).
-  const nativeStatusRef = useRef<NativeTunnelStatus>('disconnected');
-  const latestStatsRef = useRef<TunnelStats | null>(null);
-  const nativeConnectedAtRef = useRef<number | null>(null);
-  const blackHoleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // ── Is a home online? Said before the person connects ───────────
+  const [regions, setRegions] = useState<RegionRow[] | null>(null);
+  const isOff = state === 'OFF';
+  useFocusEffect(
+    useCallback(() => {
+      if (!isOff) return undefined;
+      let current = true;
+      const look = () => {
+        listRegions()
+          .catch(() => null) // our server does not answer: say nothing about homes
+          .then((rows) => current && setRegions(rows));
+      };
+      look();
+      const timer = setInterval(look, LOOK_FOR_HOMES_MS);
+      return () => {
+        current = false;
+        clearInterval(timer);
+      };
+    }, [isOff]),
+  );
+  const homes = regions ? homesOnline(regions, chosenRegion) : 'unknown';
 
-  useEffect(() => {
-    const clearBlackHoleTimer = () => {
-      if (blackHoleTimerRef.current != null) {
-        clearTimeout(blackHoleTimerRef.current);
-        blackHoleTimerRef.current = null;
-      }
-    };
-
-    // Adjudicate the current native status + latest evidence and apply the
-    // gate verdict to the visible state. Called on every status change and
-    // every stats tick, plus once when the black-hole timer fires.
-    const recompute = () => {
-      const nativeStatus = nativeStatusRef.current;
-
-      // Track when the OS FIRST reported connected for this bring-up so the
-      // gate can measure the black-hole timeout window.
-      if (nativeStatus === 'connected') {
-        if (nativeConnectedAtRef.current == null) {
-          nativeConnectedAtRef.current = Date.now();
-          // Arm a one-shot fallback so a tunnel that never handshakes is
-          // re-evaluated (and failed) even if no further stats tick fires.
-          clearBlackHoleTimer();
-          blackHoleTimerRef.current = setTimeout(recompute, HANDSHAKE_TIMEOUT_MS + 250);
-        }
-      } else {
-        nativeConnectedAtRef.current = null;
-        latestStatsRef.current = null;
-        clearBlackHoleTimer();
-      }
-
-      const verdict = evaluateGate({
-        nativeStatus,
-        latestStats: latestStatsRef.current,
-        msSinceNativeConnected:
-          nativeConnectedAtRef.current != null
-            ? Date.now() - nativeConnectedAtRef.current
-            : 0,
-      });
-
-      if (verdict.state === 'FAILED') {
-        // Black-hole: OS says up but no handshake within the window. Tear
-        // the dead tunnel down + tell the user honestly instead of leaving
-        // a fake "Protected" (or an endless verifying spinner) on screen.
-        clearBlackHoleTimer();
-        nativeConnectedAtRef.current = null;
-        setState('OFF');
-        TunnelControl.stopTunnel().catch((e) =>
-          console.warn('stopTunnel after handshake timeout failed', e),
-        );
-        Alert.alert(
-          'Could not connect',
-          'The VPN tunnel came up but never completed a secure handshake, so your traffic is not protected. Please try again.',
-        );
-        return;
-      }
-
-      setState(verdict.state);
-    };
-
-    const statusSub = TunnelControl.onStatusChange(({ status }) => {
-      nativeStatusRef.current = status as NativeTunnelStatus;
-      recompute();
-    });
-
-    // Stats ticks (#587) carry the handshake evidence the gate needs:
-    // handshakeAge / received bytes / probe latency. Each tick re-runs the
-    // gate so VERIFYING promotes to CONNECTED the moment evidence lands.
-    const statsSub = TunnelControl.onStatsUpdate((s: TunnelStats) => {
-      latestStatsRef.current = s;
-      recompute();
-    });
-
-    return () => {
-      statusSub.remove();
-      statsSub.remove();
-      clearBlackHoleTimer();
-    };
-  }, []);
-
-  const onConnect = useCallback(async () => {
-    if (state !== 'OFF') {
-      // Already CONNECTING / CONNECTED / DISCONNECTING — tapping the
-      // big button when CONNECTED treats it as disconnect intent.
-      if (state === 'CONNECTED') {
-        setState('DISCONNECTING');
-        try {
-          await TunnelControl.stopTunnel();
-        } catch (e) {
-          console.warn('stopTunnel failed', e);
-        }
-        setState('OFF');
-      }
-      return;
-    }
-
-    setState('CONNECTING');
+  const connect = useCallback(async () => {
+    if (!monitor.connectBegins()) return;
     setConnectingSteps(DEFAULT_CONNECTING_STEPS);
-    const minVisibleStart = Date.now();
-    const holdConnectingVisible = async () => {
-      // Preserve the failure-path hold from #567: if the tunnel
-      // start fails fast (e.g. coordinator unreachable, WG not
-      // linked yet), keep CONNECTING visible long enough that the
-      // user reads it rather than seeing a confusing instant OFF.
-      //
-      // The window must also survive Maestro's post-tap settle on
-      // iOS (#599): the CONNECTING arc is an infinite Animated.loop,
-      // so Maestro's `screenshotBasedTap` cannot detect the hierarchy
-      // settling and spends ~4–5s in back-to-back 3000ms "waiting for
-      // animation to end" cycles BEFORE the next command (the
-      // connection-status assertVisible in flow 05) even starts —
-      // `waitToSettleTimeoutMs:0` does NOT suppress that internal
-      // wait. A 3000ms hold expired ~1.3s before the assert began
-      // (observed: tap-press 20:02:23.6, tap-COMPLETED 20:02:27.9,
-      // assert-RUNNING 20:02:27.9 — hold long gone). 8000ms held on
-      // normal runners but FLAKED on a slow rerun runner (run
-      // 26910040116 attempt 2: tap+settle ate the whole hold and flow
-      // 05's 5000ms poll expired). 12000ms restores the margin on the
-      // slowest observed runners and still reads fine for a real
-      // failed connect.
-      const elapsed = Date.now() - minVisibleStart;
-      const remaining = 12000 - elapsed;
-      if (remaining > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remaining));
-      }
+    const begun = now();
+    const fail = async (notice: Notice) => {
+      setConnectingSteps(failActiveConnectingStep);
+      const remaining = begun + FAILURE_VISIBLE_MS - now();
+      if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+      monitor.connectEnds();
+      showAlert(notice);
     };
 
     try {
@@ -244,16 +149,11 @@ export default function MainScreen() {
 
       // #588/#605: single-shot mobile session bring-up. Calls the new
       // POST /v1/vpn/sessions/mobile endpoint that returns the WG peer
-      // config in one round-trip. On 503 (no provider available yet)
-      // we surface a tappable "Could not connect" alert and stay OFF —
-      // the user can retry later. The legacy two-step path below kicks
-      // in only when the mobile endpoint returns a populated session.
+      // config in one round-trip.
       // #701: register the device's REAL WireGuard public key with
-      // vpn-svc. The keypair is generated+persisted natively (App Group);
-      // its private half is injected into the tunnel by TunnelControl, so
-      // the provider can accept this device as a peer and the WG handshake
-      // can complete. (Was a stub string — the provider then had no key to
-      // route return traffic to, and startTunnel got an empty peer.)
+      // vpn-svc. The keypair is generated and kept natively; its private
+      // half goes to the tunnel through TunnelControl, so the provider can
+      // accept this device as a peer and the WG handshake can complete.
       const devicePublicKey = await TunnelControl.ensureDeviceKeypair();
       const mobile = await requestMobileSession({
         apiKey: identity.accountNumberRaw,
@@ -261,46 +161,16 @@ export default function MainScreen() {
         region: persistedRegion,
         clientPublicKey: devicePublicKey,
       });
-      if (mobile.status === 503) {
-        failActiveStep();
-        await holdConnectingVisible();
-        setState('OFF');
-        Alert.alert(
-          'Could not connect',
-          mobile.retryAfterSec
-            ? `No provider available right now. Try again in ${mobile.retryAfterSec}s.`
-            : 'No provider available right now. Try again in a moment.',
-        );
-        return;
-      }
       if (mobile.status === 429) {
-        failActiveStep();
-        await holdConnectingVisible();
-        setState('OFF');
-        Alert.alert(
-          'Could not connect',
-          'Your free-tier quota is exhausted. Tap Top up to upgrade.',
-        );
+        await fail({
+          title: 'Could not connect',
+          text: 'Your free-tier quota is exhausted. Tap Top up to upgrade.',
+        });
         return;
       }
-
-      // #701: the mobile endpoint (#588/#605) is the canonical single-shot
-      // path — it returns the fully-resolved WG peer config in one
-      // round-trip: peerPublicKey + peerEndpoint (the provider's REAL
-      // public IP:port after the pickEndpoint fix #702) + the assigned
-      // inner IP. Start the tunnel directly with it. A 201 with an empty
-      // peer_public_key means vpn-svc had no resolvable peer (e.g. the
-      // phantom-provider state) — surface an honest error instead of
-      // starting a tunnel with an empty peer, which the extension rejects
-      // with missingField("peerPublicKey").
+      // Empty after a 503 (no home), and when the server knows a home but no way to it.
       if (!mobile.peerPublicKey || !mobile.peerEndpoint) {
-        failActiveStep();
-        await holdConnectingVisible();
-        setState('OFF');
-        Alert.alert(
-          'Could not connect',
-          'No VPN peer is available right now. Try again in a moment.',
-        );
+        await fail(noHomeFree(chosenRegion));
         return;
       }
       await TunnelControl.startTunnel({
@@ -321,8 +191,7 @@ export default function MainScreen() {
         region: mobile.region,
         sessionId: mobile.sessionId,
       });
-      // NEVPNStatusDidChange will drive setState to CONNECTED via
-      // the onStatusChange subscriber above.
+      monitor.connectOrdered();
     } catch (e) {
       // #690 D2: a THROWN failure (401 unregistered identity, DNS,
       // timeout, 5xx) must never be silent — the user tapped Connect
@@ -341,24 +210,19 @@ export default function MainScreen() {
       console.warn(
         `[iogrid/vpn] start failed code=${errCode ?? 'none'} msg=${errMsg}`,
       );
-      failActiveStep();
-      await holdConnectingVisible();
-      setState('OFF');
-      Alert.alert(
-        'Could not connect',
-        `Something went wrong starting the session. Check your connection and try again.\n\nDiagnostic: ${errCode ? `[${errCode}] ` : ''}${errMsg}`,
-      );
+      await fail({
+        title: 'Could not connect',
+        text: `Something went wrong starting the session. Check your connection and try again.\n\nDiagnostic: ${errCode ? `[${errCode}] ` : ''}${errMsg}`,
+      });
     }
-  }, [state]);
+  }, [monitor, chosenRegion]);
+
+  const switchOff = useCallback(() => void monitor.switchOff(), [monitor]);
 
   // Connecting step-list state (#684 pass 5): on failure the ACTIVE step
-  // flips to 'failed' (red ✕) for the hold window, so the user sees WHERE
-  // the attempt died instead of a frozen spinner vanishing under the
-  // alert. Real per-step progression arrives with Track 3 (#588).
+  // flips to 'failed' (red ✕) for a moment, so the user sees WHERE the
+  // attempt died instead of a frozen spinner vanishing under the alert.
   const [connectingSteps, setConnectingSteps] = useState(DEFAULT_CONNECTING_STEPS);
-  const failActiveStep = useCallback(() => {
-    setConnectingSteps(failActiveConnectingStep);
-  }, []);
 
   // Copy the egress IP to the clipboard with transient confirmation —
   // replaces the prior no-op stub (a Pressable labelled "Copy egress IP"
@@ -377,8 +241,10 @@ export default function MainScreen() {
     }
   }, [stats.egressIP]);
 
-  const connectState = tunnelToConnectState(state);
   const isConnected = state === 'CONNECTED';
+  const notice = connectionNotice(state, homes);
+  useAnnouncement(SPOKEN[state]);
+  useAnnouncement(notice?.title ?? null);
 
   return (
     <ThemedView style={styles.root}>
@@ -405,15 +271,23 @@ export default function MainScreen() {
           showsVerticalScrollIndicator={false}
         >
           {/* ── Connect button + status label ─────────────────── */}
-          <ConnectButton state={connectState} onPress={onConnect} />
+          <ConnectButton
+            state={tunnelToConnectState(state)}
+            onPress={isConnected ? switchOff : connect}
+          />
 
-          {/* Step-list shown only while CONNECTING — Maestro flow 05
-              asserts `connection-status` testID visible during this
-              window. Currently uses the DEFAULT_CONNECTING_STEPS set;
-              real WG handshake progress (Track 3 #588) will drive
-              the step state once peer + tunnel + egress events fire. */}
-          {connectState === 'connecting' ? (
-            <ConnectionStatus steps={connectingSteps} />
+          {/* ── What is wrong, in plain words, and the way out ── */}
+          {notice ? (
+            <ConnectionNotice
+              notice={notice}
+              onSwitchOff={state === 'NO_CONNECTION' ? switchOff : undefined}
+            />
+          ) : null}
+
+          {/* Maestro flow 05 asserts `connection-status` while connecting. */}
+          {state === 'CONNECTING' ? <ConnectionStatus steps={connectingSteps} /> : null}
+          {state === 'VERIFYING' ? (
+            <ConnectionStatus steps={lastConnectingStep(DEFAULT_CONNECTING_STEPS)} />
           ) : null}
 
           {/* ── Connected state extras: city, egress IP, stats ── */}
@@ -440,7 +314,7 @@ export default function MainScreen() {
                   <ThemedText
                     style={[
                       styles.egressIP,
-                      { color: ipCopied ? theme.accent : theme.textSecondary },
+                      { color: ipCopied ? theme.accentText : theme.textSecondary },
                     ]}
                   >
                     {ipCopied ? '✓ Copied' : stats.egressIP}
@@ -449,10 +323,10 @@ export default function MainScreen() {
               ) : null}
               <View style={styles.statsRow}>
                 <ThemedText style={[styles.statLine, { color: theme.textSecondary }]}>
-                  ↓ {formatBytes(stats.receivedBytes)}
+                  ↓ {formatBytes(view.receivedBytes)}
                 </ThemedText>
                 <ThemedText style={[styles.statLine, { color: theme.textSecondary }]}>
-                  ↑ {formatBytes(stats.sentBytes)}
+                  ↑ {formatBytes(view.sentBytes)}
                 </ThemedText>
                 {stats.latencyMs != null ? (
                   <ThemedText style={[styles.statLine, { color: theme.textSecondary }]}>
@@ -479,14 +353,14 @@ export default function MainScreen() {
             accessibilityRole="button"
           >
             <View>
-              <ThemedText style={[styles.cardLabel, { color: theme.textTertiary }]}>
+              <ThemedText style={[styles.cardLabel, { color: theme.textSecondary }]}>
                 REGION
               </ThemedText>
               <ThemedText style={[styles.cardValue, { color: theme.text }]}>
                 {region}
               </ThemedText>
             </View>
-            <ThemedText style={[styles.cardChevron, { color: theme.textTertiary }]}>
+            <ThemedText style={[styles.cardChevron, { color: theme.textSecondary }]}>
               ›
             </ThemedText>
           </Pressable>
@@ -504,7 +378,7 @@ export default function MainScreen() {
             ]}
           >
             <View style={styles.walletTopRow}>
-              <ThemedText style={[styles.cardLabel, { color: theme.textTertiary }]}>
+              <ThemedText style={[styles.cardLabel, { color: theme.textSecondary }]}>
                 WALLET
               </ThemedText>
             </View>
@@ -531,11 +405,11 @@ export default function MainScreen() {
             </Pressable>
           </View>
 
-          {/* ── Disconnect (only when CONNECTED) ──────────────── */}
-          {isConnected ? (
+          {/* ── Disconnect; without a connection the notice has it ── */}
+          {canSwitchOff(state) && state !== 'NO_CONNECTION' ? (
             <Pressable
               testID="disconnect-button"
-              onPress={onConnect}
+              onPress={switchOff}
               hitSlop={8}
               accessibilityLabel="Disconnect from iogrid VPN"
               accessibilityRole="button"
@@ -544,7 +418,7 @@ export default function MainScreen() {
                 pressed ? styles.cardPressed : null,
               ]}
             >
-              <ThemedText style={[styles.disconnectLabel, { color: theme.error }]}>
+              <ThemedText style={[styles.disconnectLabel, { color: theme.errorText }]}>
                 Disconnect
               </ThemedText>
             </Pressable>
@@ -554,7 +428,6 @@ export default function MainScreen() {
     </ThemedView>
   );
 }
-
 
 const styles = StyleSheet.create({
   root: { flex: 1 },

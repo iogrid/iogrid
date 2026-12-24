@@ -98,6 +98,7 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -140,13 +141,7 @@ func main() {
 
 	webhookDisp := webhook.NewAsyncDispatcher(ctx, logger, 4, 256)
 
-	// $GRID build settlement (#700/#712): POST /v1/grid/build-end to
-	// billing-svc on terminal status. Empty BILLING_SVC_URL → Noop (dev).
-	var gridSettler gridsettle.Settler = gridsettle.Noop{}
-	if billingURL := os.Getenv("BILLING_SVC_URL"); billingURL != "" {
-		gridSettler = &gridsettle.HTTPSettler{BaseURL: billingURL}
-		logger.Info("grid build settlement enabled", slog.String("billing_svc", billingURL))
-	}
+	gridSettler := buildSettler(logger)
 	// Wallet resolution (#718): identity-svc internal endpoint. Empty
 	// IDENTITY_SVC_URL → Noop (builds settle to no wallet = no-op).
 	var walletResolver gridsettle.WalletResolver = gridsettle.NoopWalletResolver{}
@@ -199,6 +194,7 @@ func main() {
 
 	mount := server.New(server.Deps{
 		Service:       svc,
+		Callers:       workload.NewReceiver(workload.BuildGateway, logger),
 		Validator:     validator,
 		DispatchToken: os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Logger:        logger,
@@ -303,6 +299,20 @@ func buildStore(ctx context.Context, logger *slog.Logger) builds.Store {
 	return pg
 }
 
+// buildSettler selects who records the $GRID of a finished build (#700/#712).
+// BILLING_SVC_URL set → POST /v1/grid/build-end there; empty → nobody (dev).
+func buildSettler(logger *slog.Logger) gridsettle.Settler {
+	url := os.Getenv("BILLING_SVC_URL")
+	if url == "" {
+		return gridsettle.Noop{}
+	}
+	logger.Info("grid build settlement enabled", slog.String("billing_svc", url))
+	return &gridsettle.HTTPSettler{BaseURL: url, Client: &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: workload.Transport(nil, map[string]string{workload.BillingSvc: url}),
+	}}
+}
+
 // buildDispatcher selects the workloads-svc dispatch backend.
 // WORKLOADS_SVC_URL set → real Connect-Go client; empty → in-memory test
 // dispatcher (which never reaches a provider — dev/test only).
@@ -316,7 +326,8 @@ func buildDispatcher(logger *slog.Logger) workloadclient.Dispatcher {
 	logger.Info("dispatching builds to workloads-svc over Connect-Go",
 		slog.String("workloads_svc_url", url))
 	client := serviceClient()
-	client.Transport = workloadclient.WithDispatchToken(os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"), client.Transport)
+	client.Transport = workloadclient.WithDispatchToken(os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
+		workload.Transport(client.Transport, map[string]string{workload.WorkloadsSvc: url}))
 	return workloadclient.NewConnect(url, client)
 }
 

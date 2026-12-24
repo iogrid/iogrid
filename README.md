@@ -83,10 +83,11 @@ the VPN. v2 ships:
   until TGE.)
 - **Real WireGuard data plane** — vendored WireGuardKit drives a
   `NEPacketTunnelProvider` extension. The main app never sees decrypted traffic;
-  the tunnel runs in its own process with App Group IPC for status.
+  the tunnel runs in its own process and answers the app's questions about it.
 - **Mullvad-grade UX** — one toggle, region picker with latency, quota banner,
   account-number recovery, NWPathMonitor-driven seamless WiFi↔cellular roaming.
-  Maestro smoke gate (`.maestro/00-all.yaml`) blocks every TestFlight upload.
+  Maestro flows (`.maestro/00-all.yaml`) run before every TestFlight upload; a crash
+  of the app stops it.
 
 Tunnel bring-up calls the coordinator at `POST /v1/vpn/sessions/mobile`, which
 returns the WireGuard peer config (provider pubkey, endpoint, AllowedIPs, DNS)

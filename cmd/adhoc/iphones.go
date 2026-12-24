@@ -11,8 +11,7 @@ import (
 
 // devices reads what is registered. It does not ask for the numbers, so this program never has them.
 func (c *client) devices(ctx context.Context) ([]resource, error) {
-	all, _, err := c.list(ctx, "/v1/devices", url.Values{"fields[devices]": {"name,deviceClass,status"}})
-	return all, err
+	return c.list(ctx, "/v1/devices", url.Values{"fields[devices]": {"name,deviceClass,status"}})
 }
 
 // iphones writes down the names of the registered iPhones, because a plan needs them letter by

@@ -65,9 +65,12 @@ iogrid build \
   --command 'xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build build'
 ```
 
-Say nothing about signing in a build for the simulator: Xcode signs it locally, without a
-certificate. With `CODE_SIGNING_ALLOWED=NO` the app's keychain would not work. If your project
-names a certificate, add `CODE_SIGN_IDENTITY=-`.
+An app for the simulator needs no certificate. Do not switch signing off for it
+(`CODE_SIGNING_ALLOWED=NO`): it would start, but could not use the keychain.
+
+Files that look like keys, and texts with a token in them, stop the tool before anything is sent.
+If the tool is away for more than 5 minutes, the build is cancelled; with `--detach` it goes
+on without the tool.
 
 For a public repository plain requests do as well:
 

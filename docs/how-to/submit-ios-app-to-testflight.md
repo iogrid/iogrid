@@ -7,8 +7,8 @@ customer-side step that follows `POST /v1/builds` — see
 [`submit-ios-build.md`](./submit-ios-build.md) and the
 [ping customer guide](./ping-iogrid-customer-paste-prompt.md).
 
-> iogrid's CI uploads *its own* app to TestFlight automatically; the founder runs
-> no manual Xcode/Organizer steps. **This guide is for build-gateway customers**
+> iogrid's CI uploads *its own* app to TestFlight when somebody starts that workflow;
+> it takes no manual Xcode/Organizer steps. **This guide is for build-gateway customers**
 > who want the app they built through iogrid on TestFlight.
 
 ## Prerequisites
