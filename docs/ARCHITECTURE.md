@@ -89,7 +89,7 @@ ioGrid becomes a product that is installed on the OpenOva platform with one Helm
 | Redis; MinIO for the database backups | Valkey; the platform's database backup |
 | Traefik in front (§10.6) | Gateway API |
 | Our own OpenTelemetry collector (`telemetry-svc`) | The platform's collector |
-| One shared token between all services (§5.4) | The same as a mounted file, then projected service-account tokens |
+| One shared token between all services, and beside it a projected service-account token that is counted (§5.4) | The same, the shared one as a mounted file; later the projected tokens decide |
 | Our own identity service (§5) | Stays for the first install, then Keycloak as issuer: [ADR 0002](./adr/0002-own-identity-service-first.md) |
 
 ---
@@ -201,7 +201,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 | **providers-svc** | Providers | Registration, capability inventory, scheduling state, opt-ins, transparency dashboard backend, audit log |
 | **workloads-svc** | Workloads | Customer workload submission, scheduling, dispatch, retry/failover, result delivery |
 | **antiabuse-svc** | Anti-abuse | Pre-flight filtering (CSAM, fraud, port restrictions, rate limits), abuse detection, customer flagging |
-| **billing-svc** | Billing | API keys, metering aggregation, the record of sessions and builds in $GRID, invoice generation. It pays nothing out. The Stripe and MoonPay adapters are switched off: no key is set |
+| **billing-svc** | Billing | API keys, metering aggregation, the ledger of prepaid credit with a hold for each iOS build ([ADR 0004](./adr/0004-paying-for-builds.md)), the alarms for operators, the record of sessions and builds in $GRID, invoice generation. It pays nothing out. The Stripe and MoonPay adapters are switched off: no key is set |
 | **telemetry-svc** | Observability | Metric collection, log/trace ingestion, alerting rules |
 | **gateway-bff** | Web BFF | Backend-for-Frontend for the management plane: aggregates calls across services, handles real-time SSE/WebSocket streams to web clients |
 | **proxy-gateway** | Customer-facing proxy | SOCKS5/HTTP CONNECT entry on `proxy.iogrid.org:443`, TLS termination, dispatches to providers via providers-svc |
@@ -288,7 +288,6 @@ Sign-in is email **magic-link** (working) plus **Google OAuth** (the button is h
 - **WebSocket** for the in-product chat support widget.
 - **Playwright** for E2E tests.
 - **Vitest** for unit tests.
-- **Storybook** for component library development.
 
 ### 4.3 Data fetching pattern
 
@@ -369,7 +368,9 @@ Every coordinator microservice carries a SPIFFE-style identity issued from the C
 
 The plain Kubernetes `NetworkPolicy` (L3/L4) ships in parallel as defence-in-depth. Operators verify mutual auth via `cilium hubble observe --identity=<svid>`. The detailed mTLS debug walk lives in [`SECURITY.md`](./SECURITY.md) §3.
 
-The check that the services make themselves is a simpler one: a single shared secret, `IOGRID_SERVICE_TOKEN`, which every service that calls another sends and which the called one compares ([`coordinator/shared/svcauth`](../coordinator/shared/svcauth/svcauth.go)). Whoever has it can call every service. It is to be replaced by projected service-account tokens, one per workload.
+The check that the services make themselves is a simpler one: a single shared secret, `IOGRID_SERVICE_TOKEN`, which every service that calls another sends and which the called one compares ([`coordinator/shared/svcauth`](../coordinator/shared/svcauth/svcauth.go)). Whoever has it can call every service.
+
+Beside it a caller shows which service it is, with a token that Kubernetes projects into its pod for one receiver and ten minutes (header `X-Iogrid-Workload`; [`coordinator/shared/workload`](../coordinator/shared/workload/workload.go), for the websites `src/lib/workload.ts`). The receiver checks signature, issuer, audience, time and service account against the keys that the API server of its own cluster publishes. It asks nobody else, also where the issuer is an outside address, and needs no right for it. A list of keys counts for ten minutes, and while the API server does not answer for an hour (`stale`). The edge takes the header out of what comes from outside. Today the receivers only **count** what they find, and only for the calls in the table of [ADR 0004, section 8](./adr/0004-paying-for-builds.md#8-who-may-call-what-people-see-restore); a later step refuses the others. Who shows it to whom is in `infra/k8s/connections.yaml` (`token: shown`), how to read the count in [RUNBOOKS §6.1](./RUNBOOKS.md#61-which-service-calls).
 
 ### 5.5 Privileged operations require step-up auth
 

@@ -110,11 +110,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
-      # Each by itself, as in its image. After an install of the workspace the
-      # built server of web has no packages: they are outside the folder that
-      # Next.js takes for the root, the one with web/pnpm-lock.yaml.
       - name: Install web
-        run: pnpm install --ignore-workspace --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
         working-directory: web
 
       - name: Build web
@@ -122,7 +119,7 @@ jobs:
         working-directory: web
 
       - name: Install admin
-        run: pnpm install --ignore-workspace --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
         working-directory: admin
 
       - name: Build admin

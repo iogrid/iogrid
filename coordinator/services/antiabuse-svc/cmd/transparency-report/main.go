@@ -29,6 +29,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -37,6 +38,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/transparency"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const serviceName = "antiabuse-svc-transparency-report"
@@ -123,6 +125,10 @@ func run(logger *slog.Logger) error {
 		BucketName:   *bucket,
 		BFFURL:       *bffURL,
 		BFFAuthToken: *bffToken,
+		HTTPClient: &http.Client{
+			Timeout:   30 * time.Second,
+			Transport: workload.Transport(nil, map[string]string{workload.GatewayBFF: *bffURL}),
+		},
 		// S3 left nil until the aws-sdk wiring lands (issue #72 follow-up).
 		// Until then the JSON is still POSTed to the BFF so the marketing
 		// page has something to show.

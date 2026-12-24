@@ -30,7 +30,7 @@ func (m *memBuildStore) GetBuildSettlement(_ context.Context, b, a uuid.UUID) (*
 func TestHandleBuildEnd(t *testing.T) {
 	t.Run("BuildMeter disabled → 503", func(t *testing.T) {
 		r := chi.NewRouter()
-		mountGrid(r, &GridDeps{}) // BuildMeter nil
+		mountGrid(r, &GridDeps{}, nil) // BuildMeter nil
 		srv := httptest.NewServer(r)
 		defer srv.Close()
 		resp, err := http.Post(srv.URL+"/v1/grid/build-end", "application/json", bytes.NewReader([]byte(`{}`)))
@@ -46,7 +46,7 @@ func TestHandleBuildEnd(t *testing.T) {
 	t.Run("valid build-end → 200 + 85%% provider split", func(t *testing.T) {
 		r := chi.NewRouter()
 		meter := &grid.BuildMeter{St: &memBuildStore{rows: map[string]*grid.BuildSettlement{}}}
-		mountGrid(r, &GridDeps{BuildMeter: meter})
+		mountGrid(r, &GridDeps{BuildMeter: meter}, nil)
 		srv := httptest.NewServer(r)
 		defer srv.Close()
 
@@ -75,7 +75,7 @@ func TestHandleBuildEnd(t *testing.T) {
 	t.Run("zero consumption → 200 settled=false", func(t *testing.T) {
 		r := chi.NewRouter()
 		meter := &grid.BuildMeter{St: &memBuildStore{rows: map[string]*grid.BuildSettlement{}}}
-		mountGrid(r, &GridDeps{BuildMeter: meter})
+		mountGrid(r, &GridDeps{BuildMeter: meter}, nil)
 		srv := httptest.NewServer(r)
 		defer srv.Close()
 		body, _ := json.Marshal(grid.BuildInput{

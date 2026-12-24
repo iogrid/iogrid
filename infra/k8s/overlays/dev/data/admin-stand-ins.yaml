@@ -1,4 +1,4 @@
-# Dummy stand-ins for the Secrets the admin Deployment requires (#794). In prod
+# Dummy stand-ins for the Secrets that admin needs, and web for its database (#794). In prod
 # identity-svc-secrets comes from a SealedSecret only the prod controller can
 # open, and iogrid-smtp is created by hand. With these the pod starts; sending
 # a sign-in mail fails until you point iogrid-smtp at a real SMTP server.
@@ -30,3 +30,26 @@ stringData:
   username: dev
   password: dev
   from_address: noreply@iogrid.local
+---
+# Without a database web and admin never get ready.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: web-secrets
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/part-of: iogrid
+type: Opaque
+stringData:
+  DATABASE_URL: postgres://web_user:web_user@iogrid-pg-rw:5432/web
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: admin-db-secrets
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/part-of: iogrid
+type: Opaque
+stringData:
+  DATABASE_URL: postgres://admin_user:admin_user@iogrid-pg-rw:5432/admin

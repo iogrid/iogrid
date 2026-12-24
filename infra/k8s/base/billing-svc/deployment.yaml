@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T12:23:05Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T20:10:57Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -58,7 +58,7 @@ spec:
           #       node pulls the digest even when the tag string is unchanged
           # Refs #335 (and #324, which depends on this loop to actually
           # ship the new EarningsService RPCs to prod).
-          image: harbor.openova.io/iogrid/billing-svc@sha256:780510477e00c8b4ffb6c73821e375c2e197b0aebdbd2443b5b1d6c1c348dc41
+          image: harbor.openova.io/iogrid/billing-svc@sha256:ab0a53a1ecf4375fdccfa174b5a0bfc6635ac1363ecb3a61ddbb3cff53d5913e
           imagePullPolicy: Always
           ports:
             - name: http
@@ -88,6 +88,31 @@ spec:
             # idle (no data loss; events sit on the producer side).
             - name: NATS_URL
               value: nats://nats.iogrid.svc.cluster.local:4222
+            # Without this token the ledger refuses every caller. One value for all
+            # services, so it comes from the one Secret; without it the pod does
+            # not start and the old one keeps running.
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
+            # The mail server for the alarms, the one that admin uses. Optional:
+            # without it an alarm stands on the first page of admin alone.
+            - name: SMTP_HOST
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: host, optional: true}
+            - name: SMTP_PORT
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: port, optional: true}
+            - name: SMTP_USERNAME
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: username, optional: true}
+            - name: SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: password, optional: true}
+            - name: SMTP_FROM
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: from_address, optional: true}
           envFrom:
             - configMapRef:
                 name: billing-svc-config

@@ -3,11 +3,13 @@
 // does, with every secret in a file, and signs a person in: with a real, empty
 // Postgres that takes the login only over TLS and with a password, and a small
 // mail server that checks the login too. Then the same with an address of the
-// database that has an sslmode in it, with and without TLS on the server.
+// database that has an sslmode in it, with and without TLS on the server. And when
+// /readyz says yes: with, without and before its database, after it was there, when
+// it only reads, and when the first connections to it are dead.
 // identity-svc is a stand-in here; web/tests/journey has the real one.
 //
 // Usage: node scripts/test-web-from-files.mjs web|admin
-//   needs `pnpm install --ignore-workspace` and `pnpm build` in that folder, and
+//   needs `pnpm install` and `pnpm build` in that folder, and
 //   a THROWAWAY Postgres server: PGHOST, PGPORT, PGUSER and PGPASSWORD default to
 //   localhost, 5432, postgres and postgres. It changes the settings of that
 //   server and changes them back.
@@ -16,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -153,11 +156,14 @@ async function database() {
     encrypted: () => encrypted(parts.username),
     tables: () => tables(parts.database),
     guest: {
-      address: (query) => `postgres://${guest}:${guestPassword}@${host}:${port}/${guest}?${query}`,
+      address: (query, at = `${host}:${port}`) => `postgres://${guest}:${guestPassword}@${at}/${guest}?${query}`,
+      connect: () => net.connect(Number(port), host),
       ca: path.join(tmp, "ca.crt"),
       encrypted: () => encrypted(guest),
+      drop: () => run(`DROP DATABASE IF EXISTS ${guest} WITH (FORCE)`),
+      onlyReads: (yes) => run(`ALTER ROLE ${guest} ${yes ? "SET default_transaction_read_only = on" : "RESET default_transaction_read_only"}`),
       async empty(owner) {
-        await run(`DROP DATABASE IF EXISTS ${guest} WITH (FORCE)`);
+        await this.drop();
         await run(`CREATE DATABASE ${guest}${owner ? ` OWNER ${guest}` : ""}`);
       },
       tables: () => tables(guest),
@@ -173,6 +179,14 @@ async function database() {
             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${guest};`);
         }),
       change: (statement) => inside((sql) => sql.unsafe(statement)),
+      // Does `fn` while somebody else holds the table.
+      held: (fn) =>
+        inside((sql) =>
+          sql.begin(async (tx) => {
+            await tx`LOCK TABLE "user"`;
+            await fn();
+          }),
+        ),
       users: () => inside(async (sql) => (await sql`SELECT "id", "email" FROM "user"`).map((r) => `${r.id} ${r.email}`)),
     },
     async tls(on) {
@@ -233,6 +247,14 @@ async function main() {
     return Object.assign(s, { base });
   }
 
+  // What the probes of a cluster ask, and the first page, which needs no database.
+  const answers = async ({ base }) => {
+    const [ready, alive, first] = await Promise.all(["/readyz", "/healthz", "/account"].map((p) => fetch(base + p, { signal: AbortSignal.timeout(3_000) }).then((r) => r.status, () => "no answer in 3 s")));
+    return `ready ${ready}, alive ${alive}, page ${first}`;
+  };
+  const YES = "ready 200, alive 200, page 200";
+  const NOT_YET = "ready 503, alive 200, page 200";
+
   // What a browser does with a sign-in link, in one browser of its own.
   function browser(base) {
     const go = newBrowser(base);
@@ -284,6 +306,9 @@ async function main() {
   const { base } = s;
   await settled(db.tables, s, other);
   check("two servers at once make the tables of the empty database", (await db.tables()) === all && !/tables are not ready/.test(s.out + other.out), s.out + other.out);
+
+  await eventually("the servers to be ready", async () => (await answers(s)) === YES && (await answers(other)) === YES).catch(() => {});
+  check("both are ready then", (await answers(s)) === YES && (await answers(other)) === YES, `${await answers(s)}; ${await answers(other)}`);
 
   const page = app === "web" ? "/provider" : "/providers";
   const anonymous = await fetch(base + page, { redirect: "manual" });
@@ -362,15 +387,97 @@ async function main() {
 
   // ── Tables made by hand that lack something ───────────────────────────────
   const lacking = `ALTER TABLE "user" DROP COLUMN "image", DROP CONSTRAINT "user_email_key";`;
+  const complete = `ALTER TABLE "user" ADD COLUMN "image" TEXT, ADD CONSTRAINT "user_email_key" UNIQUE ("email");`;
   await db.guest.empty(false);
   await db.guest.ownTables();
   await db.guest.change(lacking);
   const unable = await serve({ ...relayed, DATABASE_URL: db.guest.address("sslmode=require") });
   check("the log says what the tables lack when it cannot be added", unable.out.includes("the tables are not ready: the database lacks user.image, a unique index on user.email, which cannot be added: "), unable.out);
+  check("it is not ready while something is missing, and its pages answer", (await answers(unable)) === NOT_YET, await answers(unable));
+  await db.guest.change(`${complete} REVOKE DELETE ON "verificationToken" FROM guest_${app}`);
+  check("nor while its login may not use up a sign-in link", (await answers(unable)) === NOT_YET, await answers(unable));
+  await eventually("a line about the right", () => unable.out.includes("the database lacks the right to DELETE in verificationToken, which cannot be added: ")).catch(() => {});
+  check("the log says that too", unable.out.includes("the database lacks the right to DELETE in verificationToken, which cannot be added: "), unable.out);
+  await db.guest.onlyReads(true);
+  await db.guest.change(`GRANT DELETE ON "verificationToken" TO guest_${app}`);
+  check("nor while the database only reads", (await answers(unable)) === NOT_YET, await answers(unable));
+  await db.guest.onlyReads(false);
+  check("it is ready once somebody has added it all", (await answers(unable)) === YES, await answers(unable));
+  await db.guest.drop();
+  check("it stays ready when the database is away after that", (await answers(unable)) === YES, await answers(unable));
   unable.stop();
+
+  // ── Ready only with a database ────────────────────────────────────────────
+  const early = await serve({ ...relayed, DATABASE_URL: db.guest.address("sslmode=require") });
+  check("a server is not ready before its database is there, and its pages answer", (await answers(early)) === NOT_YET, await answers(early));
+  await db.guest.empty(true);
+  await eventually("the server to be ready", async () => (await answers(early)) === YES).catch(() => {});
+  check("it is ready when the database has come, with its tables", (await answers(early)) === YES && (await db.guest.tables()) === all, `${await answers(early)}; tables ${await db.guest.tables()}`);
+  early.stop();
+
+  // ── A connection that dies without a word ────────────────────────────────
+  // Between a server and the database. While `dead`, a new connection is taken and
+  // nothing answers; freeze() does that to those that are open, for good.
+  const pairs = new Set();
+  let dead = true;
+  const between = net.createServer((c) => {
+    c.on("error", () => {});
+    const pair = [c];
+    pairs.add(pair);
+    if (dead) return;
+    const on = db.guest.connect();
+    pair.push(on.on("error", () => c.destroy()));
+    c.pipe(on).pipe(c);
+  });
+  const freeze = () => {
+    for (const [c, on] of pairs) {
+      c.unpipe().pause();
+      on?.unpipe().pause();
+    }
+  };
+  between.listen(0, "127.0.0.1");
+  await eventually("a port", () => between.address());
+  const through = { ...relayed, DATABASE_URL: db.guest.address("sslmode=require", `127.0.0.1:${between.address().port}`) };
+  // The driver gives up a connection that never began after 30 s, and one that did never.
+  const soon = (s) => eventually("a yes", async () => (await answers(s)) === YES, 15).catch(() => {});
+
+  await db.guest.empty(false);
+  await db.guest.ownTables();
+  const waiting = await serve(through);
+  check("a database that takes the call and says nothing is no database, within the time of a probe", (await answers(waiting)) === NOT_YET, await answers(waiting));
+  dead = false;
+  await soon(waiting);
+  check("it is ready soon after new connections work", (await answers(waiting)) === YES, await answers(waiting));
+  await eventually("a line about it", () => waiting.out.includes("no answer for")).catch(() => {});
+  check("the log says that nothing answered at the start", waiting.out.includes("the tables are not ready: no answer for 20 seconds"), waiting.out);
+  waiting.stop();
+
+  await db.guest.empty(false);
+  await db.guest.ownTables();
+  await db.guest.change(lacking);
+  const cutOff = await serve(through);
+  check("it is not ready through this way either while something is missing", (await answers(cutOff)) === NOT_YET && cutOff.out.includes("the database lacks user.image"), `${await answers(cutOff)}; ${cutOff.out}`);
+  freeze();
+  await db.guest.change(complete);
+  await soon(cutOff);
+  check("it is ready although the connections it had are dead", (await answers(cutOff)) === YES, await answers(cutOff));
+  cutOff.stop();
+  for (const pair of pairs) for (const c of pair) c.destroy();
+  between.close();
+
+  // ── Without a database ────────────────────────────────────────────────────
+  const none = await serve(relayed);
+  check("without a database it never gets ready, and the log says why", (await answers(none)) === NOT_YET && none.out.includes("/readyz stays at 503: neither DATABASE_URL nor DATABASE_BINDING_DIR is set"), `${await answers(none)}; ${none.out}`);
+  none.stop();
   await db.guest.empty(true);
   await db.guest.ownTables();
   await db.guest.change(lacking + all.split(",").map((t) => `ALTER TABLE "${t}" OWNER TO guest_${app};`).join(""));
+  await db.guest.held(async () => {
+    const busy = await serve({ ...relayed, DATABASE_URL: db.guest.address("sslmode=require") });
+    await eventually("a line about the table", () => busy.out.includes("tables are not ready")).catch(() => {});
+    check("a start that waits for a table leaves no session waiting in the database", busy.out.includes("which cannot be added: canceling statement due to lock timeout"), busy.out);
+    busy.stop();
+  });
   const mended = await serve({ ...relayed, DATABASE_URL: db.guest.address("sslmode=require") });
   const m = browser(mended.base);
   // Only web can take a new person here: admin has a list.
@@ -385,13 +492,15 @@ async function main() {
     const s = await serve({ ...relayed, DATABASE_URL: db.guest.address(query) });
     await settled(db.guest.tables, s);
     const problem = s.out.match(/the tables are not ready: (.*)/)?.[1];
+    // The tables were made on a connection that is gone; a sign-in keeps one.
+    if (!problem) await browser(s.base).ask(relay);
     const how = await db.guest.encrypted();
     s.stop();
     return { made: await db.guest.tables(), problem, how };
   }
   const ca = encodeURIComponent(db.guest.ca);
   const trusted = await tables(`sslmode=verify-full&sslrootcert=${ca}`);
-  check("sslmode=verify-full with the CA of the server works", trusted.made === all && trusted.how.every(Boolean), trusted.problem);
+  check("sslmode=verify-full with the CA of the server works", trusted.made === all && trusted.how.length > 0 && trusted.how.every(Boolean), trusted.problem);
   const stranger = await tables("sslmode=verify-full");
   check("sslmode=verify-full refuses a server of another CA", stranger.made === "" && !!stranger.problem, stranger.made);
   await db.tls("off");

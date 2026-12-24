@@ -22,7 +22,7 @@ func freshSigner(t *testing.T) *tokens.Signer {
 func TestVerifyBearer_NoHeader_PassesThroughUnauthed(t *testing.T) {
 	signer := freshSigner(t)
 	called := false
-	h := VerifyBearer(signer)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := VerifyBearer(signer, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 		if _, ok := AuthedUser(r.Context()); ok {
 			t.Errorf("expected no authed user")
@@ -43,7 +43,7 @@ func TestVerifyBearer_ValidToken_SetsUser(t *testing.T) {
 	tok, _, _ := signer.IssueAccessToken(uid, uuid.New(), "x@x.x", nil, nil, false, nil)
 
 	called := false
-	h := VerifyBearer(signer)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := VerifyBearer(signer, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 		gotID, ok := AuthedUser(r.Context())
 		if !ok || gotID != uid {
@@ -99,7 +99,7 @@ func TestVerifyBearer_ServiceToken_SetsUserFromHeader(t *testing.T) {
 
 	var seen uuid.UUID
 	var sawClaims bool
-	h := VerifyBearer(signer)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := VerifyBearer(signer, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		id, ok := AuthedUser(r.Context())
 		if !ok {
 			t.Fatalf("expected authed user via service-token path")
@@ -123,7 +123,7 @@ func TestVerifyBearer_ServiceToken_SetsUserFromHeader(t *testing.T) {
 
 func TestVerifyBearer_ServiceToken_RefusedFromOutside(t *testing.T) {
 	t.Setenv("IOGRID_SERVICE_TOKEN", "shh-secret")
-	h := VerifyBearer(freshSigner(t))(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := VerifyBearer(freshSigner(t), nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		if id, ok := AuthedUser(r.Context()); ok {
 			t.Errorf("a caller from outside is user %s", id)
 		}
@@ -139,7 +139,7 @@ func TestVerifyBearer_ServiceToken_BadHeaderRejected(t *testing.T) {
 	signer := freshSigner(t)
 	t.Setenv("IOGRID_SERVICE_TOKEN", "shh-secret")
 
-	h := VerifyBearer(signer)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := VerifyBearer(signer, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		if _, ok := AuthedUser(r.Context()); ok {
 			t.Errorf("malformed X-Iogrid-User-Id must not authenticate")
 		}
@@ -156,7 +156,7 @@ func TestVerifyBearer_ServiceToken_DisabledWhenEnvUnset(t *testing.T) {
 	t.Setenv("IOGRID_SERVICE_TOKEN", "")
 	uid := uuid.New()
 
-	h := VerifyBearer(signer)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := VerifyBearer(signer, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		if _, ok := AuthedUser(r.Context()); ok {
 			t.Errorf("service-token bypass must be disabled when env unset")
 		}
@@ -173,7 +173,7 @@ func TestVerifyBearer_ServiceToken_WrongSecretFallsThroughToJWT(t *testing.T) {
 	t.Setenv("IOGRID_SERVICE_TOKEN", "shh-secret")
 	uid := uuid.New()
 
-	h := VerifyBearer(signer)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := VerifyBearer(signer, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		// Wrong secret — falls through to signer.Verify which rejects
 		// the opaque token. Final state: no authed user.
 		if _, ok := AuthedUser(r.Context()); ok {

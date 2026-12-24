@@ -98,6 +98,7 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -140,13 +141,7 @@ func main() {
 
 	webhookDisp := webhook.NewAsyncDispatcher(ctx, logger, 4, 256)
 
-	// $GRID build settlement (#700/#712): POST /v1/grid/build-end to
-	// billing-svc on terminal status. Empty BILLING_SVC_URL → Noop (dev).
-	var gridSettler gridsettle.Settler = gridsettle.Noop{}
-	if billingURL := os.Getenv("BILLING_SVC_URL"); billingURL != "" {
-		gridSettler = &gridsettle.HTTPSettler{BaseURL: billingURL}
-		logger.Info("grid build settlement enabled", slog.String("billing_svc", billingURL))
-	}
+	gridSettler := buildSettler(logger)
 	// Wallet resolution (#718): identity-svc internal endpoint. Empty
 	// IDENTITY_SVC_URL → Noop (builds settle to no wallet = no-op).
 	var walletResolver gridsettle.WalletResolver = gridsettle.NoopWalletResolver{}
@@ -199,6 +194,7 @@ func main() {
 
 	mount := server.New(server.Deps{
 		Service:       svc,
+		Callers:       workload.NewReceiver(workload.BuildGateway, logger),
 		Validator:     validator,
 		DispatchToken: os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Logger:        logger,
@@ -214,7 +210,7 @@ func main() {
 		LongLivedStreams: true,
 	})
 	// A transfer that Run has cut off still tells the store and the count. Run takes 5 of the
-	// 30 seconds that Kubernetes gives.
+	// 35 seconds that Kubernetes leaves (45, of which its hook takes 10).
 	last, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := svc.Wait(last); err != nil {
@@ -232,7 +228,8 @@ func main() {
 // TTL (a dead daemon, or a poll assignment never picked up) get failed instead
 // of leaking the slot forever. Interval and TTL are env-tunable:
 //
-//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 30s. "0" disables.
+//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 30s. "0" disables. At
+//	                             most 2m, or no lease ever ends.
 //	BUILD_GATEWAY_STALE_TTL      a build's max non-terminal age, default 60m
 //	                             (builds.DefaultStaleTTL).
 //
@@ -288,9 +285,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) builds.Store {
 			slog.String("impact", "builds are LOST on pod restart; set DATABASE_URL for prod"))
 		return store.NewInMemory(nil)
 	}
-	pool, err := db.NewPool(ctx, db.Config{URL: dsn})
+	pool, err := db.Connect(ctx, db.Config{URL: dsn})
 	if err != nil {
-		logger.Error("postgres pool create failed", slog.String("error", err.Error()))
+		logger.Error("postgres connect failed", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 	pg := store.NewPostgres(pool, nil)
@@ -300,6 +297,20 @@ func buildStore(ctx context.Context, logger *slog.Logger) builds.Store {
 	}
 	logger.Info("postgres build store ready")
 	return pg
+}
+
+// buildSettler selects who records the $GRID of a finished build (#700/#712).
+// BILLING_SVC_URL set → POST /v1/grid/build-end there; empty → nobody (dev).
+func buildSettler(logger *slog.Logger) gridsettle.Settler {
+	url := os.Getenv("BILLING_SVC_URL")
+	if url == "" {
+		return gridsettle.Noop{}
+	}
+	logger.Info("grid build settlement enabled", slog.String("billing_svc", url))
+	return &gridsettle.HTTPSettler{BaseURL: url, Client: &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: workload.Transport(nil, map[string]string{workload.BillingSvc: url}),
+	}}
 }
 
 // buildDispatcher selects the workloads-svc dispatch backend.
@@ -315,7 +326,8 @@ func buildDispatcher(logger *slog.Logger) workloadclient.Dispatcher {
 	logger.Info("dispatching builds to workloads-svc over Connect-Go",
 		slog.String("workloads_svc_url", url))
 	client := serviceClient()
-	client.Transport = workloadclient.WithDispatchToken(os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"), client.Transport)
+	client.Transport = workloadclient.WithDispatchToken(os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
+		workload.Transport(client.Transport, map[string]string{workload.WorkloadsSvc: url}))
 	return workloadclient.NewConnect(url, client)
 }
 

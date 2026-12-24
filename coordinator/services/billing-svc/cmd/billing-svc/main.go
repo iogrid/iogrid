@@ -2,8 +2,9 @@
 // billing-svc microservice.
 //
 // Customer subscriptions (Stripe), metering aggregation (NATS JetStream →
-// Postgres), the $GRID record of sessions and builds, quarterly 1099
-// generation. Nothing in it pays out.
+// Postgres), the $GRID record of sessions and builds, the credit that a
+// workspace pays its iOS builds from, quarterly 1099 generation. Nothing in
+// it pays out.
 //
 // The binary boots a chi router on $LISTEN_ADDR (default :8080) with
 // /healthz, /readyz, /metrics, and the service-specific routes mounted
@@ -14,12 +15,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	netmail "net/mail"
 	"os"
-	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/grid"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/metering"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp/moonpay"
@@ -31,9 +34,12 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -65,9 +71,7 @@ func main() {
 	}
 
 	// Postgres pool — shared infra package handles DSN + pooling.
-	dbCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	pool, err := db.NewPool(dbCtx, db.Config{URL: cfg.DatabaseURL})
+	pool, err := db.Connect(ctx, db.Config{URL: cfg.DatabaseURL})
 	if err != nil {
 		logger.Error("db pool failed", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -123,12 +127,17 @@ func main() {
 		Logger:     logger.With(slog.String("subsystem", "grid")),
 	}
 
+	credit := ledger.New(pool, cfg.CreditLimits)
+	go credit.Watch(ctx, alarmMail(cfg, logger), logger)
+
 	deps := server.Deps{
 		Store:   st,
 		Stripe:  stripeSvc,
 		Tax:     taxGen,
 		OffRamp: offRampSvc,
 		Grid:    gridDeps,
+		Credit:  &server.CreditDeps{Ledger: credit, ServiceToken: svcauth.FromEnv(logger), Logger: logger},
+		Callers: workload.NewReceiver(workload.BillingSvc, logger),
 	}
 
 	if err := sharedserver.Run(ctx, sharedserver.Options{
@@ -140,6 +149,28 @@ func main() {
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)
+	}
+}
+
+// alarmMail returns nil when the settings name nobody to write to, or no mail
+// server: the alarms then stand on the first page of the admin console alone.
+func alarmMail(cfg *config.Config, logger *slog.Logger) ledger.Mail {
+	if cfg.AlarmMailTo == "" {
+		logger.Error("IOGRID_ALARM_MAIL_TO is not set: nobody gets a mail about an alarm")
+		return nil
+	}
+	to, err := netmail.ParseAddress(cfg.AlarmMailTo) // the operators may have written a name with it
+	if err != nil {
+		logger.Error("nobody gets a mail about an alarm: IOGRID_ALARM_MAIL_TO is not one e-mail address")
+		return nil
+	}
+	sender, err := mail.NewSMTP(cfg.SMTP)
+	if err = errors.Join(cfg.SMTPError, err); err != nil {
+		logger.Error("nobody gets a mail about an alarm", slog.String("error", err.Error()))
+		return nil
+	}
+	return func(ctx context.Context, subject, text string) error {
+		return sender.Send(ctx, mail.Message{To: to.Address, Subject: subject, TextBody: text})
 	}
 }
 

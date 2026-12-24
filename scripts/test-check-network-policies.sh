@@ -143,16 +143,68 @@ done
 printf 'nodes: none\nmail: none\n' >"$WORK/own.yaml"
 expect fail "no mail, and a way out for it" "Deployment admin reaches anywhere on 587, which is not in the table" "$good"
 with_mail="$good"
-for p in admin identity-svc; do good="$(change "$p" '/port: 587/d')"; done
+for p in admin identity-svc billing-svc-allow; do good="$(change "$p" '/port: 587/d')"; done
 expect pass "no mail, and no node with a public address" ", 0 wrong" "$good"
 good="$with_mail"
 printf '%s\n' "$nodes" "$mail" >"$WORK/own.yaml"
 for p in build-gateway vpn-gateway; do good="$(change "$p" 's|172.16.0.0/12|&, 203.0.113.7/32, 203.0.113.8/32|')"; done
-for p in admin identity-svc; do good="$(change "$p" 's|- ports: (.*port: 587.*)|- to: [{ipBlock: {cidr: 203.0.113.25/32}}]\n      ports: \1|')"; done
+for p in admin identity-svc billing-svc-allow; do good="$(change "$p" 's|- ports: (.*port: 587.*)|- to: [{ipBlock: {cidr: 203.0.113.25/32}}]\n      ports: \1|')"; done
 expect pass "the nodes closed, one mail server" ", 0 wrong" "$good"
 expect fail "a node left open" "Deployment vpn-gateway reaches the node 203.0.113.8/32" "$(change vpn-gateway 's|, 203.0.113.8/32||')"
 expect fail "a machine that is no node of ours" "vpn-gateway reaches {'ipBlock'" "$(change vpn-gateway 's|203.0.113.8/32|&, 203.0.113.9/32|')"
 expect fail "every mail server" "Deployment admin reaches anywhere on 587" "$(change admin '/203.0.113.25/{N;s|to:.*ports|ports|}')"
 expect fail "another mail server" "identity-svc: egress is closed for mail on 587" "$(change identity-svc 's|203.0.113.25|203.0.113.26|')"
+
+# The API server at its own address and port instead of every address on port 6443. Here it
+# is one of the nodes, which stay closed for the internet rules.
+api() { # <port> <address>...: writes the file, and prints $good with this rule for the API server
+  local port="$1" to
+  shift
+  to="$(printf '{ipBlock: {cidr: %s}}, ' "$@")"
+  printf '%s\n' "$nodes" "$mail" "kubernetesApi: {addresses: [$(printf '%s, ' "$@")], port: $port}" >"$WORK/own.yaml"
+  sed -E "s|^    - ports: \[\{protocol: TCP, port: 6443\}\]|    - to: [$to]\n      ports: [{protocol: TCP, port: $port}]|" <<<"$good"
+}
+everywhere="$good"
+good="$(api 6443 203.0.113.7/32 203.0.113.8/32)"
+expect pass "an API server on two machines" ", 0 wrong" "$good"
+expect fail "one of its machines left out" "Deployment gateway-bff: egress is closed for the API server 203.0.113.8/32 on 6443" \
+  "$(change gateway-bff 's|, \{ipBlock: \{cidr: 203.0.113.8/32\}\}||')"
+good="$everywhere"
+narrow="$(api 443 203.0.113.7/32)"
+expect fail "every address on port 6443, although its own is known" "Deployment billing-svc reaches anywhere on 6443" "$good"
+expect fail "and the way to it is closed" "Cluster iogrid-pg: egress is closed for the API server 203.0.113.7/32 on 443" "$good"
+good="$narrow"
+expect pass "a managed one on port 443" ", 0 wrong" "$good"
+expect fail "every address on port 443" "Deployment gateway-bff reaches anywhere on 443, which is not in the table" \
+  "$(change gateway-bff '/203.0.113.7/{N;s|to:.*ports|ports|}')"
+expect fail "another machine" "Deployment workloads-svc reaches {'ipBlock': {'cidr': '203.0.113.9/32'}} on 443" \
+  "$(change workloads-svc 's|203.0.113.7/32|203.0.113.9/32|')"
+expect fail "another port of it" "Deployment identity-svc reaches the API server 203.0.113.7/32 on 6443" \
+  "$(change identity-svc '/cidr: 203.0.113.7/{N;s|port: 443|port: 6443|}')"
+printf '%s\n' "$nodes" "$mail" >"$WORK/own.yaml"
+expect fail "an address that the file does not name" "Deployment gateway-bff reaches {'ipBlock': {'cidr': '203.0.113.7/32'}} on 443" "$good"
+for own in none '{port: 443}' '{addresses: [], port: 443}' '{addresses: [0.0.0.0/0], port: 443}' '{addresses: [here], port: 443}' \
+  '{addresses: [203.0.113.7/32]}' '{addresses: [203.0.113.7/32], port: https}' '{addresses: [203.0.113.7/32], port: 443, mail: x}'; do
+  printf '%s\n' "$nodes" "$mail" "kubernetesApi: $own" >"$WORK/own.yaml"
+  expect fail "no API server: $own" "\`kubernetesApi\` needs" "$good"
+done
+
+# The table: a copy of it beside everything that it names, with one row changed.
+good="$with_mail"
+options=()
+mkdir -p "$WORK/tree/scripts" "$WORK/tree/infra/k8s"
+cp "$SCRIPTS"/check-{network-policies,public-routes}.py "$WORK/tree/scripts/"
+ln -s "$(cd "$SCRIPTS/.." && pwd)"/{admin,coordinator,daemon,web} "$WORK/tree/"
+ln -s "$(cd "$BASE/.." && pwd)"/{base,traefik} "$WORK/tree/infra/k8s/"
+row() { # <sed command>: of the row from admin to its database
+  sed -E "/from: admin, to: iogrid-pg,/{$1}" "$BASE/../connections.yaml" >"$WORK/tree/infra/k8s/connections.yaml"
+}
+SCRIPTS="$WORK/tree/scripts"
+row ''
+expect pass "a copy of the table" ", 0 wrong" "$good"
+row 's|\.ts"|.ts:25"|'
+expect fail "a line that nobody would keep right" "admin to iogrid-pg: \`at\` is a file, without a line, and there is no admin/src/db/client.ts:25" "$good"
+row 's|client\.ts|gone.ts|'
+expect fail "a file that is gone" "there is no admin/src/db/gone.ts" "$good"
 
 exit "$fail"

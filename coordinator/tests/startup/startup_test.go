@@ -131,9 +131,12 @@ func table(tmp string) []service {
 		},
 		{
 			name: "billing-svc", database: true, table: "goose_db_version", nats: true,
-			secrets: []string{"STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
-				"CASH_WEBHOOK_SECRET"},
+			secrets: []string{token, "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
+				"CASH_WEBHOOK_SECRET", "SMTP_USERNAME", "SMTP_PASSWORD"},
 			env: map[string]string{"OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
+			check: func(t *testing.T, r *run) {
+				r.guarded(t, "GET", "/v1/credit", "Authorization", "Bearer "+r.value[token], "")
+			},
 		},
 		{
 			name: "antiabuse-svc", database: true, table: "antiabuse_audit", valkeyDB: 2, nats: true,
@@ -196,6 +199,12 @@ func table(tmp string) []service {
 			name: "vpn-gateway", // reads no secret
 			// The address starts the weekly refresh, which has to end with the service.
 			env: map[string]string{"BLOCKLIST_URL": "http://127.0.0.1:1/"},
+			check: func(t *testing.T, r *run) {
+				// It is told no address of a server, and makes none up.
+				if code := r.call(t, "POST", "/v1/config/render", "", "", `{"customer_id":"c","platform":"linux"}`); code != 503 {
+					t.Errorf("a configuration for a server that nobody has: %d", code)
+				}
+			},
 		},
 	}
 }
@@ -311,6 +320,10 @@ func (r *run) ready(t *testing.T) {
 	t.Fatalf("not ready after 60 s:\n%s", &r.out)
 }
 
+// stopLimit is for how long a service may take to end, whatever goes on. Then
+// Kubernetes kills it: TestPodsWaitForTheStop.
+const stopLimit = 30 * time.Second
+
 func (r *run) stop(t *testing.T) {
 	t.Helper()
 	_ = r.cmd.Process.Signal(syscall.SIGTERM)
@@ -319,8 +332,8 @@ func (r *run) stop(t *testing.T) {
 		if err != nil {
 			t.Errorf("it ended with %v:\n%s", err, &r.out)
 		}
-	case <-time.After(40 * time.Second):
-		t.Error("it did not stop")
+	case <-time.After(stopLimit):
+		t.Errorf("it goes on %s after the signal", stopLimit)
 	}
 }
 
@@ -468,41 +481,57 @@ func TestStartFromFiles(t *testing.T) {
 	}
 }
 
-// refusedAtFirst starts the services that run without their store, too. A new pod is
-// refused until the network policies know its address, and must not stay without it.
+// refusedAtFirst starts the services while their store takes no connection yet. A new pod
+// is refused until the network policies know its address. It must neither end by that nor
+// go on without its store, and it is ready only when it has it.
 func refusedAtFirst(t *testing.T, w *world) {
-	for _, s := range table(t.TempDir()) {
-		if s.name != "identity-svc" && s.name != "telemetry-svc" {
-			continue
+	start := func(t *testing.T, s service, late func(r *run)) *run {
+		r := newRun(t, w, s)
+		late(r)
+		began := time.Now()
+		r.start(t, s.name)
+		r.ready(t)
+		if took := time.Since(began); took < closedFor {
+			t.Errorf("it is ready after %s, before its store has answered", took)
 		}
-		t.Run(s.name, func(t *testing.T) {
-			r := newRun(t, w, s)
-			if s.valkeyDB > 0 {
-				r.env["REDIS_URL"] = withDatabase("redis://"+opensLate(t, w.valkey.admin.Options().Addr), s.valkeyDB)
-			} else {
-				_, port, _ := net.SplitHostPort(opensLate(t, net.JoinHostPort(w.pg.host, w.pg.port)))
-				writeFile(t, r.db.dir, "port", port)
-			}
-			r.start(t, s.name)
-			r.ready(t)
-			if s.valkeyDB > 0 {
-				eventually(t, "its connection to Valkey", func() bool { return w.valkey.connected(t, s.valkeyDB) })
-			} else {
+		return r
+	}
+	for _, s := range table(t.TempDir()) {
+		// antiabuse-svc only keeps a copy of its records there, and starts without it.
+		if s.database && s.name != "antiabuse-svc" {
+			t.Run(s.name, func(t *testing.T) {
+				r := start(t, s, func(r *run) {
+					_, port, _ := net.SplitHostPort(opensLate(t, net.JoinHostPort(w.pg.host, w.pg.port)))
+					writeFile(t, r.db.dir, "port", port)
+				})
 				r.hasTable(t, s.table)
-			}
-			r.stop(t)
-			r.silent(t)
-		})
+				r.stop(t)
+				r.silent(t)
+			})
+		}
+		if s.name == "identity-svc" {
+			t.Run(s.name+", by Valkey", func(t *testing.T) {
+				r := start(t, s, func(r *run) {
+					r.env["REDIS_URL"] = withDatabase("redis://"+opensLate(t, w.valkey.admin.Options().Addr), s.valkeyDB)
+				})
+				eventually(t, "its connection to Valkey", func() bool { return w.valkey.connected(t, s.valkeyDB) })
+				r.stop(t)
+				r.silent(t)
+			})
+		}
 	}
 }
 
-// opensLate hands connections on to an address, but none in the 4 seconds after the
-// first one. That is longer than one try takes.
+// closedFor is longer than one try of a service takes.
+const closedFor = 4 * time.Second
+
+// opensLate hands connections on to an address, but none in the time closedFor after the
+// first one.
 func opensLate(t *testing.T, to string) string {
 	var once sync.Once
 	var opens time.Time
 	return listen(t, "127.0.0.1:0", func(c net.Conn) {
-		once.Do(func() { opens = time.Now().Add(4 * time.Second) })
+		once.Do(func() { opens = time.Now().Add(closedFor) })
 		if time.Now().Before(opens) {
 			return
 		}

@@ -72,7 +72,7 @@ export default function SignInWithAppleScreen() {
           {error ? (
             <ThemedText
               testID="sign-in-with-apple-error"
-              style={[styles.error, { color: theme.error }]}
+              style={[styles.error, { color: theme.errorText }]}
             >
               {error}
             </ThemedText>

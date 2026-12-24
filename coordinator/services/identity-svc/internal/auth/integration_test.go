@@ -30,11 +30,11 @@ import (
 	"github.com/ory/dockertest/v3/docker"
 
 	idb "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/db"
-	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mail"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/ratelimit"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // pgFixture brings up a one-shot Postgres container, runs migrations, and

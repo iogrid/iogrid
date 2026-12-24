@@ -45,7 +45,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot sed in the workflow — do not hand-edit unless you intend
         # to roll the pods.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T12:23:41Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T21:07:13Z"
     spec:
       priorityClassName: iogrid-serving
       serviceAccountName: web
@@ -69,7 +69,7 @@ spec:
           #   (c) imagePullPolicy: Always belt-and-braces guarantees the
           #       node pulls the digest even when the tag string is unchanged
           # Refs #332.
-          image: harbor.openova.io/iogrid/web@sha256:ad1b8870cb18309c0180c3e11c0a1845ea0f232bb2f3d9c0818411c97ddefb27
+          image: harbor.openova.io/iogrid/web@sha256:154f17b44b3b3a07b582e8e3513aa2b34e743e2c5e329c4a20ca3276cb6d494d
           imagePullPolicy: Always
           ports:
             - name: http
@@ -134,9 +134,19 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: workload
+              mountPath: /var/run/secrets/iogrid-workload
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        # Signed by the cluster: shows the services that this one calls who it is, a token
+        # for each (docs/adr/0004-paying-for-builds.md, section 8).
+        - name: workload
+          projected:
+            sources:
+              - serviceAccountToken: {audience: iogrid/gateway-bff, path: gateway-bff, expirationSeconds: 600}
+              - serviceAccountToken: {audience: iogrid/identity-svc, path: identity-svc, expirationSeconds: 600}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

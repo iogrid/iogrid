@@ -73,13 +73,18 @@ defaults:
 # `ingress` or a key of networkPolicy.peers. The lists follow infra/k8s/connections.yaml,
 # and CI fails when they differ. Whoever reads the metrics of a service (on the port of
 # its API) or gives one a Redis of its own adds that here.
+#
+# showsItselfTo are the services that this one shows who it is: its pod gets a token of
+# the cluster for each of them. A service with `kubernetes-api` in allowTo checks such
+# tokens with the keys that the API server publishes, and counts what it finds
+# (docs/adr/0004-paying-for-builds.md, section 8). It refuses nobody because of them.
 services:
   identity-svc:
     image:
       repository: identity-svc
       tag: latest
     allowFrom: [ingress, web, gateway-bff, build-gateway]
-    allowTo: [postgres, valkey, smtp, internet]
+    allowTo: [postgres, valkey, smtp, internet, kubernetes-api]
   providers-svc:
     image:
       repository: providers-svc
@@ -91,7 +96,8 @@ services:
       repository: workloads-svc
       tag: latest
     allowFrom: [ingress, gateway-bff, build-gateway, proxy-gateway, "proxy-gateway:9091"]
-    allowTo: [postgres, providers-svc, build-gateway]
+    allowTo: [postgres, providers-svc, build-gateway, kubernetes-api]
+    showsItselfTo: [build-gateway]
   antiabuse-svc:
     image:
       repository: antiabuse-svc
@@ -109,7 +115,7 @@ services:
       repository: billing-svc
       tag: latest
     allowFrom: [gateway-bff, build-gateway, proxy-gateway, vpn-svc]
-    allowTo: [postgres, nats, internet]
+    allowTo: [postgres, nats, smtp, internet, kubernetes-api]
   telemetry-svc:
     image:
       repository: telemetry-svc
@@ -121,7 +127,8 @@ services:
       repository: gateway-bff
       tag: latest
     allowFrom: [ingress, web, admin, antiabuse-svc-transparency-report]
-    allowTo: [identity-svc, providers-svc, workloads-svc, vpn-svc, vpn-gateway, billing-svc, antiabuse-svc, telemetry-svc]
+    allowTo: [identity-svc, providers-svc, workloads-svc, vpn-svc, vpn-gateway, billing-svc, antiabuse-svc, telemetry-svc, kubernetes-api]
+    showsItselfTo: [identity-svc, billing-svc]
   proxy-gateway:
     image:
       repository: proxy-gateway
@@ -139,7 +146,13 @@ services:
       repository: build-gateway
       tag: latest
     allowFrom: [ingress, workloads-svc]
-    allowTo: [postgres, nats, s3, identity-svc, providers-svc, workloads-svc, billing-svc, internet]
+    allowTo: [postgres, nats, s3, identity-svc, providers-svc, workloads-svc, billing-svc, internet, kubernetes-api]
+    showsItselfTo: [workloads-svc, billing-svc]
+
+# -- The service accounts of `web`, `admin` and `antiabuse-svc-transparency-report`, which are
+# not in this chart, where they are not called like that. They run in the namespace of the
+# release: web: shop-web
+workloadAccounts: {}
 
 # -- One NetworkPolicy per service, for both directions, from allowFrom and allowTo.
 networkPolicy:
@@ -174,6 +187,12 @@ networkPolicy:
     # The mail server may run in the same cluster or outside.
     smtp:
       port: 587
+      peers: []
+    # The API server, which no label names: every address on port 6443 (k3s, kubeadm), the
+    # internet included. Put its own addresses and port here, `peers: [{ipBlock: {cidr: ...}}]`;
+    # `kubectl -n default get endpoints kubernetes` shows both. A managed cluster has it on 443.
+    kubernetes-api:
+      port: 6443
       peers: []
     # Every public address and no private one. Add the public addresses of the nodes to
     # `except`.

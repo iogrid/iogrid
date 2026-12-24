@@ -27,6 +27,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/siws"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	sharedmail "github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -35,7 +36,7 @@ import (
 type Service struct {
 	Store   *store.Store
 	Google  *google.Client
-	Mail    mail.Sender
+	Mail    sharedmail.Sender
 	Signer  *tokens.Signer
 	Limiter ratelimit.Limiter
 	Logger  *slog.Logger
@@ -70,7 +71,7 @@ type Service struct {
 type Options struct {
 	Store              *store.Store
 	Google             *google.Client
-	Mail               mail.Sender
+	Mail               sharedmail.Sender
 	Signer             *tokens.Signer
 	Limiter            ratelimit.Limiter
 	Logger             *slog.Logger
@@ -214,9 +215,10 @@ type MagicLinkResponse struct {
 // RequestMagicLink generates a fresh token, stores its hash, and sends
 // the raw token via SMTP.
 func (s *Service) RequestMagicLink(ctx context.Context, email, returnTo, sourceIP string, intent store.MagicLinkIntent) (MagicLinkResponse, error) {
-	email = strings.TrimSpace(strings.ToLower(email))
-	if email == "" || !strings.Contains(email, "@") {
-		return MagicLinkResponse{}, errors.New("auth: invalid email")
+	// Read once: the count, the table, the mail and the log all have this value.
+	email, err := sharedmail.Address(strings.ToLower(email))
+	if err != nil {
+		return MagicLinkResponse{}, fmt.Errorf("auth: %w", err)
 	}
 	if err := s.checkReturnTo(returnTo); err != nil {
 		return MagicLinkResponse{}, err
@@ -256,7 +258,7 @@ func (s *Service) RequestMagicLink(ctx context.Context, email, returnTo, sourceI
 	if err != nil {
 		return MagicLinkResponse{}, err
 	}
-	if err := s.Mail.Send(ctx, mail.Message{To: email, Subject: subject, HTMLBody: htmlBody, TextBody: textBody}); err != nil {
+	if err := s.Mail.Send(ctx, sharedmail.Message{To: email, Subject: subject, HTMLBody: htmlBody, TextBody: textBody}); err != nil {
 		s.Logger.Error("magic-link send failed", slog.String("email", email), slog.String("error", err.Error()))
 		// We still return accepted=true to avoid leaking enumeration
 		// signal; the user can retry after rate-limit window.
@@ -481,7 +483,7 @@ func (s *Service) notifyJoined(found signedIn, email string) {
 			if err != nil {
 				continue
 			}
-			if err := s.Mail.Send(ctx, mail.Message{To: addr, Subject: subject, HTMLBody: htmlBody, TextBody: textBody}); err != nil {
+			if err := s.Mail.Send(ctx, sharedmail.Message{To: addr, Subject: subject, HTMLBody: htmlBody, TextBody: textBody}); err != nil {
 				s.Logger.Warn("merge notice send failed", slog.String("to", addr), slog.String("error", err.Error()))
 			}
 		}

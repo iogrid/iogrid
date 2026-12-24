@@ -1,26 +1,14 @@
-# Traefik ServersTransport — disables all idle / read / write timeouts on
-# the Traefik→backend leg so Connect-RPC bidi streams (DaemonHello +
-# Assignment + TunnelData) can stay open for the lifetime of a paired
-# daemon (minutes to hours).
+# For the two streams that have no end: Dispatch of workloads-svc and
+# StreamHeartbeats of providers-svc (`scheme: h2c`). They stay open for the
+# lifetime of a paired daemon, so there is no limit for how long. Calls that have an
+# end take serverstransport-plain-calls.yaml.
 #
-# Without this, Traefik's default Go-stdlib `http.Transport` carries:
+# For h2c Traefik 3.6 keeps only readIdleTimeout and pingTimeout of the five values
+# below (pkg/server/service/smart_roundtripper.go). The other three are stated for
+# versions that keep them: a limit there would cut the streams.
 #
-#   - `IdleConnTimeout: 90s`       — pool-level idle conn close
-#   - `ReadHeaderTimeout: 0`       — no header timeout (good)
-#   - `ResponseHeaderTimeout: 0`   — no header timeout (good)
-#
-# The 90s `IdleConnTimeout` is the killer: when the bidi stream goes
-# briefly idle (no app-level frames in transit, only h2 keepalive
-# pings), Traefik's pool considers the underlying TCP+TLS connection
-# stale and tears it down on the next request multiplexed onto it.
-# Daemon sees `Ok(None)` on `resp_stream.message()` and reconnects.
-#
-# Setting all four to 0 == "never expire" — Connect-RPC streams have
-# their own keepalive (h2 PING every 15s daemon-side, see #243 and
-# `daemon/crates/transport/src/lib.rs:run_dispatch_stream`).
-#
-# Issue: #271. Built on #260 (Service appProtocol h2c) and #261
-# (server h2c.NewHandler).
+# Issue: #271. Built on #260 (Service appProtocol h2c) and #261 (server without TLS
+# over HTTP/2).
 apiVersion: traefik.io/v1alpha1
 kind: ServersTransport
 metadata:
@@ -35,26 +23,21 @@ spec:
   insecureSkipVerify: true
   forwardingTimeouts:
     # Time to keep an idle keep-alive connection in the pool. 0 ==
-    # never close on idle. This is THE setting that fixes #271 — the
-    # default 90s was tearing down the dispatch stream before the
-    # daemon could complete its DaemonHello/Assignment cycle.
+    # never close on idle.
     idleConnTimeout: "0s"
     # Time we wait for the response headers after a request was sent.
     # Connect-RPC sends headers immediately; 0 == no timeout.
     responseHeaderTimeout: "0s"
-    # Time we wait to establish the TCP connection to the backend.
-    # Kept short so deployment rolls (Pending pods) don't get picked.
+    # Time we wait to establish the TCP connection to the backend. As Traefik 3.6
+    # does not keep it, a pod with a stream has to answer until the edge has let go
+    # of it (StayFor in coordinator/shared/server, or a preStop hook).
     dialTimeout: "5s"
-    # Disable Traefik's own h2 PING keepalive. The daemon already ships
-    # `http2_keep_alive_interval(15s)` + `http2_keep_alive_timeout(60s)`
-    # in `daemon/crates/transport/src/lib.rs`, which is sufficient to
-    # detect dead connections from the data-plane side. Traefik's PING
-    # path goes through Go's stdlib h2 framer talking to providers-svc's
-    # `h2c.NewHandler` wrapper — the latter does not always forward PING
-    # frames to the underlying h2 server in a way that produces a
-    # PING-ACK, so Traefik perceives every healthy 60s window as a
-    # missed pong and emits RST_STREAM with INTERNAL_ERROR (see #367).
-    # `0s` means "never send a PING from Traefik" — symmetric with the
-    # idleConnTimeout=0 + responseHeaderTimeout=0 above.
-    readIdleTimeout: "0s"
-    pingTimeout: "0s"
+    # After 15 s without a frame from the pod Traefik asks it with an HTTP/2 PING,
+    # and closes the connection when nothing comes back for 15 s more. Without it a
+    # stream to a pod that is gone (its node failed) stays open, and the daemon,
+    # which has no HTTP/2 ping of its own since #273, does not come back. This was
+    # off since #367, for streams that broke after 60 s: that is what the entry
+    # point's own respondingTimeouts.readTimeout does (60 s unless it is set), and
+    # the pings do not. Both measured with Traefik 3.6.7.
+    readIdleTimeout: "15s"
+    pingTimeout: "15s"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # test-reroll-cron.sh — proves when the image roll rolls, when it does not, and
 # that its heartbeat is green only after a run that succeeded. Runs the real
-# scripts with stand-ins for curl and kubectl: no cluster, no network.
+# scripts with stand-ins for curl and kubectl, which refuses every other command,
+# among them one that starts a Job: no cluster, no network.
 #
 # Run: scripts/test-reroll-cron.sh   (exit 0 = all pass)
 set -uo pipefail
@@ -25,10 +26,15 @@ cat >"$WORK/bin/kubectl" <<'STUB'
 case "$*" in
 *"get deploy -o jsonpath="*)
   [ "${READ:-ok}" = ok ] || exit 1
-  for d in ${HAVE-gateway-bff}; do echo "$d c harbor.openova.io/iogrid/$d@sha256:${LIVE:-bbbb}"; done ;;
-*"set image deploy/${REFUSED:-none} "*) exit 1 ;;
-*"set image"*) echo "SET IMAGE" ;;
-*"rollout status"*) [ "${READY:-ok}" = ok ] ;;
+  for d in ${HAVE-gateway-bff}; do echo "deploy/$d c harbor.openova.io/iogrid/$d@sha256:${LIVE:-bbbb}"; done ;;
+*"get cronjob -o jsonpath="*)
+  [ "${READ_JOBS:-ok}" = ok ] || exit 1
+  for d in ${HAVE_JOBS-report}; do echo "cronjob/antiabuse-svc-transparency-$d job harbor.openova.io/iogrid/antiabuse-svc-transparency-$d@sha256:${LIVE_JOBS:-bbbb}"; done ;;
+*"set image deploy/${REFUSED:-none} "* | *"set image cronjob/${REFUSED:-none} "*) exit 1 ;;
+*"set image cronjob/antiabuse-svc-transparency-report job=harbor.openova.io/iogrid/antiabuse-svc-transparency-report@sha256:bbbb") echo "SET IMAGE" ;;
+*"set image deploy/"*) echo "SET IMAGE" ;;
+*"rollout status deploy/antiabuse-svc-transparency-"*) exit 1 ;; # those are CronJobs
+*"rollout status deploy/"*) [ "${READY:-ok}" = ok ] ;;
 *) exit 9 ;;
 esac
 STUB
@@ -40,7 +46,7 @@ git init -q "$WORK/src"
 mkdir "$WORK/src/scripts"
 cp "$SCRIPTS/reroll-iogrid-deployments.sh" "$WORK/src/scripts/"
 git -C "$WORK/src" add scripts
-for s in admin gateway-bff; do
+for s in admin gateway-bff antiabuse-svc-transparency-report; do
   git -C "$WORK/src" commit -q --allow-empty -m "infra($s): deploy harbor.openova.io/iogrid/$s@sha256:bbbb after CI x"
 done
 
@@ -72,6 +78,11 @@ grep -q "FATAL: ns/iogrid has none" <<<"$(bash "$SCRIPTS/deploy-cron-heartbeat.s
 expect keeps red "the cluster refuses the image" LIVE=aaaa REFUSED=gateway-bff
 expect rolls red "it refuses one, the next is rolled all the same" LIVE=aaaa REFUSED=gateway-bff HAVE="gateway-bff admin"
 grep -q "NOT DONE: gateway-bff\`" <<<"$(bash "$SCRIPTS/deploy-cron-heartbeat.sh" "$LOG")" || { echo "FAIL  the heartbeat does not name the service"; fail=1; }
+expect rolls green "a CronJob gets its new image, and no Job is started" LIVE_JOBS=aaaa
+expect keeps green "an installation without the CronJob" HAVE_JOBS=
+expect keeps red "the cluster refuses the image of the CronJob" LIVE_JOBS=aaaa REFUSED=antiabuse-svc-transparency-report
+expect rolls red "the CronJobs cannot be read, the services are rolled all the same" LIVE=aaaa READ_JOBS=no
+grep -q "NOT DONE: cronjobs\`" <<<"$(bash "$SCRIPTS/deploy-cron-heartbeat.sh" "$LOG")" || { echo "FAIL  the heartbeat does not name the CronJobs"; fail=1; }
 expect rolls red "the new pods never get ready" LIVE=aaaa READY=no
 expect keeps red "the pods of an earlier run never got ready" READY=no
 for i in $(seq 200); do git -C "$WORK/src" commit -q --allow-empty -m "c$i"; done

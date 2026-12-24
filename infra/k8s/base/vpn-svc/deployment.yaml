@@ -31,8 +31,10 @@ spec:
         # Bumped by .github/workflows/coordinator-ci.yml on every push to
         # main so the rolling update fires even when the image digest is
         # cache-identical.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T12:23:32Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T20:10:48Z"
     spec:
+      # The 10 s of the hook below, and up to 25 s for the calls that are under way.
+      terminationGracePeriodSeconds: 45
       priorityClassName: iogrid-serving
       serviceAccountName: vpn-svc
       automountServiceAccountToken: false
@@ -45,7 +47,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: vpn-svc
-          image: harbor.openova.io/iogrid/vpn-svc@sha256:ec35c91d7a3cd18a72c48530049241f9ddd590b5a6c638f3918bb0bbc09da820
+          image: harbor.openova.io/iogrid/vpn-svc@sha256:88ea733da10e25eea6bfea6600e7d5b52dc64eccea8b1338b64522ae0071eb3b
           imagePullPolicy: Always
           ports:
             - name: http
@@ -130,6 +132,11 @@ spec:
             limits:
               cpu: 1000m
               memory: 512Mi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             httpGet:
               path: /healthz

@@ -23,6 +23,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // Deps bundles the injected dependencies so tests can swap them out.
@@ -38,6 +39,8 @@ type Deps struct {
 	// BuildGateway passes status, log and files of iOS builds on to the
 	// build-gateway's internal API. nil == not configured.
 	BuildGateway handlers.BuildGatewayForwarder
+	// Callers counts who submits the iOS builds.
+	Callers *workload.Receiver
 }
 
 // Mount attaches the workloads-svc routes onto the shared chi router. Called by main()

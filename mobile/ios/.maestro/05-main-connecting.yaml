@@ -25,25 +25,19 @@ appId: io.iogrid.app
 # NOT suppress that internal post-tap settle on iOS (observed: tap-press
 # 20:02:23.6, tap-COMPLETED 20:02:27.9, assert-RUNNING 20:02:27.9).
 #
-# The fix lives in the app, not here: src/app/index.tsx holds CONNECTING
-# visible for 8000ms on the simulator failure path (the mobile-session
-# request fast-fails with no provider), which comfortably outlasts the
-# tap+settle window so the assert below lands while CONNECTING is still
-# on screen. We keep waitToSettleTimeoutMs:0 to trim any *post*-assert
-# settle, but it is not load-bearing for this race.
+# The app does not wait for this flow: a person who taps Connect is told as
+# soon as the server has said that no home is online, and the step list is on
+# the screen only until 1.5 s after the tap then. We keep
+# waitToSettleTimeoutMs:0 to trim any *post*-assert settle.
 - tapOn:
     id: "connect-button"
     waitToSettleTimeoutMs: 0
 
-# Asserted within the 12000ms app-side CONNECTING hold (was 8000ms —
-# flaked on a slow rerun runner, run 26910040116 attempt 2, where
-# tap+settle consumed the whole hold). `assertVisible` does NOT accept a
-# `timeout` property — Maestro 2.6.0 rejects the whole flow with
-# "Unknown Property: timeout" before any flow runs (run 26845303436).
-# `extendedWaitUntil` DOES support `timeout` (ms). 7000ms inside the
-# 12000ms hold; `optional: true` so a pathologically slow runner degrades
-# this to a warning instead of killing the whole 00-all chain — the
-# capture intent survives, the chain robustness wins.
+# `assertVisible` does NOT accept a `timeout` property — Maestro 2.6.0
+# rejects the whole flow with "Unknown Property: timeout" before any flow
+# runs (run 26845303436). `extendedWaitUntil` DOES support `timeout` (ms).
+# `optional: true`: the server's answer may be faster than Maestro's settle,
+# and then the picture shows the "Could not connect" alert instead.
 - extendedWaitUntil:
     visible:
       id: "connection-status"

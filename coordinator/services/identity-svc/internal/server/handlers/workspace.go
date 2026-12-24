@@ -34,6 +34,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1/identityv1connect"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // WorkspaceHandler implements identityv1connect.WorkspaceServiceHandler
@@ -386,9 +387,9 @@ func (h *WorkspaceHandler) AddMember(
 	if err := requireRank(role, roleRank(store.RoleAdmin)); err != nil {
 		return nil, err
 	}
-	email := strings.TrimSpace(strings.ToLower(req.Msg.GetUserEmail()))
-	if email == "" || !strings.Contains(email, "@") {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("valid user_email required"))
+	email, err := mail.Address(strings.ToLower(req.Msg.GetUserEmail()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("user_email: %w", err))
 	}
 	memberRole := protoToRole(req.Msg.GetRole())
 	if memberRole == "" {
@@ -839,9 +840,9 @@ func (h *WorkspaceHandler) jsonAddMember(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		return
 	}
-	email := strings.TrimSpace(strings.ToLower(req.UserEmail))
-	if email == "" || !strings.Contains(email, "@") {
-		writeError(w, http.StatusBadRequest, "invalid_argument", "valid user_email required")
+	email, err := mail.Address(strings.ToLower(req.UserEmail))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "user_email: "+err.Error())
 		return
 	}
 	role := store.Role(strings.ToUpper(req.Role))

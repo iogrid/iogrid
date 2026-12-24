@@ -84,14 +84,14 @@ docs-site/
 ## Develop
 
 ```bash
-# From repo root
-pnpm --filter @iogrid/docs-site install
+cd docs-site
+pnpm install
 
 # Fetch the latest OpenAPI spec (no-op when ../proto/gen/openapi/iogrid.yaml absent)
-pnpm --filter @iogrid/docs-site openapi:fetch
+pnpm openapi:fetch
 
 # Run dev server at http://localhost:4321
-pnpm --filter @iogrid/docs-site dev
+pnpm dev
 ```
 
 The OpenAPI integration short-circuits to a placeholder sidebar group when
@@ -101,10 +101,11 @@ SDK pipeline has run.
 ## Build
 
 ```bash
-pnpm --filter @iogrid/docs-site openapi:fetch
-node docs-site/scripts/gen-og.mjs
-pnpm --filter @iogrid/docs-site build
-pnpm --filter @iogrid/docs-site link-check
+cd docs-site
+pnpm openapi:fetch
+node scripts/gen-og.mjs
+pnpm build
+pnpm link-check
 ```
 
 Output lands in `docs-site/dist/`. Serve it however you like — see the
@@ -128,8 +129,8 @@ This site lives in the main iogrid monorepo, so the contribution flow is the
 same as anywhere else:
 
 1. Edit MDX files under `docs-site/src/content/docs/`.
-2. Run `pnpm --filter @iogrid/docs-site dev` and visit the changed page.
-3. Run `pnpm --filter @iogrid/docs-site typecheck` and `link-check`.
+2. Run `pnpm dev` in `docs-site/` and visit the changed page.
+3. Run `pnpm typecheck` and `pnpm link-check`.
 4. Submit a PR. The `docs-ci` workflow will rebuild, run link-check, and
    run Lighthouse against the major pages.
 
