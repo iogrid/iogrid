@@ -62,6 +62,7 @@ func TestBuilds(t *testing.T) {
 		{"MacThatCannotGivesItBack", givenBack},
 		{"FailedCommand", failedCommand},
 		{"GitHubAction", action},
+		{"StoppedInTheMiddleOfAFile", stoppedInTheMiddle},
 		{"LargeFiles", largeFiles},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.test(t, w) })
@@ -522,6 +523,85 @@ func action(t *testing.T, w *world) {
 			t.Errorf("action.yml does not set IOGRID_BUILD_%s", name)
 		}
 	}
+}
+
+// build-gateway is stopped, and then killed, while a result is on its way. The customer has
+// room for one such result and not for two, and the Mac's next try is taken all the same.
+func stoppedInTheMiddle(t *testing.T, w *world) {
+	kept := func(where string, args ...any) (mb int64) {
+		t.Helper()
+		if err := w.gateway.db.QueryRow(context.Background(),
+			`SELECT coalesce(sum(bytes), 0)::bigint >> 20 FROM build_gateway_files WHERE `+where, args...).Scan(&mb); err != nil {
+			t.Fatal(err)
+		}
+		return mb
+	}
+	const result = 400
+	before := w.gateway.env
+	w.gateway.kill()
+	w.gateway.env = append(slices.Clone(before), fmt.Sprintf("BUILD_GATEWAY_MAX_RESULT_MB=%d", result),
+		fmt.Sprintf("BUILD_GATEWAY_MAX_CUSTOMER_MB=%d", kept("true")+result+2))
+	w.gateway.start(t, w.bin)
+	t.Cleanup(func() {
+		w.gateway.kill()
+		w.gateway.env = before
+		w.gateway.start(t, w.bin)
+	})
+
+	m := w.mac(t, 1)
+	m.trust(t)
+	m.start(t)
+	dir, code := t.TempDir(), "private code "+random()
+	write(t, dir, "a", code)
+	r := w.tool(t, dir, nil, "--command", waits+"mkdir build; head -c 3000000 /dev/urandom > App; python3 -m zipfile -c build/App.ipa App")
+	r.says(t, " MB are left for the files of your builds")
+	id := r.id(t)
+	vm, attempt := m.vm(t, "a", code)
+	eventually(t, "the log", func() bool { return strings.Contains(r.log.String(), "begun\n") })
+	ours := func() int64 { return kept("build_id = $1 AND place = 'results/App.ipa'", id) }
+	for _, c := range []struct {
+		signal syscall.Signal
+		left   int64
+	}{{syscall.SIGTERM, 0}, {syscall.SIGKILL, result}} {
+		// The Mac's program would be too quick, so the test sends a file that never ends.
+		rest, sender := io.Pipe()
+		req, err := http.NewRequest("PUT", w.api+"/v1/providers/"+m.id+"/assigned-workloads/"+attempt+"/artifacts/App.ipa",
+			io.MultiReader(strings.NewReader(strings.Repeat("x", 20<<20)), rest))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.ContentLength = result << 20
+		req.Header.Set("Authorization", "Bearer "+m.cred)
+		req.Header.Set("X-Iogrid-Sha256", strings.Repeat("0", 64))
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			if resp, err := w.client.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+		eventually(t, "the file to be on its way", func() bool { return ours() == result })
+		if err := w.gateway.cmd.Process.Signal(c.signal); err != nil {
+			t.Fatal(err)
+		}
+		late := time.AfterFunc(30*time.Second, func() { _ = w.gateway.cmd.Process.Kill() }) // as Kubernetes does
+		_ = w.gateway.cmd.Wait()
+		if !late.Stop() {
+			t.Errorf("%s: build-gateway did not end within 30 s", c.signal)
+		}
+		if mb := ours(); mb != c.left {
+			t.Errorf("%s: %d MB of the broken transfer are still counted, want %d", c.signal, mb, c.left)
+		}
+		w.gateway.start(t, w.bin)
+		_ = sender.Close()
+		<-ended
+	}
+	write(t, vm, "go", "")
+	r.exits(t, 0)
+	if v := w.build(t, id); v.Status != "succeeded" || len(v.Artifacts) != 1 {
+		t.Errorf("build = %+v", v)
+	}
+	w.paid(t, id, m)
 }
 
 // Files of the size that real projects have go through the services and iogridd
