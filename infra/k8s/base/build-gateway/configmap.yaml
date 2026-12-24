@@ -9,10 +9,11 @@
 #
 # The object store (docs/RUNBOOKS.md, section 7) is not set here yet. Until
 # BUILD_GATEWAY_S3_ENDPOINT, _REGION and _BUCKET are, builds with an uploaded source or
-# with results to return are refused; the others run as before. All of its settings can
-# also come from one mounted folder, OBJECT_STORAGE_BINDING_DIR, and each secret from a
-# file, <name>_FILE. BUILD_GATEWAY_RETENTION_DAYS and the limits BUILD_GATEWAY_MAX_* are
-# not set either: the service has defaults for a bucket of 6 GiB (docs/RUNBOOKS.md, 7.5).
+# with results to return are refused; the others wait until a Mac runs the program 0.1.4
+# or a newer one. All of its settings can also come from one mounted folder,
+# OBJECT_STORAGE_BINDING_DIR, and each secret from a file, <name>_FILE.
+# BUILD_GATEWAY_RETENTION_DAYS and the limits BUILD_GATEWAY_MAX_* are not set either: the
+# service has defaults for a bucket of 6 GiB (docs/RUNBOOKS.md, 7.5).
 #
 # Each URL turns on a real production path (see cmd/build-gateway/main.go):
 #   WORKLOADS_SVC_URL  -> ConnectClient dispatches builds to workloads-svc (the
