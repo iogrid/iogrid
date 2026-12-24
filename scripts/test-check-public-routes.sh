@@ -177,14 +177,14 @@ expect fail "another one that undoes it" "Middleware late touches the headers" \
 mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
 expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"
 expect fail "an HTTPRoute without it" "without the headers of from-outside" "$(http_route '')"
-expect fail "an HTTPRoute that lets a token of a service in" "without the headers of from-outside" \
-  "$(http_route "${mark/X-Iogrid-Workload, /}")"
 expect fail "an HTTPRoute whose backend undoes it" "without the headers of from-outside" \
   "$(http_route "$mark" '{requestHeaderModifier: {remove: [X-Iogrid-From-Outside]}}')"
 expect fail "an HTTPRoute that sets the mark and removes it" "without the headers of from-outside" \
   "$(http_route "${mark/Cf-Connecting-Ip/Cf-Connecting-Ip, X-Iogrid-From-Outside}")"
 expect fail "an HTTPRoute that adds a header beside the mark" "without the headers of from-outside" \
   "$(http_route "${mark/remove:/add: [{name: X-Iogrid-User-Id, value: x\}], remove:}")"
+expect fail "an HTTPRoute that lets a token of a service in" "without the headers of from-outside" \
+  "$(http_route "${mark/X-Iogrid-Workload, /}")"
 expect fail "an HTTPRoute of a site that mirrors to a service" "without the headers of from-outside" \
   '{kind: HTTPRoute, metadata: {name: extra}, spec: {rules: [{filters: [{requestMirror: {backendRef: {name: billing-svc}}}], backendRefs: [{name: web}]}]}}'
 expect fail "an HTTPRoute to a TraefikService with the name of a site" "without the headers of from-outside" \
