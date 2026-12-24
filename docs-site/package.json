@@ -15,18 +15,25 @@
     "openapi:fetch": "node scripts/fetch-openapi.mjs"
   },
   "dependencies": {
-    "@astrojs/starlight": "0.39.2",
-    "starlight-openapi": "0.25.2",
-    "astro": "6.3.5",
-    "sharp": "0.33.5"
+    "@astrojs/starlight": "0.43.2",
+    "starlight-openapi": "0.27.2",
+    "astro": "7.4.14",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
-    "@astrojs/check": "0.9.4",
+    "@astrojs/check": "0.9.12",
     "@types/node": "22.12.0",
     "typescript": "5.7.2"
   },
   "engines": {
-    "node": ">=20.0.0",
+    "node": ">=22.23.4",
     "pnpm": ">=9.0.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "svgo>css-select": "^7.0.0",
+      "svgo>css-what": "^8.1.0",
+      "httpsnippet>form-data": "^4.0.6"
+    }
   }
 }
