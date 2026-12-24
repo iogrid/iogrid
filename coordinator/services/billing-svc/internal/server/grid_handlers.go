@@ -28,7 +28,7 @@ func mountGrid(r chi.Router, deps *GridDeps, callers *workload.Receiver) {
 		return
 	}
 	r.Post("/v1/grid/session-end", deps.handleSessionEnd)
-	r.Post("/v1/grid/build-end", deps.handleBuildEnd)
+	r.With(callers.From(workload.BuildGateway)).Post("/v1/grid/build-end", deps.handleBuildEnd)
 	r.With(callers.From(workload.GatewayBFF)).Get("/v1/grid/balance", handleBalance)
 }
 

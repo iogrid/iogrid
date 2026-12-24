@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/config"
@@ -66,21 +68,31 @@ func TestWhoCallsIsCounted(t *testing.T) {
 
 // The clients of the handlers show who they are as well.
 func TestHandlersUseTheTransport(t *testing.T) {
-	used := false
+	var used []string
+	t.Setenv("VPN_SVC_URL", "http://vpn")
 	r := chi.NewRouter()
 	Mount(Deps{
-		Config: &config.Config{}, Clients: &clients.Set{}, Verifier: adminJWT(), BillingSvcBaseURL: "http://billing",
-		Transport: roundTripper(func(*http.Request) (*http.Response, error) { used = true; return nil, http.ErrHandlerTimeout }),
+		Config: &config.Config{}, Clients: &clients.Set{Auth: oneWallet{}}, Verifier: adminJWT(), BillingSvcBaseURL: "http://billing",
+		Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+			used = append(used, r.URL.Host+r.URL.Path)
+			return nil, http.ErrHandlerTimeout
+		}),
 	})(r)
-	t.Setenv("VPN_SVC_URL", "http://vpn")
-	r = chi.NewRouter()
-	Mount(Deps{
-		Config: &config.Config{}, Clients: &clients.Set{}, Verifier: adminJWT(),
-		Transport: roundTripper(func(*http.Request) (*http.Response, error) { used = true; return nil, http.ErrHandlerTimeout }),
-	})(r)
-	if code := send(r, "GET", "/api/v1/customer/vpn/sessions", "login", ""); code != http.StatusBadGateway || !used {
-		t.Errorf("%d, and the transport was used: %v", code, used)
+	for _, path := range []string{"vpn/sessions", "billing/balance"} {
+		if code := send(r, "GET", "/api/v1/customer/"+path, "login", ""); code != http.StatusBadGateway {
+			t.Errorf("%s: %d", path, code)
+		}
 	}
+	if len(used) != 2 || !strings.HasPrefix(used[0], "vpn/") || used[1] != "billing/v1/grid/balance" {
+		t.Errorf("the transport was used for %q", used)
+	}
+}
+
+// oneWallet is the identity-svc of a user with a wallet.
+type oneWallet struct{ clients.AuthClient }
+
+func (oneWallet) ListBoundWallets(context.Context, *identityv1.ListBoundWalletsRequest) (*identityv1.ListBoundWalletsResponse, error) {
+	return &identityv1.ListBoundWalletsResponse{Bindings: []*identityv1.WalletBinding{{Address: "wallet"}}}, nil
 }
 
 type roundTripper func(*http.Request) (*http.Response, error)

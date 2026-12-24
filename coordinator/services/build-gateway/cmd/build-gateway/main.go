@@ -141,16 +141,7 @@ func main() {
 
 	webhookDisp := webhook.NewAsyncDispatcher(ctx, logger, 4, 256)
 
-	// $GRID build settlement (#700/#712): POST /v1/grid/build-end to
-	// billing-svc on terminal status. Empty BILLING_SVC_URL → Noop (dev).
-	var gridSettler gridsettle.Settler = gridsettle.Noop{}
-	if billingURL := os.Getenv("BILLING_SVC_URL"); billingURL != "" {
-		gridSettler = &gridsettle.HTTPSettler{BaseURL: billingURL, Client: &http.Client{
-			Timeout:   5 * time.Second,
-			Transport: workload.Transport(nil, map[string]string{workload.BillingSvc: billingURL}),
-		}}
-		logger.Info("grid build settlement enabled", slog.String("billing_svc", billingURL))
-	}
+	gridSettler := buildSettler(logger)
 	// Wallet resolution (#718): identity-svc internal endpoint. Empty
 	// IDENTITY_SVC_URL → Noop (builds settle to no wallet = no-op).
 	var walletResolver gridsettle.WalletResolver = gridsettle.NoopWalletResolver{}
@@ -305,6 +296,20 @@ func buildStore(ctx context.Context, logger *slog.Logger) builds.Store {
 	}
 	logger.Info("postgres build store ready")
 	return pg
+}
+
+// buildSettler selects who records the $GRID of a finished build (#700/#712).
+// BILLING_SVC_URL set → POST /v1/grid/build-end there; empty → nobody (dev).
+func buildSettler(logger *slog.Logger) gridsettle.Settler {
+	url := os.Getenv("BILLING_SVC_URL")
+	if url == "" {
+		return gridsettle.Noop{}
+	}
+	logger.Info("grid build settlement enabled", slog.String("billing_svc", url))
+	return &gridsettle.HTTPSettler{BaseURL: url, Client: &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: workload.Transport(nil, map[string]string{workload.BillingSvc: url}),
+	}}
 }
 
 // buildDispatcher selects the workloads-svc dispatch backend.
