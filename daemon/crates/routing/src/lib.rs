@@ -49,6 +49,8 @@ pub use boringtun_impl::{BoringTun, BoringTunConfig};
 // in `libc` + uses /dev/net/tun + shells out to `ip` / `iptables`.
 // The default `routing-real` path still uses `LoggingSink` so existing
 // integration tests + non-Linux dev environments aren't perturbed.
+#[cfg(all(feature = "routing-tun-forward", target_os = "linux"))]
+mod customers;
 #[cfg(feature = "routing-tun-forward")]
 pub mod tun_forward;
 #[cfg(feature = "routing-tun-forward")]
@@ -75,6 +77,7 @@ pub use health::{
     HEALTH_INTERVAL, SHUTDOWN_BUDGET,
 };
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -117,7 +120,9 @@ pub struct WireGuardPeer {
     pub public_key: String,
     /// `host:port` of the peer endpoint, if known (else `None` for roaming).
     pub endpoint: Option<SocketAddr>,
-    /// CIDR ranges we accept from / route to this peer.
+    /// The address vpn-svc gave this customer in the tunnel, as a /32. Empty
+    /// when it gave none. The customer keeps one address, also when this
+    /// changes, see `customers.rs`.
     pub allowed_ips: Vec<String>,
     /// Keepalive interval in seconds (0 disables).
     pub persistent_keepalive: u16,
@@ -134,6 +139,9 @@ pub trait Tunnel: Send + Sync {
 
     /// Add or update a peer.
     async fn upsert_peer(&self, peer: WireGuardPeer) -> Result<(), RoutingError>;
+
+    /// Remove every peer whose public key is not in `keep`.
+    fn retain_peers(&self, keep: &HashSet<String>);
 
     /// The WG public key the daemon advertises to customers — sent
     /// back to the Coordinator on the `/bind-provider` POST per
@@ -165,6 +173,7 @@ impl Tunnel for NoopTunnel {
     async fn upsert_peer(&self, _peer: WireGuardPeer) -> Result<(), RoutingError> {
         Ok(())
     }
+    fn retain_peers(&self, _keep: &HashSet<String>) {}
     fn provider_public_key(&self) -> String {
         // Sentinel — the binder still POSTs this so wire-shape tests
         // can assert the request body field is present and a string.

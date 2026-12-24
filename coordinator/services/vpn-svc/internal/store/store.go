@@ -289,9 +289,13 @@ type Store interface {
 	// is free for others at once; coming back, it gets a new one. That is
 	// fine once the app has the answer: the server key differs, so it
 	// replaces the tunnel. If the answer is lost, the old tunnel runs on
-	// with the freed address until the device stops it or the old daemon
-	// restarts, since a running daemon drops no peer. All that protects it
-	// then is that the address is reused as late as possible.
+	// with the freed address until the old daemon learns that the session
+	// has ended, and then carries nothing any more.
+	//
+	// The daemon does not rely on any of this to keep customers apart: it
+	// gives an address to one key only and puts it into the key's packets
+	// itself. A daemon older than that is protected only by the address
+	// being reused as late as possible.
 	//
 	// Any other address is in the 10.66.X.Y/16 space where X derives from
 	// the provider UUID's first byte and Y runs from innerIPFirstY to
