@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -272,5 +273,33 @@ func TestChoose(t *testing.T) {
 	}
 	if _, err := choose(`{"devices":{}}`); err == nil {
 		t.Fatal("no phone, no error")
+	}
+}
+
+// What Xcode 26.5 said when the sign did not link, and what else a linker says.
+func TestFirstError(t *testing.T) {
+	for said, want := range map[string]string{
+		"Undefined symbols for architecture arm64:\n  \"_CGRectInset\", referenced from:\n      -[Sign scene:willConnectToSession:options:] in sign-403bc3.o\n" +
+			"ld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\n": "the linker does not find _CGRectInset (missing: 1)",
+		"ld: warning: an old file\nld: framework 'UIKitt' not found\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\n": "ld: framework 'UIKitt' not found",
+		"a.swift:1:2: warning: no\na.swift:3:4: error: first\n  | `- error: first\nb.m:5:6: fatal error: second\n":                                      "a.swift:3:4: error: first (errors: 2)",
+		"xcrun: error: SDK \"x\" cannot be located": "xcrun: error: SDK \"x\" cannot be located (errors: 1)",
+		"something else\n":                          "something else",
+	} {
+		if got := firstError(said); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+// The linker of a Mac is not here. But the sign calls functions of CoreGraphics, and its flags have to name that.
+func TestFrameworksOfTheSign(t *testing.T) {
+	raw, err := os.ReadFile("sign/sign.m")
+	must(t, err)
+	i := slices.IndexFunc(sources, func(s source) bool { return s.file == "sign.m" })
+	for prefix, framework := range map[string]string{"UI": "UIKit", "NS": "Foundation", "CG": "CoreGraphics"} {
+		if regexp.MustCompile(`\b`+prefix+`[A-Z]\w*\(`).Match(raw) && !slices.Contains(sources[i].how, framework) {
+			t.Errorf("sign.m calls %s", framework)
+		}
 	}
 }

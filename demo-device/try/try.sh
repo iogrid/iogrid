@@ -2,34 +2,37 @@
 # On a Mac: the whole device, as in the order of a demo, against a stand-in for the relay and the
 # visitor. bash try.sh; the results are in build/. No key, no network. Made by: bash kit.sh --try <folder>
 # In an order: bash try.sh || true. A command that ends red brings no results back.
+# bash try.sh prepare: only what has to be right before a phone starts: compile, link, cover. Then: bash try.sh go
 cd "$(dirname "$0")" || exit 1
-rm -rf build work
-mkdir -p build/again work/probe/Probe.app
-{ sw_vers; xcodebuild -version; sysctl hw.ncpu hw.memsize; uptime; } > build/machine.txt 2>&1
-wrong=0
+export TRY_ON_MAC=1
 
-# First everything that the compiler has against our Swift, of all files at once. The caches are its
-# own, so that the device compiles as on a new machine.
-types() { # <sdk> <options and file...>
-  local from=$SECONDS sdk="$1" code
-  shift
-  echo "== $*"
-  xcrun --sdk "$sdk" swiftc -typecheck -module-cache-path work/modules "$@" 2>&1
-  code=$?
-  echo "== exit $code, $((SECONDS - from)) s"
+prepare() {
+  rm -rf build work
+  mkdir -p build/again work/probe/Probe.app
+  { sw_vers; xcodebuild -version; sysctl hw.ncpu hw.memsize; uptime; } > build/machine.txt 2>&1
+  # The product's own call makes our programs, with its flags: compiled and linked.
+  ./phone.test -test.v -test.run '^TestCompileOnMac$' 2>&1 | tee build/ours.txt
+  [ "${PIPESTATUS[0]}" = 0 ] || return 1
+  # The probe is built without a signature, as many apps come: the device has to repair its keychain.
+  xcrun --sdk iphonesimulator swiftc -O -parse-as-library -target arm64-apple-ios17.0-simulator \
+    -module-cache-path work/modules probe/Probe.swift -o work/probe/Probe.app/Probe 2> build/probe.txt || { grep -E 'error:|", referenced from:|^ld: ' build/probe.txt; return 1; }
+  cp probe/Info.plist work/probe/Probe.app/
+  ditto -c -k --keepParent work/probe/Probe.app work/app.zip || return 1
+  ./phone.test -test.v -test.run '^TestCoverOnMac$' 2>&1 | tee build/covers.txt
+  local code="${PIPESTATUS[0]}"
+  echo "covers after they were taken away: $(uncover)" | tee -a build/covers.txt # the demo has to do it by itself
   return "$code"
 }
-types macosx demo/screen.swift > build/types.txt || wrong=1
-types iphonesimulator -target arm64-apple-ios17.0-simulator demo/letters.swift >> build/types.txt || wrong=1
-types iphonesimulator -parse-as-library -target arm64-apple-ios17.0-simulator probe/Probe.swift >> build/types.txt || wrong=1
-{ echo "== sign.m"; xcrun --sdk iphonesimulator clang -fsyntax-only -Wall -fobjc-arc -target arm64-apple-ios17.0-simulator demo/sign.m; echo "== exit $?"; } >> build/types.txt 2>&1
-grep -E '^(==|[^ ]+: error:)' build/types.txt
 
-# The probe is built without a signature, as many apps come: the device has to repair its keychain.
-xcrun --sdk iphonesimulator swiftc -O -parse-as-library -target arm64-apple-ios17.0-simulator \
-  -module-cache-path work/modules probe/Probe.swift -o work/probe/Probe.app/Probe 2> build/probe.txt || { cat build/probe.txt; exit 1; }
-cp probe/Info.plist work/probe/Probe.app/
-ditto -c -k --keepParent work/probe/Probe.app work/app.zip || exit 1
+# uncover takes the covers away. No phone may run.
+uncover() {
+  mount | sed -n 's/^.* on \(.*RuntimeRoot.*\) (tmpfs.*$/\1/p' | while IFS= read -r folder; do sudo -n umount -f "$folder" < /dev/null; done
+  mount | grep -c 'RuntimeRoot.*(tmpfs'
+}
+
+[ "${1:-}" = go ] || prepare || exit 1
+[ "${1:-}" != prepare ] || exit 0
+wrong=0
 
 # What the machine does meanwhile: a line every few seconds with the programs that take most of it.
 busy() {
@@ -48,8 +51,7 @@ trap 'kill "$looking"' EXIT
 # demo before are taken away, and it starts without a demo.
 as_in_the_image() {
   xcrun simctl shutdown all
-  mount | sed -n 's/^.* on \(.*RuntimeRoot.*\) (tmpfs.*$/\1/p' | while IFS= read -r folder; do sudo -n umount -f "$folder" < /dev/null; done
-  mount | grep -c 'RuntimeRoot.*(tmpfs'
+  uncover
   local udid
   udid="$(sed -n 's/^phone //p' build/closed.txt)"
   xcrun simctl boot "$udid" && xcrun simctl bootstatus "$udid" -b | tail -n 1

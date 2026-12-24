@@ -512,10 +512,11 @@ func TestAWordIsNoOrder(t *testing.T) {
 	w := newWorld(t)
 	w.connected()
 	w.until("a picture", isKeyFrame)
+	before := len(w.calls()) // the proof opens Safari's sign once
 	w.send(`{"t":"touch","phase":"down\nhome","x":0.5,"y":0.5,"id":0}`, `{"t":"rotate","to":"landscape\nhome"}`,
 		`{"t":"codec","want":"jpeg\nhome"}`, `{"t":"button","name":"power"}`, `{"t":"key","key":"tab\nhome"}`, `{"t":"text","text":"x\u0000home"}`, `{"t":"key","key":"tab"}`)
 	w.has("key 43")
-	if slices.ContainsFunc(w.calls(), func(call string) bool {
+	if slices.ContainsFunc(w.calls()[before:], func(call string) bool {
 		return strings.HasPrefix(call, "screen: home") || strings.Contains(call, safari)
 	}) {
 		t.Error("a word of the visitor became an order")

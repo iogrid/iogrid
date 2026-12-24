@@ -137,21 +137,18 @@ func (d *demo) show(ctx context.Context) (err error) {
 		defer close(compiled)
 		from := time.Now()
 		var three sync.WaitGroup
-		three.Go(func() {
-			if err := compile(ctx, forMac, filepath.Join(d.sources, "screen.swift"), screenProgram, filepath.Join(d.reports, "compile.txt")); err != nil {
-				stop(err)
-			}
-		})
-		three.Go(func() {
-			if err := compile(ctx, asApp, filepath.Join(d.sources, "sign.m"), signProgram, filepath.Join(d.reports, "compile-sign.txt")); err != nil {
-				stop(err)
-			}
-		})
-		three.Go(func() {
-			if err := compile(ctx, forPhone, filepath.Join(d.sources, "letters.swift"), lettersProgram, filepath.Join(d.reports, "compile-letters.txt")); err != nil && ctx.Err() == nil {
-				d.log("what is typed will go in from outside: %v", err)
-			}
-		})
+		for _, s := range sources {
+			three.Go(func() {
+				err := s.compile(ctx, d.sources, d.work, d.reports)
+				switch {
+				case err == nil || ctx.Err() != nil:
+				case s.file == lettersSource:
+					d.log("what is typed will go in from outside: %v", err)
+				default:
+					stop(err)
+				}
+			})
+		}
 		three.Wait()
 		if ctx.Err() == nil {
 			d.log("our programs are compiled: %.0f s", time.Since(from).Seconds())
@@ -163,9 +160,12 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return err
 	}
 	from := time.Now()
-	if err := makeCache(ctx); err != nil {
+	if err := makeCache(ctx); err != nil && ctx.Err() == nil {
 		// It costs time, not the demo.
 		d.log("no shared cache of the libraries: %v", err)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	d.log("shared cache of the libraries: %.0f s", time.Since(from).Seconds())
 	if err := p.find(ctx); err != nil {
@@ -248,6 +248,15 @@ func (d *demo) show(ctx context.Context) (err error) {
 	}
 	close(up)
 	d.log("%s has started: %.1f s", p.name, time.Since(from).Seconds())
+	proved := make(chan error, 1)
+	beside.Go(func() {
+		from := time.Now()
+		err := p.proof(ctx, d.sign, filepath.Join(d.reports, "listapps.txt"))
+		if err == nil {
+			d.log("the phone shows the sign for Safari: %.1f s", time.Since(from).Seconds())
+		}
+		proved <- err
+	})
 
 	d.say(installing)
 	if err := <-installed; err != nil {
@@ -260,6 +269,9 @@ func (d *demo) show(ctx context.Context) (err error) {
 		}
 	}
 	d.log("the app is installed: %.1f s", time.Since(from).Seconds())
+	if err := <-proved; err != nil {
+		return err
+	}
 	d.say(launching)
 	from = time.Now()
 	pid, err := p.launch(ctx)
@@ -276,6 +288,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 	d.mu.Lock()
 	d.pid = pid
 	d.mu.Unlock()
+	_ = os.Remove(d.sign) // that was the proof
 	d.give(s)
 	d.say(running)
 	d.log("the visitor has the phone")
@@ -284,7 +297,11 @@ func (d *demo) show(ctx context.Context) (err error) {
 	defer all.Wait()
 	visit, cancel := context.WithCancel(ctx)
 	defer cancel()
-	all.Go(func() { d.watch(visit) })
+	all.Go(func() {
+		if err := d.watch(visit); err != nil {
+			stop(err)
+		}
+	})
 	all.Go(func() { d.act(visit) })
 	for tries := 0; ; tries++ {
 		select {
@@ -380,15 +397,19 @@ const toRead = 3 * time.Second
 const back = "back"
 
 // watch looks whether the app still runs, whether the visitor sees the sign, and whether the connection can carry more again.
-func (d *demo) watch(ctx context.Context) {
+// When the phone is not closed any more the demo is over.
+func (d *demo) watch(ctx context.Context) error {
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	var seen time.Time // the sign, for the first time
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-tick.C:
+		}
+		if err := d.phone.stillClosed(); err != nil {
+			return err
 		}
 		if kbps, changed := d.pace.again(time.Now()); changed {
 			d.tell("kbps %d", kbps)

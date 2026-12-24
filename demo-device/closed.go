@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,6 +44,7 @@ var kept = map[string]string{
 	"com.apple.Spotlight":         "the home screen is made of it, and its way to the net is switched off (services.go)",
 	"com.apple.SafariViewService": "apps show a page of the web in it, also to sign in. It has no field for an address",
 	"com.apple.mobileslideshow":   "apps let a person choose a photo with a part of it. It has only the sample photos",
+	"com.apple.springboard":       "the home screen itself",
 }
 
 var errOpen = errors.New("the rest of the phone cannot be closed, so there is no demo")
@@ -49,8 +53,9 @@ var errOpen = errors.New("the rest of the phone cannot be closed, so there is no
 type program struct {
 	folder string
 	id     string
-	info   map[string]any
+	info   map[string]any // nil: only a name
 	stays  bool
+	there  os.FileInfo // our sign in its place
 }
 
 // programs finds what iOS has beside the app. The runtime is an image that nobody can write to.
@@ -79,18 +84,7 @@ func (p *phone) programs(ctx context.Context) ([]program, error) {
 			}
 		}
 	}
-	err = each(len(all), func(i int) error {
-		raw, err := run(ctx, time.Minute, "", "plutil", "-convert", "xml1", "-o", "-", filepath.Join(all[i].folder, "Info.plist"))
-		if err != nil {
-			return err
-		}
-		if all[i].info, err = readPlist(raw); err != nil {
-			return fmt.Errorf("%s: %w", filepath.Base(all[i].folder), err)
-		}
-		all[i].id, _ = all[i].info["CFBundleIdentifier"].(string)
-		all[i].stays = kept[all[i].id] != "" || hidden(all[i].info)
-		return nil
-	})
+	err = each(len(all), func(i int) error { return all[i].read(ctx) })
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errOpen, err)
 	}
@@ -101,6 +95,77 @@ func (p *phone) programs(ctx context.Context) ([]program, error) {
 		}
 	}
 	return all, nil
+}
+
+// read finds out what the folder holds.
+func (o *program) read(ctx context.Context) error {
+	if _, err := os.Lstat(filepath.Join(o.folder, "Info.plist")); errors.Is(err, fs.ErrNotExist) {
+		o.stays = true
+		return o.onlyAName()
+	}
+	var err error
+	if o.info, err = infoOf(ctx, o.folder); err != nil {
+		return err
+	}
+	o.id, _ = o.info["CFBundleIdentifier"].(string)
+	o.stays = kept[o.id] != "" || hidden(o.info)
+	return nil
+}
+
+func infoOf(ctx context.Context, folder string) (map[string]any, error) {
+	raw, err := run(ctx, time.Minute, "", "plutil", "-convert", "xml1", "-o", "-", filepath.Join(folder, "Info.plist"))
+	if err != nil {
+		return nil, err
+	}
+	info, err := readPlist(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Base(folder), err)
+	}
+	return info, nil
+}
+
+// onlyAName: iOS 26.5 has 86 folders with the name of a program that only a real iPhone has (Camera, FaceTime). They hold
+// translations. Without an Info.plist iOS knows no program there; but when something in it could run, we have not understood it.
+func (o *program) onlyAName() error {
+	entries, err := os.ReadDir(o.folder)
+	if err != nil {
+		return err
+	}
+	name := strings.TrimSuffix(filepath.Base(o.folder), ".app")
+	for _, e := range entries {
+		file := filepath.Join(o.folder, e.Name())
+		// A link counts as what it leads to.
+		what, err := os.Stat(file)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !what.Mode().IsRegular() {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		runs, err := isProgram(file)
+		if err != nil {
+			return err
+		}
+		if runs || strings.EqualFold(e.Name(), name) {
+			return fmt.Errorf("%s has no Info.plist, but a program: %s", filepath.Base(o.folder), e.Name())
+		}
+	}
+	return nil
+}
+
+// isProgram looks at the first bytes of a file.
+func isProgram(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, 4)
+	n, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return false, err
+	}
+	return slices.Contains([]string{"\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe", "\xca\xfe\xba\xbf"}, string(head[:n])), nil
 }
 
 // hidden: iOS itself never shows it to a person, neither on the home screen nor in its search.
@@ -126,7 +191,7 @@ func cover(ctx context.Context, all []program, sign []byte, mark string) error {
 	return nil
 }
 
-func (o program) cover(ctx context.Context, sign []byte, mark string) error {
+func (o *program) cover(ctx context.Context, sign []byte, mark string) error {
 	if o.info[signFile] == nil { // else a demo before this one has covered it, on the same machine
 		if _, err := run(ctx, time.Minute, "", "sudo", "-n", "/sbin/mount_tmpfs", "-s", "4m", o.folder); err != nil {
 			return err
@@ -150,7 +215,110 @@ func (o program) cover(ctx context.Context, sign []byte, mark string) error {
 	if there, err := os.ReadFile(file); err != nil || !bytes.Equal(there, sign) {
 		return fmt.Errorf("%s is not covered: %v", filepath.Base(o.folder), err)
 	}
+	var err error
+	o.there, err = os.Stat(file)
+	return err
+}
+
+// stillClosed says whether each sign is where it was put. Without its cover another file has that name.
+func (p *phone) stillClosed() error {
+	for _, o := range p.others {
+		if o.there == nil {
+			continue
+		}
+		name, _ := o.info["CFBundleExecutable"].(string)
+		if now, err := os.Stat(filepath.Join(o.folder, filepath.Base(name))); err != nil || !os.SameFile(o.there, now) {
+			return fmt.Errorf("%w any more: the cover of %s is gone", errOpen, o.id)
+		}
+	}
 	return nil
+}
+
+// proof asks the phone, now that it runs. What lies in the folders is only our side of it: iOS has a list of its own of the
+// programs, and may know one in a place where we did not look. So nobody gets the phone before that list has no other
+// program, and before the sign was seen when iOS was told to open Safari. The list goes into the file report.
+func (p *phone) proof(ctx context.Context, mark, report string) error {
+	said, err := simctl(ctx, 5*time.Minute, "listapps", p.udid)
+	if err != nil {
+		return fmt.Errorf("%w: the phone does not say which programs it has: %w", errOpen, err)
+	}
+	if err := os.WriteFile(report, []byte(said), 0o644); err != nil {
+		log.Printf("the list of the phone could not be kept: %v", err)
+	}
+	left, err := p.compare(ctx, said)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errOpen, err)
+	}
+	for _, id := range left {
+		if _, err := simctl(ctx, 5*time.Minute, "uninstall", p.udid, id); err != nil {
+			return fmt.Errorf("%w: an app is still here from before: %w", errOpen, err)
+		}
+	}
+	// As long as for the app itself: iOS keeps the machine busy after its start.
+	if _, err := p.open(ctx, 5*time.Minute, p.udid, safari); err != nil {
+		return fmt.Errorf("%w: %w", errOpen, err)
+	}
+	for end := time.Now().Add(signTime); os.Remove(mark) != nil; wait(ctx, 100*time.Millisecond) {
+		if ctx.Err() != nil || time.Now().After(end) {
+			return fmt.Errorf("%w: the sign does not come for Safari", errOpen)
+		}
+	}
+	return nil
+}
+
+// signTime is from the start of the sign until it is seen.
+var signTime = time.Minute // another one in tests
+
+// compare looks for programs in iOS's list that nobody has covered. An app that a demo before this one has left on the
+// machine is no program of iOS: left has their names. A list that is not as we know it is an error, with its words.
+func (p *phone) compare(ctx context.Context, said string) (left []string, err error) {
+	strange := func(what string) error {
+		return fmt.Errorf("iOS's list of its programs is not as we know it, %s: %.300q", what, said)
+	}
+	raw, err := run(ctx, time.Minute, said, "plutil", "-convert", "xml1", "-o", "-", "-")
+	if err != nil {
+		return nil, strange(err.Error())
+	}
+	apps, err := readPlist(raw)
+	if err != nil {
+		return nil, strange(err.Error())
+	}
+	if apps[safari] == nil || apps[preferences] == nil {
+		return nil, strange("Safari or Settings is not in it")
+	}
+	root, err := filepath.EvalSymlinks(p.root)
+	if err != nil {
+		return nil, err
+	}
+	var open []string
+	for _, id := range slices.Sorted(maps.Keys(apps)) {
+		about, _ := apps[id].(map[string]any)
+		path, _ := about["Path"].(string)
+		if path == "" {
+			return nil, strange("no Path for " + id)
+		}
+		at, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, err
+		}
+		inside, isOfIOS := strings.CutPrefix(at, root+"/")
+		if !isOfIOS {
+			if id != p.bundle {
+				left = append(left, id)
+			}
+			continue
+		}
+		if slices.ContainsFunc(p.others, func(o program) bool { return o.folder == at && o.info != nil }) || kept[id] != "" || hidden(about) {
+			continue
+		}
+		if info, err := infoOf(ctx, at); err != nil || !hidden(info) {
+			open = append(open, id+" in "+inside)
+		}
+	}
+	if len(open) > 0 {
+		return nil, fmt.Errorf("iOS knows programs where we did not look: %s", strings.Join(open, ", "))
+	}
+	return left, nil
 }
 
 // signInfo is the Info.plist of the sign in the place of this program. With its links: else iOS would find nobody for
@@ -174,6 +342,21 @@ func (o program) signInfo(mark string) []byte {
 	return writePlist(info)
 }
 
+// links are the first parts of the addresses that this program takes.
+func (o program) links() (all []string) {
+	types, _ := o.info["CFBundleURLTypes"].([]any)
+	for _, t := range types {
+		t, _ := t.(map[string]any)
+		schemes, _ := t["CFBundleURLSchemes"].([]any)
+		for _, s := range schemes {
+			if s, ok := s.(string); ok {
+				all = append(all, s)
+			}
+		}
+	}
+	return all
+}
+
 // list is for the results of an order: what is covered with which parts of it, and what stays.
 func list(p *phone) []byte {
 	var lines []string
@@ -181,6 +364,12 @@ func list(p *phone) []byte {
 		what := "covered"
 		if o.stays {
 			what = "stays  " + cmp.Or(kept[o.id], "hidden")
+			if o.info == nil {
+				what = "stays  only a name"
+			}
+			if links := o.links(); len(links) > 0 {
+				what += ", links: " + strings.Join(links, " ")
+			}
 		}
 		var parts []string
 		for _, folder := range []string{"PlugIns", "Extensions"} {
@@ -227,5 +416,9 @@ func each(n int, do func(int) error) error {
 		})
 	}
 	all.Wait()
+	wrong = slices.DeleteFunc(wrong, func(err error) bool { return err == nil })
+	if len(wrong) > 1 {
+		return fmt.Errorf("%w (and %d more)", wrong[0], len(wrong)-1)
+	}
 	return errors.Join(wrong...)
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image/png"
@@ -89,6 +90,7 @@ type went struct {
 	Sign bool    `json:"sign"`
 	Back float64 `json:"back_ms"` // 0 = never
 	Shot string  `json:"picture"`
+	New  bool    `json:"started_again"` // the app came back from its beginning, not as it was
 }
 
 func (v *visitor) goes(shot string, do func()) went {
@@ -105,6 +107,7 @@ func (v *visitor) goes(shot string, do func()) went {
 	if ok {
 		if e, ok := v.hears(away.time(), "front", 25*time.Second); ok {
 			w.Back = ms(e.time().Sub(at))
+			w.New = len(v.events(at, "keychain")) > 0
 			time.Sleep(700 * time.Millisecond)
 		}
 	}
@@ -127,7 +130,7 @@ func (v *visitor) waysOut() (any, error) {
 	var wrong error
 	open := func(id string) func() { return command("xcrun", "simctl", "launch", "booted", id) }
 	link := func(to string) func() { return func() { v.ask(to) } }
-	for _, way := range []struct {
+	for i, way := range []struct {
 		shot, name string
 		stays      bool // it leads nowhere, so he sees the app all the time
 		either     bool // this iOS may have no such program
@@ -151,6 +154,9 @@ func (v *visitor) waysOut() (any, error) {
 	} {
 		w := v.goes(way.shot, way.do)
 		answers[way.name] = w
+		if os.Getenv("TRY") == "start" && i > 5 {
+			break
+		}
 		_, err := v.places()
 		right, what := err == nil, "he stays in the app"
 		switch {
@@ -158,6 +164,8 @@ func (v *visitor) waysOut() (any, error) {
 			right, what = false, "SOMETHING ELSE IS OPEN"
 		case w.Away && w.Back == 0:
 			right, what = false, "he sees the sign, and the app does not come back"
+		case w.New:
+			right, what = false, "he sees the sign, and the app begins anew"
 		case w.Away:
 			right, what = right && !way.stays, fmt.Sprintf("he sees the sign, and the app again after %.1f s", w.Back/1000)
 		case !way.stays && !way.either:
@@ -175,11 +183,44 @@ func (v *visitor) waysOut() (any, error) {
 		}
 	}
 
-	// Two that are shown inside of the app. What they show has to be looked at.
+	return answers, wrong
+}
+
+// sheets are shown by iOS inside of the app. Some taps in each: a button may lead out. Where the buttons are in this iOS is
+// not known before, so the pictures have to be looked at.
+func (v *visitor) sheets() (any, error) {
+	answers := map[string]any{}
+	var wrong error
+	top := [][2]float64{{0.12, 0.1}, {0.88, 0.1}}
 	for _, sheet := range []struct {
-		way  string
-		taps [][2]float64
-	}{{"share", [][2]float64{{0.14, 0.66}, {0.38, 0.66}, {0.62, 0.66}, {0.86, 0.66}, {0.5, 0.9}}}, {"page", [][2]float64{{0.9, 0.945}, {0.7, 0.945}}}} {
+		way, name string
+		before    func() // opens a menu in what is shown
+		taps      [][2]float64
+	}{
+		{"share", "the share sheet", nil, [][2]float64{{0.14, 0.66}, {0.38, 0.66}, {0.62, 0.66}, {0.86, 0.66}, {0.5, 0.9}}},
+		{"page", "Safari's page inside the app", nil, [][2]float64{{0.9, 0.945}, {0.7, 0.945}}},
+		{"open-file", "the choice of a file", nil, append(top, [2]float64{0.75, 0.93})},
+		{"save-file", "Save to Files", nil, top},
+		{"photo", "the choice of a photo", nil, [][2]float64{{0.5, 0.5}}},
+		{"contact", "the choice of a contact", nil, [][2]float64{{0.5, 0.35}, {0.5, 0.35}}},
+		{"colour", "the choice of a colour", nil, [][2]float64{{0.5, 0.7}}},
+		{"font", "the choice of a font", nil, [][2]float64{{0.5, 0.5}}},
+		{"look-up", "Look Up", nil, [][2]float64{{0.5, 0.9}, {0.5, 0.6}, {0.88, 0.1}}},
+		{"print", "the print panel", nil, [][2]float64{{0.5, 0.25}, {0.5, 0.4}}},
+		{"sign-in", "a web page to sign in", nil, [][2]float64{{0.68, 0.57}, {0.5, 0.945}}},
+		{"words", "the menu of a text (Look Up, Translate, Search Web, Share)", func() {
+			v.tap(0.3, 0.3)
+			time.Sleep(60 * time.Millisecond)
+			v.tap(0.3, 0.3)
+			time.Sleep(1500 * time.Millisecond)
+		}, [][2]float64{{0.2, 0.22}, {0.4, 0.22}, {0.6, 0.22}, {0.8, 0.22}}},
+		{"web-link", "a long press on a link in a page", func() {
+			v.touch("down", 0, 0.25, 0.27)
+			time.Sleep(1300 * time.Millisecond)
+			v.touch("up", 0, 0.25, 0.27)
+			time.Sleep(time.Second)
+		}, [][2]float64{{0.4, 0.62}, {0.4, 0.68}, {0.4, 0.74}}},
+	} {
 		if err := v.fresh(); err != nil {
 			return answers, errors.Join(wrong, err)
 		}
@@ -188,19 +229,81 @@ func (v *visitor) waysOut() (any, error) {
 		_, shown := v.hears(at, "sheet", 10*time.Second)
 		time.Sleep(3 * time.Second)
 		v.shot("sheet-" + sheet.way)
-		other := false
+		other := 0
 		for i, tap := range sheet.taps {
-			w := v.goes(fmt.Sprintf("sheet-%s-%d", sheet.way, i+1), func() { v.tap(tap[0], tap[1]) })
+			shot := fmt.Sprintf("sheet-%s-%d", sheet.way, i+1)
+			if sheet.before != nil {
+				sheet.before()
+				v.shot(shot + "-menu")
+			}
+			w := v.goes(shot, func() { v.tap(tap[0], tap[1]) })
 			answers[fmt.Sprintf("%s, tap %d", sheet.way, i+1)] = w
-			other = other || w.Away && !w.Sign
+			if w.Away && !w.Sign {
+				other++
+				if err := v.fresh(); err != nil {
+					return answers, errors.Join(wrong, err)
+				}
+				v.ask(sheet.way)
+				time.Sleep(3 * time.Second)
+			}
 		}
-		v.verdict(shown && !other, "%s: shown: %v, another program after %d taps in it: %v (pictures sheet-%s*.png)",
-			map[string]string{"share": "the share sheet", "page": "Safari's page inside the app"}[sheet.way], shown, len(sheet.taps), other, sheet.way)
-		if other {
-			wrong = errors.Join(wrong, fmt.Errorf("the sheet %q leads to another program", sheet.way))
+		v.verdict(shown && other == 0, "%s: shown: %v, %d taps in it, another program after %d of them (LOOK: pictures sheet-%s*.png)", sheet.name, shown, len(sheet.taps), other, sheet.way)
+		if !shown || other > 0 {
+			wrong = errors.Join(wrong, fmt.Errorf("%s: shown: %v, another program after %d taps", sheet.name, shown, other))
 		}
 	}
 	return answers, wrong
+}
+
+// hiddenLinks: programs that iOS hides stay, and some of them take links. An app can ask iOS to open each of them.
+func (v *visitor) hiddenLinks() (any, error) {
+	raw, err := os.ReadFile(filepath.Join(v.reports, "closed.txt"))
+	if err != nil {
+		return nil, err
+	}
+	answers := map[string]string{}
+	var opened []string
+	tried := 0
+	for line := range strings.Lines(string(raw)) {
+		id := strings.Fields(line + " .")[0]
+		_, links, there := strings.Cut(line, ", links: ")
+		if !there || !strings.Contains(line, " stays  ") {
+			continue
+		}
+		links, _, _ = strings.Cut(links, "  ")
+		for _, link := range strings.Fields(links) {
+			tried++
+			at := time.Now()
+			v.ask(link + "://example")
+			answers[link] = "iOS refuses it"
+			var yes bool
+			if e, ok := v.hears(at, "opened", 5*time.Second); !ok {
+				answers[link] = "no answer"
+			} else if _ = json.Unmarshal(e.V, &yes); !yes {
+				continue
+			}
+			shot := "hidden-" + strings.Map(func(r rune) rune {
+				if r == '/' || r == ':' {
+					return '-'
+				}
+				return r
+			}, link)
+			w := v.goes(shot, func() {})
+			_, front := v.hears(at, "away", time.Millisecond)
+			answers[link] = fmt.Sprintf("%s: away: %v, sign: %v", id, front, w.Sign)
+			if front && !w.Sign {
+				opened = append(opened, link+" ("+id+")")
+				if err := v.fresh(); err != nil {
+					return answers, err
+				}
+			}
+		}
+	}
+	v.verdict(len(opened) == 0, "links of the programs that stay: %d tried, another program after %d of them: %s (pictures hidden-*.png)", tried, len(opened), strings.Join(opened, ", "))
+	if len(opened) > 0 {
+		return answers, fmt.Errorf("links open programs that nobody has covered: %s", strings.Join(opened, ", "))
+	}
+	return answers, nil
 }
 
 // homeScreen is the worst case: an app that goes to the home screen by itself. All that is there leads to the sign.

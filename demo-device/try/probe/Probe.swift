@@ -3,10 +3,14 @@
 // Documents/heard.jsonl, with the time; the driver reads that file from outside. A finger in the lower
 // left corner makes a list scroll by itself, one in the lower right corner opens a page of the web with a field for text.
 // A line in Documents/do names a way out of the app, and it goes that way: a link, the share sheet, a page of the web in
-// Safari's own view, or the home screen.
+// Safari's own view, a picker, a menu, or the home screen.
+import AuthenticationServices
+import ContactsUI
+import PhotosUI
 import SafariServices
 import Security
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 enum Heard {
@@ -100,7 +104,7 @@ final class Pad: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { say("cancelled", event) }
 }
 
-final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler {
+final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
     private let field = UITextField()
     private let pad = Pad()
     private let list = UIScrollView()
@@ -153,11 +157,57 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler 
             let sheet = UIActivityViewController(activityItems: ["A page", page], applicationActivities: nil)
             present(sheet, animated: true) { Heard.tell("sheet", way) }
         case "page":
-            present(SFSafariViewController(url: page), animated: true) { Heard.tell("sheet", way) }
+            show(SFSafariViewController(url: page), way)
+        case "open-file":
+            show(UIDocumentPickerViewController(forOpeningContentTypes: [UTType.item]), way)
+        case "save-file":
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("a file.txt")
+            try? Data("hello".utf8).write(to: file)
+            show(UIDocumentPickerViewController(forExporting: [file]), way)
+        case "photo":
+            show(PHPickerViewController(configuration: PHPickerConfiguration()), way)
+        case "contact":
+            show(CNContactPickerViewController(), way)
+        case "colour":
+            show(UIColorPickerViewController(), way)
+        case "font":
+            show(UIFontPickerViewController(), way)
+        case "look-up":
+            show(UIReferenceLibraryViewController(term: "example"), way)
+        case "print":
+            let print = UIPrintInteractionController.shared
+            print.printingItem = UIImage(systemName: "star")
+            print.present(animated: true) { _, _, _ in }
+            Heard.tell("sheet", way)
+        case "sign-in":
+            signIn = ASWebAuthenticationSession(url: page, callbackURLScheme: "probe") { _, _ in }
+            signIn?.presentationContextProvider = self
+            Heard.tell("sheet", signIn?.start() ?? false)
+        case "words":
+            // Two fingers' width of text that nobody can change. A double tap on a word opens the menu of iOS.
+            let words = UITextView(frame: pad.frame)
+            words.font = UIFont.systemFont(ofSize: 40)
+            words.isEditable = false
+            words.text = "\n\nexample example example example"
+            view.addSubview(words)
+            Heard.tell("sheet", way)
+        case "web-link":
+            let web = WKWebView(frame: pad.frame)
+            view.addSubview(web)
+            web.loadHTMLString("<meta name=viewport content='width=device-width'><br><br><a style='font-size:60px' href='https://example.org/'>example</a>", baseURL: nil)
+            Heard.tell("sheet", way)
         default:
             guard let link = URL(string: way) else { return }
             UIApplication.shared.open(link, options: [:]) { opened in Heard.tell("opened", opened) }
         }
+    }
+
+    private var signIn: ASWebAuthenticationSession?
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { return view.window ?? ASPresentationAnchor() }
+
+    private func show(_ page: UIViewController, _ way: String) {
+        present(page, animated: true) { Heard.tell("sheet", way) }
     }
 
     override func viewDidAppear(_ animated: Bool) {

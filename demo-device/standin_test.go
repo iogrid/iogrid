@@ -93,7 +93,46 @@ func xcrun(args []string) error {
 		if filepath.Base(args[3]) == "letters" {
 			return fakeLetters()
 		}
+	case "listapps":
+		if said := os.Getenv("STAND_IN_LIST"); said != "" {
+			fmt.Print(said)
+			return nil
+		}
+		all := map[string]any{"com.example.shop": map[string]any{"Path": os.Getenv(standInFolder)}}
+		for _, id := range strings.Fields(os.Getenv("STAND_IN_LEFT")) {
+			all[id] = map[string]any{"Path": os.Getenv(standInFolder)}
+		}
+		folders, _ := filepath.Glob(filepath.Join(runtimeRoot(os.Getenv(standInFolder)), "Applications", "*.app"))
+		for _, folder := range folders {
+			info, err := infoIn(folder)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			all[info["CFBundleIdentifier"].(string)] = map[string]any{"Path": folder}
+		}
+		more, _ := filepath.Glob(filepath.Join(runtimeRoot(os.Getenv(standInFolder)), "System/Library/CoreServices/*.app"))
+		for _, folder := range more {
+			info, err := infoIn(folder)
+			if err != nil {
+				return err
+			}
+			all[info["CFBundleIdentifier"].(string)] = map[string]any{"Path": folder}
+		}
+		fmt.Print(string(writePlist(all)))
 	case "launch":
+		// The sign says that it is seen.
+		if args[len(args)-1] == safari && os.Getenv("STAND_IN_SIGN") != "no" {
+			info, err := infoIn(filepath.Join(runtimeRoot(os.Getenv(standInFolder)), "Applications", "MobileSafari.app"))
+			if mark, ok := info[signFile].(string); err == nil && ok {
+				err = os.WriteFile(mark, nil, 0o600)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		app := exec.Command("sleep", "60")
 		if err := app.Start(); err != nil {
 			return err
@@ -162,6 +201,10 @@ func tiny(processor uint32) []byte {
 
 func plutil(args []string) error {
 	if args[0] == "-convert" {
+		if args[len(args)-1] == "-" {
+			_, err := io.Copy(os.Stdout, os.Stdin)
+			return err
+		}
 		raw, err := os.ReadFile(args[len(args)-1])
 		fmt.Print(string(raw))
 		return err
@@ -172,6 +215,14 @@ func plutil(args []string) error {
 	}
 	fmt.Println(answers[args[1]])
 	return nil
+}
+
+func infoIn(folder string) (map[string]any, error) {
+	raw, err := os.ReadFile(filepath.Join(folder, "Info.plist"))
+	if err != nil {
+		return nil, err
+	}
+	return readPlist(string(raw))
 }
 
 // runtimeRoot is where the stand-in for iOS lies.
@@ -211,9 +262,20 @@ func systemApps(t *testing.T, folder string) {
 		must(t, errors.Join(os.WriteFile(filepath.Join(at, name), []byte("Apple's "+name), 0o755),
 			os.WriteFile(filepath.Join(at, "Info.plist"), writePlist(info), 0o644), os.Chmod(at, 0o555)))
 	}
+	// Only a name, as 86 of iOS 26.5 are, and two that iOS has elsewhere: nobody can open them.
+	must(t, errors.Join(os.MkdirAll(filepath.Join(apps, "Camera.app", "en.lproj"), 0o755),
+		os.WriteFile(filepath.Join(apps, "Camera.app", "Assets.car"), []byte("BOMStore"), 0o644), os.WriteFile(filepath.Join(apps, "Camera.app", "empty"), nil, 0o644),
+		os.Symlink("en.lproj", filepath.Join(apps, "Camera.app", "Base.lproj")), os.Symlink("nowhere", filepath.Join(apps, "Camera.app", "gone"))))
+	elsewhere(t, root, "SpringBoard", map[string]any{"CFBundleIdentifier": "com.apple.springboard"})
+	elsewhere(t, root, "AccessibilityUIServer", map[string]any{"CFBundleIdentifier": "com.apple.AccessibilityUIServer", "SBAppTags": []any{"hidden"}})
 	if spoiler != nil {
 		spoiler(root)
 	}
+}
+
+func elsewhere(t *testing.T, root, name string, info map[string]any) {
+	at := filepath.Join(root, "System/Library/CoreServices", name+".app")
+	must(t, errors.Join(os.MkdirAll(at, 0o755), os.WriteFile(filepath.Join(at, "Info.plist"), writePlist(info), 0o644)))
 }
 
 // sudo lays an empty folder over another one, or gives it away.

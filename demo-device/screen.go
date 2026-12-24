@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,32 +35,53 @@ type screen struct {
 	in  io.WriteCloser
 }
 
-// How a program is compiled: for the machine itself, or for the phone in it.
-var (
-	forMac   = []string{"--sdk", "macosx", "swiftc", "-O"}
-	forPhone = []string{"--sdk", "iphonesimulator", "swiftc", "-O", "-target", "arm64-apple-ios17.0-simulator"}
-	asApp    = []string{"--sdk", "iphonesimulator", "clang", "-O2", "-fobjc-arc", "-target", "arm64-apple-ios17.0-simulator",
-		"-framework", "Foundation", "-framework", "UIKit"}
-)
+// source is one of our programs that are compiled on the machine. The trial takes the same list (mac_test.go).
+type source struct {
+	file    string
+	program string
+	report  string // what the compiler said
+	how     []string
+}
+
+var sources = []source{
+	{"screen.swift", "screen", "compile.txt", []string{"--sdk", "macosx", "swiftc", "-O"}},
+	{"sign.m", "sign", "compile-sign.txt", []string{"--sdk", "iphonesimulator", "clang", "-O2", "-fobjc-arc", "-target", "arm64-apple-ios17.0-simulator",
+		"-framework", "Foundation", "-framework", "UIKit", "-framework", "CoreGraphics"}},
+	{lettersSource, "letters", "compile-letters.txt", []string{"--sdk", "iphonesimulator", "swiftc", "-O", "-target", "arm64-apple-ios17.0-simulator"}},
+}
+
+const lettersSource = "letters.swift"
 
 // compile makes a program with the Xcode of this machine. So no program that somebody else has built lies in the
-// repository, and it always fits the simulator beside it. All that the compiler says goes into the file report; the error
-// has its first one.
-func compile(ctx context.Context, how []string, source, to, report string) error {
-	out, wrong, err := runAll(ctx, 10*time.Minute, "", "xcrun", append(slices.Clone(how), source, "-o", to)...)
+// repository, and it always fits the simulator beside it. All that the compiler says goes into a report; the error has its
+// first one.
+func (s source) compile(ctx context.Context, from, to, reports string) error {
+	out, wrong, err := runAll(ctx, 10*time.Minute, "", "xcrun", append(slices.Clone(s.how), filepath.Join(from, s.file), "-o", filepath.Join(to, s.program))...)
 	whole := wrong + out
-	if kept := errors.Join(os.MkdirAll(filepath.Dir(report), 0o755), os.WriteFile(report, []byte(whole), 0o644)); kept != nil {
+	if kept := errors.Join(os.MkdirAll(reports, 0o755), os.WriteFile(filepath.Join(reports, s.report), []byte(whole), 0o644)); kept != nil {
 		log.Printf("what the compiler said could not be kept: %v", kept)
 	}
 	if err != nil {
-		return fmt.Errorf("%s does not compile: %w: %s", filepath.Base(source), err, firstError(whole))
+		return fmt.Errorf("%s does not compile: %w: %s", s.file, err, firstError(whole))
 	}
 	return nil
 }
 
-var compilerError = regexp.MustCompile(`(?m)^\S.*: error: .*$`)
+var (
+	missingSymbol = regexp.MustCompile(`(?m)^ +"(.+)", referenced from:`)
+	compilerError = regexp.MustCompile(`(?m)^\S.*: (?:fatal )?error: .*$`)
+)
 
+// firstError finds the first line that names a mistake. After the linker the compiler says only that it has failed.
 func firstError(said string) string {
+	if missing := missingSymbol.FindAllStringSubmatch(said, -1); len(missing) > 0 {
+		return fmt.Sprintf("the linker does not find %s (missing: %d)", missing[0][1], len(missing))
+	}
+	for line := range strings.Lines(said) {
+		if strings.HasPrefix(line, "ld: ") && !strings.HasPrefix(line, "ld: warning") {
+			return strings.TrimSpace(line)
+		}
+	}
 	all := compilerError.FindAllString(said, -1)
 	if len(all) == 0 {
 		return tail(said, 400)

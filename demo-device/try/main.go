@@ -53,15 +53,16 @@ type said struct {
 }
 
 type visitor struct {
-	folder string
-	from   time.Time
-	conns  chan *websocket.Conn
-	conn   *websocket.Conn
-	film   *os.File
-	times  *os.File // of the pictures in it
-	heard  string   // the file of the probe
-	looks  int
-	rate   atomic.Int64 // of the line to the relay, in bytes a second; 0 = as quick as it is
+	folder  string
+	reports string // of the device
+	from    time.Time
+	conns   chan *websocket.Conn
+	conn    *websocket.Conn
+	film    *os.File
+	times   *os.File // of the pictures in it
+	heard   string   // the file of the probe
+	looks   int
+	rate    atomic.Int64 // of the line to the relay, in bytes a second; 0 = as quick as it is
 
 	mu       sync.Mutex
 	pictures []picture
@@ -79,7 +80,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: try <app.zip> <folder for the results> <command of the device...>")
 		os.Exit(2)
 	}
-	v := &visitor{folder: os.Args[2], from: time.Now(), conns: make(chan *websocket.Conn, 1), results: map[string]any{}}
+	v := &visitor{folder: os.Args[2], reports: "build", from: time.Now(), conns: make(chan *websocket.Conn, 1), results: map[string]any{}}
 	err := v.run(os.Args[1], os.Args[3:])
 	if err != nil {
 		v.wrong = append(v.wrong, err.Error())
@@ -192,10 +193,9 @@ func (v *visitor) run(app string, command []string) error {
 		v.results["own_app"] = answer
 		return v.over(ended)
 	}
-	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"home_screen", v.homeScreen}, {"touch", v.touches}, {"keys", v.keys},
-		{"letters", v.letters}}
+	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
-		parts = append(parts, []part{{"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
+		parts = append(parts, []part{{"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
 			{"moving", v.moving}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
 			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}, {"slow_line", v.slowLine}}...)
 	}

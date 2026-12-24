@@ -54,14 +54,13 @@ func TestOnlyTheApp(t *testing.T) {
 	if boot < 0 || last > boot {
 		t.Errorf("the phone starts before the others are closed: %v", calls)
 	}
-	if raw, err := os.ReadFile(filepath.Join(w.demo.reports, "closed.txt")); err != nil || !strings.Contains(string(raw), "covered  MobileSafariWidget.appex") {
+	if raw, err := os.ReadFile(filepath.Join(w.demo.reports, "closed.txt")); err != nil || !strings.Contains(string(raw), "covered  MobileSafariWidget.appex") ||
+		!strings.Contains(string(raw), "stays  hidden, links: http https  FamilyWidget.appex") || !strings.Contains(string(raw), "stays  only a name") {
 		t.Errorf("the list of what is closed: %s, %v", raw, err)
 	}
 
-	w.send(`{"t":"button","name":"home"}`)
-	w.has("screen: show", "xcrun simctl launch SEVENTEEN "+safari)
 	from := time.Now()
-	must(t, os.WriteFile(w.demo.sign, nil, 0o600)) // the real one does it when it is seen
+	w.send(`{"t":"button","name":"home"}`)
 	w.has("screen: show", "xcrun simctl launch SEVENTEEN "+safari, "xcrun simctl launch SEVENTEEN com.example.shop")
 	if long := time.Since(from); long < toRead {
 		t.Errorf("nobody can read that in %v", long)
@@ -98,7 +97,13 @@ func TestNoHomeScreen(t *testing.T) {
 	w.until("the app runs again", isState(running))
 	w.send(`{"t":"key","key":"tab"}`)
 	w.has("screen: touch up 0 0.12500", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "key 43")
+	proofs := 0
 	for _, call := range w.calls() {
+		if strings.HasSuffix(call, safari) {
+			if proofs++; proofs == 1 {
+				continue // the proof, before he has the phone
+			}
+		}
 		if strings.Contains(call, "0.37500") || strings.Contains(call, "example.org") || strings.Contains(call, "key 40") || strings.Contains(call, safari) {
 			t.Errorf("this went to the home screen: %s", call)
 		}
@@ -125,7 +130,23 @@ func TestOpenPhoneIsNoDemo(t *testing.T) {
 			must(t, os.WriteFile(filepath.Join(elsewhere, "Info.plist"), writePlist(map[string]any{"CFBundleIdentifier": "com.example.news", "CFBundleExecutable": "News"}), 0o600))
 			must(t, os.Symlink(elsewhere, filepath.Join(root, "Applications", "News.app")))
 		},
-		"no list of keys": func(root string) { must(t, os.Mkdir(filepath.Join(root, "Applications", "News.app"), 0o755)) },
+		"a program without a list of keys": func(root string) {
+			at := filepath.Join(root, "Applications", "News.app")
+			must(t, errors.Join(os.Mkdir(at, 0o755), os.WriteFile(filepath.Join(at, "Reader"), []byte("\xcf\xfa\xed\xfe and more"), 0o600)))
+		},
+		"a link to a program": func(root string) {
+			at := filepath.Join(root, "Applications", "News.app")
+			must(t, errors.Join(os.Mkdir(at, 0o755), os.WriteFile(filepath.Join(root, "reader"), []byte("\xcf\xfa\xed\xfe and more"), 0o600),
+				os.Symlink("../../reader", filepath.Join(at, "Reader"))))
+		},
+		"a file with the name of a program": func(root string) {
+			at := filepath.Join(root, "Applications", "News.app")
+			must(t, errors.Join(os.Mkdir(at, 0o755), os.WriteFile(filepath.Join(at, "news"), []byte("#!/bin/sh"), 0o600)))
+		},
+		"no list of keys": func(root string) {
+			at := filepath.Join(root, "Applications", "News.app")
+			must(t, errors.Join(os.Mkdir(at, 0o755), os.WriteFile(filepath.Join(at, "Info.plist"), []byte("broken"), 0o600)))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("STAND_IN_SUDO", "")
@@ -139,6 +160,69 @@ func TestOpenPhoneIsNoDemo(t *testing.T) {
 				t.Error("the phone was started")
 			}
 		})
+	}
+}
+
+// The covers are there, and the phone does not do what it should: nobody gets it, and the app does not even start.
+func TestPhoneHasToShowIt(t *testing.T) {
+	before := signTime
+	signTime = 500 * time.Millisecond
+	defer func() { signTime = before }()
+	browser := func(root string) {
+		elsewhere(t, root, "Browser", map[string]any{"CFBundleIdentifier": "com.example.browser"})
+	}
+	for name, c := range map[string]struct {
+		set, to string
+		spoil   func(root string)
+		says    string
+	}{
+		"the sign does not come": {"STAND_IN_SIGN", "no", nil, "the sign does not come for Safari"},
+		"a program elsewhere":    {"", "", browser, "com.example.browser in System/Library/CoreServices/Browser.app"},
+		"a strange list":         {"STAND_IN_LIST", "{ apps = 1; }", nil, "{ apps = 1; }"},
+		"a list without places":  {"STAND_IN_LIST", string(writePlist(map[string]any{safari: map[string]any{}, preferences: map[string]any{}})), nil, "no Path for " + preferences},
+		"an empty list":          {"STAND_IN_LIST", string(writePlist(map[string]any{})), nil, "Safari or Settings is not in it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.set != "" {
+				t.Setenv(c.set, c.to)
+			}
+			spoiler = c.spoil
+			defer func() { spoiler = nil }()
+			w := newWorld(t)
+			if err := w.wait(); !errors.Is(err, errOpen) || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("%v", err)
+			}
+			if slices.ContainsFunc(w.calls(), func(call string) bool { return strings.HasSuffix(call, "com.example.shop") }) {
+				t.Error("the app was started")
+			}
+		})
+	}
+}
+
+// What a demo before this one has left goes away, and the list of the phone is a result.
+func TestAppFromBefore(t *testing.T) {
+	t.Setenv("STAND_IN_LEFT", "com.example.before")
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	w.has("xcrun simctl uninstall SEVENTEEN com.example.before")
+	if slices.Contains(w.calls(), "xcrun simctl uninstall SEVENTEEN com.example.shop") {
+		t.Error("the app itself is gone")
+	}
+	if raw, err := os.ReadFile(filepath.Join(w.demo.reports, "listapps.txt")); err != nil || !strings.Contains(string(raw), "com.example.before") {
+		t.Errorf("%s, %v", raw, err)
+	}
+}
+
+// A cover that is gone later ends the demo.
+func TestCoverFallsOff(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	folder := filepath.Join(runtimeRoot(w.folder), "System/Cryptexes/App/Applications/MobileSafari.app")
+	must(t, errors.Join(os.Rename(folder, folder+" fell off"), os.Rename(folder+" covered", folder)))
+	if err := w.wait(); !errors.Is(err, errOpen) {
+		t.Errorf("%v", err)
 	}
 }
 
