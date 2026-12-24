@@ -12,6 +12,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncRead;
 use tokio::time::Instant;
@@ -194,6 +195,14 @@ pub(crate) fn in_words(pause: Duration) -> String {
         minutes @ 2..=119 => format!("{minutes} minutes"),
         minutes => format!("{} hours", minutes.div_ceil(60)),
     }
+}
+
+/// A time in seconds since 1970, for a person: with its day if that is not today.
+fn clock(seconds: u64) -> String {
+    let at = DateTime::<Local>::from(UNIX_EPOCH + Duration::from_secs(seconds));
+    let today = at.date_naive() == Local::now().date_naive();
+    let format = if today { "%H:%M" } else { "%H:%M on %-d %B" };
+    at.format(format).to_string()
 }
 
 /// How a job ended that did not bring an image.
@@ -558,9 +567,11 @@ impl Images {
         Ok(())
     }
 
-    /// Why the last job failed, while it is not time for another one.
+    /// Why the last job failed, and when the next one begins, while it is not time for it.
     pub(crate) fn pausing(&self) -> Option<String> {
-        self.failure().filter(|f| now() < f.again).map(|f| f.why)
+        let failure = self.failure().filter(|f| now() < f.again)?;
+        let next = clock(failure.again);
+        Some(format!("{}; the next try is at {next}", failure.why))
     }
 
     /// How long that pause still is.

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::images::{in_words, Broken, Image, Images, Job};
+use crate::images::{Broken, Image, Images, Job};
 use crate::make::Xcode;
 use crate::Settings;
 
@@ -72,10 +72,7 @@ pub async fn list(settings: &Settings) -> Vec<String> {
     }
     match (images.job(), images.pausing()) {
         (Some(job), _) => lines.push(format!("now: {job}")),
-        (None, Some(why)) => {
-            let pause = in_words(images.pause_left());
-            lines.push(format!("the last try: {why}; the next one is in {pause}"));
-        }
+        (None, Some(why)) => lines.push(format!("the last try: {why}")),
         (None, None) => {}
     }
     lines

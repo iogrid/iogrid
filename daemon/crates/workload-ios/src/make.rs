@@ -109,10 +109,11 @@ struct Step {
 }
 
 /// Before a step that loads something: else the owner would read what a program makes of
-/// an empty answer, such as "No matching downloadable found for platform: iOS".
+/// an empty answer, such as "No matching downloadable found for platform: iOS". The words
+/// go where those of curl go: what comes last there is what the owner reads.
 const INTERNET: &str = "for host in www.apple.com github.com; do\n\
     curl -sS -o /dev/null --connect-timeout 20 --max-time 60 \"https://$host/\" || {\n\
-      echo \"no internet in the virtual machine: $host does not answer\"; exit 1\n\
+      echo \"no internet in the virtual machine: $host does not answer\" >&2; exit 1\n\
     }\n\
   done\n";
 
