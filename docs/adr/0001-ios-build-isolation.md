@@ -467,9 +467,14 @@ done by hand: 46 GB in all with Xcode 26.5, iOS 26.5, CocoaPods and Node 24. The
 took 15 minutes on a line of 100 Mbit/s, and a copy of the image costs neither space nor
 time. An app with React Native and a VPN extension was built in such a copy with 6
 processors and 8 GB of memory, started on a simulated iPhone and photographed: 9 minutes in
-all. The program measures and prints each part when it makes an image. What no build needs is removed on the way: other Ruby versions, the runners of other
-CI systems, caches. Homebrew, Node and Ruby stay, because builds of React Native and
-Flutter apps use them.
+all.
+
+The program then made one on the same Mac by itself, behind the network filter: 40 GB, 39
+minutes for the base and about 20 for all the rest. `pod install` of that app works in a copy
+of it. The program measures and prints each part when it makes an image. What no build needs
+is removed on the way: other Ruby versions, the runners of other CI systems, caches.
+Homebrew, Node and Ruby stay, because builds of React Native and Flutter apps use them, and
+so do the libraries of Homebrew that Ruby is linked against.
 
 - **In a VM of its own,** with the same network rules as a build, without a screen. Each
   finished step is noted, so a making that broke off goes on where it was.
