@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 
 import { authLogger } from "@/lib/auth-logger";
+import { workloadHeader } from "@/lib/workload";
 
 /** identity-svc inside the cluster; its address in tests and other set-ups. */
 export function identityUrl(): string {
@@ -88,10 +89,11 @@ async function askAboutMail(
     headers: {
       authorization: `Bearer ${process.env.IOGRID_SERVICE_TOKEN ?? ""}`,
       "content-type": "application/json",
+      ...(await workloadHeader("identity-svc")),
       ...(forwardedFor ? { "x-forwarded-for": forwardedFor } : {}),
     },
     body: JSON.stringify(about),
-    redirect: "error", // it would take the service token to another host
+    redirect: "error", // it would take both tokens to another host
     signal: AbortSignal.timeout(5_000),
   });
   return status;

@@ -25,6 +25,7 @@ import (
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // callers keeps how the callers were counted.
@@ -79,7 +80,7 @@ func TestSignInMail_NoCallerCanBeInvented(t *testing.T) {
 		api := New(svc, nil, nil)
 		r := chi.NewRouter()
 		api.Mount(r)
-		r.Post("/leaves", api.InternalSignInMailLeaves(token))
+		r.Post("/leaves", api.InternalSignInMailLeaves(token, nil))
 		for path, door := range map[string]string{"/v1/auth/magic-link/request": "api", "/leaves": "website"} {
 			clear(l.seen)
 			for i, header := range c.headers {
@@ -109,14 +110,14 @@ func TestSignInMail_TheWebsiteAsks(t *testing.T) {
 	if _, _, err := svc.SignInUser(context.Background(), auth.SignIn{Kind: store.KindMagicLink, Email: "kate@example.org"}); err != nil {
 		t.Fatal(err)
 	}
-	ask := func(route func(string) http.HandlerFunc, email string, more ...string) int {
+	ask := func(route func(string, *workload.Receiver) http.HandlerFunc, email string, more ...string) int {
 		t.Helper()
 		body := fmt.Sprintf(`{"email":%q%s}`, email, strings.Join(more, ""))
 		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("X-Forwarded-For", "203.0.113.7")
 		w := httptest.NewRecorder()
-		route(token)(w, req)
+		route(token, nil)(w, req)
 		if w.Code == http.StatusNoContent && w.Body.Len() > 0 {
 			t.Errorf("204 with a body: %s", w.Body)
 		}
@@ -162,7 +163,7 @@ func TestSignInMail_TheWebsiteAsks(t *testing.T) {
 	step("a mail failed", ask(api.InternalSignInMailFailed, "stranger0@example.org", left), 204)
 	step("another one leaves instead", ask(api.InternalSignInMailLeaves, "stranger9@example.org"), 204)
 	step("and no second one", ask(api.InternalSignInMailLeaves, "stranger8@example.org"), 429)
-	for _, route := range []func(string) http.HandlerFunc{api.InternalSignInMail, api.InternalSignInMailLeaves, api.InternalSignInMailFailed} {
+	for _, route := range []func(string, *workload.Receiver) http.HandlerFunc{api.InternalSignInMail, api.InternalSignInMailLeaves, api.InternalSignInMailFailed} {
 		step("no address", ask(route, "kate"), 400)
 	}
 }

@@ -5,12 +5,14 @@ import path from "node:path";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 
 import { POST as init } from "@/app/api/customer/workspaces/init/route";
 import { auth } from "@/lib/auth";
 import { signInAtIdentity } from "@/lib/identity";
+import { countedMail, mayMailLink } from "@/lib/sign-in-mail";
 
-// Both calls to identity-svc show who makes them, and follow no redirect with it; the
+// All calls to identity-svc show who makes them, and follow no redirect with it; the
 // bridge to gateway-bff is in workload.test.ts.
 const dir = mkdtempSync(path.join(tmpdir(), "workload-"));
 afterAll(() => rmSync(dir, { recursive: true }));
@@ -37,6 +39,15 @@ afterEach(() => {
 it("a sign-in shows it", async () => {
   await signInAtIdentity({ kind: "magic_link", email: "a@example.org" });
   expect(sent.mock.calls).toEqual([["s3cr3t.i.d", "error"]]);
+});
+
+it("the three questions about a mail with a sign-in link show it", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {}); // 200 is no answer to them
+  await mayMailLink("a@example.org", "website");
+  const counted = await countedMail("a@example.org", "website");
+  await counted.leaves();
+  await counted.failed(true);
+  expect(sent.mock.calls).toEqual(Array(3).fill(["s3cr3t.i.d", "error"]));
 });
 
 it("the list of workspaces and a new one show it, and the browser does not get it", async () => {

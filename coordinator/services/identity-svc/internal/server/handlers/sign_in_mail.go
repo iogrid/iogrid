@@ -9,17 +9,19 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // InternalSignInMail is asked by the website and the admin console before each
-// link that they mail themselves, and counts the mail for its mailbox.
+// link that they mail themselves, and counts the mail for its mailbox. callers
+// counts who asks, here and in the two below.
 //
 //	POST /internal/v1/sign-in-mails
 //	{"email":"…", "console":false}
 //	204 make the link
 //	400 when this is not one address, 429 when the mailbox has had its mails: make none
-func (a *API) InternalSignInMail(serviceToken string) http.HandlerFunc {
-	return aboutMail(serviceToken, func(r *http.Request, about signInMail) (bool, error) {
+func (a *API) InternalSignInMail(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
+	return aboutMail(serviceToken, callers, []string{workload.Web, workload.Admin}, func(r *http.Request, about signInMail) (bool, error) {
 		return true, a.Auth.CountMail(r.Context(), about.door(), about.Email)
 	})
 }
@@ -31,8 +33,8 @@ func (a *API) InternalSignInMail(serviceToken string) http.HandlerFunc {
 //	POST /internal/v1/sign-in-mails/leaves, with the X-Forwarded-For of the person's request
 //	{"email":"…"}
 //	204 send it, 429 send none
-func (a *API) InternalSignInMailLeaves(serviceToken string) http.HandlerFunc {
-	return aboutMail(serviceToken, func(r *http.Request, about signInMail) (bool, error) {
+func (a *API) InternalSignInMailLeaves(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
+	return aboutMail(serviceToken, callers, []string{workload.Web}, func(r *http.Request, about signInMail) (bool, error) {
 		return a.Auth.MailLeaves(r.Context(), auth.DoorWebsite, about.Email, server.ClientIP(r.Header, r.RemoteAddr))
 	})
 }
@@ -44,8 +46,8 @@ func (a *API) InternalSignInMailLeaves(serviceToken string) http.HandlerFunc {
 //	POST /internal/v1/sign-in-mails/failed, with the X-Forwarded-For of the person's request
 //	{"email":"…", "console":false, "left":false}
 //	204
-func (a *API) InternalSignInMailFailed(serviceToken string) http.HandlerFunc {
-	return aboutMail(serviceToken, func(r *http.Request, about signInMail) (bool, error) {
+func (a *API) InternalSignInMailFailed(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
+	return aboutMail(serviceToken, callers, []string{workload.Web, workload.Admin}, func(r *http.Request, about signInMail) (bool, error) {
 		if !about.Left {
 			return true, a.Auth.LinkFailed(r.Context(), about.door(), about.Email)
 		}
@@ -66,12 +68,13 @@ func (m signInMail) door() auth.Door {
 	return auth.DoorWebsite
 }
 
-func aboutMail(serviceToken string, answer func(*http.Request, signInMail) (bool, error)) http.HandlerFunc {
+func aboutMail(serviceToken string, callers *workload.Receiver, from []string, answer func(*http.Request, signInMail) (bool, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !svcauth.Allowed(r, serviceToken) {
 			svcauth.Refuse(w, serviceToken)
 			return
 		}
+		callers.Count(r, from...)
 		var about signInMail
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&about); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "invalid JSON body")

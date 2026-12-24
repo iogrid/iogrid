@@ -840,9 +840,10 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 
 1. `infra/k8s/base/identity-svc/networkpolicy.yaml`: `admin` may come in.
 2. `infra/k8s/base/admin/networkpolicy.yaml`: the way out to `identity-svc`.
-3. The image of `identity-svc`, then those of `web` and `admin`. Where a reroll takes them in another order, no sign-in link is sent in between.
+3. The volume `workload` of `admin` once more, by step 5 of [section 6.1](#61-which-service-calls): it has a second token, for `identity-svc`. Without it the mails leave all the same, and these calls count as `missing`.
+4. The image of `identity-svc`, then those of `web` and `admin`. Where a reroll takes them in another order, no sign-in link is sent in between.
 
-Both policies come out of the installation's overlay (step 1: the mail server), each as in step 3, also where an older version of them stands already. The proof: `caller admin identity-svc 8080` says open, and an administrator gets a link. The way back is the other way round: `web` and `admin` first. An older `identity-svc` does not know the questions of the new two.
+Both policies come out of the installation's overlay (step 1: the mail server and the API server), each as in step 3, also where an older version of them stands already. The proof: `caller admin identity-svc 8080` says open, and an administrator gets a link. The way back is the other way round: `web` and `admin` first. An older `identity-svc` does not know the questions of the new two.
 
 A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
 
@@ -932,6 +933,7 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 | Caller and receiver | One call on purpose |
 |---|---|
 | `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/account/identifiers` |
+| `admin` to `identity-svc` | Ask for a sign-in link at `admin`, for any address |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
 | `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build that a Mac works on until its end. The last call is made only when the user of the key has a wallet |
 | the report to `gateway-bff` | `kubectl -n iogrid create job report-once --from=cronjob/antiabuse-svc-transparency-report`. By itself it runs once a quarter. It publishes the report of the last full quarter, as that run does |

@@ -1,4 +1,7 @@
 // @vitest-environment node
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -88,6 +91,9 @@ describe("a sign-in link", () => {
   });
 
   it("tells everybody when the mail server is away, and counts for nobody", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "workload-"));
+    writeFileSync(path.join(dir, "identity-svc"), "s3cr3t.i.d");
+    vi.stubEnv("IOGRID_WORKLOAD_DIR", dir);
     mail.verify.mockRejectedValue(new Error("connect ECONNREFUSED"));
     const fetcher = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetcher);
@@ -96,7 +102,10 @@ describe("a sign-in link", () => {
       const [url, init] = fetcher.mock.lastCall!;
       expect(url).toMatch(/\/internal\/v1\/sign-in-mails\/failed$/);
       expect(JSON.parse(init.body as string)).toEqual({ email, console: true, left: false });
+      expect(init.headers).toMatchObject({ "x-iogrid-workload": "s3cr3t.i.d" });
+      expect(init.redirect).toBe("error");
     }
+    rmSync(dir, { recursive: true });
     mail.verify.mockResolvedValue(true);
   });
 
