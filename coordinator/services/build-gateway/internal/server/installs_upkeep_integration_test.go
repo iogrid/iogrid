@@ -52,6 +52,7 @@ func TestInstalls_RightsByProgram(t *testing.T) {
 	}{
 		"no file":              {nil, install.Rights{Programs: []install.ProgramRights{}}},
 		"an empty foreign one": {map[string][]byte{"nothing-to-do-with-the-app": none}, install.Rights{Programs: []install.ProgramRights{}}},
+		"names that are none":  {map[string][]byte{"Demo": []byte(apptest.List("a right with spaces", "<true/>"))}, install.Rights{Programs: []install.ProgramRights{}}},
 		"only that of the app": {map[string][]byte{"Demo": push}, install.Rights{Programs: []install.ProgramRights{of("org.example.demo", install.Right{Name: "aps-environment"})}}},
 		"each has its own": {map[string][]byte{"Demo": push, "org.example.demo.widget": none},
 			install.Rights{Known: true, Programs: []install.ProgramRights{of("org.example.demo", install.Right{Name: "aps-environment"}), of("org.example.demo.widget")}}},
@@ -136,6 +137,10 @@ func TestInstalls_Room(t *testing.T) {
 	first, second := p.build("key-of-ada", appWith("org.example.one", "1.0", 2)), p.build("key-of-ada", appWith("org.example.two", "1.0", 2))
 	p.link("key-of-ada", first)
 	p.link("key-of-ada", first) // the same file
+	// That it is for a simulator is seen while it is packed, and its room is kept by then.
+	simulator := map[string][]byte{"Demo.xcarchive.zip": apptest.Archive("Big", "org.example.simulator", "1.0", map[string][]byte{
+		"film": randomBytes(2 << 20), "Demo": apptest.Program(apptest.ARM64, apptest.Command(0x32, 7, 0x00110000, 0x001a0000, 0))})}
+	p.wants("one that is refused gives its room back", 422, "package_for_simulator", "POST", linksOf(p.build("key-of-ada", simulator)), "key-of-ada", "")
 	p.wants("a second app", 201, "", "POST", linksOf(second), "key-of-ada", "")
 	third := linksOf(p.build("key-of-ada", appWith("org.example.three", "1.0", 2)))
 	for range 5 { // no try takes room itself
@@ -150,9 +155,10 @@ func TestInstalls_Room(t *testing.T) {
 	p.sweep()
 	p.wants("when the links have expired", 201, "", "POST", third, "key-of-ada", "")
 
-	// The files for iPhones count for the builds as well.
+	// The files for iPhones count for the builds as well. ada's builds have returned four apps of
+	// 2 MB and a small one; beside them lie bob's, and the file made of the third one.
 	u, err := store.NewPostgres(p.pool, nil).Usage(context.Background(), "ada")
-	if err != nil || u.Customer < 6<<20 || u.Customer > 7<<20 || u.All < u.Customer+4<<20 {
+	if err != nil || u.Customer < 8<<20 || u.Customer > 9<<20 || u.All < u.Customer+4<<20 {
 		t.Errorf("usage %+v, %v", u, err)
 	}
 }
@@ -362,6 +368,48 @@ func TestInstalls_WithdrawWhileItIsUsed(t *testing.T) {
 		}
 	}
 	t.Logf("%d of 60 came first", used)
+}
+
+// The same at the end of the 24 hours: the link was used in time, its installation is not there
+// yet, and whoever takes it back finds a link that has expired.
+func TestInstalls_WithdrawAtTheLastMoment(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	build := p.build("key-of-ada", demoApp("org.example.demo", "1.0"))
+	l := p.linkAnswer("key-of-ada", build, "")
+	p.later(install.LinkLife)
+	ctx := context.Background()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE build_gateway_install_links SET redeemed_at = created_at WHERE id = $1`, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() {
+		status, _, _, _ := p.ask(0, "DELETE", linksOf(build)+"/"+l.ID, "key-of-ada", "")
+		done <- status
+	}()
+	select {
+	case status := <-done:
+		t.Fatalf("it does not wait for who uses the link: %d", status)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := tx.Exec(ctx, `
+INSERT INTO build_gateway_installations (key_hash, kind, maker_id, bundle_id, file_id, link_id, created_at, last_seen_at)
+SELECT 'a key', kind, maker_id, 'org.example.demo', file_id, id, created_at, created_at FROM build_gateway_install_links WHERE id = $1`, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if status := <-done; status != 204 {
+		t.Errorf("withdraw: %d", status)
+	}
+	if n := p.count(activeOwn); n != 0 {
+		t.Error("the installation goes on")
+	}
 }
 
 // --- what is not our fault, and what nobody may keep -----------------------------------

@@ -221,9 +221,6 @@ func (s *Service) make(f *File, b *builds.Build, size int64) {
 	default:
 		log.Error("the file for the iPhone could not be made", slog.String("error", err.Error()))
 	}
-	if f.State != Ready {
-		f.Bytes = 0 // the store has nothing of it
-	}
 	s.finish(ctx, f, rights)
 }
 

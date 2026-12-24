@@ -1067,5 +1067,8 @@ func TestInstalls_NobodyStopsTheOthers(t *testing.T) {
 			t.Fatalf("file %d with one key: %d, want %d", i+1, status, want)
 		}
 	}
+	if status, again := ask("GET", "/v1/installs/current/rights", in.Key, ""); status != 429 || again == "" {
+		t.Errorf("the rights with the same key: %d, again after %q", status, again)
+	}
 	p.redeem(p.link("key-of-ada", build))
 }
