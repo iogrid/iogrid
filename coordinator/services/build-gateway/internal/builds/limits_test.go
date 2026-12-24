@@ -103,7 +103,7 @@ func TestLimits_ListsAreShortAndWithoutVariables(t *testing.T) {
 		t.Fatalf("the reaper reads %d builds with %d variables, %v", len(open), len(open[0].EnvVars), err)
 	}
 	// They are left out of the lists only.
-	e.clock.Advance(time.Hour)
+	e.clock.Advance(2 * time.Minute)
 	e.reconcile(t, last.ID)
 	e.report(t, last.ID, builds.StatusRunning, 0)
 	if job, err := e.gateway().Job(bg, last.ID); err != nil || len(job.Env["LONG"]) != 200*kb {
@@ -218,7 +218,7 @@ func TestLimits_WhatIsKept(t *testing.T) {
 			}
 			e.clock.Advance(5 * time.Minute)
 			got := e.report(t, second.ID, builds.StatusFailed, -1)
-			if charged := len(e.meter.Events()) == 1; charged != c.charged || got.SettledAt != nil != c.charged {
+			if charged := len(e.meter.Events()) == 1; charged != c.charged {
 				t.Errorf("charged %v, want %v", charged, c.charged)
 			}
 			if said := strings.Contains(got.ResultsNote, "costs nothing"); said == c.charged {

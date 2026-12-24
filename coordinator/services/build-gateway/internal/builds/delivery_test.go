@@ -817,7 +817,7 @@ func (r *hookedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Who pays, and how much (ADR 0004, section 5). What workloads-svc says counts, whether
+// Who pays, and how much. What workloads-svc says counts, whether
 // its report arrives or is read back later.
 func TestWhoPays(t *testing.T) {
 	const m = time.Minute

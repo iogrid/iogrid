@@ -46,7 +46,7 @@ func init() {
 		if err := pg.EnsureSchema(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `TRUNCATE build_gateway_builds CASCADE`); err != nil {
+		if _, err := pool.Exec(ctx, `TRUNCATE build_gateway_builds, build_gateway_files CASCADE`); err != nil {
 			t.Fatal(err)
 		}
 		return pg

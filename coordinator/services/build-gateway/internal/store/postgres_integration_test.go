@@ -32,6 +32,24 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+// The autoscaler starts several pods at once.
+func TestEnsureSchema_ThreePodsAtOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s := NewPostgres(testPool(t), nil)
+	for range 20 {
+		started := make(chan error, 3)
+		for range cap(started) {
+			go func() { started <- s.EnsureSchema(ctx) }()
+		}
+		for range cap(started) {
+			if err := <-started; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 // The schema step of a new pod and a request on an old one must not wait for each other:
 // PostgreSQL ends one of them then, and if it is the step, the new pod does not start.
 func TestEnsureSchema_BesideARequest(t *testing.T) {

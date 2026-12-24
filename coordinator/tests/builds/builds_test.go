@@ -192,7 +192,7 @@ echo not returned > build/other.txt`)
 		if v := w.build(t, p.id); v.Status != "succeeded" || len(v.Artifacts) != 1 || v.Artifacts[0] != want2 {
 			t.Errorf("build = %+v, want the result %+v", v, want2)
 		}
-		if files, _ := os.ReadDir(filepath.Dir(result)); len(files) != 1 {
+		if files, _ := os.ReadDir(filepath.Dir(result)); len(files) != 2 { // and .gitignore
 			t.Errorf("results: %v", files)
 		}
 		w.paid(t, p.id, ours)
@@ -202,6 +202,13 @@ echo not returned > build/other.txt`)
 	}
 	if n := ours.begun(t); n != 2 {
 		t.Errorf("two builds ran in %d virtual machines", n)
+	}
+	// Nobody has started the program again since the services were. Its next build comes with
+	// the poll, whatever became of its stream to workloads-svc.
+	next := w.tool(t, projects[0].dir, nil, "--no-results", "--command", "cat App/main.swift")
+	next.exits(t, 0)
+	if n := ours.begun(t); n != 3 || !strings.Contains(next.log.String(), projects[0].code) {
+		t.Errorf("the build after the restart: %d virtual machines, log %q", n, &next.log)
 	}
 	if n := stranger.begun(t); n != 0 {
 		t.Errorf("a Mac that is not trusted began %d builds", n)

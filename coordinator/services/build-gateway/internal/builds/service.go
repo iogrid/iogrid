@@ -574,9 +574,9 @@ type statusUpdate struct {
 }
 
 // paysProvider reports whether a build that has just ended is metered and settled, that
-// is whether its customer is charged for the time from StartedAt to FinishedAt (ADR 0004,
-// section 5): every build that has begun, whatever its exit code says, for the command of
-// the customer can bring about each of them.
+// is whether its customer is charged for the time from StartedAt to FinishedAt: every build
+// that has begun, whatever its exit code says, for the command of the customer can bring
+// about each of them. docs/how-to/submit-ios-build.md tells it to the customer.
 //
 // Not so a build that was given up (OWNER DECISION, #843): its Mac was silent for 15
 // minutes or stopped its program, for the second time, or ReapStale failed the build.
