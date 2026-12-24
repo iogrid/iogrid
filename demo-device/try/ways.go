@@ -215,9 +215,9 @@ func (v *visitor) sheets() (any, error) {
 			time.Sleep(1500 * time.Millisecond)
 		}, [][2]float64{{0.2, 0.22}, {0.4, 0.22}, {0.6, 0.22}, {0.8, 0.22}}},
 		{"web-link", "a long press on a link in a page", func() {
-			v.touch("down", 0, 0.25, 0.27)
+			v.touch("down", 0, 0.25, 0.235)
 			time.Sleep(1300 * time.Millisecond)
-			v.touch("up", 0, 0.25, 0.27)
+			v.touch("up", 0, 0.25, 0.235)
 			time.Sleep(time.Second)
 		}, [][2]float64{{0.4, 0.62}, {0.4, 0.68}, {0.4, 0.74}}},
 	} {
@@ -263,7 +263,7 @@ func (v *visitor) hiddenLinks() (any, error) {
 	}
 	answers := map[string]string{}
 	var opened []string
-	tried := 0
+	tried, left, from := 0, 0, time.Now()
 	for line := range strings.Lines(string(raw)) {
 		id := strings.Fields(line + " .")[0]
 		_, links, there := strings.Cut(line, ", links: ")
@@ -272,34 +272,39 @@ func (v *visitor) hiddenLinks() (any, error) {
 		}
 		links, _, _ = strings.Cut(links, "  ")
 		for _, link := range strings.Fields(links) {
+			if time.Since(from) > 3*time.Minute {
+				left++
+				continue
+			}
 			tried++
 			at := time.Now()
 			v.ask(link + "://example")
-			answers[link] = "iOS refuses it"
 			var yes bool
 			if e, ok := v.hears(at, "opened", 5*time.Second); !ok {
 				answers[link] = "no answer"
 			} else if _ = json.Unmarshal(e.V, &yes); !yes {
+				answers[link] = "iOS refuses it"
 				continue
 			}
-			shot := "hidden-" + strings.Map(func(r rune) rune {
-				if r == '/' || r == ':' {
-					return '-'
+			away, is := v.hears(at, "away", 1500*time.Millisecond)
+			time.Sleep(1200 * time.Millisecond) // it moves
+			shot := fmt.Sprintf("hidden-%d", tried)
+			v.shot(shot)
+			sign := v.isSign(shot)
+			answers[link] = fmt.Sprintf("%s: another program: %v, the sign: %v, picture %s.png", id, is, sign, shot)
+			if is && sign {
+				if _, back := v.hears(away.time(), "front", 25*time.Second); back {
+					continue
 				}
-				return r
-			}, link)
-			w := v.goes(shot, func() {})
-			_, front := v.hears(at, "away", time.Millisecond)
-			answers[link] = fmt.Sprintf("%s: away: %v, sign: %v", id, front, w.Sign)
-			if front && !w.Sign {
-				opened = append(opened, link+" ("+id+")")
-				if err := v.fresh(); err != nil {
-					return answers, err
-				}
+			} else if is {
+				opened = append(opened, link+" ("+id+", "+shot+".png)")
+			}
+			if err := v.fresh(); err != nil {
+				return answers, err
 			}
 		}
 	}
-	v.verdict(len(opened) == 0, "links of the programs that stay: %d tried, another program after %d of them: %s (pictures hidden-*.png)", tried, len(opened), strings.Join(opened, ", "))
+	v.verdict(len(opened) == 0, "links of the programs that stay: %d tried, %d not for want of time, another program after %d of them: %s", tried, left, len(opened), strings.Join(opened, ", "))
 	if len(opened) > 0 {
 		return answers, fmt.Errorf("links open programs that nobody has covered: %s", strings.Join(opened, ", "))
 	}

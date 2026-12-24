@@ -31,9 +31,12 @@ program of the phone (`closed.go`).
 
 - **Before the phone starts,** an empty file system in the memory of the machine is laid over the folder of each program that a
   person can open: Safari, Settings, Messages, Files, all of them. In it stands our sign (`sign/sign.m`) under the same name
-  and with the same links. It is done from outside and once, so nothing that the visitor or the app does later can undo it.
+  and with the same links. It is done from outside and once, so nothing that the visitor does can undo it.
 - **When one of them cannot be covered there is no demo,** and the phone does not start: "the rest of the phone cannot be
   closed, so there is no demo". So it is when Safari and Settings are not where we look for them, as in an iOS to come.
+- **Then iOS itself has to show it.** Before the visitor gets the phone, iOS's own list of its programs (`simctl listapps`, kept in
+  `build/listapps.txt`) is compared with what was covered, and Safari is opened once: the sign has to come. A list that is not as
+  we know it ends the demo too, with its words in the log. When a cover is gone later, the demo is over within half a second.
 - **What he sees:** the button Home, a link that leads out of the app, "open in Safari" show a dark page: "This leads out of the
   app. In a demo you can use only the app itself. You will be back in it in a moment." After three seconds the app is back,
   as he left it. The page can leave the button Home away.
@@ -41,8 +44,8 @@ program of the phone (`closed.go`).
 - **What stays:** Spotlight, of which the home screen is made, without its way to the net (`services.go`); the program that
   draws the background; the photo picker with its sample photos; and the page of the web that an app can open inside itself,
   also to sign in, which has no field for an address. The list of a demo is in `build/closed.txt`.
-- **What the app itself may reach** is not limited here. It speaks to the internet from the line of the Mac, so it can also
-  show the address of that line.
+- **What the app itself may reach** is not limited here. It speaks to the internet from the line of the Mac: every server that the
+  app or a page in it calls sees the address of that line, and a page of the web inside the app can lead on to any other page.
 - **It needs `sudo` without a password** for `mount_tmpfs`, as the machine of an order has it. On a Mac of your own the covers stay
   until the Mac starts again, or until `sudo umount` takes them away.
 
@@ -93,4 +96,4 @@ both), and we do neither. No sound.
 |---|---|
 | `bash check.sh` | everything that needs no Mac, with stand-ins for Apple's programs |
 | `bash kit.sh kit.tar.gz` | the kit for `BUILD_GATEWAY_DEMO_KIT`, on Linux |
-| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, every way out of the app that we know, touch to picture, text in many scripts, typing while all processors are busy, a page of the web in the app, two fingers, turning, pictures a second, a slow visitor, a slow line, the end of the encoder, JPEG, restart, ten minutes with the memory of our programs, a second start, and our own app when it lies there as `own.app.tar.gz`. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Lines that begin with `VERDICT:` say how it went. Before that the types of all Swift files (`build/types.txt`), and when the visitor cannot get the phone, the steps that need no screen program (`mac_test.go`). Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |
+| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, every way out of the app that we know, what iOS shows inside of an app (pickers, print, Look Up, sign-in), the links of the programs that stay, touch to picture, text in many scripts, typing while all processors are busy, a page of the web in the app, two fingers, turning, pictures a second, a slow visitor, a slow line, the end of the encoder, JPEG, restart, ten minutes with the memory of our programs, a second start, and our own app when it lies there as `own.app.tar.gz`. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Lines that begin with `VERDICT:` say how it went. Before that our programs are compiled and linked with the product's own call, and the covers are laid and taken away once (`mac_test.go`; alone: `bash try.sh prepare`). When the visitor cannot get the phone, the steps follow that need no screen program. Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |

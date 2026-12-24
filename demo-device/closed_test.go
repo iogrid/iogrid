@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -275,4 +276,79 @@ func TestPlist(t *testing.T) {
 			t.Errorf("%q is read as %v", broken, got)
 		}
 	}
+}
+
+// The list of the phone is made while the app goes in: its own line in it may be half.
+func TestAppHalfInTheList(t *testing.T) {
+	t.Setenv("STAND_IN_INSTALL", "half")
+	w := newWorld(t)
+	w.connected()
+	w.until("running", isState(running))
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A program that lies only in the second place is covered too.
+func TestSecondPlace(t *testing.T) {
+	spoiler = func(root string) {
+		at := filepath.Join(root, "System/Cryptexes/App/Applications/Reader.app")
+		must(t, errors.Join(os.Mkdir(at, 0o755),
+			os.WriteFile(filepath.Join(at, "Info.plist"), writePlist(map[string]any{"CFBundleIdentifier": "com.example.reader", "CFBundleExecutable": "Reader"}), 0o600)))
+	}
+	defer func() { spoiler = nil }()
+	folder := standInsFor(t)
+	all, err := (&phone{root: runtimeRoot(folder)}).programs(t.Context())
+	must(t, err)
+	if !slices.ContainsFunc(all, func(o program) bool { return o.id == "com.example.reader" && !o.stays }) {
+		t.Errorf("nobody covers it: %v", all)
+	}
+}
+
+// macOS remembers the signature of a program that has run. So a second demo gives it a new file, and not other bytes.
+func TestNewFileForTheSign(t *testing.T) {
+	o := &program{folder: t.TempDir(), id: "com.example.reader", info: map[string]any{"CFBundleExecutable": "Reader", signFile: "mark"}}
+	must(t, o.cover(t.Context(), []byte("one"), "mark"))
+	first, err := os.Open(filepath.Join(o.folder, "Reader"))
+	must(t, err)
+	defer func() { _ = first.Close() }()
+	must(t, o.cover(t.Context(), []byte("two"), "mark"))
+	if raw, err := io.ReadAll(first); err != nil || string(raw) != "one" {
+		t.Errorf("the same file with other bytes: %q, %v", raw, err)
+	}
+}
+
+// A phone that runs already may show something that was covered later.
+func TestPhoneThatRunsStartsAgain(t *testing.T) {
+	folder := standInsFor(t)
+	p := &phone{udid: "SEVENTEEN", runs: true}
+	must(t, p.begin(t.Context()))
+	raw, err := os.ReadFile(filepath.Join(folder, "calls"))
+	must(t, err)
+	if off, on := strings.Index(string(raw), "simctl shutdown SEVENTEEN"), strings.Index(string(raw), "simctl boot SEVENTEEN"); off < 0 || on < off {
+		t.Errorf("%s", raw)
+	}
+}
+
+// The app that comes back may be another process than before. From then on that one counts.
+func TestAppThatCameBackCounts(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	w.until("running", isState(running))
+	w.until("a picture", isKeyFrame)
+	pid := func() int {
+		w.demo.mu.Lock()
+		defer w.demo.mu.Unlock()
+		return w.demo.pid
+	}
+	before := pid()
+	w.send(`{"t":"button","name":"home"}`)
+	w.has("xcrun simctl launch SEVENTEEN com.example.shop")
+	for end := time.Now().Add(10 * time.Second); pid() == before; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("still the old number")
+		}
+	}
+	must(t, syscall.Kill(pid(), syscall.SIGKILL))
+	w.until("the app has stopped", isState(appStopped))
 }

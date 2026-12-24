@@ -302,3 +302,20 @@ func TestNoAppBeforeTheKeyIsUsedUp(t *testing.T) {
 		t.Errorf("%v, calls:\n%s", err, raw)
 	}
 }
+
+// While one picture is on its way there is no answer, also when the one before it is long ago.
+func TestPingBehindOnePicture(t *testing.T) {
+	d, conn, _, _ := pinged(t, func(l net.Listener) net.Listener { return slowLine{l} })
+	sent := make(chan error, 1)
+	go func() { sent <- d.send(t.Context(), conn, websocket.MessageBinary, make([]byte, 8<<20)) }()
+	for end := time.Now().Add(2 * time.Second); d.answers(t.Context(), nil); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("a ping gets its answer behind a picture")
+		}
+	}
+	select {
+	case err := <-sent:
+		t.Errorf("this line is not slow: %v", err)
+	default:
+	}
+}

@@ -27,8 +27,8 @@ import (
 // (sign/sign.m) under the same name, with the same links. Safari is not there any more. Whatever leads to it, a link in
 // the app, the share sheet, a button of iOS, leads to the sign, and from there back to the app.
 //
-// It is done from outside and before iOS runs, so it does not depend on what the visitor or the app does later. When one
-// program cannot be covered there is no demo.
+// It is done from outside and before iOS runs, so it does not depend on what the visitor does later. When one program cannot
+// be covered there is no demo, and when a cover is gone later the demo is over.
 
 const (
 	safari      = "com.apple.mobilesafari"
@@ -292,6 +292,10 @@ func (p *phone) compare(ctx context.Context, said string) (left []string, err er
 	}
 	var open []string
 	for _, id := range slices.Sorted(maps.Keys(apps)) {
+		// The app itself goes in at the same time: then it may be in the list without a place, or with one that is gone.
+		if id == p.bundle && !slices.ContainsFunc(p.others, func(o program) bool { return o.id == id }) {
+			continue
+		}
 		about, _ := apps[id].(map[string]any)
 		path, _ := about["Path"].(string)
 		if path == "" {
@@ -303,9 +307,7 @@ func (p *phone) compare(ctx context.Context, said string) (left []string, err er
 		}
 		inside, isOfIOS := strings.CutPrefix(at, root+"/")
 		if !isOfIOS {
-			if id != p.bundle {
-				left = append(left, id)
-			}
+			left = append(left, id)
 			continue
 		}
 		if slices.ContainsFunc(p.others, func(o program) bool { return o.folder == at && o.info != nil }) || kept[id] != "" || hidden(about) {

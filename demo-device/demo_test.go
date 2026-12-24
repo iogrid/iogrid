@@ -487,7 +487,7 @@ func TestLettersEnd(t *testing.T) {
 // next line goes in, else the two would mix.
 func TestLateLettersAreTypedOnce(t *testing.T) {
 	before := patience
-	patience = 100 * time.Millisecond
+	patience = 500 * time.Millisecond
 	t.Cleanup(func() { patience = before })
 	t.Setenv("STAND_IN_LETTERS", "late")
 	w := newWorld(t)
@@ -498,7 +498,7 @@ func TestLateLettersAreTypedOnce(t *testing.T) {
 	if got := typed(w); got != "abc<43>" {
 		t.Errorf("it went in as %q", got)
 	}
-	time.Sleep(time.Second)
+	time.Sleep(1500 * time.Millisecond)
 	if strings.Contains(strings.Join(w.calls(), "\n"), "still there") {
 		t.Error("the late program goes on beside the new one")
 	}

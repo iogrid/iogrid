@@ -99,6 +99,9 @@ func xcrun(args []string) error {
 			return nil
 		}
 		all := map[string]any{"com.example.shop": map[string]any{"Path": os.Getenv(standInFolder)}}
+		if os.Getenv("STAND_IN_INSTALL") == "half" {
+			all["com.example.shop"] = map[string]any{}
+		}
 		for _, id := range strings.Fields(os.Getenv("STAND_IN_LEFT")) {
 			all[id] = map[string]any{"Path": os.Getenv(standInFolder)}
 		}
@@ -321,7 +324,7 @@ func fakeLetters() error {
 			return err
 		}
 		if os.Getenv("STAND_IN_LETTERS") == "late" {
-			time.Sleep(700 * time.Millisecond)
+			time.Sleep(1500 * time.Millisecond)
 			if err := note("late, and still there"); err != nil {
 				return err
 			}
