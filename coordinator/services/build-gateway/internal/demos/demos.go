@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -78,6 +79,10 @@ var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, Time
 // StartFailed, and so does a maker without room, within seconds.
 var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true}
 
+// failedStarts in a row end a link: the minutes on a Mac are the maker's, and a visitor cannot
+// know that the next start will fail too.
+const failedStarts = 3
+
 // Refusal is an answer to somebody who may not do what he asks for.
 type Refusal struct {
 	Code string
@@ -90,6 +95,7 @@ var (
 	ErrOff         = &Refusal{"switched_off", "demos are switched off here at the moment"}
 	ErrNoLink      = &Refusal{"link_unknown", "there is no demo behind this link"}
 	ErrLinkExpired = &Refusal{"link_expired", "this link is over"}
+	ErrNoStart     = &Refusal{"app_does_not_start", "the app did not start three times in a row, so its link has ended"}
 	ErrLinkUsedUp  = &Refusal{"link_used_up", "this link has been started as often as it may be"}
 	ErrRunning     = &Refusal{"already_running", "somebody is using this link at the moment"}
 	ErrWorkspace   = &Refusal{"too_many_for_workspace", "too many demos of this maker are running, or were started today"}
@@ -98,6 +104,7 @@ var (
 	ErrNoApp       = &Refusal{"no_app", "no result of this build is an app for the simulator"}
 	ErrBuildOpen   = &Refusal{"build_not_ready", "the build has not succeeded"}
 	ErrManyLinks   = &Refusal{"too_many_links", "the build has enough links; end one of them first"}
+	ErrOneLink     = &Refusal{"one_at_a_time", "another link of yours is being made at the moment, try again"}
 	ErrTooLarge    = &Refusal{"app_too_large", "the app is too large for a demo"}
 	ErrNoDemo      = &Refusal{"not_found", "there is no such demo"}
 	ErrOver        = &Refusal{"over", "the demo is over"}
@@ -122,10 +129,11 @@ type Limits struct {
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
 	Run             time.Duration // from the first picture
 	Idle            time.Duration
-	VisitorAway     time.Duration
+	VisitorAway     time.Duration // while he is in the line, see away
 	Lease           time.Duration
 	KeepStatistics  time.Duration
 	claim, tidyRest time.Duration
+	step            time.Duration // of a round
 }
 
 func (l Limits) orDefaults() Limits {
@@ -136,10 +144,22 @@ func (l Limits) orDefaults() Limits {
 		Open: cmp.Or(l.Open, 20), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
 		Run: cmp.Or(l.Run, 10*time.Minute), Idle: cmp.Or(l.Idle, 2*time.Minute),
-		VisitorAway: cmp.Or(l.VisitorAway, 30*time.Second), Lease: cmp.Or(l.Lease, 30*time.Second),
+		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
 		claim:          cmp.Or(l.claim, 5*time.Minute), tidyRest: cmp.Or(l.tidyRest, time.Hour),
+		step: cmp.Or(l.step, 30*time.Second),
 	}
+}
+
+// away is how long a visitor may be away and still find what he left. A phone that nobody touches
+// locks itself and stops the page, so this has to be time enough to look at it again. In the line
+// it costs nothing, because nobody gets a Mac who is not here (claim). With an order it is as long
+// as a demo runs without a touch: a Mac works for nobody no longer than that.
+func (l Limits) away(ordered bool) time.Duration {
+	if ordered {
+		return min(l.VisitorAway, l.Idle)
+	}
+	return l.VisitorAway
 }
 
 // Options of New.
@@ -168,7 +188,10 @@ type Service struct {
 	kit       []kitFile
 	limits    Limits
 	calls     chan struct{} // a place for each call of a visitor
+	waiting   atomic.Int64  // calls of visitors that have or want one
 	reads     chan struct{} // one: the names of the files in one archive can take 100 MB
+	keeping   chan struct{} // one: see keep
+	making    sync.Map      // the workspaces for which this pod makes a link at the moment
 	tidied    atomic.Int64
 	sending   atomic.Int64 // orders that this pod sends at the moment
 }
@@ -183,7 +206,7 @@ func New(o Options) (*Service, error) {
 	}
 	s := &Service{pool: o.Pool, builds: o.Builds, log: o.Logger, on: o.On, limits: o.Limits.orDefaults()}
 	s.calls = make(chan struct{}, s.limits.Calls)
-	s.reads = make(chan struct{}, 1)
+	s.reads, s.keeping = make(chan struct{}, 1), make(chan struct{}, 1)
 	if !o.On {
 		return s, nil
 	}
@@ -217,7 +240,9 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at        TIMESTAMPTZ NOT NULL,
     starts_left       INT NOT NULL CHECK (starts_left >= 0),
-    ended_at          TIMESTAMPTZ
+    failed_starts     INT NOT NULL DEFAULT 0, -- in a row
+    ended_at          TIMESTAMPTZ,
+    ended_why         TEXT NOT NULL DEFAULT '' -- '': by its maker
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_links_build ON build_gateway_demo_links (build_id);
 
@@ -258,14 +283,20 @@ CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_picture ON build_gateway_demo
 }
 
 // enter takes a place for a call of a visitor. Strangers share a few connections to the
-// database, so that however many they are, the builds have the others.
+// database, so that however many they are, the builds have the others. And few of them wait: each
+// takes memory of the program that has the builds, for 3 s when the database is slow.
 func (s *Service) enter(ctx context.Context) (leave func(), err error) {
+	if s.waiting.Add(1) > int64(50*s.limits.Calls) {
+		s.waiting.Add(-1)
+		return nil, ErrBusy
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	select {
 	case s.calls <- struct{}{}:
-		return func() { <-s.calls }, nil
+		return func() { <-s.calls; s.waiting.Add(-1) }, nil
 	case <-ctx.Done():
+		s.waiting.Add(-1)
 		return nil, ErrBusy
 	}
 }
@@ -311,22 +342,31 @@ func (s *Service) oneAtATime(ctx context.Context, f func(pgx.Tx) error) error {
 // by Round.
 func end(ctx context.Context, tx pgx.Tx, id string, why Reason) error {
 	var link string
-	var pictured bool
+	var pictured, begun bool
 	err := tx.QueryRow(ctx, `
 UPDATE build_gateway_demos
    SET status = 'ended', reason = $2, ended_at = now(), order_done = order_id IS NULL AND claimed_until < now()
  WHERE id = $1 AND status <> 'ended'
-RETURNING link_id, picture_at IS NOT NULL`, id, string(why)).Scan(&link, &pictured)
+RETURNING link_id, picture_at IS NOT NULL, begun_at IS NOT NULL OR device_at IS NOT NULL`, id, string(why)).Scan(&link, &pictured, &begun)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if pictured || !givenBack[why] {
-		return nil
+	switch {
+	case pictured:
+		_, err = tx.Exec(ctx, `UPDATE build_gateway_demo_links SET failed_starts = 0 WHERE id = $1`, link)
+	case givenBack[why]:
+		_, err = tx.Exec(ctx, `UPDATE build_gateway_demo_links SET starts_left = starts_left + 1 WHERE id = $1`, link)
+	case begun && (why == StartFailed || why == DeviceLost):
+		_, err = tx.Exec(ctx, `
+UPDATE build_gateway_demo_links
+   SET failed_starts = failed_starts + 1,
+       ended_why = CASE WHEN ended_at IS NULL AND failed_starts + 1 >= $2 THEN $3 ELSE ended_why END,
+       ended_at = CASE WHEN failed_starts + 1 >= $2 THEN COALESCE(ended_at, now()) ELSE ended_at END
+ WHERE id = $1`, link, failedStarts, ErrNoStart.Code)
 	}
-	_, err = tx.Exec(ctx, `UPDATE build_gateway_demo_links SET starts_left = starts_left + 1 WHERE id = $1`, link)
 	return err
 }
 

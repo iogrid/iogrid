@@ -46,6 +46,7 @@ type gateway struct {
 	answer control.Answer
 	away   bool // it does not answer
 	calls  int
+	viewer bool // what the last renewal said of him
 
 	anyDemo bool // each has its own, and all are held by who asks
 }
@@ -88,6 +89,7 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 		g.said.Release = true
 	}
 	g.spent = g.spent || r.Device
+	g.viewer = r.Viewer
 	g.said.Device, g.said.Picture = g.spent, g.said.Picture || r.Picture
 	if g.answer.State.State != control.Ended {
 		if r.Picture {
@@ -142,7 +144,7 @@ func (s *syncBuffer) String() string {
 
 func newEnv(t *testing.T) *env {
 	return &env{t: t, logs: &syncBuffer{}, gate: &gateway{answer: control.Answer{
-		State: control.State{State: "waiting", App: "Shop", Place: 1}, IdleSeconds: 60, RunSeconds: 200, AwaySeconds: 15, LeaseSeconds: 15}}}
+		State: control.State{State: "waiting", App: "Shop", Place: 1, Away: 15}, IdleSeconds: 60, RunSeconds: 200, LeaseSeconds: 15}}}
 }
 
 // pod is one pod of demo-gateway, with its two listeners.

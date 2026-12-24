@@ -62,6 +62,7 @@ type State struct {
 	Typical  int    `json:"typical_start_seconds,omitempty"`
 	OfStarts int    `json:"typical_of_starts,omitempty"`
 	Left     int    `json:"left_seconds,omitempty"`
+	Away     int    `json:"away_seconds,omitempty"`
 }
 
 // Ended is the State of a demo that is over.
@@ -75,7 +76,6 @@ type Answer struct {
 	State        State  `json:"state"`
 	IdleSeconds  int    `json:"idle_seconds"`
 	RunSeconds   int    `json:"run_seconds"`
-	AwaySeconds  int    `json:"away_seconds"`
 	LeaseSeconds int    `json:"lease_seconds"`
 }
 

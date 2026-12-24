@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -143,6 +144,26 @@ func TestHTTP(t *testing.T) {
 
 // Every visitor arrives with the same address of our own entry (measured). 12 of them, each
 // with a link of his own, must all get in.
+func TestHTTP_BodiesHaveATimeLimit(t *testing.T) {
+	h := newEnv(t).api()
+	w := &deadline{ResponseRecorder: httptest.NewRecorder()}
+	h.ServeHTTP(w, httptest.NewRequest("POST", "/v1/demos", strings.NewReader(`{"link":"x"}`)))
+	if left := time.Until(w.read); left < 4*time.Second || left > 5*time.Second {
+		t.Errorf("the body of a visitor has %s, want 5 s", left)
+	}
+}
+
+// deadline remembers until when the body may be read.
+type deadline struct {
+	*httptest.ResponseRecorder
+	read time.Time
+}
+
+func (d *deadline) SetReadDeadline(t time.Time) error {
+	d.read = t
+	return nil
+}
+
 func TestHTTP_VisitorsWithOneAddress(t *testing.T) {
 	e := newEnv(t)
 	e.limits = Limits{OpenPerSpace: 100}

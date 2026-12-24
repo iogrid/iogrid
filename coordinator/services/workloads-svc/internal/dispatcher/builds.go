@@ -430,8 +430,10 @@ func (d *D) Waiting(ctx context.Context, w *store.Workload) (place int, reason s
 
 // BuildsBefore tells how many builds go before w, the machine of a demo: the ones that the
 // Macs for it have, unless one of these has room, and the ones that wait and that such a Mac
-// gets first. next is the same number for a demo that has no machine ordered yet. A build
-// that none of these Macs can run takes nothing from a demo, so it does not count.
+// gets first. Of several Macs the first one that ends its build takes the next in the line, so
+// what they have counts as one, and each more that has room takes one of those that wait. next is
+// the same number for a demo that has no machine ordered yet. A build that none of these Macs can
+// run takes nothing from a demo, so it does not count.
 func (d *D) BuildsBefore(ctx context.Context, w *store.Workload) (before, next int, err error) {
 	queue, err := d.queued(ctx)
 	if err != nil {
@@ -458,20 +460,17 @@ func (d *D) BuildsBefore(ctx context.Context, w *store.Workload) (before, next i
 			before++
 		}
 	}
-	return before, next, nil
+	return max(before, 0), max(next, 0), nil
 }
 
-// buildsInTheWay counts the builds that these Macs have, and returns 0 while one of them
-// has room for one more.
+// buildsInTheWay is 1 when a build has to end before one of these Macs has room, 0 when there is
+// room for one more, and one less for each further one.
 func (d *D) buildsInTheWay(ctx context.Context, macs []store.Mac) (int, error) {
 	taken, err := d.Store.ListLiveIOSBuilds(ctx)
 	if err != nil {
 		return 0, err
 	}
 	taken = slices.DeleteFunc(taken, func(w *store.Workload) bool { return w.Status == store.StatusQueued })
-	if len(taken) < len(macs) {
-		return 0, nil // one of them has nothing to do
-	}
 	all, builds := map[string]int{}, map[string]int{}
 	for _, w := range taken {
 		attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
@@ -487,14 +486,15 @@ func (d *D) buildsInTheWay(ctx context.Context, macs []store.Mac) (int, error) {
 			builds[mac]++
 		}
 	}
-	n := 0
+	room, n := 0, 0
 	for _, m := range macs {
-		if all[m.ProviderID] < d.room(m) {
-			return 0, nil
-		}
+		room += max(d.room(m)-all[m.ProviderID], 0)
 		n += builds[m.ProviderID]
 	}
-	return n, nil
+	if room > 0 {
+		return 1 - room, nil
+	}
+	return min(n, 1), nil
 }
 
 // giveBack puts a build that its Mac cannot finish back in its place in the

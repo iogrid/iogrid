@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -44,17 +45,21 @@ type session struct {
 	reason   string    // it is over, and this is why
 	leave    bool      // the pod stops and has nothing to lose here
 	begun    time.Time // the session
-	seen     time.Time // the visitor's socket was there
+	seen     time.Time // the visitor was there
+	bye      bool      // and has closed the page
 	touched  time.Time // the visitor did something
 	picture  time.Time // the first one was sent to him
 	warned   string    // the warning that he sees
 	heldTill time.Time // the lease, on our side
 	closed   bool
+
+	knocking atomic.Int64 // devices of this demo whose key is not checked yet
 }
 
 type viewer struct {
 	conn *socket
 	line *line
+	bye  bool // his browser has closed the connection itself
 }
 
 type device struct {
@@ -68,7 +73,7 @@ func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session 
 	s := &session{
 		hub: h, id: id, epoch: a.Epoch, log: h.log.With(slog.String("demo_id", id)),
 		kick: make(chan struct{}, 1), done: make(chan struct{}), state: a.State, begun: now, seen: now,
-		idle: h.seconds(a.IdleSeconds), run: h.seconds(a.RunSeconds), away: h.seconds(a.AwaySeconds), lease: h.seconds(a.LeaseSeconds),
+		idle: h.seconds(a.IdleSeconds), run: h.seconds(a.RunSeconds), away: h.seconds(a.State.Away), lease: h.seconds(a.LeaseSeconds),
 	}
 	s.heldTill = s.ours(asked)
 	return s
@@ -160,7 +165,7 @@ func (s *session) ours(asked time.Time) time.Time { return asked.Add(s.lease - s
 func (s *session) seenNow() control.Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return control.Request{Viewer: s.viewer != nil, Device: s.device != nil, Picture: !s.picture.IsZero(), End: s.reason}
+	return control.Request{Viewer: s.viewer != nil && !s.viewer.conn.quiet.Load(), Device: s.device != nil, Picture: !s.picture.IsZero(), End: s.reason}
 }
 
 // look ends the demo when its time is over, and warns before.
@@ -172,9 +177,15 @@ func (s *session) look(now time.Time) {
 	}
 	if s.viewer != nil {
 		s.seen = now
-	} else if now.Sub(s.seen) >= s.away {
-		s.endLocked(control.Left)
-		return
+	} else {
+		away := s.away
+		if s.bye {
+			away = min(away, s.hub.seconds(afterBye))
+		}
+		if now.Sub(s.seen) >= away {
+			s.endLocked(control.Left)
+			return
+		}
 	}
 	if s.picture.IsZero() {
 		return
@@ -240,6 +251,9 @@ func (s *session) leaves() bool {
 func (s *session) tell(st control.State) (over bool) {
 	s.mu.Lock()
 	s.state = st
+	if st.Away > 0 { // it is another one once a Mac works for him
+		s.away = s.hub.seconds(st.Away)
+	}
 	if key := changes(st); key != s.shown {
 		s.shown = key
 		s.toViewer(stateMessage(st), false)
@@ -308,7 +322,7 @@ func (s *session) askKey() {
 func (s *session) serveViewer(ctx context.Context, conn *socket) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	v := &viewer{conn, newLine(s.hub.Second)}
+	v := &viewer{conn: conn, line: newLine(s.hub.Second)}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -339,7 +353,7 @@ func (s *session) serveViewer(ctx context.Context, conn *socket) {
 	s.mu.Lock()
 	if s.viewer == v {
 		s.viewer = nil
-		s.seen = time.Now()
+		s.seen, s.bye = conn.lastSign(), v.bye
 	}
 	s.mu.Unlock()
 	if code != 0 {
@@ -408,6 +422,9 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 	for {
 		kind, raw, err := v.conn.Read(ctx)
 		if err != nil {
+			// The page was closed or is loaded again. A phone that sleeps, or a line that breaks, says nothing.
+			code := websocket.CloseStatus(err)
+			v.bye = code == websocket.StatusGoingAway || code == websocket.StatusNormalClosure
 			return 0
 		}
 		if kind != websocket.MessageText {

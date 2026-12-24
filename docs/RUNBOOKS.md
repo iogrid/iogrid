@@ -1084,10 +1084,18 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | `BUILD_GATEWAY_DEMO_MINUTES`, `_IDLE_SECONDS`, `_START_MINUTES`, `_WAIT_MINUTES` | build-gateway | 10, 120, 15, 30 | with a picture; without a touch; from the begin on the Mac to the picture; in the line. More `_MINUTES` need a larger `DEMO_GATEWAY_STOP_MINUTES`, or a roll-out cuts demos off |
 | `BUILD_GATEWAY_DEMO_PAGE_URL`, `_DEVICE_URL`, `_KIT` | build-gateway | | the page of the website, the base address for the machines (`wss://`), the program for them. That one is built from `demo-device/` into the image, which also sets `_KIT` |
 | `DEMO_GATEWAY_ORIGINS` | demo-gateway | `https://iogrid.org` | the websites whose page may connect |
-| `DEMO_GATEWAY_SOCKETS`, `_STRANGERS` | demo-gateway | 400, 100 | sockets in one pod, and visitors who have not shown a key yet |
+| `DEMO_GATEWAY_SOCKETS`, `_STRANGERS` | demo-gateway | 400, 100 | sockets in one pod; visitors who have not shown a key yet, and as many devices whose key is not checked yet |
 | `DEMO_GATEWAY_STOP_MINUTES` | demo-gateway | 11 | how long a pod that stops goes on with its demos; `terminationGracePeriodSeconds` is a minute more than this and the `preStop` hook |
 
 None of the limits counts the address of a visitor: behind our entries all have the same one.
+
+**Links that ended by a fault of ours.** Three starts in a row without a picture end a link, also when our Macs or the program for them
+were the reason. When that is repaired, this opens those of the last day again, in the database of `build-gateway`:
+
+```sql
+UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_starts = 0
+ WHERE ended_why = 'app_does_not_start' AND ended_at > now() - interval '1 day' AND expires_at > now();
+```
 
 **After an update of `demo-gateway`** the old pod stands in `Terminating` for up to 12 minutes. That is right: it still has demos. `kubectl delete pod --force` ends them with `interrupted`.
 

@@ -54,9 +54,11 @@ export const socketUrl = (base: string, id: string) =>
   `${base.replace(/^http/, "ws")}/v1/demos/${encodeURIComponent(id)}/view`;
 
 const PLACE = "iogrid-demo";
+/** No demo lasts longer, with all the waiting before it. */
+const KEPT_FOR = 60 * 60_000;
 const REFERENCE = /^[A-Za-z0-9_-]{43}$/;
 
-/** What this tab knows. It is gone with the tab, and other tabs do not see it. */
+/** What this tab knows. It is gone with the tab, and other tabs do not see it; but see `remember`. */
 export interface Memory {
   reference?: string;
   /** The demo that this tab has started. */
@@ -64,21 +66,43 @@ export interface Memory {
   key?: string;
 }
 
-export function recall(): Memory {
+function read(from: () => Storage): Memory & { at?: number } {
   try {
-    const m: unknown = JSON.parse(sessionStorage.getItem(PLACE) ?? "{}");
-    return isObject(m) ? (m as Memory) : {};
+    const m: unknown = JSON.parse(from().getItem(PLACE) ?? "{}");
+    return isObject(m) ? m : {};
   } catch {
     return {};
   }
 }
 
+export const recall = (): Memory => read(() => sessionStorage);
+
+/** A phone or a tablet: a finger is what it is used with. */
+export const isPhone = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
+
+/**
+ * A phone that needs its memory ends the whole browser while another app is in front, and then
+ * the tab comes back without what it knew. So on a phone the demo is kept outside of the tab
+ * too, until it is over. Not on a computer: that one can belong to several people.
+ */
 export function remember(m: Memory): void {
+  const { id } = recall();
   try {
     sessionStorage.setItem(PLACE, JSON.stringify(m));
+    if (m.id && isPhone()) localStorage.setItem(PLACE, JSON.stringify({ ...m, at: Date.now() }));
+    else if (id && id === read(() => localStorage).id) localStorage.removeItem(PLACE);
   } catch {
     // The browser keeps nothing for this page. Then a reload needs the link again.
   }
+}
+
+/** The demo of a tab that is gone, if it can still run and was not started with another link. */
+export function lostOne(reference?: string): Memory | undefined {
+  const { at = 0, ...m } = read(() => localStorage);
+  if (!m.id || !m.key || (reference && reference !== m.reference)) return undefined;
+  if (Date.now() - at < KEPT_FOR) return m;
+  localStorage.removeItem(PLACE);
+  return undefined;
 }
 
 /**

@@ -23,9 +23,14 @@ const (
 
 // Round brings every open demo one step further, and every one that has to end to its
 // end. It returns the first error; the rest is still done, and all of it again in the
-// next round.
+// next round. Each step has a time limit: when one hangs, the others still end and cancel.
 func (s *Service) Round(ctx context.Context) error {
-	return errors.Join(s.expire(ctx), s.follow(ctx), s.promote(ctx), s.tidy(ctx))
+	step := func(f func(context.Context) error) error {
+		ctx, cancel := context.WithTimeout(ctx, s.limits.step)
+		defer cancel()
+		return f(ctx)
+	}
+	return errors.Join(step(s.expire), step(s.follow), s.promote(ctx), step(s.tidy))
 }
 
 // Run calls Round until ctx ends.
@@ -45,19 +50,20 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 // expire ends what nobody else can: demo-gateway ends its sessions by itself, but not
-// when it is gone.
+// when it is gone. Whoever waits in the line does not lose his place by that: his page cannot
+// come back before the lease is over, so his time to do it begins there.
 func (s *Service) expire(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
 SELECT id, CASE
     WHEN NOT $1 THEN 'switched_off'
     WHEN device_at IS NOT NULL AND lease_until < now() THEN 'interrupted'
     WHEN picture_at + $2::interval < now() THEN 'time_over'
-    WHEN viewer_seen_at + $3::interval < now() AND lease_until < now() THEN 'left'
+    WHEN GREATEST(viewer_seen_at, lease_until) + CASE WHEN order_id IS NULL THEN $3::interval ELSE $6::interval END < now() THEN 'left'
     WHEN picture_at IS NULL AND begun_at + $4::interval < now() THEN 'start_failed'
     WHEN begun_at IS NULL AND device_at IS NULL AND created_at + $5::interval < now() THEN 'no_machine'
   END AS why
   FROM build_gateway_demos WHERE status <> 'ended'`,
-		s.on, s.limits.Run+s.limits.Lease, s.limits.VisitorAway, s.limits.StartWithin, s.limits.WaitFor)
+		s.on, s.limits.Run+s.limits.Lease, s.limits.away(false), s.limits.StartWithin, s.limits.WaitFor, s.limits.away(true))
 	if err != nil {
 		return err
 	}
@@ -131,8 +137,10 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL
 UPDATE build_gateway_demos
    SET builds_before = $2, builds_before_next = $3,
        begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) END,
-       status = CASE WHEN status = 'running' THEN status WHEN $4 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
- WHERE id = $1 AND status <> 'ended'`, d.ID, v.BuildsBefore, v.BuildsBeforeNext, v.Status == builds.StatusRunning)
+       status = CASE WHEN status = 'running' THEN status WHEN $4 OR $5 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
+ WHERE id = $1 AND status <> 'ended'`, d.ID, v.BuildsBefore, v.BuildsBeforeNext, v.Status == builds.StatusRunning,
+				// His Mac makes the machine. The status alone does not say so: it is the same while workloads-svc is away.
+				v.Status == builds.StatusDispatched && v.BuildsBefore != nil)
 			return err
 		}())
 	}
@@ -150,7 +158,9 @@ func (s *Service) promote(ctx context.Context) error {
 	if !s.on || s.sending.Load() >= int64(s.limits.Orders) {
 		return nil
 	}
-	c, ok, err := s.claim(ctx)
+	limit, cancel := context.WithTimeout(ctx, s.limits.step)
+	defer cancel()
+	c, ok, err := s.claim(limit)
 	if err != nil || !ok {
 		return err
 	}

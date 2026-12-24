@@ -68,7 +68,7 @@ func (h *Hub) copy(ctx context.Context, from, to *socket) {
 		kind, raw, err := from.Read(ctx)
 		if err != nil {
 			code := websocket.CloseStatus(err)
-			if code != websocket.StatusNormalClosure && code != websocket.StatusMessageTooBig && code != websocket.StatusPolicyViolation && code < 4000 {
+			if code != websocket.StatusNormalClosure && code != websocket.StatusGoingAway && code != websocket.StatusMessageTooBig && code != websocket.StatusPolicyViolation && code < 4000 {
 				code = websocket.StatusServiceRestart // the connection broke: both may try again
 			}
 			_ = to.Close(code, "")

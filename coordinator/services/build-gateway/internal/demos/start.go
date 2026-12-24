@@ -29,6 +29,8 @@ type State struct {
 	OfStarts int `json:"typical_of_starts,omitempty"`
 	// Left is how long a running demo still lasts.
 	Left int `json:"left_seconds,omitempty"`
+	// Away is how long the visitor may be away, and his place or his demo is kept.
+	Away int `json:"away_seconds,omitempty"`
 }
 
 // Started is the answer to a visitor who has pressed "Start".
@@ -65,18 +67,20 @@ func (s *Service) Start(ctx context.Context, reference string) (*Started, error)
 	var viewer []byte
 	d.ViewerKey, viewer = newKey()
 	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
-		var workspace string
+		var workspace, why string
 		var live bool
 		var left, open int
 		err := tx.QueryRow(ctx, `
-SELECT workspace_id, app, ended_at IS NULL AND expires_at > now(), starts_left,
+SELECT workspace_id, app, ended_at IS NULL AND expires_at > now(), ended_why, starts_left,
        (SELECT count(*) FROM build_gateway_demos d WHERE d.link_id = l.id AND d.status <> 'ended')
-  FROM build_gateway_demo_links l WHERE id = $1 FOR UPDATE`, link).Scan(&workspace, &d.App, &live, &left, &open)
+  FROM build_gateway_demo_links l WHERE id = $1 FOR UPDATE`, link).Scan(&workspace, &d.App, &live, &why, &left, &open)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoLink
 		case err != nil:
 			return err
+		case why == ErrNoStart.Code:
+			return ErrNoStart
 		case !live:
 			return ErrLinkExpired
 		case open > 0:
@@ -164,18 +168,21 @@ var (
 func (s *Service) stateIn(ctx context.Context, q querier, id string) (*State, error) {
 	st := &State{}
 	var before, left int
+	var ordered bool
 	// The line is that of claim: whoever has an order, and then as they are claimed.
 	err := q.QueryRow(ctx, `
-SELECT d.status, d.reason, l.app, d.ordered_at IS NOT NULL,
-       (SELECT count(*) FROM build_gateway_demos o WHERE o.status <> 'ended' AND d.order_id IS NULL AND o.id <> d.id
-           AND (o.order_id IS NOT NULL OR (o.claimed_until, o.created_at, o.id) < (d.claimed_until, d.created_at, d.id))),
+WITH me AS (SELECT d.*, t.* FROM build_gateway_demos d, `+turn+` WHERE d.id = $1)
+SELECT d.status, d.reason, l.app, d.order_id IS NOT NULL, d.ordered_at IS NOT NULL,
+       (SELECT count(*) FROM me, (SELECT d.*, t.* FROM build_gateway_demos d, `+turn+` WHERE d.status <> 'ended') o
+         WHERE me.order_id IS NULL AND o.id <> me.id
+           AND (o.order_id IS NOT NULL OR (o.claimed_until, o.round, o.served, o.created_at, o.id) < (me.claimed_until, me.round, me.served, me.created_at, me.id))),
        CASE WHEN d.status <> 'waiting' THEN NULL WHEN d.ordered_at IS NOT NULL THEN d.builds_before
             ELSE (SELECT o.builds_before_next FROM build_gateway_demos o
                    WHERE o.status <> 'ended' AND o.ordered_at IS NOT NULL ORDER BY o.ordered_at DESC LIMIT 1) END,
        extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int,
        COALESCE(extract(epoch FROM d.picture_at + $2::interval - now())::int, 0)
-  FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id WHERE d.id = $1`, id, s.limits.Run).
-		Scan(&st.State, &st.Reason, &st.App, &st.Machine, &before, &st.Builds, &st.Waited, &left)
+  FROM me d JOIN build_gateway_demo_links l ON l.id = d.link_id`, id, s.limits.Run).
+		Scan(&st.State, &st.Reason, &st.App, &ordered, &st.Machine, &before, &st.Builds, &st.Waited, &left)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoDemo
 	}
@@ -183,9 +190,11 @@ SELECT d.status, d.reason, l.app, d.ordered_at IS NOT NULL,
 		return nil, err
 	}
 	st.Machine = st.Machine && st.State == Waiting
-	switch st.State {
-	case Ended:
+	if st.State == Ended {
 		return st, nil
+	}
+	st.Away = seconds(s.limits.away(ordered))
+	switch st.State {
 	case Running:
 		st.Left = max(left, 0)
 		return st, nil

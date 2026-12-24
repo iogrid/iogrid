@@ -24,6 +24,8 @@ export interface DemoState {
   typical_start_seconds?: number;
   typical_of_starts?: number;
   left_seconds?: number;
+  /** So long the page may be away, and his place or his demo is kept. */
+  away_seconds?: number;
 }
 
 export interface Hello {

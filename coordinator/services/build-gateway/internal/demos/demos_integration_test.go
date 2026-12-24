@@ -9,13 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
 )
@@ -77,6 +81,23 @@ func TestDemo_WholeWay(t *testing.T) {
 		if st := e.state(d); st.State != Waiting || st.Place != 1 || !st.Machine || st.Builds == nil || *st.Builds != n {
 			t.Errorf("behind %d builds: %+v", n, st)
 		}
+	}
+	// His Mac makes the machine: he waits for nobody any more. If it gives the order back, he does.
+	for _, c := range []struct {
+		status string
+		want   Status
+	}{{"dispatched", Starting}, {"queued", Waiting}, {"dispatched", Starting}} {
+		e.macs.SetState(order, workloadclient.State{Status: c.status, BuildsBefore: new(int), BuildsBeforeNext: new(int)})
+		e.round()
+		if st := e.state(d); st.State != c.want || (st.Builds == nil) != (c.want == Starting) {
+			t.Errorf("%s: %+v", c.status, st)
+		}
+	}
+	// While workloads-svc is away, nobody knows more than that the order went there.
+	e.macs.SetState(order, workloadclient.State{Status: "dispatched"})
+	e.round()
+	if st := e.state(d); st.State != Waiting || st.Builds != nil {
+		t.Errorf("nobody knows how far it is: %+v", st)
 	}
 	epoch := e.running(d)
 	later := 1 // a build that came later: he has his Mac already
@@ -162,6 +183,41 @@ func TestLink_ReadsOneArchiveAtATime(t *testing.T) {
 		if _, err := s.CreateLink(bg, maker, "maker", b.ID, ""); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// One archive is read at a time, for all customers. So one of them waits for it once, and not at
+// all when he has his links already.
+func TestLink_OneCustomerDoesNotHoldUpTheOthers(t *testing.T) {
+	e := newEnv(t)
+	b, foreign := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator")), e.built(other, "Shop.app.zip", appZip("iPhoneSimulator"))
+	s := e.pod()
+	s.reads <- struct{}{} // an archive is read
+	first := make(chan error, 1)
+	go func() {
+		_, err := s.CreateLink(bg, maker, "maker", b.ID, "")
+		first <- err
+	}()
+	e.eventually("he waits", func() bool { _, waits := s.making.Load(maker); return waits })
+	short, cancel := context.WithTimeout(bg, 5*time.Second)
+	defer cancel()
+	_, err := s.CreateLink(short, maker, "maker", b.ID, "")
+	refused(t, "a second one at the same moment", err, ErrOneLink)
+	<-s.reads
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if _, err := s.CreateLink(bg, maker, "maker", b.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.reads <- struct{}{}
+	_, err = s.CreateLink(short, maker, "maker", b.ID, "")
+	refused(t, "a sixth, while an archive is read", err, ErrManyLinks)
+	<-s.reads
+	if _, err := s.CreateLink(bg, other, "other", foreign.ID, ""); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -400,6 +456,212 @@ func TestLine(t *testing.T) {
 	}
 }
 
+// Two customers have apps that never show a picture, and somebody starts each of them again as
+// soon as it may be. The visitor of a third one gets his turn all the same, and sees his place.
+func TestLine_CustomersTakeTurns(t *testing.T) {
+	e := newEnv(t)
+	links := map[string][]string{}
+	workspaces := []string{maker, other, "33333333-3333-4333-8333-333333333333"}
+	for i, w := range workspaces {
+		for range 2 - i/2 {
+			_, r := e.link(w)
+			links[w] = append(links[w], r)
+		}
+	}
+	open := map[string]*Started{}
+	again := func(w string) {
+		for _, r := range links[w] {
+			if open[r] == nil || e.state(open[r]).State == Ended {
+				open[r] = e.start(r)
+			}
+		}
+	}
+	his := func() *Started { return open[links[workspaces[2]][0]] }
+	for _, w := range workspaces {
+		again(w)
+	}
+	if st := e.state(his()); st.Place != 3 {
+		t.Errorf("he has the place %d, want 3: behind one of each", st.Place)
+	}
+	for turn := 1; ; turn++ {
+		e.round()
+		id := one[string](e, `SELECT id FROM build_gateway_demos WHERE order_id IS NOT NULL AND NOT order_done`)
+		if id == his().ID {
+			if turn != 3 {
+				t.Errorf("his turn is number %d, want 3", turn)
+			}
+			return
+		}
+		if turn == 3 {
+			t.Fatal("two customers keep the only place")
+		}
+		if st := e.state(his()); st.Place != 4-turn {
+			t.Errorf("in turn %d he has the place %d, want %d", turn, st.Place, 4-turn)
+		}
+		if err := e.pod().end(bg, id, StartFailed); err != nil {
+			t.Fatal(err)
+		}
+		e.mac(e.order(id), builds.StatusCancelled)
+		if err := e.pod().follow(bg); err != nil { // sees that the order has ended
+			t.Fatal(err)
+		}
+		again(maker)
+		again(other)
+	}
+}
+
+// A customer has had a turn, some hours ago, and is in the line again. Whoever had none yet goes
+// before him, though he came later.
+func TestLine_ATurnIsRemembered(t *testing.T) {
+	e := newEnv(t)
+	_, his := e.link(maker)
+	_, foreign := e.link(other)
+	first := e.start(his)
+	e.round()
+	order := e.order(first.ID)
+	if err := e.pod().end(bg, first.ID, StartFailed); err != nil {
+		t.Fatal(err)
+	}
+	e.mac(order, builds.StatusCancelled)
+	if err := e.pod().follow(bg); err != nil {
+		t.Fatal(err)
+	}
+	e.sql(`UPDATE build_gateway_demos SET created_at = created_at - interval '5 hours', ordered_at = ordered_at - interval '5 hours'`)
+	again, new := e.start(his), e.start(foreign)
+	if a, b := e.state(again).Place, e.state(new).Place; a != 2 || b != 1 {
+		t.Errorf("they have the places %d and %d, want 2 and 1", a, b)
+	}
+	e.round()
+	if e.order(again.ID) != "" || e.order(new.ID) == "" {
+		t.Error("the one who had a turn goes first")
+	}
+}
+
+// An order that never got its source was a turn, too. But only the one of that moment.
+func TestLine_AnOrderWithoutASourceIsATurn(t *testing.T) {
+	e := newEnv(t)
+	const third = "33333333-3333-4333-8333-333333333333"
+	references := map[string]string{}
+	for i, w := range []string{maker, other, third} {
+		_, references[w] = e.link(w)
+		d := e.start(references[w])
+		e.round()
+		order := e.order(d.ID)
+		if err := e.pod().end(bg, d.ID, StartFailed); err != nil {
+			t.Fatal(err)
+		}
+		e.mac(order, builds.StatusCancelled)
+		if err := e.pod().follow(bg); err != nil {
+			t.Fatal(err)
+		}
+		e.ago(d.ID, time.Duration(3-i)*time.Hour)
+	}
+	e.sql(`UPDATE build_gateway_demos SET ordered_at = NULL WHERE workspace_id = $1`, other)
+	last, second, first := e.start(references[third]), e.start(references[other]), e.start(references[maker])
+	if a, b, c := e.state(first).Place, e.state(second).Place, e.state(last).Place; a != 1 || b != 2 || c != 3 {
+		t.Errorf("their turns were 3, 2 and 1 hours ago, and they have the places %d, %d and %d", a, b, c)
+	}
+}
+
+// The pod with the session is gone, or the database was away for 40 s, while somebody waits in
+// the line. His page tries again every 8 s at the latest, but nobody can take the demo before the
+// lease is over. He keeps his place.
+func TestLine_WhoWaitsOutlivesThePod(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	viewer := HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)}
+	e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: viewer.KeySHA256})
+	e.ago(d.ID, 45*time.Second)
+	e.round()
+	if a := e.hold(d.ID, viewer); !a.Mine || a.State.State != Waiting {
+		t.Fatalf("%+v", a)
+	}
+	// Whoever does not come back has left.
+	e.ago(d.ID, 5*time.Minute+31*time.Second)
+	e.round()
+	e.ended(d, Left)
+}
+
+// A phone locks itself while its visitor waits, and stops the page. For 5 minutes his place is
+// kept. But nobody gets a Mac who is not here: others go first, and he is the next one when he is back.
+func TestLine_WhoIsAwayKeepsHisPlace(t *testing.T) {
+	e := newEnv(t)
+	_, his := e.link(maker)
+	_, foreign := e.link(other)
+	first := e.start(his)
+	if first.Away != 300 {
+		t.Errorf("he may be away for %d s", first.Away)
+	}
+	e.ago(first.ID, 4*time.Minute+58*time.Second)
+	e.round()
+	if st := e.state(first); st.State != Waiting || st.Place != 1 || e.order(first.ID) != "" {
+		t.Fatalf("away for nearly 5 minutes: %+v, order %q", st, e.order(first.ID))
+	}
+	second := e.start(foreign)
+	if st := e.state(second); st.Place != 2 {
+		t.Errorf("the place of the one who is away may come back, so it counts: %+v", st)
+	}
+	e.round()
+	if e.order(second.ID) == "" || e.order(first.ID) != "" {
+		t.Fatal("the Mac waits for somebody who is not here")
+	}
+	if err := e.pod().end(bg, second.ID, EndedByVisitor); err != nil {
+		t.Fatal(err)
+	}
+	e.mac(e.order(second.ID), builds.StatusCancelled)
+	e.start(foreign)
+	e.hold(first.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(first.ViewerKey)})
+	e.round()
+	if e.order(first.ID) == "" {
+		t.Fatal("he is back, and has lost his place")
+	}
+	// A Mac works for him now. So he may be away for as long as a demo runs without a touch.
+	if st := e.state(first); st.Away != 120 {
+		t.Errorf("with a Mac he may be away for %d s", st.Away)
+	}
+	e.sql(`UPDATE build_gateway_demos SET viewer_seen_at = now() - interval '118 seconds', lease_until = now() - interval '118 seconds' WHERE id = '` + first.ID + `'`)
+	e.round()
+	if st := e.state(first); st.State == Ended {
+		t.Errorf("away for 118 s: %+v", st)
+	}
+	e.ago(first.ID, 3*time.Second)
+	e.round()
+	e.ended(first, Left)
+	if st := e.state(first); st.Away != 0 {
+		t.Errorf("it is over: %+v", st)
+	}
+}
+
+// The order of a demo was refused, so it goes behind all that were not tried yet. The next demo
+// of the same customer does not go behind with it.
+func TestLine_ARefusedOneHoldsNoneOfHisOwnUp(t *testing.T) {
+	e := newEnv(t)
+	_, foreign := e.link(other)
+	_, his := e.link(maker)
+	_, hisSecond := e.link(maker)
+	had := e.start(foreign)
+	e.round()
+	order := e.order(had.ID)
+	if err := e.pod().end(bg, had.ID, StartFailed); err != nil {
+		t.Fatal(err)
+	}
+	e.mac(order, builds.StatusCancelled)
+	if err := e.pod().follow(bg); err != nil {
+		t.Fatal(err)
+	}
+	refused := e.start(his)
+	e.sql(`UPDATE build_gateway_demos SET claimed_until = now() - interval '1 second' WHERE id = '` + refused.ID + `'`)
+	second, again := e.start(hisSecond), e.start(foreign)
+	if a, b, c := e.state(second).Place, e.state(again).Place, e.state(refused).Place; a != 1 || b != 2 || c != 3 {
+		t.Errorf("they have the places %d, %d and %d, want 1, 2 and 3", a, b, c)
+	}
+	e.round()
+	if e.order(second.ID) == "" {
+		t.Error("whoever had a turn goes before one who had none")
+	}
+}
+
 // Every way in which a demo ends without demo-gateway, and what happens to its order and
 // to the start of the link.
 func TestEnds(t *testing.T) {
@@ -409,13 +671,26 @@ func TestEnds(t *testing.T) {
 		want Reason
 		left int // starts of 20
 	}{
-		{"he never came", func(e *env, d *Started) { e.ago(d.ID, 31*time.Second) }, Left, 19},
-		{"he left with an order", func(e *env, d *Started) { e.round(); e.ago(d.ID, 31*time.Second) }, Left, 19},
+		{"he never came", func(e *env, d *Started) { e.ago(d.ID, 5*time.Minute+time.Second) }, Left, 19},
+		{"he left with an order", func(e *env, d *Started) { e.round(); e.ago(d.ID, 2*time.Minute+time.Second) }, Left, 19},
 		{"nobody took the order", func(e *env, d *Started) {
 			e.round()
 			e.ago(d.ID, 31*time.Minute)
 			e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
 		}, NoMachine, 20},
+		{"the device came, and the Mac did not say that it had begun", func(e *env, d *Started) {
+			e.round()
+			a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+			e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Device: true})
+			e.ago(d.ID, 31*time.Minute)
+			e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Viewer: true, Device: true})
+			e.round()
+			if st := e.state(d); st.State == Ended {
+				e.t.Errorf("ended as %s while the device is there", st.Reason)
+			}
+			e.mac(e.order(d.ID), builds.StatusRunning)
+			e.mac(e.order(d.ID), builds.StatusFailed)
+		}, StartFailed, 19},
 		{"the order was refused", func(e *env, d *Started) { e.round(); e.mac(e.order(d.ID), builds.StatusRejected) }, NoMachine, 20},
 		{"the order failed before the picture", func(e *env, d *Started) {
 			e.round()
@@ -510,6 +785,45 @@ func TestEndLink(t *testing.T) {
 	}
 }
 
+// The pod with the session hears only with its next call that the maker has ended the link. That
+// call must not bring the demo back, or his DELETE would last for 5 s.
+func TestEndLink_NoCallOfThePodUndoesIt(t *testing.T) {
+	e := newEnv(t)
+	l, reference := e.link(maker)
+	d := e.start(reference)
+	epoch := e.running(d)
+	if err := e.pod().EndLink(bg, maker, l.BuildID, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		a := e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Viewer: true, Device: true, Picture: true})
+		if a.State.State != Ended || a.State.Reason != LinkEnded {
+			t.Fatalf("the pod hears %+v", a)
+		}
+		e.ended(d, LinkEnded)
+	}
+}
+
+// A start that goes on while its link is ended would leave a demo that EndLink has not seen. So
+// EndLink waits for the lock that each start has.
+func TestEndLink_WaitsForAStart(t *testing.T) {
+	e := newEnv(t)
+	l, _ := e.link(maker)
+	held, err := e.pool.Begin(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback(bg) }()
+	if _, err := held.Exec(bg, `SELECT pg_advisory_xact_lock(hashtextextended('build-demos', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(bg, 300*time.Millisecond)
+	defer cancel()
+	if err := e.pod().EndLink(short, maker, l.BuildID, l.ID); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("while a start goes on: %v", err)
+	}
+}
+
 // The maker ends a link in the moment in which its demo ends and gives the start back. Each
 // of the two locks the link and the demo.
 func TestEndLink_WhileItsDemoEnds(t *testing.T) {
@@ -565,6 +879,249 @@ func TestLinkKeepsTheApp(t *testing.T) {
 	refused(t, "a link to an app that is gone", err, ErrAppGone)
 }
 
+// heldKeep is the builds with a word about an app that takes its time.
+type heldKeep struct {
+	Builds
+	asked, goOn chan struct{}
+}
+
+func (k heldKeep) Keep(ctx context.Context, id string, until *time.Time) error {
+	close(k.asked)
+	<-k.goOn
+	return k.Builds.Keep(ctx, id, until)
+}
+
+// The last link of an app ends in the moment in which a new one is made, by another pod.
+func TestLinkKeepsTheApp_WhenAnotherOneEnds(t *testing.T) {
+	e := newEnv(t)
+	l, _ := e.link(maker)
+	s := e.pod()
+	k := heldKeep{s.builds, make(chan struct{}), make(chan struct{})}
+	s.builds = k
+	ended, made := make(chan error, 1), make(chan error, 1)
+	go func() { ended <- s.EndLink(bg, maker, l.BuildID, l.ID) }()
+	<-k.asked // it has seen that there is no link any more
+	var next *Link
+	go func() {
+		var err error
+		next, err = e.pod().CreateLink(bg, maker, "maker", l.BuildID, "")
+		made <- err
+	}()
+	e.eventually("the new link is there", func() bool {
+		return one[int](e, `SELECT count(*) FROM build_gateway_demo_links WHERE ended_at IS NULL`) == 1
+	})
+	time.Sleep(200 * time.Millisecond) // and its maker says how long the app is needed
+	close(k.goOn)
+	if err := errors.Join(<-ended, <-made); err != nil {
+		t.Fatal(err)
+	}
+	b, err := e.builds.Get(bg, maker, l.BuildID)
+	if err != nil || b.KeepUntil == nil || !b.KeepUntil.Equal(next.ExpiresAt) {
+		t.Errorf("the app is kept until %v, want %v (%v)", b.KeepUntil, next.ExpiresAt, err)
+	}
+}
+
+// Many links end at once, and there are few connections to the database.
+func TestKeep_ManyAtOnce(t *testing.T) {
+	e := newEnv(t)
+	l, _ := e.link(maker)
+	c := e.pool.Config()
+	c.MaxConns = 3
+	few, err := pgxpool.NewWithConfig(bg, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer few.Close()
+	s := e.pod()
+	s.pool = few
+	s.builds = builds.NewService(builds.Options{Store: store.NewPostgres(few, nil), Dispatcher: e.macs, Storage: e.files, Logger: slog.New(slog.DiscardHandler)})
+	begin := time.Now()
+	var wg sync.WaitGroup
+	for range 30 {
+		wg.Go(func() {
+			if err := s.keep(bg, l.BuildID); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if took := time.Since(begin); took > 5*time.Second {
+		t.Errorf("it took %v", took)
+	}
+}
+
+// The maker's browser is closed while his link is made. What was begun is done.
+func TestKeep_AlsoWhenTheCallerIsGone(t *testing.T) {
+	e := newEnv(t)
+	l, _ := e.link(maker)
+	e.sql(`UPDATE build_gateway_builds SET job = job - 'keep_until'`)
+	gone, cancel := context.WithCancel(bg)
+	cancel()
+	if err := e.pod().keep(gone, l.BuildID); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := e.builds.Get(bg, maker, l.BuildID); err != nil || b.KeepUntil == nil {
+		t.Errorf("not kept: %v", err)
+	}
+}
+
+// Each start without a picture costs the maker up to a quarter of an hour on a Mac. After three
+// in a row the link has ended, and he can read why.
+func TestLink_EndsWhenItsAppDoesNotStart(t *testing.T) {
+	e := newEnv(t)
+	l, reference := e.link(maker)
+	try := func(end func(d *Started)) {
+		t.Helper()
+		d := e.start(reference)
+		e.round()
+		end(d)
+		if st := e.state(d); st.State != Ended {
+			t.Fatalf("%+v", st)
+		}
+		if order := e.order(d.ID); order != "" {
+			if b, _ := e.builds.Get(bg, maker, order); !b.Status.Terminal() {
+				e.mac(order, builds.StatusCancelled)
+			}
+			e.round()
+		}
+	}
+	failed := func(d *Started) { // the Mac says so
+		e.mac(e.order(d.ID), builds.StatusRunning)
+		e.round()
+		e.mac(e.order(d.ID), builds.StatusFailed)
+		e.round()
+	}
+	lost := func(d *Started) { // demo-gateway says so
+		a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+		e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Device: true})
+		e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, End: DeviceLost})
+	}
+	pictured := func(d *Started) {
+		a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+		e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Device: true, Picture: true})
+		e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, End: DeviceLost})
+	}
+	notBegun := func(why Reason) func(d *Started) {
+		return func(d *Started) {
+			if err := e.pod().end(bg, d.ID, why); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	read := func() Link {
+		t.Helper()
+		links, err := e.pod().Links(bg, maker, l.BuildID)
+		if err != nil || len(links) != 1 {
+			t.Fatalf("%+v %v", links, err)
+		}
+		return links[0]
+	}
+	for _, end := range []func(*Started){
+		failed, failed, pictured, // a picture: from the beginning
+		failed, notBegun(Left), notBegun(NoMachine), notBegun(StartFailed), lost, // no Mac, no cost
+	} {
+		try(end)
+		if now := read(); now.EndedAt != nil || now.EndedWhy != "" {
+			t.Fatalf("ended too early: %+v", now)
+		}
+	}
+	try(failed)
+	if now := read(); now.EndedAt == nil || now.EndedWhy != "app_does_not_start" {
+		t.Fatalf("after three in a row: %+v", now)
+	}
+	_, err := e.pod().Start(bg, reference)
+	refused(t, "a fourth start", err, ErrNoStart)
+
+	// He can look at the app, and make another link to it.
+	kept := func() *time.Time {
+		t.Helper()
+		if err := e.pod().keep(bg, l.BuildID); err != nil {
+			t.Fatal(err)
+		}
+		b, err := e.builds.Get(bg, maker, l.BuildID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.KeepUntil
+	}
+	if until := kept(); until == nil || !until.Equal(l.ExpiresAt) {
+		t.Errorf("the app is kept until %v, want %v", until, l.ExpiresAt)
+	}
+	next, err := e.pod().CreateLink(bg, maker, "maker", l.BuildID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{next.ID, l.ID} {
+		if err := e.pod().EndLink(bg, maker, l.BuildID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if until := kept(); until != nil {
+		t.Errorf("he has ended both, and the app is kept until %v", until)
+	}
+	_, err = e.pod().Start(bg, reference)
+	refused(t, "a link that he has ended himself since", err, ErrLinkExpired)
+}
+
+// A connection to the database hangs. The round comes back, and the next one does the work. An
+// order that it has begun is not cut off with it.
+func TestRound_HasATimeLimit(t *testing.T) {
+	e := newEnv(t)
+	e.limits.step = 300 * time.Millisecond
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	s := e.pod()
+	slow := &slowSource{Builds: s.builds, takes: 3 * e.limits.step}
+	s.builds = slow
+	if err := s.Round(bg); err != nil {
+		t.Fatal(err)
+	}
+	e.eventually("the order is sent", func() bool { return s.sending.Load() == 0 })
+	if !one[bool](e, `SELECT ordered_at IS NOT NULL FROM build_gateway_demos WHERE id = $1`, d.ID) {
+		t.Error("the order was cut off with the round")
+	}
+
+	held, err := e.pool.Begin(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback(bg) }()
+	if _, err := held.Exec(bg, `LOCK TABLE build_gateway_demos IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	back := make(chan error, 1)
+	go func() { back <- e.pod().Round(bg) }()
+	select {
+	case err := <-back:
+		if err == nil {
+			t.Error("nothing could be done, and the round says that all was")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the round hangs")
+	}
+	if err := held.Rollback(bg); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pod().Round(bg); err != nil {
+		t.Error(err)
+	}
+}
+
+// slowSource takes the source of an order slowly.
+type slowSource struct {
+	Builds
+	takes time.Duration
+}
+
+func (b *slowSource) PutDemoSource(ctx context.Context, workspaceID, id, sum string, size int64, body io.Reader) (*builds.Build, error) {
+	select {
+	case <-time.After(b.takes):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return b.Builds.PutDemoSource(ctx, workspaceID, id, sum, size, body)
+}
+
 func TestHold(t *testing.T) {
 	e := newEnv(t)
 	_, reference := e.link(maker)
@@ -583,7 +1140,7 @@ func TestHold(t *testing.T) {
 	}
 
 	first := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: viewer})
-	if !first.Mine || first.Epoch != 1 || first.LeaseSeconds != 30 || first.IdleSeconds != 120 || first.RunSeconds != 600 || first.AwaySeconds != 30 {
+	if !first.Mine || first.Epoch != 1 || first.LeaseSeconds != 30 || first.IdleSeconds != 120 || first.RunSeconds != 600 || first.State.Away != 300 {
 		t.Fatalf("%+v", first)
 	}
 	if a := e.hold(d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: viewer}); a.Mine || a.Holder != "a:1" || a.Epoch != 1 {
@@ -682,6 +1239,35 @@ func TestHold_StrangersWait(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// The database is slow and strangers go on calling. Only so many wait, the others hear it at once.
+func TestStart_FewStrangersWait(t *testing.T) {
+	e := newEnv(t)
+	s := e.pod()
+	for range s.limits.Calls {
+		leave, err := s.enter(bg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer leave()
+	}
+	ctx, cancel := context.WithCancel(bg)
+	defer cancel()
+	most := int64(50 * s.limits.Calls)
+	for range most - int64(s.limits.Calls) {
+		go func() { _, _ = s.enter(ctx) }()
+	}
+	e.eventually("they wait", func() bool { return s.waiting.Load() == most })
+	begin := time.Now()
+	unknown, _ := newKey()
+	_, err := s.Start(bg, unknown)
+	refused(t, "one more", err, ErrBusy)
+	if took := time.Since(begin); took > time.Second {
+		t.Errorf("he waited %v", took)
+	}
+	cancel()
+	e.eventually("their places are free", func() bool { return s.waiting.Load() == int64(s.limits.Calls) })
 }
 
 // A maker who has as many builds as he may gets no order. The demos of others go on.

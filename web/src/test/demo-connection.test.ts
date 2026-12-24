@@ -70,6 +70,48 @@ describe("the connection of a visitor", () => {
     expect(on.link).toHaveBeenLastCalledWith("lost", 1);
   });
 
+  it("a phone that wakes up connects anew, because nobody has told it that the line is dead", () => {
+    const visible = (now: boolean) => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue(now ? "visible" : "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    last().onopen!();
+    last().onmessage!(state);
+    // A short look at something else changes nothing.
+    visible(false);
+    vi.advanceTimersByTime(20_000);
+    visible(true);
+    expect(Socket.all).toHaveLength(1);
+    visible(false);
+    window.dispatchEvent(new Event("online")); // while nobody looks
+    vi.advanceTimersByTime(20_001);
+    visible(true);
+    expect(Socket.all).toHaveLength(2);
+    expect(Socket.all[0]!.closed).toBe(1000);
+    // The old one has nothing to say any more.
+    on.link.mockClear();
+    Socket.all[0]!.onclose!({ code: 4409 });
+    expect([on.closed.mock.calls, on.link.mock.calls]).toEqual([[], []]);
+    last().onmessage!(state);
+    expect(on.link).toHaveBeenLastCalledWith("open", 0);
+    vi.restoreAllMocks();
+  });
+
+  it("a connection that does not open is given up", () => {
+    vi.spyOn(Math, "random").mockReturnValue(1);
+    vi.advanceTimersByTime(9_999);
+    expect(on.link).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(on.link).toHaveBeenLastCalledWith("lost", 1);
+    last().onclose!({ code: 1006 }); // the browser says it later
+    expect(on.link).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(500);
+    expect(Socket.all).toHaveLength(2);
+    last().onopen!();
+    vi.advanceTimersByTime(60_000);
+    expect(on.link).toHaveBeenCalledOnce();
+  });
+
   it.each([[1000, "over"], [4401, "unknown"], [4409, "elsewhere"]])("after %i it stays closed: %s", (code, why) => {
     last().onclose!({ code });
     expect(on.closed).toHaveBeenCalledWith(why);

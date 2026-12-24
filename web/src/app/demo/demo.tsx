@@ -3,7 +3,8 @@
 import * as React from "react";
 
 import { Button } from "@/components/ui/button";
-import { recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
+import { Awake } from "@/lib/demo/awake";
+import { lostOne, recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
 import type { DemoState } from "@/lib/demo/protocol";
 import { REFUSALS, type Words } from "@/lib/demo/words";
 
@@ -18,10 +19,13 @@ type Stage =
 
 /**
  * The page of a visitor. It asks our service nothing before he presses "Start": a program
- * that only looks at links, as many chats and mail filters do, must not start a machine.
+ * that only looks at links, as many chats and mail filters do, must not start a machine. Only
+ * whoever has a demo already goes straight back to it.
  */
 export function Demo({ buildUrl }: { buildUrl: string }) {
   const [stage, setStage] = React.useState<Stage | null>(null);
+  const [held, setHeld] = React.useState(false);
+  const [awake] = React.useState(() => new Awake(setHeld));
 
   React.useEffect(() => {
     const read = () => {
@@ -31,8 +35,10 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
         m = { reference: given };
         remember(m);
       }
+      const lost = m.id ? undefined : lostOne(m.reference);
+      if (lost) remember((m = lost));
       if (!m.reference) setStage({ at: "message", words: REFUSALS.link_incomplete! });
-      // This tab has a demo, and was loaded again.
+      // This tab has a demo and was loaded again, or the phone had thrown it away.
       else if (m.id && m.key) setStage({ at: "demo", id: m.id, viewerKey: m.key });
       else setStage({ at: "intro", asking: false });
     };
@@ -41,12 +47,20 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
     return () => window.removeEventListener("hashchange", read);
   }, []);
 
+  const live = stage?.at === "demo" || (stage?.at === "intro" && stage.asking);
+  React.useEffect(() => {
+    if (!live) return;
+    awake.on();
+    return () => awake.off();
+  }, [live, awake]);
+
   const start = async () => {
     const { reference } = recall();
     if (!reference) {
       setStage({ at: "message", words: REFUSALS.link_incomplete! });
       return;
     }
+    awake.on(); // still in the click
     setStage({ at: "intro", asking: true });
     const answer = await startDemo(buildUrl, reference);
     if (recall().reference !== reference) return; // another link was opened meanwhile
@@ -87,6 +101,7 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
           id={stage.id}
           viewerKey={stage.viewerKey}
           first={stage.first}
+          held={held}
           onOver={over}
           onElsewhere={() => setStage({ at: "elsewhere", id: stage.id, viewerKey: stage.viewerKey })}
         />
@@ -101,8 +116,8 @@ function Intro({ ready, asking, onStart }: { ready: boolean; asking: boolean; on
     <div className="container-page max-w-3xl py-10 sm:py-16">
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Try an iPhone app in your browser</h1>
       <p className="mt-4 text-lg text-muted-foreground">
-        The maker of an app gave you this link. The app runs on a simulated iPhone on a Mac. You see its screen here
-        and use it with your mouse, your finger or your keyboard. You need no iPhone and no account.
+        This link opens an iPhone app. It runs on a simulated iPhone, on one of our Macs. You see its screen here and
+        use it with your finger, your mouse or your keyboard. You need no iPhone and no account.
       </p>
 
       <div className="mt-8">
@@ -118,7 +133,7 @@ function Intro({ ready, asking, onStart }: { ready: boolean; asking: boolean; on
       <h2 className="mt-10 text-xl font-semibold tracking-tight">What happens</h2>
       <ol className="mt-3 list-decimal space-y-2 pl-6 marker:text-muted-foreground">
         <li>You press Start. Before that, nothing happens.</li>
-        <li>You wait for a free Mac, and see how many people and builds are before you. Then the Mac prepares a fresh machine for you. This can take a few minutes.</li>
+        <li>You wait for a free Mac, and see how many people and other jobs are before you. Then the Mac prepares a fresh machine for you. This can take a few minutes.</li>
         <li>You use the app. A demo usually lasts 10 minutes. It ends earlier when nobody touches the app for a while.</li>
         <li>The machine is deleted, with everything that you typed. We do not store the picture or your touches.</li>
       </ol>

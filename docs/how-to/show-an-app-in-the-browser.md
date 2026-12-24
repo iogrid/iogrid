@@ -43,7 +43,7 @@ Demos are switched off until one has worked on a real Mac. Until then every call
 | Request | What it does |
 |---|---|
 | `POST /v1/builds/{id}/demo-links` | makes a link: `201` with the fields above |
-| `GET /v1/builds/{id}/demo-links` | the links of a build with the starts that are left, without their `url` |
+| `GET /v1/builds/{id}/demo-links` | the links of a build with the starts that are left, without their `url`. `ended_why: "app_does_not_start"`: see below |
 | `DELETE /v1/builds/{id}/demo-links/{link}` | ends a link at once, and the demo that runs with it: `204` |
 
 | Answer | Why |
@@ -51,9 +51,16 @@ Demos are switched off until one has worked on a real Mac. Until then every call
 | `404 not_found` | the build is not one of yours |
 | `409 build_not_ready` | it has not succeeded |
 | `409 too_many_links` | it has five links; end one |
+| `429 one_at_a_time` | another link of yours is being made; try again when it is there |
 | `410 app_gone` | its results are deleted already (3 days after the end) |
 | `422 no_app` | no result is an app for the simulator, or there is more than one |
 | `422 app_too_large` | the app has more than 250 MB, packed |
+
+**When your app does not start,** three times in a row and on a Mac, its link ends by itself, because you pay for those
+minutes. The list of the links says so, and the next visitor reads that he should tell you. Each start is one of your builds,
+and `iogrid build --attach BUILD_ID` shows its log. Two reasons are common: the app is not built for `arm64`, or it needs a
+newer iOS than that of the default Xcode. Your app is kept until the link would have ended: when it was not the app, just make
+a new link.
 
 ## What your visitor sees
 
@@ -65,6 +72,8 @@ works with a keyboard alone: after **Tap with keys** the arrow keys move a point
 picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the picture cannot
 be read by a screen reader: it is a film of your app, so describe the app to a visitor who does
 not see.
+
+On a phone the page keeps the screen on. Whoever leaves it finds his place in the line again for 5 minutes, and his app for 2.
 
 A demo lasts 10 minutes, and ends after 2 minutes without a touch. A simulated iPhone has no camera, no push messages,
 no VPN and no phone calls.

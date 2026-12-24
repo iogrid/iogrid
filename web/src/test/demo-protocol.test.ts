@@ -251,7 +251,7 @@ describe("words", () => {
   });
 
   it("each refusal that a visitor can get has its sentence", () => {
-    const maker = ["no_app", "build_not_ready", "too_many_links", "app_too_large"];
+    const maker = ["no_app", "build_not_ready", "too_many_links", "one_at_a_time", "app_too_large"];
     const others = ["not_found", "over", "lost", "key_spent"]; // they do not answer a start
     const start = all(/&Refusal\{"([a-z_]+)"/g).filter((c) => ![...maker, ...others].includes(c));
     expect(start.length).toBeGreaterThan(7);
@@ -273,10 +273,10 @@ describe("words", () => {
     expect(waitingFor(starting)).toBe("A Mac prepares a fresh machine for you.");
     expect(waitingFor(starting, "booting")).toBe("The simulated iPhone starts. That can take a few minutes.");
     expect(waitingFor(starting, "installing")).toBe("The app is being installed.");
-    expect(waitingFor(starting, "launching")).toMatch(/^The app opens\. /);
+    expect(waitingFor(starting, "launching")).toBe("The app opens.");
     expect(waitingFor(starting, "running")).toBe("The first picture is on its way.");
     expect(typical(s)).toMatch(/not measured/);
-    expect(typical({ ...s, typical_start_seconds: 250, typical_of_starts: 1 })).toMatch(/last start took about 4 minutes, once a Mac was free/);
+    expect(typical({ ...s, typical_start_seconds: 250, typical_of_starts: 1 })).toMatch(/last start took about 4 minutes, once its machine was there/);
     expect(typical({ ...s, typical_start_seconds: 44, typical_of_starts: 20 })).toMatch(/last 20 starts took about 40 seconds/);
     expect([clock(7), clock(750), clock(-1), about(4)]).toEqual(["0:07", "12:30", "0:00", "about 10 seconds"]);
   });

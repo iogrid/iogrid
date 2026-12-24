@@ -68,7 +68,7 @@ passed on again: if the holder has changed meanwhile, both ends connect anew.
 | What | Where it is | How long |
 |---|---|---|
 | Reference of the link, 256 random bits | in the part after `#`, which a browser sends to nobody; in the body of `POST /v1/demos`. Stored as SHA-256 | 7 days, 20 starts |
-| Key of the visitor, 256 bits | in an answer, then in the first message of the socket. Stored as SHA-256; in the browser only in the tab | one demo |
+| Key of the visitor, 256 bits | in an answer, then in the first message of the socket. Stored as SHA-256; in the browser in the tab, on a phone also outside of it until the end | one demo |
 | Key of the device, 256 bits | a sealed secret of the order; `Authorization` of its socket. Stored as SHA-256 | one demo, once |
 
 Nothing secret is in a path, a query or a sub-protocol, because those are written to logs on the way. Hashes without a salt
@@ -99,7 +99,7 @@ second at most, so his own connection slows him down. A device that takes nothin
 | Reason | When |
 |---|---|
 | `ended_by_visitor` | he pressed "End" |
-| `left` | his socket was away for 30 s, or he never came |
+| `left` | he has closed the page and did not open it again within 30 s, or was away for longer than he may be: 5 minutes in the line, 2 with a Mac |
 | `idle` | 2 minutes without a touch or a key. The warning has a button "I am still here" (WCAG 2.2.1) |
 | `time_over` | 10 minutes after the first picture |
 | `device_lost` | the device's socket or its order ended |
@@ -119,7 +119,29 @@ promise it back.
 
 **Roll-out of `demo-gateway`:** a pod that is told to stop goes on with demos that have a device, up to 11 minutes. The
 others are closed with code 1012, and the page connects again at once, to the new pod. **A crash** ends its demos with
-`interrupted`; the device's key is spent, so the page offers a new start.
+`interrupted`; the device's key is spent, so the page offers a new start. Whoever still waits in the line keeps his place: the page
+connects again, and his time to do so begins with the end of the old lease. The same holds when the database was away for a while.
+
+**A visitor with a phone** is the first one who opens most links, and his way has to work. A phone locks itself after half a minute
+without a touch, and stops the page.
+
+- The page keeps the screen on from the click on "Start" to the end (Screen Wake Lock), and asks for that again when it comes back. A
+  phone may refuse it, to save power for example. Then the page tells him to touch it now and then.
+- He may be away: 5 minutes in the line, and 2 minutes once a Mac works for him, which is as long as a demo runs without a touch. So a
+  Mac works for nobody no longer than before he had a phone in his hand. The page says that time, and has it from `build-gateway`.
+- In the line it costs nothing, because nobody gets a Mac who is away. His place is kept, others go first, and he is the next one when
+  he is back. Who is away the relay knows after half a minute, so whoever leaves in the very minute in which his turn comes has only the
+  2 minutes.
+- The time counts from the last sign of him, a message or the answer to a ping, not from when the relay notices that the line is dead. A page
+  that was hidden for more than 20 s connects anew when it is seen again, and says that he is here.
+- A browser that closes the connection itself (1000, 1001) has closed the page or loads it again: then 30 s are enough. So the machine
+  of a tab that was closed is deleted as soon as ever.
+- When a phone needs its memory, it ends the whole browser, and the tab comes back without what it knew. So on a phone, which is what a
+  finger is used with, the key of the demo is in `localStorage` too, until the demo is over and for an hour at most. The page finds it with the link or
+  without. On a computer it is not: that one can belong to several people, and the next one would find the app with what was typed.
+
+*Rejected:* a hidden video that keeps the screen on where the lock is refused. It works against what the owner of the phone has set.
+Not tried on a real iPhone yet: that Safari behaves so is INFERRED from Apple's documents.
 
 ### 7. Limits, so that builds do not suffer
 
@@ -129,6 +151,8 @@ All are settings. In one transaction under one lock, so two starts do not both g
 |---|---|---|
 | on or off, for the whole function | off | `503 switched_off`; running demos end within 5 s of the new setting |
 | links per build; life; starts per link | 5; 7 days; 20 | `409 too_many_links`; `410 link_expired`, `link_used_up` |
+| links that a workspace makes at a time | 1 in each pod | `429 one_at_a_time` |
+| starts in a row without a picture, on a Mac | 3, then the link has ended | `410 app_does_not_start` |
 | open demos per link | 1 | `409 already_running` |
 | open demos per workspace; starts a day | 2; 100 | `429 too_many_for_workspace` |
 | open demos in all, those that wait included | 20 | `503 busy` |
@@ -136,19 +160,31 @@ All are settings. In one transaction under one lock, so two starts do not both g
 | orders of demos while one Mac is connected | behind every build that waits (`workloads-svc`) | the visitor reads how many builds are before him |
 
 **The page tells what is before the visitor.** "Builds first" means that with one Mac the builds of a single customer can keep every
-demo waiting for as long as they take. So the page shows no sign of work in that time, but a number: the builds that the Macs for
-demos have now, unless one of them has room, and those that wait and that such a Mac gets first. `workloads-svc` counts them, because
-only it knows the queue and what each Mac can run. A build that no Mac for demos can run does not count: it never goes first. When
+demo waiting for as long as they take. So the page shows no sign of work in that time, but a number: how many builds have to end
+before a Mac is his. Those that wait and that a Mac for demos gets first count, and what these Macs have now counts as one: the first
+that ends takes the next in the line. With room on a Mac that one does not count, and each further room takes one of those that wait.
+`workloads-svc` counts them, because only it knows the queue and what each Mac can run. A build that no Mac for demos can run does not count: it never goes first. When
 the number is not known the page says only that it waits for a Mac. The time that others needed is counted from the begin on a Mac,
 since what was before them says nothing about him. The number says nothing about whose builds they are.
 
-**No customer holds up the others.** The oldest demo that was not tried yet gets the next order. When an order is refused, because
-its maker has too many builds for example, that demo goes behind all the others. A demo that has its order keeps the place, so
-nothing of the maker's may hold up an order. Its source does not count among the uploads he may have at a time, nobody but us can
+**No customer holds up the others.** The workspaces take turns: the next order goes to the one whose last one is the longest ago,
+and among its demos to the oldest. So a visitor waits for one demo of each other customer, not for all that they start again and
+again, and his place in the line can go up by one when somebody comes who had no turn yet. It is still one place: an app that never
+shows a picture has it for 15 minutes, so behind two of them he hears after 30 that there was no Mac, and is the next one when he
+starts again. When an order is refused, because its maker has too many builds for example, that demo goes behind all the others,
+and the next one of the same maker does not go with it. A demo that has its order keeps the place, so nothing of the maker's may hold
+up an order. Its source does not count among the uploads he may have at a time, nobody but us can
 send it, and the demo ends when there is no room for it. And every order runs on the Xcode that a build gets by default, whatever
 the app was built with: for another version there may be no trusted Mac. An app that needs a newer iOS than that one has does not
-start in a demo. The names in the archives of a build are read for
-one call at a time in each pod, because that can take 100 MB.
+start in a demo. The names in the archives of a build are read for one call at a time in each pod, because that can take 100 MB. So
+one customer waits for that once at a time, and not at all for a link that he may not have.
+
+**An app that does not start ends its link.** A Mac works up to 15 minutes on such a start, the maker pays them, and a visitor cannot
+know that the next one will fail too. After three in a row the link has ended, `GET` of the links says `ended_why:
+"app_does_not_start"`, and the next visitor reads that he should tell whoever gave him the link. What counts is `start_failed` and
+`device_lost` before a picture, after a Mac had begun; a picture sets the count back to nothing, and a visitor who leaves, or has no
+Mac, changes nothing. It can also be a fault of ours, for all links at once. So the app is kept as long as it would have been, its
+maker can make a new link, and an operator can open the old one again (runbook).
 
 **No limit, block or trust uses the address of a visitor.** Our entries hide it: on both installations every visitor arrives with
 the same inside address (measured by the platform). A limit on it would count the whole world as one visitor, and one
@@ -157,12 +193,17 @@ any of them can use is shared, and none of it lets one of them shut the others o
 
 - **Tries with an unknown reference** have no limit: 256 random bits cannot be guessed. Such a try is answered after one read of an
   index, before the lock of the starts, and all calls of visitors share 4 of the 10 connections to the database in each pod, so the
-  builds keep theirs.
+  builds keep theirs. Up to 200 calls wait for one of the four; whoever is one too many hears `503 busy` at once. The body of such a
+  call has 5 s.
 - **Sockets without a key:** 100 in each pod. When one more comes, the one that has been silent the longest has to go, at once and
   without the word that a WebSocket ends with: waiting for its answer would keep thousands of them in a flood. The page
   shows its key at once, so 100 silent sockets do not keep it out. Whoever wants to has to open 100 new ones within the one round
   trip that the page needs for its key, about 1000 a second at 100 ms, and go on with it: the page tries again by itself.
-- **Sockets with a key:** 8 of one demo, 400 in each pod. Keys are checked 10 at a time.
+- **Devices whose key is not checked yet:** 100 wait in each pod, one more hears `503` and tries again. Keys are checked 10 at a
+  time.
+- **Sockets of a demo that this pod has** wait behind none of those: nobody can guess the id of a demo, so its visitor and its device
+  have places of their own. Its visitor does know it, so not more than 8 devices of one demo wait.
+- **Sockets with a key:** 8 of one demo, 400 in each pod.
 
 A flood that fills the line of the entry itself is the business of the entry.
 
@@ -191,22 +232,22 @@ another day would be dead; the maker's 7 days, 20 starts and `DELETE` limit it i
 | I | an operator or a log reads what is typed | section 8 |
 | D | many sockets, slow ones, 100 idle ones | first message within 5 s, the oldest silent one makes room; places per demo and in all; bounded lines |
 | D | one stranger closes demos for all | no limit on an address, and no shared count that he can use up (section 7) |
-| D | a link is spread and burns the maker's minutes | 20 starts, one at a time, 2 per workspace, `DELETE` ends it at once |
+| D | a link is spread and burns the maker's minutes | 20 starts, one at a time, 2 per workspace, three failed ones in a row end the link, `DELETE` ends it at once |
 | D | demos take the only Mac | section 7 |
 | E | a breach of `demo-gateway` | it has no database, no store, no key of a customer, and may connect to two services |
 
 ### 10. Keys as a finger
 
 Whoever can use neither a mouse nor a touch screen has to be able to tap and swipe (WCAG 2.1.1). After "Tap with keys" the arrow
-keys move a point over the picture, Enter is the finger there, for as long as it is held, and Shift with an arrow swipes. It is a
+keys move a point over the picture, Enter is the finger there, for as long as it is held, and Shift with an arrow swipes. A point that moves counts as a sign of him. It is a
 mode with a button, because the app needs the arrow keys and Enter too, in a text for example; all other keys type also in the
 mode. The page makes touches of them, so the relay and the device know nothing of it. A swipe goes over 60 percent of the
 picture and rests for 0.1 s before the finger goes up: a page turns from its half on, and without the rest a list would run on past
 what was not read (INFERRED from how iOS scrolls, not tried with a real app). It helps people who see the picture.
 
-**The keyboard in the picture.** What the visitor types comes to the simulated phone as from a keyboard at a cable, so the one on the glass may
-go away, as on a real iPhone. A tap on a field shows it again (measured on a Mac), so there is no button and no message for it. The page
-says it in one sentence under its field for text.
+**The keyboard in the picture.** It comes with a tap on a field and stays while letters are typed. After Delete and Enter it goes away, and comes
+back with the next letter or a tap on the field (measured on a Mac), so there is no button and no message for it. The page says it in
+one sentence under its field for text.
 
 ## Not met yet
 
@@ -228,8 +269,8 @@ says it in one sentence under its field for text.
 - One more service to run: 32 MiB at rest, one replica, up to 12 minutes to stop.
 - While demos are the only work of a Mac, a build that comes in waits for a VM slot if one Mac has only one: as a rule up to
   12 minutes, at worst 25 (15 without a picture, then 10 with one).
-- The time from "Start" to the picture is that of a fresh VM, and then some minutes in which the simulated iPhone starts and
-  settles. On the first real Mac the first picture came after 253 s, and after 153 s at the second start. The page names no time that
+- The time from "Start" to the picture is that of a fresh VM, and then the start of the simulated iPhone. On the first real Mac the
+  first picture came 149 s after our program began, and 43 and 39 s at the next two starts on the same machine. The page names no time that
   nobody keeps. It says which step it is at and shows the middle of the last 20 real starts, or that there is none yet.
 
 **Status:** Accepted

@@ -124,10 +124,23 @@ type claimed struct {
 	id, link, workspace, user, build, artifact, order string
 }
 
-// claim takes the oldest demo that may have an order and has none, or whose order never
+// turn is the place of a demo d in the line: the workspaces take turns. round is how many demos
+// of its own workspace go before it, and served when that one last had an order, within a day. An
+// order without a source counts from when it was tried last.
+// So a new visitor waits for one demo of each other customer. With the oldest first, customers
+// whose apps never show a picture keep the only place for a quarter of an hour each time. claim
+// needs only served: whoever goes before all others is the first of his workspace.
+const turn = `LATERAL (SELECT
+    (SELECT count(*) FROM build_gateway_demos o WHERE o.workspace_id = d.workspace_id
+        AND o.status <> 'ended' AND o.order_id IS NULL AND (o.claimed_until, o.created_at, o.id) < (d.claimed_until, d.created_at, d.id)) AS round,
+    (SELECT COALESCE(max(COALESCE(o.ordered_at, o.claimed_until)), '-infinity') FROM build_gateway_demos o WHERE o.workspace_id = d.workspace_id
+        AND o.order_id IS NOT NULL AND o.created_at > now() - interval '1 day') AS served) t`
+
+// claim takes the next demo that may have an order and has none, or whose order never
 // got its source because a pod was stopped. One whose order was refused, because its maker
 // has too many builds, goes behind all that were not tried yet: it must not hold up the
-// demos of others. ok is false when there is none.
+// demos of others. And whoever is not here keeps his place, while others go first: no Mac works for
+// a visitor who may not come back. ok is false when there is none.
 func (s *Service) claim(ctx context.Context) (c claimed, ok bool, err error) {
 	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
 		var busy int
@@ -139,10 +152,10 @@ SELECT count(*) FROM build_gateway_demos
 		}
 		err := tx.QueryRow(ctx, `
 SELECT d.id, d.link_id, d.workspace_id, l.made_by, l.build_id, l.artifact, COALESCE(d.order_id, '')
-  FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
+  FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id, `+turn+`
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
-   AND (d.order_id IS NOT NULL OR $1)
- ORDER BY d.order_id IS NULL, d.claimed_until, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders).
+   AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at + $2::interval > now())
+ ORDER BY d.order_id IS NULL, d.claimed_until, t.served, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.Lease).
 			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.build, &c.artifact, &c.order)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

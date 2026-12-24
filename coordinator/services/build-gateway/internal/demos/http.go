@@ -14,6 +14,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -46,7 +47,7 @@ func (h HTTP) Mount(r chi.Router) {
 		r.Delete("/v1/builds/{id}/demo-links/{link}", h.endLink)
 	})
 	r.Group(func(r chi.Router) {
-		r.Use(limit, h.fromPage)
+		r.Use(limit, sharedserver.BodyWithin(5*time.Second), h.fromPage)
 		for path, call := range map[string]http.HandlerFunc{"/v1/demos": h.start, "/v1/demos/{id}/state": h.state} {
 			r.Post(path, call)
 			r.Options(path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -163,9 +164,9 @@ func (h HTTP) hold(w http.ResponseWriter, r *http.Request) {
 var statusOf = map[*Refusal]int{
 	ErrOff: http.StatusServiceUnavailable, ErrBusy: http.StatusServiceUnavailable,
 	ErrNoLink: http.StatusNotFound, ErrNoDemo: http.StatusNotFound,
-	ErrLinkExpired: http.StatusGone, ErrLinkUsedUp: http.StatusGone, ErrAppGone: http.StatusGone, ErrOver: http.StatusGone,
-	ErrWorkspace: http.StatusTooManyRequests,
-	ErrNoApp:     http.StatusUnprocessableEntity, ErrTooLarge: http.StatusUnprocessableEntity,
+	ErrLinkExpired: http.StatusGone, ErrNoStart: http.StatusGone, ErrLinkUsedUp: http.StatusGone, ErrAppGone: http.StatusGone, ErrOver: http.StatusGone,
+	ErrWorkspace: http.StatusTooManyRequests, ErrOneLink: http.StatusTooManyRequests,
+	ErrNoApp: http.StatusUnprocessableEntity, ErrTooLarge: http.StatusUnprocessableEntity,
 }
 
 // fail answers with the code of a Refusal. All those that are not in statusOf are 409.

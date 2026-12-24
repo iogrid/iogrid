@@ -4,10 +4,12 @@
  * it shows (stage.ts).
  */
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import AxeBuilder from "@axe-core/playwright";
-import { devices, expect, test, type BrowserContextOptions, type Page } from "@playwright/test";
+import { chromium, devices, expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 
+import { freePort } from "../../../scripts/built-app.mjs";
 import { startStage, type Stage } from "./stage";
 
 /** The colour of the bar at the top of each part of the recording (record.mjs). */
@@ -17,7 +19,7 @@ let stage: Stage;
 test.beforeAll(async () => {
   test.setTimeout(300_000);
   // The end of the time comes with its warning soon enough to be seen here.
-  stage = await startStage({ BUILD_GATEWAY_DEMO_IDLE_SECONDS: "40" });
+  stage = await startStage({ BUILD_GATEWAY_DEMO_IDLE_SECONDS: "50" });
 });
 test.afterAll(() => stage?.stop());
 // eslint-disable-next-line no-empty-pattern
@@ -53,6 +55,7 @@ const isLive = async (page: Page) => {
 
 async function accessible(page: Page, what: string) {
   const { violations } = await new AxeBuilder({ page })
+    .setLegacyMode() // it opens no second tab, which would hide this one. There are no frames here
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
     .analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`), what).toEqual([]);
@@ -63,9 +66,13 @@ const keep = (page: Page, name: string) =>
   process.env.DEMO_PICTURES ? page.screenshot({ path: path.join(process.env.DEMO_PICTURES, `${name}.png`) }) : undefined;
 
 /** Everything that the page must never do is looked at during the whole visit. */
-async function visitor(browser: import("@playwright/test").Browser, options: BrowserContextOptions = {}) {
+async function visitor(browser: Browser, options: BrowserContextOptions = {}) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
+  return { context, page, wrong: await watch(page) };
+}
+
+async function watch(page: Page) {
   const wrong: string[] = [];
   page.on("pageerror", (e) => wrong.push(`error: ${e.message}`));
   page.on("console", (m) => {
@@ -76,8 +83,42 @@ async function visitor(browser: import("@playwright/test").Browser, options: Bro
     const { origin, hash, href } = new URL(r.url());
     if (![stage.site, stage.outside].includes(origin) || (hash && !r.isNavigationRequest())) wrong.push(`asked ${href}`);
   });
-  return { context, page, wrong };
+  // Which locks on the screen the page has, for as long as this document lives.
+  await page.addInitScript(() => {
+    const all: WakeLockSentinel[] = [];
+    const ask = navigator.wakeLock.request.bind(navigator.wakeLock);
+    navigator.wakeLock.request = async (what) => {
+      all.push(await ask(what));
+      return all.at(-1)!;
+    };
+    Object.assign(window, { held: () => all.filter((l) => !l.released).length });
+  });
+  return wrong;
 }
+
+/**
+ * A phone whose tabs are hidden, and stopped, like those of a person. In a browser that
+ * Playwright has started for itself every page is seen all the time.
+ */
+async function phoneThatLocks() {
+  const port = await freePort();
+  const started = await chromium.launch({ channel: "chromium", args: [`--remote-debugging-port=${port}`] });
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { noDefaults: true });
+  const context = browser.contexts()[0]!;
+  const { viewport, deviceScaleFactor, userAgent } = devices["Pixel 7"];
+  const tab = async () => {
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor, mobile: true });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    await cdp.send("Emulation.setUserAgentOverride", { userAgent });
+    return { page, cdp, wrong: await watch(page) };
+  };
+  const behind = await context.newPage();
+  return { tab, behind, off: () => browser.close().then(() => started.close()) };
+}
+
+const keepsTheScreenOn = (page: Page) => page.evaluate(() => (window as unknown as { held(): number }).held() === 1);
 
 for (const [name, options] of Object.entries<BrowserContextOptions>({
   computer: { viewport: { width: 1280, height: 800 } },
@@ -101,6 +142,8 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await expect(page.getByRole("status").first()).toHaveText(/next one in the line|free Mac/);
     await expect(page.getByText(/You have waited 0:0[2-9]/)).toBeVisible();
     await expect(page.getByText("We have not measured yet").or(page.getByText(/last (start|\d+ starts) took/)).first()).toBeVisible();
+    await expect.poll(() => keepsTheScreenOn(page)).toBe(true);
+    await expect(page.getByText(options.isMobile ? /^Stay on this page: it keeps your screen on\. .* or the demo ends\.$/ : /^Leave this page open\./)).toBeVisible();
     await accessible(page, "while it waits");
     await keep(page, `${name}-2-waiting`);
 
@@ -188,6 +231,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await accessible(page, "the question before the end");
     await page.getByRole("button", { name: "End it" }).click();
     await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeFocused();
+    await expect.poll(() => keepsTheScreenOn(page), "the lock ends with the demo").toBe(false);
     await accessible(page, "the end");
     await keep(page, `${name}-7-end`);
     expect(await mac.ended, "the script on the Mac ends by itself").toBe(0);
@@ -200,6 +244,89 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await context.close();
   });
 }
+
+// Its browser refuses to keep the screen on, so it locks itself: the page is hidden and stops, as Chromium does it
+// with a tab in the background. What Safari does nobody has tried here: there is none on our machines.
+test("a phone that locks itself finds its place and its demo again", async () => {
+  test.setTimeout(300_000);
+  const phone = await phoneThatLocks();
+  const { page, cdp, wrong } = await phone.tab();
+  await page.addInitScript(() => {
+    navigator.wakeLock.request = () => Promise.reject(new DOMException("it saves power", "NotAllowedError"));
+    const seen: string[] = [];
+    document.addEventListener("visibilitychange", () => seen.push(document.visibilityState));
+    Object.assign(window, { seen });
+  });
+  const locked = async (seconds: number, line: () => void) => {
+    await phone.behind.bringToFront();
+    await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
+    line();
+    await sleep(seconds * 1000);
+    await cdp.send("Page.setWebLifecycleState", { state: "active" });
+    await page.bringToFront();
+  };
+  const link = await stage.link();
+  await page.goto(link);
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByText(/^Touch this page now and then: your phone does not let it keep the screen on/)).toBeVisible();
+  await accessible(page, "without a lock on the screen");
+  await keep(page, "phone-14-no-lock");
+  const says = page.getByRole("status").first();
+  await expect(says).toHaveText(/free Mac/);
+
+  // While he waits. A page that was closed has 30 s, a phone has longer.
+  await locked(40, stage.lines.cut);
+  await expect(says).toHaveText(/free Mac/);
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual(["hidden", "visible"]);
+
+  // While the machine starts. Nobody tells the page that its connection is dead.
+  const mac = await stage.mac();
+  await locked(25, stage.lines.die);
+  await expect(screen(page)).toBeVisible({ timeout: 5_000 });
+  await hasColour(page, "start");
+
+  // While it runs. It would end 50 s after the first picture, but he is back, and that is enough.
+  await locked(35, stage.lines.die);
+  await isLive(page);
+  await sleep(18_000);
+  await isLive(page);
+
+  // The warning is where he looks, and the picture stays where it is.
+  const field = page.getByLabel("Type into the app");
+  const where = () => screen(page).evaluate((c) => c.getBoundingClientRect().top + window.scrollY);
+  const before = await where();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(field).toBeInViewport();
+  const stay = page.getByRole("button", { name: "I am still here" });
+  await expect(stay).toBeInViewport({ ratio: 1, timeout: 40_000 });
+  await expect(field, "what he types is not hidden").toBeInViewport({ ratio: 1 });
+  expect(await where()).toBe(before);
+  await accessible(page, "the warning on top");
+  await keep(page, "phone-15-warning-on-top");
+  await stay.click();
+  await expect(stay).toBeHidden();
+
+  // The phone needed its memory: the tab is gone with all that it knew. He opens the link again.
+  await page.close();
+  const { page: again, wrong: later } = await phone.tab();
+  await again.goto(link);
+  await hasColour(again, "start");
+  await isLive(again);
+
+  // This time the browser keeps the screen on. It gives that up when he looks at something else.
+  await expect.poll(() => keepsTheScreenOn(again)).toBe(true);
+  await phone.behind.bringToFront();
+  await expect.poll(() => keepsTheScreenOn(again)).toBe(false);
+  await again.bringToFront();
+  await expect.poll(() => keepsTheScreenOn(again)).toBe(true);
+  await again.getByRole("button", { name: "End", exact: true }).click();
+  await again.getByRole("button", { name: "End it" }).click();
+  await expect(again.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+  expect(await again.evaluate(() => localStorage.getItem("iogrid-demo")), "the key is forgotten").toBeNull();
+  expect(await mac.ended).toBe(0);
+  expect([...wrong, ...later]).toEqual([]);
+  await phone.off();
+});
 
 test("a browser without WebCodecs gets JPEG", async ({ browser }) => {
   const { context, page, wrong } = await visitor(browser);

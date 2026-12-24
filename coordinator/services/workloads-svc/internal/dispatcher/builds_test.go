@@ -1127,14 +1127,22 @@ func TestBuildsBefore(t *testing.T) {
 			e.submit(d)
 			return w
 		}, 2, 2},
-		{"with two Macs only those that came before", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
+		{"two free Macs: one takes the build, the other one him", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
 			see(newMac("a"))
 			see(newMac("b"))
 			e.submit(d)
 			w := e.submit(d, demo...)
 			e.submit(d)
 			return w
-		}, 1, 2},
+		}, 0, 1},
+		{"two free Macs, and more builds before him", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
+			see(newMac("a"))
+			see(newMac("b"))
+			for range 3 {
+				e.submit(d)
+			}
+			return e.submit(d, demo...)
+		}, 2, 2},
 		{"the one that the Mac has, and one that waits", func(e *buildEnv, d *D, _ func(store.Mac)) *store.Workload {
 			e.submit(d)
 			e.poll(d, newMac("a"))
@@ -1155,6 +1163,16 @@ func TestBuildsBefore(t *testing.T) {
 			see(newMac("b"))
 			return e.submit(d, demo...)
 		}, 0, 0},
+		{"two Macs at work: the first one that ends is enough", func(e *buildEnv, d *D, _ func(store.Mac)) *store.Workload {
+			for _, mac := range []string{"a", "b"} {
+				e.submit(d)
+				e.poll(d, newMac(mac))
+			}
+			e.submit(d)
+			w := e.submit(d, demo...)
+			e.submit(d)
+			return w
+		}, 2, 3},
 		{"a free Mac that no demo gets does not help", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
 			e.submit(d)
 			e.poll(d, newMac("a"))

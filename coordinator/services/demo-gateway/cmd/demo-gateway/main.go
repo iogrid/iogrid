@@ -76,7 +76,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 
 	// It returns after the signal to stop, when no new socket can come from outside. Those
 	// that are there are not its business any more.
-	err = sharedserver.Run(ctx, sharedserver.Options{ServiceName: serviceName, Logger: logger, LongLivedStreams: true, Mount: func(r chi.Router) { hub.Public(r) }})
+	err = sharedserver.Run(ctx, sharedserver.Options{ServiceName: serviceName, Logger: logger, LongLivedStreams: true, BodyWithin: 5 * time.Second, Mount: func(r chi.Router) { hub.Public(r) }})
 	limit, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopFor)
 	defer cancel()
 	hub.Stop(limit)

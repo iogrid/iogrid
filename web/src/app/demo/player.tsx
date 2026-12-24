@@ -5,13 +5,26 @@ import { Hand, Home, Keyboard, Power, RefreshCw, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { demoState, socketUrl } from "@/lib/demo/calls";
+import { demoState, isPhone, socketUrl } from "@/lib/demo/calls";
 import { Connection } from "@/lib/demo/connection";
 import { Fingers, other, type Point } from "@/lib/demo/fingers";
 import { KeyFinger } from "@/lib/demo/key-finger";
 import { keyMessage, textMessages, typed, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
-import { REASONS, REFUSALS, UNHEARD, UNKNOWN, WHAT_A_BUILD_IS, clock, typical, waitingFor, type Words } from "@/lib/demo/words";
+import {
+  A_WAIT_ENDS,
+  REASONS,
+  REFUSALS,
+  UNHEARD,
+  UNKNOWN,
+  WHAT_A_BUILD_IS,
+  clock,
+  isKept,
+  stayHere,
+  typical,
+  waitingFor,
+  type Words,
+} from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { FocusedHeading } from "./heading";
@@ -22,6 +35,8 @@ interface Props {
   viewerKey: string;
   /** What the start said. Not there after the page was loaded again. */
   first?: DemoState;
+  /** The screen of his phone stays on. */
+  held: boolean;
   onOver(words: Words): void;
   onElsewhere(): void;
 }
@@ -29,8 +44,11 @@ interface Props {
 /** After so many tries in a row the page asks without the socket. */
 const ASK_AFTER = 4;
 
+/** So long after he came back a new connection says that he is here. */
+const BACK_FOR = 30_000;
+
 /** The demo from "Start" to its end: the line, the picture, and all that one can do. */
-export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: Props) {
+export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhere }: Props) {
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const question = React.useRef<HTMLDialogElement>(null);
   const [state, setState] = React.useState(first && { ...first, at: Date.now() });
@@ -55,6 +73,7 @@ export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: 
     const screen = new Screen(canvas.current!, tell, () => setPicture(true));
     let opened = false;
     let gone = false;
+    let back = 0;
     const message = (m: FromServer) => {
       switch (m.t) {
         case "demo":
@@ -80,7 +99,10 @@ export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: 
         opened ||= link === "open";
         setLost(tries);
         if (tries > 0) setWarning(undefined); // the next connection says it again if it is still so
-        if (link === "open") setBlocked(false);
+        if (link === "open") {
+          setBlocked(false);
+          if (Date.now() - back < BACK_FOR) tell({ t: "stay" });
+        }
         if (tries === 0 || tries % ASK_AFTER !== 0) return;
         void demoState(buildUrl, id, viewerKey).then((a) => {
           if (gone) return;
@@ -100,8 +122,16 @@ export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: 
     });
     send.current = (m) => connection.send(m);
     connection.start();
+    // Whoever looks at the page again is there, before he has touched the app.
+    const isBack = () => {
+      if (document.visibilityState !== "visible") return;
+      back = Date.now();
+      tell({ t: "stay" });
+    };
+    document.addEventListener("visibilitychange", isBack);
     return () => {
       gone = true;
+      document.removeEventListener("visibilitychange", isBack);
       connection.stop();
       screen.close();
     };
@@ -163,18 +193,20 @@ export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: 
             </p>
           )}
         </div>
-        {lost > 1 && (
-          <Notice>
-            {blocked
-              ? "Your network does not let this page keep a connection open. Another network can help, for example the one of your phone."
-              : "The connection was lost. We try again. Your app is kept for half a minute."}
-          </Notice>
-        )}
-        {warning && <Warning key={warning.at} {...warning} onStay={() => tell({ t: "stay" })} />}
-        {device === "app_stopped" && picture && <Notice>The app has stopped. Press “Start the app again”.</Notice>}
+        <Notices onTop={picture}>
+          {lost > 1 && (
+            <Notice>
+              {blocked
+                ? "Your network does not let this page keep a connection open. Another network can help."
+                : `The connection was lost. We try again.${state ? isKept(state) : ""}`}
+            </Notice>
+          )}
+          {warning && <Warning key={warning.at} {...warning} onStay={() => tell({ t: "stay" })} />}
+          {device === "app_stopped" && picture && <Notice>The app has stopped. Press “Start the app again”.</Notice>}
+        </Notices>
       </div>
 
-      {!picture && <Waiting state={state} happens={happens} />}
+      {!picture && <Waiting state={state} happens={happens} held={held} />}
 
       <div className={cn("flex items-start justify-center lg:col-start-1 lg:row-span-2 lg:row-start-1", !picture && "hidden")}>
         <Phone ref={canvas} app={app} tell={tell} two={two} keys={keys} keysHelp={keysHelp} />
@@ -219,6 +251,34 @@ function Countdown({ from, at, up = false }: { from: number; at: number; up?: bo
   );
 }
 
+/**
+ * Beside the picture they lie on top of the page: he may have scrolled to the field for text, and
+ * the picture must not move under his finger. The keyboard of a phone and a page that is made
+ * larger with two fingers move what is seen inside of the page, so they go with it.
+ */
+function Notices({ onTop, children }: { onTop: boolean; children: React.ReactNode }) {
+  const own = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const seen = window.visualViewport;
+    const { style } = own.current!;
+    if (!onTop || !seen) return;
+    const follow = () => {
+      style.transform = `translate(${seen.offsetLeft}px, ${seen.offsetTop}px)`;
+      style.width = `${seen.width}px`;
+    };
+    follow();
+    for (const what of ["resize", "scroll"]) seen.addEventListener(what, follow);
+    return () => {
+      for (const what of ["resize", "scroll"]) seen.removeEventListener(what, follow);
+    };
+  }, [onTop]);
+  return (
+    <div ref={own} className={cn(onTop && "pointer-events-none fixed left-0 top-0 z-10 w-full px-4 [&>*]:pointer-events-auto [&>*]:mx-auto [&>*]:max-w-md")}>
+      {children}
+    </div>
+  );
+}
+
 function Notice({ children }: { children: React.ReactNode }) {
   return <p className="mt-3 rounded-md border border-border bg-muted px-4 py-3 text-sm">{children}</p>;
 }
@@ -226,7 +286,7 @@ function Notice({ children }: { children: React.ReactNode }) {
 function Warning({ reason, seconds, at, onStay }: { reason: string; seconds: number; at: number; onStay(): void }) {
   const idle = reason === "idle";
   return (
-    <div role="alert" className="mt-3 rounded-md border-2 border-warning px-4 py-3 text-sm">
+    <div role="alert" className="mt-3 rounded-md border-2 border-warning bg-background px-4 py-3 text-sm">
       <p>
         <strong className="font-semibold">{idle ? "Are you still there?" : "The time is nearly over."}</strong>{" "}
         <span className="sr-only">The demo ends in {seconds} seconds.</span>
@@ -243,7 +303,7 @@ function Warning({ reason, seconds, at, onStay }: { reason: string; seconds: num
   );
 }
 
-function Waiting({ state, happens }: { state?: DemoState & { at: number }; happens: string }) {
+function Waiting({ state, happens, held }: { state?: DemoState & { at: number }; happens: string; held: boolean }) {
   return (
     <div className="mt-6 rounded-lg border border-border p-6">
       <p className="flex items-center gap-3 text-lg font-medium">
@@ -259,12 +319,12 @@ function Waiting({ state, happens }: { state?: DemoState & { at: number }; happe
           <p className="mt-4">
             You have waited <Countdown from={state.waited_seconds} at={state.at} up />.
           </p>
-          <p className="mt-1 text-muted-foreground">{typical(state)}</p>
+          <p className="mt-1 text-muted-foreground">
+            {typical(state)} {state.state === "waiting" && A_WAIT_ENDS}
+          </p>
         </>
       )}
-      <p className="mt-4 text-sm text-muted-foreground">
-        Leave this tab open. You can look at something else: the title of the tab changes when the app is ready.
-      </p>
+      {state && <p className="mt-4 text-sm">{stayHere(state, isPhone(), held)}</p>}
     </div>
   );
 }
@@ -280,6 +340,9 @@ interface PhoneProps {
   keysHelp: string;
 }
 
+/** So often the relay hears that the point of the keys moves: that is no touch, but he is there. */
+const STAY_EVERY = 10_000;
+
 /** The screen of the iPhone. */
 const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ app, tell, two, keys, keysHelp }, ref) {
   const own = React.useRef<HTMLCanvasElement>(null);
@@ -290,7 +353,14 @@ const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ a
   const { fingers, keyFinger } = React.useMemo(() => {
     const place = () => own.current!.getBoundingClientRect();
     const fingers = new Fingers(place, tell, setPair);
-    return { fingers, keyFinger: new KeyFinger(place, fingers, setPoint) };
+    let told = 0;
+    const moved = (at: Point) => {
+      setPoint(at);
+      if (Date.now() - told < STAY_EVERY) return;
+      told = Date.now();
+      tell({ t: "stay" });
+    };
+    return { fingers, keyFinger: new KeyFinger(place, fingers, moved) };
   }, [tell]);
   fingers.two = two;
 
@@ -475,7 +545,8 @@ function TypeField({ tell, wanted }: { tell(m: ToServer): void; wanted: boolean 
         {wanted ? "The app waits for a text." : ""}
       </p>
       <p className="text-sm text-muted-foreground">
-        When you type on your own keyboard, the one in the picture may go away. Tap the field in the app to see it again.
+        After Delete or Enter the keyboard in the picture may go away. It comes back with the next letter, or when you tap
+        the field in the app.
       </p>
     </div>
   );

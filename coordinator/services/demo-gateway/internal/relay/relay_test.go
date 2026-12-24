@@ -233,6 +233,86 @@ func TestVisitorWhoTakesNothing(t *testing.T) {
 	e.endsWith(control.Left)
 }
 
+// How long a visitor may be away: whoever has closed the page has 30 s, a phone that sleeps as long
+// as build-gateway says. That time begins with the last sign of him, not when we notice it.
+func TestVisitorIsAway(t *testing.T) {
+	const away = 120 // seconds
+	begin := func(t *testing.T) (*env, *pod) {
+		t.Parallel()
+		e := newEnv(t)
+		e.gate.do(func() { e.gate.answer.State.Away, e.gate.answer.LeaseSeconds = away, 60 })
+		return e, e.pod()
+	}
+	left := func(e *env, since time.Time, from, to int) {
+		e.t.Helper()
+		e.eventually("the end", func() bool { return e.gate.state().State == control.Ended })
+		if took := time.Since(since); took < time.Duration(from)*second || took > time.Duration(to)*second {
+			e.t.Errorf("it ended after %d s, want %d to %d", took/second, from, to)
+		}
+		e.endsWith(control.Left)
+	}
+	t.Run("the page was closed", func(t *testing.T) {
+		e, p := begin(t)
+		v := e.visitor(p)
+		e.eventually("the state", v.has("waiting"))
+		now := time.Now()
+		_ = v.conn.Close(websocket.StatusGoingAway, "")
+		left(e, now, afterBye, away-50)
+	})
+	t.Run("the page was closed, in another pod", func(t *testing.T) {
+		e, p := begin(t)
+		e.device(p).send(hello)
+		e.eventually("the device", e.gate.wasSpent)
+		v := e.visitor(e.pod())
+		e.eventually("the state", v.has("waiting"))
+		now := time.Now()
+		_ = v.conn.Close(websocket.StatusGoingAway, "")
+		left(e, now, afterBye, away-50)
+	})
+	t.Run("the line has broken", func(t *testing.T) {
+		e, p := begin(t)
+		v := e.visitor(p)
+		e.eventually("the state", v.has("waiting"))
+		now := time.Now()
+		_ = v.conn.CloseNow()
+		left(e, now, away, away+30)
+	})
+	t.Run("the phone sleeps, and answers nothing", func(t *testing.T) {
+		e, p := begin(t)
+		conn := e.dial(p, "view", http.Header{"Origin": {site}})
+		conn.send(`{"t":"view","key":"` + viewerKey + `"}`) // and nobody reads, so no ping has an answer
+		now := time.Now()
+		here := func() (yes bool) { e.gate.do(func() { yes = e.gate.viewer }); return }
+		e.eventually("he is here", here)
+		e.eventually("he is not: no Mac may be ordered for him", func() bool { return !here() })
+		if took := time.Since(now); took > (pingEvery+pongWithin+3*renewEvery)*second {
+			t.Errorf("that took %d s", took/second)
+		}
+		left(e, now, away-5, away+40)
+	})
+	t.Run("a Mac works for him now, so it is less long", func(t *testing.T) {
+		e, p := begin(t)
+		v := e.visitor(p)
+		e.eventually("the state", v.has(`"away_seconds":120`))
+		e.gate.do(func() { e.gate.answer.State.State, e.gate.answer.State.Away = "starting", 60 })
+		e.eventually("the new state", v.has(`"away_seconds":60`))
+		now := time.Now()
+		_ = v.conn.CloseNow()
+		left(e, now, 60, away-20)
+	})
+	t.Run("he is back, and has the whole time again", func(t *testing.T) {
+		e, p := begin(t)
+		v := e.visitor(p)
+		e.eventually("the state", v.has("waiting"))
+		_ = v.conn.Close(websocket.StatusGoingAway, "")
+		v = e.visitor(p)
+		e.eventually("the state again", v.has("waiting"))
+		now := time.Now()
+		_ = v.conn.CloseNow()
+		left(e, now, away, away+30)
+	})
+}
+
 // small makes connections that hold little on the way, so that a test need not send much.
 var small = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 	c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
@@ -518,6 +598,54 @@ func (g *slowGate) Hold(ctx context.Context, id string, r control.Request) (*con
 	return g.gateway.Hold(ctx, id, r)
 }
 
+// whileHeAsks is a build-gateway whose answer is lost when the caller does not wait for it.
+type whileHeAsks struct {
+	*gateway
+	asked, go_ chan struct{}
+}
+
+func (g *whileHeAsks) Hold(ctx context.Context, id string, r control.Request) (*control.Answer, error) {
+	a, err := g.gateway.Hold(ctx, id, r)
+	if r.Epoch == 0 {
+		g.asked <- struct{}{}
+		<-g.go_
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return a, err
+}
+
+// A visitor goes in the moment in which his key is checked, because he loads the page again. The
+// lease is given by then. This pod has to know of it, or nobody has the demo until it is over.
+func TestVisitorWhoGoesWhileHisKeyIsChecked(t *testing.T) {
+	e := newEnv(t)
+	g := &whileHeAsks{gateway: e.gate, asked: make(chan struct{}, 9), go_: make(chan struct{})}
+	p := e.pod(func(o *Options) { o.Control, o.Strangers = g, 1 })
+	first := e.visitor(p)
+	<-g.asked
+	e.dial(p, "view", nil) // the only place for a stranger: the first one has to go
+	<-first.closed
+	close(g.go_)
+	again := e.visitor(p)
+	e.eventually("he is in at once", again.has(`"t":"demo"`))
+}
+
+// The session that has lost its demo ends later than the next one begins. It takes only itself out.
+func TestForget_OnlyItself(t *testing.T) {
+	e := newEnv(t)
+	p := e.pod()
+	older, newer := &session{id: demoID, epoch: 1}, &session{id: demoID, epoch: 2}
+	p.mu.Lock()
+	p.sessions[demoID] = newer
+	p.mu.Unlock()
+	p.forget(older)
+	if p.session(demoID, 1) != nil || p.session(demoID, 2) != newer {
+		t.Error("the new session is gone, or the old number still counts")
+	}
+	p.forget(newer) // it has no loop, and the pod is to stop
+}
+
 // However many strangers try keys, build-gateway is asked by a few at a time.
 func TestKeysAreCheckedAFewAtATime(t *testing.T) {
 	e := newEnv(t)
@@ -536,6 +664,114 @@ func TestKeysAreCheckedAFewAtATime(t *testing.T) {
 	if n := g.most.Load(); n != 3 {
 		t.Errorf("%d at a time, want 3", n)
 	}
+}
+
+// Strangers play the device of made-up demos while build-gateway takes its time. Only so many of
+// them wait, and the visitor and the device of a demo that is here wait behind none of them.
+func TestStrangersWhoPlayADevice(t *testing.T) {
+	e := newEnv(t)
+	g := newHangs(e.gate, func(id string, _ control.Request) bool { return id != demoID })
+	defer g.answers(nil)
+	p := e.pod(func(o *Options) { o.Control, o.Strangers, o.Checks = g, 10, 3 })
+	v := e.visitor(p)
+	e.eventually("he is in", v.has(`"t":"demo"`))
+	e.crowd(p, "ffffffffffffffffffffffffffffffff", 30, 10)
+	e.empties(p, "ffffffffffffffffffffffffffffffff", g, 10)
+	again := e.visitor(p)
+	e.eventually("a visitor who comes again is in", again.has(`"t":"demo"`))
+	d := e.device(p)
+	d.send(hello)
+	e.eventually("the device of the demo is in", again.has("hello"))
+}
+
+// Somebody who knows a demo, because it is his own, plays its device again and again.
+func TestVisitorWhoPlaysHisDevice(t *testing.T) {
+	e := newEnv(t)
+	g := newHangs(e.gate, func(_ string, r control.Request) bool { return r.As == control.AsDevice })
+	defer g.answers(nil)
+	p := e.pod(func(o *Options) { o.Control, o.PerDemo = g, 4 })
+	v := e.visitor(p)
+	e.eventually("he is in", v.has(`"t":"demo"`))
+	e.crowd(p, demoID, 30, 4)
+	e.empties(p, demoID, g, 4)
+}
+
+// empties lets those go who wait, and then as many have a place as before.
+func (e *env) empties(p *pod, id string, g *hangs, places int) {
+	e.t.Helper()
+	g.answers(nil)
+	e.eventually("their places are free", func() bool {
+		if s := p.here(id); s != nil {
+			return s.knocking.Load() == 0
+		}
+		return len(p.devices) == 0
+	})
+	g.answers(make(chan struct{}))
+	e.crowd(p, id, 30, places)
+}
+
+// crowd lets so many play the device of a demo at once. All but those for whom there is a place
+// have to hear at once that there is none.
+func (e *env) crowd(p *pod, id string, callers, places int) {
+	e.t.Helper()
+	answers := make(chan int, callers)
+	for range callers {
+		go func() {
+			r, _ := http.NewRequest(http.MethodGet, p.url+"/v1/demos/"+id+"/device", nil)
+			r.Header.Set("Sec-WebSocket-Protocol", wire.Protocol)
+			res, err := http.DefaultClient.Do(r)
+			if err != nil {
+				answers <- 0
+				return
+			}
+			_ = res.Body.Close()
+			answers <- res.StatusCode
+		}()
+	}
+	for range callers - places {
+		select {
+		case code := <-answers:
+			if code != http.StatusServiceUnavailable {
+				e.t.Errorf("one too many: %d", code)
+			}
+		case <-time.After(3 * second):
+			e.t.Fatal("more of them wait than there are places")
+		}
+	}
+}
+
+// hangs is a build-gateway that gives no answer to some questions.
+type hangs struct {
+	*gateway
+	at    func(id string, r control.Request) bool
+	mu    sync.Mutex
+	until chan struct{} // nil: it answers
+}
+
+func newHangs(g *gateway, at func(id string, r control.Request) bool) *hangs {
+	return &hangs{gateway: g, at: at, until: make(chan struct{})}
+}
+
+func (h *hangs) Hold(ctx context.Context, id string, r control.Request) (*control.Answer, error) {
+	if h.at(id, r) {
+		h.mu.Lock()
+		until := h.until
+		h.mu.Unlock()
+		if until != nil {
+			<-until
+		}
+	}
+	return h.gateway.Hold(ctx, id, r)
+}
+
+// answers lets all go who wait. With until it hangs again from then on.
+func (h *hangs) answers(until chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.until != nil {
+		close(h.until)
+	}
+	h.until = until
 }
 
 // Strangers who answer nothing, not even that they were sent away for a wrong key, hold no

@@ -39,6 +39,7 @@ const (
 	viewerTakes = 15 // one message, a picture of 1 MiB at most
 	pingEvery   = 15
 	pongWithin  = 20
+	afterBye    = 30 // to open a page again that was closed
 
 	visitorRate = 120     // messages a second
 	deviceBytes = 2 << 20 // a second
@@ -63,7 +64,7 @@ type Options struct {
 	Sockets   int // that have shown a key, at a time, 400
 	PerDemo   int // of them, 8: a visitor has one, or two for a moment
 	Strangers int // visitors who have not shown a key yet, 100; the oldest one makes room
-	Checks    int // of keys, at a time, 10
+	Checks    int // of keys, at a time, 10, and as many of those whose demo is here already
 
 	Second     time.Duration // shorter in tests
 	Registerer prometheus.Registerer
@@ -75,7 +76,10 @@ type Hub struct {
 	log   *slog.Logger
 	count counters
 
-	checks chan struct{}
+	// Nobody can guess the id of a demo. So the sockets of a demo that is here already have places
+	// of their own, and a flood of made-up ones does not hold them up.
+	checks, checksOfOurs chan struct{}
+	devices              chan struct{} // of demos that are not here, while their key is not checked yet
 
 	mu        sync.Mutex
 	sessions  map[string]*session
@@ -97,7 +101,8 @@ func New(o Options) (*Hub, error) {
 	}
 	o.Sockets, o.PerDemo, o.Strangers, o.Checks = cmp.Or(o.Sockets, 400), cmp.Or(o.PerDemo, 8), cmp.Or(o.Strangers, 100), cmp.Or(o.Checks, 10)
 	o.Second = cmp.Or(o.Second, time.Second)
-	h := &Hub{Options: o, log: cmp.Or(o.Logger, slog.Default()), checks: make(chan struct{}, o.Checks),
+	h := &Hub{Options: o, log: cmp.Or(o.Logger, slog.Default()), checks: make(chan struct{}, o.Checks), checksOfOurs: make(chan struct{}, o.Checks),
+		devices:  make(chan struct{}, o.Strangers),
 		sessions: map[string]*session{}, perDemo: map[string]int{}, count: counters{
 			ended:    prometheus.NewCounterVec(prometheus.CounterOpts{Name: "demo_gateway_demos_ended_total", Help: "Demos that ended in this pod, by reason."}, []string{"reason"}),
 			pictures: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "demo_gateway_pictures_total", Help: "Pictures: sent, dropped for a slow visitor, or of the wrong kind."}, []string{"result"}),
@@ -250,6 +255,16 @@ type socket struct {
 	tcp   net.Conn // to end it while a Close waits: CloseNow does nothing then
 	gone  func()   // of a stranger: ends what still goes on for him
 	heard atomic.Int64
+	quiet atomic.Bool               // it has not answered the last ping in time
+	sign  atomic.Pointer[time.Time] // the last one, of a connection that alive has ended
+}
+
+// lastSign is when the other end was surely there, for a connection that has just ended.
+func (s *socket) lastSign() time.Time {
+	if t := s.sign.Load(); t != nil {
+		return *t
+	}
+	return time.Now()
 }
 
 func (s *socket) Read(ctx context.Context) (websocket.MessageType, []byte, error) {
@@ -328,7 +343,13 @@ func (h *Hub) fromVM(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	defer cancel()
 	id := chi.URLParam(r, "id")
+	leave, ok := h.knock(id)
+	if !ok {
+		refuse(w, http.StatusServiceUnavailable, "busy", "try again")
+		return
+	}
 	s, holder, a, err := h.find(ctx, id, control.AsDevice, svcauth.Bearer(r.Header))
+	leave()
 	switch {
 	case errors.Is(err, control.ErrUnknown):
 		refuse(w, http.StatusUnauthorized, "unauthorized", "no such demo, or the wrong key")
@@ -362,6 +383,26 @@ func (h *Hub) fromVM(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// knock takes a device in whose key is not checked yet. So many wait for that and no more: each
+// one is a call that stays open for up to 5 s, also when its caller has gone. The device of a
+// demo that is here waits behind nobody but whoever knows the same demo, and every real one
+// tries again by itself.
+func (h *Hub) knock(id string) (leave func(), ok bool) {
+	if s := h.here(id); s != nil {
+		if s.knocking.Add(1) > int64(h.PerDemo) {
+			s.knocking.Add(-1)
+			return nil, false
+		}
+		return func() { s.knocking.Add(-1) }, true
+	}
+	select {
+	case h.devices <- struct{}{}:
+		return func() { <-h.devices }, true
+	default:
+		return nil, false
+	}
+}
+
 // passedOn is a socket that another pod got. That pod has checked the key.
 func (h *Hub) passedOn(w http.ResponseWriter, r *http.Request) {
 	id, as := chi.URLParam(r, "id"), chi.URLParam(r, "as")
@@ -369,9 +410,7 @@ func (h *Hub) passedOn(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnauthorized, "unauthorized", "missing or wrong token")
 		return
 	}
-	h.mu.Lock()
-	s := h.sessions[id]
-	h.mu.Unlock()
+	s := h.here(id)
 	if s == nil || as != control.AsViewer && as != control.AsDevice {
 		refuse(w, http.StatusConflict, "not_here", "this pod does not have the demo")
 		return
@@ -406,15 +445,19 @@ func (h *Hub) passedOn(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder string, a *control.Answer, err error) {
 	limit, cancel := context.WithTimeout(ctx, h.seconds(firstWithin))
 	defer cancel()
+	checks := h.checks
+	if h.here(id) != nil {
+		checks = h.checksOfOurs
+	}
 	select {
-	case h.checks <- struct{}{}:
+	case checks <- struct{}{}:
 	case <-limit.Done():
 		return nil, "", nil, errors.New("too many keys to check")
 	}
 	asked := time.Now()
 	// Not cut off when he has to go: the lease may be ours by then, and nobody would have it.
 	a, err = h.Control.Hold(context.WithoutCancel(ctx), id, control.Request{Relay: h.Self, As: as, KeySHA256: control.Hash(key)})
-	<-h.checks
+	<-checks
 	if err != nil {
 		if !errors.Is(err, control.ErrUnknown) && !errors.Is(err, control.ErrSpent) {
 			h.log.Error("cannot ask who has a demo", slog.String("demo_id", id), slog.String("error", err.Error()))
@@ -465,6 +508,13 @@ func (h *Hub) session(id string, epoch int64) *session {
 	return nil
 }
 
+// here is the session of a demo that this pod has, whatever its number.
+func (h *Hub) here(id string) *session {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.sessions[id]
+}
+
 func (h *Hub) forget(s *session) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -511,6 +561,7 @@ func (h *Hub) open() int {
 func (h *Hub) alive(ctx context.Context, conn *socket) {
 	t := time.NewTicker(h.seconds(pingEvery))
 	defer t.Stop()
+	last := time.Now()
 	for silent := 0; ; {
 		select {
 		case <-ctx.Done():
@@ -523,10 +574,14 @@ func (h *Hub) alive(ctx context.Context, conn *socket) {
 		cancel()
 		// On a slow line the answer waits behind what the other end has sent before.
 		if silent++; err == nil || conn.heard.Load() > heard {
-			silent = 0
+			silent, last = 0, time.Now()
+			conn.quiet.Store(false)
 		} else if silent == 2 || errors.Is(err, net.ErrClosed) {
+			conn.sign.Store(&last)
 			_ = conn.CloseNow()
 			return
+		} else {
+			conn.quiet.Store(true)
 		}
 	}
 }

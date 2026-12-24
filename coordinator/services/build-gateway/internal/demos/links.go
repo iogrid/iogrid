@@ -29,6 +29,8 @@ type Link struct {
 	ExpiresAt  time.Time  `json:"expires_at"`
 	StartsLeft int        `json:"starts_left"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	// EndedWhy is there when its maker did not end it himself: app_does_not_start.
+	EndedWhy string `json:"ended_why,omitempty"`
 }
 
 // CreateLink makes a link to the app that a build returned. artifact names the result;
@@ -44,6 +46,15 @@ func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, 
 	if b.Status != builds.StatusSucceeded {
 		return nil, ErrBuildOpen
 	}
+	// Reading an archive takes seconds, and one is read at a time. So nobody waits for it twice
+	// at the same moment, or for a link that he may not have: he would hold up the others.
+	if _, waits := s.making.LoadOrStore(workspaceID, true); waits {
+		return nil, ErrOneLink
+	}
+	defer s.making.Delete(workspaceID)
+	if err := s.mayLink(ctx, s.pool, b.ID); err != nil {
+		return nil, err
+	}
 	found, app, err := s.findApp(ctx, b, artifact)
 	if err != nil {
 		return nil, err
@@ -51,13 +62,8 @@ func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, 
 	reference, hash := newKey()
 	l := &Link{ID: newID(), URL: s.page + "#" + reference, BuildID: b.ID, Artifact: found.Name, App: app, StartsLeft: s.limits.LinkStarts}
 	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
-		var live int
-		if err := tx.QueryRow(ctx, `
-SELECT count(*) FROM build_gateway_demo_links WHERE build_id = $1 AND ended_at IS NULL AND expires_at > now()`, b.ID).Scan(&live); err != nil {
+		if err := s.mayLink(ctx, tx, b.ID); err != nil {
 			return err
-		}
-		if live >= s.limits.LinksPerBuild {
-			return ErrManyLinks
 		}
 		return tx.QueryRow(ctx, `
 INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, expires_at, starts_left)
@@ -79,14 +85,47 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::interval, $9) RETURNING created_
 	return l, nil
 }
 
-// keep keeps the results of the build as long as the last of its links lives.
-func (s *Service) keep(ctx context.Context, buildID string) error {
-	var until *time.Time
-	if err := s.pool.QueryRow(ctx, `
-SELECT max(expires_at) FROM build_gateway_demo_links WHERE build_id = $1 AND ended_at IS NULL AND expires_at > now()`, buildID).Scan(&until); err != nil {
+// mayLink refuses a link to a build that has enough of them.
+func (s *Service) mayLink(ctx context.Context, q querier, buildID string) error {
+	var live int
+	if err := q.QueryRow(ctx, `
+SELECT count(*) FROM build_gateway_demo_links WHERE build_id = $1 AND ended_at IS NULL AND expires_at > now()`, buildID).Scan(&live); err != nil {
 		return err
 	}
-	return s.builds.Keep(ctx, buildID, until)
+	if live >= s.limits.LinksPerBuild {
+		return ErrManyLinks
+	}
+	return nil
+}
+
+// keep keeps the results of the build as long as the last of its links lives. One that has ended
+// because the app does not start counts as well, so that its maker can look at the app.
+//
+// One call at a time, in all pods: else one that has seen no link any more could write that
+// after another one has made a link, and the app would be deleted. And one at a time in this
+// pod before that, because it needs a second connection to the database while it has the lock:
+// many that wait for the lock would have them all. It also goes on when the caller has gone.
+func (s *Service) keep(ctx context.Context, buildID string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	select {
+	case s.keeping <- struct{}{}:
+		defer func() { <-s.keeping }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-demos-keep', 0))`); err != nil {
+			return err
+		}
+		var until *time.Time
+		if err := tx.QueryRow(ctx, `
+SELECT max(expires_at) FROM build_gateway_demo_links
+ WHERE build_id = $1 AND (ended_at IS NULL OR ended_why <> '') AND expires_at > now()`, buildID).Scan(&until); err != nil {
+			return err
+		}
+		return s.builds.Keep(ctx, buildID, until)
+	})
 }
 
 // Links returns the links of a build, the newest first.
@@ -95,13 +134,13 @@ func (s *Service) Links(ctx context.Context, workspaceID, buildID string) ([]Lin
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT id, build_id, artifact, app, created_at, expires_at, starts_left, ended_at
+SELECT id, build_id, artifact, app, created_at, expires_at, starts_left, ended_at, ended_why
   FROM build_gateway_demo_links WHERE build_id = $1 AND workspace_id = $2 ORDER BY created_at DESC LIMIT 100`, buildID, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	links, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (l Link, err error) {
-		err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.CreatedAt, &l.ExpiresAt, &l.StartsLeft, &l.EndedAt)
+		err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.CreatedAt, &l.ExpiresAt, &l.StartsLeft, &l.EndedAt, &l.EndedWhy)
 		return l, err
 	})
 	if links == nil {
@@ -127,7 +166,7 @@ SELECT d.id FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id =
 			return err
 		}
 		tag, err := tx.Exec(ctx, `
-UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()) WHERE id = $1 AND workspace_id = $2 AND build_id = $3`, id, workspaceID, buildID)
+UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()), ended_why = '' WHERE id = $1 AND workspace_id = $2 AND build_id = $3`, id, workspaceID, buildID)
 		if err != nil {
 			return err
 		}

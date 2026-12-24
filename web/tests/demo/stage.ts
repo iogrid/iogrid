@@ -136,6 +136,8 @@ export async function startStage(settings: Record<string, string> = {}) {
     outside,
     /** What was asked of the edge, without what is in it. */
     asked: front.asked,
+    /** What becomes of the visitors' connections: broken, or dead without a word to either end. */
+    lines: front.lines,
     stop,
     log: () => Object.values(all).map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
 
@@ -197,6 +199,7 @@ async function startEdge(port: number, to: { builds: number; demos: number }) {
     req.pipe(up);
   });
   const open = new Set<net.Socket>();
+  const visitors = new Set<{ a: net.Socket; b: net.Socket }>();
   server.on("upgrade", (req, a: net.Socket, head: Buffer) => {
     asked.push(`${req.method} ${req.url}`);
     const b = net.connect(target(req.url!), "127.0.0.1", () => {
@@ -205,6 +208,9 @@ async function startEdge(port: number, to: { builds: number; demos: number }) {
       b.write(head);
       a.pipe(b).pipe(a);
     });
+    const line = { a, b };
+    if (req.url!.endsWith("/view")) visitors.add(line);
+    a.on("close", () => visitors.delete(line));
     for (const s of [a, b]) {
       open.add(s);
       s.on("error", () => (a.destroy(), b.destroy()));
@@ -214,6 +220,10 @@ async function startEdge(port: number, to: { builds: number; demos: number }) {
   await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
   return {
     asked,
+    lines: {
+      cut: () => visitors.forEach(({ a }) => a.destroy()),
+      die: () => visitors.forEach(({ a, b }) => (a.unpipe(b), b.unpipe(a), a.pause(), b.pause())),
+    },
     close() {
       open.forEach((s) => s.destroy());
       server.closeAllConnections();

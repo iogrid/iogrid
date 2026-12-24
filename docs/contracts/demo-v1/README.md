@@ -49,11 +49,13 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 
 ## From the relay to the visitor
 
-- `{"t":"demo","state":"waiting","app":"Shop","place":2,"builds_before":3,"waited_seconds":12,"typical_start_seconds":240,"typical_of_starts":20}`:
+- `{"t":"demo","state":"waiting","app":"Shop","place":2,"builds_before":3,"waited_seconds":12,"typical_start_seconds":240,"typical_of_starts":20,"away_seconds":300}`:
   where the demo stands, whenever that changes. `state` is `waiting`, `starting`, `running` or `ended`; `left_seconds` while it
   runs; `reason` at the end. While it waits: `place` is his place among the visitors; `machine` = it is his turn, and he waits
-  for a Mac; `builds_before` = how many builds a Mac does before him, those that it has now included. Without that field nobody
-  knows. `typical_start_seconds` counts from the begin on a Mac. The same comes from `POST /v1/demos/{id}/state`.
+  for a Mac; `builds_before` = how many builds have to end before a Mac is his: the one that it has now included, and of
+  several Macs that all have one only the first that ends. When a Mac has his order the state is `starting`. Without that field nobody
+  knows. `typical_start_seconds` counts from the begin on a Mac. `away_seconds`: so long his page may be away, and he does not
+  lose his place or his demo; 30 s when it closes the connection itself with 1000 or 1001. The same comes from `POST /v1/demos/{id}/state`.
 - `{"t":"warning","reason":"idle","seconds":30}`: it ends soon, by `idle` or `time_over`. `none`: it does not any more.
 
 From the visitor to the relay itself: `{"t":"stay"}`, he is still here and the time without a touch begins again, and
@@ -72,7 +74,7 @@ missing field) ends the connection.
 | device | 1 MiB for a picture, 2 MiB a second on the average; one that takes nothing for 10 s is lost |
 | slow visitor | behind a picture goes a ping. The next picture waits while that has no answer and is a second old, or 256 KiB are behind it. What waits is dropped up to the next key frame. No answer for 15 s: he is gone |
 | silence | a ping every 15 s; two of them without an answer within 20 s end the connection |
-| sockets | 8 of one demo; 400 in one pod; 100 visitors who have not shown a key. No limit counts an address: our entries hide it |
+| sockets | 8 of one demo; 400 in one pod; 100 visitors who have not shown a key; 100 devices whose key is not checked yet, one more gets `503` and tries again. No limit counts an address: our entries hide it |
 
 ## Close codes
 

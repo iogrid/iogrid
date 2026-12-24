@@ -44,7 +44,6 @@ type HoldAnswer struct {
 
 	IdleSeconds int `json:"idle_seconds"`
 	RunSeconds  int `json:"run_seconds"`
-	AwaySeconds int `json:"away_seconds"`
 	// LeaseSeconds is how long the pod may go on without another answer.
 	LeaseSeconds int `json:"lease_seconds"`
 }
@@ -55,7 +54,7 @@ type HoldAnswer struct {
 func (s *Service) Hold(ctx context.Context, id string, req HoldRequest) (*HoldAnswer, error) {
 	answer := &HoldAnswer{
 		IdleSeconds: seconds(s.limits.Idle), RunSeconds: seconds(s.limits.Run),
-		AwaySeconds: seconds(s.limits.VisitorAway), LeaseSeconds: seconds(s.limits.Lease),
+		LeaseSeconds: seconds(s.limits.Lease),
 	}
 	if req.Relay == "" || req.End != "" && !ofRelay[req.End] {
 		return nil, ErrNoDemo
