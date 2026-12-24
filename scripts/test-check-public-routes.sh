@@ -215,6 +215,8 @@ written fail "the syntax of Traefik 2" "$lost the syntax v2" "$built"' && Path(`
 for expression in '(?m)^/v1/builds$' '(?i)^/v1/builds$' '^/v1/builds/[[:print:]]+$' '^/v1/builds/[^[:space:]]+$' '^/v1/builds/[^/]+\x{2f}internal$' '^/v1/builds/\S+$' '^/v1/builds/[^/]{,5}$' '^/v1/builds/é$'; do
   written fail "the expression $expression" "$lost" "$built && PathRegexp(\`$expression\`)"
 done
+# The automaton cannot follow \S either, but it is not there to know what Go makes of it.
+written fail "an escape is refused as it is read" "$lost '\\\\S' in a regular expression" "$built"' && PathRegexp(`^/v1/builds/\S+$`)'
 late() { # <what it does>
   printf '{kind: Middleware, metadata: {name: late, namespace: iogrid}, spec: {%s}}' "$1"
 }

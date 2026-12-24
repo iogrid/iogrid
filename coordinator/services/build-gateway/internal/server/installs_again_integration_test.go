@@ -3,7 +3,9 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -87,6 +89,19 @@ func TestInstalls_TheSameAttemptAgain(t *testing.T) {
 	p.wants("one more", 201, "", "POST", use, "", tryBody(mine, attempt))
 	p.wants("take it back", 204, "", "DELETE", linksOf(build)+"/"+link.ID, "key-of-ada", "")
 	p.wants("withdrawn meanwhile", 410, "withdrawn", "POST", use, "", tryBody(mine, attempt))
+}
+
+// A key is made out of the reference, so the service never asks with that of another link. The
+// store does not rely on it.
+func TestInstalls_AKeyOpensOnlyItsOwnLink(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	build := p.build("key-of-ada", demoApp("org.example.demo", "1.0"))
+	first, _ := install.ParseSecret(p.link("key-of-ada", build))
+	p.redeem(first.Reveal())
+	key, _ := install.ParseSecret(p.redeem(p.link("key-of-ada", build)).Key)
+	if l, _, err := p.installs[0].Store.Redeem(context.Background(), first.Hash(), key.Hash(), p.now()); !errors.Is(err, install.ErrLinkUsed) {
+		t.Errorf("the first link with the key of the second: %v, %v", l, err)
+	}
 }
 
 // Two helpers with one link, each of which asks many times at the same moment: one of them has it.
