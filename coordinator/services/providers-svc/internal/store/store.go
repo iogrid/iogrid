@@ -549,7 +549,7 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err
 		}
 		known = true
 		p.ID, p.RegisteredAt, p.IsPrimary = q.ID, q.RegisteredAt, q.IsPrimary
-		p.Capabilities = q.Capabilities
+		p.Capabilities, p.BuildTrust = q.Capabilities, q.BuildTrust
 	}
 	name := p.DisplayName
 	if name == "" {

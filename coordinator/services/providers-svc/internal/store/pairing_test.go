@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -143,7 +144,8 @@ func testPairing(t *testing.T, s Store) {
 			t.Errorf("the old row = %+v", p)
 		}
 		audit, _, err := s.ListAuditEvents(ctx, mac.ID, AuditQuery{})
-		if err != nil || len(audit) != 2 || audit[0].Metadata["trusted"] != "false" || audit[0].Metadata["by"] != "pairing" {
+		ended := slices.IndexFunc(audit, func(e AuditEvent) bool { return e.Metadata["trusted"] == "false" })
+		if err != nil || len(audit) != 2 || ended < 0 || audit[ended].Metadata["by"] != "pairing" {
 			t.Errorf("audit = %+v, %v", audit, err)
 		}
 		select {
