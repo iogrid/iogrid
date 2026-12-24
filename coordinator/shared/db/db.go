@@ -21,6 +21,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
+	"github.com/iogrid/iogrid/coordinator/shared/wait"
 )
 
 // Config holds the parameters needed to connect to Postgres.
@@ -32,6 +33,24 @@ type Config struct {
 	MaxConns int32
 	// ConnectTimeout caps how long Connect() will block. Defaults to 10s.
 	ConnectTimeout time.Duration
+}
+
+// Connect is NewPool for the start of a service: it returns when the database has
+// answered. A new pod is refused until the network policies know its address, so it
+// tries for half a minute before it gives up.
+//
+// Call it before the service listens. Until then /readyz does not answer, so nobody
+// is sent to the pod.
+func Connect(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
+	pool, err := NewPool(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := wait.For(ctx, "the database", PingProbe(pool)); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("the database does not answer: %w", err)
+	}
+	return pool, nil
 }
 
 // NewPool opens a pgx connection pool. It does NOT ping the database
@@ -161,7 +180,7 @@ func MigrateUp(ctx context.Context, databaseURL, migrationsDir string) error {
 // Services own their migrations as `//go:embed migrations/*.sql` so the
 // binary is self-contained — no separate migrations directory needs to
 // ship with the container. Every coordinator service that owns a Store
-// must call this exactly once at startup, AFTER db.NewPool but BEFORE
+// must call this exactly once at startup, AFTER db.Connect but BEFORE
 // store.New, so the schema exists before any request handler can touch
 // it.
 //

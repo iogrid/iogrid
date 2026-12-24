@@ -698,7 +698,7 @@ caller antiabuse-svc iogrid-pg-rw 5432               # closed: it has no row for
 
 Then use the service as a customer does, and read its log and those of its callers for a few minutes. A connection that was open before stays open, so restart the pods of a service with a database, NATS or Redis once: what is wrong then shows at once and not at night.
 
-**One restart of the container after a rollout is expected.** A new pod is refused for some seconds, until the policies know its address. `identity-svc`, `providers-svc`, `workloads-svc`, `billing-svc`, `vpn-svc` and `build-gateway` end when they do not reach the database at their start, and start again in the same pod. So judge a rule by `caller`, not by the first lines of a log; a container that restarts again and again is a wrong rule.
+**A new pod is refused for some seconds**, until the policies know its address. The services with a database (`identity-svc`, `providers-svc`, `workloads-svc`, `billing-svc`, `vpn-svc`, `telemetry-svc`, `build-gateway`) try the first connection again for half a minute, write `the database does not answer yet` once, and are not ready before they have it. After that they end, and start again in the same pod. So judge a rule by `caller`, not by the first lines of a log; a container that restarts is a wrong rule.
 
 **The way back** is to delete this one policy; nothing else changes. If there was one before, bring that back instead.
 

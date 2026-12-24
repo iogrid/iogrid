@@ -288,9 +288,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) builds.Store {
 			slog.String("impact", "builds are LOST on pod restart; set DATABASE_URL for prod"))
 		return store.NewInMemory(nil)
 	}
-	pool, err := db.NewPool(ctx, db.Config{URL: dsn})
+	pool, err := db.Connect(ctx, db.Config{URL: dsn})
 	if err != nil {
-		logger.Error("postgres pool create failed", slog.String("error", err.Error()))
+		logger.Error("postgres connect failed", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 	pg := store.NewPostgres(pool, nil)
