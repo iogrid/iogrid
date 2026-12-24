@@ -71,8 +71,9 @@ sentence:
 | `package_contains_app`, `package_misplaced_code`, `package_cannot_be_signed` | an app within the app, a program in a place that iOS does not take, or one that cannot get a signature |
 | `package_signing_tool` | an app that signs other apps itself: tools of this kind write the person's key into it |
 
-This is always the customer's own archive: an answer to the customer, and no error in our log. The
-helper checks the same again on the iPhone. We check first so that the maker reads the
+This is the customer's own archive: an answer to the customer, and no error in our log. The one
+exception is a result that is not the one any more that the Mac delivered. That is our store's
+fault, so it is an error in our log as well. The helper checks the same again on the iPhone. We check first so that the maker reads the
 reason beside the build, and not later on the iPhone.
 
 **Only from a Mac that we trust.** The Mac has to have had our mark (ADR 0003) *when the build
@@ -161,7 +162,7 @@ key out again to whoever repeats the request, would make the link work twice.
 
 | What | Kept until |
 |---|---|
-| the file, with the workspace, the build and the Mac it is from | no link that can still be used and no installation in force needs it, and it is an hour old. At once if a new version has taken its place, or its maker has taken it back |
+| the file, with the workspace, the build and the Mac it is from | no link that can still be used and no installation in force needs it, and it is an hour old. At once if a new version has taken its place and no iPhone has the old one, or if its maker has taken it back |
 | the reason why no file could be made | 10 minutes; then the maker can try again |
 | a link: its id, hash of the reference, kind, maker, build, file, times | 12 months after its end, so that an old link says `link_used` and not `link_unknown`; with an installation in force as long as that, so that its maker can end it |
 | an installation: hash of the key, kind, maker, bundle identifier, file, link, times | 12 months after the last sign of life |
@@ -201,8 +202,8 @@ room of another. In numbers for a store of 5000 MB (`BUILD_GATEWAY_MAX_STORED_MB
   the iPhone, the one that a link is for, and the one that is being made. So a new version needs
   only the room that it has more than the one before it, and the count of a maker says less than the
   disk holds. The whole store is counted in full.
-- *Left over:* whoever gets many workspaces gets many sure parts. A workspace needs an API key,
-  which an operator gives out.
+- *Left over:* whoever has builds in many workspaces has many sure parts. For builds a workspace
+  needs an API key, which an operator gives out.
 
 **No limit goes by the address of the caller.** Behind some entries every iPhone arrives with the
 same address. Such a limit would count the whole world as one iPhone, and one stranger could stop
