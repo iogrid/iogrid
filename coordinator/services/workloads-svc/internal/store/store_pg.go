@@ -113,7 +113,7 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 const workloadCols = `
 	id, workspace_id, submitted_by_user_id, type, priority, status,
 	submitted_at, started_at, finished_at, labels,
-	bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, result, given_back`
+	bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, result, given_back, not_begun, given_back_at`
 
 func (p *pgStore) GetWorkload(ctx context.Context, id string) (*Workload, error) {
 	wid, err := uuid.Parse(id)
@@ -354,6 +354,18 @@ func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string) ([]
 	return out, nil
 }
 
+func (p *pgStore) LastBuildAttempts(ctx context.Context, providerID string, n int) ([]*Assignment, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT `+assignmentCols+` FROM workload_assignments
+		 WHERE provider_id = $1 AND workload_id IN (SELECT id FROM workloads WHERE type = 'ios_build')
+		 ORDER BY created_at DESC LIMIT $2`, providerID, n)
+	if err != nil {
+		return nil, fmt.Errorf("query last assignments: %w", err)
+	}
+	defer rows.Close()
+	return scanAssignments(rows)
+}
+
 func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error {
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		// Two polls of one Mac may land on two replicas. This lock makes the second
@@ -401,14 +413,15 @@ func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error 
 
 func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 	err := p.pool.QueryRow(ctx, `
-		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, last_poll_at, trusted, owner_user_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, last_poll_at, trusted, owner_user_id)
+		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), $8, $9, $10)
 		ON CONFLICT (provider_id) DO UPDATE
 		SET protocol = EXCLUDED.protocol, native = EXCLUDED.native, max_builds = EXCLUDED.max_builds,
-		    cannot_build = EXCLUDED.cannot_build, last_poll_at = EXCLUDED.last_poll_at,
-		    trusted = EXCLUDED.trusted, owner_user_id = EXCLUDED.owner_user_id
+		    cannot_build = EXCLUDED.cannot_build, cannot_fetch = EXCLUDED.cannot_fetch, images = EXCLUDED.images,
+		    last_poll_at = EXCLUDED.last_poll_at, trusted = EXCLUDED.trusted, owner_user_id = EXCLUDED.owner_user_id
 		RETURNING macos`,
-		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.LastPollAt, m.Trusted, m.OwnerUserID).Scan(&m.MacOS)
+		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.LastPollAt,
+		m.Trusted, m.OwnerUserID).Scan(&m.MacOS)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}
@@ -426,15 +439,15 @@ func (p *pgStore) SetMacOS(ctx context.Context, providerID string, version uint3
 
 func (p *pgStore) Macs(ctx context.Context, since time.Time) ([]Mac, error) {
 	rows, err := p.pool.Query(ctx, `
-		SELECT provider_id, protocol, native, max_builds, cannot_build, last_poll_at, trusted, owner_user_id, macos
+		SELECT provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, last_poll_at, trusted, owner_user_id, macos
 		  FROM build_macs WHERE last_poll_at >= $1`, since)
 	if err != nil {
 		return nil, fmt.Errorf("query Macs: %w", err)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Mac, error) {
 		var m Mac
-		err := row.Scan(&m.ProviderID, &m.Protocol, &m.Native, &m.MaxBuilds, &m.CannotBuild, &m.LastPollAt,
-			&m.Trusted, &m.OwnerUserID, &m.MacOS)
+		err := row.Scan(&m.ProviderID, &m.Protocol, &m.Native, &m.MaxBuilds, &m.CannotBuild, &m.CannotFetch, &m.Images,
+			&m.LastPollAt, &m.Trusted, &m.OwnerUserID, &m.MacOS)
 		return m, err
 	})
 }
@@ -480,8 +493,8 @@ func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID strin
 			return fmt.Errorf("marshal result: %w", err)
 		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5, given_back = $6 WHERE id = $1`,
-			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack); err != nil {
+			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5, given_back = $6, not_begun = $7, given_back_at = $8 WHERE id = $1`,
+			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack, w.NotBegun, nullTime(w.GivenBackAt)); err != nil {
 			return fmt.Errorf("update workload: %w", err)
 		}
 		if next == nil {
@@ -580,7 +593,7 @@ type scannable interface {
 func scanWorkload(row scannable) (*Workload, error) {
 	w := &Workload{}
 	var (
-		startedAt, finishedAt           *time.Time
+		startedAt, finishedAt, back     *time.Time
 		labels                          []byte
 		bwBlob, dkBlob, gpBlob, iosBlob []byte
 		resBlob                         []byte
@@ -589,7 +602,7 @@ func scanWorkload(row scannable) (*Workload, error) {
 	err := row.Scan(
 		&w.ID, &w.WorkspaceID, &w.SubmittedByUserID, &w.Type, &w.Priority, &statusStr,
 		&w.SubmittedAt, &startedAt, &finishedAt, &labels,
-		&bwBlob, &dkBlob, &gpBlob, &iosBlob, &resBlob, &w.GivenBack,
+		&bwBlob, &dkBlob, &gpBlob, &iosBlob, &resBlob, &w.GivenBack, &w.NotBegun, &back,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -603,6 +616,9 @@ func scanWorkload(row scannable) (*Workload, error) {
 	}
 	if finishedAt != nil {
 		w.FinishedAt = *finishedAt
+	}
+	if back != nil {
+		w.GivenBackAt = *back
 	}
 	if err := unmarshalJSON(labels, &w.Labels); err != nil {
 		return nil, fmt.Errorf("unmarshal labels: %w", err)

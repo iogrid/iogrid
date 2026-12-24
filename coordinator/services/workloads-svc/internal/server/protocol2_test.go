@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ func TestProtocol2(t *testing.T) {
 	st := store.NewInMemory()
 	if err := st.CreateWorkload(ctx, &store.Workload{
 		ID: "wl", Type: store.TypeIOSBuild, Status: store.StatusQueued,
-		Labels:   map[string]string{"build_id": "bld", "source": "upload", "needs_trusted_mac": "true", "min_protocol": "2"},
+		Labels:   map[string]string{"build_id": "bld", "source": "upload", "needs_trusted_mac": "true", "min_protocol": "2", "has_secrets": "true"},
 		IOSBuild: &store.IOSBuildSpec{BuildCommand: "make"},
 	}); err != nil {
 		t.Fatal(err)
@@ -93,7 +94,7 @@ func TestProtocol2(t *testing.T) {
 	}
 	got := a.Assignments[0]
 	attempt, _ := got["attempt_id"].(string)
-	if got["protocol"] != 2.0 || got["source"] != "upload" || got["build_command"] != "make" || got["native_allowed"] != true ||
+	if got["protocol"] != 2.0 || got["source"] != "upload" || got["build_command"] != "make" || got["native_allowed"] != false ||
 		got["secrets"].(map[string]any)["PASSWORD"] != "x" || !slices.Equal(a.Active, []string{attempt}) {
 		t.Fatalf("assignment = %v, active = %v", got, a.Active)
 	}
@@ -128,11 +129,15 @@ func TestProtocol2(t *testing.T) {
 	check("log, build over", code, body, 409, "")
 
 	// The first Mac that cannot do its part gives the build back; the second ends it.
+	// Its words may hold a secret, so they are kept only where that can be hidden.
 	forwarded := len(fwd.calls)
-	code, body = call("POST", macA, "/"+attempt+"/status", `{"status":"failed","exit_code":-1,"note":"no VM","retry":true}`)
+	code, body = call("POST", macA, "/"+attempt+"/status", `{"status":"failed","exit_code":-1,"note":"no VM hunter22","retry":true}`)
 	check("given back", code, body, 200, "")
 	if w, _ := st.GetWorkload(ctx, "wl"); w.Status != store.StatusQueued || len(fwd.calls) != forwarded {
 		t.Fatalf("build = %s, forwarded %v", w.Status, fwd.calls[forwarded:])
+	}
+	if a, _ := st.GetAssignment(ctx, attempt); a.RejectionReason == "" || strings.Contains(a.RejectionReason, "hunter22") {
+		t.Errorf("stored: %q", a.RejectionReason)
 	}
 	code, body = call("PUT", macA, "/"+attempt+"/artifacts/App.ipa", "app")
 	check("result of the first Mac", code, body, 409, "")
@@ -142,14 +147,33 @@ func TestProtocol2(t *testing.T) {
 		t.Fatalf("the second Mac got %v", a)
 	}
 	attempt = a.Assignments[0]["attempt_id"].(string)
+	code, body = call("POST", macB, "/"+attempt+"/status", `{"status":"running"}`)
+	check("running again", code, body, 200, "")
 	code, body = call("PUT", macB, "/"+attempt+"/artifacts/App.ipa", "app")
 	check("result of the second Mac", code, body, 200, "round 1")
-	code, body = call("POST", macB, "/"+attempt+"/status", `{"status":"failed","exit_code":-1,"note":"no VM","retry":true}`)
+	code, body = call("POST", macB, "/"+attempt+"/status", `{"status":"failed","exit_code":-1,"note":"no VM hunter22","retry":true}`)
 	check("failed for good", code, body, 200, "")
-	if w, _ := st.GetWorkload(ctx, "wl"); w.Status != store.StatusFailed {
-		t.Fatalf("build = %s", w.Status)
+	if w, _ := st.GetWorkload(ctx, "wl"); w.Status != store.StatusFailed || w.Result.Note != "" {
+		t.Fatalf("build = %s, %+v", w.Status, w.Result)
 	}
-	if c := fwd.calls[len(fwd.calls)-1]; c.status != "failed" || c.exitCode != -1 || c.providerID != macB {
+	if c := fwd.calls[len(fwd.calls)-1]; c.status != "failed" || c.exitCode != -1 || c.providerID != macB || c.note != "no VM hunter22" {
 		t.Fatalf("forwarded %+v", c)
+	}
+}
+
+// What a Mac says about itself goes into the database, so it is cut to size.
+func TestMacFromQuery(t *testing.T) {
+	q := url.Values{
+		"protocol": {"2"}, "runner": {"tart"}, "max_builds": {"-4"}, "cannot_fetch": {"no\x00room\xff" + strings.Repeat("x", 400)},
+		"images": {"a:1,,b:2," + strings.Repeat("c,", 100)},
+	}
+	m := macFromQuery("mac", q)
+	if m.Protocol != 2 || m.Native || m.MaxBuilds != 0 || len(m.CannotFetch) != 300 || !strings.HasPrefix(m.CannotFetch, "no room x") ||
+		len(m.Images) != maxImages || m.Images[0] != "a:1" || m.Images[1] != "b:2" {
+		t.Errorf("%+v", m)
+	}
+	q.Del("cannot_fetch") // then it can load any image, and which ones it has does not matter
+	if m := macFromQuery("mac", q); m.CannotFetch != "" || m.Images != nil {
+		t.Errorf("%+v", m)
 	}
 }

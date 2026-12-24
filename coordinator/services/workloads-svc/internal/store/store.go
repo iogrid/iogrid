@@ -77,14 +77,22 @@ type Workload struct {
 
 	Result *Result
 
-	// GivenBack counts the Macs that had this iOS build and disappeared.
-	GivenBack int
+	// GivenBack counts the Macs that began this iOS build and disappeared, NotBegun
+	// those that had it and did not begin. GivenBackAt is when either happened last.
+	GivenBack, NotBegun int
+	GivenBackAt         time.Time
 }
 
 // What build-gateway demands for an iOS build travels as labels (ADR 0003).
 
 // NeedsTrustedMac: only a Mac that an administrator marked may get the build.
 func (w *Workload) NeedsTrustedMac() bool { return w.Labels["needs_trusted_mac"] == "true" }
+
+// NeedsVM: it brings a signing certificate, which goes into a VM only.
+func (w *Workload) NeedsVM() bool { return w.Labels["needs_vm"] == "true" }
+
+// HasSecrets: what its Mac says in its own words may hold one of them.
+func (w *Workload) HasSecrets() bool { return w.Labels["has_secrets"] == "true" }
 
 // MinProtocol is what the program on the Mac has to understand.
 func (w *Workload) MinProtocol() int {
@@ -107,6 +115,9 @@ type Mac struct {
 	MaxBuilds int
 	// CannotBuild says why it can take none now.
 	CannotBuild string
+	// CannotFetch says why it cannot load another image than Images now.
+	CannotFetch string
+	Images      []string
 	LastPollAt  time.Time
 	// Trusted and OwnerUserID are what providers-svc said at that poll.
 	Trusted     bool
@@ -199,6 +210,12 @@ type Assignment struct {
 	LastSeenAt time.Time
 }
 
+// NotBegun reports whether the provider had the attempt and it was taken back before
+// the provider said that it runs.
+func (a *Assignment) NotBegun() bool {
+	return a.LatestStatus == StatusRejected && a.DeliveredAt.IsZero() && !a.Accepted && !a.LastSeenAt.IsZero()
+}
+
 // Event captures every workload-status transition; tail of the list is
 // the canonical timeline for StreamWorkloadEvents.
 type Event struct {
@@ -236,6 +253,9 @@ type Store interface {
 	// first. That is for its poll (#705): each of them counts as delivered from
 	// then on, and the poll as a sign of life (#843).
 	DeliverAssignments(ctx context.Context, providerID string) ([]*Assignment, error)
+	// LastBuildAttempts returns up to n attempts of a provider at iOS builds, the
+	// newest first.
+	LastBuildAttempts(ctx context.Context, providerID string, n int) ([]*Assignment, error)
 	// ClaimBuild writes a, the attempt with which a provider gets the queued build
 	// a.WorkloadID. It returns ErrInvalidState, and changes nothing, if the build is
 	// not in the queue any more or the provider has max live builds already. Any
@@ -250,8 +270,9 @@ type Store interface {
 	// UpdateAttempt runs fn on a workload and one of its attempts while both
 	// are locked against every other writer, and persists the result
 	// atomically. attemptID "" selects the newest attempt (nil if there is
-	// none). fn may change w's Status, StartedAt, FinishedAt, Result and GivenBack,
-	// and returns the attempt to write: the one it got, a new one, or nil for none.
+	// none). fn may change w's Status, StartedAt, FinishedAt, Result, GivenBack,
+	// NotBegun and GivenBackAt, and returns the attempt to write: the one it got, a new
+	// one, or nil for none.
 	// When fn returns an error nothing is written. fn must not call the store.
 	UpdateAttempt(ctx context.Context, workloadID, attemptID string,
 		fn func(w *Workload, a *Assignment) (*Assignment, error)) error
@@ -510,6 +531,20 @@ func (m *memStore) liveOf(providerID string) []*Assignment {
 		}
 	}
 	return out
+}
+
+func (m *memStore) LastBuildAttempts(_ context.Context, providerID string, n int) ([]*Assignment, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []*Assignment{}
+	for _, a := range m.assignments {
+		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.Type == TypeIOSBuild {
+			cp := *a
+			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out[:min(n, len(out))], nil
 }
 
 func (m *memStore) ClaimBuild(_ context.Context, a *Assignment, max int) error {

@@ -78,7 +78,7 @@ func emptyPG(t *testing.T) *pgxpool.Pool {
 func previousSchema(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	execPG(t, pool, `DROP TABLE build_macs`)
-	execPG(t, pool, `ALTER TABLE workloads DROP COLUMN given_back`)
+	execPG(t, pool, `ALTER TABLE workloads DROP COLUMN given_back, DROP COLUMN not_begun, DROP COLUMN given_back_at`)
 	execPG(t, pool, `ALTER TABLE workload_assignments DROP COLUMN delivered_at, DROP COLUMN last_seen_at`)
 	execPG(t, pool, `DROP INDEX idx_workloads_live_ios_builds`)
 	execPG(t, pool, `DELETE FROM goose_db_version WHERE version_id >= 2`)
@@ -330,8 +330,8 @@ func TestPostgres_MigrationWhileInService(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
-	if got := e.want(taken, store.StatusQueued); got.GivenBack != 1 {
-		t.Fatalf("given back %d times", got.GivenBack)
+	if got := e.want(taken, store.StatusQueued); got.NotBegun != 1 {
+		t.Fatalf("came back %d times", got.NotBegun)
 	}
 	for _, w := range builds {
 		e.want(w, store.StatusDispatched)

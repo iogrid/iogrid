@@ -387,7 +387,7 @@ func TestPostgres_MigrationMarksLiveAttemptsDelivered(t *testing.T) {
 	exec(`ALTER TABLE workload_assignments DROP COLUMN delivered_at, DROP COLUMN last_seen_at`)
 	exec(`DROP INDEX idx_workloads_live_ios_builds`)
 	exec(`DROP TABLE build_macs`)
-	exec(`ALTER TABLE workloads DROP COLUMN given_back`)
+	exec(`ALTER TABLE workloads DROP COLUMN given_back, DROP COLUMN not_begun, DROP COLUMN given_back_at`)
 	exec(`DELETE FROM goose_db_version WHERE version_id >= 2`)
 	add := func(typ, status string, age time.Duration, attempt string) (wid, aid string) {
 		wid, aid = uuid.NewString(), uuid.NewString()

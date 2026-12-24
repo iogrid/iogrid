@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -23,25 +24,38 @@ import (
 const maxJSON = 4 << 20
 
 // macFromQuery reads what the Mac says about itself in its poll. A program from
-// before protocol 2 says nothing.
+// before protocol 2 says nothing. All of it must fit into the database.
 func macFromQuery(providerID string, q url.Values) store.Mac {
 	m := store.Mac{ProviderID: providerID, Native: q.Get("runner") == "native"}
 	m.Protocol, _ = strconv.Atoi(q.Get("protocol"))
 	m.MaxBuilds, _ = strconv.Atoi(q.Get("max_builds"))
-	// Its own words, for the database.
-	why := strings.Map(func(r rune) rune {
+	m.Protocol, m.MaxBuilds = min(max(m.Protocol, 0), 1000), min(max(m.MaxBuilds, 0), 1000)
+	m.CannotBuild = ownWords(q.Get("cannot_build"))
+	if m.CannotFetch = ownWords(q.Get("cannot_fetch")); m.CannotFetch != "" {
+		for _, image := range strings.Split(q.Get("images"), ",") {
+			if image = ownWords(image); image != "" && len(m.Images) < maxImages {
+				m.Images = append(m.Images, image)
+			}
+		}
+	}
+	return m
+}
+
+// maxImages is more than fit on a Mac.
+const maxImages = 50
+
+// ownWords is a text from a Mac, short and on one line.
+func ownWords(s string) string {
+	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || r == unicode.ReplacementChar {
 			return ' '
 		}
 		return r
-	}, q.Get("cannot_build"))
-	if r := []rune(why); len(r) > 300 {
-		why = string(r[:300])
+	}, s)
+	if r := []rune(s); len(r) > 300 {
+		s = string(r[:300])
 	}
-	m.CannotBuild = why
-	// Whatever else it says must fit into the database too.
-	m.Protocol, m.MaxBuilds = min(max(m.Protocol, 0), 1000), min(max(m.MaxBuilds, 0), 1000)
-	return m
+	return s
 }
 
 // assignedWorkloadsHandler answers the poll of a Mac (#705) with the builds it is
@@ -148,13 +162,20 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 		// #843: the report counts only once it is stored. A daemon retries a
 		// final report on a 5xx, so an error must not look like success; 409
 		// tells it that the build already ended differently.
+		//
+		// Only the build-gateway knows the secrets, so only that can hide one in the
+		// words of the Mac. Here nobody deletes them after 30 days either.
+		note := in.Note
+		if wl.HasSecrets() {
+			note = ""
+		}
 		var back bool
 		var err error
 		if in.Retry && st == store.StatusFailed {
-			back, err = deps.Dispatcher.GiveBack(r.Context(), a.WorkloadID, a.ID, in.Note)
+			back, err = deps.Dispatcher.GiveBack(r.Context(), a.WorkloadID, a.ID, cmp.Or(note, "the Mac gave the build back"))
 		}
 		if err == nil && !back {
-			err = deps.Dispatcher.Report(r.Context(), a.WorkloadID, a.ID, st, in.Note, &store.Result{ExitCode: in.ExitCode})
+			err = deps.Dispatcher.Report(r.Context(), a.WorkloadID, a.ID, st, note, &store.Result{ExitCode: in.ExitCode})
 		}
 		if errors.Is(err, store.ErrInvalidState) {
 			http.Error(w, "the build has already ended", http.StatusConflict)

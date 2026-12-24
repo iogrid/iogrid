@@ -95,6 +95,10 @@ func (e *buildEnv) sweep(d *D) {
 
 func newMac(id string) store.Mac { return store.Mac{ProviderID: id, Protocol: 2, MaxBuilds: 1} }
 
+func nativeMac(id string) store.Mac {
+	return store.Mac{ProviderID: id, Protocol: 2, MaxBuilds: 1, Native: true}
+}
+
 // poll returns the builds that the Mac is to begin.
 func (e *buildEnv) poll(d *D, m store.Mac) []Handover {
 	e.t.Helper()
@@ -119,6 +123,14 @@ func (e *buildEnv) nothing(d *D, mac string) {
 	e.t.Helper()
 	if got := e.poll(d, newMac(mac)); len(got) != 0 {
 		e.t.Fatalf("%s gets %+v, want nothing", mac, got)
+	}
+}
+
+// giveBack is what a Mac says that did not do its part.
+func (e *buildEnv) giveBack(d *D, a *store.Assignment, want bool) {
+	e.t.Helper()
+	if back, err := d.GiveBack(bg, a.WorkloadID, a.ID, "the VM did not start"); err != nil || back != want {
+		e.t.Fatalf("given back: %v, %v; want %v", back, err, want)
 	}
 }
 
@@ -290,19 +302,37 @@ func TestQueue_OnlyMacsThatCan(t *testing.T) {
 			m.CannotBuild = "the disk is full"
 			return []store.Mac{newMac("b"), m, newMac("c")}
 		}, cannotBuild},
-		{"no VM", nil, func(*buildEnv) []store.Mac { m := newMac("a"); m.Native = true; return []store.Mac{m} }, noVM},
+		{"no room for this image", nil, func(*buildEnv) []store.Mac {
+			m := newMac("a")
+			m.CannotFetch, m.Images = "the disk is full", []string{"ghcr.io/cirruslabs/macos-tahoe-xcode:26.0"}
+			return []store.Mac{m}
+		}, noRoom},
+		{"no room, but it has this image", nil, func(*buildEnv) []store.Mac {
+			m := newMac("a")
+			m.CannotFetch, m.Images = "the disk is full", []string{"other", "ghcr.io/cirruslabs/macos-sequoia-xcode:16.4"}
+			return []store.Mac{m}
+		}, fits},
+		{"no VM", nil, func(*buildEnv) []store.Mac { return []store.Mac{nativeMac("a")} }, noVM},
 		{"no VM, its owner is the customer", nil, func(e *buildEnv) []store.Mac {
 			e.trusted["a"] = Trust{OwnerUserID: "customer"}
-			m := newMac("a")
-			m.Native = true
-			return []store.Mac{m}
+			return []store.Mac{nativeMac("a")}
 		}, fits},
-		{"no VM, trusted", nil, func(e *buildEnv) []store.Mac {
-			e.trusted["a"] = Trust{Trusted: true}
-			m := newMac("a")
-			m.Native = true
-			return []store.Mac{m}
+		{"no VM, trusted, plain build of a stranger", nil, func(e *buildEnv) []store.Mac {
+			e.trusted["a"] = Trust{Trusted: true, OwnerUserID: "somebody"}
+			return []store.Mac{nativeMac("a")}
+		}, noVM},
+		{"no VM, trusted, private build of a stranger", trusted, func(e *buildEnv) []store.Mac {
+			e.trusted["a"] = Trust{Trusted: true, OwnerUserID: "somebody"}
+			return []store.Mac{nativeMac("a")}
+		}, noVM},
+		{"no VM, trusted, private build of its owner", trusted, func(e *buildEnv) []store.Mac {
+			e.trusted["a"] = Trust{Trusted: true, OwnerUserID: "customer"}
+			return []store.Mac{nativeMac("a")}
 		}, fits},
+		{"no VM, trusted, its owner signs", append([]string{"needs_vm=true"}, trusted...), func(e *buildEnv) []store.Mac {
+			e.trusted["a"] = Trust{Trusted: true, OwnerUserID: "customer"}
+			return []store.Mac{nativeMac("a")}
+		}, noVM},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newBuildEnv(t)
@@ -311,7 +341,7 @@ func TestQueue_OnlyMacsThatCan(t *testing.T) {
 			for _, m := range macs {
 				h := e.poll(d, m)
 				got += len(h)
-				if len(h) == 1 && h[0].NativeAllowed != (e.trusted[m.ProviderID].Trusted || e.trusted[m.ProviderID].OwnerUserID == "customer") {
+				if len(h) == 1 && h[0].NativeAllowed != (e.trusted[m.ProviderID].OwnerUserID == "customer") {
 					t.Errorf("native allowed: %v", h[0].NativeAllowed)
 				}
 			}
@@ -424,17 +454,30 @@ func TestJob_HandedOverOrNotAtAll(t *testing.T) {
 	e.take(d, "a", e.submit(d))
 }
 
-// A Mac that disappears gives its build back, once.
+// A Mac that disappears gives its build back, once. One with an old program may have
+// begun without that anybody knows.
 func TestBuild_GivenBackOnceWhenTheMacIsGone(t *testing.T) {
 	for _, running := range []bool{false, true} {
 		e := newBuildEnv(t)
+		poll := func(d *D, mac string, w *store.Workload) *store.Assignment {
+			t.Helper()
+			m := newMac(mac)
+			if !running {
+				m.Protocol = 0
+			}
+			got := e.poll(d, m)
+			if len(got) != 1 || got[0].Build.ID != w.ID {
+				t.Fatalf("%s gets %+v, want build %s", mac, got, w.ID)
+			}
+			return got[0].Attempt
+		}
 		d := e.replica()
 		w := e.submit(d)
 		e.elapsed = time.Second
 		later := e.submit(d)
 		lost := func(mac string) *store.Assignment {
 			t.Helper()
-			a := e.take(d, mac, w)
+			a := poll(d, mac, w)
 			if running {
 				e.report(d, a, store.StatusRunning)
 			}
@@ -467,7 +510,7 @@ func TestBuild_GivenBackOnceWhenTheMacIsGone(t *testing.T) {
 		if !got.Result.Abandoned || got.Result.ExitCode != -1 || !strings.Contains(got.Result.Note, "second time") {
 			t.Fatalf("result %+v", got.Result)
 		}
-		e.take(d, "mac-1", later) // that one may go on with something else
+		poll(d, "mac-1", later) // that one may go on with something else
 	}
 }
 
@@ -478,29 +521,110 @@ func TestBuild_GivenBackByTheMac(t *testing.T) {
 	w := e.submit(d)
 	a := e.take(d, "mac-1", w)
 	e.report(d, a, store.StatusRunning)
-	if back, err := d.GiveBack(bg, w.ID, a.ID, "the VM did not start"); err != nil || !back {
-		t.Fatalf("%v, %v", back, err)
-	}
+	e.giveBack(d, a, true)
 	if _, err := d.GiveBack(bg, w.ID, a.ID, "again"); !errors.Is(err, store.ErrInvalidState) {
 		t.Fatalf("repeated: %v", err)
 	}
-	e.nothing(d, "mac-1") // another one first
-	a = e.take(d, "mac-2", w)
-	if back, err := d.GiveBack(bg, w.ID, a.ID, "x"); err != nil || back {
-		t.Fatalf("the second time: %v, %v", back, err)
-	}
-	e.report(d, a, store.StatusFailed)
-
 	// If there is no other one, it gets the build again.
-	w = e.submit(d)
-	a = e.take(d, "mac-1", w)
-	if _, err := d.GiveBack(bg, w.ID, a.ID, "x"); err != nil {
-		t.Fatal(err)
-	}
-	e.nothing(d, "mac-1")
-	e.elapsed = otherMacFirst
-	if again := e.take(d, "mac-1", w); again.ID == a.ID {
+	again := e.take(d, "mac-1", w)
+	if again.ID == a.ID {
 		t.Fatal("the same attempt")
+	}
+	e.report(d, again, store.StatusRunning)
+	e.giveBack(d, again, false)
+	e.report(d, again, store.StatusFailed)
+}
+
+// The virtual machines of one Mac do not start any more, and a healthy one is busy for
+// a long time. No build is lost, and the broken Mac gets each of them only once.
+func TestQueue_BrokenMacEndsNoBuild(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	long := e.submit(d)
+	running := e.take(d, "healthy", long)
+	e.report(d, running, store.StatusRunning)
+	var builds []*store.Workload
+	for range 6 {
+		e.elapsed += time.Second
+		builds = append(builds, e.submit(d))
+	}
+	had := map[string]int{}
+	for range 80 {
+		e.elapsed += 10 * time.Second
+		for _, h := range e.poll(d, newMac("broken")) {
+			had[h.Build.ID]++
+			e.giveBack(d, h.Attempt, true)
+		}
+		e.nothing(d, "healthy") // it is busy
+		e.sweep(d)
+	}
+	// After three in a row it has to rest, whatever it says about itself.
+	if len(had) != restAfter {
+		t.Fatalf("the broken Mac had %d builds, want %d", len(had), restAfter)
+	}
+	if place, why, err := d.Waiting(bg, builds[5]); err != nil || place != 6 || why != waitingFor[fits] {
+		t.Fatalf("place %d, %q, %v", place, why, err)
+	}
+	e.elapsed += restFor
+	e.nothing(d, "healthy")
+	for _, h := range e.poll(d, newMac("broken")) {
+		had[h.Build.ID]++
+		e.giveBack(d, h.Attempt, true)
+	}
+	e.nothing(d, "broken")
+	for id, n := range had {
+		if n != 1 {
+			t.Errorf("the broken Mac had build %s %d times", id, n)
+		}
+	}
+	e.report(d, running, store.StatusSucceeded)
+	for _, w := range builds {
+		a := e.take(d, "healthy", w)
+		e.report(d, a, store.StatusRunning)
+		e.report(d, a, store.StatusSucceeded)
+		if got := e.want(w, store.StatusSucceeded); got.GivenBack != 0 {
+			t.Errorf("the return of build %s is spent", w.ID)
+		}
+	}
+	// With nobody else around the build goes to the broken Mac again, but not for ever.
+	last, times := e.submit(d), 0
+	for ; times < 20; times++ {
+		e.elapsed += restFor
+		a := e.take(d, "broken", last)
+		if back, err := d.GiveBack(bg, last.ID, a.ID, "x"); err != nil {
+			t.Fatal(err)
+		} else if !back {
+			break
+		}
+	}
+	if times != maxNotBegun {
+		t.Errorf("it came back %d times, want %d", times, maxNotBegun)
+	}
+}
+
+// A build that came back waits from then on. What the customer reads says so.
+func TestBuild_WaitsAnewAfterItCameBack(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		e := newBuildEnv(t)
+		d := e.replica()
+		w := e.submit(d)
+		e.sweep(d)
+		e.elapsed = PlaceWithin - time.Minute
+		a := e.take(d, "mac-1", w)
+		if running {
+			e.report(d, a, store.StatusRunning)
+		}
+		e.giveBack(d, a, true)
+		for _, wait := range []time.Duration{2 * time.Minute, WaitAgain - 3*time.Minute} {
+			e.elapsed += wait
+			e.sweep(d)
+			e.want(w, store.StatusQueued)
+		}
+		e.elapsed += 2 * time.Minute
+		e.sweep(d)
+		if got := e.want(w, store.StatusRejected); !strings.HasPrefix(got.Result.Note, "a Mac had the build") || !got.Result.Abandoned {
+			t.Errorf("result %+v", got.Result)
+		}
 	}
 }
 
@@ -566,6 +690,31 @@ func TestBuild_StartOfTheBuild(t *testing.T) {
 		got := e.want(w, store.StatusSucceeded)
 		if took := got.FinishedAt.Sub(got.StartedAt).Round(time.Minute); took != want {
 			t.Fatalf("running reported=%v: build took %s, want %s", reported, took, want)
+		}
+	}
+}
+
+// A Mac with protocol 2 begins after its "running" report has arrived. If it never sent
+// one, the build did not run, and nobody pays, whatever the exit code says.
+func TestBuild_NotBegunCostsNothing(t *testing.T) {
+	for _, c := range []struct {
+		protocol int
+		st       store.Status
+		paid     bool
+	}{
+		{2, store.StatusFailed, false}, {2, store.StatusTimedOut, false}, {2, store.StatusSucceeded, true},
+		{1, store.StatusFailed, true}, {1, store.StatusTimedOut, true}, {1, store.StatusSucceeded, true},
+	} {
+		e := newBuildEnv(t)
+		d := e.replica()
+		w, m := e.submit(d), newMac("mac-1")
+		m.Protocol = c.protocol
+		a := e.poll(d, m)[0].Attempt
+		if err := d.Report(bg, w.ID, a.ID, c.st, "", &store.Result{ExitCode: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.want(w, c.st); got.StartedAt.IsZero() == c.paid {
+			t.Errorf("%+v: started at %v", c, got.StartedAt)
 		}
 	}
 }
