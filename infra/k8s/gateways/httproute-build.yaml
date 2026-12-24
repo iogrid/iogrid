@@ -20,8 +20,9 @@ spec:
   rules:
     - matches:
         - path:
+            # With ^ and $: some gateways look for it anywhere in the path.
             type: RegularExpression
-            value: "/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/install-links(/[0-9a-f]{32})?)?)?"
+            value: "^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/install-links(/[0-9a-f]{32})?)?)?$"
         - path:
             type: Exact
             value: /v1/xcode-versions

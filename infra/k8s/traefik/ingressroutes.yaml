@@ -7,10 +7,10 @@
 # middlewares.yaml + the cert-manager TLS secrets (iogrid-tls / iogrid-org-tls
 # / iogrid-releases-tls).
 #
-# Each route to a service other than gateway-bff names exactly the methods that
-# callers outside the cluster need. Who may call them, and with which
+# Each route to a service names exactly what callers outside the cluster need; of
+# gateway-bff that is all of /api/v1 and /status. Who may call them, and with which
 # credential, is in docs/operator/public-api.md; scripts/check-public-routes.py holds the
-# list against this file in CI. Do not add a bare service prefix here.
+# list against this file in CI, and all else that a route lets through is an error there.
 #
 # NOTE: deliberately NOT yet wired into base/kustomization until the #637
 # off-prod routing reconciliation (wiring changes apply output; manifests must
@@ -48,7 +48,7 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`api.iogrid.org`) && !PathPrefix(`/metrics`)
+    match: Host(`api.iogrid.org`) && (Path(`/healthz`) || PathRegexp(`^/(api/v1|status)(/|$)`))
     priority: 10
     middlewares:
     - name: from-outside
