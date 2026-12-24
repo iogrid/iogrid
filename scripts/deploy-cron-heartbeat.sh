@@ -45,7 +45,7 @@ good=0
 [[ -z "$last" ]] || good="$(date -u -d "$last" +%s 2>/dev/null || date -u -j -f %Y-%m-%dT%H:%M:%SZ "$last" +%s 2>/dev/null || echo 0)"
 age=$(( $(date +%s) - good ))
 
-why="$(tail -n 3 "$LOG" | grep -a '^NOT DONE: ' || tail -n 1 "$LOG")"
+why="$(tail -n 2 "$LOG" | grep -aE '^(NOT DONE|FATAL): ' || tail -n 1 "$LOG")"
 if (( age > STALE )); then
   printf '🔴 **DEPLOY CRON NOT DEPLOYING** — last successful image-reroll: %s; not every merged PR reaches prod. The log `%s` ends with: `%s`\n' "${last:-none in the log}" "$LOG" "$(tr -d '`' <<<"$why" | tail -n 1 | cut -c1-200)"
 else

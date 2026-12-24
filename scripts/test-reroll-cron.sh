@@ -67,10 +67,11 @@ expect rolls green "a new image waits" LIVE=aaaa
 expect rolls green "a service behind the edge is off, a new image waits" LIVE=aaaa EDGE=503
 expect keeps red "nothing answers at the edge" LIVE=aaaa EDGE=000
 expect keeps red "the cluster cannot be read" LIVE=aaaa READ=no
-expect keeps red "the namespace is empty" HAVE=
+expect keeps red "none of our deployments is there" HAVE="other one"
+grep -q "FATAL: ns/iogrid has none" <<<"$(bash "$SCRIPTS/deploy-cron-heartbeat.sh" "$LOG")" || { echo "FAIL  the heartbeat does not say why"; fail=1; }
 expect keeps red "the cluster refuses the image" LIVE=aaaa REFUSED=gateway-bff
 expect rolls red "it refuses one, the next is rolled all the same" LIVE=aaaa REFUSED=gateway-bff HAVE="gateway-bff admin"
-grep -q "NOT DONE: gateway-bff" <<<"$(bash "$SCRIPTS/deploy-cron-heartbeat.sh" "$LOG")" || { echo "FAIL  the heartbeat does not name the service"; fail=1; }
+grep -q "NOT DONE: gateway-bff\`" <<<"$(bash "$SCRIPTS/deploy-cron-heartbeat.sh" "$LOG")" || { echo "FAIL  the heartbeat does not name the service"; fail=1; }
 expect rolls red "the new pods never get ready" LIVE=aaaa READY=no
 expect keeps red "the pods of an earlier run never got ready" READY=no
 for i in $(seq 200); do git -C "$WORK/src" commit -q --allow-empty -m "c$i"; done

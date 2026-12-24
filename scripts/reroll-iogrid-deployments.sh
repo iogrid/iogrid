@@ -85,7 +85,6 @@ declare -A IMAGE_SOURCE=(
 # read, or the wrong one, must not look like "nothing is installed, nothing to do".
 live="$(kubectl -n "$NS" get deploy -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.containers[0].name} {.spec.template.spec.containers[0].image}{"\n"}{end}')" \
   || { echo "FATAL: cannot read the deployments of ns/${NS}" >&2; exit 1; }
-[[ -n "$live" ]] || { echo "FATAL: ns/${NS} has no deployment" >&2; exit 1; }
 markers="$(git log origin/main --format=%s)"
 
 changed=0
@@ -118,22 +117,22 @@ for svc in "${SERVICES[@]}"; do
     continue
   fi
 
-  present+=("$svc")
   if [[ "$live_img" == "$gitops_img" ]]; then
+    present+=("$svc")
     echo "ok    ${svc}: already at gitops digest"
     continue
   fi
 
   echo "ROLL  ${svc}: ${live_img##*@} -> ${gitops_img##*@}"
   changed=$((changed + 1))
-  if [[ "${DRY_RUN:-0}" == "1" ]]; then
-    continue
-  fi
-  kubectl -n "$NS" set image "deploy/${svc}" "${cn}=${gitops_img}" || {
+  if [[ "${DRY_RUN:-0}" == "1" ]] || kubectl -n "$NS" set image "deploy/${svc}" "${cn}=${gitops_img}"; then
+    present+=("$svc")
+  else
     echo "warn  ${svc}: the cluster refused the new image"
     unfinished+=("$svc")
-  }
+  fi
 done
+(( ${#present[@]} + ${#unfinished[@]} > 0 )) || { echo "FATAL: ns/${NS} has none of our deployments" >&2; exit 1; }
 
 if [[ "${DRY_RUN:-0}" == "1" ]]; then
   echo "DRY_RUN: ${changed} deployment(s) would be rolled."
