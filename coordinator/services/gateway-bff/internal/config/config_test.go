@@ -72,3 +72,17 @@ func TestLoad_ProxyEndpoint(t *testing.T) {
 		}
 	}
 }
+
+// The catalog's chart sets it where it leads the address for builds here.
+func TestLoad_BuildsOff(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		t.Setenv("BUILDS_OFF", value)
+		if cfg, err := Load(); err != nil || cfg.BuildsOff != want {
+			t.Errorf("BUILDS_OFF=%q: %+v, %v", value, cfg, err)
+		}
+	}
+	t.Setenv("BUILDS_OFF", "perhaps")
+	if _, err := Load(); err == nil {
+		t.Error("a value that is neither yes nor no is taken")
+	}
+}

@@ -10,6 +10,7 @@
 //	/api/v1/customer/*             —  GET/POST/DELETE (auth, customer role)
 //	/api/v1/admin/*                —  any  (auth, ADMIN role)
 //	/api/v1/vpn/*                  —  GET/POST (auth)
+//	/v1/builds*, /v1/xcode-versions — any  (anon — 403, only with BUILDS_OFF)
 //
 // Cross-cutting middleware (CORS, JWT parse, rate-limit) is layered
 // once at the top of the v1 sub-router.
@@ -109,6 +110,11 @@ func Mount(deps Deps) func(chi.Router) {
 		// (it predates the BFF's customer-facing /api/v1/* tree).
 		r.Route("/v1", func(r chi.Router) {
 			r.Get("/", indexHandler)
+			if deps.Config.BuildsOff { // the paths of build-gateway, which is not there
+				for _, path := range []string{"/xcode-versions", "/builds", "/builds/*"} {
+					r.HandleFunc(path, buildsOff)
+				}
+			}
 		})
 
 		// Public transparency endpoints — unauthenticated by design
@@ -373,6 +379,17 @@ func exceptOurServices(limit func(http.Handler) http.Handler, tokens ...string) 
 			limited.ServeHTTP(w, r)
 		})
 	}
+}
+
+// buildsOff answers as build-gateway does when it refuses, so that `iogrid build`
+// shows the message and does not try again.
+func buildsOff(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error":   "builds_off",
+		"message": "iOS builds are not switched on at this installation",
+	})
 }
 
 // indexHandler returns a stable JSON envelope identifying the service.
