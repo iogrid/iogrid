@@ -156,10 +156,13 @@ func TestLimits_Answers(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/builds/"+id+"/logs", nil)
 		req.Header.Set("Authorization", "Bearer api-key-pro")
 		resp, err := http.DefaultClient.Do(req)
-		if err != nil || resp.StatusCode != want {
-			t.Fatalf("want %d: %v, %v", want, resp, err)
+		if err != nil {
+			t.Fatal(err)
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("a reader of the log: %d, want %d", resp.StatusCode, want)
+		}
 		if want == 429 {
 			if b, _ := io.ReadAll(resp.Body); !strings.Contains(string(b), `"too_many_log_readers"`) || resp.Header.Get("Retry-After") == "" {
 				t.Errorf("a third reader: %s, %v", b, resp.Header)
