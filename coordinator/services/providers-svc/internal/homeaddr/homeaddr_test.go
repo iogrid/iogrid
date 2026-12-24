@@ -3,32 +3,32 @@ package homeaddr
 import "testing"
 
 func TestKnown(t *testing.T) {
-	known, err := ParseKnown(" 80.1.2.3, 93.184.215.0/24,,2a02:8070::1 ")
+	known, err := ParseKnown(" 192.0.2.3, 203.0.113.0/24,,2001:db8::1 ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for address, want := range map[string]bool{
-		"80.1.2.3":          true,
-		"::ffff:80.1.2.3":   true,
-		"80.1.2.4":          false,
-		"93.184.215.0":      true,
-		"93.184.215.255":    true,
-		"93.184.216.0":      false,
-		"2a02:8070::1":      true,
-		"2a02:8070::2":      false,
-		"":                  false,
-		"not an address":    false,
-		"93.184.215.14:443": false,
+		"192.0.2.3":        true,
+		"::ffff:192.0.2.3": true,
+		"192.0.2.4":        false,
+		"203.0.113.0":      true,
+		"203.0.113.255":    true,
+		"198.51.100.0":     false,
+		"2001:db8::1":      true,
+		"2001:db8::2":      false,
+		"":                 false,
+		"not an address":   false,
+		"203.0.113.14:443": false,
 	} {
 		if got := known.Contains(address); got != want {
 			t.Errorf("%q: %v, want %v", address, got, want)
 		}
 	}
-	if none, err := ParseKnown(""); err != nil || none.Contains("80.1.2.3") {
+	if none, err := ParseKnown(""); err != nil || none.Contains("192.0.2.3") {
 		t.Errorf("no setting: %v, %v", none, err)
 	}
-	for _, wrong := range []string{"80.1.2", "80.1.2.3 80.1.2.4", "80.1.2.3/33", "carrier.example"} {
-		if _, err := ParseKnown("93.184.215.14," + wrong); err == nil {
+	for _, wrong := range []string{"192.0.2", "192.0.2.3 192.0.2.4", "192.0.2.3/33", "carrier.example"} {
+		if _, err := ParseKnown("203.0.113.14," + wrong); err == nil {
 			t.Errorf("%q was taken", wrong)
 		}
 	}

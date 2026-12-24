@@ -1189,9 +1189,9 @@ pub fn spawn_heartbeat_pump<S: HeartbeatSink + 'static>(
 // Background: prior to this issue, `Supervisor::run` wired
 // [`spawn_heartbeat_pump`] to [`MemSink`] (a test stub). Heartbeats never
 // reached the coordinator, so `providers.last_seen_at` was set once at
-// pair time and stayed stale forever. hatice.yildiz@openova.io paired her
-// Mac on 2026-05-19 22:29 and the /admin/providers row showed
-// `lastSeenAt = registered_at` for >24h even though the daemon was alive.
+// pair time and stayed stale forever: /admin/providers showed
+// `lastSeenAt = registered_at` more than a day after a Mac was paired, even
+// though its daemon was alive.
 //
 // Fix shape: a `GrpcHeartbeatSink` that buffers `Heartbeat`s into an mpsc.
 // A long-lived bridge task ([`spawn_live_heartbeats`]) opens a single bidi

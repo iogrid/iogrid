@@ -131,8 +131,3 @@ every `heartbeat: stream opened` line should now carry a non-empty
 corresponding provider row's geo columns populate within ≤ 24h
 (immediately on the first heartbeat of a fresh stream, per the
 `LastGeoLookupAt`-zero short-circuit in `scheduling.go`).
-
-Reference live state (mothership chart revision 8, applied 2026-05-21
-08:24:32Z): `provider-a7a93576` resolved `public_ip=188.66.253.46`,
-`country_code=OM`, `region_name=Muscat` on its first reconnect
-after the providers-svc rollout that followed the ETP=Local flip.

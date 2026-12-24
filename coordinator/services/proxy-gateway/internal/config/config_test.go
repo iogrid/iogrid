@@ -24,8 +24,8 @@ func TestDefaults(t *testing.T) {
 	// docs/LEGAL.md mandated outbound port blocks, and the ports daemons refuse.
 	slices.Sort(c.BlockPorts)
 	if want := []int{
-		21, 25, 69, 137, 161, 465, 554, 587, 1719, 1720, 1723, 2525,
-		5060, 5061, 6566, 6667, 6697, 9001, 9030, 10080,
+		21, 25, 69, 111, 137, 161, 465, 514, 554, 587, 1701, 1719, 1720, 1723, 2000, 2525,
+		5060, 5061, 6566, 6667, 6697, 7070, 8554, 9001, 9030, 10080,
 	}; !slices.Equal(c.BlockPorts, want) {
 		t.Fatalf("BlockPorts = %v, want %v", c.BlockPorts, want)
 	}

@@ -175,6 +175,8 @@ mod imp {
         /// registers its inner IP.
         peer_map: RwLock<HashMap<Ipv4Addr, String>>,
         ifname: String,
+        /// The interface that our rules let customers' traffic leave by.
+        wan: String,
         /// Our own address in the tunnel network, and its prefix length.
         tunnel: (Ipv4Addr, u8),
         /// Asked for every packet in both directions: the firewall's rules
@@ -228,6 +230,7 @@ mod imp {
                 tun,
                 peer_map: RwLock::new(HashMap::new()),
                 ifname: ifname.to_string(),
+                wan: wan_iface.to_string(),
                 tunnel,
                 guard,
                 open: RwLock::new(true),
@@ -236,7 +239,8 @@ mod imp {
         }
 
         /// What this exit offers from now on: this home, while its address is
-        /// known and our rules stand. Keeps them in place.
+        /// known, our rules stand and its traffic leaves where they say. Keeps
+        /// them in place.
         pub fn offer(self: &Arc<Self>) -> Offer {
             let (offer, offered) = watch::channel(None);
             tokio::spawn(self.clone().keep_offer(offer));
@@ -247,9 +251,10 @@ mod imp {
             let mut known = self.guard.known();
             let mut look = tokio::time::interval(RULES_INTERVAL);
             look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut told = None;
             loop {
                 let address = *known.borrow_and_update();
-                let now = address.filter(|_| *self.open.read());
+                let now = address.filter(|_| *self.open.read() && self.leaves_by_wan(&mut told));
                 offer.send_if_modified(|last| std::mem::replace(last, now) != now);
                 tokio::select! {
                     _ = known.changed() => {}
@@ -259,6 +264,22 @@ mod imp {
                     }
                 }
             }
+        }
+
+        /// Whether customers' traffic leaves by the interface of our rules. By
+        /// another one, which is told once, they let nothing out.
+        fn leaves_by_wan(&self, told: &mut Option<String>) -> bool {
+            let other = self.guard.leaves_by().filter(|by| *by != self.wan);
+            if let Some(by) = other.as_ref().filter(|by| told.as_ref() != Some(*by)) {
+                tracing::warn!(
+                    wan_iface = %self.wan,
+                    leaves_by = %by,
+                    "the VPN is not offered: the internet is reached by another interface than \
+                     the one of the VPN exit; name that one with --wan-iface"
+                );
+            }
+            *told = other;
+            told.is_none()
         }
 
         /// Set our rules again when they do not stand. No packet of a customer
@@ -542,6 +563,7 @@ mod imp {
                 tun: Arc::new(TunDevice { async_fd }),
                 peer_map: RwLock::new(HashMap::new()),
                 ifname: ifname.into(),
+                wan: "wan".into(),
                 tunnel: parse_cidr(crate::PROVIDER_INNER_CIDR).unwrap(),
                 guard: Arc::new(guard(&Arc::new(FakeNetwork::default()))),
                 open: RwLock::new(true),
@@ -665,6 +687,30 @@ mod imp {
             assert_eq!(next(&mut offer).await, Ok(None));
             machine.break_at(None);
             assert_eq!(next(&mut offer).await, Ok(Some(OUTSIDE)));
+        }
+
+        /// The rules let traffic out by the interface `wan` only.
+        #[tokio::test(start_paused = true)]
+        async fn a_home_whose_traffic_leaves_elsewhere_is_not_on_offer() {
+            let (_logging, log) = crate::test_log::warnings();
+            let network = Arc::new(FakeNetwork::default());
+            let by = |name: &str| *network.interface.lock().unwrap() = Some(name.into());
+            by("wlan0");
+            let (mut sink, _kernel) = exit();
+            Arc::get_mut(&mut sink).unwrap().guard = Arc::new(guard(&network));
+            let mut offer = sink.offer().0;
+            assert!(sink.guard.refresh().await);
+            assert!(next(&mut offer).await.is_err());
+            by("wan");
+            assert_eq!(next(&mut offer).await, Ok(Some(OUTSIDE)));
+            let told = log();
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(told[0].contains("wlan0"), "{told:?}");
+            // The owner's VPN takes all traffic.
+            by("tun7");
+            assert_eq!(next(&mut offer).await, Ok(None));
+            assert!(next(&mut offer).await.is_err());
+            assert_eq!(log().len(), 2, "told once: {:?}", log());
         }
 
         /// What is on offer after the next change, if that comes in 11 seconds.

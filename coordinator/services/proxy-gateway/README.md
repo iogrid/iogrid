@@ -185,7 +185,7 @@ Retention: 90 days per `docs/BUSINESS-STRATEGY.md` §6.
 | `DIAL_TIMEOUT` | `10s` | Per-provider dial deadline. |
 | `STOP_TIMEOUT` | `20s` | The longest time from SIGTERM to the end. Keep it some seconds under the grace period of the pod. |
 | `ALLOW_PORTS` | (empty) | When set, comma-separated whitelist of destination ports. |
-| `BLOCK_PORTS` | `25,465,587,2525,6667,6697,9001,9030` and `21,69,137,161,554,1719,1720,1723,5060,5061,6566,10080` | docs/BUSINESS-STRATEGY.md §6 outbound port blocklist (SMTP, IRC, Tor exit), and the ports of protocols that home routers take part in (`RefusedPorts` in `coordinator/shared/publicnet`). Daemons refuse those also when this list leaves them out. |
+| `BLOCK_PORTS` | `25,465,587,2525,6667,6697,9001,9030` and `21,69,111,137,161,514,554,1701,1719,1720,1723,2000,5060,5061,6566,7070,8554,10080` | docs/BUSINESS-STRATEGY.md §6 outbound port blocklist (SMTP, IRC, Tor exit), and the ports of protocols that home routers take part in (`RefusedPorts` in `coordinator/shared/publicnet`). Daemons refuse those also when this list leaves them out. |
 | `DEV_API_KEYS` | (empty) | Dev-only seed `key=workspace;key=workspace`. |
 | `DEV_PROVIDER_ENDPOINT` | (empty) | Dev-only static provider endpoint when `WORKLOADS_SVC_URL` is unset. |
 

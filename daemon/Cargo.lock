@@ -1305,6 +1305,7 @@ dependencies = [
  "blake2",
  "boringtun",
  "bytes",
+ "hyper-util",
  "if-addrs",
  "iogrid-anti-abuse",
  "iogrid-scheduler",

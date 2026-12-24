@@ -35,16 +35,22 @@ var ErrRefusedPort = errors.New("not a port customers may reach")
 var RefusedPorts = []uint16{
 	21,    // FTP
 	69,    // TFTP
+	111,   // Sun RPC
 	137,   // NetBIOS names
 	161,   // SNMP
+	514,   // remote shell
 	554,   // RTSP
+	1701,  // L2TP
 	1719,  // H.323
 	1720,  // H.323
 	1723,  // PPTP
+	2000,  // SCCP
 	5060,  // SIP
 	5061,  // SIP over TLS
 	6566,  // SANE
 	6667,  // IRC
+	7070,  // RTSP
+	8554,  // RTSP
 	10080, // Amanda
 }
 

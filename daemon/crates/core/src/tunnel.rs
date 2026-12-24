@@ -579,7 +579,7 @@ mod tests {
 
     const PUBLIC: &str = "93.184.216.34";
     /// Takes no notice of a dial.
-    const SILENT: &str = "93.184.216.35";
+    const SILENT: &str = "8.8.8.8";
 
     /// A network in memory: the answers of the lookups (the last one first),
     /// and the listener that plays [`PUBLIC`]. Nothing leaves this machine,
@@ -623,10 +623,15 @@ mod tests {
             Ok(Ipv4Addr::new(192, 168, 1, 9))
         }
 
+        fn interface_of(&self, _: Ipv4Addr) -> Option<String> {
+            None
+        }
+
         async fn ask_outside(&self) -> io::Result<Seen> {
             Ok(Seen {
                 address: Ipv4Addr::new(93, 184, 215, 14),
                 server: Ipv4Addr::new(93, 184, 220, 1),
+                way: Ipv4Addr::new(192, 168, 1, 9),
             })
         }
     }

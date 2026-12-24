@@ -103,8 +103,10 @@ token updates the program later.
    its way to the coordinator change, when two pings on that stream are missing
    (one comes every 5 seconds), and otherwise every one to two minutes. Until
    it knows the address, and while the coordinator is silent, it asks at least
-   every 10 seconds. An answer holds for 5 minutes and until the machine's
-   interfaces change.
+   every 10 seconds. An answer holds for 5 minutes, for 1 minute when nothing
+   at all comes from the coordinator, and until the machine's interfaces change.
+   So the homes' VPN customers have no internet while an outage of the
+   coordinator lasts longer than a minute.
 2. That address with the port of `vpn_listen_addr` is published as a `srflx`
    ICE candidate. The router has to forward this UDP port to the machine.
 3. WireGuard handshake initiates from customer → that address.
@@ -126,10 +128,17 @@ out which of the two it is:
   providers-svc. Its homes can serve the proxy then. Never add the address of a
   proxy of ours there: homes would take it for their own.
 
-**Ports that customers do not reach:** 21, 69, 137, 161, 554, 1719, 1720, 1723,
-5060, 5061, 6566, 6667 and 10080, over TCP and UDP. Home routers take part in
-the protocols of these ports. The same list is `RefusedPorts` in
-`coordinator/shared/publicnet`.
+**Ports that customers do not reach:** 21, 69, 111, 137, 161, 514, 554, 1701,
+1719, 1720, 1723, 2000, 5060, 5061, 6566, 6667, 7070, 8554 and 10080, over TCP
+and UDP. Home routers take part in the protocols of these ports. The same list
+is `RefusedPorts` in `coordinator/shared/publicnet`. Port 25 (mail from server
+to server) is refused too: the home's address would end on block lists.
+
+**The WAN interface (Linux):** customers' VPN traffic leaves by the interface
+that `--wan-iface` (or `IOGRID_WAN_IFACE`) names, `eth0` without it, and by no
+other. While the machine reaches the internet by another one, for example Wi-Fi
+in place of the cable or a VPN of the owner, the VPN is not on offer and the log
+names both.
 
 **Firewall of the machine (Linux):** while the VPN exit runs, the daemon keeps
 its rules in chains named `IOGRID-VPN` in the tables `mangle`, `filter` and
@@ -167,12 +176,14 @@ The log is in the journal (`journalctl -u iogridd`). Look for:
 | `provider registered with vpn-svc` | Health POST succeeded — provider is visible in `/v1/vpn/regions` |
 | `publishing manual public-IP host candidate (#557)` | --public-ip override is active |
 | `home address known, customers can be served` | The coordinator has told the address of this home; proxy and VPN are on offer from here on |
-| `home address no longer known: ...` | No answer for 5 minutes, or another network: customers' traffic is refused, proxy and VPN are not on offer |
+| `home address no longer known: ...` | No answer for 5 minutes, nothing from the coordinator for 1 minute, or another network: customers' traffic is refused, proxy and VPN are not on offer |
 | `--vpn-listen-addr needs a port below 61001; VPN disabled` | The ports from 61001 on belong to customers' connections |
 | `removed a firewall rule of an earlier daemon: ...` | See "Firewall of the machine" above |
 | `our server does not tell this home's address: customers cannot be served; asking on` | Three questions in a row have failed; `reason` says how. `503`: see "Many homes under one address" above. An address that is not public: the edge puts its own or a private address into the forwarded header, and no home can serve until that is repaired. Anything else: the way to the coordinator |
 | `the VPN exit's firewall rules were gone or not first; they are set again` | Another program has changed the firewall. Nothing to do unless it comes again and again |
 | `the VPN exit's firewall rules cannot be kept: ...` | `error` says why. The exit is closed and not on offer until the rules stand again; the daemon tries every ten seconds |
+| `the VPN is not offered: the internet is reached by another interface ...` | `leaves_by` is the interface in use, `wan_iface` the one of the exit. Start the daemon with `--wan-iface <leaves_by>`; when the change is a passing one, wait: the offer comes back by itself |
+| `reading this machine's addresses failed: ...` | `error` says why. If it never worked, no customer is served; else what was read last counts. The daemon tries every second |
 | `session bound — customer peer upserted + provider key posted` | A customer's WG key was just registered; data plane is now ready for that session |
 | `bind session failed; will retry next tick` | Customer's posted key is malformed or the upsert is failing inside boringtun |
 

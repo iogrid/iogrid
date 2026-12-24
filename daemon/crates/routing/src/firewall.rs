@@ -3,11 +3,12 @@
 //! The kernel forwards their packets and gives them this machine's address.
 //! [`rules`] keeps that apart from everything else on the machine:
 //!
-//! - **Ports of their own.** Whatever port a customer sends from, his TCP and
-//!   UDP leaves from [`CUSTOMER_PORTS`]. Below are the port the tunnels come
-//!   in on, the ports Linux gives the machine's own connections (32768 to
-//!   60999, `net.ipv4.ip_local_port_range`), and the usual ports of services.
-//!   A connection that has got another port does not go on.
+//! - **Ports of their own.** Whatever port a customer sends from, these rules
+//!   give his TCP and UDP one of [`CUSTOMER_PORTS`]. Below are the port the
+//!   tunnels come in on, the ports Linux gives the machine's own connections
+//!   (32768 to 60999, `net.ipv4.ip_local_port_range`), and the usual ports of
+//!   services. The answers to a connection that has got another port, by a NAT
+//!   rule of another program, are dropped.
 //! - **Only answers come in on those ports** from the side the traffic goes out
 //!   on. Nothing else reaches this machine there, also not a port that a
 //!   container has published.

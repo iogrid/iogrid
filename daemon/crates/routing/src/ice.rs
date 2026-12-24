@@ -275,10 +275,10 @@ mod tests {
     #[test]
     fn the_way_to_a_provider_is_its_public_address() {
         let seen = Ipv4Addr::new(93, 184, 215, 14);
-        let by_hand = Some(Ipv4Addr::new(80, 9, 9, 9).into());
+        let by_hand = Some(Ipv4Addr::new(203, 0, 113, 9).into());
         for (by_hand, kind, address) in [
             (None, "srflx", "93.184.215.14"),
-            (by_hand, "host", "80.9.9.9"),
+            (by_hand, "host", "203.0.113.9"),
         ] {
             let way = candidate(51820, by_hand, seen);
             assert_eq!(way.candidate_type, kind);

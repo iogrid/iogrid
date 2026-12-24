@@ -19,17 +19,19 @@
 //!   because its router answers on it from the inside, and the /24 around
 //!   that one, because a line with several addresses gets neighbouring ones.
 //! - **Unknown is refused.** Our own server tells the address the home is
-//!   seen under. Until it has, nothing leaves, and what it said holds for
-//!   [`VALID_FOR`] and until this machine's interfaces change.
-//!   [`EgressGuard::keep_current`] says when it is asked again.
+//!   seen under. Until it has, nothing leaves. What it said holds for
+//!   [`VALID_FOR`], for [`VALID_FOR_SILENT`] when our server is silent, and
+//!   until this machine's interfaces change. [`EgressGuard::keep_current`] says
+//!   when it is asked again.
 //! - **Only the way to the internet.** A target that this machine reaches
 //!   through another interface than our server (the VPN of an employer, a
 //!   second line) is refused, whatever its address.
 //! - **The address that is connected to is the one that was checked.** A name
-//!   is looked up once; [`EgressGuard::dial`] takes only the checked answers.
-//!   Names without a dot and those under `.local` are not looked up at all.
-//! - **No port of a protocol that home routers take part in.**
-//!   [`REFUSED_PORTS`] names them.
+//!   is looked up once; [`EgressGuard::dial`] takes only the checked answers
+//!   and checks each again when its turn comes. Names without a dot and those
+//!   under `.local` are not looked up at all.
+//! - **No port of a protocol that home routers take part in, and no mail.**
+//!   [`REFUSED_PORTS`] and [`MAIL_PORT`].
 //! - **A VPN customer speaks for himself.** Only TCP, UDP and ICMP leave, from
 //!   his tunnel address, and an ICMP error only about a packet he was sent.
 //!
@@ -50,6 +52,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use hyper_util::client::legacy::connect::HttpInfo;
 use tokio::net::TcpStream;
 use tokio::sync::{watch, Mutex, Notify};
 use tokio::time::Instant;
@@ -61,8 +64,7 @@ const LOOK_INTERVAL: Duration = Duration::from_secs(1);
 const FAILURES_TOLD: u32 = 3;
 
 /// Two pings of our server and something over. When it has been silent for so
-/// long, the line may have a new address, and that one is not refused before
-/// the next answer.
+/// long, the line may have a new address, so it is asked.
 const SILENT_AFTER: Duration = Duration::from_secs(11);
 
 /// The longest time between two questions while our server is silent or this
@@ -73,9 +75,13 @@ const ASK_INTERVAL: Duration = Duration::from_secs(10);
 /// other address at some of these questions.
 const ASK_INTERVAL_HEARD: Duration = Duration::from_secs(120);
 
-/// How long an answer holds when our server is silent. vpn-svc drops a silent
-/// provider after the same time.
+/// How long an answer holds while our server is heard but does not answer.
 const VALID_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// How long it holds when nothing at all comes from our server: the line may
+/// have a new address. An outage of our server that takes longer closes the
+/// home until the server is back.
+const VALID_FOR_SILENT: Duration = Duration::from_secs(60);
 
 /// How many addresses the home was seen under are remembered (a home with two
 /// lines shows one at a time).
@@ -133,23 +139,37 @@ const NOT_PUBLIC: &[(Ipv4Addr, u8, &str)] = &[
 
 /// Ports that customers do not reach, over TCP or UDP. Many home routers take
 /// part in the protocols on them (application level gateways). Web browsers do
-/// not connect to these ports either. The same list for the Go services is in
-/// `coordinator/shared/publicnet`.
-const REFUSED_PORTS: [u16; 13] = [
+/// not connect to most of these ports either. The same list for the Go services
+/// is in `coordinator/shared/publicnet`.
+const REFUSED_PORTS: [u16; 19] = [
     21,    // FTP
     69,    // TFTP
+    111,   // Sun RPC
     137,   // NetBIOS names
     161,   // SNMP
+    514,   // remote shell
     554,   // RTSP
+    1701,  // L2TP
     1719,  // H.323
     1720,  // H.323
     1723,  // PPTP
+    2000,  // SCCP
     5060,  // SIP
     5061,  // SIP over TLS
     6566,  // SANE
     6667,  // IRC
+    7070,  // RTSP
+    8554,  // RTSP
     10080, // Amanda
 ];
+
+/// Mail from server to server. An address that sends some ends on the block
+/// lists of the others, and this one is the home's. The gateways refuse it too.
+const MAIL_PORT: u16 = 25;
+
+fn refused_port(port: u16) -> bool {
+    port == MAIL_PORT || REFUSED_PORTS.contains(&port)
+}
 
 /// Whether `ip` lies in the range.
 fn within(ip: Ipv4Addr, (net, len): Range) -> bool {
@@ -170,8 +190,11 @@ fn special(ip: Ipv4Addr) -> Option<&'static str> {
 pub struct Seen {
     /// The address the question came from.
     pub address: Ipv4Addr,
-    /// The address of the server, to tell which way the question went.
+    /// The address of the server.
     pub server: Ipv4Addr,
+    /// The address of this machine that the question left from: the way that
+    /// the answer is about.
+    pub way: Ipv4Addr,
 }
 
 /// What the guard needs from this machine; tests put a world in memory here.
@@ -185,6 +208,8 @@ pub trait Network: Send + Sync {
     fn interfaces(&self) -> io::Result<Vec<(Ipv4Addr, u8)>>;
     /// The address of this machine that packets to `to` leave from.
     fn source(&self, to: Ipv4Addr) -> io::Result<Ipv4Addr>;
+    /// The name of the interface that has this address.
+    fn interface_of(&self, address: Ipv4Addr) -> Option<String>;
     /// Ask our server which address this home is seen under.
     async fn ask_outside(&self) -> io::Result<Seen>;
 }
@@ -249,6 +274,13 @@ impl Network for SystemNetwork {
         }
     }
 
+    fn interface_of(&self, address: Ipv4Addr) -> Option<String> {
+        let mut interfaces = if_addrs::get_if_addrs().ok()?.into_iter();
+        let its = interfaces.find(|interface| interface.ip() == address)?;
+        // A further address of `eth0` can have the label `eth0:1` on Linux.
+        its.name.split(':').next().map(String::from)
+    }
+
     async fn ask_outside(&self) -> io::Result<Seen> {
         #[derive(serde::Deserialize)]
         struct Answer {
@@ -259,11 +291,17 @@ impl Network for SystemNetwork {
         let answer = http.get(&self.question).send().await;
         let answer = answer.and_then(reqwest::Response::error_for_status);
         let answer = answer.map_err(io::Error::other)?;
-        let Some(IpAddr::V4(server)) = answer.remote_addr().map(|a| a.ip()) else {
+        let asked = answer.extensions().get::<HttpInfo>();
+        let asked = asked.map(|a| (a.remote_addr().ip(), a.local_addr().ip()));
+        let Some((IpAddr::V4(server), IpAddr::V4(way))) = asked else {
             return Err(io::Error::other("not asked over IPv4"));
         };
         let Answer { address } = answer.json().await.map_err(io::Error::other)?;
-        Ok(Seen { address, server })
+        Ok(Seen {
+            address,
+            server,
+            way,
+        })
     }
 }
 
@@ -290,8 +328,12 @@ pub struct PublicAddrs(Vec<SocketAddr>);
 /// What is known about this home.
 #[derive(Default)]
 struct Home {
-    /// This machine's interfaces; `None` = not read yet.
+    /// This machine's interfaces; `None` = they could not be read yet.
     interfaces: Option<Vec<Range>>,
+    /// The last look at them failed.
+    unreadable: bool,
+    /// When our server last sent something on its open stream.
+    heard: Option<Instant>,
     /// Addresses the home has been seen under, the current one last. They stay
     /// refused also when nothing is known any more.
     outside: Vec<Ipv4Addr>,
@@ -312,12 +354,14 @@ struct Answered {
 }
 
 impl Home {
-    /// The address the home is seen under, if that is known now.
+    /// The address the home is seen under, if this home is known now.
     fn address(&self) -> Option<Ipv4Addr> {
-        if self.answered?.at.elapsed() >= VALID_FOR {
-            return None;
-        }
-        self.outside.last().copied()
+        let answered = self.answered?.at;
+        let last = self.heard.map_or(answered, |heard| heard.max(answered));
+        let known = self.interfaces.is_some()
+            && answered.elapsed() < VALID_FOR
+            && last.elapsed() < VALID_FOR_SILENT;
+        self.outside.last().copied().filter(|_| known)
     }
 
     fn forget(&mut self) {
@@ -336,8 +380,6 @@ pub struct EgressGuard {
     /// The address of this machine that packets to a target leave from, since
     /// the last look; `None` = there is no way. The VPN asks for every packet.
     ways: RwLock<HashMap<Ipv4Addr, Option<Ipv4Addr>>>,
-    /// When our server last sent something on its open stream.
-    heard: std::sync::Mutex<Option<Instant>>,
     /// Held while our server is asked.
     asking: Mutex<()>,
     /// Wakes [`EgressGuard::keep_current`].
@@ -359,7 +401,6 @@ impl EgressGuard {
             by_hand,
             home: RwLock::default(),
             ways: RwLock::default(),
-            heard: std::sync::Mutex::default(),
             asking: Mutex::default(),
             ask_now: Notify::new(),
             known: watch::Sender::new(None),
@@ -430,7 +471,7 @@ impl EgressGuard {
         let mut refused = None;
         let mut public = Vec::with_capacity(answers.len());
         for addr in answers {
-            let reason = if REFUSED_PORTS.contains(&addr.port()) {
+            let reason = if refused_port(addr.port()) {
                 Some("refused_port")
             } else {
                 self.refusal(addr.ip())
@@ -449,16 +490,21 @@ impl EgressGuard {
         })
     }
 
-    /// Connect to the first checked address that answers.
+    /// Connect to the first checked address that answers. Those before it may
+    /// have taken long, so each is checked again.
     pub async fn dial(&self, addrs: &PublicAddrs) -> Result<TcpStream, EgressError> {
-        let mut failure = io::Error::other("no addresses");
+        let mut failure = EgressError::Dial(io::Error::other("no addresses"));
         for addr in &addrs.0 {
+            if let Some(reason) = self.refusal(addr.ip()) {
+                failure = EgressError::Blocked(reason);
+                continue;
+            }
             match self.network.dial(*addr).await {
                 Ok(stream) => return Ok(stream),
-                Err(e) => failure = e,
+                Err(e) => failure = EgressError::Dial(e),
             }
         }
-        Err(EgressError::Dial(failure))
+        Err(failure)
     }
 
     /// [`EgressGuard::resolve`] and [`EgressGuard::dial`] in one step.
@@ -517,6 +563,12 @@ impl EgressGuard {
         self.known.subscribe()
     }
 
+    /// The interface that customers' traffic leaves by, if that is known.
+    pub fn leaves_by(&self) -> Option<String> {
+        let way = self.with_home(|home| home.answered)?.way;
+        self.network.interface_of(way)
+    }
+
     /// Drop what is known and ask at once: the line may have changed.
     pub fn ask_again(&self) {
         let mut home = self.home.write().unwrap_or_else(PoisonError::into_inner);
@@ -527,12 +579,13 @@ impl EgressGuard {
     /// Our server has sent something on its open stream, if only a ping: the
     /// line still has the address that stream was opened from.
     pub fn heard(&self) {
-        *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        let mut home = self.home.write().unwrap_or_else(PoisonError::into_inner);
+        home.heard = Some(Instant::now());
     }
 
     /// Whether our server has been heard lately.
     pub fn hears(&self) -> bool {
-        let heard = *self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let heard = self.with_home(|home| home.heard);
         heard.is_some_and(|at| at.elapsed() < SILENT_AFTER)
     }
 
@@ -656,20 +709,24 @@ impl EgressGuard {
     }
 
     fn remember(&self, seen: Seen, dropped: u64) -> Result<(), String> {
-        let Seen { address, server } = seen;
+        let Seen {
+            address,
+            server,
+            way,
+        } = seen;
         if special(address).is_some() || address == server {
             // A gateway in front of our server put its own address there.
             return Err(format!("it sees {address}, which is not this home's"));
         }
-        let way = self.network.source(server);
-        let way = way.map_err(|e| format!("no way to {server}: {e}"))?;
+        let now = self.network.source(server);
+        let now = now.map_err(|e| format!("no way to {server}: {e}"))?;
         let mut home = self.home.write().unwrap_or_else(PoisonError::into_inner);
         home.outside.retain(|known| *known != address);
         home.outside.push(address);
         if home.outside.len() > MAX_OUTSIDE {
             home.outside.remove(0);
         }
-        if home.dropped != dropped {
+        if home.dropped != dropped || now != way {
             return Err("this machine's network changed meanwhile".into());
         }
         let at = Instant::now();
@@ -689,8 +746,15 @@ impl EgressGuard {
     fn read_interfaces(&self) {
         let found = match self.network.interfaces() {
             Ok(found) => found,
-            Err(e) => {
-                tracing::warn!(error = %e, "reading this machine's addresses failed; keeping the last ones");
+            Err(error) => {
+                let mut home = self.home.write().unwrap_or_else(PoisonError::into_inner);
+                if !std::mem::replace(&mut home.unreadable, true) {
+                    tracing::warn!(
+                        %error,
+                        "reading this machine's addresses failed: the last ones count, and \
+                         without any no customer is served; trying on"
+                    );
+                }
                 return;
             }
         };
@@ -702,6 +766,7 @@ impl EgressGuard {
             .collect();
         found.sort_unstable();
         let mut home = self.home.write().unwrap_or_else(PoisonError::into_inner);
+        home.unreadable = false;
         if home.interfaces.as_ref() != Some(&found) {
             // Another network, a VPN that has come up: another line, perhaps,
             // and other ways.
@@ -747,14 +812,14 @@ fn later_fragment(packet: &[u8]) -> bool {
     packet[6] & 0x1f != 0 || packet[7] != 0
 }
 
-/// Whether an IPv4 packet starts TCP or UDP to one of [`REFUSED_PORTS`], or
-/// does not show to which port.
+/// Whether an IPv4 packet starts TCP or UDP to a [`refused_port`], or does not
+/// show to which port.
 fn to_refused_port(packet: &[u8]) -> bool {
     if packet[9] == ICMP || later_fragment(packet) {
         return false;
     }
     let port = packet.get(22..24).map(|p| u16::from_be_bytes([p[0], p[1]]));
-    port.is_none_or(|port| REFUSED_PORTS.contains(&port))
+    port.is_none_or(refused_port)
 }
 
 /// Whether an IPv4 packet starts an ICMP error, and the packet that it quotes
@@ -801,8 +866,11 @@ pub(crate) mod fake {
         pub outside: std::sync::Mutex<Option<Ipv4Addr>>,
         /// How often our server was asked.
         pub asked: std::sync::Mutex<usize>,
-        /// How long our server takes to answer.
+        /// How long our server takes to answer, and a target that is not there
+        /// to refuse.
         pub slow: std::sync::Mutex<Duration>,
+        /// The interface that has every address; `None` = not known.
+        pub interface: std::sync::Mutex<Option<String>>,
         /// The interfaces cannot be read.
         pub unreadable: std::sync::Mutex<bool>,
         /// Every address that was connected to.
@@ -831,7 +899,10 @@ pub(crate) mod fake {
             self.dialled.lock().unwrap().push(addr);
             match self.hosts.get(&addr.ip()) {
                 Some(host) => TcpStream::connect(host).await,
-                None => Err(io::ErrorKind::ConnectionRefused.into()),
+                None => {
+                    self.wait().await;
+                    Err(io::ErrorKind::ConnectionRefused.into())
+                }
             }
         }
 
@@ -850,14 +921,31 @@ pub(crate) mod fake {
             }
         }
 
+        fn interface_of(&self, _: Ipv4Addr) -> Option<String> {
+            self.interface.lock().unwrap().clone()
+        }
+
         async fn ask_outside(&self) -> io::Result<Seen> {
             *self.asked.lock().unwrap() += 1;
-            let slow = *self.slow.lock().unwrap();
-            tokio::time::sleep(slow).await;
+            let server = SERVER;
+            let way = self.source(server)?;
+            self.wait().await;
             let address = *self.outside.lock().unwrap();
             let address = address.ok_or(io::ErrorKind::TimedOut)?;
-            let server = SERVER;
-            Ok(Seen { address, server })
+            Ok(Seen {
+                address,
+                server,
+                way,
+            })
+        }
+    }
+
+    impl FakeNetwork {
+        async fn wait(&self) {
+            let slow = *self.slow.lock().unwrap();
+            if !slow.is_zero() {
+                tokio::time::sleep(slow).await;
+            }
         }
     }
 
@@ -866,7 +954,7 @@ pub(crate) mod fake {
     }
 
     /// This machine in the home's network, and our server.
-    const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 9);
+    pub(crate) const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 9);
     pub(crate) const SERVER: Ipv4Addr = Ipv4Addr::new(93, 184, 220, 1);
 
     /// The outside address of the home in these tests.
@@ -879,6 +967,7 @@ pub(crate) mod fake {
         let seen = Seen {
             address: OUTSIDE,
             server: SERVER,
+            way: LOCAL,
         };
         let dropped = guard.with_home(|home| home.dropped);
         guard.remember(seen, dropped).unwrap();
@@ -888,7 +977,7 @@ pub(crate) mod fake {
 
 #[cfg(test)]
 mod tests {
-    use super::fake::{guard, ip, FakeNetwork, OUTSIDE, SERVER};
+    use super::fake::{guard, ip, FakeNetwork, LOCAL, OUTSIDE, SERVER};
     use super::*;
 
     const PUBLIC: &str = "93.184.216.34";
@@ -950,13 +1039,15 @@ mod tests {
         }
     }
 
-    /// FTP, TFTP, NetBIOS, SNMP, RTSP, H.323 (two), PPTP, SIP (two), SANE,
-    /// IRC and Amanda, for the proxy and for the VPN.
+    /// FTP, mail, TFTP, Sun RPC, NetBIOS, SNMP, remote shell, RTSP, L2TP, H.323
+    /// (two), PPTP, SCCP, SIP (two), SANE, IRC, RTSP (two) and Amanda, for the
+    /// proxy and for the VPN.
     #[tokio::test]
-    async fn ports_of_protocols_that_routers_take_part_in_are_not_reachable() {
+    async fn mail_and_ports_of_protocols_that_routers_take_part_in_are_not_reachable() {
         let (network, guard) = home();
         let ports = [
-            21, 69, 137, 161, 554, 1719, 1720, 1723, 5060, 5061, 6566, 6667, 10080,
+            21, 25, 69, 111, 137, 161, 514, 554, 1701, 1719, 1720, 1723, 2000, 5060, 5061, 6566,
+            6667, 7070, 8554, 10080,
         ];
         let refused = |port: u16| {
             [TCP, UDP].map(|protocol| {
@@ -975,7 +1066,7 @@ mod tests {
             assert_eq!(refused(port), [Err("refused_port"); 2], "{port}");
         }
         assert!(network.dialled.lock().unwrap().is_empty());
-        for port in [20, 22, 80, 443, 1722, 5062, 8080, 65535] {
+        for port in [20, 22, 24, 80, 443, 587, 1722, 5062, 8080, 65535] {
             assert!(guard.resolve(&format!("1.1.1.1:{port}")).await.is_ok());
             assert_eq!(refused(port), [Ok(()); 2], "{port}");
         }
@@ -1087,6 +1178,27 @@ mod tests {
         assert_eq!(*network.lookups.lock().unwrap(), 1);
         let dialled = network.dialled.lock().unwrap().clone();
         assert_eq!(dialled, ["93.184.216.34:80".parse().unwrap()]);
+    }
+
+    /// An owner's VPN comes up while the first address does not answer.
+    #[tokio::test(start_paused = true)]
+    async fn an_address_is_checked_again_when_its_turn_comes() {
+        let (network, guard) = named("two.example", &[&[PUBLIC, "93.184.217.5"]]);
+        let addrs = guard.resolve("two.example:443").await.unwrap();
+        *network.slow.lock().unwrap() = Duration::from_secs(10);
+        let vpn = async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let (office, tunnel) = (Ipv4Addr::new(93, 184, 217, 5), Ipv4Addr::new(10, 8, 0, 2));
+            network.other_ways.lock().unwrap().insert(office, tunnel);
+            guard.look();
+        };
+        let (connected, ()) = tokio::join!(guard.dial(&addrs), vpn);
+        assert!(matches!(
+            connected,
+            Err(EgressError::Blocked("not_by_the_internet"))
+        ));
+        let dialled = network.dialled.lock().unwrap().clone();
+        assert_eq!(dialled, ["93.184.216.34:443".parse().unwrap()]);
     }
 
     #[tokio::test]
@@ -1256,13 +1368,31 @@ mod tests {
     async fn what_is_known_expires_when_our_server_is_silent() {
         let (network, guard) = home();
         *network.outside.lock().unwrap() = None;
-        tokio::time::advance(Duration::from_secs(5 * 60 - 1)).await;
+        let second = Duration::from_secs(1);
+        tokio::time::advance(59 * second).await;
         guard.refresh().await;
         assert_eq!(guard.refusal(ip(PUBLIC)), None);
-        tokio::time::advance(Duration::from_secs(1)).await;
+        // A ping counts as long as an answer.
+        guard.heard();
+        tokio::time::advance(59 * second).await;
+        guard.refresh().await;
+        assert_eq!(guard.refusal(ip(PUBLIC)), None);
+        tokio::time::advance(second).await;
         assert_eq!(guard.refusal(ip(PUBLIC)), Some("own_address_unknown"));
         guard.refresh().await;
         assert_eq!(*guard.known().borrow(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_known_expires_when_our_server_is_heard_but_does_not_answer() {
+        let (network, guard) = home();
+        *network.outside.lock().unwrap() = None;
+        for _ in 0..5 * 60 {
+            assert_eq!(guard.refusal(ip(PUBLIC)), None);
+            guard.heard();
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+        assert_eq!(guard.refusal(ip(PUBLIC)), Some("own_address_unknown"));
     }
 
     #[tokio::test]
@@ -1287,6 +1417,59 @@ mod tests {
         assert_eq!(guard.refusal(ip(PUBLIC)), None);
     }
 
+    /// Nothing can leave then, so the home is not on offer either.
+    #[tokio::test(start_paused = true)]
+    async fn a_home_is_not_known_before_its_interfaces_are() {
+        let (_logging, log) = crate::test_log::warnings();
+        let network = Arc::new(FakeNetwork::default());
+        *network.outside.lock().unwrap() = Some(OUTSIDE);
+        *network.unreadable.lock().unwrap() = true;
+        let guard = Arc::new(EgressGuard::with_network(network.clone(), None));
+        let _on = keep(&guard, true);
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        assert_eq!(*guard.known().borrow(), None);
+        assert_eq!(guard.refusal(ip(PUBLIC)), Some("own_address_unknown"));
+        assert_eq!(log().len(), 1, "told once: {:?}", log());
+        *network.unreadable.lock().unwrap() = false;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(*guard.known().borrow(), Some(OUTSIDE));
+        // Another time is told again.
+        *network.unreadable.lock().unwrap() = true;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(log().len(), 2, "{:?}", log());
+        assert_eq!(*guard.known().borrow(), Some(OUTSIDE));
+    }
+
+    /// A home with two lines: the question leaves by one, and before the answer
+    /// is there the machine goes by the other.
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_about_another_way_does_not_count() {
+        let (network, guard) = unknown_home();
+        *network.outside.lock().unwrap() = Some(OUTSIDE);
+        *network.slow.lock().unwrap() = Duration::from_millis(500);
+        let other = Ipv4Addr::new(192, 168, 2, 9);
+        let change = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let public = ip(PUBLIC).to_string().parse().unwrap();
+            network
+                .other_ways
+                .lock()
+                .unwrap()
+                .extend([(SERVER, other), (public, other)]);
+        };
+        let (known, ()) = tokio::join!(guard.refresh(), change);
+        assert!(!known);
+        assert_eq!(guard.refusal(ip(PUBLIC)), Some("own_address_unknown"));
+        // Asked again, by the way of now.
+        let line = Ipv4Addr::new(80, 5, 6, 7);
+        *network.outside.lock().unwrap() = Some(line);
+        assert!(guard.refresh().await);
+        assert_eq!(guard.refusal(ip(PUBLIC)), None);
+        for address in [line, OUTSIDE] {
+            assert_eq!(guard.refusal(address.into()), Some("own_address"));
+        }
+    }
+
     /// The answer was on its way when the line changed.
     #[test]
     fn an_answer_from_before_the_change_does_not_count() {
@@ -1296,6 +1479,7 @@ mod tests {
         let seen = Seen {
             address: OUTSIDE,
             server: Ipv4Addr::new(1, 1, 1, 1),
+            way: LOCAL,
         };
         assert!(guard.remember(seen, before).is_err());
         assert_eq!(guard.refusal(ip(PUBLIC)), Some("own_address_unknown"));
@@ -1315,6 +1499,14 @@ mod tests {
         assert_eq!(guard.refusal(OUTSIDE.into()), Some("own_address"));
         assert_eq!(guard.refusal(ip("80.0.20.1")), Some("own_address"));
         assert_eq!(guard.with_home(|home| home.outside.len()), MAX_OUTSIDE);
+        // Also when the line has got a new one and nothing was known between.
+        let new = Ipv4Addr::new(80, 5, 6, 7);
+        *network.outside.lock().unwrap() = Some(new);
+        guard.ask_again();
+        guard.refresh().await;
+        for earlier in [new, OUTSIDE, Ipv4Addr::new(80, 0, 20, 1)] {
+            assert_eq!(guard.refusal(earlier.into()), Some("own_address"));
+        }
     }
 
     fn asked(network: &FakeNetwork) -> usize {
@@ -1420,6 +1612,21 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(12)).await;
         assert_eq!(asked(&network), before + 1);
         assert_eq!(guard.refusal(new.into()), Some("own_address"));
+    }
+
+    /// The line reconnects while our server is away.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_address_is_not_taken_for_the_internet_for_long() {
+        let (network, guard) = home();
+        let on = keep(&guard, true);
+        tokio::time::sleep(Duration::from_secs(22)).await;
+        on.send_replace(false);
+        *network.outside.lock().unwrap() = None;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(guard.refusal(ip("80.5.6.7")), Some("own_address_unknown"));
+        // Those who offer this home hear it with the next question.
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(*guard.known().borrow(), None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1561,6 +1768,7 @@ mod tests {
             let seen = system.ask_outside().await.expect(question);
             assert_eq!(seen.address, OUTSIDE);
             assert_eq!(seen.server, Ipv4Addr::LOCALHOST);
+            assert_eq!(seen.way, Ipv4Addr::LOCALHOST);
         }
         for (status, body) in [
             (
@@ -1577,8 +1785,20 @@ mod tests {
         }
     }
 
-    /// The test above in a process of its own: the proxy of the machine is read
-    /// once in a process.
+    /// This machine's side of the connection, not our server's.
+    #[cfg(target_os = "linux")] // others have no 127.0.0.2
+    #[tokio::test]
+    async fn a_question_tells_the_way_it_went() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.2:0").await.unwrap();
+        let system = SystemNetwork::new(&format!("http://{}", listener.local_addr().unwrap()));
+        serve(listener, "200 OK", r#"{"address":"93.184.215.14"}"#);
+        let seen = system.ask_outside().await.unwrap();
+        assert_eq!(seen.server, Ipv4Addr::new(127, 0, 0, 2));
+        assert_eq!(seen.way, Ipv4Addr::LOCALHOST);
+    }
+
+    /// The first of these tests in a process of its own: the proxy of the
+    /// machine is read once in a process.
     #[test]
     fn our_server_is_not_asked_through_an_http_proxy() {
         let mut asked = std::process::Command::new(std::env::current_exe().unwrap());
@@ -1632,6 +1852,9 @@ mod tests {
         assert!(interfaces.contains(&(Ipv4Addr::LOCALHOST, 8)));
         let way = system.source(Ipv4Addr::LOCALHOST).unwrap();
         assert_eq!(way, Ipv4Addr::LOCALHOST);
+        let interface = system.interface_of(way);
+        assert!(interface.is_some_and(|name| !name.is_empty()));
+        assert_eq!(system.interface_of(OUTSIDE), None);
     }
 
     fn packet(sender: &str, destination: &str) -> Vec<u8> {

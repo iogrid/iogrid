@@ -280,7 +280,7 @@ func TestCustomersGetPublicAddressesOfAProviderOnly(t *testing.T) {
 		"::ffff:192.168.1.9", "::ffff:100.64.0.7", "fd00::9", "fe80::9", "::1", "", "no address",
 	}
 	var all []string
-	for _, address := range append(inside, "203.0.113.7", "2a02:8070:1:2::9") {
+	for _, address := range append(inside, "203.0.113.7", "2001:db8:1:2::9") {
 		all = append(all, `{"connection_address":"`+address+`","connection_port":51820,"candidate_type":"srflx",`+
 			`"related_address":"192.168.1.9","related_port":51820}`)
 	}
@@ -290,7 +290,7 @@ func TestCustomersGetPublicAddressesOfAProviderOnly(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 	code, body = g.call(t, "GET", "/v1/vpn/sessions/"+g.session.String(), "X-API-Key", keyOne, "")
-	if code != http.StatusOK || !strings.Contains(body, `"203.0.113.7"`) || !strings.Contains(body, `"2a02:8070:1:2::9"`) {
+	if code != http.StatusOK || !strings.Contains(body, `"203.0.113.7"`) || !strings.Contains(body, `"2001:db8:1:2::9"`) {
 		t.Errorf("the public addresses are missing: %d %s", code, body)
 	}
 	if strings.Contains(body, "192.168.") || strings.Count(body, `"connection_address"`) != 2 {

@@ -617,7 +617,7 @@ func TestPG_CountOwnersAt(t *testing.T) {
 		{OwnerUserID: one, NetworkInfo: NetworkInfo{PublicIP: "93.184.215.14"}},
 		{OwnerUserID: one, NetworkInfo: NetworkInfo{PublicIP: "93.184.215.14"}},
 		{OwnerUserID: two, NetworkInfo: NetworkInfo{PublicIP: "93.184.215.14"}},
-		{OwnerUserID: uuid.NewString(), NetworkInfo: NetworkInfo{PublicIP: "93.184.215.15"}},
+		{OwnerUserID: uuid.NewString(), NetworkInfo: NetworkInfo{PublicIP: "93.184.216.34"}},
 		{OwnerUserID: uuid.NewString()},
 		{OwnerUserID: uuid.NewString(), NetworkInfo: NetworkInfo{PublicIP: "93.184.215.14"}, Status: StatusSuspended},
 		{OwnerUserID: uuid.NewString(), NetworkInfo: NetworkInfo{PublicIP: "93.184.215.14"}, LastSeenAt: now.Add(-time.Hour)},
@@ -630,7 +630,7 @@ func TestPG_CountOwnersAt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for address, want := range map[string]int{"93.184.215.14": 2, "93.184.215.15": 1, "80.1.2.3": 0, "2a02:8070::1": 0} {
+	for address, want := range map[string]int{"93.184.215.14": 2, "93.184.216.34": 1, "192.0.2.3": 0, "2001:db8::1": 0} {
 		if got, err := st.CountOwnersAt(ctx, address, now.Add(-time.Minute)); err != nil || got != want {
 			t.Errorf("%s: %d, %v, want %d", address, got, err, want)
 		}

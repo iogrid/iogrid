@@ -48,6 +48,9 @@ iogrid-scheduler = { workspace = true }
 # already pinned in workspace deps (#327), so no extra link-map churn.
 if-addrs = "0.13"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# reqwest's own transport: `HttpInfo` tells which address of this machine a
+# question left from.
+hyper-util = { version = "0.1", features = ["tokio", "client-legacy"] }
 
 # VPN-529 (#529): WireGuard userspace stack (boringtun) + key parsing.
 # All `optional = true` so the default `NoopTunnel` scaffold path
