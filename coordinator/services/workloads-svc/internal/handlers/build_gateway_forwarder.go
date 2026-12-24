@@ -4,10 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 )
 
@@ -31,9 +40,21 @@ type BuildGatewayForwarder interface {
 	// ForwardLogs POSTs one or more build-log lines to the build-gateway's
 	// internal log endpoint for the given build id, so the customer's
 	// `GET /v1/builds/{id}/logs` SSE tail shows them live (#763). stream is
-	// "stdout" or "stderr". Best-effort, like ForwardStatus.
+	// "stdout" or "stderr". ErrBuildOver: the build has ended there.
 	ForwardLogs(ctx context.Context, buildID, stream string, lines []string) error
+	// ServeFile passes a file request of a Mac on to {base}/internal/v1/builds/
+	// {id}/{file} and the answer back, both as a stream.
+	ServeFile(w http.ResponseWriter, r *http.Request, from Attempt, file string)
 }
+
+// Attempt tells the build-gateway which of the Macs that had the build is meant.
+type Attempt struct {
+	BuildID, ProviderID, ID string
+	Round                   int // see store.Workload.Round
+}
+
+// ErrBuildOver is returned when the build-gateway answers 409.
+var ErrBuildOver = errors.New("the build has already ended")
 
 // HTTPBuildGatewayForwarder is the production BuildGatewayForwarder: it POSTs
 // to {baseURL}/internal/v1/builds/{id}/status with the shared dispatch token.
@@ -44,23 +65,117 @@ type HTTPBuildGatewayForwarder struct {
 	// DispatchToken is the shared secret guarding the build-gateway internal
 	// routes (X-Iogrid-Dispatch-Token). May be empty in dev.
 	DispatchToken string
-	// Client is the HTTP client; nil uses a 5s-timeout default.
-	Client *http.Client
+	client        *http.Client
 }
 
-// NewHTTPBuildGatewayForwarder wires a forwarder. Returns a true nil interface
-// when baseURL is empty so callers can treat "not configured" as "no
-// forwarding" with a plain `if fwd != nil` check (avoiding the typed-nil-in-
-// interface trap).
-func NewHTTPBuildGatewayForwarder(baseURL, dispatchToken string) BuildGatewayForwarder {
-	if baseURL == "" {
+// NewHTTPBuildGatewayForwarder wires a forwarder.
+func NewHTTPBuildGatewayForwarder(baseURL, dispatchToken string) *HTTPBuildGatewayForwarder {
+	return &HTTPBuildGatewayForwarder{
+		BaseURL:       strings.TrimRight(baseURL, "/"),
+		DispatchToken: dispatchToken,
+		client:        &http.Client{Timeout: 5 * time.Second},
+	}
+}
+
+// call does a short request to /internal/v1/builds/{id}/{what} and decodes the
+// answer into out unless that is nil.
+func (f *HTTPBuildGatewayForwarder) call(ctx context.Context, method, buildID, what string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, f.url(buildID, what), body)
+	if err != nil {
+		return fmt.Errorf("build-gateway %s: %w", what, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if f.DispatchToken != "" {
+		req.Header.Set("X-Iogrid-Dispatch-Token", f.DispatchToken)
+	}
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("build-gateway %s: %w", what, err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusConflict:
+		return ErrBuildOver
+	case resp.StatusCode == http.StatusNotFound:
+		return dispatcher.ErrNoJob
+	case resp.StatusCode >= 300:
+		return fmt.Errorf("build-gateway %s: status %d", what, resp.StatusCode)
+	case out == nil:
 		return nil
 	}
-	return &HTTPBuildGatewayForwarder{
-		BaseURL:       baseURL,
-		DispatchToken: dispatchToken,
-		Client:        &http.Client{Timeout: 5 * time.Second},
+	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
+}
+
+func (f *HTTPBuildGatewayForwarder) url(buildID, what string) string {
+	return f.BaseURL + "/internal/v1/builds/" + url.PathEscape(buildID) + "/" + what
+}
+
+// Job is dispatcher.D.Job.
+func (f *HTTPBuildGatewayForwarder) Job(ctx context.Context, buildID string) (map[string]json.RawMessage, error) {
+	var job map[string]json.RawMessage
+	err := f.call(ctx, http.MethodGet, buildID, "job", nil, &job)
+	if errors.Is(err, ErrBuildOver) {
+		err = store.ErrInvalidState
 	}
+	return job, err
+}
+
+// fileTransport has no limit for a request: a file may take long. The build-gateway
+// cuts off a side that stands still.
+var fileTransport = &http.Transport{
+	DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	MaxIdleConnsPerHost:   8,
+	IdleConnTimeout:       90 * time.Second,
+	ExpectContinueTimeout: 5 * time.Second,
+}
+
+// ServeFile implements BuildGatewayForwarder.
+func (f *HTTPBuildGatewayForwarder) ServeFile(w http.ResponseWriter, r *http.Request, from Attempt, file string) {
+	target, err := url.Parse(f.url(from.BuildID, file))
+	if err != nil {
+		http.Error(w, "bad file name", http.StatusBadRequest)
+		return
+	}
+	proxy := &httputil.ReverseProxy{
+		Transport: fileTransport,
+		Rewrite: func(p *httputil.ProxyRequest) {
+			p.Out.URL, p.Out.Host = target, target.Host
+			// Only what a file needs. The credential of the Mac stays here.
+			in := p.Out.Header
+			p.Out.Header = http.Header{}
+			for _, h := range []string{"Range", "If-Range", "X-Iogrid-Sha256"} {
+				if v := in.Get(h); v != "" {
+					p.Out.Header.Set(h, v)
+				}
+			}
+			// The body only after a yes: a refusal then reaches the Mac at once.
+			if p.Out.ContentLength != 0 {
+				p.Out.Header.Set("Expect", "100-continue")
+			}
+			p.Out.Header.Set("X-Iogrid-Given-Back", strconv.Itoa(from.Round))
+			p.Out.Header.Set("X-Iogrid-Provider-Id", from.ProviderID)
+			p.Out.Header.Set("X-Iogrid-Attempt-Id", from.ID)
+			if f.DispatchToken != "" {
+				p.Out.Header.Set("X-Iogrid-Dispatch-Token", f.DispatchToken)
+			}
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() == nil {
+				slog.Warn("file of a build not passed on", slog.String("build_id", from.BuildID), slog.String("error", err.Error()))
+			}
+			w.Header().Set("Retry-After", "15")
+			http.Error(w, "the build service is not available", http.StatusBadGateway)
+		},
+	}
+	proxy.ServeHTTP(w, r)
 }
 
 type buildGatewayStatusBody struct {
@@ -72,38 +187,8 @@ type buildGatewayStatusBody struct {
 
 // ForwardStatus implements BuildGatewayForwarder.
 func (f *HTTPBuildGatewayForwarder) ForwardStatus(ctx context.Context, buildID, providerID, status, note string, exitCode int32) error {
-	if f == nil {
-		return nil
-	}
-	client := f.Client
-	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
-	}
-	url := fmt.Sprintf("%s/internal/v1/builds/%s/status", f.BaseURL, buildID)
-	raw, err := json.Marshal(buildGatewayStatusBody{Status: status, Note: note, ExitCode: exitCode, ProviderID: providerID})
-	if err != nil {
-		return fmt.Errorf("build-gateway forward: marshal: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
-	if err != nil {
-		return fmt.Errorf("build-gateway forward: new request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if f.DispatchToken != "" {
-		req.Header.Set("X-Iogrid-Dispatch-Token", f.DispatchToken)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("build-gateway forward: post: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		// 409 (invalid transition) and 404 (unknown build) are non-fatal —
-		// the build-gateway may have already advanced or cancelled the
-		// build. Surface the code so the caller can log at the right level.
-		return fmt.Errorf("build-gateway forward: status %d", resp.StatusCode)
-	}
-	return nil
+	return f.call(ctx, http.MethodPost, buildID, "status",
+		buildGatewayStatusBody{Status: status, Note: note, ExitCode: exitCode, ProviderID: providerID}, nil)
 }
 
 type buildGatewayLogBody struct {
@@ -115,38 +200,13 @@ type buildGatewayLogBody struct {
 // ForwardLogs implements BuildGatewayForwarder. Posts the lines as a single
 // batch to {baseURL}/internal/v1/builds/{id}/logs.
 func (f *HTTPBuildGatewayForwarder) ForwardLogs(ctx context.Context, buildID, stream string, lines []string) error {
-	if f == nil || len(lines) == 0 {
+	if len(lines) == 0 {
 		return nil
-	}
-	client := f.Client
-	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
 	}
 	if stream == "" {
 		stream = "stdout"
 	}
-	url := fmt.Sprintf("%s/internal/v1/builds/%s/logs", f.BaseURL, buildID)
-	raw, err := json.Marshal(buildGatewayLogBody{Stream: stream, Lines: lines})
-	if err != nil {
-		return fmt.Errorf("build-gateway forward logs: marshal: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
-	if err != nil {
-		return fmt.Errorf("build-gateway forward logs: new request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if f.DispatchToken != "" {
-		req.Header.Set("X-Iogrid-Dispatch-Token", f.DispatchToken)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("build-gateway forward logs: post: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("build-gateway forward logs: status %d", resp.StatusCode)
-	}
-	return nil
+	return f.call(ctx, http.MethodPost, buildID, "logs", buildGatewayLogBody{Stream: stream, Lines: lines}, nil)
 }
 
 // buildIDFromWorkload returns the build-gateway build id stamped on the

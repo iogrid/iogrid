@@ -26,7 +26,6 @@ import (
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
-	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
@@ -199,15 +198,17 @@ func TestGuard_RPCsRefuseOutsiders(t *testing.T) {
 // workload: a provider's result goes to the build named in it.
 func TestGuard_BuildsOnlyFromBuildGateway(t *testing.T) {
 	g := startGuarded(t, svcToken)
-	var onTheMac []string
-	g.disp.Register(&dispatcher.Connection{
-		ProviderID: "mac",
-		Snapshot: scheduler.ProviderSnapshot{
-			ID: "mac", Status: "active", State: "SCHEDULER_STATE_ACTIVE",
-			SupportedTypes: []string{store.TypeIOSBuild}, IOSBuildEnabled: true, Platform: "macos",
-		},
-		Send: func(a *dispatcher.Assignment) error { onTheMac = append(onTheMac, a.WorkloadID); return nil },
-	})
+	onTheMac := func() (got []string) {
+		t.Helper()
+		_, builds, err := g.disp.Poll(context.Background(), store.Mac{ProviderID: "mac", Protocol: 2, MaxBuilds: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range builds {
+			got = append(got, b.Build.ID)
+		}
+		return got
+	}
 	client := workloadsv1connect.NewWorkloadSubmissionServiceClient(http.DefaultClient, g.url)
 	const (
 		ios       = commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD
@@ -238,15 +239,15 @@ func TestGuard_BuildsOnlyFromBuildGateway(t *testing.T) {
 			t.Errorf("%s: %v, want a refusal that names %s", c.what, err, c.refused)
 		}
 	}
-	if len(onTheMac) != 0 {
-		t.Errorf("the Mac got %v from somebody else than build-gateway", onTheMac)
+	if got := onTheMac(); len(got) != 0 {
+		t.Errorf("the Mac got %v from somebody else than build-gateway", got)
 	}
 	resp, err := submit(client, dspToken, &workloadsv1.Workload{Type: ios, Payload: build, Labels: map[string]string{"build_id": "build-c"}})
 	if err != nil {
 		t.Fatalf("build-gateway: %v", err)
 	}
-	if id := resp.Msg.GetWorkload().GetId().GetValue(); len(onTheMac) != 1 || onTheMac[0] != id {
-		t.Errorf("the Mac got %v, want build-gateway's %s", onTheMac, id)
+	if id, got := resp.Msg.GetWorkload().GetId().GetValue(), onTheMac(); len(got) != 1 || got[0] != id {
+		t.Errorf("the Mac got %v, want build-gateway's %s", got, id)
 	}
 	all, _, err := g.store.ListWorkloads(context.Background(), store.ListOptions{PageSize: 100})
 	if err != nil {
@@ -272,6 +273,8 @@ func TestGuard_PollRoutes(t *testing.T) {
 		listA  = "/v1/providers/" + provA + "/assigned-workloads"
 		doneA  = listA + "/" + attA + "/status"
 		logsA  = listA + "/" + attA + "/logs"
+		srcA   = listA + "/" + attA + "/source"
+		resA   = listA + "/" + attA + "/artifacts/App.ipa"
 		doneBA = "/v1/providers/" + provA + "/assigned-workloads/" + attB + "/status"
 		ok     = `{"status":"succeeded","exit_code":0}`
 		line   = `{"stream":"stdout","text":"x"}`
@@ -288,6 +291,12 @@ func TestGuard_PollRoutes(t *testing.T) {
 		{"status of another provider's build under the own id", "POST", doneBA, g.credA, ok, 403},
 		{"logs by nobody", "POST", logsA, "", line, 401},
 		{"logs by another provider", "POST", logsA, g.credB, line, 403},
+		{"source by nobody", "GET", srcA, "", "", 401},
+		{"source by another provider", "GET", srcA, g.credB, "", 403},
+		{"source of another provider's build under the own id", "GET", listA + "/" + attB + "/source", g.credA, "", 403},
+		{"result by nobody", "PUT", resA, "", "x", 401},
+		{"result by another provider", "PUT", resA, g.credB, "x", 403},
+		{"result of another provider's build under the own id", "PUT", listA + "/" + attB + "/artifacts/App.ipa", g.credA, "x", 403},
 		{"escaped slash in the path", "GET", "/v1/providers/" + provA + "%2F" + provB + "/assigned-workloads", g.credA, "", 400},
 	} {
 		if code, body := g.call(t, c.method, c.path, c.cred, c.body); code != c.want {
@@ -299,17 +308,37 @@ func TestGuard_PollRoutes(t *testing.T) {
 			n, len(g.fwd.logCalls), g.status(t, workA), g.status(t, workB))
 	}
 
-	if code, body := g.call(t, "GET", listA, g.credA, ""); code != 200 || !strings.Contains(body, attA) || strings.Contains(body, attB) {
+	if code, body := g.call(t, "GET", listA+"?protocol=2", g.credA, ""); code != 200 || !strings.Contains(body, attA) || strings.Contains(body, attB) {
 		t.Errorf("own list: %d %s", code, body)
 	}
 	if code, body := g.call(t, "POST", logsA, g.credA, line); code != 202 {
 		t.Errorf("own logs: %d %s", code, body)
 	}
+	if code, body := g.call(t, "GET", srcA, g.credA, ""); code != 200 || body != "GET build-a/source round 0: " {
+		t.Errorf("own source: %d %s", code, body)
+	}
+	if code, body := g.call(t, "PUT", resA, g.credA, "the app"); code != 200 || body != "PUT build-a/artifacts/App.ipa round 0: the app" {
+		t.Errorf("own result: %d %s", code, body)
+	}
 	if code, body := g.call(t, "POST", doneA, g.credA, ok); code != 200 {
 		t.Errorf("own status: %d %s", code, body)
 	}
+	for what, c := range map[string][3]string{"log": {"POST", logsA, line}, "source": {"GET", srcA, ""}, "result": {"PUT", resA, "x"}} {
+		if code, body := g.call(t, c[0], c[1], g.credA, c[2]); code != 409 {
+			t.Errorf("%s after the end: %d %s, want 409", what, code, body)
+		}
+	}
 	if got := g.fwd.forwarded(); len(got) != 1 || got[0].buildID != "build-a" || got[0].providerID != provA || got[0].status != "succeeded" {
 		t.Errorf("forwarded %+v", got)
+	}
+}
+
+func TestGuard_LargeMessage(t *testing.T) {
+	g := startGuarded(t, svcToken)
+	body := "{" + strings.Repeat(" ", 5<<20) + "}" // no fault but its length
+	code, got := g.call(t, "POST", workloadsv1connect.WorkloadSubmissionServiceListWorkloadsProcedure, svcToken, body)
+	if code != http.StatusTooManyRequests || !strings.Contains(got, "resource_exhausted") {
+		t.Errorf("%d %.200s", code, got)
 	}
 }
 

@@ -113,6 +113,7 @@ func TestCrossReplicaTerminalStatusForwards(t *testing.T) {
 	for _, s := range []string{
 		`DROP TABLE IF EXISTS workload_assignments CASCADE`,
 		`DROP TABLE IF EXISTS workloads CASCADE`,
+		`DROP TABLE IF EXISTS build_macs CASCADE`,
 		`DROP TABLE IF EXISTS goose_db_version CASCADE`,
 	} {
 		if _, err := poolA.Exec(wipeCtx, s); err != nil {

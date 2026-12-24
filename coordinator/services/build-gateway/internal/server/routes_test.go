@@ -27,15 +27,19 @@ func newTestServer(t *testing.T) (*httptest.Server, *testHooks) {
 	t.Helper()
 	st := store.NewInMemory(nil)
 	disp := workloadclient.NewInMemory(nil)
-	storage := s3artifact.NewInMemory(nil, "")
+	storage := s3artifact.NewInMemory()
 	rec := webhook.NewRecorder()
-	hub := builds.NewLogHub(64)
+	sealer, err := builds.NewSealer(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
 	svc := builds.NewService(builds.Options{
 		Store:      st,
 		Dispatcher: disp,
 		Storage:    storage,
 		Webhooks:   rec,
-		Logs:       hub,
+		Sealer:     sealer,
+		Limits:     builds.Limits{Source: 1 << 20, LogReaders: 2, List: 3},
 	})
 	v := auth.NewStaticValidator()
 	v.Add("api-key-free", auth.Identity{WorkspaceID: "ws-free", Plan: "free"})
@@ -51,13 +55,13 @@ func newTestServer(t *testing.T) (*httptest.Server, *testHooks) {
 	mount(r)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
-	return ts, &testHooks{svc: svc, disp: disp, hub: hub, recorder: rec}
+	return ts, &testHooks{svc: svc, disp: disp, recorder: rec, files: storage}
 }
 
 type testHooks struct {
 	svc      *builds.Service
 	disp     *workloadclient.InMemory
-	hub      *builds.LogHub
+	files    *s3artifact.InMemory
 	recorder *webhook.Recorder
 }
 
@@ -269,79 +273,6 @@ func TestCancel_HappyPath(t *testing.T) {
 	}
 }
 
-func TestArtifactUpload_RequiresDispatchToken(t *testing.T) {
-	ts, _ := newTestServer(t)
-	// Submit so we have a real build id.
-	resp := doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", validBody(), nil)
-	var sb map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&sb)
-	id, _ := sb["build_id"].(string)
-
-	// No token → 401.
-	resp2 := doReq(t, ts, http.MethodPost, "/v1/builds/"+id+"/artifacts?name=App.ipa", "", "BINARY", nil)
-	if resp2.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401, got %d", resp2.StatusCode)
-	}
-	// Bad token → 401.
-	resp3 := doReq(t, ts, http.MethodPost, "/v1/builds/"+id+"/artifacts?name=App.ipa", "", "BINARY",
-		map[string]string{"X-Iogrid-Dispatch-Token": "wrong"})
-	if resp3.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401, got %d", resp3.StatusCode)
-	}
-	// Good token → 201.
-	resp4 := doReq(t, ts, http.MethodPost, "/v1/builds/"+id+"/artifacts?name=App.ipa", "", "BINARY",
-		map[string]string{"X-Iogrid-Dispatch-Token": "secret-dispatch-token"})
-	if resp4.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(resp4.Body)
-		t.Fatalf("expected 201, got %d body=%s", resp4.StatusCode, body)
-	}
-}
-
-func TestArtifact_PresignFlow(t *testing.T) {
-	ts, _ := newTestServer(t)
-	resp := doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", validBody(), nil)
-	var sb map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&sb)
-	id, _ := sb["build_id"].(string)
-
-	upResp := doReq(t, ts, http.MethodPost, "/v1/builds/"+id+"/artifacts?name=App.ipa", "", "BINARY-PAYLOAD",
-		map[string]string{"X-Iogrid-Dispatch-Token": "secret-dispatch-token"})
-	if upResp.StatusCode != http.StatusCreated {
-		t.Fatalf("upload: %d", upResp.StatusCode)
-	}
-	pre := doReq(t, ts, http.MethodGet, "/v1/builds/"+id+"/artifacts/App.ipa", "api-key-pro", "", nil)
-	if pre.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", pre.StatusCode)
-	}
-	var pr struct {
-		URL       string    `json:"url"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
-	if err := json.NewDecoder(pre.Body).Decode(&pr); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !strings.HasPrefix(pr.URL, "https://") {
-		t.Fatalf("bad url: %s", pr.URL)
-	}
-	if pr.ExpiresAt.Before(time.Now()) {
-		t.Fatalf("expires_at in the past: %s", pr.ExpiresAt)
-	}
-}
-
-func TestArtifact_CrossTenantBlocked(t *testing.T) {
-	ts, _ := newTestServer(t)
-	resp := doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", validBody(), nil)
-	var sb map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&sb)
-	id, _ := sb["build_id"].(string)
-	_ = doReq(t, ts, http.MethodPost, "/v1/builds/"+id+"/artifacts?name=App.ipa", "", "BIN",
-		map[string]string{"X-Iogrid-Dispatch-Token": "secret-dispatch-token"})
-	pre := doReq(t, ts, http.MethodGet, "/v1/builds/"+id+"/artifacts/App.ipa", "api-key-pro-2", "", nil)
-	if pre.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected 404 cross-tenant, got %d", pre.StatusCode)
-	}
-}
-
 func TestLogs_SSEStream(t *testing.T) {
 	ts, hooks := newTestServer(t)
 	resp := doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", validBody(), nil)
@@ -351,8 +282,9 @@ func TestLogs_SSEStream(t *testing.T) {
 
 	// Push log lines BEFORE the stream connects; SSE replay should
 	// surface them.
-	hooks.svc.AppendLog(id, "stdout", "alpha")
-	hooks.svc.AppendLog(id, "stdout", "beta")
+	if _, err := hooks.svc.AppendLog(context.Background(), id, "stdout", []string{"alpha", "beta"}); err != nil {
+		t.Fatal(err)
+	}
 
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/builds/"+id+"/logs", nil)
 	req.Header.Set("Authorization", "Bearer api-key-pro")

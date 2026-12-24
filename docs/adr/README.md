@@ -15,3 +15,4 @@
 
 - [0001 — How iOS builds run on provider Macs](./0001-ios-build-isolation.md)
 - [0002 — Keep our own identity service during the first install on the platform](./0002-own-identity-service-first.md)
+- [0003 — How a build gets its source and secrets, and how its results come back](./0003-ios-build-delivery.md)

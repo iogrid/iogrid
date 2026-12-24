@@ -191,6 +191,34 @@ func TestGuard_DaemonREST(t *testing.T) {
 	if code, body := call(t, http.MethodGet, key, svcToken, ""); code != http.StatusOK || !strings.Contains(body, "public_key") {
 		t.Errorf("key lookup by a coordinator service: %d %s", code, body)
 	}
+
+	// Whether a Mac is trusted is up to an administrator, not to the Mac.
+	trust := base + "/internal/v1/providers/" + idA + "/build-trust"
+	const mark = `{"trusted":true,"by":"88888888-8888-4888-8888-888888888888","reason":"agreed"}`
+	for who, c := range map[string]string{"nobody": "", "the provider itself": credA} {
+		if code, _ := call(t, http.MethodPut, trust, c, mark); code != http.StatusUnauthorized {
+			t.Errorf("mark set by %s: %d, want 401", who, code)
+		}
+		if code, _ := call(t, http.MethodGet, trust, c, ""); code != http.StatusUnauthorized {
+			t.Errorf("mark read by %s: %d, want 401", who, code)
+		}
+	}
+	if code, body := call(t, http.MethodGet, trust, svcToken, ""); code != http.StatusOK || !strings.Contains(body, `"trusted":false`) {
+		t.Errorf("mark after pairing: %d %s", code, body)
+	}
+	for _, bad := range []string{`{}`, `{"by":"88888888-8888-4888-8888-888888888888","reason":"x"}`, `{"trusted":true,"reason":"x"}`,
+		`{"trusted":true,"by":"88888888-8888-4888-8888-888888888888","reason":" "}`} {
+		if code, _ := call(t, http.MethodPut, trust, svcToken, bad); code != http.StatusBadRequest {
+			t.Errorf("mark with %s: %d, want 400", bad, code)
+		}
+	}
+	if code, body := call(t, http.MethodPut, trust, svcToken, mark); code != http.StatusOK || !strings.Contains(body, `"trusted":true`) {
+		t.Errorf("mark set by a coordinator service: %d %s", code, body)
+	}
+	if code, _ := call(t, http.MethodGet, base+"/internal/v1/providers/x/build-trust", svcToken, ""); code != http.StatusNotFound {
+		t.Errorf("mark of an unknown provider: %d, want 404", code)
+	}
+
 	// A deactivated provider is locked out here and, through the key lookup,
 	// in every other service.
 	if err := st.DeactivateProvider(context.Background(), idA, "test"); err != nil {
@@ -201,6 +229,24 @@ func TestGuard_DaemonREST(t *testing.T) {
 	}
 	if code, _ := call(t, http.MethodGet, key, svcToken, ""); code != http.StatusNotFound {
 		t.Errorf("key lookup of a deactivated provider: %d, want 404", code)
+	}
+	if _, body := call(t, http.MethodGet, trust, svcToken, ""); !strings.Contains(body, `"trusted":false`) {
+		t.Errorf("a deactivated provider is still trusted: %s", body)
+	}
+}
+
+func TestGuard_LargeBodies(t *testing.T) {
+	url, st := startGuarded(t, svcToken)
+	id, cred := pair(t, url, st, "mac")
+	body := "{" + strings.Repeat(" ", 5<<20) + "}" // no fault but its length
+	for path, c := range map[string]struct{ token, want string }{
+		"/api/v1/providers/pair":                                           {"", "too large"},
+		"/api/v1/providers/" + id + "/capabilities":                        {cred, "too large"},
+		providersv1connect.ProviderRegistrationServiceGetProviderProcedure: {svcToken, "resource_exhausted"},
+	} {
+		if code, got := call(t, http.MethodPost, url+path, c.token, body); code < 400 || code >= 500 || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %d %.200s, want %q", path, code, got, c.want)
+		}
 	}
 }
 

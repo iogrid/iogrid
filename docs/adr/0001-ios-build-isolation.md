@@ -3,7 +3,7 @@
 Status: accepted · 2026-06-11
 
 ## Contents
-- **Decision** — Tart VM (untrusted) vs native (trusted) vs containers (impossible for macOS)
+- **Decision** — Tart VM (all builds of others) vs native (the owner's own builds) vs containers (impossible for macOS)
 - **Footprint** — what's in the ~80 GB, slimmable to ~35 GB
 - **Per-provider prerequisites** — Apple Silicon · macOS 13+ · ~35 GB free
 - **Add. 1** — customer-source confidentiality (the other threat direction) + the truth about stranger Macs
@@ -13,6 +13,7 @@ Status: accepted · 2026-06-11
 - **Add. 5** — **max-security stack** (no Apple-Silicon TEE → defense-in-depth)
 - **Add. 6** — **security-measure applicability scorecard** (native vs Tart, per measure)
 - **Add. 7** — sealed/encrypted VM: HW memory isolation correction (strong, not attestable)
+- **Add. 12** — the VM reaches the internet, but neither the Mac nor the home network
 - Plus the **native-vs-Tart runner scorecard** + **confidentiality scorecard** in the body.
 
 Scripts: `daemon/scripts/provision-mac-provider.sh` (#722) · `bake-slim-ios-image.sh` (#724, unvalidated).
@@ -41,8 +42,9 @@ footprint so onboarding a Mac is easy.
 - **Untrusted, multi-tenant builds → Tart VM** (option 2). Isolation is
   mandatory; the host's Xcode version becomes irrelevant because the image
   carries a pinned one — so the version mismatch can never surface again.
-- **First-party/trusted builds → native** is acceptable as a lighter fast path
-  (only when the owner says so: `ios_runner = "native"`, Addendum 11).
+- **The owner's own builds → native** is acceptable as a lighter fast path
+  (only when the owner says so: `ios_runner = "native"`, Addendum 11). Trust in the
+  Mac is no reason for it: see the correction in Addendum 8.
 - **Apple Silicon required.** Intel Macs can't virtualize macOS → not supported
   as iOS-build providers.
 
@@ -289,6 +291,13 @@ has a real one. You cannot harden native into having a boundary.
 - A provider's own native Xcode is for HIS work; to host CUSTOMERS' builds he runs
   Tart (sealed). The two coexist with no conflict.
 
+**Correction (2026-12-24, #861).** "Trusted tier" above mixed two things. That the owner
+of a Mac is trusted protects a customer from the owner. It does not protect one customer
+from another: a native build runs in the owner's account and can leave something behind
+that reads the next build, its secrets and its signing key. So the mark never allows a
+native build. Without a VM a Mac builds only what its own owner has submitted, also in the
+trusted tier, and everybody else's builds go to Macs with Tart.
+
 Consequence: `auto_runner()`'s native fallback (#727 warns on it) should be
 gated to trusted providers only; the open pool requires a provisioned Tart
 toolchain (provision-mac-provider.sh / provision::ensure_provisioned). Done for
@@ -315,8 +324,9 @@ One table answering the operator's actual question per approach (max-hardened).
 **The one-line answer:** on native the owner can read **everything** (source,
 artifacts, memory) trivially; a sealed VM blocks casual access and forces active
 introspection (strong, not provable); only the trusted tier (host you control)
-is safe for crown-jewel source. → **Tart-only for the untrusted pool; native
-gated to trusted; trusted tier for secret source** (Addendum 8).
+is safe for crown-jewel source. → **Tart for everybody's builds; native only for the
+owner's own; trusted tier, with Tart, for secret source** (Addendum 8 with its
+correction).
 
 ## Addendum 10 — the host-macOS-version constraint (a third provider-eligibility axis)
 
@@ -367,7 +377,64 @@ had decided that. Addendum 8 is now in the program: `ios_runner` in `config.toml
 - `auto` (default): Tart if it is installed, otherwise no iOS builds;
 - `tart`: only Tart;
 - `native`: straight on the Mac, without isolation. Only an explicit choice of the
-  owner, for a Mac of the trusted tier.
+  owner, and only for the owner's own builds.
 
 What this does not solve: the coordinator does not know which runner a Mac has, so
-it cannot keep the builds of strangers away from a native one.
+it cannot keep the builds of strangers away from a native one. (Since #861 the Mac
+tells it with every poll: [ADR 0003](./0003-ios-build-delivery.md), section 3.)
+
+## Addendum 12 — the VM reaches the internet, but not the owner's home (#861)
+
+A VM protects the Mac's files. It did not protect the network: by default Tart
+connects a VM through Apple's shared network, and from there it reaches every
+device in the owner's home and every service of the Mac itself. The build command
+is the customer's, so a stranger could look around in somebody's home.
+
+**Decision.** Every VM starts with
+
+    tart run --net-softnet-block=@host[,<networks>] ...
+
+[Softnet](https://github.com/openai/softnet) is a filter between the VM and the
+network, from the makers of Tart. It lets a VM reach only public addresses and
+drops IPv6. What we add:
+
+| Rule | Why |
+|---|---|
+| `@host` | Softnet alone lets the VM reach the Mac, through the address of its gateway. That is the Mac's file sharing, remote login and every program that listens on all addresses |
+| `<networks>` | a Mac with a public address: the other machines in its network have public addresses too, and Softnet alone would allow them |
+| the VM asks `1.1.1.1` and `9.9.9.9` for names | the name server that a VM gets is the Mac, and `@host` blocks it. An exception for its port would open the Mac's name service and with it the names in the home network |
+
+Read in the sources of Softnet 0.19 to 0.26 and Tart 2.30 and 2.43. That it works
+like this on a Mac has to be shown on one: `daemon/README.md` has the commands.
+
+**What it needs.** Tart 2.30, Softnet 0.19, and administrator rights for Softnet
+(the owner of its file is root and the set-user-ID bit is set, the way Tart itself
+does it). `installer/install.sh` sets this up with the one password it asks for. An
+update by Homebrew replaces the file and takes the rights away; the install command
+gives them back.
+
+**No protection, no builds.** The program looks at start, each minute and before
+each build. If something is missing, it takes no build in a VM, tells the service
+and shows the reason in `iogridd status`. If Softnet ends during a build, the VM
+stops.
+
+**macOS 15.** Softnet from 0.24 on needs macOS 26, and Homebrew has only the newest
+one. A Mac with macOS 15 can build only if it has a Softnet from 0.19 to 0.23
+already.
+
+**Other ways.** A packet filter of macOS (`pf`) would be a second place for the same
+rules, and an update of macOS may change them. A bridged network puts the VM into
+the home network. No network at all stops nearly every build: packages come from the
+internet.
+
+**What stays.** The VM uses the internet with the owner's address, like every
+program at home. A build can use that for the time of its limit.
+
+**Native** builds have no such protection, and no other: the build command can read
+what the owner's account can read and reach what the Mac can reach. Therefore the
+service says in each assignment whether it may run without a VM (`native_allowed`):
+only the owner's own build may, whatever trust the Mac has. Otherwise the program
+refuses it. A coordinator from before protocol 2 does not say it, so a native Mac takes
+no build from one.
+The folder of a native build is removed in every case, but Xcode and the package
+managers keep caches elsewhere in the home folder.

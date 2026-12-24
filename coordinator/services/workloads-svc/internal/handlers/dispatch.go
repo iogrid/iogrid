@@ -190,6 +190,13 @@ func (h *DispatchHandler) Dispatch(
 		},
 	}
 	h.Dispatcher.Register(conn)
+	if v := conn.Snapshot.HostMacosVersion; v > 0 {
+		// For the poll, which may reach another replica and does not tell it.
+		if err := h.Store.SetMacOS(ctx, providerID, v); err != nil {
+			h.Log.Warn("macOS version not recorded",
+				slog.String("provider_id", providerID), slog.String("error", err.Error()))
+		}
+	}
 	// Identity-safe teardown: when this provider holds two concurrent
 	// dispatch streams (e.g. a Mac advertising bandwidth on one and
 	// bandwidth+IOS_BUILD on another, #806), this stream's deferred

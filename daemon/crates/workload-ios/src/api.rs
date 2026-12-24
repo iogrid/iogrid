@@ -1,0 +1,305 @@
+//! What the program on the Mac says to the service about one build
+//! (`docs/adr/0003-ios-build-delivery.md`).
+
+use std::collections::{BTreeMap, HashSet};
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use bytes::Bytes;
+use reqwest::header::{CONTENT_LENGTH, RANGE, RETRY_AFTER};
+use reqwest::{RequestBuilder, Response, StatusCode};
+use serde::{Deserialize, Deserializer};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use crate::Secrets;
+
+/// What this program understands. Without it in the poll the service gives only
+/// builds that need nothing new.
+pub(crate) const PROTOCOL: u32 = 2;
+/// Limit for a request that carries no file.
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Pause before the next try when the service names none.
+const PAUSE: Duration = Duration::from_secs(15);
+const LONGEST_PAUSE: Duration = Duration::from_secs(120);
+const CHECKSUM: &str = "X-Iogrid-Sha256";
+
+/// A build as the poll gives it. A coordinator from before protocol 2 sends only
+/// the first five fields and `cpu`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Assignment {
+    pub(crate) attempt_id: Uuid,
+    pub(crate) repo_url: String,
+    pub(crate) git_ref: String,
+    pub(crate) build_command: String,
+    pub(crate) tart_image: String,
+    pub(crate) cpu: u32,
+    pub(crate) source: Source,
+    pub(crate) source_sha256: String,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) env: BTreeMap<String, String>,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) secrets: Secrets,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) artifact_paths: Vec<String>,
+    pub(crate) timeout_secs: u64,
+    pub(crate) xcode_version: String,
+    /// The service has checked that the owner of this Mac submitted this build, so it
+    /// may run here without a VM. An older coordinator does not say it.
+    pub(crate) native_allowed: bool,
+}
+
+/// How the code comes to the Mac.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Source {
+    #[default]
+    Git,
+    Upload,
+}
+
+/// Go writes an empty map or list as `null`.
+fn or_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::deserialize(d)?.unwrap_or_default())
+}
+
+/// The answer to the poll.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Assignments {
+    /// Each one is read by itself: one that this program does not understand
+    /// must not hold up the others.
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) assignments: Vec<serde_json::Value>,
+    /// All attempts this Mac still has. Missing from an older coordinator.
+    pub(crate) active: Option<HashSet<Uuid>>,
+}
+
+/// What the service said, and so what the Mac does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// It has it.
+    Taken,
+    /// The attempt is over, nobody wants the build any more.
+    Over,
+    /// No, and asking again changes nothing.
+    Refused(u16),
+    /// Try again after this time.
+    Later(Duration),
+}
+
+impl Answer {
+    fn of(response: &Response) -> Self {
+        let status = response.status();
+        if status.is_success() {
+            return Self::Taken;
+        }
+        match status {
+            StatusCode::CONFLICT => Self::Over,
+            // The first two also come while the service or the edge in front of it is
+            // being updated.
+            StatusCode::UNAUTHORIZED
+            | StatusCode::NOT_FOUND
+            | StatusCode::REQUEST_TIMEOUT
+            | StatusCode::TOO_MANY_REQUESTS => Self::Later(retry_after(response)),
+            s if s.is_client_error() => Self::Refused(s.as_u16()),
+            _ => Self::Later(retry_after(response)),
+        }
+    }
+
+    /// The pause before the same status is reported again, `None` when it is done. Only
+    /// this program knows how a build goes, so no refusal but "over" is final.
+    pub(crate) fn pause(self, tries: u32) -> Option<Duration> {
+        match self {
+            Self::Taken | Self::Over => None,
+            Self::Later(pause) => Some(pause),
+            Self::Refused(_) => Some(Duration::from_secs(1 << tries.min(7)).min(LONGEST_PAUSE)),
+        }
+    }
+}
+
+fn retry_after(response: &Response) -> Duration {
+    let value = response.headers().get(RETRY_AFTER);
+    let seconds = value.and_then(|v| v.to_str().ok()?.trim().parse().ok());
+    seconds.map_or(PAUSE, |s| Duration::from_secs(s).min(LONGEST_PAUSE))
+}
+
+/// The calls for one attempt.
+#[derive(Debug, Clone)]
+pub(crate) struct Attempt {
+    http: reqwest::Client,
+    url: String,
+}
+
+impl Attempt {
+    /// `assignments` is the address of the poll.
+    pub(crate) fn new(http: reqwest::Client, assignments: &str, id: Uuid) -> Self {
+        Self {
+            http,
+            url: format!("{assignments}/{id}"),
+        }
+    }
+
+    /// Report a status; the note is shown to the customer.
+    pub(crate) async fn status(&self, body: &serde_json::Value) -> Answer {
+        let url = format!("{}/status", self.url);
+        short(self.http.post(url).json(body)).await
+    }
+
+    pub(crate) async fn logs(&self, stream: &str, lines: &[&str]) -> Answer {
+        let url = format!("{}/logs", self.url);
+        let body = serde_json::json!({ "stream": stream, "lines": lines });
+        short(self.http.post(url).json(&body)).await
+    }
+
+    /// The customer's archive from byte `from` on. The service may ignore the
+    /// range: then the status is 200 and not 206.
+    pub(crate) async fn source(&self, from: u64) -> Result<Response, Answer> {
+        let mut request = self.http.get(format!("{}/source", self.url));
+        if from > 0 {
+            request = request.header(RANGE, format!("bytes={from}-"));
+        }
+        match tokio::time::timeout(REQUEST_TIMEOUT, request.send()).await {
+            Ok(Ok(response)) => match Answer::of(&response) {
+                Answer::Taken => Ok(response),
+                other => Err(other),
+            },
+            _ => Err(Answer::Later(PAUSE)),
+        }
+    }
+
+    /// Send one result as a stream. `Err` is an archive that the service does not take,
+    /// with its reason.
+    pub(crate) async fn result(
+        &self,
+        name: &str,
+        size: u64,
+        sha256: &str,
+        content: mpsc::Receiver<io::Result<Bytes>>,
+    ) -> Result<Answer, String> {
+        let request = self
+            .http
+            .put(format!("{}/artifacts/{name}", self.url))
+            .header(CONTENT_LENGTH, size)
+            .header(CHECKSUM, sha256)
+            .body(reqwest::Body::wrap(Content(content)));
+        let (answer, response) = answered(request).await;
+        match response {
+            Some(r) if r.status() == StatusCode::UNPROCESSABLE_ENTITY => Err(reason(r).await),
+            _ => Ok(answer),
+        }
+    }
+}
+
+/// The words of the service in `{"error": "<code>", "message": "..."}`.
+async fn reason(mut response: Response) -> String {
+    let mut body = Vec::new();
+    let read = async {
+        while let Ok(Some(part)) = response.chunk().await {
+            body.extend_from_slice(&part);
+            if body.len() > 4096 {
+                break;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(REQUEST_TIMEOUT, read).await;
+    let said: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    match (said["message"].as_str(), said["error"].as_str()) {
+        (Some(message), Some(code)) => format!("{message} ({code})"),
+        _ => "the service does not take it".into(),
+    }
+}
+
+/// The checksum the service sends with the source.
+pub(crate) fn checksum(response: &Response) -> Option<String> {
+    let value = response.headers().get(CHECKSUM)?;
+    value.to_str().ok().map(String::from)
+}
+
+async fn short(request: RequestBuilder) -> Answer {
+    send(request.timeout(REQUEST_TIMEOUT)).await
+}
+
+async fn send(request: RequestBuilder) -> Answer {
+    answered(request).await.0
+}
+
+async fn answered(request: RequestBuilder) -> (Answer, Option<Response>) {
+    match request.send().await {
+        Ok(response) => {
+            let answer = Answer::of(&response);
+            if answer != Answer::Taken {
+                let (url, status) = (response.url(), response.status());
+                tracing::warn!(%url, %status, "the service did not take it");
+            }
+            (answer, Some(response))
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "the service does not answer");
+            (Answer::Later(PAUSE), None)
+        }
+    }
+}
+
+/// A file on its way out of the build's place. Nothing of it is kept.
+pub(crate) struct Content(pub(crate) mpsc::Receiver<io::Result<Bytes>>);
+
+impl http_body::Body for Content {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, io::Error>>> {
+        let chunk = self.0.poll_recv(cx);
+        chunk.map(|c| c.map(|c| c.map(http_body::Frame::data)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_assignment_from_an_older_coordinator_is_read() {
+        let old = serde_json::json!({
+            "attempt_id": "eebdb9de-044d-483a-af85-a09e09ae8467",
+            "workload_id": "wl-1",
+            "repo_url": "https://github.com/iogrid/iogrid.git",
+            "git_ref": "main",
+            "build_command": "xcodebuild build",
+            "upload_url": "",
+            "cpu": 4
+        });
+        let a: Assignment = serde_json::from_value(old).unwrap();
+        assert_eq!((a.source, a.cpu), (Source::Git, 4));
+        assert!(a.secrets.is_empty() && a.artifact_paths.is_empty() && !a.native_allowed);
+        let r: Assignments = serde_json::from_str(r#"{"count":0,"assignments":null}"#).unwrap();
+        assert!(r.assignments.is_empty() && r.active.is_none());
+    }
+
+    #[test]
+    fn a_secret_does_not_show_in_a_debug_line() {
+        let new = serde_json::json!({
+            "attempt_id": "eebdb9de-044d-483a-af85-a09e09ae8467",
+            "protocol": 2,
+            "source": "upload",
+            "env": null,
+            "secrets": {"API_TOKEN": "s3cret-value"},
+            "artifact_paths": null,
+        });
+        let a: Assignment = serde_json::from_value(new).unwrap();
+        assert_eq!(a.source, Source::Upload);
+        assert_eq!(a.secrets["API_TOKEN"], "s3cret-value");
+        let shown = format!("{a:?}");
+        assert!(shown.contains("API_TOKEN") && !shown.contains("s3cret-value"));
+    }
+}

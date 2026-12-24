@@ -68,12 +68,13 @@ Same as Docker plus:
 
 ## iOS-build workload — pre-flight filters
 
-1. Source code must come from a Git URL the customer authenticates with their
-   own token (we don't store the repo).
+1. Source code comes from a public Git address without a login, or the customer sends it.
+   What was sent goes to trusted Macs only and is deleted when the build ends.
 2. Tart VMs are ephemeral — destroyed after build, no state carries across
    customers.
-3. Build output uploaded to coordinator's S3 with per-customer encryption keys.
-4. Build time-boxed (default 30 min, max 4 h, hard kill).
+3. Build output goes through the coordinator to its own object store, is given out only with
+   an API key of that customer, and is deleted after 3 days.
+4. Build time-boxed (default 1 h, max 2 h, hard kill).
 
 ## Customer KYC thresholds
 

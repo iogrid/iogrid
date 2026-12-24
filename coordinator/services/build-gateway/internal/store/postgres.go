@@ -2,18 +2,13 @@
 //
 // Builds MUST survive a pod restart in production: a customer who submits an
 // iOS build and then polls GET /v1/builds/{id} must not get a 404 because the
-// gateway pod rolled. The InMemory store (store.go) loses everything on
-// restart, so production wires this Postgres-backed store via DATABASE_URL
-// (see cmd/build-gateway/main.go).
+// gateway pod rolled.
 //
-// Schema is created idempotently on construction (EnsureSchema) — a single
-// `builds` table whose JSONB column carries the full build record. We do NOT
-// shard the build's sub-objects (artifacts, webhook, env) into separate
-// columns/tables: the gateway only ever reads/writes whole-build records, and
-// JSONB keeps the schema in lockstep with the Go struct without a migration
-// per field. The few columns we DO project (workspace_id, status,
-// submitted_at) exist purely so the tenancy-scoped List query can filter and
-// order in the database.
+// EnsureSchema creates the tables on every start. A build is one row: `record`
+// holds what every release knows, `job` (builds.Job) what ADR 0003 added. They are
+// two columns because a pod of the release before writes `record` back without the
+// keys it does not know, and never touches `job`. workspace_id, status and
+// submitted_at are columns so that the database can filter by them.
 package store
 
 import (
@@ -39,47 +34,92 @@ type Postgres struct {
 
 // persistedBuild is the on-disk JSONB shape. It mirrors builds.Build but
 // serialises EVERY field — including the ones builds.Build hides from the
-// customer-facing HTTP JSON via `json:"-"` (ArtifactBucket/ArtifactPrefix/
-// ProviderAttemptID, Artifact.S3Key, Webhook.Secret). Persisting via the
-// public json tags would silently drop those, breaking artifact uploads,
-// pre-signed downloads, and webhook HMAC signing after a pod restart. We keep
-// this DTO private to the store so the redaction guarantees on the public
-// model stay intact.
+// customer-facing HTTP JSON via `json:"-"` (ProviderAttemptID, Webhook.Secret).
+// Persisting via the public json tags would silently drop those. We keep this DTO
+// private to the store so the redaction guarantees on the public model stay intact.
+// builds.Job has its own, persistedJob.
 type persistedBuild struct {
-	ID                string              `json:"id"`
-	WorkspaceID       string              `json:"workspace_id"`
-	SubmittedByUserID string              `json:"submitted_by_user_id"`
-	CustomerWallet    string              `json:"customer_wallet,omitempty"`
-	GitURL            string              `json:"git_url"`
-	GitRef            string              `json:"git_ref"`
-	XcodeVersion      string              `json:"xcode_version"`
-	BuildCommand      string              `json:"build_command"`
-	SigningTeamID     string              `json:"signing_team_id"`
-	EnvVars           map[string]string   `json:"env_vars"`
-	Status            builds.Status       `json:"status"`
-	StatusNote        string              `json:"status_note"`
-	ExitCode          int32               `json:"exit_code"`
-	ArtifactBucket    string              `json:"artifact_bucket"`
-	ArtifactPrefix    string              `json:"artifact_prefix"`
-	Artifacts         []persistedArtifact `json:"artifacts"`
-	Webhook           *persistedWebhook   `json:"webhook"`
-	SubmittedAt       time.Time           `json:"submitted_at"`
-	StartedAt         *time.Time          `json:"started_at"`
-	FinishedAt        *time.Time          `json:"finished_at"`
-	ProviderAttemptID string              `json:"provider_attempt_id"`
-	ProviderID        string              `json:"provider_id,omitempty"`
-	SettleDue         *time.Time          `json:"settle_due,omitempty"`
-	SettledAt         *time.Time          `json:"settled_at,omitempty"`
-	WithdrawDue       bool                `json:"withdraw_due,omitempty"`
+	ID                string            `json:"id"`
+	WorkspaceID       string            `json:"workspace_id"`
+	SubmittedByUserID string            `json:"submitted_by_user_id"`
+	CustomerWallet    string            `json:"customer_wallet,omitempty"`
+	GitURL            string            `json:"git_url"`
+	GitRef            string            `json:"git_ref"`
+	XcodeVersion      string            `json:"xcode_version"`
+	BuildCommand      string            `json:"build_command"`
+	SigningTeamID     string            `json:"signing_team_id"`
+	EnvVars           map[string]string `json:"env_vars"`
+	Status            builds.Status     `json:"status"`
+	StatusNote        string            `json:"status_note"`
+	ExitCode          int32             `json:"exit_code"`
+	Webhook           *persistedWebhook `json:"webhook"`
+	SubmittedAt       time.Time         `json:"submitted_at"`
+	StartedAt         *time.Time        `json:"started_at"`
+	FinishedAt        *time.Time        `json:"finished_at"`
+	ProviderAttemptID string            `json:"provider_attempt_id"`
+	ProviderID        string            `json:"provider_id,omitempty"`
+	SettleDue         *time.Time        `json:"settle_due,omitempty"`
+	SettledAt         *time.Time        `json:"settled_at,omitempty"`
+	WithdrawDue       bool              `json:"withdraw_due,omitempty"`
+}
+
+// persistedJob is the shape of the column `job`. Keys that ListOpen and
+// ListExpired ask for are left out when not set.
+type persistedJob struct {
+	Source        string              `json:"source"`
+	SourceKey     string              `json:"source_key,omitempty"`
+	SourceSHA256  string              `json:"source_sha256,omitempty"`
+	SourceSize    int64               `json:"source_size,omitempty"`
+	SourceSeenAt  *time.Time          `json:"source_seen_at,omitempty"`
+	QueuedAt      *time.Time          `json:"queued_at,omitempty"`
+	TimeoutSecs   int                 `json:"timeout_secs"`
+	ArtifactPaths []string            `json:"artifact_paths"`
+	ResultsNote   string              `json:"results_note,omitempty"`
+	Artifacts     []persistedArtifact `json:"artifacts,omitempty"`
+	HasSecrets    bool                `json:"has_secrets,omitempty"`
+	NeedsVM       bool                `json:"needs_vm,omitempty"`
+	StoreFailed   map[string]string   `json:"store_failed,omitempty"`
+	GivenBack     int                 `json:"given_back,omitempty"`
+	PurgedAt      *time.Time          `json:"purged_at,omitempty"`
 }
 
 type persistedArtifact struct {
 	Name        string    `json:"name"`
 	SizeBytes   int64     `json:"size_bytes"`
-	S3Key       string    `json:"s3_key"`
+	Key         string    `json:"key"`
 	ContentType string    `json:"content_type"`
 	SHA256      string    `json:"sha256"`
 	UploadedAt  time.Time `json:"uploaded_at"`
+	BuildID     string    `json:"build_id,omitempty"`
+	ProviderID  string    `json:"provider_id,omitempty"`
+	AttemptID   string    `json:"attempt_id,omitempty"`
+	Round       int       `json:"round"`
+}
+
+func toPersistedJob(j *builds.Job) *persistedJob {
+	p := &persistedJob{
+		Source: j.Source, SourceKey: j.SourceKey, SourceSHA256: j.SourceSHA256, SourceSize: j.SourceSize,
+		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
+		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote,
+		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
+	}
+	for _, a := range j.Artifacts {
+		p.Artifacts = append(p.Artifacts, persistedArtifact(a))
+	}
+	return p
+}
+
+func (p *persistedJob) toJob() builds.Job {
+	j := builds.Job{
+		Source: p.Source, SourceKey: p.SourceKey, SourceSHA256: p.SourceSHA256, SourceSize: p.SourceSize,
+		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
+		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote,
+		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
+	}
+	for _, a := range p.Artifacts {
+		j.Artifacts = append(j.Artifacts, builds.Artifact(a))
+	}
+	return j
 }
 
 type persistedWebhook struct {
@@ -102,8 +142,6 @@ func toPersisted(b *builds.Build) *persistedBuild {
 		Status:            b.Status,
 		StatusNote:        b.StatusNote,
 		ExitCode:          b.ExitCode,
-		ArtifactBucket:    b.ArtifactBucket,
-		ArtifactPrefix:    b.ArtifactPrefix,
 		SubmittedAt:       b.SubmittedAt,
 		StartedAt:         b.StartedAt,
 		FinishedAt:        b.FinishedAt,
@@ -112,16 +150,6 @@ func toPersisted(b *builds.Build) *persistedBuild {
 		SettleDue:         b.SettleDue,
 		SettledAt:         b.SettledAt,
 		WithdrawDue:       b.WithdrawDue,
-	}
-	for _, a := range b.Artifacts {
-		p.Artifacts = append(p.Artifacts, persistedArtifact{
-			Name:        a.Name,
-			SizeBytes:   a.SizeBytes,
-			S3Key:       a.S3Key,
-			ContentType: a.ContentType,
-			SHA256:      a.SHA256,
-			UploadedAt:  a.UploadedAt,
-		})
 	}
 	if b.Webhook != nil {
 		p.Webhook = &persistedWebhook{URL: b.Webhook.URL, Secret: b.Webhook.Secret}
@@ -144,8 +172,6 @@ func (p *persistedBuild) toBuild() *builds.Build {
 		Status:            p.Status,
 		StatusNote:        p.StatusNote,
 		ExitCode:          p.ExitCode,
-		ArtifactBucket:    p.ArtifactBucket,
-		ArtifactPrefix:    p.ArtifactPrefix,
 		SubmittedAt:       p.SubmittedAt,
 		StartedAt:         p.StartedAt,
 		FinishedAt:        p.FinishedAt,
@@ -154,16 +180,6 @@ func (p *persistedBuild) toBuild() *builds.Build {
 		SettleDue:         p.SettleDue,
 		SettledAt:         p.SettledAt,
 		WithdrawDue:       p.WithdrawDue,
-	}
-	for _, a := range p.Artifacts {
-		b.Artifacts = append(b.Artifacts, builds.Artifact{
-			Name:        a.Name,
-			SizeBytes:   a.SizeBytes,
-			S3Key:       a.S3Key,
-			ContentType: a.ContentType,
-			SHA256:      a.SHA256,
-			UploadedAt:  a.UploadedAt,
-		})
 	}
 	if p.Webhook != nil {
 		b.Webhook = &builds.Webhook{URL: p.Webhook.URL, Secret: p.Webhook.Secret}
@@ -181,10 +197,15 @@ func NewPostgres(pool *pgxpool.Pool, now func() time.Time) *Postgres {
 	return &Postgres{pool: pool, now: now}
 }
 
-// EnsureSchema creates the `builds` table if it does not already exist. It is
-// idempotent and safe to call on every boot.
+var _ builds.Store = (*Postgres)(nil)
+
+// EnsureSchema creates what is missing. It is idempotent and safe to call on every
+// boot, also while pods of the release before are still running.
 func (s *Postgres) EnsureSchema(ctx context.Context) error {
+	// One pod after the other: IF NOT EXISTS does not help two that create the same table
+	// at the same moment. One text is one transaction, and the lock ends with it.
 	const ddl = `
+SELECT pg_advisory_xact_lock(hashtextextended('build-schema', 0));
 CREATE TABLE IF NOT EXISTS build_gateway_builds (
     id            TEXT PRIMARY KEY,
     workspace_id  TEXT NOT NULL,
@@ -192,8 +213,40 @@ CREATE TABLE IF NOT EXISTS build_gateway_builds (
     submitted_at  TIMESTAMPTZ NOT NULL,
     record        JSONB NOT NULL
 );
+-- This takes the strongest lock on the table, so it comes first: after the index, which
+-- takes a weaker one, two pods that start together, or one of them and a request, would
+-- wait for each other.
+ALTER TABLE build_gateway_builds ADD COLUMN IF NOT EXISTS job JSONB;
 CREATE INDEX IF NOT EXISTS idx_build_gateway_builds_ws_submitted
     ON build_gateway_builds (workspace_id, submitted_at DESC);
+
+-- Customers' secrets, encrypted (builds.Sealer). A row goes when its build ends.
+CREATE TABLE IF NOT EXISTS build_gateway_secrets (
+    build_id  TEXT PRIMARY KEY REFERENCES build_gateway_builds (id) ON DELETE CASCADE,
+    sealed    BYTEA NOT NULL
+);
+
+-- total_bytes is what the log takes up to and including the line, see LogLine.Fit.
+CREATE TABLE IF NOT EXISTS build_gateway_logs (
+    build_id     TEXT NOT NULL REFERENCES build_gateway_builds (id) ON DELETE CASCADE,
+    seq          BIGINT NOT NULL,
+    stream       TEXT NOT NULL,
+    text         TEXT NOT NULL,
+    at           TIMESTAMPTZ NOT NULL,
+    total_bytes  BIGINT NOT NULL,
+    PRIMARY KEY (build_id, seq)
+);
+
+-- What the object store holds and what is on its way there. Its sums decide whether a file
+-- is taken. A row goes when the object is deleted.
+CREATE TABLE IF NOT EXISTS build_gateway_files (
+    key           TEXT PRIMARY KEY,
+    build_id      TEXT NOT NULL,
+    place         TEXT NOT NULL,
+    workspace_id  TEXT NOT NULL,
+    bytes         BIGINT NOT NULL,
+    touched_at    TIMESTAMPTZ NOT NULL
+);
 `
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
 		return fmt.Errorf("build-gateway: ensure schema: %w", err)
@@ -202,7 +255,7 @@ CREATE INDEX IF NOT EXISTS idx_build_gateway_builds_ws_submitted
 }
 
 // Create implements Store.
-func (s *Postgres) Create(ctx context.Context, b *builds.Build) error {
+func (s *Postgres) Create(ctx context.Context, b *builds.Build, maxOpen int) error {
 	if b == nil || b.ID == "" {
 		return errors.New("build: id required")
 	}
@@ -215,14 +268,35 @@ func (s *Postgres) Create(ctx context.Context, b *builds.Build) error {
 	if b.Status == "" {
 		b.Status = builds.StatusQueued
 	}
-	raw, err := json.Marshal(toPersisted(b))
+	record, job, err := encode(b)
 	if err != nil {
-		return fmt.Errorf("build: marshal: %w", err)
+		return err
 	}
-	_, err = s.pool.Exec(ctx, `
-INSERT INTO build_gateway_builds (id, workspace_id, status, submitted_at, record)
-VALUES ($1, $2, $3, $4, $5)
-`, b.ID, b.WorkspaceID, string(b.Status), b.SubmittedAt, raw)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// One new build of a customer at a time, or two of them would both be the last.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-open:' || $1::text, 0))`, b.WorkspaceID); err != nil {
+			return err
+		}
+		var open int
+		if err := tx.QueryRow(ctx, `
+SELECT count(*) FROM build_gateway_builds WHERE workspace_id = $1 AND status NOT IN `+terminalStatuses, b.WorkspaceID).Scan(&open); err != nil {
+			return err
+		}
+		if open >= maxOpen {
+			return builds.ErrTooManyBuilds
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO build_gateway_builds (id, workspace_id, status, submitted_at, record, job)
+VALUES ($1, $2, $3, $4, $5, $6)
+`, b.ID, b.WorkspaceID, string(b.Status), b.SubmittedAt, record, job); err != nil {
+			return err
+		}
+		if !b.HasSecrets {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO build_gateway_secrets (build_id, sealed) VALUES ($1, $2)`, b.ID, b.SealedSecrets)
+		return err
+	})
 	if err != nil {
 		// pgx surfaces a unique_violation as a *pgconn.PgError; we keep the
 		// error message stable with the InMemory store ("id collision") so
@@ -232,10 +306,31 @@ VALUES ($1, $2, $3, $4, $5)
 	return nil
 }
 
+// CountOpen implements Store.
+func (s *Postgres) CountOpen(ctx context.Context, workspaceID string) (n int, err error) {
+	err = s.pool.QueryRow(ctx, `
+SELECT count(*) FROM build_gateway_builds
+ WHERE workspace_id = $1 AND status NOT IN `+terminalStatuses+` AND job->>'artifact_paths' <> '[]'`, workspaceID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("build: count open: %w", err)
+	}
+	return n, nil
+}
+
+func encode(b *builds.Build) (record, job []byte, err error) {
+	if record, err = json.Marshal(toPersisted(b)); err == nil {
+		job, err = json.Marshal(toPersistedJob(&b.Job))
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("build: marshal: %w", err)
+	}
+	return record, job, nil
+}
+
 // Get implements Store — workspace-scoped for tenancy.
 func (s *Postgres) Get(ctx context.Context, workspaceID, id string) (*builds.Build, error) {
 	row := s.pool.QueryRow(ctx, `
-SELECT record FROM build_gateway_builds WHERE id = $1 AND workspace_id = $2
+SELECT record, job FROM build_gateway_builds WHERE id = $1 AND workspace_id = $2
 `, id, workspaceID)
 	return scanBuild(row)
 }
@@ -244,7 +339,7 @@ SELECT record FROM build_gateway_builds WHERE id = $1 AND workspace_id = $2
 // mTLS callers only).
 func (s *Postgres) GetByIDInternal(ctx context.Context, id string) (*builds.Build, error) {
 	row := s.pool.QueryRow(ctx, `
-SELECT record FROM build_gateway_builds WHERE id = $1
+SELECT record, job FROM build_gateway_builds WHERE id = $1
 `, id)
 	return scanBuild(row)
 }
@@ -261,7 +356,7 @@ func (s *Postgres) Update(ctx context.Context, id string, mutator func(*builds.B
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	row := tx.QueryRow(ctx, `
-SELECT record FROM build_gateway_builds WHERE id = $1 FOR UPDATE
+SELECT record, job FROM build_gateway_builds WHERE id = $1 FOR UPDATE
 `, id)
 	b, err := scanBuild(row)
 	if err != nil {
@@ -270,30 +365,31 @@ SELECT record FROM build_gateway_builds WHERE id = $1 FOR UPDATE
 	if err := mutator(b); err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(toPersisted(b))
+	record, job, err := encode(b)
 	if err != nil {
-		return nil, fmt.Errorf("build: marshal: %w", err)
+		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `
 UPDATE build_gateway_builds
-   SET workspace_id = $2, status = $3, record = $4
+   SET workspace_id = $2, status = $3, record = $4, job = $5
  WHERE id = $1
-`, b.ID, b.WorkspaceID, string(b.Status), raw); err != nil {
+`, b.ID, b.WorkspaceID, string(b.Status), record, job); err != nil {
 		return nil, fmt.Errorf("build: update: %w", err)
+	}
+	if b.HasSecrets && b.Status.Terminal() {
+		if _, err := tx.Exec(ctx, `DELETE FROM build_gateway_secrets WHERE build_id = $1`, b.ID); err != nil {
+			return nil, fmt.Errorf("build: delete secrets: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("build: commit: %w", err)
 	}
-	clone := *b
-	if b.Artifacts != nil {
-		clone.Artifacts = append([]builds.Artifact(nil), b.Artifacts...)
-	}
-	return &clone, nil
+	return clone(b), nil
 }
 
 // List implements Store — newest-first, optionally filtered by status.
 func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
-	q := `SELECT record FROM build_gateway_builds WHERE ($1 = '' OR workspace_id = $1)`
+	q := `SELECT record - 'env_vars', job FROM build_gateway_builds WHERE ($1 = '' OR workspace_id = $1)`
 	args := []any{workspaceID}
 	if status != "" {
 		q += ` AND status = $2`
@@ -303,6 +399,10 @@ func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.S
 	if limit > 0 {
 		q += fmt.Sprintf(` LIMIT %d`, limit)
 	}
+	return s.query(ctx, q, args...)
+}
+
+func (s *Postgres) query(ctx context.Context, q string, args ...any) ([]*builds.Build, error) {
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("build: list: %w", err)
@@ -324,30 +424,189 @@ func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.S
 
 // ListOpen implements Store — every build across all workspaces the reaper has
 // work with, oldest-first so it handles the longest-stuck rows first (#811). The
-// keys of persistedBuild it asks for are left out of the record when not set.
+// keys it asks for are left out of the JSON when not set.
 func (s *Postgres) ListOpen(ctx context.Context) ([]*builds.Build, error) {
-	const q = `
-SELECT record FROM build_gateway_builds
- WHERE status NOT IN ('succeeded','failed','timed_out','cancelled','rejected')
-    OR record ? 'settle_due' OR record ? 'withdraw_due'
- ORDER BY submitted_at ASC`
-	rows, err := s.pool.Query(ctx, q)
+	// The secrets of a build that a pod of the release before has ended.
+	if _, err := s.pool.Exec(ctx, `
+DELETE FROM build_gateway_secrets s USING build_gateway_builds b
+ WHERE b.id = s.build_id AND b.status IN `+terminalStatuses); err != nil {
+		return nil, fmt.Errorf("build: delete secrets: %w", err)
+	}
+	return s.query(ctx, `
+SELECT record - 'env_vars', job FROM build_gateway_builds
+ WHERE status NOT IN `+terminalStatuses+`
+    OR record ? 'settle_due' OR record ? 'withdraw_due' OR job ? 'source_key'
+ ORDER BY submitted_at ASC`)
+}
+
+const terminalStatuses = `('succeeded','failed','timed_out','cancelled','rejected')`
+
+// ListExpired implements Store.
+func (s *Postgres) ListExpired(ctx context.Context, before time.Time, limit int) ([]*builds.Build, error) {
+	return s.query(ctx, `
+SELECT record - 'env_vars', job FROM build_gateway_builds
+ WHERE status IN `+terminalStatuses+` AND submitted_at < $1
+   AND (record->>'finished_at')::timestamptz < $1
+   AND NOT COALESCE(job ? 'purged_at', FALSE)
+ ORDER BY submitted_at ASC LIMIT $2`, before, limit)
+}
+
+// Secrets implements Store.
+func (s *Postgres) Secrets(ctx context.Context, id string) ([]byte, error) {
+	var sealed []byte
+	err := s.pool.QueryRow(ctx, `SELECT sealed FROM build_gateway_secrets WHERE build_id = $1`, id).Scan(&sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil, fmt.Errorf("build: list open: %w", err)
+		return nil, fmt.Errorf("build: read secrets: %w", err)
 	}
-	defer rows.Close()
-	out := make([]*builds.Build, 0)
-	for rows.Next() {
-		b, err := scanBuild(rows)
-		if err != nil {
-			return nil, err
+	return sealed, nil
+}
+
+// AppendLogs implements Store. Lines of one build may arrive at several replicas at
+// once; the lock gives them their numbers one after another.
+func (s *Postgres) AppendLogs(ctx context.Context, id string, lines []builds.LogLine) (uint64, error) {
+	var last, total int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-log:' || $1::text, 0))`, id); err != nil {
+			return err
 		}
-		out = append(out, b)
+		err := tx.QueryRow(ctx, `
+SELECT seq, total_bytes FROM build_gateway_logs WHERE build_id = $1 ORDER BY seq DESC LIMIT 1`, id).Scan(&last, &total)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		var rows [][]any
+		for _, l := range lines {
+			if !l.Fit(&total) {
+				break
+			}
+			last++
+			rows = append(rows, []any{id, last, l.Stream, l.Text, l.At, total})
+		}
+		_, err = tx.CopyFrom(ctx, pgx.Identifier{"build_gateway_logs"},
+			[]string{"build_id", "seq", "stream", "text", "at", "total_bytes"}, pgx.CopyFromRows(rows))
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("build: append log: %w", err)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("build: list open rows: %w", err)
+	return uint64(last), nil
+}
+
+// Logs implements Store. The numbers have no gaps, and total_bytes is a running sum.
+func (s *Postgres) Logs(ctx context.Context, id string, after uint64) ([]builds.LogLine, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT seq, stream, text, at FROM build_gateway_logs
+ WHERE build_id = $1 AND seq > $2 AND (seq = $2 + 1 OR total_bytes <= $4 + COALESCE(
+       (SELECT total_bytes FROM build_gateway_logs WHERE build_id = $1 AND seq = $2), 0))
+ ORDER BY seq LIMIT $3`, id, int64(after), builds.LogPage, int64(builds.LogPageBytes))
+	if err != nil {
+		return nil, fmt.Errorf("build: read log: %w", err)
 	}
-	return out, nil
+	lines, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (l builds.LogLine, err error) {
+		var seq int64
+		err = row.Scan(&seq, &l.Stream, &l.Text, &l.At)
+		l.Seq = uint64(seq)
+		return l, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build: read log: %w", err)
+	}
+	return lines, nil
+}
+
+// DeleteLogs implements Store.
+func (s *Postgres) DeleteLogs(ctx context.Context, id string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_logs WHERE build_id = $1`, id); err != nil {
+		return fmt.Errorf("build: delete log: %w", err)
+	}
+	return nil
+}
+
+// Reserve implements Store.
+func (s *Postgres) Reserve(ctx context.Context, f builds.StoredFile, may func(builds.Usage) error) error {
+	var refused error
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-files', 0))`); err != nil {
+			return err
+		}
+		with, err := usage(ctx, tx, f.WorkspaceID, f)
+		if err != nil {
+			return err
+		}
+		with.Customer += f.Bytes
+		with.All += f.Bytes
+		if refused = may(with); refused != nil {
+			return refused
+		}
+		_, err = tx.Exec(ctx, `
+INSERT INTO build_gateway_files (key, build_id, place, workspace_id, bytes, touched_at) VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes, touched_at = EXCLUDED.touched_at`,
+			f.Key, f.BuildID, f.Place, f.WorkspaceID, f.Bytes, s.now())
+		return err
+	})
+	if refused != nil {
+		return refused
+	}
+	if err != nil {
+		return fmt.Errorf("build: reserve room: %w", err)
+	}
+	return nil
+}
+
+func usage(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, workspaceID string, except builds.StoredFile) (u builds.Usage, err error) {
+	err = q.QueryRow(ctx, `
+SELECT COALESCE(sum(bytes) FILTER (WHERE workspace_id = $1), 0)::bigint, COALESCE(sum(bytes), 0)::bigint
+  FROM (SELECT workspace_id, max(bytes) AS bytes FROM build_gateway_files
+         WHERE NOT (build_id = $2 AND place = $3) GROUP BY workspace_id, build_id, place) AS each_file`,
+		workspaceID, except.BuildID, except.Place).Scan(&u.Customer, &u.All)
+	return u, err
+}
+
+// Touch implements Store.
+func (s *Postgres) Touch(ctx context.Context, key string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE build_gateway_files SET touched_at = $2 WHERE key = $1`, key, s.now()); err != nil {
+		return fmt.Errorf("build: touch a file: %w", err)
+	}
+	return nil
+}
+
+// Usage implements Store.
+func (s *Postgres) Usage(ctx context.Context, workspaceID string) (builds.Usage, error) {
+	u, err := usage(ctx, s.pool, workspaceID, builds.StoredFile{})
+	if err != nil {
+		return u, fmt.Errorf("build: stored files: %w", err)
+	}
+	return u, nil
+}
+
+// Release implements Store.
+func (s *Postgres) Release(ctx context.Context, prefix string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_files WHERE starts_with(key, $1)`, prefix); err != nil {
+		return fmt.Errorf("build: release room: %w", err)
+	}
+	return nil
+}
+
+// Unclaimed implements Store.
+func (s *Postgres) Unclaimed(ctx context.Context, before time.Time, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT f.key FROM build_gateway_files f LEFT JOIN build_gateway_builds b ON b.id = f.build_id
+ WHERE f.touched_at < $1 AND b.job->>'source_key' IS DISTINCT FROM f.key
+   AND NOT COALESCE(b.job->'artifacts' @> jsonb_build_array(jsonb_build_object('key', f.key)), FALSE)
+ ORDER BY f.touched_at LIMIT $2`, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("build: unclaimed files: %w", err)
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("build: unclaimed files: %w", err)
+	}
+	return keys, nil
 }
 
 // scanRow is the minimal surface shared by pgx.Row and pgx.Rows.
@@ -355,20 +614,28 @@ type scanRow interface {
 	Scan(dest ...any) error
 }
 
-// scanBuild decodes a single record JSONB column into a *builds.Build,
+// scanBuild decodes the two JSONB columns into a *builds.Build,
 // translating pgx's no-rows sentinel into the store's ErrNotFound so the HTTP
 // layer keeps mapping it to 404.
 func scanBuild(row scanRow) (*builds.Build, error) {
-	var raw []byte
-	if err := row.Scan(&raw); err != nil {
+	var record, job []byte
+	if err := row.Scan(&record, &job); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("build: scan: %w", err)
 	}
 	var p persistedBuild
-	if err := json.Unmarshal(raw, &p); err != nil {
+	if err := json.Unmarshal(record, &p); err != nil {
 		return nil, fmt.Errorf("build: unmarshal: %w", err)
 	}
-	return p.toBuild(), nil
+	b := p.toBuild()
+	j := persistedJob{Source: builds.SourceGit} // written before ADR 0003
+	if job != nil {
+		if err := json.Unmarshal(job, &j); err != nil {
+			return nil, fmt.Errorf("build: unmarshal job: %w", err)
+		}
+	}
+	b.Job = j.toJob()
+	return b, nil
 }

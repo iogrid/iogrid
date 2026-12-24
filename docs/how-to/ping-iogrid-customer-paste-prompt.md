@@ -63,14 +63,12 @@ WATCH / POLL
        -H "Authorization: Bearer $IOGRID_API_KEY" | jq .status
 
 DOWNLOAD THE .app (optional — make iogrid your artifact store)
-  The provider uploads whatever your build_command leaves at the artifact path.
-  To pull Ping.app out, have the build_command additionally zip it, e.g. append:
-      ; (cd /tmp/iogrid-ping-dd/Build/Products/Release-iphonesimulator && \
-         zip -ry $HOME/Ping.app.zip Ping.app)
+  The build returns what "artifact_paths" names, relative to the repository's
+  folder. Use `-derivedDataPath build` in the build_command and add to the body:
+      "artifact_paths": ["apps/mobile/ios/build/**/*-iphonesimulator/*.app"]
   then:
-      PRESIGN=$(curl -sS https://build.iogrid.org/v1/builds/$BUILD_ID/artifacts/Ping.app.zip \
-           -H "Authorization: Bearer $IOGRID_API_KEY" | jq -r .url)
-      curl -sS -o Ping.app.zip "$PRESIGN"
+      curl -sS -o Ping.app.zip -H "Authorization: Bearer $IOGRID_API_KEY" \
+           https://build.iogrid.org/v1/builds/$BUILD_ID/artifacts/Ping.app.zip
 
 GOTCHAS (already baked into the command above — keep them in the build_command,
 never as SSH workarounds)
@@ -92,8 +90,8 @@ never as SSH workarounds)
   explicit PATH still gets the correct `pod`. (#832)
 - Pin Xcode if needed: GET https://build.iogrid.org/v1/xcode-versions, then add
   "xcode_version":"<ver>" to the submit body. (Default "latest" = the Mac's
-  Xcode 26.5.) Simulator destination needs no signing; for a signed/archive
-  build add "signing_team_id":"<TEAMID>".
+  Xcode 26.5.) Simulator destination needs no signing; for a signed build see
+  docs/how-to/submit-ios-build.md, "Signing".
 
 DURABLE FIX (so the build_command shrinks to one xcodebuild line)
 - Commit the generated ios/ (or an `expo prebuild` postinstall) and a small

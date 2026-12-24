@@ -68,6 +68,10 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: build-gateway
+            # Files pass through in parts, so the memory in use stays small. This
+            # makes the garbage collector keep it below the limit.
+            - name: GOMEMLIMIT
+              value: 400MiB
             # Token for calls between coordinator services: providers-svc,
             # workloads-svc and vpn-svc refuse callers without it. One value for
             # all of them, so it comes from the one Secret. Without the Secret the pod does

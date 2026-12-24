@@ -83,15 +83,15 @@ See [GPU workload guide](/workloads/gpu/).
 
 <Card title="The wedge. Real Macs, ephemeral Tart VMs, $0.04 / Xcode-minute." icon="seti:apple">
 
-- Customer pushes source repo + Xcode build command to coordinator's
-  S3-compatible bucket (or supplies a Git URL).
-- Scheduler picks a Mac provider with Tart + a suitable Xcode version
-  installed.
+- Customer sends the source + Xcode build command to the coordinator (or
+  supplies the address of a public repository).
+- The build waits in a queue until a Mac takes it that has Tart and can run its Xcode
+  version. Source that was sent, and secrets, go to trusted Macs only.
 - Provider daemon spawns ephemeral macOS VM via Tart
   ([Cirrus Labs](https://github.com/cirruslabs/tart), open source). The VM has
   Xcode + build tools, no host filesystem access.
-- VM clones source, runs `xcodebuild`, archives artifacts, uploads to
-  coordinator's S3.
+- VM runs the command. The Mac sends the results to the coordinator, which keeps them for
+  3 days.
 - VM destroyed at end of build.
 - Build time metered, billed per Xcode-minute.
 

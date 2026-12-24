@@ -59,6 +59,9 @@ func (f *fakeStore) GetProvider(context.Context, string) (*store.Provider, error
 }
 func (f *fakeStore) DeactivateProvider(context.Context, string, string) error { panic("unused") }
 func (f *fakeStore) UpdateLastSeen(context.Context, string, time.Time) error  { panic("unused") }
+func (f *fakeStore) SetBuildTrust(context.Context, string, bool, string, string) (*store.Provider, error) {
+	panic("unused")
+}
 func (f *fakeStore) SetPrimaryProvider(context.Context, string, string) (*store.Provider, error) {
 	panic("unused")
 }

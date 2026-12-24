@@ -31,7 +31,10 @@ func start(t *testing.T) {
 		t.Setenv(name, "")
 		t.Setenv(name+fileSuffix, "")
 	}
-	for _, name := range []string{bindingDir, redisPassword, natsCredentials, settingsFiles} {
+	for _, name := range []string{bindingDir, storageDir, storageCA, redisPassword, natsCredentials, settingsFiles} {
+		t.Setenv(name, "")
+	}
+	for name := range storageSettings {
 		t.Setenv(name, "")
 	}
 	bindingURL, natsUserFile = "", ""
@@ -299,6 +302,57 @@ func TestDatabaseBindingBesideAnAddress(t *testing.T) {
 		t.Setenv(bindingDir, binding(t, nil))
 		t.Setenv(other, "postgres://u:sup3r-s3cret@h/db")
 		refused(t, other, bindingDir)
+	}
+}
+
+func TestObjectStorageBinding(t *testing.T) {
+	parts := map[string]string{
+		"type": "s3", "provider": "bp-object-bucket", "endpoint": "http://s3.data.svc.cluster.local:8333",
+		"region": "us-east-1", "bucket": "builds", "path-style": "true", "access-key-id": "id-1",
+		"secret-access-key": nasty, "ca.crt": string(testCA(t)),
+	}
+	folder := func(without string) string {
+		dir := t.TempDir()
+		for name, v := range parts {
+			if name == without {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(v+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	for _, ca := range []bool{true, false} {
+		start(t)
+		dir, wantCA := folder(""), ""
+		if ca {
+			wantCA = filepath.Join(dir, "ca.crt")
+		} else {
+			dir = folder("ca.crt")
+		}
+		t.Setenv(storageDir, dir)
+		mustLoad(t)
+		for setting, part := range storageSettings {
+			if got := os.Getenv(setting); got != parts[part] {
+				t.Errorf("%s = %q, want %q", setting, got, parts[part])
+			}
+		}
+		if got := os.Getenv(storageCA); got != wantCA {
+			t.Errorf("CA file %q, want %q", got, wantCA)
+		}
+		if got := write(t, "key "+nasty); got != "key "+hiddenText {
+			t.Errorf("in the log: %s", got)
+		}
+	}
+	for setting, part := range storageSettings {
+		start(t)
+		t.Setenv(storageDir, folder(part))
+		refused(t, storageDir, "file "+part)
+		start(t)
+		t.Setenv(storageDir, folder(""))
+		t.Setenv(setting, "sup3r-s3cret")
+		refused(t, storageDir, setting, "both")
 	}
 }
 

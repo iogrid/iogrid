@@ -77,6 +77,10 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: workloads-svc
+            # Files pass through in parts, so the memory in use stays small. This
+            # makes the garbage collector keep it below the limit.
+            - name: GOMEMLIMIT
+              value: 400MiB
             # Token for calls between coordinator services: this service refuses
             # callers without it, and sends it itself. One value for all of them,
             # so it comes from the one Secret. Without the Secret the pod does

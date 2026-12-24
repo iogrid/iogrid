@@ -1,0 +1,241 @@
+//go:build integration
+
+package builds
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+)
+
+// mac is a Mac of a provider: the real iogridd with a home folder of its own. In the
+// same folder are the stand-ins for Tart and for the programs of macOS, and all they
+// know: a virtual machine is the folder vms/<name>.
+type mac struct {
+	w       *world
+	dir, id string
+	cred    string
+	owner   user
+	cmd     *exec.Cmd
+	out     output
+}
+
+// mac sets a Mac up with the commands of the installer. Up to so many builds run on
+// it at the same time.
+func (w *world) mac(t *testing.T, builds int) *mac {
+	t.Helper()
+	// Two machines with one name and one owner would be the same one.
+	m := &mac{w: w, dir: t.TempDir(), owner: w.user(t)}
+	for _, name := range []string{"tart", "softnet", "sudo", "ifconfig", "df", "launchctl"} {
+		if err := os.Symlink(w.standIn, filepath.Join(m.dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{"vms", "tmp"} {
+		if err := os.Mkdir(filepath.Join(m.dir, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, m.dir, "images", "")
+	write(t, m.dir, "calls", "")
+	write(t, m.dir, "free-gb", "500")
+
+	code, body := call(t, http.DefaultClient, "POST", w.providers.url()+"/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken",
+		w.serviceToken, `{"ownerUserId":{"value":"`+m.owner.id+`"}}`)
+	var pairing struct{ PairingToken string }
+	if err := json.Unmarshal([]byte(body), &pairing); code != 200 || err != nil {
+		t.Fatalf("pairing token: %d %s", code, body)
+	}
+	paired := m.run(t, "pair", pairing.PairingToken, "--coordinator-url", w.api)
+	id := regexp.MustCompile(`provider_id=(\S+)`).FindStringSubmatch(paired)
+	if id == nil {
+		t.Fatalf("pair: %s", paired)
+	}
+	m.id = id[1]
+	m.run(t, "--ios-runner", "tart", "--ios-max-builds", strconv.Itoa(builds), "configure")
+
+	// Several run on this host.
+	config, err := os.ReadFile(filepath.Join(m.dir, ".iogrid", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{"127.0.0.1:7777", "127.0.0.1:7878"} {
+		if !bytes.Contains(config, []byte(address)) {
+			t.Fatalf("%s is not in config.toml:\n%s", address, config)
+		}
+		config = bytes.Replace(config, []byte(address), []byte(freeAddr(t)), 1)
+	}
+	write(t, m.dir, ".iogrid/config.toml", string(config))
+
+	raw, err := os.ReadFile(filepath.Join(m.dir, ".iogrid", "key.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(raw)
+	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.cred, err = providerauth.Token(m.id, key.(*ecdsa.PrivateKey)); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func (m *mac) command(args ...string) *exec.Cmd {
+	cmd := exec.Command(filepath.Join(m.w.bin, "iogridd"), args...)
+	cmd.Env = []string{"HOME=" + m.dir, "TMPDIR=" + filepath.Join(m.dir, "tmp"), "PATH=" + m.dir + ":/usr/bin:/bin",
+		"IOGRID_TEST_CA=" + m.w.ca, "CURL_CA_BUNDLE=" + m.w.ca}
+	// What it starts belongs to this machine too.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return cmd
+}
+
+// run runs a short command of iogridd and returns what it printed.
+func (m *mac) run(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := m.command(args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("iogridd %s: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// start switches the Mac on. It ends with the test, by itself.
+func (m *mac) start(t *testing.T) {
+	t.Helper()
+	m.cmd = m.command("run")
+	m.cmd.Stdout, m.cmd.Stderr = &m.out, &m.out
+	if err := m.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	cmd := m.cmd
+	t.Cleanup(func() {
+		if m.cmd != cmd {
+			return // it was switched off
+		}
+		late := time.AfterFunc(time.Minute, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("iogridd did not end by itself within a minute: %v", err)
+		}
+		late.Stop()
+		if t.Failed() {
+			out := m.out.String()
+			t.Logf("--- iogridd of %s\n%s", m.id, out[max(0, len(out)-20_000):])
+		}
+	})
+	eventually(t, "iogridd to run", func() bool { return m.command("status").Run() == nil })
+}
+
+// switchOff ends everything on the Mac without a word.
+func (m *mac) switchOff() {
+	_ = syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
+	_ = m.cmd.Wait()
+	m.cmd = nil
+}
+
+// call is a call with the credential of this Mac.
+func (m *mac) call(t *testing.T, method, path, body string) (int, string) {
+	t.Helper()
+	return call(t, m.w.client, method, m.w.api+"/v1/providers/"+m.id+"/assigned-workloads"+path, m.cred, body)
+}
+
+// trust marks the Mac as trusted until the end of the test.
+func (m *mac) trust(t *testing.T) {
+	t.Helper()
+	set := func(trusted bool) {
+		code, body := call(t, http.DefaultClient, "PUT", m.w.providers.url()+"/internal/v1/providers/"+m.id+"/build-trust", m.w.serviceToken,
+			fmt.Sprintf(`{"trusted":%v,"by":"%s","reason":"test"}`, trusted, admin))
+		if code != 200 {
+			t.Fatalf("trust: %d %s", code, body)
+		}
+	}
+	set(true)
+	t.Cleanup(func() { set(false) })
+}
+
+// begun is how many virtual machines were made.
+func (m *mac) begun(t *testing.T) int {
+	t.Helper()
+	calls, err := os.ReadFile(filepath.Join(m.dir, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count("\n"+string(calls), "\nclone ")
+}
+
+// vms returns the folders of the virtual machines that are there.
+func (m *mac) vms(t *testing.T) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(m.dir, "vms", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+// vm waits for the virtual machine in which this file of a project is, and returns
+// the project folder there and the id of the attempt.
+func (m *mac) vm(t *testing.T, name, content string) (project, attempt string) {
+	t.Helper()
+	eventually(t, "the virtual machine of a build", func() bool {
+		for _, vm := range m.vms(t) {
+			project = filepath.Join(vm, "home", "build", "repo")
+			got, err := os.ReadFile(filepath.Join(project, name))
+			if err == nil && string(got) == content {
+				attempt = strings.TrimPrefix(filepath.Base(vm), "iogridd-ios-")
+				return true
+			}
+		}
+		return false
+	})
+	return project, attempt
+}
+
+// nothingLeft checks that no virtual machine is there, and that none of the texts is
+// in a file of this Mac or in what iogridd printed.
+func (m *mac) nothingLeft(t *testing.T, texts ...string) {
+	t.Helper()
+	eventually(t, "the virtual machines to be deleted", func() bool { return len(m.vms(t)) == 0 })
+	has := func(content string) bool {
+		return slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(content, s) })
+	}
+	if has(m.out.String()) {
+		t.Error("iogridd printed the customer's code or secret")
+	}
+	err := filepath.WalkDir(m.dir, func(path string, d fs.DirEntry, err error) error {
+		var raw []byte
+		if err == nil && d.Type().IsRegular() {
+			raw, err = os.ReadFile(path)
+		}
+		if has(string(raw)) {
+			t.Errorf("the customer's code or secret is in %s", path)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // iogridd runs, and has just deleted it
+		}
+		return err
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}

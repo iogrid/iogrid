@@ -51,15 +51,18 @@ func (unreadableStore) GetByIDInternal(context.Context, string) (*builds.Build, 
 // restartEnv is what outlives a gateway pod: the database, workloads-svc, and
 // billing. gateway() is a freshly started pod.
 type restartEnv struct {
-	clock *fakeClock
-	store builds.Store
-	disp  *workloadclient.InMemory
-	mu    sync.Mutex
-	paid  []gridsettle.BuildSettleInput
-	meter *metering.InMemory
+	clock  *fakeClock
+	store  builds.Store
+	disp   *workloadclient.InMemory
+	files  *s3artifact.InMemory
+	limits builds.Limits
+	mu     sync.Mutex
+	paid   []gridsettle.BuildSettleInput
+	meter  *metering.InMemory
 	// Called once, just before or after workloads-svc gets the next such call.
 	beforeSubmit, afterSubmit, beforeLookup, afterCancel func()
 	cancelErr                                            error
+	cancelReason                                         string
 	// What billing-svc and the wallet lookups answer. A settlement counts as
 	// received (paid) even with an error: the answer may be all that got lost.
 	settleErr, customerWalletErr, providerWalletErr error
@@ -121,6 +124,7 @@ func (d restartDispatcher) Cancel(ctx context.Context, id, reason string) error 
 	if err := errors.Join(d.e.cancelErr, ctx.Err()); err != nil {
 		return err
 	}
+	d.e.cancelReason = reason
 	defer hook(&d.e.afterCancel)
 	return d.InMemory.Cancel(ctx, id, reason)
 }
@@ -129,15 +133,16 @@ func newRestartEnv(t *testing.T) *restartEnv {
 	clock := newClock(time.Date(2026, 6, 24, 14, 0, 0, 0, time.UTC))
 	return &restartEnv{
 		clock: clock, store: newRestartStore(t, clock.Now),
-		disp: workloadclient.NewInMemory(clock.Now), meter: metering.NewInMemory(),
+		disp: workloadclient.NewInMemory(clock.Now), meter: metering.NewInMemory(), files: s3artifact.NewInMemory(),
+		limits: builds.Limits{Source: 1 << 20, Result: 1 << 20},
 	}
 }
 
 func (e *restartEnv) gateway() *builds.Service {
 	return builds.NewService(builds.Options{
-		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: s3artifact.NewInMemory(e.clock.Now, ""),
+		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files,
 		Webhooks: webhook.NewRecorder(), Metering: e.meter, GridSettle: e, Now: e.clock.Now,
-		Wallets: e, ProviderWallets: e,
+		Wallets: e, ProviderWallets: e, Sealer: testSealer, Limits: e.limits,
 	})
 }
 
@@ -149,7 +154,7 @@ func (e *restartEnv) queued(t *testing.T) {
 	if err := e.store.Create(context.Background(), &builds.Build{
 		ID: queuedID, WorkspaceID: "ws-1", SubmittedByUserID: "u-1", CustomerWallet: "customer",
 		GitURL: "https://github.com/example/app.git", GitRef: "main", XcodeVersion: "16.2", BuildCommand: "make",
-	}); err != nil {
+	}, 1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -326,9 +331,9 @@ func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 		b := &builds.Build{
 			ID: "0123456789abcdef0123456789abcdef", WorkspaceID: "ws-1", SubmittedByUserID: "u-1",
 			GitURL: "https://github.com/example/app.git", GitRef: "main", XcodeVersion: "16.2",
-			BuildCommand: "make", ArtifactBucket: "bkt", ArtifactPrefix: "pre/",
+			BuildCommand: "make",
 		}
-		if err := e.store.Create(ctx, b); err != nil {
+		if err := e.store.Create(ctx, b, 1); err != nil {
 			t.Fatal(err)
 		}
 		if known {
@@ -344,7 +349,7 @@ func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 		}
 		subs := e.disp.Submissions()
 		if len(subs) != 1 || subs[0].BuildID != b.ID || subs[0].GitURL != b.GitURL || subs[0].GitRef != "main" ||
-			subs[0].BuildCommand != "make" || subs[0].TartImage == "" || subs[0].ArtifactPrefix != "pre/" {
+			subs[0].BuildCommand != "make" || subs[0].TartImage == "" {
 			t.Fatalf("known=%v: submissions = %+v", known, subs)
 		}
 	}
@@ -354,7 +359,7 @@ func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 func TestRestart_SettlesWithoutAttemptID(t *testing.T) {
 	e := newRestartEnv(t)
 	const id = "0123456789abcdef0123456789abcdef"
-	if err := e.store.Create(context.Background(), &builds.Build{ID: id, WorkspaceID: "ws-1", CustomerWallet: "customer"}); err != nil {
+	if err := e.store.Create(context.Background(), &builds.Build{ID: id, WorkspaceID: "ws-1", CustomerWallet: "customer"}, 1); err != nil {
 		t.Fatal(err)
 	}
 	e.disp.SetState(id, workloadclient.State{Status: "succeeded", StartedAt: e.clock.Now(), FinishedAt: e.clock.Now().Add(time.Minute)})
@@ -381,8 +386,12 @@ func TestRestart_LiveBuildIsNotReaped(t *testing.T) {
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusRunning {
 		t.Fatalf("ended because workloads-svc was away: %s (%s)", got.Status, got.StatusNote)
 	}
-	// Bounded all the same.
-	e.clock.Advance(3 * time.Hour)
+	// Bounded all the same, but only when workloads-svc has given it up too (8h).
+	e.clock.Advance(8 * time.Hour)
+	if got := e.reconcile(t, b.ID); got.Status != builds.StatusRunning {
+		t.Fatalf("ended before workloads-svc does: %s (%s)", got.Status, got.StatusNote)
+	}
+	e.clock.Advance(time.Hour)
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusFailed {
 		t.Fatalf("build = %s, want failed", got.Status)
 	}
@@ -431,17 +440,52 @@ func TestRestart_SchedulerPausedIsNotAdopted(t *testing.T) {
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusDispatched {
 		t.Fatalf("build = %s, want dispatched", got.Status)
 	}
-	e.clock.Advance(4 * time.Hour)
+	e.clock.Advance(11 * time.Hour)
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusFailed {
 		t.Fatalf("build = %s, want failed", got.Status)
 	}
 }
 
-// A Submit that failed may have arrived. The customer is told "rejected", so no
-// provider may pick it up.
+// workloads-svc is being updated, or slow, just when a build is handed over. That used
+// to end the build, also after an upload of an hour, and the customer read the address
+// that was called.
+func TestSubmit_WorkloadsAwayKeepsTheBuild(t *testing.T) {
+	for _, away := range []error{errors.New("dial tcp 10.0.0.7:8080: connect: connection refused"), context.DeadlineExceeded} {
+		for _, req := range []builds.SubmitRequest{validSubmit(), uploadRequest()} {
+			e := newRestartEnv(t)
+			e.disp.FailNextSubmit(away)
+			b := e.submitted(t, req)
+			if req.Source == builds.SourceUpload {
+				var err error
+				if b, err = e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("code"), -1, strings.NewReader("code")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v := e.gateway().Views(bg, b)[0]
+			if v.Status != builds.StatusQueued || v.WaitingReason == "" || strings.Contains(v.WaitingReason+v.StatusNote, "10.0.0.7") {
+				t.Fatalf("%v: build = %s, %q, %q", away, v.Status, v.WaitingReason, v.StatusNote)
+			}
+			if !errors.Is(away, context.DeadlineExceeded) { // it is not just slow
+				e.disp.FailLookups(away)
+				e.clock.Advance(10 * time.Hour)
+				if got := e.reconcile(t, b.ID); got.Status != builds.StatusQueued {
+					t.Fatalf("while it is away the build is %s (%q)", got.Status, got.StatusNote)
+				}
+				e.disp.FailLookups(nil)
+			}
+			e.clock.Advance(2 * time.Minute)
+			if got := e.reconcile(t, b.ID); got.Status != builds.StatusDispatched || len(e.disp.Submissions()) != 1 {
+				t.Fatalf("%v: build = %s (%q), %d submissions", away, got.Status, got.StatusNote, len(e.disp.Submissions()))
+			}
+		}
+	}
+}
+
+// Taken back all the same: the customer is told "rejected", so no provider may pick
+// it up.
 func TestSubmit_RejectedBuildIsWithdrawn(t *testing.T) {
 	e := newRestartEnv(t)
-	e.disp.FailNextSubmit(context.DeadlineExceeded)
+	e.disp.FailNextSubmit(workloadclient.ErrRefused)
 	b := e.submit(t)
 	if b.Status != builds.StatusRejected {
 		t.Fatalf("build = %s", b.Status)
@@ -589,11 +633,10 @@ func TestCancel_SubmissionArrivesMeanwhile(t *testing.T) {
 	e.wantCancelled(t, 1)
 }
 
-// A submission that failed may have arrived. The build is withdrawn, however
-// long that takes.
+// A rejected build is withdrawn, however long that takes.
 func TestSubmit_WithdrawalIsRetried(t *testing.T) {
 	e := newRestartEnv(t)
-	e.disp.FailNextSubmit(context.DeadlineExceeded)
+	e.disp.FailNextSubmit(workloadclient.ErrRefused)
 	e.cancelErr = errors.New("unavailable")
 	b := e.submit(t)
 	for i := 0; i < 3; i++ {

@@ -284,7 +284,8 @@ func contains(haystack []string, needle string) bool {
 //
 //	ghcr.io/cirruslabs/macos-sequoia-xcode:16.2 → 15 (Sequoia guest)
 //	ghcr.io/cirruslabs/macos-sonoma-xcode:15.4   → 14 (Sonoma guest)
-//	ghcr.io/cirruslabs/macos-tahoe-*             → 16 (Tahoe guest)
+//	ghcr.io/cirruslabs/macos-tahoe-*             → 26 (Tahoe guest; Apple skipped 16 to 25)
+//	ghcr.io/cirruslabs/macos-golden-gate-*       → 27
 //
 // Returns 0 (no constraint) for an empty image, an unrecognised family
 // (so we don't accidentally de-schedule a custom/locally-baked image such
@@ -303,7 +304,8 @@ func RequiredMacosForTartImage(image string) uint32 {
 		token string
 		major uint32
 	}{
-		{"tahoe", 16},
+		{"golden-gate", 27},
+		{"tahoe", 26},
 		{"sequoia", 15},
 		{"sonoma", 14},
 		{"ventura", 13},

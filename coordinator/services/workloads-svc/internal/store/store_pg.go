@@ -113,7 +113,7 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 const workloadCols = `
 	id, workspace_id, submitted_by_user_id, type, priority, status,
 	submitted_at, started_at, finished_at, labels,
-	bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, result`
+	bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, result, given_back, not_begun, given_back_at`
 
 func (p *pgStore) GetWorkload(ctx context.Context, id string) (*Workload, error) {
 	wid, err := uuid.Parse(id)
@@ -346,21 +346,125 @@ func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string) ([]
 		return nil, fmt.Errorf("deliver assignments: %w", err)
 	}
 	defer rows.Close()
-	live, err := scanAssignments(rows)
+	out, err := scanAssignments(rows)
 	if err != nil {
 		return nil, err
 	}
-	// Dispatched-but-not-yet-running: the daemon hasn't reported back. Once it
-	// polls + starts the work it reports RUNNING (latest_status off
-	// 'dispatched'), dropping the row from this list.
-	out := []*Assignment{}
-	for _, a := range live {
-		if a.LatestStatus == StatusDispatched {
-			out = append(out, a)
-		}
-	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
+}
+
+func (p *pgStore) LastBuildAttempts(ctx context.Context, providerID string, n int) ([]BuildAttempt, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT `+assignmentCols+`,
+		       (SELECT COALESCE(ios_build_spec->>'TartImage', '') FROM workloads w WHERE w.id = workload_id),
+		       (SELECT started_at IS NOT NULL FROM workloads w WHERE w.id = workload_id)
+		  FROM workload_assignments
+		 WHERE provider_id = $1 AND workload_id IN (SELECT id FROM workloads WHERE type = 'ios_build')
+		 ORDER BY created_at DESC LIMIT $2`, providerID, n)
+	if err != nil {
+		return nil, fmt.Errorf("query last assignments: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (BuildAttempt, error) {
+		var b BuildAttempt
+		var err error
+		b.Assignment, err = scanAssignment(withMore{row, []any{&b.Image, &b.Started}})
+		return b, err
+	})
+}
+
+// withMore scans more columns than it is asked for.
+type withMore struct {
+	row  scannable
+	more []any
+}
+
+func (r withMore) Scan(dest ...any) error { return r.row.Scan(append(dest, r.more...)...) }
+
+func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error {
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		// Two polls of one Mac may land on two replicas. This lock makes the second
+		// one count the build that the first one takes.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build_macs ' || $1, 0))`, a.ProviderID); err != nil {
+			return fmt.Errorf("lock the Mac: %w", err)
+		}
+		// The lock on the build keeps other Macs, the sweep and a cancellation out.
+		var queued bool
+		if err := tx.QueryRow(ctx,
+			`SELECT status = 'queued' FROM workloads WHERE id = $1 AND type = 'ios_build' FOR UPDATE`,
+			a.WorkloadID).Scan(&queued); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("lock the build: %w", err)
+		}
+		if !queued {
+			return ErrInvalidState
+		}
+		// Another attempt is no obstacle only if it was taken back. The new one has to
+		// be the newest, also if a replica whose clock is ahead made the last one.
+		var live int
+		var free bool
+		var last *time.Time
+		if err := tx.QueryRow(ctx, `
+			SELECT (SELECT COUNT(*) FROM workload_assignments a JOIN workloads w ON w.id = a.workload_id
+			         WHERE a.provider_id = $1 AND a.latest_status IN ('dispatched', 'running')
+			           AND w.type = 'ios_build' AND w.status IN ('dispatched', 'running')),
+			       COALESCE(BOOL_AND(latest_status = 'rejected' AND delivered_at IS NULL), TRUE),
+			       MAX(created_at)
+			  FROM workload_assignments WHERE workload_id = $2`,
+			a.ProviderID, a.WorkloadID).Scan(&live, &free, &last); err != nil {
+			return fmt.Errorf("read attempts: %w", err)
+		}
+		if live >= max || !free {
+			return ErrInvalidState
+		}
+		if last != nil && !a.CreatedAt.After(*last) {
+			a.CreatedAt = last.Add(time.Millisecond)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE workloads SET status = $2 WHERE id = $1`, a.WorkloadID, string(a.LatestStatus)); err != nil {
+			return fmt.Errorf("update workload: %w", err)
+		}
+		return writeAttempt(ctx, tx, a)
+	})
+}
+
+func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
+	err := p.pool.QueryRow(ctx, `
+		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id)
+		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11)
+		ON CONFLICT (provider_id) DO UPDATE
+		SET protocol = EXCLUDED.protocol, native = EXCLUDED.native, max_builds = EXCLUDED.max_builds,
+		    cannot_build = EXCLUDED.cannot_build, cannot_fetch = EXCLUDED.cannot_fetch, images = EXCLUDED.images,
+		    cannot_start = EXCLUDED.cannot_start, last_poll_at = EXCLUDED.last_poll_at, trusted = EXCLUDED.trusted, owner_user_id = EXCLUDED.owner_user_id
+		RETURNING macos`,
+		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, m.LastPollAt,
+		m.Trusted, m.OwnerUserID).Scan(&m.MacOS)
+	if err != nil {
+		return fmt.Errorf("save Mac: %w", err)
+	}
+	return nil
+}
+
+func (p *pgStore) SetMacOS(ctx context.Context, providerID string, version uint32) error {
+	if _, err := p.pool.Exec(ctx, `
+		INSERT INTO build_macs (provider_id, macos) VALUES ($1, $2)
+		ON CONFLICT (provider_id) DO UPDATE SET macos = EXCLUDED.macos`, providerID, version); err != nil {
+		return fmt.Errorf("save macOS version: %w", err)
+	}
+	return nil
+}
+
+func (p *pgStore) Macs(ctx context.Context, since time.Time) ([]Mac, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, macos
+		  FROM build_macs WHERE last_poll_at >= $1`, since)
+	if err != nil {
+		return nil, fmt.Errorf("query Macs: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Mac, error) {
+		var m Mac
+		err := row.Scan(&m.ProviderID, &m.Protocol, &m.Native, &m.MaxBuilds, &m.CannotBuild, &m.CannotFetch, &m.Images,
+			&m.CannotStart, &m.LastPollAt, &m.Trusted, &m.OwnerUserID, &m.MacOS)
+		return m, err
+	})
 }
 
 func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID string,
@@ -404,34 +508,38 @@ func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID strin
 			return fmt.Errorf("marshal result: %w", err)
 		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5 WHERE id = $1`,
-			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res); err != nil {
+			`UPDATE workloads SET status = $2, started_at = $3, finished_at = $4, result = $5, given_back = $6, not_begun = $7, given_back_at = $8 WHERE id = $1`,
+			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack, w.NotBegun, nullTime(w.GivenBackAt)); err != nil {
 			return fmt.Errorf("update workload: %w", err)
 		}
 		if next == nil {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO workload_assignments (`+assignmentCols+`)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-			ON CONFLICT (id) DO UPDATE
-			SET accepted = EXCLUDED.accepted, latest_status = EXCLUDED.latest_status,
-			    rejection_reason = EXCLUDED.rejection_reason,
-			    delivered_at = EXCLUDED.delivered_at, last_seen_at = EXCLUDED.last_seen_at`,
-			next.ID, next.WorkloadID, next.ProviderID, next.CreatedAt, nullTime(next.Deadline),
-			next.Accepted, string(next.LatestStatus), next.RejectionReason,
-			nullTime(next.DeliveredAt), nullTime(next.LastSeenAt)); err != nil {
-			return fmt.Errorf("write assignment: %w", err)
-		}
-		return nil
+		return writeAttempt(ctx, tx, next)
 	})
+}
+
+func writeAttempt(ctx context.Context, tx pgx.Tx, a *Assignment) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO workload_assignments (`+assignmentCols+`)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		ON CONFLICT (id) DO UPDATE
+		SET accepted = EXCLUDED.accepted, latest_status = EXCLUDED.latest_status,
+		    rejection_reason = EXCLUDED.rejection_reason,
+		    delivered_at = EXCLUDED.delivered_at, last_seen_at = EXCLUDED.last_seen_at`,
+		a.ID, a.WorkloadID, a.ProviderID, a.CreatedAt, nullTime(a.Deadline),
+		a.Accepted, string(a.LatestStatus), a.RejectionReason,
+		nullTime(a.DeliveredAt), nullTime(a.LastSeenAt)); err != nil {
+		return fmt.Errorf("write assignment: %w", err)
+	}
+	return nil
 }
 
 func (p *pgStore) ListLiveIOSBuilds(ctx context.Context) ([]*Workload, error) {
 	// The predicate matches the partial index idx_workloads_live_ios_builds.
 	rows, err := p.pool.Query(ctx, `SELECT `+workloadCols+` FROM workloads
 		 WHERE type = 'ios_build' AND status IN ('queued', 'dispatched', 'running')
-		 ORDER BY submitted_at ASC`)
+		 ORDER BY submitted_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("query live builds: %w", err)
 	}
@@ -500,7 +608,7 @@ type scannable interface {
 func scanWorkload(row scannable) (*Workload, error) {
 	w := &Workload{}
 	var (
-		startedAt, finishedAt           *time.Time
+		startedAt, finishedAt, back     *time.Time
 		labels                          []byte
 		bwBlob, dkBlob, gpBlob, iosBlob []byte
 		resBlob                         []byte
@@ -509,7 +617,7 @@ func scanWorkload(row scannable) (*Workload, error) {
 	err := row.Scan(
 		&w.ID, &w.WorkspaceID, &w.SubmittedByUserID, &w.Type, &w.Priority, &statusStr,
 		&w.SubmittedAt, &startedAt, &finishedAt, &labels,
-		&bwBlob, &dkBlob, &gpBlob, &iosBlob, &resBlob,
+		&bwBlob, &dkBlob, &gpBlob, &iosBlob, &resBlob, &w.GivenBack, &w.NotBegun, &back,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -523,6 +631,9 @@ func scanWorkload(row scannable) (*Workload, error) {
 	}
 	if finishedAt != nil {
 		w.FinishedAt = *finishedAt
+	}
+	if back != nil {
+		w.GivenBackAt = *back
 	}
 	if err := unmarshalJSON(labels, &w.Labels); err != nil {
 		return nil, fmt.Errorf("unmarshal labels: %w", err)

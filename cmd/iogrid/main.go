@@ -1,9 +1,10 @@
-// iogrid — customer-facing CLI for the iogrid P2P VPN.
+// iogrid — customer-facing CLI: iOS builds on Macs, and the P2P VPN.
 //
 // Customers download the binary (installer/install-cli.sh, or the newest
 // GitHub release), then:
 //
-//	iogrid login                      # opens browser, magic-link auth
+//	iogrid build --command "xcodebuild ..."  # build the present folder, see build.go
+//	iogrid login --api-key=KEY --customer-id=ID  # stores the key for the VPN
 //	iogrid vpn connect --region us-east-1   # bring tunnel up
 //	iogrid vpn status                       # show current session
 //	iogrid vpn disconnect                   # bring tunnel down
@@ -29,6 +30,9 @@ import (
 
 	"github.com/iogrid/iogrid/sdks/go/vpn"
 )
+
+// Set by the release build (.github/workflows/cli-ci.yml).
+var version, commit = "dev", "unknown"
 
 const (
 	defaultCoordinator = "https://api.iogrid.org"
@@ -56,6 +60,8 @@ func main() {
 	}
 
 	switch os.Args[1] {
+	case "build":
+		os.Exit(cmdBuild(os.Args[2:]))
 	case "login":
 		cmdLogin(os.Args[2:])
 	case "logout":
@@ -83,7 +89,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "version":
-		fmt.Println("iogrid CLI — P2P VPN for residential exit IPs")
+		fmt.Printf("iogrid %s (%s)\n", version, commit)
 		fmt.Println("Coordinator:", coordinatorFromEnvOrDefault())
 	case "--help", "-h", "help":
 		printUsage()
@@ -95,10 +101,11 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `iogrid — P2P VPN for residential exit IPs
+	fmt.Fprintln(os.Stderr, `iogrid — iOS builds on Macs, and a P2P VPN for residential exit IPs
 
 Usage:
-  iogrid login [--api-key=KEY] [--customer-id=ID]
+  iogrid build --command CMD      # build this folder on a Mac ("iogrid build --help")
+  iogrid login --api-key=KEY --customer-id=ID    # for the VPN; builds take IOGRID_API_KEY
   iogrid vpn connect --region <r> [--coordinator=URL]
   iogrid vpn run --region <r>     # connect + heartbeat-loop (recommended)
   iogrid vpn regions              # list available regions
@@ -109,14 +116,14 @@ Usage:
   iogrid version
   iogrid help
 
-Run "iogrid login" first to store credentials, then "iogrid vpn connect --region us-east-1".`)
+For the VPN run "iogrid login" first, then "iogrid vpn connect --region us-east-1".`)
 }
 
 // --- login / logout ---------------------------------------------------------
 
 func cmdLogin(args []string) {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
-	apiKey := fs.String("api-key", "", "iog_* API key (mint at https://iogrid.org/customer/vpn)")
+	apiKey := fs.String("api-key", "", "iog_* API key for the VPN (mint at https://iogrid.org/customer/vpn)")
 	customerID := fs.String("customer-id", "", "your customer UUID (shown beside the key on the same page)")
 	coordinator := fs.String("coordinator", defaultCoordinator, "Coordinator base URL")
 	_ = fs.Parse(args)
@@ -131,6 +138,8 @@ func cmdLogin(args []string) {
 	if *apiKey == "" || *customerID == "" {
 		fmt.Fprintln(os.Stderr, "ERROR: --api-key and --customer-id are required.")
 		fmt.Fprintln(os.Stderr, "       Mint both at https://iogrid.org/customer/vpn")
+		fmt.Fprintln(os.Stderr, "       They are for the VPN. \"iogrid build\" needs another key, in IOGRID_API_KEY:")
+		fmt.Fprintln(os.Stderr, "       "+keyHelp)
 		os.Exit(1)
 	}
 

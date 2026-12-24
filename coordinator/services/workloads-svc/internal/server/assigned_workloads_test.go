@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 )
 
@@ -21,6 +25,8 @@ import (
 type recordingForwarder struct {
 	calls    []fwdCall
 	logCalls []logCall
+	logErr   error
+	from     handlers.Attempt // of the last file
 }
 
 type fwdCall struct {
@@ -37,6 +43,12 @@ type logCall struct {
 	lines   []string
 }
 
+func (f *recordingForwarder) ServeFile(w http.ResponseWriter, r *http.Request, from handlers.Attempt, file string) {
+	body, _ := io.ReadAll(r.Body)
+	f.from = from
+	fmt.Fprintf(w, "%s %s/%s round %d: %s", r.Method, from.BuildID, file, from.Round, body)
+}
+
 func (f *recordingForwarder) ForwardStatus(_ context.Context, buildID, providerID, status, note string, exitCode int32) error {
 	f.calls = append(f.calls, fwdCall{buildID, providerID, status, note, exitCode})
 	return nil
@@ -44,7 +56,7 @@ func (f *recordingForwarder) ForwardStatus(_ context.Context, buildID, providerI
 
 func (f *recordingForwarder) ForwardLogs(_ context.Context, buildID, stream string, lines []string) error {
 	f.logCalls = append(f.logCalls, logCall{buildID, stream, lines})
-	return nil
+	return f.logErr
 }
 
 // #740: the poll-dispatch status callback must forward to the build-gateway
@@ -98,6 +110,45 @@ func TestAssignedWorkloadStatusForwardsToBuildGateway(t *testing.T) {
 	}
 	if c := fwd.calls[0]; c.buildID != "bld-1" || c.providerID != prov || c.status != "succeeded" || c.exitCode != 0 {
 		t.Fatalf("unexpected forward: %+v", c)
+	}
+}
+
+// Every poll reads the attempts of the last hours.
+func TestNoteOfAMacHasALimit(t *testing.T) {
+	st, ctx := store.NewInMemory(), context.Background()
+	const mac = "55555555-5555-4555-8555-555555555555"
+	if err := errors.Join(st.CreateWorkload(ctx, &store.Workload{ID: "wl", Type: store.TypeIOSBuild, Status: store.StatusRunning}),
+		st.CreateAssignment(ctx, &store.Assignment{ID: "attempt", WorkloadID: "wl", ProviderID: mac, LatestStatus: store.StatusRunning})); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Group(Mount(Deps{Store: st, Dispatcher: dispatcher.New(st, nil)}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", "/v1/providers/"+mac+"/assigned-workloads/attempt/status",
+		strings.NewReader(`{"status":"failed","exit_code":1,"note":"a\u0000b`+strings.Repeat("x", 1<<20)+`"}`)))
+	wl, err := st.GetWorkload(ctx, "wl")
+	if w.Code != 200 || err != nil || wl.Result == nil || !strings.HasPrefix(wl.Result.Note, "abx") || len(wl.Result.Note) > 5000 {
+		t.Fatalf("%d, %v, %.300v", w.Code, err, wl)
+	}
+}
+
+// A file comes with the number of Macs that had the build before, also of those that did
+// not begin: the build-gateway tells by it whose files count.
+func TestResultSaysWhoseItIs(t *testing.T) {
+	st, ctx := store.NewInMemory(), context.Background()
+	const mac = "55555555-5555-4555-8555-555555555555"
+	if err := errors.Join(st.CreateWorkload(ctx, &store.Workload{
+		ID: "wl", Type: store.TypeIOSBuild, Status: store.StatusRunning, GivenBack: 1, NotBegun: 2, Labels: map[string]string{"build_id": "bld"},
+	}), st.CreateAssignment(ctx, &store.Assignment{ID: "attempt", WorkloadID: "wl", ProviderID: mac, LatestStatus: store.StatusRunning})); err != nil {
+		t.Fatal(err)
+	}
+	fwd := &recordingForwarder{}
+	r := chi.NewRouter()
+	r.Group(Mount(Deps{Store: st, Dispatcher: dispatcher.New(st, nil), BuildGateway: fwd}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("PUT", "/v1/providers/"+mac+"/assigned-workloads/attempt/artifacts/App.ipa", strings.NewReader("app")))
+	if want := (handlers.Attempt{BuildID: "bld", ProviderID: mac, ID: "attempt", Round: 3}); w.Code != 200 || fwd.from != want {
+		t.Errorf("%d, from %+v, want %+v", w.Code, fwd.from, want)
 	}
 }
 
@@ -192,7 +243,7 @@ func TestAssignedWorkloadsPoll(t *testing.T) {
 	defer srv.Close()
 
 	t.Run("provider A gets its pending iOS build", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/v1/providers/" + provA + "/assigned-workloads")
+		resp, err := http.Get(srv.URL + "/v1/providers/" + provA + "/assigned-workloads?protocol=2")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -230,7 +281,7 @@ func TestAssignedWorkloadsPoll(t *testing.T) {
 			t.Fatalf("status POST: want 200, got %d", resp.StatusCode)
 		}
 		// poll again → att-1 no longer dispatched.
-		r2, err := http.Get(srv.URL + "/v1/providers/" + provA + "/assigned-workloads")
+		r2, err := http.Get(srv.URL + "/v1/providers/" + provA + "/assigned-workloads?protocol=2")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -244,8 +295,19 @@ func TestAssignedWorkloadsPoll(t *testing.T) {
 		}
 	})
 
+	t.Run("the slash at the end changes nothing", func(t *testing.T) {
+		resp, err := http.Get(srv.URL + "/v1/providers/" + provB + "/assigned-workloads/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("got %d", resp.StatusCode)
+		}
+	})
+
 	t.Run("provider B gets nothing", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/v1/providers/" + provB + "/assigned-workloads")
+		resp, err := http.Get(srv.URL + "/v1/providers/" + provB + "/assigned-workloads?protocol=2")
 		if err != nil {
 			t.Fatal(err)
 		}
