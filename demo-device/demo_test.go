@@ -339,9 +339,32 @@ func TestLetterByLetter(t *testing.T) {
 	}
 }
 
+// iOS makes one long dash of two. The second one comes when the first is long in the phone.
+func TestSecondDash(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	w.send(`{"t":"text","text":"-"}`)
+	w.has("screen: press 45 0")
+	w.send(`{"t":"text","text":"-"}`)
+	w.has("screen: press 45 0", "letters: -")
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A text that comes before the program for letters has started waits for it.
+func TestLettersWait(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := newLetters().write(ctx, "ß"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("it did not wait: %v", err)
+	}
+}
+
 // Without the program inside the phone the texts are pasted, also when it ends in the middle.
 func TestWithoutLetters(t *testing.T) {
-	for _, how := range []string{"no", "one"} {
+	for _, how := range []string{"no", "one", "wrong"} {
 		t.Run(how, func(t *testing.T) {
 			t.Setenv("STAND_IN_LETTERS", how)
 			w := newWorld(t)

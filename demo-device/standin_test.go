@@ -162,6 +162,10 @@ func fakeLetters() error {
 		if os.Getenv("STAND_IN_LETTERS") == "one" {
 			return errors.New("it ends beside its first text")
 		}
+		if os.Getenv("STAND_IN_LETTERS") == "wrong" {
+			fmt.Println("no: not this one")
+			continue
+		}
 		fmt.Println("done")
 	}
 	return nil
