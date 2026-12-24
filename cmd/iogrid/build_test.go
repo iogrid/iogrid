@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -184,14 +185,182 @@ func TestPack_RefusesKeys(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	want := []string{".env", ".netrc", "AuthKey.p8", "android/app/release.keystore", "certs/dist.P12", "encrypted.pem", "plain.txt", "web/.env.production"}
-	if !slices.Equal(refused.files, want) {
-		t.Fatalf("refused %q,\n    want %q", refused.files, want)
+	if got := refused.names(); !slices.Equal(got, want) {
+		t.Fatalf("refused %q,\n    want %q", got, want)
 	}
 	src, err := pack(context.Background(), dir, "", append(want, "id_ed25519"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	os.Remove(src.path)
+}
+
+func (e *keyFilesError) names() (all []string) {
+	for _, f := range e.files {
+		all = append(all, f.name)
+	}
+	return all
+}
+
+// A token in a text that would be sent. The parts are put together here, so that no
+// scanner takes this file for a key.
+func TestPack_RefusesTokens(t *testing.T) {
+	const word = "Zx81Zx82Zx83Zx84Zx85"
+	dir, long := t.TempDir(), strings.Repeat("let a = 1\n", 250_000)
+	keys := map[string]struct{ text, kind string }{
+		"ghp.swift":  {`let t = "ghp` + "_" + word + `"`, "a token of GitHub (ghp_...)"},
+		"gho.txt":    {"https://x:gho" + "_" + word + "@example.com", "a token of GitHub (gho_...)"},
+		"ghs.txt":    {"ghs" + "_" + word, "a token of GitHub (ghs_...)"},
+		"ghs2.txt":   {"ghs" + "_12345_" + "eyJhbGciOi", "a token of GitHub (ghs_...)"},
+		"pat.txt":    {"github" + "_pat_" + word, "a token of GitHub (github_pat_...)"},
+		"aws.txt":    {"id=AKIA" + "ZX81ZX82ZX83ZX84", "an access key of AWS (AKIA...)"},
+		"stripe.js":  {"'sk" + "_live_" + word, "a live key of Stripe (sk_live_...)"},
+		"stripe2.js": {"'rk" + "_live_" + word, "a live key of Stripe (rk_live_...)"},
+		"slack.yml":  {"xoxb" + "-123456789012-1234", "a token of Slack (xoxb-...)"},
+		"slack2.yml": {"xoxp" + "-123456789012-1234", "a token of Slack (xoxp-...)"},
+		"gitlab.rb":  {"glpat" + "-" + word, "a token of GitLab (glpat-...)"},
+		"ours.txt":   {"iogk" + "_" + word, "an API key of ioGrid (iogk_...)"},
+		"ours2.json": {`{"env": "A=b\niog` + "_" + word + `"}`, "an API key of ioGrid (iog_...)"},
+		"long.txt":   {long + "ghp" + "_" + word + "\n" + long, "a token of GitHub (ghp_...)"},
+	}
+	for n, k := range keys {
+		write(t, dir, n, k.text)
+	}
+	for n, text := range map[string]string{
+		"Check.swift":  `if s.hasPrefix("ghp` + "_" + `") || s.hasPrefix("AKIA") { return }`,
+		"README.md":    "GITHUB_TOKEN=ghp" + "_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx or xoxb" + "-put-your-token-here-please",
+		"aws.md":       "AKIA" + "IOSFODNN7EXAMPLE",
+		"names.py":     "lengths_ABCDEFGHIJKLMNOP1 = weighs" + "_" + word,
+		"test.js":      "sk" + "_test_" + word,
+		"names.go":     "ghs" + "_eyJhbGciOi, ghs" + "_v1_eyJhbGciOi",
+		"picture.webp": "\x00ghp" + "_" + word,
+		"allowed.txt":  "ghp" + "_" + word,
+	} {
+		write(t, dir, n, text)
+	}
+	_, err := pack(context.Background(), dir, "", []string{"allowed.txt"})
+	var refused *keyFilesError
+	if !errors.As(err, &refused) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, f := range refused.files {
+		if keys[f.name].kind != f.kind {
+			t.Errorf("%s: %q, want %q", f.name, f.kind, keys[f.name].kind)
+		}
+		if !strings.Contains(err.Error(), "\n    "+f.name+": "+f.kind+"\n") {
+			t.Errorf("the message does not name %s", f.name)
+		}
+		delete(keys, f.name)
+	}
+	if len(keys) > 0 {
+		t.Errorf("not found: %v", keys)
+	}
+	if said := err.Error(); strings.Contains(said, "Zx81") || strings.Contains(said, "ZX81") || strings.Contains(said, "1234") {
+		t.Errorf("the message shows a token:\n%s", said)
+	}
+	src, err := pack(context.Background(), dir, "", append(refused.names(), "allowed.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(src.path)
+}
+
+// repeated reads as line again and again, size bytes in all, and last at the end.
+type repeated struct {
+	line, last string
+	size, at   int
+}
+
+func (r *repeated) Read(p []byte) (n int, err error) {
+	for n < len(p) && r.at < r.size+len(r.last) {
+		part := r.last[max(0, r.at-r.size):]
+		if r.at < r.size {
+			part = r.line[r.at%len(r.line):]
+			part = part[:min(len(part), r.size-r.at)]
+		}
+		c := copy(p[n:], part)
+		n, r.at = n+c, r.at+c
+	}
+	if n == 0 {
+		return 0, io.EOF
+	}
+	return n, nil
+}
+
+func TestFindToken_Large(t *testing.T) {
+	const size = 1 << 16
+	token := " ghp" + "_Zx81Zx82Zx83Zx84"
+	// Wherever the token stands between two parts, and in a part's two bytes before it.
+	for shift := -2 * tokenRoom; shift <= 2*tokenRoom; shift++ {
+		at := size + 2*tokenRoom + shift
+		if kind, err := findToken(context.Background(), &repeated{line: "-", last: token + strings.Repeat("-", size), size: at}, size); err != nil || kind == "" {
+			t.Fatalf("a token at byte %d is not found: %v", at, err)
+		}
+		if kind, _ := findToken(context.Background(), &repeated{line: "s", last: token[1:] + strings.Repeat("-", size), size: at}, size); kind != "" {
+			t.Fatalf("the end of a word at byte %d is a token", at)
+		}
+	}
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	began := time.Now()
+	kind, err := findToken(context.Background(), &repeated{line: "let key = highs_and_lows(AKIA, ghp_)\n", last: token, size: 300 << 20}, 1<<20)
+	took := time.Since(began)
+	runtime.ReadMemStats(&after)
+	if err != nil || kind == "" {
+		t.Fatalf("%q, %v", kind, err)
+	}
+	mb := (after.TotalAlloc - before.TotalAlloc) >> 20
+	t.Logf("300 MB took %s", took)
+	if took > time.Minute || mb > 8 {
+		t.Errorf("300 MB took %s and %d MB of memory", took, mb)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := findToken(ctx, &repeated{line: "a", size: 300 << 20}, 1<<20); !errors.Is(err, context.Canceled) {
+		t.Errorf("interrupted: %v", err)
+	}
+}
+
+// Git gets neither the API key nor the secrets of the build.
+func TestBuild_WhatGitGets(t *testing.T) {
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, bin := t.TempDir(), t.TempDir()
+	write(t, dir, "a", "x")
+	seen := filepath.Join(bin, "seen")
+	write(t, bin, "git", "#!/bin/sh\nenv >> '"+seen+"'\ncat /proc/$PPID/environ >/dev/null 2>&1 && echo READABLE >> '"+seen+"'\nexec '"+real+"' \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got buildRequest
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		if r.Header.Get("Authorization") != "Bearer hunter-key" || got.Secrets["ONE"] != "hunter-one" || got.Secrets["TWO"] != "hunter-two" {
+			t.Errorf("the service gets %v", got.Secrets)
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	for name, value := range map[string]string{
+		"PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH"), "IOGRID_BUILD_URL": srv.URL, "OTHER": "stays",
+		"IOGRID_API_KEY": "hunter-key", "IOGRID_BUILD_SECRETS": "ONE=hunter-one", "TWO": "hunter-two",
+	} {
+		t.Setenv(name, value)
+	}
+	if code := cmdBuild([]string{"--dir", dir, "--command", "x", "--secret", "TWO"}); code != exitService {
+		t.Errorf("exit code %d", code)
+	}
+	env, err := os.ReadFile(seen)
+	if err != nil || !bytes.Contains(env, []byte("OTHER=stays\n")) || bytes.Contains(env, []byte("hunter")) {
+		t.Errorf("git gets, %v:\n%s", err, env)
+	}
+	if bytes.Contains(env, []byte("READABLE")) && os.Getuid() != 0 {
+		t.Error("git can read what the tool was started with")
+	}
 }
 
 // .gitignore says nothing about a file that is committed already, so the advice to name
@@ -522,6 +691,60 @@ func TestBuild_Cancel(t *testing.T) {
 		}
 		if n != c.deletes || !strings.Contains(said.String(), "no trusted Mac is connected (place 2 in the queue)") {
 			t.Errorf("%s: %d cancellations, want %d; said:\n%s", c.name, n, c.deletes, said)
+		}
+	}
+}
+
+// What a build prints is no command for the runner of a GitHub job, however the tool
+// ends. After that the runner takes commands again.
+func TestBuild_InGitHub(t *testing.T) {
+	evil := "::add-path::/evil\r##[add-path]/evil"
+	words := map[string]bool{}
+	for _, c := range []struct {
+		name            string
+		hang, interrupt bool
+		away            bool // the service, after the first line
+		want            int
+	}{
+		{name: "ended", want: 7},
+		{name: "interrupted", hang: true, interrupt: true, want: exitCancelled},
+		{name: "the connection stays lost", away: true, want: exitService},
+	} {
+		s, client, said := startService(t, buildView{Status: "failed", ExitCode: 7})
+		s.hang = c.hang
+		if c.away {
+			client.giveUp = 0
+		}
+		dir := t.TempDir()
+		write(t, dir, "a", "x")
+		ctx, cancel := context.WithCancel(context.Background())
+		if c.interrupt {
+			time.AfterFunc(300*time.Millisecond, cancel)
+		}
+		if c.away { // the first try of everything goes wrong, and here there is no second one
+			s.calls = append(s.calls, "POST /v1/builds", "PUT /v1/builds/b1/source")
+		}
+		var log strings.Builder
+		if code := runBuild(ctx, client, &buildOptions{dir: dir, command: "x", inGitHub: true}, &log); code != c.want {
+			t.Errorf("%s: exit code %d, want %d\n%s", c.name, code, c.want, said)
+		}
+		cancel()
+		lines := strings.Split(strings.TrimSuffix(log.String(), "\n"), "\n")
+		word, found := strings.CutPrefix(lines[0], "::stop-commands::")
+		if !found || len(word) < 20 || words[word] || lines[len(lines)-1] != "::"+word+"::" {
+			t.Errorf("%s: the output is %q", c.name, lines)
+		}
+		words[word] = true
+		sent, _ := json.Marshal(s.got)
+		if strings.Contains(said.String()+string(sent)+string(s.source), word) {
+			t.Errorf("%s: the word is told to others", c.name)
+		}
+	}
+	for inGitHub, want := range map[bool]string{false: "iogrid: x\n" + evil + "\n", true: "iogrid: x\n: :add-path: :/evil ## [add-path]/evil\n"} {
+		var got strings.Builder
+		speaker(&got, inGitHub)("x\n%s", evil)
+		if got.String() != want {
+			t.Errorf("the tool itself says %q, want %q", &got, want)
 		}
 	}
 }

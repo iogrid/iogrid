@@ -3,6 +3,7 @@
 package builds
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -482,15 +484,30 @@ func action(t *testing.T, w *world) {
 		t.Fatal(err)
 	}
 	dir, good := t.TempDir(), sum(t, filepath.Join(w.bin, "iogrid"))
+	bin := t.TempDir()
+	for _, name := range []string{"uname", "curl", "sha256sum", "git"} { // each says what it could read
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		more := ""
+		if name == "git" { // which the tool starts, and it was started with the key
+			more = "cat /proc/$PPID/environ; "
+		}
+		write(t, bin, name, "#!/bin/sh\n{ echo '"+name+":'; env; "+more+"} >> '"+bin+"/seen' 2>/dev/null\nexec '"+path+"' \"$@\"\n")
+		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	write(t, dir, "app/a", "x")
 	// What an ordinary React Native project has in Git.
 	write(t, dir, "app/android/app/debug.keystore", "public")
 	write(t, dir, "app/.env.production", "API=https://api.example.com\n")
 	env := []string{
-		"RUNNER_TEMP=" + t.TempDir(), "RELEASES_URL=" + release.URL, "TOOL_VERSION=v9.9.9",
+		"PATH=" + bin + ":" + os.Getenv("PATH"), "RUNNER_TEMP=" + t.TempDir(), "RELEASES_URL=" + release.URL, "TOOL_VERSION=v9.9.9",
 		"IOGRID_BUILD_COMMAND=mkdir out\nprintf '%s %s' \"$A\" \"$B\" > App\npython3 -m zipfile -c out/App.ipa App\necho \"$B\"", "IOGRID_BUILD_RESULTS=out/*.ipa\n",
 		"IOGRID_BUILD_ENV=A=one two\n", "IOGRID_BUILD_SECRETS=B=" + strings.Repeat("x", 20) + "\n",
-		"PROJECT_DIR=app", "OUTPUT_DIR=results", "TIMEOUT=10m",
+		"PROJECT_DIR=app", "OUTPUT_DIR=results", "TIMEOUT=10m", "GITHUB_ACTIONS=true",
 	}
 	bad := w.program(t, dir, append(env, "TOOL_SHA256="+strings.Repeat("0", 64)), "bash", script)
 	bad.exits(t, 125)
@@ -501,7 +518,7 @@ func action(t *testing.T, w *world) {
 	stopped := w.program(t, dir, env, "bash", script)
 	stopped.exits(t, 2)
 	if said := stopped.say.String(); m.begun(t) != 0 || strings.Contains(said, "debug.keystore") ||
-		!strings.Contains(said, "    .env.production\n") || !strings.Contains(said, "allow-key-files") {
+		!strings.Contains(said, "    .env.production: ") || !strings.Contains(said, "allow-key-files") {
 		t.Fatalf("with a file that looks like a key: %s %s", &stopped.log, &stopped.say)
 	}
 	r := w.program(t, dir, append(env, "IOGRID_BUILD_ALLOW_KEY_FILES=.env.production\n"), "bash", script)
@@ -509,8 +526,17 @@ func action(t *testing.T, w *world) {
 	if got := inZip(t, filepath.Join(dir, "results", "App.ipa"), "App"); got != "one two "+strings.Repeat("x", 20) {
 		t.Fatalf("result = %q", got)
 	}
-	if !strings.Contains(r.log.String(), "***\n") {
+	log, off := strings.CutPrefix(r.log.String(), "::stop-commands::")
+	word, output, _ := strings.Cut(log, "\n")
+	if !off || len(word) < 20 || !strings.Contains(output, "***\n") || !strings.HasSuffix(output, "\n::"+word+"::\n") {
 		t.Fatalf("log = %q", &r.log)
+	}
+	seen, err := os.ReadFile(filepath.Join(bin, "seen"))
+	if err != nil || !bytes.Contains(seen, []byte("curl:\n")) || !bytes.Contains(seen, []byte("git:\n")) {
+		t.Fatalf("the action started: %v\n%s", err, seen)
+	}
+	if bytes.Contains(seen, []byte(w.apiKey)) || bytes.Contains(seen, []byte(strings.Repeat("x", 20))) {
+		t.Error("a program that the action starts gets the API key or a secret")
 	}
 	// What the test sets here, a workflow can only set with an input.
 	inputs, err := os.ReadFile(filepath.Join(filepath.Dir(script), "action.yml"))

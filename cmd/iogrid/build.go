@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -54,7 +57,8 @@ Options:
                         never from the command line; *** stands for it in the log
   --timeout DURATION    limit for the build, from its begin to its results, 1m to 2h (default: 1h)
   --max-wait DURATION   cancel if no Mac has begun by then (default: 24h)
-  --allow-key-file PATH send this file although it looks like a key; can be repeated
+  --allow-key-file PATH send this file although it looks like a key or has a token in
+                        it; can be repeated
   --attach BUILD_ID     go on with a build that was started before. Ctrl-C then only
                         ends the tool
 
@@ -86,6 +90,7 @@ type buildOptions struct {
 	results, allow                   listFlag
 	env, secrets                     map[string]string
 	noResults                        bool
+	inGitHub                         bool // the output is read by a runner of GitHub
 	timeout, maxWait                 time.Duration
 }
 
@@ -211,7 +216,9 @@ func parseBuild(args []string) (*buildOptions, error) {
 
 // cmdBuild returns the exit code.
 func cmdBuild(args []string) int {
-	say := func(format string, args ...any) { fmt.Fprintf(os.Stderr, "iogrid: "+format+"\n", args...) }
+	hide()
+	inGitHub := os.Getenv("GITHUB_ACTIONS") == "true"
+	say := speaker(os.Stderr, inGitHub)
 	o, err := parseBuild(args)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Print(buildUsage)
@@ -226,6 +233,11 @@ func cmdBuild(args []string) int {
 		say("no API key: set IOGRID_API_KEY to your key for builds. How to get one:\n  %s", keyHelp)
 		return exitUsage
 	}
+	// Git and what it starts have no use for them.
+	for _, name := range append(slices.Collect(maps.Keys(o.secrets)), "IOGRID_API_KEY", "IOGRID_BUILD_SECRETS") {
+		os.Unsetenv(name)
+	}
+	o.inGitHub = inGitHub
 	base := os.Getenv("IOGRID_BUILD_URL")
 	if base == "" {
 		base = defaultBuildURL
@@ -235,6 +247,31 @@ func cmdBuild(args []string) int {
 	defer stop()
 	context.AfterFunc(ctx, stop)
 	return runBuild(ctx, newBuildClient(base, key, say), o, os.Stdout)
+}
+
+// noCommand breaks what a runner of GitHub takes for a command: "::" at the begin of a
+// line, and "##[" anywhere. For it a line also begins after "\r".
+var noCommand = strings.NewReplacer("::", ": :", "##[", "## [", "\r", " ")
+
+// speaker returns what the tool itself says things with. A part of them may come from
+// the service.
+func speaker(to io.Writer, inGitHub bool) func(format string, args ...any) {
+	return func(format string, args ...any) {
+		text := fmt.Sprintf("iogrid: "+format+"\n", args...)
+		if inGitHub {
+			text = noCommand.Replace(text)
+		}
+		fmt.Fprint(to, text)
+	}
+}
+
+// stopCommands makes a runner of GitHub take no commands from log until resume is called,
+// so a package in the build cannot set anything in the job. Only the word ends it, and
+// that is made here and told to nobody else. Without resume it ends with the step.
+func stopCommands(log io.Writer) (resume func()) {
+	word := rand.Text()
+	fmt.Fprintf(log, "::stop-commands::%s\n", word)
+	return func() { fmt.Fprintf(log, "::%s::\n", word) }
 }
 
 func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Writer) int {
@@ -314,6 +351,9 @@ func startAndFollow(ctx context.Context, c *buildClient, o *buildOptions, id *st
 		showWaiting(ctx, c, *id, o.maxWait, cancel)
 	}()
 	defer func() { cancel(nil); <-shown }() // it says nothing after the end
+	if o.inGitHub {
+		defer stopCommands(log)()
+	}
 	if err := c.follow(ctx, *id, log); err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			err = cause
