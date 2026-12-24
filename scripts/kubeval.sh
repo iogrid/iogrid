@@ -8,7 +8,7 @@
 #
 # A kind without a schema fails: --fetch gets it, or SKIP names it, for the kinds of
 # operators. Those the server-side dry-run validates (server-dry-run.sh).
-# A new Kubernetes version: change KUBERNETES, run --fetch, remove the old folder.
+# A new Kubernetes version: infra/k8s/schemas/README.md
 #
 # Needs yq v4. kubeval itself is pinned by its checksum and kept in KUBEVAL_DIR (default
 # ~/.cache/iogrid-tests); Linux on amd64 only. Tests: scripts/test-kubeval.sh

@@ -8,6 +8,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+version="$(sed -n 's/^KUBERNETES=//p' "$HERE/kubeval.sh")"
 fail=0
 
 expect() { # <pass|fail> <name> <text the output must contain> <yaml> [variable=value...]
@@ -34,7 +35,7 @@ expect fail "a field that does not exist" "Additional property prot is not allow
 expect fail "a value of the wrong type" "Invalid type" "$(service $'  ports:\n    - port: eighty')"
 expect fail "a mistake in the second document" "Invalid type" "$good"$'\n---\n'"$(service $'  ports: 80' | sed 's/name: s$/name: t/')"
 expect pass "a kind of an operator" "not validated against a schema" "$issuer"
-expect fail "a kind that nobody named" "no schema for Lease of coordination.k8s.io/v1: v1.34.4-standalone-strict/lease-coordination-v1.json" \
+expect fail "a kind that nobody named" "no schema for Lease of coordination.k8s.io/v1: v$version-standalone-strict/lease-coordination-v1.json" \
   $'apiVersion: coordination.k8s.io/v1\nkind: Lease\nmetadata:\n  name: l'
 expect fail "an old version of a kind" "no schema for CronJob of batch/v1beta1" $'apiVersion: batch/v1beta1\nkind: CronJob\nmetadata:\n  name: c'
 expect fail "an empty manifest" "no object in" ""
