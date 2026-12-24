@@ -1,0 +1,48 @@
+package server_test
+
+import (
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
+	"github.com/iogrid/iogrid/coordinator/shared/workload/workloadtest"
+)
+
+// The table of docs/adr/0004-paying-for-builds.md, section 8.
+func TestWhoCallsIsCounted(t *testing.T) {
+	cluster := workloadtest.New(t)
+	cluster.Setenv(t, workload.BuildGateway)
+	log := slog.New(slog.DiscardHandler)
+	keys := auth.NewStaticValidator()
+	keys.Add("customer-key", auth.Identity{WorkspaceID: "ws"})
+	r := chi.NewRouter()
+	server.New(server.Deps{
+		Validator: keys, DispatchToken: "dispatch", Logger: log, Callers: workload.NewReceiver(workload.BuildGateway, log),
+		Service: builds.NewService(builds.Options{Store: store.NewInMemory(nil), Dispatcher: workloadclient.NewInMemory(nil), Logger: log}),
+	})(r)
+	const door = "/internal/v1/builds/b1"
+	for path, method := range map[string]string{door + "/status": "POST", door + "/logs": "POST"} {
+		cluster.Door(t, workload.BuildGateway, r, func() *http.Request {
+			req := httptest.NewRequest(method, path, strings.NewReader(`{"status":""`))
+			req.Header.Set("X-Iogrid-Dispatch-Token", "dispatch")
+			return req
+		}, "X-Iogrid-Dispatch-Token", workload.WorkloadsSvc)
+	}
+	for _, path := range []string{"/v1/builds", "/v1/builds/b1", "/v1/xcode-versions"} {
+		cluster.NoDoor(t, workload.BuildGateway, r, func() *http.Request {
+			req := httptest.NewRequest("GET", path, nil)
+			req.Header.Set("Authorization", "Bearer customer-key")
+			return req
+		})
+	}
+}

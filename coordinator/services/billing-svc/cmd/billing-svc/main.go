@@ -39,6 +39,7 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -138,6 +139,7 @@ func main() {
 		OffRamp: offRampSvc,
 		Grid:    gridDeps,
 		Credit:  &server.CreditDeps{Ledger: credit, ServiceToken: svcauth.FromEnv(logger), Logger: logger},
+		Callers: workload.NewReceiver(workload.BillingSvc, logger),
 	}
 
 	if err := sharedserver.Run(ctx, sharedserver.Options{

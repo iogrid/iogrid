@@ -1,0 +1,97 @@
+package server
+
+import (
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
+	"github.com/iogrid/iogrid/coordinator/shared/workload/workloadtest"
+)
+
+// The table of docs/adr/0004-paying-for-builds.md, section 8. The database is away,
+// so an answer of 503 or 500 is one behind the check.
+func TestWhoCallsIsCounted(t *testing.T) {
+	cluster := workloadtest.New(t)
+	cluster.Setenv(t, workload.BillingSvc)
+	pool, err := pgxpool.New(t.Context(), "postgres://nobody@127.0.0.1:1/none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	log := slog.New(slog.DiscardHandler)
+	r := chi.NewRouter()
+	Mount(Deps{
+		Store: store.New(pool), Grid: &GridDeps{},
+		Credit:  &CreditDeps{ServiceToken: "token", Logger: log, Ledger: ledger.New(pool, ledger.Limits{})},
+		Callers: workload.NewReceiver(workload.BillingSvc, log),
+	})(r)
+
+	call := func(method, path string) func() *http.Request {
+		return func() *http.Request {
+			req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer token")
+			return req
+		}
+	}
+	ledgerRoutes := map[string]string{
+		"POST /v1/credit/holds/{buildID}":               workload.BuildGateway,
+		"GET /v1/credit/holds/{buildID}":                workload.BuildGateway,
+		"POST /v1/credit/holds/{buildID}/close":         workload.BuildGateway,
+		"POST /v1/credit/holds/{buildID}/refund":        workload.GatewayBFF,
+		"POST /v1/credit/grants":                        workload.GatewayBFF,
+		"POST /v1/credit/accounts/{workspaceID}/freeze": workload.GatewayBFF,
+		"GET /v1/credit":                                workload.GatewayBFF,
+		"GET /v1/alarms":                                workload.GatewayBFF,
+		"POST /v1/alarms/{id}/close":                    workload.GatewayBFF,
+		"POST /v1/alarms":                               "", // not in the table
+	}
+	known := 0
+	if err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if !strings.HasPrefix(route, "/v1/credit") && !strings.HasPrefix(route, "/v1/alarms") {
+			return nil
+		}
+		from, listed := ledgerRoutes[method+" "+route]
+		if !listed {
+			t.Errorf("%s %s is not here: who calls it?", method, route)
+			return nil
+		}
+		known++
+		c := call(method, strings.NewReplacer("{buildID}", aBuild, "{workspaceID}", aWorkspace, "{id}", "7").Replace(route))
+		if from == "" {
+			cluster.NoDoor(t, workload.BillingSvc, r, c)
+			return nil
+		}
+		cluster.Door(t, workload.BillingSvc, r, c, "Authorization", from)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if known != len(ledgerRoutes) {
+		t.Errorf("%d routes of the ledger, want %d", known, len(ledgerRoutes))
+	}
+
+	// These take no service token yet, so there is no wrong one either.
+	for _, c := range [][2]string{
+		{"POST", "/iogrid.billing.v1.ApiKeyService/CreateApiKey"}, {"POST", "/iogrid.billing.v1.ApiKeyService/ListApiKeys"},
+		{"POST", "/iogrid.billing.v1.ApiKeyService/RevokeApiKey"}, {"GET", "/v1/grid/balance"},
+	} {
+		cluster.Door(t, workload.BillingSvc, r, call(c[0], c[1]), "", workload.GatewayBFF)
+	}
+	// The older ones have other callers too, which show nothing.
+	for _, c := range [][2]string{
+		{"POST", "/iogrid.billing.v1.ApiKeyService/ValidateApiKey"}, {"POST", "/iogrid.billing.v1.ApiKeyService/RegisterConsumerAccount"},
+		{"POST", "/iogrid.billing.v1.SubscriptionService/GetSubscription"}, {"POST", "/v1/grid/build-end"}, {"POST", "/v1/grid/session-end"},
+		{"GET", "/v1/"},
+	} {
+		cluster.NoDoor(t, workload.BillingSvc, r, call(c[0], c[1]))
+	}
+}

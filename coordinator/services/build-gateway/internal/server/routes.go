@@ -41,6 +41,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // Deps bundles the runtime dependencies the handlers need. Pre-wired
@@ -50,6 +51,7 @@ type Deps struct {
 	Validator     auth.Validator
 	DispatchToken string // shared-secret guarding internal/artifacts
 	Logger        *slog.Logger
+	Callers       *workload.Receiver // counts who calls the internal routes
 }
 
 // New builds a Mount function bound to deps. The returned function is what
@@ -383,6 +385,7 @@ func (h *handlers) dispatchTokenMiddleware(next http.Handler) http.Handler {
 				"missing or invalid X-Iogrid-Dispatch-Token")
 			return
 		}
+		h.deps.Callers.Count(r, workload.WorkloadsSvc)
 		next.ServeHTTP(w, r)
 	})
 }

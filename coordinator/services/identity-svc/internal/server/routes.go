@@ -15,6 +15,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/handlers"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // MountConfig bundles every collaborator the routes need. We pass the
@@ -40,6 +41,8 @@ type MountConfig struct {
 	InternalToken string
 	// ServiceToken guards the sign-in of the website. Empty refuses it.
 	ServiceToken string
+	// Callers counts which service names a user.
+	Callers *workload.Receiver
 }
 
 // MountFunc returns the function the shared bootstrap will hand to its
@@ -52,7 +55,7 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		// chi rejects middleware additions once routes are present.
 		// Scope the bearer middleware to a Group sub-router instead.
 		r.Group(func(r chi.Router) {
-			r.Use(authmw.VerifyBearer(cfg.Signer))
+			r.Use(authmw.VerifyBearer(cfg.Signer, cfg.Callers))
 			// All four handler trees (API, Workspace, Identity, Auth)
 			// share the /v1 prefix. chi.Mux allows Route("/v1", ...)
 			// only once per parent — so own the /v1 here and mount
@@ -95,6 +98,6 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 			r.Get("/internal/v1/users/{userID}/wallet",
 				handlers.InternalAuth(cfg.InternalToken, cfg.Auth.InternalGetUserWallet))
 		}
-		r.Post("/internal/v1/users/sign-in", cfg.API.InternalSignIn(cfg.ServiceToken))
+		r.Post("/internal/v1/users/sign-in", cfg.API.InternalSignIn(cfg.ServiceToken, cfg.Callers))
 	}
 }

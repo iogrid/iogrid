@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/grid"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // GridDeps bundles the collaborators of the /v1/grid routes. Wired up in main.go
@@ -22,13 +23,13 @@ type GridDeps struct {
 }
 
 // mountGrid attaches the /v1/grid routes to the router. Called from server.Mount.
-func mountGrid(r chi.Router, deps *GridDeps) {
+func mountGrid(r chi.Router, deps *GridDeps, callers *workload.Receiver) {
 	if deps == nil {
 		return
 	}
 	r.Post("/v1/grid/session-end", deps.handleSessionEnd)
 	r.Post("/v1/grid/build-end", deps.handleBuildEnd)
-	r.Get("/v1/grid/balance", handleBalance)
+	r.With(callers.From(workload.GatewayBFF)).Get("/v1/grid/balance", handleBalance)
 }
 
 // ── /v1/grid/build-end ──────────────────────────────────────────────

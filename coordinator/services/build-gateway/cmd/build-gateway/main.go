@@ -98,6 +98,7 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -144,7 +145,10 @@ func main() {
 	// billing-svc on terminal status. Empty BILLING_SVC_URL → Noop (dev).
 	var gridSettler gridsettle.Settler = gridsettle.Noop{}
 	if billingURL := os.Getenv("BILLING_SVC_URL"); billingURL != "" {
-		gridSettler = &gridsettle.HTTPSettler{BaseURL: billingURL}
+		gridSettler = &gridsettle.HTTPSettler{BaseURL: billingURL, Client: &http.Client{
+			Timeout:   5 * time.Second,
+			Transport: workload.Transport(nil, map[string]string{workload.BillingSvc: billingURL}),
+		}}
 		logger.Info("grid build settlement enabled", slog.String("billing_svc", billingURL))
 	}
 	// Wallet resolution (#718): identity-svc internal endpoint. Empty
@@ -202,6 +206,7 @@ func main() {
 		Validator:     validator,
 		DispatchToken: os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Logger:        logger,
+		Callers:       workload.NewReceiver(workload.BuildGateway, logger),
 	})
 
 	err = sharedserver.Run(ctx, sharedserver.Options{
@@ -315,7 +320,8 @@ func buildDispatcher(logger *slog.Logger) workloadclient.Dispatcher {
 	logger.Info("dispatching builds to workloads-svc over Connect-Go",
 		slog.String("workloads_svc_url", url))
 	client := serviceClient()
-	client.Transport = workloadclient.WithDispatchToken(os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"), client.Transport)
+	client.Transport = workloadclient.WithDispatchToken(os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
+		workload.Transport(client.Transport, map[string]string{workload.WorkloadsSvc: url}))
 	return workloadclient.NewConnect(url, client)
 }
 

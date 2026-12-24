@@ -29,6 +29,7 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -185,6 +186,7 @@ func main() {
 			Log:                      logger,
 			ProviderEndpointTemplate: providerEndpoint,
 			BuildGateway:             buildGatewayFwd,
+			Callers:                  workload.NewReceiver(workload.WorkloadsSvc, logger),
 		}, serviceToken, dispatchToken, providerKeys),
 		LongLivedStreams: true,
 	}); err != nil {
