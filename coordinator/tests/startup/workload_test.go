@@ -24,6 +24,7 @@ import (
 // (docs/adr/0004-paying-for-builds.md, piece 2). A service that forgot to count
 // would look like one that has only good callers.
 func TestServicesShowWhichOneTheyAre(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	cluster := workloadtest.New(t)
 	one := func(name string) *run { return find(t, w, name, "who", "127.0.0.1:1") }
@@ -57,7 +58,7 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 	pod(work, workload.WorkloadsSvc)
 	pod(report, workload.TransparencyReport, workload.GatewayBFF)
 
-	identity.withValkey(t, w.valkey.admin.Options().Addr, 1)
+	identity.withValkey(t, w.valkey.admin.Options().Addr, w.valkey.number(t))
 	bff.env["IDENTITY_SVC_URL"], bff.env["BILLING_SVC_URL"] = "http://"+identity.health, "http://"+billing.health
 	bff.env["JWKS_URL"] = "http://" + identity.health + "/v1/.well-known/jwks.json"
 	build.env["WORKLOADS_SVC_URL"], build.env["BUILD_GATEWAY_STATIC_WORKSPACE"] = "http://"+work.health, uuid.NewString()

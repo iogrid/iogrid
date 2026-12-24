@@ -19,12 +19,17 @@
 # The tests in go-integration-not-gated.txt are not run; they are printed with
 # their reason.
 #
-# COORDINATOR_DIR and NOT_GATED are overridden by test-go-integration.sh.
+# A package may take LIMIT. That is far more than the slowest one needs (tests/startup,
+# under 3 minutes), and far less than the 30 minutes of the job, so that Go still says
+# which tests hang.
+#
+# COORDINATOR_DIR, NOT_GATED and LIMIT are overridden by test-go-integration.sh.
 
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 COORDINATOR="${COORDINATOR_DIR:-"$HERE/../coordinator"}"
 NOT_GATED="${NOT_GATED:-"$HERE/go-integration-not-gated.txt"}"
+LIMIT="${LIMIT:-10m}"
 export PGHOST="${PGHOST:-localhost}" PGPORT="${PGPORT:-5432}"
 export PGUSER="${PGUSER:-postgres}" PGPASSWORD="${PGPASSWORD:-postgres}"
 export REDIS_URL="${REDIS_URL:-redis://localhost:6379/0}"
@@ -45,6 +50,12 @@ complain() {
 tests() {
   jq -rR --arg action "$1" \
     'fromjson? | select(.Action == $action) | .Test // "(the whole package)"' "$OUT"
+}
+
+# hung — the tests that Go cut off at the limit, "TestA (9m58s), TestB (3s)".
+hung() {
+  jq -rRj 'fromjson? | .Output // empty' "$OUT" \
+    | sed -n '/^panic: test timed out/,/^$/s/^\t\t\(Test.*\)/\1/p' | paste -sd '|' | sed 's/|/, /g'
 }
 
 # An entry for a test that is gone would exempt a later one with that name.
@@ -79,8 +90,9 @@ for pkg in ${PACKAGES[@]+"${PACKAGES[@]}"}; do
   if ! (cd "$COORDINATOR/$pkg" \
     && DATABASE_URL="$dsn" WORKLOADS_SVC_SRV_DATABASE_URL="$dsn" AUDIT_POSTGRES_DSN="$dsn" \
        WORKLOADS_SVC_DISP_DATABASE_URL="$dsn" BUILD_GATEWAY_TEST_DATABASE_URL="$dsn" \
-       go test -tags=integration -count=1 -json ${not_run:+-skip "^($not_run)\$"} .) >"$OUT" 2>&1; then
-    complain "$pkg: tests failed"
+       go test -tags=integration -count=1 -timeout "$LIMIT" -json ${not_run:+-skip "^($not_run)\$"} .) >"$OUT" 2>&1; then
+    cut_off="$(hung)"
+    complain "$pkg: ${cut_off:+cut off after $LIMIT, still running: }${cut_off:-tests failed}"
     result=FAIL
   fi
   while IFS= read -r test; do

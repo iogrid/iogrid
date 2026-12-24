@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,7 +45,7 @@ func newSecret(before, after string) (value, mark string) {
 // nasty is a password with every character that means something in an address.
 func nasty() (value, mark string) { return newSecret(`p@:/?#%41 `, ` &=+,;'"\$`) }
 
-func writeFile(t *testing.T, dir, name, content string) string {
+func writeFile(t testing.TB, dir, name, content string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -59,13 +61,14 @@ func writeFile(t *testing.T, dir, name, content string) string {
 type postgres struct {
 	mu         sync.Mutex
 	admin      *pgx.Conn // one statement at a time
+	databases  atomic.Int64
 	host, port string
 	ca         string
 }
 
 func sqlString(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
-func startPostgres(t *testing.T) *postgres {
+func startPostgres(t testing.TB) *postgres {
 	t.Helper()
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
@@ -105,7 +108,7 @@ host all "/^startup_" all reject
 	return p
 }
 
-func (p *postgres) exec(t *testing.T, sql string) {
+func (p *postgres) exec(t testing.TB, sql string) {
 	t.Helper()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -114,7 +117,7 @@ func (p *postgres) exec(t *testing.T, sql string) {
 	}
 }
 
-func (p *postgres) scan(t *testing.T, into any, sql string, args ...any) {
+func (p *postgres) scan(t testing.TB, into any, sql string, args ...any) {
 	t.Helper()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -124,12 +127,12 @@ func (p *postgres) scan(t *testing.T, into any, sql string, args ...any) {
 }
 
 // shell runs a command where the server runs, in its data folder.
-func (p *postgres) shell(t *testing.T, command string) {
+func (p *postgres) shell(t testing.TB, command string) {
 	t.Helper()
 	p.exec(t, "COPY (SELECT 1 WHERE false) TO PROGRAM "+sqlString(command))
 }
 
-func (p *postgres) serverFile(t *testing.T, name, content string) {
+func (p *postgres) serverFile(t testing.TB, name, content string) {
 	t.Helper()
 	p.exec(t, "COPY (SELECT unnest(string_to_array("+sqlString(strings.TrimSuffix(content, "\n"))+", E'\\n'))) TO PROGRAM "+
 		sqlString("umask 077 && cat > "+name))
@@ -139,11 +142,12 @@ func (p *postgres) serverFile(t *testing.T, name, content string) {
 type login struct{ role, database, dir, mark string }
 
 // newDatabase does what the platform does for one database: a role that owns it
-// and nothing else, and the files of the postgres contract v1.
+// and nothing else, and the files of the postgres contract v1. No other test gets
+// the same one.
 func (p *postgres) newDatabase(t *testing.T, service string) *login {
 	t.Helper()
 	password, mark := nasty()
-	name := "startup_" + strings.ReplaceAll(service, "-", "_")
+	name := fmt.Sprintf("startup_%s_%d", strings.ReplaceAll(service, "-", "_"), p.databases.Add(1))
 	l := &login{role: name + "@role", database: name + "/db", dir: t.TempDir(), mark: mark}
 	role, db := pgx.Identifier{l.role}.Sanitize(), pgx.Identifier{l.database}.Sanitize()
 	p.exec(t, "DROP DATABASE IF EXISTS "+db+" WITH (FORCE)")
@@ -172,7 +176,7 @@ func (p *postgres) connections(t *testing.T, l *login) (n int) {
 	return n
 }
 
-func serverCertificate(t *testing.T, host string) (ca, cert, key string) {
+func serverCertificate(t testing.TB, host string) (ca, cert, key string) {
 	t.Helper()
 	newKey := func() *ecdsa.PrivateKey {
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -216,9 +220,10 @@ type valkey struct {
 	addr         string // without the password, without a database number
 	passwordFile string
 	mark         string
+	free         chan int // the database numbers that no test uses
 }
 
-func startValkey(t *testing.T) *valkey {
+func startValkey(t testing.TB) *valkey {
 	t.Helper()
 	ctx := context.Background()
 	raw := os.Getenv("REDIS_URL")
@@ -242,12 +247,31 @@ func startValkey(t *testing.T) *valkey {
 		_ = v.admin.Close()
 	})
 	v.passwordFile = writeFile(t, t.TempDir(), "password", password+"\n")
+	const numbers = 16 // that Valkey has when nobody sets it; the tests' own clients use 0
+	v.free = make(chan int, numbers)
+	for db := 1; db < numbers; db++ {
+		v.free <- db
+	}
 	return v
+}
+
+// number returns the number of an empty database that no other test uses until this one
+// ends. It waits when all are taken, so one test must not ask twice.
+func (v *valkey) number(t *testing.T) int {
+	t.Helper()
+	db := <-v.free
+	t.Cleanup(func() { v.free <- db })
+	eventually(t, "the end of whoever used the database before", func() bool { return !v.connected(t, db) })
+	// In a script, because a client of ours with this number would look like the service.
+	if err := v.admin.Eval(context.Background(), "redis.call('SELECT', ARGV[1]) redis.call('FLUSHDB')", nil, db).Err(); err != nil && !errors.Is(err, redis.Nil) {
+		t.Fatal(err)
+	}
+	return db
 }
 
 // connected reports whether a client uses this database number. Valkey lets
 // nobody select one without the password.
-func (v *valkey) connected(t *testing.T, db int) bool {
+func (v *valkey) connected(t testing.TB, db int) bool {
 	t.Helper()
 	list, err := v.admin.ClientList(context.Background()).Result()
 	if err != nil {
@@ -276,7 +300,7 @@ type broker struct {
 	accounts *server.MemAccResolver
 }
 
-func startNATS(t *testing.T) *broker {
+func startNATS(t testing.TB) *broker {
 	t.Helper()
 	operator, err := nkeys.CreateOperator()
 	if err != nil {
@@ -291,7 +315,7 @@ func startNATS(t *testing.T) *broker {
 	return b
 }
 
-func (b *broker) start(t *testing.T, opts *server.Options) {
+func (b *broker) start(t testing.TB, opts *server.Options) {
 	t.Helper()
 	opts.Host, opts.NoSigs, opts.NoLog = "127.0.0.1", true, true
 	if opts.Port == 0 {
@@ -310,7 +334,7 @@ func (b *broker) start(t *testing.T, opts *server.Options) {
 	t.Cleanup(srv.Shutdown)
 }
 
-func public(t *testing.T, k nkeys.KeyPair) string {
+func public(t testing.TB, k nkeys.KeyPair) string {
 	t.Helper()
 	pub, err := k.PublicKey()
 	if err != nil {
@@ -319,7 +343,7 @@ func public(t *testing.T, k nkeys.KeyPair) string {
 	return pub
 }
 
-func (b *broker) newAccount(t *testing.T, streams bool) (string, nkeys.KeyPair) {
+func (b *broker) newAccount(t testing.TB, streams bool) (string, nkeys.KeyPair) {
 	t.Helper()
 	account, err := nkeys.CreateAccount()
 	if err != nil {
@@ -383,7 +407,7 @@ func (b *broker) connected(t *testing.T, user string) bool {
 
 // --- small things -----------------------------------------------------------
 
-func eventually(t *testing.T, what string, ok func() bool) {
+func eventually(t testing.TB, what string, ok func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if ok() {

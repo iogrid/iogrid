@@ -25,11 +25,11 @@ suite() {
     "$3" "$4" >"$dir/it_test.go"
 }
 
-# check <case> <expected exit> <text expected in the output>
+# check <case> <expected exit> <text expected in the output> [<limit>]
 check() {
   local rc=0 out
   touch "$TMP/$1/not-gated.txt"
-  out="$(COORDINATOR_DIR="$TMP/$1" NOT_GATED="$TMP/$1/not-gated.txt" bash "$RUNNER" 2>&1)" || rc=$?
+  out="$(COORDINATOR_DIR="$TMP/$1" NOT_GATED="$TMP/$1/not-gated.txt" LIMIT="${4:-1m}" bash "$RUNNER" 2>&1)" || rc=$?
   if [ "$rc" -eq "$2" ] && grep -qF -- "$3" <<<"$out"; then
     echo "ok    $1"
   else
@@ -58,6 +58,10 @@ check skipped-subtest 1 'services/a: TestIt/pg was SKIPPED'
 
 suite fails services/a integration 't.Fatal("want 1 row, got 0")'
 check fails 1 'want 1 row, got 0'
+
+# Not the one that was over before.
+suite hangs services/a integration 't.Run("quick", func(t *testing.T) {}); t.Run("stuck", func(t *testing.T) { select {} })'
+check hangs 1 'services/a: cut off after 2s, still running: TestIt (2s), TestIt/stuck (2s)' 2s
 
 suite does-not-compile services/a integration 'undefined()'
 check does-not-compile 1 'undefined: undefined'
