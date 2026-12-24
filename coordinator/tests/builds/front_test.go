@@ -19,6 +19,7 @@ import (
 	"go/token"
 	"io"
 	"log"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -40,8 +41,9 @@ import (
 )
 
 // front stands in for the public edge: it ends TLS, and lets a request through to a
-// service only by the rules of infra/k8s/traefik/ingressroutes.yaml. So the command
-// and the Mac reach here what they reach in the real installation, and no more.
+// service only by the rules of infra/k8s/traefik/ingressroutes.yaml, with the headers
+// that middlewares.yaml beside it adds and takes away. So the command and the Mac reach
+// here what they reach in the real installation, and no more.
 type front struct {
 	api, build string // the addresses of api.iogrid.org and build.iogrid.org
 	ca         string // the file with the certificate authority
@@ -54,6 +56,7 @@ type rule struct {
 	match    ast.Expr
 	priority int
 	to       http.Handler // nil: a service that this test does not run
+	headers  map[string]string
 }
 
 func newFront(t *testing.T, services ...*service) *front {
@@ -69,6 +72,12 @@ func newFront(t *testing.T, services ...*service) *front {
 				}
 				if rule.to == nil {
 					break
+				}
+				for name, value := range rule.headers {
+					r.Header.Del(name)
+					if value != "" {
+						r.Header.Set(name, value)
+					}
 				}
 				rule.to.ServeHTTP(rw, r)
 				return
@@ -92,28 +101,46 @@ func newFront(t *testing.T, services ...*service) *front {
 // publicRules reads the rules, the one that Traefik asks first at the front.
 func publicRules(t *testing.T, services []*service) (rules []rule) {
 	t.Helper()
-	raw, err := os.ReadFile("../../../infra/k8s/traefik/ingressroutes.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for docs := yaml.NewDecoder(bytes.NewReader(raw)); ; {
-		var doc struct {
-			Kind string
-			Spec struct {
-				Routes []struct {
-					Match    string
-					Priority int
-					Services []struct{ Name, Scheme string }
-				}
+	type object struct {
+		Kind     string
+		Metadata struct{ Name string }
+		Spec     struct {
+			Headers struct {
+				Request map[string]string `yaml:"customRequestHeaders"`
+			}
+			Routes []struct {
+				Match       string
+				Priority    int
+				Middlewares []struct{ Name string }
+				Services    []struct{ Name, Scheme string }
 			}
 		}
-		err := docs.Decode(&doc)
-		if errors.Is(err, io.EOF) {
-			break
-		}
+	}
+	read := func(file string) (all []object) {
+		raw, err := os.ReadFile("../../../infra/k8s/traefik/" + file)
 		if err != nil {
 			t.Fatal(err)
 		}
+		for docs := yaml.NewDecoder(bytes.NewReader(raw)); ; {
+			var o object
+			err := docs.Decode(&o)
+			if errors.Is(err, io.EOF) {
+				return all
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", file, err)
+			}
+			all = append(all, o)
+		}
+	}
+	headers := map[string]map[string]string{}
+	for _, m := range read("middlewares.yaml") {
+		headers[m.Metadata.Name] = m.Spec.Headers.Request
+	}
+	if len(headers["from-outside"]) == 0 {
+		t.Fatal("middlewares.yaml has no from-outside with headers")
+	}
+	for _, doc := range read("ingressroutes.yaml") {
 		if doc.Kind != "IngressRoute" {
 			continue
 		}
@@ -123,7 +150,10 @@ func publicRules(t *testing.T, services []*service) (rules []rule) {
 			if err != nil {
 				t.Fatalf("%s: %v", r.Match, err)
 			}
-			to := rule{match: match, priority: r.Priority}
+			to := rule{match: match, priority: r.Priority, headers: map[string]string{}}
+			for _, m := range r.Middlewares {
+				maps.Copy(to.headers, headers[m.Name])
+			}
 			for _, s := range services {
 				if s.name == r.Services[0].Name {
 					to.to = s.proxy(r.Services[0].Scheme)

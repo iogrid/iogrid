@@ -18,7 +18,7 @@ on:
       - 'coordinator/services/build-gateway/**'
       - 'coordinator/tests/builds/**'
       - 'cmd/iogrid/**'
-      - 'infra/k8s/traefik/ingressroutes.yaml'
+      - 'infra/k8s/traefik/*.yaml'
       - 'scripts/with-s3.sh'
       - '.github/actions/ios-build/**'
       - '.github/actions/install-protoc/**'
@@ -35,7 +35,7 @@ on:
       - 'coordinator/services/build-gateway/**'
       - 'coordinator/tests/builds/**'
       - 'cmd/iogrid/**'
-      - 'infra/k8s/traefik/ingressroutes.yaml'
+      - 'infra/k8s/traefik/*.yaml'
       - 'scripts/with-s3.sh'
       - '.github/actions/ios-build/**'
       - '.github/actions/install-protoc/**'
@@ -76,7 +76,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: coordinator/go.work
           cache: true
           cache-dependency-path: |
             cmd/iogrid/go.sum
