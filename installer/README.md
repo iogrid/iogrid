@@ -75,13 +75,7 @@ Good to know:
   `native` builds straight on the Mac, without isolation, and is never chosen by
   itself ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)). Older programs built
   natively without a word when a Mac had Xcode and no Tart. The update stops on such a
-  Mac and asks its owner. With `tart` the installer gets Tart and Softnet with
-  Homebrew, after the token was accepted and before the old program stops; they stay
-  when the update goes back. Softnet keeps a build away from the Mac and the home
-  network and gets administrator rights for that. After an update of Softnet by
-  Homebrew, run the install command again. `iogridd status` says whether the Mac
-  builds, and if not, why: too little space, nobody logged in on the screen, or no
-  protection of the network.
+  Mac and asks its owner.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Docker** is not installed: container work is switched off in the program.
@@ -103,7 +97,7 @@ identity from goes too.
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; `vm-tools.sh`: what it sets up for iOS builds, with stand-ins |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc |
 | `auto-update/` | a plan that does not work yet, see its README |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
@@ -137,7 +131,5 @@ providers-svc. It checks the first installation, a restart, an update, a wrong
 checksum, a program that does not come up, a `sudo` that refuses, Ctrl-C at the moments
 that matter, programs started by hand, the service of an older installer, a VPN exit,
 a token of another account, a suspended machine, that the token is on no command line,
-and the removal. `e2e.sh` also updates a machine from release 0.1.3, which it downloads
-from GitHub: on macOS that Mac then has to say that it builds iOS apps, with a stand-in
-for Tart and Softnet. The scripts install and remove the program for real: run them only on
+and the removal. The scripts install and remove the program for real: run them only on
 a machine that can be thrown away.

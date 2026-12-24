@@ -20,9 +20,8 @@
 #   IOGRID_VERSION=0.1.4        this version instead of the newest one
 #   IOGRID_KEEP_AWAKE=1       * Mac: do not sleep while on mains power
 #   IOGRID_IOS_RUNNER=auto    * Mac: build iOS apps for others with Tart if it
-#                               is installed (auto), only with Tart, which gets
-#                               installed with Homebrew (tart), or straight on
-#                               this Mac, without isolation (native)
+#                               is installed (auto), only with Tart (tart), or
+#                               straight on this Mac, without isolation (native)
 #   IOGRID_VPN=1              * Linux: be a VPN exit. Installs a system service;
 #                               the machine needs a public address
 #   IOGRID_WAN_IFACE, IOGRID_PUBLIC_IP
@@ -43,8 +42,7 @@
 # 3 the new program did not come up, 4 the code was not accepted, 130 interrupted.
 # Unless it is 0, the code is unused, and program, service, settings and what ran are
 # as they were before. One exception: the pairing is the last step. If only that
-# fails, the new program stays, and the output says how to go on. What Homebrew
-# installed for IOGRID_IOS_RUNNER=tart stays in any case.
+# fails, the new program stays, and the output says how to go on.
 #
 # POSIX sh. installer/README.md says how it is tested.
 
@@ -62,8 +60,6 @@ UNIT=iogridd.service
 SYSTEM_UNIT=/etc/systemd/system/$UNIT
 SERVICE_USER=iogrid
 LABEL=org.iogrid.daemon
-# launchd gives a service a short PATH; Homebrew holds Tart.
-MAC_PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -565,69 +561,6 @@ find_holder() {
 command_of() { tr '\0' ' ' <"$WORK/process.$1.command"; }
 
 # ---------------------------------------------------------------------------
-# Virtual machines for iOS builds
-# ---------------------------------------------------------------------------
-
-# Builds of others run in a virtual machine (Tart) that reaches the internet, but
-# neither this Mac nor the home network (Softnet). Softnet needs administrator
-# rights for that. If something is missing, only the iOS builds stay off, and
-# 'iogridd status' says why. So nothing here ends the installation. It happens before
-# the old program stops: Homebrew may need minutes, and makes sudo forget the password.
-
-# What the settings say, with the options of this command.
-wants_vms() {
-    [ "$OS-$ARCH" = darwin-arm64 ] || return 1
-    read_config "$STATE"
-    case "$(printf '%s\n' "$said" | sed -n 's/^ios_runner = "\(.*\)"$/\1/p')" in
-        native) return 1 ;;
-        tart) return 0 ;;
-        *) [ -n "$(mac_program tart)" ] ;;
-    esac
-}
-
-# mac_program <name>: where the service will find it.
-# shellcheck disable=SC2016 # expanded by the inner shell
-mac_program() { env "PATH=$MAC_PATH" /bin/sh -c 'command -v "$1"' - "$1" || true; }
-
-has_vm_tools() {
-    tart=$(mac_program tart)
-    softnet=$(mac_program softnet)
-    [ -n "$tart" ] && [ -n "$softnet" ] \
-        && as_owner "$tart" run --help 2>&1 | grep -q -e --net-softnet-block \
-        && as_owner "$softnet" --help 2>&1 | grep -q @host
-}
-
-# $SOFTNET becomes the file of Softnet, if it has no administrator rights yet. An update
-# by Homebrew takes them away again.
-get_vm_tools() {
-    SOFTNET=
-    wants_vms || return 0
-    if ! has_vm_tools; then
-        brew=$(mac_program brew)
-        if [ -z "$brew" ]; then
-            warn "iOS builds need Tart, and Homebrew installs it. Get Homebrew from https://brew.sh and run this again."
-            return 0
-        fi
-        say "Installing Tart and Softnet for iOS builds with Homebrew"
-        as_owner env "PATH=$MAC_PATH" NONINTERACTIVE=1 "$brew" install openai/tools/softnet openai/tools/tart \
-            || warn "Homebrew could not install them (new versions of Softnet need macOS 26). iOS builds stay off."
-        has_vm_tools || return 0
-    fi
-    file=$(readlink -f "$(mac_program softnet)")
-    if [ ! -u "$file" ] || [ "$(stat -f %u "$file")" != 0 ]; then SOFTNET=$file; fi
-}
-
-give_softnet_rights() {
-    [ -n "$SOFTNET" ] || return 0
-    say "Softnet gets administrator rights: it keeps iOS builds away from this Mac and your home network"
-    root=sudo
-    if [ "$(id -u)" = 0 ]; then root=; fi
-    if ! { $root chown root "$SOFTNET" && $root chmod u+s "$SOFTNET"; }; then
-        warn "That failed. iOS builds stay off."
-    fi
-}
-
-# ---------------------------------------------------------------------------
 # Get the program
 # ---------------------------------------------------------------------------
 
@@ -876,8 +809,7 @@ WantedBy=multi-user.target
 EOF
 }
 
-# When it is stopped, the program first deletes the virtual machines of its
-# running builds; launchd would kill it after 20 seconds.
+# launchd gives a service a short PATH; Homebrew holds Tart.
 launch_agent() {
     cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -893,14 +825,13 @@ launch_agent() {
   <key>EnvironmentVariables</key>
   <dict>
     <key>IOGRID_STATE_DIR</key><string>$STATE</string>
-    <key>PATH</key><string>$MAC_PATH</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>WorkingDirectory</key><string>$PERSON_HOME</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key>
   <dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>30</integer>
-  <key>ExitTimeOut</key><integer>45</integer>
   <key>ProcessType</key><string>Background</string>
   <key>StandardOutPath</key><string>$LOG</string>
   <key>StandardErrorPath</key><string>$LOG</string>
@@ -956,14 +887,13 @@ shift
 if command -v setsid >/dev/null; then set -- setsid "$@"; else set -m; fi
 nohup "$@" </dev/null >>"$log" 2>&1 &'
 
-# Stop every iogridd and wait until it is gone. It may first have to delete the
-# virtual machines of running iOS builds.
+# Stop every iogridd and wait until it is gone.
 stop_processes() {
     i=0
     while [ -n "$(processes)" ]; do
-        [ "$i" -lt 50 ] || return 1
+        [ "$i" -lt 25 ] || return 1
         signal=TERM
-        [ "$i" -lt 45 ] || signal=KILL
+        [ "$i" -lt 20 ] || signal=KILL
         processes | while read -r pid; do as_root kill "-$signal" "$pid" </dev/null 2>/dev/null || true; done
         i=$((i + 1))
         sleep 1
@@ -981,7 +911,7 @@ launch_out() {
     pid=$(job_pid "$1")
     as_user "$PERSON" launchctl bootout "$DOMAIN/$1" 2>/dev/null || true
     i=0
-    while [ -n "$pid" ] && ! is_gone "$pid" && [ "$i" -lt 50 ]; do
+    while [ -n "$pid" ] && ! is_gone "$pid" && [ "$i" -lt 20 ]; do
         i=$((i + 1))
         sleep 1
     done
@@ -1335,10 +1265,8 @@ main() {
     take_identity
     check_code
     configure
-    get_vm_tools
     # The password may be asked again now, but not while nothing runs.
     [ -z "$SUDO" ] || sudo true
-    give_softnet_rights
 
     note_old
     CHANGED=1

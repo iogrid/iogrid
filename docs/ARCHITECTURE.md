@@ -812,10 +812,7 @@ $env:IOGRID_PAIR_CODE='<token>'; iwr -useb https://iogrid.org/install/win | iex
    (`IssuePairingToken`) for a token bound to the signed-in user. It works for one machine; the command must be started within 30 minutes, ten per
    user and hour. The database holds only its SHA-256 hash.
 2. The installer downloads the program, verifies it, asks the server whether the token is good, and starts the
-   service. When the program runs, `iogridd pair` uses the token. The token is on no command line. On a Mac whose
-   owner opts into iOS builds (`IOGRID_IOS_RUNNER=tart`) it first gets Tart and Softnet with Homebrew if they are
-   missing, and gives Softnet the rights to keep builds away from the home network
-   ([ADR 0001](adr/0001-ios-build-isolation.md), addendum 12).
+   service. When the program runs, `iogridd pair` uses the token. The token is on no command line.
 3. `iogridd pair` creates a key on the machine and redeems the token at `POST /api/v1/providers/pair` with a
    certificate request for that key. The key never leaves the machine. It identifies the machine: the same key
    again is the same machine, another key is another machine, also with the same host name (it is then called

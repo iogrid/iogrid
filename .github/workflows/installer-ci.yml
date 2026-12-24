@@ -67,9 +67,6 @@ jobs:
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
             installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh
 
-      - name: The protection of the home network from iOS builds is set up
-        run: installer/test/vm-tools.sh
-
       - name: PowerShell parses, and is plain ASCII
         shell: pwsh
         run: |
@@ -223,9 +220,8 @@ jobs:
       - name: Install, restart, update, go back, uninstall
         if: runner.os != 'Windows'
         run: |
-          curl -fsSL --retry 3 -o older "https://github.com/iogrid/iogrid/releases/download/provider-v0.1.3/${{ matrix.file }}"
-          chmod +x "${{ matrix.file }}" older
-          installer/test/e2e.sh "${{ matrix.file }}" providers-svc older
+          chmod +x "${{ matrix.file }}"
+          installer/test/e2e.sh "${{ matrix.file }}" providers-svc
       - name: Install, restart, update, go back, uninstall
         if: runner.os == 'Windows'
         shell: pwsh

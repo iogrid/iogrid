@@ -2,7 +2,7 @@
 # The whole way on this machine, as a person goes it: the real install.sh out of
 # a pipe, the real program, the real providers-svc, a code from it, the service.
 #
-#   e2e.sh <iogridd file> <providers-svc file> <iogridd file of release 0.1.3>
+#   e2e.sh <iogridd file> <providers-svc file>
 #
 # It installs the program for you and removes it again, with ~/.iogrid. Run it
 # only on a machine that can be thrown away; CI does (installer-ci.yml). On Linux
@@ -11,7 +11,6 @@ set -euo pipefail
 
 iogridd=$(realpath "$1")
 providers_svc=$(realpath "$2")
-older=$(realpath "$3")
 here=$(cd "$(dirname "$0")" && pwd)
 
 case "$(uname -s)" in
@@ -208,62 +207,6 @@ nothing_runs
 if "$program" uninstall >"$work/out" 2>&1; then fail "it says that it removed something"; fi
 sudo rm "$program"
 
-if [ "$os" = darwin ]; then
-    # Where the program looks first. With them nobody asks Homebrew; vm-tools.sh tests that.
-    tools=$(sed -n 's/^MAC_PATH=\([^:]*\):.*/\1/p' "$here/../install.sh")
-    [ ! -e "$tools/tart" ] || fail "this Mac has Tart; the test would replace it"
-    cat >"$tools/tart" <<'EOF'
-#!/bin/sh
-case "$*" in
-    "run --help") echo "--net-softnet-block <nets>" ;;
-    *oci*) echo ghcr.io/example/image:1 ;;
-esac
-EOF
-    printf '#!/bin/sh\necho "--block <nets, or @host>"\n' >"$tools/softnet"
-    chmod 755 "$tools/tart" "$tools/softnet"
-fi
-
-step "A machine with 0.1.3, the same command with IOGRID_IOS_RUNNER=tart: it stays the machine that it was, and a Mac builds"
-offer "$older"
-install_with "IOGRID_PAIR_CODE=$(code)"
-same "$rc" 0 "exit code of the installation"
-case "$("$program" version)" in "iogridd 0.1.3 "*) ;; *) fail "this is $("$program" version)" ;; esac
-is_up || fail "status: $(cat "$work/status")"
-id=$(provider_id)
-key=$(hash_of "$state/key.pem")
-machines=$(machines_of "$owner")
-if [ "$os" = darwin ]; then
-    # A build needs more space than the machine of this test has. And the program asks for
-    # builds only at an https address; nobody answers at this one.
-    {
-        echo 'ios_min_free_gb = 1'
-        sed 's|^coordinator_url = .*|coordinator_url = "https://127.0.0.1:9"|' "$state/config.toml"
-    } >"$work/config"
-    grep -q '^coordinator_url = "https:' "$work/config" || fail "no coordinator_url in config.toml"
-    cat "$work/config" >"$state/config.toml"
-fi
-offer "$iogridd"
-install_with IOGRID_IOS_RUNNER=tart
-same "$rc" 0 "exit code of the update"
-is_up || fail "status: $(cat "$work/status")"
-only_the_service "after the update"
-same "$("$program" version)" "$("$iogridd" version)" "version"
-same "$(provider_id)" "$id" "provider id"
-same "$(hash_of "$state/key.pem")" "$key" "key"
-same "$(machines_of "$owner")" "$machines" "machines on the server"
-if [ "$os" = darwin ]; then
-    [ -u "$tools/softnet" ] || fail "Softnet has no administrator rights"
-    for _ in $(seq 30); do
-        is_up || true
-        if grep -q '^iOS builds: ready' "$work/status"; then break; fi
-        sleep 1
-    done
-    same "$(sed -n 's/^iOS builds: //p' "$work/status")" "ready, each build in its own virtual machine" "iOS builds"
-fi
-"$program" uninstall
-nothing_runs
-sudo rm "$program"
-
 step "First installation: the code is on no command line and not in root's environment"
 offer "$work/seen/program"
 token=$(code)
@@ -340,7 +283,6 @@ same "$(provider_id)" "$id" "provider id in the first account"
 
 if [ "$os" = darwin ]; then
     step "A Mac that built without isolation: it asks, and changes nothing"
-    rm -f "$tools/tart" "$tools/softnet"
     if PATH=/opt/homebrew/bin:/usr/local/bin:$PATH command -v tart >/dev/null; then
         fail "this Mac has Tart, so the question cannot be tested"
     fi
