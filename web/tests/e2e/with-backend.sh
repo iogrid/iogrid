@@ -36,11 +36,15 @@ start() { # <service> <the variable for its address>
     port=$(node --input-type=module -e 'console.log(await (await import(process.argv[1])).freePort())' "$repo/scripts/free-port.mjs")
     env -u DATABASE_URL LISTEN_ADDR="127.0.0.1:$port" "$work/$1" >"$work/$1.log" 2>&1 &
     pids+=($!)
-    # What answers must be this service, not somebody else's.
-    if curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$port/readyz" && kill -0 $!; then
-      export "$2=http://127.0.0.1:$port"
-      return
-    fi
+    # What answers must be this service, not somebody else's: that one may also say nothing.
+    for _ in $(seq 60); do
+      sleep 0.5
+      kill -0 $! 2>/dev/null || break
+      if curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$port/readyz" 2>/dev/null && kill -0 $! 2>/dev/null; then
+        export "$2=http://127.0.0.1:$port"
+        return
+      fi
+    done
     grep -q "address already in use" "$work/$1.log" || break
   done
   return 1

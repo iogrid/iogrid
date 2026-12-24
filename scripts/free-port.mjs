@@ -8,7 +8,7 @@ import { randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import net from "node:net";
 
-/** What was given out, so that two programs of one test never get the same port. */
+/** What this process gave out, so that two programs that it starts never get the same port. */
 const given = new Set();
 
 /**
@@ -37,8 +37,8 @@ export function isFree(port) {
 }
 
 /**
- * A port that nobody listens on, that was not given out before, and that nobody gets
- * from the system by chance before the program starts.
+ * A port that nobody listens on, that this process has not given out before, and that
+ * nobody gets from the system by chance before the program starts.
  * @returns {Promise<number>}
  */
 export async function freePort() {
