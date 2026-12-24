@@ -301,23 +301,20 @@ export interface GetCurrentStateResponse {
 }
 
 /**
- * HostInfo mirrors `iogrid.providers.v1.HostInfo`. Fields use the
- * snake_case names emitted by `encoding/json` over the generated Go
- * struct tags (matching the existing #298 / #304 convention). The
- * daemon does not yet populate any of these — see #318's "card shape
- * must be ready from day 1" — so every field is optional.
+ * What a machine says of itself (`iogrid.providers.v1.HostInfo`), as protojson sends
+ * it: camelCase, enums by name, a uint64 as a string. ListProviders leaves out what is
+ * empty, gateway-bff does not.
  */
 export interface HostInfo {
-  platform?: string | number;
-  architecture?: string | number;
-  os_version?: string;
-  daemon_version?: string;
-  total_memory_mib?: string | number;
-  cpu_model?: string;
-  cpu_logical_cores?: number;
-  gpu_models?: string[];
-  docker_available?: boolean;
-  tart_available?: boolean;
+  platform?: string;
+  architecture?: string;
+  /** With the name of the system, such as "macOS 26.5.1 Tahoe". */
+  osVersion?: string;
+  /** Version of the iogrid program. */
+  daemonVersion?: string;
+  totalMemoryMib?: string | number;
+  cpuModel?: string;
+  cpuLogicalCores?: number;
 }
 
 /**

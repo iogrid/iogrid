@@ -6,6 +6,7 @@ import {
   formatProtoTimestampRelative,
   truncateMiddle,
 } from "@/lib/format";
+import { hostInfoLines } from "@/lib/host-info";
 import { cn } from "@/lib/utils";
 import type { ProviderRef } from "@/lib/types";
 
@@ -14,10 +15,8 @@ import type { ProviderRef } from "@/lib/types";
  *
  * Each entry shows the paired daemon's identity (name, status,
  * truncated id), liveness ("Last seen 2m ago"), enrolment date
- * ("Registered Mar 14, 2026"), and — once the daemon populates it —
- * the host platform/architecture. hostInfo fields are optional:
- * the card shape stays the same once the daemon starts wiring them
- * up, no UI churn required (#318).
+ * ("Registered Mar 14, 2026"), and what the machine is: system, processor,
+ * memory. The program reports that when it starts, from version 0.1.4 on.
  *
  * The card is rendered above the KPI strip, so the operator sees the
  * machine before the scheduler / earnings tiles (EPIC #309).
@@ -83,7 +82,6 @@ function PairedMachineRow({
 }) {
   const name = provider.displayName?.trim() || "Unnamed daemon";
   const idValue = provider.id?.value ?? "";
-  const platformLine = formatHostInfoLine(provider);
 
   return (
     <li className="flex flex-col gap-1 px-5 py-4">
@@ -117,60 +115,17 @@ function PairedMachineRow({
           {formatProtoTimestampAbsolute(provider.registeredAt)}
         </span>
       </p>
-      {platformLine ? (
+      {hostInfoLines(provider.hostInfo).map((line) => (
         <p
-          className="text-xs text-muted-foreground dark:text-muted-foreground"
-          data-testid="paired-machine-platform"
+          key={line}
+          className="break-words text-xs text-muted-foreground dark:text-muted-foreground"
+          data-testid="paired-machine-host"
         >
-          {platformLine}
+          {line}
         </p>
-      ) : null}
+      ))}
     </li>
   );
-}
-
-/**
- * "macOS · arm64", or `null` when the daemon has reported neither, so the
- * caller omits the row — per #318 we never render "Unknown" placeholders.
- */
-function formatHostInfoLine(provider: ProviderRef): string | null {
-  const parts = [
-    decodeEnum(provider.hostInfo?.platform, "PLATFORM_"),
-    decodeEnum(provider.hostInfo?.architecture, "ARCHITECTURE_"),
-  ].filter(Boolean);
-  return parts.length > 0 ? parts.join(" · ") : null;
-}
-
-function decodeEnum(value: string | undefined, prefix: string): string | null {
-  if (!value || value === `${prefix}UNSPECIFIED`) return null;
-  return humaniseEnum(value, prefix);
-}
-
-function humaniseEnum(raw: string, prefix: string): string {
-  const trimmed = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
-  // "MAC_OS" → "Mac Os" — but for our known enums pick a cleaner
-  // display string up front. Falls through to title-case otherwise.
-  switch (trimmed) {
-    case "MAC_OS":
-    case "MACOS":
-      return "macOS";
-    case "LINUX":
-      return "Linux";
-    case "WINDOWS":
-      return "Windows";
-    case "AMD64":
-    case "X86_64":
-      return "amd64";
-    case "ARM64":
-    case "AARCH64":
-      return "arm64";
-    default:
-      return trimmed
-        .toLowerCase()
-        .split("_")
-        .map((s) => (s ? s[0].toUpperCase() + s.slice(1) : s))
-        .join(" ");
-  }
 }
 
 interface BadgeShape {
