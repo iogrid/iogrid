@@ -3,15 +3,18 @@
 # a pipe, the real program, the real providers-svc, a code from it, the service.
 #
 #   e2e.sh <iogridd file> <providers-svc file> <iogridd file of release 0.1.3>
+#          <install.sh of release 0.1.3>
 #
-# It installs the program for you and removes it again, with ~/.iogrid. Run it
-# only on a machine that can be thrown away; CI does (installer-ci.yml). On Linux
-# with root it also turns the machine into a VPN exit.
+# It installs the program and removes it again, with ~/.iogrid. Run it only on a
+# machine that can be thrown away; CI does (installer-ci.yml). On Linux with root it
+# also turns the machine into a VPN exit. mac-service.sh looks at more of what
+# install.sh does on a Mac, with stand-ins.
 set -euo pipefail
 
 iogridd=$(realpath "$1")
 providers_svc=$(realpath "$2")
 older=$(realpath "$3")
+older_installer=$(realpath "$4")
 here=$(cd "$(dirname "$0")" && pwd)
 
 case "$(uname -s)" in
@@ -24,7 +27,6 @@ case "$(uname -m)" in
 esac
 file=iogridd-$os-$arch
 state=$HOME/.iogrid
-domain=gui/$(id -u)
 label=org.iogrid.daemon
 XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR
@@ -35,7 +37,20 @@ service_token=only-for-this-test
 owner=00000000-0000-0000-0000-0000000e2e00
 other_owner=00000000-0000-0000-0000-0000000e2e01
 
-work=$(mktemp -d)
+if [ "$os" = darwin ]; then
+    # A service of the system with an account of its own, which also has to look into
+    # the folder of this test.
+    state=/private/var/iogrid
+    domain=system
+    public="/Library/Application Support/iogrid"
+    tools=$(sed -n 's/^TOOLS=//p' "$here/../install.sh")
+    work=$(mktemp -d /private/tmp/iogrid-e2e.XXXXXX)
+    chmod 755 "$work"
+    cp "$iogridd" "$work/iogridd"
+    iogridd=$work/iogridd
+else
+    work=$(mktemp -d)
+fi
 trap 'kill $(jobs -p) 2>/dev/null || true; sudo rm -rf "$work"' EXIT
 
 step() { printf '\n=== %s\n' "$*"; }
@@ -45,14 +60,33 @@ fail() {
     exit 1
 }
 same() { [ "$1" = "$2" ] || fail "$3: expected '$2', got '$1'"; }
+# The state folder of a service of the system is closed.
+as_state() { if [ "$os" = darwin ]; then sudo "$@"; else "$@"; fi; }
+nothing_installed() {
+    local path
+    if [ -e "$program" ] || [ -e "$state" ]; then fail "$1: something is installed"; fi
+    [ "$os" = darwin ] || return 0
+    if id _iogrid >/dev/null 2>&1; then fail "$1: the account is there"; fi
+    if dscl . -read /Groups/_iogrid >/dev/null 2>&1; then fail "$1: the group is there"; fi
+    for path in "$public" "$tools" /Library/Logs/iogrid "/Library/LaunchDaemons/$label.plist" \
+        /Library/LaunchDaemons/org.iogrid.vm-host.plist; do
+        [ ! -e "$path" ] || fail "$1: $path is there"
+    done
+    for name in "$label" org.iogrid.vm-host; do
+        if launchctl print "system/$name" >/dev/null 2>&1; then fail "$1: $name is loaded"; fi
+    done
+}
 
-if [ -e "$state" ] || [ -e "$program" ]; then
+if [ -e "$HOME/.iogrid" ] || [ -e "$state" ] || [ -e "$program" ]; then
     fail "this machine has iogrid already; the test would remove it"
 fi
+nothing_installed "before the test, which would remove it"
 
 # ------------------------------------------------------------------ servers
 mkdir -p "$work/www/latest"
 cp "$here/../install.sh" "$work/www/install"
+cp "$older_installer" "$work/www/older"
+script=install
 offer() { # <program file>: what the download server has from now on
     cp "$1" "$work/www/latest/$file"
     (cd "$work/www/latest" && { sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } >"$file.sha256")
@@ -104,7 +138,7 @@ install_with() { # [sudo] NAME=value ...: runs the installer; $rc and $work/out 
     root=()
     if [ "${1:-}" = sudo ]; then root=(sudo) && shift; fi
     rc=0
-    curl -fsSL "$downloads/install" \
+    curl -fsSL "$downloads/$script" \
         | ${root[@]+"${root[@]}"} env "IOGRID_RELEASE_URL=$downloads" "IOGRID_COORDINATOR_URL=$coordinator" "$@" sh \
             >"$work/out" 2>&1 || rc=$?
     sed 's/^/  | /' "$work/out"
@@ -122,13 +156,16 @@ wait_install() { # $rc says how it went
     wait "$installer" || rc=$?
     sed 's/^/  | /' "$work/out"
 }
-hash_of() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -c1-64; }
-provider_id() { sed -n 's/^provider_id = "\(.*\)"/\1/p' "$state/config.toml"; }
-# No option and no variable: the command and the service must use the same folder.
-is_up() { "$program" status >"$work/status" 2>&1; }
+hash_of() { { as_state sha256sum "$1" 2>/dev/null || as_state shasum -a 256 "$1"; } | cut -c1-64; }
+provider_id() { as_state sed -n 's/^provider_id = "\(.*\)"/\1/p' "$state/config.toml"; }
+# Mostly without an option or a variable: the command and the service must use the same
+# folder.
+is_up() { # [state folder]
+    "$program" ${1:+--state-dir "$1"} status >"$work/status" 2>&1
+}
 wait_up() { # <when> [state folder]
     for _ in $(seq 30); do
-        if "$program" ${2:+--state-dir "$2"} status >"$work/status" 2>&1; then return 0; fi
+        if is_up "${2:-}"; then return 0; fi
         sleep 1
     done
     fail "$1: $(cat "$work/status")"
@@ -142,7 +179,7 @@ service_pid() {
     fi
 }
 stop_service() {
-    if [ "$os" = darwin ]; then launchctl bootout "$domain/$label" || true; else systemctl --user stop iogridd; fi
+    if [ "$os" = darwin ]; then sudo launchctl bootout "$domain/$label" || true; else systemctl --user stop iogridd; fi
     nothing_runs
 }
 nothing_runs() {
@@ -166,7 +203,7 @@ step "No code and not paired: nothing is installed"
 install_with
 same "$rc" 1 "exit code"
 grep -q iogrid.org/onboard "$work/out" || fail "it does not say where to get the command"
-if [ -e "$program" ] || [ -e "$state" ]; then fail "something was installed"; fi
+nothing_installed "afterwards"
 
 step "No sudo on this machine: nothing is installed, and it says what to do"
 mkdir "$work/no-sudo"
@@ -175,12 +212,12 @@ rm -f "$work/no-sudo/sudo"
 install_with "PATH=$work/no-sudo" IOGRID_BIN_DIR=/usr/sbin "IOGRID_PAIR_CODE=$(code)"
 same "$rc" 1 "exit code"
 grep -q "there is no sudo here" "$work/out" || fail "it does not say why"
-if [ -e "$program" ] || [ -e "$state" ]; then fail "something was installed"; fi
+nothing_installed "afterwards"
 
 step "Wrong code: nothing is installed, and it says what the server says"
 install_with IOGRID_PAIR_CODE=0123456789abcdef
 same "$rc" 4 "exit code"
-if [ -e "$program" ] || [ -e "$state" ]; then fail "something was installed"; fi
+nothing_installed "afterwards"
 grep -q "this code is wrong, was used by another machine or has expired" "$work/out" || fail "it does not say why"
 
 step "The first installation fails: nothing stays, and the code is still good"
@@ -188,7 +225,8 @@ offer "$work/broken"
 token=$(code)
 install_with "IOGRID_PAIR_CODE=$token"
 same "$rc" 3 "exit code"
-if [ -e "$program" ] || [ -e "$state" ] || [ -n "$(processes)" ]; then fail "something was installed"; fi
+nothing_installed "afterwards"
+same "$(processes)" "" "running programs"
 same "$(machines_of "$owner")" "" "machines on the server"
 offer "$iogridd"
 install_with "IOGRID_PAIR_CODE=$token"
@@ -207,14 +245,15 @@ nothing_runs
 [ ! -e "$state" ] || fail "$state is still there"
 if "$program" uninstall >"$work/out" 2>&1; then fail "it says that it removed something"; fi
 sudo rm "$program"
-
-if [ "$os" = darwin ]; then
-    tools=$(sed -n 's/^TOOLS=//p' "$here/../install.sh")
-    [ ! -e "$tools" ] || fail "this Mac has $tools already; the test would remove it"
-fi
+nothing_installed "after uninstall"
 
 step "A machine with 0.1.3, the same command with IOGRID_IOS_RUNNER=tart: it stays the machine that it was, and a Mac builds"
 offer "$older"
+if [ "$os" = darwin ]; then
+    # That release was an agent in the account of the person.
+    script=older
+    state=$HOME/.iogrid
+fi
 install_with "IOGRID_PAIR_CODE=$(code)"
 same "$rc" 0 "exit code of the installation"
 case "$("$program" version)" in "iogridd 0.1.3 "*) ;; *) fail "this is $("$program" version)" ;; esac
@@ -231,6 +270,18 @@ if [ "$os" = darwin ]; then
     } >"$work/config"
     grep -q '^coordinator_url = "https:' "$work/config" || fail "no coordinator_url in config.toml"
     cat "$work/config" >"$state/config.toml"
+    # Files of somebody else, for example of a tunnel to this Mac.
+    echo "not of iogrid" >"$state/id_ed25519"
+    # Nothing has moved when the new program does not come up.
+    script=install
+    offer "$work/broken"
+    install_with IOGRID_IOS_RUNNER=tart
+    same "$rc" 3 "exit code of a try that fails"
+    wait_up "the old program after a try that failed"
+    same "$(hash_of "$state/key.pem")" "$key" "key after a try that failed"
+    state=/private/var/iogrid
+    [ ! -e "$state" ] || fail "$state is there after a try that failed"
+    if id _iogrid >/dev/null 2>&1; then fail "the account is there after a try that failed"; fi
 fi
 offer "$iogridd"
 install_with IOGRID_IOS_RUNNER=tart
@@ -242,13 +293,30 @@ same "$(provider_id)" "$id" "provider id"
 same "$(hash_of "$state/key.pem")" "$key" "key"
 same "$(machines_of "$owner")" "$machines" "machines on the server"
 if [ "$os" = darwin ]; then
+    same "$(ls -A "$HOME/.iogrid")" id_ed25519 "files left in the folder of the person"
+    same "$(cat "$HOME/.iogrid/id_ed25519")" "not of iogrid" "the file of somebody else"
+    rm -r "$HOME/.iogrid"
+    [ ! -e "$HOME/Library/LaunchAgents/$label.plist" ] || fail "the agent of the person is still there"
+    if launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then fail "the agent of the person is still loaded"; fi
+    same "$(ps -o user= -p "$(service_pid)" | tr -d ' ')" _iogrid "account of the service"
+    if id -Gn _iogrid | tr ' ' '\n' | grep -E '^(staff|admin)$'; then fail "the account is in a group of the persons"; fi
+    if cat "$state/key.pem" 2>/dev/null; then fail "everybody can read the key"; fi
+    if sudo -u _iogrid ls "$HOME/Library" >/dev/null 2>&1; then fail "the service can read the files of the person"; fi
+    "$program" pause || fail "the person who installed it cannot pause it"
+    is_up || fail "status: $(cat "$work/status")"
+    grep -qi paused "$work/status" || fail "status does not say that it is paused: $(cat "$work/status")"
+    "$program" resume || fail "the person who installed it cannot let it go on"
+    if sudo -u nobody "$program" pause >/dev/null 2>&1; then fail "every account can pause it"; fi
+    # launchd starts the program for a connection. This one brings no order, so it ends.
+    launchctl print system/org.iogrid.vm-host >/dev/null || fail "the service that starts virtual machines is not loaded"
+    same "$(sudo stat -f %Su:%Lp "$state/vm.sock")" _iogrid:600 "owner and rights of its socket"
     # The real ones, from the releases of their maker.
-    same "$(stat -f %u:%Mp%Lp "$tools/softnet")" 0:4700 "owner and rights of Softnet"
+    same "$(stat -f %u:%Sg:%Mp%Lp "$tools/softnet")" 0:_iogrid:4750 "owner and rights of Softnet"
     same "$(stat -f %u:%Mp%Lp "$tools")" 0:0755 "owner and rights of $tools"
-    "$tools/softnet" --version || fail "Softnet does not start in this account"
+    sudo -u _iogrid "$tools/softnet" --version || fail "Softnet does not start in the account of the service"
     same "$("$tools/tart.app/Contents/MacOS/tart" --version)" "$(sed -n 's/^TART=//p' "$here/../install.sh")" "version of Tart"
     codesign --verify --strict "$tools/tart.app" || fail "the signature of Tart"
-    if sudo -u nobody "$tools/softnet" --version 2>/dev/null; then fail "Softnet starts in every account"; fi
+    if "$tools/softnet" --version 2>/dev/null; then fail "Softnet starts in every account"; fi
     # This Mac is too small for builds. What the program must not say is that a tool is
     # missing or could be replaced.
     for _ in $(seq 30); do
@@ -262,7 +330,7 @@ fi
 "$program" uninstall
 nothing_runs
 sudo rm "$program"
-if [ "$os" = darwin ] && [ -e "$tools" ]; then fail "uninstall leaves $tools, with the rights of Softnet"; fi
+nothing_installed "after uninstall"
 
 step "First installation: the code is on no command line and not in root's environment"
 offer "$work/seen/program"
@@ -282,7 +350,7 @@ if [ "$os" = darwin ]; then
 fi
 
 step "Restart: up, same identity"
-if [ "$os" = darwin ]; then launchctl kickstart -k "$domain/$label"; else systemctl --user restart iogridd; fi
+if [ "$os" = darwin ]; then sudo launchctl kickstart -k "$domain/$label"; else systemctl --user restart iogridd; fi
 wait_up "after a restart"
 same "$(provider_id)" "$id" "provider id"
 
@@ -297,8 +365,8 @@ only_the_service "after the update"
 same "$(hash_of "$program")" "$(hash_of "$work/second")" "installed program"
 same "$(provider_id)" "$id" "provider id"
 same "$(hash_of "$state/key.pem")" "$key" "key"
-grep -q '^keep_awake = true' "$state/config.toml" || fail "the update lost keep_awake"
-grep -q '^ios_runner = "tart"' "$state/config.toml" || fail "the update lost ios_runner"
+as_state grep -q '^keep_awake = true' "$state/config.toml" || fail "the update lost keep_awake"
+as_state grep -q '^ios_runner = "tart"' "$state/config.toml" || fail "the update lost ios_runner"
 
 step "The same command once more, as root: the same machine"
 install_with sudo "IOGRID_PAIR_CODE=$token"
@@ -313,7 +381,7 @@ grep -q "The code was not used" "$work/out" || fail "it does not say that the co
 same "$(provider_id)" "$id" "provider id"
 
 step "A code of another account: nothing changes without an explicit word"
-files() { cat "$state/config.toml" "$state/cert.pem" "$state/key.pem" >"$work/files" && hash_of "$work/files"; }
+files() { as_state cat "$state/config.toml" "$state/cert.pem" "$state/key.pem" >"$work/files" && hash_of "$work/files"; }
 before=$(files)
 pid=$(service_pid)
 token=$(code "$other_owner")
@@ -340,14 +408,14 @@ same "$(provider_id)" "$id" "provider id in the first account"
 
 if [ "$os" = darwin ]; then
     step "A Mac that built without a yes of its owner: an update ends that"
-    sed -i.bak '/^ios_runner = /d' "$state/config.toml"
-    rm "$state/config.toml.bak"
+    as_state sed '/^ios_runner = /d' "$state/config.toml" >"$work/config"
+    sudo cp "$work/config" "$state/config.toml"
     install_with
     same "$rc" 0 "exit code"
-    grep -q '^ios_runner = "off"' "$state/config.toml" || fail "it still builds"
+    as_state grep -q '^ios_runner = "off"' "$state/config.toml" || fail "it still builds"
     install_with IOGRID_IOS_RUNNER=native
     same "$rc" 0 "exit code with an answer"
-    grep -q '^ios_runner = "native"' "$state/config.toml" || fail "it lost the answer"
+    as_state grep -q '^ios_runner = "native"' "$state/config.toml" || fail "it lost the answer"
     install_with
     same "$rc" 0 "exit code of the next update"
 fi
@@ -366,7 +434,7 @@ same "$(service_pid)" "$pid" "process of the service"
 is_up || fail "status: $(cat "$work/status")"
 
 step "New program does not come up: the old one is back, and nobody touched the key"
-untouched() { python3 -c 'import os, sys; s = os.stat(sys.argv[1]); print(s.st_ino, s.st_ctime_ns)' "$state/key.pem"; }
+untouched() { as_state python3 -c 'import os, sys; s = os.stat(sys.argv[1]); print(s.st_ino, s.st_ctime_ns)' "$state/key.pem"; }
 before=$(files)
 touched=$(untouched)
 offer "$work/broken"
@@ -390,11 +458,12 @@ chmod 755 "$work/no-rename/mv"
 install_with "PATH=$work/no-rename:$PATH" IOGRID_REGION=elsewhere
 same "$rc" 3 "exit code"
 copy=$(sed -n 's/.*They are in \(.*\)\. Copy them.*/\1/p' "$work/out")
-[ -s "$copy/key.pem" ] || fail "the copy is not in '$copy'"
-grep -q '^region = "elsewhere"' "$state/config.toml" || fail "config.toml is not whole"
-cp -p "$copy"/* "$state/"
+as_state test -s "$copy/key.pem" || fail "the copy is not in '$copy'"
+as_state grep -q '^region = "elsewhere"' "$state/config.toml" || fail "config.toml is not whole"
+# shellcheck disable=SC2016 # the other shell may look into that folder
+as_state sh -c 'cp -p "$1"/* "$2/"' - "$copy" "$state"
 same "$(files)" "$before" "identity and settings from the copy"
-rm -r "$(dirname "$copy")"
+as_state rm -r "$(dirname "$copy")"
 wait_up "after going back"
 
 step "sudo refuses once, at each question about the state folder: nothing is changed"
@@ -402,7 +471,7 @@ mkdir "$work/refuse"
 cat >"$work/refuse/sudo" <<EOF
 #!/usr/bin/env bash
 case "\$*" in
-    *"$state"*)
+    *"printf ."*"$state"*)
         echo >>"$work/refuse/calls"
         if [ "\$(wc -l <"$work/refuse/calls")" -eq "\$(cat "$work/refuse/at")" ]; then
             echo "sudo: 3 incorrect password attempts" >&2
@@ -415,7 +484,7 @@ EOF
 chmod 755 "$work/refuse/sudo"
 before=$(files)
 pid=$(service_pid)
-for at in $(seq 40); do
+for at in $(seq 60); do
     echo "$at" >"$work/refuse/at"
     : >"$work/refuse/calls"
     start_install "PATH=$work/refuse:$PATH"
@@ -479,14 +548,22 @@ only_the_service "after Ctrl-C"
 
 step "Started by hand, and the new program does not come up: it runs again as before"
 stop_service
-by_hand env IOGRID_REGION=test-region "./$file" run
-wait_up "started by hand"
+# On a Mac a person cannot use the folder of the service, only one of his own.
+hand=()
+if [ "$os" = darwin ]; then
+    hand=(--state-dir "$work/mine")
+    mkdir "$work/mine"
+    for name in config.toml cert.pem key.pem; do sudo cp "$state/$name" "$work/mine/$name"; done
+    sudo chown -R "$(id -u)" "$work/mine"
+fi
+by_hand env IOGRID_REGION=test-region "./$file" ${hand[@]+"${hand[@]}"} run
+wait_up "started by hand" "${hand[1]:-}"
 install_with
 same "$rc" 3 "exit code"
-wait_up "after going back"
+wait_up "after going back" "${hand[1]:-}"
 pid=$(processes)
 case "$(ps -ww -o args= -p "$pid")" in
-    *"$file run") ;;
+    *"$file ${hand[*]+${hand[*]} }run") ;;
     *) fail "this runs now: $(ps -ww -o args= -p "$pid")" ;;
 esac
 if [ "$os" = linux ]; then
@@ -501,7 +578,7 @@ for _ in $(seq 120); do
 done
 kill -INT -- "-$group"
 for _ in $(seq 60); do
-    if [ -n "$(processes)" ] && [ "$(processes)" != "$pid" ] && is_up; then break; fi
+    if [ -n "$(processes)" ] && [ "$(processes)" != "$pid" ] && is_up "${hand[1]:-}"; then break; fi
     sleep 0.2
 done
 pid=$(processes)
@@ -509,7 +586,7 @@ kill -INT -- "-$group" || fail "the installer ended before the second Ctrl-C"
 wait_install
 same "$rc" 130 "exit code"
 same "$(processes)" "$pid" "running programs after the second Ctrl-C"
-wait_up "after the second Ctrl-C"
+wait_up "after the second Ctrl-C" "${hand[1]:-}"
 offer "$iogridd"
 
 step "A program that somebody started by hand is replaced"
@@ -539,30 +616,32 @@ is_up || fail "status: $(cat "$work/status")"
 kill "$parent"
 wait "$parent" || true
 
-step "Started by hand by root with another state folder: the machine stays the same"
-stop_service
-mkdir "$work/root"
-mv "$state" "$work/root/.iogrid"
-by_hand sudo env "HOME=$work/root" "./$file" run
-wait_up "started by hand" "$work/root/.iogrid"
-offer "$work/broken"
-install_with "IOGRID_PAIR_CODE=$(code)"
-same "$rc" 3 "exit code"
-[ ! -e "$state" ] || fail "$state is still there"
-wait_up "after going back" "$work/root/.iogrid"
-same "$(hash_of "$work/root/.iogrid/key.pem")" "$key" "key"
-offer "$iogridd"
-install_with "IOGRID_PAIR_CODE=$(code)"
-same "$rc" 0 "exit code"
-is_up || fail "status: $(cat "$work/status")"
-only_the_service "after a start by root"
-same "$(provider_id)" "$id" "provider id"
-same "$(hash_of "$state/key.pem")" "$key" "key"
+if [ "$os" = linux ]; then
+    step "Started by hand by root with another state folder: the machine stays the same"
+    stop_service
+    mkdir "$work/root"
+    mv "$state" "$work/root/.iogrid"
+    by_hand sudo env "HOME=$work/root" "./$file" run
+    wait_up "started by hand" "$work/root/.iogrid"
+    offer "$work/broken"
+    install_with "IOGRID_PAIR_CODE=$(code)"
+    same "$rc" 3 "exit code"
+    [ ! -e "$state" ] || fail "$state is still there"
+    wait_up "after going back" "$work/root/.iogrid"
+    same "$(hash_of "$work/root/.iogrid/key.pem")" "$key" "key"
+    offer "$iogridd"
+    install_with "IOGRID_PAIR_CODE=$(code)"
+    same "$rc" 0 "exit code"
+    is_up || fail "status: $(cat "$work/status")"
+    only_the_service "after a start by root"
+    same "$(provider_id)" "$id" "provider id"
+    same "$(hash_of "$state/key.pem")" "$key" "key"
+fi
 
 step "A VPN exit that somebody started by hand is not changed without a question"
 stop_service
-by_hand "./$file" --vpn-svc http://127.0.0.1:9 run
-wait_up "VPN exit started by hand"
+by_hand "./$file" ${hand[@]+"${hand[@]}"} --vpn-svc http://127.0.0.1:9 run
+wait_up "VPN exit started by hand" "${hand[1]:-}"
 pid=$(processes)
 install_with
 same "$rc" 1 "exit code"
@@ -575,9 +654,9 @@ only_the_service "after the VPN exit"
 step "Another program on the port: nothing is changed"
 stop_service
 cp "$iogridd" "$work/my-provider"
-"$work/my-provider" run >"$work/hand.log" 2>&1 &
+"$work/my-provider" ${hand[@]+"${hand[@]}"} run >"$work/hand.log" 2>&1 &
 pid=$!
-wait_up "under another name"
+wait_up "under another name" "${hand[1]:-}"
 install_with
 same "$rc" 1 "exit code"
 grep -q "Process $pid" "$work/out" || fail "it does not name the process"
@@ -585,21 +664,6 @@ kill "$pid"
 wait "$pid" || true
 install_with
 same "$rc" 0 "exit code"
-
-if [ "$os" = darwin ]; then
-    step "The service of an older installer is replaced"
-    stop_service
-    old=$HOME/Library/LaunchAgents/io.iogrid.daemon.plist
-    sed "s/$label/io.iogrid.daemon/" "$HOME/Library/LaunchAgents/$label.plist" >"$old"
-    rm "$HOME/Library/LaunchAgents/$label.plist"
-    launchctl bootstrap "$domain" "$old"
-    wait_up "older service"
-    install_with
-    same "$rc" 0 "exit code"
-    [ ! -e "$old" ] || fail "$old is still there"
-    if launchctl print "$domain/io.iogrid.daemon" >/dev/null 2>&1; then fail "the older service is still loaded"; fi
-    only_the_service "after the older service"
-fi
 
 if [ "$os" = linux ] && [ "$(sudo id -u)" != 0 ]; then
     step "SKIPPED, needs root: the VPN exit"
@@ -650,7 +714,6 @@ if [ "$state" = /var/lib/iogrid ]; then
     [ ! -e "$HOME/.iogrid" ] || fail "the copy that the identity came from is still there"
 else
     "$program" uninstall
-    if [ "$os" = darwin ] && launchctl print "$domain/$label" >/dev/null 2>&1; then fail "the service is still loaded"; fi
 fi
 for _ in $(seq 20); do
     [ -n "$(processes)" ] || break
@@ -658,5 +721,9 @@ for _ in $(seq 20); do
 done
 same "$(processes)" "" "running programs"
 if sudo test -e "$state"; then fail "$state is still there"; fi
+if [ "$os" = darwin ]; then
+    sudo rm "$program"
+    nothing_installed "after uninstall"
+fi
 
 printf '\nPASS\n'

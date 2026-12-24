@@ -1,0 +1,472 @@
+#!/usr/bin/env bash
+# The whole of install.sh as it goes on a Mac, but on Linux: the commands of macOS, sudo,
+# the download server and the program are stand-ins, and the folders of the system lie in
+# a folder of this test. It looks at what a person cannot see in the output: the account,
+# the owners, the two services, what moves from an older version, and what is left when
+# something fails. e2e.sh goes the same way on a real Mac. Usage: mac-service.sh
+# shellcheck disable=SC2016 # much here is for other shells
+set -euo pipefail
+umask 022
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+export MAC=$work/mac
+stop_all() {
+    local file
+    for file in "$MAC"/procs/*; do kill "$(basename "$file")" 2>/dev/null || true; done
+}
+trap 'stop_all; rm -rf "$work"' EXIT
+fail() {
+    echo "FAILED: $*" >&2
+    sed 's/^/  | /' "$work/out" >&2 || true
+    exit 1
+}
+same() { [ "$1" = "$2" ] || fail "$3: expected '$2', got '$1'"; }
+
+# ---- the script, with the folders of the system in $MAC ----
+mkdir -p "$work/bin" "$work/www/latest"
+sed -e "s|=/Library/LaunchDaemons\$|=$MAC/Library/LaunchDaemons|" \
+    -e "s|\"/Library/LaunchAgents/|\"$MAC/Library/LaunchAgents/|" \
+    -e "s|\"/Library/Application Support/iogrid\"|\"$MAC/Library/Application Support/iogrid\"|" \
+    -e "s|=/Library/Logs/|=$MAC/Library/Logs/|" \
+    -e "s|=/private/var/iogrid\$|=$MAC/private/var/iogrid|" \
+    -e "s|:-/usr/local/iogrid}|:-$MAC/usr/local/iogrid}|" \
+    -e "s|=/usr/local/libexec/iogrid\$|=$MAC/usr/local/libexec/iogrid|" \
+    -e "s|/usr/local/bin/iogridd|$MAC/usr/local/bin/iogridd|g" \
+    -e "s|mkdir -p /usr/local/bin|mkdir -p $MAC/usr/local/bin|" \
+    -e "s|is_writable /usr/local/bin|is_writable $MAC/usr/local/bin|" \
+    -e "s|^PATH=/usr/bin:/bin:/usr/sbin:/sbin\$|PATH=$work/bin:/usr/bin:/bin|" \
+    "$here/../install.sh" >"$work/install.sh"
+if grep -nE '["=]/(private|Library)/' "$work/install.sh"; then fail "this test does not know these folders"; fi
+
+# ---- the stand-ins ----
+# $MAC/users and $MAC/groups are what the directory of macOS knows: <name> <number>, and
+# for a user <group> <shell>. $MAC/procs/<pid> is an iogridd: <uid> <program> <state
+# folder>. $ME_NOW is the account that a command runs in.
+stand_in() { cat >"$work/bin/$1" && chmod 755 "$work/bin/$1"; }
+stand_in uname <<'EOF'
+#!/bin/sh
+case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac
+EOF
+stand_in sw_vers <<'EOF'
+#!/bin/sh
+echo 26.5.1
+EOF
+stand_in sysctl <<'EOF'
+#!/bin/sh
+echo 17179869184
+EOF
+stand_in sleep <<'EOF'
+#!/bin/sh
+exec /bin/sleep 0.02
+EOF
+stand_in sudo <<'EOF'
+#!/bin/sh
+echo "sudo $*" >>"$MAC/calls"
+[ ! -e "$MAC/no-sudo" ] || { echo "sudo: a password is required" >&2; exit 1; }
+to=root
+if [ "$1" = -n ]; then shift; fi
+if [ "$1" = -u ]; then to=$2; shift 3; if [ "$1" = -- ]; then shift; fi; fi
+exec env "ME_NOW=$to" "$@"
+EOF
+stand_in id <<'EOF'
+#!/bin/sh
+what=$1 name=${2:-$ME_NOW}
+case "$what" in -*) ;; *) name=${what:-$ME_NOW} what= ;; esac
+if [ "$what" = -nu ]; then awk -v n="$name" '$2 == n { print $1 }' "$MAC/users"; exit; fi
+grep -q "^$name " "$MAC/users" || { echo "id: $name: no such user" >&2; exit 1; }
+set -- $(grep "^$name " "$MAC/users")
+case "$what" in
+    -un) echo "$1" ;;
+    -u) echo "$2" ;;
+    -g) echo "$3" ;;
+    -gn) awk -v n="$3" '$2 == n { print $1 }' "$MAC/groups" ;;
+    -G) echo "$3 12 61$(awk -v n="$1" '$3 == n { printf " %s", $2 }' "$MAC/groups")" ;;
+    *) echo "uid=$2($1) gid=$3" ;;
+esac
+EOF
+stand_in dscl <<'EOF'
+#!/bin/sh
+echo "dscl $*" >>"$MAC/calls"
+file=$MAC/users
+case "$3" in /Groups*) file=$MAC/groups ;; esac
+name=$(basename "$3")
+case "$2" in
+    -list) cut -d' ' -f1,2 "$file" ;;
+    -read)
+        grep -q "^$name " "$file" || exit 56
+        set -- "$4" $(grep "^$name " "$file")
+        case "$1-$file" in
+            UniqueID-* | PrimaryGroupID-*/groups) echo "$1: $3" ;;
+            PrimaryGroupID-*) echo "$1: $4" ;;
+            UserShell-*) echo "$1: $5" ;;
+            NFSHomeDirectory-*) echo "$1: $MAC/Users/$2" ;;
+        esac ;;
+    -create)
+        [ "$ME_NOW" = root ] || exit 40
+        sed "s/^\($name [0-9]*\) [0-9]*/\1 $5/" "$file" >"$file.new" && mv "$file.new" "$file" ;;
+    -delete)
+        [ "$ME_NOW" = root ] || exit 40
+        grep -v "^$name " "$file" >"$file.new"; mv "$file.new" "$file" ;;
+esac
+EOF
+stand_in sysadminctl <<'EOF'
+#!/bin/sh
+# What the real one refuses for an account of a service, it refuses here.
+[ "$ME_NOW" = root ] && [ "$1" = -addUser ] && [ "$3" = -UID ] && [ "$5" = -roleAccount ] || exit 1
+if [ "$4" -lt 450 ] || [ "$4" -gt 499 ]; then echo "UID must be in 450-499" >&2; exit 0; fi
+[ ! -e "$MAC/no-account" ] || { echo "### Error:-14120" >&2; exit 0; }
+echo "$2 $4 20 /usr/bin/false" >>"$MAC/users"
+EOF
+stand_in dseditgroup <<'EOF'
+#!/bin/sh
+[ "$ME_NOW" = root ] && [ "$1 $2 $3" = "-o create -i" ] || exit 1
+echo "$5 $4" >>"$MAC/groups"
+EOF
+stand_in chown <<'EOF'
+#!/bin/sh
+[ "$ME_NOW" = root ] || { echo "chown: not permitted" >&2; exit 1; }
+[ "$1" != -R ] || shift
+printf '%s\t%s\n' "$2" "$1" >>"$MAC/owners"
+EOF
+stand_in stat <<'EOF'
+#!/bin/sh
+case "$2" in
+    %u) echo 0 ;;
+    %u:%g) awk -F'\t' -v f="$3" '$1 == f { is = $2 } END { print is ? is : "0:0" }' "$MAC/owners" ;;
+    %Lp) /usr/bin/stat -c %a "$3" ;;
+esac
+EOF
+stand_in shasum <<'EOF'
+#!/bin/sh
+exec sha256sum "$3"
+EOF
+stand_in curl <<'EOF'
+#!/bin/sh
+while [ $# -gt 1 ]; do
+    [ "$1" != -o ] || to=$2
+    shift
+done
+exec cp "$WWW/${1#https://*/}" "$to"
+EOF
+stand_in pgrep <<'EOF'
+#!/bin/sh
+for file in "$MAC"/procs/*; do
+    pid=$(basename "$file")
+    kill -0 "$pid" 2>/dev/null || continue
+    case ",$3," in *",$(cut -d' ' -f1 "$file"),"*) echo "$pid" ;; esac
+done
+EOF
+stand_in ps <<'EOF'
+#!/bin/sh
+for pid in "$@"; do :; done
+kill -0 "$pid" 2>/dev/null || exit 1
+read -r uid program state <"$MAC/procs/$pid"
+case "$*" in
+    *stat=*) echo S ;;
+    *uid=*) echo "$uid" ;;
+    *comm=*) echo "$program" ;;
+    *-E*) echo "$program run IOGRID_STATE_DIR=$state" ;;
+    *) echo "$program run" ;;
+esac
+EOF
+stand_in lsof <<'EOF'
+#!/bin/sh
+case "$1" in
+    -nP) for pid in $(pgrep -x -U 0,501,502,450,451); do echo "p$pid"; done ;;
+    -a) read -r uid program state <"$MAC/procs/$3"
+        printf 'p%s\nfcwd\nn/\nftxt\nn%s\n' "$3" "$program" ;;
+esac
+EOF
+stand_in launchctl <<'EOF'
+#!/bin/sh
+echo "launchctl $*" >>"$MAC/calls"
+job() { echo "$MAC/jobs/$(echo "$1" | tr / _)"; }
+case "$1" in
+    print)
+        [ -e "$(job "$2")" ] || exit 113
+        pid=$(cat "$(job "$2")")
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then printf '\tpid = %s\n' "$pid"; fi ;;
+    bootstrap)
+        case "$2" in
+            system) [ "$ME_NOW" = root ] || { echo "Bootstrap failed: 5" >&2; exit 5; } ;;
+        esac
+        python3 "$MAC/../bin/bootstrap.py" "$3" "$(job "$2/")" ;;
+    bootout)
+        file=$(job "$2")
+        [ -e "$file" ] || exit 3
+        pid=$(cat "$file")
+        [ -z "$pid" ] || kill "$pid" 2>/dev/null
+        rm "$file" ;;
+esac
+EOF
+cat >"$work/bin/bootstrap.py" <<'EOF'
+# What launchd does with a service file.
+import os, plistlib, subprocess, sys
+with open(sys.argv[1], "rb") as file:
+    job = plistlib.load(file)
+to = sys.argv[2] + job["Label"]
+if os.path.exists(to):
+    sys.exit("Bootstrap failed: 37: already in progress")
+if "Sockets" in job:
+    open(to, "w").close()
+    sys.exit()
+uid = 501
+if "UserName" in job:
+    with open(os.environ["MAC"] + "/users") as users:
+        uid = next(line.split()[1] for line in users if line.startswith(job["UserName"] + " "))
+log = open(job["StandardOutPath"], "a")
+env = {**os.environ, **job["EnvironmentVariables"], "ME_NOW": job.get("UserName", "me")}
+env["PATH"] = os.environ["PATH"]
+program = subprocess.Popen(job["ProgramArguments"], env=env, stdout=log, stderr=log,
+                           stdin=subprocess.DEVNULL, start_new_session=True)
+with open("%s/procs/%d" % (os.environ["MAC"], program.pid), "w") as file:
+    print(uid, job["ProgramArguments"][0], env["IOGRID_STATE_DIR"], file=file)
+with open(to, "w") as file:
+    print(program.pid, file=file)
+EOF
+# The program. VERSION and whether it comes up are filled in.
+cat >"$work/iogridd" <<'EOF'
+#!/bin/sh
+state=$IOGRID_STATE_DIR
+case "$1" in
+    version) echo "iogridd VERSION (test)" ;;
+    run) BROKEN; exec /bin/sleep 1000 ;;
+    status)
+        for file in "$MAC"/procs/*; do
+            kill -0 "$(basename "$file")" 2>/dev/null || continue
+            [ ! -e "$state/cert.pem" ] || exit 0
+            exit 4
+        done
+        echo "iogridd does not run" >&2
+        exit 3 ;;
+    pair)
+        read -r code
+        [ "$code" = good ] || { echo "this code is wrong"; exit 4; }
+        case "$*" in *--check*) exit 0 ;; esac
+        [ -e "$state/key.pem" ] || echo "a new key" >"$state/key.pem"
+        echo "a certificate" >"$state/cert.pem" ;;
+    configure) echo "ios_runner = \"$IOGRID_IOS_RUNNER\"" >"$state/config.toml" ;;
+esac
+EOF
+offer() { # <version> [broken]: what the download server has
+    broken=:
+    [ $# = 1 ] || broken='exit 1'
+    sed -e "s/VERSION/$1/" -e "s/BROKEN/$broken/" "$work/iogridd" >"$work/www/latest/iogridd-darwin-arm64"
+    sha256sum "$work/www/latest/iogridd-darwin-arm64" >"$work/www/latest/iogridd-darwin-arm64.sha256"
+}
+mkdir -p "$work/make/tart.app/Contents/MacOS"
+printf '#!/bin/sh\necho 2.32.1\n' >"$work/make/tart.app/Contents/MacOS/tart"
+printf '#!/bin/sh\necho softnet\n' >"$work/make/softnet"
+chmod 755 "$work/make/softnet" "$work/make/tart.app/Contents/MacOS/tart"
+for tool in tart:2.32.1:tart.app:TART_SUM softnet:0.25.0:softnet:SOFTNET_SUM; do
+    IFS=: read -r name version files variable <<<"$tool"
+    folder=$work/www/openai/$name/releases/download/$version
+    mkdir -p "$folder"
+    tar -czf "$folder/$name.tar.gz" -C "$work/make" "$files"
+    sum=$(sha256sum "$folder/$name.tar.gz" | cut -c1-64)
+    sed -i "s/^\( *$variable\)=.*/\1=$sum/" "$work/install.sh"
+done
+
+# ---- a Mac ----
+state=$MAC/private/var/iogrid
+daemons=$MAC/Library/LaunchDaemons
+public="$MAC/Library/Application Support/iogrid"
+home=$MAC/Users/me
+old=$home/.iogrid
+new_mac() {
+    stop_all
+    rm -rf "$MAC"
+    mkdir -p "$MAC"/{procs,jobs,private/var,usr/local} "$daemons" "$MAC/Library/LaunchAgents" \
+        "$home/Library/LaunchAgents" "$home/Library/Logs/iogrid"
+    printf '%s\n' "root 0 0 /bin/sh" "me 501 20 /bin/zsh" "other 502 20 /bin/zsh" "_taken 450 450 /usr/bin/false" >"$MAC/users"
+    printf '%s\n' "wheel 0" "staff 20" "admin 80 me" "_taken 450" >"$MAC/groups"
+    : >"$MAC/calls"
+    : >"$MAC/owners"
+}
+# One with 0.1.3: an agent of the person, and files of somebody else in the same folder.
+old_mac() { # [name of its service]
+    label=${1:-org.iogrid.daemon}
+    agent=$home/Library/LaunchAgents/$label.plist
+    new_mac
+    mkdir -p "$old/run" "$old/ios-builds/half" "$MAC/usr/local/iogrid"
+    echo 'provider_id = "p1"' >"$old/config.toml"
+    for file in key.pem cert.pem bearer.txt id_ed25519 tunnel.sh; do echo "old $file" >"$old/$file"; done
+    chmod 600 "$old/key.pem" "$old/id_ed25519"
+    offer 0.1.3
+    install -m 755 "$work/www/latest/iogridd-darwin-arm64" "$MAC/usr/local/iogrid/iogridd"
+    python3 - "$agent" "$MAC/usr/local/iogrid/iogridd" "$old" "$home/Library/Logs/iogrid/iogridd.log" "$label" <<'EOF'
+import plistlib, sys
+file, program, state, log, label = sys.argv[1:]
+job = {"Label": label, "ProgramArguments": [program, "run"],
+       "EnvironmentVariables": {"IOGRID_STATE_DIR": state}, "StandardOutPath": log}
+with open(file, "wb") as to:
+    plistlib.dump(job, to)
+EOF
+    # install.sh reads the folder from a line of this form.
+    grep -q '<key>IOGRID_STATE_DIR</key>' "$agent"
+    python3 - "$agent" <<'EOF'
+import re, sys
+text = open(sys.argv[1]).read()
+open(sys.argv[1], "w").write(re.sub(r"</key>\s+<string>", "</key><string>", text))
+EOF
+    ME_NOW=me run_with launchctl bootstrap gui/501 "$agent"
+    snapshot "$old" >"$work/before"
+    cp "$agent" "$work/agent"
+}
+run_with() { env "PATH=$work/bin:$PATH" "$@"; }
+snapshot() { (cd "$1" && find . -type f -exec sha256sum {} + -o -type d -print | sort -k2); }
+# go <account> NAME=value...: the installer; $rc and $work/out say how it went.
+go() {
+    rc=0
+    person=$1
+    shift
+    : >"$MAC/calls"
+    # sh of macOS is bash in its POSIX mode.
+    run_with env "ME_NOW=$person" "HOME=$MAC/Users/$person" "WWW=$work/www" "$@" \
+        bash --posix <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
+}
+owner() { run_with stat -f %u:%g "$1"; }
+job() { [ -e "$MAC/jobs/$1" ]; }
+no_trace() {
+    if grep -q '^_iogrid ' "$MAC/users" "$MAC/groups"; then fail "$1: the account is still there"; fi
+    for path in "$state" "$public" "$MAC/Library/Logs/iogrid" "$daemons"/* "$MAC/usr/local/libexec/iogrid" \
+        "$MAC/usr/local/iogrid/iogridd.new"; do
+        [ ! -e "$path" ] || fail "$1: $path is still there"
+    done
+}
+
+# ------------------------------------------------------------------ the ways
+new_mac
+offer 0.1.4
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=tart
+same "$rc" 0 "a new Mac"
+same "$(grep '^_iogrid ' "$MAC/users")" "_iogrid 451 451 /usr/bin/false" "the account"
+same "$(grep '^_iogrid ' "$MAC/groups")" "_iogrid 451" "its group"
+job system_org.iogrid.daemon || fail "the service is not loaded"
+job system_org.iogrid.vm-host || fail "the service that starts virtual machines is not loaded"
+same "$(owner "$state")" _iogrid:_iogrid "owner of the state folder"
+same "$(/usr/bin/stat -c %a "$state")" 700 "rights of the state folder"
+same "$(owner "$public/run")" _iogrid:_iogrid "owner of the folder with the socket"
+same "$(owner "$public")" 0:0 "owner of the folder that everybody sees"
+same "$(cat "$public/installed-by")" 501 "who installed it"
+same "$(owner "$MAC/Library/Logs/iogrid/iogridd.log")" _iogrid:admin "owner of the log"
+same "$(/usr/bin/stat -c %a "$MAC/Library/Logs/iogrid/iogridd.log")" 640 "rights of the log"
+same "$(owner "$MAC/usr/local/iogrid")" root:wheel "owner of the folder with the program"
+softnet=$MAC/usr/local/libexec/iogrid/softnet
+same "$(owner "$MAC/usr/local/libexec/iogrid.new/softnet")" root:451 "owner of Softnet"
+same "$(/usr/bin/stat -c %a "$softnet")" 4750 "rights of Softnet"
+if grep -q 'IOGRID_PAIR_CODE\|good' "$MAC/calls"; then fail "sudo writes the code into its log"; fi
+python3 - "$daemons" "$MAC" <<'EOF' || fail "the service files"
+import plistlib, sys
+folder, mac = sys.argv[1:]
+state = mac + "/private/var/iogrid"
+program = mac + "/usr/local/iogrid/iogridd"
+jobs = {}
+for label in "org.iogrid.daemon", "org.iogrid.vm-host":
+    with open(f"{folder}/{label}.plist", "rb") as file:
+        jobs[label] = job = plistlib.load(file)
+    assert job.pop("Label") == label
+    assert job.pop("UserName") == job.pop("GroupName") == "_iogrid"
+    variables = job.pop("EnvironmentVariables")
+    # Nothing that the person's account or Homebrew can write comes before the tools.
+    assert variables.pop("PATH").startswith(mac + "/usr/local/libexec/iogrid:"), "PATH"
+    assert variables == {"HOME": state, "IOGRID_STATE_DIR": state}, variables
+    assert job.pop("WorkingDirectory") == state
+log = mac + "/Library/Logs/iogrid/iogridd.log"
+assert jobs["org.iogrid.daemon"] == {
+    "ProgramArguments": [program, "run"], "RunAtLoad": True, "ThrottleInterval": 30,
+    "KeepAlive": {"SuccessfulExit": False}, "ExitTimeOut": 45, "ProcessType": "Standard",
+    "StandardOutPath": log, "StandardErrorPath": log}, jobs["org.iogrid.daemon"]
+assert jobs["org.iogrid.vm-host"] == {
+    "ProgramArguments": [program, "vm-host"], "ProcessType": "Interactive",
+    "inetdCompatibility": {"Wait": False},
+    "Sockets": {"Listeners": {"SockPathName": state + "/vm.sock", "SockPathMode": 0o600,
+                              "SockPathOwner": 451, "SockPathGroup": 451}},
+}, jobs["org.iogrid.vm-host"]
+EOF
+echo "passed: a new Mac gets the account, the two services and the tools"
+
+go other
+same "$rc" 0 "an update by another administrator"
+same "$(cat "$public/installed-by")" 501 "who installed it, after the update"
+same "$(cat "$state/key.pem")" "a new key" "the key after the update"
+same "$(grep -c '^_iogrid ' "$MAC/users")" 1 "accounts after the update"
+if grep -q 'sudo chown -R [^ ]* [^ ]*private' "$MAC/calls"; then fail "root gives files away in a folder that is not its own"; fi
+echo "passed: an update changes neither the machine nor who installed it"
+
+new_mac
+offer 0.1.4 broken
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=tart
+same "$rc" 3 "a program that does not come up"
+no_trace "a program that does not come up"
+[ ! -e "$MAC/usr/local/iogrid/iogridd" ] || fail "the program is still there"
+touch "$MAC/no-account"
+offer 0.1.4
+go me IOGRID_PAIR_CODE=good
+same "$rc" 1 "macOS makes no account"
+no_trace "macOS makes no account"
+echo "passed: nothing stays of an installation that failed"
+
+for name in io.iogrid.daemon org.iogrid.daemon; do
+    old_mac $name
+    offer 0.1.4
+    go me IOGRID_IOS_RUNNER=off
+    same "$rc" 0 "a Mac with 0.1.3, $name"
+    for file in key.pem cert.pem bearer.txt; do
+        same "$(cat "$state/$file")" "old $file" "$file in the new folder"
+        same "$(owner "$state/$file")" _iogrid:_iogrid "owner of $file"
+        same "$(/usr/bin/stat -c %a "$state/$file")" 600 "rights of $file"
+    done
+    [ ! -e "$agent" ] || fail "the agent of the person is still there"
+    if job "gui_501_$name"; then fail "the agent of the person is still loaded"; fi
+    job system_org.iogrid.daemon || fail "the service is not loaded"
+    same "$(cd "$old" && find . -type f | sort | tr '\n' ' ')" "./id_ed25519 ./tunnel.sh " "what is left in the folder of the person"
+    same "$(cat "$old/id_ed25519")" "old id_ed25519" "a file of somebody else"
+    for file in id_ed25519 tunnel.sh; do [ ! -e "$state/$file" ] || fail "$file was copied"; done
+done
+echo "passed: the machine moves out of the person's account, and other files stay"
+
+old_mac
+offer 0.1.4 broken
+go me IOGRID_IOS_RUNNER=tart
+same "$rc" 3 "a Mac with 0.1.3, and the new program does not come up"
+no_trace "after going back"
+same "$(snapshot "$old")" "$(cat "$work/before")" "the folder of the person"
+cmp "$agent" "$work/agent" || fail "the service file of the person"
+job gui_501_org.iogrid.daemon || fail "the old program does not run again"
+same "$("$MAC/usr/local/iogrid/iogridd" version)" "iogridd 0.1.3 (test)" "the program after going back"
+echo "passed: when it breaks off half way, the old one runs as before"
+
+# Somebody has begun by hand: account, folder and an image are there.
+old_mac
+mkdir -p "$state/tart/vms/image"
+echo "_iogrid 455 20 /usr/bin/false" >>"$MAC/users"
+offer 0.1.4
+go me IOGRID_IOS_RUNNER=off
+same "$rc" 0 "an account and a folder that are there"
+same "$(grep '^_iogrid ' "$MAC/users" "$MAC/groups" | cut -d: -f2 | tr '\n' ' ')" "_iogrid 455 455 /usr/bin/false _iogrid 455 " "the account"
+[ -d "$state/tart/vms/image" ] || fail "the image is gone"
+echo "passed: a half made account is finished, and an image stays"
+
+for account in "_iogrid 503 20 /bin/zsh" "_iogrid 460 460 /bin/zsh" "_iogrid 300 300 /usr/bin/false"; do
+    old_mac
+    echo "$account" >>"$MAC/users"
+    offer 0.1.4
+    cp "$MAC/users" "$work/users"
+    go me IOGRID_IOS_RUNNER=off
+    same "$rc" 1 "a foreign account: $account"
+    grep -q "is not the one of iogrid" "$work/out" || fail "it does not say why"
+    cmp "$MAC/users" "$work/users" || fail "it changed a foreign account"
+    same "$(snapshot "$old")" "$(cat "$work/before")" "the folder of the person"
+done
+new_mac
+go me IOGRID_PAIR_CODE=good IOGRID_STATE_DIR=/Users/me/somewhere
+same "$rc" 1 "a state folder in a home folder"
+no_trace "a state folder in a home folder"
+touch "$MAC/no-sudo"
+go me IOGRID_PAIR_CODE=good
+same "$rc" 1 "no administrator"
+grep -q "must be an administrator" "$work/out" || fail "it does not say who may install it"
+no_trace "no administrator"
+echo "passed: foreign accounts, home folders and persons without rights are refused"

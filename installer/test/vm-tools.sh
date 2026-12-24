@@ -51,19 +51,12 @@ exec sha256sum "$3"
 EOF
 cat >"$work/stand-in/chown" <<'EOF'
 #!/bin/sh
-echo "chown $*" >>"$WORK/calls"
-EOF
-cat >"$work/stand-in/chmod" <<'EOF'
-#!/bin/sh
-case "$1" in
-    +a) echo "chmod $*" >>"$WORK/calls" ;;
-    *) exec /bin/chmod "$@" ;;
-esac
+echo "chown $*" >>"$TEST/calls"
 EOF
 cat >"$work/stand-in/sudo" <<'EOF'
 #!/bin/sh
-echo "sudo $1" >>"$WORK/calls"
-[ ! -e "$WORK/no-sudo" ] || exit 1
+echo "sudo $1" >>"$TEST/calls"
+[ ! -e "$TEST/no-sudo" ] || exit 1
 exec "$@"
 EOF
 chmod +x "$work"/stand-in/*
@@ -81,14 +74,14 @@ run() {
     cat >"$work/run.sh" <<EOF
 set -eu
 OS=${1%-*} ARCH=${1#*-} STATE=$work/state ADOPT= WORK=$work/tmp TOOLS=$tools
-ME=me PERSON=me IOGRID_IOS_RUNNER=$6
+ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6
 say() { echo "\$*" >>"$work/said"; }
 warn() { echo "warning: \$*" >>"$work/said"; }
 die() { exit 1; }
-id() { echo 501; }
+id() { case "\$*" in "-g _iogrid") echo 450 ;; -u) echo 501 ;; *) exit 9 ;; esac; }
 sw_vers() { echo $2.5.1; }
 sysctl() { echo $(($3 * 1073741824)); }
-as_owner() { "\$@"; }
+as_user() { [ "\$1" = _iogrid ] || exit 9; shift; "\$@"; }
 read_config() { said=\$(cat "\$1/config.toml" 2>/dev/null) || true; }
 download() {
     echo "get \$1" >>"$work/calls"
@@ -109,7 +102,7 @@ get_vm_tools
 EOF
     rm -f "$work/question"
     # As "curl | sh" runs it: the shell of the system, not bash.
-    env "WORK=$work" "PATH=$work/stand-in:$PATH" sh "$work/run.sh" || fail "it ends the installation"
+    env "TEST=$work" "PATH=$work/stand-in:$PATH" sh "$work/run.sh" || fail "it ends the installation"
     calls=$(cat "$work/calls")
     said=$(cat "$work/said")
     choice=$(sed -n 's/^ios_runner = "\(.*\)"$/\1/p' "$work/state/config.toml" 2>/dev/null || true)
@@ -119,7 +112,7 @@ nothing_new() { [ -z "$calls" ] || fail "$1: $calls"; }
 # ---- whom it asks ----
 
 run linux-arm64 26 64 "" y ""
-[ ! -e "$work/question" ] && [ -z "$choice" ] || fail "it asks on Linux"
+if [ -e "$work/question" ] || [ -n "$choice" ]; then fail "it asks on Linux"; fi
 nothing_new "Linux"
 run darwin-amd64 15 64 "" y ""
 [ ! -e "$work/question" ] || fail "it asks on a Mac with an Intel processor"
@@ -147,9 +140,9 @@ echo "passed: only an explicit yes switches them on"
 
 for old in off native tart; do
     run darwin-arm64 26 16 "$old" y ""
-    [ ! -e "$work/question" ] && [ "$choice" = "$old" ] || fail "an update asks again, or changes '$old'"
+    if [ -e "$work/question" ] || [ "$choice" != "$old" ]; then fail "an update asks again, or changes '$old'"; fi
 done
-rm -rf "$work/usr"
+rm -rf "${work:?}/usr"
 # An older installer wrote this for everybody, and Tart on the PATH then was enough.
 run darwin-arm64 26 16 auto - ""
 [ "$choice" = off ] || fail "an update switches them on"
@@ -160,7 +153,7 @@ echo "passed: an update keeps what was chosen, and switches nothing on"
 
 expect_tools() {
     [ -x "$tools/tart.app/Contents/MacOS/tart" ] || fail "$1: no Tart"
-    [ "$(/usr/bin/stat -c %a "$tools/softnet")" = 4700 ] || fail "$1: the rights of Softnet"
+    [ "$(/usr/bin/stat -c %a "$tools/softnet")" = 4750 ] || fail "$1: the rights of Softnet"
     [ -z "$(find "$tools" -perm /022 ! -type l)" ] || fail "$1: others can change $(find "$tools" -perm /022)"
     [ ! -e "$tools.new" ] || fail "$1: half a folder is left"
 }
@@ -174,7 +167,7 @@ from=https://github.com/openai
 get $from/softnet/releases/download/0.25.0/softnet.tar.gz
 sudo /bin/sh
 chown -R root:wheel $tools.new
-chmod +a user:me allow read,execute $tools.new/softnet" ] || fail "after a yes: $calls"
+chown root:450 $tools.new/softnet" ] || fail "after a yes: $calls"
 echo "passed: after a yes the tools are in a folder of root"
 
 run darwin-arm64 26 16 tart - ""
@@ -182,7 +175,7 @@ nothing_new "an update with the tools in place"
 chmod 700 "$tools/softnet"
 run darwin-arm64 26 16 tart - ""
 expect_tools "Softnet had lost its rights"
-rm -rf "$work/usr"
+rm -rf "${work:?}/usr"
 run darwin-arm64 26 16 "" - tart
 expect_tools "IOGRID_IOS_RUNNER=tart"
 echo "passed: they come once, and again when something is wrong with them"
@@ -205,7 +198,7 @@ failure() {
     case "$said" in *"$2"*"iOS builds stay off"*) ;; *) fail "$1: it says $said" ;; esac
     [ ! -e "$tools.new/softnet" ] || [ ! -u "$tools.new/softnet" ] || fail "$1: rights for something unknown"
 }
-rm -rf "$work/usr"
+rm -rf "${work:?}/usr"
 touch "$work/offline"
 failure "no network" "The download failed, so"
 rm "$work/offline"

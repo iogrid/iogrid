@@ -1,8 +1,9 @@
 // iogridd-statusbar: the menu bar icon of iogrid on macOS.
 //
 // The LaunchAgent io.iogrid.statusbar starts it in the desktop session. "Quit"
-// asks the iogridd program over ~/.iogrid/run/iogridd.sock to stop (IPC.swift)
-// and then ends this app; launchd leaves both stopped until the next login.
+// asks the iogridd service over its socket to stop (IPC.swift) and then ends
+// this app. launchd starts the app again at the next login, and the service when
+// the Mac starts.
 //
 // NSStatusItem and NSMenu are used on the main thread only. The socket call
 // runs on a background queue, so a stuck program does not freeze the menu.
@@ -85,7 +86,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func quitDaemon(_ sender: Any?) {
         // Fire-and-forget the daemon quit. The daemon's IPC listener
-        // (Rust side, crate `iogrid-core::ipc_mac`) closes the socket
+        // (Rust side, crate `iogrid-core::control`) closes the socket
         // after acking; we don't block the UI thread on that.
         DispatchQueue.global(qos: .userInitiated).async {
             let result = IogriddIPC.send(command: "quit")

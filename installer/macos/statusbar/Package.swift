@@ -1,7 +1,7 @@
 // swift-tools-version:5.9
 //
 // iogridd-statusbar: the menu bar icon of iogrid. It talks to the iogridd
-// program over ~/.iogrid/run/iogridd.sock.
+// service over a Unix socket.
 
 import PackageDescription
 

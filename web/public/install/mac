@@ -8,7 +8,9 @@
 #
 # Run it as yourself. It calls sudo for the steps that need root, so that the code is
 # on no command line and not in the environment of root. Where there is no sudo, root
-# can run it.
+# can run it. On a Mac you have to be an administrator: the program runs as a service of
+# the system in an account of its own (_iogrid), which cannot read your files. An
+# identity that an older version had in your ~/.iogrid moves there.
 #
 # It downloads the program, checks it, asks the server if the code is good, and
 # starts the service. If the new program does not come up, the old one is put back.
@@ -30,8 +32,9 @@
 #                             * VPN exit: network interface and public address,
 #                               if the installer finds the wrong ones
 #   IOGRID_REGION             * VPN exit: region, normally us-east-1
-#   IOGRID_STATE_DIR            state folder, normally ~/.iogrid; an update finds
-#                               the one that the service uses
+#   IOGRID_STATE_DIR            state folder, normally ~/.iogrid, on a Mac
+#                               /private/var/iogrid; an update finds the one that
+#                               the service uses
 #   IOGRID_BIN_DIR              folder of the program
 #   IOGRID_RELEASE_URL          other download server
 #   IOGRID_COORDINATOR_URL      other iogrid server to pair with
@@ -44,8 +47,9 @@
 # 3 the new program did not come up, 4 the code was not accepted, 130 interrupted.
 # Unless it is 0, the code is unused, and program, service, settings and what ran are
 # as they were before. One exception: the pairing is the last step. If only that
-# fails, the new program stays, and the output says how to go on. The two tools for
-# IOGRID_IOS_RUNNER=tart stay in any case; 'iogridd uninstall' removes them.
+# fails, the new program stays, and the output says how to go on. On a Mac that had the
+# service before, the two tools for IOGRID_IOS_RUNNER=tart stay in any case; 'iogridd
+# uninstall' removes them.
 #
 # POSIX sh. installer/README.md says how it is tested.
 
@@ -62,7 +66,15 @@ ONBOARD_URL=https://iogrid.org/onboard
 UNIT=iogridd.service
 SYSTEM_UNIT=/etc/systemd/system/$UNIT
 SERVICE_USER=iogrid
+# macOS: the service, and a second one that starts virtual machines for it. macOS gives
+# those the keys of their hardware only if launchd itself has started them. The same
+# names are in daemon/crates/platform-mac/src/service.rs.
 LABEL=org.iogrid.daemon
+VM_HOST=org.iogrid.vm-host
+DAEMONS=/Library/LaunchDaemons
+# Everybody sees it: the socket for 'iogridd status' and 'iogridd pause', and who has
+# installed this and may use them.
+PUBLIC="/Library/Application Support/iogrid"
 # The tools for iOS builds. The folder belongs to root, and so do those above it.
 TOOLS=/usr/local/libexec/iogrid
 # launchd gives a service a short PATH. A build without isolation finds the owner's
@@ -118,13 +130,22 @@ look_around() {
             OWNER=root
         fi
     else
-        [ "$PERSON" != root ] || die 1 "Run this as yourself, not as root: the program runs in your account."
+        SYSTEM=1
+        OWNER=root
+        SERVICE_USER=_iogrid
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/iogrid}/iogridd
+        LOG=/Library/Logs/iogrid/iogridd.log
     fi
     NEW=$PROGRAM.new
     OLD=$PROGRAM.old
 
-    if [ "$SYSTEM" = 1 ]; then
+    # The service that is here names its state folder, and an older one of the person the
+    # folder that this one takes over.
+    named=$(state_in "$(service_files | head -n 1)")
+    earlier=$(old_service_files | while read -r file; do state_in "$file"; done | head -n 1)
+    if [ "$OS" = darwin ]; then
+        STATE=/private/var/iogrid
+    elif [ "$SYSTEM" = 1 ]; then
         STATE=/var/lib/iogrid
         if [ ! -d "$STATE" ] && [ -d /var/lib/iogridd ]; then
             STATE=/var/lib/iogridd
@@ -132,10 +153,7 @@ look_around() {
     else
         STATE=$PERSON_HOME/.iogrid
     fi
-    named=$(service_files | while read -r file; do state_in "$file"; done | head -n 1)
     STATE=${IOGRID_STATE_DIR:-${named:-$STATE}}
-    LOG=$PERSON_HOME/Library/Logs/iogrid/iogridd.log
-    DOMAIN=gui/$(id -u "$PERSON")
 
     # A system service needs root, and so does the program, unless its folder is the
     # person's own.
@@ -176,7 +194,7 @@ is_writable() {
     [ -w "$folder" ]
 }
 
-# The state folder that a systemd unit or a LaunchAgent names.
+# The state folder that a systemd unit or a file for launchd names.
 state_in() {
     [ -f "$1" ] || return 0
     sed -n -e 's/^Environment="IOGRID_STATE_DIR=\(.*\)"$/\1/p' \
@@ -309,8 +327,7 @@ check_machine() {
         PAIRED=1
     elif [ "$SYSTEM" = 1 ]; then
         # A provider that becomes a system service stays the same provider.
-        own=$(state_in "$PERSON_HOME/.config/systemd/user/$UNIT")
-        own=${own:-$PERSON_HOME/.iogrid}
+        own=${earlier:-$PERSON_HOME/.iogrid}
         if has_identity "$own"; then
             ADOPT=$own
             PAIRED=1
@@ -327,10 +344,10 @@ check_machine() {
     need_identity
     ask_about_ios
     # Only a VPN exit has this key. One that was started by hand has no service.
-    if [ -z "$named" ] && [ "$VPN" = 0 ] && see as_root -e "${ADOPT:-$STATE}/wg.key"; then
+    if [ -z "$named" ] && { [ "$OS" = linux ] || [ -z "$earlier" ]; } && [ "$VPN" = 0 ] && see as_root -e "${ADOPT:-$STATE}/wg.key"; then
         ask_about_vpn "The provider in ${ADOPT:-$STATE}"
     fi
-    if [ -n "$ADOPT" ] && ! is_empty "$STATE"; then
+    if [ -n "$ADOPT" ] && ! is_free "$STATE"; then
         die 1 "The identity of this machine is in $ADOPT, and $STATE holds other files. Move $STATE away, then run this again."
     fi
     if [ "$VPN" = 1 ] && [ "$WANT_VPN" = 1 ]; then find_network; fi
@@ -340,6 +357,16 @@ need_identity() {
     if [ "$PAIRED" = 1 ] || [ -n "$CODE" ] || [ -n "$PROGRAM_FILE" ]; then return 0; fi
     warn "This machine is not paired yet, and the command has no code. Nothing was installed."
     die 1 "Sign in at $ONBOARD_URL and run the command it shows."
+}
+
+# May an identity go into the folder? On a Mac only its files are copied, and an image
+# for builds may be there already.
+is_free() {
+    if [ "$OS" != darwin ]; then
+        is_empty "$1"
+        return
+    fi
+    ! see as_root -e "$1/key.pem" && ! see as_root -e "$1/cert.pem"
 }
 
 # What this account does not see may still lie where it may not look. Only root knows.
@@ -364,6 +391,12 @@ check_service() {
     VPN=0
     if [ "$OS" = darwin ]; then
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
+        for folder in "$STATE" "$(dirname "$PROGRAM")"; do
+            case "$folder/" in
+                /Users/*) die 1 "The service cannot use $folder: it runs in an account of its own, which reads nothing in a home folder. Leave IOGRID_STATE_DIR and IOGRID_BIN_DIR out." ;;
+            esac
+        done
+        check_account
         return 0
     fi
     [ "$SYSTEM" = 1 ] || return 0
@@ -384,6 +417,29 @@ check_service() {
         [ -e /dev/net/tun ] || die 1 "A VPN exit needs /dev/net/tun, and this machine does not have it."
     fi
 }
+
+# macOS: an account of that name which this installer did not make stays as it is.
+check_account() {
+    number=$(id -u "$SERVICE_USER" 2>/dev/null) || number=
+    group=$(known "/Groups/$SERVICE_USER" PrimaryGroupID)
+    [ -n "$number$group" ] || return 0
+    if [ "${number:-$group}" -ge 450 ] && [ "${number:-$group}" -le 499 ] \
+        && [ "${group:-$number}" = "${number:-$group}" ] && has_no_rights; then
+        return 0
+    fi
+    die 1 "This Mac has an account or a group $SERVICE_USER that is not the one of iogrid. Nothing was changed."
+}
+
+# Nobody can sign in with it, and it is no administrator.
+has_no_rights() {
+    [ -n "$number" ] || return 0
+    [ "$(known "/Users/$SERVICE_USER" UserShell)" = /usr/bin/false ] && ! is_member 80
+}
+
+is_member() { id -G "$SERVICE_USER" | tr ' ' '\n' | grep -qx "$1"; }
+
+# known <path> <key>: what the directory of macOS says, or nothing.
+known() { dscl . -read "$1" "$2" 2>/dev/null | sed -n "s/^$2: //p"; }
 
 ask_about_vpn() {
     [ -z "$WANT_VPN" ] || return 0
@@ -584,6 +640,7 @@ option() {
 # The same rule as default_state_dir() in daemon/crates/core/src/main.rs.
 state_of() {
     folder=$(option "$1" --state-dir IOGRID_STATE_DIR)
+    if [ -z "$folder" ] && [ "$OS" = darwin ]; then folder=$named; fi
     if [ -z "$folder" ]; then
         folder=$(option "$1" - HOME)
         folder=${folder:-/var/lib/iogrid}/.iogrid
@@ -653,22 +710,22 @@ wants_vms() {
     [ "$(ios_runner_in "$said")" = tart ]
 }
 
-# What $TOOLS/made-of has to say. The account is in it, because Softnet starts for it only.
-made_of() { printf 'tart %s\nsoftnet %s\nfor %s\n' "$TART_SUM" "$SOFTNET_SUM" "$PERSON"; }
+# What $TOOLS/made-of has to say. The group is in it, because Softnet starts for it only.
+made_of() { printf 'tart %s\nsoftnet %s\nfor %s\n' "$TART_SUM" "$SOFTNET_SUM" "$(id -g "$SERVICE_USER")"; }
 
 has_vm_tools() {
     [ "$(cat "$TOOLS/made-of" 2>/dev/null)" = "$(made_of)" ] \
         && [ -u "$TOOLS/softnet" ] && [ -x "$TOOLS/tart.app/Contents/MacOS/tart" ]
 }
 
-# This runs as root: sh -c "$PUT_TOOLS" - <folder> <account> <archive> <checksum> <archive>
+# This runs as root: sh -c "$PUT_TOOLS" - <folder> <group> <archive> <checksum> <archive>
 # <checksum> <text of made-of>. The archives lie where the person can write, so root
 # copies them first and looks at the copies.
 # shellcheck disable=SC2016 # expanded by the shell of root
 PUT_TOOLS='set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 022
-folder=$1 person=$2
+folder=$1 group=$2
 new=$folder.new
 no() { echo "$1" >&2; exit 1; }
 of_root() {
@@ -676,8 +733,8 @@ of_root() {
         || no "$1 can be changed by others than root. To repair it: sudo chown root:wheel $1; sudo chmod 755 $1"
 }
 above=$(dirname "$folder")
-of_root "$(dirname "$above")"
 mkdir -p "$above"
+of_root "$(dirname "$above")"
 of_root "$above"
 rm -rf "$new"
 mkdir "$new"
@@ -693,15 +750,17 @@ put "$5" "$6" softnet
 printf "%s\n" "$7" >"$new/made-of"
 chown -R root:wheel "$new"
 chmod -R go-w "$new"
-# With the rights of root it starts for this account only.
-chmod 4700 "$new/softnet"
-chmod +a "user:$person allow read,execute" "$new/softnet"
+# With the rights of root it starts for the account of the service only.
+chown "root:$group" "$new/softnet"
+chmod 4750 "$new/softnet"
 rm -rf "$folder"
 mv "$new" "$folder"'
 
 # Before the old program stops: a download may need minutes, and sudo a new password.
 get_vm_tools() {
+    VMS=0
     wants_vms || return 0
+    VMS=1
     choose_softnet
     ! has_vm_tools || return 0
     say "Getting the tools for iOS builds: Tart $TART and Softnet $SOFTNET"
@@ -713,11 +772,11 @@ get_vm_tools() {
     say "They go into $TOOLS, and Softnet gets administrator rights: it keeps iOS builds away from this Mac and your home network"
     root=sudo
     if [ "$(id -u)" = 0 ]; then root=; fi
-    if ! $root /bin/sh -c "$PUT_TOOLS" - "$TOOLS" "$PERSON" "$WORK/tart.tar.gz" "$TART_SUM" \
+    if ! $root /bin/sh -c "$PUT_TOOLS" - "$TOOLS" "$(id -g "$SERVICE_USER")" "$WORK/tart.tar.gz" "$TART_SUM" \
         "$WORK/softnet.tar.gz" "$SOFTNET_SUM" "$(made_of)"; then
         warn "That failed, so iOS builds stay off."
-    elif ! as_owner "$TOOLS/softnet" --version >/dev/null 2>&1; then
-        warn "Softnet does not start in the account $PERSON, so iOS builds stay off."
+    elif ! as_user "$SERVICE_USER" "$TOOLS/softnet" --version >/dev/null 2>&1; then
+        warn "Softnet does not start in the account $SERVICE_USER, so iOS builds stay off."
     fi
 }
 
@@ -769,7 +828,13 @@ fetch() {
         done
     fi
 
-    [ -d "$(dirname "$PROGRAM")" ] || as_root mkdir -p "$(dirname "$PROGRAM")"
+    folder=$(dirname "$PROGRAM")
+    [ -d "$folder" ] || as_root mkdir -p "$folder"
+    # A service of the system starts what is in there.
+    if [ "$OS" = darwin ] && [ -z "${IOGRID_BIN_DIR:-}" ]; then
+        as_root chown root:wheel "$folder"
+        as_root chmod 755 "$folder"
+    fi
     FETCHED=1
     as_root install -m 755 "$WORK/iogridd" "$NEW"
     version=$(as_owner "$NEW" version 2>&1) \
@@ -781,18 +846,25 @@ fetch() {
 # Identity and settings
 # ---------------------------------------------------------------------------
 
-# The files that pairing and the options change. SAVED=0: nothing was changed. No
-# $WORK/saved: there was nothing in the state folder.
+# The files that pairing and the options change, and on a Mac all that an identity
+# brings with it. SAVED=0: nothing was changed. No $WORK/saved: there was nothing in the
+# state folder.
 STATE_FILES="config.toml cert.pem key.pem"
+ALL_FILES="$STATE_FILES bearer.txt wg.key provider_id paused"
+
+owner_of() {
+    if [ "$OS" = darwin ]; then stat -f %u:%g "$1"; else stat -c %u:%g "$1"; fi
+}
 
 save_state() {
+    [ "$OS" = linux ] || STATE_FILES=$ALL_FILES
     if ! is_empty "$STATE"; then
         at_state mkdir -m 700 "$WORK/state"
-        [ "$SYSTEM" = 0 ] || stat -c %u:%g "$STATE" >"$WORK/owner"
+        [ "$SYSTEM" = 0 ] || owner_of "$STATE" >"$WORK/owner"
         : >"$WORK/names"
         for file in $STATE_FILES; do
             see at_state -e "$STATE/$file" || continue
-            at_state cp -p "$STATE/$file" "$WORK/state/" \
+            at_state cp -RPp "$STATE/$file" "$WORK/state/" \
                 || die 1 "$STATE/$file cannot be read. It must belong to $OWNER. Nothing was changed."
             echo "$file" >>"$WORK/names"
         done
@@ -807,7 +879,8 @@ save_state() {
 # the identity is whole at every moment. A file that did not change is not touched.
 # shellcheck disable=SC2016 # expanded by the shell that runs it
 RESTORE='cmp -s "$1" "$2" && exit 0
-cp -p "$1" "$2.back" && mv -f "$2.back" "$2" && exit 0
+rm -f "$2.back"
+cp -RPp "$1" "$2.back" && mv -f "$2.back" "$2" && exit 0
 rm -f "$2.back"
 exit 1'
 
@@ -826,12 +899,19 @@ state_back() {
             at_state rm -f "$STATE/$file"
         fi
     done
-    [ "$SYSTEM" = 0 ] || as_root chown -R "$(cat "$WORK/owner")" "$STATE" || LOST=1
+    # On a Mac cp has kept the owner. And root changes no owner in a folder whose files are
+    # of an account that it does not trust: one of them could be a second name of a file
+    # of the system.
+    [ "$SYSTEM$OS" != 1linux ] || as_root chown -R "$(cat "$WORK/owner")" "$STATE" || LOST=1
 }
 
 # Everything below goes into the state folder of the service.
 take_identity() {
     save_state
+    if [ "$OS" = darwin ]; then
+        take_files
+        return 0
+    fi
     [ -n "$ADOPT" ] || return 0
     say "Using the identity in $ADOPT. That folder stays until 'iogridd uninstall', and is not used any more."
     as_root mkdir -p "$STATE"
@@ -844,6 +924,44 @@ take_identity() {
     done
     printf '%s\n' "$ADOPT" | as_root tee "$STATE/adopted-from" >/dev/null
     as_root chown -R "$OWNER:$(id -gn "$OWNER")" "$STATE"
+}
+
+# macOS: only the files of iogridd move. Others may lie beside them, and those stay.
+take_files() {
+    as_root mkdir -p "$STATE"
+    as_root chmod 700 "$STATE"
+    as_root chown "$SERVICE_USER:$SERVICE_USER" "$STATE"
+    [ -n "$ADOPT" ] || return 0
+    say "This machine stays the one that it is: its identity moves from $ADOPT to $STATE"
+    for file in $ALL_FILES; do
+        see as_root -e "$ADOPT/$file" || continue
+        as_root rm -f "$STATE/$file"
+        as_root cp "$ADOPT/$file" "$STATE/$file" || die 1 "$ADOPT/$file could not be copied."
+        same_file "$ADOPT/$file" "$STATE/$file" || die 1 "$ADOPT/$file could not be copied whole."
+        as_root chmod 600 "$STATE/$file"
+        as_root chown "$SERVICE_USER:$SERVICE_USER" "$STATE/$file"
+    done
+}
+
+# macOS, when the new service runs: what it has taken over goes from the folder of the
+# person, and nothing else. The machine is not in two places then.
+clear_old() {
+    for folder in "$ADOPT" "$PERSON_HOME/.iogrid"; do
+        if [ -z "$folder" ] || [ "$folder" = "$STATE" ] || ! see as_root -s "$folder/key.pem" \
+            || ! same_file "$folder/key.pem" "$STATE/key.pem"; then
+            continue
+        fi
+        for file in $ALL_FILES adopted-from run/iogridd.sock; do as_root rm -f "$folder/$file"; done
+        as_root rm -rf "$folder/ios-builds"
+        as_root rmdir "$folder/run" "$folder" 2>/dev/null || true
+    done
+    # The virtual machines of builds in which an older version was killed.
+    for vm in "$PERSON_HOME"/.tart/vms/iogridd-ios-*-*-*-*-*; do
+        [ ! -d "$vm" ] || as_user "$PERSON" rm -rf "$vm"
+    done
+    if ls -d "$PERSON_HOME"/.tart/cache/OCIs/ghcr.io/cirruslabs/macos-*-xcode >/dev/null 2>&1; then
+        say "An older version may have fetched the large images in $PERSON_HOME/.tart/cache. It needs them no more: if you do not use Tart yourself, delete that folder."
+    fi
 }
 
 # use_code <program file> <options>: "iogridd pair" with the code on its standard
@@ -904,6 +1022,71 @@ configure() {
     [ $# -gt 0 ] || return 0
     answer=$(as_owner env "IOGRID_STATE_DIR=$STATE" "$@" "$NEW" configure 2>&1) \
         || die 1 "The program does not take these options: $answer"
+}
+
+# ---------------------------------------------------------------------------
+# The account of the service
+# ---------------------------------------------------------------------------
+
+# macOS: an account as its own services have one, without password, shell and home, and
+# with a group of its own. Before anything belongs to it.
+make_account() {
+    [ "$OS" = darwin ] || return 0
+    if ! id "$SERVICE_USER" >/dev/null 2>&1; then
+        # macOS wants a number from here for it. The group may be left from before.
+        number=$(known "/Groups/$SERVICE_USER" PrimaryGroupID)
+        number=${number:-450}
+        while is_taken "$number"; do number=$((number + 1)); done
+        [ "$number" -lt 500 ] || die 1 "macOS has no free number for an account of a service."
+        MADE_USER=1
+        as_root sysadminctl -addUser "$SERVICE_USER" -UID "$number" -roleAccount -fullName ioGrid \
+            >"$WORK/account" 2>&1 || true
+        id "$SERVICE_USER" >/dev/null 2>&1 \
+            || die 1 "macOS did not make the account $SERVICE_USER: $(tail -n 3 "$WORK/account")"
+    fi
+    number=$(id -u "$SERVICE_USER")
+    ! has_own_group || return 0
+    if [ -z "$(known "/Groups/$SERVICE_USER" PrimaryGroupID)" ]; then
+        as_root dseditgroup -o create -i "$number" "$SERVICE_USER" >/dev/null
+    fi
+    # It begins in the group of the persons.
+    as_root dscl . -create "/Users/$SERVICE_USER" PrimaryGroupID "$number"
+    i=0
+    # macOS remembers the old answer for a moment.
+    until has_own_group; do
+        i=$((i + 1))
+        [ "$i" -lt 15 ] || die 1 "The account $SERVICE_USER got no group of its own: $(id "$SERVICE_USER")"
+        sleep 1
+    done
+}
+
+has_own_group() {
+    [ "$(known "/Groups/$SERVICE_USER" PrimaryGroupID)" = "$number" ] \
+        && [ "$(id -g "$SERVICE_USER")" = "$number" ] && ! is_member 20
+}
+
+# Does another account or group have this number?
+is_taken() {
+    { dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID; } \
+        | awk -v number="$1" -v ours="$SERVICE_USER" \
+            '$NF == number && $1 != ours { taken = 1 } END { exit !taken }'
+}
+
+# What this run has made for the service goes again.
+unmake_account() {
+    [ "$MADE_USER" = 1 ] || return 0
+    MADE_USER=0
+    if [ "$OS" = linux ]; then
+        as_root userdel "$SERVICE_USER" 2>/dev/null
+        return 0
+    fi
+    # Softnet starts for that account only.
+    as_root rm -rf "$TOOLS"
+    as_root dscl . -delete "/Users/$SERVICE_USER" >/dev/null 2>&1
+    [ -z "$(known "/Users/$SERVICE_USER" UniqueID)" ] \
+        || as_root sysadminctl -deleteUser "$SERVICE_USER" -keepHome >/dev/null 2>&1
+    as_root dscl . -delete "/Groups/$SERVICE_USER" >/dev/null 2>&1
+    [ -z "$(known "/Users/$SERVICE_USER" UniqueID)" ] || by_yourself "sudo dscl . -delete /Users/$SERVICE_USER"
 }
 
 # ---------------------------------------------------------------------------
@@ -970,50 +1153,95 @@ WantedBy=multi-user.target
 EOF
 }
 
-# When it is stopped, the program first deletes the virtual machines of its
-# running builds; launchd would kill it after 20 seconds.
-launch_agent() {
+# launchd_file <label> <lines about what it does>
+launchd_file() {
     cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$PROGRAM</string>
-    <string>run</string>
-  </array>
+  <key>Label</key><string>$1</string>
+  <key>UserName</key><string>$SERVICE_USER</string>
+  <key>GroupName</key><string>$SERVICE_USER</string>
   <key>EnvironmentVariables</key>
   <dict>
+    <key>HOME</key><string>$STATE</string>
     <key>IOGRID_STATE_DIR</key><string>$STATE</string>
     <key>PATH</key><string>$MAC_PATH</string>
   </dict>
-  <key>WorkingDirectory</key><string>$PERSON_HOME</string>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key>
-  <dict><key>SuccessfulExit</key><false/></dict>
-  <key>ThrottleInterval</key><integer>30</integer>
-  <key>ExitTimeOut</key><integer>45</integer>
-  <key>ProcessType</key><string>Background</string>
-  <key>StandardOutPath</key><string>$LOG</string>
-  <key>StandardErrorPath</key><string>$LOG</string>
+  <key>WorkingDirectory</key><string>$STATE</string>
+$2
 </dict>
 </plist>
 EOF
 }
 
-# The service files that may be here: first the one of this installer, then the
-# ones of older installers.
+# When it is stopped, the program first deletes the virtual machines of its
+# running builds; launchd would kill it after 20 seconds.
+launch_daemon() {
+    # macOS slows down what is in the background, also the reading of an image.
+    kind=Background
+    [ "$VMS" = 0 ] || kind=Standard
+    launchd_file "$LABEL" "  <key>ProgramArguments</key>
+  <array>
+    <string>$PROGRAM</string>
+    <string>run</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ExitTimeOut</key><integer>45</integer>
+  <key>ProcessType</key><string>$kind</string>
+  <key>StandardOutPath</key><string>$LOG</string>
+  <key>StandardErrorPath</key><string>$LOG</string>"
+}
+
+# launchd listens, and starts the program for each connection. That is a virtual machine
+# then. Only the account of the service may connect.
+vm_host() {
+    number=$(id -u "$SERVICE_USER")
+    launchd_file "$VM_HOST" "  <key>ProgramArguments</key>
+  <array>
+    <string>$PROGRAM</string>
+    <string>vm-host</string>
+  </array>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>inetdCompatibility</key>
+  <dict><key>Wait</key><false/></dict>
+  <key>Sockets</key>
+  <dict>
+    <key>Listeners</key>
+    <dict>
+      <key>SockPathName</key><string>$STATE/vm.sock</string>
+      <key>SockPathMode</key><integer>384</integer>
+      <key>SockPathOwner</key><integer>$number</integer>
+      <key>SockPathGroup</key><integer>$(id -g "$SERVICE_USER")</integer>
+    </dict>
+  </dict>"
+}
+
+# The service files that may be here: first the ones of this installer, then the ones of
+# older installers, which the service replaces.
 service_files() {
+    if [ "$OS" = darwin ]; then
+        echo "$DAEMONS/$LABEL.plist"
+        echo "$DAEMONS/$VM_HOST.plist"
+        old_service_files
+    elif [ "$SYSTEM" = 1 ]; then
+        echo "$SYSTEM_UNIT"
+    else
+        echo "$PERSON_HOME/.config/systemd/user/$UNIT"
+    fi
+}
+
+old_service_files() {
     if [ "$OS" = darwin ]; then
         echo "$PERSON_HOME/Library/LaunchAgents/$LABEL.plist"
         echo "$PERSON_HOME/Library/LaunchAgents/io.iogrid.daemon.plist"
         echo "$PERSON_HOME/Library/LaunchAgents/org.iogrid.plist"
         echo "/Library/LaunchAgents/$LABEL.plist"
     elif [ "$SYSTEM" = 1 ]; then
-        echo "$SYSTEM_UNIT"
-    else
         echo "$PERSON_HOME/.config/systemd/user/$UNIT"
     fi
 }
@@ -1030,7 +1258,7 @@ as_owner_of() {
     path=$1
     shift
     case "$path" in
-        "$PERSON_HOME"/*) as_owner "$@" ;;
+        "$PERSON_HOME"/*) as_user "$PERSON" "$@" ;;
         *) as_root "$@" ;;
     esac
 }
@@ -1064,18 +1292,50 @@ stop_processes() {
     done
 }
 
-# job_pid <label>: the process of a service of launchd, or nothing.
-job_pid() {
-    launchctl print "$DOMAIN/$1" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9]*\)$/\1/p' | head -n 1
+# in_domain <service file> <words of launchctl, with JOB and DOMAIN>: launchd has one
+# domain for the services of the system, and one for each person on the screen.
+in_domain() {
+    file=$1
+    shift
+    domain=gui/$(id -u "$PERSON")
+    asker=$PERSON
+    case "$file" in
+        "$DAEMONS"/*)
+            domain=system
+            asker=root
+            ;;
+    esac
+    for word in "$@"; do
+        shift
+        case "$word" in
+            JOB) word=$domain/$(label_of "$file") ;;
+            DOMAIN) word=$domain ;;
+        esac
+        set -- "$@" "$word"
+    done
+    if [ "$1" = print ]; then
+        launchctl "$@"
+    elif [ "$asker" = root ]; then
+        as_root launchctl "$@"
+    else
+        as_user "$asker" launchctl "$@"
+    fi
 }
 
-# launch_out <label>: stop it and wait until its process is gone.
+is_loaded() { in_domain "$1" print JOB >/dev/null 2>&1; }
+
+# job_pid <service file>: the process of a service of launchd, or nothing.
+job_pid() {
+    in_domain "$1" print JOB 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9]*\)$/\1/p' | head -n 1
+}
+
+# launch_out <service file>: stop it and wait until its process is gone.
 launch_out() {
-    launchctl print "$DOMAIN/$1" >/dev/null 2>&1 || return 0
+    is_loaded "$1" || return 0
     pid=$(job_pid "$1")
-    as_user "$PERSON" launchctl bootout "$DOMAIN/$1" 2>/dev/null || true
+    in_domain "$1" bootout JOB 2>/dev/null || true
     i=0
-    while [ -n "$pid" ] && ! is_gone "$pid" && [ "$i" -lt 50 ]; do
+    while { is_loaded "$1" || { [ -n "$pid" ] && ! is_gone "$pid"; }; } && [ "$i" -lt 50 ]; do
         i=$((i + 1))
         sleep 1
     done
@@ -1096,11 +1356,8 @@ note_old() {
 
     if [ "$OS" = darwin ]; then
         service_files | while read -r file; do
-            label=$(label_of "$file")
-            if [ -f "$file" ] && launchctl print "$DOMAIN/$label" >/dev/null 2>&1; then
-                echo "$file" >>"$WORK/running"
-            fi
-            job_pid "$label" >>"$WORK/of-services"
+            if [ -f "$file" ] && is_loaded "$file"; then echo "$file" >>"$WORK/running"; fi
+            job_pid "$file" >>"$WORK/of-services"
         done
     else
         remember_unit ctl
@@ -1124,7 +1381,7 @@ note_old() {
 # Stop what runs now. note_old wrote down how to start it again.
 stop_old() {
     if [ "$OS" = darwin ]; then
-        service_files | while read -r file; do launch_out "$(label_of "$file")" </dev/null; done
+        service_files | while read -r file; do launch_out "$file" </dev/null; done
     else
         ctl stop "$UNIT" 2>/dev/null || true
         if [ "$SYSTEM" = 1 ]; then
@@ -1149,13 +1406,28 @@ remember_unit() {
     "$1" show -p MainPID --value "$UNIT" >>"$WORK/of-services" 2>/dev/null || true
 }
 
+# macOS: the folder that everybody sees, and the log, which administrators can read.
+make_public() {
+    [ -d "$PUBLIC" ] || MADE_PUBLIC=1
+    as_root mkdir -p "$PUBLIC/run" "$(dirname "$LOG")"
+    as_root chmod 755 "$PUBLIC" "$PUBLIC/run" "$(dirname "$LOG")"
+    as_root chown "$SERVICE_USER:$SERVICE_USER" "$PUBLIC/run"
+    # Whoever updates it later does not take this over.
+    [ -f "$PUBLIC/installed-by" ] || id -u "$PERSON" | as_root tee "$PUBLIC/installed-by" >/dev/null
+    as_root touch "$LOG"
+    as_root chown "$SERVICE_USER:admin" "$LOG"
+    as_root chmod 640 "$LOG"
+}
+
 start_new() {
     service=$(service_files | head -n 1)
     if [ "$OS" = darwin ]; then
-        as_owner mkdir -p "$(dirname "$service")" "$(dirname "$LOG")"
-        launch_agent | write_file "$service"
-        service_files | tail -n +2 | while read -r file; do remove_file "$file" </dev/null; done
-        start_launch_agent "$service"
+        make_public
+        launch_daemon | write_file "$service"
+        vm_host | write_file "$DAEMONS/$VM_HOST.plist"
+        old_service_files | while read -r file; do remove_file "$file" </dev/null; done
+        launch "$DAEMONS/$VM_HOST.plist"
+        launch "$service"
     elif [ "$SYSTEM" = 1 ]; then
         if ! id "$SERVICE_USER" >/dev/null 2>&1; then
             MADE_USER=1
@@ -1192,8 +1464,9 @@ start_new() {
 restart() {
     trap '' HUP INT TERM
     if [ "$OS" = darwin ]; then
-        launch_out "$LABEL"
-        stop_processes && start_launch_agent "$(service_files | head -n 1)"
+        service=$(service_files | head -n 1)
+        launch_out "$service"
+        stop_processes && launch "$service"
     elif [ "$SYSTEM" = 1 ]; then
         # root wrote the certificate.
         as_root chown -R "$SERVICE_USER:$SERVICE_USER" "$STATE" && ctl restart "$UNIT"
@@ -1207,21 +1480,12 @@ restart() {
 
 on_signals() { trap 'trap "" HUP INT TERM; exit 130' HUP INT TERM; }
 
-# start_launch_agent <plist>
-start_launch_agent() {
-    if ! launchctl print "$DOMAIN" >/dev/null 2>&1; then
-        # launchd starts such a service only in a desktop session.
-        say "Nobody is logged in on the screen of this Mac. The program starts now without launchd."
-        say "After a restart it starts when $PERSON logs in on the screen. For a Mac that nobody"
-        say "logs in to, turn on automatic login."
-        LAUNCHD=0
-        as_owner sh -c "$APART" - "$LOG" env "IOGRID_STATE_DIR=$STATE" "$PROGRAM" run
-        return 0
-    fi
-    as_user "$PERSON" launchctl enable "$DOMAIN/$(label_of "$1")" 2>/dev/null || true
+# launch <service file>
+launch() {
+    in_domain "$1" enable JOB 2>/dev/null || true
     # Right after it was stopped, launchd refuses the same service for a moment.
     i=0
-    until as_user "$PERSON" launchctl bootstrap "$DOMAIN" "$1" 2>"$WORK/launchctl"; do
+    until in_domain "$1" bootstrap DOMAIN "$1" 2>"$WORK/launchctl"; do
         i=$((i + 1))
         [ "$i" -lt 10 ] || die 3 "launchctl does not take the service: $(cat "$WORK/launchctl")"
         sleep 1
@@ -1232,10 +1496,8 @@ start_launch_agent() {
 service_pid() {
     if [ "$OS" = linux ]; then
         ctl show -p MainPID --value "$UNIT"
-    elif [ "$LAUNCHD" = 0 ]; then
-        processes | head -n 1
     else
-        job_pid "$LABEL"
+        job_pid "$(service_files | head -n 1)"
     fi
 }
 
@@ -1264,7 +1526,7 @@ wait_until_up() {
     [ -z "$STATUS" ] || warn "$STATUS"
     warn "The last lines of its log:"
     if [ "$OS" = darwin ]; then
-        tail -n 20 "$LOG" >&2 || true
+        as_root tail -n 20 "$LOG" >&2 || true
     elif [ "$SYSTEM" = 1 ]; then
         as_root journalctl -u "$UNIT" -n 20 --no-pager >&2 || true
     else
@@ -1282,7 +1544,8 @@ by_yourself() { warn "A step of going back failed. Please do it yourself: $1"; }
 put_back() {
     warn "Going back to how it was."
     if [ "$OS" = darwin ]; then
-        launch_out "$LABEL"
+        launch_out "$DAEMONS/$LABEL.plist"
+        launch_out "$DAEMONS/$VM_HOST.plist"
     else
         ctl disable --now "$UNIT" 2>/dev/null
     fi
@@ -1296,7 +1559,6 @@ put_back() {
         fi
     fi
     state_back
-    [ "$MADE_USER" = 0 ] || as_root userdel "$SERVICE_USER" 2>/dev/null
     n=0
     service_files | while read -r file; do
         n=$((n + 1))
@@ -1308,7 +1570,8 @@ put_back() {
     done
 
     if [ "$OS" = darwin ]; then
-        while read -r file; do (start_launch_agent "$file" </dev/null); done <"$WORK/running"
+        [ "$MADE_PUBLIC" = 0 ] || as_root rm -rf "$PUBLIC" "$(dirname "$LOG")"
+        while read -r file; do (launch "$file" </dev/null); done <"$WORK/running"
     else
         ctl daemon-reload
         while read -r manager verb; do
@@ -1362,9 +1625,10 @@ finish() {
     elif [ "$DONE" = 0 ]; then
         state_back
     fi
+    [ "$DONE" = 1 ] || unmake_account
     [ "$FETCHED" = 0 ] || [ ! -f "$NEW" ] || as_root rm -f "$NEW"
     if [ "$LOST" = 1 ]; then
-        warn "Identity and settings could not be put back. They are in $WORK/state. Copy them: sudo cp -p '$WORK/state/'* '$STATE/'"
+        warn "Identity and settings could not be put back. They are in $WORK/state. Copy them: sudo sh -c \"cp -p '$WORK/state/'* '$STATE/'\""
         exit "$code"
     fi
     # For a system service this is root's.
@@ -1418,7 +1682,7 @@ main() {
     LOST=0       # the state folder could not be put back
     DONE=0
     RAN=0        # a program ran before
-    LAUNCHD=1
+    MADE_PUBLIC=0 # the folder for everybody is new
     WORK=$(mktemp -d)
     trap 'finish $?' EXIT
     on_signals
@@ -1426,6 +1690,7 @@ main() {
 
     check_machine
     fetch
+    make_account
     take_identity
     check_code
     configure
@@ -1444,7 +1709,10 @@ main() {
     wait_until_up || die 3 "The new program does not come up."
     DONE=1
     CHANGED=0
-    if [ "$OS" = darwin ] && [ -z "${IOGRID_BIN_DIR:-}" ]; then link_program; fi
+    if [ "$OS" = darwin ]; then
+        (clear_old) || warn "What the older version left in $PERSON_HOME/.iogrid could not be deleted."
+        [ -n "${IOGRID_BIN_DIR:-}" ] || link_program
+    fi
     [ -z "$CODE" ] || pair
 
     say "$STATUS"
@@ -1455,7 +1723,7 @@ main() {
     say "Done. It starts by itself from now on. To update it, run the same command without the code."
     if [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ]; then
         say "iOS builds: this Mac now gets the system in which it builds, and that takes an hour or more."
-        say "'iogridd status' shows how far it is. Somebody has to be logged in on its screen."
+        say "'iogridd status' shows how far it is. Nobody has to be signed in for it."
     fi
     [ -z "${IOS_HINT:-}" ] || say "$IOS_HINT"
     [ -z "$REFUSED" ] || warn "The code was not used. $REFUSED"
@@ -1463,12 +1731,12 @@ main() {
         say "VPN exit: the internet must reach UDP port 51820 of this machine. Open it in the firewall"
         say "of the machine and of the hoster, and forward it if there is a router."
     fi
-    if [ "$SYSTEM" = 1 ]; then
-        say "State: sudo iogridd --state-dir $STATE status    Log: journalctl -u iogridd"
-    elif [ "$OS" = linux ]; then
-        say "State: iogridd status    Log: journalctl --user -u iogridd"
-    else
+    if [ "$OS" = darwin ]; then
         say "State: iogridd status    Log: $LOG"
+    elif [ "$SYSTEM" = 1 ]; then
+        say "State: sudo iogridd --state-dir $STATE status    Log: journalctl -u iogridd"
+    else
+        say "State: iogridd status    Log: journalctl --user -u iogridd"
     fi
 }
 

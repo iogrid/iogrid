@@ -18,7 +18,8 @@ The same command without the token updates a paired machine.
 Everybody runs it as themselves. The script calls `sudo` for the steps that need root
 (Windows asks for permission), and the token gets on no command line and not into the
 environment of root: other people on the machine can read the first, and `sudo` writes
-it into its log. A Linux server without `sudo` runs the same command as root.
+it into its log. A Linux server without `sudo` runs the same command as root. On a Mac
+the person has to be an administrator.
 
 ## What an installer does
 
@@ -60,16 +61,24 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 | | macOS | Linux | Linux, `IOGRID_VPN=1` | Windows |
 |---|---|---|---|---|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | the same | `%ProgramFiles%\iogrid\iogridd.exe` |
-| Service | LaunchAgent `org.iogrid.daemon` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
-| Runs as | the person | the person | account `iogrid`, may manage the network | LocalService |
-| State folder | `~/.iogrid` | `~/.iogrid` | `/var/lib/iogrid` | `%ProgramData%\iogrid` |
-| Log | `~/Library/Logs/iogrid/iogridd.log` | `journalctl --user -u iogridd` | `journalctl -u iogridd` | `iogridd.log` in the state folder |
+| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
+| Runs as | account `_iogrid`, without a password | the person | account `iogrid`, may manage the network | LocalService |
+| State folder | `/private/var/iogrid` | `~/.iogrid` | `/var/lib/iogrid` | `%ProgramData%\iogrid` |
+| Log | `/Library/Logs/iogrid/iogridd.log` | `journalctl --user -u iogridd` | `journalctl -u iogridd` | `iogridd.log` in the state folder |
 
 Good to know:
 
-- **macOS over ssh, nobody logged in on the screen:** launchd starts such a service
-  only in a desktop session. The installer says so and starts the program without
-  launchd until the person logs in.
+- **macOS: a service of the system.** It runs with the screen locked, with nobody signed in
+  and after a restart, and its account cannot read the files of a person. The installer
+  makes the account `_iogrid` the way macOS makes its own ones, with a number from 450 to
+  499 and a group of its own, and refuses one of that name that is something else.
+  `iogridd status`, `pause` and `resume` work without `sudo`: they ask the service through a
+  socket. Everybody may ask how it is; only an administrator, or the person who installed
+  it, may pause it. `sudo iogridd ... configure` changes the settings.
+- **A Mac with an older version** had an agent in the account of the person. The update
+  moves its identity and settings out of `~/.iogrid` and removes them there when the new
+  service runs. Other files in that folder stay. If the new program does not come up, the
+  agent runs again and nothing has moved.
 - **Building iOS apps for others** is off until the owner says yes: with `y` to the
   question of the installer or with `IOGRID_IOS_RUNNER=tart`. The question names what it
   means: strangers' programs in a closed virtual machine, space, download, memory, and
@@ -85,10 +94,10 @@ Good to know:
   stay off. To change a version: read its release notes, licence and source, then change
   the numbers in `install.sh` and Addendum 14 of the ADR.
 - `iogridd status` says whether the Mac builds, and if not, why: too little space or
-  memory, nobody logged in on the screen, no protection of the network, or an image that is
-  still being made.
-- **`iogridd uninstall`** also removes the build VMs, the images and these two tools; for the
-  tools it asks for the password. It says what stays.
+  memory, no protection of the network, or an image that is still being made.
+- **`iogridd uninstall`** on a Mac asks for the password and removes both services, the state
+  folder with the build VMs and the images, the two tools, the log, the account and its
+  group. It says what stays.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Docker** is not installed: container work is switched off in the program.
@@ -97,8 +106,8 @@ Good to know:
 - **Windows on ARM** runs the amd64 program.
 
 `iogridd uninstall` stops the program and removes the service, the identity and the
-settings. It finds the state folder in the service that is installed; with a system
-service (VPN exit) it is `sudo iogridd uninstall`. A folder that the installer took the
+settings. It finds the state folder in the service that is installed; for a VPN exit on
+Linux it is `sudo iogridd uninstall`. A folder that the installer took the
 identity from goes too.
 
 ## Files
@@ -110,7 +119,7 @@ identity from goes too.
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; `vm-tools.sh`: what it sets up for iOS builds, with stand-ins |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `mac-service.sh`, the way on a Mac, and `vm-tools.sh`, what it sets up for iOS builds |
 | `auto-update/` | a plan that does not work yet, see its README |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
