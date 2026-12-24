@@ -209,9 +209,12 @@ CREATE TABLE IF NOT EXISTS build_gateway_builds (
     submitted_at  TIMESTAMPTZ NOT NULL,
     record        JSONB NOT NULL
 );
+-- This takes the strongest lock on the table, so it comes first: after the index, which
+-- takes a weaker one, two pods that start together, or one of them and a request, would
+-- wait for each other.
+ALTER TABLE build_gateway_builds ADD COLUMN IF NOT EXISTS job JSONB;
 CREATE INDEX IF NOT EXISTS idx_build_gateway_builds_ws_submitted
     ON build_gateway_builds (workspace_id, submitted_at DESC);
-ALTER TABLE build_gateway_builds ADD COLUMN IF NOT EXISTS job JSONB;
 
 -- Customers' secrets, encrypted (builds.Sealer). A row goes when its build ends.
 CREATE TABLE IF NOT EXISTS build_gateway_secrets (
