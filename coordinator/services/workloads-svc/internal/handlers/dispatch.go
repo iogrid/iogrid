@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -56,6 +57,15 @@ type DispatchHandler struct {
 // daemon/crates/routing/src/egress.rs).
 const pingInterval = 5 * time.Second
 
+// StopTime is for how long the service goes on after it was told to stop: for
+// calls that still come here, and for the open tunnels. A home without a tunnel
+// does not wait for it.
+const StopTime = 5 * time.Second
+
+// lastReports is how long a home has to tell the bytes of its last tunnel, which
+// it does when it hears that the tunnel has ended.
+const lastReports = 500 * time.Millisecond
+
 // NewDispatchHandler wires the deps.
 func NewDispatchHandler(s store.Store, d *dispatcher.D, log *slog.Logger) *DispatchHandler {
 	if log == nil {
@@ -72,6 +82,10 @@ func NewDispatchHandler(s store.Store, d *dispatcher.D, log *slog.Logger) *Dispa
 //  4. Persists every WorkloadStatusUpdate the daemon sends back, and takes
 //     over a changed offer from a further DaemonHello.
 //  5. On error / EOF / drain, unregisters the daemon cleanly.
+//  6. When the service is told to stop, ends the stream itself, so that the daemon
+//     comes back to a pod that stays: at once, or after its open tunnels. The end
+//     is a clean one, which makes the daemon wait for its shortest time (0.5 to 1 s,
+//     run_with_reconnect in daemon/crates/transport/src/lib.rs).
 func (h *DispatchHandler) Dispatch(
 	ctx context.Context,
 	stream *connect.BidiStream[workloadsv1.DispatchFrame, workloadsv1.DispatchFrame],
@@ -125,7 +139,9 @@ func (h *DispatchHandler) Dispatch(
 		slog.Int("max_concurrent", int(dh.GetMaxConcurrent())),
 	)
 
-	// Send back a coordinator-hello so the daemon knows we adopted it.
+	// Send back a coordinator-hello so the daemon knows we adopted it. Only then is
+	// it registered: the daemon ends a stream whose first frame is another one, and
+	// an order could be faster. What the daemon sends meanwhile waits in the stream.
 	if err := stream.Send(&workloadsv1.DispatchFrame{
 		Frame: &workloadsv1.DispatchFrame_CoordinatorHello{
 			CoordinatorHello: &workloadsv1.CoordinatorHello{
@@ -140,9 +156,18 @@ func (h *DispatchHandler) Dispatch(
 	// Register with the dispatcher. The Send hook converts the
 	// dispatcher's internal Assignment struct into the wire frame.
 	var sendMu sync.Mutex
+	over := false // a write after the end of the handler panics, and tunnels can outlive it
+	defer func() {
+		sendMu.Lock()
+		over = true
+		sendMu.Unlock()
+	}()
 	sendFrame := func(f *workloadsv1.DispatchFrame) error {
 		sendMu.Lock()
 		defer sendMu.Unlock()
+		if over {
+			return errors.New("the dispatch stream has ended")
+		}
 		return stream.Send(f)
 	}
 	conn := &dispatcher.Connection{
@@ -215,10 +240,9 @@ func (h *DispatchHandler) Dispatch(
 	// and the first Assignment — so for a REMOTE daemon the idle reverse
 	// half went stale at the Traefik edge and the Assignment frame was
 	// never delivered (proven in-cluster-fine by the #708 bisect; the bug
-	// is the idle edge). Neither h2-PING path is usable here (the daemon's
-	// own keepalive was removed in #273's reconnect-loop fix; Traefik's
-	// readIdleTimeout is 0 because its PINGs through h2c don't get an ACK,
-	// #367), so we keep the reverse half alive at the APPLICATION layer.
+	// is the idle edge). No h2 PING does this: the daemon's own keepalive was
+	// removed in #273's reconnect-loop fix, and Traefik's goes to this service
+	// only. So we keep the reverse half alive at the APPLICATION layer.
 	//
 	// The daemon also takes a ping as a sign that its line still has the
 	// address the stream was opened from. After two missing ones it asks
@@ -242,7 +266,42 @@ func (h *DispatchHandler) Dispatch(
 		}
 	}()
 
-	// Drain frames from the daemon until disconnect.
+	stop, forget := server.UntilStop(ctx)
+	defer forget()
+	ended := make(chan error, 1)
+	go func() {
+		defer func() { // outside the handler nobody else catches it, and every home would be gone
+			if p := recover(); p != nil {
+				h.Log.Error("dispatch stream: panic", slog.Any("panic", p), slog.String("stack", string(debug.Stack())))
+				ended <- connect.NewError(connect.CodeInternal, errors.New("internal error"))
+			}
+		}()
+		ended <- h.receive(ctx, stream, conn)
+	}()
+	select {
+	case err := <-ended:
+		return err
+	case <-stop.Done():
+		if ctx.Err() != nil { // the daemon has gone, not this pod
+			return <-ended
+		}
+	}
+	if h.Dispatcher.Leave(conn, StopTime) {
+		select {
+		case <-ended:
+		case <-time.After(lastReports):
+		}
+	}
+	return nil
+}
+
+// receive takes the frames of the daemon until its stream ends.
+func (h *DispatchHandler) receive(
+	ctx context.Context,
+	stream *connect.BidiStream[workloadsv1.DispatchFrame, workloadsv1.DispatchFrame],
+	conn *dispatcher.Connection,
+) error {
+	providerID := conn.ProviderID
 	for {
 		f, err := stream.Receive()
 		if err != nil {

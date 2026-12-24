@@ -1,0 +1,24 @@
+# For calls that have an end: how long the edge waits for a service.
+#
+# Only together with `scheme: http`. For `h2c` Traefik 3.6 keeps neither
+# dialTimeout nor responseHeaderTimeout (pkg/server/service/smart_roundtripper.go:
+# a plain net.Dial, and an HTTP/2 transport of its own). A call that it sends to a
+# pod that is gone, or that a pod does not answer, then hangs until the caller
+# gives up. So h2c is for the two streams, which need it: long-lived-bidi.
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: plain-calls
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/part-of: iogrid
+    app.kubernetes.io/component: traefik-shim
+spec:
+  forwardingTimeouts:
+    # A pod that is gone: 504 after this, and the next call goes to another one.
+    dialTimeout: "5s"
+    # From the end of the request to the first byte of the answer. The longest wait
+    # that is in order is that of POST /v1/vpn/sessions, below 20 s: three questions
+    # to billing-svc at 3 s each, and the balance of a wallet at 10 s. Our SDKs give
+    # up after 30 s.
+    responseHeaderTimeout: "25s"

@@ -15,19 +15,25 @@ running service; walks of that kind are recorded in [TRUST.md](./TRUST.md).
 | A new customer | From the sign-in link in a mail to a workspace and an API key; tested in a browser in CI | [#880](https://github.com/iogrid/iogrid/pull/880) |
 | Sign-in at the installation's own issuer | The website and the admin console offer it where an OpenID Connect issuer is set; tested in CI at a small issuer of the test | [#886](https://github.com/iogrid/iogrid/pull/886) |
 | Sign-out | A sign-out holds on the website and in the admin console; a session ends 30 days after the sign-in | [#882](https://github.com/iogrid/iogrid/pull/882) |
-| Adding a machine | One command for macOS, Linux and Windows installs, connects, updates and goes back; the page shows the machine when it is online | [#881](https://github.com/iogrid/iogrid/pull/881) |
+| Adding a machine | One command for macOS, Linux and Windows installs, connects, updates and goes back. A first real Mac joined with the public command; taking it from the website and seeing the machine there has run only in tests | [#881](https://github.com/iogrid/iogrid/pull/881), [#859](https://github.com/iogrid/iogrid/issues/859) |
+| iPhone builds on a home Mac | The checks of a project send the source, a virtual machine made for this one build builds it and is deleted, and the app comes back. Five projects of our own have done it, private ones among them; others cannot order yet. One Mac so far, with a program that is not released yet, so one build at a time | [#887](https://github.com/iogrid/iogrid/pull/887), [#890](https://github.com/iogrid/iogrid/pull/890), [#885](https://github.com/iogrid/iogrid/pull/885), [#861](https://github.com/iogrid/iogrid/issues/861) |
 | A provider's share | Recorded and shown in test tokens without value. Nothing pays out | [#879](https://github.com/iogrid/iogrid/pull/879) |
-| VPN command line for Linux | Published as [`v0.1.2-cli`](https://github.com/iogrid/iogrid/releases/tag/v0.1.2-cli). It says "established" only after a handshake with the provider's machine | [#850](https://github.com/iogrid/iogrid/pull/850) |
+| VPN command line for Linux | Published as [`v0.1.3-cli`](https://github.com/iogrid/iogrid/releases/tag/v0.1.3-cli). It says "established" only after a handshake with the provider's machine | [#850](https://github.com/iogrid/iogrid/pull/850) |
 | New images of the services | The job that brings them does not depend on the website any more | [#877](https://github.com/iogrid/iogrid/pull/877) |
 | Known holes in dependencies | Asked for the Go services, the provider program and the websites when a dependency changes, and by a daily run | [#878](https://github.com/iogrid/iogrid/pull/878) |
 | Network rules | One NetworkPolicy per workload, held against one table in CI | [#883](https://github.com/iogrid/iogrid/pull/883) |
+| New versions of the services behind the public address | The old version answers until no new calls reach it. Measured from outside at one roll-out of four services (builds, machines, VPN, account): no failed call. The running website is set the same way since 24 December, its manifest in this repository is not yet; nobody has measured it there. Home machines move to the new version in about a second instead of six (median; the slowest took three): measured in a test with 200 simulated ones, not on the running service yet | [#894](https://github.com/iogrid/iogrid/pull/894), [#900](https://github.com/iogrid/iogrid/pull/900) |
+| "Ready" means ready | The website and the admin console say that they are ready only after their database has answered once and has the tables of a sign-in, and the VPN configuration says what is missing | [#899](https://github.com/iogrid/iogrid/pull/899) |
 
 ## Being built
 
 | What | What is missing | Where |
 |---|---|---|
 | Residential proxy | The gateway, its limits and the counting of traffic are in the code. It is not switched on: it needs a store of its own for the counts first | [#880](https://github.com/iogrid/iogrid/pull/880), [gateway](../../coordinator/services/proxy-gateway/README.md) |
-| iPhone builds on a home Mac | The build system was proven by hand on the first Mac on 24 December. Ordering by customers is being built: the finished app does not reach them yet; private projects and signing are missing | [#885](https://github.com/iogrid/iogrid/pull/885), [#861](https://github.com/iogrid/iogrid/issues/861), [#879](https://github.com/iogrid/iogrid/pull/879) |
+| More Macs for iPhone builds | The release of the Mac program that builds each app in a virtual machine of its own | [#885](https://github.com/iogrid/iogrid/pull/885), [#861](https://github.com/iogrid/iogrid/issues/861) |
+| Signed iPhone apps | A run with a real certificate, up to TestFlight. The code already takes a certificate as a secret of the build | [#861](https://github.com/iogrid/iogrid/issues/861) |
+| A finished app installed from the iPhone alone | Two things: a link from which the phone fetches the finished app (today that needs an API key), and the app that installs it, a project of its own | [#866](https://github.com/iogrid/iogrid/issues/866) |
+| The app in the browser, for people without an iPhone | A trial on a real Mac, with a test program in place of the browser, worked in part: the picture of a simulated iPhone comes, and a touch changed it after 21 ms (median of 40, measured on that Mac). Missing: typing, scrolling, turning and two fingers; a start that takes less than minutes; a run with the page in a real browser; the first person who opens a link | [#862](https://github.com/iogrid/iogrid/issues/862) |
 | A failed iOS build that a program can read and repair | Machine-readable reasons of a failure | [#869](https://github.com/iogrid/iogrid/issues/869) |
 | Builds paid in advance from a balance | The balances, the page where operators give credit, and the alarms are in the code, with a test token. Builds do not draw from a balance yet | [#892](https://github.com/iogrid/iogrid/pull/892), [#868](https://github.com/iogrid/iogrid/issues/868) |
 | A Mac that joins without a person at its screen | A way that needs no desktop session, for iOS builds only | [#863](https://github.com/iogrid/iogrid/issues/863) |
@@ -40,11 +46,11 @@ running service; walks of that kind are recorded in [TRUST.md](./TRUST.md).
 | What | Depends on | Where |
 |---|---|---|
 | Containers and GPU jobs | They do not run at all today. One program, whose owner chooses the kinds of work | [#864](https://github.com/iogrid/iogrid/issues/864) |
-| iOS tests in the simulator, TestFlight in the customer's name, the app in the browser | iOS builds | [#862](https://github.com/iogrid/iogrid/issues/862) |
-| A finished app installed from the iPhone alone | iOS builds | [#866](https://github.com/iogrid/iogrid/issues/866) |
+| iOS tests in the simulator as a ready option, TestFlight in the customer's name | Results that also come back when a test fails ([#869](https://github.com/iogrid/iogrid/issues/869)); signed apps ([#861](https://github.com/iogrid/iogrid/issues/861)) | [#862](https://github.com/iogrid/iogrid/issues/862) |
 | iOS builds for other companies | Apple's licence: one Mac per customer for at least 24 hours | [#865](https://github.com/iogrid/iogrid/issues/865) |
-| Paying providers: $GRID, cash, a free VPN, a donation | Payouts that cannot happen twice; the token on the main network | [#814](https://github.com/iogrid/iogrid/issues/814), [#856](https://github.com/iogrid/iogrid/issues/856), [#665](https://github.com/iogrid/iogrid/issues/665) |
+| Paying providers: $GRID, cash, a free VPN, a donation | Payouts that cannot happen twice; the token on the main network | [#814](https://github.com/iogrid/iogrid/issues/814), [#665](https://github.com/iogrid/iogrid/issues/665) |
 | Sign-in with Google | An own application at Google | [#646](https://github.com/iogrid/iogrid/issues/646) |
 | VPN command line for macOS and Windows | Routes: on these systems it cannot send the traffic through the tunnel yet, so it refuses to connect | [client](../../sdks/go/vpn/tunnel_route_other.go) |
 | Top-up in the iPhone app through Ping's payment service | The person signs one amount, once; the approve page goes away | [#884](https://github.com/iogrid/iogrid/issues/884) |
 | iPhone app in the App Store, app for Android | A public beta test first | [#574](https://github.com/iogrid/iogrid/issues/574) |
+| Android: builds by order, and the emulator in the browser | The iPhone part comes first | [#904](https://github.com/iogrid/iogrid/issues/904) |

@@ -288,6 +288,7 @@ describe("the app", () => {
 
   it.each([
     "settings-from-files.cjs",
+    "src/app/readyz/route.ts",
     "src/db/client.ts",
     "src/db/schema.ts",
     "src/db/sign-in-tables.ts",

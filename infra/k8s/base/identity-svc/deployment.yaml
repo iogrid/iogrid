@@ -31,10 +31,12 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T13:36:55Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T17:44:45Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
+      # The 10 s of the hook below, and up to 25 s for the calls that are under way.
+      terminationGracePeriodSeconds: 45
       priorityClassName: iogrid-serving
       serviceAccountName: identity-svc
       automountServiceAccountToken: true
@@ -47,7 +49,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: identity-svc
-          image: harbor.openova.io/iogrid/identity-svc@sha256:f985c9113e7533703bdb3b196b94e65fee9e36ede09d401c0f63e850f6d7177b
+          image: harbor.openova.io/iogrid/identity-svc@sha256:bf8a4ae9ec683e75bb47aebe5105941ebf362fcf9f8eb5c060a4e663af1b7b75
           imagePullPolicy: Always
           ports:
             - name: http
@@ -121,6 +123,11 @@ spec:
             limits:
               cpu: 1000m
               memory: 512Mi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             httpGet:
               path: /healthz

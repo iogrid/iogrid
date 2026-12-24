@@ -512,7 +512,8 @@ Every secret can come from a mounted file instead of an environment variable. Th
 
 ### The database and the mail server of web and admin
 
-- **Tables.** Both make the tables of NextAuth when they start, and add a column or the unique index on `"user".email` when it is missing. Complete tables stay as they are, and a role that may not create tables is fine then. What cannot be added is named in the log, for example the index when two rows have the same address. A database that does not answer does not stop the start: the log says `nobody can sign in, the tables are not ready`, and it is tried again every 10 seconds.
+- **Tables.** Both make the tables of NextAuth when they start, and add a column or the unique index on `"user".email` when it is missing. Complete tables stay as they are, and a role that may not create tables is fine then. What cannot be added is named in the log, for example the index when two rows have the same address. A database that does not answer does not stop the start: the log says `nobody can sign in, the tables are not ready`, and it is tried again every 10 seconds. Until the tables have been there once, `/readyz` answers 503, so a new version does not take over and the old one goes on; when no old one runs, the site waits for its database. The same while its login may not write the tables, or the database takes no changes, as a standby. After that it stays 200 while the process runs, also when the database is away for a moment: the pages that need none go on. `/healthz` never asks the database.
+- **Its address.** Without `DATABASE_URL` or `DATABASE_BINDING_DIR` neither ever gets ready, and one line in the log says so. The manifests take `DATABASE_URL` from two Secrets that an installation makes by hand, `web-secrets` for `web` and `admin-db-secrets` for `admin`; the dev overlay brings both, with a database for each.
 - **TLS to PostgreSQL.** `sslmode` works as in libpq, from the address, `PGSSLMODE` or the file of `DATABASE_BINDING_DIR`: `disable`; `prefer` (the default, encrypted when the server offers it); `require` (encrypted, any certificate); `verify-ca` and `verify-full` (a certificate of `sslrootcert`, `PGSSLROOTCERT` or `ca.crt`; without one, of a public CA).
 - **Mail.** Without `EMAIL_SERVER_USER` no login is sent. With it the server must offer STARTTLS, or no mail is sent: a login never travels unencrypted. Port 465 starts with TLS.
 
@@ -698,7 +699,7 @@ caller antiabuse-svc iogrid-pg-rw 5432               # closed: it has no row for
 
 Then use the service as a customer does, and read its log and those of its callers for a few minutes. A connection that was open before stays open, so restart the pods of a service with a database, NATS or Redis once: what is wrong then shows at once and not at night.
 
-**One restart of the container after a rollout is expected.** A new pod is refused for some seconds, until the policies know its address. `identity-svc`, `providers-svc`, `workloads-svc`, `billing-svc`, `vpn-svc` and `build-gateway` end when they do not reach the database at their start, and start again in the same pod. So judge a rule by `caller`, not by the first lines of a log; a container that restarts again and again is a wrong rule.
+**A new pod is refused for some seconds**, until the policies know its address. The services with a database (`identity-svc`, `providers-svc`, `workloads-svc`, `billing-svc`, `vpn-svc`, `telemetry-svc`, `build-gateway`) try the first connection again for half a minute, write `the database does not answer yet` once, and are not ready before they have it. After that they end, and start again in the same pod; only `telemetry-svc` goes on and is ready, with its list of incidents in memory until its next start. So judge a rule by `caller`, not by the first lines of a log; a container that restarts is a wrong rule.
 
 **The way back** is to delete this one policy; nothing else changes. If there was one before, bring that back instead.
 
@@ -869,9 +870,9 @@ The services can go first and the Macs days later. Until then nothing is built, 
 6. The website, by hand like always: its image has the installer for the Macs. An older one sets up neither Tart nor Softnet, and every build waits then. Proof: `curl -fsSL https://iogrid.org/install/mac | grep -c Softnet` prints a number above 0.
 7. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. `iogridd status` says `iOS builds: ready`.
 8. The trust mark (7.4) for our own Macs. Without it every build with an uploaded source or with secrets waits.
-9. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
+9. A release of the `iogrid` tool, never before step 5: it may use what only the new `build-gateway` has. Once customers have that release, `build-gateway` does not go back to an older one: it would refuse the orders of the new tool. Copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
 
-**The way back** is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
+**The way back**, until step 9, is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
 
 ### 7.4 Mark a Mac as trusted
 
