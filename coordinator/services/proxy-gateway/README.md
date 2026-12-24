@@ -94,6 +94,13 @@ The ledger lives in Redis (`REDIS_URL`) when set, falling back to an in-memory
 map. Sticky bindings are invalidated automatically when the bound provider's
 endpoint refuses connection, transparently failing over to the next provider.
 
+When Redis does not answer, a customer waits 0.25 seconds for each of the two calls
+and is then served without a sticky provider: the destination can see another
+address than before. The API key, the anti-abuse check and the bill do not depend on
+the ledger and stay as strict as ever. One thing is missing in that time: the entry of
+a blocked connection in the AUDIT stream names no provider, so no provider sees it in
+the activity feed.
+
 ### Anti-abuse pre-flight
 
 Every accepted connection — SOCKS5 or HTTP CONNECT — calls
@@ -127,16 +134,29 @@ workload type `BANDWIDTH`, the bytes of the larger direction, and what the provi
 earns for them, at the rate of vpn-svc. The parts of a cent are carried over to the
 provider's next relay.
 
-Until NATS has stored an event it waits in Valkey (`REDIS_URL`), in the hash
-`iogrid:proxy:usage`, about 0.4 KB for each relay. Every proxy-gateway sends what it
-finds there, also what one left behind that was stopped or has crashed. So this
-Valkey has to write to disk and must not evict keys that have no expiry
-(`maxmemory-policy` `noeviction` or `volatile-*`).
+The event goes to NATS at once. When NATS does not take it within a second it goes
+to Valkey (`REDIS_URL`), into the hash `iogrid:proxy:usage`, about 0.4 KB for each
+relay. Every proxy-gateway looks there every 2 seconds and sends what it finds, also
+what one left behind that was stopped or has crashed. So this Valkey has to write to
+disk, must not evict keys that have no expiry (`maxmemory-policy noeviction`), and
+must be a single primary: the client does not speak the cluster protocol.
 
-Without `REDIS_URL`, or while Valkey does not answer, up to 10,000 events wait in
-memory. What does not fit, or is still waiting 15 seconds after the service was told
-to stop, is written to the log as lost. That log line is its only trace, so leave the
-grace period of the pod at 30 seconds or more.
+| NATS | Valkey | Where the event is | What a crash loses |
+|------|--------|--------------------|--------------------|
+| takes it | whatever it does | in NATS | what ended in the last round trip |
+| away, or silent for a while | takes it | in Valkey | the same |
+| has just fallen silent | takes it | in Valkey after a second | what ended in that second |
+| does not take it | does not take it, or is not set | in memory, tried again every 2 seconds | all of it |
+
+Up to 10,000 events wait in memory; one more is written to the log as lost. An event
+can come to NATS more than once, when an answer is late, when two proxy-gateways send
+what waits in Valkey, or after a crash. billing-svc stores one row for each
+`workload_id`, so it is billed once.
+
+A stop has `STOP_TIMEOUT` for everything together: open connections, usage that is
+only in memory, traces. It ends as soon as these are done. What is only in memory when
+the time is over is written to the log as lost, and that line is its only trace. Leave
+the grace period of the pod some seconds longer.
 
 ### Audit emission
 
@@ -157,12 +177,13 @@ Retention: 90 days per `docs/BUSINESS-STRATEGY.md` §6.
 | `WORKLOADS_SVC_URL` | (empty) | Base URL of `workloads-svc` Connect-RPC. Empty enables in-memory static pool (DEV ONLY). |
 | `ANTIABUSE_SVC_URL` | (empty) | Base URL of `antiabuse-svc`. Empty bypasses anti-abuse (DEV ONLY — warns at startup). |
 | `BILLING_SVC_URL` | (empty) | Base URL of `billing-svc`. Empty falls back to `DEV_API_KEYS`. |
-| `REDIS_URL` | (empty) | Redis or Valkey for the sticky-session ledger and for usage that NATS has not stored yet. Empty: both are only in memory, and a stop while NATS is away loses that usage. |
+| `REDIS_URL` | (empty) | Redis or Valkey for the sticky-session ledger and for usage that NATS does not take. Empty: both are only in memory, and a stop while NATS is away loses that usage. |
 | `NATS_URL` | (empty) | NATS JetStream for AUDIT + BILLING streams. Empty: only the log has the events, and no provider earns anything. |
 | `SESSION_TTL` | `30m` | Sticky-session ledger TTL. |
 | `MAX_FAILOVER_ATTEMPTS` | `3` | Cap on dispatch + dial retries per accepted connection. |
 | `IDLE_TIMEOUT` | `5m` | Tear down the relay if no bytes flow in either direction. |
 | `DIAL_TIMEOUT` | `10s` | Per-provider dial deadline. |
+| `STOP_TIMEOUT` | `20s` | The longest time from SIGTERM to the end. Keep it some seconds under the grace period of the pod. |
 | `ALLOW_PORTS` | (empty) | When set, comma-separated whitelist of destination ports. |
 | `BLOCK_PORTS` | `25,465,587,2525,6667,6697,9001,9030` | docs/BUSINESS-STRATEGY.md §6 outbound port blocklist (SMTP, IRC, Tor exit). |
 | `DEV_API_KEYS` | (empty) | Dev-only seed `key=workspace;key=workspace`. |
@@ -281,7 +302,8 @@ dispatch → relay flow end-to-end, plus blocked-destination, blocked-port,
   - Check `NATS_URL`. The binary logs `connected to NATS` once it is, and
     `NATS cannot be reached yet` until then; it creates the streams itself.
     An event is sent when its relay ends, not before. `HLEN iogrid:proxy:usage`
-    in Valkey is the number of events that still wait.
+    in Valkey is the number of events that still wait, and the log says why:
+    `proxy usage waits, trying goes on`.
 - **Sticky session keeps flipping providers.**
   - `REDIS_URL` is probably unset and the in-memory ledger doesn't survive
     pod restarts. In multi-replica deployments this also means each replica

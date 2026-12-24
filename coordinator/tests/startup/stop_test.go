@@ -4,17 +4,21 @@ package startup
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	connectrpc "connectrpc.com/connect"
 	"github.com/google/uuid"
+	"github.com/nats-io/nats.go/jetstream"
+	"github.com/redis/go-redis/v9"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
@@ -31,9 +35,10 @@ func TestStop(t *testing.T) {
 	t.Run("with usage in memory", func(t *testing.T) {
 		t.Run("while NATS is away, without Valkey", func(t *testing.T) { t.Parallel(); stopWithoutValkey(t, w) })
 		t.Run("while neither NATS nor Valkey says a word", func(t *testing.T) { t.Parallel(); stopInSilence(t, w) })
+		t.Run("while Valkey does not say a word", func(t *testing.T) { t.Parallel(); silentValkey(t, w) })
 	})
 	// The last one: it changes a setting of the Valkey that all of them use.
-	t.Run("while Valkey takes no write", func(t *testing.T) { usageWhileValkeyIsReadOnly(t, w) })
+	t.Run("while Valkey takes no write", func(t *testing.T) { valkeyTakesNoWrite(t, w) })
 }
 
 // NATS takes the connection and never says a word, as behind a broken network:
@@ -181,15 +186,7 @@ func stopWhileNATSIsAway(t *testing.T, w *world) {
 			proxy.start(t, "proxy-gateway")
 			proxy.ready(t)
 			_ = relay().Close()
-			listen(t, valkeyAddr, func(c net.Conn) {
-				v, err := net.Dial("tcp", w.valkey.admin.Options().Addr)
-				if err != nil {
-					return
-				}
-				go func() { _, _ = io.Copy(v, c) }()
-				_, _ = io.Copy(c, v)
-				_ = v.Close()
-			})
+			startBetween(t, valkeyAddr, w.valkey.admin.Options().Addr)
 			eventually(t, "the usage from memory in Valkey", func() bool { return waiting() == 1 })
 			_ = relay().Close()
 			if i == 0 {
@@ -218,9 +215,50 @@ func stopWhileNATSIsAway(t *testing.T, w *world) {
 			}
 			usageArrives(t, billing, want)
 			eventually(t, "Valkey to be empty", func() bool { return waiting() == 0 })
+			sentAgain(t, addr, valkey, billing, len(want))
 			other.stop(t)
 			billing.stop(t)
 		})
+	}
+}
+
+// sentAgain puts an event back into Valkey that NATS has already. That is what a
+// crash leaves before the event is removed. It is sent again and billed once.
+func sentAgain(t *testing.T, addr string, valkey *redis.Client, billing *run, billed int) {
+	t.Helper()
+	ctx, js := context.Background(), admin(t, addr)
+	stream, err := js.Stream(ctx, "BILLING")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := stream.GetMsg(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ev struct {
+		ID string `json:"workload_id"`
+	}
+	if err := json.Unmarshal(msg.Data, &ev); err != nil {
+		t.Fatal(err)
+	}
+	before := usageIn(t, js)[ev.ID]
+	if err := valkey.HSet(ctx, "iogrid:proxy:usage", ev.ID, msg.Data).Err(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the event in NATS again", func() bool { return usageIn(t, js)[ev.ID] > before })
+	eventually(t, "billing-svc to have read it", func() bool {
+		consumer, err := js.Consumer(ctx, "BILLING", "billing-svc-metering")
+		if err != nil {
+			t.Fatal(err)
+		}
+		info := consumer.CachedInfo()
+		return info.NumPending == 0 && info.NumAckPending == 0
+	})
+	rows := billing.query(t, `SELECT count(*) FROM usage_event`)
+	defer rows.Close()
+	var n int
+	if !rows.Next() || rows.Scan(&n) != nil || n != billed {
+		t.Errorf("%d events are billed, want %d", n, billed)
 	}
 }
 
@@ -229,6 +267,11 @@ func stopWithoutValkey(t *testing.T, w *world) {
 	addr, workspace := freeAddr(t), uuid.NewString()
 	p, address := startPeers(t)
 	billing, proxy := find(t, w, "billing-svc", "memory", addr), findProxy(t, w, "memory", addr, address, workspace)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("proxy-gateway:\n%s\nbilling-svc:\n%s", &proxy.out, &billing.out)
+		}
+	})
 	billing.start(t, "billing-svc")
 	proxy.start(t, "proxy-gateway")
 	billing.ready(t)
@@ -246,73 +289,221 @@ func stopWithoutValkey(t *testing.T, w *world) {
 	billing.stop(t)
 }
 
-// The usage cannot go anywhere. It ends as lines of the log, before the grace
-// period of a pod is over.
+// between hands connections on until it falls silent. Then all of them stay open,
+// new ones too, and nobody gets an answer, as behind a broken network.
+type between struct{ silent atomic.Bool }
+
+func startBetween(t *testing.T, addr, to string) (b *between, address string) {
+	b = &between{}
+	pass := func(to, from net.Conn) {
+		defer to.Close()
+		for buf := make([]byte, 32<<10); ; {
+			n, err := from.Read(buf)
+			if err != nil {
+				return
+			}
+			if b.silent.Load() {
+				continue
+			}
+			if _, err := to.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+	}
+	return b, listen(t, addr, func(c net.Conn) {
+		far, err := net.Dial("tcp", to)
+		if err != nil {
+			return
+		}
+		go pass(far, c)
+		pass(c, far)
+	})
+}
+
+// usageIn counts the events in the BILLING stream by workload_id.
+func usageIn(t *testing.T, js jetstream.JetStream) map[string]int {
+	t.Helper()
+	ctx, got := context.Background(), map[string]int{}
+	stream, err := js.Stream(ctx, "BILLING")
+	if err != nil {
+		return got
+	}
+	for seq := uint64(1); seq <= stream.CachedInfo().State.LastSeq; seq++ {
+		msg, err := stream.GetMsg(ctx, seq)
+		var ev struct {
+			ID string `json:"workload_id"`
+		}
+		if err == nil {
+			err = json.Unmarshal(msg.Data, &ev)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[ev.ID]++
+	}
+	return got
+}
+
+// What is right takes well under a second, what used to happen 18 seconds and more.
+const atOnce = 4 * time.Second
+
+// The usage cannot go anywhere. It ends as lines of the log when the time that the
+// stop has is over, whatever is open then, and also when both have worked before.
 func stopInSilence(t *testing.T, w *world) {
-	silent := listen(t, "127.0.0.1:0", func(c net.Conn) { _, _ = io.Copy(io.Discard, c) })
-	p, address := startPeers(t)
-	proxy := findProxy(t, w, "silence", silent, address, uuid.NewString())
-	proxy.env["REDIS_URL"] = "redis://" + silent
-	proxy.start(t, "proxy-gateway")
-	proxy.ready(t)
-	if status := throughProxy(t, proxy, "key", 1000); status != "200" {
-		t.Fatalf("the proxy answered %s:\n%s", status, &proxy.out)
-	}
-	start := time.Now()
-	proxy.stop(t)
-	if took := time.Since(start); took > 20*time.Second {
-		t.Errorf("it took %s to stop", took)
-	}
-	if out := proxy.out.String(); !strings.Contains(out, "proxy usage was not stored") || !strings.Contains(out, p.workload.Load().(string)) {
-		t.Errorf("no trace of the usage:\n%s", out)
+	for i, how := range []string{"from the start", "after both have worked"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			addr := freeAddr(t)
+			openNATS(t, addr)
+			nats, natsAddr := startBetween(t, "127.0.0.1:0", addr)
+			valkey, valkeyAddr := startBetween(t, "127.0.0.1:0", w.valkey.admin.Options().Addr)
+			silence := func() {
+				nats.silent.Store(true)
+				valkey.silent.Store(true)
+			}
+			p, address := startPeers(t)
+			proxy := findProxy(t, w, fmt.Sprint("silence", i), natsAddr, address, uuid.NewString())
+			proxy.withValkey(t, valkeyAddr, 12+i)
+			proxy.env["STOP_TIMEOUT"] = "3s"
+			if i == 0 {
+				silence()
+			}
+			proxy.start(t, "proxy-gateway")
+			proxy.ready(t)
+			if i == 1 {
+				js := admin(t, addr)
+				if status := throughProxy(t, proxy, "key", 1000); status != "200" {
+					t.Fatalf("the proxy answered %s:\n%s", status, &proxy.out)
+				}
+				eventually(t, "the first usage in NATS", func() bool { return len(usageIn(t, js)) == 1 })
+				p.workload.Store(uuid.NewString())
+			}
+			openTunnel(t, proxy, "key", 1000) // the stop ends it
+			silence()
+			start := time.Now()
+			proxy.stop(t)
+			if took := time.Since(start); took > 3*time.Second+atOnce { // it used to be 22 s and more
+				t.Errorf("it took %s to stop", took)
+			}
+			if out := proxy.out.String(); strings.Count(out, "proxy usage was not stored") != 1 || !strings.Contains(out, p.workload.Load().(string)) {
+				t.Errorf("no trace of the usage, or of too much:\n%s", out)
+			}
+		})
 	}
 }
 
-// Valkey does that by itself when its disk is full. Each event is sent once, and
-// none of them waits for another.
-func usageWhileValkeyIsReadOnly(t *testing.T, w *world) {
-	ctx, addr := context.Background(), freeAddr(t)
+// Customers do not wait for a Valkey that takes connections and does not answer,
+// nor does what they have used, nor the stop.
+func silentValkey(t *testing.T, w *world) {
+	addr := freeAddr(t)
+	openNATS(t, addr)
+	js := admin(t, addr)
 	p, address := startPeers(t)
-	proxy := findProxy(t, w, "readonly", addr, address, uuid.NewString())
-	valkey := proxy.withValkey(t, w.valkey.admin.Options().Addr, 11)
-	waiting := func() int64 { return valkey.HLen(ctx, "iogrid:proxy:usage").Val() }
+	proxy := findProxy(t, w, "silent-valkey", addr, address, uuid.NewString())
+	proxy.env["REDIS_URL"] = "redis://" + listen(t, "127.0.0.1:0", func(c net.Conn) { _, _ = io.Copy(io.Discard, c) })
 	proxy.start(t, "proxy-gateway")
 	proxy.ready(t)
-	const relays = 3
-	for range relays {
-		p.workload.Store(uuid.NewString())
+	streamConfig(t, js, "BILLING")
+	for range 2 {
+		id := uuid.NewString()
+		p.workload.Store(id)
+		start := time.Now()
 		if status := throughProxy(t, proxy, "key", 1000); status != "200" {
 			t.Fatalf("the proxy answered %s:\n%s", status, &proxy.out)
 		}
-	}
-	eventually(t, "the usage in Valkey", func() bool { return waiting() == relays })
-
-	// It then wants a replica for each write, and there is none.
-	writable := func(replicas string) {
-		if err := w.valkey.admin.ConfigSet(ctx, "min-replicas-to-write", replicas).Err(); err != nil {
-			t.Fatal(err)
+		if took := time.Since(start); took > atOnce {
+			t.Errorf("the customer waited %s", took)
+		}
+		eventually(t, "the usage in NATS", func() bool { return usageIn(t, js)[id] == 1 })
+		if took := time.Since(start); took > atOnce {
+			t.Errorf("the usage waited %s", took)
 		}
 	}
-	t.Cleanup(func() { writable("0") })
-	writable("1")
-	openNATS(t, addr)
-	js := admin(t, addr)
-	stored := func() uint64 {
-		stream, err := js.Stream(ctx, "BILLING")
-		if err != nil {
-			return 0
-		}
-		return stream.CachedInfo().State.Msgs
-	}
-	eventually(t, "every event in NATS", func() bool { return stored() >= relays })
-	time.Sleep(7 * time.Second) // it tries again every 2 s
-	if got := stored(); got != relays || waiting() != relays {
-		t.Errorf("%d events in NATS and %d in Valkey, want %d and %d", got, waiting(), relays, relays)
-	}
-	writable("0")
-	eventually(t, "Valkey to be empty", func() bool { return waiting() == 0 })
+	start := time.Now()
 	proxy.stop(t)
-	if got := stored(); got != relays {
-		t.Errorf("%d events in NATS, want %d", got, relays)
+	if took := time.Since(start); took > atOnce {
+		t.Errorf("it took %s to stop", took)
+	}
+}
+
+// Valkey answers and takes no write, because it has become a replica, or by itself,
+// for example when its disk is full. The library repeats a call after the first of
+// these answers only. What waits in Valkey is sent once, and new usage does not wait
+// for it.
+func valkeyTakesNoWrite(t *testing.T, w *world) {
+	const backlog = 300
+	ctx, server := context.Background(), w.valkey.admin
+	for i, c := range []struct {
+		answer         string
+		refuse, accept func() error
+	}{
+		{
+			"READONLY",
+			func() error { return server.SlaveOf(ctx, "127.0.0.1", "1").Err() }, // nobody is there
+			func() error { return server.SlaveOf(ctx, "NO", "ONE").Err() },
+		},
+		{
+			"NOREPLICAS",
+			func() error { return server.ConfigSet(ctx, "min-replicas-to-write", "1").Err() },
+			func() error { return server.ConfigSet(ctx, "min-replicas-to-write", "0").Err() },
+		},
+	} {
+		t.Run(c.answer, func(t *testing.T) {
+			addr, workspace := freeAddr(t), uuid.NewString()
+			p, address := startPeers(t)
+			proxy := findProxy(t, w, fmt.Sprint("no-write", i), addr, address, workspace)
+			valkey := proxy.withValkey(t, server.Options().Addr, 14+i)
+			waiting := func() int64 { return valkey.HLen(ctx, "iogrid:proxy:usage").Val() }
+			left := map[string]string{}
+			for range backlog {
+				id := uuid.NewString()
+				left[id] = fmt.Sprintf(`{"workload_id":%q}`, id)
+			}
+			if err := valkey.HSet(ctx, "iogrid:proxy:usage", left).Err(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = c.accept() })
+			if err := c.refuse(); err != nil {
+				t.Fatal(err)
+			}
+			proxy.start(t, "proxy-gateway")
+			proxy.ready(t)
+			openNATS(t, addr)
+			js := admin(t, addr)
+			eventually(t, "the first usage in NATS", func() bool { return len(usageIn(t, js)) > 0 })
+
+			id, start := uuid.NewString(), time.Now()
+			p.workload.Store(id)
+			if status := throughProxy(t, proxy, "key", 1000); status != "200" {
+				t.Fatalf("the proxy answered %s:\n%s", status, &proxy.out)
+			}
+			eventually(t, "the new usage in NATS", func() bool { return usageIn(t, js)[id] > 0 })
+			if took := time.Since(start); took > atOnce {
+				t.Errorf("the new usage waited %s", took)
+			}
+			eventually(t, "every event in NATS", func() bool { return len(usageIn(t, js)) == backlog+1 })
+			once := func() {
+				t.Helper()
+				for id, times := range usageIn(t, js) {
+					if times != 1 {
+						t.Errorf("%s is %d times in NATS", id, times)
+					}
+				}
+			}
+			time.Sleep(5 * time.Second) // it tries again every 2 s
+			once()
+			if got := waiting(); got != backlog {
+				t.Errorf("%d events in Valkey, want %d", got, backlog)
+			}
+			if !strings.Contains(proxy.out.String(), c.answer) {
+				t.Errorf("it does not say why Valkey keeps them:\n%s", &proxy.out)
+			}
+			if err := c.accept(); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "Valkey to be empty", func() bool { return waiting() == 0 })
+			proxy.stop(t)
+			once()
+		})
 	}
 }

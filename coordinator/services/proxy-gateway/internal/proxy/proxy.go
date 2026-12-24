@@ -355,7 +355,7 @@ func (s *Server) handleSocks5(ctx context.Context, conn net.Conn, br *bufio.Read
 		return
 	}
 
-	asg, providerConn, err := s.dialWithFailover(ctx, customer, destination, req.Host, uint32(req.Port), sessionID, logger)
+	asg, providerConn, err := s.dialWithFailover(ctx, customer, stickyProviderID, destination, req.Host, uint32(req.Port), sessionID, logger)
 	if err != nil {
 		code := byte(socks5.ReplyHostUnreachable)
 		if errors.Is(err, dispatch.ErrNoEligibleProvider) {
@@ -523,7 +523,7 @@ func (s *Server) handleHTTPConnect(ctx context.Context, conn net.Conn, br *bufio
 		return
 	}
 
-	asg, providerConn, err := s.dialWithFailover(ctx, customer, req.Target(), req.Host, uint32(req.Port), sessionID, logger)
+	asg, providerConn, err := s.dialWithFailover(ctx, customer, stickyProviderID, req.Target(), req.Host, uint32(req.Port), sessionID, logger)
 	if err != nil {
 		_ = httpconnect.WriteError(conn, 502, "Bad Gateway")
 		s.emitAudit(ctx, audit.AuditEvent{
@@ -669,21 +669,14 @@ func (s *Server) portAllowed(port int) bool {
 	return true
 }
 
-// dialWithFailover walks dispatch + dial. Tries up to MaxFailoverAttempts.
-func (s *Server) dialWithFailover(ctx context.Context, c *auth.Customer, destination, host string, port uint32, sessionID string, logger *slog.Logger) (*dispatch.Assignment, net.Conn, error) {
+// dialWithFailover walks dispatch + dial, with the sticky provider first if there
+// is one. Tries up to MaxFailoverAttempts.
+func (s *Server) dialWithFailover(ctx context.Context, c *auth.Customer, sticky, destination, host string, port uint32, sessionID string, logger *slog.Logger) (*dispatch.Assignment, net.Conn, error) {
 	max := s.Config.MaxFailoverAttempts
 	if max <= 0 {
 		max = 3
 	}
 	excluded := map[string]struct{}{}
-
-	// Honour sticky binding if available.
-	sticky := ""
-	if s.Sessions != nil && c != nil {
-		if b, err := s.Sessions.Get(ctx, c.CustomerID, destination); err == nil {
-			sticky = b.ProviderID
-		}
-	}
 
 	for attempt := 0; attempt < max; attempt++ {
 		req := dispatch.Request{

@@ -20,7 +20,10 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -44,13 +47,12 @@ const UsageWorkloadType = "BANDWIDTH"
 const providerShareCentsPerGiB = 28
 
 const (
-	bytesPerGiB  = 1 << 30
-	usageKey     = "iogrid:proxy:usage" // in Valkey: what NATS has not stored yet, by workload_id
-	usageMemory  = 10_000               // events that Valkey did not take either
-	usageLook    = 10 * time.Second     // for what another proxy-gateway left in Valkey
-	usageRetry   = 2 * time.Second      // pause after something did not work
-	usageLastTry = 15 * time.Second     // at shutdown, for what is only in memory
-	valkeyLimit  = 2 * time.Second
+	bytesPerGiB = 1 << 30
+	usageKey    = "iogrid:proxy:usage" // the hash in Valkey: events by workload_id
+	usageMemory = 10_000               // events that neither NATS nor Valkey has taken
+	usageLimit  = time.Second          // for one call to either of them
+	usagePause  = 2 * time.Second      // between two rounds
+	auditLimit  = 5 * time.Second
 )
 
 // AuditEvent is the legal-retention audit payload. Mirrors the antiabuse
@@ -95,25 +97,47 @@ type usageEvent struct {
 }
 
 // Emitter publishes AuditEvent and usage records to JetStream.
+//
+// An event of usage is in one of these places:
+//
+//   - memory, from the end of its relay until NATS or Valkey has said that it has
+//     the event. EmitUsage tries NATS and then Valkey at once, whatever else waits.
+//     When both fail, the rounds go on with it. A crash loses what is here, and
+//     Close writes it to the log.
+//   - Valkey, only when NATS did not take the event. The rounds of any
+//     proxy-gateway send it and then remove it.
+//   - NATS, from where billing-svc stores one row per workload_id.
+//
+// An event can come to NATS more than once: when the answer of NATS or Valkey is
+// late, when two proxy-gateways send what waits in Valkey, and when one crashes
+// before it has removed what it sent. For billing-svc that is one event.
 type Emitter struct {
-	logger *slog.Logger
-	nats   *natsconn.Client // nil without NATS_URL
-	valkey *redis.Client    // nil without REDIS_URL
-	wake   chan struct{}    // there is something to send
-	quit   context.CancelFunc
-	done   chan struct{}       // closed when sendUsage has ended
-	sent   map[string]struct{} // workload_ids that NATS has and that Valkey did not let go yet; only for sendWaiting
+	logger  *slog.Logger
+	publish func(ctx context.Context, subject string, data []byte) error // nil without NATS_URL
+	valkey  *redis.Client                                                // nil without REDIS_URL
+	limit   time.Duration
+	pause   time.Duration
+	quit    context.CancelFunc
+	done    chan struct{} // closed when the rounds have ended
+
+	natsFails atomic.Bool // the last event that was sent did not get into NATS
 
 	mu       sync.Mutex
 	closed   bool
-	memory   map[string]string // usage that is not in Valkey, by workload_id
+	memory   map[string]unsent // by workload_id
 	fraction map[string]uint64 // by provider: what is not a whole cent yet
+}
+
+// unsent is an event that is only in memory.
+type unsent struct {
+	body string
+	left bool // EmitUsage is through with it, it is up to the rounds
 }
 
 // Options configures the Emitter.
 type Options struct {
 	NATSURL string
-	Valkey  *redis.Client // may be nil
+	Valkey  *redis.Client // may be nil; its calls must end at their deadline
 	Logger  *slog.Logger
 }
 
@@ -123,7 +147,10 @@ func New(opts Options) *Emitter {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	e := &Emitter{logger: logger, valkey: opts.Valkey, sent: map[string]struct{}{}, memory: map[string]string{}, fraction: map[string]uint64{}}
+	e := &Emitter{
+		logger: logger, valkey: opts.Valkey, limit: usageLimit, pause: usagePause,
+		memory: map[string]unsent{}, fraction: map[string]uint64{},
+	}
 	if opts.NATSURL == "" {
 		logger.Info("proxy audit/billing emitter using slog fallback (NATS_URL unset)")
 		return e
@@ -134,48 +161,35 @@ func New(opts Options) *Emitter {
 			slog.String("error", err.Error()))
 		return e
 	}
-	e.nats = client
-	e.wake = make(chan struct{}, 1)
-	e.done = make(chan struct{})
-	var ctx context.Context
-	ctx, e.quit = context.WithCancel(context.Background())
-	go e.sendUsage(ctx)
+	e.start(client.Publish)
 	return e
 }
 
-// Close sends what waits, if NATS is there, and ends the connection. What is in
-// Valkey can stay there, only what is in nothing but memory gets more tries.
-func (e *Emitter) Close() {
-	e.mu.Lock()
-	first := !e.closed
-	e.closed = true
-	e.mu.Unlock()
-	if e.nats == nil || !first {
+func (e *Emitter) start(publish func(context.Context, string, []byte) error) {
+	ctx, quit := context.WithCancel(context.Background())
+	e.publish, e.quit, e.done = publish, quit, make(chan struct{})
+	go e.rounds(ctx)
+}
+
+// Close waits until all usage is in NATS or in Valkey, but not longer than ctx. What
+// is only in memory then ends as lines of the log. The connections end with the
+// process.
+func (e *Emitter) Close(ctx context.Context) {
+	if e.publish == nil {
 		return
 	}
-	defer e.nats.Close()
 	e.quit()
-	<-e.done
-	ctx, cancel := context.WithTimeout(context.Background(), usageLastTry)
-	defer cancel()
-	for {
-		err := e.sendWaiting(ctx)
-		left := e.inMemory()
-		if len(left) == 0 {
-			if err != nil {
-				e.logger.Info("proxy usage that is not sent yet stays in Valkey", slog.String("error", err.Error()))
-			}
-			return
-		}
-		select {
-		case <-ctx.Done():
-			for _, body := range left {
-				e.lost(body)
-			}
-			return
-		case <-time.After(usageRetry):
-		}
+	select {
+	case <-e.done:
+	case <-ctx.Done():
 	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.closed = true
+	for _, u := range e.memory {
+		e.lost(u.body)
+	}
+	clear(e.memory)
 }
 
 // EmitAudit publishes an AuditEvent. Always logs at INFO so even if
@@ -195,7 +209,7 @@ func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) error {
 		slog.String("session_id", ev.SessionID),
 		slog.String("trace_id", ev.TraceID),
 	)
-	if e.nats == nil {
+	if e.publish == nil {
 		return nil
 	}
 	body, err := json.Marshal(ev)
@@ -203,7 +217,7 @@ func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) error {
 		return err
 	}
 	subj := AuditSubject + "." + sanitiseSubjectToken(ev.EventKind)
-	err = e.nats.Publish(ctx, subj, body)
+	err = e.send(ctx, auditLimit, subj, body)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		e.logger.Warn("proxy audit publish failed", slog.String("error", err.Error()))
 		return err
@@ -211,8 +225,8 @@ func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) error {
 	return nil
 }
 
-// EmitUsage reports the traffic of a finished relay. Nothing else has a record
-// of it, so it waits in Valkey until NATS has stored it.
+// EmitUsage reports the traffic of a finished relay. Nothing else has a record of
+// it. It returns once NATS or Valkey has the event, or neither has taken it in time.
 //
 // It is one event per relay, with the totals: billing-svc stores one row per
 // workload_id, so of several events only the first would count.
@@ -237,123 +251,196 @@ func (e *Emitter) EmitUsage(r Relay) {
 		Currency:     "USD",
 		RecordedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
-	if e.nats == nil {
+	if e.publish == nil {
 		e.logger.Info("proxy_usage", slog.Any("event", ev))
 		return
 	}
-	body, _ := json.Marshal(ev) // strings and numbers
-	kept := false
-	if e.valkey != nil {
-		err := e.keep(context.Background(), map[string]string{ev.WorkloadID: string(body)})
-		if kept = err == nil; !kept {
-			e.logger.Warn("Valkey did not take proxy usage, it waits in memory", slog.String("error", err.Error()))
-		}
+	b, _ := json.Marshal(ev) // strings and numbers
+	id, body := ev.WorkloadID, string(b)
+	e.mu.Lock()
+	room := !e.closed && len(e.memory) < usageMemory
+	if room {
+		e.memory[id] = unsent{body: body}
 	}
-	if !kept && !e.remember(ev.WorkloadID, string(body)) {
-		e.lost(string(body))
+	e.mu.Unlock()
+	if !room {
+		e.lost(body)
+		return
 	}
-	select {
-	case e.wake <- struct{}{}:
-	default:
+	first := func() error { return e.sendUsage(body) }
+	second := func() error { return e.keep(map[string]string{id: body}) }
+	if e.natsFails.Load() { // NATS may be silent, and only the first events wait for that
+		first, second = second, first
+	}
+	stored := first() == nil || second() == nil
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if stored {
+		delete(e.memory, id)
+	} else {
+		e.memory[id] = unsent{body: body, left: true}
 	}
 }
 
+// send returns nil once JetStream has stored the message, and an error after limit.
+// The library does not always end with its context: it writes to a connection that
+// nobody reads while it holds the lock that every other call needs.
+func (e *Emitter) send(ctx context.Context, limit time.Duration, subject string, body []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- e.publish(ctx, subject, body) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (e *Emitter) sendUsage(body string) error {
+	err := e.send(context.Background(), e.limit, UsageSubject, []byte(body))
+	e.natsFails.Store(err != nil)
+	return err
+}
+
 // keep puts events into Valkey, where they outlast this process.
-func (e *Emitter) keep(ctx context.Context, events map[string]string) error {
-	ctx, cancel := context.WithTimeout(ctx, valkeyLimit)
+func (e *Emitter) keep(events map[string]string) error {
+	if e.valkey == nil {
+		return errors.New("REDIS_URL is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), e.limit)
 	defer cancel()
 	return e.valkey.HSet(ctx, usageKey, events).Err()
 }
 
-// remember puts an event into memory, if there is room and somebody to send it.
-func (e *Emitter) remember(id, body string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.closed || len(e.memory) >= usageMemory {
-		return false
-	}
-	e.memory[id] = body
-	return true
-}
-
-// sendUsage publishes what waits until ctx ends.
-func (e *Emitter) sendUsage(ctx context.Context) {
+// rounds goes on until ctx ends and nothing is only in memory any more.
+func (e *Emitter) rounds(ctx context.Context) {
 	defer close(e.done)
+	sent := map[string]struct{}{}
+	stop := ctx.Done()
 	last := ""
 	for {
-		wait, cause := usageLook, ""
-		if err := e.sendWaiting(ctx); err != nil && ctx.Err() == nil {
-			wait, cause = usageRetry, err.Error()
-			if cause != last {
-				e.logger.Warn("sending proxy usage does not work yet, trying goes on", slog.String("error", cause))
+		what := "" // did not work: the first words of the error, the rest changes every time
+		if err := e.round(ctx, sent); err != nil && !errors.Is(err, context.Canceled) {
+			if what, _, _ = strings.Cut(err.Error(), ":"); what != last {
+				e.logger.Warn("proxy usage waits, trying goes on", slog.String("error", err.Error()))
 			}
 		}
-		last = cause
+		last = what
+		if ctx.Err() != nil {
+			if e.nothingInMemory() {
+				return
+			}
+			stop = nil
+		}
 		select {
-		case <-ctx.Done():
-			return
-		case <-e.wake:
-		case <-time.After(wait):
+		case <-stop:
+		case <-time.After(e.pause):
 		}
 	}
 }
 
-// sendWaiting publishes every event that waits, also those that a proxy-gateway
-// left in Valkey which is gone. An event can be sent twice, by two of them or
-// after a crash: billing-svc stores it once. Never by two goroutines at a time.
-func (e *Emitter) sendWaiting(ctx context.Context) error {
-	memory := e.inMemory()
-	inValkey := len(memory) > 0 && e.valkey != nil && e.keep(ctx, memory) == nil
-	for id, body := range memory {
-		if !inValkey {
-			if err := e.nats.Publish(ctx, UsageSubject, []byte(body)); err != nil {
-				return fmt.Errorf("NATS: %w", err)
-			}
-		}
-		e.mu.Lock()
-		delete(e.memory, id)
-		e.mu.Unlock()
-	}
-	if e.valkey == nil {
-		return nil
-	}
-	var refused redis.Error
+// round stores what is only in memory. Then it sends what waits in Valkey, page by
+// page, and removes it there. Valkey can refuse that and still answer, for example
+// when its disk is full: sent has what is in NATS and not removed yet.
+func (e *Emitter) round(ctx context.Context, sent map[string]struct{}) error {
+	var refused error
 	for cursor := uint64(0); ; {
-		page, next, err := e.valkey.HScan(ctx, usageKey, cursor, "", 100).Result()
+		// Only this can get lost, so it goes before every page.
+		if err := e.storeMemory(); err != nil || e.valkey == nil || ctx.Err() != nil {
+			return err
+		}
+		call, cancel := context.WithTimeout(context.Background(), e.limit)
+		page, next, err := e.valkey.HScan(call, usageKey, cursor, "", 100).Result()
+		cancel()
 		if err != nil {
 			return fmt.Errorf("read usage in Valkey: %w", err)
 		}
+		events, remove := map[string]string{}, []string{}
 		for i := 0; i+1 < len(page); i += 2 { // workload_id, event
-			if _, sent := e.sent[page[i]]; !sent {
-				if err := e.nats.Publish(ctx, UsageSubject, []byte(page[i+1])); err != nil {
-					return fmt.Errorf("NATS: %w", err)
+			if _, ok := sent[page[i]]; ok {
+				remove = append(remove, page[i])
+			} else {
+				events[page[i]] = page[i+1]
+			}
+		}
+		stored, err := e.sendAll(ctx, events)
+		if remove = append(remove, stored...); len(remove) > 0 {
+			call, cancel := context.WithTimeout(context.Background(), e.limit)
+			if no := e.valkey.HDel(call, usageKey, remove...).Err(); no != nil {
+				refused = no
+				for _, id := range remove {
+					sent[id] = struct{}{}
 				}
-				e.sent[page[i]] = struct{}{}
 			}
-			// With a full disk Valkey answers and takes no write. The events
-			// behind this one can still be sent.
-			err := e.valkey.HDel(ctx, usageKey, page[i]).Err()
-			if err != nil && !errors.As(err, &refused) {
-				return fmt.Errorf("take sent usage out of Valkey: %w", err)
-			}
-			if err == nil {
-				delete(e.sent, page[i])
-			}
+			cancel()
 		}
-		if next == 0 {
-			if refused != nil {
-				return fmt.Errorf("take sent usage out of Valkey: %w", refused)
-			}
-			return nil
+		if err != nil {
+			return err
 		}
-		cursor = next
+		if cursor = next; cursor == 0 {
+			break
+		}
 	}
+	if refused != nil {
+		return fmt.Errorf("remove usage that NATS has from Valkey: %w", refused)
+	}
+	clear(sent) // also of what another proxy-gateway has removed
+	return nil
 }
 
-func (e *Emitter) inMemory() map[string]string {
+// storeMemory goes on with the events that EmitUsage could not store. Valkey takes
+// all of them in one call.
+func (e *Emitter) storeMemory() (err error) {
+	events := map[string]string{}
+	e.mu.Lock()
+	for id, u := range e.memory {
+		if u.left {
+			events[id] = u.body
+		}
+	}
+	e.mu.Unlock()
+	if len(events) == 0 {
+		return nil
+	}
+	stored := slices.Collect(maps.Keys(events))
+	if refused := e.keep(events); refused != nil {
+		if stored, err = e.sendAll(context.Background(), events); err != nil {
+			err = fmt.Errorf("it is only in memory: %w; Valkey: %w", err, refused)
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return maps.Clone(e.memory)
+	for _, id := range stored {
+		delete(e.memory, id)
+	}
+	return err
+}
+
+// sendAll sends events until one does not get into NATS, or for the time of five
+// calls that fail, and returns the workload_ids of those that did.
+func (e *Emitter) sendAll(ctx context.Context, events map[string]string) (stored []string, err error) {
+	end := time.Now().Add(5 * e.limit)
+	for id, body := range events {
+		if err := ctx.Err(); err != nil {
+			return stored, err
+		}
+		if time.Now().After(end) {
+			return stored, errors.New("NATS has not taken all of it yet")
+		}
+		if err := e.sendUsage(body); err != nil {
+			return stored, fmt.Errorf("NATS: %w", err)
+		}
+		stored = append(stored, id)
+	}
+	return stored, nil
+}
+
+func (e *Emitter) nothingInMemory() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.memory) == 0
 }
 
 // lost leaves the only trace of an event that could not be stored.

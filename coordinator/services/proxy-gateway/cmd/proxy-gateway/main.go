@@ -16,9 +16,9 @@
 //     tunnel endpoint + short-lived session token
 //   - billing-svc — ValidateApiKey (Static fallback until the RPC lands)
 //
-// Sticky-session state lives in Redis, and usage until NATS has stored it;
 // NATS JetStream receives audit (legal retention, AUDIT stream) + metering
-// (BILLING stream) events.
+// (BILLING stream) events. Sticky-session state lives in Redis, and so does
+// usage that NATS does not take.
 //
 // All optional dependencies fall back to safe in-memory / slog
 // implementations so local-dev + unit tests need no infrastructure.
@@ -66,37 +66,40 @@ func main() {
 		slog.String("version", serviceVersion),
 	)
 
-	rootCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	cfg := config.Load()
+
+	signals, ignore := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer ignore() // not before the end: a second signal would then kill it
+	rootCtx, stop := context.WithCancel(signals)
 	defer stop()
+	// The stop has this one deadline, counted from the signal. Everything that it
+	// waits for ends with it.
+	stopCtx, giveUp := context.WithCancel(context.Background())
+	defer giveUp()
+	context.AfterFunc(rootCtx, func() { time.AfterFunc(cfg.StopTimeout, giveUp) })
 
 	otelShutdown, err := otel.Setup(rootCtx, serviceName, serviceVersion)
 	if err != nil {
 		logger.Error("otel setup failed", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = otelShutdown(shutdownCtx)
-	}()
 
-	cfg := config.Load()
-	srv, cleanup, err := build(cfg, logger)
+	srv, err := build(cfg, logger)
 	if err != nil {
 		logger.Error("proxy-gateway build failed", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	defer cleanup()
 
 	hr := health.New()
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	// The two listeners. When one of them fails, the other one stops too.
+	var listeners sync.WaitGroup
+	listeners.Add(2)
+	go func() { // until the open connections have ended
+		defer listeners.Done()
+		defer stop()
 		if err := srv.ListenAndServe(rootCtx); err != nil {
 			logger.Error("proxy listener exited", slog.String("error", err.Error()))
-			stop()
 		}
 	}()
 
@@ -107,31 +110,39 @@ func main() {
 	if healthAddr == "" {
 		healthAddr = ":8080"
 	}
-	if err := sharedserver.Run(rootCtx, sharedserver.Options{
-		ServiceName: serviceName,
-		ListenAddr:  healthAddr,
-		Logger:      logger,
-		Health:      hr,
-		Mount:       server.Mount,
-	}); err != nil {
-		logger.Error("control-plane server exited with error", slog.String("error", err.Error()))
-	}
+	go func() {
+		defer listeners.Done()
+		defer stop()
+		if err := sharedserver.Run(rootCtx, sharedserver.Options{
+			ServiceName: serviceName,
+			ListenAddr:  healthAddr,
+			Logger:      logger,
+			Health:      hr,
+			Mount:       server.Mount,
+		}); err != nil {
+			logger.Error("control-plane server exited with error", slog.String("error", err.Error()))
+		}
+	}()
 
-	// Tear down proxy listener if control plane exited first.
-	_ = srv.Close()
-	wg.Wait()
+	ended := make(chan struct{})
+	go func() {
+		listeners.Wait()
+		close(ended)
+	}()
+	<-rootCtx.Done()
+	select {
+	case <-ended:
+	case <-stopCtx.Done():
+		logger.Warn("not everything has ended in time, the rest is cut", slog.String("limit", cfg.StopTimeout.String()))
+	}
+	srv.Emitter.Close(stopCtx)
+	traceCtx, cancel := context.WithTimeout(stopCtx, 5*time.Second)
+	defer cancel()
+	_ = otelShutdown(traceCtx)
 }
 
 // build wires every dependency into a *proxy.Server.
-func build(cfg config.Config, logger *slog.Logger) (*proxy.Server, func(), error) {
-	var cleanups []func()
-	addCleanup := func(f func()) { cleanups = append(cleanups, f) }
-	cleanup := func() {
-		for i := len(cleanups) - 1; i >= 0; i-- {
-			cleanups[i]()
-		}
-	}
-
+func build(cfg config.Config, logger *slog.Logger) (*proxy.Server, error) {
 	// Session store: Redis if REDIS_URL set, else in-memory.
 	var rdb *redis.Client
 	var sessStore sessions.Store
@@ -141,10 +152,12 @@ func build(cfg config.Config, logger *slog.Logger) (*proxy.Server, func(), error
 			logger.Warn("REDIS_URL is not a valid address; falling back to in-memory sessions")
 			sessStore = sessions.NewMemory(cfg.SessionTTL)
 		} else {
-			// Without this a call goes on past its deadline, and so does the stop.
+			// Every call has a deadline of its own, and this makes the library
+			// keep to it. What has to be tried again is tried by its caller.
 			opt.ContextTimeoutEnabled = true
+			opt.MaxRetries = -1
+			opt.DialTimeout = time.Second // with TLS it knows no other limit
 			rdb = redis.NewClient(opt)
-			addCleanup(func() { _ = rdb.Close() })
 			sessStore = sessions.NewRedis(rdb, cfg.SessionTTL)
 		}
 	} else {
@@ -158,7 +171,6 @@ func build(cfg config.Config, logger *slog.Logger) (*proxy.Server, func(), error
 		Valkey:  rdb,
 		Logger:  logger,
 	})
-	addCleanup(emitter.Close)
 
 	// Antiabuse client (allow-everything stub when ANTIABUSE_SVC_URL unset).
 	var filter abuse.Filter
@@ -210,7 +222,7 @@ func build(cfg config.Config, logger *slog.Logger) (*proxy.Server, func(), error
 	if cfg.TLSEnabled() {
 		cert, err := tls.LoadX509KeyPair(cfg.TLSCertPath, cfg.TLSKeyPath)
 		if err != nil {
-			return nil, cleanup, err
+			return nil, err
 		}
 		tlsCfg = &tls.Config{
 			Certificates: []tls.Certificate{cert},
@@ -232,9 +244,7 @@ func build(cfg config.Config, logger *slog.Logger) (*proxy.Server, func(), error
 	// is a raw TCP echo target and the preamble is OFF. Refs iogrid#279.
 	srv.EnableForwarderPreamble = cfg.WorkloadsSvcURL != ""
 
-	// Cleanup also stops the proxy server on shutdown.
-	addCleanup(func() { _ = srv.Close() })
-	return srv, cleanup, nil
+	return srv, nil
 }
 
 // parseDevAPIKeys reads a "key1=workspace1;key2=workspace2" env string
