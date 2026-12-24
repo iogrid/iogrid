@@ -102,16 +102,16 @@ connections:
   - {from: proxy-gateway, to: billing-svc, port: 8080, at: "coordinator/services/proxy-gateway/cmd/proxy-gateway/main.go:212"}
   - {from: proxy-gateway, to: nats, port: 4222, at: "coordinator/services/proxy-gateway/internal/audit/audit.go:160"}
 
-  - {from: build-gateway, to: billing-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:147"}
-  - {from: build-gateway, to: identity-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:157"}
-  - {from: build-gateway, to: providers-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:170"}
-  - {from: build-gateway, to: workloads-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:314"}
-  - {from: build-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:296"}
-  - {from: build-gateway, to: nats, port: 4222, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:353"}
+  - {from: build-gateway, to: billing-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:304"}
+  - {from: build-gateway, to: identity-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:148"}
+  - {from: build-gateway, to: providers-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:161"}
+  - {from: build-gateway, to: workloads-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:319"}
+  - {from: build-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:287"}
+  - {from: build-gateway, to: nats, port: 4222, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:358"}
   # The webhooks of customers.
   - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/webhook/webhook.go:171"}
   # The source and the results of builds, in a bucket of their own.
-  - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:121"}
+  - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:172"}
 
   # Lists of bad addresses. Its settings for Redis, NATS and Postgres are not used here.
   - {from: antiabuse-svc, to: internet, port: 443, at: "coordinator/services/antiabuse-svc/internal/filters/openphish/openphish.go:102"}
@@ -136,8 +136,8 @@ connections:
   - {from: solana-grid-bootstrap, to: anywhere, port: 6443, at: "infra/k8s/base/solana-validator/bootstrap-job.yaml:53"}
   - {from: solana-grid-bootstrap, to: solana-validator, port: 8899, at: "infra/k8s/base/solana-validator/bootstrap-job.yaml:34"}
   # Its public keys, with which a service checks the tokens of its callers.
-  - {from: identity-svc, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go:68"}
-  - {from: gateway-bff, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go:68"}
-  - {from: billing-svc, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go:68"}
-  - {from: workloads-svc, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go:68"}
-  - {from: build-gateway, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go:68"}
+  - {from: identity-svc, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go:77"}
+  - {from: gateway-bff, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go:77"}
+  - {from: billing-svc, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go:77"}
+  - {from: workloads-svc, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go:77"}
+  - {from: build-gateway, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go:77"}
