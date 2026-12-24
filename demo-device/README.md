@@ -38,9 +38,9 @@ and it always fits its simulator. No other dependency, no telemetry.
   and no account is involved. An app that Xcode has signed has them already and stays as it is.
 - **The log** can be read by the maker of the app. No text, key or place of a touch goes into it, only their number.
 
-**Not there:** the message `keyboard` is never sent; the keyboard of glass is part of the picture instead. Only the
-accessibility service of the simulator tells from outside that a text field is in use, and each look at it takes about
-0.4 s. No sound.
+**Not there:** the message `keyboard` is never sent; the keyboard of glass is part of the picture instead. To know
+that a text field is in use, code has to be loaded into the visitor's app or a test runner attached to it (tapflow has done
+both), and we do neither. No sound.
 
 ## Checks
 
