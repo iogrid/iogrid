@@ -2,8 +2,8 @@
 // known-holes.mjs — is there a published security hole in what web or admin ships?
 //
 // Asks GitHub's advisory database about every package, in its exact version,
-// that the production install of the app contains. A critical one ends with exit
-// code 1, a high one is only named. Exit code 2: it could not be found out,
+// that the production install of the app contains. A critical one, or a release
+// that is itself malware, ends with exit code 1, a high one is only named. Exit code 2: it could not be found out,
 // which is no "yes".
 //
 // Usage: GITHUB_TOKEN=... node scripts/known-holes.mjs web|admin
@@ -44,14 +44,18 @@ const headers = { accept: "application/vnd.github+json" };
 if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
 
 const found = new Map();
-for (let i = 0; i < packages.length; i += 50) {
-  const affects = packages.slice(i, i + 50).join(",");
-  const first = `https://api.github.com/advisories?${new URLSearchParams({ ecosystem: "npm", per_page: "100", affects })}`;
-  for (let url = first; url; ) {
-    const res = await fetch(url, { headers }).catch((e) => stop(e.message));
-    if (!res.ok) stop(`${res.status} from the advisory database`);
-    for (const a of await res.json()) found.set(a.ghsa_id, a);
-    url = /<([^>]+)>; rel="next"/.exec(res.headers.get("link") ?? "")?.[1];
+// Without a type the database leaves malware out.
+for (const type of ["reviewed", "malware"]) {
+  for (let i = 0; i < packages.length; i += 50) {
+    const query = new URLSearchParams({ ecosystem: "npm", type, per_page: "100", affects: packages.slice(i, i + 50).join(",") });
+    for (let url = `https://api.github.com/advisories?${query}`; url; ) {
+      const res = await fetch(url, { headers }).catch((e) => stop(e.message));
+      if (!res.ok) stop(`${res.status} from the advisory database`);
+      for (const a of await res.json()) {
+        if (!a.withdrawn_at) found.set(a.ghsa_id, type === "malware" ? { ...a, severity: "critical" } : a);
+      }
+      url = /<([^>]+)>; rel="next"/.exec(res.headers.get("link") ?? "")?.[1];
+    }
   }
 }
 
