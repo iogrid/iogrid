@@ -112,7 +112,7 @@ describe("addressIsProven", () => {
     expect(says({ email, email_verified: false })).toBe(no);
     expect(says({ email, email_verified: "true" })).toBe(no);
     expect(says({ email })).toBe(no);
-    for (const odd of [` ${email}`, `${email},b@example.org`, `"a"@example.org`, "a"]) {
+    for (const odd of [` ${email}`, `${email},b@example.org`, `"a"@example.org`, "a", "fran\u212a@example.org"]) {
       expect(says({ email: odd, email_verified: true })).toBe(no);
     }
     expect(says({ email_verified: true })).toBe(no);
@@ -198,6 +198,19 @@ describe("the log of NextAuth", () => {
       expect(line).not.toContain(secret);
     }
   });
+});
+
+it("says in the log which word the issuer sent the person back with, and nothing else of it", () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const answer = { providerId: "organization", state: "a state", error_description: "not for A Person" };
+  authConfig.logger.debug("OAuthCallbackError", { ...answer, error: "invalid_scope" });
+  authConfig.logger.debug("OAuthCallbackError", { ...answer, error: "A Person" });
+  authConfig.logger.debug("OAuthCallbackError", answer);
+  authConfig.logger.debug("authorization result", { ...answer, error: "a_token" });
+  authConfig.logger.debug("callback route error details");
+  const lines = log.mock.calls.flat();
+  log.mockRestore();
+  expect(lines).toEqual(["[auth][error] OAuthCallbackError: the issuer says invalid_scope"]);
 });
 
 describe("the organization's issuer", () => {

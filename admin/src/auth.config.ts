@@ -40,7 +40,7 @@ export const authConfig = {
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
       // Safe because `signIn` in `src/lib/auth.ts` only lets in an address that
-      // Google has verified.
+      // Google has verified and whose mailbox it runs.
       allowDangerousEmailAccountLinking: true,
     }),
   ],

@@ -260,12 +260,21 @@ async function main() {
     for (let i = 0; i < 20 && !s.out.slice(from).includes(why); i++) await sleep(100);
     check(`refused: ${what}`, !r.user && r.location === `${s.base}/account?error=Configuration` && s.out.slice(from).includes(why), `${r.location}; ${JSON.stringify(r.user)}; ${s.out.slice(from)}`);
   }
+  {
+    const from = s.out.length;
+    const change = (back) => back.replace(/code=[^&]*/, "error=invalid_scope&error_description=Not+for+A+Person");
+    const r = await signIn(s, person, { change });
+    for (let i = 0; i < 20 && !s.out.slice(from).includes("invalid_scope"); i++) await sleep(100);
+    const log = s.out.slice(from);
+    check("the issuer's own no is in the log, without its sentence", !r.user && log.includes("invalid_scope") && !log.includes("Not for"), `${r.location}; ${log}`);
+  }
   for (const [what, claims] of [
     ["an address that is not verified", { ...person, email_verified: false }],
     ["an address without a word about it", silent],
     ["an address with a word that is no yes", { ...person, email_verified: "false" }],
     ["a person without an address", nameless],
     ["an address with a space before it", { ...person, email: " person@example.org" }],
+    ["an address that is another one in small letters", { ...person, email: "person@example.or\u212a" }],
     ["two addresses in one", { ...person, email: "person@example.org,other@example.org" }],
   ]) {
     const r = await signIn(s, claims);

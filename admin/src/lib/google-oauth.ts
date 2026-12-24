@@ -41,10 +41,11 @@ interface SignIn {
 
 /**
  * Whether this is one address that means the same to everybody who reads it:
- * without white space, control characters, quotes or a second part.
+ * without white space, control characters, quotes or a second part. Nor the
+ * Kelvin sign: its small letter is a k, so it would become somebody else's.
  */
 export function isPlainAddress(address: string): boolean {
-  return /^[^\s\p{C}@"(),:;<>[\]\\]+@[^\s\p{C}@"(),:;<>[\]\\]+$/u.test(address);
+  return /^[^\s\p{C}\u212a@"(),:;<>[\]\\]+@[^\s\p{C}\u212a@"(),:;<>[\]\\]+$/u.test(address);
 }
 
 /**

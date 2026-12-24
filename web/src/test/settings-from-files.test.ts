@@ -268,6 +268,8 @@ describe("the app", () => {
     "src/db/tls.ts",
     "src/instrumentation.ts",
     "src/lib/api.ts",
+    "src/lib/auth-logger.ts",
+    "src/lib/find-by-address.ts",
     "src/lib/google-oauth.ts",
     "src/lib/mail-server.ts",
     "src/lib/organization.ts",

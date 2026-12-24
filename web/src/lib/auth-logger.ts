@@ -22,6 +22,17 @@ export const authLogger = {
       codes.filter((c) => typeof c === "string" && /^\w{1,50}$/.test(c)).join(" "),
     );
   },
+  /**
+   * The only place where NextAuth says with which word the issuer has sent a
+   * person back, for example invalid_scope: its error does not carry it. What
+   * else comes here, tokens among it, is not printed.
+   */
+  debug(what: string, details?: unknown) {
+    const word = (details as { error?: unknown } | undefined)?.error;
+    if (what === "OAuthCallbackError" && typeof word === "string" && /^\w{1,50}$/.test(word)) {
+      console.error(`[auth][error] ${what}: the issuer says ${word}`);
+    }
+  },
 };
 
 /** NextAuth keeps the error of somebody else in `cause.err`. */

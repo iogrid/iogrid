@@ -8,6 +8,7 @@ import { GET as abuseQueue } from "@/app/api/v1/admin/abuse-queue/route";
 import { POST as listProviders } from "@/app/api/v1/providers/list/route";
 import { authConfig } from "@/auth.config";
 import { isAdminEmail } from "@/lib/admin-emails";
+import { maySignIn } from "@/lib/admin-sign-in";
 import { auth } from "@/lib/auth";
 import { authLogger } from "@/lib/auth-logger";
 
@@ -59,6 +60,28 @@ describe("the address that the list is asked about", () => {
     const now = await authConfig.callbacks.jwt({ token, user, account, profile } as never);
     expect(now).toMatchObject({ uid: "1", email: want, name });
     expect(await authConfig.callbacks.jwt({ token: now } as never)).toEqual(now);
+  });
+});
+
+describe("a sign-in with Google", () => {
+  const says = (profile: object, provider = "google") =>
+    maySignIn({ account: { provider }, profile: { email_verified: true, ...profile } });
+
+  it("counts for a mailbox that Google runs", () => {
+    expect(says({ email: "First@Gmail.com" })).toBe(true);
+    expect(says({ email: "first@example.org", hd: "example.org" })).toBe(true);
+    expect(says({ email: "first@gmail.com", email_verified: false })).toBe(false);
+  });
+
+  it("does not count for another one, which may have a new owner", () => {
+    expect(says({ email: "first@example.org" })).toBe(false);
+    expect(says({ email: "first@notgmail.com" })).toBe(false);
+    expect(says({})).toBe(false);
+  });
+
+  it("is a rule for Google alone", () => {
+    expect(says({ email: "first@example.org" }, "organization")).toBe(true);
+    expect(maySignIn({ account: { provider: "nodemailer" } })).toBe(true);
   });
 });
 

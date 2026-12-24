@@ -5,8 +5,8 @@ import Nodemailer from "next-auth/providers/nodemailer";
 import { authConfig } from "@/auth.config";
 import { db } from "@/db/client";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
+import { maySignIn } from "@/lib/admin-sign-in";
 import { findByAddress } from "@/lib/find-by-address";
-import { addressIsProven } from "@/lib/google-oauth";
 import { mailServer } from "@/lib/mail-server";
 import { organizationProviders } from "@/lib/organization";
 
@@ -42,6 +42,6 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   callbacks: {
     ...authConfig.callbacks,
     // The list of administrators is a list of addresses.
-    signIn: addressIsProven,
+    signIn: maySignIn,
   },
 });
