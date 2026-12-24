@@ -141,10 +141,10 @@ func TestTokenOfASignIn(t *testing.T) {
 	}
 	signed := tokens[2][:strings.LastIndexByte(tokens[2], '.')]
 	forged := signed + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(foreign, []byte(signed)))
-	if got := bff.call(t, "GET", "/api/v1/customer/billing", "Authorization", "Bearer "+forged, ""); got != 401 {
+	if got := bff.call(t, "GET", "/api/v1/me", "Authorization", "Bearer "+forged, ""); got != 401 {
 		t.Errorf("a token signed with a foreign key gets %d", got)
 	}
-	if got := bff.call(t, "GET", "/api/v1/customer/billing", "Authorization", "Bearer "+tokens[2], ""); got != 200 {
+	if got := bff.call(t, "GET", "/api/v1/me", "Authorization", "Bearer "+tokens[2], ""); got != 200 {
 		t.Errorf("the token with its own signature gets %d", got)
 	}
 	bff.stop(t)
