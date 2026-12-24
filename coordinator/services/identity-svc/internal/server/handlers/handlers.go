@@ -17,6 +17,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // authedUserID extracts the bearer-token user from the request context.
@@ -265,7 +266,7 @@ func (a *API) requestMagicLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		return
 	}
-	resp, err := a.Auth.RequestMagicLink(r.Context(), req.Email, req.ReturnTo, sourceIP(r), store.IntentSignIn)
+	resp, err := a.Auth.RequestMagicLink(r.Context(), req.Email, req.ReturnTo, server.ClientIP(r.Header, r.RemoteAddr), store.IntentSignIn)
 	if err != nil {
 		if strings.Contains(err.Error(), "too many") {
 			writeError(w, http.StatusTooManyRequests, "rate_limited", err.Error())
@@ -405,7 +406,7 @@ func (a *API) requestStepUp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	if err := a.Auth.RequestStepUp(r.Context(), userID, sourceIP(r)); err != nil {
+	if err := a.Auth.RequestStepUp(r.Context(), userID, server.ClientIP(r.Header, r.RemoteAddr)); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
@@ -789,16 +790,4 @@ func (a *API) unbindWallet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-// --- helpers -----------------------------------------------------------
-
-// sourceIP returns the best-effort source IP for rate-limit keying.
-// Prefers X-Real-IP (set by the shared middleware.RealIP wrapper) and
-// falls back to RemoteAddr.
-func sourceIP(r *http.Request) string {
-	if v := r.Header.Get("X-Real-IP"); v != "" {
-		return v
-	}
-	return strings.SplitN(r.RemoteAddr, ":", 2)[0]
 }

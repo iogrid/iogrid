@@ -122,7 +122,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version-file: installer/auto-update/server/go.mod
           cache-dependency-path: installer/auto-update/server/go.sum
       - name: go vet
         run: go vet ./...

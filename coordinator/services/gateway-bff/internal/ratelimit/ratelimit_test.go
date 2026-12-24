@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -131,5 +132,28 @@ func TestMiddleware_AnonByIP(t *testing.T) {
 	handler.ServeHTTP(w2, r2)
 	if w2.Code != http.StatusTooManyRequests {
 		t.Fatalf("second anon should be 429, got %d", w2.Code)
+	}
+}
+
+func TestMiddleware_InventedAddressesAreOneClient(t *testing.T) {
+	anon := New(1, 3, time.Minute)
+	now := time.Unix(0, 0)
+	anon.now = func() time.Time { return now }
+	handler := Middleware(New(1, 1, time.Minute), anon)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	passed := 0
+	for i := range 10 {
+		invented := fmt.Sprintf("198.51.100.%d", i)
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("X-Real-IP", invented)
+		r.Header.Set("X-Forwarded-For", invented+", 203.0.113.7")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code == http.StatusOK {
+			passed++
+		}
+	}
+	if passed != 3 || anon.Size() != 1 {
+		t.Fatalf("%d of 10 requests passed a limit of 3, %d clients counted", passed, anon.Size())
 	}
 }

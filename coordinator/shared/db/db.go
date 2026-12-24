@@ -150,7 +150,7 @@ func MigrateUp(ctx context.Context, databaseURL, migrationsDir string) error {
 	if err != nil {
 		return err
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	if err := goose.SetDialect("postgres"); err != nil {
 		return fmt.Errorf("goose dialect: %w", err)
@@ -184,7 +184,7 @@ func MigrateUpFS(ctx context.Context, databaseURL string, fsys fs.FS, dir string
 	if err != nil {
 		return err
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	goose.SetBaseFS(fsys)
 	defer goose.SetBaseFS(nil)

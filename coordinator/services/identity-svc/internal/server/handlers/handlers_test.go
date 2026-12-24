@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -226,5 +228,38 @@ func TestPreferredLandingRoleAllowlist(t *testing.T) {
 		if _, present := validPreferredLandingRoles[bad]; present {
 			t.Fatalf("expected %q to NOT be a valid preferred-landing-role", bad)
 		}
+	}
+}
+
+// ipLimiter refuses every address and keeps the keys it was asked for.
+type ipLimiter struct{ keys map[string]int }
+
+func (l *ipLimiter) Allow(_ context.Context, key string, _ int, _ time.Duration) (bool, time.Duration, error) {
+	if !strings.HasPrefix(key, "ml:ip:") {
+		return true, 0, nil
+	}
+	l.keys[key]++
+	return false, time.Hour, nil
+}
+
+func TestRequestMagicLink_InventedAddressesAreOneClient(t *testing.T) {
+	l := &ipLimiter{keys: map[string]int{}}
+	r := chi.NewRouter()
+	New(&auth.Service{Limiter: l}, nil, nil).Mount(r)
+
+	for i := range 10 {
+		invented := fmt.Sprintf("198.51.100.%d", i)
+		req := httptest.NewRequest(http.MethodPost, "/v1/auth/magic-link/request",
+			strings.NewReader(fmt.Sprintf(`{"email":"user%d@example.com"}`, i)))
+		req.Header.Set("X-Real-IP", invented)
+		req.Header.Set("X-Forwarded-For", invented+", 203.0.113.7")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusTooManyRequests {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+	}
+	if len(l.keys) != 1 || l.keys["ml:ip:203.0.113.7"] != 10 {
+		t.Fatalf("clients counted: %v, want 203.0.113.7 ten times", l.keys)
 	}
 }
