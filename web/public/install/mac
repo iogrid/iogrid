@@ -140,6 +140,7 @@ look_around() {
         SERVICE_USER=_iogrid
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/iogrid}/iogridd
         LOG=/Library/Logs/iogrid/iogridd.log
+        COPIES=/private/var/root
     fi
     NEW=$PROGRAM.new
     OLD=$PROGRAM.old
@@ -366,33 +367,37 @@ check_machine() {
     if [ "$VPN" = 1 ] && [ "$WANT_VPN" = 1 ]; then find_network; fi
 }
 
-# macOS: $READER becomes who reads the identity that moves. In a folder of a person that is
-# the person: a program of theirs may have put a link there, and root would follow it. Where
-# only root can put something, root reads.
+# macOS: $READER becomes who reads the identity that moves, and removes the old one. In a
+# folder of a person that is the person: a program of theirs may have put a link there, and
+# root would follow it. Where only root can put something, it is root.
 find_reader() {
     READER=as_root
     find_foreign "$ADOPT"
     [ -n "$foreign" ] || return 0
     READER=as_person
     theirs=
-    as_person test -x "$ADOPT" || theirs=" '$ADOPT'"
+    { as_person test -x "$ADOPT" && as_person test -w "$ADOPT"; } || theirs=" '$ADOPT'"
     for file in $ALL_FILES; do
         see as_root -e "$ADOPT/$file" || continue
         as_person test -r "$ADOPT/$file" || theirs="$theirs '$ADOPT/$file'"
     done
-    [ -z "$theirs" ] || die 1 "The identity of this machine is in $ADOPT, and $PERSON cannot read all of it. Nothing was changed. Files there belong to root when the program was once started with sudo. Look at them: sudo ls -ld$theirs
-If they are iogridd's, give them to $PERSON, then run this again: sudo chown -h $PERSON$theirs"
+    [ -z "$theirs" ] || die 1 "The identity of this machine is in $ADOPT, and $PERSON cannot read and delete all of it. Nothing was changed. Files there belong to root when the program was once started with sudo. Look at them: sudo ls -ld$theirs
+If each line begins with d, or with -rw and then a 1, give them to $PERSON, then run this again: sudo chown -h $PERSON$theirs
+Anything else does not belong there: move it away, and do not give it to anybody."
 }
 
 # find_foreign <folder>: $foreign becomes the folder that others than root can change, this
-# one or the next one above it. Nothing: there is none.
+# one or the next one above it, by its name or where a link leads. Nothing: there is none.
 find_foreign() {
-    foreign=$1
-    while [ "$foreign" != / ]; do
-        # shellcheck disable=SC2016 # expanded by the shell that answers
-        ask as_root 'stat -f "%u %Lp" "$1"' "$foreign"
-        if [ "${said% *}" != 0 ] || [ $((0${said#* } & 022)) != 0 ]; then return 0; fi
-        foreign=$(dirname "$foreign")
+    # shellcheck disable=SC2016 # expanded by the shell that answers
+    ask as_root 'cd "$1" 2>/dev/null && pwd -P' "$1"
+    for foreign in "$1" "${said:-/}"; do
+        while [ "$foreign" != / ]; do
+            # shellcheck disable=SC2016 # expanded by the shell that answers
+            ask as_root 'stat -f "%u %Lp" "$1"' "$foreign"
+            if [ "${said% *}" != 0 ] || [ $((0${said#* } & 022)) != 0 ]; then return 0; fi
+            foreign=$(dirname "$foreign")
+        done
     done
     foreign=
 }
@@ -980,7 +985,8 @@ fetch() {
 # The files that pairing and the options change, and on a Mac all that an identity
 # brings with it. The key comes last: where it is, everything is, also when the Mac lost its
 # power in the middle of a move. SAVED=0: nothing was changed. No $WORK/saved: there was
-# nothing in the state folder.
+# nothing in the state folder. $COPY is where the saved ones lie: on a Mac in a folder of
+# root. In $WORK a program of the person could put a link, and root would follow it.
 STATE_FILES="config.toml cert.pem key.pem"
 ALL_FILES="config.toml cert.pem bearer.txt wg.key provider_id paused key.pem"
 
@@ -991,15 +997,21 @@ owner_of() {
 save_state() {
     [ "$OS" = linux ] || STATE_FILES=$ALL_FILES
     if ! is_empty "$STATE"; then
-        at_state mkdir -m 700 "$WORK/state"
+        if [ "$OS" = darwin ]; then
+            COPY=$(as_root mktemp -d "$COPIES/iogrid.XXXXXX") \
+                || die 1 "Root cannot write in $COPIES. Nothing was changed. Is the disk full?"
+        else
+            COPY=$WORK/state
+            at_state mkdir -m 700 "$COPY"
+        fi
         [ "$SYSTEM" = 0 ] || owner_of "$STATE" >"$WORK/owner"
         : >"$WORK/names"
         for file in $STATE_FILES; do
             see at_state -e "$STATE/$file" || continue
             if [ "$OS" = darwin ]; then
-                hand_over as_service "$STATE/$file" as_root "$WORK/state/$file" || cannot_save "$STATE/$file"
+                hand_over as_service "$STATE/$file" as_root "$COPY/$file" || cannot_save "$STATE/$file"
             else
-                at_state cp -RPp "$STATE/$file" "$WORK/state/" \
+                at_state cp -RPp "$STATE/$file" "$COPY/" \
                     || die 1 "$STATE/$file cannot be read. It must belong to $OWNER. Nothing was changed."
             fi
             echo "$file" >>"$WORK/names"
@@ -1015,11 +1027,11 @@ save_state() {
 # file without a second name: that could be a file of the system.
 cannot_save() {
     if sum_for as_service "$1" >/dev/null; then
-        die 1 "$1 could not be saved. Nothing was changed. Root cannot write the copy in $WORK. Is the disk full?"
+        die 1 "$1 could not be saved. Nothing was changed. Root cannot write the copy in $COPY. Is the disk full?"
     fi
     die 1 "$1 could not be saved. Nothing was changed. The account $SERVICE_USER cannot read it, or sudo was refused. Look what it is: sudo ls -l '$1'
 If the line begins with -rw and then a 1, give the file to the service and run this again: sudo chown -h $SERVICE_USER '$1'
-Anything else does not belong there. Move it away: sudo mv '$1' /var/root/"
+Anything else does not belong there. Move it away: sudo mv -n '$1' /var/root/"
 }
 
 # sh -c "$RESTORE" - <saved file> <file>: a new file beside it and a rename, so that
@@ -1043,9 +1055,9 @@ state_back() {
         if ! grep -qx "$file" "$WORK/saved"; then
             at_state rm -f "$STATE/$file"
         elif [ "$OS" = darwin ]; then
-            give_back "$WORK/state/$file" "$STATE/$file" || LOST=1
+            give_back "$COPY/$file" "$STATE/$file" || LOST=1
         else
-            at_state sh -c "$RESTORE" - "$WORK/state/$file" "$STATE/$file" || LOST=1
+            at_state sh -c "$RESTORE" - "$COPY/$file" "$STATE/$file" || LOST=1
         fi
     done
     # On a Mac the account of the service has written them itself.
@@ -1119,21 +1131,33 @@ take_files() {
     for file in $ALL_FILES; do
         see as_root -e "$ADOPT/$file" || continue
         hand_over "$READER" "$ADOPT/$file" as_service "$STATE/$file" \
-            || die 1 "$ADOPT/$file could not be copied. Nothing was changed. It must be a plain file. Look what it is: sudo ls -l '$ADOPT/$file'"
+            || die 1 "$ADOPT/$file could not be copied. Nothing was changed. It must be a plain file, and the disk must have room. Look what it is: sudo ls -l '$ADOPT/$file'"
     done
+}
+
+# Is that the state folder, by whatever name? It may be a link to it.
+is_state() {
+    # shellcheck disable=SC2016 # expanded by the shell that answers
+    ask as_root 'test "$1" -ef "$2" && echo yes' "$1" "$STATE"
+    [ "$said" = yes ]
 }
 
 # macOS, when the new service runs: what it has taken over goes from the folder of the
 # person, and nothing else. The machine is not in two places then.
 clear_old() {
+    left=0
     for folder in "$ADOPT" "$PERSON_HOME/.iogrid"; do
-        if [ -z "$folder" ] || [ "$folder" = "$STATE" ] || ! see as_root -s "$folder/key.pem" \
+        if [ -z "$folder" ] || ! see as_root -s "$folder/key.pem" || is_state "$folder" \
             || ! same_file "$folder/key.pem" "$STATE/key.pem"; then
             continue
         fi
-        as_root rm -rf "$folder/ios-builds"
-        for file in adopted-from run/iogridd.sock $ALL_FILES; do as_root rm -f "$folder/$file"; done
-        as_root rmdir "$folder/run" "$folder" 2>/dev/null || true
+        # Whoever has read there removes there, for the same reason.
+        find_foreign "$folder"
+        remover=as_root
+        [ -z "$foreign" ] || remover=as_person
+        "$remover" rm -rf "$folder/ios-builds" || left=1
+        for file in adopted-from run/iogridd.sock $ALL_FILES; do "$remover" rm -f "$folder/$file" || left=1; done
+        "$remover" rmdir "$folder/run" "$folder" 2>/dev/null || true
     done
     # The virtual machines of builds in which an older version was killed.
     for vm in "$PERSON_HOME"/.tart/vms/iogridd-ios-*-*-*-*-*; do
@@ -1142,6 +1166,7 @@ clear_old() {
     if ls -d "$PERSON_HOME"/.tart/cache/OCIs/ghcr.io/cirruslabs/macos-*-xcode >/dev/null 2>&1; then
         say "An older version may have fetched the large images in $PERSON_HOME/.tart/cache. It needs them no more: if you do not use Tart yourself, delete that folder."
     fi
+    return "$left"
 }
 
 # use_code <program file> <options>: "iogridd pair" with the code on its standard
@@ -1839,16 +1864,18 @@ finish() {
     [ "$DONE" = 1 ] || unmake_account
     [ "$FETCHED" = 0 ] || [ ! -f "$NEW" ] || as_root rm -f "$NEW"
     if [ "$LOST" = 1 ]; then
-        copy="sudo sh -c \"cp -p '$WORK/state/'* '$STATE/'\""
+        copy="sudo sh -c \"cp -p '$COPY/'* '$STATE/'\""
         # Root writes nothing into the folder of the service, also not by hand. Not with
         # tar: the one of macOS can add files of its own.
-        [ "$OS" = linux ] || copy="for f in $(tr '\n' ' ' <"$WORK/saved"); do sudo cat '$WORK/state/'\$f | sudo -u $SERVICE_USER tee '$STATE/'\$f >/dev/null; done"
-        warn "Identity and settings could not be put back. They are in $WORK/state. Copy them: $copy"
+        [ "$OS" = linux ] || copy="for f in $(tr '\n' ' ' <"$WORK/saved"); do sudo cat '$COPY/'\$f | sudo -u $SERVICE_USER tee '$STATE/'\$f >/dev/null; done"
+        warn "Identity and settings could not be put back. They are in $COPY. Copy them: $copy"
+        [ "$OS" = linux ] || rm -rf "$WORK"
         exit "$code"
     fi
     # For a system service this is root's.
-    [ ! -d "$WORK/state" ] || at_state rm -rf "$WORK/state"
-    rm -rf "$WORK" || warn "Please delete $WORK, it holds a copy of the identity: sudo rm -r '$WORK'"
+    [ -z "$COPY" ] || at_state rm -rf "$COPY" \
+        || warn "Please delete $COPY, it holds a copy of the identity: sudo rm -r '$COPY'"
+    rm -rf "$WORK"
     exit "$code"
 }
 
@@ -1898,6 +1925,7 @@ main() {
     DONE=0
     RAN=0        # a program ran before
     MADE_PUBLIC=0 # the folder for everybody is new
+    COPY=         # what was saved of the state folder
     WORK=$(mktemp -d)
     trap 'finish $?' EXIT
     on_signals
@@ -1925,7 +1953,7 @@ main() {
     DONE=1
     CHANGED=0
     if [ "$OS" = darwin ]; then
-        (clear_old) || warn "What the older version left in $PERSON_HOME/.iogrid could not be deleted."
+        (clear_old) || warn "Not all that the older version left in ${ADOPT:-$PERSON_HOME/.iogrid} could be deleted. The new one does not use it."
         [ -n "${IOGRID_BIN_DIR:-}" ] || link_program
         look_at_homes
     fi

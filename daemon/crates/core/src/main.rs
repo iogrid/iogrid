@@ -194,6 +194,11 @@ enum Cmd {
     /// Remove the service, the identity and the settings. The state folder is
     /// the one that the service was installed with.
     Uninstall,
+    /// What `uninstall` starts in the account of a person, because root does not remove
+    /// anything there.
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    CleanUp,
     /// Print version + target.
     Version,
     /// Auto-update subcommands.
@@ -290,6 +295,13 @@ async fn dispatch(cli: Cli) -> Result<()> {
         #[cfg(unix)]
         Some(Cmd::VmHost) => unreachable!("main does it"),
         Some(Cmd::Uninstall) => run_uninstall(cli.state_dir).await,
+        #[cfg(target_os = "macos")]
+        Some(Cmd::CleanUp) => {
+            if !clean_up(cli.state_dir)? {
+                std::process::exit(iogrid_platform_mac::service::NOTHING);
+            }
+            Ok(())
+        }
         Some(Cmd::Version) => {
             println!(
                 "iogridd {} ({} on {})",
@@ -1177,7 +1189,7 @@ fn say_what_stays() {
 /// the account of the person. In a folder of his only the files of iogridd go.
 #[cfg(target_os = "macos")]
 async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
-    use iogrid_platform_mac::service::{remove_files, Mac, SERVICE_FILE, STATE_DIR};
+    use iogrid_platform_mac::service::{Mac, SERVICE_FILE, STATE_DIR};
     let mac = Mac::default();
     let tools = Path::new(iogrid_workload_ios::TOOLS);
     let me = my_uid()?;
@@ -1205,15 +1217,30 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
                 .into(),
         );
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        found |= mac.remove_agent(Path::new(&home), &me.to_string(), &mut say);
-    }
-    if let Some(folder) = state_dir {
-        found |= remove_files(&folder, &mut say);
-    }
+    found |= clean_up(state_dir)?;
     anyhow::ensure!(found, "nothing of iogridd is installed here");
     say_what_stays();
     Ok(())
+}
+
+/// Take away what an older version left in the home folder, and in the state folder that
+/// somebody names. sudo keeps `HOME` on a Mac, so for root that is the folder of a person.
+/// Returns whether there was anything.
+#[cfg(target_os = "macos")]
+fn clean_up(state_dir: Option<PathBuf>) -> Result<bool> {
+    let mac = iogrid_platform_mac::service::Mac::default();
+    let me = my_uid()?;
+    let program = std::env::current_exe()?;
+    let mut say = |line: String| println!("{line}");
+    let mut found = false;
+    if let Some(home) = std::env::var_os("HOME") {
+        found |= mac.clean_up(Path::new(&home), true, me, &program, &mut say)?;
+    }
+    if let Some(folder) = state_dir {
+        let folder = std::path::absolute(folder)?;
+        found |= mac.clean_up(&folder, false, me, &program, &mut say)?;
+    }
+    Ok(found)
 }
 
 /// The state folders that hold the identity of this machine: the one that was

@@ -75,6 +75,7 @@ nothing_installed() {
     for name in "$label" org.iogrid.vm-host; do
         if launchctl print "system/$name" >/dev/null 2>&1; then fail "$1: $name is loaded"; fi
     done
+    if sudo ls /private/var/root | grep '^iogrid\.'; then fail "$1: a copy of an identity is there"; fi
 }
 
 if [ -e "$HOME/.iogrid" ] || [ -e "$state" ] || [ -e "$program" ]; then
@@ -257,7 +258,7 @@ if "$program" uninstall >"$work/out" 2>&1; then fail "it says that it removed so
 sudo rm "$program"
 nothing_installed "after uninstall"
 
-step "A machine with 0.1.3, the same command with IOGRID_IOS_RUNNER=tart: it stays the machine that it was, and a Mac builds"
+step "A machine with 0.1.3, the same command with IOGRID_IOS_RUNNER=tart: it stays the machine that it was, and a Mac gets the tools for builds"
 offer "$older"
 if [ "$os" = darwin ]; then
     # That release was an agent in the account of the person.
@@ -336,8 +337,19 @@ if [ "$os" = darwin ]; then
     done
     grep -q '^iOS builds: .*\(GB of memory\|processors\|too little space\)' "$work/status" \
         || fail "iOS builds: $(cat "$work/status")"
+    # Whoever else than root can change these, can lead root somewhere else in them.
+    ls -ld /Library/Logs "/Library/Application Support" /Library/LaunchDaemons /usr/local /usr/local/libexec
+    # A link of the person to files of root. The uninstall runs as root and does not follow it.
+    sudo mkdir /private/var/not-of-iogrid
+    sudo touch /private/var/not-of-iogrid/key.pem
+    ln -s /private/var/not-of-iogrid "$HOME/.iogrid"
 fi
 "$program" uninstall
+if [ "$os" = darwin ]; then
+    [ -e /private/var/not-of-iogrid/key.pem ] || fail "the uninstall follows a link of the person"
+    rm "$HOME/.iogrid"
+    sudo rm -r /private/var/not-of-iogrid
+fi
 nothing_runs
 sudo rm "$program"
 nothing_installed "after uninstall"
@@ -368,7 +380,10 @@ step "Update without a code: new program, same identity and settings"
 cp "$iogridd" "$work/second"
 if [ "$os" = darwin ]; then codesign --force --sign - --identifier second "$work/second"; else printf 'x' >>"$work/second"; fi
 offer "$work/second"
+# Where older versions had it, there may be a link to the new folder. Nothing goes from there.
+if [ "$os" = darwin ]; then ln -s "$state" "$HOME/.iogrid"; fi
 install_with
+if [ "$os" = darwin ]; then rm "$HOME/.iogrid"; fi
 same "$rc" 0 "exit code"
 is_up || fail "status: $(cat "$work/status")"
 only_the_service "after the update"
@@ -475,7 +490,11 @@ as_state grep -q '^region = "elsewhere"' "$state/config.toml" || fail "config.to
 # As the person does it.
 sh -c "$(sed -n 's/.*They are in .* Copy them: //p' "$work/out")"
 same "$(files)" "$before" "identity and settings from the copy"
-as_state rm -r "$(dirname "$copy")"
+case "$copy" in
+    /private/var/root/iogrid.*) sudo rm -r "$copy" ;;
+    */state) rm -r "$(dirname "$copy")" ;;
+    *) fail "the copy is in '$copy'" ;;
+esac
 wait_up "after going back"
 
 step "sudo refuses once, at each question about the state folder: nothing is changed"

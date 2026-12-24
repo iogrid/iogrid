@@ -52,6 +52,12 @@ const OF_THE_SERVICE: [&str; 7] = [
     ".CFUserTextEncoding",
 ];
 
+/// The command of iogridd that takes away what an older version left in the account that it
+/// runs in.
+pub const CLEAN_UP: &str = "clean-up";
+/// Its exit code when there was nothing.
+pub const NOTHING: i32 = 3;
+
 /// Where the person's `iogridd` and the menu bar app reach the service.
 pub fn socket() -> PathBuf {
     Path::new(PUBLIC).join("run/iogridd.sock")
@@ -228,6 +234,47 @@ impl Mac {
         !there(&user, "UniqueID") && !there(&group, "PrimaryGroupID")
     }
 
+    /// Take away what older versions left: with `is_home` in the account whose home folder
+    /// that is, otherwise in this state folder. Returns whether there was anything.
+    ///
+    /// Root does not do it itself where a person can put a link, because it would follow
+    /// that. It starts `program`, which is iogridd, in the account of that person. `me` is
+    /// the number of the account that this runs in.
+    #[cfg(unix)]
+    pub fn clean_up(
+        &self,
+        folder: &Path,
+        is_home: bool,
+        me: u32,
+        program: &Path,
+        say: &mut dyn FnMut(String),
+    ) -> std::io::Result<bool> {
+        use std::os::unix::process::CommandExt;
+        let Some((uid, gid)) = who_can_change(folder).filter(|_| me == 0) else {
+            return Ok(if is_home {
+                self.remove_agent(folder, &me.to_string(), say)
+            } else {
+                remove_files(folder, say)
+            });
+        };
+        let mut again = Command::new(program);
+        again.current_dir("/").env_remove("IOGRID_STATE_DIR");
+        if is_home {
+            again.env("HOME", folder);
+        } else {
+            again.arg("--state-dir").arg(folder);
+        }
+        let done = again.arg(CLEAN_UP).uid(uid).gid(gid).status()?;
+        match done.code() {
+            Some(0) => Ok(true),
+            Some(NOTHING) => Ok(false),
+            _ => Err(std::io::Error::other(format!(
+                "cleaning up in {} ended with {done}",
+                folder.display()
+            ))),
+        }
+    }
+
     /// Take away what older versions left in the account of a person, but nothing that is
     /// not iogridd's.
     /// Returns whether there was anything.
@@ -255,6 +302,24 @@ impl Mac {
         }
         remove_files(&home.join(".iogrid"), say) || found
     }
+}
+
+/// The first account, from the top, that is not root and can put something else in the
+/// place of this folder or of one above it: by its name, and where that leads.
+#[cfg(unix)]
+fn who_can_change(folder: &Path) -> Option<(u32, u32)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut path: Vec<PathBuf> = Vec::new();
+    for folder in [Some(folder.to_owned()), folder.canonicalize().ok()] {
+        let above = path.len();
+        path.extend(folder.iter().flat_map(|it| it.ancestors()).map(Path::to_owned));
+        path[above..].reverse();
+    }
+    path.into_iter().find_map(|folder| {
+        // A link counts itself, not where it leads: its owner can change it.
+        let it = std::fs::symlink_metadata(folder).ok()?;
+        (it.uid() != 0).then(|| (it.uid(), it.gid()))
+    })
 }
 
 /// Take iogridd's own files out of a folder where others may lie too. Returns whether
@@ -537,6 +602,55 @@ esac
         test.put("home/.iogrid/key.pem", "");
         assert!(remove_files(&test.path("home/.iogrid"), &mut |_| {}));
         assert!(!remove_files(&test.path("home/.iogrid"), &mut |_| {}));
+        assert!(!test.path("home/.iogrid").exists());
+    }
+
+    #[test]
+    fn root_takes_nothing_out_of_a_folder_of_a_person_itself() {
+        let test = Test::new("");
+        let program = test.path("iogridd");
+        test.put(
+            "iogridd",
+            "#!/bin/sh\ncd \"$(dirname \"$0\")\"\necho \"$HOME: $*\" >>calls\nexit \"$(cat code)\"\n",
+        );
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(&program, mode).unwrap();
+        test.put("home/.iogrid/key.pem", "");
+        let (home, state) = (test.path("home"), test.path("home/.iogrid"));
+        let clean_up = |folder: &Path, is_home, me| {
+            test.mac()
+                .clean_up(folder, is_home, me, &program, &mut |_| {})
+                .ok()
+        };
+        // The owner of these folders stands for the person.
+        for (code, found) in [("0", Some(true)), ("3", Some(false)), ("1", None)] {
+            test.put("code", code);
+            test.put("calls", "");
+            assert_eq!(clean_up(&home, true, 0), found);
+            let called = format!("{}: clean-up\n", home.display());
+            assert_eq!(test.read("calls"), called);
+            assert_eq!(clean_up(&state, false, 0), found);
+            let named = format!(": --state-dir {} clean-up\n", state.display());
+            assert!(test.read("calls").ends_with(&named));
+        }
+        assert!(test.path("home/.iogrid/key.pem").exists());
+
+        // A link of a person is a place of the person, wherever it leads. A link of root is
+        // one when it leads to a person. This needs a folder of root where all may write.
+        assert_eq!(who_can_change(Path::new("/etc/passwd")), None);
+        #[cfg(target_os = "linux")]
+        {
+            let link = PathBuf::from(format!("/dev/shm/iogrid-link-{}", std::process::id()));
+            std::os::unix::fs::symlink("/etc", &link).unwrap();
+            let who = who_can_change(&link);
+            std::fs::remove_file(&link).unwrap();
+            assert!(who.is_some());
+            assert!(who_can_change(Path::new("/proc/self")).is_some());
+        }
+
+        // In the account of the person it does it itself.
+        assert_eq!(clean_up(&home, true, 501), Some(true));
+        assert_eq!(clean_up(&home, true, 501), Some(false));
         assert!(!test.path("home/.iogrid").exists());
     }
 

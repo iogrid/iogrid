@@ -114,7 +114,9 @@ Good to know:
 - **`iogridd uninstall`** on a Mac asks for the password and removes both services, the build
   VMs and the images and all else that iogridd has in its state folder, the two tools, the
   log, the account and its group. If something that is not iogridd's lies in the state
-  folder, that and the folder stay. It says what stays.
+  folder, that and the folder stay. It says what stays. In a folder of a person the
+  installer and the uninstall read and remove with the rights of that person, never as root:
+  a program there could put a link in the way.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Docker** is not installed: container work is switched off in the program.
