@@ -99,9 +99,10 @@ func compressed(h http.Header) bool {
 }
 
 // refuse answers in a form that every caller of ours reads: some look for the code in
-// "code", some in "error".
+// "code", some in "error". No cache keeps it, because for some routes none may keep anything.
 func refuse(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "error": code, "message": message})
 }

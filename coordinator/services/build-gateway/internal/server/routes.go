@@ -14,9 +14,17 @@
 //	DELETE /v1/builds/{id}                   cancel a build
 //	DELETE /v1/builds/{id}/lease             the build goes on without its customer
 //	GET    /v1/builds/{id}/artifacts/{name}  download a result
+//	POST   /v1/builds/{id}/install-links     make a link that installs the app on an iPhone
+//	GET    /v1/builds/{id}/install-links     what became of the links
+//	DELETE /v1/builds/{id}/install-links[/{link}]  take all of them back, or one
 //	GET    /v1/xcode-versions                discovery — approved Xcode toolchains
 //
-// All but the last require a customer API key. The routes under /internal/v1 take
+//	POST   /v1/install-links/lookup          what such a link is for
+//	POST   /v1/installs                      use it up, for the key of an installation
+//	GET    /v1/installs/current/app          the file, for that key (installs.go, ADR 0005)
+//	GET    /v1/installs/current/rights       what the app was built for, for that key
+//
+// All of the first group but the last require a customer API key. The routes under /internal/v1 take
 // the dispatch token (dispatchTokenMiddleware); workloads-svc calls them, also on
 // behalf of the Macs. docs/adr/0003-ios-build-delivery.md is the contract.
 package server
@@ -37,6 +45,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
@@ -53,6 +62,13 @@ type Deps struct {
 	Validator     auth.Validator
 	DispatchToken string // shared-secret guarding internal/artifacts
 	Logger        *slog.Logger
+
+	// Installs brings apps to iPhones. Without it those routes answer 503.
+	Installs *install.Service
+	// InstallBase is https://<host> of the page behind a link.
+	InstallBase string
+	// ServiceToken is what other services of ours send (svcauth).
+	ServiceToken string
 }
 
 // New builds a Mount function bound to deps. The returned function is what
@@ -85,7 +101,8 @@ func indexHandler(w http.ResponseWriter, _ *http.Request) {
 // --- handler struct ---------------------------------------------------------
 
 type handlers struct {
-	deps Deps
+	deps  Deps
+	often *secretLimit
 }
 
 // LargerBodies are the routes that take more than the usual size of a body.
@@ -106,7 +123,7 @@ func (h *handlers) mount(r chi.Router) {
 
 	// Customer-facing subtree under /v1/builds — wraps the auth middleware.
 	r.Route("/v1/builds", func(r chi.Router) {
-		r.Use(auth.Middleware(h.deps.Validator, writeError))
+		r.Use(noStoreForLinks, auth.Middleware(h.deps.Validator, writeError))
 		r.With(limit).Post("/", h.submitBuild)
 		r.With(limit).Get("/", h.listBuilds)
 		r.Group(func(r chi.Router) {
@@ -117,8 +134,13 @@ func (h *handlers) mount(r chi.Router) {
 			r.With(idle).Put("/{id}/source", h.putSource)
 			r.With(idle).Get("/{id}/logs", h.streamLogs)
 			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
+			h.linkRoutes(r.With(h.needInstalls, limit), makerWaits, func(r *http.Request) string {
+				id, _ := auth.IdentityFrom(r.Context())
+				return id.WorkspaceID
+			})
 		})
 	})
+	h.mountInstalls(r, limit, idle)
 
 	// Internal provider/runner-facing subtree — dispatch-token guarded, NEVER
 	// a customer API key. This is the path the daemon's build progress reaches

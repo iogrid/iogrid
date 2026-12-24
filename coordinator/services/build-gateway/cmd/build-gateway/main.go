@@ -18,7 +18,11 @@
 //	                                Also sent to workloads-svc, which takes
 //	                                builds only with it.
 //	IOGRID_SERVICE_TOKEN            sent to workloads-svc and providers-svc,
-//	                                which refuse callers without it.
+//	                                which refuse callers without it. gateway-bff
+//	                                sends it to us for a signed-in customer.
+//	PROVIDERS_SVC_URL               where to ask whether a Mac is trusted, and for the
+//	                                wallet of its owner. Without it no app gets a link
+//	                                for an iPhone.
 //	BUILD_GATEWAY_STATIC_API_KEY    when set, registers this single key
 //	                                in the in-memory validator. Stops
 //	                                the gateway from being a wide-open
@@ -59,6 +63,11 @@
 //	BUILD_GATEWAY_MAX_LOG_READERS   how many connections of a customer may follow
 //	                                a log, default 20.
 //	BUILD_GATEWAY_MAX_LIST          the most builds in one list, default 100.
+//	BUILD_GATEWAY_MAX_INSTALL_MB    limit of the files for iPhones of one customer,
+//	                                default 1000. All customers together get half
+//	                                of BUILD_GATEWAY_MAX_STORED_MB.
+//	BUILD_GATEWAY_INSTALL_BASE_URL  the site with the page behind a link to install
+//	                                an app, default https://iogrid.org.
 //	BUILD_GATEWAY_RETENTION_DAYS    how long results and logs are kept,
 //	                                default 3.
 //	WORKLOADS_SVC_URL               when set, the gateway dispatches builds
@@ -73,6 +82,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -166,12 +176,13 @@ func main() {
 		logger.Info("grid provider payout-wallet resolution enabled", slog.String("providers_svc", provURL))
 	}
 
+	storage, limits := buildStorage(ctx, logger), buildLimits(logger)
 	svc := builds.NewService(builds.Options{
 		Store:           st,
 		Dispatcher:      disp,
-		Storage:         buildStorage(ctx, logger),
+		Storage:         storage,
 		Sealer:          buildSealer(logger),
-		Limits:          buildLimits(logger),
+		Limits:          limits,
 		Retention:       time.Duration(numberEnv(logger, "BUILD_GATEWAY_RETENTION_DAYS")) * 24 * time.Hour,
 		Webhooks:        webhookDisp,
 		GridSettle:      gridSettler,
@@ -188,7 +199,8 @@ func main() {
 	// BUILD_GATEWAY_REAP_INTERVAL=0; the TTL is
 	// builds.DefaultStaleTTL (60m) unless BUILD_GATEWAY_STALE_TTL overrides it.
 	startReaper(ctx, svc, logger)
-	startPurge(ctx, svc, logger)
+	installs := buildInstalls(st, storage, svc, limits, logger)
+	startPurge(ctx, svc, installs, logger)
 
 	validator := buildValidator(logger)
 
@@ -198,6 +210,9 @@ func main() {
 		Validator:     validator,
 		DispatchToken: os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Logger:        logger,
+		Installs:      installs,
+		InstallBase:   installBase(logger),
+		ServiceToken:  strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 	})
 
 	err = sharedserver.Run(ctx, sharedserver.Options{
@@ -214,8 +229,12 @@ func main() {
 	// 35 seconds that Kubernetes leaves (45, of which its hook takes 10).
 	last, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := svc.Wait(last); err != nil {
-		logger.Warn("stopped in the middle; another pod cleans up", slog.String("error", err.Error()))
+	unfinished := svc.Wait(last)
+	if installs != nil {
+		unfinished = errors.Join(unfinished, installs.Close(last))
+	}
+	if unfinished != nil {
+		logger.Warn("stopped in the middle; another pod cleans up", slog.String("error", unfinished.Error()))
 	}
 	if err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))

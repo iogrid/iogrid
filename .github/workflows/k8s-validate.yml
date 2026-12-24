@@ -168,7 +168,9 @@ jobs:
         run: ./scripts/test-check-public-routes.sh
 
       - name: Public routes, Secrets of the workloads, callers of billing-svc
-        run: python3 scripts/check-public-routes.py /tmp/prod.yaml /tmp/chart.yaml infra/k8s/gateways/httproute-*.yaml
+        run: |
+          python3 scripts/check-public-routes.py /tmp/prod.yaml /tmp/chart.yaml infra/k8s/gateways/httproute-*.yaml
+          python3 scripts/check-public-routes.py /tmp/staging.yaml
 
       - name: kustomize build what no overlay has
         run: |

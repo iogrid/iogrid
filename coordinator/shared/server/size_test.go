@@ -93,8 +93,8 @@ func TestBodySize(t *testing.T) {
 						if status != c.want || !strings.Contains(text, c.text) {
 							t.Errorf("%d %s, want %d %s", status, text, c.want, c.text)
 						}
-						if status == 413 && (h.Get("Content-Type") != "application/json" || !strings.Contains(text, `"code":"too_large","error":"too_large"`)) {
-							t.Errorf("%s: %s", h.Get("Content-Type"), text)
+						if status == 413 && (h.Get("Content-Type") != "application/json" || h.Get("Cache-Control") != "no-store" || !strings.Contains(text, `"code":"too_large","error":"too_large"`)) {
+							t.Errorf("%v: %s", h, text)
 						}
 					})
 				}
@@ -118,7 +118,7 @@ func TestBodySize(t *testing.T) {
 					if status != c.want {
 						t.Errorf("%d %s, want %d", status, text, c.want)
 					}
-					if status == 415 && (h.Get("Accept-Encoding") != "identity" || !strings.Contains(text, `"message":"a compressed body is not taken here"`)) {
+					if status == 415 && (h.Get("Accept-Encoding") != "identity" || h.Get("Cache-Control") != "no-store" || !strings.Contains(text, `"message":"a compressed body is not taken here"`)) {
 						t.Errorf("%v %s", h, text)
 					}
 				})

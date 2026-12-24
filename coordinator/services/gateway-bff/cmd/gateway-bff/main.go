@@ -62,8 +62,9 @@ func main() {
 	// Single shared HTTP client for all downstream Connect clients —
 	// connection pooling, TLS session reuse.
 	transport := workload.Transport(nil, map[string]string{
-		workload.BillingSvc:  cfg.BillingSvcURL,
-		workload.IdentitySvc: cfg.IdentitySvcURL,
+		workload.BillingSvc:   cfg.BillingSvcURL,
+		workload.BuildGateway: cfg.BuildGatewayURL,
+		workload.IdentitySvc:  cfg.IdentitySvcURL,
 	})
 	httpClient := &http.Client{Timeout: cfg.DownstreamTimeout, Transport: transport}
 	clientSet := clients.New(clients.Config{
@@ -72,6 +73,7 @@ func main() {
 		WorkloadsURL: cfg.WorkloadsSvcURL,
 		AntiabuseURL: cfg.AntiAbuseSvcURL,
 		BillingURL:   cfg.BillingSvcURL,
+		BuildsURL:    cfg.BuildGatewayURL,
 		Timeout:      cfg.DownstreamTimeout,
 		Retries:      cfg.DownstreamRetries,
 		ServiceToken: cfg.ServiceToken,

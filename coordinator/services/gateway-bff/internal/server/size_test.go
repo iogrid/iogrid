@@ -39,6 +39,7 @@ func TestBodies_HowLarge(t *testing.T) {
 		{"/api/v1/account/sign-in/magic", 64<<10 + 1, http.StatusRequestEntityTooLarge, "larger than 64 KB"},
 		{"/api/v1/transparency/publish", 64<<10 + 1, http.StatusRequestEntityTooLarge, "larger than 64 KB"},
 		{"/api/v1/provide/schedule", 64<<10 + 1, http.StatusRequestEntityTooLarge, "larger than 64 KB"},
+		{"/api/v1/customer/builds/b/install-links", 64<<10 + 1, http.StatusRequestEntityTooLarge, "larger than 64 KB"},
 	} {
 		body := strings.Repeat("x", c.size)
 		for name, reader := range map[string]io.Reader{"its length": strings.NewReader(body), "no length": io.MultiReader(strings.NewReader(body))} {

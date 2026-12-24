@@ -135,6 +135,7 @@ func Mount(deps Deps) func(chi.Router) {
 		r.Get("/status/uptime", api.StatusUptime)
 
 		r.Route("/api/v1", func(r chi.Router) {
+			r.Use(handlers.NoStoreForLinks)
 			if len(deps.Config.CORSAllowedOrigins) > 0 {
 				r.Use(cors.Middleware(cors.Options{
 					AllowedOrigins: deps.Config.CORSAllowedOrigins,
@@ -263,6 +264,11 @@ func Mount(deps Deps) func(chi.Router) {
 				// + grace-overage owed. Resolves the caller's bound wallet
 				// then reads billing-svc /v1/grid/balance.
 				r.Get("/billing/balance", api.GetCustomerBalance)
+				// The links that install the app of a build on an iPhone (ADR 0005).
+				r.Post("/builds/{id}/install-links", api.CreateInstallLink)
+				r.Get("/builds/{id}/install-links", api.InstallLinks)
+				r.Delete("/builds/{id}/install-links", api.InstallLinks)
+				r.Delete("/builds/{id}/install-links/{link}", api.WithdrawInstallLink)
 			})
 
 			// /admin ------------------------------------------------------
