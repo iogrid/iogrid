@@ -107,8 +107,8 @@ export function AddMachine({ initialSystem }: { initialSystem: SystemId }) {
           </p>
           <Command text={installCommand(system, issued.token)} />
           <p className="text-sm text-muted-foreground">
-            The command contains a secret that adds a machine to your account. It
-            works once, until {clock(issued.deadline)}. Do not share it.
+            The command contains a secret that adds one machine to your account.
+            Start it before {clock(issued.deadline)}. Do not share it.
           </p>
         </CommandSection>
       ) : null}
@@ -218,7 +218,7 @@ function Command({ text }: { text: string }) {
 }
 
 function Status({
-  watch: { machine, end, failing },
+  watch: { machine, end, expired, failing },
 }: {
   watch: MachineWatch;
 }) {
@@ -274,7 +274,9 @@ function Status({
         <p>
           {machine
             ? `${machine.name} is connected to your account. Waiting for the program to report in.`
-            : "Waiting for your machine. It appears here as soon as it is online."}
+            : expired
+              ? "The time to start the command is over. If it is running already, the machine still appears here."
+              : "Waiting for your machine. It appears here as soon as it is online."}
         </p>
         {failing ? (
           <p className="text-muted-foreground">

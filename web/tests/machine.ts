@@ -26,7 +26,7 @@ export class Machine {
     );
   }
 
-  /** `iogridd pair <token>`; returns the HTTP status. */
+  /** What `iogridd pair` asks for; returns the HTTP status. */
   async pair(token: string): Promise<number> {
     const answer = await this.request.post(`${PROVIDERS}/api/v1/providers/pair`, {
       data: { pairing_token: token, csr_pem: this.csr, display_name: this.name },

@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 import { AddMachine } from "@/app/onboard/add-machine";
+import { GRACE_MS } from "@/lib/use-machine-watch";
 
 const TOKENS = "/api/v1/provide/pairing-tokens";
 const START = Date.parse("2026-12-23T10:00:00Z");
@@ -101,7 +102,7 @@ describe("AddMachine", () => {
     await click(/get the command/i);
     expect(calls).toEqual([`POST ${TOKENS}`]);
     expect(screen.getByTestId("install-command")).toHaveTextContent(
-      "curl -fsSL https://iogrid.org/install/linux | sudo IOGRID_PAIR_CODE=token1 sh",
+      "curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=token1 sh",
     );
     expect(
       screen.getByRole("heading", { name: /run this command/i }),
@@ -209,11 +210,33 @@ describe("AddMachine", () => {
     expect(polls()).toBe(2);
   });
 
+  it("sees a machine whose command was started in the last minute", async () => {
+    render(<AddMachine initialSystem="mac" />);
+    await click(/get the command/i);
+    await pass(HALF_HOUR + 5_000);
+    const box = screen.getByTestId("machine-status");
+    expect(screen.queryByTestId("install-command")).toBeNull();
+    expect(box).toHaveTextContent(
+      "The time to start the command is over. If it is running already, the machine still appears here.",
+    );
+
+    // The installer uses the code last, up to five minutes later.
+    await pass(4 * 60_000);
+    states.id1 = { state: "paired", name: "Attic" };
+    await pass(5_000);
+    expect(box).toHaveTextContent(/^Attic is connected to your account\. Waiting/);
+    await pass(60_000);
+    states.id1.state = "online";
+    await pass(5_000);
+    expect(box).toHaveTextContent("Attic is online.");
+  });
+
   it("stops when the command has expired and offers a new one", async () => {
     render(<AddMachine initialSystem="mac" />);
     await click(/get the command/i);
     await pass(HALF_HOUR - 2_000);
     expect(screen.getByTestId("install-command")).toBeInTheDocument();
+    await pass(5 * 60_000);
     states.id1.state = "expired";
     await pass(7_000);
     expect(screen.getByTestId("machine-status")).toHaveTextContent(
@@ -236,7 +259,7 @@ describe("AddMachine", () => {
     render(<AddMachine initialSystem="mac" />);
     await click(/get the command/i);
     states.id1 = { state: "paired", name: "Attic" };
-    await pass(HALF_HOUR + 5_000);
+    await pass(HALF_HOUR + GRACE_MS + 5_000);
     expect(screen.getByTestId("machine-status")).toHaveTextContent(
       /^Attic is connected to your account, but the program on it has not reported in yet/,
     );
@@ -274,7 +297,7 @@ describe("AddMachine", () => {
 
     await pass(HALF_HOUR - 13_000);
     expect(screen.queryByTestId("install-command")).toBeNull();
-    await pass(8_000);
+    await pass(GRACE_MS + 8_000);
     expect(box).toHaveTextContent(/could not find out whether a machine/i);
     const before = polls();
     await pass(60_000);

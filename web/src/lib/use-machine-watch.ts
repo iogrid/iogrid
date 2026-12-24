@@ -10,19 +10,25 @@ export const PAIRING_PATH = "/api/v1/provide/pairing-tokens";
 export const POLL_MS = 5_000;
 /** A request without an answer is given up after this time. */
 export const REQUEST_MS = 8_000;
+/**
+ * The page goes on looking for so long after the command has expired. The
+ * installer uses the code last: a command started in the last minute pairs up
+ * to five minutes later, and then the program still has to report in.
+ */
+export const GRACE_MS = 6 * 60_000;
 
 export interface IssuedCommand {
   /** Names the token when the page asks what became of it. Not a secret. */
   id: string;
   token: string;
-  /** When the token expires, on this browser's clock. */
+  /** Until when the command has to be started, on this browser's clock. */
   deadline: number;
 }
 
 export interface MachineWatch {
   /** The machine that used the command. */
   machine: { id: string; name: string } | null;
-  /** The time of the command is over, whatever the server answers. */
+  /** The time to start the command is over, whatever the server answers. */
   expired: boolean;
   /** Why the page stopped asking, or null while it asks. */
   end: "online" | "expired" | "signed-out" | null;
@@ -39,8 +45,8 @@ const START: MachineWatch = {
 
 /**
  * Asks what became of the command until the machine that used it is online: at
- * most every five seconds, not while the page is hidden, and only once more
- * after the command has expired.
+ * most every five seconds, not while the page is hidden, and not for ever after
+ * the command has expired.
  */
 export function useMachineWatch(issued: IssuedCommand | null): MachineWatch {
   const [state, setState] = React.useState({ issued, watch: START });
@@ -88,7 +94,7 @@ export function useMachineWatch(issued: IssuedCommand | null): MachineWatch {
       clearTimeout(limit);
       request = null;
       if (stopped) return;
-      if (!change.end && Date.now() >= issued.deadline) change.end = "expired";
+      if (!change.end && Date.now() >= issued.deadline + GRACE_MS) change.end = "expired";
       update(change);
       schedule();
     };

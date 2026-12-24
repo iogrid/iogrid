@@ -25,7 +25,7 @@ export const SYSTEMS: ReadonlyArray<{
     id: "linux",
     label: "Linux",
     shell: "a terminal",
-    rights: "sudo asks for your password.",
+    rights: "The installer asks for your password when it needs it.",
     stop: "iogridd stop",
     remove: "iogridd uninstall",
   },
@@ -49,7 +49,7 @@ export function installCommand(system: SystemId, token?: string): string {
     case "mac":
       return `curl -fsSL https://iogrid.org/install/mac | ${token ? `IOGRID_PAIR_CODE=${token} ` : ""}sh`;
     case "linux":
-      return `curl -fsSL https://iogrid.org/install/linux | sudo ${token ? `IOGRID_PAIR_CODE=${token} ` : ""}sh`;
+      return `curl -fsSL https://iogrid.org/install/linux | ${token ? `IOGRID_PAIR_CODE=${token} ` : ""}sh`;
     case "win":
       return `${token ? `$env:IOGRID_PAIR_CODE='${token}'; ` : ""}iwr -useb https://iogrid.org/install/win | iex`;
   }

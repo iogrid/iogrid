@@ -57,7 +57,7 @@ export default function InstallPage() {
             Add a machine
           </h2>
           <ol className="mt-4 list-decimal space-y-2 pl-6 text-foreground">
-            <li>Sign in and choose the system. You get a command with a code in it that works once, for 30 minutes.</li>
+            <li>Sign in and choose the system. You get a command with a code in it, for one machine. Start it within 30 minutes.</li>
             <li>Run the command on the machine.</li>
             <li>The page shows the machine as soon as it is online.</li>
           </ol>
@@ -124,6 +124,12 @@ export default function InstallPage() {
             code. It updates the program and restarts it; the connection to your
             account and the settings stay. On any other machine it installs
             nothing.
+          </p>
+          <p className="mt-2 text-muted-foreground">
+            iOS builds are in preparation: on a connected Mac with Xcode and
+            without Tart, the update stops and asks whether the Mac goes on
+            building without isolation. Put IOGRID_IOS_RUNNER=native in front of
+            sh for yes, IOGRID_IOS_RUNNER=auto for no.
           </p>
           {SYSTEMS.map((s) => (
             <div key={s.id} className="mt-4">

@@ -1,7 +1,7 @@
 /** #859 — the install command. */
 import { describe, expect, it } from "vitest";
 
-import { detectSystem, installCommand } from "@/lib/pairing";
+import { detectSystem, installCommand, SYSTEMS } from "@/lib/pairing";
 
 describe("installCommand", () => {
   it("is the agreed command per system", () => {
@@ -9,11 +9,17 @@ describe("installCommand", () => {
       "curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=t0k sh",
     );
     expect(installCommand("linux", "t0k")).toBe(
-      "curl -fsSL https://iogrid.org/install/linux | sudo IOGRID_PAIR_CODE=t0k sh",
+      "curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=t0k sh",
     );
     expect(installCommand("win", "t0k")).toBe(
       "$env:IOGRID_PAIR_CODE='t0k'; iwr -useb https://iogrid.org/install/win | iex",
     );
+  });
+
+  it("keeps the token off every command line, for sudo writes them down", () => {
+    for (const { id } of SYSTEMS) {
+      expect(installCommand(id, "t0k")).not.toMatch(/sudo|runas/i);
+    }
   });
 
   it("without a token updates only", () => {
@@ -21,7 +27,7 @@ describe("installCommand", () => {
       "curl -fsSL https://iogrid.org/install/mac | sh",
     );
     expect(installCommand("linux")).toBe(
-      "curl -fsSL https://iogrid.org/install/linux | sudo sh",
+      "curl -fsSL https://iogrid.org/install/linux | sh",
     );
     expect(installCommand("win")).toBe(
       "iwr -useb https://iogrid.org/install/win | iex",

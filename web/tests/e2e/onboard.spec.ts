@@ -58,7 +58,7 @@ test("a signed-in person adds a machine and sees it come online", async ({
 
   const command = page.getByTestId("install-command");
   await expect(command).toHaveText(
-    /^curl -fsSL https:\/\/iogrid\.org\/install\/linux \| sudo IOGRID_PAIR_CODE=\S+ sh$/,
+    /^curl -fsSL https:\/\/iogrid\.org\/install\/linux \| IOGRID_PAIR_CODE=\S+ sh$/,
   );
   const status = page.getByTestId("machine-status");
   await expect(status).toContainText("Waiting for your machine");
@@ -70,7 +70,11 @@ test("a signed-in person adds a machine and sees it come online", async ({
     testInfo.outputPath("machine.key"),
   );
   expect(await machine.pair(token)).toBe(200);
-  expect(await machine.pair(token), "the token works once").toBe(403);
+  const id = machine.id;
+  expect(await machine.pair(token), "the answer was lost: it asks again").toBe(200);
+  expect(machine.id, "and is the same machine").toBe(id);
+  const other = new Machine(page.request, "Other", testInfo.outputPath("other.key"));
+  expect(await other.pair(token), "the token is for one machine").toBe(403);
   await expect(status).toContainText(
     "Test machine is connected to your account. Waiting for the program",
     { timeout: 10_000 },
