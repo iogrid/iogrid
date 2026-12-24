@@ -39,7 +39,7 @@ import (
 
 const svcToken = "test-service-token"
 
-func startGuarded(t *testing.T, serviceToken string) (string, store.Store) {
+func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler) http.Handler) (string, store.Store) {
 	t.Helper()
 	authority, err := ca.NewInMemory()
 	if err != nil {
@@ -47,6 +47,7 @@ func startGuarded(t *testing.T, serviceToken string) (string, store.Store) {
 	}
 	st := store.NewInMemory()
 	r := chi.NewRouter()
+	r.Use(before...)
 	MountGuarded(Deps{Store: st, CA: authority}, serviceToken)(r)
 	srv := httptest.NewServer(h2c.NewHandler(r, &http2.Server{}))
 	t.Cleanup(srv.Close)

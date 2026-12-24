@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
@@ -81,7 +82,7 @@ func (w *world) mac(t *testing.T, builds int) *mac {
 		if !bytes.Contains(config, []byte(address)) {
 			t.Fatalf("%s is not in config.toml:\n%s", address, config)
 		}
-		config = bytes.Replace(config, []byte(address), []byte(freeAddr(t)), 1)
+		config = bytes.Replace(config, []byte(address), []byte(freeport.Addr(t)), 1)
 	}
 	write(t, m.dir, ".iogrid/config.toml", string(config))
 

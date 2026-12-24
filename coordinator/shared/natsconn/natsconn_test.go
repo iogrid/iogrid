@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The library would dial a part of the password, and have it in its error.
@@ -60,6 +61,20 @@ func TestListsThatAreValid(t *testing.T) {
 }
 
 // The tests with a real server are in ../../tests/startup.
+
+// Each of these numbers is a promise: usage is billed however long the database is away, a
+// block outlives a day without it, and a letter with an address in it does not stay.
+func TestHowLongAnEventIsKept(t *testing.T) {
+	if Metering.Tries != 0 {
+		t.Errorf("usage is given up after %d tries", Metering.Tries)
+	}
+	if d := time.Duration(AbuseFeed.Tries) * AbuseFeed.Pause; d < day {
+		t.Errorf("a block is given up after %s", d)
+	}
+	if DeadLetters.maxAge != 30*day {
+		t.Errorf("a dead letter stays for %s", DeadLetters.maxAge)
+	}
+}
 
 func TestExtend(t *testing.T) {
 	for _, c := range []struct{ have, want, out []string }{

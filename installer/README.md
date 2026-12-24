@@ -60,7 +60,8 @@ program was once started with `sudo`, the installer changes nothing and names th
 that gives the files back. A folder that `IOGRID_STATE_DIR` names must
 be new, empty or iogridd's own, on a Mac the one of the service: the service gets it for
 itself, so one with other things in it is refused. For a service of the system only root
-may be able to change the folders above it. The options (`IOGRID_KEEP_AWAKE`,
+may be able to change the folders above it, and the folder itself is root's, the service's
+or not there yet. The options (`IOGRID_KEEP_AWAKE`,
 `IOGRID_IOS_RUNNER`, `IOGRID_VPN` and others) and the exit codes are explained at the
 top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
@@ -79,7 +80,9 @@ Good to know:
   when the installer runs with `sudo`: on Linux that is the whole of the user service. What
   the installer needs to go back to the old version (the service files, identity and
   settings) lies meanwhile in a folder of root, for a user service in one of the person. What
-  ran before, it keeps in its own memory.
+  ran before, it keeps in its own memory. A program counts as that of the account that has
+  started it, and as one of root only if its file is an iogridd. Going back, root starts it
+  again if nobody else can change that file; otherwise the installer says how it ran.
 - **macOS: a service of the system.** It runs with the screen locked and with nobody signed
   in. After a restart it comes back by itself, but on a Mac with FileVault only when
   somebody has typed the password of an account at the Mac: before that the disk is closed
@@ -124,7 +127,10 @@ Good to know:
   log, the account and its group. If something that is not iogridd's lies in the state
   folder, that and the folder stay. It says what stays, and what it could not delete with the
   command for it. In a folder of a person it removes with the rights of that person, never
-  as root.
+  as root; so does Linux. If `~/.iogrid` is a link to a folder of another account, the link
+  goes and what is in that folder stays.
+- **No `sudo` for your own folder.** `sudo` keeps `HOME` on a Mac, so root refuses `run`,
+  `pair`, `configure` and `ios-image` when the state folder is in the folder of a person.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Docker** is not installed: container work is switched off in the program.

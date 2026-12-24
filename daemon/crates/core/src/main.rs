@@ -199,6 +199,10 @@ enum Cmd {
     #[cfg(target_os = "macos")]
     #[command(hide = true)]
     CleanUp,
+    /// The part of `uninstall` for which it asks sudo.
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    RemoveService,
     /// Print version + target.
     Version,
     /// Auto-update subcommands.
@@ -259,6 +263,13 @@ async fn dispatch(cli: Cli) -> Result<()> {
     ) {
         as_the_service(&state_dir)?;
     }
+    #[cfg(target_os = "macos")]
+    if matches!(
+        cli.command,
+        None | Some(Cmd::Run | Cmd::Pair { .. } | Cmd::Configure | Cmd::IosImage { .. })
+    ) {
+        not_as_root_in_a_home(&state_dir)?;
+    }
 
     match cli.command {
         None | Some(Cmd::Run) => run_daemon(&state_dir, &cli, None).await,
@@ -302,6 +313,8 @@ async fn dispatch(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
+        #[cfg(target_os = "macos")]
+        Some(Cmd::RemoveService) => remove_service(),
         Some(Cmd::Version) => {
             println!(
                 "iogridd {} ({} on {})",
@@ -441,6 +454,21 @@ fn as_the_service(state_dir: &Path) -> Result<()> {
         let _ = state_dir;
         Ok(())
     }
+}
+
+/// sudo keeps `HOME` on a Mac. What root wrote below it would stay there: the person may not
+/// delete it, and root removes nothing where a person can put a link.
+#[cfg(target_os = "macos")]
+fn not_as_root_in_a_home(state_dir: &Path) -> Result<()> {
+    let mac = iogrid_platform_mac::service::Mac::default();
+    let folder = std::path::absolute(state_dir)?;
+    anyhow::ensure!(
+        my_uid()? != 0 || !mac.is_of_a_person(&folder),
+        "{} is in a folder of a person, and root writes nothing there. Run this without sudo, or \
+         name a folder of root with --state-dir",
+        folder.display()
+    );
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -1138,6 +1166,12 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
         .flatten()
         .filter(|service| service.exists())
         .collect();
+    // sudo may keep HOME. What a service file there says, a person has written, not root.
+    #[cfg(target_os = "linux")]
+    let services: Vec<PathBuf> = services
+        .into_iter()
+        .filter(|service| iogrid_platform_linux::is_mine_alone(service))
+        .collect();
     let folders = folders_to_remove(state_dir, &services);
     if cfg!(unix) && services.is_empty() && !folders.iter().any(|folder| folder.exists()) {
         anyhow::bail!(
@@ -1172,7 +1206,11 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
 
     println!("removed the service");
     for folder in folders.iter().filter(|folder| folder.exists()) {
-        std::fs::remove_dir_all(folder).with_context(|| format!("remove {}", folder.display()))?;
+        #[cfg(target_os = "linux")]
+        let removed = iogrid_platform_linux::remove_folder(folder);
+        #[cfg(not(target_os = "linux"))]
+        let removed = std::fs::remove_dir_all(folder);
+        removed.with_context(|| format!("remove {}", folder.display()))?;
         println!("removed {}", folder.display());
     }
     say_what_stays();
@@ -1189,42 +1227,51 @@ fn say_what_stays() {
 /// the account of the person. In a folder of his only the files of iogridd go.
 #[cfg(target_os = "macos")]
 async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
-    use iogrid_platform_mac::service::{Mac, SERVICE_FILE, STATE_DIR};
-    let mac = Mac::default();
-    let tools = Path::new(iogrid_workload_ios::TOOLS);
-    let me = my_uid()?;
-    let mut say = |line: String| println!("{line}");
-    let mut found = mac.has_service() || tools.exists();
-    let with_sudo = found && me != 0;
-    if with_sudo {
-        say("The service belongs to the system; for this macOS asks for your password.".into());
+    let service = iogrid_platform_mac::service::Mac::default().has_service()
+        || Path::new(iogrid_workload_ios::TOOLS).exists();
+    let removed = if service && my_uid()? != 0 {
+        println!("The service belongs to the system; for this macOS asks for your password.");
         let mut again = std::process::Command::new("/usr/bin/sudo");
-        again.arg(std::env::current_exe()?).arg("uninstall");
-        let done = again.status().context("sudo")?;
-        anyhow::ensure!(done.success(), "it is not removed, or not all of it");
-    } else if found {
-        let state = state_dir_in(Path::new(SERVICE_FILE)).unwrap_or_else(|| STATE_DIR.into());
-        let removed = mac.remove_service(&state, &mut say);
-        removed.map_err(anyhow::Error::msg)?;
-        if tools.exists() {
-            std::fs::remove_dir_all(tools)
-                .with_context(|| format!("remove {}", tools.display()))?;
-            say(format!("removed {} with Tart and Softnet", tools.display()));
+        again.arg(std::env::current_exe()?).arg("remove-service");
+        // It has said itself what is left.
+        match again.status().context("sudo")? {
+            done if done.success() => Ok(()),
+            _ => Err(anyhow::anyhow!("it is not removed, or not all of it")),
         }
-        say(
-            "What stays: your Xcode, a Tart of your own with its images, and one setting of \
-             macOS that Softnet has changed (a virtual machine has its address for ten \
-             minutes, not for a day)"
-                .into(),
-        );
-    }
-    found |= clean_up(state_dir)?;
+    } else if service {
+        remove_service()
+    } else {
+        Ok(())
+    };
+    // One of them does not stop the other: whoever runs this once gets rid of all that can go.
+    let cleaned = clean_up(state_dir);
+    let found = service || !matches!(cleaned, Ok(false));
     anyhow::ensure!(found, "nothing of iogridd is installed here");
-    if !with_sudo {
-        // Otherwise the one with the rights of root has said it.
-        say_what_stays();
+    say_what_stays();
+    match (removed, cleaned) {
+        (Err(service), Err(person)) => Err(anyhow::anyhow!("{service:#}. {person:#}")),
+        (removed, cleaned) => removed.and(cleaned.map(drop)),
     }
-    Ok(())
+}
+
+/// This needs root.
+#[cfg(target_os = "macos")]
+fn remove_service() -> Result<()> {
+    use iogrid_platform_mac::service::{Mac, SERVICE_FILE, STATE_DIR};
+    let tools = Path::new(iogrid_workload_ios::TOOLS);
+    let state = state_dir_in(Path::new(SERVICE_FILE)).unwrap_or_else(|| STATE_DIR.into());
+    let removed = Mac::default().remove_service(&state, &mut |line| println!("{line}"));
+    // Softnet has the rights of root, so it goes also when something else has to stay.
+    if tools.exists() {
+        std::fs::remove_dir_all(tools).with_context(|| format!("remove {}", tools.display()))?;
+        println!("removed {} with Tart and Softnet", tools.display());
+    }
+    println!(
+        "What stays: your Xcode, a Tart of your own with its images, and one setting of macOS \
+         that Softnet has changed (a virtual machine has its address for ten minutes, not for a \
+         day)"
+    );
+    removed.map_err(anyhow::Error::msg)
 }
 
 /// Take away what an older version left in the home folder, and in the state folder that

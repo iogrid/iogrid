@@ -78,7 +78,7 @@ func Mount(deps Deps) func(chi.Router) {
 			},
 		} {
 			path, h := mount()
-			r.Mount(path, h)
+			r.Mount(path, sharedserver.EndlessBody(h, workloadsv1connect.WorkloadDispatchServiceDispatchProcedure))
 		}
 	}
 }

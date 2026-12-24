@@ -332,6 +332,29 @@ func TestPgStore_AuditAppendListSubscribe(t *testing.T) {
 			t.Fatalf("only received %d/3 events via subscription", got)
 		}
 	}
+
+	// One that is delivered twice is one row, and the open page shows it once.
+	twice := AuditEvent{ID: uuid.NewString(), ProviderID: pid, Kind: "EVENT_KIND_ABUSE_FLAGGED"}
+	for i := 0; i < 2; i++ {
+		if err := s.AppendAuditEvent(ctx, twice); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AppendAuditEvent(ctx, AuditEvent{ProviderID: pid, Kind: "the last"}); err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for len(kinds) == 0 || kinds[len(kinds)-1] != "the last" {
+		select {
+		case e := <-sub:
+			kinds = append(kinds, e.Kind)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("the page got %v", kinds)
+		}
+	}
+	if len(kinds) != 2 {
+		t.Errorf("the page got %v", kinds)
+	}
 }
 
 func TestPgStore_EarningsSummary(t *testing.T) {

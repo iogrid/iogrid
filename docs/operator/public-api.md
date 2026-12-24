@@ -61,7 +61,7 @@ providers-svc makes a new CA at every start.
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; rate limited; single-use token |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body |
-| **gateway-bff** (every other path) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature). `/healthz`, `/status/*` are open |
+| **gateway-bff** (every other path) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature). `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
 
 Note 1: the released iOS app sends no key with this call and now gets 401. It
 sends it once, ignores the answer, and got an error before as well: the call

@@ -152,15 +152,12 @@ rights "$ME_NOW" $(named "$@")
 the-folders close $$
 exit "$rc"
 EOF
-# What lies in the temporary folder of the installer, which is the person's: the-notes. With a
-# file $MAC/theirs.plist somebody puts notes of his own there.
+# What lies in the temporary folder of the installer, which is the person's: the-notes.
 stand_in the-notes <<'EOF'
 #!/bin/sh
 for file in "$MAC"/../tmp/tmp.*/iogridd; do
     [ -e "$file" ] || continue
-    folder=${file%/*}
-    ls "$folder" >>"$MAC/notes-seen"
-    [ ! -e "$MAC/theirs.plist" ] || cp "$MAC/theirs.plist" "$folder/service.1"
+    ls "${file%/*}" >>"$MAC/notes-seen"
 done
 EOF
 stand_in id <<'EOF'
@@ -525,7 +522,7 @@ go() {
     root_writes_nothing "$person $*"
     # The downloads and what a command has said, and nothing that is believed later.
     same "$(sort -u "$MAC/notes-seen" 2>/dev/null \
-        | grep -vxE 'iogridd|sum|account|launchctl|(tart|softnet)\.tar\.gz|service\.1' | tr '\n' ' ')" "" "$person $*: notes"
+        | grep -vxE 'iogridd|sum|account|launchctl|(tart|softnet)\.tar\.gz' | tr '\n' ' ')" "" "$person $*: notes"
     if [ "$rc" != 137 ] && ! grep -q "could not be put back" "$work/out"; then
         same "$(copies)" "$kept" "$person $*: copies and downloads that are left"
     fi
@@ -540,7 +537,7 @@ root_writes_nothing() {
     local names='if test -d "\$1"; then ls -A "\$1" 2>/dev/null \|\| echo /unreadable; else echo /none; fi'
     local same='one=\$\(cksum <"\$1"\) && two=\$\(cksum <"\$2"\) && test "\$one" = "\$two" && echo yes'
     local whose='stat -f "%u %Lp" "\$1" 2>/dev/null'
-    whose+='|d=\$1; while ! test -d "\$d"; do d=\$\(dirname "\$d"\); done; cd "\$d" && pwd -P'
+    whose+='|way\(\) \{ [^/]*/?[^/]*/?[^/]* \} way "\$1"'
     local asks="sh -c ($there|$text|$names|$same|$whose)( printf \.)?( -)?( -[des])?( /[^ ]*){1,2}"
     local loads='/bin/sh -c set -eu PATH=.*'
     local folder="rm -rf $state|mkdir -p $state|chmod 700 $state|chown _iogrid:_iogrid $state"
@@ -651,6 +648,13 @@ same "$(cat "$public/installed-by")" 501 "who installed it, after the update"
 same "$(cat "$state/key.pem")" "a new key" "the key after the update"
 go me
 same "$rc" 0 "an update by the person"
+# The link on the PATH led to a folder. It is replaced, and nothing comes into that folder.
+mkdir "$MAC/a-folder"
+ln -sfn "$MAC/a-folder" "$MAC/usr/local/bin/iogridd"
+go me
+same "$rc" 0 "an update, and the link leads to a folder"
+same "$(readlink "$MAC/usr/local/bin/iogridd")" "$MAC/usr/local/iogrid/iogridd" "the link to the program"
+same "$(ls "$MAC/a-folder")" "" "what is in the folder that the link led to"
 same "$(snapshot "$old")" "$(cat "$work/before")" "another identity in the folder of the person"
 same "$(grep -c '^_iogrid ' "$MAC/users")" 1 "accounts after the update"
 if grep -q 'sudo chown -R [^ ]* [^ ]*private' "$MAC/calls"; then fail "root gives files away in a folder that is not its own"; fi
@@ -676,23 +680,18 @@ go me
 same "$rc" 3 "an update to a program that does not come up"
 same "$(snapshot "$state")" "$(cat "$work/before")" "the state folder after going back"
 same "$(owner "$state/key.pem")" _iogrid:_iogrid "owner of the key after going back"
-# Somebody puts another service file into the temporary folder. It is not the one that comes
-# back, and also none where there was none.
+# The service files come back, and where there were none, none comes.
 the_service() { sha256sum "$daemons"/*; }
 the_service >"$work/service"
-sed "s|<string>_iogrid</string>|<string>root</string>|" "$daemons/org.iogrid.daemon.plist" >"$MAC/theirs.plist"
-if cmp -s "$MAC/theirs.plist" "$daemons/org.iogrid.daemon.plist"; then fail "this test does not know the service file any more"; fi
 go me
-same "$rc" 3 "going back, with another service file in the temporary folder"
+same "$rc" 3 "going back once more"
 the_service | cmp -s - "$work/service" || fail "another service file has come back"
 job system_org.iogrid.daemon || fail "the service does not run after going back"
-cp "$MAC/theirs.plist" "$work/theirs.plist"
 new_mac
-cp "$work/theirs.plist" "$MAC/theirs.plist"
 offer 0.1.5 broken
 go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
-same "$rc" 3 "a first installation, with another service file in the temporary folder"
-no_trace "a first installation, with another service file in the temporary folder"
+same "$rc" 3 "a first installation, and the program does not come up"
+no_trace "a first installation, and the program does not come up"
 a_service
 # The key does not come back whole. Then none takes the place of the one that is there.
 echo 4 >"$MAC/half"

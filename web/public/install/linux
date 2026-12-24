@@ -210,17 +210,28 @@ nearest() {
 }
 is_writable() { [ -w "$(nearest "$1")" ]; }
 
-# Can the person put something else in the place of this folder, by its name or where a link
-# leads?
+# sh -c "$WAY" - <folder or file>: it and all folders above it, also where each link on the way
+# leads. Whoever can change one of them can put something else in its place.
+# shellcheck disable=SC2016 # expanded by the shell that answers
+WAY='way() {
+    [ "$1" != "$(dirname "$1")" ] || return 0
+    printf "%s\n" "$1"
+    if [ -L "$1" ] && [ -e "$1" ]; then
+        to=$(readlink "$1")
+        [ "${to#/}" != "$to" ] || to=$(dirname "$1")/$to
+        way "$to"
+    fi
+    way "$(dirname "$1")"
+}
+way "$1"'
+
+# Can the person put something else in the place of this folder?
 is_persons() {
     [ "$PERSON" != root ] || return 1
-    for folder in "$1" "$(cd "$(nearest "$1")" 2>/dev/null && pwd -P)"; do
-        while [ -n "$folder" ] && [ "$folder" != / ]; do
-            ! as_person test -w "$folder" || return 0
-            folder=$(dirname "$folder")
-        done
-    done
-    return 1
+    may=$(as_person sh -c "$WAY" - "$1" | while IFS= read -r folder; do
+        ! as_person env test -w "$folder" </dev/null || echo yes
+    done)
+    [ -n "$may" ]
 }
 
 # The state folder that a systemd unit or a file for launchd names.
@@ -373,7 +384,10 @@ check_machine() {
     PAIRED=0
     ADOPT=    # the folder with the identity that this service takes over
     ADOPT_OF= # the account that has used it
-    if [ "$SYSTEM" = 1 ] && [ -n "$SUDO" ]; then get_sudo "this machine has or gets a system service."; fi
+    if [ "$SYSTEM" = 1 ]; then
+        [ -z "$SUDO" ] || get_sudo "this machine has or gets a system service."
+        name_old_copies
+    fi
     if has_identity "$STATE"; then
         PAIRED=1
     elif [ "$SYSTEM" = 1 ]; then
@@ -438,21 +452,31 @@ find_whose() {
     [ "${said% *}" != "$(id -u "$SERVICE_USER" 2>/dev/null || echo none)" ] || whose=$SERVICE_USER
 }
 
-# find_foreign <folder>: $foreign becomes the folder that others than root can change, this
-# one or the next one above it, by its name or where a link leads, and $said its owner and
-# rights. Nothing: there is none.
+# find_foreign <folder or file>: $foreign becomes what others than root can change on the way
+# to it, itself or the next one above, and $said its owner and rights. Nothing: there is none.
 find_foreign() {
-    # shellcheck disable=SC2016 # expanded by the shell that answers
-    ask as_root 'd=$1; while ! test -d "$d"; do d=$(dirname "$d"); done; cd "$d" && pwd -P' "$1"
-    for foreign in "$1" "${said:-/}"; do
-        while [ "$foreign" != / ]; do
-            ask as_root "$WHOSE" "$foreign"
-            # Nothing is said of what is not there yet.
-            if [ -n "$said" ] && { [ "${said% *}" != 0 ] || [ $((0${said#* } & 022)) != 0 ]; }; then return 0; fi
-            foreign=$(dirname "$foreign")
-        done
-    done
+    ask as_root "$WAY" "$1"
+    way=$said
+    while IFS= read -r foreign; do
+        [ -n "$foreign" ] || continue
+        ask as_root "$WHOSE" "$foreign" </dev/null
+        # Nothing is said of what is not there yet.
+        if [ -n "$said" ] && is_foreign 0; then return 0; fi
+    done <<EOF
+$way
+EOF
     foreign=
+}
+
+# is_foreign <number>: $said is another owner than this one, or rights for others too.
+is_foreign() { [ "${said% *}" != "$1" ] || [ $((0${said#* } & 022)) != 0 ]; }
+
+# Whoever loses the power in the middle of an installation finds here what was before.
+name_old_copies() {
+    # shellcheck disable=SC2016 # expanded by the shell that answers
+    ask as_root 'ls -d "$1"/iogrid.?????? 2>/dev/null' "$COPIES"
+    [ -z "$said" ] \
+        || warn "An installation did not get to its end, and what it had saved of identity and settings is still there: $(echo "$said" | tr '\n' ' ')Only root can read it. When this machine is the one that it was, delete it with 'sudo rm -r'."
 }
 
 need_identity() {
@@ -542,11 +566,11 @@ check_service() {
     case "$STATE/" in
         /home/* | /root/* | /run/*) die 1 "A system service cannot use the state folder $STATE. Leave IOGRID_STATE_DIR out." ;;
     esac
-    # A service that is here keeps its folder.
-    [ -z "${IOGRID_STATE_DIR:-}" ] || [ "$STATE" = "$named" ] \
-        || check_above "$STATE" "Leave IOGRID_STATE_DIR out, or name a folder below one that only root can change. Or repair it"
-    if [ -n "${IOGRID_BIN_DIR:-}" ] && is_persons "$IOGRID_BIN_DIR"; then
-        die 1 "$PERSON can change $IOGRID_BIN_DIR, so the program of a system service is not safe there. Nothing was changed. Leave IOGRID_BIN_DIR out."
+    check_own
+    if [ -n "${IOGRID_BIN_DIR:-}" ]; then
+        find_foreign "$IOGRID_BIN_DIR"
+        [ -z "$foreign" ] \
+            || die 1 "Others than root can change $foreign, so the program of a system service is not safe in $IOGRID_BIN_DIR. Nothing was changed. Leave IOGRID_BIN_DIR out."
     fi
     if [ -f "$SYSTEM_UNIT" ] && ! is_dead_unit && ! grep -q IOGRID_STATE_DIR "$SYSTEM_UNIT" \
         && [ -z "$WANT_VPN" ]; then
@@ -582,6 +606,27 @@ check_above() {
     find_foreign "$(dirname "$1")"
     [ -z "$foreign" ] \
         || die 1 "Others than root can change $foreign, so $1 is not a safe place for the service. Nothing was changed. $2: sudo chown root '$foreign'; sudo chmod go-w '$foreign'"
+}
+
+# Linux: root writes into the state folder of a system service. So that belongs to root or to
+# the account of the service, or it is not there yet.
+check_own() {
+    repair="Repair it"
+    instead="Look what is in it: sudo ls -la '$STATE'. If all of it is iogridd's: sudo chown -hR root '$STATE'; sudo chmod go-w '$STATE'"
+    if [ -n "${IOGRID_STATE_DIR:-}" ]; then
+        repair="Leave IOGRID_STATE_DIR out, or name a folder below one that only root can change. Or repair it"
+        instead="Leave IOGRID_STATE_DIR out, or name a folder that is not there yet."
+    fi
+    check_above "$STATE" "$repair"
+    # Root may have it on another disk, by a link.
+    # shellcheck disable=SC2016 # expanded by the shell that answers
+    ask as_root 'cd "$1" 2>/dev/null && pwd -P' "$STATE"
+    real=${said:-$STATE}
+    [ "$real" = "$STATE" ] || check_above "$real" "$repair"
+    ask as_root "$WHOSE" "$real"
+    if [ -n "$said" ] && is_foreign 0 && is_foreign "$(id -u "$SERVICE_USER" 2>/dev/null)"; then
+        die 1 "$real belongs to another account, or others can change it, so it is not a safe place for the service. Nothing was changed. $instead"
+    fi
 }
 
 # macOS: an account of that name which this installer did not make stays as it is.
@@ -780,8 +825,9 @@ look_at_running() {
 # remember <process>: its account, folder, variables and command line, to look at them and to
 # start it again as it was. They stay in this shell, and in no file. Of the last two, each
 # line is one word. Where a word has an end of line in it, the character 1 stands for that.
+# The account is the one that has started it.
 remember() {
-    uid=$(ps -o uid= -p "$1" | tr -d ' ')
+    uid=$(ps -o ruid= -p "$1" | tr -d ' ')
     [ -n "$uid" ] || return 1
     if [ -z "$SUDO" ] && [ "$(id -u)" != 0 ] && [ "$(id -u)" != "$uid" ]; then
         get_sudo "another account runs an iogridd (process $1)."
@@ -789,6 +835,9 @@ remember() {
     its_user=$(id -nu "$uid")
     if [ "$OS" = linux ]; then
         its_folder=$(as_root readlink "/proc/$1/cwd" 2>/dev/null) || return 1
+        program=$(as_root readlink "/proc/$1/exe" 2>/dev/null) || return 1
+        # It says so of a file in whose place there is another one by now.
+        program=${program% (deleted)}
         its_variables=$(words_of "/proc/$1/environ")
         its_command=$(words_of "/proc/$1/cmdline")
     else
@@ -820,7 +869,20 @@ remember() {
     # Without the mark at the end somebody refused, or the process is gone.
     case "$its_variables" in *.) ;; *) return 1 ;; esac
     case "$its_command" in ?*.) ;; *) return 1 ;; esac
-    eval "user_$1=\$its_user folder_$1=\$its_folder"
+    foreign=
+    if [ "$uid" = 0 ]; then
+        # What root runs is known by its file, by whatever name somebody has called it.
+        case "${program##*/}" in
+            iogridd*) ;;
+            *) die 1 "Process $1 of root is called iogridd, and its program is $program. Nothing was changed. Stop it ('sudo kill $1'), then run this again." ;;
+        esac
+        its_command=$(
+            printf '%s\n' "$program"
+            printf '%s' "$its_command" | sed 1d
+        )
+        find_foreign "$program"
+    fi
+    eval "user_$1=\$its_user folder_$1=\$its_folder foreign_$1=\$foreign"
     eval "variables_$1=\${its_variables%.} command_$1=\${its_command%.}"
 }
 
@@ -828,7 +890,8 @@ remember() {
 # there.
 words_of() { { as_root cat "$1" 2>/dev/null && printf .; } | LC_ALL=C tr '\n\000' '\001\n'; }
 
-# noted <process> <user, folder, variables or command>
+# noted <process> <user, folder, variables, command or foreign>. The last one is for a program
+# of root: what others can change on the way to its file.
 noted() { eval "printf '%s' \"\${$2_$1:-}\""; }
 
 is_gone() {
@@ -1057,8 +1120,10 @@ fetch() {
     fi
     FETCHED=1
     # shellcheck disable=SC2016 # expanded by the shell that writes
-    at_program sh -c 'umask 077; rm -f "$1"; cat >"$1"' - "$NEW" <"$WORK/iogridd" \
-        || die 1 "The program cannot be written into $folder. Nothing was changed."
+    if ! at_program sh -c 'umask 077; rm -f "$1"; cat >"$1"' - "$NEW" <"$WORK/iogridd"; then
+        [ "$PROGRAM_OF" = root ] || warn "The folder of the program has to belong to $PERSON: sudo chown -h $PERSON '$folder'"
+        die 1 "The program cannot be written into $folder. Nothing was changed."
+    fi
     # What counts is the copy that will run. Nobody else can open or start it before that is
     # checked too.
     [ "$(at_program cat "$NEW" | sha256)" = "$got" ] || die 2 "The program is not the one that was checked. Nothing was changed."
@@ -1909,7 +1974,12 @@ put_back() {
         done
     fi
     for pid in $BY_HAND; do
-        [ -n "$(processes)" ] || start_again "$pid"
+        if [ -n "$(processes)" ]; then break; fi
+        if [ -z "$(noted "$pid" foreign)" ]; then
+            start_again "$pid"
+        else
+            warn "Others than root can change $(noted "$pid" foreign), so this does not start a program there as root."
+        fi
     done
 
     if [ "$RAN" = 1 ] && ! runs_again; then
@@ -1979,7 +2049,7 @@ finish() {
 link_program() {
     may=
     if [ "$(id -u)" != 0 ] && ! is_writable /usr/local/bin; then may="sudo -n"; fi
-    if ! { $may mkdir -p /usr/local/bin && $may ln -sf "$PROGRAM" /usr/local/bin/iogridd; } 2>/dev/null; then
+    if ! { $may mkdir -p /usr/local/bin && $may ln -sfn "$PROGRAM" /usr/local/bin/iogridd; } 2>/dev/null; then
         warn "The program is not on your PATH, because /usr/local/bin cannot be written. Its full path is $PROGRAM"
     fi
     copy=/opt/homebrew/bin/iogridd

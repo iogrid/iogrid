@@ -91,8 +91,8 @@ type handlers struct {
 func (h *handlers) mount(r chi.Router) {
 	r.Get("/v1/xcode-versions", h.listXcodeVersions)
 	idle := sharedserver.IdleLimit(idleLimit)
-	// The server itself has no limits (LongLivedStreams), because files and the live
-	// log need none: see files.go.
+	// The server itself limits only the time of a body (LongLivedStreams), because files
+	// and the live log need nothing else: see files.go.
 	limit := middleware.Timeout(time.Minute)
 
 	// Customer-facing subtree under /v1/builds — wraps the auth middleware.
@@ -158,7 +158,7 @@ func (h *handlers) internalUpdateStatus(w http.ResponseWriter, r *http.Request) 
 	buildID := chi.URLParam(r, "id")
 	var body internalStatusBody
 	if err := decodeJSON(r, &body, maxInternalJSON); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
+		bodyError(w, err)
 		return
 	}
 	if body.Status == "" {
@@ -189,7 +189,7 @@ func (h *handlers) internalAppendLog(w http.ResponseWriter, r *http.Request) {
 	buildID := chi.URLParam(r, "id")
 	var body internalLogBody
 	if err := decodeJSON(r, &body, maxInternalJSON); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
+		bodyError(w, err)
 		return
 	}
 	lines := body.Lines
@@ -261,7 +261,7 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	var body submitBody
 	if err := decodeJSON(r, &body, maxJSON); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
+		bodyError(w, err)
 		return
 	}
 	// Premium-tier gate on webhooks — only "pro" and "enterprise" plans
@@ -440,6 +440,16 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 		"error":   code,
 		"message": message,
 	})
+}
+
+// bodyError answers a request whose body cannot be read. The command asks again after a 408,
+// and takes a 400 as the last word.
+func bodyError(w http.ResponseWriter, err error) {
+	if sharedserver.Late(err) {
+		writeError(w, http.StatusRequestTimeout, "late_body", err.Error())
+		return
+	}
+	writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
 }
 
 func notFound(w http.ResponseWriter) {

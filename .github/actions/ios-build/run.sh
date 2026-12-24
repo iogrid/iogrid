@@ -34,8 +34,10 @@ else
     fail "this version of the action has no tool for $file yet; set the inputs version and sha256"
 fi
 
-tool="${RUNNER_TEMP:?}/iogrid-$version/$file"
-mkdir -p "$(dirname "$tool")"
+# A folder for this step alone: the file of a program that runs, or has ended a moment ago,
+# cannot be written again, and another step of the job may use the same version.
+dir="$(mktemp -d "${RUNNER_TEMP:?}/iogrid-$version.XXXXXX")"
+tool="$dir/$file"
 curl --fail --silent --show-error --location --retry 5 --output "$tool" \
   "${RELEASES_URL:-https://github.com/iogrid/iogrid/releases/download}/$version/$file" ||
   fail "the iogrid tool $version could not be downloaded"

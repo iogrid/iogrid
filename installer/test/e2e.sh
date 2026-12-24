@@ -259,6 +259,19 @@ step "Uninstall for the person who installed it"
 nothing_runs
 [ ! -e "$state" ] || fail "$state is still there"
 if "$program" uninstall >"$work/out" 2>&1; then fail "it says that it removed something"; fi
+if [ "$os" = darwin ]; then
+    # sudo keeps HOME on a Mac. root writes nothing there.
+    # shellcheck disable=SC2024 # what it says goes into a file of this account
+    if sudo env "HOME=$HOME" "$program" configure >"$work/out" 2>&1; then fail "root writes into the folder of the person"; fi
+    grep -q "Run this without sudo" "$work/out" || fail "it does not say why: $(cat "$work/out")"
+    [ ! -e "$HOME/.iogrid" ] || fail "root has made $HOME/.iogrid"
+    # A folder of root there, from an older version. The person may not delete what is in it.
+    sudo mkdir -m 755 "$HOME/.iogrid"
+    sudo touch "$HOME/.iogrid/key.pem"
+    if "$program" uninstall >"$work/out" 2>&1; then fail "it says nothing of a key that stays"; fi
+    same "$(grep '^Error: ' "$work/out")" "Error: this could not be removed: '$HOME/.iogrid/key.pem'. It is not needed any more. To delete it: sudo rm -r '$HOME/.iogrid/key.pem'" "what it says of the key"
+    sudo rm -r "$HOME/.iogrid"
+fi
 sudo rm "$program"
 nothing_installed "after uninstall"
 
@@ -346,7 +359,7 @@ if [ "$os" = darwin ]; then
         || fail "iOS builds: $(cat "$work/status")"
     # Whoever else than root can change these, can lead root somewhere else in them.
     ls -ld /private/var /private/var/log "/Library/Application Support" /Library/LaunchDaemons /usr/local /usr/local/libexec
-    # A link of the person to files of root. The uninstall runs as root and does not follow it.
+    # A link of the person to files of root. The link goes and they stay, and that is all.
     sudo mkdir /private/var/not-of-iogrid
     sudo touch /private/var/not-of-iogrid/key.pem
     ln -s /private/var/not-of-iogrid "$HOME/.iogrid"
@@ -355,7 +368,9 @@ fi
 same "$(grep -c "the program itself is still there" "$work/out")" 1 "how often it says that the program stays"
 if [ "$os" = darwin ]; then
     [ -e /private/var/not-of-iogrid/key.pem ] || fail "the uninstall follows a link of the person"
-    rm "$HOME/.iogrid"
+    same "$(grep -c "$HOME/.iogrid leads to /private/var/not-of-iogrid, in another account" "$work/out")" 1 "how often it says that they stay"
+    if grep "sudo rm" "$work/out"; then fail "it says that they are to be deleted"; fi
+    if [ -L "$HOME/.iogrid" ]; then fail "the link is still there"; fi
     sudo rm -r /private/var/not-of-iogrid
 fi
 nothing_runs
@@ -656,7 +671,9 @@ is_up || fail "status: $(cat "$work/status")"
 kill "$parent"
 wait "$parent" || true
 
-if [ "$os" = linux ]; then
+if [ "$os" = linux ] && [ "$(sudo id -u)" != 0 ]; then
+    step "SKIPPED, needs root: started by hand by root"
+elif [ "$os" = linux ]; then
     step "Started by hand by root with another state folder: the machine stays the same"
     stop_service
     mkdir "$work/root"
@@ -664,6 +681,18 @@ if [ "$os" = linux ]; then
     by_hand sudo env "HOME=$work/root" "./$file" run
     wait_up "started by hand" "$work/root/.iogrid"
     offer "$work/broken"
+    install_with "IOGRID_PAIR_CODE=$(code)"
+    same "$rc" 3 "exit code"
+    # The person can change that file. So root does not start it, and the installer says how it ran.
+    same "$(processes)" "" "programs after going back"
+    grep -q "so this does not start a program there as root" "$work/out" || fail "it does not say why"
+    grep -q "It ran in $work/by hand as: $work/by hand/$file run" "$work/out" || fail "it does not say how it ran"
+    # In a folder of root it runs again.
+    of_root=/var/lib/started-by-root
+    sudo mkdir -m 755 "$of_root"
+    sudo install -m 755 "$iogridd" "$of_root/$file"
+    by_hand sudo env "HOME=$work/root" "$of_root/$file" run
+    wait_up "started by root" "$work/root/.iogrid"
     install_with "IOGRID_PAIR_CODE=$(code)"
     same "$rc" 3 "exit code"
     [ ! -e "$state" ] || fail "$state is still there"
@@ -674,6 +703,7 @@ if [ "$os" = linux ]; then
     same "$rc" 0 "exit code"
     is_up || fail "status: $(cat "$work/status")"
     only_the_service "after a start by root"
+    sudo rm -r "$of_root"
     same "$(provider_id)" "$id" "provider id"
     same "$(hash_of "$state/key.pem")" "$key" "key"
 fi

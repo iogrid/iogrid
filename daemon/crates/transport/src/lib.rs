@@ -2551,52 +2551,41 @@ mod tests {
         let svc = wlv1::workload_dispatch_service_server::WorkloadDispatchServiceServer::new(
             stub.clone(),
         );
-        // Bind a TCP listener on an OS-picked port to discover the addr,
-        // then immediately drop it so tonic's Server can re-bind. We retry
-        // on the off-chance of a TOCTOU collision with another test.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        drop(listener);
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
         tokio::spawn(async move {
             Server::builder()
                 .add_service(svc)
-                .serve_with_shutdown(addr, async {
-                    let _ = shutdown_rx.await;
-                })
+                .serve_with_incoming_shutdown(
+                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    async {
+                        let _ = shutdown_rx.await;
+                    },
+                )
                 .await
                 .ok();
         });
-        // Wait for the server to start listening — poll TCP connect.
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while std::time::Instant::now() < deadline {
-            if tokio::net::TcpStream::connect(addr).await.is_ok() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
         (addr, shutdown_tx, stub)
     }
 
     // The edge in front of the coordinator keeps the stream open when the coordinator
     // behind it was restarted. Then nobody ends it but this program.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_silent_dispatch_stream_is_opened_again() {
-        let (addr, _shutdown, stub) = spawn_stub_server().await;
+        let (connector, stub) = spawn_stub_in_program();
         stub.pings.store(true, Ordering::SeqCst);
         let (_out_tx, out_rx) = mpsc::channel::<DispatchFrame>(8);
         let (in_tx, mut in_rx) = mpsc::channel::<DispatchFrame>(8);
         let (out_rx, in_tx) = (Arc::new(Mutex::new(out_rx)), Arc::new(in_tx));
         let (_keep, cancel) = tokio::sync::watch::channel(false);
         let second = Duration::from_secs(1);
-        let opened = Arc::new(AtomicUsize::new(0));
-        let opens = opened.clone();
         let going = tokio::spawn(run_with_reconnect(second, second * 60, cancel, move || {
             let (out_rx, in_tx) = (out_rx.clone(), in_tx.clone());
-            opens.fetch_add(1, Ordering::SeqCst);
+            let connector = connector.clone();
             async move {
-                let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-                let channel = endpoint.connect().await.unwrap();
+                let endpoint = Endpoint::from_static("http://stub.example");
+                let channel = endpoint.connect_with_connector(connector).await.unwrap();
                 let hello = DispatchHello {
                     provider_id: "00000000-0000-0000-0000-0000000000cc".into(),
                     supported_types: offering(&["BANDWIDTH"]).1,
@@ -2608,8 +2597,6 @@ mod tests {
         }));
         let hello = in_rx.recv().await.unwrap();
         assert!(matches!(hello, DispatchFrame::CoordinatorHello { .. }));
-        // From here on the time of the test runs as fast as it can.
-        tokio::time::pause();
         for _ in 0..20 {
             let ping = in_rx.recv().await.unwrap();
             assert!(matches!(ping, DispatchFrame::Ping { .. }), "{ping:?}");
@@ -2620,21 +2607,12 @@ mod tests {
             "it is still the first"
         );
         stub.pings.store(false, Ordering::SeqCst);
-        let silent = tokio::time::Instant::now();
-        while opened.load(Ordering::SeqCst) == 1 {
-            assert!(silent.elapsed() < second * 90, "it waits for ever");
-            tokio::time::sleep(second).await;
-        }
-        // The network needs real time.
-        tokio::time::resume();
-        let again = async {
-            while !matches!(
-                in_rx.recv().await,
-                Some(DispatchFrame::CoordinatorHello { .. })
-            ) {}
-        };
-        let again = tokio::time::timeout(second * 20, again).await;
-        again.expect("another stream that works");
+        let again = tokio::time::timeout(second * 90, in_rx.recv()).await;
+        let again = again.expect("it waits for ever").unwrap();
+        assert!(
+            matches!(again, DispatchFrame::CoordinatorHello { .. }),
+            "{again:?}"
+        );
         going.abort();
     }
 
@@ -2664,6 +2642,42 @@ mod tests {
         let wait = |n: usize| begins[n + 1] - ends[n];
         assert!(wait(5) > second * 10, "{:?}", wait(5));
         assert!(wait(6) < second * 2, "{:?}", wait(6));
+    }
+
+    /// Connects to a stub by pipes inside this program, a new one each time. For a test
+    /// with a stopped clock: the clock jumps to the next timer as soon as no task has
+    /// anything to do, and it takes no notice of bytes that are on their way through a
+    /// socket, or that the kernel holds back there.
+    #[derive(Clone)]
+    struct InProgram(mpsc::UnboundedSender<std::io::Result<tokio::io::DuplexStream>>);
+
+    impl Service<Uri> for InProgram {
+        type Response = TokioIo<tokio::io::DuplexStream>;
+        type Error = std::io::Error;
+        type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
+
+        fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn call(&mut self, _uri: Uri) -> Self::Future {
+            let (ours, stubs) = tokio::io::duplex(64 * 1024);
+            let sent = self.0.send(Ok(stubs));
+            let refused = |_| std::io::ErrorKind::ConnectionRefused.into();
+            std::future::ready(sent.map(|()| TokioIo::new(ours)).map_err(refused))
+        }
+    }
+
+    fn spawn_stub_in_program() -> (InProgram, StubDispatch) {
+        let stub = StubDispatch::default();
+        let svc = wlv1::workload_dispatch_service_server::WorkloadDispatchServiceServer::new(
+            stub.clone(),
+        );
+        let (connections, incoming) = mpsc::unbounded_channel();
+        let incoming = tokio_stream::wrappers::UnboundedReceiverStream::new(incoming);
+        let server = Server::builder().add_service(svc);
+        tokio::spawn(server.serve_with_incoming(incoming));
+        (InProgram(connections), stub)
     }
 
     fn offering(

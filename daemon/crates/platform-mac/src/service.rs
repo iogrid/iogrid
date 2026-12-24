@@ -315,9 +315,9 @@ impl Mac {
             Whose::Root => {
                 let mut left = Vec::new();
                 let found = if is_home {
-                    self.remove_agent(folder, &me.to_string(), &mut left, say)
+                    self.remove_agent(folder, me, &mut left, say)
                 } else {
-                    remove_files(folder, &mut left, say)
+                    self.remove_files(folder, me, &mut left, say)
                 };
                 if left.is_empty() {
                     return Ok(found);
@@ -343,19 +343,22 @@ impl Mac {
         }
     }
 
-    /// By the name of the folder and where that leads, from the top.
     fn whose(&self, folder: &Path) -> Whose {
-        for folder in [Some(folder.to_owned()), folder.canonicalize().ok()] {
-            let above: Vec<&Path> = folder.iter().flat_map(|it| it.ancestors()).collect();
-            for place in above.into_iter().rev() {
-                match (self.owner_of)(place) {
-                    Some(it) if it.uid != 0 => return Whose::Account(it.uid, it.gid),
-                    Some(it) if it.others => return Whose::Others(place.to_owned()),
-                    _ => {}
-                }
+        for place in way_to(folder) {
+            match (self.owner_of)(&place) {
+                Some(it) if it.uid != 0 => return Whose::Account(it.uid, it.gid),
+                Some(it) if it.others => return Whose::Others(place),
+                _ => {}
             }
         }
         Whose::Root
+    }
+
+    /// Whether this folder, or one above it, belongs to a person. sudo keeps `HOME` on a Mac,
+    /// and what root writes there the person may not be able to delete.
+    pub fn is_of_a_person(&self, folder: &Path) -> bool {
+        // Accounts of macOS and of services have lower numbers.
+        matches!(self.whose(folder), Whose::Account(500.., _))
     }
 
     /// Take away what older versions left in the account of a person, but nothing that is
@@ -365,13 +368,15 @@ impl Mac {
     fn remove_agent(
         &self,
         home: &Path,
-        uid: &str,
+        uid: u32,
         left: &mut Vec<String>,
         say: &mut dyn FnMut(String),
     ) -> bool {
         let mut found = false;
+        let agents = self.real(&home.join("Library/LaunchAgents"), uid);
         for name in ["org.iogrid.daemon", "io.iogrid.daemon", "org.iogrid"] {
-            let file = home.join(format!("Library/LaunchAgents/{name}.plist"));
+            let Some(agents) = &agents else { break };
+            let file = agents.join(format!("{name}.plist"));
             if !file.exists() {
                 continue;
             }
@@ -390,8 +395,118 @@ impl Mac {
                 say(format!("removed {}", file.display()));
             }
         }
-        remove_files(&home.join(".iogrid"), left, say) || found
+        self.remove_files(&home.join(".iogrid"), uid, left, say) || found
     }
+
+    /// A folder by its real name. A person may have it on another disk. But what a link leads
+    /// to in the account of somebody else is not iogridd's, whatever its name is: then None.
+    #[cfg(unix)]
+    fn real(&self, folder: &Path, me: u32) -> Option<PathBuf> {
+        let there = folder.canonicalize().ok()?;
+        let is_mine = || (self.owner_of)(&there).is_some_and(|it| it.uid == me);
+        (there == folder || is_mine()).then_some(there)
+    }
+
+    /// Take iogridd's own files out of a folder of the account `me`, where others may lie too.
+    /// What cannot be removed goes into `left`. Returns whether there were any.
+    #[cfg(unix)]
+    fn remove_files(
+        &self,
+        folder: &Path,
+        me: u32,
+        left: &mut Vec<String>,
+        say: &mut dyn FnMut(String),
+    ) -> bool {
+        use std::io::ErrorKind::{NotFound, PermissionDenied};
+        let is_closed = |e: &std::io::Error| e.kind() == PermissionDenied;
+        let link = folder;
+        let Some(folder) = self.real(link, me) else {
+            let there = link.canonicalize();
+            let nothing = there.as_ref().is_err_and(|e| e.kind() == NotFound);
+            return match there.or_else(|_| link.read_link()) {
+                Ok(there) if !link.is_symlink() => {
+                    say(stays(link, &there));
+                    false
+                }
+                Ok(there) => {
+                    if std::fs::remove_file(link).is_err() {
+                        left.push(in_quotes(link));
+                    } else if nothing {
+                        say(format!("removed the link {}", link.display()));
+                    } else {
+                        say(format!("removed the link: {}", stays(link, &there)));
+                    }
+                    true
+                }
+                Err(e) if is_closed(&e) => {
+                    left.push(in_quotes(link));
+                    true
+                }
+                Err(_) => false,
+            };
+        };
+        if std::fs::read_dir(&folder).is_err_and(|e| is_closed(&e)) {
+            // Nobody knows what is in it.
+            left.push(in_quotes(&folder));
+            return true;
+        }
+        let before = left.len();
+        let mut gone = false;
+        let mut try_it = |path: &Path, removed: std::io::Result<()>| match removed {
+            Ok(()) => gone = true,
+            Err(_) if path.symlink_metadata().is_ok() => left.push(in_quotes(path)),
+            Err(_) => {}
+        };
+        // First the links among them, so that no name below leads out of this folder.
+        for name in FOLDERS {
+            let inside = folder.join(name);
+            if inside.is_symlink() {
+                try_it(&inside, std::fs::remove_file(&inside));
+            }
+        }
+        for name in FILES {
+            let file = folder.join(name);
+            try_it(&file, std::fs::remove_file(&file));
+        }
+        for name in FOLDERS {
+            let inside = folder.join(name);
+            if name == "run" {
+                // Something of somebody else may be in it.
+                let _ = std::fs::remove_dir(inside);
+            } else {
+                try_it(&inside, std::fs::remove_dir_all(&inside));
+            }
+        }
+        if left.len() > before {
+            return true;
+        }
+        if gone && std::fs::remove_dir(&folder).is_ok() {
+            if link.is_symlink() {
+                let _ = std::fs::remove_file(link);
+            }
+            say(format!("removed {}", folder.display()));
+        } else if gone {
+            say(format!(
+                "removed what iogridd had in {}; other files are there, and they stay",
+                folder.display()
+            ));
+        }
+        gone
+    }
+}
+
+/// All folders above this one and itself, from the top, also where each link on the way leads.
+fn way_to(folder: &Path) -> Vec<PathBuf> {
+    let above = folder.parent();
+    let mut way = above.map(way_to).unwrap_or_default();
+    way.push(folder.to_owned());
+    // One that leads in a circle does not exist.
+    if folder.is_symlink() && folder.exists() {
+        if let (Some(above), Ok(to)) = (above, folder.read_link()) {
+            way.extend(way_to(&above.join(to)));
+        }
+    }
+    way
 }
 
 /// `program`, which is iogridd, cleans up in the account of a person: in the home folder, or
@@ -409,50 +524,6 @@ fn in_account(program: &Path, folder: &Path, is_home: bool, (uid, gid): (u32, u3
     }
     again.arg(CLEAN_UP).uid(uid).gid(gid);
     again
-}
-
-/// Take iogridd's own files out of a folder where others may lie too. What cannot be removed
-/// goes into `left`. Returns whether there were any.
-#[cfg(unix)]
-fn remove_files(folder: &Path, left: &mut Vec<String>, say: &mut dyn FnMut(String)) -> bool {
-    let closed = |e: std::io::Error| e.kind() == std::io::ErrorKind::PermissionDenied;
-    if std::fs::read_dir(folder).err().is_some_and(closed) {
-        // Nobody knows what is in it.
-        left.push(in_quotes(folder));
-        return true;
-    }
-    let before = left.len();
-    let mut gone = false;
-    let mut try_it = |path: &Path, removed: std::io::Result<()>| match removed {
-        Ok(()) => gone = true,
-        Err(_) if path.symlink_metadata().is_ok() => left.push(in_quotes(path)),
-        Err(_) => {}
-    };
-    for name in FILES {
-        let file = folder.join(name);
-        try_it(&file, std::fs::remove_file(&file));
-    }
-    for name in FOLDERS {
-        let inside = folder.join(name);
-        if name == "run" {
-            // Something of somebody else may be in it.
-            let _ = std::fs::remove_dir(inside);
-        } else {
-            try_it(&inside, std::fs::remove_dir_all(&inside));
-        }
-    }
-    if left.len() > before {
-        return true;
-    }
-    if gone && std::fs::remove_dir(folder).is_ok() {
-        say(format!("removed {}", folder.display()));
-    } else if gone {
-        say(format!(
-            "removed what iogridd had in {}; other files are there, and they stay",
-            folder.display()
-        ));
-    }
-    gone
 }
 
 /// Whether something of this name in the state folder is iogridd's. A file that is being
@@ -476,6 +547,16 @@ fn remove(path: &Path, left: &mut Vec<String>) -> bool {
         left.push(in_quotes(path));
     }
     gone
+}
+
+/// The line about a folder that is not iogridd's.
+#[cfg(unix)]
+fn stays(folder: &Path, there: &Path) -> String {
+    format!(
+        "{} leads to {}, in another account, and all that is there stays",
+        folder.display(),
+        there.display()
+    )
 }
 
 /// As a person can copy it into a command.
@@ -717,7 +798,7 @@ esac
         let mut say = |line: String| said += &line;
         let mut left = Vec::new();
         let home = test.path("home");
-        test.mac().remove_agent(&home, "501", &mut left, &mut say);
+        test.mac().remove_agent(&home, 501, &mut left, &mut say);
         assert_eq!(left, [""; 0]);
         assert!(said.contains("other files are there"), "{said}");
         assert!(test
@@ -734,8 +815,9 @@ esac
         // Nothing but ours was in it.
         std::fs::remove_file(test.path("home/.iogrid/id_ed25519")).unwrap();
         test.put("home/.iogrid/key.pem", "");
+        let state = test.path("home/.iogrid");
         let again =
-            |left: &mut Vec<String>| remove_files(&test.path("home/.iogrid"), left, &mut |_| {});
+            |left: &mut Vec<String>| test.mac().remove_files(&state, 501, left, &mut |_| {});
         assert!(again(&mut left));
         assert!(!again(&mut left));
         assert_eq!(left, [""; 0]);
@@ -776,6 +858,147 @@ esac
     }
 
     #[test]
+    fn a_link_of_the_person_to_a_folder_of_somebody_else_leads_nowhere() {
+        let clean_up = |test: &Test| {
+            let mut said = String::new();
+            let mut say = |line: String| said += &(line + "\n");
+            let home = test.path("home");
+            let done = test
+                .mac()
+                .clean_up(&home, true, 501, Path::new("x"), &mut say);
+            (done.map_err(|e| e.to_string()), said)
+        };
+        let link = |test: &Test, to: &str, name: &str| {
+            let name = test.path(name);
+            std::fs::create_dir_all(name.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(test.path(to), name).unwrap();
+        };
+        let rights = |test: &Test, name: &str, mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(test.path(name), mode).unwrap();
+        };
+        // The link goes. What it leads to stays, also when this account may delete there, and
+        // one line says where that is. No command names anything there.
+        for mode in [0o555, 0o755, 0] {
+            let test = Test::new("");
+            test.put("roots/x/key.pem", "");
+            link(&test, "roots/x", "home/.iogrid");
+            rights(&test, "roots", mode);
+            let (done, said) = clean_up(&test);
+            rights(&test, "roots", 0o755);
+            assert_eq!(done, Ok(true), "{said}");
+            assert_eq!(said.lines().count(), 1, "{said}");
+            let there = test.path("roots/x").display().to_string();
+            assert!(said.contains(&there) && said.contains("all that is there stays"));
+            assert!(!test.path("home/.iogrid").is_symlink());
+            assert!(test.path("roots/x/key.pem").exists());
+        }
+        // On another disk, but the person's own.
+        let test = Test::new("");
+        test.put("disk/of-501/key.pem", "");
+        link(&test, "disk/of-501", "home/.iogrid");
+        assert_eq!(clean_up(&test).0, Ok(true));
+        assert!(!test.path("disk/of-501").exists());
+        assert!(!test.path("home/.iogrid").is_symlink());
+        // Something of the person is in it. Then that folder stays, and so does the link.
+        test.put("disk/of-501/key.pem", "");
+        test.put("disk/of-501/photo", "");
+        link(&test, "disk/of-501", "home/.iogrid");
+        assert_eq!(clean_up(&test).0, Ok(true));
+        assert!(!test.path("home/.iogrid/key.pem").exists());
+        assert!(test.path("home/.iogrid/photo").exists());
+        // What it says to delete there is a name without the link.
+        test.put("disk/of-501/key.pem", "");
+        rights(&test, "disk/of-501", 0o555);
+        let (done, _) = clean_up(&test);
+        rights(&test, "disk/of-501", 0o755);
+        let there = test.path("disk/of-501/key.pem");
+        let command = format!("sudo rm -r '{}'", there.display());
+        assert!(done.unwrap_err().ends_with(&command));
+        // It leads to nothing, as after the folder of the service has gone.
+        let test = Test::new("");
+        link(&test, "gone", "home/.iogrid");
+        let (done, said) = clean_up(&test);
+        assert!(
+            done == Ok(true) && !said.contains("another account"),
+            "{said}"
+        );
+        assert!(!test.path("home/.iogrid").is_symlink());
+        assert_eq!(clean_up(&test), (Ok(false), String::new()));
+    }
+
+    #[test]
+    fn a_link_on_the_way_or_inside_leads_nowhere_either() {
+        let test = Test::new("");
+        for name in ["key.pem", "iogridd.sock", "org.iogrid.plist"] {
+            test.put(&format!("roots/{name}"), "");
+        }
+        let link = |name: &str| {
+            let name = test.path(name);
+            std::fs::create_dir_all(name.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(test.path("roots"), name).unwrap();
+        };
+        link("home/Library/LaunchAgents");
+        link("home/.iogrid/run");
+        link("home/.iogrid/ios-builds");
+        link("home/on-the-way");
+        test.put("home/.iogrid/key.pem", "");
+        std::fs::create_dir(test.path("roots/iogrid")).unwrap();
+        test.put("roots/iogrid/key.pem", "");
+        let mode = |mode| {
+            for name in ["roots", "roots/iogrid"] {
+                let mode = std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(test.path(name), mode).unwrap();
+            }
+        };
+        mode(0o555);
+        let mut said = String::new();
+        let mut say = |line: String| said += &(line + "\n");
+        let mac = test.mac();
+        let mut clean_up = |folder: &str, is_home| {
+            let folder = test.path(folder);
+            let done = mac.clean_up(&folder, is_home, 501, Path::new("x"), &mut say);
+            done.map_err(|e| e.to_string())
+        };
+        let home = clean_up("home", true);
+        let state = clean_up("home/on-the-way/iogrid", false);
+        mode(0o755);
+        assert_eq!((home, state), (Ok(true), Ok(false)), "{said}");
+        assert!(!test.path("home/.iogrid").exists());
+        let there = test.path("roots/iogrid").display().to_string();
+        assert!(said.contains(&format!("leads to {there}, in another account")));
+        for name in [
+            "key.pem",
+            "iogridd.sock",
+            "org.iogrid.plist",
+            "iogrid/key.pem",
+        ] {
+            assert!(test.path(&format!("roots/{name}")).exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn root_writes_nothing_below_a_folder_of_a_person() {
+        let test = Test::new("");
+        for folder in ["of-501/x", "of-450", "roots"] {
+            std::fs::create_dir_all(test.path(folder)).unwrap();
+        }
+        // The first two are not there yet.
+        for (folder, is) in [
+            ("of-501/.iogrid", true),
+            ("roots/.iogrid", false),
+            ("of-501/x", true),
+            ("of-450", false),
+        ] {
+            assert_eq!(
+                test.mac().is_of_a_person(&test.path(folder)),
+                is,
+                "{folder}"
+            );
+        }
+    }
+
+    #[test]
     fn root_asks_whose_every_folder_on_the_way_is() {
         let test = Test::new("");
         for folder in ["of-501/of-502/x", "open/of-501", "roots/x"] {
@@ -797,6 +1020,10 @@ esac
         assert_eq!(whose("of-501/link"), Whose::Account(501, 1501));
         assert_eq!(whose("roots/link"), Whose::Account(501, 1501));
         assert_eq!(whose("roots/dead"), Whose::Root);
+        // Also a link of the person in the middle, that leads to root.
+        link("roots/x", "of-501/to-root");
+        link("of-501/to-root", "roots/there-and-back");
+        assert_eq!(whose("roots/there-and-back"), Whose::Account(501, 1501));
         // What it really asks.
         assert_eq!(Mac::default().whose(Path::new("/etc/passwd")), Whose::Root);
         std::fs::create_dir(test.path("all")).unwrap();

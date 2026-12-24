@@ -249,6 +249,7 @@ type Store interface {
 	UpdateSchedulingConfig(ctx context.Context, cfg *SchedulingConfig) (*SchedulingConfig, error)
 
 	// Audit + Earnings --------------------------------------------------
+	// AppendAuditEvent does nothing when an event with the ID of e is there already.
 	AppendAuditEvent(ctx context.Context, e AuditEvent) error
 	ListAuditEvents(ctx context.Context, providerID string, opts AuditQuery) ([]AuditEvent, string, error)
 	SubscribeAuditEvents(providerID string) (<-chan AuditEvent, func())
@@ -717,6 +718,10 @@ func (m *memStore) AppendAuditEvent(_ context.Context, e AuditEvent) error {
 		e.OccurredAt = time.Now().UTC()
 	}
 	m.mu.Lock()
+	if slices.ContainsFunc(m.audits, func(have AuditEvent) bool { return have.ID == e.ID }) {
+		m.mu.Unlock()
+		return nil
+	}
 	m.audits = append(m.audits, e)
 	m.mu.Unlock()
 

@@ -55,6 +55,7 @@ secrets/
 apple-says.txt
 *adhoc-plan*.json
 /cmd/adhoc/adhoc
+/cmd/onecert/onecert
 
 # Tart / VM images (large, don't commit)
 *.qcow2
