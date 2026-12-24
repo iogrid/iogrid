@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# Builds the app for the iPhone simulator, starts it there and takes a picture.
-# Unsigned, so it needs no Apple account. Runs on any Mac with Apple silicon, Xcode, Node,
-# CocoaPods and Go or Homebrew; .github/workflows/own-app.yml runs it on a Mac of ioGrid.
+# Runs the Swift tests, builds the app for the iPhone simulator, starts it there and takes
+# a picture. It needs no Apple account and no certificate: Xcode signs every app for the
+# simulator with the local signature, whatever certificate the project names. Do not switch
+# that off (CODE_SIGNING_ALLOWED=NO): such an app has no rights, its keychain refuses
+# every call (-34018), and Connect ends with an error.
 #
-# It fails when the screen does not say what each state of the tunnel needs.
+# Runs on any Mac with Apple silicon, Xcode, Node, CocoaPods and Go or Homebrew;
+# .github/workflows/own-app.yml runs it on a Mac of ioGrid.
+#
+# It fails when a Swift test fails, or when the screen does not say what each state of the
+# tunnel needs.
 #
 # Leaves in build/: ioGrid.app.tar.gz, and pictures of
 #   screenshot.png      the first start
@@ -19,6 +25,8 @@ part() { echo "== $1: $((SECONDS - start)) s"; start=$SECONDS; }
 quiet() { local log="build/$1.log"; shift; "$@" >"$log" 2>&1 || { tail -n 40 "$log"; exit 1; }; }
 
 rm -rf build && mkdir build
+bash scripts/test-swift.sh
+part "Swift tests"
 command -v go >/dev/null || quiet brew brew install go
 part "Go"
 quiet npm npm install --legacy-peer-deps --no-audit --no-fund
@@ -35,7 +43,7 @@ quiet wireguard make -C vendor/wireguard-apple-swift6/Sources/WireGuardKitGo \
 part "VPN library"
 xcodebuild build -workspace ios/iogrid.xcworkspace -scheme iogrid -configuration Release \
   -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
-  -derivedDataPath build/xcode ARCHS=arm64 CODE_SIGNING_ALLOWED=NO >build/xcode.log 2>&1 ||
+  -derivedDataPath build/xcode ARCHS=arm64 >build/xcode.log 2>&1 ||
   { grep -E "error:|FAILED" build/xcode.log | head -n 20 || true; tail -n 5 build/xcode.log; exit 1; }
 part "Xcode"
 

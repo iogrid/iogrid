@@ -49,12 +49,16 @@ export function __setColorScheme(scheme: 'light' | 'dark'): void {
   colorScheme = scheme;
 }
 
-/** What VoiceOver was told to say, in order. */
+/**
+ * What VoiceOver was told to say, in order. Words that do not wait for their turn
+ * (`queue`) are marked, because they cut off what it is saying.
+ */
 export const __announced: string[] = [];
 export const AccessibilityInfo = {
   isReduceMotionEnabled: async () => true,
   addEventListener: () => ({ remove() {} }),
-  announceForAccessibilityWithOptions: (words: string) => void __announced.push(words),
+  announceForAccessibilityWithOptions: (words: string, options: { queue?: boolean }) =>
+    void __announced.push(options.queue ? words : `cuts in: ${words}`),
 };
 
 /** The alerts that were shown, by title. */

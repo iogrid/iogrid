@@ -87,6 +87,11 @@ export function withReading(watch: TunnelWatch, stats: TunnelStats, now: number)
     return { ...beginWatch(watch.answeredAt ?? watch.since), last: stats, lastAt: now };
   }
 
+  // The same when one of the two was made long before it arrived, as the one that was asked
+  // for just before iOS stopped the app: more lies between them than their arrival says.
+  // The time of day may jump between two readings; that costs one of them.
+  if (Math.abs(stats.capturedAtUnixMs - watch.last.capturedAtUnixMs) > REKEY_TIMEOUT_MS) return next;
+
   if (carriesData(received)) return { ...next, answeredAt: now, unansweredSince: null };
   if (carriesData(sent)) next.unansweredSince ??= now;
   return next;

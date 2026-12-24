@@ -44,9 +44,16 @@ class PlayedVpn {
   /** The clock that only runs forward. */
   now = () => performance.now() + this.slept;
 
-  /** iOS stops the app for a while: time passes, and none of its timers runs. */
+  /**
+   * iOS stops the app for a while: time passes, and none of its timers runs. WireGuard
+   * goes on: with traffic of any kind the phone starts a handshake every two minutes.
+   */
   sleep(ms: number) {
     this.slept += ms;
+    if (this.status !== 'connected' || !this.network) return;
+    const handshakes = Math.floor(ms / 120_000);
+    this.sent += handshakes * 148;
+    if (this.home !== 'gone') this.received += handshakes * 92;
   }
 
   listen(name: string, listener: Listener) {
@@ -59,7 +66,7 @@ class PlayedVpn {
     return this.listeners.length;
   }
 
-  private send(name: string, event: Record<string, unknown>) {
+  send(name: string, event: Record<string, unknown>) {
     for (const [wanted, listener] of this.listeners) if (wanted === name) listener(event);
   }
 
@@ -116,14 +123,19 @@ class PlayedVpn {
         }
       }
     }
-    this.send('stats', {
+    this.send('stats', this.reading());
+  }
+
+  /** What the tunnel answers when the native module asks it for its counters now. */
+  reading() {
+    return {
       session_id: 'session',
       bytes_sent: this.sent,
       bytes_received: this.received,
       path_latency_ms: -1,
       handshake_age_seconds: Math.max(Math.floor(Date.now() / 1000) - this.handshakeUnix, 0),
       captured_at_unix_ms: Date.now(),
-    });
+    };
   }
 
   /** What the Swift module offers. A test may put another function in place of one. */

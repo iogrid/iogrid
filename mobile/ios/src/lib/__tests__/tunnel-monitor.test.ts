@@ -120,6 +120,15 @@ describe('while answers come back', () => {
     expect(vpn.questions).toBe(questions);
   });
 
+  it('asks nothing while the VPN is off', async () => {
+    await connected();
+    await monitor.switchOff();
+    expect(state()).toBe('OFF');
+    const { questions } = vpn;
+    await seconds(120);
+    expect(vpn.questions).toBe(questions); // it would leave the phone beside the tunnel
+  });
+
   it('shows the bytes of both directions', async () => {
     await connected();
     vpn.traffic = 1_000;
@@ -279,6 +288,18 @@ describe('an app that was away', () => {
     vpn.report('connected');
     await seconds(5);
     expect(statesSince(from)).toEqual(['VERIFYING', 'CONNECTED', 'VERIFYING', 'CONNECTED']);
+  });
+
+  it('takes no answer from a reading that was made before and arrives after', async () => {
+    await connected();
+    vpn.home = 'drops';
+    const early = vpn.reading(); // iOS stops the app before it gets this
+    vpn.sleep(600_000);
+    jest.setSystemTime(Date.now() + 600_000);
+    const from = views.length;
+    vpn.send('stats', early);
+    await seconds(30);
+    expect(statesSince(from)).toEqual(['VERIFYING', 'NO_CONNECTION']);
   });
 
   it('sees that the VPN was switched off meanwhile', async () => {

@@ -60,6 +60,20 @@ describe('withReading', () => {
     expect(watch.unansweredSince).toBeNull();
   });
 
+  it.each([
+    ['the first of two is old', 0, 60_000],
+    ['the clock was set back between them', 60_000, 0],
+  ])('reads no answer out of two that were not made one after the other: %s', (_, a, b) => {
+    const watch = watched(
+      [0, { capturedAtUnixMs: a }],
+      [1_000, { sent: 500, received: 900, capturedAtUnixMs: b }],
+    );
+    expect(watch.answeredAt).toBeNull();
+    // The next one is compared with the newer of the two again.
+    const next = add(watch, [2_000, { sent: 500, received: 1_800, capturedAtUnixMs: b + 1_000 }]);
+    expect(next.answeredAt).toBe(2_000);
+  });
+
   it('does not take a keepalive or a handshake as an answer', () => {
     const watch = watched(
       [0, {}],

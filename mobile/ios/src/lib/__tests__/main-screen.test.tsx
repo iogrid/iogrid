@@ -9,6 +9,7 @@ import MainScreen from '@/app/index';
 import { Colors } from '@/constants/theme';
 import { __reset, vpn } from '@/lib/mocks/expo-modules-core';
 import { __alerts, __announced, __setColorScheme } from '@/lib/mocks/react-native';
+import { isHost, paleWords, textOf } from './contrast';
 
 jest.mock('react-native-svg', () => ({
   __esModule: true,
@@ -50,9 +51,7 @@ async function server(url: string) {
 
 let screen: ReactTestRenderer;
 
-const isHost = (node: ReactTestInstance) => typeof node.type === 'string';
 const all = (type: string) => screen.root.findAll((node) => isHost(node) && node.type === type);
-const textOf = (node: ReactTestInstance) => node.children.join('');
 const texts = () => all('Text').map(textOf);
 const find = (testID: string) =>
   screen.root.findAll((node) => isHost(node) && node.props.testID === testID)[0];
@@ -133,6 +132,17 @@ describe('connecting', () => {
       'Checking the connection',
       'Connected',
     ]);
+  });
+
+  it('takes two quick taps for one', async () => {
+    await open();
+    const { onPress } = find('connect-button').props;
+    await act(async () => {
+      void onPress();
+      void onPress();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(vpn.started).toHaveLength(1);
   });
 
   it('hands iOS the home of the session, and all traffic of the phone', async () => {
@@ -277,57 +287,12 @@ describe('a VPN that is up', () => {
 });
 
 describe('words that can be read (WCAG 2.2, 1.4.3)', () => {
-  type Rgb = [number, number, number];
-  type Style = Record<string, unknown>;
-
-  const flat = (style: unknown): Style => {
-    if (typeof style === 'function') return flat(style({ pressed: false }));
-    if (Array.isArray(style)) return Object.assign({}, ...style.map(flat));
-    return (style as Style) || {};
-  };
-
-  /** The colour `css` over `below`: #RRGGBB, or rgba(r, g, b, a). */
-  const over = (css: string, below: Rgb): Rgb => {
-    if (css.startsWith('#')) {
-      return [1, 3, 5].map((i) => parseInt(css.slice(i, i + 2), 16)) as Rgb;
-    }
-    const [r, g, b, a] = css.match(/[\d.]+/g)!.map(Number);
-    return [r, g, b].map((v, i) => v * a + below[i] * (1 - a)) as Rgb;
-  };
-
-  const background = (node: ReactTestInstance | null): Rgb => {
-    if (!node) return [NaN, NaN, NaN]; // no colour below: no contrast is enough
-    const own = isHost(node) ? flat(node.props.style).backgroundColor : undefined;
-    if (!own || own === 'transparent') return background(node.parent);
-    return over(own as string, (own as string).startsWith('#') ? [0, 0, 0] : background(node.parent));
-  };
-
-  const luminance = (rgb: Rgb) =>
-    rgb
-      .map((v) => v / 255)
-      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-
-  const contrast = (node: ReactTestInstance) => {
-    const below = background(node.parent);
-    const [light, dark] = [over(flat(node.props.style).color as string, below), below]
-      .map(luminance)
-      .sort((a, b) => b - a);
-    return (light + 0.05) / (dark + 0.05);
-  };
-
-  /** The words on the screen with a contrast under 4.5. */
-  const pale = () =>
-    all('Text')
-      .filter((node) => !(contrast(node) >= 4.5))
-      .map((node) => `${textOf(node)}: ${contrast(node).toFixed(2)}`);
-
   it.each(['light', 'dark'] as const)('has a contrast of 4.5 in every state (%s)', async (scheme) => {
     __setColorScheme(scheme);
     const seen: string[] = [];
     const look = () => {
       seen.push(status());
-      expect([status(), pale()]).toEqual([status(), []]);
+      expect([status(), paleWords(screen.root)]).toEqual([status(), []]);
     };
     homes = 0;
     session = { status: 503, body: {} };
