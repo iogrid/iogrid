@@ -78,6 +78,7 @@ type persistedJob struct {
 	ResultsNote   string              `json:"results_note,omitempty"`
 	Artifacts     []persistedArtifact `json:"artifacts,omitempty"`
 	HasSecrets    bool                `json:"has_secrets,omitempty"`
+	NeedsVM       bool                `json:"needs_vm,omitempty"`
 	Collected     bool                `json:"collected,omitempty"`
 	GivenBack     int                 `json:"given_back,omitempty"`
 	PurgedAt      *time.Time          `json:"purged_at,omitempty"`
@@ -98,7 +99,7 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 		Source: j.Source, SourceKey: j.SourceKey, SourceSHA256: j.SourceSHA256, SourceSize: j.SourceSize,
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
 		ArtifactPaths: j.ArtifactPaths, ImplicitPaths: j.ImplicitPaths, ResultsNote: j.ResultsNote,
-		HasSecrets: j.HasSecrets, Collected: j.Collected, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
+		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, Collected: j.Collected, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
 	}
 	for _, a := range j.Artifacts {
 		p.Artifacts = append(p.Artifacts, persistedArtifact(a))
@@ -111,7 +112,7 @@ func (p *persistedJob) toJob() builds.Job {
 		Source: p.Source, SourceKey: p.SourceKey, SourceSHA256: p.SourceSHA256, SourceSize: p.SourceSize,
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
 		ArtifactPaths: p.ArtifactPaths, ImplicitPaths: p.ImplicitPaths, ResultsNote: p.ResultsNote,
-		HasSecrets: p.HasSecrets, Collected: p.Collected, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
+		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, Collected: p.Collected, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
 	}
 	for _, a := range p.Artifacts {
 		j.Artifacts = append(j.Artifacts, builds.Artifact(a))
@@ -217,7 +218,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_secrets (
     sealed    BYTEA NOT NULL
 );
 
--- total_bytes is the size of the log up to and including the line.
+-- total_bytes is what the log takes up to and including the line, see LogLine.Fit.
 CREATE TABLE IF NOT EXISTS build_gateway_logs (
     build_id     TEXT NOT NULL REFERENCES build_gateway_builds (id) ON DELETE CASCADE,
     seq          BIGINT NOT NULL,
@@ -436,11 +437,8 @@ SELECT seq, total_bytes FROM build_gateway_logs WHERE build_id = $1 ORDER BY seq
 		}
 		var rows [][]any
 		for _, l := range lines {
-			if total > builds.MaxLogBytes {
+			if !l.Fit(&total) {
 				break
-			}
-			if total += int64(len(l.Text)) + 1; total > builds.MaxLogBytes {
-				l.Stream, l.Text = "stderr", "iogrid: the log is too long, the rest of it is not kept"
 			}
 			last++
 			rows = append(rows, []any{id, last, l.Stream, l.Text, l.At, total})

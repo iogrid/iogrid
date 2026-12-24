@@ -52,6 +52,11 @@ type SubmitRequest struct {
 	NeedsTrustedMac bool
 	// NeedsProtocol2: only a Mac whose program knows ADR 0003 may get the build.
 	NeedsProtocol2 bool
+	// NeedsVM: not even the owner of a Mac may run the build there without a VM.
+	NeedsVM bool
+	// HasSecrets: what the Mac says about the build may hold one, so workloads-svc
+	// must not keep it.
+	HasSecrets bool
 }
 
 // SubmitResponse carries back the workloads-svc-assigned attempt id.
@@ -59,8 +64,8 @@ type SubmitResponse struct {
 	// AttemptID is per-attempt, not per-workload. Retries on a different
 	// provider get a fresh AttemptID.
 	AttemptID string
-	// Understood: workloads-svc knows NeedsTrustedMac and NeedsProtocol2. One from
-	// before ADR 0003 would give the build to any Mac.
+	// Understood: workloads-svc observes what the build needs. One from before
+	// ADR 0003 would give it to any Mac.
 	Understood bool
 }
 
@@ -103,6 +108,10 @@ type Dispatcher interface {
 	// (or got it before build and workload shared one id, #843).
 	Lookup(ctx context.Context, buildID string) (State, error)
 }
+
+// ErrRefused is what Submit returns if workloads-svc has read the build and does not
+// want it. After any other error it may have arrived, or can be submitted later.
+var ErrRefused = errors.New("workloadclient: refused by workloads-svc")
 
 // ErrUnknownBuild is what Lookup and Cancel return for a build workloads-svc
 // has no record of.
@@ -312,6 +321,12 @@ func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitRe
 	if req.NeedsProtocol2 {
 		labels["min_protocol"] = "2"
 	}
+	if req.NeedsVM {
+		labels["needs_vm"] = "true"
+	}
+	if req.HasSecrets {
+		labels["has_secrets"] = "true"
+	}
 	wl := &workloadsv1.Workload{
 		// The build id is also the workload id (#843): a second Submit finds
 		// the first one, and Lookup and Cancel can name the workload.
@@ -337,6 +352,9 @@ func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitRe
 	}
 
 	resp, err := c.client.SubmitWorkload(ctx, connect.NewRequest(&workloadsv1.SubmitWorkloadRequest{Workload: wl}))
+	if connect.CodeOf(err) == connect.CodeInvalidArgument {
+		return SubmitResponse{}, fmt.Errorf("%w: %w", ErrRefused, err)
+	}
 	if err != nil {
 		return SubmitResponse{}, fmt.Errorf("workloadclient: submit to workloads-svc: %w", err)
 	}

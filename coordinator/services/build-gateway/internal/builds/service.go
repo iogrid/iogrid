@@ -129,8 +129,8 @@ type Service struct {
 	idGen                func() string
 	maxSource, maxResult int64
 	retention            time.Duration
-	// sources and results hold one entry for each upload under way.
-	sources, results chan struct{}
+	// sources are the uploads of customers, by workspace; results those of Macs, by build.
+	sources, results slots
 }
 
 // Options bundles dependencies for NewService.
@@ -210,8 +210,6 @@ func NewService(opts Options) *Service {
 		maxSource:       opts.MaxSource,
 		maxResult:       opts.MaxResult,
 		retention:       opts.Retention,
-		sources:         make(chan struct{}, parallelUploads),
-		results:         make(chan struct{}, parallelUploads),
 	}
 }
 
@@ -266,6 +264,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			return nil, err
 		}
 		b.HasSecrets, b.SealedSecrets = true, sealed
+		b.NeedsVM = req.Secrets["IOS_CERTIFICATE_P12"] != "" || req.Secrets["IOS_PROVISIONING_PROFILE"] != ""
 	}
 	if req.WebhookURL != "" {
 		b.Webhook = &Webhook{URL: req.WebhookURL, Secret: req.WebhookSecret}
@@ -311,6 +310,8 @@ func (s *Service) submit(ctx context.Context, b *Build) (workloadclient.SubmitRe
 		Upload:            b.Source == SourceUpload,
 		NeedsTrustedMac:   b.NeedsTrustedMac(),
 		NeedsProtocol2:    b.NeedsProtocol2(),
+		NeedsVM:           b.NeedsVM,
+		HasSecrets:        b.HasSecrets,
 	})
 	if err == nil && b.NeedsProtocol2() && !resp.Understood {
 		err = errOldDispatcher
@@ -318,32 +319,54 @@ func (s *Service) submit(ctx context.Context, b *Build) (workloadclient.SubmitRe
 	return resp, err
 }
 
-// dispatch submits a queued build to workloads-svc. A failure here transitions the
-// build straight to rejected so the customer learns about it on the next GET. We
-// deliberately return success to the caller (the build was persisted) and surface
-// the rejection in the status field. This also matches the proxy-gateway pattern:
-// 202-on-record, then status reveals dispatch outcome.
+// dispatch submits a queued build to workloads-svc. If that does not want it, the
+// build is rejected: we deliberately return success to the caller (the build was
+// persisted) and surface the rejection in the status field. This also matches the
+// proxy-gateway pattern: 202-on-record, then status reveals dispatch outcome. If
+// workloads-svc only cannot be reached, the build stays queued. ReapStale submits it
+// again, which changes nothing if it has arrived after all.
 func (s *Service) dispatch(ctx context.Context, b *Build) (*Build, error) {
 	resp, err := s.submit(ctx, b)
-	if err != nil {
-		return s.reject(ctx, b.ID, err)
+	if err == nil {
+		return s.markDispatched(ctx, b.ID, resp.AttemptID)
 	}
-	return s.markDispatched(ctx, b.ID, resp.AttemptID)
+	why := refusal(err)
+	if ctx.Err() != nil {
+		// The customer has hung up and does not know the id of the build. Left queued it
+		// would run and be charged, besides the one that they submit next (#843).
+		why = "the connection ended before the build was handed over; submit it again"
+	}
+	if why != "" {
+		return s.reject(ctx, b.ID, why, err)
+	}
+	s.logger.Warn("submit: not handed over yet, will be tried again",
+		slog.String("build_id", b.ID), slog.String("error", err.Error()))
+	return b, nil
 }
 
-// reject ends a queued build that workloads-svc did not take.
-func (s *Service) reject(ctx context.Context, id string, cause error) (*Build, error) {
+// refusal is what the customer reads if workloads-svc does not want the build, and ""
+// if it only could not be reached. The error itself may name hosts of ours: it is for
+// our log.
+func refusal(err error) string {
+	switch {
+	case errors.Is(err, errOldDispatcher):
+		return errOldDispatcher.Error()
+	case errors.Is(err, workloadclient.ErrRefused):
+		return "the coordinator does not accept this build"
+	}
+	return ""
+}
+
+// reject ends a queued build that workloads-svc is not to have.
+func (s *Service) reject(ctx context.Context, id, why string, cause error) (*Build, error) {
 	s.logger.Warn("submit: dispatcher rejected",
 		slog.String("build_id", id),
 		slog.String("error", cause.Error()),
 	)
-	// The error may also be that the customer's connection has ended. That
-	// ends ctx, but the build must end all the same: left queued, it would
-	// be submitted by the next reconcile, run and be charged (#843).
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rejectTimeout)
 	defer cancel()
 	updated, err := s.applyStatus(ctx, id, statusUpdate{
-		next: StatusRejected, note: "dispatcher rejected: " + cause.Error(), onlyFrom: StatusQueued,
+		next: StatusRejected, note: why, onlyFrom: StatusQueued,
 		// The error may hide a submission that did arrive (a timeout, a
 		// restarting workloads-svc): do not let a provider run it (#843).
 		withdraw: true,
@@ -453,6 +476,8 @@ func (s *Service) Views(ctx context.Context, bs ...*Build) []*View {
 			if err == nil && Status(st.Status) == StatusQueued {
 				c.Status, c.StartedAt = StatusQueued, nil
 				v.QueuePosition, v.WaitingReason = st.QueuePosition, st.WaitingReason
+			} else if err != nil && b.Status == StatusQueued {
+				v.WaitingReason = "it could not be handed over yet; that is tried again until it works"
 			}
 		}
 	}
@@ -691,9 +716,10 @@ const DefaultStaleTTL = 60 * time.Minute
 // got them), so this only catches it failing to.
 const trackedTTLFactor = 10
 
-// queueLimit is the same for a build that waits in the queue of workloads-svc,
-// which ends it itself after 24h, or after 8h more if a Mac had it before.
-const queueLimit = 36 * time.Hour
+// queueLimit is the same for a build that waits in the queue of workloads-svc, which
+// ends it itself: after 24h, or 8h after the last Mac gave it back. That can happen
+// six times, and each of them may first have loaded an image for some hours.
+const queueLimit = 4 * 24 * time.Hour
 
 // resubmitAfter is how old a build must be, still queued here, before it is
 // submitted again: by then the Submit call that created it is gone.
@@ -933,8 +959,8 @@ func (s *Service) resubmit(ctx context.Context, b *Build) {
 	resp, err := s.submit(ctx, b)
 	if err == nil {
 		_, err = s.markDispatched(ctx, b.ID, resp.AttemptID)
-	} else if errors.Is(err, errOldDispatcher) {
-		_, err = s.reject(ctx, b.ID, err)
+	} else if why := refusal(err); why != "" {
+		_, err = s.reject(ctx, b.ID, why, err)
 	}
 	if err != nil {
 		s.logger.Warn("reconcile: resubmit failed",
@@ -1080,6 +1106,9 @@ const (
 	maxTimeoutSecs     = 7200
 
 	maxEnvBytes = 256 << 10
+	// maxStars is far more than a pattern needs. The Mac compares each one with every
+	// file of the project.
+	maxStars = 16
 )
 
 // defaultArtifactPaths is what a build returns if the customer did not say.
@@ -1157,7 +1186,14 @@ func validateSubmit(req *SubmitRequest) error {
 
 // validateEnv names the variable that is wrong, and never its value.
 func validateEnv(env, secrets map[string]string) error {
-	total := 0
+	total, lines := 0, 0
+	for _, value := range secrets {
+		lines += strings.Count(value, "\n") + 1
+	}
+	if len(secrets) > maxSecrets || lines > maxSecretLines {
+		return &ErrValidation{Field: "secrets",
+			Message: fmt.Sprintf("at most %d secrets with %d lines in all; write a file as one line of base64", maxSecrets, maxSecretLines)}
+	}
 	for field, vars := range map[string]map[string]string{"env_vars": env, "secrets": secrets} {
 		for name, value := range vars {
 			total += len(value)
@@ -1195,6 +1231,9 @@ func validateArtifactPaths(patterns []string) error {
 			p == "." || p == ".." || strings.HasPrefix(p, "../") {
 			return &ErrValidation{Field: "artifact_paths",
 				Message: fmt.Sprintf("%.100q is not a pattern inside the project folder, such as build/**/*.ipa", p)}
+		}
+		if strings.Count(p, "*") > maxStars {
+			return &ErrValidation{Field: "artifact_paths", Message: fmt.Sprintf("%.100q has more than %d stars", p, maxStars)}
 		}
 	}
 	return nil

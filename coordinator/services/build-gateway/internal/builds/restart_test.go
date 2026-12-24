@@ -442,11 +442,38 @@ func TestRestart_SchedulerPausedIsNotAdopted(t *testing.T) {
 	}
 }
 
-// A Submit that failed may have arrived. The customer is told "rejected", so no
-// provider may pick it up.
+// workloads-svc is being updated, or slow, just when a build is handed over. That used
+// to end the build, also after an upload of an hour, and the customer read the address
+// that was called.
+func TestSubmit_WorkloadsAwayKeepsTheBuild(t *testing.T) {
+	for _, away := range []error{errors.New("dial tcp 10.0.0.7:8080: connect: connection refused"), context.DeadlineExceeded} {
+		for _, req := range []builds.SubmitRequest{validSubmit(), uploadRequest()} {
+			e := newRestartEnv(t)
+			e.disp.FailNextSubmit(away)
+			b := e.submitted(t, req)
+			if req.Source == builds.SourceUpload {
+				var err error
+				if b, err = e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("code"), strings.NewReader("code")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v := e.gateway().Views(bg, b)[0]
+			if v.Status != builds.StatusQueued || v.WaitingReason == "" || strings.Contains(v.WaitingReason+v.StatusNote, "10.0.0.7") {
+				t.Fatalf("%v: build = %s, %q, %q", away, v.Status, v.WaitingReason, v.StatusNote)
+			}
+			e.clock.Advance(2 * time.Minute)
+			if got := e.reconcile(t, b.ID); got.Status != builds.StatusDispatched || len(e.disp.Submissions()) != 1 {
+				t.Fatalf("%v: build = %s, %d submissions", away, got.Status, len(e.disp.Submissions()))
+			}
+		}
+	}
+}
+
+// Taken back all the same: the customer is told "rejected", so no provider may pick
+// it up.
 func TestSubmit_RejectedBuildIsWithdrawn(t *testing.T) {
 	e := newRestartEnv(t)
-	e.disp.FailNextSubmit(context.DeadlineExceeded)
+	e.disp.FailNextSubmit(workloadclient.ErrRefused)
 	b := e.submit(t)
 	if b.Status != builds.StatusRejected {
 		t.Fatalf("build = %s", b.Status)
@@ -594,11 +621,10 @@ func TestCancel_SubmissionArrivesMeanwhile(t *testing.T) {
 	e.wantCancelled(t, 1)
 }
 
-// A submission that failed may have arrived. The build is withdrawn, however
-// long that takes.
+// A rejected build is withdrawn, however long that takes.
 func TestSubmit_WithdrawalIsRetried(t *testing.T) {
 	e := newRestartEnv(t)
-	e.disp.FailNextSubmit(context.DeadlineExceeded)
+	e.disp.FailNextSubmit(workloadclient.ErrRefused)
 	e.cancelErr = errors.New("unavailable")
 	b := e.submit(t)
 	for i := 0; i < 3; i++ {

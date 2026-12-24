@@ -28,7 +28,7 @@ type fakeWorkloads struct {
 	labels               map[string]string // of the last submission
 	outdated             bool              // from before ADR 0003
 	started              time.Time
-	cancelErr            error
+	submitErr, cancelErr error
 }
 
 func (f *fakeWorkloads) SubmitWorkload(_ context.Context, r *connect.Request[workloadsv1.SubmitWorkloadRequest]) (*connect.Response[workloadsv1.SubmitWorkloadResponse], error) {
@@ -37,7 +37,7 @@ func (f *fakeWorkloads) SubmitWorkload(_ context.Context, r *connect.Request[wor
 	if !f.outdated {
 		w.Labels["understands_protocol"] = "2"
 	}
-	return connect.NewResponse(&workloadsv1.SubmitWorkloadResponse{Workload: w}), nil
+	return connect.NewResponse(&workloadsv1.SubmitWorkloadResponse{Workload: w}), f.submitErr
 }
 
 func (f *fakeWorkloads) CancelWorkload(_ context.Context, r *connect.Request[workloadsv1.CancelWorkloadRequest]) (*connect.Response[workloadsv1.CancelWorkloadResponse], error) {
@@ -77,9 +77,18 @@ func TestConnectClient_AddressesTheBuildsWorkload(t *testing.T) {
 		t.Fatalf("Submit of a plain build: %+v, labels %v", resp, f.labels)
 	}
 	f.outdated = true
-	resp, err = c.Submit(ctx, SubmitRequest{BuildID: testBuildID, BuildCommand: "make", Upload: true, NeedsTrustedMac: true, NeedsProtocol2: true})
-	if err != nil || resp.Understood || f.labels["source"] != "upload" || f.labels["needs_trusted_mac"] != "true" || f.labels["min_protocol"] != "2" {
+	resp, err = c.Submit(ctx, SubmitRequest{BuildID: testBuildID, BuildCommand: "make", Upload: true, NeedsTrustedMac: true, NeedsProtocol2: true,
+		NeedsVM: true, HasSecrets: true})
+	want := map[string]string{"build_id": testBuildID, "source": "upload", "needs_trusted_mac": "true", "min_protocol": "2",
+		"needs_vm": "true", "has_secrets": "true"}
+	if err != nil || resp.Understood || !maps.Equal(f.labels, want) {
 		t.Fatalf("Submit of private code: %+v, %v, labels %v", resp, err, f.labels)
+	}
+	for code, refused := range map[connect.Code]bool{connect.CodeInvalidArgument: true, connect.CodeUnavailable: false, connect.CodeInternal: false} {
+		f.submitErr = connect.NewError(code, errors.New("no"))
+		if _, err := c.Submit(ctx, SubmitRequest{BuildID: testBuildID}); err == nil || errors.Is(err, ErrRefused) != refused {
+			t.Fatalf("Submit answered with %s: %v", code, err)
+		}
 	}
 	if err := c.Cancel(ctx, testBuildID, "why"); err != nil || f.cancelled != testWorkloadID {
 		t.Fatalf("Cancel: id %q, err %v", f.cancelled, err)
@@ -93,10 +102,10 @@ func TestConnectClient_AddressesTheBuildsWorkload(t *testing.T) {
 		t.Fatalf("Cancel of an unknown build: %v, must not read as done", err)
 	}
 	st, err := c.Lookup(ctx, testBuildID)
-	want := State{Status: "failed", ProviderID: "mac-1", Note: "why", ExitCode: -1, StartedAt: f.started, Abandoned: true,
+	wantState := State{Status: "failed", ProviderID: "mac-1", Note: "why", ExitCode: -1, StartedAt: f.started, Abandoned: true,
 		QueuePosition: 3, WaitingReason: "busy", GivenBack: 1}
-	if err != nil || st != want {
-		t.Fatalf("Lookup = %+v, %v; want %+v", st, err, want)
+	if err != nil || st != wantState {
+		t.Fatalf("Lookup = %+v, %v; want %+v", st, err, wantState)
 	}
 	if _, err := c.Lookup(ctx, "ffffffffffffffffffffffffffffffff"); !errors.Is(err, ErrUnknownBuild) {
 		t.Fatalf("Lookup of an unknown build: %v", err)

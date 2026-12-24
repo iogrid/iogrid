@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -180,6 +181,98 @@ func TestUpload_DamagedFilesAreRefused(t *testing.T) {
 	}
 }
 
+// blocked is a sender who stands still until end is closed, and then goes away.
+type blocked struct {
+	begun, end chan struct{}
+	once       sync.Once
+}
+
+func newBlocked() *blocked { return &blocked{begun: make(chan struct{}), end: make(chan struct{})} }
+
+func (b *blocked) Read([]byte) (int, error) {
+	b.once.Do(func() { close(b.begun) })
+	<-b.end
+	return 0, io.ErrUnexpectedEOF
+}
+
+// One customer, or one build, with many slow transfers must not keep all others waiting.
+func TestTransfers_NobodyTakesAllPlaces(t *testing.T) {
+	for what, send := range map[string]func(e *restartEnv, pod *builds.Service, owner string, body io.Reader) error{
+		"sources of a customer": func(e *restartEnv, pod *builds.Service, owner string, body io.Reader) error {
+			b, err := pod.Submit(bg, owner, "u-1", "free", uploadRequest())
+			if err == nil {
+				_, err = pod.PutSource(bg, owner, b.ID, sumOf("x"), body)
+			}
+			return err
+		},
+		"results of a build": func(e *restartEnv, pod *builds.Service, owner string, body io.Reader) error {
+			_, err := pod.PutResult(bg, owner, "App.ipa", sumOf("x"), 0, body)
+			return err
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			e := newRestartEnv(t)
+			one, other := e.submitted(t, validSubmit()).ID, e.submitted(t, validSubmit()).ID
+			pod := e.gateway()
+			var wg sync.WaitGroup
+			slow := []*blocked{newBlocked(), newBlocked()}
+			for _, body := range slow {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if err := send(e, pod, one, body); !errors.Is(err, builds.ErrBrokenOff) {
+						t.Errorf("a slow one: %v", err)
+					}
+				}()
+				<-body.begun
+			}
+			if err := send(e, pod, one, strings.NewReader("x")); !errors.Is(err, builds.ErrBusy) {
+				t.Errorf("a third one of the same: %v", err)
+			}
+			if err := send(e, pod, other, strings.NewReader("x")); err != nil {
+				t.Errorf("one of another: %v", err)
+			}
+			for _, body := range slow {
+				close(body.end)
+			}
+			wg.Wait()
+			if err := send(e, pod, one, strings.NewReader("x")); err != nil {
+				t.Errorf("when the slow ones are over: %v", err)
+			}
+		})
+	}
+}
+
+// slow is a sender of perSecond bytes a second.
+type slow struct {
+	io.Reader
+	clock     *fakeClock
+	perSecond int
+}
+
+func (s slow) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	s.clock.Advance(time.Duration(n) * time.Second / time.Duration(s.perSecond))
+	return n, err
+}
+
+// A sender who trickles keeps a place for hours, and is not silent.
+func TestTransfers_TooSlowIsCutOff(t *testing.T) {
+	code := strings.Repeat("x", 1<<20)
+	for perSecond, want := range map[int]error{10 << 10: builds.ErrBrokenOff, 30 << 10: nil, 1 << 20: nil} {
+		e := newRestartEnv(t)
+		b := e.submitted(t, uploadRequest())
+		start := e.clock.Now()
+		_, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf(code), slow{strings.NewReader(code), e.clock, perSecond})
+		if !errors.Is(err, want) {
+			t.Fatalf("%d bytes a second: %v, want %v", perSecond, err, want)
+		}
+		if took := e.clock.Now().Sub(start); want != nil && took > 90*time.Second {
+			t.Fatalf("cut off only after %s", took)
+		}
+	}
+}
+
 type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
@@ -225,6 +318,37 @@ func TestUpload_BuildWithoutSourceEnds(t *testing.T) {
 	}
 	if len(e.disp.Submissions()) != 0 || len(e.paid) != 0 {
 		t.Fatal("it was submitted or paid for")
+	}
+}
+
+// The pod is stopped in the middle of an upload: the object is, or will be, in the
+// store, and nobody has noted that. The private code must go all the same.
+func TestUpload_NothingIsLeftOfOneThatBrokeOff(t *testing.T) {
+	e := newRestartEnv(t)
+	b := e.submitted(t, uploadRequest())
+	left := func(name string) {
+		t.Helper()
+		if err := e.files.Put(bg, "builds/"+b.ID+"/source/"+name, "application/gzip", strings.NewReader("the code")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("x"), iotest.ErrReader(errors.New("gone"))); !errors.Is(err, builds.ErrBrokenOff) {
+		t.Fatal(err)
+	}
+	left("one.tar.gz")
+	if _, err := e.gateway().Cancel(bg, "ws-1", b.ID, "customer"); err != nil {
+		t.Fatal(err)
+	}
+	if keys := e.files.Keys(""); len(keys) != 0 {
+		t.Fatalf("left after the end of the build: %v", keys)
+	}
+	left("another.tar.gz") // its upload was still under way
+	e.clock.Advance(56 * time.Minute)
+	if got := e.reconcile(t, b.ID); len(e.files.Keys("")) != 0 || got.SourceKey != "" {
+		t.Fatalf("left when no upload can be under way any more: %v", e.files.Keys(""))
+	}
+	if open, err := e.store.ListOpen(bg); err != nil || len(open) != 0 {
+		t.Fatalf("looked at for ever: %v, %v", open, err)
 	}
 }
 
@@ -282,14 +406,15 @@ func TestSecrets_ReachTheMacAndNobodyElse(t *testing.T) {
 
 	// Whatever the Mac's program lets through is masked here again.
 	e.report(t, b.ID, builds.StatusRunning, 0)
-	if _, err := e.gateway().AppendLog(bg, b.ID, "stdout", []string{"token=t0ps3cret;", "  base64line", "nul\x00byte \xff"}); err != nil {
+	const utf16 = "t\x000\x00p\x00s\x003\x00c\x00r\x00e\x00t\x00" // readable without the zero bytes
+	if _, err := e.gateway().AppendLog(bg, b.ID, "stdout", []string{"token=t0ps3cret;", "  base64line", "nul\x00byte \xff", utf16}); err != nil {
 		t.Fatal(err)
 	}
-	if log := e.log(t, b.ID); log != "token=***;\n  ***\nnulbyte \uFFFD\n" {
+	if log := e.log(t, b.ID); log != "token=***;\n  ***\nnulbyte \uFFFD\n***\n" {
 		t.Fatalf("log = %q", log)
 	}
-	got, err := e.gateway().UpdateStatus(bg, b.ID, builds.StatusFailed, "curl: bad token t0ps3cret", "mac-1", 1)
-	if err != nil || got.StatusNote != "curl: bad token ***" {
+	got, err := e.gateway().UpdateStatus(bg, b.ID, builds.StatusFailed, "curl: bad token t0ps3cret "+utf16, "mac-1", 1)
+	if err != nil || got.StatusNote != "curl: bad token *** ***" {
 		t.Fatalf("note = %q, %v", got.StatusNote, err)
 	}
 
@@ -359,21 +484,23 @@ func TestSubmit_SaysWhatTheBuildNeeds(t *testing.T) {
 		return req
 	}
 	for name, c := range map[string]struct {
-		req           builds.SubmitRequest
-		new2, trusted bool
+		req               builds.SubmitRequest
+		new2, trusted, vm bool
 	}{
-		"nothing new":     {validSubmit(), false, false},
-		"no results":      {with(func(r *builds.SubmitRequest) { r.ArtifactPaths = []string{} }), false, false},
-		"results":         {with(func(r *builds.SubmitRequest) { r.ArtifactPaths = []string{"build/*.ipa"} }), true, false},
-		"settings":        {with(func(r *builds.SubmitRequest) { r.EnvVars = map[string]string{"A": "b"} }), true, false},
-		"signing team":    {with(func(r *builds.SubmitRequest) { r.SigningTeamID = "T" }), true, false},
-		"own time limit":  {with(func(r *builds.SubmitRequest) { r.TimeoutSecs = 600 }), true, false},
-		"same time limit": {with(func(r *builds.SubmitRequest) { r.TimeoutSecs = 3600 }), false, false},
-		"secrets":         {with(func(r *builds.SubmitRequest) { r.Secrets = map[string]string{"A": "bcde"} }), true, true},
+		"nothing new":     {validSubmit(), false, false, false},
+		"no results":      {with(func(r *builds.SubmitRequest) { r.ArtifactPaths = []string{} }), false, false, false},
+		"results":         {with(func(r *builds.SubmitRequest) { r.ArtifactPaths = []string{"build/*.ipa"} }), true, false, false},
+		"settings":        {with(func(r *builds.SubmitRequest) { r.EnvVars = map[string]string{"A": "b"} }), true, false, false},
+		"signing team":    {with(func(r *builds.SubmitRequest) { r.SigningTeamID = "T" }), true, false, false},
+		"own time limit":  {with(func(r *builds.SubmitRequest) { r.TimeoutSecs = 600 }), true, false, false},
+		"same time limit": {with(func(r *builds.SubmitRequest) { r.TimeoutSecs = 3600 }), false, false, false},
+		"secrets":         {with(func(r *builds.SubmitRequest) { r.Secrets = map[string]string{"A": "bcde"} }), true, true, false},
+		"certificate":     {with(func(r *builds.SubmitRequest) { r.Secrets = map[string]string{"IOS_CERTIFICATE_P12": "bcde"} }), true, true, true},
+		"profile":         {with(func(r *builds.SubmitRequest) { r.Secrets = map[string]string{"IOS_PROVISIONING_PROFILE": "bcde"} }), true, true, true},
 	} {
 		e := newRestartEnv(t)
 		e.submitted(t, c.req)
-		if s := e.disp.Submissions()[0]; s.NeedsProtocol2 != c.new2 || s.NeedsTrustedMac != c.trusted {
+		if s := e.disp.Submissions()[0]; s.NeedsProtocol2 != c.new2 || s.NeedsTrustedMac != c.trusted || s.NeedsVM != c.vm || s.HasSecrets != c.trusted {
 			t.Errorf("%s: %+v", name, s)
 		}
 		// A workloads-svc from before cannot be trusted to observe it.
@@ -405,7 +532,15 @@ func TestSubmit_ValidationOfTheNewFields(t *testing.T) {
 		"in both": {func(r *builds.SubmitRequest) {
 			r.EnvVars, r.Secrets = map[string]string{"A": "pw12345"}, map[string]string{"A": "pw12345"}
 		}, "secrets"},
-		"too much":            {func(r *builds.SubmitRequest) { r.EnvVars = map[string]string{"A": strings.Repeat("x", 257<<10)} }, "env_vars"},
+		"too much": {func(r *builds.SubmitRequest) { r.EnvVars = map[string]string{"A": strings.Repeat("x", 257<<10)} }, "env_vars"},
+		"too many secrets": {func(r *builds.SubmitRequest) {
+			r.Secrets = map[string]string{}
+			for i := range 101 {
+				r.Secrets[fmt.Sprintf("A%d", i)] = "pw12345"
+			}
+		}, "secrets"},
+		"too many lines":      {func(r *builds.SubmitRequest) { r.Secrets = map[string]string{"A": strings.Repeat("pw12345\n", 1000)} }, "secrets"},
+		"too many stars":      {func(r *builds.SubmitRequest) { r.ArtifactPaths = []string{"build/" + strings.Repeat("*a", 17)} }, "artifact_paths"},
 		"outside the project": {func(r *builds.SubmitRequest) { r.ArtifactPaths = []string{"../../etc/*"} }, "artifact_paths"},
 		"absolute":            {func(r *builds.SubmitRequest) { r.ArtifactPaths = []string{"/etc/passwd"} }, "artifact_paths"},
 		"too long a limit":    {func(r *builds.SubmitRequest) { r.TimeoutSecs = 7201 }, "timeout_secs"},
@@ -564,16 +699,17 @@ func TestNobodyPaysForAFaultOfOurs(t *testing.T) {
 	}
 }
 
-// A build in the queue may wait for a day, and is not reaped before.
+// workloads-svc ends a build that waits too long, for days if Macs gave it back. The
+// limit here only catches it failing to.
 func TestQueue_WaitingIsNotStale(t *testing.T) {
 	e := newRestartEnv(t)
 	b := e.submitted(t, validSubmit())
 	e.disp.SetState(b.ID, workloadclient.State{Status: "queued", QueuePosition: 1, WaitingReason: "no Mac is connected"})
-	e.clock.Advance(32 * time.Hour)
+	e.clock.Advance((24 + 6*8 + 12) * time.Hour)
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusDispatched {
 		t.Fatalf("build = %s (%s)", got.Status, got.StatusNote)
 	}
-	e.clock.Advance(5 * time.Hour)
+	e.clock.Advance(13 * time.Hour)
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusFailed {
 		t.Fatalf("build = %s, want an end some time", got.Status)
 	}
@@ -629,6 +765,25 @@ func TestSource_DeletionIsRepeated(t *testing.T) {
 	e.clock.Advance(time.Minute)
 	if got := e.reconcile(t, b.ID); got.SourceKey != "" || len(e.files.Keys("")) != 0 {
 		t.Fatalf("still there: %v", e.files.Keys(""))
+	}
+}
+
+// An empty line takes room too: counted by its text, 67 million of them would have been
+// kept.
+func TestLog_EmptyLinesFillIt(t *testing.T) {
+	e := newRestartEnv(t)
+	b := e.submitted(t, validSubmit())
+	const most = builds.MaxLogBytes/200 + 1
+	var last uint64
+	for range most/20_000 + 2 {
+		var err error
+		if last, err = e.gateway().AppendLog(bg, b.ID, "stdout", make([]string, 20_000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines, err := e.gateway().Logs(bg, b.ID, last-1)
+	if last != most || err != nil || len(lines) != 1 || !strings.Contains(lines[0].Text, "too long") {
+		t.Fatalf("%d lines are kept, want %d; the last one is %+v, %v", last, most, lines, err)
 	}
 }
 

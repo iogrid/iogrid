@@ -24,6 +24,7 @@ type InMemory struct {
 	items   map[string]*builds.Build
 	secrets map[string][]byte
 	logs    map[string][]builds.LogLine
+	logSize map[string]int64
 	now     func() time.Time
 }
 
@@ -39,6 +40,7 @@ func NewInMemory(now func() time.Time) *InMemory {
 		items:   make(map[string]*builds.Build),
 		secrets: make(map[string][]byte),
 		logs:    make(map[string][]builds.LogLine),
+		logSize: make(map[string]int64),
 		now:     now,
 	}
 }
@@ -190,10 +192,15 @@ func (s *InMemory) Secrets(_ context.Context, id string) ([]byte, error) {
 func (s *InMemory) AppendLogs(_ context.Context, id string, lines []builds.LogLine) (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	total := s.logSize[id]
 	for _, l := range lines {
+		if !l.Fit(&total) {
+			break
+		}
 		l.Seq = uint64(len(s.logs[id])) + 1
 		s.logs[id] = append(s.logs[id], l)
 	}
+	s.logSize[id] = total
 	return uint64(len(s.logs[id])), nil
 }
 
@@ -214,5 +221,6 @@ func (s *InMemory) DeleteLogs(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.logs, id)
+	delete(s.logSize, id)
 	return nil
 }

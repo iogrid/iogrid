@@ -79,9 +79,8 @@ const SchedulerPausedReason = "scheduler_paused"
 // dispatch-stream scheduler-pause rejection: a `rejected` status whose note
 // carries the scheduler_paused slug. These are the ONLY rejections the gateway
 // treats as non-authoritative against a poll-advanced build — a genuine
-// never-dispatched rejection (e.g. "dispatcher rejected: ..." emitted by
-// Submit when workloads-svc has no eligible provider) carries a different note
-// and stays authoritative.
+// never-dispatched rejection (e.g. by Submit when workloads-svc does not take the
+// build) carries a different note and stays authoritative.
 func IsStreamSchedulerRejection(next Status, note string) bool {
 	if next != StatusRejected {
 		return false
@@ -218,8 +217,9 @@ type Build struct {
 // rest back without the fields it does not know.
 type Job struct {
 	Source string `json:"source"`
-	// SourceKey is the uploaded source in the store. Empty for a clone, before the
-	// upload, and once the object is deleted after the end of the build.
+	// SourceKey is the uploaded source in the store. It is there from the beginning of
+	// the upload, and SourceSHA256 from its end. Empty for a clone, before the upload,
+	// and once the object is deleted after the end of the build.
 	SourceKey    string `json:"-"`
 	SourceSHA256 string `json:"source_sha256,omitempty"`
 	SourceSize   int64  `json:"source_size_bytes,omitempty"`
@@ -240,6 +240,9 @@ type Job struct {
 	Artifacts   []Artifact `json:"artifacts,omitempty"`
 	// HasSecrets stays set when the secrets themselves are gone.
 	HasSecrets bool `json:"-"`
+	// NeedsVM: a signing certificate or a profile is among them. A Mac puts those into
+	// a virtual machine only.
+	NeedsVM bool `json:"-"`
 	// SealedSecrets is only read by Store.Create. A build that comes from a store
 	// never has it: Store.Secrets does.
 	SealedSecrets []byte `json:"-"`

@@ -3,6 +3,7 @@ package builds_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -170,7 +171,7 @@ func TestSubmit_DispatcherRejection(t *testing.T) {
 	svc, fx := newTestService(t)
 	ctx := context.Background()
 
-	fx.disp.FailNextSubmit(errors.New("no providers available"))
+	fx.disp.FailNextSubmit(fmt.Errorf("%w: http://10.0.0.7:8080: workload required", workloadclient.ErrRefused))
 	b, err := svc.Submit(ctx, "ws-1", "u-1", "free", validSubmit())
 	if err != nil {
 		t.Fatalf("expected nil error (rejection persisted), got %v", err)
@@ -178,8 +179,8 @@ func TestSubmit_DispatcherRejection(t *testing.T) {
 	if b.Status != builds.StatusRejected {
 		t.Fatalf("expected rejected, got %s", b.Status)
 	}
-	if !strings.Contains(b.StatusNote, "no providers available") {
-		t.Fatalf("status note missing reason: %q", b.StatusNote)
+	if !strings.Contains(b.StatusNote, "does not accept") || strings.Contains(b.StatusNote, "10.0.0.7") {
+		t.Fatalf("status note without a reason, or with an address of ours: %q", b.StatusNote)
 	}
 }
 

@@ -9,13 +9,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 )
 
-// minSecretLen is the shortest value that can be replaced in a log without
-// making the log unreadable.
-const minSecretLen = 4
+const (
+	// minSecretLen is the shortest value that can be replaced in a log without
+	// making the log unreadable.
+	minSecretLen = 4
+	// Every line of the log is searched for each secret and each line of one.
+	maxSecrets     = 100
+	maxSecretLines = 1000
+)
 
 // Sealer encrypts the secrets of a build for the database: AES-256-GCM, bound to
 // the id of the build, so that a row copied to another build cannot be opened.
@@ -95,52 +99,99 @@ func (s *Service) maskNote(ctx context.Context, b *Build, note string) string {
 	if err != nil {
 		return "(the Mac's remark is left out: it cannot be checked for secrets)"
 	}
-	return newMasker(values).mask(note)
+	return newMasker(values).mask(storable(note))
 }
 
 // masker holds the texts that must not be seen: every secret, and every line of
-// one that has several.
-type masker []string
+// one that has several. The program on the Mac does the same before it sends a line
+// (daemon/crates/workload-ios/src/logs.rs), so both have to find the same places.
+type masker []needle
+
+// needle is one text to hide. With the table of Knuth, Morris and Pratt one pass finds
+// all its places, also those that overlap.
+type needle struct {
+	text string
+	// back[n] is with how much of the beginning of text its first n+1 bytes end.
+	back []int
+}
 
 func newMasker(secrets map[string]string) masker {
-	var m masker
+	texts := map[string]bool{}
 	for _, v := range secrets {
 		for _, text := range append(strings.Split(v, "\n"), v) {
 			if text = strings.TrimSpace(text); len(text) >= minSecretLen {
-				m = append(m, text)
+				texts[text] = true
 			}
 		}
+	}
+	m := make(masker, 0, len(texts))
+	for text := range texts {
+		n := needle{text: text, back: make([]int, 1, len(text))}
+		for i := 1; i < len(text); i++ {
+			n.back = append(n.back, n.step(n.back[i-1], text[i]))
+		}
+		m = append(m, n)
 	}
 	return m
 }
 
-// mask replaces each stretch of text that is covered by secrets by ***. Secrets
-// may overlap, so all of them are looked for before anything is replaced.
+// step returns how much of the text is there after one more byte.
+func (n needle) step(have int, b byte) int {
+	for have == len(n.text) || have > 0 && n.text[have] != b {
+		have = n.back[have-1]
+	}
+	if n.text[have] == b {
+		have++
+	}
+	return have
+}
+
+// mask replaces each stretch of text that is covered by secrets by ***. Secrets may
+// overlap, so all of them are looked for before anything is replaced. What that takes
+// grows with the text and not with what is found in it.
 func (m masker) mask(text string) string {
-	type stretch struct{ from, to int }
-	var found []stretch
-	for _, secret := range m {
-		for at := 0; ; {
-			i := strings.Index(text[at:], secret)
-			if i < 0 {
-				break
+	// For each place where secrets end, where the longest of them begins.
+	var begins []int32
+	for _, n := range m {
+		at := strings.Index(text, n.text)
+		if at < 0 {
+			continue
+		}
+		if begins == nil {
+			begins = make([]int32, len(text)+1)
+			for i := range begins {
+				begins[i] = int32(i)
 			}
-			found = append(found, stretch{at + i, at + i + len(secret)})
-			at += i + 1
+		}
+		for have := 0; at < len(text); at++ {
+			if have = n.step(have, text[at]); have == len(n.text) {
+				begins[at+1] = min(begins[at+1], int32(at+1-have))
+			}
 		}
 	}
-	if len(found) == 0 {
+	if begins == nil {
 		return text
 	}
-	slices.SortFunc(found, func(a, b stretch) int { return a.from - b.from })
+	type stretch struct{ from, to int }
+	var found []stretch // from right to left
+	for at := len(text); at > 0; {
+		s := stretch{int(begins[at]), at}
+		if s.from == s.to {
+			at--
+			continue
+		}
+		for at > s.from {
+			at--
+			s.from = min(s.from, int(begins[at]))
+		}
+		found = append(found, s)
+	}
 	var out strings.Builder
 	end := 0
-	for i, f := range found {
-		if i == 0 || f.from > end {
-			out.WriteString(text[end:f.from])
-			out.WriteString("***")
-		}
-		end = max(end, f.to)
+	for i := len(found) - 1; i >= 0; i-- {
+		out.WriteString(text[end:found[i].from])
+		out.WriteString("***")
+		end = found[i].to
 	}
 	out.WriteString(text[end:])
 	return out.String()

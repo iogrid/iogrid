@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
@@ -57,20 +58,61 @@ const (
 	// build does not expire while its source comes in.
 	transferLimit = 55 * time.Minute
 	// parallelUploads is how many sources, and how many results, one replica takes at
-	// a time. It bounds the memory: each upload holds a part of 8 MiB.
+	// a time. It bounds the memory: each upload holds a part of 8 MiB. One customer
+	// sends, and one build returns, at most uploadsPerOwner of them.
 	parallelUploads = 6
+	uploadsPerOwner = 2
+	// minSpeed is how many bytes a second the sender of a file must manage on the
+	// average, once we have waited slowGrace for it.
+	minSpeed  = 50 << 10
+	slowGrace = time.Minute
 )
+
+// slots counts the uploads under way, so that nobody takes all the places.
+type slots struct {
+	mu    sync.Mutex
+	taken map[string]int // by owner
+	all   int
+}
+
+// take returns false if there is no place for owner. After a true comes a release.
+func (s *slots) take(owner string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.all >= parallelUploads || s.taken[owner] >= uploadsPerOwner {
+		return false
+	}
+	if s.taken == nil {
+		s.taken = map[string]int{}
+	}
+	s.all++
+	s.taken[owner]++
+	return true
+}
+
+func (s *slots) release(owner string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.all--
+	if s.taken[owner]--; s.taken[owner] == 0 {
+		delete(s.taken, owner)
+	}
+}
 
 func objectPrefix(buildID string) string { return "builds/" + buildID + "/" }
 
-// checkedReader passes a file on while it checks size and checksum. It ends with
-// io.EOF only if both are right: any other error makes the store drop the upload.
+// checkedReader passes a file on while it checks size, speed and checksum. It ends with
+// io.EOF only if all are right: any other error makes the store drop the upload.
 type checkedReader struct {
 	r     io.Reader
+	now   func() time.Time
 	hash  hash.Hash
 	want  []byte
 	limit int64
 	n     int64
+	// waited is how long the sender let us wait. The time that the store takes is not
+	// in it.
+	waited time.Duration
 	// end is what every Read returns from the first error on. The S3 client reads
 	// on after some errors.
 	end error
@@ -80,7 +122,9 @@ func (c *checkedReader) Read(p []byte) (int, error) {
 	if c.end != nil {
 		return 0, c.end
 	}
+	before := c.now()
 	n, err := c.r.Read(p)
+	c.waited += c.now().Sub(before)
 	c.n += int64(n)
 	c.hash.Write(p[:n])
 	switch {
@@ -95,6 +139,8 @@ func (c *checkedReader) Read(p []byte) (int, error) {
 		// Not err itself: a sender that goes away is an io.ErrUnexpectedEOF, which
 		// the S3 client takes for the regular end of a stream.
 		c.end = fmt.Errorf("%w: %s", ErrBrokenOff, err)
+	case c.waited > slowGrace && float64(c.n) < c.waited.Seconds()*minSpeed:
+		c.end = fmt.Errorf("%w: slower than %d KB a second", ErrBrokenOff, minSpeed>>10)
 	default:
 		return n, nil
 	}
@@ -102,24 +148,22 @@ func (c *checkedReader) Read(p []byte) (int, error) {
 }
 
 // upload stores body under key, if it has the checksum sum (hex) and is not larger
-// than limit. It returns the size. slots is s.sources or s.results: customers who
-// send slowly must not keep the results of others waiting.
-func (s *Service) upload(ctx context.Context, slots chan struct{}, key, contentType, sum string, limit int64, body io.Reader) (int64, error) {
+// than limit. It returns the size. places is s.sources or s.results: customers who
+// send slowly must not keep the results of others waiting, nor the sources.
+func (s *Service) upload(ctx context.Context, places *slots, owner, key, contentType, sum string, limit int64, body io.Reader) (int64, error) {
 	want, err := hex.DecodeString(sum)
 	if err != nil || len(want) != sha256.Size {
 		return 0, &ErrValidation{Field: "X-Iogrid-Sha256", Message: "must be the SHA-256 of the file in 64 hexadecimal digits"}
 	}
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	default:
+	if !places.take(owner) {
 		return 0, ErrBusy
 	}
+	defer places.release(owner)
 	// If the sender goes away, the request's context ends, but the store has to be
 	// told to drop what it has got.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), transferLimit)
 	defer cancel()
-	r := &checkedReader{r: body, hash: sha256.New(), want: want, limit: limit}
+	r := &checkedReader{r: body, now: s.now, hash: sha256.New(), want: want, limit: limit}
 	err = s.storage.Put(ctx, key, contentType, r)
 	switch {
 	case r.end != nil && !errors.Is(r.end, io.EOF):
@@ -144,32 +188,35 @@ func (s *Service) remove(ctx context.Context, key string) {
 
 // PutSource takes the source of a build that waits for it, and queues the build.
 func (s *Service) PutSource(ctx context.Context, workspaceID, id, sum string, body io.Reader) (*Build, error) {
-	b, err := s.store.Get(ctx, workspaceID, id)
-	if err != nil {
+	if _, err := s.store.Get(ctx, workspaceID, id); err != nil {
 		return nil, err
 	}
 	if s.storage == nil {
 		return nil, ErrNoObjectStore
 	}
-	if done, err := sourceTaken(b, sum); done {
-		return b, err
-	}
-	now := s.now()
-	if _, err := s.store.Update(ctx, id, func(curr *Build) error {
-		curr.SourceSeenAt = &now
-		return nil
-	}); err != nil {
-		return nil, err
-	}
 	key := objectPrefix(id) + "source/" + randomHexID() + ".tar.gz"
-	size, err := s.upload(ctx, s.sources, key, "application/gzip", sum, s.maxSource, body)
+	var done bool
+	var refused error
+	b, err := s.store.Update(ctx, id, func(curr *Build) error {
+		if done, refused = sourceTaken(curr, sum); done {
+			return nil
+		}
+		// The key goes into the row before the object is there. If this pod is stopped in
+		// between, the end of the build still deletes the private code.
+		now := s.now()
+		curr.SourceKey, curr.SourceSeenAt = key, &now
+		return nil
+	})
+	if err != nil || done {
+		return b, errors.Join(err, refused)
+	}
+	size, err := s.upload(ctx, &s.sources, workspaceID, key, "application/gzip", sum, s.maxSource, body)
 	if err != nil {
 		return nil, err
 	}
 	// The source is here, so the build goes on even if the customer does not wait
 	// for the answer.
 	ctx = context.WithoutCancel(ctx)
-	var done bool
 	updated, err := s.store.Update(ctx, id, func(curr *Build) error {
 		var err error
 		if done, err = sourceTaken(curr, sum); done {
@@ -259,7 +306,7 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, round int
 		contentType = "application/zip"
 	}
 	key := objectPrefix(id) + "results/" + randomHexID() + "/" + name
-	size, err := s.upload(ctx, s.results, key, contentType, sum, s.maxResult, body)
+	size, err := s.upload(ctx, &s.results, id, key, contentType, sum, s.maxResult, body)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +365,10 @@ func (s *Service) dropSource(ctx context.Context, b *Build) {
 	if s.storage != nil {
 		err = s.storage.DeletePrefix(ctx, objectPrefix(b.ID)+"source/")
 	}
-	if err == nil {
+	// The build ended before its source had arrived: an upload that is still under way
+	// writes its object after this. So look once more when it has to be over.
+	underWay := b.SourceSHA256 == "" && b.SourceSeenAt != nil && s.now().Sub(*b.SourceSeenAt) <= transferLimit
+	if err == nil && !underWay {
 		_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
 			curr.SourceKey = ""
 			return nil

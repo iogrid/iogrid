@@ -19,8 +19,10 @@ type LogLine struct {
 }
 
 const (
-	// MaxLogBytes is how much of a build's log is kept.
+	// MaxLogBytes is how much room a build's log may take in the database. An empty
+	// line costs logLineCost too: the row, its key and the index.
 	MaxLogBytes = 64 << 20
+	logLineCost = 200
 	// LogPage is the most lines Logs returns at once.
 	LogPage = 500
 
@@ -29,6 +31,18 @@ const (
 	// Mac with an old program sends each line on its own, so that some come late.
 	logGrace = time.Minute
 )
+
+// Fit counts l into a log that takes *total bytes so far. It returns false if that is
+// full already. The line that fills it says so, instead of its own text.
+func (l *LogLine) Fit(total *int64) bool {
+	if *total > MaxLogBytes {
+		return false
+	}
+	if *total += int64(len(l.Text)) + logLineCost; *total > MaxLogBytes {
+		l.Stream, l.Text = "stderr", "iogrid: the log is too long, the rest of it is not kept"
+	}
+	return true
+}
 
 // AppendLog stores lines of the build's output, with its secrets replaced. It
 // returns the number of the last one.
@@ -53,10 +67,12 @@ func (s *Service) AppendLog(ctx context.Context, id, stream string, texts []stri
 	}
 	lines := make([]LogLine, len(texts))
 	for i, text := range texts {
-		if text = hide.mask(text); len(text) > maxLogLine {
-			text = text[:maxLogLine] + " (cut)"
+		// Cleaned before it is searched: with a zero byte after each letter a secret would
+		// pass, and be readable once those are gone.
+		if text = hide.mask(storable(text)); len(text) > maxLogLine {
+			text = strings.ToValidUTF8(text[:maxLogLine], "") + " (cut)"
 		}
-		lines[i] = LogLine{Stream: stream, Text: storable(text), At: s.now()}
+		lines[i] = LogLine{Stream: stream, Text: text, At: s.now()}
 	}
 	return s.store.AppendLogs(ctx, id, lines)
 }
