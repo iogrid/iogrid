@@ -40,6 +40,7 @@ export const REFUSALS: Record<string, Words> = {
   too_many_for_workspace: say("Too many demos of this maker.", "Too many are running now, or were started today. Please try again later."),
   busy: say("Too many people are here now.", "Please try again in a few minutes."),
   switched_off: say("Demos are switched off at the moment.", "Please try again later."),
+  late_body: say("The connection is too slow.", "Your call did not reach us in time, so nothing was started. Please try again."),
   offline: say("There is no connection.", "We could not reach our service. Look at your network, then try again."),
   failed: say("That did not work.", "The fault is on our side. Please try again in a minute."),
 };

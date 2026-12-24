@@ -62,7 +62,7 @@ func (h HTTP) createLink(w http.ResponseWriter, r *http.Request) {
 		Artifact string `json:"artifact"`
 	}
 	if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) { // the body may be left out
-		writeError(w, http.StatusBadRequest, "invalid_body", "the body is not the expected JSON")
+		bodyError(w, err)
 		return
 	}
 	l, err := h.Service.CreateLink(r.Context(), id.WorkspaceID, id.UserID, chi.URLParam(r, "id"), body.Artifact)
@@ -118,7 +118,7 @@ func (h HTTP) start(w http.ResponseWriter, r *http.Request) {
 		Reference string `json:"reference"`
 	}
 	if err := decode(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_body", "the body is not the expected JSON")
+		bodyError(w, err)
 		return
 	}
 	d, err := h.Service.Start(r.Context(), body.Reference)
@@ -150,7 +150,7 @@ func (h HTTP) hold(w http.ResponseWriter, r *http.Request) {
 	}
 	var req HoldRequest
 	if err := decode(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_body", "the body is not the expected JSON")
+		bodyError(w, err)
 		return
 	}
 	a, err := h.Service.Hold(r.Context(), chi.URLParam(r, "id"), req)
@@ -196,6 +196,15 @@ func decode(r *http.Request, into any) error {
 	d := json.NewDecoder(io.LimitReader(r.Body, maxBody))
 	d.DisallowUnknownFields()
 	return d.Decode(into)
+}
+
+// bodyError answers a call whose body cannot be read. After a 408 the same call can be tried again.
+func bodyError(w http.ResponseWriter, err error) {
+	if sharedserver.Late(err) {
+		writeError(w, http.StatusRequestTimeout, "late_body", err.Error())
+		return
+	}
+	writeError(w, http.StatusBadRequest, "invalid_body", "the body is not the expected JSON")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

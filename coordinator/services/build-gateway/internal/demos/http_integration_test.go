@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -152,6 +154,33 @@ func TestHTTP_BodiesHaveATimeLimit(t *testing.T) {
 		t.Errorf("the body of a visitor has %s, want 5 s", left)
 	}
 }
+
+// Whoever calls hears that he was late, and not that he was wrong.
+func TestHTTP_ALateBody(t *testing.T) {
+	e := newEnv(t)
+	h := sharedserver.BodyWithin(time.Minute)(e.api()) // as main puts it around every route
+	b := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator"))
+	for path, header := range map[string]map[string]string{
+		"/v1/demos":                          nil,
+		"/v1/builds/" + b.ID + "/demo-links": bearer("key-of-maker"),
+		"/internal/v1/demos/" + strings.Repeat("0", 32) + "/hold": bearer(relayToken),
+	} {
+		r := httptest.NewRequest("POST", path, io.MultiReader(strings.NewReader("{"), late{}))
+		for k, v := range header {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if got := w.Body.String(); w.Code != http.StatusRequestTimeout || !strings.Contains(got, `"error":"late_body","message":"the body of the request did not arrive in time"`) {
+			t.Errorf("%s: %d %s", path, w.Code, got)
+		}
+	}
+}
+
+// late is a body whose rest does not come in time.
+type late struct{}
+
+func (late) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceeded }
 
 // deadline remembers until when the body may be read.
 type deadline struct {
