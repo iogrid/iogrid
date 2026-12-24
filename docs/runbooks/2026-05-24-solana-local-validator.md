@@ -38,9 +38,8 @@ phase-0 cluster at >75% memory the pod stays `Pending` with
 1. **Wait** — once another workload scales down, the scheduler will
    place it automatically (StatefulSet + Job already applied; no action
    needed).
-2. **Free a slot** — evict a non-critical pod, e.g.
-   `kubectl -n talentmesh scale deploy/stt-streaming-service --replicas=0`
-   (the heaviest non-iogrid consumer per `kubectl top pods -A`).
+2. **Free a slot** — scale down a non-critical workload; `kubectl top pods -A`
+   names the heaviest ones.
 
 When the cluster grows to 2+ nodes the constraint disappears; this
 runbook documents the manifest, not a node-add requirement.
@@ -57,4 +56,4 @@ runbook documents the manifest, not a node-add requirement.
 
 - [#345](https://github.com/iogrid/iogrid/issues/345) Solana devnet bootstrap — bypassed via local validator
 - [#274](https://github.com/iogrid/iogrid/issues/274) billing-svc Solana stub-mode exit — closed by this
-- [#309](https://github.com/iogrid/iogrid/issues/309) EPIC: hatice sees real $GRID
+- [#309](https://github.com/iogrid/iogrid/issues/309) EPIC: a provider sees real $GRID

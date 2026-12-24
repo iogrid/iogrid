@@ -2,7 +2,7 @@
 
 **Distributed compute + bandwidth mesh for the post-cloud era.**
 
-iogrid is a peer-to-peer network where home PC and Mac owners share their bandwidth with paying enterprise customers. A provider's share of each job is recorded in $GRID; paying out is not open yet. Customers get a residential-IP proxy today; iOS builds on real Macs are in preparation, containers and GPU jobs are planned.
+iogrid is a peer-to-peer network where home PC and Mac owners share their bandwidth with paying enterprise customers. A provider's share of each job is recorded in $GRID; paying out is not open yet. For customers, a residential-IP proxy is built but not switched on yet; iOS builds on real Macs are in preparation, containers and GPU jobs are planned. [What works today](./docs/ledger/TRACKER.md) is one page.
 
 Mobile users (iOS / Android) are VPN consumers only — they never share resources, only consume them.
 
@@ -22,14 +22,14 @@ Mobile devices cannot be providers (iOS / Android platform policy prohibits back
 
 | Workload | Use cases | State |
 |----------|-----------|-------|
-| **Residential proxy** | E-commerce monitoring, SEO tracking, ad verification | available, $0.40 per GB |
+| **Residential proxy** | E-commerce monitoring, SEO tracking, ad verification | built, not switched on yet, planned price $0.40 per GB |
 | **iOS builds** | Xcode CI on real Mac hardware | in preparation, planned price $0.04 per minute |
 | **Containers** | Batch processing, internal jobs | planned |
 | **GPU jobs** | LLM serving, vision models | planned |
 
 Geo-targeting by country, session stickiness, real-time telemetry, audit logs.
 
-### To consumers — iOS, Android, Mac, Windows, Linux users
+### To consumers — a VPN
 
 Free unlimited VPN. No subscription required, no ads, no data sale. We make money from the B2B side, not from you.
 
@@ -37,7 +37,7 @@ Free unlimited VPN. No subscription required, no ads, no data sale. We make mone
 - **Plus** — $2.99/month — unlimited bandwidth, 30 countries
 - **Pro** — $4.99/month — Plus + ad/tracker blocking, kill switch
 
-#### Quick start (Linux/macOS)
+#### Quick start (Linux)
 
 ```bash
 curl -fsSL https://iogrid.org/install-cli.sh | sh         # 1. install
@@ -49,8 +49,8 @@ iogrid vpn run --region us-east-1                          # 4. tunnel up (Ctrl-
 curl ifconfig.me                                           # 5. verify exit IP changed
 ```
 
-There is no Windows version of this CLI yet. The iOS app is in a closed beta test; the phone apps are not in the
-App Store or the Play Store yet.
+This CLI works on Linux only so far: on macOS and Windows it cannot send the traffic through the tunnel yet.
+The iOS app is in a closed beta test; the phone apps are not in the App Store or the Play Store yet.
 
 To share a machine as a provider instead, sign in, open [iogrid.org/onboard](https://iogrid.org/onboard) and run the
 one command it shows on that machine ([iogrid.org/install](https://iogrid.org/install) explains it).
@@ -76,9 +76,9 @@ the VPN. v2 ships:
   account-recovery flow to forget. Anonymous Mullvad-style account number is still
   generated and recoverable on Settings.
 - **$GRID payments via Phantom and Ping wallets** — Plus / Pro tiers can be paid
-  in $GRID over Solana. Phantom binds via deep-link signature challenge; Ping
-  approval rides Apple **Universal Links** (`https://ping.cash/approve`) + an SPL
-  Approve signature. Stripe remains the fiat fallback. (Note: the $GRID **mainnet
+  in $GRID over Solana. Phantom binds via deep-link signature challenge; the
+  top-up will go through Ping's payment service, one signed amount at a time
+  ([#884](https://github.com/iogrid/iogrid/issues/884)). Stripe remains the fiat fallback. (Note: the $GRID **mainnet
   mint is not deployed yet** — devnet only — so token payments are devnet/testnet
   until TGE.)
 - **Real WireGuard data plane** — vendored WireGuardKit drives a
@@ -153,12 +153,12 @@ iogrid/
 ### 🟢 Live state ([ledger/](./docs/ledger/))
 
 - [Ledger overview](./docs/ledger/README.md)
-- [TRUST](./docs/ledger/TRUST.md) — verification ledger (UNVERIFIED / VERIFIED-PASS / VERIFIED-FAIL / VERIFIED-PARTIAL per surface)
-- [TRACKER](./docs/ledger/TRACKER.md) — open work + DoD progress board
+- [TRACKER](./docs/ledger/TRACKER.md) — what works today, what is being built, what is planned
+- [TRUST](./docs/ledger/TRUST.md) — which surfaces a person has walked on a running installation
 
 ### 🏛️ Decision records ([adr/](./docs/adr/))
 
-- [ADR index](./docs/adr/README.md) (none yet — decisions still being captured in BUSINESS-STRATEGY / ARCHITECTURE)
+- [ADR index](./docs/adr/README.md)
 
 ### 💡 In-flight design ([proposals/](./docs/proposals/))
 
@@ -167,12 +167,7 @@ iogrid/
 ### 📚 Operator notes
 
 - [Lessons learned](./docs/lessons-learned/README.md) — field notes (none yet)
-- [Per-incident playbooks](./docs/runbooks/README.md) — date-stamped one-offs (none yet)
-- [Sessions](./docs/sessions/README.md) — transient artifacts (auto-archive at 30 days)
-- [Archive](./docs/archive/README.md) — frozen / historical (see contents below)
-  - [Phase 0 setup](./docs/archive/2026-05-21-phase0-setup.md) — superseded bastion setup procedure
-  - [Phase 0 unblock](./docs/archive/2026-05-21-phase0-unblock.md) — superseded Phase 0 unblock chain
-  - [Phase 0 first-customer playbook](./docs/archive/2026-05-21-phase0-first-customer.md) — superseded vCard onboarding
+- [Runbooks and per-incident playbooks](./docs/runbooks/README.md)
 
 ### 🌐 Domain subdirs
 
