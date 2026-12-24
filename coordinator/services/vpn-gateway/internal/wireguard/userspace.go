@@ -160,7 +160,9 @@ func (u *UserspaceServer) forwardTCPLoop(ctx context.Context) {
 func (u *UserspaceServer) handleTCPConn(ctx context.Context, client net.Conn) {
 	defer client.Close()
 	dst := client.LocalAddr().String()
-	upstream, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", dst)
+	// The customer chooses dst, and this pod stands inside the cluster.
+	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: customerControl}
+	upstream, err := dialer.DialContext(ctx, "tcp", dst)
 	if err != nil {
 		return
 	}

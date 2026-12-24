@@ -41,7 +41,8 @@ spec:
       template:
         metadata:
           labels:
-            app.kubernetes.io/name: antiabuse-svc
+            # Not antiabuse-svc: the Service and the NetworkPolicy of that name are not for this pod.
+            app.kubernetes.io/name: antiabuse-svc-transparency-report
             app.kubernetes.io/part-of: iogrid
             app.kubernetes.io/component: cronjob
         spec:

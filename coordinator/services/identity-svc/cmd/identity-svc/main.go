@@ -42,6 +42,7 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/wait"
 )
 
 const (
@@ -97,12 +98,15 @@ func main() {
 			logger.Warn("REDIS_URL is not a valid address; falling back to in-memory")
 		} else {
 			redisClient = redis.NewClient(opts)
-			pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			if err := redisClient.Ping(pingCtx).Err(); err != nil {
+			err := wait.For(ctx, "redis", func() error {
+				pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+				return redisClient.Ping(pingCtx).Err()
+			})
+			if err != nil {
 				logger.Warn("redis ping failed; falling back to in-memory", slog.String("error", err.Error()))
 				redisClient = nil
 			}
-			cancel()
 		}
 	}
 

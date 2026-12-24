@@ -1,0 +1,37 @@
+# Checked against infra/k8s/connections.yaml, where the reason for each rule is.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workloads-svc
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: workloads-svc
+    app.kubernetes.io/part-of: iogrid
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: workloads-svc
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: proxy-gateway}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: build-gateway}}
+      ports: [{protocol: TCP, port: 8080}]
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: proxy-gateway}}
+      ports: [{protocol: TCP, port: 9091}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - podSelector: {matchLabels: {cnpg.io/cluster: iogrid-pg}}
+      ports: [{protocol: TCP, port: 5432}]
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: providers-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: build-gateway}}
+      ports: [{protocol: TCP, port: 8080}]

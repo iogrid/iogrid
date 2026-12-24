@@ -81,6 +81,12 @@ spec:
               value: 0.0.0.0:4317
             - name: COLLECTOR_HTTP_ADDR
               value: 0.0.0.0:4318
+            # What /admin asks of its callers. One value for all services.
+            - name: IOGRID_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-svc-secrets
+                  key: IOGRID_SERVICE_TOKEN
           envFrom:
             - configMapRef:
                 name: telemetry-svc-config

@@ -42,3 +42,33 @@ follow .Values.defaults but with per-service overrides applied. Use as:
 {{- $merged := merge (deepCopy $svc) $defaults -}}
 {{- toYaml $merged -}}
 {{- end -}}
+
+{{/*
+One entry of allowFrom or allowTo, "<who>" or "<who>:<port>", as {who, port, peers}.
+<who> is `ingress`, a key of networkPolicy.peers, or the name of a service. One that
+is not in this chart is known by its name only. Use as:
+  {{- $c := include "iogrid.connection" (dict "root" $ "entry" . "port" 8080) | fromYaml }}
+*/}}
+{{- define "iogrid.connection" -}}
+{{- $part := splitList ":" .entry -}}
+{{- $who := first $part -}}
+{{- $peer := index .root.Values.networkPolicy.peers $who | default dict -}}
+who: {{ $who }}
+port: {{ if gt (len $part) 1 }}{{ last $part }}{{ else }}{{ $peer.port | default .port }}{{ end }}
+peers:
+{{- if eq $who "ingress" }}
+  - namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .root.Values.networkPolicy.ingressNamespace }}
+{{- else if $peer }}
+  {{- toYaml $peer.peers | nindent 2 }}
+{{- else }}
+  - podSelector:
+      matchLabels:
+        {{- if hasKey .root.Values.services $who }}
+        {{- include "iogrid.selectorLabels" (dict "Release" .root.Release "svcName" $who) | nindent 8 }}
+        {{- else }}
+        app.kubernetes.io/name: {{ $who }}
+        {{- end }}
+{{- end }}
+{{- end -}}

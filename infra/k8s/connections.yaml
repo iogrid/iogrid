@@ -1,0 +1,132 @@
+# Who connects to whom. Nothing else gets through: scripts/check-network-policies.py
+# holds the NetworkPolicies of infra/k8s and of the chart against this table in CI.
+#
+# from, to  a workload, by the label app.kubernetes.io/name of its pods (the database:
+#           cnpg.io/cluster), one of `peers`, `internet` (every public address, no
+#           private one) or `anywhere` (every address)
+# port      of the pod, not of the Service; TCP unless it says UDP; `any` = every TCP port
+# at        where the connection is made
+# nodes     `closed` = an installation leaves the public addresses of its nodes out of
+#           this rule (docs/RUNBOOKS.md section 6)
+#
+# Whoever may reach something may also reach the DNS of the cluster. The probes of the
+# kubelet and `kubectl port-forward` come from the node and need no rule.
+
+# Peers outside the namespace, as a NetworkPolicy writes them.
+peers:
+  edge:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+  edge of the chart: # `edge` in what the chart renders with its default values, and only there
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
+  dns:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchLabels: {k8s-app: kube-dns}}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchExpressions: [{key: k8s-app, operator: In, values: [kube-dns]}]}
+  cnpg-operator:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}
+      podSelector: {matchLabels: {app.kubernetes.io/name: cloudnative-pg}}
+
+# They run, and nobody connects to them nor they to anybody.
+alone:
+  - updates # has no route yet
+
+connections:
+  - {from: edge, to: web, port: 3000, at: "infra/k8s/traefik/ingressroutes.yaml:284"}
+  - {from: edge, to: admin, port: 3000, at: "infra/k8s/traefik/ingressroutes.yaml:35"}
+  - {from: edge, to: gateway-bff, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:57"}
+  - {from: edge, to: identity-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:80"}
+  - {from: edge, to: providers-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:126"}
+  - {from: edge, to: vpn-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:173"}
+  - {from: edge, to: workloads-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:201"}
+  - {from: edge, to: build-gateway, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml:352"}
+  - {from: edge, to: proxy-gateway, port: 8443, at: "infra/k8s/traefik/ingressroutetcp-proxy-passthrough.yaml:57"}
+  # Provider machines and VPN customers, once these ports are published.
+  - {from: anywhere, to: vpn-svc, port: 3478/UDP, at: "daemon/crates/core/src/vpn_wiring.rs:590"}
+  - {from: anywhere, to: vpn-gateway, port: 51820/UDP, at: "coordinator/services/vpn-gateway/cmd/vpn-gateway/main.go:87"}
+
+  - {from: web, to: gateway-bff, port: 8080, at: "web/src/lib/bff-proxy.ts:165"}
+  - {from: web, to: identity-svc, port: 8080, at: "web/src/lib/identity.ts:35"}
+  - {from: web, to: iogrid-pg, port: 5432, at: "web/src/db/client.ts:25"}
+
+  - {from: admin, to: gateway-bff, port: 8080, at: "admin/src/lib/bff-proxy.ts:170"}
+  - {from: admin, to: providers-svc, port: 8080, at: "admin/src/app/api/v1/providers/list/route.ts:92"}
+  - {from: admin, to: iogrid-pg, port: 5432, at: "admin/src/db/client.ts:25"}
+  # The operator names the mail server, which may run in the same cluster.
+  - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/auth.ts:35"}
+
+  - {from: gateway-bff, to: identity-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:31"}
+  - {from: gateway-bff, to: providers-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:32"}
+  - {from: gateway-bff, to: workloads-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:33"}
+  - {from: gateway-bff, to: antiabuse-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:34"}
+  - {from: gateway-bff, to: billing-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:35"}
+  - {from: gateway-bff, to: vpn-gateway, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:39"}
+  - {from: gateway-bff, to: telemetry-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:42"}
+  - {from: gateway-bff, to: vpn-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/handlers/customer.go:402"}
+
+  - {from: identity-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go:79"}
+  - {from: identity-svc, to: redis, port: 6379, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go:100"}
+  - {from: identity-svc, to: anywhere, port: 587, at: "coordinator/services/identity-svc/internal/mail/mail.go:89"}
+  # Sign-in with Google and Apple.
+  - {from: identity-svc, to: internet, port: 443, at: "coordinator/services/identity-svc/internal/oauth/google/google.go:152"}
+
+  - {from: providers-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/providers-svc/cmd/providers-svc/main.go:73"}
+  - {from: providers-svc, to: nats, port: 4222, at: "coordinator/services/providers-svc/internal/transparency/transparency.go:106"}
+  # The init container loads the list of countries.
+  - {from: providers-svc, to: internet, port: 443, at: "infra/k8s/base/providers-svc/deployment.yaml:83"}
+
+  - {from: workloads-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:73"}
+  - {from: workloads-svc, to: providers-svc, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:162"}
+  - {from: workloads-svc, to: build-gateway, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:119"}
+
+  - {from: billing-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/billing-svc/cmd/billing-svc/main.go:70"}
+  - {from: billing-svc, to: nats, port: 4222, at: "coordinator/services/billing-svc/internal/metering/metering.go:120"}
+  - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/stripeapi/stripe.go:41"}
+
+  - {from: vpn-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go:70"}
+  - {from: vpn-svc, to: providers-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go:122"}
+  - {from: vpn-svc, to: billing-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go:125"}
+  - {from: vpn-svc, to: nats, port: 4222, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go:177"}
+
+  # The block list, and the TCP connections of VPN customers once it forwards them.
+  - {from: vpn-gateway, to: internet, port: any, nodes: closed, at: "coordinator/services/vpn-gateway/internal/wireguard/userspace.go:169"}
+
+  - {from: proxy-gateway, to: antiabuse-svc, port: 8080, at: "coordinator/services/proxy-gateway/cmd/proxy-gateway/main.go:179"}
+  - {from: proxy-gateway, to: workloads-svc, port: 8080, at: "coordinator/services/proxy-gateway/cmd/proxy-gateway/main.go:190"}
+  - {from: proxy-gateway, to: workloads-svc, port: 9091, at: "coordinator/services/proxy-gateway/internal/proxy/proxy.go:698"}
+  - {from: proxy-gateway, to: billing-svc, port: 8080, at: "coordinator/services/proxy-gateway/cmd/proxy-gateway/main.go:212"}
+  - {from: proxy-gateway, to: nats, port: 4222, at: "coordinator/services/proxy-gateway/internal/audit/audit.go:160"}
+
+  - {from: build-gateway, to: billing-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:127"}
+  - {from: build-gateway, to: identity-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:134"}
+  - {from: build-gateway, to: providers-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:147"}
+  - {from: build-gateway, to: workloads-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:276"}
+  - {from: build-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:258"}
+  - {from: build-gateway, to: nats, port: 4222, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:314"}
+  # The webhooks of customers.
+  - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/webhook/webhook.go:171"}
+  # The source and the results of builds, in a bucket of their own.
+  - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go:120"}
+
+  # Lists of bad addresses. Its settings for Redis, NATS and Postgres are not used here.
+  - {from: antiabuse-svc, to: internet, port: 443, at: "coordinator/services/antiabuse-svc/internal/filters/openphish/openphish.go:102"}
+  - {from: antiabuse-svc-transparency-report, to: gateway-bff, port: 8080, at: "coordinator/services/antiabuse-svc/internal/transparency/publisher.go:119"}
+
+  # The collector in the same pod has no store to send to, so it reaches nothing.
+  - {from: telemetry-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/telemetry-svc/cmd/telemetry-svc/main.go:110"}
+
+  - {from: iogrid-pg-dump, to: iogrid-pg, port: 5432, at: "infra/k8s/base/data/pg-dump-backup.yaml:76"}
+  - {from: iogrid-pg, to: iogrid-pg, port: 5432, at: "infra/k8s/base/data/postgres.yaml:24"}
+  - {from: iogrid-pg, to: iogrid-pg, port: 8000, at: "infra/k8s/base/data/postgres.yaml:24"}
+  - {from: iogrid-pg, to: iogrid-minio, port: 9000, at: "infra/k8s/base/data/postgres.yaml:111"}
+  - {from: cnpg-operator, to: iogrid-pg, port: 5432, at: "infra/k8s/base/data/postgres.yaml:7"}
+  - {from: cnpg-operator, to: iogrid-pg, port: 8000, at: "infra/k8s/base/data/postgres.yaml:7"}
+  - {from: redis, to: redis, port: 6379, at: "infra/k8s/base/data/redis.yaml:50"}
+  - {from: redis, to: redis, port: 16379, at: "infra/k8s/base/data/redis.yaml:50"}
+
+  # The API of Kubernetes (k3s: port 6443 of the nodes), which no selector can name.
+  - {from: iogrid-pg, to: anywhere, port: 6443, at: "infra/k8s/base/data/postgres.yaml:7"}
+  - {from: identity-svc-jwt-bootstrap, to: anywhere, port: 6443, at: "infra/k8s/base/identity-svc-jwt-bootstrap/bootstrap-job.yaml:39"}
+  - {from: solana-grid-bootstrap, to: anywhere, port: 6443, at: "infra/k8s/base/solana-validator/bootstrap-job.yaml:53"}
+  - {from: solana-grid-bootstrap, to: solana-validator, port: 8899, at: "infra/k8s/base/solana-validator/bootstrap-job.yaml:34"}

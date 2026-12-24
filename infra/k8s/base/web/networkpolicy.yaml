@@ -1,13 +1,8 @@
-# What the website may reach, and who may reach it.
+# Checked against infra/k8s/connections.yaml, where the reason for each rule is.
 #
-# This is the workload that strangers talk to first. Should somebody ever run
-# code in it, there is no way out to the internet and none to any other
-# workload of the cluster: only the three services it calls and its database.
-# Metrics (9090) are open to the cluster.
-#
-# Not open on purpose: 443 to the outside (Google sign-in) and 587 (sign-in
-# mails). The sign-in of the website is closed (IOGRID_PRIVATE_BETA). Whoever
-# opens it adds the rule for the way that is used.
+# Not open on purpose: 443 to the outside (Google sign-in) and 587 (sign-in mails).
+# The sign-in of the website is closed (IOGRID_PRIVATE_BETA). Whoever opens it adds
+# the rule for the way that is used.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -20,51 +15,21 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: web
-  policyTypes:
-    - Ingress
-    - Egress
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: traefik
-      ports:
-        - protocol: TCP
-          port: 3000
-    - from:
-        - namespaceSelector: {}
-      ports:
-        - protocol: TCP
-          port: 9090
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports: [{protocol: TCP, port: 3000}]
   egress:
     - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
     - to:
-        - podSelector:
-            matchExpressions:
-              - key: app.kubernetes.io/name
-                operator: In
-                values: [gateway-bff, identity-svc, providers-svc]
-      ports:
-        - protocol: TCP
-          port: 8080
+        - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: identity-svc}}
+      ports: [{protocol: TCP, port: 8080}]
     - to:
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: iogrid-pg
-      ports:
-        - protocol: TCP
-          port: 5432
+        - podSelector: {matchLabels: {cnpg.io/cluster: iogrid-pg}}
+      ports: [{protocol: TCP, port: 5432}]
