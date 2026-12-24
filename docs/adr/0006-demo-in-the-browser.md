@@ -1,0 +1,187 @@
+# ADR 0006 — Trying an app in the browser: a relay of its own, a link that is a capability
+
+Date: 2026-12-24. Issue #862, point 2. Builds on [ADR 0001](./0001-ios-build-isolation.md) (a fresh VM per order) and
+[ADR 0003](./0003-ios-build-delivery.md) (what an order is). This is the server and the page. The program inside the VM is
+work of its own; the messages between the two are in [`docs/contracts/demo-v1`](../contracts/demo-v1/README.md).
+
+**Marks.** READ = seen in the code on `main` at 72aa796c. MEASURED = with a test of this change. INFERRED, ASSUMED = not checked.
+
+## Context
+
+A build for the iOS simulator runs on any Mac, and its picture can be sent to a browser. So a person without an iPhone can
+try an app. The visitor is a stranger without an account. The machine stands in somebody's home. The maker of the app pays.
+
+## Decision
+
+### 1. A demo is an order
+
+A demo is an ordinary order of `build-gateway` in the workspace that made the link: source (the app, and our script), one
+secret (the key of the device), a time limit, a VM of its own that is deleted afterwards, trusted Macs only. The programs on
+the Macs are not changed. *Rejected:* a kind of workload of its own. It would need its own line, limits, isolation and bill.
+
+- `needs_vm` is always set: not even the owner of a Mac runs a demo of his own app without a VM, for the visitor is a stranger.
+- It is metered like each build, in the maker's workspace, because it is one. `Job.DemoID` names the demo: the ledger of
+  [ADR 0004](./0004-paying-for-builds.md) can give demos a price or a budget of their own there.
+- The results of a build are kept as long as a link to it lives (7 days instead of 3), and count as stored for the maker.
+
+### 2. Two services
+
+| | `build-gateway`, packages of their own | `demo-gateway`, new |
+|---|---|---|
+| Has | links, demos, limits, orders; the only writer | nothing. A session lives in the memory of one pod |
+| Calls | `/v1/builds/{id}/demo-links`, `/v1/demos`, `/v1/demos/{id}/state` | the two WebSockets `/v1/demos/{id}/view` and `/device` |
+| May reach | database, object store, `workloads-svc`, as before | `build-gateway`, and pods of its own |
+
+Why the sockets are not in `build-gateway`:
+
+- **Trust.** That process holds the key of the customers' secrets, the login of the database and of the object store. The
+  parser of binary messages from strangers does not belong beside them. `demo-gateway` has one token for one call.
+- **Roll-out.** Each push to `main` rolls every service (READ `coordinator-ci.yml`). A stream ends 5 s after the signal to
+  stop (READ `shared/server`), and a demo lasts 10 minutes. `demo-gateway` waits 12 minutes, `build-gateway` need not.
+- **Load.** 10 demos at 3 Mbit/s are 30 Mbit/s in and 30 out. That takes nothing from the uploads of builds here, and the
+  memory is bounded: at most about 5 MiB per demo (a line of 2 MiB, and one message of 1 MiB in each hand), 50 MiB for 10.
+
+*Rejected:* the calls of the visitor in `demo-gateway` too. They write the database, and a store has one owner.
+
+### 3. How the visitor and the device meet
+
+A demo is held by one pod. **Pattern: a lease with a fencing number.** The first pod that gets a socket for a demo takes the
+lease from `build-gateway` (`POST /internal/v1/demos/{id}/hold`; the row in PostgreSQL decides), renews it every 5 s and
+loses it 30 s after the last time. Each taking adds 1 to the number; a call with an old number gets `409`, and that pod drops
+the session. A pod that cannot renew for 30 s drops it by itself, so the old holder is gone before a new one can begin.
+
+A pod that gets a socket for a demo of another pod **connects to that pod and passes the messages on**, one at a time. So
+the two TCP connections slow each other down as one would, and back-pressure still works. A passed-on socket is never
+passed on again: if the holder has changed meanwhile, both ends connect anew.
+
+- *Rejected:* a relay over NATS core. Its message limit is 1 MiB, a picture with its header can be larger; a slow reader is
+  cut off instead of slowing the sender; and what strangers see and type would pass a broker that every service can read.
+- *Rejected:* sticky sessions at the edge. The device and the visitor have no common address or cookie.
+- **CAP:** consistency. While `build-gateway` is away no new demo begins and running ones go on for 30 s. A roll-out of
+  `build-gateway` starts the new pod first, so it is not away.
+- The renewal every 5 s also brings the state of the order (place in the line) to the visitor. It is the one poll here. An
+  event would need a consumer on every pod for one number that changes every few minutes.
+
+### 4. Capability links
+
+| What | Where it is | How long |
+|---|---|---|
+| Reference of the link, 256 random bits | in the part after `#`, which a browser sends to nobody; in the body of `POST /v1/demos`. Stored as SHA-256 | 7 days, 20 starts |
+| Key of the visitor, 256 bits | in an answer, then in the first message of the socket. Stored as SHA-256; in the browser only in the tab | one demo |
+| Key of the device, 256 bits | a sealed secret of the order; `Authorization` of its socket. Stored as SHA-256 | one demo, once |
+
+Nothing secret is in a path, a query or a sub-protocol, because those are written to logs on the way. Hashes without a salt
+are enough for 256 random bits. The device's key is **spent at its first `hello`**, not with the connection: an answer that
+is lost on the way must not cost the demo. After that a second device is refused.
+
+The calls and sockets are on the host of the build service, the page on the website's. So no cookie of the website reaches
+a service for strangers, and the page may connect to one host only. The browser's `Origin` is checked against a list for the
+visitor's calls and socket; the device's socket refuses every `Origin`, so no website can play the device.
+
+### 5. WebSocket, back-pressure
+
+**WebSocket, not WebRTC.** The entry has no UDP. WebRTC would run over TURN on TCP: the same delays as a WebSocket, and a
+second server, a second port, ICE and certificates, and addresses of machines in homes in its candidates. Cost: one lost
+packet holds up what comes after it. On a line with 1 percent loss a picture can be late by one round trip (INFERRED). When
+the entry gets UDP, WebTransport or WebRTC can replace the socket behind the same messages.
+
+**The device never waits for the visitor.** Each session has one line of at most 45 messages, 2 MiB and 1 s for him. When
+a picture does not fit, all pictures in the line are dropped, and so is each one up to the next key frame, which the relay asks
+the device for, once a second at most. For JPEG only the newest is kept. Short messages (`hello`, `keyboard`) are never dropped.
+The buffers between the relay and a browser hold megabytes too, which is half a minute on a slow line. So a ping goes behind a
+picture, and the next picture waits while the answer is a second late or 256 KiB are behind the ping.
+**The visitor waits for the device:** his messages have no line at all. Each one is written before the next is read, 120 a
+second at most, so his own connection slows him down. A device that takes nothing for 10 s is lost.
+
+### 6. How a demo ends
+
+| Reason | When |
+|---|---|
+| `ended_by_visitor` | he pressed "End" |
+| `left` | his socket was away for 30 s, or he never came |
+| `idle` | 2 minutes without a touch or a key |
+| `time_over` | 10 minutes after the first picture |
+| `device_lost` | the device's socket or its order ended |
+| `start_failed` | the order ended before a picture came, or none came within 15 minutes of the begin on the Mac |
+| `no_machine` | no Mac took the order within 30 minutes of "Start", the line included |
+| `link_ended` | the maker ended the link |
+| `switched_off` | an operator switched demos off |
+| `interrupted` | the pod with the session is gone |
+
+`build-gateway` writes the reason once; later ones change nothing. The order is cancelled in the same round and again until
+it has ended, so no failure leaves a machine running longer than the time limit of the order. The link gets its start back when
+no picture came and the fault was ours (`start_failed`, `no_machine`, `device_lost`, `switched_off`, `interrupted`), or when there
+was no order yet. Not when the visitor left: else he could start and leave without end, and the maker pays the minutes.
+
+**Roll-out of `demo-gateway`:** a pod that is told to stop goes on with demos that have a device, up to 11 minutes. The
+others are closed with code 1012, and the page connects again at once, to the new pod. **A crash** ends its demos with
+`interrupted`; the device's key is spent, so the page offers a new start.
+
+### 7. Limits, so that builds do not suffer
+
+All are settings. In one transaction under one lock, so two starts do not both get the last place.
+
+| Limit | Default | Answer |
+|---|---|---|
+| on or off, for the whole function | off | `503 switched_off`; running demos end within 5 s of the new setting |
+| links per build; life; starts per link | 5; 7 days; 20 | `409 too_many_links`; `410 link_expired`, `link_used_up` |
+| open demos per link | 1 | `409 already_running` |
+| open demos per workspace; starts a day | 2; 100 | `429 too_many_for_workspace` |
+| open demos in all, those that wait included | 20 | `503 busy` |
+| **orders of demos at a time** | 1 | the visitor waits in the line and sees his place |
+| orders of demos while one Mac is connected | behind every build that waits (`workloads-svc`) | the same |
+
+**No limit, block or trust uses the address of a visitor.** Our entries hide it: on both installations every visitor arrives with
+the same inside address (measured by the platform). A limit on it would count the whole world as one visitor, and one
+stranger could close all demos. So what counts is what somebody has: a link, a workspace, a demo. What strangers without
+any of them can use is shared, and none of it lets one of them shut the others out:
+
+- **Tries with an unknown reference** have no limit: 256 random bits cannot be guessed. Such a try is answered after one read of an
+  index, before the lock of the starts, and all calls of visitors share 4 of the 10 connections to the database in each pod, so the
+  builds keep theirs.
+- **Sockets without a key:** 100 in each pod. When one more comes, the one that has been silent the longest has to go. The page
+  shows its key at once, so 100 silent sockets do not keep it out.
+- **Sockets with a key:** 8 of one demo, 400 in each pod. Keys are checked 10 at a time.
+
+A flood that fills the line of the entry itself is the business of the entry.
+
+### 8. What is never stored or logged
+
+Pictures, touches, keys and text are in memory until they are sent on, and in no log, metric or trace, neither here nor in the
+page. The logs have the id of the demo, its state, its reason, counts and times. The page loads no analytics, no wallet and
+no third-party script, and takes the reference out of the address bar before anything else.
+
+### 9. Threats (STRIDE)
+
+| | Threat | What stands against it |
+|---|---|---|
+| S | a stranger guesses a link or a demo | 256 random bits; equal answers for unknown and foreign ones |
+| S | a website plays the device, or connects a visitor's browser | `Origin` refused on the device's socket, and on a list for the visitor's |
+| S | a program of the maker in the VM plays the device | it can: the app's maker owns this order. It reaches only this visitor's page, which takes pictures and five kinds of short messages, and shows no text of a device as HTML |
+| T | huge or broken messages | size, rate and form are checked before anything is passed on; JSON must have one `t`, once |
+| R | who made a link that is misused? | link, workspace and user are stored; the maker answers for the app, an operator ends the link |
+| I | the visitor learns where the Mac is | the relay ends both connections; the device's messages have no field for it, and unknown kinds are dropped |
+| I | the visitor attacks the home network of the Mac from inside the app | the VM's fence (ADR 0001) is the same as for each build: the app is code of a stranger there anyway |
+| I | an operator or a log reads what is typed | section 8 |
+| D | many sockets, slow ones, 100 idle ones | first message within 5 s, the oldest silent one makes room; places per demo and in all; bounded lines |
+| D | one stranger closes demos for all | no limit on an address, and no shared count that he can use up (section 7) |
+| D | a link is spread and burns the maker's minutes | 20 starts, one at a time, 2 per workspace, `DELETE` ends it at once |
+| D | demos take the only Mac | section 7 |
+| E | a breach of `demo-gateway` | it has no database, no store, no key of a customer, and may connect to two services |
+
+## Not met yet
+
+- Calls between the two services carry a static token, like those between the others today (READ `BUILD_GATEWAY_DISPATCH_TOKEN`). The
+  change to projected service-account tokens covers all of them at once.
+- Traces have no span per message, on purpose. Metrics are on `/metrics`, as with the other services here.
+- A device that loses its connection for a second loses the demo. A key to resume is possible later without a new version.
+- No sound.
+
+## Consequences
+
+- One more service to run: 32 MiB at rest, one replica, up to 12 minutes to stop.
+- While demos are the only work of a Mac, a build that comes in waits up to 12 minutes for a VM slot if one Mac has only one.
+- The time from "Start" to the picture is that of a fresh VM. The page shows the middle of the last 20 real starts, and says
+  so when there is none yet.
+
+**Status:** Accepted

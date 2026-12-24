@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -72,7 +71,7 @@ func newEnv(t *testing.T) *env {
 	if err := errors.Join(pg.EnsureSchema(ctx), e.pod().EnsureSchema(ctx)); err != nil {
 		t.Fatal(err)
 	}
-	e.sql(`TRUNCATE build_gateway_builds, build_gateway_files, build_gateway_demo_links, build_gateway_demo_days CASCADE`)
+	e.sql(`TRUNCATE build_gateway_builds, build_gateway_files, build_gateway_demo_links CASCADE`)
 	return e
 }
 
@@ -170,9 +169,9 @@ func (e *env) link(workspace string) (*Link, string) {
 	return l, reference
 }
 
-func (e *env) start(reference, address string) *Started {
+func (e *env) start(reference string) *Started {
 	e.t.Helper()
-	d, err := e.pod().Start(bg, reference, address)
+	d, err := e.pod().Start(bg, reference)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -265,5 +264,3 @@ func refused(t *testing.T, what string, err error, want *Refusal) {
 		t.Errorf("%s: %v, want %s", what, err, want.Code)
 	}
 }
-
-func visitorAddress(n int) string { return fmt.Sprintf("8.8.%d.%d", n/256, n%256) }

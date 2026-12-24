@@ -2,14 +2,8 @@ package demos
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"log/slog"
-	"net/netip"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -41,26 +35,40 @@ type Started struct {
 	State
 }
 
-// Start begins a demo for whoever has the reference of a link. address is where he comes
-// from.
-func (s *Service) Start(ctx context.Context, reference, address string) (*Started, error) {
+// Start begins a demo for whoever has the reference of a link.
+func (s *Service) Start(ctx context.Context, reference string) (*Started, error) {
 	if !s.on {
 		return nil, ErrOff
 	}
 	if !isKey(reference) {
 		return nil, ErrNoLink
 	}
+	leave, err := s.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	// Whoever tries references gets his answer here, before he can hold up those who
+	// have a real one. There is no limit on tries: nobody finds 256 random bits.
+	var link string
+	err = s.pool.QueryRow(ctx, `SELECT id FROM build_gateway_demo_links WHERE reference_sha256 = $1`, hashOf(reference)).Scan(&link)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNoLink
+	}
+	if err != nil {
+		return nil, err
+	}
 	d := &Started{ID: newID()}
 	var viewer []byte
 	d.ViewerKey, viewer = newKey()
-	err := s.oneAtATime(ctx, func(tx pgx.Tx) error {
-		var link, workspace string
+	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
+		var workspace string
 		var live bool
 		var left, open int
 		err := tx.QueryRow(ctx, `
-SELECT id, workspace_id, app, ended_at IS NULL AND expires_at > now(), starts_left,
+SELECT workspace_id, app, ended_at IS NULL AND expires_at > now(), starts_left,
        (SELECT count(*) FROM build_gateway_demos d WHERE d.link_id = l.id AND d.status <> 'ended')
-  FROM build_gateway_demo_links l WHERE reference_sha256 = $1 FOR UPDATE`, hashOf(reference)).Scan(&link, &workspace, &d.App, &live, &left, &open)
+  FROM build_gateway_demo_links l WHERE id = $1 FOR UPDATE`, link).Scan(&workspace, &d.App, &live, &left, &open)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoLink
@@ -73,19 +81,14 @@ SELECT id, workspace_id, app, ended_at IS NULL AND expires_at > now(), starts_le
 		case left == 0:
 			return ErrLinkUsedUp
 		}
-		today, both, err := s.hashAddress(ctx, tx, address)
-		if err != nil {
-			return err
-		}
-		if err := s.room(ctx, tx, workspace, both); err != nil {
+		if err := s.room(ctx, tx, workspace); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE build_gateway_demo_links SET starts_left = starts_left - 1 WHERE id = $1`, link); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-INSERT INTO build_gateway_demos (id, link_id, workspace_id, viewer_key_sha256, address) VALUES ($1, $2, $3, $4, $5)`,
-			d.ID, link, workspace, viewer, today)
+INSERT INTO build_gateway_demos (id, link_id, workspace_id, viewer_key_sha256) VALUES ($1, $2, $3, $4)`, d.ID, link, workspace, viewer)
 		return err
 	})
 	if err != nil {
@@ -102,20 +105,16 @@ INSERT INTO build_gateway_demos (id, link_id, workspace_id, viewer_key_sha256, a
 
 // room counts what is open and what was started in the last day. The order of the checks
 // is that of who can do something about it.
-func (s *Service) room(ctx context.Context, tx pgx.Tx, workspace string, addresses []string) error {
-	var all, openSpace, daySpace, openAddress, dayAddress int
+func (s *Service) room(ctx context.Context, tx pgx.Tx, workspace string) error {
+	var all, openSpace, daySpace int
 	if err := tx.QueryRow(ctx, `
 SELECT count(*) FILTER (WHERE status <> 'ended'),
        count(*) FILTER (WHERE status <> 'ended' AND workspace_id = $1),
-       count(*) FILTER (WHERE workspace_id = $1),
-       count(*) FILTER (WHERE status <> 'ended' AND address = ANY($2)),
-       count(*) FILTER (WHERE address = ANY($2))
-  FROM build_gateway_demos WHERE created_at > now() - interval '1 day'`, workspace, addresses).Scan(&all, &openSpace, &daySpace, &openAddress, &dayAddress); err != nil {
+       count(*) FILTER (WHERE workspace_id = $1)
+  FROM build_gateway_demos WHERE created_at > now() - interval '1 day'`, workspace).Scan(&all, &openSpace, &daySpace); err != nil {
 		return err
 	}
 	switch l := s.limits; {
-	case l.OpenPerAddress > 0 && openAddress >= l.OpenPerAddress, l.DayPerAddress > 0 && dayAddress >= l.DayPerAddress:
-		return ErrAddress
 	case openSpace >= l.OpenPerSpace, daySpace >= l.DayPerSpace:
 		return ErrWorkspace
 	case all >= l.Open:
@@ -124,68 +123,18 @@ SELECT count(*) FILTER (WHERE status <> 'ended'),
 	return nil
 }
 
-var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
-
-// visitor returns what counts as one visitor: an IPv4 address, or the /64 of an IPv6 one,
-// which one household has. ok is false for an address that no visitor has, but a proxy or
-// a node of ours: all of them would look alike, and one could shut out the others.
-func visitor(address string) (string, bool) {
-	ip, err := netip.ParseAddr(address)
-	if err != nil {
-		return "", false
-	}
-	ip = ip.Unmap().WithZone("")
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || carrierNAT.Contains(ip) {
-		return "", false
-	}
-	if ip.Is6() {
-		p, _ := ip.Prefix(64)
-		return p.String(), true
-	}
-	return ip.String(), true
-}
-
-// hashAddress returns the address as it is stored today, and as it is stored today or was
-// yesterday. Both are empty if it is not known: then no limit per address applies.
-func (s *Service) hashAddress(ctx context.Context, tx pgx.Tx, address string) (today string, both []string, err error) {
-	who, ok := visitor(address)
-	if !ok {
-		if now := time.Now().Unix(); now-s.warned.Load() > 3600 {
-			s.warned.Store(now)
-			s.log.Warn("the address of a visitor is not known, so no limit per address applies; does the entry pass X-Forwarded-For on, and is TRUSTED_PROXY_HOPS right?")
-		}
-		return "", nil, nil
-	}
-	var fresh [32]byte
-	_, _ = rand.Read(fresh[:])
-	if _, err := tx.Exec(ctx, `
-INSERT INTO build_gateway_demo_days (day, key) VALUES ((now() AT TIME ZONE 'utc')::date, $1) ON CONFLICT DO NOTHING`, fresh[:]); err != nil {
-		return "", nil, err
-	}
-	rows, err := tx.Query(ctx, `
-SELECT key FROM build_gateway_demo_days WHERE day >= (now() AT TIME ZONE 'utc')::date - 1 ORDER BY day DESC`)
-	if err != nil {
-		return "", nil, err
-	}
-	keys, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
-	if err != nil {
-		return "", nil, err
-	}
-	for _, k := range keys {
-		mac := hmac.New(sha256.New, k)
-		mac.Write([]byte(who))
-		both = append(both, hex.EncodeToString(mac.Sum(nil)))
-	}
-	return both[0], both, nil
-}
-
 // StateFor answers a visitor who shows the key of his demo.
 func (s *Service) StateFor(ctx context.Context, id, viewerKey string) (*State, error) {
 	if !isKey(viewerKey) {
 		return nil, ErrNoDemo
 	}
+	leave, err := s.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	var known bool
-	err := s.pool.QueryRow(ctx, `SELECT TRUE FROM build_gateway_demos WHERE id = $1 AND viewer_key_sha256 = $2`, id, hashOf(viewerKey)).Scan(&known)
+	err = s.pool.QueryRow(ctx, `SELECT TRUE FROM build_gateway_demos WHERE id = $1 AND viewer_key_sha256 = $2`, id, hashOf(viewerKey)).Scan(&known)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoDemo
 	}

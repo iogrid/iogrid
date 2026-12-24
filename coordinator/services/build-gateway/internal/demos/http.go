@@ -14,7 +14,6 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
-	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -121,7 +120,7 @@ func (h HTTP) start(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_body", "the body is not the expected JSON")
 		return
 	}
-	d, err := h.Service.Start(r.Context(), body.Reference, sharedserver.ClientIP(r.Header, r.RemoteAddr))
+	d, err := h.Service.Start(r.Context(), body.Reference)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -165,8 +164,8 @@ var statusOf = map[*Refusal]int{
 	ErrOff: http.StatusServiceUnavailable, ErrBusy: http.StatusServiceUnavailable,
 	ErrNoLink: http.StatusNotFound, ErrNoDemo: http.StatusNotFound,
 	ErrLinkExpired: http.StatusGone, ErrLinkUsedUp: http.StatusGone, ErrAppGone: http.StatusGone, ErrOver: http.StatusGone,
-	ErrAddress: http.StatusTooManyRequests, ErrWorkspace: http.StatusTooManyRequests,
-	ErrNoApp: http.StatusUnprocessableEntity, ErrTooLarge: http.StatusUnprocessableEntity,
+	ErrWorkspace: http.StatusTooManyRequests,
+	ErrNoApp:     http.StatusUnprocessableEntity, ErrTooLarge: http.StatusUnprocessableEntity,
 }
 
 // fail answers with the code of a Refusal. All those that are not in statusOf are 409.

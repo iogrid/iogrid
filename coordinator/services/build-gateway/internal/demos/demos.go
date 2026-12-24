@@ -90,7 +90,6 @@ var (
 	ErrLinkExpired = &Refusal{"link_expired", "this link is over"}
 	ErrLinkUsedUp  = &Refusal{"link_used_up", "this link has been started as often as it may be"}
 	ErrRunning     = &Refusal{"already_running", "somebody is using this link at the moment"}
-	ErrAddress     = &Refusal{"too_many_from_address", "too many demos were started from your connection"}
 	ErrWorkspace   = &Refusal{"too_many_for_workspace", "too many demos of this maker are running, or were started today"}
 	ErrBusy        = &Refusal{"busy", "too many people are trying apps at the moment"}
 	ErrAppGone     = &Refusal{"app_gone", "the app is not kept any more"}
@@ -104,18 +103,18 @@ var (
 	ErrSpent       = &Refusal{"key_spent", "the demo has its device already"}
 )
 
-// Limits of demos. A 0 stands for "not set" and takes the default, a number below 0 for
-// "no limit" where that makes sense: the two per address.
+// Limits of demos. A 0 stands for "not set" and takes the default. None of them counts the
+// address of a visitor: our entries hide it, so all visitors can come with the same one,
+// and a limit on it would let one of them shut out the others.
 type Limits struct {
 	LinkLife        time.Duration
 	LinkStarts      int
 	LinksPerBuild   int
-	OpenPerAddress  int
-	DayPerAddress   int
 	OpenPerSpace    int
 	DayPerSpace     int
 	Open            int           // in all, those that wait included
 	Orders          int           // at a time
+	Calls           int           // of visitors that use the database at a time, in one pod
 	App             int64         // bytes of the app
 	WaitFor         time.Duration // for a turn and a Mac
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
@@ -130,10 +129,9 @@ type Limits struct {
 func (l Limits) orDefaults() Limits {
 	return Limits{
 		LinkLife: cmp.Or(l.LinkLife, 7*24*time.Hour), LinkStarts: cmp.Or(l.LinkStarts, 20),
-		LinksPerBuild:  cmp.Or(l.LinksPerBuild, 5),
-		OpenPerAddress: cmp.Or(l.OpenPerAddress, 1), DayPerAddress: cmp.Or(l.DayPerAddress, 20),
-		OpenPerSpace: cmp.Or(l.OpenPerSpace, 2), DayPerSpace: cmp.Or(l.DayPerSpace, 100),
-		Open: cmp.Or(l.Open, 20), Orders: cmp.Or(l.Orders, 1), App: cmp.Or(l.App, 250<<20),
+		LinksPerBuild: cmp.Or(l.LinksPerBuild, 5),
+		OpenPerSpace:  cmp.Or(l.OpenPerSpace, 2), DayPerSpace: cmp.Or(l.DayPerSpace, 100),
+		Open: cmp.Or(l.Open, 20), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
 		Run: cmp.Or(l.Run, 10*time.Minute), Idle: cmp.Or(l.Idle, 2*time.Minute),
 		VisitorAway: cmp.Or(l.VisitorAway, 30*time.Second), Lease: cmp.Or(l.Lease, 30*time.Second),
@@ -167,7 +165,7 @@ type Service struct {
 	deviceURL string
 	kit       []kitFile
 	limits    Limits
-	warned    atomic.Int64 // when an unknown address was last logged
+	calls     chan struct{} // a place for each call of a visitor
 	tidied    atomic.Int64
 	sending   atomic.Int64 // orders that this pod sends at the moment
 }
@@ -181,6 +179,7 @@ func New(o Options) (*Service, error) {
 		o.Logger = slog.Default()
 	}
 	s := &Service{pool: o.Pool, builds: o.Builds, log: o.Logger, on: o.On, limits: o.Limits.orDefaults()}
+	s.calls = make(chan struct{}, s.limits.Calls)
 	if !o.On {
 		return s, nil
 	}
@@ -224,7 +223,6 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     workspace_id       TEXT NOT NULL,
     viewer_key_sha256  BYTEA NOT NULL,
     device_key_sha256  BYTEA,
-    address            TEXT NOT NULL, -- a keyed hash, see build_gateway_demo_days; '' = not known
     status             TEXT NOT NULL DEFAULT 'waiting',
     reason             TEXT NOT NULL DEFAULT '',
     order_id           TEXT,
@@ -247,18 +245,24 @@ CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_open ON build_gateway_demos (
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_link ON build_gateway_demos (link_id);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_created ON build_gateway_demos (created_at);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_picture ON build_gateway_demos (picture_at) WHERE picture_at IS NOT NULL;
-
--- The key with which the addresses of a day are hashed. When it is gone, nobody can tell
--- whose they were.
-CREATE TABLE IF NOT EXISTS build_gateway_demo_days (
-    day  DATE PRIMARY KEY,
-    key  BYTEA NOT NULL
-);
 `)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
 	return nil
+}
+
+// enter takes a place for a call of a visitor. Strangers share a few connections to the
+// database, so that however many they are, the builds have the others.
+func (s *Service) enter(ctx context.Context) (leave func(), err error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	select {
+	case s.calls <- struct{}{}:
+		return func() { <-s.calls }, nil
+	case <-ctx.Done():
+		return nil, ErrBusy
+	}
 }
 
 // newKey returns 256 random bits as 43 letters, and what is stored of them. A hash

@@ -5,7 +5,9 @@ package demos
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -24,7 +26,7 @@ func TestDemo_WholeWay(t *testing.T) {
 	if l.App != "Shop" || l.StartsLeft != 20 || l.ExpiresAt.Sub(l.CreatedAt) != 7*24*time.Hour {
 		t.Fatalf("%+v", l)
 	}
-	d := e.start(reference, "8.8.4.4")
+	d := e.start(reference)
 	if d.State.State != Waiting || d.Place != 1 || d.Machine || d.App != "Shop" || d.Typical != 0 {
 		t.Fatalf("%+v", d)
 	}
@@ -139,12 +141,12 @@ func TestLink_OnlyForAnAppOfTheSimulator(t *testing.T) {
 func TestSecretsAreNotStored(t *testing.T) {
 	e := newEnv(t)
 	_, reference := e.link(maker)
-	d := e.start(reference, "8.8.4.4")
+	d := e.start(reference)
 	e.round()
 	device := e.deviceKey(d.ID)
-	for _, table := range []string{"build_gateway_demo_links", "build_gateway_demos", "build_gateway_builds", "build_gateway_demo_days"} {
+	for _, table := range []string{"build_gateway_demo_links", "build_gateway_demos", "build_gateway_builds"} {
 		all := one[string](e, `SELECT COALESCE(string_agg(x::text, ' '), '') FROM `+table+` x`)
-		for what, secret := range map[string]string{"reference": reference, "key of the visitor": d.ViewerKey, "key of the device": device, "address": "8.8.4.4"} {
+		for what, secret := range map[string]string{"reference": reference, "key of the visitor": d.ViewerKey, "key of the device": device} {
 			if strings.Contains(all, secret) {
 				t.Errorf("%s has the %s", table, what)
 			}
@@ -155,80 +157,118 @@ func TestSecretsAreNotStored(t *testing.T) {
 func TestStart_Refusals(t *testing.T) {
 	e := newEnv(t)
 	l, reference := e.link(maker)
-	try := func(reference, address string) error {
-		_, err := e.pod().Start(bg, reference, address)
+	try := func(reference string) error {
+		_, err := e.pod().Start(bg, reference)
 		return err
 	}
 	unknown, _ := newKey()
-	refused(t, "unknown", try(unknown, ""), ErrNoLink)
-	refused(t, "no key at all", try("' OR 1=1", ""), ErrNoLink)
-	d := e.start(reference, "8.8.4.4")
-	refused(t, "twice on one link", try(reference, "8.8.8.8"), ErrRunning)
+	refused(t, "unknown", try(unknown), ErrNoLink)
+	refused(t, "no key at all", try("' OR 1=1"), ErrNoLink)
+	d := e.start(reference)
+	refused(t, "twice on one link", try(reference), ErrRunning)
 	_, second := e.link(maker)
-	refused(t, "twice from one address", try(second, "8.8.4.4"), ErrAddress)
-	e.start(second, "8.8.8.8")
+	e.start(second)
 	_, third := e.link(maker)
-	refused(t, "a third of one workspace", try(third, "9.9.9.9"), ErrWorkspace)
+	refused(t, "a third of one workspace", try(third), ErrWorkspace)
 	_, foreign := e.link(other)
-	if err := try(foreign, "9.9.9.9"); err != nil {
+	if err := try(foreign); err != nil {
 		t.Errorf("another workspace: %v", err)
 	}
 	e.limits.Open = 3
 	_, foreign = e.link(other)
-	refused(t, "too many in all", try(foreign, "9.9.9.8"), ErrBusy)
+	refused(t, "too many in all", try(foreign), ErrBusy)
 	e.limits.Open = 0
 
 	if err := e.pod().end(bg, d.ID, EndedByVisitor); err != nil {
 		t.Fatal(err)
 	}
 	e.sql(`UPDATE build_gateway_demo_links SET starts_left = 0 WHERE id = $1`, l.ID)
-	refused(t, "used up", try(reference, "8.8.4.4"), ErrLinkUsedUp)
+	refused(t, "used up", try(reference), ErrLinkUsedUp)
 	e.sql(`UPDATE build_gateway_demo_links SET starts_left = 1, expires_at = now() - interval '1 second' WHERE id = $1`, l.ID)
-	refused(t, "expired", try(reference, "8.8.4.4"), ErrLinkExpired)
+	refused(t, "expired", try(reference), ErrLinkExpired)
 	e.off = true
-	refused(t, "switched off", try(third, "9.9.9.7"), ErrOff)
+	refused(t, "switched off", try(third), ErrOff)
 }
 
-func TestStart_LimitsOfADay(t *testing.T) {
+func TestStart_LimitOfADay(t *testing.T) {
 	e := newEnv(t)
-	e.limits = Limits{DayPerAddress: 2, DayPerSpace: 4}
+	e.limits = Limits{DayPerSpace: 3}
 	_, reference := e.link(maker)
-	again := func(address string) error {
-		d, err := e.pod().Start(bg, reference, address)
+	again := func() error {
+		d, err := e.pod().Start(bg, reference)
 		if err == nil {
 			err = e.pod().end(bg, d.ID, EndedByVisitor)
 		}
 		return err
 	}
-	if err := errors.Join(again("8.8.4.4"), again("8.8.4.4")); err != nil {
+	if err := errors.Join(again(), again(), again()); err != nil {
 		t.Fatal(err)
 	}
-	refused(t, "a third from one address", again("8.8.4.4"), ErrAddress)
-	// What was stored yesterday has another key, and counts all the same.
-	e.sql(`UPDATE build_gateway_demo_days SET day = day - 1`)
-	refused(t, "after midnight", again("8.8.4.4"), ErrAddress)
-	if err := errors.Join(again("8.8.8.8"), again("9.9.9.9")); err != nil {
-		t.Fatal(err)
-	}
-	refused(t, "a fifth of one workspace", again("9.9.9.8"), ErrWorkspace)
+	refused(t, "a fourth of one workspace", again(), ErrWorkspace)
 	e.sql(`UPDATE build_gateway_demos SET created_at = created_at - interval '25 hours'`)
-	if err := again("8.8.4.4"); err != nil {
+	if err := again(); err != nil {
 		t.Errorf("a day later: %v", err)
 	}
 }
 
-// Visitors whose address is not known must not count as one: each could shut out the rest.
-func TestStart_UnknownAddressesAreNotOneVisitor(t *testing.T) {
+// Somebody tries references all the time, and another one holds the lock of the starts up.
+// Neither of them stops a visitor with a real one, nor a builder.
+func TestStart_StrangersHoldNobodyUp(t *testing.T) {
 	e := newEnv(t)
-	e.limits = Limits{OpenPerSpace: 10, DayPerAddress: 1}
-	for _, address := range []string{"", "10.42.0.1", "10.42.0.1", "fd00::1"} {
-		_, reference := e.link(maker)
-		e.start(reference, address)
-	}
-	e.limits.OpenPerSpace = 4
 	_, reference := e.link(maker)
-	_, err := e.pod().Start(bg, reference, "10.42.0.1")
-	refused(t, "the limit of the workspace holds", err, ErrWorkspace)
+	s := e.pod()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				unknown, _ := newKey()
+				var no *Refusal
+				if _, err := s.Start(bg, unknown); !errors.As(err, &no) || no != ErrNoLink && no != ErrBusy {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	for range 20 {
+		begin := time.Now()
+		d, err := s.Start(bg, reference)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(begin); took > 2*time.Second {
+			t.Errorf("a start took %v", took)
+		}
+		if n := e.pool.Stat().AcquiredConns(); int(n) > s.limits.Calls {
+			t.Errorf("visitors use %d connections", n)
+		}
+		if err := e.pod().end(bg, d.ID, StartFailed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+
+	// The answer to an unknown reference does not wait for the lock of the starts.
+	held, err := e.pool.Begin(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback(bg) }()
+	if _, err := held.Exec(bg, `SELECT pg_advisory_xact_lock(hashtextextended('build-demos', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	unknown, _ := newKey()
+	ctx, cancel := context.WithTimeout(bg, 2*time.Second)
+	defer cancel()
+	_, err = s.Start(ctx, unknown)
+	refused(t, "while the lock is held", err, ErrNoLink)
 }
 
 func TestStart_ManyAtOnce(t *testing.T) {
@@ -241,11 +281,11 @@ func TestStart_ManyAtOnce(t *testing.T) {
 	}
 	s := e.pod()
 	var wg sync.WaitGroup
-	for i, r := range references {
+	for _, r := range references {
 		for range 2 {
 			wg.Go(func() {
 				var no *Refusal
-				if _, err := s.Start(bg, r, visitorAddress(i)); err != nil && !errors.As(err, &no) {
+				if _, err := s.Start(bg, r); err != nil && !errors.As(err, &no) {
 					t.Error(err)
 				}
 			})
@@ -268,9 +308,9 @@ func TestLine(t *testing.T) {
 	e := newEnv(t)
 	e.limits = Limits{OpenPerSpace: 10}
 	var demos []*Started
-	for i := range 3 {
+	for range 3 {
 		_, r := e.link(maker)
-		demos = append(demos, e.start(r, visitorAddress(i)))
+		demos = append(demos, e.start(r))
 	}
 	pods := []*Service{e.pod(), e.pod(), e.pod()}
 	var wg sync.WaitGroup
@@ -354,7 +394,7 @@ func TestEnds(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)
 			_, reference := e.link(maker)
-			d := e.start(reference, "8.8.4.4")
+			d := e.start(reference)
 			c.do(e, d)
 			e.round()
 			e.ended(d, c.want)
@@ -382,7 +422,7 @@ func TestEnds(t *testing.T) {
 func TestEndLink(t *testing.T) {
 	e := newEnv(t)
 	l, reference := e.link(maker)
-	d := e.start(reference, "8.8.4.4")
+	d := e.start(reference)
 	if err := e.pod().EndLink(bg, other, l.BuildID, l.ID); !errors.Is(err, ErrNoLink) {
 		t.Fatalf("another workspace: %v", err)
 	}
@@ -392,7 +432,7 @@ func TestEndLink(t *testing.T) {
 		}
 	}
 	e.ended(d, LinkEnded)
-	_, err := e.pod().Start(bg, reference, "8.8.4.4")
+	_, err := e.pod().Start(bg, reference)
 	refused(t, "a link that was ended", err, ErrLinkExpired)
 	links, err := e.pod().Links(bg, maker, l.BuildID)
 	if err != nil || len(links) != 1 || links[0].EndedAt == nil || links[0].URL != "" {
@@ -439,7 +479,7 @@ func TestLinkKeepsTheApp(t *testing.T) {
 func TestHold(t *testing.T) {
 	e := newEnv(t)
 	_, reference := e.link(maker)
-	d := e.start(reference, "8.8.4.4")
+	d := e.start(reference)
 	viewer := hexHash(d.ViewerKey)
 	wrong, _ := newKey()
 	ask := func(req HoldRequest) error { _, err := e.pod().Hold(bg, d.ID, req); return err }
@@ -504,14 +544,14 @@ func TestHold(t *testing.T) {
 func TestHold_ManyAtOnce(t *testing.T) {
 	e := newEnv(t)
 	_, reference := e.link(maker)
-	d := e.start(reference, "8.8.4.4")
+	d := e.start(reference)
 	s := e.pod()
 	var mu sync.Mutex
 	mine := map[string]bool{}
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			relay := visitorAddress(i) + ":1"
+			relay := fmt.Sprintf("10.0.0.%d:1", i)
 			a, err := s.Hold(bg, d.ID, HoldRequest{Relay: relay, As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
 			if err != nil {
 				t.Error(err)
@@ -532,7 +572,7 @@ func TestHold_ManyAtOnce(t *testing.T) {
 func TestOrder_GoesOnAfterAStop(t *testing.T) {
 	e := newEnv(t)
 	_, reference := e.link(maker)
-	d := e.start(reference, "8.8.4.4")
+	d := e.start(reference)
 	c, ok, err := e.pod().claim(bg)
 	if err != nil || !ok {
 		t.Fatal(ok, err)
@@ -556,7 +596,7 @@ func TestOrder_GoesOnAfterAStop(t *testing.T) {
 func TestOrder_TriesAgainAndGivesUp(t *testing.T) {
 	e := newEnv(t)
 	l, reference := e.link(maker)
-	d := e.start(reference, "8.8.4.4")
+	d := e.start(reference)
 	e.files.Fail(errors.New("the store is away"))
 	e.round()
 	if st := e.state(d); st.State != Waiting {
@@ -575,7 +615,7 @@ func TestOrder_TriesAgainAndGivesUp(t *testing.T) {
 	e.round()
 
 	// The app is gone: that does not get better.
-	d = e.start(reference, "8.8.4.4")
+	d = e.start(reference)
 	if err := e.files.DeletePrefix(bg, "builds/"+l.BuildID); err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +627,7 @@ func TestOrder_TriesAgainAndGivesUp(t *testing.T) {
 func TestOrder_ForADemoThatHasJustEnded(t *testing.T) {
 	e := newEnv(t)
 	_, reference := e.link(maker)
-	d := e.start(reference, "8.8.4.4")
+	d := e.start(reference)
 	c, _, err := e.pod().claim(bg)
 	if err != nil {
 		t.Fatal(err)
@@ -622,13 +662,13 @@ func TestOrder_ForADemoThatHasJustEnded(t *testing.T) {
 func TestTypicalStart(t *testing.T) {
 	e := newEnv(t)
 	e.limits = Limits{OpenPerSpace: 100}
-	for i, secs := range []int{100, 300, 200} {
+	for _, secs := range []int{100, 300, 200} {
 		_, r := e.link(maker)
-		d := e.start(r, visitorAddress(i))
+		d := e.start(r)
 		e.sql(`UPDATE build_gateway_demos SET ordered_at = now() - make_interval(secs => $2), picture_at = now(), status = 'ended', order_done = TRUE WHERE id = $1`, d.ID, secs)
 	}
 	_, r := e.link(maker)
-	if d := e.start(r, visitorAddress(9)); d.Typical != 200 || d.OfStarts != 3 {
+	if d := e.start(r); d.Typical != 200 || d.OfStarts != 3 {
 		t.Errorf("%+v", d)
 	}
 }
@@ -636,15 +676,11 @@ func TestTypicalStart(t *testing.T) {
 func TestTidy(t *testing.T) {
 	e := newEnv(t)
 	_, reference := e.link(maker)
-	d := e.start(reference, "8.8.4.4")
+	d := e.start(reference)
 	if err := e.pod().end(bg, d.ID, Left); err != nil {
 		t.Fatal(err)
 	}
-	e.sql(`UPDATE build_gateway_demo_days SET day = day - 2`)
 	e.round()
-	if n := one[int](e, `SELECT count(*) FROM build_gateway_demo_days`); n != 0 {
-		t.Error("the key for the addresses is still there after two days")
-	}
 	if n := one[int](e, `SELECT count(*) FROM build_gateway_demos`); n != 1 {
 		t.Error("deleted too early")
 	}

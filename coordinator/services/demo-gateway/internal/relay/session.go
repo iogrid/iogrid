@@ -1,0 +1,588 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"golang.org/x/time/rate"
+
+	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/control"
+	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/wire"
+)
+
+// session is one demo in the pod that has its lease. The sockets come from outside or
+// from another pod, which makes no difference here.
+//
+// Four kinds of goroutines work on it: one that reads the visitor and writes each of his
+// messages to the device; one that writes to the visitor from his line; one that reads
+// the device; and run, which looks at the time and renews the lease.
+type session struct {
+	hub   *Hub
+	id    string
+	epoch int64
+	log   *slog.Logger
+	kick  chan struct{} // run has something to do
+	done  chan struct{}
+
+	idle, run, away, lease time.Duration
+
+	mu       sync.Mutex
+	viewer   *viewer
+	device   *device
+	hello    []byte // the last ones, for a visitor who comes again
+	stateMsg []byte
+	keyboard []byte
+	jpeg     bool
+	state    control.State
+	shown    string    // the state that the visitor was told last
+	reason   string    // it is over, and this is why
+	leave    bool      // the pod stops and has nothing to lose here
+	begun    time.Time // the session
+	seen     time.Time // the visitor's socket was there
+	touched  time.Time // the visitor did something
+	picture  time.Time // the first one was sent to him
+	warned   string    // the warning that he sees
+	heldTill time.Time // the lease, on our side
+	closed   bool
+}
+
+type viewer struct {
+	conn *websocket.Conn
+	line *line
+}
+
+type device struct {
+	conn *websocket.Conn
+	ask  chan struct{} // for a key frame
+}
+
+func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session {
+	now := time.Now()
+	s := &session{
+		hub: h, id: id, epoch: a.Epoch, log: h.log.With(slog.String("demo_id", id)),
+		kick: make(chan struct{}, 1), done: make(chan struct{}), state: a.State, begun: now, seen: now,
+		idle: h.seconds(a.IdleSeconds), run: h.seconds(a.RunSeconds), away: h.seconds(a.AwaySeconds), lease: h.seconds(a.LeaseSeconds),
+	}
+	s.heldTill = asked.Add(s.lease)
+	return s
+}
+
+// loop looks at the time and keeps the lease, until the demo is over or another pod has it.
+func (s *session) loop() {
+	defer close(s.done)
+	defer s.hub.forget(s)
+	tick := time.NewTicker(s.hub.Second / 2)
+	defer tick.Stop()
+	renew := time.Now().Add(s.hub.seconds(renewEvery))
+	for {
+		var kicked bool
+		select {
+		case <-tick.C:
+		case <-s.kick:
+			kicked = true
+		}
+		now := time.Now()
+		if s.leaves() {
+			// Only now, so that nobody can take the demo while it is still here.
+			_, _ = s.hold(control.Request{Release: true})
+			s.closeAll(websocket.StatusServiceRestart)
+			s.log.Info("demo released, the pod stops")
+			return
+		}
+		s.look(now)
+		if !kicked && now.Before(renew) {
+			continue
+		}
+		renew = now.Add(s.hub.seconds(renewEvery))
+		a, err := s.hold(s.seenNow())
+		switch {
+		case errors.Is(err, control.ErrLost) || errors.Is(err, control.ErrUnknown):
+			s.log.Warn("demo dropped: another pod has it")
+			s.closeAll(websocket.StatusServiceRestart)
+			return
+		case err != nil:
+			s.log.Warn("cannot renew the lease of a demo", slog.String("error", err.Error()))
+			renew = now.Add(s.hub.Second)
+			if time.Now().After(s.heldTill) {
+				s.dropped()
+				return
+			}
+		case s.tell(a.State):
+			return
+		}
+	}
+}
+
+// dropped: nobody could be asked for as long as the lease lasts. If the demo had ended by
+// itself, the visitor is told so; else both ends may look for it in another pod.
+func (s *session) dropped() {
+	s.mu.Lock()
+	over := s.state
+	over.State, over.Reason = control.Ended, s.reason
+	s.mu.Unlock()
+	if over.Reason != "" {
+		s.tell(over)
+		return
+	}
+	s.log.Error("demo dropped: the lease could not be renewed")
+	s.closeAll(websocket.StatusServiceRestart)
+}
+
+func (s *session) hold(req control.Request) (*control.Answer, error) {
+	req.Relay, req.Epoch = s.hub.Self, s.epoch
+	asked := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), s.hub.seconds(renewEvery))
+	defer cancel()
+	a, err := s.hub.Control.Hold(ctx, s.id, req)
+	if err == nil {
+		s.heldTill = asked.Add(s.lease) // counted from before the call, so we are never the later one
+	}
+	return a, err
+}
+
+// seenNow is what build-gateway learns with the next renewal.
+func (s *session) seenNow() control.Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return control.Request{Viewer: s.viewer != nil, Device: s.device != nil, Picture: !s.picture.IsZero(), End: s.reason}
+}
+
+// look ends the demo when its time is over, and warns before.
+func (s *session) look(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reason != "" {
+		return
+	}
+	if s.viewer != nil {
+		s.seen = now
+	} else if now.Sub(s.seen) >= s.away {
+		s.endLocked(control.Left)
+		return
+	}
+	if s.picture.IsZero() {
+		return
+	}
+	last := s.picture
+	if s.touched.After(last) {
+		last = s.touched
+	}
+	left, still := s.picture.Add(s.run).Sub(now), last.Add(s.idle).Sub(now)
+	before := s.hub.seconds(warnBefore)
+	warning, in := "none", time.Duration(0)
+	switch {
+	case left <= 0:
+		s.endLocked(control.TimeOver)
+		return
+	case still <= 0:
+		s.endLocked(control.Idle)
+		return
+	case still < before && still < left:
+		warning, in = control.Idle, still
+	case left < before:
+		warning, in = control.TimeOver, left
+	}
+	if warning != s.warned && (warning != "none" || s.warned != "") {
+		s.warned = warning
+		s.toViewer([]byte(`{"t":"warning","reason":"`+warning+`","seconds":`+strconv.Itoa(int((in+s.hub.Second-1)/s.hub.Second))+`}`), false)
+	}
+}
+
+// end is the wish of one of the goroutines. The first reason counts.
+func (s *session) end(reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.endLocked(reason)
+}
+
+func (s *session) endLocked(reason string) {
+	if s.reason == "" {
+		s.reason = reason
+		s.wake()
+	}
+}
+
+func (s *session) wake() {
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
+// stop: the pod stops. A demo that has its device goes on, every other one can move.
+func (s *session) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.device == nil {
+		s.leave = true
+		s.wake()
+	}
+}
+
+func (s *session) leaves() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.leave && s.reason == ""
+}
+
+// tell passes the state on to the visitor when it is a new one. It reports whether the
+// demo is over; then everything is closed.
+func (s *session) tell(st control.State) (over bool) {
+	s.mu.Lock()
+	s.state = st
+	if key := changes(st); key != s.shown {
+		s.shown = key
+		s.toViewer(stateMessage(st), false)
+	}
+	s.mu.Unlock()
+	if st.State != control.Ended {
+		return false
+	}
+	s.hub.count.ended.WithLabelValues(known(st.Reason)).Inc()
+	s.log.Info("demo over", slog.String("reason", st.Reason))
+	s.closeAll(websocket.StatusNormalClosure)
+	return true
+}
+
+// changes is what has to change in a state before it is told again: seconds go on by themselves.
+func changes(st control.State) string {
+	st.Waited, st.Left = 0, 0
+	b, _ := json.Marshal(st)
+	return string(b)
+}
+
+func stateMessage(st control.State) []byte {
+	b, _ := json.Marshal(struct {
+		T string `json:"t"`
+		control.State
+	}{"demo", st})
+	return b
+}
+
+func (s *session) closeAll(code websocket.StatusCode) {
+	s.mu.Lock()
+	s.closed = true
+	v, d := s.viewer, s.device
+	s.mu.Unlock()
+	if v != nil {
+		v.line.end(code)
+	}
+	if d != nil {
+		go func() { _ = d.conn.Close(code, "") }()
+	}
+}
+
+// toViewer needs the lock. A visitor who has let dozens of short messages pile up takes
+// nothing at all.
+func (s *session) toViewer(data []byte, fresh bool) {
+	if v := s.viewer; v != nil && !v.line.short(data, fresh) {
+		v.line.end(websocket.StatusPolicyViolation)
+	}
+}
+
+// askKey asks the device for a key frame. It needs the lock.
+func (s *session) askKey() {
+	if s.device != nil {
+		select {
+		case s.device.ask <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// serveViewer passes the messages of a visitor on until his connection ends.
+func (s *session) serveViewer(ctx context.Context, conn *websocket.Conn) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	v := &viewer{conn, newLine(s.hub.Second)}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		_ = conn.Close(websocket.StatusServiceRestart, "")
+		return
+	}
+	old := s.viewer
+	s.viewer, s.shown, s.warned = v, changes(s.state), ""
+	s.toViewer(stateMessage(s.state), false)
+	for _, m := range [][]byte{s.hello, s.stateMsg, s.keyboard} {
+		if m != nil {
+			s.toViewer(m, false)
+		}
+	}
+	s.askKey()
+	s.wake()
+	s.mu.Unlock()
+	if old != nil {
+		old.line.end(wire.CloseReplaced)
+	}
+
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		s.write(ctx, v)
+	}()
+	code := s.readViewer(ctx, v)
+	s.mu.Lock()
+	if s.viewer == v {
+		s.viewer = nil
+		s.seen = time.Now()
+	}
+	s.mu.Unlock()
+	if code != 0 {
+		v.line.end(code)
+	} else {
+		cancel()
+	}
+	<-written
+}
+
+// write sends what is in the line of the visitor.
+func (s *session) write(ctx context.Context, v *viewer) {
+	out := &paced{conn: v.conn, second: s.hub.Second}
+	for {
+		err := out.ready(ctx)
+		var it item
+		var code websocket.StatusCode
+		if err == nil {
+			it, code, err = v.line.next(ctx)
+		}
+		if err != nil {
+			_ = v.conn.CloseNow()
+			return
+		}
+		if code != 0 {
+			_ = v.conn.Close(code, "")
+			return
+		}
+		kind := websocket.MessageText
+		if it.picture {
+			kind = websocket.MessageBinary
+		}
+		if out.write(ctx, kind, it.data) != nil {
+			return // the connection is closed by that, and readViewer ends
+		}
+		if it.picture {
+			s.hub.count.pictures.WithLabelValues("sent").Inc()
+			s.hub.count.bytes.Add(float64(len(it.data)))
+			s.firstPicture()
+		}
+	}
+}
+
+func (s *session) firstPicture() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.picture.IsZero() {
+		s.picture = time.Now()
+		s.wake()
+	}
+}
+
+// readViewer writes each message to the device before it reads the next one: nothing
+// piles up here, and a visitor who sends too much slows himself down. It returns the code
+// to close with, 0 when the connection is gone.
+func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCode {
+	pace := rate.NewLimiter(rate.Limit(visitorRate/s.hub.Second.Seconds()), visitorRate)
+	fingers := map[int]*wire.Short{} // that are down
+	var to *device                   // who knows of them
+	defer func() {
+		for _, m := range fingers {
+			x, y := wire.Place(m)
+			s.toDevice(ctx, to, wire.Up(m.Finger, x, y))
+		}
+	}()
+	for {
+		kind, raw, err := v.conn.Read(ctx)
+		if err != nil {
+			return 0
+		}
+		if kind != websocket.MessageText {
+			return wire.CloseBroken
+		}
+		m, err := wire.FromVisitor(raw)
+		if err != nil {
+			return wire.CloseBroken
+		}
+		if pace.Wait(ctx) != nil {
+			return 0
+		}
+		if m == nil {
+			continue
+		}
+		s.mu.Lock()
+		d := s.device
+		if s.viewer != v || s.reason != "" { // the page is open somewhere else, or it is over
+			s.mu.Unlock()
+			continue
+		}
+		switch m.Kind {
+		case wire.End:
+			s.endLocked(control.EndedByVisitor)
+			d = nil
+		case wire.KeyFrame:
+			s.askKey()
+			d = nil
+		case wire.Quality: // the page does that by itself
+		default:
+			s.touched = time.Now()
+		}
+		s.mu.Unlock()
+		if d == nil {
+			continue
+		}
+		if m.Kind == wire.Touch {
+			if to = d; m.Phase == "up" {
+				delete(fingers, m.Finger)
+			} else {
+				fingers[m.Finger] = m
+			}
+		}
+		s.toDevice(ctx, d, m.Out)
+	}
+}
+
+// toDevice writes to the device. One that takes nothing is lost.
+func (s *session) toDevice(ctx context.Context, d *device, data []byte) {
+	to, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.hub.seconds(deviceTakes))
+	defer cancel()
+	if err := d.conn.Write(to, websocket.MessageText, data); err != nil {
+		_ = d.conn.CloseNow() // and serveDevice ends the demo
+	}
+}
+
+// serveDevice passes the messages of a device on until its connection ends. The first one
+// that says hello is the device of the demo.
+func (s *session) serveDevice(ctx context.Context, conn *websocket.Conn) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	d := &device{conn, make(chan struct{}, 1)}
+	late := time.AfterFunc(s.hub.seconds(helloWithin), func() { _ = conn.Close(wire.CloseNoFirst, "") })
+	defer late.Stop()
+	// Before the hello nobody else knows of this connection, so it has to watch the session itself.
+	go func() {
+		select {
+		case <-s.done:
+			s.mu.Lock()
+			mine := s.device == d
+			s.mu.Unlock()
+			if !mine { // closeAll has the other one
+				_ = conn.Close(websocket.StatusServiceRestart, "")
+			}
+		case <-ctx.Done():
+		}
+	}()
+	go s.askDevice(ctx, d)
+
+	code := s.readDevice(ctx, d, late)
+	s.mu.Lock()
+	if s.device == d {
+		s.endLocked(control.DeviceLost)
+	}
+	s.mu.Unlock()
+	if code != 0 {
+		_ = conn.Close(code, "")
+	}
+	_ = conn.CloseNow()
+}
+
+func (s *session) readDevice(ctx context.Context, d *device, late *time.Timer) websocket.StatusCode {
+	pace := rate.NewLimiter(rate.Limit(deviceBytes/s.hub.Second.Seconds()), 2*deviceBytes)
+	for hello := false; ; {
+		kind, raw, err := d.conn.Read(ctx)
+		if err != nil {
+			return 0
+		}
+		if pace.WaitN(ctx, len(raw)+100) != nil { // so that empty messages count too
+			return 0
+		}
+		if kind == websocket.MessageBinary {
+			p, err := wire.ReadPicture(raw)
+			if err != nil {
+				return wire.CloseBroken
+			}
+			if p != nil && hello {
+				s.fromDevice(p)
+			}
+			continue
+		}
+		if len(raw) > wire.MaxShort {
+			return websocket.StatusMessageTooBig
+		}
+		m, err := wire.FromDevice(raw)
+		if err != nil {
+			return wire.CloseBroken
+		}
+		if m == nil || !hello && m.Kind != wire.Hello {
+			continue
+		}
+		s.mu.Lock()
+		if !hello {
+			if s.closed || s.leave {
+				s.mu.Unlock()
+				return websocket.StatusServiceRestart
+			}
+			if s.device != nil {
+				s.mu.Unlock()
+				return wire.CloseReplaced
+			}
+			hello = true
+			late.Stop()
+			s.device = d
+			s.askKey()
+			s.wake() // build-gateway takes down that the key is spent
+			s.log.Info("the device of a demo is there")
+		}
+		switch m.Kind {
+		case wire.Hello:
+			s.hello, s.jpeg = m.Out, m.JPEG
+		case wire.State:
+			s.stateMsg = m.Out
+		case wire.Keyboard:
+			s.keyboard = m.Out
+		}
+		s.toViewer(m.Out, m.Kind == wire.Hello)
+		s.mu.Unlock()
+	}
+}
+
+func (s *session) fromDevice(p *wire.Picture) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.JPEG != s.jpeg {
+		s.hub.count.pictures.WithLabelValues("wrong").Inc()
+		return
+	}
+	if s.viewer == nil {
+		return
+	}
+	dropped, ask := s.viewer.line.picture(p)
+	if dropped > 0 {
+		s.hub.count.pictures.WithLabelValues("dropped").Add(float64(dropped))
+	}
+	if ask {
+		s.askKey()
+	}
+}
+
+// askDevice asks for key frames, once a second at most.
+func (s *session) askDevice(ctx context.Context, d *device) {
+	for {
+		select {
+		case <-d.ask:
+		case <-ctx.Done():
+			return
+		}
+		s.toDevice(ctx, d, wire.Simple(wire.KeyFrame).Out)
+		select {
+		case <-time.After(s.hub.Second):
+		case <-ctx.Done():
+			return
+		}
+	}
+}

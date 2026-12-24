@@ -193,11 +193,7 @@ UPDATE build_gateway_demos SET order_done = TRUE
 	if last := s.tidied.Load(); last != 0 && now-last < int64(s.limits.tidyRest) {
 		return nil
 	}
-	_, err := s.pool.Exec(ctx, `
-DELETE FROM build_gateway_demo_days WHERE day < (now() AT TIME ZONE 'utc')::date - 1`)
-	if err == nil {
-		_, err = s.pool.Exec(ctx, `DELETE FROM build_gateway_demos WHERE order_done AND ended_at < now() - $1::interval`, s.limits.KeepStatistics)
-	}
+	_, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_demos WHERE order_done AND ended_at < now() - $1::interval`, s.limits.KeepStatistics)
 	if err == nil {
 		_, err = s.pool.Exec(ctx, `
 DELETE FROM build_gateway_demo_links l WHERE COALESCE(ended_at, expires_at) < now() - $1::interval

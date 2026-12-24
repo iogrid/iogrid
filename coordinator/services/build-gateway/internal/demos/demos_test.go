@@ -31,22 +31,6 @@ func kitOf(t *testing.T, files ...string) []byte {
 	return b.Bytes()
 }
 
-func TestVisitor(t *testing.T) {
-	for address, want := range map[string]string{
-		"8.8.4.4":                                "8.8.4.4",
-		"::ffff:8.8.4.4":                         "8.8.4.4",
-		"2a00:1450:4001:800::1":                  "2a00:1450:4001:800::/64",
-		"2a00:1450:4001:800:ffff:ffff:ffff:ffff": "2a00:1450:4001:800::/64",
-		// Addresses of our own proxies and nodes, which every visitor would share.
-		"10.42.0.7": "", "192.168.1.1": "", "172.16.0.1": "", "100.64.0.1": "", "127.0.0.1": "", "::1": "",
-		"fd00::1": "", "fe80::1": "", "169.254.1.1": "", "0.0.0.0": "", "": "", "somebody": "", "8.8.4.4:443": "",
-	} {
-		if got, ok := visitor(address); got != want || ok != (want != "") {
-			t.Errorf("%q: %q %v, want %q", address, got, ok, want)
-		}
-	}
-}
-
 func TestReadKit(t *testing.T) {
 	files, err := readKit(kitOf(t, "run.sh", "echo", "bin/device", "program"))
 	if err != nil || len(files) != 2 || files[1].name != "bin/device" || !files[1].run || string(files[1].body) != "program" {

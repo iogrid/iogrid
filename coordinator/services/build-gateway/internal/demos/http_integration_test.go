@@ -141,6 +141,21 @@ func TestHTTP(t *testing.T) {
 	}
 }
 
+// Every visitor arrives with the same address of our own entry (measured). 12 of them, each
+// with a link of his own, must all get in.
+func TestHTTP_VisitorsWithOneAddress(t *testing.T) {
+	e := newEnv(t)
+	e.limits = Limits{OpenPerSpace: 100}
+	h := e.api()
+	for i := range 12 {
+		_, reference := e.link(maker)
+		code, got, _ := call{"POST", "/v1/demos", `{"reference":"` + reference + `"}`, map[string]string{"X-Forwarded-For": "10.0.0.7"}}.to(h)
+		if code != 201 {
+			t.Fatalf("visitor %d: %d %v", i, code, got)
+		}
+	}
+}
+
 func TestHTTP_NoTokenRefusesEveryHold(t *testing.T) {
 	e := newEnv(t)
 	r := chi.NewRouter()

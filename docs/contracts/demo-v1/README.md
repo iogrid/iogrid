@@ -1,0 +1,95 @@
+# iogrid-demo.v1: the messages between a visitor, the relay and a device
+
+A visitor tries an iPhone app in the browser. The app runs in a simulator on a Mac, in a VM that is there for this
+one demo. Both ends connect to `demo-gateway` with a WebSocket, and it passes the messages on. Why it is so:
+[ADR 0006](../../adr/0006-demo-in-the-browser.md). [`vectors.json`](./vectors.json) has examples of every message and
+what the relay does with each. Its own tests, those of the page and those of the program for the device use that file.
+
+| Who | Socket | Shows |
+|---|---|---|
+| visitor | `/v1/demos/{id}/view` | nothing with the connection. His first message, within 5 s: `{"t":"view","key":"<viewer key>"}` |
+| device | `/v1/demos/{id}/device` | `Authorization: Bearer <device key>`. A request with an `Origin` is refused |
+
+The sub-protocol of both is `iogrid-demo.v1`. There is no compression.
+
+## Pictures: binary, device to visitor
+
+| Bytes | What (big endian) |
+|---|---|
+| 0 | kind: `1` H.264 access unit (Annex B; SPS and PPS in front of each key frame), `2` JPEG |
+| 1 | flags: bit 0 = key frame |
+| 2 to 3 | free; the relay sets them to 0 |
+| 4 to 7 | number of the picture |
+| 8 to 15 | time in microseconds |
+| 16 | the data, up to 1 MiB |
+
+A picture before `hello`, or of another kind than its `codec` says, is dropped.
+
+## Device to visitor
+
+| Message | |
+|---|---|
+| `{"t":"hello","width":1206,"height":2622,"scale":3,"codec":"avc1.640032","device":"iPhone 17"}` | first, within 10 s, and again before the first picture whenever size or codec change. `codec` is `avc1.` with six hexadecimal digits, or `jpeg`. The next picture is a key frame. The first `hello` uses the key up: from then on no other device gets in |
+| `{"t":"state","state":"launching"}` | `booting`, `installing`, `launching`, `running` or `app_stopped` |
+| `{"t":"keyboard","shown":true}` | the app wants text, or no more |
+
+## Visitor to device
+
+| Message | |
+|---|---|
+| `{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}` | `down`, `move`, `up`; the place as a part of the picture as it is shown; `id` 0 or 1. When the visitor's connection ends, the relay lifts the fingers that are down |
+| `{"t":"text","text":"hello"}` | up to 1000 characters |
+| `{"t":"key","key":"enter"}` | `enter`, `delete`, `tab`, `escape`, `arrow-up`, `arrow-down`, `arrow-left`, `arrow-right` |
+| `{"t":"button","name":"home"}` | |
+| `{"t":"rotate","to":"landscape"}` | or `portrait` |
+| `{"t":"restart"}` | end the app and start it again |
+| `{"t":"quality","kbps":1500}` | 200 to 6000 |
+| `{"t":"keyframe"}` | also from the relay itself: a visitor has come, or was too slow. Once a second at most. The answer is a key frame, also when nothing has moved |
+
+## From the relay to the visitor
+
+- `{"t":"demo","state":"waiting","app":"Shop","place":2,"waited_seconds":12,"typical_start_seconds":240,"typical_of_starts":20}`:
+  where the demo stands, whenever that changes. `state` is `waiting`, `starting`, `running` or `ended`; `machine` = it is his
+  turn and he waits for a Mac; `left_seconds` while it runs; `reason` at the end. The same comes from
+  `POST /v1/demos/{id}/state`.
+- `{"t":"warning","reason":"idle","seconds":30}`: it ends soon, by `idle` or `time_over`. `none`: it does not any more.
+
+`{"t":"end"}` from the visitor ends the demo. The device cannot send any of these three.
+
+## What the relay does with a message
+
+It reads it, checks it, and writes a new one with the known fields only. So both ends always get exactly the forms above,
+whatever the other end sends. A message of an unknown kind is dropped. One that is broken (no JSON, a wrong type, a
+missing field) ends the connection.
+
+| Limit | |
+|---|---|
+| short message, either way | 4 KiB |
+| visitor | 120 messages a second; faster ones wait |
+| device | 1 MiB for a picture, 2 MiB a second on the average; one that takes nothing for 10 s is lost |
+| slow visitor | behind a picture goes a ping. The next picture waits while that has no answer and is a second old, or 256 KiB are behind it. What waits is dropped up to the next key frame. No answer for 15 s: he is gone |
+| silence | a ping every 15 s; two of them without an answer within 20 s end the connection |
+| sockets | 8 of one demo; 400 in one pod; 100 visitors who have not shown a key. No limit counts an address: our entries hide it |
+
+## Close codes
+
+| Code | |
+|---|---|
+| 1000 | the demo is over. The device ends itself, with exit code 0 |
+| 1009 | a message was too large |
+| 1012 | connect again: another pod takes over |
+| 1013 | too many connections, try again later |
+| 4400 | a broken message |
+| 4401 | no such demo, or the wrong key |
+| 4408 | the first message did not come in time, or many others came in the meantime |
+| 4409 | the visitor has the demo open somewhere else |
+
+Before a connection stands, HTTP tells the same: `400` without the sub-protocol, `401` wrong key, `403` wrong `Origin`,
+`409` the demo has its device, `410` over, `429` and `503` too many connections.
+
+## What the order gives the program of the device
+
+The source is a `tar.gz` with `demo/`, the program itself, and `app/app.zip`, the result of the maker's build: one `Name.app`
+at its top. The command is `bash demo/run.sh`. In the environment: `DEMO_ID`, `DEMO_URL` (the whole address of its socket),
+`DEMO_APP` (`app/app.zip`), `DEMO_SECONDS` (how long a demo can last from the begin of the order) and the secret
+`DEMO_DEVICE_KEY`. The maker of the app can read the log of the order: no touch, no key and no text of the visitor goes there.

@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,9 +28,6 @@ import (
 //	BUILD_GATEWAY_DEMO_OPEN          open demos in all, with those that wait, default 20.
 //	BUILD_GATEWAY_DEMO_PER_WORKSPACE, _PER_WORKSPACE_DAY
 //	                                 open ones, and starts in a day; default 2 and 100.
-//	BUILD_GATEWAY_DEMO_PER_ADDRESS, _PER_ADDRESS_DAY
-//	                                 the same for the address of a visitor; default 1 and
-//	                                 20, -1 for no limit.
 //	BUILD_GATEWAY_DEMO_LINK_DAYS, _LINK_STARTS, _LINKS_PER_BUILD
 //	                                 of a link; default 7, 20 and 5.
 //	BUILD_GATEWAY_DEMO_MINUTES, _IDLE_SECONDS, _START_MINUTES, _WAIT_MINUTES
@@ -62,7 +58,6 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 			Orders:       int(numberEnv(logger, "BUILD_GATEWAY_DEMO_ORDERS")),
 			Open:         int(numberEnv(logger, "BUILD_GATEWAY_DEMO_OPEN")),
 			OpenPerSpace: int(numberEnv(logger, "BUILD_GATEWAY_DEMO_PER_WORKSPACE")), DayPerSpace: int(numberEnv(logger, "BUILD_GATEWAY_DEMO_PER_WORKSPACE_DAY")),
-			OpenPerAddress: numberOrNone(logger, "BUILD_GATEWAY_DEMO_PER_ADDRESS"), DayPerAddress: numberOrNone(logger, "BUILD_GATEWAY_DEMO_PER_ADDRESS_DAY"),
 			LinkLife:   time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_LINK_DAYS")) * 24 * time.Hour,
 			LinkStarts: int(numberEnv(logger, "BUILD_GATEWAY_DEMO_LINK_STARTS")), LinksPerBuild: int(numberEnv(logger, "BUILD_GATEWAY_DEMO_LINKS_PER_BUILD")),
 			Run:         time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_MINUTES")) * time.Minute,
@@ -100,12 +95,4 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 func refuse(logger *slog.Logger, why string) {
 	logger.Error("refusing to start: " + why)
 	os.Exit(1)
-}
-
-// numberOrNone is numberEnv for a limit that can be left away with -1.
-func numberOrNone(logger *slog.Logger, name string) int {
-	if strings.TrimSpace(os.Getenv(name)) == strconv.Itoa(-1) {
-		return -1
-	}
-	return int(numberEnv(logger, name))
 }
