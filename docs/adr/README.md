@@ -17,4 +17,5 @@
 - [0002 — Keep our own identity service during the first install on the platform](./0002-own-identity-service-first.md)
 - [0003 — How a build gets its source and secrets, and how its results come back](./0003-ios-build-delivery.md)
 - [0004 — Builds are paid in advance, from a balance per workspace](./0004-paying-for-builds.md)
+- [0005 — How a finished app gets from a build to the iPhone of its maker](./0005-install-links.md)
 - [0006 — Trying an app in the browser: a relay of its own, a link that is a capability](./0006-demo-in-the-browser.md)

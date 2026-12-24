@@ -4,31 +4,38 @@
 usage: check-public-routes.py <manifest.yaml>...
 
 Every method that callers outside the cluster need must reach its service, and
-nothing else of a service may be reachable. The table is the other half of
-docs/operator/public-api.md: whoever publishes a new method adds it in both
-places. Every rule that leads to a coordinator service, on whatever host, must have
-the middleware `from-outside`; that must be there once, set exactly OUTSIDE, and no
-other may touch those headers. An HTTPRoute has a filter for it, and one that leads
-to build-gateway must publish all its paths of the table; what others publish is not
-checked. No other kind of route may lead to a service.
+nothing else of a service may be reachable. PUBLISHED is the list of what may be
+public, and the other half of docs/operator/public-api.md: whoever publishes a new
+method adds it in both places. All else that a rule lets through is an error, and the
+message has an example of it. That is worked out, not tried: no path has to be thought
+of here. A rule that it cannot read to its end is an error as well, and so is a
+middleware on the way to a service that changes the path. A host of the staging
+overlay is judged as the one that it stands for. It holds for HTTPRoutes too,
+and one that leads to build-gateway must publish all of its list. Every rule that leads to a coordinator service, on whatever host, must
+have the middleware `from-outside`; that must be there once, set exactly OUTSIDE, and no
+other may touch those headers. An HTTPRoute has a filter for it. No other kind of route
+may lead to a service.
 Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. That no workload
 names the Secret with the key of the test chain's payer: no service pays out. And
 that the NetworkPolicies in the same file let exactly its callers into billing-svc,
 which must be there when the file has workloads.
-Needs PyYAML. It also takes what a cluster really has:
+Needs Python 3.11 or newer and PyYAML. It also takes what a cluster really has:
 
     kubectl -n iogrid get ingressroute,ingressroutetcp,ingress,middleware,deployment,statefulset,networkpolicy -o yaml > /dev/shm/live.yaml
     scripts/check-public-routes.py /dev/shm/live.yaml
 """
+import functools
+import itertools
 import re
+import re._constants as op
+import re._parser as regexp
 import sys
 from pathlib import Path
 
 import yaml
 
-U = "11111111-1111-4111-8111-111111111111"
-API, BUILD = "api.iogrid.org", "build.iogrid.org"
+API, BUILD, STATUS = "api.iogrid.org", "build.iogrid.org", "status.iogrid.org"
 
 # What the edge says about a request from outside, and what it does not let in.
 OUTSIDE = {
@@ -46,85 +53,63 @@ COORDINATOR = {f"{s}-svc" for s in ("antiabuse", "billing", "identity", "provide
 # They cannot carry the headers.
 OTHER_ROUTES = {"Ingress", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute", "IngressRouteTCP", "IngressRouteUDP"}
 
+# What stands for a part of a path in PUBLISHED: the regular expression, and an example.
+PARTS = {
+    "{id}": ("[^/]+", "11111111-1111-4111-8111-111111111111"),
+    "{name}": ("[^/]+", "App.ipa"),
+    "{link}": ("[0-9a-f]{32}", "0123456789abcdef0123456789abcdef"),
+    "{...}": (r"[\x00-\xff]*", "x"), # all that is below
+}
+
+# The kinds of a Middleware that leave the path as this check has seen it.
+SAME_PATH = {"headers", "redirectRegex", "redirectScheme", "rateLimit", "inFlightReq", "ipAllowList", "buffering", "compress"}
+
 PUBLISHED = {
     (API, "providers-svc"): [
         "/api/v1/providers/pair",
         "/api/v1/providers/address",
-        f"/api/v1/providers/{U}/capabilities",
+        "/api/v1/providers/{id}/capabilities",
         "/iogrid.providers.v1.SchedulingService/StreamHeartbeats",
     ],
     (API, "workloads-svc"): [
         "/iogrid.workloads.v1.WorkloadDispatchService/Dispatch",
-        f"/v1/providers/{U}/assigned-workloads",
-        f"/v1/providers/{U}/assigned-workloads/{U}/status",
-        f"/v1/providers/{U}/assigned-workloads/{U}/logs",
-        f"/v1/providers/{U}/assigned-workloads/{U}/source",
-        f"/v1/providers/{U}/assigned-workloads/{U}/artifacts/App.ipa",
+        "/v1/providers/{id}/assigned-workloads",
+        "/v1/providers/{id}/assigned-workloads/{id}/status",
+        "/v1/providers/{id}/assigned-workloads/{id}/logs",
+        "/v1/providers/{id}/assigned-workloads/{id}/source",
+        "/v1/providers/{id}/assigned-workloads/{id}/artifacts/{name}",
     ],
     (API, "vpn-svc"): [
         "/v1/vpn/regions",
-        "/v1/vpn/regions/us-east-1/providers",
+        "/v1/vpn/regions/{name}/providers",
         "/v1/vpn/sessions",
         "/v1/vpn/sessions/mobile",
-        f"/v1/vpn/sessions/{U}",
-        *(f"/v1/vpn/sessions/{U}/{m}" for m in (
+        "/v1/vpn/sessions/{id}",
+        *(f"/v1/vpn/sessions/{{id}}/{m}" for m in (
             "confirm", "refresh", "terminate", "failover", "heartbeat", "bind-provider", "bind-customer-wg-key")),
-        f"/v1/vpn/customers/{U}/sessions",
-        f"/v1/vpn/customers/{U}/sessions/terminate-all",
-        *(f"/v1/vpn/providers/{U}/{m}" for m in (
+        "/v1/vpn/customers/{id}/sessions",
+        "/v1/vpn/customers/{id}/sessions/terminate-all",
+        *(f"/v1/vpn/providers/{{id}}/{m}" for m in (
             "register", "candidates", "health", "offline", "assigned-sessions", "bound-sessions")),
     ],
     (API, "identity-svc"): [
         "/v1/auth/magic-link/request", "/v1/auth/magic-link/complete", "/v1/auth/refresh", "/v1/auth/sign-out",
     ],
     (API, "gateway-bff"): [
-        "/healthz", "/api/v1/me", "/api/v1/provide/pairing-tokens", "/api/v1/provide/pairing-tokens/x",
-        "/status/transparency/2026/4"],
+        "/healthz", "/api/v1", "/api/v1/{...}", "/api/v1/me", "/api/v1/provide/pairing-tokens/{id}",
+        "/status", "/status/{...}", "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
-        "/v1/xcode-versions", "/v1/builds", "/v1/builds/b1", "/v1/builds/b1/logs", "/v1/builds/b1/source",
-        "/v1/builds/b1/lease", "/v1/builds/b1/artifacts/App.ipa", "/v1/builds/b1/demo-links", "/v1/builds/b1/demo-links/l1",
-        "/v1/demos", "/v1/demos/d1/state",
+        "/v1/xcode-versions", "/v1/builds", "/v1/builds/{id}", "/v1/builds/{id}/logs", "/v1/builds/{id}/source",
+        "/v1/builds/{id}/lease", "/v1/builds/{id}/artifacts/{name}", "/v1/builds/{id}/install-links",
+        "/v1/builds/{id}/install-links/{link}", # its id: the link itself stands in no address
+        "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app", "/v1/installs/current/rights",
+        "/v1/builds/{id}/demo-links", "/v1/builds/{id}/demo-links/{id}", "/v1/demos", "/v1/demos/{id}/state",
     ],
-    (BUILD, "demo-gateway"): ["/v1/demos/d1/view", "/v1/demos/d1/device"],
+    (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],
 }
 
-# On api.iogrid.org these must end at gateway-bff, which answers 404, and never
-# at the service that implements them. On build.iogrid.org nothing takes them.
-CLOSED = [
-    *((API, f"/iogrid.workloads.v1.WorkloadSubmissionService/{m}") for m in (
-        "SubmitWorkload", "GetWorkload", "ListWorkloads", "CancelWorkload", "StreamWorkloadEvents")),
-    *((API, f"/iogrid.workloads.v1.WorkloadDispatchService/{m}") for m in ("AckAssignment", "GetAssignment")),
-    *((API, f"/iogrid.providers.v1.ProviderRegistrationService/{m}") for m in (
-        "IssuePairingToken", "GetPairing", "PairDaemon", "GetProvider", "ListProviders", "DeactivateProvider",
-        "SetPrimaryProvider", "UpdateHostInfo", "UpdateCapabilityInventory")),
-    *((API, f"/iogrid.providers.v1.SchedulingService/{m}") for m in (
-        "GetSchedulingConfig", "UpdateSchedulingConfig", "GetCurrentState", "StreamHeartbeats/x")),
-    (API, "/iogrid.providers.v1.DashboardService/ListAuditEvents"),
-    (API, "/iogrid.identity.v1.IdentityService/GetUser"),
-    (API, "/iogrid.identity.v1.AuthService/CompleteSiwsBinding"),
-    (API, f"/internal/v1/providers/{U}/public-key"),
-    (API, f"/internal/v1/providers/{U}/build-trust"),
-    (API, f"/internal/v1/users/{U}/wallet"),
-    (API, "/internal/v1/users/sign-in"),
-    (API, f"/v1/users/{U}"),
-    (API, "/v1/auth/siws/complete"),
-    (API, f"/v1/vpn/sessions/{U}/settle"),
-    (API, "/v1/vpn/anything-new"),
-    (API, "/metrics"),
-    (BUILD, "/metrics"),
-    (BUILD, "/internal/v1/builds/b1/status"),
-    (BUILD, "/internal/v1/builds/b1/logs"),
-    (BUILD, "/internal/v1/builds/b1/job"),
-    (BUILD, "/internal/v1/builds/b1/source"),
-    (BUILD, "/internal/v1/builds/b1/artifacts/App.ipa"),
-    (BUILD, "/v1/builds/b1/artifacts"),
-    (BUILD, "/v1/demos/d1"),
-    (BUILD, "/v1/demos/d1/hold"),
-    (BUILD, "/v1/demos/d1/view/x"),
-    (BUILD, "/internal/v1/demos/d1/hold"),
-    (BUILD, "/internal/v1/demos/d1/view"),
-    (BUILD, "/internal/v1/demos/d1/device"),
-]
+# Only HTTPRoutes have this host. Its paths are those that the service sees.
+MAY_BE_PUBLIC = {**PUBLISHED, (STATUS, "gateway-bff"): ["/status", "/status/{...}"]}
 
 # When a new version takes over, the edge still sends calls to the old pod for some seconds.
 # Not workloads-svc: a home's stream lives in one pod, so there the old one has to go at once.
@@ -139,30 +124,183 @@ CONNECTIONS = yaml.safe_load((Path(__file__).resolve().parent.parent / "infra/k8
 BILLING_CALLERS = {c["from"] for c in CONNECTIONS["connections"] if c["to"] == "billing-svc"}
 
 
-def matches(rule, host, path):
-    """Evaluates a Traefik rule made of Host, Path, PathPrefix, PathRegexp and !, &&, ||."""
-    expr = re.sub(r"`([^`]*)`", lambda m: repr(m.group(1)), rule)
-    expr = expr.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
-    return eval(" ".join(expr.split()), {"__builtins__": {}}, {  # our own manifests
-        "Host": lambda *hosts: host in (h.lower() for h in hosts),
-        "HostRegexp": lambda p: re.search(p, host) is not None,
-        "Path": lambda p: p == path,
-        "PathPrefix": path.startswith,
-        "PathRegexp": lambda p: re.search(p, path) is not None,
-        # They look at something else, and could match.
-        **dict.fromkeys(("Method", "Headers", "HeadersRegexp", "Header", "HeaderRegexp", "Query", "QueryRegexp",
-                         "ClientIP"), lambda *_: True),
-    })
+def example(path):
+    """One path for an entry of PUBLISHED."""
+    return functools.reduce(lambda p, part: p.replace(part, PARTS[part][1]), PARTS, path)
 
 
-def other_hosts(rule):
-    """The hosts on which this rule matches something, and nothing is published."""
-    if "HostRegexp" in rule:
-        return ["the hosts of an expression"]
-    named = {h.lower() for args in re.findall(r"Host\(([^)]*)\)", rule) for h in re.findall("`([^`]*)`", args)}
-    paths = ["/", "/x", *re.findall("`(/[^`]*)`", rule), *(p for ps in PUBLISHED.values() for p in ps), *(p for _, p in CLOSED)]
-    return sorted(h for h in (named | {"any.other.host"}) - {h for h, _ in PUBLISHED}
-                  if any(matches(rule, h, p) for p in paths))
+def list_of(host, service):
+    """The regular expressions of what may be public of this service on this host."""
+    for (h, s), paths in MAY_BE_PUBLIC.items():
+        if h == host.replace(".staging.", ".") and is_name(service, s):
+            return ["^" + functools.reduce(lambda p, part: p.replace(re.escape(part), PARTS[part][0]), PARTS, re.escape(path)) + "$"
+                    for path in paths]
+    return []
+
+
+def same(pattern):
+    """The expression itself, if Python reads it as Go does, which the edge is written in. [[:alpha:]], (?i),
+    \\d or {,5} are something else there, or nothing."""
+    if found := re.search(r"\(\?(?!:)|\\[^\W_]|\[:|\{,|[^\x00-\x7f]", pattern):
+        raise ValueError(f"{found[0]!r} in a regular expression")
+    return pattern
+
+
+# The regular expression for what a function of a Traefik rule says about the path.
+PATHS = {"Path": lambda p: f"^{re.escape(p)}$", "PathPrefix": lambda p: f"^{re.escape(p)}", "PathRegexp": same}
+# They look at something else, and can be true or false.
+UNKNOWN = ("Method", "Headers", "HeadersRegexp", "Header", "HeaderRegexp", "Query", "QueryRegexp", "ClientIP")
+
+# What a rule is made of. A string of Go stands in backticks or in double quotes.
+STRING = r'(?:`[^`]*`|"[^"\\\n]*")'
+WORD = re.compile(rf"(&&|\|\||!|\(|\))|({'|'.join(('Host', 'HostRegexp', *PATHS, *UNKNOWN))})\s*\(\s*({STRING}(?:\s*,\s*{STRING})*)\s*\)")
+SIGNS_OF_PYTHON = {"&&": "and", "||": "or", "!": "not"}
+
+
+@functools.lru_cache(None)
+def read(rule):
+    """A Traefik rule: its functions, each with what it is given, and the rule as Python, where holds[n] stands
+    for the n-th of them. This is the only place that reads a rule. What it does not know is an error: the
+    edge may know it, and let more through than this check sees."""
+    functions, words, rest = [], [], rule.strip()
+    while rest:
+        if not (word := WORD.match(rest)):
+            raise ValueError(f"{rest!r} in a rule")
+        sign, name, given = word.groups()
+        words.append(SIGNS_OF_PYTHON.get(sign, sign) or f"holds[{len(functions)}]")
+        if name:
+            functions.append((name, [text[1:-1] for text in re.findall(STRING, given)]))
+        rest = rest[word.end():].lstrip()
+    try:
+        return functions, compile(" ".join(words), "rule", "eval")
+    except SyntaxError:
+        raise ValueError(f"the rule {rule!r}") from None
+
+
+def matches(rule, host, takes):
+    """Can this Traefik rule be true on this host? takes(regular expression) answers for the path."""
+    functions, python = read(rule)
+    known = {"Host": lambda h: h.lower() == host, "HostRegexp": lambda p: re.search(same(p), host) is not None,
+             **{name: lambda p, to=to: takes(to(p)) for name, to in PATHS.items()}}
+    holds = [any(map(known[name], given)) if name in known else None for name, given in functions]
+    for guess in itertools.product((True, False), repeat=holds.count(None)):
+        answers = iter(guess)
+        if eval(python, {"__builtins__": {}, "holds": [next(answers) if h is None else h for h in holds]}):
+            return True
+    return False
+
+
+def paths_in(rule):
+    """The regular expressions that matches asks for."""
+    return [PATHS[name](p) for name, given in read(rule)[0] if name in PATHS for p in given]
+
+
+# What a path is made of here, and the marks for its two ends.
+SIGNS, BEGIN, END = frozenset(map(chr, range(3, 128))) | {"\0", "\u00e9"}, "\1", "\2"
+
+
+class Automaton:
+    """A regular expression as the steps from one state to the next. State 0 is the first one, 1 the last."""
+
+    def __init__(self, pattern):
+        self.states, self.free = 2, {}  # from a state to those that need no sign
+        self.steps = {0: [(SIGNS | {BEGIN}, 0)], 1: [(SIGNS | {END}, 1)]}  # and with one: it may stand anywhere in the path
+        self.add(regexp.parse(pattern), 0, 1)
+
+    def new(self):
+        self.states += 1
+        return self.states - 1
+
+    def add(self, tree, start, end):
+        for kind, arg in tree:
+            after = self.new()
+            if kind is op.BRANCH:
+                for way in arg[1]:
+                    self.add(way, start, after)
+            elif kind is op.SUBPATTERN and not arg[1] and not arg[2]:
+                self.add(arg[3], start, after)
+            elif kind in (op.MAX_REPEAT, op.MIN_REPEAT):
+                least, most, what = arg
+                for n in range(least if most is op.MAXREPEAT else most):
+                    if n >= least:
+                        self.free.setdefault(start, []).append(after)
+                    before, start = start, self.new()
+                    self.add(what, before, start)
+                if most is op.MAXREPEAT:  # the loop has a state of its own: others may begin at start as well
+                    before, start = start, self.new()
+                    self.free.setdefault(before, []).append(start)
+                    self.add(what, start, start)
+                self.free.setdefault(start, []).append(after)
+            else:
+                self.steps.setdefault(start, []).append((frozenset(self.signs(kind, arg)), after))
+            start = after
+        self.free.setdefault(start, []).append(end)
+
+    def signs(self, kind, arg):
+        if kind is op.AT and arg in (op.AT_BEGINNING, op.AT_END):
+            return {BEGIN if arg is op.AT_BEGINNING else END}
+        if kind is op.LITERAL and chr(arg) in SIGNS:
+            return {chr(arg)}
+        if kind is op.NOT_LITERAL:
+            return SIGNS - {chr(arg)}
+        if kind is op.ANY:
+            return SIGNS - {"\n"}
+        if kind is op.RANGE:
+            return {s for s in SIGNS if arg[0] <= ord(s) <= arg[1]}
+        if kind is op.IN and arg[0][0] is op.NEGATE:
+            return SIGNS - self.signs(kind, arg[1:])
+        if kind is op.IN:
+            return frozenset().union(*(self.signs(*a) for a in arg))
+        raise ValueError(f"{kind} {arg} in a regular expression")
+
+    def go(self, states, sign):
+        """The states after a sign, or with None those that are reached without one."""
+        todo = list(states) if sign is None else [to for s in states for signs, to in self.steps.get(s, ()) if sign in signs]
+        seen = set()
+        while todo:
+            if (s := todo.pop()) not in seen:
+                seen.add(s)
+                todo += self.free.get(s, ())
+        return frozenset(seen)
+
+
+automaton = functools.lru_cache(None)(Automaton)
+
+
+def beyond(rule_takes, patterns, allowed):
+    """The shortest path that a rule takes and that is not allowed, or None if there is none.
+
+    rule_takes gets a function that says for each of the patterns whether it takes the path. All of
+    them, and the allowed ones, are followed at once, sign by sign, through every state that there is."""
+    allowed = "|".join(f"(?:{a})" for a in allowed) or None
+    names = [*dict.fromkeys(patterns), *([allowed] if allowed else [])]
+    ways = [automaton(p) for p in names]
+    # Signs that no expression tells apart are one, and a small letter stands for them if there is one.
+    alike, sets = {}, {signs for w in ways for steps in w.steps.values() for signs, _ in steps}
+    for s in sorted(SIGNS, key=lambda s: (not s.islower(), not s.isalnum(), s)):
+        alike.setdefault(tuple(s in signs for signs in sets), s)
+    first = tuple(w.go(w.go(w.go({0}, None), BEGIN), "/") for w in ways)
+    todo, seen = [(first, "/")], {first}
+    for at, path in todo:  # it grows
+        takes = {n: 1 in w.go(states, END) for n, w, states in zip(names, ways, at)}
+        if not (allowed and takes[allowed]) and rule_takes(takes.__getitem__):
+            return path
+        for s in alike.values():
+            after = tuple(w.go(states, s) for w, states in zip(ways, at))
+            if after not in seen:
+                seen.add(after)
+                todo.append((after, path + s))
+    return None
+
+
+def too_open(rule, service):
+    """What a Traefik rule lets through to this service, and must not: an example for each host."""
+    functions = read(rule)[0]
+    if "HostRegexp" in dict(functions):
+        return ["on the hosts of an expression"]
+    named = {h.lower() for name, given in functions if name == "Host" for h in given}
+    found = ((h, beyond(lambda takes: matches(rule, h, takes), paths_in(rule), list_of(h, service))) for h in sorted(named | {"any.other.host"}))
+    return [f"at {h}{path}" for h, path in found if path]
 
 
 def other_tokens(node):
@@ -197,12 +335,43 @@ def strings(node):
         yield from strings(child)
 
 
-def takes(match, path):
-    """Does the path match of an HTTPRoute take this path?"""
+def expression(match, seen_as=None):
+    """The regular expression for the path match of an HTTPRoute. Each gateway decides for itself
+    whether one of the kind RegularExpression has to fit the whole path. So it has to say it, with ^ and $."""
     kind, value = match.get("type", "PathPrefix"), match.get("value", "/")
+    if seen_as is not None:
+        kind, value = "PathPrefix", seen_as
     if kind == "RegularExpression":
-        return re.fullmatch(value, path) is not None
-    return path == value or kind == "PathPrefix" and path.startswith(value.rstrip("/") + "/")
+        return same(value)
+    return f"^{re.escape(value)}$" if kind == "Exact" else f"^{re.escape(value.rstrip('/'))}(/|$)"
+
+
+def http_route(spec, rule, service):
+    """What is wrong with the paths of a rule of an HTTPRoute that leads to this service."""
+    paths = [m.get("path") or {} for m in rule.get("matches") or [{}]]
+    seen_as = None
+    for f in rule.get("filters") or ():
+        if "extensionRef" in f:
+            return ["has an extension, which may change the address"]
+        if new := f.get("urlRewrite"):
+            to = new.get("path") or {}
+            if set(new) != {"path"} or to.get("type") != "ReplacePrefixMatch" or any(p.get("type", "PathPrefix") != "PathPrefix" for p in paths):
+                return ["rewrites the address in a way that this check does not follow"]
+            seen_as = to["replacePrefixMatch"]
+    patterns = [expression(p, seen_as) for p in paths]
+    found = [f"publishes {service} at {h}{path}" for h in spec.get("hostnames") or ["any.other.host"]
+             if (path := beyond(lambda takes: any(map(takes, patterns)), patterns, list_of(h, service)))]
+    if is_name(service, "build-gateway"):
+        found += [f"does not publish {path}" for path in map(example, PUBLISHED[BUILD, "build-gateway"])
+                  if not any(re.search(p, path) for p in patterns)]
+    return found
+
+
+def led_to(ref):
+    """The name of the Service behind a route. Anything else, such as a TraefikService, may lead anywhere, so its
+    name says nothing and nothing may be public there."""
+    kind = ref.get("kind", "Service")
+    return ref["name"] if kind == "Service" else f"{kind} {ref['name']}"
 
 
 def is_service(obj, service):
@@ -212,7 +381,7 @@ def is_service(obj, service):
 
 def is_name(name, service):
     """The chart puts its release in front: iogrid-billing-svc."""
-    return f"-{name}".endswith(f"-{service}")
+    return " " not in f"{name}" and f"-{name}".endswith(f"-{service}")
 
 
 def selects(selector, labels):
@@ -283,6 +452,7 @@ def callers(workload, policies, workloads):
 
 def main(files):
     rules, bad, outside = [], 0, []
+    ways, harmless = [], {}  # (route, middleware) on the way to a service, and whether a middleware leaves the path alone
     for f in files:
         with open(f) as fh:
             objs = [obj for doc in yaml.safe_load_all(fh) if doc for obj in doc.get("items") or [doc]]
@@ -326,33 +496,42 @@ def main(files):
                     wrong(f"leads to the pods of {app}")
             if kind == "IngressRoute":
                 for r in spec["routes"]:
-                    to = [s["name"] if s.get("kind", "Service") == "Service" else f"{s['kind']} {s['name']}"
-                          for s in r.get("services") or () if s["name"] != "noop@internal"]
+                    try:
+                        if r.get("syntax", "v3") != "v3":  # there a path is a template
+                            raise ValueError(f"the syntax {r['syntax']}")
+                        for p in [*paths_in(r["match"]), *(same(p) for f, given in read(r["match"])[0] if f == "HostRegexp" for p in given)]:
+                            automaton(p)
+                    except (ValueError, re.error) as e:
+                        wrong(f"has a rule that may let anything through: this check cannot read {e}")
+                        continue
+                    to = [led_to(s) for s in r.get("services") or () if s["name"] != "noop@internal"]
                     if any(s.get("scheme") == "h2c" for s in r.get("services") or ()) and "/iogrid." not in r["match"]:
                         wrong(f"has no limit for a pod that does not answer (h2c is for the streams) at {r['match']}")
                     rules.append((r.get("priority") or len(r["match"]), r["match"], to[0] if to else None))
-                    if set(to) - SITES and ("from-outside", "iogrid") not in [
-                            (m["name"], m.get("namespace", obj["metadata"].get("namespace")))
-                            for m in r.get("middlewares") or ()]:
-                        wrong(f"has no middleware from-outside at {r['match']}")
+                    through = [(m["name"], m.get("namespace", obj["metadata"].get("namespace"))) for m in r.get("middlewares") or ()]
+                    if set(to) - SITES:
+                        ways += [(f"{kind} {name}", m) for m in through]
+                        if ("from-outside", "iogrid") not in through:
+                            wrong(f"has no middleware from-outside at {r['match']}")
                     # The mark helps only where a service looks at it, so no service is
-                    # let out as a whole: the rule must be there for a path of PUBLISHED.
-                    for svc in set(to) - SITES:
-                        if not any(svc == s and matches(r["match"], host, path)
-                                   for (host, s), paths in PUBLISHED.items() for path in paths):
-                            wrong(f"publishes {svc} at {r['match']}, where nothing of it is published")
-                        if hosts := other_hosts(r["match"]):
-                            wrong(f"publishes {svc} on {', '.join(hosts)}")
+                    # let out as a whole.
+                    for svc in sorted(set(to) - SITES):
+                        for where in too_open(r["match"], svc):
+                            wrong(f"publishes {svc} {where}")
             if kind == "HTTPRoute":
                 for r in spec["rules"]:
                     to = [*(r.get("backendRefs") or ()),
                           *(f["requestMirror"]["backendRef"] for f in r.get("filters") or () if f.get("requestMirror"))]
-                    if {b["name"] if b.get("kind", "Service") == "Service" else b["kind"] for b in to} - SITES and (not marks(r) or any(b.get("filters") for b in to)):
+                    services = {led_to(b) for b in to} - SITES
+                    if services and (not marks(r) or any(b.get("filters") for b in to)):
                         wrong("has a rule without the headers of from-outside")
-                    if any(is_name(b["name"], "build-gateway") for b in to):
-                        for path in PUBLISHED[BUILD, "build-gateway"]:
-                            if not any(takes(m.get("path") or {}, path) for m in r.get("matches") or [{}]):
-                                wrong(f"does not publish {path}")
+                    for svc in sorted(services):
+                        try:
+                            found = http_route(spec, r, svc)
+                        except (ValueError, re.error) as e:
+                            found = [f"has a rule that may let anything through: this check cannot read {e}"]
+                        for what in found:
+                            wrong(what)
             if kind in OTHER_ROUTES and any(is_name(s, c) for s in strings(spec) for c in COORDINATOR):
                 wrong("leads to a service past the headers of from-outside")
             if kind == "Middleware":
@@ -363,25 +542,26 @@ def main(files):
                     wrong("touches the headers of from-outside")
                 elif {"errors", "forwardAuth"} & set(spec):
                     wrong("can lead to a service, or set its headers")
+                key = name, obj["metadata"].get("namespace")
+                harmless[key] = harmless.get(key, True) and set(spec) <= SAME_PATH  # of two with one name both have to
+    for title, middleware in ways:
+        if not harmless.get(middleware):
+            bad += 1
+            print(f"{title} leads to a service through {middleware[0]}, which may change the path behind this check, or is in no file")
     if outside != [OUTSIDE]:
         bad += 1
         print(f"the middleware from-outside sets {outside}, must be there once and set {OUTSIDE}")
     rules.sort(key=lambda r: -r[0])
 
     def target(host, path):
-        return next((svc for _, rule, svc in rules if matches(rule, host, path)), None)
+        return next((svc for _, rule, svc in rules if matches(rule, host, lambda p: re.search(p, path) is not None)), None)
 
     for (host, svc), paths in PUBLISHED.items():
-        for path in paths:
+        for path in map(example, paths):
             if (got := target(host, path)) != svc:
                 bad += 1
                 print(f"{host}{path} goes to {got}, must go to {svc}")
-    for host, path in CLOSED:
-        got = target(host, path)
-        if got is not None and (got != "gateway-bff" or path == "/metrics"):
-            bad += 1
-            print(f"{host}{path} is public (at {got})")
-    print(f"{len(rules)} rules, {sum(map(len, PUBLISHED.values()))} published and {len(CLOSED)} closed paths checked, {bad} wrong")
+    print(f"{len(rules)} rules, {sum(map(len, PUBLISHED.values()))} published paths checked, {bad} wrong")
     return 1 if bad or not rules else 0
 
 

@@ -9,6 +9,7 @@ This service is one of the two customer-facing entry points in the iogrid coordi
 - **Customer API** for iOS build submission, status, logs, cancel, and artifact retrieval.
 - **Files**: takes the customer's source, hands it to the Mac that has the build, takes the results, all as streams through `workloads-svc` into one S3 bucket.
 - **Secrets** of a build: encrypted at rest, handed over once, masked in the log, deleted at the end.
+- **Apps for iPhones** (`internal/install`, [ADR 0005](../../../docs/adr/0005-install-links.md)): makes the one file that an iPhone installs, a link to it that works once, and hands the file to whoever has used the link.
 - **Webhook fan-out** for premium-tier customers — HMAC-SHA256-signed events on every status transition.
 - **Build-time metering** — emits one event per terminal build to `iogrid.metering.build.v1` for `billing-svc` to aggregate.
 
@@ -31,9 +32,24 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `PUT` | `/v1/builds/{id}/source` | Takes the source of a build with `"source": "upload"`, one `tar.gz`, with `X-Iogrid-Sha256`. |
 | `GET` | `/v1/builds/{id}/logs` | Server-Sent Events stream of `stdout`/`stderr`, also after the end. Supports `Last-Event-ID` for resume; ends with `event: end`. |
 | `GET` | `/v1/builds/{id}/artifacts/{name}` | The result itself. Supports `Range`. |
+| `POST` | `/v1/builds/{id}/install-links` | A link that installs the app of the build on an iPhone. |
+| `GET` | `/v1/builds/{id}/install-links` | What became of the links, without the links themselves. |
+| `DELETE` | `/v1/builds/{id}/install-links/{link}` | Takes a link back, or ends the installation from it. |
+| `DELETE` | `/v1/builds/{id}/install-links` | Takes back all that the build has on iPhones, with the file. `?file=<name of a result>` for that one; a name that the build does not have, or anything else in the query, is `400`, and nothing is taken back. |
 | `GET` | `/v1/xcode-versions` | Discovery: approved Xcode versions + default. |
 | `POST`, `GET` | `/v1/builds/{id}/demo-links` | Makes or lists links with which others try the app in a browser ([ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md)); `DELETE …/{link}` ends one. |
 | `POST` | `/v1/demos`, `/v1/demos/{id}/state` | The visitor's page: starts a demo with the reference of a link, asks where it stands. No API key. |
+
+Without an API key, for the iPhone; every answer has `Cache-Control: no-store`:
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/v1/install-links/lookup` | What a link is for. The link is in the body, never in the address. |
+| `POST` | `/v1/installs` | Uses a link up and gives the key of the installation. |
+| `GET` | `/v1/installs/current/app` | The file, with that key as Bearer. Supports `Range`. |
+| `GET` | `/v1/installs/current/rights` | What the app was built for, as its build says it. |
+
+The same four requests below `/internal/v1/workspaces/{workspace}/builds/{id}/install-links` are for people who are signed in on the website; `gateway-bff` calls them with the service token.
 
 Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never by customers or Macs):
 
@@ -158,6 +174,7 @@ One bucket, which has to exist:
 ```
 builds/<build_id>/source/<random>.tar.gz      ← from the customer, deleted at the end of the build
 builds/<build_id>/results/<random>/App.ipa    ← from the Mac, kept 3 days
+installs/<file_id>/app.ipa                    ← made here for iPhones, kept while a link or an installation needs it
 ```
 
 The random part keeps a repeated upload from changing a file that is being read. Which file counts is written in the build's row. The log is in PostgreSQL and is kept as long as the results. Without a store the service runs and refuses the builds that need one.
@@ -168,7 +185,7 @@ The random part keeps a repeated upload from changing a file that is being read.
 |----------|---------|---------|
 | `LISTEN_ADDR` | `:8080` | HTTP bind address. |
 | `BUILD_GATEWAY_DISPATCH_TOKEN` | (empty) | Shared secret for the internal endpoints (artifact upload, status, logs); the same value as on `workloads-svc`. Without it those endpoints refuse every call. Also sent to `workloads-svc`, which takes builds only with it. |
-| `IOGRID_SERVICE_TOKEN` | (empty) | Token this service sends to `workloads-svc` and `providers-svc`. Without it they refuse its calls. |
+| `IOGRID_SERVICE_TOKEN` | (empty) | Token this service sends to `workloads-svc` and `providers-svc`, and that `gateway-bff` sends here. Without it these calls are refused. |
 | `BUILD_GATEWAY_STATIC_API_KEY` | (empty) | One API key. Without it and `BUILD_GATEWAY_STATIC_API_KEYS` every request gets `401`. |
 | `BUILD_GATEWAY_STATIC_API_KEYS` | (empty) | More keys, one per line or separated by `;`: `key=workspace:user:plan`. |
 | `BUILD_GATEWAY_STATIC_WORKSPACE` | `default-workspace` | Workspace id bound to `BUILD_GATEWAY_STATIC_API_KEY`. |
@@ -180,6 +197,8 @@ The random part keeps a repeated upload from changing a file that is being read.
 | `BUILD_GATEWAY_MAX_BUILD_MB`, `BUILD_GATEWAY_MAX_BUILD_FILES` | `1000`, `50` | The results of one build together. |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB`, `BUILD_GATEWAY_MAX_STORED_MB` | `2500`, `5000` | What is kept for one customer, and for all together. The second is below the quota of the bucket. |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS`, `BUILD_GATEWAY_MAX_LOG_READERS`, `BUILD_GATEWAY_MAX_LIST` | `20`, `20`, `100` | Builds of a customer that have not ended, their connections that follow a log, builds in one list. |
+| `BUILD_GATEWAY_MAX_INSTALL_MB` | `1000` | The files for the iPhones of one customer together. A fiftieth of `BUILD_GATEWAY_MAX_STORED_MB` each customer has for sure. |
+| `BUILD_GATEWAY_INSTALL_BASE_URL` | `https://iogrid.org` | The host in the links for iPhones, `https://<host>` and nothing more. |
 | `BUILD_GATEWAY_RETENTION_DAYS` | `3` | How long results and logs are kept. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Standard OTel envvar for trace export. |
 
@@ -238,7 +257,7 @@ Three test layers:
 - **Unit (`internal/builds`)** — exercises the Service against in-memory fakes; covers submit validation, lifecycle transitions, terminal-stickiness, artifact upload, webhook emission, metering, and tenancy.
 - **Handler (`internal/server`)** — boots a real `httptest.Server` with the full chi mux and walks every endpoint with realistic HTTP bodies. Covers auth, dispatch-token gating, SSE log replay, cross-tenant 404, and webhook secret redaction.
 
-- **Integration** (`-tags=integration`) — the store on a real PostgreSQL and `internal/s3artifact` on a real S3 server (`scripts/with-s3.sh` starts SeaweedFS). `coordinator/tests/builds` runs the whole way with the real programs: tool, services, and `iogridd` with a stand-in for Tart and macOS.
+- **Integration** (`-tags=integration`) — the store on a real PostgreSQL and `internal/s3artifact` on a real S3 server (`scripts/with-s3.sh` starts SeaweedFS). `cmd/build-gateway` starts this program twice on both and brings an app from the end of its build to an iPhone. `coordinator/tests/builds` runs the whole way with the real programs: tool, services, and `iogridd` with a stand-in for Tart and macOS.
 
 Run everything:
 

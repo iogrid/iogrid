@@ -780,7 +780,7 @@ kubectl -n iogrid wait --for=condition=Ready cert/iogrid-proxy-tls --timeout=10m
 
 # 4. Sanity
 curl -sI https://iogrid.org/ | head -5
-curl -sI https://api.iogrid.org/ | head -5
+curl -s -o /dev/null -w '%{http_code}\n' https://api.iogrid.org/healthz   # 200; HEAD is a 405 there
 ```
 
 ### 10.8 What is intentionally NOT here

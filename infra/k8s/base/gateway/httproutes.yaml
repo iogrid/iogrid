@@ -17,8 +17,14 @@ spec:
   rules:
     - matches:
         - path:
+            type: Exact
+            value: /healthz
+        - path:
             type: PathPrefix
-            value: /
+            value: /api/v1
+        - path:
+            type: PathPrefix
+            value: /status
       filters:
         # As the Traefik middleware `from-outside` (../traefik/middlewares.yaml).
         - type: RequestHeaderModifier
@@ -112,13 +118,25 @@ spec:
         - path:
             # With ^ and $: some gateways look for it anywhere in the path.
             type: RegularExpression
-            value: "^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/demo-links(/[^/]+)?)?)?$"
+            value: "^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$"
         - path:
             type: RegularExpression
             value: "^/v1/demos(/[^/]+/state)?$"
         - path:
             type: Exact
             value: /v1/xcode-versions
+        - path:
+            type: Exact
+            value: /v1/install-links/lookup
+        - path:
+            type: Exact
+            value: /v1/installs
+        - path:
+            type: Exact
+            value: /v1/installs/current/app
+        - path:
+            type: Exact
+            value: /v1/installs/current/rights
       filters:
         # As the Traefik middleware `from-outside` (../traefik/middlewares.yaml).
         - type: RequestHeaderModifier
