@@ -95,7 +95,8 @@ Good to know:
   moves its identity and settings out of `~/.iogrid` and removes them there when the new
   service runs. Other files in that folder stay. If the new program does not come up, the
   agent runs again and nothing has moved.
-- **The log of a Mac** is cut by the program itself when it has more than 20 MB.
+- **The log of a Mac** is cut by the program itself when it has more than 20 MB. An update
+  leaves a log that an older version kept in another place, and says where it is.
 - **`IOGRID_BIN_DIR` on a Mac** must be a folder that only root can change, and so must those
   above it, without a link on the way: a service of the system starts what is in there.
 - **Building iOS apps for others** is off until the owner says yes: with `y` to the
