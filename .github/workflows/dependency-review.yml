@@ -1,20 +1,21 @@
 name: dependency-review
 
-# Does this pull request bring in a package with a published security hole?
-# Red: a critical or a high one in a package that is new here, or new in this
-# version, and that a product runs with. What was there before is not looked at:
-# known-holes.yml and known-holes-services.yml do that every day.
+# Does this pull request bring in a package, or a version, with a published hole?
+# Red: a critical or a high one, malware among them. A tool that only builds or
+# tests counts like a library that a product runs with: it runs on the same machines.
+#
+# It sees what GitHub's dependency graph reads: npm packages, Go modules, Rust
+# crates, what the Python SDK asks for, and the actions of the workflows. Where
+# there is no lock file (Python SDK, contracts/, solana/grid) that is a range, not a
+# version. It does not see the Java SDK (build.gradle.kts), Swift packages, the base
+# images of the Dockerfiles, and what a script downloads.
+#
+# What was there before is not looked at. Every day known-holes.yml does that for the
+# websites, the docs site and the phone app, without their development packages, and
+# known-holes-services.yml for the Go modules and the daemon.
 
 on:
   pull_request:
-    paths:
-      - "**/package.json"
-      - "**/pnpm-lock.yaml"
-      - "**/package-lock.json"
-      - "**/go.mod"
-      - "**/go.sum"
-      - "**/Cargo.lock"
-      - ".github/workflows/dependency-review.yml"
 
 permissions:
   contents: read
@@ -25,8 +26,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/dependency-review-action@v5
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
-          fail-on-scopes: runtime
+          fail-on-scopes: runtime, development, unknown
           license-check: false
