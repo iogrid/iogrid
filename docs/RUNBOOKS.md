@@ -469,6 +469,9 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | providers-svc base URL (server-side dial) | `IOGRID_PROVIDERS_RPC_URL` | `admin`: `/api/v1/providers/list` only | Default in-cluster value: `http://providers-svc.iogrid.svc.cluster.local:8080`. |
 | Limits of the credit for iOS builds | `IOGRID_CREDIT_MINUTES_PER_DAY`, `IOGRID_CREDIT_OPEN_BUILDS`, `IOGRID_CREDIT_BUILDS_PER_HOUR`, `IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS`, `IOGRID_CREDIT_GRANT_MAX`, `IOGRID_CREDIT_GRANTS_PER_DAY` | `billing-svc` | [Section 8](#8-credit-for-ios-builds-and-alarms). The defaults are the values of `infra/k8s/base/billing-svc/configmap.yaml`. |
 | Address of the operators for alarms | `IOGRID_ALARM_MAIL_TO` | `billing-svc` | Empty: no mail, the alarm stands on the first page of `admin` alone. |
+| Folder with the tokens that show who this service is, one file per receiver, named like it | `IOGRID_WORKLOAD_DIR` | `web`, `admin`, `gateway-bff`, `build-gateway`, `workloads-svc`, antiabuse-svc transparency-report | Default `/var/run/secrets/iogrid-workload`. No secret to seal: a projected volume of the pod ([section 6.1](#61-which-service-calls)). Read for every call. Without a file the call goes on without, and one line an hour says so. |
+| Service accounts that are not called like their service | `IOGRID_WORKLOAD_ACCOUNTS` | the five that check who calls: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc` | `web=shop-web admin=shop-admin`, all in the namespace of the receiver. Not needed with `infra/k8s`; the chart fills it in. |
+| Folder with the pod's own account | `IOGRID_KUBERNETES_DIR` | the same five | Default `/var/run/secrets/kubernetes.io/serviceaccount`, where Kubernetes puts `ca.crt`, `token` and `namespace`. |
 | Documentation site base URL | `IOGRID_DOCS_BASE_URL` | `telemetry-svc` (alert `runbook_url` annotations), `gateway-bff` (customer onboarding JSON response), every future operator-facing docs link | Default: `https://docs.iogrid.org`. Private Sovereigns set this to their mirrored docs site (e.g. `https://docs.mygrid.example`) so alert payloads + onboarding responses do not leak the public URL. Read via `coordinator/shared/config.RunbookURL(slug)` / `config.DocsURL(...)` — **never** with hand-rolled `fmt.Sprintf("https://docs.iogrid.org/…", …)`. Refs #418. **Caveat:** alert `runbook_url` values are baked into the committed `infra/k8s/base/telemetry-svc/prometheusrules.yaml` at chart-build time, NOT read by the live pod, so a private Sovereign must re-run the generator with the env var set: `cd coordinator/services/telemetry-svc && IOGRID_DOCS_BASE_URL=https://docs.mygrid.example go run -tags=genrules ./scripts/gen-prometheus-rules.go > ../../../infra/k8s/base/telemetry-svc/prometheusrules.yaml`. |
 
 ### Retired spellings (removed in #416)
@@ -819,6 +822,72 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
 
 At the end: `kubectl -n iogrid delete pod probe`, and step 1 once more.
+
+### 6.1 Which service calls
+
+A caller shows with a token of the cluster which service it is, and the receiver counts what it finds ([ARCHITECTURE §5.4](./ARCHITECTURE.md#54-service-mtls-spiffe-style-identities-via-cilium)). **Nobody is refused because of it**, so nothing here can stop a call, and the parts may come in any order; this one has the fewest lines in the logs.
+
+**1. Can a service read the keys?** Nothing is changed yet.
+
+```bash
+kubectl auth can-i get /openid/v1/jwks --as=system:serviceaccount:iogrid:billing-svc --as-group=system:serviceaccounts   # yes: every account may, by a role that Kubernetes brings
+kubectl -n default get endpoints kubernetes      # port 6443, as in the policies. On a managed cluster it is 443: change the rule in your own overlay
+# The key that signs a token is one that the API server names. The two commands print ids of keys, no token.
+kubectl -n iogrid create token web --audience=iogrid/gateway-bff | jq -rR 'split(".")[0] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson.kid'
+kubectl get --raw /openid/v1/jwks | jq -r '.keys[].kid'
+```
+
+**2. The way to the API server**, for the five that check: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc`. Each policy as in step 3 above, from the installation's own overlay where that has an address in it. The new rule is the last one, so the patches of the overlay still meet theirs. The proof is `caller billing-svc kubernetes.default.svc 443`: open.
+
+**3. The images.** They come with the usual reroll. A new image without its volume works, and a volume without the new image does nothing.
+
+**4. The volumes**, one workload after the other, each with a rollout of its pods. First the account of the transparency report, which had that of `antiabuse-svc`:
+
+```bash
+kubectl apply -f infra/k8s/base/antiabuse-svc/serviceaccount.yaml
+one() {   # <kind> <name>
+  kubectl kustomize ../installation | yq "select(.kind == \"$1\" and .metadata.name == \"$2\")" > "/dev/shm/$2.yaml"
+  kubectl -n iogrid get "$1" "$2" -o yaml > "/dev/shm/$2.before.yaml"
+  kubectl diff -f "/dev/shm/$2.yaml"
+}
+one Deployment build-gateway     # read it: the volume `workload` and its mount, and nothing else. An image in it: write the running one into the file
+kubectl apply -f /dev/shm/build-gateway.yaml && kubectl -n iogrid rollout status deploy/build-gateway --timeout=3m
+# then workloads-svc, gateway-bff, admin, web, and: one CronJob antiabuse-svc-transparency-report
+
+kubectl -n iogrid get deployment,statefulset,daemonset,job,cronjob,pod,serviceaccount -o yaml > /dev/shm/pods.yaml
+python3 scripts/check-workload-identity.py /dev/shm/pods.yaml     # 0 wrong
+```
+
+A website or a service that is deployed from another place needs there: `serviceAccountName`, the volume `workload` and its mount, as in `infra/k8s/base/web/deployment.yaml`.
+
+**5. The count**, for each pod by itself, since its start:
+
+```bash
+who() {   # <service>
+  for p in $(kubectl -n iogrid get pod -l "app.kubernetes.io/name=$1" -o name); do
+    kubectl -n iogrid port-forward "$p" 18081:8080 >/dev/null & sleep 3
+    curl -s localhost:18081/metrics | grep '^iogrid_workload_calls_total' | grep -v ' 0$'; kill %%; wait
+  done
+}
+for s in billing-svc identity-svc gateway-bff build-gateway workloads-svc; do who $s; done
+kubectl -n iogrid logs -l app.kubernetes.io/name=billing-svc --tail=-1 | grep 'a caller has'    # one line an hour for each kind, with the address of the caller
+```
+
+| `result` | What it says, and what to look at |
+|---|---|
+| `ok` | The caller is a service that the table allows this call |
+| `missing` | No token: a pod without the volume, an image from before, or a call by hand |
+| `malformed` | Something else stands in the header |
+| `signature` | Not signed by this cluster, or with a key that it no longer has |
+| `issuer` | Of an issuer that this cluster no longer names |
+| `audience` | Made out to another receiver: the volume of the caller |
+| `time` | Expired, or not valid yet: the volume is mounted with a `subPath`, or the clocks of two nodes are more than a minute apart |
+| `caller` | A service that has no such call, or an account that no service has: `IOGRID_WORKLOAD_ACCOUNTS` |
+| `keys` | The receiver cannot read the keys: step 2. Its log says why once an hour |
+
+Only the calls in the table of the ADR are counted. What comes from outside with a user's own login, and what `proxy-gateway`, `vpn-svc` and `providers-svc` call, is not in it.
+
+**The way back** is the file from before: `kubectl replace -f /dev/shm/build-gateway.before.yaml`. The calls go on either way.
 
 ---
 

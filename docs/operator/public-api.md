@@ -20,6 +20,7 @@ id or a map from the client goes into [its own table](#gateway-bff-what-a-login-
 | API key: `Authorization: Bearer <key>`, `X-API-Key` (vpn-svc), `X-Iogrid-Api-Key` (build-gateway) | customer: CLI, SDKs, iOS app | billing-svc `ValidateApiKey`. build-gateway: only the keys in its own settings, which the operator gives out. It refuses (401) a key made on the website until #868 connects the two |
 | Provider credential: `Authorization: Bearer iogridp1.<provider id>.<signature>` | paired daemon: the signature is made with `key.pem` from its state directory | `coordinator/shared/providerauth`, against the public key stored at pairing |
 | Service token: `Authorization: Bearer $IOGRID_SERVICE_TOKEN` | coordinator services, web, admin; inside the cluster only | `coordinator/shared/svcauth`, constant time; refused with `X-Iogrid-From-Outside`, which the edge sets |
+| Token of the pod: `X-Iogrid-Workload` | gateway-bff, build-gateway, workloads-svc, web, admin, the transparency report; beside the service token | `coordinator/shared/workload`: counted, nobody is refused because of it |
 | Dispatch token: `X-Iogrid-Dispatch-Token` | workloads-svc and build-gateway, each towards the other | build-gateway `internal/server/routes.go`; workloads-svc `internal/server/guard.go`, for an iOS build and for a workload with a `build_id` label |
 
 A service without its token, or without the address it checks a credential at,

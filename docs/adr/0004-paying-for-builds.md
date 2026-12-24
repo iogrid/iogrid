@@ -13,7 +13,8 @@ ASSUMED = not checked. The rest is decided, not built, except what the next line
 **Done.** Piece 1 of the table at the end is merged (#879), and since #883 every workload has a network policy of its own. An
 installation that ran before applies both by hand ([RUNBOOKS](../RUNBOOKS.md#11-bringing-the-removal-to-a-running-system)).
 The server half of ADR 0003 is merged (#887); the finished program for the Macs follows in a pull request of its own.
-Piece 4 came with the pull request that brought this record.
+Piece 4 came with the pull request that brought this record. Piece 2 is built; an installation that ran before gives its pods the
+volumes by hand ([RUNBOOKS](../RUNBOOKS.md#61-which-service-calls)), and the count begins there.
 
 ## Context
 
@@ -146,8 +147,12 @@ paid back. The wallet that receives cannot mint, and its key lies in no service.
 ### 8. Who may call, what people see, restore
 
 Each service shows its own projected service-account token, so that a receiver knows which one calls: 10 minutes, one
-audience per receiver, a header of its own, checked against the cluster's published keys. ASSUMED: our account may read
-them; piece 2 proves it first. *Rejected:* TokenReview, which needs a right over the whole cluster.
+audience per receiver, a header of its own, checked against the cluster's published keys. Our account may read them: RUN
+against a real API server (`TestRealAPIServer`), Kubernetes gives that to every account. They come from the API server of the
+cluster itself, also where the issuer is an outside address (a managed cluster): so no service needs a way out for it. That
+the API server of a cloud's own Kubernetes names the same keys as its issuer is INFERRED; the runbook has the command that shows it.
+*Rejected:* TokenReview, which needs a right over the whole cluster; a copy of the keys in a file, which a cluster that
+changes them every week makes wrong; a service that hands them out, which all others would then have to trust.
 
 | Call | Only from |
 |---|---|
@@ -198,13 +203,13 @@ status `awaiting_credit`.
 
 ## Work, one pull request each, released in this order
 
-Pieces 1 and 4 are done, and what the others need of ADR 0003 is on `main`. After 7 a team pays with test credit; 8
+Pieces 1 and 4 are done, 2 is built, and what the others need of ADR 0003 is on `main`. After 7 a team pays with test credit; 8
 waits for Ping. `billing-svc` is released before `build-gateway`. No switch makes builds free. **F** = fault test.
 
 | | What, and files | Test |
 |---|---|---|
 | 1 | **Merged, #879. Close what can pay out, and the second door.** Gone from `B:`: `/v1/payouts/*`, `/v1/solana/*`, `/v1/devnet/faucet`, the daily loop, `internal/solana`, `cmd/settlement-worker` with its cron, store, Deployment and lines in the Dockerfile, the mounted key and every use of its Secret; `/v1/grid/balance` answers `503` until 7, as today without a mint. Stays: `/v1/grid/build-end` until 5 (nobody pays from its rows), `session-end` (a record), subscriptions, Stripe webhook, off-ramp and tax (they pay nothing out), the Connect services. **Also stays, untouched:** the test chain (`infra/k8s/base/solana-validator`) with its Job, `gitops/`, and the Secret itself, perhaps the only copy of a key that mints test GRID. Network policy. Also `infra/k8s/{base,overlays}`, the chart, `scripts/*reroll*`, `docs/RUNBOOKS.md`. Second door: `gateway-bff` handler, `internal/server/guard.go` of `workloads-svc`, the website's workloads form and its iOS page, `docs/operator/public-api.md` | an iOS build at `/customer/workloads`, or at `workloads-svc` without the proof of `build-gateway`, is refused and reaches no Mac; a removed route: `404`; no manifest of a service names the Secret or the worker. **Done only when applied to the running system and seen there**: a merge does not do that (READ `infra/k8s/base/billing-svc/configmap.yaml:41-43`) |
-| 2 | **Services show who they are.** New `coordinator/shared/workload`; the website, the admin site, `gateway-bff`, `build-gateway`, `workloads-svc` and the transparency job send the token; receivers check and count, and refuse nobody | a call without it works and is counted. **F** keys unreadable: counted, calls go on |
+| 2 | **Built. Services show who they are.** New `coordinator/shared/workload`; the website, the admin site, `gateway-bff`, `build-gateway`, `workloads-svc` and the transparency job send the token; receivers check and count, and refuse nobody | a call without it works and is counted. **F** keys unreadable: counted, calls go on |
 | 3 | **Only known callers** (table in 8), once the count was 0 for a day. The static token between `build-gateway` and `workloads-svc` goes | wrong audience, account or issuer, expired: refused; a caller or a role that the table does not list: refused. **F** keys unreadable: refused, not open |
 | 4 | **Done. Ledger and holds.** Migration, new `B:internal/ledger`: reserve, close, "is the hold good", limits, grant, refund, freeze with a form in `admin/`; the alarms, on its first page and by mail | 50 at once for credit of 10: exactly 10; close twice, before reserve, with other numbers; a late reserve after a "no"; refund twice, and on an open hold; one grant sent twice, and with another amount; USD refused by the database; random steps keep every sum. An alarm stays until it is closed, also when no mail can be sent. **F** killed before and after the commit, then repeated: one entry |
 | 5 | **The saga**, still with the keys from the settings. `G:internal/builds`, `G:internal/store`, new `G:internal/credit`; `gridsettle`, the wallet lookups and `/v1/grid/build-end` go. The usage event keeps the minutes only, without the Mac's id and without a cost: today the owner's page adds it up as "Pending payout" (READ `B:internal/store/earnings.go:138-187`) and the usage page shows it as "Cost". The usage page shows minutes, the charge stands on the billing page | each row of the tables in 4 and 5, among them slow results, a lost connection, a Mac silent just before its time is over, a Mac that never begins; frozen while it waits: never handed out; after a charged build the page of the Mac's owner is unchanged. **F** `billing-svc` stopped at submission, hand-over and end; `build-gateway` killed after each step |

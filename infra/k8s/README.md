@@ -250,6 +250,11 @@ the way out in the policy of the caller, the rule for the way in in the policy o
 called one. For a service of the chart also `allowTo` and `allowFrom` in its
 `values.yaml`.
 
+**Who shows which service it is** has `token: shown` in its row, and in its pod a volume
+with a token of the cluster for each such receiver (`showsItselfTo` of the chart). CI
+fails when one is missing, is made out to another receiver, or lies in a pod that is not
+to have it (`scripts/check-workload-identity.py`).
+
 What an installation has to look at:
 
 - **The internet** is every public address and no private one. The public addresses of
