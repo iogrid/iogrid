@@ -13,6 +13,7 @@ running service; walks of that kind are recorded in [TRUST.md](./TRUST.md).
 |---|---|---|
 | Installation on empty databases | Every service starts by itself, waits for its message broker and makes its own tables | [#880](https://github.com/iogrid/iogrid/pull/880) |
 | A new customer | From the sign-in link in a mail to a workspace and an API key; tested in a browser in CI | [#880](https://github.com/iogrid/iogrid/pull/880) |
+| Sign-in at the installation's own issuer | The website and the admin console offer it where an OpenID Connect issuer is set; tested in CI at a small issuer of the test | [#886](https://github.com/iogrid/iogrid/pull/886) |
 | Sign-out | A sign-out holds on the website and in the admin console; a session ends 30 days after the sign-in | [#882](https://github.com/iogrid/iogrid/pull/882) |
 | Adding a machine | One command for macOS, Linux and Windows installs, connects, updates and goes back; the page shows the machine when it is online | [#881](https://github.com/iogrid/iogrid/pull/881) |
 | A provider's share | Recorded and shown in test tokens without value. Nothing pays out | [#879](https://github.com/iogrid/iogrid/pull/879) |
