@@ -18,6 +18,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/payment"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/peer"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // APIKeyValidator authenticates a raw customer API key against the upstream
@@ -217,10 +218,8 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 	var providerID uuid.UUID
 	chosenRegion := req.Region
 	if req.Region == "auto" {
-		// Geo-affinity hint from X-Forwarded-For — the first IP in the
-		// list is the client per RFC 7239 §5.2. Empty when called
-		// directly (e.g. integration tests with no proxy).
-		ipHint := firstForwardedFor(r.Header.Get("X-Forwarded-For"))
+		// Geo-affinity hint.
+		ipHint := server.ClientIP(r.Header, r.RemoteAddr)
 		var err error
 		providerID, chosenRegion, err = h.st.SelectProviderAcrossRegions(r.Context(), ipHint)
 		if err != nil {
@@ -319,21 +318,6 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		"region":      chosenRegion,
 		"quota_state": computeQuotaState(resolvedTier, usedBytes).String(),
 	})
-}
-
-// firstForwardedFor returns the first IP in a comma-separated
-// X-Forwarded-For header value (the originating client per RFC 7239 §5.2).
-// Returns "" when the header is empty or malformed — the caller treats
-// "" as "no geo hint available" and falls back to least-loaded picks.
-func firstForwardedFor(xff string) string {
-	xff = strings.TrimSpace(xff)
-	if xff == "" {
-		return ""
-	}
-	if i := strings.IndexByte(xff, ','); i >= 0 {
-		return strings.TrimSpace(xff[:i])
-	}
-	return xff
 }
 
 // GetSession handles GET /v1/vpn/sessions/{sessionID}
@@ -1457,7 +1441,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Pick a peer in the requested region (or geo-nearest if "auto").
-	ipHint := firstForwardedFor(r.Header.Get("X-Forwarded-For"))
+	ipHint := server.ClientIP(r.Header, r.RemoteAddr)
 	providerID, chosenRegion, pickErr := h.picker.Pick(r.Context(), req.Region, ipHint)
 	if pickErr != nil {
 		if errors.Is(pickErr, peer.ErrNoPeer) {

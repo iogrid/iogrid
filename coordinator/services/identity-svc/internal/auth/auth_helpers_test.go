@@ -136,9 +136,10 @@ func TestRequestMetadata_HandlesNil(t *testing.T) {
 	}
 }
 
-func TestRequestMetadata_ParsesXRealIP(t *testing.T) {
+func TestRequestMetadata_TakesTheAddressTheIngressAdded(t *testing.T) {
 	req := httptest.NewRequest("GET", "/", nil)
-	req.Header.Set("X-Real-IP", "203.0.113.7")
+	req.Header.Set("X-Real-IP", "198.51.100.1")
+	req.Header.Set("X-Forwarded-For", "198.51.100.1, 203.0.113.7")
 	req.Header.Set("User-Agent", "go-test")
 	ip, ua := requestMetadata(req)
 	if ip == nil || ip.String() != "203.0.113.7" {

@@ -15,6 +15,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/ca"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/geoip"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // RegistrationHandler implements the ProviderRegistrationService gRPC.
@@ -95,7 +96,14 @@ func (h *RegistrationHandler) PairDaemon(
 	ctx context.Context,
 	req *connect.Request[providersv1.PairDaemonRequest],
 ) (*connect.Response[providersv1.PairDaemonResponse], error) {
-	in := req.Msg
+	return h.pairDaemon(ctx, req.Msg, server.ClientIP(req.Header(), req.Peer().Addr))
+}
+
+func (h *RegistrationHandler) pairDaemon(
+	ctx context.Context,
+	in *providersv1.PairDaemonRequest,
+	clientIP string,
+) (*connect.Response[providersv1.PairDaemonResponse], error) {
 	if in.GetPairingToken() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("pairing_token required"))
 	}
@@ -114,12 +122,9 @@ func (h *RegistrationHandler) PairDaemon(
 	}
 	netInfo := networkFromProto(in.GetNetworkInfo())
 	// #359: country/region are SERVER-DERIVED from the observed source
-	// IP — daemons may not supply their own. We pull the IP from the
-	// Connect request's X-Forwarded-For (set by Traefik), fall back to
-	// X-Real-IP, and finally to the peer addr. The lookup is best-
-	// effort: any error or miss leaves the geo fields blank rather than
-	// blocking pairing.
-	clientIP := extractClientIP(req)
+	// IP — daemons may not supply their own. The lookup is best-effort:
+	// any error or miss leaves the geo fields blank rather than blocking
+	// pairing.
 	if clientIP != "" {
 		// Trust the OBSERVED IP over whatever the daemon put in the
 		// proto — the daemon's self-reported public_ip is advisory and
@@ -275,7 +280,7 @@ func (h *RegistrationHandler) UpdateHostInfo(
 	// #359: same server-side override on UpdateHostInfo so a daemon's
 	// egress relocation (laptop moved to a new network) refreshes the
 	// geo columns. Same fail-soft policy as PairDaemon.
-	clientIP := extractClientIP(req)
+	clientIP := server.ClientIP(req.Header(), req.Peer().Addr)
 	if clientIP != "" {
 		p.NetworkInfo.PublicIP = clientIP
 		if res, err := h.GeoIP.Lookup(clientIP); err == nil {
@@ -434,34 +439,4 @@ func min(a, b int) int {
 		return a
 	}
 	return b
-}
-
-// extractClientIP returns the most-trustworthy observed-source IP for a
-// Connect-RPC request. Order of preference:
-//
-//  1. X-Forwarded-For (left-most) — what Traefik sets on every
-//     ingress. This is the trusted chain because daemons cannot forge
-//     it; Traefik replaces whatever the client supplied.
-//  2. X-Real-Ip / X-Real-IP — also set by Traefik on some routes.
-//  3. X-Forwarded-Remote-Addr — synthetic header populated by the
-//     REST shim (PairDaemonREST) so the in-process Connect call can
-//     still see the real RemoteAddr of the underlying HTTP request.
-//  4. req.Peer().Addr — fallback for callers that ride directly over
-//     the Connect surface without an intervening REST shim.
-//
-// See geoip.ExtractClientIP for the lower-level header walker; this
-// wrapper just plumbs in the request-scoped headers + the synthetic
-// REST hop hint.
-func extractClientIP[T any](req *connect.Request[T]) string {
-	getHeader := req.Header().Get
-	if ip := geoip.ExtractClientIP(getHeader, ""); ip != "" {
-		return ip
-	}
-	if syn := req.Header().Get("X-Forwarded-Remote-Addr"); syn != "" {
-		return geoip.ExtractClientIP(nil, syn)
-	}
-	if peer := req.Peer(); peer.Addr != "" {
-		return geoip.ExtractClientIP(nil, peer.Addr)
-	}
-	return ""
 }

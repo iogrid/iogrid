@@ -109,7 +109,7 @@ Per-key token-bucket, applied AFTER auth runs so authenticated callers
 key on user-id rather than IP:
 
 - Authenticated: `AUTHED_RATE_PER_SEC` (60/s default), burst `AUTHED_BURST` (120 default), keyed on user UUID.
-- Anonymous: `ANONYMOUS_RATE_PER_SEC` (10/s default), burst `ANONYMOUS_BURST` (20 default), keyed on client IP (with `X-Forwarded-For` + `X-Real-IP` honored).
+- Anonymous: `ANONYMOUS_RATE_PER_SEC` (10/s default), burst `ANONYMOUS_BURST` (20 default), keyed on the address of the client: the last entry of `X-Forwarded-For`, which the edge adds (`TRUSTED_PROXY_HOPS`, 1 by default). `X-Real-IP` is not read.
 - Exceeded → HTTP 429 with `Retry-After` header and a JSON envelope
   `{code:"rate_limited", message, retry_after_s}`.
 

@@ -9,10 +9,15 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,8 +25,6 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c"
 
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 )
@@ -72,7 +75,6 @@ func Run(ctx context.Context, opts Options) error {
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	if !opts.LongLivedStreams {
 		r.Use(middleware.Timeout(60 * time.Second))
@@ -90,18 +92,20 @@ func Run(ctx context.Context, opts Options) error {
 		otelhttp.WithMessageEvents(otelhttp.ReadEvents, otelhttp.WriteEvents),
 	)
 
-	// Wrap with h2c so the plain-TCP listener accepts HTTP/2 cleartext
-	// prefaces forwarded by Traefik (Service appProtocol=kubernetes.io/h2c)
-	// in addition to legacy HTTP/1.1 unary traffic. This is the standard
-	// Connect-RPC bidi setup — without it, Traefik's h2c upstream is
-	// rejected at the SETTINGS frame and the gateway returns 502, so
-	// daemon→coordinator Dispatch streams never reach the handler.
-	// See issue #259.
-	h2cHandler := h2c.NewHandler(handler, &http2.Server{})
+	// The plain-TCP listener accepts HTTP/2 cleartext prefaces forwarded by
+	// Traefik (Service appProtocol=kubernetes.io/h2c) in addition to legacy
+	// HTTP/1.1 unary traffic. This is the standard Connect-RPC bidi setup —
+	// without it, Traefik's h2c upstream is rejected at the SETTINGS frame
+	// and the gateway returns 502, so daemon→coordinator Dispatch streams
+	// never reach the handler. See issue #259.
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           h2cHandler,
+		Handler:           handler,
+		Protocols:         &protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -131,12 +135,60 @@ func Run(ctx context.Context, opts Options) error {
 		log.Info("shutdown signal received, draining connections")
 	}
 
-	drainCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	// Requests get the time to finish. A stream would never finish by itself:
+	// it is cut soon, so that the daemon moves to the next pod.
+	drain := 25 * time.Second
+	if opts.LongLivedStreams {
+		drain = 5 * time.Second
+	}
+	drainCtx, cancel := context.WithTimeout(context.Background(), drain)
 	defer cancel()
-	if err := srv.Shutdown(drainCtx); err != nil {
+	err := srv.Shutdown(drainCtx)
+	if opts.LongLivedStreams && errors.Is(err, context.DeadlineExceeded) {
+		err = srv.Close()
+	}
+	if err != nil {
 		log.Error("graceful shutdown failed", slog.String("error", err.Error()))
 		return err
 	}
 	log.Info("http server stopped cleanly")
 	return nil
+}
+
+// trustedHops is the number of our own proxies between the internet and a
+// service: TRUSTED_PROXY_HOPS, 1 unless it is set. Each of them adds the address
+// it saw at the end of X-Forwarded-For.
+var trustedHops = mustHops(os.Getenv("TRUSTED_PROXY_HOPS"))
+
+func mustHops(s string) int {
+	if s == "" {
+		return 1
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 {
+		panic(fmt.Sprintf("TRUSTED_PROXY_HOPS=%q is not a number of proxies", s))
+	}
+	return n
+}
+
+// ClientIP is the address of the client behind our proxies: what the outermost
+// of them added to X-Forwarded-For, else the peer (host:port). It is the only
+// place that decides this. The entries before that one, X-Real-IP, Forwarded and
+// the headers of a CDN hold whatever the client sent.
+func ClientIP(h http.Header, peer string) string {
+	return clientIP(h, peer, trustedHops)
+}
+
+func clientIP(h http.Header, peer string, hops int) string {
+	xff := strings.Split(strings.Join(h.Values("X-Forwarded-For"), ","), ",")
+	if hops > 0 && hops <= len(xff) {
+		if ip, err := netip.ParseAddr(strings.TrimSpace(xff[len(xff)-hops])); err == nil {
+			return ip.String()
+		}
+	}
+	host, _, err := net.SplitHostPort(peer)
+	if err != nil {
+		return peer
+	}
+	return host
 }

@@ -1,0 +1,8 @@
+[advisories]
+ignore = [
+    # curve25519-dalek 4.1.3 computes wrongly on its AVX-512 backend only, and
+    # builds that with a nightly compiler only: rust-toolchain.toml names a
+    # stable one. The repaired 5.1.0 needs the next major version of
+    # ed25519-dalek, x25519-dalek and boringtun. Remove this with that step.
+    "RUSTSEC-2026-0620",
+]

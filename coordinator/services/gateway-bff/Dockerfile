@@ -9,7 +9,7 @@
 # go.mod 'replace github.com/iogrid/iogrid/coordinator/shared => ../../shared'
 # and 'replace ...coordinator/internal/pb => ../../internal/pb' resolve
 # against the in-tree shared + pb modules.
-FROM --platform=$BUILDPLATFORM golang:1.23-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
