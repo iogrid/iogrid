@@ -1,16 +1,23 @@
-// Readiness probe target. The k8s Deployment's readinessProbe hits
-// GET /readyz (infra/k8s/base/web/deployment.yaml). Without this route
-// Next.js returns 404 → the pod never becomes Ready → the rollout stalls
-// with ProgressDeadlineExceeded and the Service keeps routing to the old
-// ReplicaSet. Returning 200 once Next is serving is correct: this is the
-// Next.js front-end; it has no hard startup dependency to gate on (the BFF
-// is reached per-request, and gating readiness on it would take the whole
-// site down during a transient coordinator blip).
+import { newClient } from "@/db/client";
+import { signInTablesFound } from "@/db/sign-in-tables";
+
+// Readiness: may this pod take over? 200 once its database has answered, has the
+// tables of a sign-in and lets this login write them, 503 until then. So a version
+// that cannot reach its database, or was given none, never replaces one that can.
+//
+// From then on it is 200 for good. All pods have the same database: when it is
+// away for a moment no other pod could do better, and a 503 would only take the
+// pages away that need no database. For the same reason nothing else is asked,
+// such as gateway-bff. /healthz, the liveness, asks nobody at all: a restart
+// brings no database back.
+//
+// web/ and admin/ have the same copy.
 export const dynamic = "force-dynamic";
 
-export function GET() {
-  return new Response("ready", {
-    status: 200,
+export async function GET() {
+  const ready = newClient !== null && (await signInTablesFound(newClient));
+  return new Response(ready ? "ready" : "the sign-in tables are not there yet", {
+    status: ready ? 200 : 503,
     headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
   });
 }

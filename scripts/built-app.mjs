@@ -52,12 +52,12 @@ export function startServer({ site, args }, env) {
  * @param {string} what
  * @param {() => T | Promise<T>} fn
  */
-export async function eventually(what, fn) {
-  for (const end = Date.now() + 60_000; Date.now() < end; await sleep(200)) {
+export async function eventually(what, fn, seconds = 60) {
+  for (const end = Date.now() + seconds * 1_000; Date.now() < end; await sleep(200)) {
     const v = await fn();
     if (v) return v;
   }
-  throw new Error(`waited 60 s for ${what}`);
+  throw new Error(`waited ${seconds} s for ${what}`);
 }
 
 /**
