@@ -64,6 +64,6 @@ App Store Connect → your app → **TestFlight** → wait for the build to reac
 the TestFlight app.
 
 ## Notes
-- Results are kept for 30 days.
+- Results are kept for 3 days.
 
 Refs: #700 (G2 EPIC), #770 (ping = first customer), #759/#764 (turnkey build-gateway).

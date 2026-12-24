@@ -14,17 +14,17 @@ trusted.
 
 This ADR is the contract between the coordinator (`build-gateway`,
 `workloads-svc`, `providers-svc`), the program on the Mac (`iogridd`) and the
-customer's side (`iogrid build`, the GitHub action). Who pays for a build is decided
-in ADR 0004, "Paying for builds".
+customer's side (`iogrid build`, the GitHub action). How a build is paid for will be
+ADR 0004, "Paying for builds". It is in preparation (#868).
 
 ## Decision
 
 **One door.** A build is ordered only with `POST /v1/builds` of `build-gateway`. The tool
 and the action use it. The website's form and `POST /api/v1/customer/workloads` refuse iOS
 builds, and `workloads-svc` takes them from `build-gateway` alone (#868). So one place
-decides who may order what, and later who has the credit for it: with ADR 0004 a new build
-first has the status `awaiting_credit`, until its price is reserved. Only then does it wait
-for its source or for a Mac. No build has that status yet.
+decides who may order what, and later who has the credit for it: as ADR 0004 is planned, a
+new build first has the status `awaiting_credit`, until its price is reserved. Only then does
+it wait for its source or for a Mac. No build has that status yet.
 
 ### 1. Source
 
@@ -44,18 +44,20 @@ With `"source": "upload"`, `POST /v1/builds` answers with the status
     Authorization: Bearer <API key>
     X-Iogrid-Sha256: <SHA-256 of the body, hex>
 
-Only then the build is queued. The limit is 1 GB (setting). The answer is `202`
+Only then the build is queued. The limit is 300 MB (setting). The answer is `202`
 with the build, `400` when the archive arrived damaged or broke off (send it
-again), `413` above the limit, `409` when the build has another source already or
-is over. The same archive can be sent again; that changes nothing. A build whose
+again), `413` above the limit, `507` when there is no room for it (section 4), `409` when
+the build has another source already or is over. The same archive can be sent again; that changes nothing. A build whose
 source does not come within an hour ends as `rejected`.
 
 The archive holds the project folder itself (`./App.xcodeproj`, not
-`./my-app/App.xcodeproj`). It is deleted when the build ends.
+`./my-app/App.xcodeproj`). It is deleted when the build ends. Until then it lies in the
+bucket as it came: we do not encrypt it ourselves, so whoever can read the bucket can read it.
 
 ### 2. Settings and secrets
 
-`env_vars` are settings: they are exported into the build and shown in answers.
+`env_vars` are settings: they are exported into the build and shown in answers about this
+build, but not in lists.
 
 `secrets` is a map as well, and write-only. The values are
 
@@ -125,7 +127,7 @@ final status again.
 on.
 
 **A result** `PUT …/assigned-workloads/{attempt}/artifacts/{name}`, with
-`X-Iogrid-Sha256`. The limit is 2 GB (setting). `201` when it is stored; sending
+`X-Iogrid-Sha256`. The limit is 500 MB (setting). `201` when it is stored; sending
 the same name again replaces it. A name has 1 to 128 characters from
 `A-Z a-z 0-9 . _ + -` and does not begin with a dot. A build has at most 50.
 
@@ -140,9 +142,11 @@ refused.
 **Answers a Mac acts on.** `409` on any of these calls: the attempt is over, stop
 the VM. `403` on the source: this Mac is not trusted any more, stop. `400` on a
 result: it broke off, was too slow or arrived damaged, send it again. `413`: the result
-is too large, report `failed` with a note. `422`: nobody should unpack this archive
-(section 4), report `failed` with exit code 1 and the reason in the body. `401`, `404`, `429`, `5xx` or no answer: try
-again. `Retry-After` is set where we know it. A status is different: only the Mac knows
+is too large, or too much is kept for this customer: report `failed` with exit code 1 and the
+reason in the body. `507` (`store_full`): our store is full, and trying again does not help.
+Report `failed` with exit code -1, without `retry`. `422`: nobody should unpack this archive
+(section 4), report `failed` with exit code 1 and the reason in the body. `401`, `404`, `429`, any other `5xx` or
+no answer: try again. `Retry-After` is set where we know it. A status is different: only the Mac knows
 it, so nothing but `409` is a final answer to it. The Mac repeats the final one for up to
 12 hours.
 
@@ -157,7 +161,7 @@ it, so nothing but `409` is a final answer to it. The Mac repeats the final one 
 | the Mac could not do its part: no VM, source not loaded, result not delivered, its disk nearly full (below 15 GB) | `failed` | -1 |
 
 `-1` says that the Mac could not do its part. It does not say who pays: the command rules
-the VM and can bring that about as well (ADR 0004, section 5). `"retry": true` with it says
+the VM and can bring that about as well. `"retry": true` with it says
 that another Mac could do better (the VM did not start, the program was
 restarted): the build goes back to its place in the queue, see section 6. When it may not
 go back any more, it ends as `failed` and is marked as given up, and nobody pays for it.
@@ -178,11 +182,27 @@ returned when the command did not end with 0; the log is.
 The first line keeps old requests valid. `iogrid build` and the action always send
 a list.
 
-A build has at most 50 patterns and returns at most 50 files; a pattern has at most
-16 `*`. The Mac looks at no more than 1,000,000 files, for five minutes. A build that
+A build has at most 50 patterns and returns at most 50 files, with 1000 MB together
+(setting); a pattern has at most 16 `*`. The Mac looks at no more than 1,000,000 files, for five minutes. A build that
 is above one of these limits ends as `failed`.
 
-Results lie in an S3 bucket for 30 days (setting), as `builds/<id>/results/…`.
+**The store has an end.** It is one bucket for all, so `build-gateway` limits what it keeps
+for one customer (2500 MB) and for all together (5000 MB, both settings). It counts in its
+own database: a file is entered with its announced size before its transfer begins, and
+taken out when it was deleted or did not arrive. The quota of the bucket is behind that, but
+the servers measure it late.
+
+- A build that returns something is taken only while there is room for one largest result.
+- The customer's own limit is answered with `413 too_much_stored`, and the build that ran
+  into it is charged like any other.
+- `507 store_full` is nobody's fault but ours. A build that ends as `failed` after it costs
+  nothing, and `results_note` says so. If the result finds room later, or another Mac makes
+  it, the build is charged as always.
+
+A customer has at most 20 builds that have not ended, and 20 connections that follow a log
+(settings; `429`).
+
+Results lie in an S3 bucket for 3 days (setting), as `builds/<id>/results/…`.
 `GET /v1/builds/{id}` lists them with size and SHA-256; its `expires_at` says when
 they are deleted. `GET /v1/builds/{id}/artifacts/{name}` returns the **file
 itself**, with the customer's API key; `Range` works. Before, it answered with JSON
@@ -222,8 +242,10 @@ interrupted: ask again with `Last-Event-ID`.
 Only an administrator marks a Mac as trusted:
 `PUT /api/v1/admin/providers/{id}/build-trust` with `trusted` and `reason`. The
 change is written to the provider's audit log with the administrator's id and the
-reason, which its owner sees; the owner cannot set the mark. It belongs to the key the Mac had at that moment: a Mac that
-is paired again with another key is not trusted until it is marked again.
+reason, which its owner sees; the owner cannot set the mark. It belongs to the key the Mac
+had at that moment: a Mac that is paired again with another key is not trusted until it is
+marked again. It belongs to the owner as well: when somebody else pairs the same Mac, the same
+database transaction takes the mark from every entry that has its key.
 
 Builds with an uploaded source or with secrets go to trusted Macs only. The mark
 is checked each time the build is handed over, and when the source is fetched. If
@@ -291,8 +313,9 @@ nowhere must not stop a Mac for everybody else. So a failure is counted for the 
 
 The customer pays from the `running` report of the Mac that finished the build
 until its final status: every minute that began, at least one, and never more than
-`timeout_secs`. Waiting, a Mac that disappeared, and a build that never began or was given up
-cost nothing. ADR 0004, section 5, has the whole table. Both times come from one answer of
+`timeout_secs`. Waiting, a Mac that disappeared, a build that never began or was given up, and
+one whose result found our store full cost nothing. The customer reads the same in
+`docs/how-to/submit-ios-build.md`, "What it costs". Both times come from one answer of
 `workloads-svc`; `build-gateway` makes up neither.
 
 ### 7. Signing
@@ -334,10 +357,14 @@ upload the code.
 - **Files are streams** from end to end, with 8 MiB buffers and a limit on parallel
   uploads, one for sources and one for results. A customer has at most two sources and
   a build at most two results on the way at a time, so nobody takes all the places.
-  Above a limit the caller gets `503` with `Retry-After`. A transfer that stands still
+  Above a limit the caller gets `503` with `Retry-After`. What is read into memory has a
+  limit of its own: the list of files of an archive, the body of a request, a page of a log. A transfer that stands still
   for a minute is ended, and one that stays below 50 KB a second as well.
 - **The name of an object is stored before the object.** So the end of a build deletes
   its source also when the service was killed during the upload.
+- **Room in the store is reserved**, in the database and under one lock, before a file is
+  sent. Two files on their way cannot both get the last room. What a stopped service leaves
+  is found and deleted after two hours.
 - **The object store is behind an interface** (`s3artifact.Storage`).
 - **The contract is tested** with the real programs of both sides, PostgreSQL, an S3
   server and the rules of the public edge (`coordinator/tests/builds`). Only Tart
@@ -345,6 +372,8 @@ upload the code.
 
 ## Consequences
 
+- Results are gone after three days, and large ones do not fit: 500 MB each. A larger store
+  is a matter of settings.
 - `workloads-svc` must be updated before `build-gateway`. In between builds wait: it hands
   over only what the new `build-gateway` tells it. The other way round `build-gateway`
   notices that its requirements were not understood, takes the build back and ends it as

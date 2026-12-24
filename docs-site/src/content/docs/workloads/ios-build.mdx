@@ -33,14 +33,17 @@ viable for typical indie iOS or Flutter / RN dev workflows.
 
 ## How it works
 
-1. You submit a build request with a Git URL + Xcode build command.
-2. The scheduler picks a Mac provider with a suitable Xcode version installed.
+1. You submit a build command with the address of a public repository, or send your
+   source yourself.
+2. The build waits in one queue until a Mac takes it that can run its Xcode version. Source
+   that you sent, and secrets, go only to Macs that ioGrid runs itself or has an agreement
+   for.
 3. The provider daemon spawns an **ephemeral macOS VM** via Tart
    ([Cirrus Labs](https://github.com/cirruslabs/tart), open source, the same
    tech [Cirrus CI](https://cirrus-ci.org) uses for their macOS runners).
 4. VM has Xcode, build tools, and your repo's working copy. No host
    filesystem access; the VM is a clean snapshot.
-5. VM runs `xcodebuild`, archives artifacts, uploads to iogrid's S3.
+5. The VM runs your command. The Mac sends the results to ioGrid, and you download them.
 6. VM is destroyed at the end of the build — provider's host is back to clean
    state for the next customer.
 
@@ -54,6 +57,15 @@ dashboard take none.
   iOS builds cannot be ordered yet. A key made in the dashboard does not work here
   and gets `401`. This page describes how it will work.
 </Aside>
+
+The `iogrid` tool sends the folder you are in, shows the log and brings the results back:
+
+```bash
+iogrid build \
+  --command 'xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build'
+```
+
+For a public repository plain requests do as well:
 
 ```bash
 curl -sS -X POST https://build.iogrid.org/v1/builds \
@@ -71,7 +83,7 @@ Response (`202 Accepted`):
 ```json
 {
   "build_id": "f7a3c1b9e2d44801a0e6b8d9c2a5f413",
-  "status": "dispatched",
+  "status": "queued",
   "status_url": "/v1/builds/f7a3c1b9e2d44801a0e6b8d9c2a5f413",
   "logs_url": "/v1/builds/f7a3c1b9e2d44801a0e6b8d9c2a5f413/logs",
   "build": { "...": "full record" }
@@ -95,28 +107,33 @@ curl -sS -N https://build.iogrid.org/v1/builds/$BUILD_ID/logs \
 curl -sS https://build.iogrid.org/v1/builds/$BUILD_ID \
   -H "Authorization: Bearer $IOGRID_API_KEY" | jq .status
 
-# A download address for an artifact, valid for 15 minutes
-curl -sS https://build.iogrid.org/v1/builds/$BUILD_ID/artifacts/MyApp.app.zip \
-  -H "Authorization: Bearer $IOGRID_API_KEY" | jq -r .url
+# A result, the file itself. Its SHA-256 is in the header X-Iogrid-Sha256
+curl -sS -O https://build.iogrid.org/v1/builds/$BUILD_ID/artifacts/MyApp.app.zip \
+  -H "Authorization: Bearer $IOGRID_API_KEY"
 ```
 
 ## Xcode versions
 
 `GET https://build.iogrid.org/v1/xcode-versions` lists the values that
-`xcode_version` takes. Another value is refused. Leave the field out for the
-default.
+`xcode_version` takes, and `resolves_to` is the one you get without the field. Another
+value is refused.
 
 ## Secrets and code-signing
 
-<Aside type="caution" title="Do not send signing keys">
-  There is no secret store. What you put into `env_vars` is kept with the build,
-  every key of your workspace can read it back, and the command runs on somebody
-  else's Mac. Never send a signing certificate or an App Store Connect key.
-</Aside>
+Values in `secrets` reach the build as environment variables. We store them encrypted
+until the build ends, never show them again, and put `***` for them into the log.
+What you put into `env_vars` is not secret: every key of your workspace can read it back.
 
-So use the API for simulator builds and tests, unsigned
-(`CODE_SIGNING_ALLOWED=NO`). How it should deliver signed builds is
-[an open decision](https://github.com/iogrid/iogrid/issues/839).
+The normal way to sign is on your side: build with `CODE_SIGNING_ALLOWED=NO`, and sign the
+archive where your key already is. A certificate and a profile can also go along as
+secrets with the names `IOS_CERTIFICATE_P12`, `IOS_CERTIFICATE_PASSWORD` and
+`IOS_PROVISIONING_PROFILE`.
+
+<Aside type="caution" title="What the owner of a Mac could see">
+  A build with secrets goes to a trusted Mac only: one that ioGrid runs itself or whose
+  owner has an agreement with us. While it runs, a determined owner could still copy the
+  VM with your code and your key. If that is not enough for your key, sign on your side.
+</Aside>
 
 ## Cost comparison: a real iOS build
 
@@ -137,15 +154,16 @@ For an indie shop doing 5 builds/day, the iogrid annual cost difference is
 
 ## Limits
 
-- Max build duration: 4 hours (raise via support)
-- Max source repo size: 5 GB
-- Max artifact size: 10 GB per build
-- Concurrent builds per account: plan-dependent
-- Build queue depth: 100 per account
+- Duration of a build with source and results: 1 hour, up to 2 hours with `timeout_secs`
+- Source that you send: 300 MB, packed
+- Results: 500 MB each, 1000 MB and 50 files for one build, kept for 3 days
+- Everything that we keep for one account: 2500 MB
+- Builds of one account that wait or run: 20
+- Time in the queue: 24 hours
 
 ## Where next
 
-- [GitHub Actions integration](https://github.com/iogrid/iogrid-action) — drop-in `uses:` step
+- [GitHub Actions](https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md#from-github-actions): a `uses:` step, also on Linux runners
 - [Concepts: workloads](/concepts/workloads/)
 - [Provider quickstart for Mac providers](/getting-started/provider-quickstart/)
 - [Billing: plans](/billing/plans/)

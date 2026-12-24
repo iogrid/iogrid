@@ -150,7 +150,7 @@ One bucket, which has to exist:
 
 ```
 builds/<build_id>/source/<random>.tar.gz      ← from the customer, deleted at the end of the build
-builds/<build_id>/results/<random>/App.ipa    ← from the Mac, kept 30 days
+builds/<build_id>/results/<random>/App.ipa    ← from the Mac, kept 3 days
 ```
 
 The random part keeps a repeated upload from changing a file that is being read. Which file counts is written in the build's row. The log is in PostgreSQL and is kept as long as the results. Without a store the service runs and refuses the builds that need one.
@@ -169,8 +169,11 @@ The random part keeps a repeated upload from changing a file that is being read.
 | `BUILD_GATEWAY_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_PATH_STYLE`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_CA_FILE` | (empty), path style `true` | The object store. |
 | `OBJECT_STORAGE_BINDING_DIR` | (empty) | The same as a folder of the platform's object-storage contract v1. |
 | `BUILD_GATEWAY_SECRETS_KEY` | (empty) | At least 32 random characters. Without it builds with secrets are refused. |
-| `BUILD_GATEWAY_MAX_SOURCE_MB`, `BUILD_GATEWAY_MAX_RESULT_MB` | `1024`, `2048` | Largest source and largest result. |
-| `BUILD_GATEWAY_RETENTION_DAYS` | `30` | How long results and logs are kept. |
+| `BUILD_GATEWAY_MAX_SOURCE_MB`, `BUILD_GATEWAY_MAX_RESULT_MB` | `300`, `500` | Largest source and largest result. |
+| `BUILD_GATEWAY_MAX_BUILD_MB`, `BUILD_GATEWAY_MAX_BUILD_FILES` | `1000`, `50` | The results of one build together. |
+| `BUILD_GATEWAY_MAX_CUSTOMER_MB`, `BUILD_GATEWAY_MAX_STORED_MB` | `2500`, `5000` | What is kept for one customer, and for all together. The second is below the quota of the bucket. |
+| `BUILD_GATEWAY_MAX_OPEN_BUILDS`, `BUILD_GATEWAY_MAX_LOG_READERS`, `BUILD_GATEWAY_MAX_LIST` | `20`, `20`, `100` | Builds of a customer that have not ended, their connections that follow a log, builds in one list. |
+| `BUILD_GATEWAY_RETENTION_DAYS` | `3` | How long results and logs are kept. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Standard OTel envvar for trace export. |
 
 ## Internal architecture

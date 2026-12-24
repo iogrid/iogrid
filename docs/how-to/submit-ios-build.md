@@ -24,7 +24,8 @@ Actions as a secret. Never commit it.
 
 ## From your own machine
 
-Install the tool (Linux and macOS), then build:
+Install the tool (Linux and macOS), then build. It has to be `v0.1.3-cli` or newer
+(`iogrid version`); an older one answers `unknown command: build`.
 
 ```bash
 curl -fsSL https://iogrid.org/install-cli.sh | sh
@@ -39,7 +40,8 @@ This packs the folder, sends it, shows the log and puts the results into
 out of time, 125 that ioGrid could not do its part, 130 that the build was cancelled.
 
 - **What is sent:** what Git would commit, so what `.gitignore` names stays with you.
-  The limit is 1 GB.
+  The limit is 300 MB, packed. Results that the tool has fetched before stay with you too:
+  the folder it makes for them has a `.gitignore` of its own.
 - **Files that look like a key** (`.p12`, `.p8`, `.keystore`, `.env.production`, SSH keys
   and others) stop the tool before anything is sent. Two ways out:
   - It is a secret: name it in `.gitignore`, and if it is committed already also run
@@ -49,9 +51,14 @@ out of time, 125 that ioGrid could not do its part, 130 that the build was cance
     `--allow-key-file .env.production`, in the GitHub action `allow-key-files`.
 
   React Native's public `android/app/debug.keystore` does not stop the tool.
+- **Which Xcode:** `--xcode 26.5`, in the GitHub action `xcode-version`. Without it you get
+  the version that `resolves_to` names in the list at
+  <https://build.iogrid.org/v1/xcode-versions>. A build waits until a Mac has its version;
+  the tool says so while it does.
 - **What comes back** when your command ends with 0: without `--result` every `.ipa`,
   `.xcarchive` and simulator `.app` under `build/`. `--result 'out/**/*.ipa'` names
-  others, `--no-results` wants none. Folders come as `.zip`. We keep them for 30 days.
+  others, for example an unsigned app for a device: `--result 'build/**/*-iphoneos/*.app'`.
+  `--no-results` wants none. Folders come as `.zip`. We keep them for 3 days.
 - **Settings and secrets:** `--env NAME=value` and `--secret NAME`. A secret's value
   comes from your environment. It is encrypted at our side, given to the one Mac that
   runs the build, deleted when the build ends, and shown as `***` in the log.
@@ -96,7 +103,9 @@ jobs:
 ```
 
 Name the action by a commit, as any action that sees your secrets. It fetches the
-released `iogrid` tool in the version and with the checksum that are written in it.
+released `iogrid` tool in the version and with the checksum that are written in its file
+[`tool`](../../.github/actions/ios-build/tool). Take a commit in which that file names a
+version; before that one the action ends with `has no tool for`.
 All inputs are in
 [`action.yml`](../../.github/actions/ios-build/action.yml). Cancelling the job
 cancels the build.
@@ -152,9 +161,31 @@ and returning the results. Every minute that began counts, at least one, and nev
 `timeout_secs`. A build that you cancel costs what it has run until then.
 
 Waiting costs nothing. Neither does a build that never began, nor the time on a Mac that
-disappeared. The exit code changes nothing about the price, not even -1, with which a Mac
+disappeared, nor a build whose result found no room in our store (`results_note` says so
+then). The exit code changes nothing about the price, not even -1, with which a Mac
 says that it could not do its part (125 from the tool): a build command can bring that about
 too. If it was our fault, tell us, and we give the charge back.
+
+## Limits
+
+| | At most |
+|---|---|
+| source, packed | 300 MB |
+| one result | 500 MB |
+| all results of a build | 1000 MB, 50 files |
+| what we keep for you, sources and results together | 2500 MB |
+| time that we keep results and logs | 3 days after the end |
+| your builds that wait or run | 20 |
+| your connections that follow a log | 20 |
+| builds in one list | 100 |
+
+Above a limit of size the API answers `413` with `too_large` or `too_much_stored`: return less,
+or wait until older results are deleted. Above a number it answers `429` with `Retry-After`.
+A build that returns something begins only while there is room for one result of 500 MB, so
+also with 2000 MB in use. `507 store_full` is not about you: our store is full. Submit the build
+again later; a build that ends because of it costs nothing.
+
+If your own limits do not fit your app, tell us.
 
 ## The API
 
@@ -169,7 +200,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
 | `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
-| `GET /v1/builds` | your latest builds (`?status=`, `?limit=`) |
+| `GET /v1/builds` | your latest builds, without their `env_vars` (`?status=`, `?limit=`, at most 100) |
 
 Fields of `POST /v1/builds`:
 
@@ -178,7 +209,7 @@ Fields of `POST /v1/builds`:
 | `build_command` | needed; run with bash in the project folder, at most 8192 characters |
 | `source` | `git` (default) or `upload` |
 | `git_url`, `git_ref` | with `git`: a public `https://` address without a login, and a branch, tag or commit |
-| `xcode_version` | one of the list; without it the default |
+| `xcode_version` | one of the list; without it the one that `resolves_to` names there |
 | `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`; a secret has at least 4 characters, and there are at most 100. `secrets` never appears in an answer |
 | `artifact_paths` | patterns of the results: `*` matches in one folder, `**` any number of folders; at most 50 patterns with 16 `*` each. `[]`: none. Left out: the three under `build/` |
 | `timeout_secs` | limit for the build from `running` to its end: source, command and results together. 60 to 7200, default 3600 |
@@ -219,11 +250,12 @@ curl -sS -H "Authorization: Bearer $IOGRID_API_KEY" -O \
 `mobile/ios` needs one step that `xcodebuild` does not do by itself: its VPN
 extension links against `libwg-go.a`, a Go library built by a separate Makefile.
 Leave it out and the link fails with `ld: library 'wg-go' not found` (#839). The
-VM's image needs Go, Node 22, CocoaPods and the `xcodeproj` gem.
+public images have Node, CocoaPods and the `xcodeproj` gem, but no Go, so the build installs it.
 
 ```bash
 ./scripts/submit-ios-build.sh --ref main --artifact iogrid.app.zip \
   --result 'mobile/ios/build/**/*-iphonesimulator/*.app' --cmd '
+  brew install go &&
   cd mobile/ios &&
   npm install --legacy-peer-deps &&
   npx expo prebuild --platform ios --no-install --clean &&

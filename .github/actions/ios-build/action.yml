@@ -38,7 +38,7 @@ inputs:
       does not start when the checkout has such a file.
     default: ''
   xcode-version:
-    description: One of https://build.iogrid.org/v1/xcode-versions. Default is the newest.
+    description: One of https://build.iogrid.org/v1/xcode-versions. Default is what resolves_to says there.
     default: ''
   timeout:
     description: Limit for the build with source and results, for example 45m. From 1m to 2h. Default is 1h.
