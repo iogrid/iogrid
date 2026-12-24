@@ -400,21 +400,31 @@ func TestSeriesBeginAtZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var results []string
+	results := map[string][]string{}
 	for _, family := range families {
 		for _, m := range family.GetMetric() {
 			label := map[string]string{}
 			for _, l := range m.GetLabel() {
 				label[l.GetName()] = l.GetValue()
 			}
-			if label["receiver"] == "zero" && label["caller"] == "unknown" && m.GetCounter().GetValue() == 0 {
-				results = append(results, label["result"])
+			if label["receiver"] == "zero" && m.GetCounter().GetValue() == 0 {
+				results[label["caller"]] = append(results[label["caller"]], label["result"])
 			}
 		}
 	}
-	slices.Sort(results)
-	if got, want := strings.Join(results, " "), "audience caller issuer keys malformed missing signature time"; got != want {
-		t.Errorf("%s begin at zero, want %s", got, want)
+	want := map[string]string{"unknown": "audience caller issuer keys malformed missing signature time"}
+	for _, caller := range []string{"admin", "antiabuse-svc-transparency-report", "build-gateway", "gateway-bff", "web", "workloads-svc"} {
+		want[caller] = "audience caller stale time"
+	}
+	for caller, found := range results {
+		slices.Sort(found)
+		if got := strings.Join(found, " "); got != want[caller] {
+			t.Errorf("%s: %s begin at zero, want %s", caller, got, want[caller])
+		}
+		delete(want, caller)
+	}
+	if len(want) > 0 {
+		t.Errorf("no series: %v", want)
 	}
 }
 
@@ -467,6 +477,83 @@ func TestOtherNamesOfTheAccounts(t *testing.T) {
 	}
 	if lines := out.lines(`"caller":"unknown"`, `"detail":"system:serviceaccount:iogrid:`); len(lines) != 1 {
 		t.Errorf("want one line that names an account that nobody knows, got %q", lines)
+	}
+}
+
+// Two callers with one service account cannot be told apart. Chance does not decide
+// which one it was: it was neither, and the log says why.
+func TestOneAccountForTwoCallers(t *testing.T) {
+	cluster := workloadtest.New(t)
+	cluster.Setenv(t, "shared")
+	for entry, account := range map[string]string{"web=shop gateway-bff=shop": "shop", "gateway-bff=web": "web"} {
+		t.Setenv(workload.AccountsVar, entry)
+		for range 20 { // it would be a walk through a map
+			out := &output{}
+			srv := receiver(t, "shared", out.log())
+			workloadtest.Counts(t, "shared", map[string]int{"unknown caller": 1, "admin caller": 1}, func() {
+				call(t, srv.Client(), srv.URL, cluster.Token(workloadtest.Claims(account, "shared")))
+				call(t, srv.Client(), srv.URL, cluster.Token(workloadtest.Claims(workload.Admin, "shared")))
+			})
+			if lines := out.lines(`"level":"ERROR"`, `"account":"`+account+`"`, `"callers":"gateway-bff web"`); len(lines) != 1 {
+				t.Fatalf("%s: want one line that names both, got %s", entry, out)
+			}
+		}
+	}
+}
+
+// Each answer of the API server is looked at by itself.
+func TestAnswersOfTheAPIServer(t *testing.T) {
+	cluster := workloadtest.New(t)
+	public := cluster.PublicKey()
+	jwks := fmt.Sprintf(`{"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":"key-1","n":%q,"e":"AQAB"}]}`, encode(public.N.Bytes()))
+	document := fmt.Sprintf(`{"issuer":%q}`, workloadtest.Issuer)
+	long := `{"x":"` + strings.Repeat("a", 1<<20) + `",` // longer than any real one, and good JSON
+
+	for name, tc := range map[string]struct {
+		status         int
+		document, keys string
+		issuer, want   string // of the token
+	}{
+		"good":                   {200, document, jwks, workloadtest.Issuer, "web ok"},
+		"a page of a proxy":      {502, document, jwks, workloadtest.Issuer, "unknown keys"},
+		"a refusal with content": {403, document, jwks, workloadtest.Issuer, "unknown keys"},
+		"no issuer":              {200, `{}`, jwks, "", "unknown keys"},
+		"no key":                 {200, document, `{"keys":[]}`, workloadtest.Issuer, "unknown keys"},
+		"a document too long":    {200, long + document[1:], jwks, workloadtest.Issuer, "unknown keys"},
+		"keys too long":          {200, document, long + jwks[1:], workloadtest.Issuer, "unknown keys"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var kept atomic.Bool
+			api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !r.Close {
+					kept.Store(true)
+				}
+				w.WriteHeader(tc.status)
+				if r.URL.Path == "/openid/v1/jwks" {
+					_, _ = io.WriteString(w, tc.keys)
+					return
+				}
+				_, _ = io.WriteString(w, tc.document)
+			}))
+			defer api.Close()
+			dir := t.TempDir()
+			for file, content := range map[string]string{
+				"ca.crt": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})), "token": "token-of-the-pod", "namespace": workloadtest.Namespace,
+			} {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv(workload.ClusterDirVar, dir)
+			apiServerAt(t, api.Listener.Addr())
+			srv := receiver(t, "answers", slog.New(slog.DiscardHandler))
+			claims := workloadtest.Claims(workload.Web, "answers")
+			claims["iss"] = tc.issuer
+			workloadtest.Counts(t, "answers", map[string]int{tc.want: 1}, func() { call(t, srv.Client(), srv.URL, cluster.Token(claims)) })
+			if kept.Load() {
+				t.Error("a connection to the API server stays open between two looks")
+			}
+		})
 	}
 }
 

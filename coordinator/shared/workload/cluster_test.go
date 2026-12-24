@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -115,7 +116,11 @@ func TestFloodOfUnknownKeysIsNoFloodOfFetches(t *testing.T) {
 					time.Sleep(20 * time.Millisecond)
 				}
 				all.Wait()
-				if n, most := s.count(), int(time.Minute/pause)+1; n < 2 || n > most {
+				most := int(time.Minute/pause) + 1
+				if failure != nil {
+					most += 3 // the first ones come sooner
+				}
+				if n := s.count(); n < 2 || n > most {
 					t.Errorf("the API server was asked %d times in a minute by %d calls, want at most %d", n, i, most)
 				}
 			})
@@ -123,40 +128,115 @@ func TestFloodOfUnknownKeysIsNoFloodOfFetches(t *testing.T) {
 	}
 }
 
-// A service goes on with the keys that it has while the API server is away or
-// slow, and a call with a known key never waits for it.
-func TestKnownKeyNeedsNoAPIServer(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s, c := newStand("a")
-		mustKnow(t, c, "a")
-		s.set(nil, time.Hour, "a")
-		for range 50 {
-			time.Sleep(time.Minute)
-			before := time.Now()
-			mustKnow(t, c, "a")
-			if waited := time.Since(before); waited != 0 {
-				t.Fatalf("it waited %s", waited)
+// While the API server is away or silent, the keys from before count for an hour, and
+// each answer says so. One call waits for it, not each.
+func TestOldKeysCountForAnHour(t *testing.T) {
+	for name, failure := range map[string]struct {
+		err   error
+		takes time.Duration
+	}{"away": {errors.New("away"), 0}, "silent": {nil, time.Hour}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, c := newStand("a")
+				start := time.Now()
+				mustKnow(t, c, "a")
+				looks := s.count()
+				s.set(failure.err, failure.takes, "a")
+				var waited time.Duration
+				for i := 0; ; i++ {
+					time.Sleep(time.Second)
+					before := time.Now()
+					p, k, err := c.key("a", true)
+					took, age := time.Since(before), time.Since(start)
+					if age >= time.Hour {
+						if err == nil || errors.Is(err, errNoSuchKey) {
+							t.Errorf("after %s: %v, want the error of the API server", age, err)
+						}
+						break
+					}
+					if err != nil || k.algorithm != "a" || p.stale != (age >= 10*time.Minute) {
+						t.Fatalf("after %s: stale %v, %v", age, p.stale, err)
+					}
+					waited += took
+				}
+				if waited > fetchTime {
+					t.Errorf("the calls waited %s", waited)
+				}
+				if n := s.count() - looks; n < 150 {
+					t.Errorf("the API server was asked %d times in 50 minutes, so the service learns late that it is back", n)
+				}
+
+				// It is back: the next call is judged by its answer.
+				s.set(nil, 10*time.Millisecond, "a")
+				time.Sleep(fetchTime + pause)
+				if p, _, err := c.key("a", true); err != nil || p.stale {
+					t.Errorf("the API server answers: stale %v, %v", p.stale, err)
+				}
+			})
+		})
+	}
+}
+
+// A key that the cluster has taken out is good for ten minutes, and not for one call
+// more, however long nobody has called.
+func TestKeyThatWasTakenOutIsRefused(t *testing.T) {
+	refused := func(t *testing.T, c *cluster, id string) {
+		t.Helper()
+		if _, _, err := c.key(id, false); !errors.Is(err, errNotYet) {
+			t.Errorf("a call that must not wait: %v", err)
+		}
+		if _, _, err := c.key(id, true); !errors.Is(err, errNoSuchKey) {
+			t.Errorf("the key still counts: %v", err)
+		}
+	}
+	for _, quiet := range []time.Duration{10 * time.Minute, 30 * 24 * time.Hour} {
+		t.Run(quiet.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, c := newStand("a", "b")
+				before := time.Now()
+				mustKnow(t, c, "b")
+				s.set(nil, 10*time.Millisecond, "a")
+				time.Sleep(10*time.Minute - time.Second - time.Since(before))
+				mustKnow(t, c, "b")
+				time.Sleep(quiet - time.Since(before))
+				refused(t, c, "b")
+				mustKnow(t, c, "a")
+			})
+		})
+	}
+	t.Run("after an outage", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, c := newStand("a", "b")
+			mustKnow(t, c, "b")
+			s.set(errors.New("away"), 0)
+			time.Sleep(20 * time.Minute)
+			if p, _, err := c.key("b", true); err != nil || !p.stale {
+				t.Errorf("stale %v, %v", p.stale, err)
 			}
-		}
-		if n := s.count(); n < 3 {
-			t.Errorf("the API server was asked %d times: keys that are never read again hide one that was taken out", n)
-		}
-		time.Sleep(fetchTime)
+			s.set(nil, 10*time.Millisecond, "a")
+			time.Sleep(20 * time.Minute)
+			refused(t, c, "b")
+		})
 	})
 }
 
-func TestKeyThatWasTakenOutIsRefused(t *testing.T) {
+// A pod that starts before it reaches the API server has its keys soon after that.
+func TestFirstLooksComeSooner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, c := newStand("a", "b")
-		mustKnow(t, c, "b")
-		s.set(nil, 10*time.Millisecond, "a")
-		time.Sleep(keep)
-		mustKnow(t, c, "b") // this call brings the new look
-		time.Sleep(time.Second)
-		if _, _, err := c.key("b", true); !errors.Is(err, errNoSuchKey) {
-			t.Errorf("the key still counts: %v", err)
+		s, c := newStand("a")
+		s.set(errors.New("refused"), 0)
+		start := time.Now()
+		var at []time.Duration
+		for looks := 0; len(at) < 7; time.Sleep(100 * time.Millisecond) {
+			_, _, _ = c.key("a", true)
+			if n := s.count(); n != looks {
+				looks, at = n, append(at, time.Since(start))
+			}
 		}
-		mustKnow(t, c, "a")
+		want := []time.Duration{0, 1 * time.Second, 3 * time.Second, 7 * time.Second, 15 * time.Second, 25 * time.Second, 35 * time.Second}
+		if !slices.Equal(at, want) {
+			t.Errorf("the API server was asked at %v, want %v", at, want)
+		}
 	})
 }
 
@@ -173,7 +253,7 @@ func TestAPIServerThatHangs(t *testing.T) {
 			t.Errorf("the next one waits too: %s, %v", time.Since(before), err)
 		}
 		s.set(nil, 0, "a")
-		time.Sleep(pause)
+		time.Sleep(firstPause)
 		mustKnow(t, c, "a")
 	})
 }

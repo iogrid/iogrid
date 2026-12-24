@@ -52,8 +52,11 @@ func (a *oneOrAll) UnmarshalJSON(b []byte) error {
 
 // parse takes a token apart. It proves nothing yet. Without an end it is none.
 func parse(raw string) (token, bool) {
+	if len(raw) > longest {
+		return token{}, false
+	}
 	parts := strings.Split(raw, ".")
-	if len(raw) > longest || len(parts) != 3 {
+	if len(parts) != 3 {
 		return token{}, false
 	}
 	var piece [3][]byte

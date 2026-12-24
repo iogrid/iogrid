@@ -23,6 +23,7 @@ const AccountsVar = "IOGRID_WORKLOAD_ACCOUNTS"
 // What a receiver finds: the label "result" of the counter.
 const (
 	isOK        = "ok"
+	isStale     = "stale"     // as ok, by keys that are too old: the API server does not answer (keepStale)
 	isMissing   = "missing"   // the call has no token
 	isMalformed = "malformed" // what it has is none
 	isSignature = "signature" // not signed with a key of this cluster, or not in the way of that key
@@ -62,7 +63,7 @@ func NewReceiver(name string, log *slog.Logger) *Receiver {
 		cluster: newCluster(log),
 		waiting: make(chan struct{}, 128),
 	}
-	account := map[string]string{}
+	account := map[string]string{} // caller -> service account
 	for _, c := range callers {
 		account[c] = c
 	}
@@ -74,12 +75,26 @@ func NewReceiver(name string, log *slog.Logger) *Receiver {
 		}
 		account[c] = a
 	}
-	for c, a := range account {
-		rc.accounts[a] = c
+	has := map[string][]string{} // service account -> callers
+	for _, c := range callers {
+		has[account[c]] = append(has[account[c]], c)
+	}
+	for a, all := range has {
+		if len(all) > 1 {
+			log.Error(AccountsVar+" gives several callers one service account, so it shows none of them",
+				slog.String("account", a), slog.String("callers", strings.Join(all, " ")))
+			continue
+		}
+		rc.accounts[a] = all[0]
 	}
 	// A series that begins at its first bad call hides that call from increase().
 	for _, result := range []string{isMissing, isMalformed, isSignature, isIssuer, isAudience, isTime, isCaller, isKeys} {
 		counted.WithLabelValues(name, unknown, result)
+	}
+	for _, c := range callers {
+		for _, result := range []string{isStale, isAudience, isTime, isCaller} { // the others name no caller
+			counted.WithLabelValues(name, c, result)
+		}
 	}
 	return rc
 }
@@ -162,6 +177,8 @@ func (rc *Receiver) check(t token, known published, k publicKey, err error, now 
 		return finding{who, isTime, ""}
 	case !slices.Contains(from, who):
 		return finding{who, isCaller, t.claims.Subject}
+	case known.stale:
+		return finding{who, isStale, ""}
 	}
 	return finding{who, isOK, ""}
 }
@@ -176,7 +193,7 @@ func (rc *Receiver) record(f finding, from []string, address string) {
 	}
 	attrs := []any{slog.String("caller", f.caller), slog.String("result", f.result), slog.Int("calls", n),
 		slog.String("expected", expected)}
-	if f.result == isOK {
+	if f.result == isOK || f.result == isStale {
 		rc.log.Info("a caller has shown which service it is", attrs...)
 		return
 	}

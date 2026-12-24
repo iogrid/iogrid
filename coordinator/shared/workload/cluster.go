@@ -30,9 +30,16 @@ const (
 	// pause is between two looks, whatever the first one came to: a flood of tokens
 	// with unknown key ids asks no more often.
 	pause = 10 * time.Second
-	// keep is how long the keys are used without a new look. A key that the cluster
-	// has taken out is refused after that.
+	// firstPause is the pause of a pod that has read no keys yet. Each one is twice
+	// as long as the one before, up to pause.
+	firstPause = time.Second
+	// keep is how long a list of keys is used. After that the API server is asked
+	// first, so a key that the cluster has taken out is refused, also when nobody has
+	// called for a month.
 	keep = 10 * time.Minute
+	// keepStale is how old the list may be while the API server does not answer. What
+	// is judged by it is called stale.
+	keepStale = time.Hour
 )
 
 var (
@@ -45,6 +52,7 @@ type published struct {
 	issuer    string
 	namespace string // of this pod
 	keys      map[string]publicKey
+	stale     bool // older than keep, and the API server does not answer
 }
 
 // cluster remembers it.
@@ -53,11 +61,12 @@ type cluster struct {
 	log  *slog.Logger
 
 	mu     sync.Mutex
-	known  published // stays when a later look fails
-	err    error     // of the last look
-	well   bool      // the last look worked
-	next   time.Time // no look before
-	old    time.Time // a look from here on, also when the key is known
+	known  published     // stays when a later look fails
+	asked  time.Time     // when the look began that brought it
+	err    error         // of the last look
+	well   bool          // the last look worked
+	wait   time.Duration // the pause after the last look
+	next   time.Time     // no look before
 	flight chan struct{}
 	lines  hourly
 }
@@ -75,18 +84,23 @@ func newCluster(log *slog.Logger) *cluster {
 	return c
 }
 
-// key returns the key with this id. For an unknown one the API server is asked, once
-// for all who need it, and not again before pause is over; wait says whether to wait
-// for its answer.
+// key returns the key with this id. For an unknown one, and when the list is too old,
+// the API server is asked first, once for all who need it, and not again before the
+// pause is over; wait says whether to wait for its answer.
 func (c *cluster) key(id string, wait bool) (published, publicKey, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
 	k, known := c.known.keys[id]
-	if !known || !now.Before(c.old) {
-		c.look(now)
+	if known && now.Sub(c.asked) < keep {
+		return c.known, k, nil
 	}
-	if !known && c.flight != nil {
+	c.look(now)
+	// While the API server is away, one look after the other fails. A key that still
+	// counts does not wait for each of them: that one has just failed is answer enough.
+	failed := c.err != nil && now.Before(c.next.Add(fetchTime))
+	counts := known && now.Sub(c.asked) < keepStale
+	if c.flight != nil && !(counts && failed) {
 		flight := c.flight
 		if !wait {
 			return published{}, publicKey{}, errNotYet
@@ -96,9 +110,14 @@ func (c *cluster) key(id string, wait bool) (published, publicKey, error) {
 		c.mu.Lock()
 		k, known = c.known.keys[id]
 	}
+	age := time.Since(c.asked)
 	switch {
-	case known:
+	case known && age < keep:
 		return c.known, k, nil
+	case known && age < keepStale:
+		p := c.known
+		p.stale = true
+		return p, k, nil
 	case c.err != nil:
 		return published{}, publicKey{}, c.err
 	}
@@ -121,16 +140,23 @@ func (c *cluster) look(now time.Time) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		defer close(done)
-		c.err, c.flight, c.next = err, nil, time.Now().Add(pause)
+		c.wait = min(max(2*c.wait, firstPause), pause)
+		if err == nil {
+			c.wait = pause
+		}
+		c.err, c.flight, c.next = err, nil, time.Now().Add(c.wait)
 		if err != nil {
 			c.well = false
 			if n, due := c.lines.due("", time.Now()); due {
-				c.log.Warn("the keys of the cluster cannot be read: nobody can show which service it is, and the calls go on",
-					slog.Int("times", n), slog.String("error", err.Error()))
+				attrs := []any{slog.Int("times", n), slog.String("error", err.Error())}
+				if c.known.keys != nil {
+					attrs = append(attrs, slog.Time("those_from_before_count_until", c.asked.Add(keepStale)))
+				}
+				c.log.Warn("the keys of the cluster cannot be read, and the calls go on", attrs...)
 			}
 			return
 		}
-		c.known, c.old = p, time.Now().Add(keep)
+		c.known, c.asked = p, now
 		if !c.well {
 			c.well = true
 			c.log.Info("the keys of the cluster are read", slog.String("issuer", p.issuer),
