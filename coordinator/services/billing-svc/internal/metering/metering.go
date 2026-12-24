@@ -129,18 +129,22 @@ func (c *Consumer) Run(ctx context.Context) {
 
 // watch raises an alarm a day for each consumer with an event that waits for too long. One
 // that is tried again and again holds up no other, but at 1,000 of them the server
-// delivers nothing more to the consumer, and nobody would hear of it.
+// delivers nothing more to the consumer, and nobody would hear of it. Only one that was
+// there at the look before counts: after an hour without the service, the first look
+// comes before the first event is stored.
 func (c *Consumer) watch(ctx context.Context) {
+	before := map[string]time.Time{}
 	for ; ctx.Err() == nil; time.Sleep(10 * time.Second) {
 		for _, of := range []natsconn.Consumer{natsconn.Metering, natsconn.AbuseFeed, natsconn.DeadLetterAlarm} {
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			since, err := c.nats.Oldest(ctx, of)
-			if err == nil && time.Since(since) > c.tooLong {
+			if err == nil && time.Since(since) > c.tooLong && since.Equal(before[of.Name]) {
 				// What fails is tried in the next round.
 				_ = c.alarms.Raise(ctx, "event_waits", of.Name+" "+time.Now().UTC().Format(time.DateOnly), fmt.Sprintf(
-					"%s tries again and again to store an event of %s that is there since %s. The log of the service has the error of each try. RUNBOOKS.md, Dead letters, says what to do.",
+					"%s has not stored an event of %s that is there since %s. The log of the service has the error of each try. RUNBOOKS.md, Dead letters, says what to do.",
 					of.Name, of.Subject, since.UTC().Format(time.RFC3339)))
 			}
+			before[of.Name] = since
 			cancel()
 		}
 	}

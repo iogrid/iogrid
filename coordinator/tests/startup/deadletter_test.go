@@ -596,7 +596,8 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 }
 
 // Usage that is tried again and again for too long raises an alarm, once a day. What is
-// stored, and a stream without a consumer, raises none.
+// stored, and a stream without a consumer, raises none, also when the service itself was
+// away for longer.
 func TestUsageThatWaitsTooLong(t *testing.T) {
 	w := newWorld(t)
 	addr := freeport.Addr(t)
@@ -615,6 +616,18 @@ func TestUsageThatWaitsTooLong(t *testing.T) {
 	if a := billing.alarmsOf(t, "event_waits"); len(a) != 0 {
 		t.Errorf("nothing waits, and the alarms are %q", a)
 	}
+	billing.stop(t)
+	if _, err := js.Publish(ctx, "BILLING.metering.test", []byte(usage(uuid.NewString(), "DOCKER"))); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	billing.start(t, "billing-svc")
+	billing.ready(t)
+	done(t, js, "BILLING", "billing-svc-metering")
+	time.Sleep(12 * time.Second)
+	if a := billing.alarmsOf(t, "event_waits"); len(a) != 0 {
+		t.Errorf("the service was away, and the alarms are %q", a)
+	}
 	billing.query(t, "ALTER TABLE usage_event RENAME TO usage_event_away")
 	ack, err := js.Publish(ctx, "BILLING.metering.test", []byte(usage(uuid.NewString(), "DOCKER")))
 	if err != nil {
@@ -629,9 +642,40 @@ func TestUsageThatWaitsTooLong(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the alarm", func() bool { return len(billing.alarmsOf(t, "event_waits")) > 0 })
-	want := "billing-svc-metering " + time.Now().UTC().Format(time.DateOnly) + ": billing-svc-metering tries again and again to store an event of BILLING.metering.> that is there since " + m.Time.UTC().Format(time.RFC3339)
+	want := "billing-svc-metering " + time.Now().UTC().Format(time.DateOnly) + ": billing-svc-metering has not stored an event of BILLING.metering.> that is there since " + m.Time.UTC().Format(time.RFC3339)
 	if a := billing.alarmsOf(t, "event_waits"); len(a) != 1 || !strings.HasPrefix(a[0], want) {
 		t.Errorf("the alarms are %q, want\n%q", a, want)
+	}
+	billing.stop(t)
+}
+
+// billing-svc watches the blocks of providers-svc as well. The rest of the stream AUDIT is
+// for nobody and waits for nobody.
+func TestBlockThatWaitsTooLong(t *testing.T) {
+	w := newWorld(t)
+	addr := freeport.Addr(t)
+	openNATS(t, addr)
+	js, ctx := admin(t, addr), context.Background()
+	providers, billing := find(t, w, "providers-svc", "away", addr), find(t, w, "billing-svc", "watches", addr)
+	billing.env["IOGRID_ALARM_EVENT_WAITS"] = "1s"
+	providers.start(t, "providers-svc")
+	providers.ready(t)
+	streamConfig(t, js, "AUDIT")
+	done(t, js, "AUDIT", "providers-svc-abuse-bridge")
+	providers.stop(t)
+	billing.start(t, "billing-svc")
+	billing.ready(t)
+	for _, c := range []struct {
+		event string
+		want  int
+	}{{"relay_started", 0}, {"abuse_flagged", 1}} {
+		if _, err := js.Publish(ctx, "iogrid.audit.proxy."+c.event, []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(23 * time.Second) // longer than two rounds
+		if a := billing.alarmsOf(t, "event_waits"); len(a) != c.want || c.want > 0 && !strings.HasPrefix(a[0], "providers-svc-abuse-bridge ") {
+			t.Errorf("after %s the alarms are %q, want %d", c.event, a, c.want)
+		}
 	}
 	billing.stop(t)
 }
