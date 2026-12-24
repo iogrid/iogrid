@@ -90,6 +90,8 @@ func TestNoHomeScreen(t *testing.T) {
 	}
 	// Quicker than anybody can say that it has ended.
 	w.send(`{"t":"touch","phase":"up","x":0.125,"y":0.5,"id":0}`, `{"t":"touch","phase":"down","x":0.375,"y":0.5,"id":0}`,
+		`{"t":"touch","phase":"up","x":0.375,"y":0.5,"id":0}`,
+		`{"t":"touch","phase":"down","x":0.375,"y":0.5,"id":2}`, `{"t":"touch","phase":"down","x":0.375,"y":0.5,"id":-1}`,
 		`{"t":"text","text":"example.org"}`, `{"t":"key","key":"enter"}`, `{"t":"button","name":"home"}`)
 	w.until("the app has stopped", isState(appStopped))
 	w.send(`{"t":"restart"}`)
@@ -117,8 +119,12 @@ func TestOpenPhoneIsNoDemo(t *testing.T) {
 		"no programs": func(root string) {
 			must(t, os.Rename(filepath.Join(root, "Applications"), filepath.Join(root, "elsewhere")))
 		},
-		"no iOS":          func(root string) { must(t, os.Rename(root, root+" elsewhere")) },
-		"outside":         func(root string) { must(t, os.Symlink(t.TempDir(), filepath.Join(root, "Applications", "News.app"))) },
+		"no iOS": func(root string) { must(t, os.Rename(root, root+" elsewhere")) },
+		"outside": func(root string) {
+			elsewhere := t.TempDir() // a whole program, but not one of the phone
+			must(t, os.WriteFile(filepath.Join(elsewhere, "Info.plist"), writePlist(map[string]any{"CFBundleIdentifier": "com.example.news", "CFBundleExecutable": "News"}), 0o600))
+			must(t, os.Symlink(elsewhere, filepath.Join(root, "Applications", "News.app")))
+		},
 		"no list of keys": func(root string) { must(t, os.Mkdir(filepath.Join(root, "Applications", "News.app"), 0o755)) },
 	} {
 		t.Run(name, func(t *testing.T) {

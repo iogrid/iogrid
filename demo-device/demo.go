@@ -437,17 +437,23 @@ func (d *demo) comeBack(ctx context.Context) {
 
 // act does what the visitor wants, one thing after the other.
 func (d *demo) act(ctx context.Context) {
+	var down [2]bool // fingers
 	for {
 		m, err := d.hands.take(ctx)
 		if err != nil {
 			return
 		}
-		if lifts := m.T == "touch" && m.Phase == "up"; m.T != "restart" && !lifts && !d.inApp() {
+		if m.T == "touch" && (m.ID < 0 || m.ID >= len(down)) {
+			continue
+		}
+		// Behind the app is the home screen, and that is not for him. Only a finger that was in the app is still lifted.
+		if lifts := m.T == "touch" && m.Phase == "up" && down[m.ID]; m.T != "restart" && !lifts && !d.inApp() {
 			continue
 		}
 		switch m.T {
 		case "touch":
 			if m.Phase == "down" || m.Phase == "move" || m.Phase == "up" {
+				down[m.ID] = m.Phase != "up"
 				d.fromOutside(ctx, "touch %s %d %.5f %.5f", m.Phase, m.ID, m.X, m.Y)
 			}
 		case "text":
@@ -483,7 +489,7 @@ const (
 	betweenKeys = 12 * time.Millisecond
 	betweenWays = 40 * time.Millisecond
 	afterPaste  = 250 * time.Millisecond
-	// The program in the phone needs 4 ms for a letter and has 10 s for a line, also on a busy machine.
+	// The program in the phone needs 4 ms for a letter and has 30 s for a line (letters.go), also on a busy machine.
 	longestLine = 200
 )
 
