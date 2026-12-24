@@ -487,8 +487,12 @@ func customerGone(t *testing.T, w *world) {
 	if secs, _ := stored(alone.id(t), "job"); secs != 0 {
 		t.Errorf("--detach: a lease of %d s", secs)
 	}
-	stored(left.id(t), "jsonb_set(job, '{lease_secs}', '10')") // or the test would take 5 minutes
+	stored(left.id(t), "jsonb_set(job, '{lease_secs}', '10')") // or the test would take 8 minutes
 	eventually(t, "the end of the build that was left", func() bool {
+		// PostgreSQL refuses such an id. That is no sign of anybody.
+		if code, body := w.ask(t, w.apiKey, "GET", "/%00", ""); code != 404 {
+			t.Errorf("an id that cannot be: %d %s", code, body)
+		}
 		_, status := stored(left.id(t), "job")
 		return status == "cancelled"
 	})

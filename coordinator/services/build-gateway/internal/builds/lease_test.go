@@ -67,7 +67,7 @@ func (e *restartEnv) watched(t *testing.T, gw *builds.Service, id string, d, ask
 }
 
 // The customer of a build disappears while it waits, and while it runs. It is cancelled
-// 5 minutes later and not before, and it costs what it ran.
+// after one and a half times its lease and not before, and it costs what it ran.
 func TestLease_CustomerGone(t *testing.T) {
 	for _, running := range []bool{false, true} {
 		e := newRestartEnv(t)
@@ -81,8 +81,8 @@ func TestLease_CustomerGone(t *testing.T) {
 		if got := e.watched(t, gw, b.ID, 40*time.Minute, 4*time.Minute); got.Status.Terminal() || len(e.disp.Cancels()) != 0 {
 			t.Fatalf("running=%v: with a customer the build is %s (%s)", running, got.Status, got.StatusNote)
 		}
-		// The last sign was 4 minutes ago, and one within the half minute after it is not stored.
-		if e.watched(t, gw, b.ID, 90*time.Second, 0); len(e.disp.Cancels()) != 0 {
+		// The last sign was 4 minutes ago.
+		if e.watched(t, gw, b.ID, 3*time.Minute+30*time.Second, 0); len(e.disp.Cancels()) != 0 {
 			t.Fatalf("running=%v: cancelled too early", running)
 		}
 		ended := e.clock.Now().Add(30 * time.Second)
@@ -97,7 +97,7 @@ func TestLease_CustomerGone(t *testing.T) {
 		if !got.FinishedAt.Equal(ended) {
 			t.Errorf("running=%v: it ended at %s, want %s", running, got.FinishedAt, ended)
 		}
-		if running != (len(e.meter.Events()) == 1) || running && e.meter.Events()[0].BillableMinutes != 42 {
+		if running != (len(e.meter.Events()) == 1) || running && e.meter.Events()[0].BillableMinutes != 44 {
 			t.Errorf("running=%v: metered %+v", running, e.meter.Events())
 		}
 	}
@@ -157,8 +157,8 @@ func TestLease_OnlyWhatTheCustomerCanHelp(t *testing.T) {
 		}
 	}
 	away = false
-	e.watched(t, gw, b.ID, 5*time.Minute+30*time.Second, 0)
-	open("5 minutes and a tenth after the database is back")
+	e.watched(t, gw, b.ID, 7*time.Minute+30*time.Second, 0)
+	open("one and a half times the lease after the database is back")
 	e.beforeLookup = func() {
 		if _, err := gw.Ask(context.Background(), "ws-1", b.ID); err != nil {
 			t.Error(err)
@@ -215,8 +215,125 @@ func TestLease_OnlyWhatTheCustomerCanHelp(t *testing.T) {
 	}
 }
 
-// The signs of two customers stop at the same time: our edge is away. When it is back,
-// who does not come back with it is gone. The builds of one customer alone say nothing.
+// The tool gives a sign every minute, and while nobody answers it tries every 30 seconds.
+// If our edge is away for as long as the lease, no build is lost, whenever that begins.
+// With one customer nobody can tell that it was our edge.
+func TestLease_BackInTime(t *testing.T) {
+	const step, round = 5 * time.Second, 30 * time.Second
+	for i := range 36 {
+		since, first := time.Duration(i/3)*step, time.Duration(i%3)*10*time.Second // the last sign, and our round
+		e := newRestartEnv(t)
+		gw := e.gateway()
+		b := e.submitted(t, leased(300))
+		e.disp.SetState(b.ID, workloadclient.State{Status: "running", ProviderID: "mac-1", StartedAt: e.clock.Now()})
+		gone, next := 4*time.Minute+since, time.Duration(0)
+		for passed := time.Duration(0); passed < 15*time.Minute; passed += step {
+			switch {
+			case passed < next:
+			case passed > gone && passed < gone+5*time.Minute:
+				next = passed + 30*time.Second // nobody hears it
+			default:
+				next = passed + time.Minute
+				if _, err := gw.Ask(bg, "ws-1", b.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if passed%round == first {
+				if _, err := gw.ReapStale(bg, builds.DefaultStaleTTL); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.clock.Advance(step)
+		}
+		if got := e.stored(t, b.ID); got.Status.Terminal() || len(e.disp.Cancels()) != 0 {
+			t.Errorf("away for 5 minutes from %s after a sign on, rounds at %s: %s (%s)", since, first, got.Status, got.StatusNote)
+		}
+	}
+}
+
+// What other customers do, and what becomes of requests, does not keep a build whose own
+// customer is gone.
+func TestLease_NotKeptByOthers(t *testing.T) {
+	const inTime = 8 * time.Minute // the first round after one and a half times 5 minutes
+	gaveUp, cancel := context.WithCancel(bg)
+	cancel()
+	for _, c := range []struct {
+		name string
+		// Two others have builds with this lease and ask for them this often.
+		lease int
+		every time.Duration
+		also  func(gw *builds.Service)
+		want  time.Duration
+	}{
+		{"nobody", 0, 0, nil, inTime},
+		{"with the tool", 300, time.Minute, nil, inTime},
+		{"half an hour, and ask every minute", 1800, time.Minute, nil, inTime},
+		{"an hour, and ask every minute", 3600, time.Minute, nil, inTime},
+		{"a quarter of an hour, and ask every ten minutes", 900, 10 * time.Minute, nil, inTime},
+		{"just in time, always", 900, 15 * time.Minute, nil, inTime},
+		{"two minutes late, always", 300, 7 * time.Minute, nil, 20 * time.Minute},
+		{"requests that nobody waits for", 0, 0, func(gw *builds.Service) { _, _ = gw.Ask(gaveUp, "ws-9", "none") }, inTime},
+	} {
+		e := newRestartEnv(t)
+		gw := e.gateway()
+		order := func(workspace string, secs int) *builds.Build {
+			b, err := gw.Submit(bg, workspace, "u-1", "free", leased(secs))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.disp.SetState(b.ID, workloadclient.State{Status: "queued"})
+			return b
+		}
+		// The first round of a process begins all leases anew.
+		if _, err := gw.ReapStale(bg, builds.DefaultStaleTTL); err != nil {
+			t.Fatal(err)
+		}
+		left := order("ws-1", 300)
+		var others []*builds.Build
+		if c.lease != 0 {
+			others = []*builds.Build{order("ws-2", c.lease), order("ws-3", c.lease)}
+		}
+		var ended time.Duration
+		for passed := time.Duration(0); passed < time.Hour && ended == 0; passed += 30 * time.Second {
+			for _, b := range others {
+				if passed%c.every != 0 {
+					break
+				}
+				if _, err := gw.Ask(bg, b.WorkspaceID, b.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.also != nil {
+				c.also(gw)
+			}
+			e.clock.Advance(30 * time.Second)
+			if _, err := gw.ReapStale(bg, builds.DefaultStaleTTL); err != nil {
+				t.Fatal(err)
+			}
+			if len(e.disp.Cancels()) != 0 {
+				ended = passed + 30*time.Second
+			}
+		}
+		if ended != c.want || !slices.Equal(e.disp.Cancels(), []string{left.ID}) {
+			t.Errorf("%s: cancelled %v after %s, want %s after %s", c.name, e.disp.Cancels(), ended, left.ID, c.want)
+		}
+	}
+}
+
+// A request is a sign also when nobody waits for its answer.
+func TestLease_SenderGone(t *testing.T) {
+	e := newRestartEnv(t)
+	b := e.submitted(t, leased(300))
+	ctx, cancel := context.WithCancel(bg)
+	cancel()
+	if _, err := e.gateway().Ask(ctx, "ws-1", b.ID); err != nil || e.stored(t, b.ID).SeenAt == nil {
+		t.Errorf("seen %v, %v", e.stored(t, b.ID).SeenAt, err)
+	}
+}
+
+// The signs of two customers stop at about the same time: our edge is away. When it is
+// back, who does not come back with it is gone. Who had left long before it is not kept,
+// and the builds of one customer alone say nothing.
 func TestLease_SeveralAtOnce(t *testing.T) {
 	e := newRestartEnv(t)
 	gw := e.gateway()
@@ -247,18 +364,18 @@ func TestLease_SeveralAtOnce(t *testing.T) {
 		return e.disp.Cancels()[before:]
 	}
 	one, two, left := order("ws-1"), order("ws-2"), order("ws-3")
-	if got := pass(4*time.Minute, one, two); len(got) != 0 {
+	// Both are there, and still their last signs may be up to two minutes apart.
+	if got := append(pass(2*time.Minute, one, two), pass(2*time.Minute, one)...); len(got) != 0 {
 		t.Fatalf("within 4 minutes: %v", got)
 	}
-	if got := pass(40 * time.Minute); len(got) != 0 {
-		t.Fatalf("our edge is away: %v", got)
+	if got := pass(40 * time.Minute); !slices.Equal(got, []string{left.ID}) {
+		t.Fatalf("our edge is away: cancelled %v, want %s", got, left.ID)
 	}
-	got := pass(10*time.Minute, one)
-	slices.Sort(got)
-	want := []string{two.ID, left.ID}
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Fatalf("our edge is back: cancelled %v, want %v", got, want)
+	if got := pass(7*time.Minute+30*time.Second, one); len(got) != 0 {
+		t.Fatalf("our edge is back: cancelled %v too early", got)
+	}
+	if got := pass(time.Minute, one); !slices.Equal(got, []string{two.ID}) {
+		t.Fatalf("our edge is back: cancelled %v, want %s", got, two.ID)
 	}
 	again, gone := order("ws-1"), order("ws-2")
 	if got := pass(4*time.Minute, one, again); len(got) != 0 {

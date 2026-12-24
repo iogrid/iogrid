@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -40,8 +41,8 @@ Usage:
 
 It packs the present folder without what .gitignore names, sends it to a trusted
 Mac, shows the log, and downloads the results. If the connection is lost it goes on
-by itself. Ctrl-C cancels the build, and so does ioGrid when it has heard nothing from
-the tool for 5 minutes.
+by itself. Ctrl-C cancels the build, and so does ioGrid when the tool is away for more
+than 5 minutes.
 
 Options:
   --command CMD         what to run, in the project folder, with bash
@@ -57,7 +58,8 @@ Options:
   --secret NAME         a secret for the build. Its value comes from your environment,
                         never from the command line; *** stands for it in the log
   --timeout DURATION    limit for the build, from its begin to its results, 1m to 2h (default: 1h)
-  --max-wait DURATION   cancel if no Mac has begun by then (default: 24h)
+  --max-wait DURATION   cancel if no Mac has begun by then (default: 24h). With --attach
+                        only the tool ends
   --allow-key-file PATH send this file although it looks like a key or has a token in
                         it; can be repeated
   --detach              end as soon as the source is sent, and print the id of the build.
@@ -284,7 +286,7 @@ func stopCommands(log io.Writer) (resume func()) {
 }
 
 func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Writer) int {
-	id := o.attach
+	var id string
 	b, err := startAndFollow(ctx, c, o, &id, log)
 	interrupted := ctx.Err() != nil
 	switch {
@@ -294,7 +296,7 @@ func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Write
 		return 0
 	case err == nil && !interrupted:
 	case interrupted && o.attach != "":
-		c.say("the build goes on; \"iogrid build --attach %s\" shows it again", id)
+		c.say("the build goes on; \"iogrid build --attach %s\" shows it again", o.attach)
 		return exitCancelled
 	default:
 		var keys *keyFilesError
@@ -309,7 +311,11 @@ func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Write
 				code = exitUsage
 			}
 		}
-		if id == "" || o.attach != "" {
+		if id == "" {
+			return code
+		}
+		if o.attach != "" {
+			c.say("the build goes on without the tool; \"iogrid build --attach %s\" shows it again", id)
 			return code
 		}
 		if !interrupted && !errors.As(err, &endBuild{}) {
@@ -349,8 +355,8 @@ func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Write
 	return exitService
 }
 
-// lease is how long ioGrid waits for a sign of the tool before it cancels the build. The
-// tool asks for the build far more often, also while the log comes.
+// lease is how long the tool may be away before ioGrid cancels the build. It asks for the
+// build far more often, also while the log comes.
 const lease = 5 * time.Minute
 
 func withoutUs(o *buildOptions) string {
@@ -361,26 +367,30 @@ func withoutUs(o *buildOptions) string {
 }
 
 // startAndFollow returns the build once it has ended, or with --detach nothing once it
-// has its source. It sets id as soon as there is one.
+// has its source. It sets id as soon as the build is ordered or, with --attach, does not
+// need the tool any more.
 func startAndFollow(ctx context.Context, c *buildClient, o *buildOptions, id *string, log io.Writer) (*buildView, error) {
-	if *id == "" {
+	if o.attach == "" {
 		if err := start(ctx, c, o, id); err != nil || o.detach {
 			return nil, err
 		}
-	} else if err := c.endLease(ctx, *id); err != nil {
+	} else if err := c.endLease(ctx, o.attach); err != nil {
 		return nil, err
+	} else {
+		*id = o.attach
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	shown := make(chan struct{})
+	var begun atomic.Bool
 	go func() {
 		defer close(shown)
-		showWaiting(ctx, c, *id, o.maxWait, cancel)
+		showWaiting(ctx, c, *id, o.maxWait, &begun, cancel)
 	}()
 	defer func() { cancel(nil); <-shown }() // it says nothing after the end
 	if o.inGitHub {
 		defer stopCommands(log)()
 	}
-	if err := c.follow(ctx, *id, log); err != nil {
+	if err := c.follow(ctx, *id, noticed{log, &begun}); err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			err = cause
 		}
@@ -441,21 +451,45 @@ type endBuild struct{ error }
 
 func (e endBuild) Unwrap() error { return e.error }
 
+// noticed is a log that says when something came: only a build that a Mac has begun has one.
+type noticed struct {
+	io.Writer
+	begun *atomic.Bool
+}
+
+func (n noticed) Write(p []byte) (int, error) {
+	n.begun.Store(true)
+	return n.Writer.Write(p)
+}
+
 // showWaiting tells what the build waits for, until a Mac has it, and calls cancel
 // if that takes longer than maxWait (0: no limit of ours). Until the build ends it goes on
 // asking, which tells the service that the tool is still there.
-func showWaiting(ctx context.Context, c *buildClient, id string, maxWait time.Duration, cancel context.CancelCauseFunc) {
+func showWaiting(ctx context.Context, c *buildClient, id string, maxWait time.Duration, begun *atomic.Bool, cancel context.CancelCauseFunc) {
 	since, shown, say := time.Now(), "", c.say
 	quiet := *c // follow tells when the service is away
 	quiet.say = func(string, ...any) {}
 	c = &quiet
 	for {
-		b, err := c.get(ctx, id)
+		asking, stop := ctx, context.CancelFunc(func() {})
+		if maxWait > 0 {
+			asking, stop = context.WithTimeout(ctx, max(maxWait-time.Since(since), lastTry))
+		}
+		b, err := c.get(asking, id)
+		stop()
 		if ctx.Err() != nil || err == nil && b.ended() {
 			return // the log says the same
 		}
 		now, pause := "a Mac has the build", statusEvery
 		switch {
+		case err != nil && maxWait > 0 && time.Since(since) >= maxWait:
+			if begun.Load() {
+				maxWait = 0
+				continue
+			}
+			// No endBuild: a Mac may have begun, and somebody may still attach to it.
+			cancel(fmt.Errorf("after %s the service does not say whether a Mac has begun", maxWait))
+			return
 		case err != nil:
 			// Only follow decides what is final. Until then the service has to hear of us, or
 			// it takes us for gone.
@@ -486,8 +520,9 @@ func showWaiting(ctx context.Context, c *buildClient, id string, maxWait time.Du
 }
 
 // statusEvery is how often the tool asks what a build waits for, signEvery how often
-// while it runs. A test shortens them.
-var statusEvery, signEvery = 5 * time.Second, time.Minute
+// while it runs. lastTry is how long an answer may take that comes after --max-wait. A test
+// shortens them.
+var statusEvery, signEvery, lastTry = 5 * time.Second, time.Minute, time.Minute
 
 func fetchResults(ctx context.Context, c *buildClient, b *buildView, o *buildOptions) error {
 	if len(b.Artifacts) == 0 {

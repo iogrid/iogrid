@@ -98,12 +98,15 @@ func (h *handlers) mount(r chi.Router) {
 		r.Use(auth.Middleware(h.deps.Validator, writeError))
 		r.With(limit).Post("/", h.submitBuild)
 		r.With(limit).Get("/", h.listBuilds)
-		r.With(limit).Get("/{id}", h.getBuild)
-		r.With(limit).Delete("/{id}", h.cancelBuild)
-		r.With(limit).Delete("/{id}/lease", h.endLease)
-		r.With(idle).Put("/{id}/source", h.putSource)
-		r.With(idle).Get("/{id}/logs", h.streamLogs)
-		r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
+		r.Group(func(r chi.Router) {
+			r.Use(onlyIDs)
+			r.With(limit).Get("/{id}", h.getBuild)
+			r.With(limit).Delete("/{id}", h.cancelBuild)
+			r.With(limit).Delete("/{id}/lease", h.endLease)
+			r.With(idle).Put("/{id}/source", h.putSource)
+			r.With(idle).Get("/{id}/logs", h.streamLogs)
+			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
+		})
 	})
 
 	// Internal provider/runner-facing subtree — dispatch-token guarded, NEVER
@@ -116,12 +119,15 @@ func (h *handlers) mount(r chi.Router) {
 	//     .../source and .../artifacts/{name} on between the Mac and us
 	r.Route("/internal/v1/builds", func(r chi.Router) {
 		r.Use(h.dispatchTokenMiddleware)
-		r.With(limit).Post("/{id}/status", h.internalUpdateStatus)
-		r.With(limit).Post("/{id}/logs", h.internalAppendLog)
-		r.With(limit).Post("/{id}/heartbeat", h.internalHeartbeat)
-		r.With(limit).Get("/{id}/job", h.internalJob)
-		r.With(idle).Get("/{id}/source", h.internalSource)
-		r.With(idle).Put("/{id}/artifacts/{name}", h.internalPutArtifact)
+		r.Group(func(r chi.Router) {
+			r.Use(onlyIDs)
+			r.With(limit).Post("/{id}/status", h.internalUpdateStatus)
+			r.With(limit).Post("/{id}/logs", h.internalAppendLog)
+			r.With(limit).Post("/{id}/heartbeat", h.internalHeartbeat)
+			r.With(limit).Get("/{id}/job", h.internalJob)
+			r.With(idle).Get("/{id}/source", h.internalSource)
+			r.With(idle).Put("/{id}/artifacts/{name}", h.internalPutArtifact)
+		})
 	})
 
 	// Bare /v1/ root: surface-area introspection for service-discovery
@@ -403,6 +409,18 @@ func (h *handlers) dispatchTokenMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// onlyIDs answers for every {id} that no build can have, so nothing is asked of the
+// database for it.
+func onlyIDs(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !builds.IsID(chi.URLParam(r, "id")) {
+			notFound(w)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // --- helpers ----------------------------------------------------------------
 
 // writeJSON serialises v as JSON with the given status code.
@@ -421,6 +439,10 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	})
 }
 
+func notFound(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, "not_found", "build not found")
+}
+
 // writeBuild answers with b as the customer sees it.
 func (h *handlers) writeBuild(w http.ResponseWriter, r *http.Request, status int, b *builds.Build) {
 	writeJSON(w, status, h.deps.Service.Views(r.Context(), b)[0])
@@ -436,7 +458,7 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 	case errors.As(err, &problem):
 		writeError(w, http.StatusUnprocessableEntity, problem.Code, problem.Error())
 	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "build not found")
+		notFound(w)
 	case errors.Is(err, builds.ErrNoSuchFile):
 		writeError(w, http.StatusNotFound, "no_such_file", err.Error())
 	case errors.Is(err, builds.ErrInvalidTransition):

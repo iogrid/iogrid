@@ -25,7 +25,11 @@ import (
 
 func newTestServer(t *testing.T) (*httptest.Server, *testHooks) {
 	t.Helper()
-	st := store.NewInMemory(nil)
+	return newTestServerOn(t, store.NewInMemory(nil))
+}
+
+func newTestServerOn(t *testing.T, st builds.Store) (*httptest.Server, *testHooks) {
+	t.Helper()
 	disp := workloadclient.NewInMemory(nil)
 	storage := s3artifact.NewInMemory()
 	rec := webhook.NewRecorder()
@@ -270,6 +274,50 @@ func TestCancel_HappyPath(t *testing.T) {
 	resp2 := doReq(t, ts, http.MethodDelete, "/v1/builds/"+id, "api-key-pro", "", nil)
 	if resp2.StatusCode != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d", resp2.StatusCode)
+	}
+}
+
+// askedStore is a database that fails the test when it is asked for a build.
+type askedStore struct {
+	builds.Store
+	t *testing.T
+}
+
+func (s askedStore) Get(_ context.Context, _, id string) (*builds.Build, error) {
+	return s.GetByIDInternal(context.Background(), id)
+}
+
+func (s askedStore) GetByIDInternal(_ context.Context, id string) (*builds.Build, error) {
+	s.t.Errorf("the database is asked for the build %q", id)
+	return nil, store.ErrNotFound
+}
+
+func (s askedStore) Update(_ context.Context, id string, _ func(*builds.Build) error) (*builds.Build, error) {
+	return s.GetByIDInternal(context.Background(), id)
+}
+
+// What cannot be the id of a build is not there, and nobody has to look for it.
+func TestRoutes_NoID(t *testing.T) {
+	ts, _ := newTestServerOn(t, askedStore{store.NewInMemory(nil), t})
+	body := `{"status": "running", "text": "x"}`
+	for _, call := range []string{
+		"GET /v1/builds/%s", "DELETE /v1/builds/%s", "DELETE /v1/builds/%s/lease", "PUT /v1/builds/%s/source",
+		"GET /v1/builds/%s/logs", "GET /v1/builds/%s/artifacts/App.ipa",
+		"POST /internal/v1/builds/%s/status", "POST /internal/v1/builds/%s/logs", "POST /internal/v1/builds/%s/heartbeat",
+		"GET /internal/v1/builds/%s/job", "GET /internal/v1/builds/%s/source", "PUT /internal/v1/builds/%s/artifacts/App.ipa",
+	} {
+		method, path, _ := strings.Cut(call, " ")
+		sent := ""
+		if method == http.MethodPost {
+			sent = body
+		}
+		id := strings.Repeat("0123456789abcdef", 2)
+		for _, no := range []string{"%00", "none", "%FF", id[1:], id + "0", id + "%00", id + "%0A", strings.ToUpper(id), id[1:] + "%2F"} {
+			resp := doReq(t, ts, method, fmt.Sprintf(path, no), "api-key-pro", sent, map[string]string{"X-Iogrid-Dispatch-Token": "secret-dispatch-token"})
+			if got := decodeBody[map[string]string](t, resp); resp.StatusCode != http.StatusNotFound || got["error"] != "not_found" {
+				t.Errorf(call+": %d %v", no, resp.StatusCode, got)
+			}
+		}
 	}
 }
 

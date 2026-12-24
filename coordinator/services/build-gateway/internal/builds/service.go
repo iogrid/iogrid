@@ -796,12 +796,11 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 	open, err := s.store.ListOpen(ctx)
 	now := s.now()
 	s.leases.look(now)
-	if err != nil || silence(open, now) {
-		s.leases.restart(now)
-	}
 	if err != nil {
+		s.leases.restart(now)
 		return nil, err
 	}
+	s.leases.silence(open, now)
 	var reaped []string
 	var ended []*Build
 	var lookupErr error
@@ -1306,11 +1305,11 @@ func validGitURL(raw string) bool {
 
 func randomHexID() string {
 	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand can only fail if the system entropy source is
-		// borked; falling back to time gives us something unique-ish so
-		// the request doesn't 500.
-		return hex.EncodeToString([]byte(time.Now().UTC().Format("20060102150405000000")))
-	}
+	_, _ = rand.Read(b[:]) // never returns an error
 	return hex.EncodeToString(b[:])
 }
+
+var idFormat = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// IsID reports whether id can be one of a build, see randomHexID.
+func IsID(id string) bool { return idFormat.MatchString(id) }

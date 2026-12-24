@@ -453,11 +453,13 @@ type service struct {
 	source  []byte
 	view    buildView
 	hang    bool   // the build never ends
+	begun   bool   // and its log has a line
 	asked   int    // for the state
 	refuse  int    // the answer to the third time
 	enough  func() // called at the tenth
 	warning string // about the room for its results
 	ended   chan struct{}
+	always  map[string]int // the answer to these calls
 }
 
 var (
@@ -489,6 +491,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	answer := func(status int, v any) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(v)
+	}
+	if status := s.always[what]; status != 0 {
+		answer(status, nil)
+		return
 	}
 	switch what {
 	case "POST /v1/builds":
@@ -532,6 +538,9 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "id: %d\nevent: log\ndata: %s\n\n", id, raw)
 		}
 		if s.hang {
+			if s.begun {
+				line(1, "one")
+			}
 			_ = http.NewResponseController(w).Flush()
 			s.mu.Unlock()
 			<-r.Context().Done()
@@ -773,6 +782,61 @@ func TestBuild_SignsGoOn(t *testing.T) {
 		s.mu.Unlock()
 		if (status != 503) != strings.Contains(said.String(), "asking for the build: ") {
 			t.Errorf("%d: said:\n%s", status, said)
+		}
+	}
+}
+
+// The service does not say what the build does, but the log is open. After --max-wait the
+// tool ends, unless the log says that a Mac has begun. It leaves the build alone: a Mac may
+// have begun all the same.
+func TestBuild_MaxWaitWithoutAnswer(t *testing.T) {
+	statusEvery, lastTry = 5*time.Millisecond, 50*time.Millisecond
+	const state, noAnswer, goesOn = "GET /v1/builds/b1", "after 100ms the service does not say whether a Mac has begun", "the build goes on without the tool"
+	for _, status := range []int{404, 503} {
+		for _, c := range []struct {
+			name string
+			opts buildOptions
+			want string
+		}{
+			{"ordered", buildOptions{command: "x"}, "\"iogrid build --attach b1\" goes on with the build.\n  ioGrid cancels it when nobody has asked for it for 5 minutes\n"},
+			{"attached", buildOptions{attach: "b1"}, goesOn},
+		} {
+			for _, begun := range []bool{false, true} {
+				s, client, said := startService(t, buildView{Status: "queued"})
+				s.hang, s.begun, s.always = true, begun, map[string]int{state: status}
+				c.opts.dir, c.opts.maxWait = t.TempDir(), 100*time.Millisecond
+				write(t, c.opts.dir, "a", "x")
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				if begun {
+					time.AfterFunc(time.Second, cancel)
+				}
+				code := runBuild(ctx, client, &c.opts, io.Discard)
+				cancel()
+				if begun {
+					if code != exitCancelled || strings.Contains(said.String(), noAnswer) {
+						t.Errorf("%d, %s: it had begun, and the tool ends with %d; said:\n%s", status, c.name, code, said)
+					}
+					continue
+				}
+				s.mu.Lock()
+				if code != exitService || !strings.Contains(said.String(), noAnswer) || !strings.Contains(said.String(), c.want) || slices.Contains(s.calls, "DELETE /v1/builds/b1") {
+					t.Errorf("%d, %s: exit code %d, %q; said:\n%s", status, c.name, code, s.calls, said)
+				}
+				s.mu.Unlock()
+			}
+		}
+	}
+}
+
+// Whoever attaches learns what becomes of the build when the service says no, unless it
+// says that at once: then nobody knows whether there is such a build.
+func TestBuild_AttachRefused(t *testing.T) {
+	const goesOn = "the build goes on without the tool; \"iogrid build --attach b1\" shows it again"
+	for call, want := range map[string]bool{"GET /v1/builds/b1/logs": true, "DELETE /v1/builds/b1/lease": false} {
+		s, client, said := startService(t, buildView{Status: "running"})
+		s.always = map[string]int{call: 404}
+		if code := runBuild(context.Background(), client, &buildOptions{attach: "b1"}, io.Discard); code != exitService || want != strings.Contains(said.String(), goesOn) {
+			t.Errorf("%s says no: exit code %d; said:\n%s", call, code, said)
 		}
 	}
 }

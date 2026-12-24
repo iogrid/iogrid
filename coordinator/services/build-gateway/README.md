@@ -69,7 +69,7 @@ Notes:
 - `git_url` is for public repositories: `https://` without a login. Private code comes with `"source": "upload"` instead of `git_url` and `git_ref`.
 - `xcode_version` is restricted to the approved list returned by `GET /v1/xcode-versions` (`internal/xcode`). `latest` or nothing is the default named there.
 - `signing_team_id` is optional and reaches the build as `IOGRID_SIGNING_TEAM_ID`.
-- `lease_secs` is optional: the build is cancelled when its customer has not asked for it for that long. Without it nobody has to ask.
+- `lease_secs` is optional: the customer promises to ask for the build at least that often, and it is cancelled when they do not. Without it nobody has to ask.
 - Names in `env_vars` and `secrets` may NOT start with `IOGRID_` — that prefix is reserved for gateway-injected values.
 - `webhook_url` requires the `pro` or `enterprise` plan; the secret must be at least 16 characters.
 
