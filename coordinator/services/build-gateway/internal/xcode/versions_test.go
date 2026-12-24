@@ -20,20 +20,17 @@ func number(t *testing.T, version string) int {
 	return n
 }
 
-// The list was sorted as text, so that "latest" and "iogrid-16.2" came last and
-// a version 9 would have come before 16.
+// The list was sorted as text, so that a version 9 would have come before 16. Each image
+// has a name that every Mac can fetch.
 func TestApproved_NewestFirst(t *testing.T) {
 	last := 1 << 30
 	for _, v := range Approved() {
-		if v == "iogrid-16.2" {
-			continue
-		}
 		n := number(t, v)
 		if n >= last {
 			t.Errorf("%s comes after an older version", v)
 		}
 		last = n
-		if _, image, ok := Resolve(v); !ok || !strings.HasSuffix(image, ":"+v) {
+		if _, image, ok := Resolve(v); !ok || !strings.HasPrefix(image, "ghcr.io/") || !strings.HasSuffix(image, ":"+v) {
 			t.Errorf("%s has the image %q", v, image)
 		}
 	}
@@ -41,13 +38,13 @@ func TestApproved_NewestFirst(t *testing.T) {
 
 func TestResolve(t *testing.T) {
 	for in, want := range map[string]string{
-		"": Latest, "latest": Latest, " Latest ": Latest, "26.4": "26.4", "16.0": "16", "iogrid-16.2": "iogrid-16.2",
+		"": Latest, "latest": Latest, " Latest ": Latest, "26.4": "26.4", "16.0": "16",
 	} {
 		if got, image, ok := Resolve(in); !ok || got != want || image == "" {
 			t.Errorf("Resolve(%q) = %q, %q, %v; want %q", in, got, image, ok, want)
 		}
 	}
-	for _, in := range []string{"12.0", "26.6 ; rm", "99"} {
+	for _, in := range []string{"12.0", "26.6 ; rm", "99", "15.1", "15.2", "15.3", "iogrid-16.2"} {
 		if _, _, ok := Resolve(in); ok {
 			t.Errorf("%q was accepted", in)
 		}

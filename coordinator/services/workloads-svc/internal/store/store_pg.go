@@ -354,17 +354,32 @@ func (p *pgStore) DeliverAssignments(ctx context.Context, providerID string) ([]
 	return out, nil
 }
 
-func (p *pgStore) LastBuildAttempts(ctx context.Context, providerID string, n int) ([]*Assignment, error) {
+func (p *pgStore) LastBuildAttempts(ctx context.Context, providerID string, n int) ([]BuildAttempt, error) {
 	rows, err := p.pool.Query(ctx, `
-		SELECT `+assignmentCols+` FROM workload_assignments
+		SELECT `+assignmentCols+`,
+		       (SELECT COALESCE(ios_build_spec->>'TartImage', '') FROM workloads w WHERE w.id = workload_id),
+		       (SELECT started_at IS NOT NULL FROM workloads w WHERE w.id = workload_id)
+		  FROM workload_assignments
 		 WHERE provider_id = $1 AND workload_id IN (SELECT id FROM workloads WHERE type = 'ios_build')
 		 ORDER BY created_at DESC LIMIT $2`, providerID, n)
 	if err != nil {
 		return nil, fmt.Errorf("query last assignments: %w", err)
 	}
-	defer rows.Close()
-	return scanAssignments(rows)
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (BuildAttempt, error) {
+		var b BuildAttempt
+		var err error
+		b.Assignment, err = scanAssignment(withMore{row, []any{&b.Image, &b.Started}})
+		return b, err
+	})
 }
+
+// withMore scans more columns than it is asked for.
+type withMore struct {
+	row  scannable
+	more []any
+}
+
+func (r withMore) Scan(dest ...any) error { return r.row.Scan(append(dest, r.more...)...) }
 
 func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error {
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
@@ -413,14 +428,14 @@ func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error 
 
 func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 	err := p.pool.QueryRow(ctx, `
-		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, last_poll_at, trusted, owner_user_id)
-		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), $8, $9, $10)
+		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id)
+		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11)
 		ON CONFLICT (provider_id) DO UPDATE
 		SET protocol = EXCLUDED.protocol, native = EXCLUDED.native, max_builds = EXCLUDED.max_builds,
 		    cannot_build = EXCLUDED.cannot_build, cannot_fetch = EXCLUDED.cannot_fetch, images = EXCLUDED.images,
-		    last_poll_at = EXCLUDED.last_poll_at, trusted = EXCLUDED.trusted, owner_user_id = EXCLUDED.owner_user_id
+		    cannot_start = EXCLUDED.cannot_start, last_poll_at = EXCLUDED.last_poll_at, trusted = EXCLUDED.trusted, owner_user_id = EXCLUDED.owner_user_id
 		RETURNING macos`,
-		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.LastPollAt,
+		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, m.LastPollAt,
 		m.Trusted, m.OwnerUserID).Scan(&m.MacOS)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
@@ -439,7 +454,7 @@ func (p *pgStore) SetMacOS(ctx context.Context, providerID string, version uint3
 
 func (p *pgStore) Macs(ctx context.Context, since time.Time) ([]Mac, error) {
 	rows, err := p.pool.Query(ctx, `
-		SELECT provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, last_poll_at, trusted, owner_user_id, macos
+		SELECT provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, macos
 		  FROM build_macs WHERE last_poll_at >= $1`, since)
 	if err != nil {
 		return nil, fmt.Errorf("query Macs: %w", err)
@@ -447,7 +462,7 @@ func (p *pgStore) Macs(ctx context.Context, since time.Time) ([]Mac, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Mac, error) {
 		var m Mac
 		err := row.Scan(&m.ProviderID, &m.Protocol, &m.Native, &m.MaxBuilds, &m.CannotBuild, &m.CannotFetch, &m.Images,
-			&m.LastPollAt, &m.Trusted, &m.OwnerUserID, &m.MacOS)
+			&m.CannotStart, &m.LastPollAt, &m.Trusted, &m.OwnerUserID, &m.MacOS)
 		return m, err
 	})
 }

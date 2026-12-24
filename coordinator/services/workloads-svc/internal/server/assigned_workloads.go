@@ -32,17 +32,23 @@ func macFromQuery(providerID string, q url.Values) store.Mac {
 	m.Protocol, m.MaxBuilds = min(max(m.Protocol, 0), 1000), min(max(m.MaxBuilds, 0), 1000)
 	m.CannotBuild = ownWords(q.Get("cannot_build"))
 	if m.CannotFetch = ownWords(q.Get("cannot_fetch")); m.CannotFetch != "" {
-		for _, image := range strings.Split(q.Get("images"), ",") {
-			if image = ownWords(image); image != "" && len(m.Images) < maxImages {
-				m.Images = append(m.Images, image)
-			}
-		}
+		m.Images = imageNames(q.Get("images"))
 	}
+	m.CannotStart = imageNames(q.Get("cannot_start"))
 	return m
 }
 
 // maxImages is more than fit on a Mac.
 const maxImages = 50
+
+func imageNames(list string) (out []string) {
+	for _, image := range strings.Split(list, ",") {
+		if image = ownWords(image); image != "" && len(out) < maxImages {
+			out = append(out, image)
+		}
+	}
+	return out
+}
 
 // ownWords is a text from a Mac, short and on one line.
 func ownWords(s string) string {

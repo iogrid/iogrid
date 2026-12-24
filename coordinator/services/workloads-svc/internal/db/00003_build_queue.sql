@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS build_macs (
     cannot_build  TEXT        NOT NULL DEFAULT '',
     cannot_fetch  TEXT        NOT NULL DEFAULT '', -- why it can load no other image than these
     images        TEXT[]      NOT NULL DEFAULT '{}',
+    cannot_start  TEXT[]      NOT NULL DEFAULT '{}', -- images with which it begins no build now
     last_poll_at  TIMESTAMPTZ,
     -- From providers-svc, at that poll.
     trusted       BOOLEAN     NOT NULL DEFAULT FALSE,

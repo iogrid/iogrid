@@ -89,6 +89,7 @@ tells what it can do, and gets the first builds of the queue that fit:
 | `cannot_build` | why it can take none now, in its own words. It then gets none |
 | `cannot_fetch` | why it can load no further VM image now, for example for want of space. It then gets only builds whose image it has |
 | `images` | with `cannot_fetch`: the names of the images it has, with commas between them |
+| `cannot_start` | names of images with which no VM starts on this Mac while it can build with others, with commas between them. It gets no build that needs one of them |
 
 With `protocol=2` each assignment has these fields besides the old ones:
 
@@ -232,10 +233,20 @@ A build that a Mac loses or gives back returns to its place in the queue:
 | after `running` | once | it ends as `failed` |
 | before it, for example because no VM started | five times | the same |
 
-Then it waits for at least 8 hours more, and first for a Mac that has not had it yet. A
-Mac that could not begin three builds one after another gets none for 30 minutes, so that
-it does not use up the queue. Its own program is stricter: after a VM that did not start
-it says `cannot_build` until a trial start works.
+Then it waits for at least 8 hours more, and first for a Mac that has not had it yet.
+
+A Mac that cannot begin builds must not use up the queue, and a build that can begin
+nowhere must not stop a Mac for everybody else. So a failure is counted for the image:
+
+- A Mac that could not begin three different builds with one image, one after another,
+  gets none with that image for 30 minutes. It goes on getting builds with others.
+- The program on the Mac is stricter. After a VM that did not start it says `cannot_build`
+  and makes trial starts, each time with another image that is on the Mac, whoever
+  fetched it. An image that has started a VM before comes first. As soon as one starts,
+  only the images that failed are left out (`cannot_start`), and a trial that works takes
+  each of them back in. If the failed image is the only one on the Mac, nothing is known
+  about the Mac itself, and only builds with that image go elsewhere.
+- A build whose image can have no such name ends as `failed`: no Mac could run it.
 
 The customer pays from the `running` report of the Mac that finished the build
 until its final status. Waiting, a Mac that disappeared, a build that never began, and

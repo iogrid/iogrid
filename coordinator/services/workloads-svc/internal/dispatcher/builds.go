@@ -52,9 +52,11 @@ const (
 	// maxNotBegun is how often a build may come back from Macs that did not even
 	// begin it. That is no fault of the build, so it does not count as its one return.
 	maxNotBegun = 5
-	// A Mac that did not begin the last restAfter builds gets none for restFor.
+	// A Mac that did not begin the last restAfter builds with an image gets none with
+	// that image for restFor. restLook attempts are looked at for that.
 	restAfter = 3
 	restFor   = 30 * time.Minute
+	restLook  = 100
 )
 
 // ErrNoJob is what D.Job returns for a build that the build-gateway has nothing
@@ -146,7 +148,7 @@ func (d *D) fits(m store.Mac, w *store.Workload) fit {
 	if f := entrusted(m, w); f != fits {
 		return f
 	}
-	if m.CannotBuild != "" {
+	if m.CannotBuild != "" || w.IOSBuild != nil && slices.Contains(m.CannotStart, w.IOSBuild.TartImage) {
 		return cannotBuild
 	}
 	if m.CannotFetch != "" && w.IOSBuild != nil && !slices.Contains(m.Images, w.IOSBuild.TartImage) {
@@ -175,11 +177,11 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	m.Trusted, m.OwnerUserID = t.Trusted, t.OwnerUserID
 	now := d.now()
-	if m.CannotBuild == "" {
-		if m.CannotBuild, err = d.resting(ctx, m.ProviderID, now); err != nil {
-			return nil, nil, err
-		}
+	resting, err := d.resting(ctx, m.ProviderID, now)
+	if err != nil {
+		return nil, nil, err
 	}
+	m.CannotStart = append(m.CannotStart, resting...)
 	m.LastPollAt = now
 	if err := d.Store.SaveMac(ctx, &m); err != nil {
 		return nil, nil, err
@@ -251,15 +253,40 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	return active, handovers, nil
 }
 
-// resting says why a Mac gets no build for a while, "" if it may have one. Its own
-// program stops asking when no VM starts; this is for a Mac that goes on asking.
-func (d *D) resting(ctx context.Context, providerID string, now time.Time) (string, error) {
-	last, err := d.Store.LastBuildAttempts(ctx, providerID, restAfter)
-	if err != nil || len(last) < restAfter || now.Sub(last[0].LastSeenAt) >= restFor ||
-		slices.ContainsFunc(last, func(a *store.Assignment) bool { return !a.NotBegun() }) {
-		return "", err
+// resting returns the images with which a Mac gets no build for a while. Its own
+// program says itself when no VM starts; this is for a Mac that goes on asking.
+//
+// Two things keep a customer from stopping a Mac for all others. Only different builds
+// count: one that can begin nowhere comes to the same Mac again and again. And each
+// image counts by itself: that one of them does not start says nothing about the others.
+func (d *D) resting(ctx context.Context, providerID string, now time.Time) ([]string, error) {
+	last, err := d.Store.LastBuildAttempts(ctx, providerID, restLook)
+	if err != nil {
+		return nil, err
 	}
-	return fmt.Sprintf("the last %d builds could not begin on it", restAfter), nil
+	var out []string
+	known := map[string]bool{}               // images about which nothing older matters
+	notBegun := map[string]map[string]bool{} // builds by image
+	for _, a := range last {
+		if known[a.Image] || !a.Began() && (a.LatestStatus == store.StatusDispatched || a.LatestStatus == store.StatusCancelled) {
+			continue // or it says nothing
+		}
+		builds := notBegun[a.Image]
+		if a.Began() || builds == nil && now.Sub(a.LastSeenAt) >= restFor {
+			known[a.Image] = true
+			continue
+		}
+		if builds == nil {
+			builds = map[string]bool{}
+			notBegun[a.Image] = builds
+		}
+		builds[a.WorkloadID] = true
+		if len(builds) == restAfter {
+			known[a.Image] = true
+			out = append(out, a.Image)
+		}
+	}
+	return out, nil
 }
 
 // othersFirst reports whether a build that came back waits for another Mac than m: as

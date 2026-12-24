@@ -165,11 +165,12 @@ func TestProtocol2(t *testing.T) {
 func TestMacFromQuery(t *testing.T) {
 	q := url.Values{
 		"protocol": {"2"}, "runner": {"tart"}, "max_builds": {"-4"}, "cannot_fetch": {"no\x00room\xff" + strings.Repeat("x", 400)},
-		"images": {"a:1,,b:2," + strings.Repeat("c,", 100)},
+		"images": {"a:1,,b:2," + strings.Repeat("c,", 100)}, "cannot_start": {"d:1," + strings.Repeat("e,", 100)},
 	}
 	m := macFromQuery("mac", q)
 	if m.Protocol != 2 || m.Native || m.MaxBuilds != 0 || len(m.CannotFetch) != 300 || !strings.HasPrefix(m.CannotFetch, "no room x") ||
-		len(m.Images) != maxImages || m.Images[0] != "a:1" || m.Images[1] != "b:2" {
+		len(m.Images) != maxImages || m.Images[0] != "a:1" || m.Images[1] != "b:2" ||
+		len(m.CannotStart) != maxImages || m.CannotStart[0] != "d:1" {
 		t.Errorf("%+v", m)
 	}
 	q.Del("cannot_fetch") // then it can load any image, and which ones it has does not matter

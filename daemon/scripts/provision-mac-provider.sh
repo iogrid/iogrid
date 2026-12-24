@@ -23,16 +23,14 @@ CHECK_ONLY=0
 # Minimum free space for the cached image (~60-80 GB) + an ephemeral clone.
 MIN_FREE_GB=90
 # Image map mirrors build-gateway/internal/xcode/versions.go. Keep in sync.
-declare -a KNOWN_VERSIONS=("latest" "16.2" "16.1" "16.0" "15.4" "15.3" "15.2")
+declare -a KNOWN_VERSIONS=("latest" "16.2" "16.1" "16" "15.4")
 image_for() {
   case "$1" in
-    latest) echo "ghcr.io/cirruslabs/macos-sequoia-xcode:latest" ;;
+    latest) echo "ghcr.io/cirruslabs/macos-sequoia-xcode:26.6" ;;
     16.2)   echo "ghcr.io/cirruslabs/macos-sequoia-xcode:16.2" ;;
     16.1)   echo "ghcr.io/cirruslabs/macos-sequoia-xcode:16.1" ;;
-    16.0)   echo "ghcr.io/cirruslabs/macos-sequoia-xcode:16.0" ;;
+    16)     echo "ghcr.io/cirruslabs/macos-sequoia-xcode:16" ;;
     15.4)   echo "ghcr.io/cirruslabs/macos-sonoma-xcode:15.4" ;;
-    15.3)   echo "ghcr.io/cirruslabs/macos-sonoma-xcode:15.3" ;;
-    15.2)   echo "ghcr.io/cirruslabs/macos-sonoma-xcode:15.2" ;;
     *)      return 1 ;;
   esac
 }

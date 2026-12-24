@@ -9,6 +9,11 @@
 // (an anonymous token is enough; last read on 2026-12-23). Where more than one
 // macOS has a version, the oldest one is taken, because a Mac can run only
 // images of its own macOS or an older one (ADR 0001, addendum 10).
+//
+// Only what a VM on a Mac can build is listed. The public images of Xcode 15.1 to 15.3
+// were last uploaded in April 2025, before the guest agent that `tart exec` needs was
+// part of them, so nothing answers in their VMs. An image that lies only on the Mac on
+// which it was made has no name that another Mac could fetch.
 package xcode
 
 import "strings"
@@ -42,12 +47,6 @@ var approved = []struct{ version, image string }{
 	{"16.1", sequoia + "16.1"},
 	{"16", sequoia + "16"},
 	{"15.4", sonoma + "15.4"},
-	{"15.3", sonoma + "15.3"},
-	{"15.2", sonoma + "15.2"},
-	{"15.1", sonoma + "15.1"},
-	// Not a public image: only a Mac on which it was made can run it
-	// (bake-ios-image-from-base.sh, ADR 0001 addendum 10).
-	{"iogrid-16.2", "iogrid-ios-builder-16.2"},
 }
 
 // DefaultVersion is what a build gets that names no version. It stands for

@@ -118,6 +118,9 @@ type Mac struct {
 	// CannotFetch says why it cannot load another image than Images now.
 	CannotFetch string
 	Images      []string
+	// CannotStart are images with which it begins no build now. The Mac names them, and
+	// the dispatcher adds others.
+	CannotStart []string
 	LastPollAt  time.Time
 	// Trusted and OwnerUserID are what providers-svc said at that poll.
 	Trusted     bool
@@ -210,10 +213,17 @@ type Assignment struct {
 	LastSeenAt time.Time
 }
 
-// NotBegun reports whether the provider had the attempt and it was taken back before
-// the provider said that it runs.
-func (a *Assignment) NotBegun() bool {
-	return a.LatestStatus == StatusRejected && a.DeliveredAt.IsZero() && !a.Accepted && !a.LastSeenAt.IsZero()
+// BuildAttempt is an attempt at an iOS build, with the image that the build needs.
+type BuildAttempt struct {
+	*Assignment
+	Image string
+	// Started: the build has a start now. Only its newest attempt can have made it.
+	Started bool
+}
+
+// Began reports whether the provider said that the build runs.
+func (a BuildAttempt) Began() bool {
+	return a.Accepted && (a.Started || a.LatestStatus == StatusRejected) // the latter came back
 }
 
 // Event captures every workload-status transition; tail of the list is
@@ -255,7 +265,7 @@ type Store interface {
 	DeliverAssignments(ctx context.Context, providerID string) ([]*Assignment, error)
 	// LastBuildAttempts returns up to n attempts of a provider at iOS builds, the
 	// newest first.
-	LastBuildAttempts(ctx context.Context, providerID string, n int) ([]*Assignment, error)
+	LastBuildAttempts(ctx context.Context, providerID string, n int) ([]BuildAttempt, error)
 	// ClaimBuild writes a, the attempt with which a provider gets the queued build
 	// a.WorkloadID. It returns ErrInvalidState, and changes nothing, if the build is
 	// not in the queue any more or the provider has max live builds already. Any
@@ -533,14 +543,18 @@ func (m *memStore) liveOf(providerID string) []*Assignment {
 	return out
 }
 
-func (m *memStore) LastBuildAttempts(_ context.Context, providerID string, n int) ([]*Assignment, error) {
+func (m *memStore) LastBuildAttempts(_ context.Context, providerID string, n int) ([]BuildAttempt, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := []*Assignment{}
+	out := []BuildAttempt{}
 	for _, a := range m.assignments {
 		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.Type == TypeIOSBuild {
 			cp := *a
-			out = append(out, &cp)
+			b := BuildAttempt{Assignment: &cp, Started: !w.StartedAt.IsZero()}
+			if w.IOSBuild != nil {
+				b.Image = w.IOSBuild.TartImage
+			}
+			out = append(out, b)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })

@@ -67,12 +67,17 @@ func (e *buildEnv) replica() *D {
 // submit queues a build with these labels ("name=value").
 func (e *buildEnv) submit(d *D, labels ...string) *store.Workload {
 	e.t.Helper()
+	return e.submitWith(d, "ghcr.io/cirruslabs/macos-sequoia-xcode:16.4", labels...)
+}
+
+func (e *buildEnv) submitWith(d *D, image string, labels ...string) *store.Workload {
+	e.t.Helper()
 	w := &store.Workload{
 		ID: uuid.NewString(), Type: store.TypeIOSBuild, SubmittedAt: d.now(), SubmittedByUserID: "customer",
 		Labels: map[string]string{},
 		IOSBuild: &store.IOSBuildSpec{
 			RepoURL: "https://example.com/app.git", BuildCommand: "make",
-			TartImage: "ghcr.io/cirruslabs/macos-sequoia-xcode:16.4",
+			TartImage: image,
 		},
 	}
 	w.Labels["build_id"] = w.ID
@@ -310,6 +315,16 @@ func TestQueue_OnlyMacsThatCan(t *testing.T) {
 		{"no room, but it has this image", nil, func(*buildEnv) []store.Mac {
 			m := newMac("a")
 			m.CannotFetch, m.Images = "the disk is full", []string{"other", "ghcr.io/cirruslabs/macos-sequoia-xcode:16.4"}
+			return []store.Mac{m}
+		}, fits},
+		{"this image does not start", nil, func(*buildEnv) []store.Mac {
+			m := newMac("a")
+			m.CannotStart = []string{"other", "ghcr.io/cirruslabs/macos-sequoia-xcode:16.4"}
+			return []store.Mac{m}
+		}, cannotBuild},
+		{"another image does not start", nil, func(*buildEnv) []store.Mac {
+			m := newMac("a")
+			m.CannotStart = []string{"other"}
 			return []store.Mac{m}
 		}, fits},
 		{"no VM", nil, func(*buildEnv) []store.Mac { return []store.Mac{nativeMac("a")} }, noVM},
@@ -599,6 +614,43 @@ func TestQueue_BrokenMacEndsNoBuild(t *testing.T) {
 	}
 	if times != maxNotBegun {
 		t.Errorf("it came back %d times, want %d", times, maxNotBegun)
+	}
+}
+
+// Builds that can begin nowhere cost their sender nothing. A healthy Mac must go on with
+// those of everybody else.
+func TestQueue_BuildsThatCannotBeginStopNobodyElse(t *testing.T) {
+	const gone = "ghcr.io/cirruslabs/macos-sequoia-xcode:gone"
+	for _, n := range []int{1, 2, 20} {
+		e := newBuildEnv(t)
+		d := e.replica()
+		for range n {
+			e.submitWith(d, gone)
+			e.elapsed += time.Second
+		}
+		for next := range 3 {
+			ordinary, polls := e.submit(d), 0
+			for {
+				if polls++; polls > restAfter*(maxNotBegun+1) {
+					t.Fatalf("%d such builds: after %d polls ordinary build %d still waits", n, polls, next)
+				}
+				e.elapsed += 10 * time.Second
+				got := e.poll(d, newMac("mac-1"))
+				if len(got) != 1 {
+					t.Fatalf("%d such builds: the Mac gets %+v", n, got)
+				}
+				if got[0].Build.ID == ordinary.ID {
+					e.report(d, got[0].Attempt, store.StatusRunning)
+					e.report(d, got[0].Attempt, store.StatusSucceeded)
+					break
+				}
+				if back, err := d.GiveBack(bg, got[0].Build.ID, got[0].Attempt.ID, "no such image"); err != nil {
+					t.Fatal(err)
+				} else if !back {
+					e.report(d, got[0].Attempt, store.StatusFailed)
+				}
+			}
+		}
 	}
 }
 
