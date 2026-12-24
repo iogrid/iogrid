@@ -132,12 +132,14 @@ func TestGateKeepsToAppleAndItsAddress(t *testing.T) {
 			}
 		}
 	}
-	// Another machine behind the same address, by the Host header.
-	passed := &carried{}
-	r := must(http.NewRequest(http.MethodGet, "https://"+appleHost+list, nil))
-	r.Host = "example.org"
-	if _, err := testClient(t, passed, theOrder).http.Do(r); !errors.As(err, &forbidden{}) || len(passed.requests) > 0 {
-		t.Errorf("the Host header: %v", err)
+	// Another machine behind the same address, by the Host header, and the other way round.
+	for _, hosts := range [][2]string{{appleHost, "example.org"}, {"example.org", appleHost}} {
+		passed := &carried{}
+		r := must(http.NewRequest(http.MethodGet, "https://"+hosts[0]+list, nil))
+		r.Host = hosts[1]
+		if _, err := testClient(t, passed, theOrder).http.Do(r); !errors.As(err, &forbidden{}) || len(passed.requests) > 0 {
+			t.Errorf("%v: %v", hosts, err)
+		}
 	}
 }
 

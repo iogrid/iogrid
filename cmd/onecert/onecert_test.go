@@ -349,7 +349,7 @@ func TestListThatIsNotWhole(t *testing.T) {
 		"one two times":             {answer: fmt.Sprintf(page, one("C1", good)+","+one("C1", good), 2), want: "Apple says 2 and shows 1", waits: tries - 1},
 		"one without an id":         {answer: fmt.Sprintf(page, one("C1", good)+","+one("", good), 2), want: "Apple says 2 and shows 1", waits: tries - 1},
 		"one without content":       {answer: fmt.Sprintf(page, one("C1", "null"), 1), want: "comes without a content that can be read"},
-		"one with an odd content":   {answer: fmt.Sprintf(page, one("C1", `"AAAA"`), 1), want: "comes without a content that can be read"},
+		"one that is a number":      {answer: fmt.Sprintf(page, one("C1", `"AgEB"`), 1), want: "comes without a content that can be read"},
 		"one with half a content":   {answer: fmt.Sprintf(page, one("C1", good[:401]+`"`), 1), want: "comes without a content that can be read"},
 		"one with more behind it":   {answer: fmt.Sprintf(page, one("C1", `"MAAwAA=="`), 1), want: "comes without a content that can be read"},
 		"a content that is no text": {answer: fmt.Sprintf(page, one("C1", `"?"`), 1), want: "is not what Apple documents"},
