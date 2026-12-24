@@ -23,7 +23,7 @@ const (
 // asService calls the routes of the ledger with the token of the services.
 func asService(d *CreditDeps, method, path, body string, header ...string) *httptest.ResponseRecorder {
 	r := chi.NewRouter()
-	mountCredit(r, d)
+	mountCredit(r, d, nil)
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer token")
 	for i := 0; i+1 < len(header); i += 2 {
@@ -37,7 +37,7 @@ func asService(d *CreditDeps, method, path, body string, header ...string) *http
 // The ledger here has no database, so a call that got past the check would panic.
 func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 	routes := chi.NewRouter()
-	mountCredit(routes, &CreditDeps{})
+	mountCredit(routes, &CreditDeps{}, nil)
 	n := 0
 	if err := chi.Walk(routes, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		n++

@@ -1,30 +1,17 @@
-// Stats.swift — wire shape for the per-second stats loop that flows
-// from the PacketTunnelProvider extension → main app via NE IPC.
+// Stats.swift — WireGuard's counters as the app gets them.
 //
-// PacketTunnelProvider runs in a SEPARATE PROCESS from the main Expo
-// app (iOS sandboxes NE processes hard — see PacketTunnelProvider.swift
-// header). The only IPC channels are:
-//   - NEVPNProtocol.providerConfiguration (configured BEFORE start)
-//   - NETunnelProviderSession.sendProviderMessage / handleAppMessage
-//   - NEProvider.displayMessage(_:) for one-off OS-level toasts
+// The app asks for them (`getStats`, PacketTunnelProvider.handleAppMessage) and
+// reads from them whether answers come back (src/lib/tunnel-watch.ts). The answer
+// to a provider message is the only way between the two processes that needs no
+// App Group, which neither target has.
 //
-// For continuously-streaming stats we use the
-// NETunnelProvider.setTunnelNetworkSettings + a separate JSON-over-
-// sendProviderMessage callback. The main app subscribes via TunnelControl
-// JS module's `onStatsUpdate(...)` event (src/index.ts) — the JS
-// module emits each parsed Stats payload to JS listeners.
+// It needs nothing of the phone, so scripts/test-swift.sh can run it.
 //
-// Wire shape is intentionally narrow: bytes_sent, bytes_received,
-// handshake_age_seconds, path_latency_ms. Track 4 (#591) will surface
-// these in the UI.
-//
-// Refs #587. Pairs with WGTunnel.swift + PacketTunnelProvider.swift.
+// Refs #587. Pairs with PacketTunnelProvider.swift + TunnelControl.swift.
 
 import Foundation
-import WireGuardKit
 
-/// Stats is the per-tick snapshot the stats loop emits to the main app.
-/// Codable so the JS bridge gets a stable JSON shape.
+/// One reading of the counters. Codable so the JS bridge gets a stable JSON shape.
 struct Stats: Codable {
     let sessionID: String
     let bytesSent: UInt64
@@ -57,6 +44,15 @@ struct Stats: Codable {
 /// Returns nil if the string can't be parsed at all — caller logs +
 /// skips this tick.
 enum StatsParser {
+    /// #701 gate (pure, unit-testable): the adapter runtime reports a real
+    /// handshake only when `last_handshake_time_sec` is present and non-zero.
+    /// Interface-up alone (empty runtime, or `last_handshake_time_sec=0`) is
+    /// NOT a connection. This is the same signal `getStatus` already trusts.
+    static func handshakeConfirmed(runtime: String?) -> Bool {
+        guard let r = runtime, !r.isEmpty else { return false }
+        return !r.contains("last_handshake_time_sec=0")
+    }
+
     static func parse(_ runtimeConfig: String, sessionID: String) -> Stats? {
         var rx: UInt64 = 0
         var tx: UInt64 = 0

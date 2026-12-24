@@ -43,6 +43,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/wait"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -247,6 +248,7 @@ func main() {
 			Signer:        signer,
 			InternalToken: os.Getenv("IDENTITY_INTERNAL_TOKEN"),
 			ServiceToken:  svcauth.FromEnv(logger),
+			Callers:       workload.NewReceiver(workload.IdentitySvc, logger),
 		}),
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))

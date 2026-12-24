@@ -236,16 +236,24 @@ Resolution: PREFER testID assertions for any Pressable-wrapped
 content. Text assertions for nav header titles, screen titles, or
 standalone Text without a Pressable parent.
 
-### 22. CONNECTING state visibility for the smoke gate
+### 22. The VPN states and the simulator
 
-The PacketTunnelProvider start() rejects fast on simulator (no NE
-host). The JS try/catch reverts state OFF→CONNECTING→OFF in <50ms
-— faster than Maestro's polling. Hold CONNECTING visible 3000ms
-in the catch path (src/app/index.tsx `holdConnectingVisible`).
-Real UX improvement (Mullvad does the same) and the smoke gate's
-`assertVisible: "CONNECTING"` becomes deterministic. The 3000ms
-margin also covers `takeScreenshot` latency + the second tap that
-toggles back through DISCONNECTING.
+The simulator has no VPN, so a real tunnel never comes up there. Two ways
+to see the screen anyway:
+
+- A tap on Connect: the request runs, and after 1.5 s at the earliest the
+  "Could not connect" alert covers the failed step (`FAILURE_VISIBLE_MS` in
+  src/app/index.tsx). A flow that asserts the step list needs
+  `optional: true`: Maestro may settle later than that.
+- The launch argument `-playTunnel YES`: the native module plays a tunnel
+  with made-up counters whose answers stop and return (`PlayedTunnel` in
+  modules/TunnelControl) and notes the words on the screen. It is compiled
+  for the simulator only. scripts/build-for-simulator.sh takes the pictures
+  and fails when the words are not the right ones.
+
+Swift that needs nothing of the phone goes into a file of its own, and its
+test into native/ios/tests/main.swift: scripts/test-swift.sh runs that on any
+Mac. The check of each pull request does, and scripts/build-for-simulator.sh.
 
 ### 23. Maestro `- back` is unreliable on iOS for Expo Router stacks
 
@@ -329,8 +337,14 @@ What CI does now: it imports one long-lived certificate **with its private
 key** from `IOS_DIST_CERT_P12` + `IOS_DIST_P12_PASSWORD`, and
 `scripts/ios_signing.py` checks at the start of the job that it is live in App
 Store Connect. If not, the job fails and names the secret to refresh.
-`scripts/test_ios_signing.py` fails when a certificate call comes back into the
-workflow.
+
+The same goes for everything else at Apple. The profiles of all apps lie in one
+list, and Apple's name filter also finds longer names, so CI only reads our two,
+compared by exact name **and** bundle id. It deletes and creates no profile,
+switches no capability on, gives no build to testers and sends none to review.
+When a profile is missing or does not fit, the job stops and says what a person
+has to do. `scripts/test_ios_signing.py` fails when anything but the upload
+comes back into the workflow.
 
 ### 26. NEVER call DELETE /v1/betaTesters — cross-app blast radius
 
@@ -402,20 +416,18 @@ none of them touched the App Info side.
    request. Partial PATCHes silently no-op for some fields.
 3. Verify by reading back `betaAppReviewDetails` — if any of
    `contactEmail` / `contactPhone` / `notes` is still null, the
-   privacy URL is still mid-propagation; retry in the next CI
-   run rather than blocking the rest of the pipeline.
+   privacy URL is still mid-propagation; try again later.
 4. `POST /v1/betaAppReviewSubmissions` with the build relationship.
    201 = created, 409 = already submitted (idempotent — treat as
    success). Poll `betaReviewState` for `IN_BETA_REVIEW`
    transition; APPROVED requires human review and lands hours
    later.
 
-The `Submit build for external Beta Review` step in
-`.github/workflows/mobile-ios-ci.yml` encodes all four operations
-+ their failure modes; the new `.github/workflows/diagnose-beta-review.yml`
-(workflow_dispatch) runs a no-side-effect probe that prints the
-FULL Apple response body so future regressions can be diffed
-against the live state in a single CI run.
+`.github/workflows/submit-existing-build-600.yml` does all four for
+the build that a person names. No upload does it by itself.
+`.github/workflows/diagnose-beta-review.yml` prints Apple's full
+answers, but it also tries to submit: start neither without the
+decision to send a build to review.
 
 ### 28. Apple validator rejects `+447700900000` (UK Ofcom test range) as `INVALID_PHONE_NUMBER`
 
@@ -573,8 +585,8 @@ and get uploaded by the workflow's artifact step.
 
 ## TestFlight readiness check
 
-Before pushing a commit that's supposed to land in TestFlight,
-verify locally:
+TestFlight gets a build only when somebody starts `mobile-ios-ci.yml` by
+hand. Before that, verify locally:
 
 ```bash
 cd mobile/ios

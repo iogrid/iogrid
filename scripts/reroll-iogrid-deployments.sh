@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# reroll-iogrid-deployments.sh — re-roll iogrid Deployments to the image
-# digests currently pinned in gitops (the repo's `infra(<svc>): deploy …`
-# markers), bypassing a stuck shared Flux `apps` Kustomization.
+# reroll-iogrid-deployments.sh — re-roll iogrid Deployments, and the CronJobs
+# with an image of ours, to the image digests currently pinned in gitops (the
+# repo's `infra(<svc>): deploy …` markers), bypassing a stuck shared Flux `apps`
+# Kustomization.
 #
 # WHY THIS EXISTS (#636): iogrid has no dedicated Flux Kustomization — every
 # iogrid Deployment is reconciled by the shared `flux-system/apps`
@@ -13,9 +14,9 @@
 # other tenants. It is a BRIDGE, not a fix: the durable fix is to repair the
 # blocking tenant OR give iogrid its own Flux Kustomization (see #636).
 #
-# Safe + idempotent: it only `set image`s a deployment whose live digest
+# Safe + idempotent: it only `set image`s a workload whose live digest
 # differs from the gitops-declared one. Re-running when everything is current
-# is a no-op.
+# is a no-op. It never starts a Job: a CronJob has the new image at its next run.
 #
 # Usage:
 #   scripts/reroll-iogrid-deployments.sh            # apply
@@ -69,17 +70,32 @@ SERVICES=(
   workloads-svc vpn-gateway telemetry-svc proxy-gateway build-gateway antiabuse-svc
   admin
 )
+# With markers of their own. Nobody waits for them: they run months later.
+CRONJOBS=(antiabuse-svc-transparency-report)
 
-# One reading for all: "<deployment> <container> <image>". A cluster that cannot be
-# read, or the wrong one, must not look like "nothing is installed, nothing to do".
-live="$(kubectl -n "$NS" get deploy -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.containers[0].name} {.spec.template.spec.containers[0].image}{"\n"}{end}')" \
+# read_live <kind> <path of its pods> — one line each: "<kind>/<name> <container> <image>".
+read_live() {
+  kubectl -n "$NS" get "$1" -o jsonpath="{range .items[*]}$1/{.metadata.name} {$2.containers[0].name} {$2.containers[0].image}{\"\n\"}{end}"
+}
+
+# One reading for all. A cluster that cannot be read, or the wrong one, must not
+# look like "nothing is installed, nothing to do".
+live="$(read_live deploy .spec.template.spec)" \
   || { echo "FATAL: cannot read the deployments of ns/${NS}" >&2; exit 1; }
 markers="$(git log origin/main --format=%s)"
 
 changed=0
-present=()
+present=() # deployments: a CronJob has no rollout
 unfinished=()
-for svc in "${SERVICES[@]}"; do
+# The services do not wait for this one.
+if jobs="$(read_live cronjob .spec.jobTemplate.spec.template.spec)"; then
+  live+=$'\n'"$jobs"
+else
+  echo "warn  the cronjobs of ns/${NS} cannot be read"
+  unfinished+=(cronjobs)
+fi
+for workload in "${SERVICES[@]/#/deploy/}" "${CRONJOBS[@]/#/cronjob/}"; do
+  svc="${workload#*/}"
   # Latest gitops-declared digest = the most recent deploy marker for this svc.
   # `|| true`: under `set -euo pipefail` an empty grep (a service with no harbor
   # deploy marker yet, e.g. admin before its first harbor build) returns non-zero
@@ -97,22 +113,22 @@ for svc in "${SERVICES[@]}"; do
     continue
   fi
 
-  read -r _ cn live_img <<<"$(grep "^${svc} " <<<"$live")" || true
+  read -r _ cn live_img <<<"$(grep "^${workload} " <<<"$live")" || true
   if [[ -z "$live_img" ]]; then
-    echo "skip  ${svc}: deployment not found in ns/${NS}"
+    echo "skip  ${svc}: ${workload} not found in ns/${NS}"
     continue
   fi
 
   if [[ "$live_img" == "$gitops_img" ]]; then
-    present+=("$svc")
+    [[ "$workload" == cronjob/* ]] || present+=("$svc")
     echo "ok    ${svc}: already at gitops digest"
     continue
   fi
 
   echo "ROLL  ${svc}: ${live_img##*@} -> ${gitops_img##*@}"
   changed=$((changed + 1))
-  if [[ "${DRY_RUN:-0}" == "1" ]] || kubectl -n "$NS" set image "deploy/${svc}" "${cn}=${gitops_img}"; then
-    present+=("$svc")
+  if [[ "${DRY_RUN:-0}" == "1" ]] || kubectl -n "$NS" set image "$workload" "${cn}=${gitops_img}"; then
+    [[ "$workload" == cronjob/* ]] || present+=("$svc")
   else
     echo "warn  ${svc}: the cluster refused the new image"
     unfinished+=("$svc")
@@ -121,14 +137,14 @@ done
 (( ${#present[@]} + ${#unfinished[@]} > 0 )) || { echo "FATAL: ns/${NS} has none of our deployments" >&2; exit 1; }
 
 if [[ "${DRY_RUN:-0}" == "1" ]]; then
-  echo "DRY_RUN: ${changed} deployment(s) would be rolled."
+  echo "DRY_RUN: ${changed} workload(s) would be rolled."
   exit 0
 fi
 
 if [[ "$changed" -eq 0 ]]; then
-  echo "All iogrid deployments already at gitops digests — nothing to roll."
+  echo "All iogrid workloads already at gitops digests — nothing to roll."
 else
-  echo "Rolled ${changed} deployment(s). Waiting for rollouts…"
+  echo "Rolled ${changed} workload(s). Waiting for rollouts…"
 fi
 
 # Also what an earlier run rolled: a Deployment names the new image from the

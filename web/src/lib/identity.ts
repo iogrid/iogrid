@@ -1,6 +1,7 @@
 import { AuthError } from "next-auth";
 
 import { identityUrl } from "@/lib/sign-in-mail";
+import { workloadHeader } from "@/lib/workload";
 
 /** identity-svc says no to this sign-in; trying again does not help. */
 export class SignInRefused extends AuthError {
@@ -31,6 +32,7 @@ export async function signInAtIdentity(person: {
     headers: {
       authorization: `Bearer ${process.env.IOGRID_SERVICE_TOKEN ?? ""}`,
       "content-type": "application/json",
+      ...(await workloadHeader("identity-svc")),
     },
     body: JSON.stringify({
       kind: person.kind,
@@ -41,6 +43,7 @@ export async function signInAtIdentity(person: {
       picture: person.picture ?? "",
       web_id: UUID.test(person.webId ?? "") ? person.webId : undefined,
     }),
+    redirect: "error", // it would take the tokens to another host
     signal: AbortSignal.timeout(10_000),
   });
   if (res.status === 409) {
