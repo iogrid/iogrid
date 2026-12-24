@@ -4,9 +4,9 @@
 > the first beta tester. Pairs with #575 (Apple secrets) + #574 (TestFlight
 > beta crew).
 >
-> After this runbook is complete, every push to `main` that touches
-> `mobile/ios/**` auto-builds + auto-uploads to TestFlight via the
-> `mobile-ios-ci.yml` workflow.
+> After this runbook is complete, the workflow `mobile-ios-ci.yml` builds the app
+> and uploads it to TestFlight whenever somebody starts it by hand. A merge does
+> not start it.
 
 ## Prerequisites (founder must have access to)
 
@@ -72,6 +72,22 @@ rm dist.p12
 gh secret list --repo iogrid/iogrid | grep -E "APPLE|APP_STORE|IOS_DIST"   # ✓ 6 entries
 ```
 
+CI also needs the two **App Store provisioning profiles**, made by hand in the
+Apple Developer Portal (Profiles → + → *App Store Connect*) with this
+certificate:
+
+| Profile name | App ID |
+|---|---|
+| `iogrid App Store` | `io.iogrid.app`, with Network Extensions, Sign In with Apple and Associated Domains |
+| `iogrid PacketTunnelProvider App Store` | `io.iogrid.app.PacketTunnelProvider`, with Network Extensions |
+
+CI reads them and never makes, changes or deletes one: the profiles of the other
+apps of the team lie in the same list. When one has to be replaced, make the new
+one beside it under a new name, and write that name into `PROFILES` in
+`mobile/ios/scripts/ios_signing.py` and into
+`mobile/ios/scripts/add-network-extension-target.rb`. If a profile lacks Sign In
+with Apple or Associated Domains, the build leaves that part out and says so.
+
 If nobody holds the private key of a live certificate, create one once: Keychain
 Access → Certificate Assistant → *Request a Certificate From a Certificate
 Authority* → Apple Developer Portal → Certificates → + → *Apple Distribution* →
@@ -94,18 +110,21 @@ git add app.json && git commit -m "chore(mobile/ios): EAS projectId from eas ini
 git push
 ```
 
-## Step 4 — First TestFlight upload (CI does this automatically once Steps 1-3 are done)
+## Step 4 — First TestFlight upload
 
-Push any change to `mobile/ios/**` on `main`. The `mobile-ios-ci.yml` workflow:
-1. Builds the bare iOS project via `expo prebuild`
-2. Runs the `add-network-extension-target.rb` Ruby script to add the
+Start the workflow: `gh workflow run mobile-ios-ci.yml --repo iogrid/iogrid --ref main`. It:
+1. Checks the certificate and the two profiles from Step 2, and stops with a
+   sentence when one of them cannot be used, or when a group of testers is set to
+   get every build by itself
+2. Builds the bare iOS project via `expo prebuild`
+3. Runs the `add-network-extension-target.rb` Ruby script to add the
    PacketTunnelProvider NE target + WireGuardKit SwiftPM dep
-3. Runs Maestro smoke gate on the iOS simulator (4 flows)
-4. fastlane sigh mints the App Store provisioning profiles (app + extension)
-5. Signs with the shared distribution certificate from Step 2, checked at the
-   start of the job
-6. xcodebuild archives + exports the `.ipa`
-7. `xcrun altool` uploads to TestFlight
+4. Runs Maestro smoke gate on the iOS simulator (4 flows)
+5. xcodebuild archives, signs + exports the `.ipa`
+6. `xcrun altool` uploads to TestFlight
+
+The upload is all that it changes at Apple. No tester gets the build before
+somebody does Step 5.
 
 Watch the run:
 
@@ -119,7 +138,10 @@ First build takes ~15 min cold. Subsequent: ~6 min (Pod cache warm).
 
 After Step 4's `altool` upload completes, the build appears in App Store
 Connect under TestFlight → iOS within 5-15 minutes (Apple's processing).
-Once it shows up:
+Once it shows up, add it to a group of testers (TestFlight → the group → Builds →
+"+"), and for a group outside the team send it to the beta review
+([how](../operator/574-app-store-privacy-and-external-beta.md)). A tester with
+automatic updates then gets it in place of the installed one. Then invite:
 
 ### Option A — via App Store Connect web UI (recommended for first invite)
 
@@ -146,12 +168,12 @@ cd ~/repos/iogrid/mobile/ios
 ./scripts/invite-testflight-tester.sh <tester's address> <first name> <last name>
 ```
 
-### Option C — by CI, after every upload
+### Option C — by a workflow that somebody starts
 
-`mobile-ios-ci.yml` puts one tester into the group `vpn-beta` and names the same person to
-Apple as the contact for the beta review. The repository is public, so it reads who that is
-from three secrets. They are set since 24 December 2026. To name another person, set them again;
-without them CI skips the invitation and leaves the contact as it is in App Store Connect:
+`asc-fix-testflight-access.yml` gives a build to our two groups and puts one tester into them.
+`submit-existing-build-600.yml` sends a build to the beta review and names the same person to Apple
+as the contact. The repository is public, so both read who that is from three secrets. They are
+set since 24 December 2026. To name another person, set them again:
 
 ```bash
 gh secret set TESTFLIGHT_TESTER_EMAIL      --repo iogrid/iogrid   # prompts for the value

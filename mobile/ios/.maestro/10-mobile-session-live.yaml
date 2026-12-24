@@ -20,8 +20,7 @@ appId: io.iogrid.app
 #      first and left an Apple credential + wallet on disk.
 #   2. connect-button is tappable + tunnel is OFF (no disconnect-button).
 #   3. Tapping connect-button transitions the JS state machine OFF →
-#      CONNECTING. The connect-button remains visible through the
-#      transition (re-renders to its "connecting" variant).
+#      CONNECTING, seen by its end: the alert of step 5.
 #   4. The JS layer logs `[iogrid/coordinator] POST /v1/vpn/sessions/mobile`
 #      as it issues the POST — sanity that the new endpoint (not the
 #      legacy /sessions one) is the one being hit. Maestro doesn't
@@ -29,11 +28,7 @@ appId: io.iogrid.app
 #      console log is consumed via `xcrun simctl spawn ... log show`
 #      in CI's post-step. The marker is a stable string the harness
 #      can grep verbatim.
-#   5. The 503 surfaces as a "Could not connect" Alert. Maestro taps
-#      OK; the JS layer's holdConnectingVisible() keeps CONNECTING
-#      displayed for ≥8000ms (#599 — the window must outlast Maestro's
-#      ~4–5s post-tap animation settle, since the CONNECTING arc is an
-#      infinite loop) so the Alert is still reachable after the hold.
+#   5. The 503 surfaces as a "Could not connect" Alert. Maestro taps OK.
 #   6. Post-dismiss the tunnel is back to OFF (connect-button visible,
 #      no disconnect-button) — proving the failure path returned to
 #      a clean baseline.
@@ -52,7 +47,7 @@ appId: io.iogrid.app
 - assertVisible:
     id: "connect-button"
 
-# Tunnel is OFF — disconnect-button only renders in CONNECTED state.
+# Tunnel is OFF — disconnect-button only renders while the tunnel is up.
 - assertNotVisible:
     id: "disconnect-button"
 
@@ -61,23 +56,16 @@ appId: io.iogrid.app
 - tapOn:
     id: "connect-button"
 
-# JS state machine should be in CONNECTING for ≥8000ms (the
-# holdConnectingVisible window from src/app/index.tsx) — the
-# connect-button stays mounted but re-renders the "connecting"
-# variant. We assert it's still queryable to prove the screen
-# didn't unmount on failure.
-- assertVisible:
-    id: "connect-button"
-
+# Nothing is asserted about the button here: the alert may cover it as soon
+# as the server has answered. That the screen survived is asserted after OK.
 - takeScreenshot: 10-mobile-session-connecting
 
 # The 503 → Alert.alert path. The native iOS dialog title is
 # "Could not connect" (see src/app/index.tsx onConnect). Maestro
 # matches the title text; the body varies by retry_after_sec.
-# extendedWaitUntil, NOT assertVisible: the simulator's CONNECTING hold
-# grew 8s->12s (the flow-05 de-flake) and the live coordinator path adds
-# network retries, so the 503 alert lands past assertVisible's default
-# window — run 26925409479 died exactly here with 01-09 all green.
+# extendedWaitUntil, NOT assertVisible: the live coordinator path adds
+# network retries, so the 503 alert can land past assertVisible's default
+# limit — run 26925409479 died exactly here with 01-09 all green.
 # (assertVisible has NO timeout key — suite-wide parse error; gotcha #599.)
 - extendedWaitUntil:
     visible: "Could not connect"
