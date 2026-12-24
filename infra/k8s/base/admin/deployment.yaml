@@ -169,9 +169,8 @@ spec:
             httpGet:
               path: /readyz
               port: http
-            # It says ready without having reached anything, and its network rules open some
-            # seconds after its start.
-            initialDelaySeconds: 15
+            # Ready only when its database has answered, so its network rules are open by then.
+            initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3

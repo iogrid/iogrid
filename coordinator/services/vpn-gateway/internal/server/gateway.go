@@ -48,7 +48,7 @@ type Gateway struct {
 	SupportedCountries []string
 
 	ServerPublicKeyB64 string // for /v1/config/render
-	ServerEndpoint     string // host:port broadcast to clients
+	ServerEndpoint     string // host:port broadcast to clients; empty: there is no server for them
 	DNSAddress         string // in-tunnel DNS resolver address
 }
 
@@ -257,6 +257,11 @@ type renderConfigRequest struct {
 }
 
 func (g *Gateway) renderConfigHandler(w http.ResponseWriter, r *http.Request) {
+	// The customer is not the reason, so nobody is told that he is unknown.
+	if g.ServerEndpoint == "" {
+		writeError(w, http.StatusServiceUnavailable, "this installation has no VPN server for other WireGuard programs")
+		return
+	}
 	var req renderConfigRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
