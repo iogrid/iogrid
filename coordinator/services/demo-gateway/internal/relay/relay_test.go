@@ -41,15 +41,15 @@ func TestDemo(t *testing.T) {
 			e.eventually("the keyboard", v.has(`{"t":"keyboard","shown":true}`))
 
 			sent := []string{
-				`{"id":0,"y":0.253917,"x":0.5,"more":1,"phase":"down","t":"touch"}`, `{"t":"shell"}`,
-				`{"t":"touch","phase":"up","x":0.5,"y":0.253917,"id":0}`, `{"t":"text","text":"a secret word"}`, `{"t":"key","key":"enter"}`,
+				`{"id":0,"y":0.25392,"x":0.5,"more":1,"phase":"down","t":"touch"}`, `{"t":"shell"}`,
+				`{"t":"touch","phase":"up","x":0.5,"y":0.25392,"id":0}`, `{"t":"text","text":"a secret word"}`, `{"t":"key","key":"enter"}`,
 				`{"t":"button","name":"home"}`, `{"t":"rotate","to":"landscape"}`, `{"t":"quality","kbps":1500}`, `{"t":"restart"}`}
 			for _, m := range sent {
 				v.send(m)
 			}
 			e.eventually("the last message", d.has("restart"))
 			got := slices.DeleteFunc(d.all(), func(s string) bool { return strings.Contains(s, "keyframe") })
-			want := append([]string{`{"t":"touch","phase":"down","x":0.5,"y":0.253917,"id":0}`}, sent[2:]...)
+			want := append([]string{`{"t":"touch","phase":"down","x":0.5,"y":0.25392,"id":0}`}, sent[2:]...)
 			if !slices.Equal(got, want) {
 				t.Errorf("the device reads %q, want %q", got, want)
 			}
@@ -63,7 +63,7 @@ func TestDemo(t *testing.T) {
 			if v.wrong != "" {
 				t.Error(v.wrong)
 			}
-			for _, secret := range []string{"a secret word", viewerKey, deviceKey, "0.253917", "token-of"} {
+			for _, secret := range []string{"a secret word", viewerKey, deviceKey, "0.25392", "token-of"} {
 				if strings.Contains(e.logs.String(), secret) {
 					t.Errorf("the log has %q:\n%s", secret, e.logs)
 				}
