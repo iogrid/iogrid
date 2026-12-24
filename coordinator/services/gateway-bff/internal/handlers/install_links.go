@@ -104,7 +104,7 @@ func (a *API) installLinks(w http.ResponseWriter, r *http.Request, workspaceID, 
 		writeError(w, http.StatusBadGateway, "build_gateway_unreachable", "build-gateway did not answer")
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	w.Header().Set("Content-Type", "application/json")
 	if again := resp.Header.Get("Retry-After"); again != "" {
 		w.Header().Set("Retry-After", again)

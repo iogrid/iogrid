@@ -568,7 +568,7 @@ func TestInstalls_AClientGoesAway(t *testing.T) {
 	}
 	if resp, err := http.DefaultClient.Do(req); err == nil {
 		_, _ = io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		t.Fatalf("an answer: %d", resp.StatusCode)
 	}
 	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(log.String(), "a client went away"); time.Sleep(10 * time.Millisecond) {

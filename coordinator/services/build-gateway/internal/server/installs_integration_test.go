@@ -225,7 +225,7 @@ func (p *phones) ask(pod int, method, path, key, body string, headers ...string)
 		p.Error(err) // not Fatal: also called outside of the goroutine of the test
 		return 0, "", nil, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		p.Error(err)

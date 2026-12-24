@@ -68,7 +68,7 @@ func trustedSince(providersURL, serviceToken string) func(ctx context.Context, p
 		if err != nil {
 			return time.Time{}, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return time.Time{}, fmt.Errorf("providers-svc answered %s", resp.Status)
 		}

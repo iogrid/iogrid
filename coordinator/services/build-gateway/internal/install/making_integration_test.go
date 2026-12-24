@@ -354,3 +354,45 @@ func TestMaking_TakenBackMeanwhile(t *testing.T) {
 	}
 	files.goOn <- struct{}{}
 }
+
+// A file that is stored as begun, and nobody at work on it, would keep its maker from the next one
+// for 5 minutes. So whoever hangs up while it is being stored gets it all the same.
+func TestMaking_ThePersonHangsUp(t *testing.T) {
+	w := newWorkshop(t, time.Hour)
+	ctx := context.Background()
+	tx, err := w.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `LOCK TABLE build_gateway_install_files IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	build := w.newBuild()
+	person, hangUp := context.WithCancel(ctx)
+	defer hangUp()
+	answer := make(chan error, 1)
+	go func() { _, err := w.one.NewLink(person, "pat", build, "", 10*time.Second); answer <- err }()
+	for waits, deadline := 0, time.Now().Add(5*time.Second); waits == 0; time.Sleep(5 * time.Millisecond) {
+		if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`).Scan(&waits); err != nil || time.Now().After(deadline) {
+			t.Fatalf("it does not wait: %v", err)
+		}
+	}
+	hangUp()
+	time.Sleep(50 * time.Millisecond) // the database hears of it, if anybody tells it
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-answer; !errors.Is(err, context.Canceled) {
+		t.Errorf("the person: %v", err)
+	}
+	select {
+	case <-w.files.begun:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("nobody is at work on it, and it is %q", w.state(build))
+	}
+	w.files.goOn <- struct{}{}
+	if _, err := w.two.NewLink(ctx, "pat", build, "", 10*time.Second); err != nil {
+		t.Errorf("the next call: %v", err)
+	}
+}

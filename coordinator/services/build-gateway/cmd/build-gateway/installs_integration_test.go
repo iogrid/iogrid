@@ -90,7 +90,7 @@ func startPods(t *testing.T, number int, env ...string) []pod {
 		t.Cleanup(func() { _ = p.stop() })
 		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 			if resp, err := http.Get(p.url + "/readyz"); err == nil {
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {
 					break
 				}
@@ -125,7 +125,7 @@ func (p pod) call(method, path, key string, body []byte, headers ...string) (int
 		p.Error(err)
 		return 0, nil, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		p.Error(err)

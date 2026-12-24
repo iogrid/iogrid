@@ -321,7 +321,7 @@ func (h *handlers) installedFile(w http.ResponseWriter, r *http.Request) {
 		h.installError(w, r, err)
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	serveFile(w, r, f, "app.ipa", file.SHA256)
 }
 
