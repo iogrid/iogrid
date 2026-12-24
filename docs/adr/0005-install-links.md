@@ -85,7 +85,12 @@ answer, nobody gets anything, and no link is used up: `503`.
 builds are tests, and a second copy of each would fill the store. It takes seconds for a small app and minutes for
 the largest one; meanwhile the answer is `202`. Each pod makes two files at a time, in the order
 in which they were asked for, and a maker has only one that is being made or waits. So the makers
-take turns, whoever asks most often.
+take turns, whoever asks most often. One that its maker takes back meanwhile counts too, until
+whoever is at work on it has let go and deleted what was there: at once in the same pod, within 5
+seconds in another one, and after 5 minutes if that pod is dead. Until then the next one is `503 busy`.
+
+**Whoever waits for a file that then goes** hears why: `410 withdrawn` if its maker has taken it back,
+`410 replaced` if a newer version was ready at the same moment, `413` or `507` if there was no room.
 
 **A new version** of an app, that is one of the same maker with the same bundle identifier, takes
 the place of the one before it as soon as its file is ready. Links to the old one that nobody has
@@ -102,7 +107,7 @@ All answers below these paths have `Cache-Control: no-store`, also `401`, `404` 
 | `POST /v1/builds/{id}/install-links`, body empty or `{"file": "<a result>"}` | the maker, with the API key; signed in on the website through `POST /api/v1/customer/builds/{id}/install-links` with `workspace_id` | `201` with the `link`, its `id`, `kind`, `expires_at`, `app` and `rights`; `202` with `Retry-After` while the file is made |
 | `GET /v1/builds/{id}/install-links` | the maker, both ways as above | the newest 100 links for this build, each with `id`, `state`, `created_at`, `expires_at`, `used_at`. Never a link itself: we do not have it. `state` is `open`, `installed`, `expired`, `replaced`, `withdrawn`, or `used` if we know nothing of that installation any more |
 | `DELETE /v1/builds/{id}/install-links/{link}`, with the `id` of a link | the maker | `204`. The link ends, or the installation from it if it was used |
-| `DELETE /v1/builds/{id}/install-links`, with `?file=` for one result only | the maker | `204`. All links for the build and all installations from it end, and the file is deleted |
+| `DELETE /v1/builds/{id}/install-links`, with `?file=<name of a result>` for that one only | the maker | `204`. All links for the build and all installations from it end, and the file is deleted. `400`, and nothing has changed: `unknown_result` if the build has no result of that name and no app made of one is kept, `invalid_query` for anything else in the query. So a slip neither looks as if it were done, nor takes back more than was meant |
 | `POST /v1/install-links/lookup`, body `{"reference": "…"}` | whoever has the link | `200` with `kind`, `name`, `maker`, `size`, `usable`. Changes nothing |
 | `POST /v1/installs`, body `{"reference": "…"}` | the helper | `201` with `installation_key`, `maker_mark`, `statement` (SHA-256, size, bundle identifier, version, build number, time), `name`, `minimum_ios`. Uses the link up |
 | `GET /v1/installs/current/rights`, `Authorization: Bearer <installation key>` | the helper | the rights, as in section 1. A call of its own, so that no other one has to read a list that a build has written |
@@ -150,11 +155,13 @@ key out again to whoever repeats the request, would make the link work twice.
 | Who may install | **Capability link**: having it is the right. The iPhone has no account with us, and needs none | a login on the iPhone; a code to type in, which is short enough to be guessed |
 | Used once | **One-time token by an atomic update**: `UPDATE … WHERE redeemed_at IS NULL AND expires_at > now`. One statement decides; whoever comes at the same moment waits for that row and finds it used. **At most once** | read and then write, which two pods can do at the same time; a lock in Valkey, a second store that has to agree with the first |
 | Link and installation | **One transaction** in one database | a saga or an outbox: no second service takes part |
-| **Order** | Locks always in the order link, maker, file, installation. Uses of links of *one* maker go one after the other, those of different makers do not touch each other. A unique index allows one installation in force per maker and app, whatever the program does | one lock for all; serializable transactions with retries |
-| The file | **A lasting job with a lease**: a row in the database says that it is being made, the pod renews it every 30 seconds, and after 5 minutes of silence another one starts anew. Its result counts only while the lease is its own | a queue: whoever waits is a person at a screen, and the next request starts the job again anyway |
+| **Order** | Locks always in the order link, maker, file, installation, and several links in the order of their hashes; so it is for the clearing-up as well. Uses of links of *one* maker go one after the other, those of different makers do not touch each other. A unique index allows one installation in force per maker and app, whatever the program does | one lock for all; serializable transactions with retries |
+| The file | **A lasting job with a lease**: a row in the database says that it is being made, the pod renews it every 5 seconds, and after 5 minutes of silence another one starts anew. Its result counts only while the lease is its own | a queue: whoever waits is a person at a screen, and the next request starts the job again anyway |
 | Room | **Reserved before the work**, under the same lock as the files of builds, once it is known which app it is and how large its file becomes | counting afterwards, when the store is full already |
 | Room among makers | **A share for each that no other can take**, and one common part above that (section 4) | one limit for all, with which two makers can stop everybody else; a fixed share only, which wastes the store |
 | Turns in making | **First come, first served, with one place in the line per maker** | whoever finds a free place at the right moment |
+| Turns in clearing up | **Round robin**: once a minute 100 files, one of each maker, then a second one of each | the oldest or any 100, with which one maker who leaves many keeps the others from their room |
+| Callers without an account | **A bulkhead**: they have 4 of the 10 connections to the database together, and wait in one line for them | a limit by number, which refuses the real ones with the others (section 4) |
 | Whether a Mac is trusted | A **synchronous** question that **fails closed** (consistency before availability) | a copy in a cache or from events, which would let an app through after the mark is gone |
 | Secrets | A **type** that prints `[secret]` in every log, error and trace; only one method gives the characters | care at each place |
 
@@ -164,6 +171,7 @@ key out again to whoever repeats the request, would make the link work twice.
 |---|---|
 | the file, with the workspace, the build and the Mac it is from | no link that can still be used and no installation in force needs it, and it is an hour old. At once if a new version has taken its place and no iPhone has the old one, or if its maker has taken it back |
 | the reason why no file could be made | 10 minutes; then the maker can try again |
+| the reason why a file is gone | one minute after it was deleted, for whoever still waits for it |
 | a link: its id, hash of the reference, kind, maker, build, file, times | 12 months after its end, so that an old link says `link_used` and not `link_unknown`; with an installation in force as long as that, so that its maker can end it |
 | an installation: hash of the key, kind, maker, bundle identifier, file, link, times | 12 months after the last sign of life |
 | the mark of a maker | as long as the maker is a customer |
@@ -190,28 +198,49 @@ room of another. In numbers for a store of 5000 MB (`BUILD_GATEWAY_MAX_STORED_MB
 
 | Part | Rule | Here |
 |---|---|---|
-| each maker for sure | a fiftieth of the store. Whoever stays below never hears `store_full`, whatever the others do | 100 MB |
-| above that, all makers together | three tenths of the store. When it is used up, or the whole store is, whoever wants more than the sure part gets `507 store_full` | 1500 MB |
+| each maker for sure | a fiftieth of the store. Whoever stays below never hears `store_full`, whatever the others do, as long as the bucket really has the room that we count with | 100 MB |
+| above that, all makers together | three tenths of the store. When it is used up, or the whole store is by our count, whoever wants more than the sure part gets `507 store_full` | 1500 MB |
 | one maker in all | `BUILD_GATEWAY_MAX_INSTALL_MB`, else `413 too_much_stored`; the answer names the three largest files, which the maker can withdraw | 1000 MB |
 | meant for the sure parts | the rest of the half. It is enough for 10 makers who use theirs up | 1000 MB |
 
 - With more than 10 such makers their files go into the room of the builds. From 80 % of these
   1000 MB on there is a warning in the log: then the store has to grow. The program does not take
   anything back from a maker who has room for sure. Behind it stand the quota of the bucket and the disk.
+  If these are full before our count is, everybody gets `507 store_full`, and there is an error in our log.
 - Of one app only the **largest** file counts. For a while up to three are there: the one on
   the iPhone, the one that a link is for, and the one that is being made. So a new version needs
   only the room that it has more than the one before it, and the count of a maker says less than the
-  disk holds. The whole store is counted in full.
+  disk holds. The whole store is counted in full. A file that was given up counts in full for its maker
+  too, from the moment its size is known until it is deleted.
 - *Left over:* whoever has builds in many workspaces has many sure parts. For builds a workspace
   needs an API key, which an operator gives out.
 
 **No limit goes by the address of the caller.** Behind some entries every iPhone arrives with the
 same address. Such a limit would count the whole world as one iPhone, and one stranger could stop
-everybody's installs. Tries with unknown links have no common limit either: before the look into
-the database it would stop the real links too, and behind it it would save nothing. 256 random
-bits need no protection against guessing. Nothing at the entry limits them today either. Measured
-on one processor: one process answers some 13,000 unknown links in a second, and `/readyz` stays
-below 10 milliseconds meanwhile; a customer's list of builds takes 45 milliseconds instead of one.
+everybody's installs. Tries with unknown links have no common limit by number either: without the
+address nothing tells a stranger from a guest before the answer is there, so it would refuse the real
+links with the others. 256 random bits need no protection against guessing.
+
+**What a flood of unknown links must not do** is stop the customers. So the calls without an account
+have at most 4 questions at the database at a time, in each pod, and the rest waits in line. That holds
+for looking at a link, using it and checking an installation key, not for sending the file. Whoever has
+waited 45 seconds hears `503 busy` with `Retry-After`; no link is used up by that. The choice was made
+by a measurement in an independent reading, with a trial of each: one process on one processor, 600
+connections that ask for unknown links as fast as they can, one run each:
+
+| | unknown links a second | a customer's list of builds, half in / worst | a real link, half in / worst | real links refused |
+|---|---|---|---|---|
+| no flood | | 1 / 2 ms | 1 / 4 ms | 0 of 40 |
+| without the line | 6,260 | 103 / 187 ms | 191 / 280 ms | 0 of 40 |
+| **4 at a time, the rest waits** | 5,843 | **2 / 21 ms** | 115 / 152 ms | **0 of 40** |
+| a common limit of 200 a second | 9,835 | 162 / 947 ms | 71 / 641 ms | 38 of 40 |
+| a common limit of 5,000 a second | 10,949 | 89 / 520 ms | 145 / 565 ms | 5 of 40 |
+
+The program as it is now, measured again on another machine with and without the line: a customer's list 4 ms instead
+of 142 (worst 55 instead of 273), a real link 158 ms instead of 267, an installation key 311 instead of 425, none refused.
+
+The line protects the customers, and in this flood it refused no real link. It does not end a flood: with a
+larger one the wait gets longer, up to the 45 seconds. Only the entry could end it, and nothing there does today.
 
 ### 5. Threats
 
@@ -232,8 +261,8 @@ below 10 milliseconds meanwhile; a customer's list of builds takes 45 millisecon
 | | Our database gets out | Only hashes of references and keys. The marks are readable, and open nothing |
 | | A cache in between keeps an answer | `no-store` on all, also on `401`, `404` and `405` |
 | | The preview of a messenger uses the link up | It does not get the part behind `#`; and only `POST /v1/installs` uses a link |
-| **D**enial of service | Many requests | Limits per link and per installation key, body at most 4 KiB. An unknown reference costs one indexed read, one in a wrong form none. No open call reads anything that a build can make long; with the largest list of rights and 32 callers at once a process stays below 100 MB. *Left over:* a flood, which only the entry can stop, and which nothing there stops today |
-| | Stop the installs of others | No limit goes by the address or by unknown links. Each maker has room for sure, and the makers take turns. *Left over:* two makers who fill the common part leave the others 100 MB each |
+| **D**enial of service | Many requests | Limits per link and per installation key, body at most 4 KiB. An unknown reference costs one indexed read, one in a wrong form none, and all calls without an account share 4 of the 10 connections to the database. No open call reads anything that a build can make long; with the largest list of rights and 32 callers at once a process stays below 100 MB. *Left over:* a flood makes the installs slower as long as it lasts (section 4). Only the entry can end it, and nothing there does today |
+| | Stop the installs of others | No limit goes by the address or by unknown links. Each maker has room for sure, and the makers take turns, in making and in clearing up. Who begins files and takes them back has one at a time, and what is left of it goes at once. *Left over:* two makers who fill the common part leave the others 100 MB each |
 | | Many or large files | Limits per maker and in all, two files at a time per pod, fixed memory, 30 minutes at most for each |
 | **E**levation of privilege | Use one link on many iPhones | The atomic update |
 | | Use a key for another app | A key is bound to one file; the request names none but by its SHA-256 |

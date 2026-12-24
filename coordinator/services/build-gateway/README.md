@@ -35,7 +35,7 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `POST` | `/v1/builds/{id}/install-links` | A link that installs the app of the build on an iPhone. |
 | `GET` | `/v1/builds/{id}/install-links` | What became of the links, without the links themselves. |
 | `DELETE` | `/v1/builds/{id}/install-links/{link}` | Takes a link back, or ends the installation from it. |
-| `DELETE` | `/v1/builds/{id}/install-links` | Takes back all that the build has on iPhones, with the file. `?file=` for one result. |
+| `DELETE` | `/v1/builds/{id}/install-links` | Takes back all that the build has on iPhones, with the file. `?file=<name of a result>` for that one; a name that the build does not have, or anything else in the query, is `400`, and nothing is taken back. |
 | `GET` | `/v1/xcode-versions` | Discovery: approved Xcode versions + default. |
 
 Without an API key, for the iPhone; every answer has `Cache-Control: no-store`:

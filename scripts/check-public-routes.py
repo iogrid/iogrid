@@ -18,7 +18,7 @@ Secret that has it: a caller with another value is refused. That no workload
 names the Secret with the key of the test chain's payer: no service pays out. And
 that the NetworkPolicies in the same file let exactly its callers into billing-svc,
 which must be there when the file has workloads.
-Needs PyYAML. It also takes what a cluster really has:
+Needs Python 3.11 or newer and PyYAML. It also takes what a cluster really has:
 
     kubectl -n iogrid get ingressroute,ingressroutetcp,ingress,middleware,deployment,statefulset,networkpolicy -o yaml > /dev/shm/live.yaml
     scripts/check-public-routes.py /dev/shm/live.yaml

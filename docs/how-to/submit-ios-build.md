@@ -188,8 +188,11 @@ LINKS="https://build.iogrid.org/v1/builds/$BUILD_ID/install-links"
 curl -sS -H "Authorization: Bearer $IOGRID_API_KEY" "$LINKS"                     # what became of each link
 curl -sS -X DELETE -H "Authorization: Bearer $IOGRID_API_KEY" "$LINKS/$LINK_ID"  # one link, or the installation from it
 curl -sS -X DELETE -H "Authorization: Bearer $IOGRID_API_KEY" "$LINKS"           # all from this build, with the file
+curl -sS -X DELETE -H "Authorization: Bearer $IOGRID_API_KEY" "$LINKS?file=App.xcarchive.zip"  # only what was made of this result
 ```
 
+`204` means that it is done. With `400` nothing was taken back, for example because the build has no result of that name.
+If you take an app back while its file is still being made, the next one may be `503 busy` for some seconds.
 An app that is on an iPhone already stays there and runs until its signature ends. It is not renewed any more.
 
 `422` with a word that begins with `package_` says why the app cannot be installed on an iPhone.
@@ -260,7 +263,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
 | `POST /v1/builds/{id}/install-links` | a link that [installs the app on your iPhone](#get-the-app-onto-your-own-iphone) |
 | `GET /v1/builds/{id}/install-links` | what became of the links |
-| `DELETE /v1/builds/{id}/install-links/{link}`, `DELETE /v1/builds/{id}/install-links` | takes back one link, or all of the build with the file (`?file=`: of one result) |
+| `DELETE /v1/builds/{id}/install-links/{link}`, `DELETE /v1/builds/{id}/install-links` | takes back one link, or all of the build with the file (`?file=<name>`: of one result) |
 | `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
 | `GET /v1/builds` | your latest builds, without their `env_vars` (`?status=`, `?limit=`, at most 100) |
 

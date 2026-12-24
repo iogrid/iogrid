@@ -876,7 +876,7 @@ The services can go first and the Macs days later. Until then nothing is built, 
 
 **The way back**, until step 9, is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
 
-**Links for iPhones** (ADR 0005) came later, and their order is `build-gateway` with its network policy, then `gateway-bff` with its own, then `infra/k8s/traefik/ingressroutes.yaml`. Each step works with what was there before; without the last one nothing of it is open to the outside. While a `build-gateway` from before still runs, it does not count these files. The way back is the images from before; the new tables stay, and links and installations work again with the next `build-gateway` that knows them.
+**Links for iPhones** (ADR 0005) came later, and their order is `build-gateway` with its network policy, then `gateway-bff` with its own, then `infra/k8s/traefik/ingressroutes.yaml`. Each step works with what was there before; without the last one nothing of it is open to the outside. The same file closes `/readyz`, `/v1` and all else of `gateway-bff` on `api.iogrid.org` that is not `/healthz`, `/api/v1` or `/status`; proof: `curl -s -o /dev/null -w '%{http_code}\n' https://api.iogrid.org/readyz` prints 404, and the same with `/healthz` 200. While a `build-gateway` from before still runs, it does not count these files. The way back is the images from before; the new tables stay, and links and installations work again with the next `build-gateway` that knows them.
 
 ### 7.4 Mark a Mac as trusted
 
@@ -911,9 +911,11 @@ One customer must not be able to fill the store or the memory for all others. Th
 
 **The store fills up.** From 80 % on, `build-gateway` logs `the store for the files of builds is nearly full` with each new file. At the limit builds that return something are refused with `507`, and one whose result finds no room ends as `failed` and is not charged. What helps, in this order:
 
-1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`, and the same with `build_gateway_install_files` for the files that iPhones install. Those stay as long as an installation is in force, up to a year after its last sign of life. Their maker can withdraw them (ADR 0005).
+1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`, and the same with `build_gateway_install_files` for the files that iPhones install. Those stay as long as an installation is in force, up to a year after its last sign of life. Their maker can withdraw them (ADR 0005). Rows with `bytes = 0` take no room.
 2. A shorter `BUILD_GATEWAY_RETENTION_DAYS`, then a restart: what is older is deleted at once.
 3. A larger bucket on a disk that has the space, then a larger `BUILD_GATEWAY_MAX_STORED_MB`.
+
+**`the object store takes nothing more, although there should be room`**: the quota of the bucket, or its disk, is reached before `BUILD_GATEWAY_MAX_STORED_MB` is. Everybody hears `507` then, also whoever has room for sure. Put the three in order as above.
 
 **`the makers use most of the room that each of them has for sure`** comes from 80 % of 1000 MB on, a fifth of the store: about 8 customers with 100 MB of apps on iPhones each. Beyond that nobody is refused, and the files take the room of the builds. So make the store larger before it comes to that (number 3 above).
 
