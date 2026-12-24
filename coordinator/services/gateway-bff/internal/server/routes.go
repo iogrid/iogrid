@@ -10,7 +10,7 @@
 //	/api/v1/customer/*             —  GET/POST/DELETE (auth, customer role)
 //	/api/v1/admin/*                —  any  (auth, ADMIN role)
 //	/api/v1/vpn/*                  —  GET/POST (auth)
-//	/v1/builds*, /v1/xcode-versions — any  (anon — 403, builds are off)
+//	/v1/builds*, /v1/xcode-versions — any  (anon — 403, only with BUILDS_OFF)
 //
 // Cross-cutting middleware (CORS, JWT parse, rate-limit) is layered
 // once at the top of the v1 sub-router.
@@ -109,10 +109,10 @@ func Mount(deps Deps) func(chi.Router) {
 		// (it predates the BFF's customer-facing /api/v1/* tree).
 		r.Route("/v1", func(r chi.Router) {
 			r.Get("/", indexHandler)
-			// The paths of build-gateway. An installation without it leads its
-			// public address for builds here (openova: products/iogrid, builds.enabled).
-			for _, path := range []string{"/xcode-versions", "/builds", "/builds/*"} {
-				r.HandleFunc(path, buildsOff)
+			if deps.Config.BuildsOff { // the paths of build-gateway, which is not there
+				for _, path := range []string{"/xcode-versions", "/builds", "/builds/*"} {
+					r.HandleFunc(path, buildsOff)
+				}
 			}
 		})
 
