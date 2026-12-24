@@ -121,11 +121,13 @@ func TestSlowVisitor(t *testing.T) {
 				}
 				s.mu.Unlock()
 			}
-			// Had it waited for him, it would have needed 20 ms for each picture. Half of that is
-			// many times what 80 MiB take at the most that a device may send, also on a busy machine.
-			if took, most := time.Since(begin), time.Duration(sent)*10*time.Millisecond; took > most {
-				t.Errorf("the device needed %v, more than %v: it waited for the visitor", took, most)
+			// Had it waited for him, nothing had been dropped. The time says less: a busy machine
+			// needs long for 80 MiB without anybody waiting.
+			v.mu.Lock()
+			if got := len(v.pictures); got > int(sent)*3/4 {
+				t.Errorf("he has %d of %d pictures already: the device waited for him", got, sent)
 			}
+			v.mu.Unlock()
 			if most > lineBytes {
 				t.Errorf("%d bytes waited", most)
 			}
