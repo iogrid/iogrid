@@ -468,8 +468,8 @@ Before you say yes:
   - Programs of people whom you do not know run on this Mac. Each one runs in a
     closed virtual machine that is deleted afterwards. It uses your internet line,
     but it reaches neither this Mac nor the other devices in your home.
-  - It takes 50 GB of the disk for good, 90 GB have to be free now, and 27 GB are
-    downloaded once. (A Mac without Xcode needs 125 GB and downloads 69 GB.)
+  - It takes 50 GB of the disk for good, 90 GB have to be free now, and about 36 GB
+    are downloaded once. (A Mac without Xcode needs 125 GB and downloads 69 GB.)
   - While a build runs, it takes 8 GB of memory and most of the processors.
   - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
     builds away from your home network, gets administrator rights.
