@@ -60,48 +60,73 @@ func (o oneApp) OpenResult(context.Context, string, string, string) (*builds.Art
 	}{bytes.NewReader(o.app), io.NopCloser(nil)}, nil
 }
 
-func TestMaking_ALongWork(t *testing.T) {
-	t.Cleanup(install.SetTouchEvery(20 * time.Millisecond)) // after the replicas have ended
+// workshop has two replicas on one database, and a store that takes a file only when it is told to.
+type workshop struct {
+	*testing.T
+	pool     *pgxpool.Pool
+	ahead    atomic.Int64 // of the clock of both
+	files    *slowStore
+	one, two *install.Service
+	n        int
+}
+
+// newWorkshop makes one whose replicas look every so often whether their work is still wanted.
+func newWorkshop(t *testing.T, touchEvery time.Duration) *workshop {
+	t.Helper()
 	dsn := os.Getenv("BUILD_GATEWAY_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("BUILD_GATEWAY_TEST_DATABASE_URL is not set")
 	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
+	t.Cleanup(install.SetTouchEvery(touchEvery)) // after the replicas have ended
+	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	var ahead atomic.Int64
-	now := func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
-	st := store.NewPostgres(pool, now)
-	if err := st.EnsureSchema(ctx); err != nil {
+	w := &workshop{T: t, pool: pool, files: &slowStore{s3artifact.NewInMemory(), make(chan string, 9), make(chan struct{}, 9), func() {}}}
+	if err := store.NewPostgres(pool, w.now).EnsureSchema(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	files := &slowStore{s3artifact.NewInMemory(), make(chan string, 9), make(chan struct{}, 9), func() {}}
-	replica := func() *install.Service {
-		s := install.New(install.Options{Store: st, Builds: oneApp{apptest.Archive("Demo", "org.example.demo", "1", nil)}, Storage: files, Now: now,
-			TrustedSince: func(context.Context, string) (time.Time, error) { return time.Unix(1, 0), nil }, Logger: slog.New(slog.DiscardHandler)})
-		t.Cleanup(func() { _ = s.Close(ctx) })
-		return s
+	w.one, w.two = w.replica(), w.replica()
+	return w
+}
+
+func (w *workshop) now() time.Time { return time.Now().Add(time.Duration(w.ahead.Load())) }
+
+func (w *workshop) replica() *install.Service {
+	s := install.New(install.Options{Store: store.NewPostgres(w.pool, w.now), Builds: oneApp{apptest.Archive("Demo", "org.example.demo", "1", nil)}, Storage: w.files, Now: w.now,
+		TrustedSince: func(context.Context, string) (time.Time, error) { return time.Unix(1, 0), nil }, Logger: slog.New(slog.DiscardHandler)})
+	w.Cleanup(func() { _ = s.Close(context.Background()) })
+	return s
+}
+
+func (w *workshop) newBuild() string {
+	w.n++
+	return fmt.Sprintf("build-%d-%d", time.Now().UnixNano(), w.n)
+}
+
+// begin returns a build of this maker whose file the first replica is at work on.
+func (w *workshop) begin(maker string) (build string) {
+	w.Helper()
+	build = w.newBuild()
+	if _, err := w.one.NewLink(context.Background(), maker, build, "", 0); !errors.Is(err, install.ErrMaking) {
+		w.Fatal(err)
 	}
-	one, two := replica(), replica()
-	n := 0
-	newBuild := func() string { n++; return fmt.Sprintf("build-%d-%d", time.Now().UnixNano(), n) }
-	begin := func(maker string) (build string) {
-		t.Helper()
-		build = newBuild()
-		if _, err := one.NewLink(ctx, maker, build, "", 0); !errors.Is(err, install.ErrMaking) {
-			t.Fatal(err)
-		}
-		<-files.begun
-		return build
-	}
-	state := func(build string) (s string) {
-		t.Helper()
-		_ = pool.QueryRow(ctx, `SELECT state FROM build_gateway_install_files WHERE build_id = $1`, build).Scan(&s)
-		return s
-	}
+	<-w.files.begun
+	return build
+}
+
+// state is that of the file of a build, or empty if there is none.
+func (w *workshop) state(build string) (s string) {
+	w.Helper()
+	_ = w.pool.QueryRow(context.Background(), `SELECT state FROM build_gateway_install_files WHERE build_id = $1`, build).Scan(&s)
+	return s
+}
+
+func TestMaking_ALongWork(t *testing.T) {
+	w := newWorkshop(t, 20*time.Millisecond)
+	ctx, pool, ahead, files, one, two := context.Background(), w.pool, &w.ahead, w.files, w.one, w.two
+	newBuild, begin, state := w.newBuild, w.begin, w.state
 
 	// It takes 20 minutes, and the other replica cleans up all the while.
 	build := begin("ada")
@@ -136,7 +161,8 @@ func TestMaking_ALongWork(t *testing.T) {
 	<-files.begun
 
 	// The others took it for dead. It gives the work up and leaves nothing.
-	one = replica()
+	w.one = w.replica()
+	one = w.one
 	build = begin("ada")
 	if _, err := pool.Exec(ctx, `UPDATE build_gateway_install_files SET state = 'gone' WHERE build_id = $1`, build); err != nil {
 		t.Fatal(err)
@@ -260,6 +286,7 @@ func TestMaking_ALongWork(t *testing.T) {
 		for deadline := time.Now().Add(5 * time.Second); state(build) != "ready" && time.Now().Before(deadline); {
 			time.Sleep(time.Millisecond)
 		}
+		var err error
 		if how == "taken back" {
 			err = one.Withdraw(ctx, "dan", build, "")
 		} else {
@@ -274,10 +301,16 @@ func TestMaking_ALongWork(t *testing.T) {
 			t.Errorf("%s: whoever waited: %v", how, err)
 		}
 	}
+}
+
+// Here the replicas do not look by themselves whether their work is still wanted.
+func TestMaking_TakenBackMeanwhile(t *testing.T) {
+	w := newWorkshop(t, time.Hour)
+	ctx, ahead, files, one, two := context.Background(), &w.ahead, w.files, w.one, w.two
+	newBuild, begin, state := w.newBuild, w.begin, w.state
 
 	// It is taken back on the other replica, and the one that is at work on it does not know yet.
 	// Until it does, the maker can begin no other one. When it is dead, that is after 5 minutes.
-	install.SetTouchEvery(time.Hour)
 	far := begin("dan")
 	if err := two.Withdraw(ctx, "dan", far, ""); err != nil {
 		t.Error(err)
