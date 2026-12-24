@@ -908,7 +908,7 @@ func TestInstalls_AfterAFailure(t *testing.T) {
 	full := linksOf(p.build("key-of-ada", demoApp("org.example.demo", "1.5")))
 	p.files.FailPuts(s3artifact.ErrFull)
 	p.wants("the store is full", 507, "store_full", "POST", full, "key-of-ada", "")
-	if s := log.String(); !strings.Contains(s, "although there should be room") {
+	if s := log.String(); !strings.Contains(s, `"level":"ERROR","msg":"the object store takes nothing more, although there should be room`) {
 		t.Errorf("nobody of us hears of it: %s", s)
 	}
 	p.files.FailPuts(nil)
