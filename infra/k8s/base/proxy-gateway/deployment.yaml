@@ -40,6 +40,8 @@ spec:
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
+      # The 10 s of the hook below, and up to 20 s for open connections.
+      terminationGracePeriodSeconds: 45
       priorityClassName: iogrid-serving
       serviceAccountName: proxy-gateway
       automountServiceAccountToken: true
@@ -129,6 +131,11 @@ spec:
             limits:
               cpu: 2000m
               memory: 1Gi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             tcpSocket:
               port: tls
@@ -139,7 +146,9 @@ spec:
           readinessProbe:
             tcpSocket:
               port: tls
-            initialDelaySeconds: 5
+            # It says ready without having reached anything, and its network rules open some
+            # seconds after its start.
+            initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
