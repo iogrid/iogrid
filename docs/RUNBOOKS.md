@@ -31,10 +31,10 @@ The image reroll changes images only, so these steps are done once by hand.
 kubectl -n iogrid delete deployment/settlement-worker service/settlement-worker --ignore-not-found
 ```
 
-**2. `billing-svc` as the manifests have it, and who may call it.** After the reroll has brought its new image. Read the difference first: the image must not be in it.
+**2. `billing-svc` as the manifests have it, and who may call it.** After the reroll has brought its new image. Take the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)): the one of this repository empties `IOGRID_ALARM_MAIL_TO` and opens port 587 to every address. Read the difference first: the image must not be in it.
 
 ```bash
-kubectl kustomize infra/k8s/overlays/prod | yq '
+kubectl kustomize ../installation | yq '
   select((.kind == "ConfigMap" and .metadata.name == "billing-svc-config")
       or (.kind == "Deployment" and .metadata.name == "billing-svc")
       or (.kind == "NetworkPolicy" and .metadata.name == "billing-svc-allow"))' > /dev/shm/billing.yaml
@@ -938,7 +938,19 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 
-**On a running system.** The image reroll brings the code and its migration. Until the manifests are applied as well, the ledger refuses every caller and `/credit` shows an error; everything else goes on. Set `IOGRID_ALARM_MAIL_TO` and the address of the mail server in the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)), then:
+**On a running system.** The image reroll brings the code and its migration. Until the manifests are applied as well, the ledger refuses every caller, and `/credit` and the first page of `admin` show an error; everything else goes on.
+
+Set the mailbox for alarms in the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)), where the address of the mail server stands already:
+
+```yaml
+  # FILL IN: who gets the alarms
+  - target: {kind: ConfigMap, name: billing-svc-config}
+    patch: |-
+      - {op: replace, path: /data/IOGRID_ALARM_MAIL_TO, value: alarms@example.com}
+```
+
+Does `billing-svc` have a policy for its outgoing traffic yet? `kubectl -n iogrid get networkpolicy billing-svc-allow -o jsonpath='{.spec.policyTypes}'` names `Egress` then. If not, take the line with `NetworkPolicy` out of the command below and leave the policy to section 6, which proves each connection; the mails go out without it.
+
 
 ```bash
 kubectl kustomize ../installation | yq '
