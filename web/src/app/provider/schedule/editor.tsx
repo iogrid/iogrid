@@ -27,12 +27,20 @@ import type {
 } from "@/lib/types";
 
 /** Caps validation. UI-side only; the BFF re-validates on POST. */
+// The words stand next to the cap on the page.
+const cap = (most: number) =>
+  z
+    .number("Expected number, received nan")
+    .int("Expected integer, received float")
+    .min(0, "Number must be greater than or equal to 0")
+    .max(most, `Number must be less than or equal to ${most}`);
+
 const capsSchema = z.object({
-  bandwidthCapGbPerMonth: z.number().int().nonnegative().max(100_000),
-  cpuCapPercent: z.number().int().min(0).max(100),
-  memoryCapPercent: z.number().int().min(0).max(100),
-  gpuCapPercentWhenIdle: z.number().int().min(0).max(100),
-  gpuCapPercentWhenActive: z.number().int().min(0).max(100),
+  bandwidthCapGbPerMonth: cap(100_000),
+  cpuCapPercent: cap(100),
+  memoryCapPercent: cap(100),
+  gpuCapPercentWhenIdle: cap(100),
+  gpuCapPercentWhenActive: cap(100),
 });
 
 interface FormState {

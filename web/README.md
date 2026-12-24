@@ -2,7 +2,7 @@
 
 Next.js 15 App Router management plane. TypeScript 5 strict, Tailwind 4,
 NextAuth.js v5 (Google + magic-link email), TanStack Query, React Hook Form
-+ Zod, Vitest + Playwright + Storybook.
++ Zod, Vitest + Playwright.
 
 All routes live under the **iogrid.org apex**. The old `app.iogrid.org`
 subdomain is retired (301 → apex); the operator console is a **separate

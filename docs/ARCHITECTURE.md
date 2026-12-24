@@ -288,7 +288,6 @@ Sign-in is email **magic-link** (working) plus **Google OAuth** (the button is h
 - **WebSocket** for the in-product chat support widget.
 - **Playwright** for E2E tests.
 - **Vitest** for unit tests.
-- **Storybook** for component library development.
 
 ### 4.3 Data fetching pattern
 
