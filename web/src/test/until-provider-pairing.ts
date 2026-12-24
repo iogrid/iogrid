@@ -12,11 +12,8 @@ export const UNTIL_PROVIDER_PAIRING: Record<string, string[]> = {
     "Provider app and VPN: share idle bandwidth and compute for cash, a free VPN or $GRID, and use the mesh VPN (free 2 GB a month).",
   ],
   "/": [
-    // app/page.tsx: subtitle and cards. The three buttons stand next to the subtitle.
+    // app/page.tsx: subtitle and cards.
     "Share idle bandwidth, CPU, GPU, or a few hours of Mac time.",
-    "Block category",
-    "Block customer",
-    "Block destination",
     "Docker compute",
     "Run OCI containers on home Linux + Mac providers.",
     "gVisor-isolated.",
