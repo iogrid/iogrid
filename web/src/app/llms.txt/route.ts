@@ -20,7 +20,7 @@ const TEXT = `# iogrid
 ## Products
 
 ${products}
-- [VPN](https://iogrid.org/vpn): mesh VPN funded by enterprise customers, not user data. Free 2 GB a month, Plus $2.99, Pro $4.99; command-line program for Mac and Linux, iOS app in a closed beta test.
+- [VPN](https://iogrid.org/vpn): mesh VPN funded by enterprise customers, not user data. Free 2 GB a month, Plus $2.99, Pro $4.99; command-line program for Linux, iOS app in a closed beta test.
 - [$GRID token](https://iogrid.org/token): work token on Solana; 1B supply, halving every 2 years, 2% of revenue burned.
 
 ## Pages
