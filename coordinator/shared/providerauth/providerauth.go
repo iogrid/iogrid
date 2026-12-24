@@ -207,7 +207,7 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 	if err != nil {
 		return outage(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, ErrInvalid
