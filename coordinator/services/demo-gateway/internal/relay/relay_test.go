@@ -152,6 +152,40 @@ func TestSlowVisitor(t *testing.T) {
 	}
 }
 
+// What waits has an end whatever the device sends, also when no key frame comes any more.
+func TestLine_HasAnEnd(t *testing.T) {
+	put := func(l *line, key bool, size int) (dropped int, ask bool) {
+		return l.picture(&wire.Picture{Out: make([]byte, size), Key: key})
+	}
+	for name, size := range map[string]int{"in number": 100, "in bytes": 100 << 10} {
+		l := newLine(time.Hour)
+		put(l, true, size)
+		full := false
+		for range 1000 {
+			dropped, ask := put(l, false, size)
+			if len(l.items) > lineMessages || l.bytes > lineBytes {
+				t.Fatalf("%s: %d pictures with %d bytes wait", name, len(l.items), l.bytes)
+			}
+			if full && (dropped != 1 || !ask) {
+				t.Fatalf("%s: a picture that nobody can show: %d dropped, asks %v", name, dropped, ask)
+			}
+			full = full || ask
+		}
+		if !full || len(l.items) != 0 {
+			t.Errorf("%s: %d pictures of before wait", name, len(l.items))
+		}
+		if _, ask := put(l, true, size); ask || len(l.items) != 1 {
+			t.Errorf("%s: it does not go on with a key frame", name)
+		}
+	}
+	l := newLine(10 * time.Millisecond)
+	put(l, true, 1)
+	time.Sleep(20 * time.Millisecond)
+	if dropped, ask := put(l, false, 1); dropped != 2 || !ask {
+		t.Errorf("old pictures: %d dropped, asks %v", dropped, ask)
+	}
+}
+
 // A visitor who takes nothing at all is gone after a while. The device does not notice.
 func TestVisitorWhoTakesNothing(t *testing.T) {
 	e := newEnv(t)
