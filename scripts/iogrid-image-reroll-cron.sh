@@ -37,7 +37,7 @@ set -uo pipefail
 
 CLONE="${IOGRID_REROLL_CLONE:-/home/openova/.local/iogrid-reroll}"
 REMOTE="${IOGRID_REROLL_REMOTE:-https://github.com/iogrid/iogrid.git}"
-EDGE_URL="${EDGE_URL:-https://iogrid.org}"
+EDGE_URL="${EDGE_URL:-https://api.iogrid.org/healthz}"
 
 ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 log() { printf '%s [reroll-cron] %s\n' "$(ts)" "$*"; }
@@ -53,27 +53,30 @@ fi
 
 # A dedicated checkout keeps the cron clear of the developer working tree
 # (concurrent Claude/operator sessions race the primary checkout's branch).
+stale=0
 if [[ ! -d "$CLONE/.git" ]]; then
   log "bootstrapping dedicated clone at $CLONE"
   git clone --quiet "$REMOTE" "$CLONE" || { log "FATAL: clone failed"; exit 1; }
 fi
 
 cd "$CLONE" || { log "FATAL: cannot cd $CLONE"; exit 1; }
-git fetch --quiet origin main || { log "WARN: git fetch failed — using cached markers"; }
-git reset --hard --quiet origin/main || { log "WARN: reset failed"; }
+git fetch --quiet origin main || { log "WARN: git fetch failed — using cached markers"; stale=1; }
+git reset --hard --quiet origin/main || { log "WARN: reset failed"; stale=1; }
 
-# Pre-flight: only deploy onto a currently-healthy edge. If the edge is already
-# down, a roll won't help and could muddy the incident — bail and let the
-# operator look.
+# Pre-flight: is there an edge at all? ANY answer is one, also a 503: that is a
+# service that does not run, and its new image may be the repair. Asking for the
+# 200 of one service kept the images of all others away while that one was off.
 code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$EDGE_URL" 2>/dev/null)"
-if [[ "$code" != "200" ]]; then
-  log "SKIP: edge $EDGE_URL = $code (not 200) — refusing to roll onto an unhealthy edge"
-  exit 0
+if [[ "$code" == "000" || -z "$code" ]]; then
+  log "SKIP: edge $EDGE_URL does not answer — refusing to roll"
+  exit 1
 fi
 
-log "edge $EDGE_URL=200 @ $(git rev-parse --short HEAD); running sanctioned image-only reroll"
+log "edge $EDGE_URL=$code @ $(git rev-parse --short HEAD); running sanctioned image-only reroll"
 NS="${NS:-iogrid}" bash scripts/reroll-iogrid-deployments.sh
 rc=$?
+# An old list of images rolls nothing new: that run was no success.
+[[ "$rc" -ne 0 ]] || rc=$stale
 
 post="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$EDGE_URL" 2>/dev/null)"
 log "reroll exit=$rc; edge after=$post"
