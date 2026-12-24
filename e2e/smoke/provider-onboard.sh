@@ -5,7 +5,7 @@
 #   1. A signed-in user opens iogrid.org/onboard. The website asks gateway-bff
 #      for a pairing token (POST /api/v1/provide/pairing-tokens), which calls
 #      IssuePairingToken for that user, and shows it in the install command.
-#   2. The installer runs `iogridd pair <token>`; the daemon sends the
+#   2. The installer runs `iogridd pair`; the daemon sends the
 #      token + a CSR for its own key to POST /api/v1/providers/pair.
 #   3. providers-svc consumes the token, persists the Provider row and
 #      returns a signed client certificate + the CA bundle.
@@ -13,7 +13,7 @@
 #      (GET /api/v1/provide/pairing-tokens/{id}) and shows the machine.
 #
 # We make the same calls with a throwaway key, and check that the token works
-# only once and is in no log. A daemon needs only its pairing token; the RPCs,
+# for one machine only and is in no log. A daemon needs only its pairing token; the RPCs,
 # PairDaemon included, are for in-cluster callers and refuse a call without the
 # service token.
 
@@ -74,13 +74,13 @@ assert_eq "$(pairing_state "$OWNER_ID")" 200 "state of the unused token"
 assert_eq "$(jq -c . /tmp/pair-state.json)" '{"state":"waiting"}' "state of the unused token"
 assert_eq "$(pairing_state 99999999-9999-4999-8999-999999999999)" 404 "somebody else's token"
 
-DAEMON_CSR=$(openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-  -keyout /dev/null -subj /CN=e2e-test-provider 2>/dev/null)
-PAIR_REQ=$(jq -n --arg token "$TOKEN" --arg csr "$DAEMON_CSR" '{
-  pairing_token: $token,
-  csr_pem: $csr,
-  display_name: "e2e-test-provider"
-}')
+# pair_request <file for the key> — a machine of its own.
+pair_request() {
+  jq -n --arg token "$TOKEN" --arg csr "$(openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$1" -subj /CN=e2e-test-provider 2>/dev/null)" \
+    '{pairing_token: $token, csr_pem: $csr, display_name: "e2e-test-provider"}'
+}
+PAIR_REQ=$(pair_request /dev/null)
 http_code=$(pair "$PAIR_REQ" /tmp/pair-resp.json)
 flow_log "pair code=$http_code body=$(head -c 240 /tmp/pair-resp.json)"
 assert_eq "$http_code" 200 "pairing status"
@@ -89,8 +89,12 @@ PROVIDER_ID=$(jq -r '.provider_id // empty' /tmp/pair-resp.json)
 jq -e '(.cert_pem | length > 0) and (.server_ca_pem | length > 0)' /tmp/pair-resp.json >/dev/null \
   || fail "pairing returned no client certificate or CA bundle"
 
+# The answer may have been lost: the same machine may ask again.
 http_code=$(pair "$PAIR_REQ" /tmp/pair-again.json)
-assert_eq "$http_code" 403 "second use of the same pairing token"
+assert_eq "$http_code" 200 "the same machine once more"
+assert_eq "$(jq -r .provider_id /tmp/pair-again.json)" "$PROVIDER_ID" "id of the same machine once more"
+http_code=$(pair "$(pair_request /dev/null)" /tmp/pair-other.json)
+assert_eq "$http_code" 403 "the same pairing token on another machine"
 
 assert_eq "$(pairing_state "$OWNER_ID")" 200 "state of the used token"
 assert_eq "$(jq -r '"\(.state) \(.machine.id)"' /tmp/pair-state.json)" "paired $PROVIDER_ID" \

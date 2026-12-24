@@ -800,7 +800,7 @@ token in it:
 # macOS
 curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=<token> sh
 # Linux
-curl -fsSL https://iogrid.org/install/linux | sudo IOGRID_PAIR_CODE=<token> sh
+curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<token> sh
 ```
 
 ```powershell
@@ -809,13 +809,16 @@ $env:IOGRID_PAIR_CODE='<token>'; iwr -useb https://iogrid.org/install/win | iex
 ```
 
 1. The website asks gateway-bff (`POST /api/v1/provide/pairing-tokens`), which asks providers-svc
-   (`IssuePairingToken`) for a token bound to the signed-in user. It works once, for 30 minutes; ten per user and
-   hour. The database holds only its SHA-256 hash.
-2. The installer downloads the program, verifies it, runs `iogridd pair <token>` and starts the service.
+   (`IssuePairingToken`) for a token bound to the signed-in user. It works for one machine; the command must be started within 30 minutes, ten per
+   user and hour. The database holds only its SHA-256 hash.
+2. The installer downloads the program, verifies it, asks the server whether the token is good, and starts the
+   service. When the program runs, `iogridd pair` uses the token. The token is on no command line.
 3. `iogridd pair` creates a key on the machine and redeems the token at `POST /api/v1/providers/pair` with a
    certificate request for that key. The key never leaves the machine. It identifies the machine: the same key
    again is the same machine, another key is another machine, also with the same host name (it is then called
-   "name (2)"). A machine that was suspended or deactivated is refused.
+   "name (2)"). A machine that was suspended or deactivated is refused. The pairing can be repeated: the same token
+   with the same key gives the same machine, also after the 30 minutes, so a lost answer leaves no second one.
+   A machine that is in another account is refused (409) unless its owner says `IOGRID_CHANGE_ACCOUNT=1`.
 4. In the same transaction providers-svc notes on the token which machine used it. The page asks for that every 5
    seconds (`GET /api/v1/provide/pairing-tokens/{id}`) and shows the machine as soon as it reports in after the
    pairing. The id is the hash of the token; it pairs nothing.
@@ -852,7 +855,7 @@ to build iOS apps for others does that: [ADR 0001](./adr/0001-ios-build-isolatio
 
 ### 11.6 Uninstall
 
-`iogridd uninstall` (Linux system service: `sudo iogridd --state-dir /var/lib/iogrid uninstall`; Windows: as administrator) stops the program and removes its service, identity and settings. The program file stays; delete it, or remove the package.
+`iogridd uninstall` (Linux system service: `sudo iogridd uninstall`; Windows: as administrator) stops the program and removes its service, identity and settings. The program file stays; delete it, or remove the package.
 
 ---
 

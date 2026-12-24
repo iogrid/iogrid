@@ -15,7 +15,7 @@ owner signs in at `https://iogrid.org/onboard`, copies the command for Linux and
 adds `IOGRID_VPN=1`:
 
 ```bash
-curl -fsSL https://iogrid.org/install/linux | sudo IOGRID_PAIR_CODE=<token> IOGRID_VPN=1 sh
+curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<token> IOGRID_VPN=1 sh
 ```
 
 The installer writes the system service `iogridd` (account `iogrid`, state in
@@ -36,8 +36,8 @@ same by hand, for a program built from source.
 ## Getting a pairing token
 
 A host must be paired before the coordinator accepts anything from it. The user who will own the host signs in, opens
-`https://iogrid.org/onboard` and copies the token out of the command (the value of `IOGRID_PAIR_CODE`). It works once,
-for 30 minutes.
+`https://iogrid.org/onboard` and copies the token out of the command (the value of `IOGRID_PAIR_CODE`). It works for one
+machine, for 30 minutes. `iogridd pair` asks for it.
 
 Pairing a host again keeps its provider id as long as `key.pem` in its state
 directory is the same.
