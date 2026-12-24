@@ -100,11 +100,30 @@ entry the real address of the client.
 
 A second proxy in front of Traefik, for example a CDN, adds one more entry: set
 `TRUSTED_PROXY_HOPS=2` for the services then, or every client counts as the CDN,
-and homes cannot learn their own address. From providers of three owners under
+and homes cannot learn their own address. The number is that of the proxies that
+add an entry: a balancer that only passes the connection on adds none and does
+not count. From providers of three owners under
 one address on, providers-svc tells none of these homes an address, so that they
 go off offer, and logs `provider.shared_address`. A carrier's NAT, which many
 homes really share, is named in `CARRIER_NAT_ADDRESSES`
 (`infra/k8s/base/providers-svc/configmap.yaml`).
+
+With `TRUSTED_PROXY_HOPS=2`, Traefik must take calls from that second proxy only.
+
+An entry in front that does not pass the caller's address on leaves an inside
+address there: private, loopback, link-local, of a carrier's NAT or unique-local
+(`FromOutside`, beside `ClientIP`). All such callers together have one larger
+limit in each service, which writes one line to its log when that begins
+(`callers come without an address of their own`). One caller is one IPv4 address
+or one IPv6 network (/64):
+
+| Service | What is limited | For one caller | For all without an address |
+|---|---|---|---|
+| identity-svc | sign-in mails an hour; besides, 3 for one e-mail address | `MAGIC_LINK_PER_IP_PER_HOUR`: 10 | `MAGIC_LINK_UNKNOWN_IP_PER_HOUR`: 300 |
+| gateway-bff, each replica | requests a second without a login, and at once | `ANONYMOUS_RATE_PER_SEC`: 10, `ANONYMOUS_BURST`: 20 | `ANONYMOUS_UNKNOWN_IP_RATE_PER_SEC`: 100, `ANONYMOUS_UNKNOWN_IP_BURST`: 200 |
+| telemetry-svc, each replica | subscriptions to the status page a minute | 60 | 300 |
+
+The common limits are for the time until the entry in front passes the address on.
 
 ### Apply
 
