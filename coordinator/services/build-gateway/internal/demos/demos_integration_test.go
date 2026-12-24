@@ -79,7 +79,10 @@ func TestDemo_WholeWay(t *testing.T) {
 		}
 	}
 	epoch := e.running(d)
-	if st := e.state(d); st.State != Running || st.Left < 590 || st.Left > 600 {
+	later := 1 // a build that came later: he has his Mac already
+	e.macs.SetState(order, workloadclient.State{Status: "running", StartedAt: time.Now(), BuildsBefore: &later, BuildsBeforeNext: &later})
+	e.round()
+	if st := e.state(d); st.State != Running || st.Left < 590 || st.Left > 600 || st.Machine || st.Builds != nil {
 		t.Errorf("%+v", st)
 	}
 	a := e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, End: EndedByVisitor})
@@ -382,6 +385,9 @@ func TestLine(t *testing.T) {
 	e.round()
 	if e.order(demos[1].ID) != "" {
 		t.Error("two orders at a time")
+	}
+	if st := e.state(demos[1]); st.Place != 1 || st.Machine || st.Builds != nil {
+		t.Errorf("%+v, and nobody knows a number while there is no order", st)
 	}
 	e.mac(e.order(demos[0].ID), builds.StatusCancelled)
 	e.round() // sees that the order has ended

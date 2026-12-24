@@ -1161,6 +1161,12 @@ func TestBuildsBefore(t *testing.T) {
 			see(newMac("not trusted"))
 			return e.submit(d, demo...)
 		}, 1, 1},
+		{"a build that another Mac gave back", func(e *buildEnv, d *D, _ func(store.Mac)) *store.Workload {
+			b := e.submit(d)
+			e.giveBack(d, e.take(d, "not trusted", b), true)
+			e.take(d, "a", b)
+			return e.submit(d, demo...)
+		}, 1, 1},
 		{"a build that the Mac cannot run is not in the way", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
 			m := newMac("a")
 			m.CannotStart = []string{otherImage}

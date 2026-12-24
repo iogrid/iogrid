@@ -204,10 +204,15 @@ mode. The page makes touches of them, so the relay and the device know nothing o
 picture and rests for 0.1 s before the finger goes up: a page turns from its half on, and without the rest a list would run on past
 what was not read (INFERRED from how iOS scrolls, not tried with a real app). It helps people who see the picture.
 
+**The keyboard on the glass.** What the visitor types comes to the simulated phone as from a keyboard at a cable, so the one on the glass may
+go away, as on a real iPhone. A tap on a field shows it again (measured on a Mac), so there is no button and no message for it. The page
+says it in one sentence under its field for text.
+
 ## Not met yet
 
-- Calls between the two services carry a static token, like those between the others today (READ `BUILD_GATEWAY_DISPATCH_TOKEN`). The
-  change to projected service-account tokens covers all of them at once.
+- `demo-gateway` calls `build-gateway` with a static token only. The others show a token of the cluster too by now (`token: shown` in
+  `infra/k8s/connections.yaml`), and `build-gateway` counts their calls, not this one. Before `build-gateway` refuses callers without
+  such a token, `demo-gateway` needs it as well: that mark in its row, the volume, and its name in `coordinator/shared/workload`.
 - Traces have no span per message, on purpose. Metrics are on `/metrics`, as with the other services here.
 - A device that loses its connection for a second loses the demo. A key to resume is possible later without a new version.
 - No sound.
