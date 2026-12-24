@@ -28,6 +28,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -60,7 +61,11 @@ func main() {
 
 	// Single shared HTTP client for all downstream Connect clients —
 	// connection pooling, TLS session reuse.
-	httpClient := &http.Client{Timeout: cfg.DownstreamTimeout}
+	transport := workload.Transport(nil, map[string]string{
+		workload.BillingSvc:  cfg.BillingSvcURL,
+		workload.IdentitySvc: cfg.IdentitySvcURL,
+	})
+	httpClient := &http.Client{Timeout: cfg.DownstreamTimeout, Transport: transport}
 	clientSet := clients.New(clients.Config{
 		IdentityURL:  cfg.IdentitySvcURL,
 		ProvidersURL: cfg.ProvidersSvcURL,
@@ -138,6 +143,8 @@ func main() {
 		TransparencyPublishToken: os.Getenv("TRANSPARENCY_PUBLISH_TOKEN"),
 		BillingSvcBaseURL:        cfg.BillingSvcURL,
 		TelemetrySvcURL:          cfg.TelemetrySvcURL,
+		Callers:                  workload.NewReceiver(workload.GatewayBFF, logger),
+		Transport:                transport,
 	}
 
 	if err := sharedserver.Run(ctx, sharedserver.Options{

@@ -172,6 +172,7 @@ done <<'CASES'
 fail must_be_there_once under_another_name s/name: from-outside$/name: other/
 fail must_be_there_once in_another_namespace /name: from-outside$/,/namespace:/s/namespace: iogrid/namespace: other/
 fail must_be_there_once lets_a_header_in /X-Iogrid-User-Roles/d
+fail must_be_there_once lets_a_token_of_a_service_in /X-Iogrid-Workload/d
 fail must_be_there_once does_not_set_the_mark s/From-Outside: "1"/From-Outside: ""/
 CASES
 unset MIDDLEWARES
@@ -179,7 +180,7 @@ expect fail "the middleware twice" "must be there once" "$(sed -n '/name: from-o
 expect fail "another one that undoes it" "Middleware late touches the headers" \
   '{kind: Middleware, metadata: {name: late, namespace: iogrid}, spec: {headers: {customRequestHeaders: {x-iogrid-from-outside: ""}}}}'
 
-mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
+mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
 expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"
 expect fail "an HTTPRoute without it" "without the headers of from-outside" "$(http_route '')"
 expect pass "an HTTPRoute to build-gateway" ", 0 wrong" "$(build_route '/logs|/source|/lease|/artifacts/[^/]+|/demo-links(/[^/]+)?' "$mark")"
@@ -193,6 +194,8 @@ expect fail "an HTTPRoute that sets the mark and removes it" "without the header
   "$(http_route "${mark/Cf-Connecting-Ip/Cf-Connecting-Ip, X-Iogrid-From-Outside}")"
 expect fail "an HTTPRoute that adds a header beside the mark" "without the headers of from-outside" \
   "$(http_route "${mark/remove:/add: [{name: X-Iogrid-User-Id, value: x\}], remove:}")"
+expect fail "an HTTPRoute that lets a token of a service in" "without the headers of from-outside" \
+  "$(http_route "${mark/X-Iogrid-Workload, /}")"
 expect fail "an HTTPRoute of a site that mirrors to a service" "without the headers of from-outside" \
   '{kind: HTTPRoute, metadata: {name: extra}, spec: {rules: [{filters: [{requestMirror: {backendRef: {name: billing-svc}}}], backendRefs: [{name: web}]}]}}'
 expect fail "an HTTPRoute to a TraefikService with the name of a site" "without the headers of from-outside" \

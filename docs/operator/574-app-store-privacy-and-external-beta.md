@@ -7,9 +7,8 @@
 > to click. Budget: 10 minutes end-to-end.
 >
 > Companion to `docs/runbooks/mobile-ios-testflight-bootstrap.md`
-> (one-time TestFlight wiring) and the auto-submit step in
-> `.github/workflows/mobile-ios-ci.yml` (commits `bd72776` + `ed5865e`,
-> Beta App Review submission is already CI-automated).
+> (one-time TestFlight wiring). No build goes to Apple's beta review by
+> itself: that is Step 3.
 
 ## Why this exists
 
@@ -17,8 +16,8 @@
 |---|---|---|---|
 | App Privacy nutrition labels | App Store Connect → App Privacy | NOT writeable via API | App Store full submission + external Beta public link |
 | External Beta group + public link | TestFlight → External Testing | Group create is API-able, but the public-link toggle is UI-only | Distributing the build to ≤10,000 testers without Apple-ID gating |
-| Beta App Review submission | TestFlight → Build → "Submit for Review" | **Already automated** via `betaAppReviewSubmissions` POST in `mobile-ios-ci.yml` | External Beta (each first build of a new version) |
-| Privacy + EULA URLs | App Store Connect → App Information | Set via API in CI | Both submissions; Apple's reviewer fetches them |
+| Beta App Review submission | TestFlight → Build → "Submit for Review" | `betaAppReviewSubmissions` POST in `submit-existing-build-600.yml`, started by a person (Step 3) | External Beta (each first build of a new version) |
+| Privacy + EULA URLs | App Store Connect → App Information | The same workflow sets the privacy URL | Both submissions; Apple's reviewer fetches them |
 
 Internal Beta installs (founder on the `vpn-internal` group) work
 **without any of the above** — that path is already live; this runbook
@@ -106,15 +105,10 @@ https://appstoreconnect.apple.com → My Apps → iogrid → TestFlight
   Email:        <contact address>
   Privacy URL:  https://iogrid.org/legal/mobile-privacy
   License URL:  https://iogrid.org/legal/mobile-eula
-→ Submit for Beta Review (if not auto-submitted by CI already)
+→ Submit for Beta Review
 ```
 
-The CI step `Submit build for external Beta Review` in
-`.github/workflows/mobile-ios-ci.yml` (lines ~980-1100) PATCHes
-`betaAppReviewDetails` + POSTs `betaAppReviewSubmissions` on every
-build, so by the time you reach this step the build is usually
-already in `WAITING_FOR_REVIEW`. If it shows
-`MISSING_REQUIRED_DATA`, the most common cause is the
+If Apple answers `MISSING_REQUIRED_DATA`, the most common cause is the
 `privacyPolicyUrl` not being readable yet — go back to pre-flight
 step (1).
 
@@ -139,24 +133,23 @@ That URL goes onto:
 Up to 10,000 testers can install via that link **without an Apple-ID
 allowlist**. The link can be revoked at any time from the same toggle.
 
-## Step 3 — Skip: Beta App Review submission
+## Step 3 — Beta App Review submission
 
-Already automated. Don't touch the "Submit for Review" button in the
-UI unless CI is failing — see the
-`Submit build for external Beta Review` step in
-`.github/workflows/mobile-ios-ci.yml`. The CI step:
+The "Submit for Review" button of Step 2b, or, for a build that is in App
+Store Connect already:
+
+```bash
+gh workflow run submit-existing-build-600.yml --repo iogrid/iogrid -f build_id=<id of the build in App Store Connect>
+```
+
+It:
 
 1. PATCHes `appInfoLocalizations` so `privacyPolicyUrl` is non-null
    (Apple's gate on `betaAppReviewDetails` persistence — see
-   CONTRIBUTING.md gotcha 26).
+   CONTRIBUTING.md gotcha 27).
 2. PATCHes `betaAppReviewDetails` with `contactEmail`,
    `contactPhone`, `notes`, `demoAccountRequired=false`.
-3. Polls the just-uploaded build by `version=RUN_NUMBER` until it
-   leaves `PROCESSING`.
-4. POSTs `betaAppReviewSubmissions` referencing that build.
-
-If the CI step warns `MISSING_REQUIRED_DATA`, the next run usually
-self-heals once the privacy URL is live. No founder action.
+3. POSTs `betaAppReviewSubmissions` referencing that build.
 
 ## Step 4 — Apple's review path + typical timing
 
@@ -174,8 +167,8 @@ for a VPN app:
 
 - Missing `NEPacketTunnelProvider` justification — already in
   `mobile/ios/app.json` `infoPlist.NEProviderClasses`.
-- "Demo account required" answered Yes but no creds provided — CI
-  forces this to `false`.
+- "Demo account required" answered Yes but no creds provided — Step 3
+  sets this to `false`.
 - Privacy nutrition label mismatch — re-do Step 1 with the same "No"
   answer and re-submit.
 
@@ -211,6 +204,6 @@ re-reviews any privacy-label change.
 
 - `web/src/app/legal/mobile-privacy/page.tsx` — the public privacy policy Apple's reviewer reads.
 - `web/src/app/legal/mobile-eula/page.tsx` — the iogrid-specific EULA overrides on top of Apple's stdeula.
-- `.github/workflows/mobile-ios-ci.yml` (step "Submit build for external Beta Review") — the CI auto-submit.
+- `.github/workflows/submit-existing-build-600.yml` — sends one build to the beta review.
 - `docs/runbooks/mobile-ios-testflight-bootstrap.md` — one-time TestFlight wiring (prerequisite).
-- CONTRIBUTING.md gotcha 26 — the `privacyPolicyUrl` → `betaAppReviewDetails` ordering gate root-cause memo.
+- CONTRIBUTING.md gotcha 27 — the `privacyPolicyUrl` → `betaAppReviewDetails` ordering gate root-cause memo.

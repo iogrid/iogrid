@@ -165,12 +165,15 @@ func TestPack_RefusesKeys(t *testing.T) {
 	keys := map[string]string{
 		"AuthKey.p8": "x", "certs/dist.P12": "x", "id_ed25519": "x", ".env": "A=b", "web/.env.production": "A=b", ".netrc": "x",
 		"android/app/release.keystore": "x",
-		"plain.txt":                    begin + "PRIVATE KEY-----\n" + body + "\n",
-		"encrypted.pem":                begin + "RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00\n\n" + body + "\n",
+		"ios/App.mobileprovision":      "x", "Mac.provisionprofile": "x", "new/apple-says.txt": "x", "my-adhoc-plan-2.json": "x",
+		"any.json":      `{"devices":["Some iPhone"],"apps":[{"identifier":"org.example.app","profile":"P"}]}`,
+		"plain.txt":     begin + "PRIVATE KEY-----\n" + body + "\n",
+		"encrypted.pem": begin + "RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00\n\n" + body + "\n",
 	}
 	fine := map[string]string{
 		"android/app/debug.keystore": "public", // of React Native
 		".env.example":               "A=", "ca.pem": begin + "CERTIFICATE-----\n" + body + "\n", "environment.swift": "x",
+		"app.json":    `{"devices":["iphone"],"apps":[{"identifier":"org.example.app"}],"plan":1}`,
 		"Check.swift": `if s.hasPrefix("` + begin + `PRIVATE KEY-----") { return }`, "keyboard.key.swift": "x",
 	}
 	for n, c := range keys {
@@ -184,9 +187,19 @@ func TestPack_RefusesKeys(t *testing.T) {
 	if !errors.As(err, &refused) {
 		t.Fatalf("err = %v", err)
 	}
-	want := []string{".env", ".netrc", "AuthKey.p8", "android/app/release.keystore", "certs/dist.P12", "encrypted.pem", "plain.txt", "web/.env.production"}
+	want := []string{".env", ".netrc", "AuthKey.p8", "Mac.provisionprofile", "android/app/release.keystore", "any.json", "certs/dist.P12", "encrypted.pem",
+		"ios/App.mobileprovision", "my-adhoc-plan-2.json", "new/apple-says.txt", "plain.txt", "web/.env.production"}
 	if got := refused.names(); !slices.Equal(got, want) {
 		t.Fatalf("refused %q,\n    want %q", got, want)
+	}
+	for _, f := range refused.files {
+		aboutPhones := map[string]string{
+			"Mac.provisionprofile": "a provisioning profile, with the numbers of iPhones", "ios/App.mobileprovision": "a provisioning profile, with the numbers of iPhones",
+			"any.json": adhocList, "my-adhoc-plan-2.json": adhocList, "new/apple-says.txt": adhocList,
+		}
+		if kind := aboutPhones[f.name]; kind != "" && f.kind != kind || kind == "" && strings.Contains(f.kind, "iPhone") {
+			t.Errorf("%s is %s", f.name, f.kind)
+		}
 	}
 	src, err := pack(context.Background(), dir, "", append(want, "id_ed25519"))
 	if err != nil {
