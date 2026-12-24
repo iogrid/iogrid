@@ -307,7 +307,6 @@ final class Encoder {
     let width: Int
     let height: Int
     private let session: VTCompressionSession
-    private var count: Int64 = 0
 
     init?(width: Int, height: Int, kbps: Int) {
         var made: VTCompressionSession?
@@ -352,7 +351,6 @@ final class Encoder {
                                                      frameProperties: options, sourceFrameRefcon: nil, infoFlagsOut: nil)
         // The next picture is written into the same memory, so this one has to be done.
         VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
-        count += 1
         return status == noErr
     }
 
@@ -573,7 +571,8 @@ let input: NSObject = {
 
 let give: (Message?) -> Void = {
     let name = NSSelectorFromString("sendWithMessage:freeWhenDone:completionQueue:completion:")
-    guard let code = class_getMethodImplementation(type(of: input), name) else { fail("the input client takes no message") }
+    guard input.responds(to: name), let code = class_getMethodImplementation(type(of: input), name)
+    else { fail("this Xcode takes no touches in this way") }
     typealias Call = @convention(c) (NSObject, Selector, Message, Bool, AnyObject?, AnyObject?) -> Void
     let call = unsafeBitCast(code, to: Call.self)
     return { message in if let message = message { call(input, name, message, true, nil, nil) } }
@@ -621,7 +620,6 @@ func touch(_ places: [Place], _ mask: UInt32, edge: UInt8 = 0) {
 
 /// Where the fingers are; the queue `hands` has them.
 var fingers: [Int: Place] = [:]
-var handDown = false
 var edge: UInt8 = 0
 var turnedWide = false
 
@@ -640,7 +638,6 @@ func finger(_ phase: Substring, _ id: Int, _ shown: Place) {
             if let first = fingers.values.first { touch([first], cancelled, edge: edge) }
             edge = 0
             fingers[id] = at
-            handDown = true
             touch([fingers[0], fingers[1]].compactMap { $0 }, onGlass)
         }
     case "move":
@@ -653,7 +650,6 @@ func finger(_ phase: Substring, _ id: Int, _ shown: Place) {
         // A hand is lifted as a whole; the finger that stays is no new touch.
         touch([fingers[0], fingers[1]].compactMap { $0 }, lifted, edge: edge)
         fingers = [:]
-        handDown = false
         edge = 0
     }
 }
@@ -675,7 +671,8 @@ func home() {
 /// Turns the phone: an old message of the window server, to a port of the phone.
 func turn(_ wide: Bool) {
     let name = NSSelectorFromString("lookup:error:")
-    guard let code = class_getMethodImplementation(type(of: phone), name) else { return note("the phone cannot be turned") }
+    guard phone.responds(to: name), let code = class_getMethodImplementation(type(of: phone), name)
+    else { return note("this Xcode has no way to turn the phone") }
     typealias Call = @convention(c) (NSObject, Selector, AnyObject, AutoreleasingUnsafeMutablePointer<NSError?>) -> UInt32
     var error: NSError?
     let port = unsafeBitCast(code, to: Call.self)(phone, name, "PurpleWorkspacePort" as NSString, &error)
@@ -706,7 +703,8 @@ func turn(_ wide: Bool) {
 /// With a keyboard of glass the phone shows it in each text field, as a phone in the hand does.
 func keyboard(_ shown: Bool) {
     let name = NSSelectorFromString("setHardwareKeyboardEnabled:keyboardType:error:")
-    guard let code = class_getMethodImplementation(type(of: phone), name) else { return note("no way to change the keyboard") }
+    guard phone.responds(to: name), let code = class_getMethodImplementation(type(of: phone), name)
+    else { return note("this Xcode has no way to change the keyboard") }
     typealias Call = @convention(c) (NSObject, Selector, Bool, Int, AutoreleasingUnsafeMutablePointer<NSError?>) -> Bool
     var error: NSError?
     if !unsafeBitCast(code, to: Call.self)(phone, name, !shown, 0, &error) { note("the keyboard was not changed") }

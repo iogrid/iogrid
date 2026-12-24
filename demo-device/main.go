@@ -49,7 +49,7 @@ func start() error {
 
 func fromEnvironment() (settings, int, error) {
 	s := settings{url: os.Getenv("DEMO_URL"), key: os.Getenv("DEMO_DEVICE_KEY"), app: os.Getenv("DEMO_APP"),
-		calm: 5 * time.Minute, again: 20 * time.Second}
+		calm: 90 * time.Second, again: 20 * time.Second}
 	// No program that is started from here gets the key.
 	if err := os.Unsetenv("DEMO_DEVICE_KEY"); err != nil {
 		return s, 0, err

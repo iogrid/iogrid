@@ -1,0 +1,178 @@
+// A small app that says what has arrived in it: touches, text, its size, the answers of the
+// keychain. One line of JSON each in Documents/heard.jsonl, with the time; the driver reads
+// that file from outside. Type "moving" into it, and a list scrolls by itself.
+import Security
+import UIKit
+
+enum Heard {
+    static let file: FileHandle? = {
+        let folder = NSHomeDirectory() + "/Documents"
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let path = folder + "/heard.jsonl"
+        _ = FileManager.default.createFile(atPath: path, contents: nil)
+        return FileHandle(forWritingAtPath: path)
+    }()
+
+    static func tell(_ what: String, _ value: Any) {
+        let line: [String: Any] = ["at": Date().timeIntervalSince1970 * 1000, "what": what, "v": value]
+        guard let data = try? JSONSerialization.data(withJSONObject: line) else { return }
+        file?.write(data + Data([10]))
+    }
+}
+
+/// Puts one item into the keychain and reads it back, as every app does that keeps a sign-in.
+func keychain() -> [String: Any] {
+    let key: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "probe",
+        kSecAttrAccount as String: "one",
+    ]
+    let value = Data("hello".utf8)
+    SecItemDelete(key as CFDictionary)
+    var item = key
+    item[kSecValueData as String] = value
+    let added = SecItemAdd(item as CFDictionary, nil)
+    var ask = key
+    ask[kSecReturnData as String] = true
+    var out: CFTypeRef?
+    let read = SecItemCopyMatching(ask as CFDictionary, &out)
+    return ["add": Int(added), "read": Int(read), "same": (out as? Data) == value]
+}
+
+/// Changes its colour at once when a finger comes down.
+final class Pad: UIView {
+    private var on = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isMultipleTouchEnabled = true
+        backgroundColor = .systemYellow
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    private func say(_ what: String, _ event: UIEvent?) {
+        guard let window = window else { return }
+        let size = window.bounds.size
+        let fingers = (event?.allTouches ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
+        let places = fingers.map { touch -> [Double] in
+            let place = touch.location(in: window)
+            return [Double(place.x / size.width), Double(place.y / size.height)]
+        }
+        Heard.tell(what, places)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        on.toggle()
+        backgroundColor = on ? .systemIndigo : .systemYellow
+        say("down", event)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { say("move", event) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { say("up", event) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { say("cancelled", event) }
+}
+
+final class Page: UIViewController {
+    private let field = UITextField()
+    private let pad = Pad()
+    private let list = UIScrollView()
+    private var link: CADisplayLink?
+    private var drawn = 0
+    private var since = CACurrentMediaTime()
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return .allButUpsideDown }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .white
+        field.placeholder = "type here"
+        field.font = UIFont.systemFont(ofSize: 20)
+        field.borderStyle = .roundedRect
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.spellCheckingType = .no
+        field.addTarget(self, action: #selector(typed), for: .editingChanged)
+        field.addTarget(self, action: #selector(begun), for: .editingDidBegin)
+        view.addSubview(pad)
+        view.addSubview(field)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)
+        center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
+    }
+
+    private func move() {
+        guard link == nil else { return }
+        field.resignFirstResponder()
+        let colours: [UIColor] = [.systemTeal, .systemOrange, .systemGray5, .systemPink, .systemGreen]
+        for row in 0..<60 {
+            let label = UILabel(frame: CGRect(x: 12, y: row * 84 + 6, width: 378, height: 72))
+            label.text = "  Row \(row)  The quick brown fox jumps over the lazy dog"
+            label.numberOfLines = 2
+            label.backgroundColor = colours[row % colours.count]
+            list.addSubview(label)
+        }
+        list.contentSize = CGSize(width: 402, height: 60 * 84)
+        list.frame = pad.frame
+        view.addSubview(list)
+        let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let size = view.bounds.size
+        let safe = view.safeAreaInsets
+        field.frame = CGRect(x: 20 + safe.left, y: safe.top + 10, width: size.width - 40 - safe.left - safe.right, height: 44)
+        let top = field.frame.maxY + 10
+        pad.frame = CGRect(x: 0, y: top, width: size.width, height: size.height - top)
+        list.frame = pad.frame
+        Heard.tell("size", [Double(size.width), Double(size.height)])
+        Heard.tell("field", [Double(field.frame.midX / size.width), Double(field.frame.midY / size.height)])
+    }
+
+    @objc private func typed() {
+        Heard.tell("text", field.text ?? "")
+        if field.text == "moving" { move() }
+    }
+
+    @objc private func begun() { Heard.tell("focus", true) }
+
+    @objc private func keyboard(_ note: Notification) {
+        let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        let shown = note.name == UIResponder.keyboardDidShowNotification
+        Heard.tell("keyboard", shown ? Double(end?.height ?? 0) : 0)
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        // Down and up again, 600 points a second, as a thumb would.
+        let most = Double(list.contentSize.height - list.bounds.height)
+        let way = (link.timestamp * 600).truncatingRemainder(dividingBy: most * 2)
+        list.contentOffset = CGPoint(x: 0, y: way < most ? way : most * 2 - way)
+        drawn += 1
+        let now = CACurrentMediaTime()
+        if now - since >= 1 {
+            Heard.tell("fps", (Double(drawn) / (now - since)).rounded())
+            drawn = 0
+            since = now
+        }
+    }
+}
+
+@main
+final class Program: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+    ) -> Bool {
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = Page()
+        window.makeKeyAndVisible()
+        self.window = window
+        Heard.tell("keychain", keychain())
+        return true
+    }
+}

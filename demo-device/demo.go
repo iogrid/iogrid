@@ -57,6 +57,7 @@ type demo struct {
 	screen *screen // nil as long as the visitor sees nothing
 	number uint32
 	did    int
+	dashed bool // the last key was a dash; only act has it
 }
 
 func newDemo(s settings) *demo {
@@ -298,7 +299,9 @@ func (d *demo) act(ctx context.Context) {
 				d.tell("touch %s %d %.5f %.5f", m.Phase, m.ID, m.X, m.Y)
 			}
 		case "text":
-			d.write(ctx, m.Text)
+			if m.Text != "" {
+				d.write(ctx, m.Text)
+			}
 		case "key":
 			if key, ok := named[m.Key]; ok {
 				d.press(key)
@@ -328,7 +331,9 @@ const (
 
 func (d *demo) write(ctx context.Context, text string) {
 	keys, ok := strokes(text)
-	if ok {
+	// The second of two dashes may come in a message of its own.
+	if ok && !(d.dashed && text[0] == '-') {
+		d.dashed = keys[len(keys)-1] == dash
 		for i, key := range keys {
 			if i > 0 {
 				wait(ctx, betweenKeys)
@@ -343,6 +348,7 @@ func (d *demo) write(ctx context.Context, text string) {
 		}
 		return
 	}
+	d.dashed = false
 	d.press(pasteKey)
 	wait(ctx, afterPaste) // the app reads it only now
 }

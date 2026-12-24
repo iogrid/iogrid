@@ -78,13 +78,17 @@ var named = map[string]stroke{
 	"arrow-right": {79, 0}, "arrow-left": {80, 0}, "arrow-down": {81, 0}, "arrow-up": {82, 0},
 }
 
-var pasteKey = stroke{25, command}
+var pasteKey, dash = stroke{25, command}, stroke{45, 0}
 
-// strokes gives the keys for a text. ok is false when the American keyboard does not have all of it;
-// then the text is pasted, whole, so that it stays together.
+// strokes gives the keys for a text. ok is false when it has to be pasted, whole, so that it stays
+// together: when the American keyboard does not have all of it, and when iOS would change what is
+// typed. It makes curly quotes of straight ones and one long dash of two short ones, and then a
+// password or a code is wrong. What is pasted stays as it is.
 func strokes(text string) (keys []stroke, ok bool) {
 	for _, r := range text {
 		switch {
+		case r == '"' || r == '\'' || r == '-' && len(keys) > 0 && keys[len(keys)-1] == dash:
+			return nil, false
 		case r == ' ':
 			keys = append(keys, stroke{spaceKey, 0})
 		case r > 126:

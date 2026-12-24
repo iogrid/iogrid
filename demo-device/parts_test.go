@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -150,23 +152,52 @@ func TestHands(t *testing.T) {
 
 func TestStrokes(t *testing.T) {
 	for text, want := range map[string][]stroke{
-		"aZ 1!":         {{4, 0}, {29, shift}, {44, 0}, {30, 0}, {30, shift}},
-		"0)\n\t":        {{39, 0}, {39, shift}, {40, 0}, {43, 0}},
-		"-_=+[{]}\\|":   {{45, 0}, {45, shift}, {46, 0}, {46, shift}, {47, 0}, {47, shift}, {48, 0}, {48, shift}, {49, 0}, {49, shift}},
-		";:'\"`~,<.>/?": {{51, 0}, {51, shift}, {52, 0}, {52, shift}, {53, 0}, {53, shift}, {54, 0}, {54, shift}, {55, 0}, {55, shift}, {56, 0}, {56, shift}},
+		"aZ 1!":        {{4, 0}, {29, shift}, {44, 0}, {30, 0}, {30, shift}},
+		"0)\n\t":       {{39, 0}, {39, shift}, {40, 0}, {43, 0}},
+		"-_=+[{]}\\|-": {{45, 0}, {45, shift}, {46, 0}, {46, shift}, {47, 0}, {47, shift}, {48, 0}, {48, shift}, {49, 0}, {49, shift}, {45, 0}},
+		";:`~,<.>/?":   {{51, 0}, {51, shift}, {53, 0}, {53, shift}, {54, 0}, {54, shift}, {55, 0}, {55, shift}, {56, 0}, {56, shift}},
 	} {
 		if got, ok := strokes(text); !ok || !slices.Equal(got, want) {
 			t.Errorf("%q: %v", text, got)
 		}
 	}
 	for r := rune(32); r < 127; r++ {
-		if _, ok := strokes(string(r)); !ok {
-			t.Errorf("no key for %q", r)
+		if _, ok := strokes(string(r)); ok == (r == '"' || r == '\'') {
+			t.Errorf("%q: keys: %v", r, ok)
 		}
 	}
-	for _, text := range []string{"Grüße", "مرحبا", "👋", "“", "\x7f"} {
+	for _, text := range []string{"Grüße", "مرحبا", "👋", "“", "\x7f", "it's", "a--b"} {
 		if _, ok := strokes(text); ok {
-			t.Errorf("%q has no keys", text)
+			t.Errorf("%q has no keys, or iOS changes it", text)
+		}
+	}
+}
+
+func TestQuieten(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "device", "disabled.plist")
+	must(t, quieten(file))
+	first, err := os.ReadFile(file)
+	must(t, err)
+	if n := strings.Count(string(first), "<true/>"); n != len(notNeeded) || n < 90 || !strings.Contains(string(first), "\t<key>com.apple.mediaanalysisd</key>\n\t<true/>\n") {
+		t.Errorf("%d services", n)
+	}
+	must(t, quieten(file))
+	if again, _ := os.ReadFile(file); string(again) != string(first) {
+		t.Error("a second time changes the file")
+	}
+	// What the phone has written itself stays.
+	must(t, os.WriteFile(file, []byte(`<plist version="1.0"><dict><key>com.apple.newsd</key> <false/><key>com.example</key><true/></dict></plist>`), 0o600))
+	must(t, quieten(file))
+	raw, _ := os.ReadFile(file)
+	for _, want := range []string{"<key>com.apple.newsd</key>\n\t<false/>", "<key>com.example</key>\n\t<true/>", "<key>com.apple.tipsd</key>\n\t<true/>"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%q is not there", want)
+		}
+	}
+	for _, other := range []string{"bplist00", `<plist version="1.0"><dict><key>a</key><string>b</string></dict></plist>`} {
+		must(t, os.WriteFile(file, []byte(other), 0o600))
+		if raw, _ := os.ReadFile(file); quieten(file) == nil || string(raw) != other {
+			t.Errorf("a file that is not understood was changed: %q", other)
 		}
 	}
 }

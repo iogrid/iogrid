@@ -100,6 +100,7 @@ func newWorld(t *testing.T) *world {
 	if os.Getenv("STAND_IN_PLATFORM") == "" {
 		t.Setenv("STAND_IN_PLATFORM", "iPhoneSimulator")
 	}
+	launchdFolder = w.folder
 	log.SetFlags(0)
 	log.SetOutput(w.log)
 	t.Cleanup(func() {
@@ -251,11 +252,16 @@ func TestDemo(t *testing.T) {
 	w.has("xcrun simctl runtime dyld_shared_cache update --all", "xcrun simctl bootstatus SEVENTEEN -b", "screen SEVENTEEN 1744 30 2500",
 		"xcrun simctl install SEVENTEEN", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "screen: show")
 
+	if _, err := os.Stat(services("SEVENTEEN")); err != nil {
+		t.Errorf("the phone's own services were not switched off: %v", err)
+	}
+
 	w.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`, `{"t":"touch","phase":"up","x":0.5,"y":0.25,"id":0}`,
 		`{"t":"text","text":"Hi"}`, `{"t":"key","key":"enter"}`, `{"t":"text","text":"Grüße مرحبا"}`, `{"t":"key","key":"arrow-left"}`,
-		`{"t":"run","command":"id"}`, `{"t":"button","name":"home"}`, `{"t":"rotate","to":"landscape"}`)
+		`{"t":"run","command":"id"}`, `{"t":"button","name":"home"}`, `{"t":"text","text":"-"}`, `{"t":"key","key":"tab"}`,
+		`{"t":"rotate","to":"landscape"}`)
 	w.has("screen: touch down 0 0.50000 0.25000", "screen: touch up 0 0.50000 0.25000", "screen: press 11 2", "screen: press 12 0", "screen: press 40 0",
-		"xcrun simctl pbcopy SEVENTEEN", "clipboard Grüße مرحبا", "screen: press 25 8", "screen: press 80 0", "screen: home", "screen: turn landscape")
+		"xcrun simctl pbcopy SEVENTEEN", "clipboard Grüße مرحبا", "screen: press 25 8", "screen: press 80 0", "screen: home", "screen: press 45 0", "screen: press 43 0", "screen: turn landscape")
 	w.until("the wide picture", isHello(1744, "avc1.640028"))
 	if g := w.next(); !isKeyFrame(g) {
 		t.Errorf("after hello comes no key frame: %v", g.message)

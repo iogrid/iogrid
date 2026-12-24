@@ -59,9 +59,9 @@ type phone struct {
 	bundle     string // its name for iOS
 }
 
-// makeCache puts the libraries of iOS into one file. Without it each program of the phone reads
-// hundreds of them from a disk image: a first start took seven minutes instead of twenty seconds.
-// Where the file is there already this takes a moment.
+// makeCache puts the libraries of iOS into one file, if that is not there yet. The image of the
+// machine should have it. Without it each program of the phone reads hundreds of them from a disk
+// image: a first start took 422 s. Making it takes 80 s, and then the start takes 53 s.
 func makeCache(ctx context.Context) error {
 	_, err := simctl(ctx, 20*time.Minute, "runtime", "dyld_shared_cache", "update", "--all")
 	return err
@@ -133,6 +133,11 @@ func (p *phone) start(ctx context.Context) error {
 		return err
 	}
 	p.udid, p.name = chosen.UDID, chosen.Name
+	if chosen.State == "Shutdown" {
+		if err := quieten(services(p.udid)); err != nil {
+			log.Printf("the phone keeps all of its own services: %v", err)
+		}
+	}
 	_, err = simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b")
 	return err
 }
@@ -277,8 +282,9 @@ func (p *phone) paste(ctx context.Context, text string) error {
 
 var idle = regexp.MustCompile(`(?m)^CPU usage:.* ([0-9]+)[.0-9]*% idle`)
 
-// calm waits until the machine has nothing more to do. A phone that has just started is busy for
-// minutes, and an app is slow and shows empty pages until then. Three looks in a row with 80 % idle.
+// calm waits until the machine has nothing more to do. A phone that has just started is busy for one
+// or two minutes, and an app is slow and shows empty pages until then. Three looks in a row with 80 %
+// idle; it was 92 % when all was quiet, and 30 to 60 % before.
 func calm(ctx context.Context, most time.Duration) (bool, error) {
 	end := time.Now().Add(most)
 	for quiet := 0; quiet < 3; {
