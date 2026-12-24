@@ -843,7 +843,7 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 3. The volume `workload` of `admin` once more, by step 5 of [section 6.1](#61-which-service-calls): it has a second token, for `identity-svc`. Without it the mails leave all the same, and these calls count as `missing`.
 4. The image of `identity-svc`, then those of `web` and `admin`. Where a reroll takes them in another order, no sign-in link is sent in between.
 
-Both policies come out of the installation's overlay (step 1: the mail server and the API server), each as in step 3, also where an older version of them stands already. The proof: `caller admin identity-svc 8080` says open, and an administrator gets a link. The way back is the other way round: `web` and `admin` first. An older `identity-svc` does not know the questions of the new two.
+Both policies come out of the installation's overlay (**1.** of this section: the mail server and the API server) and are applied and proven one after the other (**3.**), also where an older version of them stands already. The proof: `caller admin identity-svc 8080` says open, and an administrator gets a link. The way back is the other way round: `web` and `admin` first. An older `identity-svc` does not know what the new two ask, and then no link leaves.
 
 A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
 
