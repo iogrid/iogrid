@@ -140,7 +140,8 @@ any of them can use is shared, and none of it lets one of them shut the others o
   index, before the lock of the starts, and all calls of visitors share 4 of the 10 connections to the database in each pod, so the
   builds keep theirs.
 - **Sockets without a key:** 100 in each pod. When one more comes, the one that has been silent the longest has to go. The page
-  shows its key at once, so 100 silent sockets do not keep it out.
+  shows its key at once, so 100 silent sockets do not keep it out. Whoever wants to has to open 100 new ones within the one round
+  trip that the page needs for its key, about 1000 a second at 100 ms, and go on with it: the page tries again by itself.
 - **Sockets with a key:** 8 of one demo, 400 in each pod. Keys are checked 10 at a time.
 
 A flood that fills the line of the entry itself is the business of the entry.

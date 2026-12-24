@@ -315,14 +315,15 @@ func TestIdleSockets(t *testing.T) {
 }
 
 // Every visitor arrives with the same address of our own entry (measured). So whatever one
-// of them does without a key, all others with a key get in.
+// of them does without a key, all others with a key get in. The strangers want more than
+// three times the places that there are, and open 40 sockets a second.
 func TestStrangersShutNobodyOut(t *testing.T) {
 	e := newEnv(t)
-	a, b := e.pod(func(o *Options) { o.Strangers = 5 }), e.pod()
+	a := e.pod(func(o *Options) { o.Strangers = 60 })
 	entry := http.Header{"X-Forwarded-For": {"10.0.0.7"}, "Origin": {site}}
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for range 4 { // each has five sockets open that say nothing, and tries keys
+	for range 8 { // each opens five a second, says nothing on four, and tries a key on one
 		wg.Go(func() {
 			for {
 				for i := range 5 {
@@ -344,15 +345,32 @@ func TestStrangersShutNobodyOut(t *testing.T) {
 			}
 		})
 	}
-	for range 20 {
-		v := e.dial(a, "view", entry)
-		v.send(`{"t":"view","key":"` + viewerKey + `"}`)
-		go v.read()
-		e.eventually("a visitor with a key gets in", v.has("demo"))
+	time.Sleep(2 * second) // now they have every place
+	for n := range 20 {
+		in := false
+		for try := 0; try < 3 && !in; try++ { // the page connects again by itself as well
+			v := e.dial(a, "view", entry)
+			_ = v.conn.Write(bg, websocket.MessageText, []byte(`{"t":"view","key":"`+viewerKey+`"}`))
+			go v.read()
+			for !in {
+				select {
+				case <-v.closed:
+				case <-time.After(time.Millisecond):
+					in = v.has("demo")()
+					continue
+				}
+				if in = v.has("demo")(); !in && v.code != wire.CloseNoFirst {
+					t.Errorf("visitor %d: closed with %d", n, v.code)
+				}
+				break
+			}
+		}
+		if !in {
+			t.Fatalf("visitor %d has a key and does not get in", n)
+		}
 	}
 	close(stop)
 	wg.Wait()
-	_ = b
 }
 
 // 30 demos of 30 visitors, all with the address of the entry.
