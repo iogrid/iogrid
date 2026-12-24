@@ -108,6 +108,10 @@ Every iogrid microservice runs under a Kubernetes ServiceAccount whose name matc
 | vpn-gateway      | `vpn-gateway`     | `spiffe://iogrid/ns/iogrid/sa/vpn-gateway`             |
 | build-gateway    | `build-gateway`   | `spiffe://iogrid/ns/iogrid/sa/build-gateway`           |
 | web              | `web`             | `spiffe://iogrid/ns/iogrid/sa/web`                     |
+| admin            | `admin`           | `spiffe://iogrid/ns/iogrid/sa/admin`                   |
+| the transparency report | `antiabuse-svc-transparency-report` | `spiffe://iogrid/ns/iogrid/sa/antiabuse-svc-transparency-report` |
+
+The services also check these accounts themselves, without Cilium: [ARCHITECTURE §5.4](./ARCHITECTURE.md#54-service-mtls-spiffe-style-identities-via-cilium).
 
 The trust domain is `iogrid`. SPIFFE IDs are minted by the Cilium SPIRE server (`cilium-spire-server`, bootstrapped by the iogrid-ops Helm chart) with the format:
 

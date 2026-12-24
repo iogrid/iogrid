@@ -43,3 +43,4 @@ spec:
     - to:
         - podSelector: {matchLabels: {app.kubernetes.io/name: iogrid-minio}}
       ports: [{protocol: TCP, port: 9000}]
+    - ports: [{protocol: TCP, port: 6443}]

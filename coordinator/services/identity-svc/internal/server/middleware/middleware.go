@@ -13,6 +13,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // devServiceTokenEnv names the env-var that, when set, enables the
@@ -67,7 +68,10 @@ const (
 // minting a real JWT — see the constant doc above. The bypass only
 // fires when (a) the env-var is non-empty AND (b) the supplied bearer
 // matches it; any mismatch falls through to the JWT path unchanged.
-func VerifyBearer(signer *tokens.Signer) func(http.Handler) http.Handler {
+//
+// callers counts who names a user in the header: only the website and
+// gateway-bff do.
+func VerifyBearer(signer *tokens.Signer, callers *workload.Receiver) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			authz := r.Header.Get("Authorization")
@@ -89,6 +93,7 @@ func VerifyBearer(signer *tokens.Signer) func(http.Handler) http.Handler {
 					next.ServeHTTP(w, r)
 					return
 				}
+				callers.Count(r, workload.Web, workload.GatewayBFF)
 				ctx := context.WithValue(r.Context(), ctxUserID, id)
 				// Carry the BFF-asserted session id through when supplied.
 				// Best-effort: a malformed value is ignored so the rest
