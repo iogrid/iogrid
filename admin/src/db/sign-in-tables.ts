@@ -115,6 +115,32 @@ export async function createSignInTables(sql: Sql): Promise<void> {
   }
 }
 
+const ANSWER_MS = 2_000;
+let found = false;
+let asking: Promise<void> | undefined;
+
+// Whether the tables have been there once since the server started, for /readyz.
+// Asked until they are and never again. No answer within 2 seconds, less than the
+// probe waits, is a no; the question goes on, and the next call has its answer.
+export async function signInTablesFound(sql: Sql): Promise<boolean> {
+  if (found) return true;
+  asking ??= missing(sql)
+    .then(
+      (lacks) => {
+        found = lacks.length === 0;
+      },
+      () => {}, // prepareSignInTables has the reason in the log
+    )
+    .finally(() => {
+      asking = undefined;
+    });
+  await Promise.race([
+    asking,
+    new Promise((on) => setTimeout(on, ANSWER_MS)),
+  ]);
+  return found;
+}
+
 const RETRY_MS = 10_000;
 const START_WAITS_MS = 5_000;
 
