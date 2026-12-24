@@ -20,6 +20,8 @@ esac
 if [ -n "${TOOL_VERSION:-}" ]; then
   version="$TOOL_VERSION" sha256="${TOOL_SHA256:-}"
   [ -n "$sha256" ] || fail "the input version needs the input sha256"
+  # It becomes a part of an address and of a path.
+  [[ "$version" =~ ^[A-Za-z0-9._-]+$ ]] || fail "$version is not the name of a release"
 else
   # The release that belongs to this version of the action.
   pinned="$(dirname "$0")/tool"
