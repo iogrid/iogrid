@@ -42,8 +42,8 @@ func h2cClient() *http.Client {
 // TestDispatch_ServerPushesAssignmentToConnectedDaemon is the in-cluster
 // half of the #705 bisect: it stands up the REAL connect-go
 // WorkloadDispatchService handler on an h2c httptest server (NO Traefik
-// edge), connects a client bidi stream as a daemon advertising DOCKER,
-// then submits a DOCKER workload from a different goroutine and
+// edge), connects a client bidi stream as a daemon advertising BANDWIDTH,
+// then submits a BANDWIDTH workload from a different goroutine and
 // asserts the client receives the WorkloadAssignment frame. (iOS builds are
 // not pushed: Macs fetch them.)
 //
@@ -75,13 +75,12 @@ func TestDispatch_ServerPushesAssignmentToConnectedDaemon(t *testing.T) {
 	defer cancel()
 
 	stream := client.Dispatch(ctx)
-	// 1. Send DaemonHello advertising DOCKER.
+	// 1. Send DaemonHello advertising BANDWIDTH.
 	if err := stream.Send(&workloadsv1.DispatchFrame{
 		Frame: &workloadsv1.DispatchFrame_DaemonHello{DaemonHello: &workloadsv1.DaemonHello{
 			ProviderId: &commonv1.UUID{Value: providerID},
 			EligibleTypes: []commonv1.WorkloadType{
 				commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH,
-				commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER,
 			},
 			MaxConcurrent: 4,
 		}},
@@ -99,7 +98,7 @@ func TestDispatch_ServerPushesAssignmentToConnectedDaemon(t *testing.T) {
 		t.Fatalf("first frame = %T, want CoordinatorHello", first.GetFrame())
 	}
 
-	// 3. Submit a DOCKER workload from a separate goroutine. The
+	// 3. Submit a BANDWIDTH workload from a separate goroutine. The
 	//    submission handler's TryAssign places it on our connected daemon
 	//    and pushes the Assignment via conn.Send → stream.Send — the
 	//    cross-goroutine server push under test. Retry briefly: Register()
@@ -112,8 +111,8 @@ func TestDispatch_ServerPushesAssignmentToConnectedDaemon(t *testing.T) {
 			resp, err := sub.SubmitWorkload(context.Background(), connect.NewRequest(&workloadsv1.SubmitWorkloadRequest{
 				Workload: &workloadsv1.Workload{
 					WorkspaceId: &commonv1.UUID{Value: "11111111-1111-1111-1111-111111111111"},
-					Type:        commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER,
-					Payload:     &workloadsv1.Workload_Docker{Docker: &workloadsv1.DockerRequest{Image: "alpine"}},
+					Type:        commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH,
+					Payload:     &workloadsv1.Workload_Bandwidth{Bandwidth: &workloadsv1.BandwidthRequest{TargetUrl: "https://example.org/"}},
 				},
 			}))
 			if err != nil {
@@ -149,8 +148,8 @@ func TestDispatch_ServerPushesAssignmentToConnectedDaemon(t *testing.T) {
 		if asn == nil {
 			t.Fatalf("pushed frame = %T, want WorkloadAssignment", r.f.GetFrame())
 		}
-		if asn.GetWorkload().GetType() != commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER {
-			t.Errorf("assignment workload type = %v, want DOCKER", asn.GetWorkload().GetType())
+		if asn.GetWorkload().GetType() != commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH {
+			t.Errorf("assignment workload type = %v, want BANDWIDTH", asn.GetWorkload().GetType())
 		}
 		if asn.GetAttemptId().GetValue() == "" {
 			t.Error("assignment missing attempt_id")

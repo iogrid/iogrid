@@ -39,6 +39,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 

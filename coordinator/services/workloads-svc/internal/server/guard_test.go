@@ -26,7 +26,6 @@ import (
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
-	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
@@ -199,15 +198,17 @@ func TestGuard_RPCsRefuseOutsiders(t *testing.T) {
 // workload: a provider's result goes to the build named in it.
 func TestGuard_BuildsOnlyFromBuildGateway(t *testing.T) {
 	g := startGuarded(t, svcToken)
-	var onTheMac []string
-	g.disp.Register(&dispatcher.Connection{
-		ProviderID: "mac",
-		Snapshot: scheduler.ProviderSnapshot{
-			ID: "mac", Status: "active", State: "SCHEDULER_STATE_ACTIVE",
-			SupportedTypes: []string{store.TypeIOSBuild}, IOSBuildEnabled: true, Platform: "macos",
-		},
-		Send: func(a *dispatcher.Assignment) error { onTheMac = append(onTheMac, a.WorkloadID); return nil },
-	})
+	onTheMac := func() (got []string) {
+		t.Helper()
+		_, builds, err := g.disp.Poll(context.Background(), store.Mac{ProviderID: "mac", Protocol: 2, MaxBuilds: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range builds {
+			got = append(got, b.Build.ID)
+		}
+		return got
+	}
 	client := workloadsv1connect.NewWorkloadSubmissionServiceClient(http.DefaultClient, g.url)
 	const (
 		ios       = commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD
@@ -238,15 +239,15 @@ func TestGuard_BuildsOnlyFromBuildGateway(t *testing.T) {
 			t.Errorf("%s: %v, want a refusal that names %s", c.what, err, c.refused)
 		}
 	}
-	if len(onTheMac) != 0 {
-		t.Errorf("the Mac got %v from somebody else than build-gateway", onTheMac)
+	if got := onTheMac(); len(got) != 0 {
+		t.Errorf("the Mac got %v from somebody else than build-gateway", got)
 	}
 	resp, err := submit(client, dspToken, &workloadsv1.Workload{Type: ios, Payload: build, Labels: map[string]string{"build_id": "build-c"}})
 	if err != nil {
 		t.Fatalf("build-gateway: %v", err)
 	}
-	if id := resp.Msg.GetWorkload().GetId().GetValue(); len(onTheMac) != 1 || onTheMac[0] != id {
-		t.Errorf("the Mac got %v, want build-gateway's %s", onTheMac, id)
+	if id, got := resp.Msg.GetWorkload().GetId().GetValue(), onTheMac(); len(got) != 1 || got[0] != id {
+		t.Errorf("the Mac got %v, want build-gateway's %s", got, id)
 	}
 	all, _, err := g.store.ListWorkloads(context.Background(), store.ListOptions{PageSize: 100})
 	if err != nil {
