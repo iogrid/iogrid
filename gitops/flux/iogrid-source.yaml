@@ -40,14 +40,10 @@ spec:
   # The `!/infra/k8s` pattern guarantees the k8s manifests are always pulled
   # even if a parent directory is excluded.
   ignore: |
-    # SCM + lockfiles
+    # SCM + build entry point
     /.git
     /.github
     /.gitignore
-    /.npmrc
-    /pnpm-lock.yaml
-    /pnpm-workspace.yaml
-    /package.json
     /Makefile
 
     # Docs / marketing / SDKs / examples — no cluster impact
