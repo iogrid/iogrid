@@ -94,7 +94,7 @@ jobs:
         working-directory: web
 
       - name: The journey
-        run: ../scripts/with-s3.sh pnpm test:demo
+        run: bash ../scripts/with-s3.sh pnpm test:demo
         working-directory: web
 
       - name: Keep the trace of a failure
