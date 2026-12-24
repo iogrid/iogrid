@@ -1,0 +1,74 @@
+# Looks at Apple with cmd/adhoc, and makes the identifiers and ad hoc profiles that are missing.
+# A person starts it by hand, first without "make": docs/how-to/sign-ad-hoc.md, "On GitHub".
+#
+# Everybody can read the log and the artifacts of this repository. The log has an exit code and
+# numbers. All the rest is in the artifact, and only the owner of the key that belongs to
+# ADHOC_RECIPIENT can open it. scripts/adhoc-profiles.sh does both, and has a test.
+name: adhoc-profiles
+
+on:
+  workflow_dispatch:
+    inputs:
+      make:
+        description: Make at Apple what is missing. Without it the job only looks.
+        type: boolean
+        default: false
+      iphones:
+        description: Only write down the names of the registered iPhones, for the plan. Not together with make.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adhoc-profiles
+  cancel-in-progress: false # it may be in the middle of an order
+
+jobs:
+  profiles:
+    name: identifiers and profiles
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: cmd/adhoc/go.mod
+          cache: false
+
+      # Before any secret is there. The tests say what the program can never do.
+      - name: Test and build
+        working-directory: cmd/adhoc
+        run: go test -short -count=1 ./... && go build -trimpath -o "$RUNNER_TEMP/adhoc" .
+
+      - name: Look, or make
+        timeout-minutes: 10 # and then the next two still have time
+        env:
+          MAKE: ${{ inputs.make }}
+          IPHONES: ${{ inputs.iphones }}
+          ADHOC_PLAN: ${{ secrets.ADHOC_PLAN }}
+          ADHOC_RECIPIENT: ${{ vars.ADHOC_RECIPIENT }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: exec bash scripts/adhoc-profiles.sh run # exec: a signal of GitHub reaches the script
+
+      - name: Lock what came out
+        if: always()
+        env:
+          ADHOC_RECIPIENT: ${{ vars.ADHOC_RECIPIENT }}
+        run: exec bash scripts/adhoc-profiles.sh lock
+
+      - name: Keep it, locked
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: adhoc-profiles
+          path: ${{ runner.temp }}/adhoc-profiles.cms
+          if-no-files-found: error
+          retention-days: 3

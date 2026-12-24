@@ -62,11 +62,8 @@ jobs:
         with:
           node-version: 22
 
-      # By itself, as in the image. After an install of the workspace the built
-      # server has no packages: they are outside the folder that Next.js takes
-      # for the root, the one with web/pnpm-lock.yaml.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-workspace
+        run: pnpm install --frozen-lockfile
 
       - name: Typecheck
         run: pnpm typecheck

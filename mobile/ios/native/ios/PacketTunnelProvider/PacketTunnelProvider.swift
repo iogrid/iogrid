@@ -27,10 +27,9 @@
 //      change we re-probe the region's top-3 providers and re-pin
 //      the WG peer endpoint to the lowest-RTT survivor WITHOUT
 //      dropping the tunnel session (#572 seamless roaming).
-//   7. Every 1s we tick the stats loop: query adapter.getRuntimeConfiguration,
-//      parse to a Stats struct, post to the main app via
-//      NEProvider.displayMessage path (the main app's TunnelControl
-//      module surfaces these as onStatsUpdate events to JS).
+//   7. While the app is on the screen it asks for WireGuard's counters
+//      once a second (`getStats` in handleAppMessage). TunnelControl hands
+//      them to JS as onStatsUpdate events.
 //
 // Refs #568, #572, #587. Pairs with WGTunnel.swift + Stats.swift +
 // the Expo config plugin `plugins/with-network-extension.ts`.
@@ -81,28 +80,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// removeObserver cleanly on stopTunnel (CONTRIBUTING #17 / #22).
     /// nil when no observer is active.
     private var statusObserver: NSObjectProtocol?
-
-    // ── Stats loop (#587) ────────────────────────────────────────
-    //
-    // Timer-based — fires every `statsIntervalMs` while the tunnel
-    // is up, queries adapter.getRuntimeConfiguration, parses into
-    // a Stats struct, writes JSON to App Group UserDefaults. The
-    // main-app TunnelControl module polls that store + emits each
-    // tick as an `onStatsUpdate` event to JS.
-    //
-    // We use App Group UserDefaults (not sendProviderMessage) for
-    // stats because:
-    //   - displayMessage is for OS-level alerts, not data IPC
-    //   - sendProviderMessage is a request/response (main-app driven)
-    //   - App Group UserDefaults gives us a free shared-memory tier
-    //     that the main app can subscribe to via KVO
-    //   - The wire shape is JSON so the JS bridge can parse without
-    //     a binary IPC handshake
-    private var statsTimer: DispatchSourceTimer?
-    private let statsQueue = DispatchQueue(label: "io.iogrid.app.PacketTunnelProvider.stats")
-    private let statsIntervalMs: Int = 1_000
-    private static let statsAppGroup    = "group.io.iogrid.app"
-    private static let statsDefaultsKey = "io.iogrid.PacketTunnelProvider.stats.latest"
 
     // Roaming budget (#572 acceptance criterion):
     private let probePhaseBudgetMs: Int = 500
@@ -225,7 +202,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     ) {
         os_log("stopTunnel reason=%{public}d", log: logger, type: .info, reason.rawValue)
         stopPathMonitor()
-        stopStatsLoop()
         unsubscribeFromStatusChanges()
         // Post a session-end note to the coordinator so the
         // /heartbeat → terminate flow doesn't have to wait for a
@@ -244,15 +220,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    /// #701 gate (pure, unit-testable): the adapter runtime reports a real
-    /// handshake only when `last_handshake_time_sec` is present and non-zero.
-    /// Interface-up alone (empty runtime, or `last_handshake_time_sec=0`) is
-    /// NOT a connection. This is the same signal `getStatus` already trusts.
-    static func handshakeConfirmed(runtime: String?) -> Bool {
-        guard let r = runtime, !r.isEmpty else { return false }
-        return !r.contains("last_handshake_time_sec=0")
-    }
-
     /// #701: only call the `startTunnel` completion (which iOS treats as
     /// "connected") once a real handshake is confirmed. Polls the adapter
     /// runtime; times out so iOS doesn't kill us, but on timeout FAILS the
@@ -265,11 +232,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     ) {
         adapter.getRuntimeConfiguration { [weak self] runtime in
             guard let self = self else { return }
-            if Self.handshakeConfirmed(runtime: runtime) {
+            if StatsParser.handshakeConfirmed(runtime: runtime) {
                 os_log("tunnel established (handshake CONFIRMED) session=%{public}@",
                        log: self.logger, type: .info, sessionID)
                 self.startPathMonitor()
-                self.startStatsLoop(sessionID: sessionID)
                 self.subscribeToStatusChanges()
                 completionHandler(nil)
             } else if Date() >= deadline {
@@ -320,6 +286,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 _ = self
                 let resp = IPCResponse(status: status)
                 completionHandler?(try? JSONEncoder().encode(resp))
+            }
+        case .getStats:
+            // No answer while WireGuard is off, which it is without a network.
+            let sessionID = currentSessionConfig?.sessionID ?? ""
+            adapter.getRuntimeConfiguration { runtime in
+                let stats = runtime.flatMap { StatsParser.parse($0, sessionID: sessionID) }
+                completionHandler?(stats.flatMap { try? JSONEncoder().encode($0) })
             }
         case .forceReconnect:
             // Re-apply the existing config to force a fresh handshake.
@@ -672,49 +645,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    // ── Stats loop (#587) ────────────────────────────────────────
-
-    private func startStatsLoop(sessionID: String) {
-        stopStatsLoop() // defensive — never double-fire
-        let timer = DispatchSource.makeTimerSource(queue: statsQueue)
-        timer.schedule(deadline: .now() + .milliseconds(statsIntervalMs),
-                       repeating: .milliseconds(statsIntervalMs))
-        timer.setEventHandler { [weak self] in
-            self?.tickStats(sessionID: sessionID)
-        }
-        timer.resume()
-        statsTimer = timer
-        os_log("stats loop started (interval=%{public}dms)",
-               log: logger, type: .info, statsIntervalMs)
-    }
-
-    private func stopStatsLoop() {
-        statsTimer?.cancel()
-        statsTimer = nil
-    }
-
-    private func tickStats(sessionID: String) {
-        adapter.getRuntimeConfiguration { [weak self] runtime in
-            guard let self = self, let runtime = runtime else { return }
-            guard let stats = StatsParser.parse(runtime, sessionID: sessionID) else { return }
-            self.emitStats(stats)
-        }
-    }
-
-    /// Encode the stats payload as JSON + write to App Group UserDefaults.
-    /// The main-app TunnelControl module polls that key + emits each
-    /// new tick as an `onStatsUpdate` event to JS (see TunnelControl.swift).
-    private func emitStats(_ stats: Stats) {
-        guard let json = try? JSONEncoder().encode(stats),
-              let str = String(data: json, encoding: .utf8) else { return }
-        guard let defaults = UserDefaults(suiteName: Self.statsAppGroup) else { return }
-        defaults.set(str, forKey: Self.statsDefaultsKey)
-        // synchronize() is deprecated but the App Group store needs an
-        // explicit flush to be visible to the host process — the OS
-        // doesn't write-back as aggressively as the standard suite.
-        defaults.synchronize()
-    }
-
     // ── Status observer (CONTRIBUTING #17/#22) ──────────────────
 
     /// Subscribe to NEVPNStatusDidChange so we can react to OS-driven
@@ -832,6 +762,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 private struct IPCMessage: Decodable {
     enum Command: String, Decodable {
         case getStatus
+        case getStats
         case forceReconnect
         case setPeer
     }

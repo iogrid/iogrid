@@ -278,6 +278,18 @@ func TestRenderConfigIOSMobileconfig(t *testing.T) {
 	}
 }
 
+func TestRenderConfigWithoutAServer(t *testing.T) {
+	g, h := newTestGW(t)
+	g.ServerEndpoint = ""
+	for _, customer := range []string{"user-plus", "ghost"} {
+		code, body := doJSON(t, h, "POST", "/v1/config/render", map[string]string{"customer_id": customer, "platform": "linux"})
+		reason, _ := body["error"].(string)
+		if code != 503 || !strings.Contains(reason, "no VPN server") {
+			t.Errorf("%s: got %d %v, want 503 with the reason", customer, code, body)
+		}
+	}
+}
+
 func TestRenderConfigUnknownCustomer(t *testing.T) {
 	_, h := newTestGW(t)
 	req := httptest.NewRequest("POST", "/v1/config/render", strings.NewReader(`{"customer_id":"ghost","platform":"linux"}`))

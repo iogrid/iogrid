@@ -174,7 +174,7 @@ func TestVerify_KeyDecidesTheAlgorithm(t *testing.T) {
 func TestMiddleware_OptionalAuth(t *testing.T) {
 	priv := newTestKey(t)
 	v := &JWTVerifier{Resolver: &StaticKeyResolver{Key: &priv.PublicKey}, Issuer: "iogrid", Audience: "gateway-bff"}
-	mw := Middleware(v, nil)
+	mw := Middleware(v, nil, nil)
 
 	calls := 0
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -254,7 +254,7 @@ func TestClaims_HasRole_ShortAndLongForm(t *testing.T) {
 func TestMiddleware_ServiceTokenShim(t *testing.T) {
 	priv := newTestKey(t)
 	v := &JWTVerifier{Resolver: &StaticKeyResolver{Key: &priv.PublicKey}, Issuer: "iogrid", Audience: "gateway-bff"}
-	mw := Middleware(v, nil)
+	mw := Middleware(v, nil, nil)
 
 	uid := uuid.NewString()
 	var gotUID, gotRole string

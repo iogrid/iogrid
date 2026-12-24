@@ -27,6 +27,13 @@ var newRestartStore = func(_ *testing.T, now func() time.Time) builds.Store {
 // ctxStore refuses to work for a request that has ended, as Postgres does.
 type ctxStore struct{ builds.Store }
 
+func (s ctxStore) Get(ctx context.Context, workspaceID, id string) (*builds.Build, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.Store.Get(ctx, workspaceID, id)
+}
+
 func (s ctxStore) GetByIDInternal(ctx context.Context, id string) (*builds.Build, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -1,7 +1,7 @@
 // Package ratelimit implements a Redis-backed fixed-window rate limiter
-// for the magic-link endpoint. We deliberately use a fixed window (not a
-// sliding log) so the bucket math is one INCR + EXPIRE, which the
-// Redis cluster handles at >50k ops/s even on a single shard.
+// for the magic-link endpoint: a window begins with its first call and ends
+// after its time, whatever comes meanwhile. We deliberately use a fixed
+// window (not a sliding log) so that each count is one number.
 package ratelimit
 
 import (
@@ -27,8 +27,19 @@ type Limiter interface {
 // so callers can decide whether to fail open or closed.
 var ErrLimiterUnavailable = errors.New("ratelimit: limiter unavailable")
 
-// RedisLimiter is the production implementation. Increment + Expire is
-// done atomically via a single MULTI block.
+// count adds one call to a window and returns the number of calls in it and the
+// milliseconds until it ends. The end is set once; a count without an end gets
+// one. As a script it runs alone, and on every version of Redis and Valkey.
+var count = redis.NewScript(`
+local calls = redis.call('INCR', KEYS[1])
+local left = redis.call('PTTL', KEYS[1])
+if left < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  left = tonumber(ARGV[1])
+end
+return {calls, left}`)
+
+// RedisLimiter is the production implementation.
 type RedisLimiter struct {
 	Client *redis.Client
 	// Prefix is prepended to every key so this limiter's namespace is
@@ -53,22 +64,14 @@ func (l *RedisLimiter) Allow(ctx context.Context, key string, max int, window ti
 	}
 	fullKey := fmt.Sprintf("%s:%s", l.Prefix, key)
 
-	pipe := l.Client.TxPipeline()
-	incr := pipe.Incr(ctx, fullKey)
-	pipe.Expire(ctx, fullKey, window)
-	ttl := pipe.TTL(ctx, fullKey)
-	if _, err := pipe.Exec(ctx); err != nil {
+	got, err := count.Run(ctx, l.Client, []string{fullKey}, window.Milliseconds()).Int64Slice()
+	if err != nil {
 		return false, 0, fmt.Errorf("%w: %v", ErrLimiterUnavailable, err)
 	}
-	count := incr.Val()
-	if count <= int64(max) {
+	if calls := got[0]; calls <= int64(max) {
 		return true, 0, nil
 	}
-	retry := ttl.Val()
-	if retry <= 0 {
-		retry = window
-	}
-	return false, retry, nil
+	return false, time.Duration(got[1]) * time.Millisecond, nil
 }
 
 // --- in-memory limiter (tests / dev) --------------------------------------

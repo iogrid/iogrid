@@ -61,6 +61,7 @@ interface TunnelControlNative {
   startTunnel(config: TunnelConfig): Promise<void>;
   stopTunnel(): Promise<void>;
   sendProviderMessage(command: string): Promise<string | null>;
+  ask(): void;
 }
 
 // The native event payload uses snake_case (matches the Swift Stats
@@ -91,10 +92,10 @@ export const TunnelControl = {
 
   /**
    * Ensure the device's persistent WireGuard keypair exists and return
-   * its base64 PUBLIC key. Generated once per install and shared with the
-   * tunnel extension via the App Group; the private key never crosses the
-   * JS bridge. Call this BEFORE requesting a mobile session so the app can
-   * register the real device public key with vpn-svc (#701).
+   * its base64 PUBLIC key. Generated once per install; the private key goes
+   * to the tunnel extension with startTunnel and never crosses the JS bridge.
+   * Call this BEFORE requesting a mobile session so the app can register the
+   * real device public key with vpn-svc (#701).
    */
   ensureDeviceKeypair: (): Promise<string> => native.ensureDeviceKeypair(),
 
@@ -113,6 +114,12 @@ export const TunnelControl = {
   sendProviderMessage: (command: string): Promise<string | null> =>
     native.sendProviderMessage(command),
 
+  /**
+   * Sends one small question to the tunnel's name server. Its answer shows in the
+   * counters of onStatsUpdate, when answers come back at all.
+   */
+  ask: (): void => native.ask(),
+
   /** Subscribe to status updates emitted by the OS on NEVPNStatusDidChange. */
   onStatusChange: (listener: (e: { status: TunnelStatus }) => void): EventSubscription =>
     emitter.addListener('status', listener),
@@ -120,10 +127,9 @@ export const TunnelControl = {
   /**
    * Subscribe to per-tick stats from the PacketTunnelProvider extension (#587).
    *
-   * Fires roughly every 1s while a tunnel is up. Stats are captured by the
-   * extension, written to App Group UserDefaults, and polled+forwarded by
-   * the main app's TunnelControl module — so the cadence is approximate
-   * and may skip ticks under heavy main-thread load.
+   * Fires roughly every 1s while a tunnel is up and the app is on the screen:
+   * TunnelControl asks the extension for its counters. No event means that
+   * WireGuard is off, which it is while the phone has no network.
    *
    * The native event uses snake_case; this wrapper maps to camelCase
    * TunnelStats for JS ergonomics.

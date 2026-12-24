@@ -27,7 +27,6 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/config"
 	idb "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/db"
-	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mail"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/ratelimit"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server"
@@ -38,11 +37,13 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	logpkg "github.com/iogrid/iogrid/coordinator/shared/log"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/wait"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -76,7 +77,7 @@ func main() {
 	hr := health.New()
 
 	// --- Postgres ----------------------------------------------------
-	pool, err := db.NewPool(ctx, db.Config{URL: cfg.DatabaseURL})
+	pool, err := db.Connect(ctx, db.Config{URL: cfg.DatabaseURL})
 	if err != nil {
 		logger.Error("db pool failed", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -245,6 +246,7 @@ func main() {
 			Signer:        signer,
 			InternalToken: os.Getenv("IDENTITY_INTERNAL_TOKEN"),
 			ServiceToken:  svcauth.FromEnv(logger),
+			Callers:       workload.NewReceiver(workload.IdentitySvc, logger),
 		}),
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))

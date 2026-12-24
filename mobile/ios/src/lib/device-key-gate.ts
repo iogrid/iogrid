@@ -1,8 +1,8 @@
 /**
  * Pure decision logic for the iOS WireGuard *client-key* durability fix
  * (#789, G1 client-side durable fix). Mirrors — 1:1 — the Swift
- * `TunnelControlModule.tunnelManagerDecision` in
- * `modules/TunnelControl/ios/TunnelControl.swift`.
+ * `TunnelManagerDecision.decide` in
+ * `modules/TunnelControl/ios/TunnelManagerDecision.swift`.
  *
  * ── THE BUG (seen on the wire 2026-06-14) ──
  *
@@ -106,7 +106,7 @@ export interface TunnelManagerDecisionInput {
  * Otherwise RECREATE.
  *
  * This is the EXACT rule encoded in Swift's
- * `TunnelControlModule.tunnelManagerDecision`; the two MUST change together.
+ * `TunnelManagerDecision.decide`; the two MUST change together.
  */
 export function decideTunnelManagerAction(
   input: TunnelManagerDecisionInput,

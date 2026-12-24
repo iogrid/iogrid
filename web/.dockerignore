@@ -7,7 +7,6 @@ coverage
 tests
 playwright-report
 test-results
-storybook-static
 *.log
 .env*
 README.md

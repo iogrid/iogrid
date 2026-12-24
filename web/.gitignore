@@ -10,6 +10,4 @@ dist/
 build/
 playwright-report/
 test-results/
-.storybook-out/
-storybook-static/
 next-env.d.ts

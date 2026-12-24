@@ -31,10 +31,10 @@ The image reroll changes images only, so these steps are done once by hand.
 kubectl -n iogrid delete deployment/settlement-worker service/settlement-worker --ignore-not-found
 ```
 
-**2. `billing-svc` as the manifests have it, and who may call it.** After the reroll has brought its new image. Read the difference first: the image must not be in it.
+**2. `billing-svc` as the manifests have it, and who may call it.** After the reroll has brought its new image. Take the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)): the one of this repository empties `IOGRID_ALARM_MAIL_TO` and opens port 587 to every address. Read the difference first: the image must not be in it.
 
 ```bash
-kubectl kustomize infra/k8s/overlays/prod | yq '
+kubectl kustomize ../installation | yq '
   select((.kind == "ConfigMap" and .metadata.name == "billing-svc-config")
       or (.kind == "Deployment" and .metadata.name == "billing-svc")
       or (.kind == "NetworkPolicy" and .metadata.name == "billing-svc-allow"))' > /dev/shm/billing.yaml
@@ -460,13 +460,18 @@ The cure is a **canonical name per logical config item**, documented here, and a
 |---|---|---|---|
 | gateway-bff base URL (server-side dial) | `IOGRID_GATEWAY_BFF_URL` | Next.js Route Handlers, coordinator services that publish through gateway-bff | Default in-cluster value: `http://gateway-bff.iogrid.svc.cluster.local:8080`. |
 | gateway-bff base URL (browser bundle) | `NEXT_PUBLIC_GATEWAY_URL` | Browser-side `ApiClient` + the `/provide/audit` SSE feed only | Next.js requires the `NEXT_PUBLIC_` prefix to expose any env var to the browser bundle. This is the **only** legal browser-visible spelling — it is the browser-bundle mirror of `IOGRID_GATEWAY_BFF_URL`. Leave it unset in production so all `/api/v1/*` traffic stays same-origin (the BFF proxy bridges to gateway-bff). |
-| Shared inter-service bearer token | `IOGRID_SERVICE_TOKEN` | Next.js Route Handlers, gateway-bff auth middleware, identity-svc auth middleware, antiabuse-svc transparency-report; providers-svc, workloads-svc, vpn-svc (refuse other services without it), build-gateway, proxy-gateway (send it) | Sealed-Secret material; same value mounted in every pod that calls another iogrid service with the `Authorization: Bearer <tok>` + `X-Iogrid-User-Id` shim. |
+| Shared inter-service bearer token | `IOGRID_SERVICE_TOKEN` | Next.js Route Handlers, gateway-bff auth middleware, identity-svc auth middleware, antiabuse-svc transparency-report; providers-svc, workloads-svc, vpn-svc, billing-svc for its ledger (refuse other services without it), build-gateway, proxy-gateway (send it) | Sealed-Secret material; same value mounted in every pod that calls another iogrid service with the `Authorization: Bearer <tok>` + `X-Iogrid-User-Id` shim. |
 | identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | `web`: every sign-in and the first workspace | Default in-cluster value: `http://identity-svc.iogrid.svc.cluster.local:8080`. |
 | Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap; the script of the visitor count is loaded only when it is `https://iogrid.org` | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
 | Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page | Default `https://iogrid.org`. |
 | Public address of the API | `IOGRID_API_URL` | `web`: the status page, and the server in the install command of `/onboard` and `/install` when it is not the default | Default `https://api.iogrid.org`. |
 | Public address of the proxy | `PROXY_ENDPOINT` | `web`: host and port in the commands of `/proxy`; `gateway-bff`: the same in the answer to a new customer | Default `proxy.iogrid.org:443`. Empty: this installation has no proxy, and the page says so. |
 | providers-svc base URL (server-side dial) | `IOGRID_PROVIDERS_RPC_URL` | `admin`: `/api/v1/providers/list` only | Default in-cluster value: `http://providers-svc.iogrid.svc.cluster.local:8080`. |
+| Limits of the credit for iOS builds | `IOGRID_CREDIT_MINUTES_PER_DAY`, `IOGRID_CREDIT_OPEN_BUILDS`, `IOGRID_CREDIT_BUILDS_PER_HOUR`, `IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS`, `IOGRID_CREDIT_GRANT_MAX`, `IOGRID_CREDIT_GRANTS_PER_DAY` | `billing-svc` | [Section 8](#8-credit-for-ios-builds-and-alarms). The defaults are the values of `infra/k8s/base/billing-svc/configmap.yaml`. |
+| Address of the operators for alarms | `IOGRID_ALARM_MAIL_TO` | `billing-svc` | Empty: no mail, the alarm stands on the first page of `admin` alone. |
+| Folder with the tokens that show who this service is, one file per receiver, named like it | `IOGRID_WORKLOAD_DIR` | `web`, `admin`, `gateway-bff`, `build-gateway`, `workloads-svc`, antiabuse-svc transparency-report | Default `/var/run/secrets/iogrid-workload`. No secret to seal: a projected volume of the pod ([section 6.1](#61-which-service-calls)). Read for every call. Without a file the call goes on without, and one line an hour says so. |
+| Service accounts that are not called like their service | `IOGRID_WORKLOAD_ACCOUNTS` | the five that check who calls: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc` | `web=shop-web admin=shop-admin`, all in the namespace of the receiver. Not needed with `infra/k8s`; the chart fills it in. |
+| Folder with the pod's own account | `IOGRID_KUBERNETES_DIR` | the same five | Default `/var/run/secrets/kubernetes.io/serviceaccount`, where Kubernetes puts `ca.crt`, `token` and `namespace`. |
 | Documentation site base URL | `IOGRID_DOCS_BASE_URL` | `telemetry-svc` (alert `runbook_url` annotations), `gateway-bff` (customer onboarding JSON response), every future operator-facing docs link | Default: `https://docs.iogrid.org`. Private Sovereigns set this to their mirrored docs site (e.g. `https://docs.mygrid.example`) so alert payloads + onboarding responses do not leak the public URL. Read via `coordinator/shared/config.RunbookURL(slug)` / `config.DocsURL(...)` — **never** with hand-rolled `fmt.Sprintf("https://docs.iogrid.org/…", …)`. Refs #418. **Caveat:** alert `runbook_url` values are baked into the committed `infra/k8s/base/telemetry-svc/prometheusrules.yaml` at chart-build time, NOT read by the live pod, so a private Sovereign must re-run the generator with the env var set: `cd coordinator/services/telemetry-svc && IOGRID_DOCS_BASE_URL=https://docs.mygrid.example go run -tags=genrules ./scripts/gen-prometheus-rules.go > ../../../infra/k8s/base/telemetry-svc/prometheusrules.yaml`. |
 
 ### Retired spellings (removed in #416)
@@ -510,7 +515,8 @@ Every secret can come from a mounted file instead of an environment variable. Th
 
 ### The database and the mail server of web and admin
 
-- **Tables.** Both make the tables of NextAuth when they start, and add a column or the unique index on `"user".email` when it is missing. Complete tables stay as they are, and a role that may not create tables is fine then. What cannot be added is named in the log, for example the index when two rows have the same address. A database that does not answer does not stop the start: the log says `nobody can sign in, the tables are not ready`, and it is tried again every 10 seconds.
+- **Tables.** Both make the tables of NextAuth when they start, and add a column or the unique index on `"user".email` when it is missing. Complete tables stay as they are, and a role that may not create tables is fine then. What cannot be added is named in the log, for example the index when two rows have the same address. A database that does not answer does not stop the start: the log says `nobody can sign in, the tables are not ready`, and it is tried again every 10 seconds. Until the tables have been there once, `/readyz` answers 503, so a new version does not take over and the old one goes on; when no old one runs, the site waits for its database. The same while its login may not write the tables, or the database takes no changes, as a standby. After that it stays 200 while the process runs, also when the database is away for a moment: the pages that need none go on. `/healthz` never asks the database.
+- **Its address.** Without `DATABASE_URL` or `DATABASE_BINDING_DIR` neither ever gets ready, and one line in the log says so. The manifests take `DATABASE_URL` from two Secrets that an installation makes by hand, `web-secrets` for `web` and `admin-db-secrets` for `admin`; the dev overlay brings both, with a database for each.
 - **TLS to PostgreSQL.** `sslmode` works as in libpq, from the address, `PGSSLMODE` or the file of `DATABASE_BINDING_DIR`: `disable`; `prefer` (the default, encrypted when the server offers it); `require` (encrypted, any certificate); `verify-ca` and `verify-full` (a certificate of `sslrootcert`, `PGSSLROOTCERT` or `ca.crt`; without one, of a public CA).
 - **Mail.** Without `EMAIL_SERVER_USER` no login is sent. With it the server must offer STARTTLS, or no mail is sent: a login never travels unencrypted. Port 465 starts with TLS.
 
@@ -555,19 +561,20 @@ Each workload has one policy for both directions ([`infra/k8s/README.md`](../inf
 
 **1. Compare the running system with the table, before the first and after each one.** A policy that is not applied yet is named as "has no NetworkPolicy", a workload that does not run here as "in the table and in no file", and the pod `probe` of step 2 as not in the table. So is a workload that the repository no longer has: delete it. At the end only lines of the second kind may be left.
 
-First the two addresses that only this installation knows. They never go into Git: a file whose name ends in `.local.yaml` is ignored. Where no node has a public address, or no mail is sent, write the word `none`.
+First the addresses that only this installation knows. They never go into Git: a file whose name ends in `.local.yaml` is ignored. Where no node has a public address, or no mail is sent, write the word `none`. **Without the line `kubernetesApi` each rule for the API server is for every address on port 6443, the internet included**, and an API server on another port, as a managed cluster has it, is not reached at all.
 
 ```yaml
 # infra/k8s/installation.local.yaml
 nodes: []  # FILL IN the public addresses of the nodes: [203.0.113.7/32]. `kubectl get nodes -o wide` shows them.
 mail: []   # FILL IN the mail server: [{ipBlock: {cidr: 203.0.113.25/32}}]. In this cluster: its namespace and its pods, not its address.
+kubernetesApi: {addresses: [], port: 6443}  # FILL IN: [203.0.113.7/32], and the port. `kubectl -n default get endpoints kubernetes` shows both.
 ```
 
 ```bash
 kubectl -n iogrid get deployment,statefulset,daemonset,job,cronjob,pod,cluster.postgresql.cnpg.io,pooler.postgresql.cnpg.io,networkpolicy -o yaml > /dev/shm/net.yaml
 python3 scripts/check-network-policies.py --installation infra/k8s/installation.local.yaml /dev/shm/net.yaml
 
-# The peers outside the namespace. Each line must find a pod, and the API must be on 6443.
+# The peers outside the namespace. Each line must find a pod, and the last one shows what `kubernetesApi` says.
 kubectl -n kube-system get pods -l app.kubernetes.io/name=traefik
 kubectl -n kube-system get pods -l k8s-app=kube-dns
 kubectl -n cnpg-system get pods -l app.kubernetes.io/name=cloudnative-pg
@@ -604,7 +611,7 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
 
 Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet), or `IOGRID_PRIVATE_BETA` of `web` is not `"true"` (443 or 587). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
-**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, and the mail server before you apply `identity-svc` and `admin`: only in the installation's own overlay, in a folder outside this repository.
+**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc` and `admin`, and the API server before you apply `iogrid-pg` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
 
 ```yaml
 # kustomization.yaml of the installation
@@ -619,8 +626,30 @@ patches:
     patch: |-
       - {op: test, path: /spec/egress/1/to/0/ipBlock/cidr, value: 0.0.0.0/0}
       - {op: add, path: /spec/egress/1/to/0/ipBlock/except/-, value: 203.0.113.7/32}
+  # FILL IN: the API server, as in the file above, in all four: one `ipBlock` for each address, and its port. They stand
+  # before the mail server, because its patch may take a rule out.
+  - target: {kind: NetworkPolicy, name: billing-svc-allow|identity-svc}
+    patch: |-
+      - {op: test, path: /spec/egress/5/ports/0/port, value: 6443}
+      - {op: replace, path: /spec/egress/5, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
+  - target: {kind: NetworkPolicy, name: workloads-svc|iogrid-pg}
+    patch: |-
+      - {op: test, path: /spec/egress/3/ports/0/port, value: 6443}
+      - {op: replace, path: /spec/egress/3, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
+  - target: {kind: NetworkPolicy, name: gateway-bff}
+    patch: |-
+      - {op: test, path: /spec/egress/2/ports/0/port, value: 6443}
+      - {op: replace, path: /spec/egress/2, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
+  - target: {kind: NetworkPolicy, name: build-gateway}
+    patch: |-
+      - {op: test, path: /spec/egress/6/ports/0/port, value: 6443}
+      - {op: replace, path: /spec/egress/6, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
   # FILL IN: the mail server, as in the file above. With `mail: none` the second line is {op: remove, path: /spec/egress/3}
   - target: {kind: NetworkPolicy, name: identity-svc}
+    patch: |-
+      - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
+      - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
+  - target: {kind: NetworkPolicy, name: billing-svc-allow}
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
@@ -630,7 +659,7 @@ patches:
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
 ```
 
-For these four, the `f` of the steps below is what the overlay makes, for example:
+For these eight, the `f` of the steps below is what the overlay makes, for example:
 
 ```bash
 kubectl kustomize ../installation | yq 'select(.kind == "NetworkPolicy" and .metadata.name == "build-gateway")' > /dev/shm/build-gateway.yaml
@@ -692,7 +721,7 @@ caller antiabuse-svc iogrid-pg-rw 5432               # closed: it has no row for
 
 Then use the service as a customer does, and read its log and those of its callers for a few minutes. A connection that was open before stays open, so restart the pods of a service with a database, NATS or Redis once: what is wrong then shows at once and not at night.
 
-**One restart of the container after a rollout is expected.** A new pod is refused for some seconds, until the policies know its address. `identity-svc`, `providers-svc`, `workloads-svc`, `billing-svc`, `vpn-svc` and `build-gateway` end when they do not reach the database at their start, and start again in the same pod. So judge a rule by `caller`, not by the first lines of a log; a container that restarts again and again is a wrong rule.
+**A new pod is refused for some seconds**, until the policies know its address. The services with a database (`identity-svc`, `providers-svc`, `workloads-svc`, `billing-svc`, `vpn-svc`, `telemetry-svc`, `build-gateway`) try the first connection again for half a minute, write `the database does not answer yet` once, and are not ready before they have it. After that they end, and start again in the same pod; only `telemetry-svc` goes on and is ready, with its list of incidents in memory until its next start. So judge a rule by `caller`, not by the first lines of a log; a container that restarts is a wrong rule.
 
 **The way back** is to delete this one policy; nothing else changes. If there was one before, bring that back instead.
 
@@ -755,7 +784,7 @@ clients | jq -r '.connections[].name' | sort | uniq -c   # the same names as bef
 # The way back: kubectl delete -f $f. The services connect again by themselves.
 ```
 
-`iogrid-pg`: the seven services with a database, both websites, the dump, and the operator, which calls port 8000 of the pod. This policy has a way out too: DNS, the archive and the API of Kubernetes, so step 1 must have shown port 6443 and the pod of the operator. The running dump first gets the wait for its first seconds; only its script changes.
+`iogrid-pg`: the seven services with a database, both websites, the dump, and the operator, which calls port 8000 of the pod. This policy has a way out too: DNS, the archive and the API of Kubernetes, so step 1 must have shown the API server and the pod of the operator. The running dump first gets the wait for its first seconds; only its script changes.
 
 ```bash
 yq -o=json 'select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.containers[0].args' infra/k8s/base/data/pg-dump-backup.yaml |
@@ -765,7 +794,7 @@ kubectl -n iogrid patch cronjob iogrid-pg-dump --type=json --patch-file /dev/shm
 sql "select distinct host(client_addr) from pg_stat_activity where client_addr is not null" | named
 pg=$(kubectl -n iogrid get pod iogrid-pg-1 -o jsonpath='{.status.podIP}')
 
-f=infra/k8s/base/data/networkpolicy-iogrid-pg.yaml
+f=infra/k8s/base/data/networkpolicy-iogrid-pg.yaml   # with `kubernetesApi`: what the overlay makes
 probe iogrid-pg-rw 5432; probe "$pg" 8000            # open, open
 start=$(date -u +%FT%TZ)
 kubectl apply -f $f; sleep 10
@@ -786,10 +815,7 @@ kubectl -n iogrid rollout restart deploy/billing-svc; kubectl -n iogrid rollout 
 **5. The others**, from what only a few use to what everything uses, each as in step 3. Two things before them, because the image reroll does not bring them:
 
 ```bash
-# The report gets a label of its own, because the policy of antiabuse-svc is not for it, and its new image, which
-# tries again while a new pod is refused. In a registry of your own: the same digest there.
-kubectl -n iogrid set image cronjob/antiabuse-svc-transparency-report \
-  "transparency-report=$(yq '.spec.jobTemplate.spec.template.spec.containers[0].image' infra/k8s/base/antiabuse-svc/cronjob-transparency.yaml)"
+# The report gets a label of its own, because the policy of antiabuse-svc is not for it.
 kubectl -n iogrid patch cronjob antiabuse-svc-transparency-report --type=merge -p \
   '{"spec":{"jobTemplate":{"spec":{"template":{"metadata":{"labels":{"app.kubernetes.io/name":"antiabuse-svc-transparency-report"}}}}}}}'
 # /admin of telemetry-svc takes the service token, and answers 503 to everybody until it has one.
@@ -806,13 +832,131 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 | 6 | `antiabuse-svc`, `telemetry-svc` | Proxy connections (each one is checked first); the status page |
 | 7 | `antiabuse-svc-transparency-report`, `iogrid-pg-dump` | A Job that runs once a quarter, and one that runs every six hours. Start the dump once by hand, as in step 4, and look at the report after the first day of the quarter |
 | 8 | `vpn-gateway`, `vpn-svc`, `build-gateway`, `proxy-gateway` | New VPN sessions, iOS builds and their webhooks, proxy customers |
-| 9 | `workloads-svc`, `providers-svc`, `billing-svc` | Work for the provider machines, their heartbeats, metering and payments with Stripe. `billing-svc` may have a policy for its callers already: the new one adds the way out |
+| 9 | `workloads-svc`, `providers-svc`, `billing-svc` | Work for the provider machines, their heartbeats, metering, payments with Stripe, credit and the mails about alarms. `billing-svc` may have a policy for its callers already: the new one adds the way out |
 | 10 | `identity-svc`, `gateway-bff`, `admin`, `web` | Sign-in and its mails, the API, both websites |
-| - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job |
+| - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job. The two Jobs have the rule for the API server too, as `/spec/egress/1`: with `kubernetesApi` narrow it as that of `gateway-bff` above, or delete the policy together with the finished Job |
 
 A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
 
 At the end: `kubectl -n iogrid delete pod probe`, and step 1 once more.
+
+### 6.1 Which service calls
+
+A caller shows with a token of the cluster which service it is, and the receiver counts what it finds ([ARCHITECTURE §5.4](./ARCHITECTURE.md#54-service-mtls-spiffe-style-identities-via-cilium)). **Nobody is refused because of the token**, whatever is in it or not. This order has the fewest lines in the logs; two things in it are fixed: the addresses in the policies before anything uses them, and the account of the report before its CronJob, which without it makes no pod.
+
+**First section 6, to its end.** Step 2 applies six of its policies anew, and they close more than they open: the four stores and the two things of its step 5 come before them. An installation without network policies has nothing to open and leaves step 2 out.
+
+**1. Can a service read the keys?** Nothing is changed yet.
+
+```bash
+kubectl auth can-i get /openid/v1/jwks --as=system:serviceaccount:iogrid:billing-svc --as-group=system:serviceaccounts   # yes: every account may, by a role that Kubernetes brings
+kubectl -n default get endpoints kubernetes      # the addresses and the port for the next step
+# The key that signs a token is one that the API server names. The two commands print ids of keys, no token.
+# "not found": `web` runs under another account here. Make this one before `web` gets its volume in step 5.
+kubectl -n iogrid create token web --audience=iogrid/gateway-bff | jq -rR 'split(".")[0] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson.kid'
+kubectl get --raw /openid/v1/jwks | jq -r '.keys[].kid'
+```
+
+**2. The way to the API server**, for the five that check: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc`. Until now `gateway-bff` and `workloads-svc` reached nothing outside the cluster. As it stands in the repository, the new rule is for **every address on port 6443**. So first write `kubernetesApi` into the file of the installation, and its four patches into the overlay (step 1 above). Then each policy from the overlay, as in step 3 above, `iogrid-pg` last with its proof in step 4:
+
+```bash
+caller billing-svc kubernetes.default.svc 443    # open, and so for the other four
+caller billing-svc 203.0.113.7 6443              # FILL IN each address and the port: the line above tries only one of several
+python3 scripts/check-network-policies.py --installation infra/k8s/installation.local.yaml /dev/shm/net.yaml    # read anew, step 1 above
+```
+
+"closed" with the right addresses is a network plugin that takes no node by its address (Cilium, unless `policy-cidr-match-mode` has `nodes`). Then leave `kubernetesApi` and its patches out: the rule is for every address on this port.
+
+**When the API server gets another address**, by one more server node or because a managed cluster changes it: first the new one into the file and the overlay, beside the old one, then these six policies, and only then the change. Else the database loses the API server at once, and the five count `keys` after an hour.
+
+**3. The edge** takes the header out of what comes from outside, as it does with the user's:
+
+```bash
+yq 'select(.metadata.name == "from-outside")' infra/k8s/traefik/middlewares.yaml > /dev/shm/outside.yaml
+kubectl diff -f /dev/shm/outside.yaml     # X-Iogrid-Workload, and nothing else
+kubectl apply -f /dev/shm/outside.yaml
+```
+
+With the Gateway API it is the filter in `infra/k8s/gateways/` or `infra/k8s/base/gateway/httproutes.yaml`. The proof is `scripts/check-public-routes.py`, as in section 1.1.
+
+**4. The images.** The usual reroll brings them, also that of the transparency report. It starts no run of it: the CronJob has the new image at its next one. It does not bring `web`, which is applied from another repository. A new image without its volume works, and a volume without the new image does nothing.
+
+**5. The volumes**, one workload after the other, each with a rollout of its pods. Not by `kubectl apply -f` of a manifest: that brings also its image, its size and its settings, in place of those that this installation has of its own. This takes from the manifest the volume `workload`, its mount and the service account, and prints them first:
+
+```bash
+preview() {   # <manifest> [--back]: the patch, and what it would change here. Nothing is changed yet
+  python3 scripts/workload-patch.py ${2-} "$1" | tee /dev/shm/patch.yaml
+  diff -u <(kubectl get -f "$1" -o yaml) <(kubectl patch -f "$1" --patch-file /dev/shm/patch.yaml --dry-run=server -o yaml)
+}
+m=infra/k8s/base/build-gateway/deployment.yaml
+preview $m     # the difference: the volume, its mount and the number `generation`, and nothing else
+kubectl patch -f $m --patch-file /dev/shm/patch.yaml && kubectl rollout status -f $m --timeout=3m
+# then so for workloads-svc, gateway-bff and admin
+
+# The report. It had the account of antiabuse-svc, so its own one comes first. The difference shows `serviceAccountName` and
+# `automountServiceAccountToken` too. There is no rollout: its next run has it. Do it before that one, or it counts as `missing`.
+kubectl apply -f infra/k8s/base/antiabuse-svc/serviceaccount.yaml
+m=infra/k8s/base/antiabuse-svc/cronjob-transparency.yaml
+preview $m
+kubectl patch -f $m --patch-file /dev/shm/patch.yaml
+# It also needs the service token that gateway-bff knows. This prints the name of the Secret it comes from: identity-svc-secrets
+kubectl get -f $m -o jsonpath='{..env[?(@.name=="IOGRID_SERVICE_TOKEN")].valueFrom.secretKeyRef.name}{"\n"}'
+# Another name, in a CronJob from before #848:
+kubectl -n iogrid set env cronjob/antiabuse-svc-transparency-report --from=secret/identity-svc-secrets --keys=IOGRID_SERVICE_TOKEN
+
+kubectl -n iogrid get deployment,statefulset,daemonset,job,cronjob,pod,serviceaccount -o yaml > /dev/shm/pods.yaml
+python3 scripts/check-workload-identity.py /dev/shm/pods.yaml     # 0 wrong
+```
+
+When the difference of one of the four shows a service account too, its pods run under another one now. To keep that one, take the two lines about it out of `/dev/shm/patch.yaml` and name it in `IOGRID_WORKLOAD_ACCOUNTS` of the receivers (section 5). Else the one of the manifest must be there first. Who applies a whole overlay instead writes into it first what runs here, until `kubectl diff` shows only what `preview` shows.
+
+`web`, and whatever else is applied from another repository, needs it there: `serviceAccountName`, the volume `workload` and its mount, as in `infra/k8s/base/web/deployment.yaml`. Applied by hand here, that repository takes it back.
+
+**6. A day in which everybody shows it.** That nothing bad was counted proves nothing about a caller that was silent. So this asks for a call `ok` of each caller at each of its receivers, and for no other result, and says it with its exit code:
+
+```bash
+python3 scripts/workload-calls.py start ~/calls.json      # now
+python3 scripts/workload-calls.py check ~/calls.json      # a day later. Exit 0: everybody has. 1: it says who has not, or what else was counted
+```
+
+The count lives in the pod. After a rollout of one of the five receivers it says so, and the day begins anew: remove the file. **Such a day has to be made**, because each merge that builds an image of one of the five rolls it. So before `start` decide on one of two: nothing is merged for a day, or the line of the reroll is taken out of its crontab for a day (its heartbeat is red then, as it should be) and put back after `check`. These calls happen on a quiet day only when somebody makes them:
+
+| Caller and receiver | One call on purpose |
+|---|---|
+| `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/account/identifiers` |
+| `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
+| `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build that a Mac works on until its end. The last call is made only when the user of the key has a wallet |
+| the report to `gateway-bff` | `kubectl -n iogrid create job report-once --from=cronjob/antiabuse-svc-transparency-report`. By itself it runs once a quarter. It publishes the report of the last full quarter, as that run does |
+
+**To look at the count** of a service, for each pod by itself, since its start:
+
+```bash
+who() {   # <service>
+  for p in $(kubectl -n iogrid get pod -l "app.kubernetes.io/name=$1" -o name); do
+    kubectl -n iogrid port-forward "$p" 18081:8080 >/dev/null & sleep 3
+    curl -s localhost:18081/metrics | grep '^iogrid_workload_calls_total' | grep -v ' 0$'; kill %%; wait
+  done
+}
+for s in billing-svc identity-svc gateway-bff build-gateway workloads-svc; do who $s; done
+kubectl -n iogrid logs -l app.kubernetes.io/name=billing-svc --tail=-1 | grep 'a caller has'    # one line an hour for each kind, with the address of the caller
+```
+
+| `result` | What it says, and what to look at |
+|---|---|
+| `ok` | The caller is a service that the table allows this call |
+| `stale` | As `ok`, but by keys that are older than ten minutes, because the API server does not answer. After an hour it is `keys` |
+| `missing` | No token: a pod without the volume, an image from before, or a call by hand |
+| `malformed` | Something else stands in the header |
+| `signature` | Not signed by this cluster, or with a key that it no longer has |
+| `issuer` | Of an issuer that this cluster no longer names |
+| `audience` | Made out to another receiver: the volume of the caller |
+| `time` | Expired, or not valid yet: the volume is mounted with a `subPath`, or the clocks of two nodes are more than a minute apart |
+| `caller` | A service that has no such call, or an account that no service has, or two: `IOGRID_WORKLOAD_ACCOUNTS`. The log of the start names an entry that it does not take |
+| `keys` | The receiver cannot read the keys: step 2. Its log says why once an hour. A few in the first seconds of a pod: its policy did not know its address yet |
+
+Only the calls in the table of the ADR are counted. What comes from outside with a user's own login, and what `proxy-gateway`, `vpn-svc` and `providers-svc` call, is not in it.
+
+**The way back** takes the volume and its mount out again and nothing else, so an image that the reroll has brought since then stays: `preview $m --back`, then `kubectl patch -f $m --patch-file /dev/shm/patch.yaml` as before. The report keeps its account, which it needs for nothing else. The calls go on either way.
 
 ---
 
@@ -863,9 +1007,9 @@ The services can go first and the Macs days later. Until then nothing is built, 
 6. The website, by hand like always: its image has the installer for the Macs. An older one sets up neither Tart nor Softnet, and every build waits then. Proof: `curl -fsSL https://iogrid.org/install/mac | grep -c Softnet` prints a number above 0.
 7. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. The Mac then makes its image, which takes an hour or more: `iogridd ios-image list` shows how far it is, and it gets no build before that. In the end `iogridd status` says `iOS builds: ready`. Without that variable an update leaves builds off, also on a Mac that built before with `ios_runner = "auto"`.
 8. The trust mark (7.4) for our own Macs. Without it every build with an uploaded source or with secrets waits.
-9. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
+9. A release of the `iogrid` tool, never before step 5: it may use what only the new `build-gateway` has. Once customers have that release, `build-gateway` does not go back to an older one: it would refuse the orders of the new tool. Copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
 
-**The way back** is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
+**The way back**, until step 9, is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
 
 ### 7.4 Mark a Mac as trusted
 
@@ -906,3 +1050,60 @@ One customer must not be able to fill the store or the memory for all others. Th
 Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file.
 
 **The store does not answer.** `build-gateway` logs `the object store does not work` with the reason. It answers `507 store_unavailable` to a file that comes in and `503 store_unavailable` to one that is asked for. A build that ends because of it is `failed` and is not charged.
+
+---
+
+## 8. Credit for iOS builds, and alarms
+
+A workspace pays its iOS builds from a balance in test GRID ([ADR 0004](./adr/0004-paying-for-builds.md)). `billing-svc` keeps it, and operators work on the page `/credit` of `admin`. Until `build-gateway` asks for a hold, no build draws from it.
+
+| To do | How |
+|---|---|
+| Give credit | Workspace, amount in GRID, reason. At most 1,000 at once and 10,000 in 24 hours for all workspaces. After a lost connection press the button again: the form books once |
+| Give the charge of a build back | The 32 characters of the build, and a reason. The whole charge, once. On a hold that is still open it ends the hold, and the build costs nothing |
+| Stop a workspace | Freeze, with a reason: no build of it is accepted or handed to a Mac. One that runs goes on and is charged. Unfreeze on the same form. Who did it and why stays, as entries of 0 in `credit_entry` |
+| See what waits | The open holds, the oldest first |
+
+Nothing checks that a workspace exists: a grant to a mistyped id stays there. The form shows the balance that an id has, or that it has none yet.
+
+**An alarm** stands at the top of the first page of `admin` until somebody closes it there, and one mail about it goes to `IOGRID_ALARM_MAIL_TO`. A mail that fails is tried again after 1, 2, 4 and then up to 60 minutes, and the page says "not mailed" until then. A server that takes the mail and answers later than 30 seconds gets it several times: close the alarm.
+
+| Alarm | What it means, and what to do |
+|---|---|
+| Build … has run, but no credit was held for it | It is not charged. Find it in the log of `build-gateway`. After a restore this is expected for the builds of the lost time |
+| Build … was charged … A later call said something else | The first numbers stay. Compare start and end of the build. When it was charged too much: refund |
+| Build … has held credit … for more than three days | Nobody closed the hold. Look at the build, then end the hold with a refund |
+
+**The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
+
+**On a running system.** The image reroll brings the code and its migration. Until the manifests are applied as well, the ledger refuses every caller, and `/credit` and the first page of `admin` show an error; everything else goes on.
+
+Set the mailbox for alarms in the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)), where the address of the mail server stands already:
+
+```yaml
+  # FILL IN: who gets the alarms
+  - target: {kind: ConfigMap, name: billing-svc-config}
+    patch: |-
+      - {op: replace, path: /data/IOGRID_ALARM_MAIL_TO, value: alarms@example.com}
+```
+
+Does `billing-svc` have a policy for its outgoing traffic yet? `kubectl -n iogrid get networkpolicy billing-svc-allow -o jsonpath='{.spec.policyTypes}'` names `Egress` then. If not, take the line with `NetworkPolicy` out of the command below and leave the policy to section 6, which proves each connection; the mails go out without it.
+
+
+```bash
+kubectl kustomize ../installation | yq '
+  select((.kind == "ConfigMap" and .metadata.name == "billing-svc-config")
+      or (.kind == "Deployment" and .metadata.name == "billing-svc")
+      or (.kind == "NetworkPolicy" and .metadata.name == "billing-svc-allow"))' > /dev/shm/billing.yaml
+kubectl diff -f /dev/shm/billing.yaml      # the image must not be in it
+kubectl apply -f /dev/shm/billing.yaml
+kubectl -n iogrid rollout status deploy/billing-svc --timeout=2m
+
+# The proof: /credit of admin shows the balances, and this alarm stands on its first page and arrives as a mail
+# within a minute or two. Then close it there.
+kubectl -n iogrid port-forward deploy/billing-svc 18080:8080 &
+kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d | sed 's/^/Authorization: Bearer /' |
+  curl -s -w '\n%{http_code}\n' -H @- -d "{\"kind\":\"test\",\"reference\":\"$(date +%s)\",\"text\":\"A test of the alarms.\"}" localhost:18080/v1/alarms
+```
+
+**The way back** is the image before: it does not know the new tables, and they stay as they are. Never run the migration backwards on a system with credit, it removes the ledger.

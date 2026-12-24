@@ -244,8 +244,8 @@ func (s *Service) upload(ctx context.Context, places *slots, f incoming) (int64,
 func (s *Service) begin(key string) (end func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.onTheirWay.Store(key, nil)
+	tick := time.NewTicker(touchEvery)
 	go func() {
-		tick := time.NewTicker(touchEvery)
 		defer tick.Stop()
 		for {
 			select {

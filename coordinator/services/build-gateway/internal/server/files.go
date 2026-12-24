@@ -132,7 +132,7 @@ func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(ctx)
 	buildID := chi.URLParam(r, "id")
 	// Tenancy check: 404 if the caller doesn't own the build.
-	b, err := h.deps.Service.Get(ctx, id.WorkspaceID, buildID)
+	b, err := h.deps.Service.Ask(ctx, id.WorkspaceID, buildID)
 	if err != nil {
 		h.serviceError(w, r, err)
 		return
@@ -196,6 +196,8 @@ func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-tick.C:
 		}
+		// No Ask: behind a proxy nobody notices for a quarter of an hour that the machine of
+		// a customer is gone, so an open connection is no sign of them.
 		if next, err := h.deps.Service.Get(ctx, id.WorkspaceID, buildID); err == nil {
 			b = next
 		}

@@ -19,6 +19,7 @@ import (
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -426,7 +427,10 @@ func (a *API) requestStepUp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	if err := a.Auth.RequestStepUp(r.Context(), userID, server.ClientIP(r.Header, r.RemoteAddr)); err != nil {
+	if err := a.Auth.RequestStepUp(r.Context(), userID, server.ClientIP(r.Header, r.RemoteAddr)); errors.Is(err, mail.ErrNotOneAddress) {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		return
+	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
@@ -655,7 +659,14 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		return
 	}
-	user, err := a.Store.UpdateUserProfile(r.Context(), nil, id, req.DisplayName, req.PrimaryEmail, req.PictureURL)
+	email := req.PrimaryEmail
+	if email != "" { // empty: it stays as it is
+		if email, err = mail.Address(email); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "primary_email: "+err.Error())
+			return
+		}
+	}
+	user, err := a.Store.UpdateUserProfile(r.Context(), nil, id, req.DisplayName, email, req.PictureURL)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return

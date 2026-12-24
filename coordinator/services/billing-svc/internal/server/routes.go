@@ -24,6 +24,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/stripeapi"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/tax"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // Deps is the bundle of collaborators the routes need. main.go builds
@@ -36,6 +37,10 @@ type Deps struct {
 	// Grid is the $GRID collaborator (Track 5 / #597). nil disables the
 	// /v1/grid routes.
 	Grid *GridDeps
+	// Credit is the ledger. nil disables the /v1/credit and /v1/alarms routes.
+	Credit *CreditDeps
+	// Callers counts who makes the calls that only one service has.
+	Callers *workload.Receiver
 }
 
 // Mount attaches the billing-svc routes onto the shared chi router.
@@ -78,7 +83,7 @@ func Mount(d Deps) func(chi.Router) {
 		// Create/List/Revoke on behalf of authenticated users.
 		apiKeys := NewApiKeyHandler(d.Store)
 		path, hh := billingv1connect.NewApiKeyServiceHandler(apiKeys)
-		r.Mount(path, hh)
+		r.Mount(path, countKeyCalls(d.Callers, hh))
 
 		// Connect-RPC: EarningsService — headline-card surface for
 		// /provide/earnings (#324). gateway-bff fans the three
@@ -103,8 +108,23 @@ func Mount(d Deps) func(chi.Router) {
 		// as flat /v1/grid/* (not nested under the /v1 Route block above
 		// because the call sequence already established the sub-router;
 		// the helper attaches via the outer r).
-		mountGrid(r, d.Grid)
+		mountGrid(r, d.Grid, d.Callers)
+		mountCredit(r, d.Credit, d.Callers)
 	}
+}
+
+// countKeyCalls counts what only gateway-bff does with the keys of customers. The
+// other calls of ApiKeyService come from the services that check a key.
+func countKeyCalls(callers *workload.Receiver, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case billingv1connect.ApiKeyServiceCreateApiKeyProcedure,
+			billingv1connect.ApiKeyServiceListApiKeysProcedure,
+			billingv1connect.ApiKeyServiceRevokeApiKeyProcedure:
+			callers.Count(r, workload.GatewayBFF)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // MountStub is a backwards-compatible Mount used by main_test.go's earlier
