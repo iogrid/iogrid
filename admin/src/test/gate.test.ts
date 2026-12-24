@@ -8,7 +8,6 @@ import { GET as abuseQueue } from "@/app/api/v1/admin/abuse-queue/route";
 import { POST as listProviders } from "@/app/api/v1/providers/list/route";
 import { authConfig } from "@/auth.config";
 import { isAdminEmail } from "@/lib/admin-emails";
-import { maySignIn } from "@/lib/admin-sign-in";
 import { auth } from "@/lib/auth";
 import { authLogger } from "@/lib/auth-logger";
 
@@ -65,7 +64,7 @@ describe("the address that the list is asked about", () => {
 
 describe("a sign-in with Google", () => {
   const says = (profile: object, provider = "google") =>
-    maySignIn({ account: { provider }, profile: { email_verified: true, ...profile } });
+    authConfig.callbacks.signIn({ account: { provider }, profile: { email_verified: true, ...profile } });
 
   it("counts for a mailbox that Google runs", () => {
     expect(says({ email: "First@Gmail.com" })).toBe(true);
@@ -81,7 +80,7 @@ describe("a sign-in with Google", () => {
 
   it("is a rule for Google alone", () => {
     expect(says({ email: "first@example.org" }, "organization")).toBe(true);
-    expect(maySignIn({ account: { provider: "nodemailer" } })).toBe(true);
+    expect(authConfig.callbacks.signIn({ account: { provider: "nodemailer" } })).toBe(true);
   });
 });
 

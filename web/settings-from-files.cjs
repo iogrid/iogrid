@@ -1,6 +1,6 @@
 // Lets web and admin take their secrets from mounted files instead of
-// environment variables: X_FILE for every setting X in `names`, and
-// DATABASE_BINDING_DIR (docs/RUNBOOKS.md §5, "Secrets as files"). And refuses
+// environment variables: X_FILE for every setting X in `names`, or all of them in
+// SETTINGS_FILES, and DATABASE_BINDING_DIR (docs/RUNBOOKS.md §5, "Secrets as files"). And refuses
 // half a sign-in at the organization's own issuer (IOGRID_OIDC_…, same place).
 //
 // The image starts the server with `node -r ./settings-from-files.cjs`, so this
@@ -46,6 +46,17 @@ function bothSet(a, b) {
 }
 
 function load(env) {
+  // SETTINGS_FILES, many X_FILE in one variable: X=<path> Y=<path>. For clusters
+  // whose policy refuses a variable that is named like a secret.
+  (env.SETTINGS_FILES || "").split(/\s+/).filter(Boolean).forEach((entry, i) => {
+    const [, name, path] = /^([^=]+)=(.+)$/.exec(entry) || [];
+    if (!names.includes(name)) {
+      throw new Error(`SETTINGS_FILES: entry ${i + 1} is not <setting>=<path> with a setting that can come from a file`);
+    }
+    if (env[`${name}_FILE`]) throw new Error(`${name}_FILE is set twice: once in SETTINGS_FILES`);
+    env[`${name}_FILE`] = path;
+  });
+  delete env.SETTINGS_FILES;
   const dir = env.DATABASE_BINDING_DIR;
   if (dir) {
     for (const other of ["DATABASE_URL", "DATABASE_URL_FILE"]) {
