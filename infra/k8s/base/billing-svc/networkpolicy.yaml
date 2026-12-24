@@ -32,6 +32,7 @@ spec:
     - to:
         - podSelector: {matchLabels: {app.kubernetes.io/name: nats}}
       ports: [{protocol: TCP, port: 4222}]
+    - ports: [{protocol: TCP, port: 587}]
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

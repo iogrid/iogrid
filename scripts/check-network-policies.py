@@ -54,7 +54,7 @@ def installation(path):
     if not all(x == "none" or x and isinstance(x, list) for x in (nodes, mail)):
         sys.exit(f"{path}: `nodes` and `mail` must be filled in: a list, or `none`")
     NODES.update(() if nodes == "none" else nodes)
-    mails = [r for r in ROWS if r["from"] in ("admin", "identity-svc") and r["to"] == "anywhere"]
+    mails = [r for r in ROWS if r["from"] in ("admin", "identity-svc", "billing-svc") and r["to"] == "anywhere"]
     if mail == "none":
         ROWS[:] = [r for r in ROWS if r not in mails]
         return
