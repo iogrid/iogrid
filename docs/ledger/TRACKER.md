@@ -19,7 +19,6 @@ running service; walks of that kind are recorded in [TRUST.md](./TRUST.md).
 | iPhone builds on a home Mac | A customer's checks send the source, a virtual machine of its own builds it and is deleted, and the app comes back. Five projects have done it, private ones among them. One Mac so far, so one build at a time | [#887](https://github.com/iogrid/iogrid/pull/887), [#861](https://github.com/iogrid/iogrid/issues/861) |
 | A provider's share | Recorded and shown in test tokens without value. Nothing pays out | [#879](https://github.com/iogrid/iogrid/pull/879) |
 | VPN command line for Linux | Published as [`v0.1.3-cli`](https://github.com/iogrid/iogrid/releases/tag/v0.1.3-cli). It says "established" only after a handshake with the provider's machine | [#850](https://github.com/iogrid/iogrid/pull/850) |
-| Several VPN customers at one provider | Each key has its own address; no customer can send or receive under the address of another. In the code, in no released program yet | [#893](https://github.com/iogrid/iogrid/pull/893) |
 | New images of the services | The job that brings them does not depend on the website any more | [#877](https://github.com/iogrid/iogrid/pull/877) |
 | Known holes in dependencies | Asked for the Go services, the provider program and the websites when a dependency changes, and by a daily run | [#878](https://github.com/iogrid/iogrid/pull/878) |
 | Network rules | One NetworkPolicy per workload, held against one table in CI | [#883](https://github.com/iogrid/iogrid/pull/883) |
