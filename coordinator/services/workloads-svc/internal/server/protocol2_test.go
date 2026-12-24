@@ -119,6 +119,9 @@ func TestProtocol2(t *testing.T) {
 	}
 	code, body = call("PUT", macA, "/"+attempt+"/artifacts/App.ipa", "app")
 	check("result", code, body, 200, "PUT bld/artifacts/App.ipa round 0: app")
+	if want := (handlers.Attempt{BuildID: "bld", ProviderID: macA, ID: attempt}); fwd.from != want {
+		t.Errorf("the result is said to come from %+v, want %+v", fwd.from, want)
+	}
 
 	// A line that did not arrive is reported to the Mac, which then sends it again.
 	fwd.logErr = errors.New("the build-gateway is away")

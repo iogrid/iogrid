@@ -144,6 +144,11 @@ type Artifact struct {
 	// SHA256 is hex. The gateway has compared it with the bytes it stored.
 	SHA256     string    `json:"sha256"`
 	UploadedAt time.Time `json:"uploaded_at"`
+	// BuildID, ProviderID (the Mac) and AttemptID say where the file was made. Stored
+	// with the file, because whoever installs it later may have only that.
+	BuildID    string `json:"build_id,omitempty"`
+	ProviderID string `json:"provider_id,omitempty"`
+	AttemptID  string `json:"attempt_id,omitempty"`
 	// Round is the value of GivenBack for the Mac that made the file. Files of a
 	// Mac that lost the build are not results.
 	Round int `json:"-"`

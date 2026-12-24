@@ -175,21 +175,45 @@ impl Attempt {
         }
     }
 
-    /// Send one result as a stream.
+    /// Send one result as a stream. `Err` is an archive that the service does not take,
+    /// with its reason.
     pub(crate) async fn result(
         &self,
         name: &str,
         size: u64,
         sha256: &str,
         content: mpsc::Receiver<io::Result<Bytes>>,
-    ) -> Answer {
+    ) -> Result<Answer, String> {
         let request = self
             .http
             .put(format!("{}/artifacts/{name}", self.url))
             .header(CONTENT_LENGTH, size)
             .header(CHECKSUM, sha256)
             .body(reqwest::Body::wrap(Content(content)));
-        send(request).await
+        let (answer, response) = answered(request).await;
+        match response {
+            Some(r) if r.status() == StatusCode::UNPROCESSABLE_ENTITY => Err(reason(r).await),
+            _ => Ok(answer),
+        }
+    }
+}
+
+/// The words of the service in `{"error": "<code>", "message": "..."}`.
+async fn reason(mut response: Response) -> String {
+    let mut body = Vec::new();
+    let read = async {
+        while let Ok(Some(part)) = response.chunk().await {
+            body.extend_from_slice(&part);
+            if body.len() > 4096 {
+                break;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(REQUEST_TIMEOUT, read).await;
+    let said: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    match (said["message"].as_str(), said["error"].as_str()) {
+        (Some(message), Some(code)) => format!("{message} ({code})"),
+        _ => "the service does not take it".into(),
     }
 }
 
@@ -204,6 +228,10 @@ async fn short(request: RequestBuilder) -> Answer {
 }
 
 async fn send(request: RequestBuilder) -> Answer {
+    answered(request).await.0
+}
+
+async fn answered(request: RequestBuilder) -> (Answer, Option<Response>) {
     match request.send().await {
         Ok(response) => {
             let answer = Answer::of(&response);
@@ -211,11 +239,11 @@ async fn send(request: RequestBuilder) -> Answer {
                 let (url, status) = (response.url(), response.status());
                 tracing::warn!(%url, %status, "the service did not take it");
             }
-            answer
+            (answer, Some(response))
         }
         Err(e) => {
             tracing::warn!(error = %e, "the service does not answer");
-            Answer::Later(PAUSE)
+            (Answer::Later(PAUSE), None)
         }
     }
 }

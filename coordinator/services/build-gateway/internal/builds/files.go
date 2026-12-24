@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
 )
 
@@ -63,6 +64,9 @@ const (
 	parallelUploads = 6
 	uploadsPerOwner = 2
 	// minSpeed is how many bytes a second the sender of a file must manage on the
+	// parallelChecks is the same for the archives that are looked through. The list of
+	// the files in one takes up to 60 MB.
+	parallelChecks = 2
 	// average, once we have waited slowGrace for it.
 	minSpeed  = 50 << 10
 	slowGrace = time.Minute
@@ -149,8 +153,10 @@ func (c *checkedReader) Read(p []byte) (int, error) {
 
 // upload stores body under key, if it has the checksum sum (hex) and is not larger
 // than limit. It returns the size. places is s.sources or s.results: customers who
-// send slowly must not keep the results of others waiting, nor the sources.
-func (s *Service) upload(ctx context.Context, places *slots, owner, key, contentType, sum string, limit int64, body io.Reader) (int64, error) {
+// send slowly must not keep the results of others waiting, nor the sources. check looks
+// at the stored file, which is deleted if it is refused.
+func (s *Service) upload(ctx context.Context, places *slots, owner, key, contentType, sum string, limit int64, body io.Reader,
+	check func(ctx context.Context, key string) error) (int64, error) {
 	want, err := hex.DecodeString(sum)
 	if err != nil || len(want) != sha256.Size {
 		return 0, &ErrValidation{Field: "X-Iogrid-Sha256", Message: "must be the SHA-256 of the file in 64 hexadecimal digits"}
@@ -174,9 +180,38 @@ func (s *Service) upload(ctx context.Context, places *slots, owner, key, content
 		return 0, errors.New("the object store took only a part of the file")
 	}
 	return r.n, nil
+	if err := check(ctx, key); err != nil {
+		s.remove(ctx, key)
+		return 0, err
+	}
 }
 
 // remove deletes an object that turned out not to be needed.
+func unchecked(context.Context, string) error { return nil }
+
+// checkArchive is for a result that is an .ipa or .zip. It returns an *archive.Problem
+// if nobody should unpack it.
+func (s *Service) checkArchive(ctx context.Context, key string) error {
+	select {
+	case s.checks <- struct{}{}:
+		defer func() { <-s.checks }()
+	case <-ctx.Done():
+		return ErrBusy
+	}
+	f, size, err := s.storage.Open(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return archive.Check(f, size, isIPA(key))
+}
+
+func isIPA(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".ipa") }
+
+func isArchive(name string) bool {
+	return isIPA(name) || strings.HasSuffix(strings.ToLower(name), ".zip")
+}
+
 func (s *Service) remove(ctx context.Context, key string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
@@ -210,7 +245,7 @@ func (s *Service) PutSource(ctx context.Context, workspaceID, id, sum string, bo
 	if err != nil || done {
 		return b, errors.Join(err, refused)
 	}
-	size, err := s.upload(ctx, &s.sources, workspaceID, key, "application/gzip", sum, s.maxSource, body)
+	size, err := s.upload(ctx, &s.sources, workspaceID, key, "application/gzip", sum, s.maxSource, body, unchecked)
 	if err != nil {
 		return nil, err
 	}
@@ -274,15 +309,22 @@ func (s *Service) OpenSource(ctx context.Context, id string) (*Build, io.ReadSee
 var resultName = regexp.MustCompile(`^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}$`)
 
 // PutResult stores a file the build returns. A file of the same name is replaced.
-// round is how many Macs had disappeared with the build when this one got it.
-func (s *Service) PutResult(ctx context.Context, id, name, sum string, round int, body io.Reader) (*Artifact, error) {
+// Origin says which attempt at a build a result comes from.
+type Origin struct {
+	// Round is how many Macs had disappeared with the build when this one got it.
+	Round int
+	// ProviderID is the Mac.
+	ProviderID, AttemptID string
+}
+
+func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Origin, body io.Reader) (*Artifact, error) {
 	if !resultName.MatchString(name) {
 		return nil, &ErrValidation{Field: "name", Message: "1 to 128 characters from A-Z a-z 0-9 . _ + -, not beginning with a dot"}
 	}
 	// Checked before the transfer, and again when it is over.
 	mayAdd := func(b *Build) error {
 		switch {
-		case b.Status.Terminal() || round < b.GivenBack:
+		case b.Status.Terminal() || from.Round < b.GivenBack:
 			return ErrInvalidTransition
 		case len(b.ArtifactPaths) == 0:
 			return &ErrValidation{Field: "artifact_paths", Message: "this build returns nothing"}
@@ -306,12 +348,17 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, round int
 		contentType = "application/zip"
 	}
 	key := objectPrefix(id) + "results/" + randomHexID() + "/" + name
-	size, err := s.upload(ctx, &s.results, id, key, contentType, sum, s.maxResult, body)
+	check := unchecked
+	if isArchive(name) {
+		check = s.checkArchive
+	}
+	size, err := s.upload(ctx, &s.results, id, key, contentType, sum, s.maxResult, body, check)
 	if err != nil {
 		return nil, err
 	}
 	ctx = context.WithoutCancel(ctx)
-	art := Artifact{Name: name, SizeBytes: size, Key: key, ContentType: contentType, SHA256: sum, UploadedAt: s.now(), Round: round}
+	art := Artifact{Name: name, SizeBytes: size, Key: key, ContentType: contentType, SHA256: sum, UploadedAt: s.now(),
+		BuildID: id, ProviderID: from.ProviderID, AttemptID: from.AttemptID, Round: from.Round}
 	var old []string
 	_, err = s.store.Update(ctx, id, func(curr *Build) error {
 		old = nil
@@ -319,7 +366,7 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, round int
 			return err
 		}
 		curr.Artifacts = slices.DeleteFunc(curr.Artifacts, func(a Artifact) bool {
-			drop := a.Name == name || a.Round < round
+			drop := a.Name == name || a.Round < from.Round
 			if drop {
 				old = append(old, a.Key)
 			}

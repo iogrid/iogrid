@@ -130,7 +130,8 @@ refused.
 **Answers a Mac acts on.** `409` on any of these calls: the attempt is over, stop
 the VM. `403` on the source: this Mac is not trusted any more, stop. `400` on a
 result: it broke off, was too slow or arrived damaged, send it again. `413`: the result
-is too large, report `failed` with a note. `401`, `404`, `429`, `5xx` or no answer: try
+is too large, report `failed` with a note. `422`: nobody should unpack this archive
+(section 4), report `failed` with exit code 1 and the reason in the body. `401`, `404`, `429`, `5xx` or no answer: try
 again. `Retry-After` is set where we know it. A status is different: only the Mac knows
 it, so nothing but `409` is a final answer to it. The Mac repeats the final one for up to
 12 hours.
@@ -185,6 +186,24 @@ line counts with its text and 200 bytes more. So it
 can be read after the end, and a restart loses no line. The stream of
 `GET /v1/builds/{id}/logs` ends with `event: end`. A stream that ends without it was
 interrupted: ask again with `Last-Event-ID`.
+
+Whoever downloads a result, a phone too, must be able to rely on it:
+
+- **What it is.** The answer has the size in `Content-Length` and the SHA-256 in
+  `X-Iogrid-Sha256`, also for a part. We compared it with the bytes we stored.
+- **Where it was made.** `build_id`, `attempt_id` and `provider_id`, the Mac, are stored
+  with each file and shown with the build. `workloads-svc` names them, not the Mac.
+- **That it can be unpacked.** Every `.ipa` and `.zip` is read once from beginning to end
+  before it counts as a result. One of the wrong kind ends the build as `failed`:
+
+| Reason | What the archive has |
+|---|---|
+| `package_not_an_app` | it is no ZIP archive, or a damaged or encrypted one |
+| `package_unsafe_path` | a path that leads out of its folder, a file that is neither a file nor a folder, a link that leads out, or any link in an `.ipa` or in an `.app` for iOS, where none belongs |
+| `package_ambiguous` | two files of one name (on an iPhone, which does not tell `é` from `e` with an accent), or a list of files that says something else than the files themselves. Two programs would unpack two different apps |
+| `package_too_large` | more than 100,000 files, or more than 4 GiB when it is unpacked |
+
+This says nothing about the app itself: not who signed it, nor what it does.
 
 ### 5. Trust
 

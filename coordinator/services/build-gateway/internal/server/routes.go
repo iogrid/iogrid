@@ -33,6 +33,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
@@ -404,9 +405,12 @@ func (h *handlers) writeBuild(w http.ResponseWriter, r *http.Request, status int
 // serviceError translates Service-layer errors into HTTP responses.
 func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *builds.ErrValidation
+	var problem *archive.Problem
 	switch {
 	case errors.As(err, &ve):
 		writeError(w, http.StatusBadRequest, "validation_failed", ve.Error())
+	case errors.As(err, &problem):
+		writeError(w, http.StatusUnprocessableEntity, problem.Code, problem.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "build not found")
 	case errors.Is(err, builds.ErrNoSuchFile):

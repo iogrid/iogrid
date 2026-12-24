@@ -43,9 +43,14 @@ type BuildGatewayForwarder interface {
 	// "stdout" or "stderr". ErrBuildOver: the build has ended there.
 	ForwardLogs(ctx context.Context, buildID, stream string, lines []string) error
 	// ServeFile passes a file request of a Mac on to {base}/internal/v1/builds/
-	// {id}/{file} and the answer back, both as a stream. givenBack tells the
-	// build-gateway which of the Macs that had the build is meant.
-	ServeFile(w http.ResponseWriter, r *http.Request, buildID, file string, givenBack int)
+	// {id}/{file} and the answer back, both as a stream.
+	ServeFile(w http.ResponseWriter, r *http.Request, from Attempt, file string)
+}
+
+// Attempt tells the build-gateway which of the Macs that had the build is meant.
+type Attempt struct {
+	BuildID, ProviderID, ID string
+	GivenBack               int
 }
 
 // ErrBuildOver is returned when the build-gateway answers 409.
@@ -133,8 +138,8 @@ var fileTransport = &http.Transport{
 }
 
 // ServeFile implements BuildGatewayForwarder.
-func (f *HTTPBuildGatewayForwarder) ServeFile(w http.ResponseWriter, r *http.Request, buildID, file string, givenBack int) {
-	target, err := url.Parse(f.url(buildID, file))
+func (f *HTTPBuildGatewayForwarder) ServeFile(w http.ResponseWriter, r *http.Request, from Attempt, file string) {
+	target, err := url.Parse(f.url(from.BuildID, file))
 	if err != nil {
 		http.Error(w, "bad file name", http.StatusBadRequest)
 		return
@@ -155,14 +160,16 @@ func (f *HTTPBuildGatewayForwarder) ServeFile(w http.ResponseWriter, r *http.Req
 			if p.Out.ContentLength != 0 {
 				p.Out.Header.Set("Expect", "100-continue")
 			}
-			p.Out.Header.Set("X-Iogrid-Given-Back", strconv.Itoa(givenBack))
+			p.Out.Header.Set("X-Iogrid-Given-Back", strconv.Itoa(from.GivenBack))
+			p.Out.Header.Set("X-Iogrid-Provider-Id", from.ProviderID)
+			p.Out.Header.Set("X-Iogrid-Attempt-Id", from.ID)
 			if f.DispatchToken != "" {
 				p.Out.Header.Set("X-Iogrid-Dispatch-Token", f.DispatchToken)
 			}
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if r.Context().Err() == nil {
-				slog.Warn("file of a build not passed on", slog.String("build_id", buildID), slog.String("error", err.Error()))
+				slog.Warn("file of a build not passed on", slog.String("build_id", from.BuildID), slog.String("error", err.Error()))
 			}
 			w.Header().Set("Retry-After", "15")
 			http.Error(w, "the build service is not available", http.StatusBadGateway)

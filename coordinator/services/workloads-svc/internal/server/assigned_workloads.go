@@ -272,7 +272,7 @@ func assignedWorkloadSourceHandler(deps Deps) http.HandlerFunc {
 			w.Header().Set("Retry-After", "10")
 			http.Error(w, "it could not be checked whether this Mac is trusted", http.StatusServiceUnavailable)
 		default:
-			deps.serveFile(w, r, wl, "source")
+			deps.serveFile(w, r, a, wl, "source")
 		}
 	}
 }
@@ -281,18 +281,19 @@ func assignedWorkloadSourceHandler(deps Deps) http.HandlerFunc {
 func assignedWorkloadArtifactHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a, wl := ownAttempt(deps, w, r, false); a != nil {
-			deps.serveFile(w, r, wl, "artifacts/"+url.PathEscape(chi.URLParam(r, "name")))
+			deps.serveFile(w, r, a, wl, "artifacts/"+url.PathEscape(chi.URLParam(r, "name")))
 		}
 	}
 }
 
-func (d Deps) serveFile(w http.ResponseWriter, r *http.Request, wl *store.Workload, file string) {
+func (d Deps) serveFile(w http.ResponseWriter, r *http.Request, a *store.Assignment, wl *store.Workload, file string) {
 	buildID := wl.Labels["build_id"]
 	if buildID == "" || d.BuildGateway == nil {
 		http.Error(w, "the build has no files", http.StatusNotFound)
 		return
 	}
-	d.BuildGateway.ServeFile(w, r, buildID, file, wl.GivenBack)
+	from := handlers.Attempt{BuildID: buildID, ProviderID: a.ProviderID, ID: a.ID, GivenBack: wl.GivenBack}
+	d.BuildGateway.ServeFile(w, r, from, file)
 }
 
 func (d Deps) logger() *slog.Logger {

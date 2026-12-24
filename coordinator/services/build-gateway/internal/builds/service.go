@@ -132,6 +132,7 @@ type Service struct {
 	// sources are the uploads of customers, by workspace; results those of Macs, by build.
 	sources, results slots
 }
+	checks           chan struct{} // see parallelChecks
 
 // Options bundles dependencies for NewService.
 type Options struct {
@@ -211,6 +212,7 @@ func NewService(opts Options) *Service {
 		maxResult:       opts.MaxResult,
 		retention:       opts.Retention,
 	}
+		checks:          make(chan struct{}, parallelChecks),
 }
 
 // rejectTimeout bounds what Submit still does for a build workloads-svc did not

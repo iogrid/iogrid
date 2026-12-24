@@ -89,6 +89,9 @@ type persistedArtifact struct {
 	SizeBytes   int64     `json:"size_bytes"`
 	Key         string    `json:"key"`
 	ContentType string    `json:"content_type"`
+	BuildID     string    `json:"build_id,omitempty"`
+	ProviderID  string    `json:"provider_id,omitempty"`
+	AttemptID   string    `json:"attempt_id,omitempty"`
 	SHA256      string    `json:"sha256"`
 	UploadedAt  time.Time `json:"uploaded_at"`
 	Round       int       `json:"round"`

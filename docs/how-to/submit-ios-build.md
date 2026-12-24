@@ -156,7 +156,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `PUT /v1/builds/{id}/source` | takes the source as one `tar.gz`, with `X-Iogrid-Sha256`; at most two at a time for one workspace, otherwise `503` with `Retry-After` |
 | `GET /v1/builds/{id}` | status, place in the queue, results |
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
-| `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself; `Range` works |
+| `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
 | `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
 | `GET /v1/builds` | your latest builds (`?status=`, `?limit=`) |
 
@@ -187,6 +187,14 @@ curl -sS https://build.iogrid.org/v1/builds \
     "git_url": "https://github.com/example/app.git", "git_ref": "main",
     "build_command": "xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build",
     "artifact_paths": ["build/**/*-iphonesimulator/*.app"]
+Each entry of `artifacts` has `name`, `size_bytes`, `sha256` and `uploaded_at`, and says where
+the file was made: `build_id`, `attempt_id` and `provider_id`, the Mac. An `.ipa` or `.zip`
+that nobody should unpack is not returned. The build ends as `failed`, and `status_note` has
+one of these reasons: `package_not_an_app` (no readable archive), `package_unsafe_path` (a path
+or a link that leads out, or any link in an app for iOS), `package_ambiguous` (two files of one
+name, or a list of files that does not fit the files) or `package_too_large` (more than 100,000
+files, or 4 GiB unpacked).
+
   }'
 
 curl -sS -H "Authorization: Bearer $IOGRID_API_KEY" -O \

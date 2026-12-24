@@ -1,6 +1,7 @@
 package builds_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -17,6 +18,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
@@ -73,7 +75,8 @@ func (e *restartEnv) report(t *testing.T, id string, st builds.Status, exitCode 
 }
 
 func (e *restartEnv) result(id, name, content string, round int) error {
-	_, err := e.gateway().PutResult(bg, id, name, sumOf(content), round, strings.NewReader(content))
+	from := builds.Origin{Round: round, ProviderID: fmt.Sprint("mac-", round+1), AttemptID: fmt.Sprint("attempt-", round+1)}
+	_, err := e.gateway().PutResult(bg, id, name, sumOf(content), from, strings.NewReader(content))
 	return err
 }
 
@@ -206,7 +209,7 @@ func TestTransfers_NobodyTakesAllPlaces(t *testing.T) {
 			return err
 		},
 		"results of a build": func(e *restartEnv, pod *builds.Service, owner string, body io.Reader) error {
-			_, err := pod.PutResult(bg, owner, "App.ipa", sumOf("x"), 0, body)
+			_, err := pod.PutResult(bg, owner, "App.txt", sumOf("x"), builds.Origin{}, body)
 			return err
 		},
 	} {
@@ -564,10 +567,10 @@ func TestResults_RoundTrip(t *testing.T) {
 	req.ArtifactPaths = []string{"build/*.ipa"}
 	b := e.submitted(t, req)
 	e.report(t, b.ID, builds.StatusRunning, 0)
-	if err := e.result(b.ID, "App.ipa", "first try", 0); err != nil {
+	if err := e.result(b.ID, "App.txt", "first try", 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.result(b.ID, "App.ipa", "the app", 0); err != nil { // sent again
+	if err := e.result(b.ID, "App.txt", "the app", 0); err != nil { // sent again
 		t.Fatal(err)
 	}
 	if err := e.result(b.ID, "empty.txt", "", 0); err != nil {
@@ -586,17 +589,65 @@ func TestResults_RoundTrip(t *testing.T) {
 	if len(got.Artifacts) != 2 || got.ResultsNote != "" || got.ExpiresAt == nil || len(e.files.Keys("")) != 2 {
 		t.Fatalf("build = %+v, stored %v", got, e.files.Keys(""))
 	}
-	a, f, err := e.gateway().OpenResult(bg, "ws-1", b.ID, "App.ipa")
+	a, f, err := e.gateway().OpenResult(bg, "ws-1", b.ID, "App.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := read(t, f); s != "the app" || a.SHA256 != sumOf("the app") || a.SizeBytes != 7 {
+	if s := read(t, f); s != "the app" || a.SHA256 != sumOf("the app") || a.SizeBytes != 7 ||
+		a.BuildID != b.ID || a.ProviderID != "mac-1" || a.AttemptID != "attempt-1" {
 		t.Fatalf("%q, %+v", s, a)
 	}
-	if _, _, err := e.gateway().OpenResult(bg, "ws-2", b.ID, "App.ipa"); err == nil {
+	if _, _, err := e.gateway().OpenResult(bg, "ws-2", b.ID, "App.txt"); err == nil {
 		t.Fatal("another customer could download it")
 	}
 	if _, _, err := e.gateway().OpenResult(bg, "ws-1", b.ID, "Other.ipa"); !errors.Is(err, builds.ErrNoSuchFile) {
+// zipped is an archive of these files: name, content, and once more.
+func zipped(t *testing.T, files ...string) string {
+	t.Helper()
+	var b strings.Builder
+	w := zip.NewWriter(&b)
+	for i := 0; i < len(files); i += 2 {
+		f, err := w.Create(files[i])
+		if err == nil {
+			_, err = io.WriteString(f, files[i+1])
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// An archive that somebody must not unpack does not become a result. What is wrong with
+// one is tested in internal/archive.
+func TestResults_ArchivesAreChecked(t *testing.T) {
+	e := newRestartEnv(t)
+	b := e.submitted(t, validSubmit())
+	e.report(t, b.ID, builds.StatusRunning, 0)
+	good, twice := zipped(t, "Payload/App.app/App", "x"), zipped(t, "x", "1", "x", "2")
+	for _, c := range []struct{ name, content, want string }{
+		{"App.ipa", good, ""},
+		{"App.zip", good, ""},
+		{"App.ipa", twice, archive.Ambiguous}, // the first one stays
+		{"B.IPA", twice, archive.Ambiguous},
+		{"C.zip", zipped(t, "../x", ""), archive.UnsafePath},
+		{"D.ipa", "the app", archive.NotAnApp},
+		{"notes.txt", "the app", ""},
+	} {
+		err := e.result(b.ID, c.name, c.content, 0)
+		var p *archive.Problem
+		if errors.As(err, &p); (err == nil) != (c.want == "") || p != nil && p.Code != c.want {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+	if got := e.stored(t, b.ID).Artifacts; len(got) != 3 || len(e.files.Keys("")) != 3 {
+		t.Errorf("results %+v, stored %v", got, e.files.Keys(""))
+	}
+}
+
 		t.Fatalf("a file that is not there: %v", err)
 	}
 }
@@ -630,7 +681,7 @@ func TestResults_NoteSaysWhyThereAreNone(t *testing.T) {
 		}
 	}
 	b := e.submitted(t, none)
-	if err := e.result(b.ID, "App.ipa", "x", 0); err == nil {
+	if err := e.result(b.ID, "App.txt", "x", 0); err == nil {
 		t.Error("a file that nobody asked for was stored")
 	}
 }
@@ -643,7 +694,7 @@ func TestGivenBack_TheSecondMacStartsAnew(t *testing.T) {
 		b := e.submitted(t, validSubmit())
 		e.disp.SetState(b.ID, workloadclient.State{Status: "running", StartedAt: e.clock.Now()})
 		e.report(t, b.ID, builds.StatusRunning, 0)
-		if err := e.result(b.ID, "App.ipa", "of the first", 0); err != nil {
+		if err := e.result(b.ID, "App.txt", "of the first", 0); err != nil {
 			t.Fatal(err)
 		}
 		e.clock.Advance(40 * time.Minute)
@@ -661,7 +712,7 @@ func TestGivenBack_TheSecondMacStartsAnew(t *testing.T) {
 			if v.Status != builds.StatusQueued || v.QueuePosition != 2 || v.WaitingReason != "all Macs are busy" {
 				t.Fatalf("shown as %s, place %d, %q", v.Status, v.QueuePosition, v.WaitingReason)
 			}
-			if err := e.result(b.ID, "App.ipa", "late, of the first", 0); !errors.Is(err, builds.ErrInvalidTransition) {
+			if err := e.result(b.ID, "App.txt", "late, of the first", 0); !errors.Is(err, builds.ErrInvalidTransition) {
 				t.Fatalf("the first Mac could still deliver: %v", err)
 			}
 		}
@@ -671,12 +722,13 @@ func TestGivenBack_TheSecondMacStartsAnew(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := e.result(b.ID, "App.ipa", "of the second", 1); err != nil {
+		if err := e.result(b.ID, "App.txt", "of the second", 1); err != nil {
 			t.Fatal(err)
 		}
 		e.clock.Advance(5 * time.Minute)
 		got, err := e.gateway().UpdateStatus(bg, b.ID, builds.StatusSucceeded, "", "mac-2", 0)
-		if err != nil || len(got.Artifacts) != 1 || got.Artifacts[0].SHA256 != sumOf("of the second") {
+		if err != nil || len(got.Artifacts) != 1 || got.Artifacts[0].SHA256 != sumOf("of the second") ||
+			got.Artifacts[0].ProviderID != "mac-2" || got.Artifacts[0].AttemptID != "attempt-2" {
 			t.Fatalf("by report=%v: %+v, %v", byReport, got, err)
 		}
 		if got.ProviderID != "mac-2" || got.BillableMinutes(e.clock.Now()) != 5 || len(e.paid) != 1 {
@@ -722,7 +774,7 @@ func TestRetention_ResultsAndLogGoAfterIt(t *testing.T) {
 	if _, err := e.gateway().AppendLog(bg, b.ID, "stdout", []string{"line"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.result(b.ID, "App.ipa", "the app", 0); err != nil {
+	if err := e.result(b.ID, "App.txt", "the app", 0); err != nil {
 		t.Fatal(err)
 	}
 	e.report(t, b.ID, builds.StatusSucceeded, 0)

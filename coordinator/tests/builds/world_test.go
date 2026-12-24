@@ -15,6 +15,7 @@
 package builds
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -24,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -401,7 +403,29 @@ type view struct {
 	ExitCode      int    `json:"exit_code"`
 	QueuePosition int    `json:"queue_position"`
 	WaitingReason string `json:"waiting_reason"`
-	Artifacts     []struct{ Name, SHA256 string }
+	Artifacts     []artifact
+}
+
+type artifact struct {
+	Name, SHA256 string
+	BuildID      string `json:"build_id"`
+	ProviderID   string `json:"provider_id"`
+	AttemptID    string `json:"attempt_id"`
+}
+
+// inZip returns the content of a file in an archive.
+func inZip(t *testing.T, archive, name string) string {
+	t.Helper()
+	r, err := zip.OpenReader(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	b, err := fs.ReadFile(r, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // ask is a call of the customer, or of whom the API key belongs to.

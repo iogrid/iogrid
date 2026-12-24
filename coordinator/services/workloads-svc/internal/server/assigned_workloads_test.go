@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 )
 
@@ -24,6 +25,7 @@ type recordingForwarder struct {
 	calls    []fwdCall
 	logCalls []logCall
 	logErr   error
+	from     handlers.Attempt // of the last file
 }
 
 type fwdCall struct {
@@ -40,9 +42,10 @@ type logCall struct {
 	lines   []string
 }
 
-func (f *recordingForwarder) ServeFile(w http.ResponseWriter, r *http.Request, buildID, file string, givenBack int) {
+func (f *recordingForwarder) ServeFile(w http.ResponseWriter, r *http.Request, from handlers.Attempt, file string) {
 	body, _ := io.ReadAll(r.Body)
-	fmt.Fprintf(w, "%s %s/%s round %d: %s", r.Method, buildID, file, givenBack, body)
+	f.from = from
+	fmt.Fprintf(w, "%s %s/%s round %d: %s", r.Method, from.BuildID, file, from.GivenBack, body)
 }
 
 func (f *recordingForwarder) ForwardStatus(_ context.Context, buildID, providerID, status, note string, exitCode int32) error {

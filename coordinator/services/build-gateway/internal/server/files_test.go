@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,9 @@ func internalHeaders(extra ...string) map[string]string {
 	return h
 }
 
+// emptyZip is an archive without files: only its end, which is 22 bytes long.
+func emptyZip() string { return "PK\x05\x06" + strings.Repeat("\x00", 18) }
+
 func TestFiles_FromTheCustomerToTheMacAndBack(t *testing.T) {
 	ts, hooks := newTestServer(t)
 	got := submitted(t, ts, `{"source":"upload","build_command":"make","artifact_paths":["build/*.ipa"],"secrets":{"TOKEN":"t0ps3cret"}}`)
@@ -72,6 +76,7 @@ func TestFiles_FromTheCustomerToTheMacAndBack(t *testing.T) {
 	}
 
 	const code = "the code"
+	app := emptyZip()
 	expect(t, ts, 401, "PUT", url, "", code, map[string]string{"X-Iogrid-Sha256": sumOf(code)})
 	expect(t, ts, 404, "PUT", url, "api-key-pro-2", code, map[string]string{"X-Iogrid-Sha256": sumOf(code)})
 	expect(t, ts, 400, "PUT", url, "api-key-pro", code, nil)
@@ -96,8 +101,12 @@ func TestFiles_FromTheCustomerToTheMacAndBack(t *testing.T) {
 	if b, h := expect(t, ts, 206, "GET", in+"/source", "", "", internalHeaders("Range", "bytes=4-")); b != "code" || h.Get("X-Iogrid-Sha256") != sumOf(code) {
 		t.Fatalf("the rest of the source: %q, %v", b, h)
 	}
-	expect(t, ts, 201, "PUT", in+"/artifacts/App.ipa", "", "the app", internalHeaders("X-Iogrid-Sha256", sumOf("the app"), "X-Iogrid-Given-Back", "0"))
-	expect(t, ts, 400, "PUT", in+"/artifacts/App.ipa", "", "the app", internalHeaders("X-Iogrid-Sha256", sumOf("the app"), "X-Iogrid-Given-Back", "x"))
+	expect(t, ts, 400, "PUT", in+"/artifacts/App.ipa", "", app, internalHeaders("X-Iogrid-Sha256", sumOf(app), "X-Iogrid-Given-Back", "x"))
+	if b, _ := expect(t, ts, 422, "PUT", in+"/artifacts/App.ipa", "", "no app", internalHeaders("X-Iogrid-Sha256", sumOf("no app"))); !strings.Contains(b, `"error":"package_not_an_app","message":"it is no archive`) {
+		t.Fatalf("no archive: %s", b)
+	}
+	expect(t, ts, 201, "PUT", in+"/artifacts/App.ipa", "", app, internalHeaders("X-Iogrid-Sha256", sumOf(app),
+		"X-Iogrid-Given-Back", "0", "X-Iogrid-Provider-Id", "the-mac", "X-Iogrid-Attempt-Id", "the-attempt"))
 	expect(t, ts, 200, "POST", in+"/status", "", `{"status":"running"}`, internalHeaders())
 	expect(t, ts, 200, "POST", in+"/status", "", `{"status":"succeeded"}`, internalHeaders())
 	expect(t, ts, 409, "PUT", in+"/artifacts/Late.ipa", "", "x", internalHeaders("X-Iogrid-Sha256", sumOf("x")))
@@ -107,20 +116,22 @@ func TestFiles_FromTheCustomerToTheMacAndBack(t *testing.T) {
 	}
 
 	b, h := expect(t, ts, 200, "GET", "/v1/builds/"+id+"/artifacts/App.ipa", "api-key-pro", "", nil)
-	if b != "the app" || h.Get("X-Iogrid-Sha256") != sumOf("the app") || h.Get("Content-Length") != "7" ||
+	if b != app || h.Get("X-Iogrid-Sha256") != sumOf(app) || h.Get("Content-Length") != strconv.Itoa(len(app)) ||
 		h.Get("Content-Disposition") != `attachment; filename="App.ipa"` || h.Get("Content-Type") != "application/octet-stream" {
 		t.Fatalf("download: %q, %v", b, h)
 	}
 	// curl -C -
-	if b, _ := expect(t, ts, 206, "GET", "/v1/builds/"+id+"/artifacts/App.ipa", "api-key-pro", "", map[string]string{"Range": "bytes=4-"}); b != "app" {
-		t.Fatalf("the rest of the download: %q", b)
+	if b, h := expect(t, ts, 206, "GET", "/v1/builds/"+id+"/artifacts/App.ipa", "api-key-pro", "", map[string]string{"Range": "bytes=4-"}); b != app[4:] ||
+		h.Get("X-Iogrid-Sha256") != sumOf(app) || h.Get("Content-Range") != fmt.Sprintf("bytes 4-%d/%d", len(app)-1, len(app)) {
+		t.Fatalf("the rest of the download: %q, %v", b, h)
 	}
 	expect(t, ts, 404, "GET", "/v1/builds/"+id+"/artifacts/App.ipa", "api-key-pro-2", "", nil)
 	if b, _ := expect(t, ts, 404, "GET", "/v1/builds/"+id+"/artifacts/Other", "api-key-pro", "", nil); !strings.Contains(b, "no_such_file") {
 		t.Fatalf("a file that is not there: %s", b)
 	}
 	if b, _ := expect(t, ts, 200, "GET", "/v1/builds/"+id, "api-key-pro", "", nil); strings.Contains(b, "t0ps3cret") ||
-		!strings.Contains(b, `"sha256":"`+sumOf("the app")) || !strings.Contains(b, `"expires_at"`) || strings.Contains(b, "results/") {
+		!strings.Contains(b, `"sha256":"`+sumOf(app)) || !strings.Contains(b, `"expires_at"`) || strings.Contains(b, "results/") ||
+		!strings.Contains(b, `"build_id":"`+id+`","provider_id":"the-mac","attempt_id":"the-attempt"`) {
 		t.Fatalf("build = %s", b)
 	}
 }

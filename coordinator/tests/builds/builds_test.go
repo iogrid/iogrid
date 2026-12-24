@@ -120,8 +120,9 @@ func privateProjects(t *testing.T, w *world) {
 echo "password: $PASSWORD"
 test "$SETTING" = "`+strings.NewReplacer(`"`, `\"`, `$`, `\$`).Replace(setting)+`"
 `+waits+`for i in 1 2 3; do echo "line $i"; done
-mkdir -p build/ipa
-(cat App/main.swift; echo; echo -n "$PASSWORD" | sha256sum) > build/ipa/App.ipa
+mkdir -p build/ipa Payload
+(cat App/main.swift; echo; echo -n "$PASSWORD" | sha256sum) > Payload/App
+python3 -m zipfile -c build/ipa/App.ipa Payload
 sha256sum build/ipa/App.ipa
 echo not returned > build/other.txt`)
 		p.id = p.tool.id(t)
@@ -183,13 +184,13 @@ echo not returned > build/other.txt`)
 		if got := strings.Join(lines, ""); got != want {
 			t.Errorf("log = %q, want %q", strings.ReplaceAll(got, p.secret, "THE SECRET"), want)
 		}
-		got, err := os.ReadFile(result)
 		password := sha256.Sum256([]byte(p.secret))
-		if err != nil || string(got) != p.code+"\n"+hex.EncodeToString(password[:])+"  -\n" {
-			t.Errorf("result = %q, %v", got, err)
+		if got := inZip(t, result, "Payload/App"); got != p.code+"\n"+hex.EncodeToString(password[:])+"  -\n" {
+			t.Errorf("result = %q", got)
 		}
-		if v := w.build(t, p.id); v.Status != "succeeded" || len(v.Artifacts) != 1 || v.Artifacts[0].SHA256 != digest {
-			t.Errorf("build = %+v, and the result has the checksum %s", v, digest)
+		want2 := artifact{Name: "App.ipa", SHA256: digest, BuildID: p.id, ProviderID: ours.id, AttemptID: p.attempt}
+		if v := w.build(t, p.id); v.Status != "succeeded" || len(v.Artifacts) != 1 || v.Artifacts[0] != want2 {
+			t.Errorf("build = %+v, want the result %+v", v, want2)
 		}
 		if files, _ := os.ReadDir(filepath.Dir(result)); len(files) != 1 {
 			t.Errorf("results: %v", files)
@@ -305,7 +306,7 @@ func macSwitchedOff(t *testing.T, w *world) {
 	first.start(t)
 	dir, code := t.TempDir(), "private code "+random()
 	write(t, dir, "a", code)
-	r := w.tool(t, dir, nil, "--command", waits+"mkdir build; cp a build/App.ipa")
+	r := w.tool(t, dir, nil, "--command", waits+"mkdir build; python3 -m zipfile -c build/App.ipa a")
 	_, lost := first.vm(t, "a", code)
 	eventually(t, "the log", func() bool { return strings.Contains(r.log.String(), "begun\n") })
 	first.switchOff()
@@ -323,8 +324,8 @@ func macSwitchedOff(t *testing.T, w *world) {
 	first.nothingLeft(t, code)
 	write(t, vm, "go", "")
 	r.exits(t, 0)
-	if got, err := os.ReadFile(filepath.Join(dir, "iogrid-results", "App.ipa")); err != nil || string(got) != code {
-		t.Errorf("result = %q, %v", got, err)
+	if got := inZip(t, filepath.Join(dir, "iogrid-results", "App.ipa"), "a"); got != code {
+		t.Errorf("result = %q", got)
 	}
 	if a, b := first.begun(t), second.begun(t); a != 1 || b != 1 {
 		t.Errorf("the build began %d times on the first Mac and %d times on the second", a, b)
@@ -384,7 +385,7 @@ func givenBack(t *testing.T, w *world) {
 	write(t, dir, "a", code)
 	var builds []*tool
 	for range 3 {
-		r := w.tool(t, dir, nil, "--command", "mkdir build; cp a build/App.ipa")
+		r := w.tool(t, dir, nil, "--command", "mkdir build; python3 -m zipfile -c build/App.ipa a")
 		r.id(t)
 		builds = append(builds, r)
 	}
@@ -430,6 +431,12 @@ func failedCommand(t *testing.T, w *world) {
 	again.exits(t, 65)
 	if again.log.String() != r.log.String() {
 		t.Fatalf("the second time the log is %q", &again.log)
+	}
+	// What nobody can unpack does not come back either.
+	bad := w.tool(t, dir, nil, "--command", "mkdir build; echo x > build/App.ipa")
+	bad.exits(t, 1)
+	if !strings.Contains(bad.say.String(), "package_not_an_app") || len(w.build(t, bad.id(t)).Artifacts) != 0 {
+		t.Fatalf("an .ipa that is no archive: %s", &bad.say)
 	}
 }
 
@@ -498,7 +505,7 @@ func action(t *testing.T, w *world) {
 	write(t, dir, "app/.env.production", "API=https://api.example.com\n")
 	env := []string{
 		"RUNNER_TEMP=" + t.TempDir(), "RELEASES_URL=" + release.URL, "TOOL_VERSION=v9.9.9",
-		"IOGRID_BUILD_COMMAND=mkdir out\nprintf '%s %s' \"$A\" \"$B\" > out/App.ipa\necho \"$B\"", "IOGRID_BUILD_RESULTS=out/*.ipa\n",
+		"IOGRID_BUILD_COMMAND=mkdir out\nprintf '%s %s' \"$A\" \"$B\" > App\npython3 -m zipfile -c out/App.ipa App\necho \"$B\"", "IOGRID_BUILD_RESULTS=out/*.ipa\n",
 		"IOGRID_BUILD_ENV=A=one two\n", "IOGRID_BUILD_SECRETS=B=" + strings.Repeat("x", 20) + "\n",
 		"PROJECT_DIR=app", "OUTPUT_DIR=results", "TIMEOUT=10m",
 	}
@@ -516,9 +523,8 @@ func action(t *testing.T, w *world) {
 	}
 	r := w.program(t, dir, append(env, "IOGRID_BUILD_ALLOW_KEY_FILES=.env.production\n"), "bash", script)
 	r.exits(t, 0)
-	got, err := os.ReadFile(filepath.Join(dir, "results", "App.ipa"))
-	if err != nil || string(got) != "one two "+strings.Repeat("x", 20) {
-		t.Fatalf("result = %q, %v", got, err)
+	if got := inZip(t, filepath.Join(dir, "results", "App.ipa"), "App"); got != "one two "+strings.Repeat("x", 20) {
+		t.Fatalf("result = %q", got)
 	}
 	if !strings.Contains(r.log.String(), "***\n") {
 		t.Fatalf("log = %q", &r.log)
@@ -565,7 +571,7 @@ func largeFiles(t *testing.T, w *world) {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	r := w.tool(t, dir, nil, "--command", fmt.Sprintf("sha256sum assets.bin; mkdir build; head -c %d assets.bin > build/App.ipa; sha256sum build/App.ipa", result<<20))
+	r := w.tool(t, dir, nil, "--command", fmt.Sprintf("sha256sum assets.bin; mkdir build; head -c %d assets.bin > App; python3 -m zipfile -c build/App.ipa App; sha256sum build/App.ipa", result<<20))
 	// Others use the service meanwhile.
 	stop := make(chan struct{})
 	var wg sync.WaitGroup

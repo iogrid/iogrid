@@ -367,7 +367,10 @@ async fn send_result(
 ) -> Result<(), End> {
     for _ in 0..TRIES {
         let content = place.read(scripts::RESULT).map_err(lost)?;
-        match attempt.result(name, size, sha256, content).await {
+        let answer = attempt.result(name, size, sha256, content).await;
+        // It is what the build has made, so another try or another Mac changes nothing.
+        let refused = |why| End::Refused(format!("{name} cannot be returned: {why}"));
+        match answer.map_err(refused)? {
             Answer::Taken => return Ok(()),
             Answer::Over => return Err(End::Stopped(StopReason::Over)),
             Answer::Refused(413) => {

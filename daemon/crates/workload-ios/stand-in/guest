@@ -19,7 +19,9 @@ case "$name" in
     exec "$@" ;;
   ditto)
     from="${*: -2:1}"
-    exec tar -cf "$last" -C "$(dirname "$from")" "$(basename "$from")" ;;
+    to="$(realpath "$(dirname "$last")")/$(basename "$last")"
+    cd "$(dirname "$from")" || exit 1
+    exec python3 -m zipfile -c "$to" "$(basename "$from")" ;;
   shasum)
     exec sha256sum ;;
   security)

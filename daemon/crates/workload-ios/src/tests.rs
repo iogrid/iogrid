@@ -326,9 +326,10 @@ async fn take_result(
     UrlPath((_, name)): UrlPath<(String, String)>,
     headers: HeaderMap,
     body: Bytes,
-) -> (StatusCode, [(&'static str, &'static str); 1]) {
+) -> (StatusCode, [(&'static str, &'static str); 1], Json<Value>) {
     let mut seen = s.seen();
     let answer = seen.result_answers.pop_front().unwrap_or(201);
+    let why = json!({ "error": "package_ambiguous", "message": "two files of one name" });
     if answer == 201 {
         assert_eq!(headers["X-Iogrid-Sha256"], sha256(&body).as_str());
         assert_eq!(headers["Content-Length"], body.len().to_string().as_str());
@@ -337,6 +338,7 @@ async fn take_result(
     (
         StatusCode::from_u16(answer).unwrap(),
         [("Retry-After", "0")],
+        Json(why),
     )
 }
 
@@ -697,12 +699,6 @@ async fn a_mac_whose_vm_did_not_start_builds_only_after_one_that_does() {
     assert_eq!(mac.left(), [""; 0]);
 }
 
-#[tokio::test]
-async fn a_trial_start_ends_with_the_program() {
-    let mac = Mac::new();
-    mac.write("fail-run", "the disk is broken");
-    let service = Service::new(vec![build(ONE, "true")]).await;
-    let mut settings = mac.settings();
 // A customer chooses the image. One that does not start must not stop the builds of the
 // others, whoever has fetched the image that works.
 #[tokio::test]
@@ -818,7 +814,13 @@ async fn an_image_with_two_names_is_the_only_one() {
     let program = mac.start_with(RunnerKind::Tart, &settings, &service);
     service.end_of(ONE).await;
     mac.write("hang-clone", "");
+#[tokio::test]
+async fn a_trial_start_ends_with_the_program() {
+    let mac = Mac::new();
+    mac.write("fail-run", "the disk is broken");
     mac.write("images", &format!("{IMAGE}\n{OTHER_IMAGE}\n"));
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let mut settings = mac.settings();
     let clones = mac.read("calls").matches("clone ").count();
     let trial = || mac.read("calls").matches("clone ").count() > clones;
     wait_for("the trial", trial).await;

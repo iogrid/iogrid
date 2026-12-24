@@ -21,6 +21,9 @@ const (
 	// givenBackHeader: how many Macs had disappeared with the build when the one
 	// that sends the file got it.
 	givenBackHeader = "X-Iogrid-Given-Back"
+	// These name that Mac and its attempt.
+	providerHeader = "X-Iogrid-Provider-Id"
+	attemptHeader  = "X-Iogrid-Attempt-Id"
 )
 
 // idleLimit is how long the client may stand still. (The server has no time limit
@@ -96,7 +99,8 @@ func (h *handlers) internalPutArtifact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_header", givenBackHeader+" must be a number")
 		return
 	}
-	art, err := h.deps.Service.PutResult(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "name"), checksum(r), round, r.Body)
+	from := builds.Origin{Round: round, ProviderID: r.Header.Get(providerHeader), AttemptID: r.Header.Get(attemptHeader)}
+	art, err := h.deps.Service.PutResult(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "name"), checksum(r), from, r.Body)
 	if err != nil {
 		h.serviceError(w, r, err)
 		return
