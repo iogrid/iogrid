@@ -203,10 +203,10 @@ func main() {
 
 	mount := server.New(server.Deps{
 		Service:       svc,
+		Callers:       workload.NewReceiver(workload.BuildGateway, logger),
 		Validator:     validator,
 		DispatchToken: os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Logger:        logger,
-		Callers:       workload.NewReceiver(workload.BuildGateway, logger),
 	})
 
 	err = sharedserver.Run(ctx, sharedserver.Options{

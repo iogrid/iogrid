@@ -48,10 +48,10 @@ import (
 // instances are passed in by main(); tests pass synthetic ones.
 type Deps struct {
 	Service       *builds.Service
+	Callers       *workload.Receiver // counts who calls the internal routes
 	Validator     auth.Validator
 	DispatchToken string // shared-secret guarding internal/artifacts
 	Logger        *slog.Logger
-	Callers       *workload.Receiver // counts who calls the internal routes
 }
 
 // New builds a Mount function bound to deps. The returned function is what
