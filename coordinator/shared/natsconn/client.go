@@ -18,6 +18,7 @@ const (
 	checkStreams = time.Minute     // a service of an older release may have replaced the subjects
 	publishLimit = 5 * time.Second
 	fetchWait    = 5 * time.Second
+	handleLimit  = 10 * time.Second // without it one silent database would hold every event
 )
 
 // Client is the NATS connection of a service. NATS may be away when the service
@@ -94,33 +95,41 @@ func (c *Client) Close() {
 // Publish returns nil once JetStream has stored the message. While NATS is away
 // it returns an error at once, so whoever holds the only record tries again.
 func (c *Client) Publish(ctx context.Context, subject string, data []byte) error {
-	i := slices.IndexFunc(c.streams, func(s Stream) bool {
-		return slices.ContainsFunc(s.subjects, func(have string) bool { return covers(have, subject) })
-	})
-	if i < 0 {
+	s, ok := streamFor(subject, c.streams...)
+	if !ok {
 		return fmt.Errorf("no stream of this service takes %s", subject)
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishLimit)
-	defer cancel()
-	_, err := c.js.Publish(ctx, subject, data)
-	if errors.Is(err, jetstream.ErrNoStreamResponse) {
-		if err = c.ensure(ctx, c.streams[i]); err == nil {
-			_, err = c.js.Publish(ctx, subject, data)
-		}
-	}
+	_, err := c.store(ctx, s, &nats.Msg{Subject: subject, Data: data})
 	return err
 }
 
-// Consume hands every message of a durable consumer to handle, which
-// acknowledges it, until ctx ends.
-func (c *Client) Consume(ctx context.Context, s Stream, cfg jetstream.ConsumerConfig, handle func(context.Context, jetstream.Msg)) {
+// store returns once JetStream has stored msg in s, which it creates when it is missing.
+func (c *Client) store(ctx context.Context, s Stream, msg *nats.Msg) (*jetstream.PubAck, error) {
+	ctx, cancel := context.WithTimeout(ctx, publishLimit)
+	defer cancel()
+	ack, err := c.js.PublishMsg(ctx, msg)
+	if errors.Is(err, jetstream.ErrNoStreamResponse) {
+		if err = c.ensure(ctx, s); err == nil {
+			ack, err = c.js.PublishMsg(ctx, msg)
+		}
+	}
+	return ack, err
+}
+
+// Consume hands every message of a durable consumer to handle until ctx ends. A
+// message for which handle returns nil is done. One with the error Unusable becomes a
+// dead letter. One with another error is delivered again, as often as consumer says.
+//
+// A message can come twice, also after it was stored: handle has to know it again.
+func (c *Client) Consume(ctx context.Context, consumer Consumer, handle func(context.Context, jetstream.Msg) error) {
+	deadLetters.WithLabelValues(consumer.Name).Add(0) // so that the first one is a change
 	for {
-		err := c.consume(ctx, s, cfg, handle)
+		err := c.consume(ctx, consumer, handle)
 		if ctx.Err() != nil {
 			return
 		}
 		if c.nc.IsConnected() {
-			c.warn("NATS consumer "+cfg.Durable+" stopped, it is started again", err)
+			c.warn("NATS consumer "+consumer.Name+" stopped, it is started again", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -130,20 +139,28 @@ func (c *Client) Consume(ctx context.Context, s Stream, cfg jetstream.ConsumerCo
 	}
 }
 
-func (c *Client) consume(ctx context.Context, s Stream, cfg jetstream.ConsumerConfig, handle func(context.Context, jetstream.Msg)) error {
+func (c *Client) consume(ctx context.Context, consumer Consumer, handle func(context.Context, jetstream.Msg) error) error {
+	s := consumer.Stream
 	if err := c.ensure(ctx, s); err != nil {
 		return err
+	}
+	cfg := jetstream.ConsumerConfig{
+		Durable:       consumer.Name,
+		FilterSubject: consumer.Subject,
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		// The default is to deliver everything that the stream still has: what was
+		// sent before this consumer existed counts too. MaxDeliver: see Consumer.
 	}
 	if have, err := c.js.Consumer(ctx, s.name, cfg.Durable); err == nil {
 		cfg.DeliverPolicy = have.CachedInfo().Config.DeliverPolicy // cannot be changed
 	}
-	consumer, err := c.js.CreateOrUpdateConsumer(ctx, s.name, cfg)
+	messages, err := c.js.CreateOrUpdateConsumer(ctx, s.name, cfg)
 	if err != nil {
 		return err
 	}
 	c.log.Info("consuming from NATS", slog.String("stream", s.name), slog.String("consumer", cfg.Durable))
 	for {
-		batch, err := consumer.Fetch(50, jetstream.FetchMaxWait(fetchWait))
+		batch, err := messages.Fetch(50, jetstream.FetchMaxWait(fetchWait))
 		if err != nil {
 			return err
 		}
@@ -156,13 +173,34 @@ func (c *Client) consume(ctx context.Context, s Stream, cfg jetstream.ConsumerCo
 					messages = nil
 					continue
 				}
-				handle(ctx, msg)
+				hctx, cancel := context.WithTimeout(ctx, handleLimit)
+				err := handle(hctx, msg)
+				cancel()
+				c.settle(ctx, consumer, msg, err)
 			}
 		}
 		if err := batch.Error(); err != nil {
 			return err
 		}
 	}
+}
+
+// Oldest says since when the oldest event is there that a consumer has not settled. An
+// error also means that there is none.
+func (c *Client) Oldest(ctx context.Context, consumer Consumer) (time.Time, error) {
+	s, err := c.js.Stream(ctx, consumer.Stream.name)
+	if err != nil {
+		return time.Time{}, err
+	}
+	have, err := s.Consumer(ctx, consumer.Name)
+	if err != nil {
+		return time.Time{}, err
+	}
+	m, err := s.GetMsg(ctx, have.CachedInfo().AckFloor.Stream+1, jetstream.WithGetMsgSubject(consumer.Subject))
+	if err != nil {
+		return time.Time{}, err
+	}
+	return m.Time, nil
 }
 
 // keepStreams creates or extends the streams whenever NATS comes up, and looks
