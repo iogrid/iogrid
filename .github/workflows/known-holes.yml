@@ -5,7 +5,8 @@ name: known-holes
 # code was merged, and on each change of the packages. Red: a critical or a high
 # one, and a release that is itself malware. Repair it the same day. A pull request
 # is not red for a hole that has no repaired version yet; for malware it always is.
-# dependency-review.yml looks at what a pull request brings.
+# dependency-review.yml looks at what a pull request brings. The list is made on
+# Ubuntu: a package that only the Alpine images install is not in it.
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -67,6 +68,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Red too when the lock file lacks the overrides that package.json asks for.
       - name: Install what the image contains
         if: matrix.app != 'mobile/ios'
         working-directory: ${{ matrix.app }}

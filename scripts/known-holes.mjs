@@ -17,6 +17,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const APPS = ["web", "admin", "docs-site", "mobile/ios"];
@@ -78,6 +79,28 @@ if (missing.length) stop(`the list of packages lacks ${missing.join(", ")}`);
 const headers = { accept: "application/vnd.github+json" };
 if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
 
+/** One answer. After an error of the service or a lost connection it asks again, twice. */
+async function get(url) {
+  for (const pause of [5, 20, null]) {
+    const got = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) })
+      .then(async (res) => ({ status: res.status, link: res.headers.get("link") ?? "", text: await res.text() }))
+      .catch((e) => ({ lost: e.cause?.message || e.message }));
+    if (got.status === 200) return got;
+    const why = got.lost ?? `it says ${got.status}`;
+    if (pause === null || (!got.lost && got.status !== 429 && got.status < 500)) throw new Error(why);
+    console.log(`${app}: the advisory database: ${why}. Once more in ${pause} s`);
+    await wait(pause * 1000);
+  }
+}
+
+function parsed(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 async function ask(type, asked) {
   const about = new Set(asked.map(nameOf));
   const isReport = (a) =>
@@ -92,12 +115,11 @@ async function ask(type, asked) {
   });
   const reports = [];
   for (let url = `https://api.github.com/advisories?${query}`; url; ) {
-    const res = await fetch(url, { headers });
-    if (!res.ok) throw new Error(`it says ${res.status}`);
-    const page = await res.json().catch(() => null);
+    const { text, link } = await get(url);
+    const page = parsed(text);
     if (!Array.isArray(page) || !page.every(isReport)) throw new Error("its answer is no list of reports on these packages");
     reports.push(...page);
-    url = /<([^>]+)>; rel="next"/.exec(res.headers.get("link") ?? "")?.[1];
+    url = /<([^>]+)>; rel="next"/.exec(link)?.[1];
   }
   if (!reports.some((a) => a.ghsa_id === KNOWN[type].id)) throw new Error("its answer is empty or cut off");
   return reports;
@@ -115,7 +137,7 @@ try {
     }
   }
 } catch (e) {
-  stop(`the advisory database could not be asked: ${e.cause?.message ?? e.message}`);
+  stop(`the advisory database could not be asked: ${e.message}`);
 }
 
 // GitHub withdraws the malware report of some releases for a reviewed one that is only

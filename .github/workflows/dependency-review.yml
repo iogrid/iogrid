@@ -31,3 +31,5 @@ jobs:
           fail-on-severity: high
           fail-on-scopes: runtime, development, unknown
           license-check: false
+          # A score that we do not use, from a third service: red when that is away.
+          show-openssf-scorecard: false

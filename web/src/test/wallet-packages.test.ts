@@ -3,8 +3,8 @@
  * ("overrides"): jayson under @solana/web3.js, uuid under the Solflare SDK. Here both do
  * their one job with the real packages: a wrong balance or a signature that belongs to
  * another question would be about people's money and sign-in.
- * Node loads the packages' Node builds; the website ships the browser builds of the same
- * releases.
+ * Node loads the packages' Node builds; tests/e2e/wallet.spec.ts uses the browser builds,
+ * in the website as it is built.
  */
 import http from "node:http";
 import type { AddressInfo } from "node:net";

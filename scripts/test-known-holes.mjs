@@ -27,12 +27,19 @@ const rightly = (type, asked) =>
     .sort((a, b) => b.published_at.localeCompare(a.published_at));
 
 // `answer` gets the type, the packages and the number of the page. It gives back a body, or
-// { status, body, more }; `more` = there is another page.
+// { status, body, more }; `more` = there is another page. LOST = the connection breaks,
+// SILENT = nothing comes.
+const LOST = Symbol("lost");
+const SILENT = Symbol("silent");
 let answer;
+let questions;
 const service = http.createServer((req, res) => {
+  questions += 1;
   const query = new URL(req.url, "http://localhost").searchParams;
   const page = Number(query.get("page") ?? 1);
   const said = answer(query.get("type"), query.get("affects").split(","), page);
+  if (said === SILENT) return;
+  if (said === LOST) return void req.socket.destroy();
   const { status = 200, body, more } = said?.body === undefined ? { body: said } : said;
   if (more) {
     query.set("page", page + 1);
@@ -48,6 +55,7 @@ before(async () => {
 });
 after(() => {
   service.close();
+  service.closeAllConnections();
   rmSync(dir, { recursive: true });
 });
 
@@ -55,15 +63,27 @@ after(() => {
 const asked = Object.keys(read("../web/package.json").dependencies);
 const whole = [...asked, ...Array.from({ length: 60 }, (_, i) => `other-${i}`)].map((name) => `${name}@0.0.0`);
 
+// Put in front of the check: our server in the place of GitHub, and no time to lose. A pause
+// takes no time, and 30 seconds without an answer are 0.3.
+const inFront = `
+  import { syncBuiltinESMExports } from "node:module";
+  import timers from "node:timers/promises";
+  const { fetch: ask } = globalThis;
+  const { timeout } = AbortSignal;
+  globalThis.fetch = (url, o) => ask(url.replace("https://api.github.com", process.env.SERVICE), o);
+  AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms / 100);
+  timers.setTimeout = async () => {};
+  syncBuiltinESMExports();`;
+
 /** Runs the check as a workflow does; `list` is what pnpm says is installed. */
 async function check({ app = "web", event = "pull_request", list = whole, plus = [], says = rightly }) {
   answer = says;
+  questions = 0;
   const installed = [...list, ...plus].map((p) => ({ name: p.slice(0, p.lastIndexOf("@")), versions: [p.slice(p.lastIndexOf("@") + 1)] }));
   writeFileSync(path.join(dir, "list.json"), JSON.stringify({ MIT: installed }));
-  const toService = `const f = fetch; globalThis.fetch = (url, o) => f(url.replace("https://api.github.com", process.env.SERVICE), o);`;
   const run = spawn(
     process.execPath,
-    [`--import=data:text/javascript,${encodeURIComponent(toService)}`, fileURLToPath(new URL("known-holes.mjs", import.meta.url)), app],
+    [`--import=data:text/javascript,${encodeURIComponent(inFront)}`, fileURLToPath(new URL("known-holes.mjs", import.meta.url)), app],
     {
       env: {
         PATH: `${dir}${path.delimiter}${process.env.PATH}`,
@@ -77,7 +97,7 @@ async function check({ app = "web", event = "pull_request", list = whole, plus =
   run.stdout.on("data", (d) => (out += d));
   run.stderr.on("data", (d) => (out += d));
   const code = await new Promise((done) => run.on("close", done));
-  return { code, out };
+  return { code, out, questions };
 }
 
 const wants = (what, input, code, words) =>
@@ -139,17 +159,40 @@ const broken = {
   "nothing at all": () => "",
   "a page for people": () => "<!DOCTYPE html>\n<p>Something went wrong</p>\n",
   "half a text": (type, asked) => JSON.stringify(rightly(type, asked)).slice(0, -20),
-  "an error": () => ({ status: 502, body: [] }),
+  "an error three times": () => ({ status: 502, body: [] }),
+  "a lost connection three times": () => LOST,
+  "no answer three times": () => SILENT,
   "an error on the second page": (type, asked, page) => (page === 1 ? { body: rightly(type, asked), more: true } : { status: 502, body: [] }),
-  "too many questions": () => ({ status: 403, body: { message: "API rate limit exceeded" } }),
+  "a refusal": () => ({ status: 403, body: { message: "API rate limit exceeded" } }),
 };
 for (const [what, says] of Object.entries(broken)) {
   test(`${what}: red, with one line that says so`, async () => {
     const { code, out } = await check({ ...(what === "an answer that is cut off" ? chalk : {}), says });
     assert.equal(code, 2, out);
-    assert.match(out, /^::error::web: not checked: the advisory database could not be asked: [^\n]+\n$/);
+    const last = out.replace(/^web: the advisory database: .* Once more in \d+ s\n/gm, "");
+    assert.match(last, /^::error::web: not checked: the advisory database could not be asked: [^\n]+\n$/);
   });
 }
+
+// A short trouble of the service is no reason to be red, nor to be green.
+const twice = (trouble) => {
+  let n = 0;
+  return (...q) => (n++ < 2 ? trouble : rightly(...q));
+};
+for (const [what, trouble] of [["502", { status: 502, body: [] }], ["429", { status: 429, body: [] }], ["a lost connection", LOST], ["no answer", SILENT]]) {
+  test(`twice ${what}, then the answer: counts`, async () => {
+    const good = await check({ says: twice(trouble) });
+    assert.equal(good.code, 0, good.out);
+    assert.match(good.out, /Once more in 5 s\n.*Once more in 20 s\n/);
+    const bad = await check({ ...chalk, says: twice(trouble) });
+    assert.equal(bad.code, 1, bad.out);
+    assert.match(bad.out, isRed);
+  });
+}
+test("asks three times after an error, once after a refusal", async () => {
+  assert.equal((await check({ says: broken["an error three times"] })).questions, 3);
+  assert.equal((await check({ says: broken["a refusal"] })).questions, 1);
+});
 
 wants("half a list of packages: red", { list: ["next@0.0.0"] }, 2, /^::error::web: not checked: the list of packages lacks /);
 wants("no list of packages: red", { list: [] }, 2, /^::error::web: not checked: the list of packages lacks /);
