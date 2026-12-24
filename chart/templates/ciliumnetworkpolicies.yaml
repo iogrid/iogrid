@@ -18,7 +18,8 @@ networkPolicy.denyOthers: false leaves the first part only.
 {{- $table := include "iogrid.workloads" . | fromYaml }}
 {{- range $name, $n := include "iogrid.network" . | fromJson }}
 {{- $w := get $table $name }}
-{{- if or $w.public $root.Values.networkPolicy.denyOthers }}
+{{- $signsIn := include "iogrid.signsIn" (dict "root" $root "name" $name) }}
+{{- if or $w.public $signsIn $root.Values.networkPolicy.denyOthers }}
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -35,6 +36,19 @@ spec:
     - fromEntities: [ingress, remote-node]
       toPorts:
         - ports: [{port: {{ $w.port | default 8080 | int | quote }}, protocol: TCP}]
+  {{- end }}
+  {{- if $signsIn }}
+  # The issuer, by its name and nothing else of the internet. Cilium learns the addresses of the name from the
+  # answers of the DNS server, so it has to see them.
+  egress:
+    - toFQDNs: [{matchName: {{ (urlParse $root.Values.signIn.issuer).host | quote }}}]
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: kube-system, k8s:k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules: {dns: [{matchPattern: "*"}]}
   {{- end }}
   {{- if $root.Values.networkPolicy.denyOthers }}
   {{- $callers := list "function-test" }}

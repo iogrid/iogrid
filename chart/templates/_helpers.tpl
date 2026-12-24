@@ -6,7 +6,7 @@ test are all made from this table; a new call between two workloads needs a line
   public    the public gateway reaches it, on the paths of iogrid.routes only
   database  alias of the database it reads and writes
   calls     whom it calls; <name>:<port> is one more port of a workload already named
-  uses      cache, events, mail, google, internet: what else it reaches, when that is configured
+  uses      cache, events, mail, google, sign-in, internet: what else it reaches, when that is configured
   files     its secret files, by their names in iogrid.secretFiles
   image     the image, when it has another name
   idle      true: no pod, because the product is not told to run it
@@ -54,14 +54,14 @@ web:
   port: 3000
   database: web
   calls: [gateway-bff, identity-svc]
-  uses: [mail, google]
+  uses: [mail, google, sign-in]
   files: [service-token, web-session]
 admin:
   public: true
   port: 3000
   database: admin
   calls: [gateway-bff, providers-svc]
-  uses: [mail, google]
+  uses: [mail, google, sign-in]
   files: [service-token, admin-session]
 build-gateway:
   idle: {{ not .Values.builds.enabled }}
@@ -242,6 +242,8 @@ half-configured product would start, take customers' traffic and lose what it ow
 {{- if ne (empty $v.mail.username) (empty $v.mail.credential) }}{{ $no = append $no "mail.username and mail.credential belong together: set both or neither" }}{{ end }}
 {{- if and $v.mail.username (not $v.mail.tls) }}{{ $no = append $no "mail.tls is off, but the services never send mail.username and its password without encryption: switch it on, or use a server that needs no login" }}{{ end }}
 {{- if and $v.mail.logBody $v.mail.host }}{{ $no = append $no "mail.logBody is only for an installation without a mail server: empty mail.host or switch it off" }}{{ end }}
+{{- if and $v.signIn.issuer (not (regexMatch "^https://([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z0-9-]+/realms/[a-z0-9-]+$" $v.signIn.issuer)) }}{{ $no = append $no "signIn.issuer is not of the form https://<host>/realms/<realm>" }}{{ end }}
+{{- if and $v.signIn.enabled (not (and $v.signIn.issuer $v.signIn.name)) }}{{ $no = append $no "signIn.enabled needs signIn.issuer and signIn.name" }}{{ end }}
 {{- if ne (empty $v.google.clientId) (empty $v.google.credential) }}{{ $no = append $no "google.clientId and google.credential belong together: set both or neither" }}{{ end }}
 {{- if $v.builds.enabled }}
 {{- if not (or (hasKey $bindings "build") $v.builds.databaseCredential) }}{{ $no = append $no "builds.enabled needs a database: bindings.build or builds.databaseCredential" }}{{ end }}
@@ -351,12 +353,21 @@ securityContext: {{- include "iogrid.podSecurity" . | nindent 2 }}
 {{- end }}
 
 {{- /* iogrid.mounts and iogrid.volumes: the secret files, the database binding and /tmp. Arguments: root, name; database. */ -}}
+{{- /* iogrid.signsIn: not empty for a workload that signs people in at the platform. Arguments: root, name. */ -}}
+{{- define "iogrid.signsIn" -}}
+{{- $w := get (include "iogrid.workloads" .root | fromYaml) .name | default dict }}
+{{- if and .root.Values.signIn.enabled (has "sign-in" ($w.uses | default list)) }}true{{ end }}
+{{- end }}
+
 {{- define "iogrid.mounts" -}}
 {{- if include "iogrid.files" . | fromJsonArray }}
 - {name: files, mountPath: /var/run/secrets/iogrid, readOnly: true}
 {{- end }}
 {{- with .database }}
 - {name: database, mountPath: {{ printf "/bindings/%s" . }}, readOnly: true}
+{{- end }}
+{{- if include "iogrid.signsIn" . }}
+- {name: sign-in, mountPath: /var/run/secrets/iogrid-sign-in, readOnly: true}
 {{- end }}
 - {name: tmp, mountPath: /tmp}
 {{- end }}
@@ -375,6 +386,14 @@ securityContext: {{- include "iogrid.podSecurity" . | nindent 2 }}
     driver: secrets-store.csi.k8s.io
     readOnly: true
     volumeAttributes: {secretProviderClass: {{ get (include "iogrid.class" (dict "root" $.root "database" .) | fromJson) "name" }}}
+{{- end }}
+{{- if include "iogrid.signsIn" . }}
+# The one Kubernetes Secret of the product: the platform's bridge hands a client's secret over in no other way.
+- name: sign-in
+  secret:
+    secretName: {{ .root.Release.Name }}-oidc
+    defaultMode: 0440
+    items: [{key: client-secret, path: client-secret}]
 {{- end }}
 - {name: tmp, emptyDir: {}}
 {{- end }}

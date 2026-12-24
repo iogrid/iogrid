@@ -43,6 +43,15 @@ mail:
   # log, for test users only and only without a mail server: whoever can read the log can sign in as them.
   logBody: false
 
+# Sign-in at the platform's Keycloak (OpenID Connect). With an issuer, https://<host>/realms/<realm>, the
+# release registers itself there and the platform makes the Secret <release>-oidc. `enabled` puts the button
+# on the sign-in pages: switch it on when that Secret exists, the two applications do not start without it.
+# Never in the order form: whoever names the issuer decides who owns an e-mail address.
+signIn:
+  issuer: ""
+  name: ""
+  enabled: false
+
 # Sign-in with Google: the client id, and the name under which its secret is stored. Both or neither.
 google:
   clientId: ""

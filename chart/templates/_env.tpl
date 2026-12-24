@@ -141,6 +141,12 @@ pay when it differs, so both get the same settings.
 - {name: EMAIL_FROM, value: {{ include "iogrid.mailSender" . | quote }}}
 - {name: MAIL_LOG_BODY, value: {{ $m.logBody | quote }}}
 - {name: GOOGLE_CLIENT_ID, value: {{ .Values.google.clientId | quote }}}
+{{- if .Values.signIn.enabled }}
+- {name: IOGRID_OIDC_ISSUER, value: {{ .Values.signIn.issuer | quote }}}
+- {name: IOGRID_OIDC_CLIENT_ID, value: {{ .Release.Name | quote }}}
+- {name: IOGRID_OIDC_CLIENT_SECRET_FILE, value: /var/run/secrets/iogrid-sign-in/client-secret}
+- {name: IOGRID_OIDC_NAME, value: {{ .Values.signIn.name | quote }}}
+{{- end }}
 {{- end }}
 
 {{- define "iogrid.env.web" -}}

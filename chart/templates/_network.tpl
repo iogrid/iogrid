@@ -42,6 +42,9 @@ iogrid.network: who calls whom, computed from iogrid.workloads, as JSON: for eac
 {{- $allow = append $allow (dict "namespace" $ns "labels" $s.podLabels) }}
 {{- else }}{{ $peers = append $peers (dict "to" (list $internet) "port" (int $s.port)) }}
 {{- end }}
+{{- else if and (eq $use "sign-in") $v.signIn.enabled (not ($.Capabilities.APIVersions.Has "cilium.io/v2")) }}
+{{- /* With Cilium the way out is open to the issuer's host alone: templates/ciliumnetworkpolicies.yaml. */ -}}
+{{- $peers = append $peers (dict "to" (list $internet) "port" 443) }}
 {{- else if or (eq $use "internet") (and (eq $use "google") $v.google.clientId) }}
 {{- $peers = append $peers (dict "to" (list $internet) "port" 443) }}
 {{- end }}
