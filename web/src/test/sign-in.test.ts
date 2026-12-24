@@ -9,7 +9,11 @@ import { apiUrl, proxyEndpoint, siteUrl } from "@/lib/hosts";
 import { SignInRefused, signInAtIdentity } from "@/lib/identity";
 import { mailServer } from "@/lib/mail-server";
 import { organizationButton, organizationProviders } from "@/lib/organization";
+import { mayMailLink, withStatus } from "@/lib/sign-in-mail";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
+
+const person = vi.hoisted(() => ({ headers: new Headers() }));
+vi.mock("next/headers", () => ({ headers: async () => person.headers }));
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -74,6 +78,8 @@ describe("plainAddress", () => {
   it("gives every spelling of an address the same form", () => {
     expect(plainAddress(" Kate.O'Hara+x@Example.org ")).toBe("kate.o'hara+x@example.org");
     expect(plainAddress("jürgen@bücher.example")).toBe("jürgen@bücher.example");
+    expect(plainAddress("ju\u0308rgen@example.org")).toBe("jürgen@example.org");
+    expect(plainAddress("ｋａｔｅ@example.org")).toBe("kate@example.org");
   });
 
   it("refuses what the mail server or identity-svc could read as another address", () => {
@@ -90,6 +96,7 @@ describe("plainAddress", () => {
       "kate@example.org\nother@example.org",
       "kate@example.org,other@example.org",
       "kate@example.org@other.example",
+      "kate＠example.org@other.example",
       '"kate@example.org x"@other.example',
       "Kate <kate@example.org>",
     ]) {
@@ -257,6 +264,86 @@ describe("mailServer", () => {
   });
 });
 
+describe("mayMailLink", () => {
+  function identity(answer: () => Promise<Response>) {
+    const fetcher = vi.fn((_url: string, _init: RequestInit) => answer());
+    vi.stubGlobal("fetch", fetcher);
+    vi.stubEnv("IOGRID_IDENTITY_SVC_URL", "http://identity/");
+    vi.stubEnv("IOGRID_SERVICE_TOKEN", "service");
+    return fetcher;
+  }
+  const status = (n: number) => async () => new Response(null, { status: n });
+
+  it("asks identity-svc, and says where the person is", async () => {
+    person.headers = new Headers({ "x-forwarded-for": "198.51.100.1, 203.0.113.7" });
+    const fetcher = identity(status(204));
+    await expect(mayMailLink("a@example.org", "website")).resolves.toBe(true);
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(url).toBe("http://identity/internal/v1/sign-in-mails");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({
+      authorization: "Bearer service",
+      "x-forwarded-for": "198.51.100.1, 203.0.113.7",
+    });
+    expect(JSON.parse(init.body as string)).toEqual({ email: "a@example.org", console: false });
+
+    person.headers = new Headers();
+    await expect(mayMailLink("a@example.org", "console")).resolves.toBe(true);
+    const [, second] = fetcher.mock.calls[1]!;
+    expect(second.headers).not.toHaveProperty("x-forwarded-for");
+    expect(JSON.parse(second.body as string)).toEqual({ email: "a@example.org", console: true });
+  });
+
+  it("sends nobody a mail over the limit", async () => {
+    identity(status(429));
+    for (const place of ["website", "console"] as const) {
+      await expect(mayMailLink("a@example.org", place)).resolves.toBe("/account?error=TooManyLinks");
+    }
+  });
+
+  it("sends mails without an answer only from the console, and logs why", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const answer of [
+      status(200),
+      status(400),
+      status(404),
+      status(503),
+      () => Promise.reject(new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") })),
+    ]) {
+      identity(answer);
+      await expect(mayMailLink("a@example.org", "website")).resolves.toBe("/account?error=MailNotSent");
+      await expect(mayMailLink("a@example.org", "console")).resolves.toBe(true);
+    }
+    expect(log).toHaveBeenCalledTimes(10);
+    expect(log.mock.calls.flat().join(" ")).toContain("has not counted a mail");
+    expect(log.mock.calls.flat().join(" ")).not.toContain("a@example.org");
+    log.mockRestore();
+  });
+});
+
+describe("withStatus", () => {
+  const json = (url: string) => Response.json({ url }, { headers: { location: url, "x-kept": "1" } });
+
+  it("is 429 for a program over the limit", async () => {
+    const page = "http://localhost/account?error=TooManyLinks";
+    const answer = withStatus(json(page));
+    expect(answer.status).toBe(429);
+    expect(answer.headers.get("x-kept")).toBe("1");
+    await expect(answer.json()).resolves.toEqual({ url: page });
+  });
+
+  it("leaves every other answer as it is", () => {
+    for (const answer of [
+      json("http://localhost/api/auth/verify-request"),
+      json("http://localhost/account?error=MailNotSent"),
+      new Response(null, { status: 302, headers: { location: "/account?error=TooManyLinks" } }),
+      Response.json(null),
+    ]) {
+      expect(withStatus(answer)).toBe(answer);
+    }
+  });
+});
+
 describe("afterMail", () => {
   it("goes on to the page of NextAuth when the mail was sent", async () => {
     const page = "/api/auth/verify-request?provider=nodemailer";
@@ -275,6 +362,14 @@ describe("afterMail", () => {
     }
     expect(signInMessage("MailNotSent")).toContain("could not send you a sign-in link");
     expect(signInMessage(undefined)).toBeUndefined();
+  });
+
+  it("says when there were too many", async () => {
+    const send = async () => "http://localhost/account?error=TooManyLinks";
+    await expect(afterMail("/customer", send)).resolves.toBe(
+      "/account?callbackUrl=%2Fcustomer&error=TooManyLinks",
+    );
+    expect(signInMessage("TooManyLinks")).toContain("try again in an hour");
   });
 });
 

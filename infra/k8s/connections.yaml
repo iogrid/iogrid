@@ -47,14 +47,16 @@ connections:
   - {from: anywhere, to: vpn-gateway, port: 51820/UDP, at: "coordinator/services/vpn-gateway/cmd/vpn-gateway/main.go:87"}
 
   - {from: web, to: gateway-bff, port: 8080, at: "web/src/lib/bff-proxy.ts:165"}
-  - {from: web, to: identity-svc, port: 8080, at: "web/src/lib/identity.ts:35"}
+  - {from: web, to: identity-svc, port: 8080, at: "web/src/lib/identity.ts:29"}
   - {from: web, to: iogrid-pg, port: 5432, at: "web/src/db/client.ts:25"}
 
   - {from: admin, to: gateway-bff, port: 8080, at: "admin/src/lib/bff-proxy.ts:170"}
+  # Before each mail with a sign-in link.
+  - {from: admin, to: identity-svc, port: 8080, at: "admin/src/lib/sign-in-mail.ts:35"}
   - {from: admin, to: providers-svc, port: 8080, at: "admin/src/app/api/v1/providers/list/route.ts:92"}
   - {from: admin, to: iogrid-pg, port: 5432, at: "admin/src/db/client.ts:25"}
   # The operator names the mail server, which may run in the same cluster.
-  - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/auth.ts:40"}
+  - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/admin-mail.ts:18"}
 
   - {from: gateway-bff, to: identity-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:31"}
   - {from: gateway-bff, to: providers-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:32"}
@@ -66,8 +68,8 @@ connections:
   - {from: gateway-bff, to: vpn-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/handlers/customer.go:402"}
 
   - {from: identity-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go:79"}
-  - {from: identity-svc, to: redis, port: 6379, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go:100"}
-  - {from: identity-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go:92"}
+  - {from: identity-svc, to: redis, port: 6379, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go:101"}
+  - {from: identity-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go:99"}
   # Sign-in with Google and Apple.
   - {from: identity-svc, to: internet, port: 443, at: "coordinator/services/identity-svc/internal/oauth/google/google.go:152"}
 
@@ -83,7 +85,7 @@ connections:
   - {from: billing-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/billing-svc/cmd/billing-svc/main.go:75"}
   - {from: billing-svc, to: nats, port: 4222, at: "coordinator/services/billing-svc/internal/metering/metering.go:120"}
   # The alarms, to the operators of the installation.
-  - {from: billing-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go:92"}
+  - {from: billing-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go:99"}
   - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/stripeapi/stripe.go:41"}
 
   - {from: vpn-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go:70"}

@@ -1,5 +1,7 @@
 import { AuthError } from "next-auth";
 
+import { identityUrl } from "@/lib/sign-in-mail";
+
 /** identity-svc says no to this sign-in; trying again does not help. */
 export class SignInRefused extends AuthError {
   // One of the few types that NextAuth names in the address of the error page.
@@ -7,14 +9,6 @@ export class SignInRefused extends AuthError {
 }
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
-/** identity-svc inside the cluster; its address in tests and other set-ups. */
-export function identityUrl(): string {
-  return (
-    process.env.IOGRID_IDENTITY_SVC_URL ||
-    "http://identity-svc.iogrid.svc.cluster.local:8080"
-  ).replace(/\/+$/, "");
-}
 
 /**
  * Finds or creates the person in identity-svc and returns the user's id there:

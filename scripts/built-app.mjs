@@ -82,20 +82,38 @@ export function newBrowser(base) {
   };
 }
 
-/** A stand-in for identity-svc that knows everybody, by the website's id. */
+/**
+ * A stand-in for identity-svc that knows everybody, by the website's id, and
+ * answers `mayMail` to the question about a mail with a sign-in link.
+ */
 export async function startIdentity() {
-  /** @type {Record<string, any>[]} */
-  const asked = [];
+  const state = {
+    url: "",
+    /** Whom it was asked to sign in. @type {Record<string, any>[]} */
+    asked: [],
+    /** The mails it was asked about. @type {Record<string, any>[]} */
+    mails: [],
+    mayMail: 204,
+    close: () => server.close(),
+  };
   const server = http.createServer(async (req, res) => {
     let body = "";
     for await (const d of req) body += d;
-    asked.push({ path: req.url, authorization: req.headers.authorization, ...JSON.parse(body) });
+    const { authorization, "x-forwarded-for": forwardedFor } = req.headers;
+    const question = { path: req.url, authorization, ...JSON.parse(body) };
+    if (req.url === "/internal/v1/sign-in-mails") {
+      state.mails.push({ ...question, forwardedFor });
+      res.statusCode = state.mayMail;
+      res.end();
+      return;
+    }
+    state.asked.push(question);
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ id: asked.at(-1)?.web_id ?? "an-id-of-identity-svc", created: true }));
+    res.end(JSON.stringify({ id: question.web_id ?? "an-id-of-identity-svc", created: true }));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", () => r(undefined)));
-  const { port } = /** @type {net.AddressInfo} */ (server.address());
-  return { url: `http://127.0.0.1:${port}`, asked, close: () => server.close() };
+  state.url = `http://127.0.0.1:${/** @type {net.AddressInfo} */ (server.address()).port}`;
+  return state;
 }
 
 /** @returns {Promise<number>} a port of 127.0.0.1 that nobody listens on */

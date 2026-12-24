@@ -14,15 +14,18 @@ import {
 } from "@playwright/test";
 import postgres from "postgres";
 
-import { type Installation, startInstallation } from "./services";
+import { type Installation, LINKS_AN_HOUR, startInstallation } from "./services";
 
 test.describe.configure({ mode: "serial" });
 
-const FIRST = "first.customer@example.org";
-const SECOND = "second@example.org";
-const AT_THE_API = "from.the.api@example.org";
-const OTHER_ADDRESS = "first.elsewhere@example.org";
-const ADMINISTRATOR = "administrator@example.org";
+// Valkey still has the counts of a run before this one, so everybody is new.
+const run = Date.now().toString(36);
+const FIRST = `first.customer.${run}@example.org`;
+const SECOND = `second.${run}@example.org`;
+const AT_THE_API = `from.the.api.${run}@example.org`;
+const OTHER_ADDRESS = `first.elsewhere.${run}@example.org`;
+const ADMINISTRATOR = `administrator.${run}@example.org`;
+const FORMER_ADMINISTRATOR = `former.administrator.${run}@example.org`;
 
 const WEB_LINK = /http:\/\/localhost:\d+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/;
 
@@ -36,20 +39,24 @@ type Person = { page: Page; id: string; workspace: string; key: string };
 test.beforeAll(async ({ browser: b }) => {
   test.setTimeout(300_000);
   browser = b;
-  grid = await startInstallation(ADMINISTRATOR);
+  grid = await startInstallation([ADMINISTRATOR, FORMER_ADMINISTRATOR]);
 });
 test.afterEach(async ({}, info) => {
   if (info.status !== info.expectedStatus) console.log(grid?.log());
 });
 test.afterAll(() => grid?.stop());
 
+async function fillIn(page: Page, email: string) {
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Send magic link" }).click();
+}
+
 /** Asks for a link on the sign-in page and returns it from the mail. */
 async function askForLink(page: Page, url: string, email: string) {
   const before = grid.mail.mails.length;
   await page.goto(url);
   await expect(page).toHaveURL(/\/account\?callbackUrl=/);
-  await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Send magic link" }).click();
+  await fillIn(page, email);
   await page.waitForURL(/verify-request/);
   return grid.link(email, WEB_LINK, before);
 }
@@ -257,13 +264,18 @@ test("a sign-in says what is wrong, and the link works later", async () => {
   const page = await (await browser.newContext()).newPage();
   grid.mail.full = true;
   await page.goto(`${grid.webUrl}/customer`);
-  await page.getByLabel("Email").fill(FIRST);
-  await page.getByRole("button", { name: "Send magic link" }).click();
+  await fillIn(page, FIRST);
   await expect(page.getByText("could not send you a sign-in link")).toBeVisible();
   grid.mail.full = false;
 
   const link = await askForLink(page, `${grid.webUrl}/customer`, FIRST);
   await grid.identity.stop();
+  // Nobody could sign in with another link now, so there is none.
+  const mails = grid.mail.mails.length;
+  await page.goto(`${grid.webUrl}/customer`);
+  await fillIn(page, FIRST);
+  await expect(page.getByText("could not send you a sign-in link")).toBeVisible();
+  expect(grid.mail.mails).toHaveLength(mails);
   await page.goto(link);
   await expect(page.getByText("The sign-in did not work")).toBeVisible();
   expect(await userId(page)).toBeUndefined();
@@ -344,6 +356,54 @@ test("the scripts for a person with two users join them", async () => {
   expect(paid.map((p) => p.kind)).toEqual(["FREE_VPN"]);
 });
 
+test("an address gets so many links an hour, whichever way somebody asks", async () => {
+  const [name, domain] = ADMINISTRATOR.split("@");
+  const mails = () => grid.mail.mails.filter((m) => m.to.toLowerCase().startsWith(name!)).length;
+  const spellings = [ADMINISTRATOR, ADMINISTRATOR.toUpperCase(), `${name}+news@${domain}`];
+  const atTheApi = async (email: string) => {
+    const res = await fetch(`${grid.identity.url}/v1/auth/magic-link/request`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, return_to: grid.webUrl }),
+    });
+    return res.status;
+  };
+  /** As a program does it. */
+  const at = (url: string) => async (email: string) => {
+    const csrf = await fetch(`${url}/api/auth/csrf`);
+    const { csrfToken } = (await csrf.json()) as { csrfToken: string };
+    const res = await fetch(`${url}/api/auth/signin/nodemailer`, {
+      method: "POST",
+      headers: {
+        cookie: csrf.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "),
+        "x-auth-return-redirect": "1",
+      },
+      body: new URLSearchParams({ email, csrfToken, callbackUrl: grid.webUrl }),
+    });
+    return res.status;
+  };
+  const ways = [atTheApi, at(grid.web.url), at(grid.web2.url)];
+  const answers = await Promise.all(ways.flatMap((way) => [...spellings, ...spellings].map(way)));
+  const sent = answers.filter((status) => status === 200).length;
+  const refused = answers.filter((status) => status === 429).length;
+  expect([sent, refused]).toEqual([LINKS_AN_HOUR, answers.length - LINKS_AN_HOUR]);
+  expect(mails()).toBe(LINKS_AN_HOUR);
+
+  // A person reads why, each time anew, and can go on with another address.
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(`${grid.webUrl}/customer`);
+  const alert = page.getByRole("alert").filter({ hasText: "Too many sign-in links" });
+  await fillIn(page, ADMINISTRATOR);
+  await expect(alert).toBeVisible();
+  await alert.evaluate((element) => element.setAttribute("data-read", ""));
+  await fillIn(page, ADMINISTRATOR);
+  await expect(alert).not.toHaveAttribute("data-read");
+  expect(mails()).toBe(LINKS_AN_HOUR);
+  await fillIn(page, OTHER_ADDRESS);
+  await page.waitForURL(/verify-request/);
+});
+
+// The website has just used up the links of this address. The console has its own.
 test("an administrator on the list signs in to admin, nobody else", async () => {
   const page = await (await browser.newContext()).newPage();
   await page.goto(await askForLink(page, `${grid.adminUrl}/providers`, ADMINISTRATOR));
@@ -375,8 +435,20 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
   await alarms.getByRole("button", { name: "Close" }).click();
   await expect(alarms).toContainText("No open alarms.");
 
+  // Somebody else sees the same page and gets no mail. Neither does it matter to
+  // an administrator that identity-svc is away.
   const stranger = await (await browser.newContext()).newPage();
-  const link = await askForLink(stranger, `${grid.adminUrl}/providers`, SECOND);
+  const before = grid.mail.mails.length;
+  await stranger.goto(`${grid.adminUrl}/providers`);
+  await fillIn(stranger, SECOND);
+  await stranger.waitForURL(/verify-request/);
+  await grid.identity.stop();
+  const link = await askForLink(stranger, `${grid.adminUrl}/providers`, FORMER_ADMINISTRATOR);
+  await grid.identity.start();
+  expect(grid.mail.mails.slice(before).map((m) => m.to)).toEqual([FORMER_ADMINISTRATOR]);
+
+  await grid.admin.stop();
+  await grid.admin.start({ IOGRID_ADMIN_EMAILS: ADMINISTRATOR });
   expect((await stranger.goto(link))?.status()).toBe(403);
   for (const headers of [
     undefined,

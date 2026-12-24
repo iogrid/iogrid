@@ -78,7 +78,7 @@ services:
     image:
       repository: identity-svc
       tag: latest
-    allowFrom: [ingress, web, gateway-bff, build-gateway]
+    allowFrom: [ingress, web, admin, gateway-bff, build-gateway]
     allowTo: [postgres, valkey, smtp, internet]
   providers-svc:
     image:

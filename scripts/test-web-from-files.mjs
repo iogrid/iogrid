@@ -260,16 +260,20 @@ async function main() {
     const go = newBrowser(base);
     return {
       go,
-      async ask(box = mail, email = "person@example.org") {
+      async ask(box = mail, email = "person@example.org", headers = {}) {
         const { csrfToken } = await (await go(`${base}/api/auth/csrf`)).json();
         const before = box.mails.length;
         const asked = await go(`${base}/api/auth/signin/nodemailer`, {
           method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
+          headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
           body: new URLSearchParams({ csrfToken, email, callbackUrl: base }),
         });
+        const { status } = asked;
+        const to = asked.headers.get("location") ?? "";
+        // The mail of the console leaves after the answer.
+        for (const end = Date.now() + 5_000; to.includes("/verify-request") && box.mails.length === before && Date.now() < end; ) await sleep(50);
         const link = box.mails.length > before && box.mails.at(-1).text.match(/https?:\/\/\S+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/);
-        return link ? link[0].replaceAll("&amp;", "&") : { problem: `no mail; answer ${asked.status} to ${asked.headers.get("location")}` };
+        return link ? link[0].replaceAll("&amp;", "&") : { status, to, problem: `no mail; answer ${status} to ${to}` };
       },
       async open(link) {
         if (link.problem) return link;
@@ -338,6 +342,38 @@ async function main() {
     check("two first sign-ins of a person at the same moment are one person", !!both[0].user?.id && both[0].user.id === both[1].user?.id, both.map((b) => b.problem).join("; "));
     const odd = await browser(base).ask(mail, '"person"@example.org');
     check("no link goes to an address that can be read in two ways", !!odd.problem);
+  }
+
+  // identity-svc decides about each mail, and nobody else.
+  const place = app === "admin";
+  await browser(base).ask(mail, " Person@Example.org", { "x-forwarded-for": "198.51.100.1, 203.0.113.7" });
+  const about = id.mails.at(-1);
+  check("identity-svc is asked before a mail, with the service token", about?.authorization === `Bearer ${serviceToken}` && about.email === "person@example.org" && about.console === place, JSON.stringify({ ...about, authorization: undefined }));
+  check("and hears what the proxies say about where the person is", about?.forwardedFor === "198.51.100.1, 203.0.113.7", about?.forwardedFor);
+  await browser(base).ask();
+  check("without a proxy it hears the address of the peer", /^(::ffff:)?127\.0\.0\.1$/.test(id.mails.at(-1).forwardedFor), id.mails.at(-1).forwardedFor);
+  const program = { "x-auth-return-redirect": "1" };
+  // Next.js writes localhost for 127.0.0.1.
+  const saysWhy = (answer, error) => answer.status === 302 && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(answer.to.replace(`/account?error=${error}`, ""));
+  id.mayMail = 429;
+  for (const email of ["person@example.org", "nobody@example.org"]) {
+    const over = await browser(base).ask(mail, email);
+    check(`over the limit ${email} gets no mail, and the page says why`, saysWhy(over, "TooManyLinks"), over.problem ?? "a mail");
+    const told = await browser(base).ask(mail, email, program);
+    check(`a program that asks for ${email} gets the status 429`, told.status === 429, told.problem ?? "a mail");
+  }
+  id.mayMail = 503;
+  const without = await browser(base).ask();
+  if (app === "web") check("without identity-svc there is no mail, and the page says so", saysWhy(without, "MailNotSent"), without.problem ?? "a mail");
+  else check("an administrator gets a link without identity-svc too", typeof without === "string", without.problem);
+  check("the log says that identity-svc did not answer, and names nobody", s.out.includes("identity-svc has not counted a mail with a sign-in link: the answer is 503") && !s.out.includes("person@example.org"), s.out);
+  id.mayMail = 204;
+  const two = await browser(base).ask(mail, "person@example.org,example.com");
+  check("what is not one plain address gets no mail", typeof two !== "string", "a mail");
+  if (app === "admin") {
+    const stranger = await browser(base).ask(mail, "stranger@example.org");
+    const listed = await browser(base).ask(mail, "person@example.org", program);
+    check("nobody but an administrator gets a link, and the answer is the same", stranger.status === 302 && stranger.to?.includes("/api/auth/verify-request") && typeof listed === "string", stranger.problem ?? "a mail");
   }
 
   // The image is built once for every installation.

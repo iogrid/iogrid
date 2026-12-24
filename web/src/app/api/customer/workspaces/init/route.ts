@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { auth } from "@/lib/auth";
-import { identityUrl } from "@/lib/identity";
+import { identityUrl } from "@/lib/sign-in-mail";
 
 /**
  * POST /api/customer/workspaces/init — the workspaces of whoever is signed in

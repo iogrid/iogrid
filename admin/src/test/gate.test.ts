@@ -3,11 +3,28 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
+const mail = vi.hoisted(() => ({
+  verify: vi.fn(async () => true),
+  sendMail: vi.fn(async (_: { to: string }) => ({ rejected: [], pending: [] })),
+  later: [] as (() => Promise<void>)[],
+}));
+vi.mock("nodemailer", () => ({ createTransport: () => mail }));
+// The mail of NextAuth itself; scripts/test-web-from-files.mjs has the real one.
+vi.mock("next-auth/providers/nodemailer", () => ({
+  default: () => ({
+    sendVerificationRequest: ({ identifier }: { identifier: string }) => mail.sendMail({ to: identifier }),
+  }),
+}));
+vi.mock("next/server", async (original) => ({
+  ...(await original<object>()),
+  after: (task: () => Promise<void>) => mail.later.push(task),
+}));
 
 import { GET as abuseQueue } from "@/app/api/v1/admin/abuse-queue/route";
 import { POST as listProviders } from "@/app/api/v1/providers/list/route";
 import { authConfig } from "@/auth.config";
 import { isAdminEmail } from "@/lib/admin-emails";
+import { mailAdministrator } from "@/lib/admin-mail";
 import { auth } from "@/lib/auth";
 import { authLogger } from "@/lib/auth-logger";
 
@@ -41,6 +58,51 @@ describe("the list of administrators", () => {
     vi.stubEnv("IOGRID_ADMIN_EMAILS", "");
     expect(isAdminEmail("")).toBe(false);
     expect(isAdminEmail("first@example.org")).toBe(false);
+  });
+});
+
+describe("a sign-in link", () => {
+  const ask = (identifier: string) =>
+    mailAdministrator({
+      identifier,
+      url: "http://localhost/api/auth/callback/nodemailer?token=secret",
+      provider: { server: { host: "mail" }, from: "no-reply@example.org" },
+      theme: {},
+    } as never);
+  beforeEach(() => {
+    mail.verify.mockClear();
+    mail.sendMail.mockClear();
+    mail.later.length = 0;
+  });
+
+  it("goes only to an address on the list, and nobody can see the difference", async () => {
+    await expect(ask("third@example.org")).resolves.toBeUndefined();
+    expect(mail.verify).toHaveBeenCalledTimes(1);
+    expect(mail.later).toHaveLength(0);
+    await expect(ask("first@example.org")).resolves.toBeUndefined();
+    expect(mail.verify).toHaveBeenCalledTimes(2);
+    expect(mail.sendMail).not.toHaveBeenCalled(); // the answer does not wait for it
+    await Promise.all(mail.later.map((task) => task()));
+    expect(mail.sendMail.mock.calls.map(([m]) => m.to)).toEqual(["first@example.org"]);
+  });
+
+  it("tells everybody when the mail server is away", async () => {
+    mail.verify.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    await expect(ask("first@example.org")).rejects.toThrow();
+    await expect(ask("third@example.org")).rejects.toThrow();
+    mail.verify.mockResolvedValue(true);
+  });
+
+  it("that the mail server refuses is in the log", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mail.sendMail.mockRejectedValueOnce(new Error("452 no room for first@example.org"));
+    await ask("first@example.org");
+    await Promise.all(mail.later.map((task) => task()));
+    const said = log.mock.calls.flat().join(" ");
+    expect(said).toContain("452 no room");
+    expect(said).not.toContain("first@example.org");
+    expect(said).not.toContain("secret");
+    log.mockRestore();
   });
 });
 

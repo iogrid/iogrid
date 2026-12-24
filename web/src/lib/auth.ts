@@ -10,6 +10,7 @@ import { addressIsProven, provenPerson } from "@/lib/google-oauth";
 import { signInAtIdentity } from "@/lib/identity";
 import { mailServer } from "@/lib/mail-server";
 import { organizationProviders } from "@/lib/organization";
+import { mayMailLink } from "@/lib/sign-in-mail";
 
 /**
  * iogrid identity — NextAuth.js v5 (node-only configuration).
@@ -51,7 +52,12 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   ],
   callbacks: {
     ...authConfig.callbacks,
-    signIn: addressIsProven,
+    // NextAuth asks before it makes and mails a link, whichever way somebody
+    // asks for one, and then again when somebody signs in.
+    signIn: ({ account, profile, email }) =>
+      email?.verificationRequest
+        ? mayMailLink(account!.providerAccountId, "website")
+        : addressIsProven({ account, profile }),
     async jwt({ token, user, account, profile }) {
       if (!user || !account) return keepSession(token);
       const google = account.provider === "google";
