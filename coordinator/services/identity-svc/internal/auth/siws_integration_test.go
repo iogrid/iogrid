@@ -19,6 +19,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -185,6 +186,17 @@ func TestSiwsUnbindRemoves(t *testing.T) {
 	sig2 := signChallenge(priv, start2.Challenge)
 	if _, err := svc.CompleteSiwsBinding(context.Background(), userID, addr, sig2, false, req); err != nil {
 		t.Fatalf("rebind: %v", err)
+	}
+
+	// Without the address the wallet is the last way in, and it stays.
+	if _, err := pool.Exec(context.Background(), `DELETE FROM identifiers WHERE user_id = $1 AND kind <> 'solana'`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UnbindWallet(context.Background(), userID, addr); !errors.Is(err, store.ErrLastIdentifier) {
+		t.Fatalf("the last identifier: %v", err)
+	}
+	if bindings, _ := svc.ListBoundWallets(context.Background(), userID); len(bindings) != 1 {
+		t.Fatalf("%d wallets, want the last one", len(bindings))
 	}
 }
 

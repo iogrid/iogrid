@@ -1,5 +1,10 @@
 import Link from "next/link";
+import type { Route } from "next";
+import { redirect } from "next/navigation";
 import { auth, signIn } from "@/lib/auth";
+import { googleSignInEnabled } from "@/lib/google-oauth";
+import { ownPath } from "@/lib/own-path";
+import { afterMail, signInMessage } from "@/lib/sign-in-message";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -25,10 +30,13 @@ export const metadata = { title: "Sign in — iogrid admin" };
 export default async function AdminAccountPage({
   searchParams,
 }: {
-  searchParams: Promise<{ callbackUrl?: string }>;
+  searchParams: Promise<{ callbackUrl?: string; error?: string }>;
 }) {
   const session = await auth();
-  const { callbackUrl } = await searchParams;
+  const { callbackUrl, error } = await searchParams;
+  const next = ownPath(callbackUrl);
+  const message = signInMessage(error);
+  const site = process.env.IOGRID_SITE_URL || "https://iogrid.org";
 
   if (session?.user) {
     return (
@@ -39,7 +47,7 @@ export default async function AdminAccountPage({
         </p>
         <p className="mt-4">
           <Link
-            href={callbackUrl ?? "/"}
+            href={next as Route}
             className="text-sm font-medium underline"
           >
             Continue to admin console →
@@ -51,16 +59,16 @@ export default async function AdminAccountPage({
 
   async function signInWithGoogle() {
     "use server";
-    await signIn("google", { redirectTo: callbackUrl ?? "/" });
+    await signIn("google", { redirectTo: next });
   }
   async function signInWithEmail(formData: FormData) {
     "use server";
     const email = String(formData.get("email") ?? "");
     if (!email) return;
-    await signIn("nodemailer", {
-      email,
-      redirectTo: callbackUrl ?? "/",
-    });
+    const url = await afterMail(next, () =>
+      signIn("nodemailer", { email, redirectTo: next, redirect: false }),
+    );
+    redirect(url as Route);
   }
 
   return (
@@ -70,22 +78,32 @@ export default async function AdminAccountPage({
       </Link>
       <h1 className="mt-6 text-3xl font-bold">Sign in to iogrid admin</h1>
       <p className="mt-2 text-sm text-foreground dark:text-muted-foreground">
-        Staff console — provider pool, abuse review, billing audit, system
-        health. Your email must be on the <code>IOGRID_ADMIN_EMAILS</code>{" "}
-        allowlist.
+        Staff console — provider pool and abuse rules. Your email must be on the{" "}
+        <code>IOGRID_ADMIN_EMAILS</code> allowlist.
       </p>
 
+      {message ? (
+        <p
+          role="alert"
+          className="mt-6 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          {message}
+        </p>
+      ) : null}
+
       <div className="mt-8 space-y-3">
-        <form action={signInWithGoogle}>
-          <Button type="submit" variant="outline" className="w-full">
-            Continue with Google
-          </Button>
-        </form>
+        {googleSignInEnabled() ? (
+          <form action={signInWithGoogle}>
+            <Button type="submit" variant="outline" className="w-full">
+              Continue with Google
+            </Button>
+          </form>
+        ) : null}
         <form action={signInWithEmail} className="space-y-2">
           <Input
             type="email"
             name="email"
-            placeholder="you@openova.io"
+            placeholder="you@example.com"
             required
             aria-label="Email"
           />
@@ -95,9 +113,9 @@ export default async function AdminAccountPage({
         </form>
       </div>
 
-      {callbackUrl ? (
+      {next !== "/" ? (
         <p className="mt-4 text-xs text-muted-foreground">
-          You&apos;ll return to <code className="font-mono">{callbackUrl}</code>{" "}
+          You&apos;ll return to <code className="font-mono">{next}</code>{" "}
           after sign-in.
         </p>
       ) : null}
@@ -105,10 +123,10 @@ export default async function AdminAccountPage({
       <p className="mt-6 text-xs text-muted-foreground">
         Looking for the user-facing app?{" "}
         <a
-          href="https://iogrid.org"
+          href={site}
           className="underline hover:text-foreground dark:hover:text-border"
         >
-          iogrid.org
+          {new URL(site).host}
         </a>
         .
       </p>

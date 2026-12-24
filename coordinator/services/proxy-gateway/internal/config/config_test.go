@@ -13,11 +13,12 @@ func TestDefaults(t *testing.T) {
 	if c.SessionTTL != 30*time.Minute {
 		t.Fatalf("SessionTTL = %v", c.SessionTTL)
 	}
-	if c.MeterBytesEvery != 1<<20 {
-		t.Fatalf("MeterBytesEvery = %d", c.MeterBytesEvery)
-	}
 	if c.MaxFailoverAttempts != 3 {
 		t.Fatalf("MaxFailoverAttempts = %d", c.MaxFailoverAttempts)
+	}
+	// Kubernetes kills a pod 30 seconds after SIGTERM, when nothing else is set.
+	if c.StopTimeout != 20*time.Second {
+		t.Fatalf("StopTimeout = %v", c.StopTimeout)
 	}
 	// docs/LEGAL.md mandated outbound port blocks must be present.
 	wantBlocked := []int{25, 465, 587, 2525, 6667, 6697, 9001, 9030}
@@ -43,7 +44,7 @@ func TestLoad_Env(t *testing.T) {
 	t.Setenv("NATS_URL", "nats://x:4222")
 	t.Setenv("REDIS_URL", "redis://x:6379/0")
 	t.Setenv("SESSION_TTL", "15m")
-	t.Setenv("METER_BYTES_EVERY", "524288")
+	t.Setenv("STOP_TIMEOUT", "50s")
 	t.Setenv("MAX_FAILOVER_ATTEMPTS", "5")
 	t.Setenv("ALLOW_PORTS", "80,443,8080")
 	t.Setenv("BLOCK_PORTS", "25,123")
@@ -60,8 +61,8 @@ func TestLoad_Env(t *testing.T) {
 	if c.SessionTTL != 15*time.Minute {
 		t.Fatalf("SessionTTL = %v", c.SessionTTL)
 	}
-	if c.MeterBytesEvery != 524288 {
-		t.Fatalf("MeterBytesEvery = %d", c.MeterBytesEvery)
+	if c.StopTimeout != 50*time.Second {
+		t.Fatalf("StopTimeout = %v", c.StopTimeout)
 	}
 	if c.MaxFailoverAttempts != 5 {
 		t.Fatalf("MaxFailoverAttempts = %d", c.MaxFailoverAttempts)

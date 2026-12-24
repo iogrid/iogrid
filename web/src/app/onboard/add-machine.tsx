@@ -7,7 +7,12 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { ApiError, browserApi } from "@/lib/api";
-import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
+import {
+  installCommand,
+  type Installation,
+  SYSTEMS,
+  type SystemId,
+} from "@/lib/pairing";
 import type { PairingToken } from "@/lib/types";
 import {
   PAIRING_PATH,
@@ -25,7 +30,13 @@ const SIGN_IN = "/account?callbackUrl=%2Fonboard";
  * online. The command holds a single-use token, so it is made on request only
  * and lives in this component alone.
  */
-export function AddMachine({ initialSystem }: { initialSystem: SystemId }) {
+export function AddMachine({
+  initialSystem,
+  installation,
+}: {
+  initialSystem: SystemId;
+  installation: Installation;
+}) {
   const [system, setSystem] = React.useState<SystemId>(initialSystem);
   const [issued, setIssued] = React.useState<IssuedCommand | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -105,7 +116,7 @@ export function AddMachine({ initialSystem }: { initialSystem: SystemId }) {
           <p className="text-sm text-muted-foreground">
             Paste it into {chosen.shell}. {chosen.rights}
           </p>
-          <Command text={installCommand(system, issued.token)} />
+          <Command text={installCommand(system, installation, issued.token)} />
           <p className="text-sm text-muted-foreground">
             The command contains a secret that adds one machine to your account.
             Start it before {clock(issued.deadline)}. Do not share it.

@@ -3,17 +3,18 @@ import Link from "next/link";
 import { PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
+import { proxyEndpoint } from "@/lib/hosts";
 
 export const metadata: Metadata = {
   title: `Residential proxy — ${PRODUCTS.proxy.price} with per-byte audit`,
   description: PRODUCTS.proxy.summary,
 };
 
-const STEPS = [
+const steps = (proxy: string) => [
   {
     n: "1",
     title: "Connect over SOCKS5 / HTTPS CONNECT",
-    body: "Point any HTTP client that speaks SOCKS5h or HTTP CONNECT at proxy.iogrid.org:443. Authenticate with your API key. Pass region and session preferences as connect headers.",
+    body: `Point any HTTP client that speaks SOCKS5h or HTTP CONNECT at ${proxy}. Authenticate with your API key. Pass region and session preferences as connect headers.`,
   },
   {
     n: "2",
@@ -74,8 +75,8 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
 ];
 
-const CURL_SNIPPET = `# SOCKS5 with a session pinned to a US-East provider
-curl -x socks5h://USER:PASS@proxy.iogrid.org:443 \\
+const curlSnippet = (proxy: string) => `# SOCKS5 with a session pinned to a US-East provider
+curl -x socks5h://USER:PASS@${proxy} \\
   -H "X-Iogrid-Region: us-east-1" \\
   -H "X-Iogrid-Session: campaign-q4-watch-42" \\
   -H "X-Iogrid-Category: e_commerce" \\
@@ -99,6 +100,18 @@ const w = await iogrid.createWorkload({
 });`;
 
 export default function ProxyPage() {
+  const proxy = proxyEndpoint();
+  if (!proxy) {
+    return (
+      <MarketingShell>
+        <PageHero
+          eyebrow="Proxy"
+          title="There is no proxy here."
+          subtitle="This installation of iogrid does not offer the residential proxy."
+        />
+      </MarketingShell>
+    );
+  }
   return (
     <MarketingShell>
       <PageHero
@@ -152,7 +165,7 @@ export default function ProxyPage() {
             How it works
           </h2>
           <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-3">
-            {STEPS.map((s) => (
+            {steps(proxy).map((s) => (
               <div key={s.n} className="flex flex-col gap-3 bg-background p-8">
                 <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   Step {s.n}
@@ -224,7 +237,7 @@ export default function ProxyPage() {
             adds session management, retries, and audit-log lookup.
           </p>
           <pre className="mt-6 overflow-x-auto rounded-lg border border-border bg-muted p-6 text-xs leading-relaxed text-foreground">
-            <code>{CURL_SNIPPET}</code>
+            <code>{curlSnippet(proxy)}</code>
           </pre>
           <pre className="mt-4 overflow-x-auto rounded-lg border border-border bg-muted p-6 text-xs leading-relaxed text-foreground">
             <code>{SDK_SNIPPET}</code>

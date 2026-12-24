@@ -38,6 +38,7 @@
     "playwright-report",
     "test-results",
     "tests/**/*.spec.ts",
+    "tests/journey",
     "src/**/*.stories.tsx",
     ".storybook"
   ]

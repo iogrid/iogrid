@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -201,8 +200,9 @@ func (s *Store) EnsurePersonalWorkspace(ctx context.Context, q Querier, user *Us
 	if name == "" {
 		name = "Personal workspace"
 	}
-	if len(name) > 90 {
-		name = name[:90]
+	// The column takes 100 characters, and the suffix has 11.
+	if r := []rune(name); len(r) > 89 {
+		name = string(r[:89])
 	}
 	w := &Workspace{
 		OwnerUserID: user.ID,
@@ -421,17 +421,19 @@ func (s *Store) ConsumeInvitesForEmail(ctx context.Context, q Querier, email str
 	}
 	out := make([]WorkspaceMember, 0, len(pendings))
 	for _, p := range pendings {
-		m := WorkspaceMember{
-			WorkspaceID: p.WorkspaceID,
-			UserID:      userID,
-			Role:        Role(p.Role),
-			JoinedAt:    time.Now(),
-		}
-		// Best-effort: a race where the invite was consumed twice
-		// would surface as a unique-violation; treat it as "already a
-		// member" and continue.
-		if err := s.AddMember(ctx, q, &m); err != nil {
+		m := WorkspaceMember{WorkspaceID: p.WorkspaceID, UserID: userID, Role: Role(p.Role)}
+		// Who is a member already keeps the role. An insert that fails would
+		// end the transaction of the sign-in.
+		err := q.QueryRow(ctx, `
+			INSERT INTO workspace_members (workspace_id, user_id, role)
+			VALUES ($1, $2, $3)
+			ON CONFLICT DO NOTHING
+			RETURNING joined_at`, m.WorkspaceID, m.UserID, p.Role).Scan(&m.JoinedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, m)
 	}

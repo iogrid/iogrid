@@ -54,7 +54,8 @@ in `Authorization: Bearer <jwt>`.
 | Method | Path                                | Notes                                                |
 | ------ | ----------------------------------- | ---------------------------------------------------- |
 | GET    | `/admin/abuse-queue`                | Active anti-abuse rule set + ruleset hash.           |
-| POST   | `/admin/abuse/{id}/resolve`         | Records an allow/block decision for a flagged event. |
+| GET    | `/admin/providers/{id}/earnings`    | Earnings of any provider.                            |
+| GET    | `/admin/providers/{id}/audit/stream` | **SSE** — transparency feed of any provider.        |
 
 ### Consumer VPN (`/vpn`)
 
@@ -95,8 +96,9 @@ data: <JSON payload>
 
 ## Authentication
 
-- Bearer JWTs (RS256), validated against the JWKS set fetched from
-  `identity-svc`. The JWKS set is cached and refreshed every
+- Bearer JWTs, validated against the JWKS set fetched from
+  `identity-svc`: RS256 with an RSA key, EdDSA with an Ed25519 key. The key
+  decides which one, not the token. The JWKS set is cached and refreshed every
   `JWKS_REFRESH_INTERVAL` (default 15 min); the resolver also re-polls
   on cache-miss to pick up freshly rotated `kid`s without waiting a
   full TTL.
@@ -145,6 +147,7 @@ bounded under churn.
 | `DOWNSTREAM_TIMEOUT`      | `10s`                                                         | Per-call timeout for every Connect client.             |
 | `DOWNSTREAM_RETRIES`      | `2`                                                           | Retries on transient (Unavailable / DeadlineExceeded). |
 | `JWKS_URL`                | `http://identity-svc:8080/v1/.well-known/jwks.json`           | Identity-svc JWKS endpoint.                            |
+| `PROXY_ENDPOINT`          | `proxy.iogrid.org:443`                                        | Proxy address for a new customer. Empty: no proxy here. |
 | `JWT_ISSUER`              | `https://api.iogrid.org/identity`                             | Expected `iss` claim.                                  |
 | `JWT_AUDIENCE`            | `gateway-bff`                                                 | Expected entry in `aud`.                               |
 | `JWKS_REFRESH_INTERVAL`   | `15m`                                                         | How often to re-poll the JWKS.                         |

@@ -5,6 +5,9 @@ module github.com/iogrid/iogrid/coordinator/tests/startup
 go 1.26.12
 
 require (
+	connectrpc.com/connect v1.18.1
+	github.com/google/uuid v1.6.0
+	github.com/iogrid/iogrid/coordinator/internal/pb v0.0.0-00010101000000-000000000000
 	github.com/iogrid/iogrid/coordinator/shared v0.0.0-00010101000000-000000000000
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/nats-io/jwt/v2 v2.8.2
@@ -34,6 +37,10 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-replace github.com/iogrid/iogrid/coordinator/shared => ../../shared
+replace (
+	github.com/iogrid/iogrid/coordinator/internal/pb => ../../internal/pb
+	github.com/iogrid/iogrid/coordinator/shared => ../../shared
+)

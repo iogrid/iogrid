@@ -487,10 +487,7 @@ func (h *AuthHandler) UnbindWallet(
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing bearer token"))
 	}
 	if err := h.Auth.UnbindWallet(ctx, userID, req.Msg.GetWalletAddress()); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, mapStoreError(err)
 	}
 	return connect.NewResponse(&identityv1.UnbindWalletResponse{}), nil
 }

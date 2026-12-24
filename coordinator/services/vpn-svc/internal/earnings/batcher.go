@@ -33,7 +33,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nats-io/nats.go"
 
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 )
@@ -53,6 +52,10 @@ const WorkloadType = "BANDWIDTH_VPN"
 // terminate often.
 const DefaultPollInterval = 5 * time.Minute
 
+// retryInterval is the pause after a scan that failed, for example because
+// NATS or Postgres was away.
+const retryInterval = 15 * time.Second
+
 // DefaultBatchLimit caps the per-tick scan so a backlog after a
 // vpn-svc restart doesn't try to flush thousands of sessions in one
 // query.
@@ -69,10 +72,10 @@ const providerShareCentsPerGiB = 28
 // bytesPerGiB is 1024^3.
 const bytesPerGiB = uint64(1024 * 1024 * 1024)
 
-// Publisher abstracts the NATS publish to keep the loop testable
-// without spinning up a real broker.
+// Publisher is natsconn.Client: Publish returns nil only once the event is
+// stored, because the session is marked as billed then.
 type Publisher interface {
-	Publish(subject string, data []byte) error
+	Publish(ctx context.Context, subject string, data []byte) error
 }
 
 // Config wires the loop together.
@@ -125,21 +128,18 @@ func New(cfg Config) (*Batcher, error) {
 
 // Run blocks on the periodic tick. Returns when ctx is cancelled.
 func (b *Batcher) Run(ctx context.Context) error {
-	t := time.NewTicker(b.cfg.PollInterval)
-	defer t.Stop()
-	// Fire one immediate tick so a fresh-deploy session that's already
+	// The first tick is immediate, so a fresh-deploy session that's already
 	// terminated doesn't have to wait 5 min to be credited.
-	if err := b.Tick(ctx); err != nil {
-		b.cfg.Logger.Warn("earnings tick failed (will retry)", slog.String("err", err.Error()))
-	}
 	for {
+		wait := b.cfg.PollInterval
+		if err := b.Tick(ctx); err != nil {
+			b.cfg.Logger.Warn("earnings tick failed (will retry)", slog.String("err", err.Error()))
+			wait = min(wait, retryInterval)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-t.C:
-			if err := b.Tick(ctx); err != nil {
-				b.cfg.Logger.Warn("earnings tick failed (will retry)", slog.String("err", err.Error()))
-			}
+		case <-time.After(wait):
 		}
 	}
 }
@@ -176,12 +176,9 @@ func (b *Batcher) Tick(ctx context.Context) error {
 			failed++
 			continue
 		}
-		if err := b.cfg.Publisher.Publish(Subject, body); err != nil {
-			b.cfg.Logger.Warn("earnings publish failed (will retry next tick)",
-				slog.String("session_id", s.ID.String()),
-				slog.String("err", err.Error()))
-			failed++
-			continue
+		if err := b.cfg.Publisher.Publish(ctx, Subject, body); err != nil {
+			// The next sessions would fail as well; all stay unbilled.
+			return fmt.Errorf("publish: %w", err)
 		}
 		if err := b.cfg.Store.MarkSessionBilled(ctx, s.ID); err != nil {
 			b.cfg.Logger.Warn("mark billed failed (event published, may double-credit)",
@@ -232,19 +229,4 @@ func buildEvent(s *store.Session) Event {
 		Currency:     "USD",
 		RecordedAt:   terminated.Format(time.RFC3339),
 	}
-}
-
-// NATSPublisher adapts *nats.Conn to the Publisher interface.
-type NATSPublisher struct {
-	NC *nats.Conn
-}
-
-// Publish forwards to nats.Conn.Publish + flushes so the call returns
-// only after the broker has the bytes (we'd rather be slow than lose
-// an event after we mark billed_at).
-func (p *NATSPublisher) Publish(subject string, data []byte) error {
-	if err := p.NC.Publish(subject, data); err != nil {
-		return err
-	}
-	return p.NC.Flush()
 }

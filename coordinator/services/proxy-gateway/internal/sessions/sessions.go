@@ -7,8 +7,9 @@
 //
 // The ledger is best-effort: Redis is the production backend, but the
 // proxy MUST keep working when Redis is unreachable (sessions become
-// non-sticky, never lock the data plane). When REDIS_URL is unset the
-// in-memory Map backend is used.
+// non-sticky, never lock the data plane). Nothing that lets a customer in,
+// blocks a destination or bills a relay reads it. When REDIS_URL is unset
+// the in-memory Map backend is used.
 package sessions
 
 import (
@@ -107,7 +108,12 @@ func (m *Memory) Invalidate(_ context.Context, customerID, destination string) e
 	return nil
 }
 
-// Redis is the Redis-backed Store implementation.
+// redisLimit is how long a customer waits for one call to Redis. Then the
+// connection goes on without its sticky provider.
+const redisLimit = 250 * time.Millisecond
+
+// Redis is the Redis-backed Store implementation. The client must have
+// ContextTimeoutEnabled, or its calls go on past their deadline.
 type Redis struct {
 	rdb *redis.Client
 	ttl time.Duration
@@ -128,6 +134,8 @@ func redisKey(customerID, destination string) string {
 
 // Get implements Store.
 func (r *Redis) Get(ctx context.Context, customerID, destination string) (*Binding, error) {
+	ctx, cancel := context.WithTimeout(ctx, redisLimit)
+	defer cancel()
 	res, err := r.rdb.HGetAll(ctx, redisKey(customerID, destination)).Result()
 	if err != nil {
 		return nil, err
@@ -159,6 +167,8 @@ func (r *Redis) Get(ctx context.Context, customerID, destination string) (*Bindi
 
 // Put implements Store.
 func (r *Redis) Put(ctx context.Context, b Binding) error {
+	ctx, cancel := context.WithTimeout(ctx, redisLimit)
+	defer cancel()
 	if b.ExpiresAt.IsZero() {
 		b.ExpiresAt = r.now().Add(r.ttl)
 	}
@@ -181,5 +191,7 @@ func (r *Redis) Put(ctx context.Context, b Binding) error {
 
 // Invalidate implements Store.
 func (r *Redis) Invalidate(ctx context.Context, customerID, destination string) error {
+	ctx, cancel := context.WithTimeout(ctx, redisLimit)
+	defer cancel()
 	return r.rdb.Del(ctx, redisKey(customerID, destination)).Err()
 }

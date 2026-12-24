@@ -1,9 +1,11 @@
 package auth
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -105,7 +107,7 @@ func TestJWKSResolver_FetchesAndCaches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if got.N.Cmp(priv.PublicKey.N) != 0 {
+	if !priv.PublicKey.Equal(got) {
 		t.Fatal("key mismatch")
 	}
 	// Subsequent call should hit cache, not server.
@@ -114,6 +116,58 @@ func TestJWKSResolver_FetchesAndCaches(t *testing.T) {
 	}
 	if fetches != 1 {
 		t.Fatalf("want 1 fetch, got %d", fetches)
+	}
+}
+
+// identity-svc publishes the key before and the key after a change. Each token
+// is good with its own key and that key's own algorithm, and with nothing else.
+func TestVerify_KeyDecidesTheAlgorithm(t *testing.T) {
+	oldKey := newTestKey(t)
+	newPub, newKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, foreignKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.RawURLEncoding.EncodeToString
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]any{
+			{"kid": "old", "kty": "RSA", "n": b64(oldKey.N.Bytes()), "e": "AQAB"},
+			{"kid": "new", "kty": "OKP", "crv": "Ed25519", "x": b64(newPub)},
+			{"kid": "x", "kty": "OKP", "crv": "X25519", "x": b64(newPub)},
+		}})
+	}))
+	defer srv.Close()
+	v := &JWTVerifier{Resolver: NewJWKSResolver(srv.URL, time.Minute, nil, nil), Issuer: "iogrid", Audience: "gateway-bff"}
+	for _, c := range []struct {
+		name, kid string
+		method    jwt.SigningMethod
+		key       any
+		ok        bool
+	}{
+		{"old key", "old", jwt.SigningMethodRS256, oldKey, true},
+		{"new key", "new", jwt.SigningMethodEdDSA, newKey, true},
+		{"foreign key", "new", jwt.SigningMethodEdDSA, foreignKey, false},
+		{"unknown key", "other", jwt.SigningMethodEdDSA, foreignKey, false},
+		{"key that is not for signatures", "x", jwt.SigningMethodEdDSA, newKey, false},
+		{"another RSA algorithm", "old", jwt.SigningMethodPS256, oldKey, false},
+		{"public key as a shared secret", "new", jwt.SigningMethodHS256, []byte(newPub), false},
+		{"no signature", "new", jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, false},
+		{"id of the other key", "old", jwt.SigningMethodEdDSA, newKey, false},
+	} {
+		tok := jwt.NewWithClaims(c.method, jwt.MapClaims{
+			"sub": uuid.NewString(), "iss": "iogrid", "aud": "gateway-bff", "exp": time.Now().Add(time.Minute).Unix(),
+		})
+		tok.Header["kid"] = c.kid
+		s, err := tok.SignedString(c.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.Verify(s); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
 	}
 }
 

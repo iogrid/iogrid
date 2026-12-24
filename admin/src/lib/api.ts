@@ -96,9 +96,7 @@ export class ApiClient {
   }
 
   /**
-   * PUT for idempotent replacement semantics. Used by the payout-method
-   * surface (#324) where the underlying storage is keyed by user_id and
-   * a second call overwrites the first.
+   * PUT replaces: a second call overwrites the first.
    */
   async put<T>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
     return this.request<T>("PUT", path, body, init);
@@ -106,19 +104,6 @@ export class ApiClient {
 
   async del<T>(path: string, init?: RequestInit): Promise<T> {
     return this.request<T>("DELETE", path, undefined, init);
-  }
-
-  /**
-   * DELETE with a JSON body. The HTTP spec permits a body on DELETE and
-   * the iogrid identity-svc DeleteAccount RPC uses it to carry the
-   * optional `reason` + `step_up_token` fields.
-   */
-  async delWithBody<T>(
-    path: string,
-    body: unknown,
-    init?: RequestInit,
-  ): Promise<T> {
-    return this.request<T>("DELETE", path, body, init);
   }
 
   private async request<T>(
@@ -160,7 +145,12 @@ export class ApiClient {
       // 501 into an empty object so `data?.rows ?? []` / `data?.state`
       // accesses naturally fall through to the empty path. Genuine
       // failures (500 / 502 / 503 / 504 / 4xx) still throw. (#300)
-      if (res.status === 501 && e?.code === "unimplemented") {
+      // Only for reading: an action that did nothing must not look done.
+      if (
+        method === "GET" &&
+        res.status === 501 &&
+        e?.code === "unimplemented"
+      ) {
         return {} as T;
       }
       throw new ApiError(

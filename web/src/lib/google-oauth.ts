@@ -28,3 +28,18 @@ export function googleSignInEnabled(
   if (trimmed.toLowerCase() === "placeholder") return false;
   return true;
 }
+
+/**
+ * Whether the address of a sign-in is proven. A link by e-mail proves it; for a
+ * Google account Google has to say so, or somebody could take over the account
+ * of the person whose address they typed in there.
+ */
+export function addressIsProven({
+  account,
+  profile,
+}: {
+  account?: { provider: string } | null;
+  profile?: { email_verified?: boolean | null };
+}): boolean {
+  return account?.provider !== "google" || profile?.email_verified === true;
+}

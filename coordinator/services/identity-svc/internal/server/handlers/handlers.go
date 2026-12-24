@@ -15,8 +15,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -199,6 +201,13 @@ func (a *API) index(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+// JWKS publishes the public keys of the access tokens (RFC 7517).
+func JWKS(signer *tokens.Signer) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"keys": signer.Keys()})
+	}
+}
+
 // --- Google -------------------------------------------------------------
 
 type startGoogleReq struct {
@@ -212,7 +221,7 @@ func (a *API) startGoogle(w http.ResponseWriter, r *http.Request) {
 	}
 	url, state, err := a.Auth.StartGoogle(r.Context(), req.ReturnTo)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		writeGoogleError(w, err, http.StatusBadRequest, "invalid_argument")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
@@ -234,7 +243,7 @@ func (a *API) completeGoogle(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle, err := a.Auth.CompleteGoogle(r.Context(), req.Code, req.State, r)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
+		writeGoogleError(w, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
@@ -247,10 +256,21 @@ func (a *API) completeGoogleGET(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	bundle, err := a.Auth.CompleteGoogle(r.Context(), code, state, r)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
+		writeGoogleError(w, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
+}
+
+// writeGoogleError tells what is no fault of the caller apart from the rest.
+func writeGoogleError(w http.ResponseWriter, err error, status int, code string) {
+	switch {
+	case errors.Is(err, google.ErrNotConfigured):
+		status, code = http.StatusNotImplemented, "not_configured"
+	case errors.Is(err, google.ErrUnavailable):
+		status, code = http.StatusServiceUnavailable, "unavailable"
+	}
+	writeError(w, status, code, err.Error())
 }
 
 // --- magic-link --------------------------------------------------------
@@ -784,6 +804,10 @@ func (a *API) unbindWallet(w http.ResponseWriter, r *http.Request) {
 	if err := a.Auth.UnbindWallet(r.Context(), userID, address); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "wallet not bound to caller")
+			return
+		}
+		if errors.Is(err, store.ErrLastIdentifier) {
+			writeStoreError(w, err)
 			return
 		}
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
+import { apiUrl } from "@/lib/hosts";
 import { StatusPageClient } from "./status-page-client";
 
 export const metadata: Metadata = {
@@ -38,7 +39,7 @@ export default function StatusPage() {
 
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
-          <StatusPageClient />
+          <StatusPageClient apiUrl={apiUrl()} />
           <p className="mt-10 text-sm leading-relaxed text-muted-foreground">
             Prefer raw signals? The API health endpoint reports{" "}
             <code className="rounded bg-muted px-1.5 py-0.5 text-sm">
@@ -47,7 +48,7 @@ export default function StatusPage() {
             when the platform is serving.
           </p>
           <Link
-            href="https://api.iogrid.org/healthz"
+            href={`${apiUrl()}/healthz`}
             className="mt-4 inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm font-medium transition-colors hover:bg-muted"
           >
             Check live API health

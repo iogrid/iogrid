@@ -40,19 +40,34 @@ export const SYSTEMS: ReadonlyArray<{
   },
 ];
 
+/** Where this installation is: siteUrl() and apiUrl() of lib/hosts.ts. */
+export interface Installation {
+  site: string;
+  api: string;
+}
+
+/** The server that the installer and the program use when nobody names one. */
+const DEFAULT_API = "https://api.iogrid.org";
+
 /**
  * The install command. With a token it installs, pairs and starts; without one
- * it updates a machine that is paired already.
+ * it updates a machine that is paired already. Another installation than
+ * iogrid.org names its own server: only that one knows the token.
  */
-export function installCommand(system: SystemId, token?: string): string {
-  switch (system) {
-    case "mac":
-      return `curl -fsSL https://iogrid.org/install/mac | ${token ? `IOGRID_PAIR_CODE=${token} ` : ""}sh`;
-    case "linux":
-      return `curl -fsSL https://iogrid.org/install/linux | ${token ? `IOGRID_PAIR_CODE=${token} ` : ""}sh`;
-    case "win":
-      return `${token ? `$env:IOGRID_PAIR_CODE='${token}'; ` : ""}iwr -useb https://iogrid.org/install/win | iex`;
+export function installCommand(
+  system: SystemId,
+  { site, api }: Installation,
+  token?: string,
+): string {
+  const settings: [name: string, value: string][] = [];
+  if (api !== DEFAULT_API) settings.push(["IOGRID_COORDINATOR_URL", api]);
+  if (token) settings.push(["IOGRID_PAIR_CODE", token]);
+  if (system === "win") {
+    const env = settings.map(([name, value]) => `$env:${name}='${value}'; `);
+    return `${env.join("")}iwr -useb ${site}/install/win | iex`;
   }
+  const env = settings.map(([name, value]) => `${name}=${value} `);
+  return `curl -fsSL ${site}/install/${system} | ${env.join("")}sh`;
 }
 
 /** The system of a browser, or null for a phone and anything unknown. */

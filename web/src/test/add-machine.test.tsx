@@ -92,9 +92,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const IOGRID = { site: "https://iogrid.org", api: "https://api.iogrid.org" };
+
 describe("AddMachine", () => {
   it("asks for a token only on request and shows one command per system", async () => {
-    render(<AddMachine initialSystem="linux" />);
+    render(<AddMachine initialSystem="linux" installation={IOGRID} />);
     await pass(60_000);
     expect(calls).toEqual([]);
     expect(screen.getByRole("radio", { name: "Linux" })).toBeChecked();
@@ -119,7 +121,7 @@ describe("AddMachine", () => {
   it("copies the command", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     await click(/copy the command/i);
     expect(writeText).toHaveBeenCalledWith(
@@ -129,7 +131,7 @@ describe("AddMachine", () => {
   });
 
   it("shows the machine when it is online and then stops asking", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     const box = screen.getByTestId("machine-status");
     expect(box).toHaveTextContent(/waiting for your machine/i);
@@ -160,7 +162,7 @@ describe("AddMachine", () => {
   });
 
   it("says what the machine does from now on and how to stop it", async () => {
-    render(<AddMachine initialSystem="win" />);
+    render(<AddMachine initialSystem="win" installation={IOGRID} />);
     await click(/get the command/i);
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
@@ -173,8 +175,8 @@ describe("AddMachine", () => {
   });
 
   it("follows its own command when two are open", async () => {
-    render(<AddMachine initialSystem="mac" />);
-    render(<AddMachine initialSystem="linux" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    render(<AddMachine initialSystem="linux" installation={IOGRID} />);
     for (const n of [0, 1]) {
       fireEvent.click(
         screen.getAllByRole("button", { name: /get the command|get a new/i })[n],
@@ -189,7 +191,7 @@ describe("AddMachine", () => {
   });
 
   it("asks at most every five seconds, and never while the page is hidden", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     await pass(4_900);
     expect(polls()).toBe(0);
@@ -211,7 +213,7 @@ describe("AddMachine", () => {
   });
 
   it("sees a machine whose command was started in the last minute", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     await pass(HALF_HOUR + 5_000);
     const box = screen.getByTestId("machine-status");
@@ -232,7 +234,7 @@ describe("AddMachine", () => {
   });
 
   it("stops when the command has expired and offers a new one", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     await pass(HALF_HOUR - 2_000);
     expect(screen.getByTestId("install-command")).toBeInTheDocument();
@@ -256,7 +258,7 @@ describe("AddMachine", () => {
   });
 
   it("at the end names a machine that has not reported in", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     states.id1 = { state: "paired", name: "Attic" };
     await pass(HALF_HOUR + GRACE_MS + 5_000);
@@ -269,7 +271,7 @@ describe("AddMachine", () => {
   });
 
   it("finds out what happened while the page was hidden", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     setHidden(true);
     await pass(HALF_HOUR + 60_000);
@@ -284,7 +286,7 @@ describe("AddMachine", () => {
   });
 
   it("gives up a request that is never answered, and expires on time", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     silent = true;
     await pass(5_000);
@@ -305,7 +307,7 @@ describe("AddMachine", () => {
   });
 
   it("keeps looking after a failed request", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     status.GET = 503;
     await pass(5_000);
@@ -317,7 +319,7 @@ describe("AddMachine", () => {
   });
 
   it("moves the focus on when the command it was in goes away", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     screen.getByRole("button", { name: /copy the command/i }).focus();
     states.id1 = { state: "online", name: "Attic" };
@@ -326,7 +328,7 @@ describe("AddMachine", () => {
   });
 
   it("leaves the focus alone when it is somewhere else", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     const system = screen.getByRole("radio", { name: "Linux" });
     system.focus();
@@ -336,7 +338,7 @@ describe("AddMachine", () => {
   });
 
   it("says so when the session has ended while waiting", async () => {
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     status.GET = 401;
     await pass(5_000);
@@ -353,7 +355,7 @@ describe("AddMachine", () => {
     [503, /could not be made/i],
   ])("explains a refusal with status %i", async (code, text) => {
     status.POST = code;
-    render(<AddMachine initialSystem="mac" />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
     await click(/get the command/i);
     expect(screen.getByRole("alert")).toHaveTextContent(text);
     expect(screen.queryByTestId("install-command")).toBeNull();

@@ -226,7 +226,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 ### 3.4 Database strategy
 
 - **Postgres per service** — logical separation; physically shares the same CNPG cluster in Phase 0/1 (graduates to per-service Postgres clusters in Phase 2). No cross-service joins; cross-service reads via gRPC API. Outbox pattern for transactional event emission.
-- **Valkey** (today still one Redis; plain commands only) for hot routing state (active sessions, provider capability snapshots, rate-limit counters).
+- **Valkey** (today still one Redis; plain commands only) for hot routing state (active sessions, provider capability snapshots, rate-limit counters), and for the usage of the proxy until NATS has stored it.
 - **Object storage** (S3-compatible) for build artefacts, audit log archives, large transient blobs.
 
 ### 3.5 Proto management (Buf)
@@ -359,7 +359,7 @@ The Google verified-emails trick: Google APIs expose all emails verified on a Go
 
 ### 5.3 JWT issuance
 
-- Short-lived access token: 15 minutes, RS256-signed, includes user ID + active roles.
+- Short-lived access token: 15 minutes, signed (EdDSA or RS256), includes user ID + active roles.
 - Refresh token: 30 days, opaque, stored server-side (rotation on use).
 - Session revocation: users can revoke any session from `/account/sessions`.
 

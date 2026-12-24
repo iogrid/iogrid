@@ -37,6 +37,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -381,10 +382,11 @@ func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
 
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
-	notify := r.Context().Done()
+	ctx, stop := sharedserver.UntilStop(r.Context())
+	defer stop()
 	for {
 		select {
-		case <-notify:
+		case <-ctx.Done():
 			return
 		case <-heartbeat.C:
 			// SSE comment line keeps intermediaries from closing the

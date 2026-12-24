@@ -1,0 +1,146 @@
+name: first-customer
+
+# Starts the real services, web and admin on empty databases and goes the way of
+# a new customer in a browser: sign-in link, workspace, API key, a call with
+# the key (web/tests/journey). Every service has tests of its own; this is the
+# only place where they meet each other.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "admin/**"
+      - "coordinator/services/identity-svc/**"
+      - "coordinator/services/providers-svc/**"
+      - "coordinator/services/billing-svc/**"
+      - "coordinator/services/workloads-svc/**"
+      - "coordinator/services/vpn-svc/**"
+      - "coordinator/services/antiabuse-svc/**"
+      - "coordinator/services/gateway-bff/**"
+      - "coordinator/shared/**"
+      - "coordinator/internal/pb/**"
+      - "scripts/built-app.mjs"
+      - "scripts/join-users/**"
+      - ".github/workflows/first-customer.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - "admin/**"
+      - "coordinator/services/identity-svc/**"
+      - "coordinator/services/providers-svc/**"
+      - "coordinator/services/billing-svc/**"
+      - "coordinator/services/workloads-svc/**"
+      - "coordinator/services/vpn-svc/**"
+      - "coordinator/services/antiabuse-svc/**"
+      - "coordinator/services/gateway-bff/**"
+      - "coordinator/shared/**"
+      - "coordinator/internal/pb/**"
+      - "scripts/built-app.mjs"
+      - "scripts/join-users/**"
+      - ".github/workflows/first-customer.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: first-customer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  journey:
+    name: A new customer, with the real services
+    # Pinned, because Playwright has browsers for named releases only.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      REDIS_URL: redis://localhost:6379/0
+      NEXT_TELEMETRY_DISABLED: "1"
+    services:
+      postgres:
+        # Same major version as infra/k8s/base/data/postgres.yaml.
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      valkey:
+        image: valkey/valkey:8.1
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+          cache-dependency-path: |
+            coordinator/shared/go.sum
+            coordinator/services/*/go.sum
+
+      # coordinator-ci does not run for a change in web or admin.
+      - name: Every call of web and admin has a route in gateway-bff
+        run: go test -run TestEveryCallOfTheWebsitesHasARoute ./internal/server/
+        working-directory: coordinator/services/gateway-bff
+        env:
+          GOWORK: "off"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      # Each by itself, as in its image. After an install of the workspace the
+      # built server of web has no packages: they are outside the folder that
+      # Next.js takes for the root, the one with web/pnpm-lock.yaml.
+      - name: Install web
+        run: pnpm install --ignore-workspace --no-frozen-lockfile
+        working-directory: web
+
+      - name: Build web
+        run: pnpm build
+        working-directory: web
+
+      - name: Install admin
+        run: pnpm install --ignore-workspace --no-frozen-lockfile
+        working-directory: admin
+
+      - name: Build admin
+        run: pnpm build
+        working-directory: admin
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+        working-directory: web
+
+      - name: The journey
+        run: pnpm test:journey
+        working-directory: web
+
+      - name: Keep the trace of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-customer-trace
+          path: web/test-results/journey
+          retention-days: 7

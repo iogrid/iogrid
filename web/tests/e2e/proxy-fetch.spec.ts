@@ -36,7 +36,7 @@ test.describe("/install + proxy onboarding surface", () => {
 
     await expect(
       page.locator("#mac").getByText(
-        "curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=YOUR-CODE sh",
+        `curl -fsSL ${new URL(page.url()).origin}/install/mac | IOGRID_PAIR_CODE=YOUR-CODE sh`,
       ),
     ).toBeVisible();
     await expect(

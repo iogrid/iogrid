@@ -56,8 +56,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nats-io/nats.go"
-
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
@@ -293,29 +291,17 @@ func serviceClient() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second, Transport: svcauth.Transport(os.Getenv(svcauth.EnvVar), nil)}
 }
 
-// natsMeteringPublisher adapts *nats.Conn to metering.Publisher. Publish +
-// Flush so the caller sees a delivery error synchronously (a finished build is
-// rare enough that the flush cost is irrelevant).
-type natsMeteringPublisher struct{ nc *nats.Conn }
-
-func (p *natsMeteringPublisher) Publish(subject string, data []byte) error {
-	if err := p.nc.Publish(subject, data); err != nil {
-		return err
-	}
-	return p.nc.Flush()
-}
-
 // failedPublisher refuses every event.
 type failedPublisher struct{ err error }
 
-func (p failedPublisher) Publish(string, []byte) error { return p.err }
+func (p failedPublisher) Publish(context.Context, string, []byte) error { return p.err }
 
 // buildMeteringEmitter selects the metering backend. NATS_URL set → publish
 // per-build usage to the BILLING stream so billing-svc writes a
 // provider-attributed usage_event (the row /provide earnings sums, #744);
 // empty → in-memory (builds are never metered, earnings stay 0 — dev/test).
 //
-// With NATS_URL set, an event that was not sent is an error, also when NATS was
+// With NATS_URL set, an event that was not stored is an error, also when NATS was
 // away as the gateway started: the settlement of the build then stays due and is
 // tried again (#843).
 func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
@@ -325,25 +311,15 @@ func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 			slog.String("impact", "finished builds never write a usage_event → /provide earnings stay 0 for builds; set NATS_URL for prod"))
 		return metering.NewInMemory()
 	}
-	nc, err := natsconn.Connect(natsURL,
-		nats.Name("build-gateway-metering"),
-		nats.MaxReconnects(-1),
-		nats.RetryOnFailedConnect(true),
-		// Fail at once while NATS is away. Otherwise every try would keep a copy
-		// of the event to send later, and wait 10s for the flush.
-		nats.ReconnectBufSize(-1),
-	)
+	nc, err := natsconn.Open(natsURL, "build-gateway-metering", logger, natsconn.Billing)
 	if err != nil {
 		// Not NATS being away, but a NATS_URL that cannot be used at all.
 		logger.Error("metering NATS setup failed; builds will NOT meter, and are tried again, until NATS_URL is corrected",
 			slog.String("error", err.Error()))
 		return &metering.NATSEmitter{Pub: failedPublisher{err: err}}
 	}
-	logger.Info("build metering → NATS enabled",
-		slog.String("nats_url", nc.ConnectedUrlRedacted()), // natsURL may carry a password; empty while NATS is away
-		slog.Bool("connected", nc.IsConnected()),
-		slog.String("subject", metering.Subject))
-	return &metering.NATSEmitter{Pub: &natsMeteringPublisher{nc: nc}}
+	logger.Info("build metering → NATS enabled", slog.String("subject", metering.Subject))
+	return &metering.NATSEmitter{Pub: nc}
 }
 
 // buildValidator wires the API-key validator. Production substitutes a

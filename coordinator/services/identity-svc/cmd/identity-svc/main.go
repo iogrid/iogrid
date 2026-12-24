@@ -6,8 +6,8 @@
 //   2. Open the Postgres pool + run goose migrations
 //   3. Open Redis (best-effort — failure falls back to in-memory rate
 //      limiter and OAuth state store)
-//   4. Build the Google OIDC client + RS256 JWT signer + Stalwart SMTP
-//      sender
+//   4. Build the Google OIDC client (if configured) + JWT signer +
+//      Stalwart SMTP sender
 //   5. Wire the auth.Service + handlers.API + bearer middleware onto
 //      the shared chi router
 //   6. Mark ready and serve on $LISTEN_ADDR
@@ -21,6 +21,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
@@ -40,6 +41,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 const (
@@ -120,23 +122,29 @@ func main() {
 			os.Exit(1)
 		}
 		jwtPrivPath, jwtPubPath = p, pub
+		cfg.JWTKeyID = uuid.NewString() // a new key each time; gateway-bff remembers keys by their id
 		logger.Warn("JWT_KEYPAIR_AUTOGEN=1 — generated EPHEMERAL keypair",
 			slog.String("dir", cfg.JWTAutogenDir),
 			slog.String("impact", "tokens are invalidated on pod restart; NEVER set in prod"),
 		)
 	}
 	signer, err := tokens.NewSigner(tokens.SignerConfig{
-		PrivateKeyPath: jwtPrivPath,
-		PublicKeyPath:  jwtPubPath,
-		KeyID:          cfg.JWTKeyID,
-		Issuer:         cfg.JWTIssuer,
-		Audience:       cfg.JWTAudience,
-		AccessTokenTTL: cfg.AccessTokenTTL,
+		Secret:          cfg.JWTSigningSecret,
+		PrivateKeyPath:  jwtPrivPath,
+		PublicKeyPath:   jwtPubPath,
+		KeyID:           cfg.JWTKeyID,
+		PreviousSecret:  cfg.JWTPreviousSecret,
+		VerifyOnlyPaths: cfg.JWTVerifierKeyPaths,
+		Issuer:          cfg.JWTIssuer,
+		Audience:        cfg.JWTAudience,
+		AccessTokenTTL:  cfg.AccessTokenTTL,
 	})
 	if err != nil {
 		logger.Error("jwt signer failed", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+
+	logger.Info("access tokens are signed", slog.String("key_id", signer.KeyID()), slog.Int("keys_accepted", len(signer.Keys())))
 
 	// --- SMTP sender -------------------------------------------------
 	sender, err := mail.NewSMTP(mail.Config{
@@ -151,7 +159,7 @@ func main() {
 	}
 
 	// --- Google OAuth client -----------------------------------------
-	googleClient, err := google.New(ctx, google.Config{
+	googleClient, err := google.New(google.Config{
 		ClientID:     cfg.GoogleClientID,
 		ClientSecret: cfg.GoogleClientSecret,
 		RedirectURL:  cfg.GoogleRedirectURL,
@@ -159,6 +167,9 @@ func main() {
 	if err != nil {
 		logger.Error("google client failed", slog.String("error", err.Error()))
 		os.Exit(1)
+	}
+	if googleClient == nil {
+		logger.Info("sign-in with Google is off (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not set)")
 	}
 
 	// --- rate limiter ------------------------------------------------
@@ -229,6 +240,7 @@ func main() {
 			Auth:          authHandler,
 			Signer:        signer,
 			InternalToken: os.Getenv("IDENTITY_INTERNAL_TOKEN"),
+			ServiceToken:  svcauth.FromEnv(logger),
 		}),
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))

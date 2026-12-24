@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
+import { apiUrl, siteUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
 
 /**
@@ -43,6 +44,7 @@ const DETAILS: Record<
 };
 
 export default function InstallPage() {
+  const installation = { site: siteUrl(), api: apiUrl() };
   return (
     <MarketingShell>
       <PageHero
@@ -91,7 +93,7 @@ export default function InstallPage() {
                 {DETAILS[s.id].runsOn}. Paste the command into {s.shell}.{" "}
                 {s.rights}
               </p>
-              <Command text={installCommand(s.id, "YOUR-CODE")} />
+              <Command text={installCommand(s.id, installation, "YOUR-CODE")} />
               <h3 className="mt-4 text-sm font-semibold">Packages</h3>
               <ul className="mt-2 flex flex-wrap gap-2">
                 {DETAILS[s.id].packages.map((p) => (
@@ -134,7 +136,7 @@ export default function InstallPage() {
           {SYSTEMS.map((s) => (
             <div key={s.id} className="mt-4">
               <h3 className="text-sm font-semibold">{s.label}</h3>
-              <Command text={installCommand(s.id)} />
+              <Command text={installCommand(s.id, installation)} />
             </div>
           ))}
         </section>

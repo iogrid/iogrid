@@ -1,83 +1,56 @@
-// CSS-only animated mock of the audit feed — no JS, no client component.
-// Three rows scroll/pulse via Tailwind animations defined inline.
+// A drawing of the audit page of a provider. Nothing in it is real, and it says so.
 
-const sampleEvents = [
+const exampleEvents = [
   {
     category: "E-commerce price monitoring",
-    target: "amazon.com",
-    customer: "MyShopMonitor",
+    target: "shop.example",
+    customer: "Customer A",
     size: "4.2 MB",
-    ago: "12s",
-    color: "primary",
   },
   {
     category: "SEO rank check",
-    target: "google.com",
-    customer: "SerpTracker",
+    target: "search.example",
+    customer: "Customer B",
     size: "0.8 MB",
-    ago: "23s",
-    color: "primary",
   },
   {
     category: "Ad verification",
-    target: "facebook.com",
-    customer: "AdAuditPro",
+    target: "news.example",
+    customer: "Customer C",
     size: "1.1 MB",
-    ago: "47s",
-    color: "primary",
   },
   {
     category: "AI training data",
-    target: "wikipedia.org",
-    customer: "DatasetForge",
+    target: "library.example",
+    customer: "Customer D",
     size: "2.6 MB",
-    ago: "1m",
-    color: "primary",
   },
 ];
 
 export function TransparencyDemoEmbed() {
   return (
-    <div
-      className="rounded-xl border border-neutral-200 bg-white p-5 shadow-md"
-      aria-label="Mock audit dashboard"
-    >
-      <div className="mb-3 flex items-center justify-between text-xs">
-        <span className="flex items-center gap-2 font-semibold text-neutral-700">
-          <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent-500 opacity-75" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-accent-500" />
-          </span>
-          Live audit
-        </span>
-        <span className="font-tabular text-neutral-600">updated 0.3s ago</span>
-      </div>
+    <figure className="rounded-xl border border-neutral-200 bg-white p-5 shadow-md">
+      <figcaption className="mb-3 text-xs text-neutral-700">
+        <span className="font-semibold">Example.</span> This is how the audit
+        page of a provider looks. It shows no real traffic.
+      </figcaption>
       <ul className="space-y-2 font-mono text-xs">
-        {sampleEvents.map((e) => (
+        {exampleEvents.map((e) => (
           <li
-            key={e.target + e.customer}
+            key={e.target}
             className="rounded-md border border-neutral-100 bg-neutral-50 p-3"
           >
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-primary-700">
-                {e.category}
-              </span>
-              <span className="font-tabular text-neutral-600">
-                {e.ago} ago
-              </span>
-            </div>
+            <span className="font-semibold text-primary-700">{e.category}</span>
             <div className="mt-1 flex items-center justify-between text-neutral-700">
               <span>
                 &rarr; <span className="text-neutral-900">{e.target}</span>
               </span>
               <span className="font-tabular">{e.size}</span>
             </div>
-            <div className="mt-1 text-neutral-600">
-              customer: {e.customer}
-            </div>
+            <div className="mt-1 text-neutral-600">{e.customer}</div>
           </li>
         ))}
       </ul>
-    </div>
+    </figure>
   );
 }

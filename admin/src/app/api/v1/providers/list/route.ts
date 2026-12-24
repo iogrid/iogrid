@@ -1,25 +1,13 @@
 /**
- * POST /api/v1/admin/providers/list — same-origin admin BFF proxy that
- * wraps the providers-svc Connect-RPC ListProviders call (#237).
- *
- * Why a wrapper: the original admin UI called the Connect-RPC method
- * directly at `${API_BASE_URL}/iogrid.providers.v1.ProviderRegistrationService/ListProviders`,
- * which is cross-origin from `iogrid.org`. Migrating to a same-
- * origin JSON wrapper lets us reuse the NextAuth session cookie and
- * the service-token shim without re-implementing Connect-RPC in Node.
- *
- * Upstream path: `/iogrid.providers.v1.ProviderRegistrationService/ListProviders`
- * is exposed on gateway-bff (or providers-svc directly via Traefik).
- * For Phase 0 we forward to the same gateway-bff host so the auth
- * middleware short-circuits via the service-token shim; if a future
- * deployment fronts providers-svc on a different URL, set
- * `IOGRID_PROVIDERS_RPC_URL` to override.
+ * POST /api/v1/providers/list — wraps the Connect-RPC method ListProviders of
+ * providers-svc (#237), which gateway-bff does not serve.
  *
  * The body is forwarded verbatim (`{}` for "list all"); the response
  * is the Connect-RPC JSON envelope `{ providers: [...] }`.
  */
 import { NextRequest, NextResponse } from "next/server";
 
+import { isAdminEmail } from "@/lib/admin-emails";
 import { auth } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +20,14 @@ export async function POST(req: NextRequest) {
       { status: 401 },
     );
   }
+  // Also here and not only in the middleware: this is where a request gets the
+  // ADMIN role.
+  if (!isAdminEmail(session.user.email)) {
+    return NextResponse.json(
+      { code: "forbidden", message: "not an administrator" },
+      { status: 403 },
+    );
+  }
   const userId = (session.user as { id?: string }).id ?? "";
   if (!userId) {
     return NextResponse.json(
@@ -40,13 +36,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Upstream resolution: prefer an explicit providers-RPC URL, fall
-  // back to the gateway-bff URL (which can proxy via Traefik). Phase 0
-  // ingress wires both behind the same host.
   const upstreamBase =
     process.env.IOGRID_PROVIDERS_RPC_URL ??
-    process.env.IOGRID_GATEWAY_BFF_URL ??
-    "http://gateway-bff.iogrid.svc.cluster.local:8080";
+    "http://providers-svc.iogrid.svc.cluster.local:8080";
   const serviceToken = process.env.IOGRID_SERVICE_TOKEN ?? "";
   if (!upstreamBase || !serviceToken) {
     return NextResponse.json(

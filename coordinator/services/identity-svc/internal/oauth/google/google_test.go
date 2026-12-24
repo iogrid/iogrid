@@ -2,10 +2,70 @@ package google
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestWithoutAClientGoogleIsOff(t *testing.T) {
+	c, err := New(Config{RedirectURL: "http://localhost/callback"}, nil)
+	if err != nil || c != nil {
+		t.Fatalf("New: %v, %v", c, err)
+	}
+	if _, err := c.Start(context.Background(), "/"); !errors.Is(err, ErrNotConfigured) {
+		t.Errorf("Start: %v", err)
+	}
+	if _, err := c.Complete(context.Background(), "code", "state"); !errors.Is(err, ErrNotConfigured) {
+		t.Errorf("Complete: %v", err)
+	}
+	if _, err := New(Config{ClientID: "id", RedirectURL: "http://localhost/callback"}, nil); err == nil {
+		t.Error("a client id without its secret is a mistake, not a choice")
+	}
+}
+
+// Google is asked at the first sign-in, more than once if need be, and a sign-in
+// that failed because of that can be repeated.
+func TestDiscoveryOnUse(t *testing.T) {
+	calls, failures := 0, discoveryTries+1
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls++; calls <= failures {
+			http.Error(w, "away", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"issuer":%q,"jwks_uri":%q}`, srv.URL, srv.URL+"/keys")
+	}))
+	defer srv.Close()
+	c, err := New(Config{ClientID: "id", ClientSecret: "secret", RedirectURL: "http://localhost/callback"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.issuer = srv.URL
+	ctx := context.Background()
+	started, err := c.Start(ctx, "/")
+	if err != nil || calls != 0 {
+		t.Fatalf("Start: %v, and %d calls to Google", err, calls)
+	}
+	if _, err := c.Complete(ctx, "code", started.State); !errors.Is(err, ErrUnavailable) || calls != discoveryTries {
+		t.Fatalf("Complete while Google is away: %v after %d calls", err, calls)
+	}
+	if _, err := c.store.pop(ctx, started.State); err != nil {
+		t.Errorf("the sign-in cannot be repeated: %v", err)
+	}
+	for range 2 {
+		if _, err := c.idTokenVerifier(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != failures+1 {
+		t.Errorf("%d calls, want %d: one failure more, one success, and no call after that", calls, failures+1)
+	}
+}
 
 func TestMemoryStateStore_RoundTrip(t *testing.T) {
 	store := newMemoryStateStore()

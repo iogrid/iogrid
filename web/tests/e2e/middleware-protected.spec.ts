@@ -55,4 +55,12 @@ test.describe("middleware — protected route gate (no edge crash)", () => {
       ).toBeVisible();
     });
   }
+
+  test("the way back keeps what the address asks for", async ({ page }) => {
+    const target = "/customer/usage?workspace=x";
+    await page.goto(target, { waitUntil: "domcontentloaded" });
+    const url = new URL(page.url());
+    expect(url.pathname).toBe("/account");
+    expect([...url.searchParams]).toEqual([["callbackUrl", target]]);
+  });
 });

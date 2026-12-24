@@ -105,7 +105,7 @@ handlers take the user from the login and nothing else. Handlers are in
 | `POST /onboard/customer` | workspace handle | not taken by another user |
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | **new:** started by the user |
-| `GET /admin/providers/{id}/earnings`, `POST /admin/abuse/{id}/resolve` | any id | ADMIN role |
+| `GET /admin/providers/{id}/earnings`, `/audit/stream` | any id | ADMIN role |
 
 A member of a workspace may use its workloads, keys and upgrade whatever his role
 is: gateway-bff does not look at the role, so READ_ONLY members can write there.

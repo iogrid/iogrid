@@ -52,6 +52,26 @@ type Options struct {
 	LongLivedStreams bool
 }
 
+// stopKey is where the context of every call has the one that ends when the
+// service is told to stop.
+type stopKey struct{}
+
+// UntilStop returns a context that also ends when the service is told to stop. A
+// handler that answers for as long as its caller listens has to end with it,
+// because Run waits for every open call. All other calls may finish.
+func UntilStop(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop, ok := ctx.Value(stopKey{}).(context.Context)
+	if !ok {
+		return ctx, cancel
+	}
+	forget := context.AfterFunc(stop, cancel)
+	return ctx, func() {
+		forget()
+		cancel()
+	}
+}
+
 // Run starts the HTTP server and blocks until SIGINT/SIGTERM. Returns the
 // first error encountered during shutdown (nil on clean exit).
 func Run(ctx context.Context, opts Options) error {
@@ -102,21 +122,24 @@ func Run(ctx context.Context, opts Options) error {
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
 
+	// Listen for SIGINT/SIGTERM and trigger graceful shutdown.
+	shutdownCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
 		Protocols:         &protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return context.WithValue(context.Background(), stopKey{}, shutdownCtx)
+		},
 	}
 	if !opts.LongLivedStreams {
 		srv.ReadTimeout = 30 * time.Second
 		srv.WriteTimeout = 60 * time.Second
 	}
-
-	// Listen for SIGINT/SIGTERM and trigger graceful shutdown.
-	shutdownCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	errCh := make(chan error, 1)
 	go func() {

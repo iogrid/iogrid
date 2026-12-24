@@ -16,9 +16,7 @@ import {
 
 /**
  * NotificationsPanel — per-user notification-channel preferences
- * (issue #631). Mirrors the load/save/toast pattern of the
- * /account/updates panel: GET on mount, POST on save, sonner toast on
- * success/error. Prefs persist server-side (identity-svc JSONB column),
+ * (issue #631): GET on mount, POST on save, sonner toast on success/error. Prefs persist server-side (identity-svc JSONB column),
  * never localStorage.
  */
 export function NotificationsPanel() {

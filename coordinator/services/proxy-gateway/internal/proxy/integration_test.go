@@ -51,6 +51,26 @@ func startEchoServer(t *testing.T, marker string) (string, func()) {
 	return ln.Addr().String(), cleanup
 }
 
+// SIGTERM can come while the service is still starting, before it listens.
+func TestClosedBeforeItListens(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.ListenAddr = "127.0.0.1:0"
+	srv := proxy.New(cfg, nil)
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- srv.ListenAndServe(context.Background()) }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("it listens although it was closed")
+	}
+}
+
 // The audit.Emitter doesn't expose hooks for in-test event capture, so
 // the integration tests below focus on observable wire effects (relay
 // byte counts, sticky-session pinning, failover behaviour, error
@@ -61,7 +81,6 @@ func buildServer(t *testing.T, pool *dispatch.StaticPool, filter abuse.Filter) (
 	t.Helper()
 	cfg := config.Defaults()
 	cfg.ListenAddr = "127.0.0.1:0"
-	cfg.MeterBytesEvery = 1024
 	cfg.IdleTimeout = 0
 	cfg.DialTimeout = 2 * time.Second
 	cfg.MaxFailoverAttempts = 3
@@ -73,7 +92,7 @@ func buildServer(t *testing.T, pool *dispatch.StaticPool, filter abuse.Filter) (
 	srv.Filter = filter
 	srv.Dispatcher = pool
 	srv.Sessions = sessions.NewMemory(time.Minute)
-	srv.Emitter = audit.New(context.Background(), audit.Options{}) // slog fallback
+	srv.Emitter = audit.New(audit.Options{}) // slog fallback
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

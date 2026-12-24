@@ -117,11 +117,8 @@ spec:
                 secretKeyRef:
                   name: iogrid-smtp
                   key: username
-            - name: EMAIL_SERVER_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: iogrid-smtp
-                  key: password
+            - name: EMAIL_SERVER_PASSWORD_FILE
+              value: /run/secrets/mail/password
             - name: EMAIL_FROM
               valueFrom:
                 secretKeyRef:
@@ -178,9 +175,17 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: mail
+              mountPath: /run/secrets/mail
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: mail
+          secret:
+            secretName: iogrid-smtp
+            defaultMode: 0440
+            items: [{key: password, path: password}]
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

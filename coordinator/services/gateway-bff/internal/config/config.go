@@ -11,6 +11,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -84,6 +85,13 @@ type Config struct {
 	// AnonymousBurst is the bucket size for the per-IP limiter.
 	AnonymousBurst int `env:"ANONYMOUS_BURST" envDefault:"20"`
 
+	// Proxy ---------------------------------------------------------------
+
+	// ProxyEndpoint is the address of proxy-gateway that a new customer gets
+	// with the first API key. Set to an empty value it means that this
+	// installation offers no proxy.
+	ProxyEndpoint string `env:"PROXY_ENDPOINT" envDefault:"proxy.iogrid.org:443"`
+
 	// SSE -----------------------------------------------------------------
 
 	// SSEKeepAliveInterval is how often the BFF emits a keep-alive comment
@@ -97,6 +105,10 @@ func Load() (*Config, error) {
 	cfg := &Config{}
 	if err := env.Parse(cfg); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
+	}
+	// env.Parse takes the default for an empty value too.
+	if v, ok := os.LookupEnv("PROXY_ENDPOINT"); ok {
+		cfg.ProxyEndpoint = v
 	}
 	if cfg.AuthedRatePerSec <= 0 {
 		return nil, fmt.Errorf("config: AUTHED_RATE_PER_SEC must be > 0")

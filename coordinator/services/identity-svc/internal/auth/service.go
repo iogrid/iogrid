@@ -169,135 +169,36 @@ func (s *Service) CompleteGoogle(ctx context.Context, code, state string, req *h
 	if err != nil {
 		return nil, err
 	}
+	return s.signInWithGoogle(ctx, id, req)
+}
+
+func (s *Service) signInWithGoogle(ctx context.Context, id *google.Identity, req *http.Request) (*Bundle, error) {
 	if !id.EmailVerified {
 		return nil, errors.New("auth: Google email not verified")
 	}
 	var bundle *Bundle
-	err = s.Store.WithTx(ctx, func(tx pgx.Tx) error {
-		// 1) Existing Google identifier?
-		existing, err := s.Store.FindIdentifierBySubject(ctx, tx, store.KindGoogle, id.Subject)
-		if err == nil {
-			// Known user — touch + mint bundle.
-			//
-			// Propagate the TouchIdentifier error: under Serializable
-			// isolation a SQLSTATE 40001 here would otherwise silently
-			// abort the rest of the transaction (every later statement
-			// would then surface as 25P02 "current transaction is
-			// aborted"). Bubbling lets WithTx see the 40001 and retry.
-			// See #620 for the same fix applied to the Apple flow.
-			if err := s.Store.TouchIdentifier(ctx, tx, existing.ID); err != nil {
-				return fmt.Errorf("touch google identifier: %w", err)
-			}
-			user, err := s.Store.GetUser(ctx, tx, existing.UserID)
-			if err != nil {
-				return err
-			}
-			bundle, err = s.issueBundleTx(ctx, tx, user, req, false, false)
-			return err
-		}
-		if !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		// 2) Auto-merge: do any of Google's verified secondaries already
-		//    have a magic-link identifier on file?
-		mergeTarget, matchedEmail, err := s.findMergeCandidate(ctx, tx, id)
+	var found signedIn
+	err := s.Store.WithTx(ctx, func(tx pgx.Tx) (err error) {
+		found, err = s.userForSignIn(ctx, tx, SignIn{
+			Kind:         store.KindGoogle,
+			Email:        id.Email,
+			OtherEmails:  id.VerifiedSecondaries,
+			Subject:      id.Subject,
+			HostedDomain: id.HostedDomain,
+			Name:         id.Name,
+			Picture:      id.Picture,
+		})
 		if err != nil {
 			return err
 		}
-		if mergeTarget != nil {
-			// Attach the Google identifier to the existing user. Audit
-			// + notify after commit (best-effort).
-			ident := &store.Identifier{
-				UserID:       mergeTarget.ID,
-				Kind:         store.KindGoogle,
-				Subject:      id.Subject,
-				Email:        id.Email,
-				Verified:     true,
-				HostedDomain: id.HostedDomain,
-			}
-			if err := s.Store.CreateIdentifier(ctx, tx, ident); err != nil {
-				return err
-			}
-			if err := s.Store.InsertMergeAudit(ctx, tx, &store.MergeAudit{
-				PrimaryUserID: mergeTarget.ID,
-				Reason:        "google_verified_secondary_match",
-				MatchedEmail:  matchedEmail,
-				MatchedVia:    "magic_link_identifier_email",
-			}); err != nil {
-				return err
-			}
-			s.notifyMergeAsync(req.Context(), mergeTarget.PrimaryEmail, id.Email, matchedEmail)
-			bundle, err = s.issueBundleTx(ctx, tx, mergeTarget, req, false, true)
-			return err
-		}
-		// 3) Fresh user.
-		u := &store.User{
-			PrimaryEmail: id.Email,
-			DisplayName:  id.Name,
-			PictureURL:   id.Picture,
-		}
-		if err := s.Store.CreateUser(ctx, tx, u); err != nil {
-			return err
-		}
-		ident := &store.Identifier{
-			UserID:       u.ID,
-			Kind:         store.KindGoogle,
-			Subject:      id.Subject,
-			Email:        id.Email,
-			Verified:     true,
-			HostedDomain: id.HostedDomain,
-		}
-		if err := s.Store.CreateIdentifier(ctx, tx, ident); err != nil {
-			return err
-		}
-		// Auto-mint a personal workspace + owner membership. We do it
-		// inside the same tx so a partial sign-in never leaves a user
-		// without a workspace (which would later 500 every workload
-		// submission). Failure here aborts the sign-in.
-		if _, err := s.Store.EnsurePersonalWorkspace(ctx, tx, u); err != nil {
-			return fmt.Errorf("auth: ensure personal workspace: %w", err)
-		}
-		// Promote any pending invites for this verified email into
-		// real memberships. Non-fatal: a failure here only affects
-		// the workspace list for this user, not their sign-in.
-		if _, err := s.Store.ConsumeInvitesForEmail(ctx, tx, id.Email, u.ID); err != nil {
-			s.Logger.Warn("consume invites failed", slog.String("error", err.Error()))
-		}
-		bundle, err = s.issueBundleTx(ctx, tx, u, req, true, false)
+		bundle, err = s.issueBundleTx(ctx, tx, found.user, req, found.created, found.joinedBy != "")
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.notifyJoined(found, id.Email)
 	return bundle, nil
-}
-
-// findMergeCandidate returns the user we should merge INTO based on
-// Google's verified-secondaries list. Empty match → (nil, "", nil).
-func (s *Service) findMergeCandidate(ctx context.Context, tx pgx.Tx, id *google.Identity) (*store.User, string, error) {
-	for _, secondary := range id.VerifiedSecondaries {
-		matches, err := s.Store.FindIdentifiersByEmail(ctx, tx, secondary)
-		if err != nil {
-			return nil, "", err
-		}
-		for _, m := range matches {
-			if m.Kind != store.KindMagicLink {
-				continue
-			}
-			if !m.Verified {
-				continue
-			}
-			user, err := s.Store.GetUser(ctx, tx, m.UserID)
-			if err != nil {
-				return nil, "", err
-			}
-			if user.DeletedAt != nil {
-				continue
-			}
-			return user, secondary, nil
-		}
-	}
-	return nil, "", nil
 }
 
 // --- Magic-link flow ----------------------------------------------------
@@ -371,6 +272,8 @@ func (s *Service) CompleteMagicLink(ctx context.Context, rawToken string, req *h
 	}
 	hash := tokens.SHA256Hex(rawToken)
 	var bundle *Bundle
+	var found signedIn
+	var email string
 	err := s.Store.WithTx(ctx, func(tx pgx.Tx) error {
 		m, err := s.Store.ConsumeMagicLinkToken(ctx, tx, hash)
 		if err != nil {
@@ -379,132 +282,18 @@ func (s *Service) CompleteMagicLink(ctx context.Context, rawToken string, req *h
 		if m.Intent == store.IntentStepUp {
 			return s.completeStepUpTx(ctx, tx, m)
 		}
-		// Magic-link sign-in: find existing magic-link identifier OR
-		// the user whose Google identifier has this email as a
-		// verified secondary (auto-merge direction 2).
-		ident, mergeTarget, err := s.findMagicLinkUserOrMergeTarget(ctx, tx, m.Email)
-		if err != nil {
+		email = m.Email
+		if found, err = s.userForSignIn(ctx, tx, SignIn{Kind: store.KindMagicLink, Email: email}); err != nil {
 			return err
 		}
-		switch {
-		case ident != nil:
-			user, err := s.Store.GetUser(ctx, tx, ident.UserID)
-			if err != nil {
-				return err
-			}
-			// Propagate the TouchIdentifier error: under Serializable
-			// isolation a SQLSTATE 40001 here would otherwise silently
-			// abort the rest of the transaction (every later statement
-			// would then surface as 25P02 "current transaction is
-			// aborted"). Bubbling lets WithTx see the 40001 and retry.
-			// See #620 for the same fix applied to the Apple flow.
-			if err := s.Store.TouchIdentifier(ctx, tx, ident.ID); err != nil {
-				return fmt.Errorf("touch magic-link identifier: %w", err)
-			}
-			bundle, err = s.issueBundleTx(ctx, tx, user, req, false, false)
-			return err
-		case mergeTarget != nil:
-			// Auto-merge: attach a magic-link identifier to the Google
-			// user (rather than create a separate stub User).
-			newIdent := &store.Identifier{
-				UserID:   mergeTarget.ID,
-				Kind:     store.KindMagicLink,
-				Subject:  "",
-				Email:    m.Email,
-				Verified: true,
-			}
-			if err := s.Store.CreateIdentifier(ctx, tx, newIdent); err != nil {
-				if isUniqueViolation(err) {
-					// Could race with another magic-link redemption
-					// that already attached this email. The 23505 has
-					// already aborted this transaction at the Postgres
-					// level (any further statement on `tx` would
-					// return SQLSTATE 25P02 "current transaction is
-					// aborted"), so we cannot do an in-tx re-read
-					// here — return store.ErrRetryTx and let
-					// store.WithTx restart the whole flow. On retry
-					// the fast path (findMagicLinkUserOrMergeTarget)
-					// sees the winner's committed row. See #620.
-					return fmt.Errorf("magic-link race lost on identifier insert: %w", store.ErrRetryTx)
-				}
-				return err
-			}
-			if err := s.Store.InsertMergeAudit(ctx, tx, &store.MergeAudit{
-				PrimaryUserID: mergeTarget.ID,
-				Reason:        "magic_link_email_matches_google_secondary",
-				MatchedEmail:  m.Email,
-				MatchedVia:    "google_verified_secondary",
-			}); err != nil {
-				return err
-			}
-			s.notifyMergeAsync(req.Context(), mergeTarget.PrimaryEmail, m.Email, m.Email)
-			bundle, err = s.issueBundleTx(ctx, tx, mergeTarget, req, false, true)
-			return err
-		default:
-			// Fresh magic-link user.
-			u := &store.User{PrimaryEmail: m.Email}
-			if err := s.Store.CreateUser(ctx, tx, u); err != nil {
-				return err
-			}
-			newIdent := &store.Identifier{
-				UserID:   u.ID,
-				Kind:     store.KindMagicLink,
-				Subject:  "",
-				Email:    m.Email,
-				Verified: true,
-			}
-			if err := s.Store.CreateIdentifier(ctx, tx, newIdent); err != nil {
-				return err
-			}
-			// Auto-mint a personal workspace + owner membership. See
-			// the Google flow for rationale.
-			if _, err := s.Store.EnsurePersonalWorkspace(ctx, tx, u); err != nil {
-				return fmt.Errorf("auth: ensure personal workspace: %w", err)
-			}
-			if _, err := s.Store.ConsumeInvitesForEmail(ctx, tx, m.Email, u.ID); err != nil {
-				s.Logger.Warn("consume invites failed", slog.String("error", err.Error()))
-			}
-			bundle, err = s.issueBundleTx(ctx, tx, u, req, true, false)
-			return err
-		}
+		bundle, err = s.issueBundleTx(ctx, tx, found.user, req, found.created, found.joinedBy != "")
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.notifyJoined(found, email)
 	return bundle, nil
-}
-
-// findMagicLinkUserOrMergeTarget returns (existingMagicLinkIdent, nil) when
-// a magic-link row for this email exists; (nil, googleUser) when a Google
-// user lists this email as a verified secondary; (nil, nil) when neither.
-func (s *Service) findMagicLinkUserOrMergeTarget(ctx context.Context, tx pgx.Tx, email string) (*store.Identifier, *store.User, error) {
-	identifiers, err := s.Store.FindIdentifiersByEmail(ctx, tx, email)
-	if err != nil {
-		return nil, nil, err
-	}
-	// Prefer an exact magic-link match — that's the canonical re-auth path.
-	for i := range identifiers {
-		if identifiers[i].Kind == store.KindMagicLink && identifiers[i].Verified {
-			return &identifiers[i], nil, nil
-		}
-	}
-	// Magic-link → Google direction of auto-merge requires us to have
-	// previously recorded the email as a Google verified-secondary. We
-	// store secondaries by inserting *another* Google identifier row
-	// with email=secondary, subject=<google sub>. That row's existence
-	// IS the proof.
-	for i := range identifiers {
-		if identifiers[i].Kind == store.KindGoogle && identifiers[i].Verified {
-			user, err := s.Store.GetUser(ctx, tx, identifiers[i].UserID)
-			if err != nil {
-				return nil, nil, err
-			}
-			if user.DeletedAt == nil {
-				return nil, user, nil
-			}
-		}
-	}
-	return nil, nil, nil
 }
 
 // --- Session lifecycle --------------------------------------------------
@@ -673,20 +462,20 @@ func (s *Service) issueBundleTx(ctx context.Context, tx pgx.Tx, user *store.User
 	}, nil
 }
 
-// notifyMergeAsync best-effort sends the "your accounts were merged"
-// email to both the surviving primary and the just-merged secondary.
-// Fire-and-forget: SMTP failure must never block the sign-in.
-func (s *Service) notifyMergeAsync(parentCtx context.Context, primaryEmail, mergedEmail, matchedEmail string) {
-	if s.Mail == nil {
+// notifyJoined tells the owner of a user, at both addresses, that a sign-in
+// of a new kind now leads to it. Best effort, after the commit: a mail server
+// that is down must never block a sign-in.
+func (s *Service) notifyJoined(found signedIn, email string) {
+	if s.Mail == nil || found.joinedBy == "" {
 		return
 	}
+	primaryEmail := found.user.PrimaryEmail
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = parentCtx // retained for future tracing baggage extraction
-		for _, addr := range dedup([]string{primaryEmail, mergedEmail}) {
+		for _, addr := range dedup([]string{primaryEmail, email}) {
 			subject, htmlBody, textBody, err := mail.RenderMergeNotice(mail.MergeNoticeData{
-				MatchedEmail: matchedEmail,
+				MatchedEmail: found.joinedBy,
 				PrimaryEmail: primaryEmail,
 			})
 			if err != nil {

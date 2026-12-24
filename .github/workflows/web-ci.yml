@@ -6,6 +6,7 @@ on:
     paths:
       - "web/**"
       - "scripts/test-web-from-files.mjs"
+      - "scripts/built-app.mjs"
       - ".github/workflows/web-ci.yml"
     # Avoid an infinite CI loop: the `deploy` job below pushes a commit that
     # rewrites `infra/k8s/base/web/deployment.yaml`. We do NOT want that
@@ -19,6 +20,7 @@ on:
       - "web/**"
       - "README.md" # what-we-sell.test.tsx reads it
       - "scripts/test-web-from-files.mjs"
+      - "scripts/built-app.mjs"
       - ".github/workflows/web-ci.yml"
 
 concurrency:
@@ -58,8 +60,10 @@ jobs:
         with:
           node-version: 22
 
+      # By itself, as in the image. After an install of the workspace the built
+      # server has no packages: they are outside the folder that Next.js takes
+      # for the root, the one with web/pnpm-lock.yaml.
       - name: Install dependencies
-        # As the image does it: the lock file of this folder, not the one of the workspace.
         run: pnpm install --frozen-lockfile --ignore-workspace
 
       - name: Typecheck

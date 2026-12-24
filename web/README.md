@@ -18,12 +18,23 @@ app** at `admin.iogrid.org` and is no longer part of this codebase.
 | `/onboard`           | Add a machine: one command, then the machine appears | yes  |
 | `/install`           | What the command does, updates, packages             | no   |
 | `/vpn`               | VPN landing                                          | no   |
-| `/token` · `/burn`   | $GRID token + public burn dashboard                  | no   |
+| `/token`             | $GRID token                                          | no   |
 
 `/provider`, `/customer` and `/onboard` are gated by `src/middleware.ts`
 (`PROTECTED_PREFIXES`); unauthenticated hits redirect to `/account`. The
 merged-identity contract — single user = both provider and customer —
 lives in the coordinator; the JWT only carries the user id.
+
+Who a person is, is decided by identity-svc: every sign-in asks it for the user
+by the proven address (`src/lib/identity.ts`), and its id is the one in the
+session. When identity-svc does not answer, nobody can sign in; the link in the
+mail keeps working for the next attempt. The website's own tables only serve
+NextAuth and are made at start (`src/db/sign-in-tables.ts`).
+
+The customer pages show one workspace: the one that the address names
+(`?workspace=<id>`), else the first one of the person. Who has more than one
+chooses above the page. `src/lib/use-workspace.ts` only takes an id that the
+server has listed for this person, and the services check it again.
 
 ## Solana wallet adapter
 
@@ -82,6 +93,7 @@ pnpm typecheck   # tsc --noEmit
 pnpm lint        # next lint
 pnpm test        # vitest run
 pnpm test:e2e    # playwright test
+pnpm test:journey # a new customer and an administrator, with the real services (tests/journey)
 pnpm build       # next build (standalone output)
 ```
 

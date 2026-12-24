@@ -29,7 +29,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
@@ -97,18 +96,20 @@ func table(tmp string) []service {
 	return []service{
 		{
 			name: "identity-svc", database: true, table: "goose_db_version", valkeyDB: 1,
-			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "GOOGLE_CLIENT_SECRET", "SMTP_PASSWORD", "SMTP_USERNAME"},
-			// It asks accounts.google.com for its addresses at every start.
-			env: map[string]string{"GOOGLE_CLIENT_ID": "test", "JWT_KEYPAIR_AUTOGEN": "true", "JWT_AUTOGEN_DIR": filepath.Join(tmp, "jwt")},
+			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "GOOGLE_CLIENT_SECRET", "SMTP_PASSWORD", "SMTP_USERNAME",
+				"JWT_SIGNING_SECRET", "JWT_PREVIOUS_SIGNING_SECRET"},
+			// Google cannot be reached, whatever the machine of the test can reach.
+			env: map[string]string{"GOOGLE_CLIENT_ID": "test", "HTTPS_PROXY": "http://127.0.0.1:1"},
 			check: func(t *testing.T, r *run) {
+				if code := r.call(t, "POST", "/v1/auth/google/complete", "", "", `{"code":"c","state":"s"}`); code != 503 {
+					t.Errorf("a sign-in with Google while Google is away: %d", code)
+				}
 				path := "/internal/v1/users/11111111-1111-4111-8111-111111111111/wallet"
 				r.guarded(t, "GET", path, "X-Internal-Token", r.value["IDENTITY_INTERNAL_TOKEN"], "")
 			},
 		},
 		{
 			name: "providers-svc", database: true, table: "goose_db_version", nats: true, secrets: []string{token},
-			// It reads a stream that another service creates.
-			prepare: func(t *testing.T, r *run) { r.createStream(t, "AUDIT", "iogrid.audit.proxy.>") },
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "POST", "/iogrid.providers.v1.ProviderRegistrationService/ListProviders",
 					"Authorization", "Bearer "+r.value[token], "{}")
@@ -188,6 +189,8 @@ func table(tmp string) []service {
 		},
 		{
 			name: "vpn-gateway", // reads no secret
+			// The address starts the weekly refresh, which has to end with the service.
+			env: map[string]string{"BLOCKLIST_URL": "http://127.0.0.1:1/"},
 		},
 	}
 }
@@ -235,6 +238,8 @@ func newRun(t *testing.T, w *world, s service) *run {
 			value += "=workspace"
 		case "MIMIR_BASIC_AUTH", "LOKI_BASIC_AUTH":
 			value = "user:" + value
+		case "JWT_SIGNING_SECRET", "JWT_PREVIOUS_SIGNING_SECRET":
+			value += value // at least 32 characters
 		case "SOLANA_RPC_URL":
 			value = "http://" + freeAddr(t) + "/?api-key=" + value // nobody is there
 		}
@@ -357,32 +362,6 @@ func (r *run) guarded(t *testing.T, method, path, header, secret, body string) {
 	}
 	if code := r.call(t, method, path, header, strings.TrimSuffix(secret, secret[len(secret)-1:])+"_", body); !refused(code) {
 		t.Errorf("%s %s with a wrong secret: %d", method, path, code)
-	}
-}
-
-func (r *run) createStream(t *testing.T, name, subject string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	login := nats.UserCredentials(r.env["NATS_CREDENTIALS_FILE"])
-	if r.user == "product" {
-		b, err := os.ReadFile(r.env["NATS_CREDENTIALS_FILE"])
-		if err != nil {
-			t.Fatal(err)
-		}
-		login = nats.UserInfo(r.user, string(b))
-	}
-	nc, err := nats.Connect(strings.Replace(r.env["NATS_URL"], "product@", "", 1), login)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer nc.Close()
-	js, err := jetstream.New(nc)
-	if err == nil {
-		_, err = js.CreateStream(ctx, jetstream.StreamConfig{Name: name, Subjects: []string{subject}})
-	}
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 

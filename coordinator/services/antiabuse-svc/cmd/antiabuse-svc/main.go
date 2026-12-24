@@ -64,7 +64,7 @@ func main() {
 	}()
 
 	cfg := config.Load()
-	svc, cleanup := build(ctx, cfg, logger)
+	svc, cleanup := build(cfg, logger)
 	defer cleanup()
 
 	hr := health.New()
@@ -86,7 +86,7 @@ func main() {
 // build composes every dependency into the handler.Service and returns
 // a cleanup func that releases background resources (NATS, Redis,
 // feed-refresh goroutines).
-func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (*handler.Service, func()) {
+func build(cfg config.Config, logger *slog.Logger) (*handler.Service, func()) {
 	cleanups := []func(){}
 	addCleanup := func(f func()) { cleanups = append(cleanups, f) }
 
@@ -103,7 +103,7 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (*handle
 	}
 
 	// Audit emitter (NATS or slog fallback).
-	auditEmitter, err := audit.New(ctx, audit.Options{
+	auditEmitter, err := audit.New(audit.Options{
 		NATSURL:       cfg.NATSURL,
 		Logger:        logger,
 		RetentionDays: cfg.AuditRetentionDays,
@@ -130,20 +130,14 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (*handle
 	}
 
 	// Background retention pruner — enforces the 90-day TTL on the
-	// JetStream stream (re-asserts MaxAge) and on the Postgres mirror
-	// (batched DELETE) every 24h.
+	// Postgres mirror (batched DELETE) every 24h.
 	pruneCtx, pruneCancel := context.WithCancel(context.Background())
 	addCleanup(pruneCancel)
-	prunerOpts := audit.PrunerOptions{
+	audit.NewPruner(audit.PrunerOptions{
 		RetentionDays: cfg.AuditRetentionDays,
 		DB:            auditDB,
 		Logger:        logger,
-	}
-	if auditEmitter != nil {
-		prunerOpts.Stream = auditEmitter.Stream()
-		prunerOpts.JS = auditEmitter.JS()
-	}
-	audit.NewPruner(prunerOpts).Start(pruneCtx)
+	}).Start(pruneCtx)
 
 	// Reputation backends. Each one Start()s its own refresh goroutine.
 	ptCtx, ptCancel := context.WithCancel(context.Background())

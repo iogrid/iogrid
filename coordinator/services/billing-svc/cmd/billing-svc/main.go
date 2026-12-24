@@ -98,19 +98,14 @@ func main() {
 
 	// Metering consumer — only runs when NATS_URL configured.
 	if cfg.NATSURL != "" {
-		go func() {
-			cons, err := metering.NewConsumer(ctx, cfg.NATSURL, st, logger)
-			if err != nil {
-				logger.Error("metering consumer setup failed",
-					slog.String("error", err.Error()))
-				return
-			}
+		cons, err := metering.NewConsumer(cfg.NATSURL, st, logger)
+		if err != nil {
+			logger.Error("metering consumer setup failed",
+				slog.String("error", err.Error()))
+		} else {
 			defer cons.Close()
-			if err := cons.Run(ctx); err != nil {
-				logger.Error("metering consumer exited",
-					slog.String("error", err.Error()))
-			}
-		}()
+			go cons.Run(ctx)
+		}
 	} else {
 		logger.Warn("NATS_URL not set — metering consumer disabled")
 	}

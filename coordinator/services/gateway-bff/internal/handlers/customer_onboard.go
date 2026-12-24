@@ -131,7 +131,8 @@ type CustomerOnboardResponse struct {
 	DisplayName     string  `json:"display_name"`
 	BillingEmail    string  `json:"billing_email"`
 	APIKey          APIKey  `json:"api_key"`
-	ProxyEndpoint   string  `json:"proxy_endpoint"`   // proxy.iogrid.org:443
+	ProxyAvailable  bool    `json:"proxy_available"`  // false: no proxy is offered here
+	ProxyEndpoint   string  `json:"proxy_endpoint"`   // host:port, empty without a proxy
 	OnboardingGuide string  `json:"onboarding_guide"` // link to docs/PHASE0_FIRST_CUSTOMER.md
 	CreatedAt       string  `json:"created_at"`
 }
@@ -141,7 +142,7 @@ type CustomerOnboardResponse struct {
 //	POST /api/v1/onboard/customer
 //	  { handle, display_name, billing_email?, initial_api_key_label? }
 //	-> 201 { workspace_id, handle, display_name, billing_email,
-//	         api_key: {..., plaintext}, proxy_endpoint, ... }
+//	         api_key: {..., plaintext}, proxy_available, proxy_endpoint, ... }
 //	-> 400 if input malformed
 //	-> 401 if unauthenticated
 //	-> 409 if handle is already taken
@@ -233,7 +234,8 @@ func (a *API) OnboardCustomer(w http.ResponseWriter, r *http.Request) {
 		DisplayName:     displayName,
 		BillingEmail:    billing,
 		APIKey:          key,
-		ProxyEndpoint:   "proxy.iogrid.org:443",
+		ProxyAvailable:  a.ProxyEndpoint != "",
+		ProxyEndpoint:   a.ProxyEndpoint,
 		OnboardingGuide: config.DocsURL("getting-started", "phase0-first-customer") + "/",
 		CreatedAt:       time.Now().UTC().Format(time.RFC3339),
 	}

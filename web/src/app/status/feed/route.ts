@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 
+import { apiUrl } from "@/lib/hosts";
+
 /**
  * Same-origin status feed (#674).
  *
- * The StatusPageClient island polls this instead of api.iogrid.org
+ * The StatusPageClient island polls this instead of the public API
  * directly because the BFF's public /status/* routes sit outside its
  * CORS'd /api/v1 subtree, and a status page should not depend on
  * cross-origin preflights anyway. Server-side we reach gateway-bff
@@ -39,7 +41,7 @@ export async function GET(req: Request) {
     path += `?service=${encodeURIComponent(service)}`;
   }
   const base = (
-    process.env.IOGRID_GATEWAY_BFF_URL ?? "https://api.iogrid.org"
+    process.env.IOGRID_GATEWAY_BFF_URL ?? apiUrl()
   ).replace(/\/+$/, "");
   try {
     const upstream = await fetch(`${base}${path}`, {

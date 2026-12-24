@@ -57,8 +57,9 @@ test("a signed-in person adds a machine and sees it come online", async ({
   expect((await answer).headers()["cache-control"]).toContain("no-store");
 
   const command = page.getByTestId("install-command");
+  const site = new URL(page.url()).origin;
   await expect(command).toHaveText(
-    /^curl -fsSL https:\/\/iogrid\.org\/install\/linux \| IOGRID_PAIR_CODE=\S+ sh$/,
+    new RegExp(`^curl -fsSL ${site}/install/linux \\| IOGRID_PAIR_CODE=\\S+ sh$`),
   );
   const status = page.getByTestId("machine-status");
   await expect(status).toContainText("Waiting for your machine");

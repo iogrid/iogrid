@@ -39,6 +39,18 @@ func TestIndex(t *testing.T) {
 	}
 }
 
+func TestGoogle_NotConfigured(t *testing.T) {
+	r := chi.NewRouter()
+	New(&auth.Service{}, nil, nil).Mount(r)
+	for path, body := range map[string]string{"start": `{}`, "complete": `{"code":"c","state":"s"}`} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/auth/google/"+path, strings.NewReader(body)))
+		if w.Code != http.StatusNotImplemented || !strings.Contains(w.Body.String(), "not_configured") {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestSessionsList_RequiresBearer(t *testing.T) {
 	api := New(nil, nil, nil)
 	r := chi.NewRouter()

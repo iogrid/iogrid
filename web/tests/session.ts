@@ -9,7 +9,13 @@ export async function signIn(
   user: { id: string; email: string },
 ): Promise<void> {
   const value = await encode({
-    token: { sub: user.id, uid: user.id, name: "Test User", email: user.email },
+    token: {
+      sub: user.id,
+      uid: user.id,
+      name: "Test User",
+      email: user.email,
+      idp: "identity-svc", // src/auth.config.ts takes no other session
+    },
     // The default of playwright.config.ts.
     secret:
       process.env.AUTH_SECRET ??

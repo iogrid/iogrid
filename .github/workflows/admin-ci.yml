@@ -6,12 +6,14 @@ on:
     paths:
       - "admin/**"
       - "scripts/test-web-from-files.mjs"
+      - "scripts/built-app.mjs"
       - "infra/k8s/base/admin/**"
       - ".github/workflows/admin-ci.yml"
   pull_request:
     paths:
       - "admin/**"
       - "scripts/test-web-from-files.mjs"
+      - "scripts/built-app.mjs"
       - "infra/k8s/base/admin/**"
       - ".github/workflows/admin-ci.yml"
 

@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 
 import { ThemeToggle } from "@/components/theme-toggle";
 import { auth } from "@/lib/auth";
+import { apiUrl, siteUrl } from "@/lib/hosts";
 import { detectSystem } from "@/lib/pairing";
 import { AddMachine } from "./add-machine";
 
@@ -42,7 +43,10 @@ export default async function OnboardPage() {
         )}
         .
       </p>
-      <AddMachine initialSystem={system ?? "mac"} />
+      <AddMachine
+        initialSystem={system ?? "mac"}
+        installation={{ site: siteUrl(), api: apiUrl() }}
+      />
     </main>
   );
 }
