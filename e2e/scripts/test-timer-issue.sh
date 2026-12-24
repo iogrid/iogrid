@@ -17,7 +17,7 @@ mkdir "$WORK/bin"
 cat >"$WORK/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-"api -X GET repos/o/r/issues --paginate -f state=open -f creator=github-actions[bot] "*) echo "$ISSUES" ;;
+"api -X GET repos/o/r/issues --paginate -f state=all -f creator=github-actions[bot] "*) echo "$ISSUES" ;;
 "api -X GET repos/o/r/actions/workflows/smoke.yml/runs -f event=schedule -f status=completed "*) echo "$RUNS" ;;
 *"${REFUSE:-nothing is refused}"*) exit 1 ;;
 "api repos/o/r/issues --silent "* | "api repos/o/r/issues/"*"/comments --silent "* | "api -X PATCH repos/o/r/issues/"*)
@@ -30,9 +30,9 @@ export WORK PATH="$WORK/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=7 GITHUB_
 export GITHUB_WORKFLOW="the smoke" GITHUB_WORKFLOW_REF=o/r/.github/workflows/smoke.yml@refs/heads/main
 
 ago() { date -u -d "$1 ago" +%Y-%m-%dT%H:%M:%SZ; }
-issue() { # <number> <last changed> [title] [pull request]
-  jq -nc --arg t "${3:-the smoke, run by the timer, is not green}" --arg u "$2" --argjson n "$1" --argjson p "${4:-null}" \
-    '{number: $n, title: $t, updated_at: $u, pull_request: $p}'
+issue() { # <number> <last changed> [title] [pull request] [closed at]
+  jq -nc --arg t "${3:-the smoke, run by the timer, is not green}" --arg u "$2" --argjson n "$1" --argjson p "${4:-null}" --arg c "${5:-}" \
+    '{number: $n, title: $t, updated_at: $u, pull_request: $p} + if $c == "" then {state: "open"} else {state: "closed", closed_at: $c} end'
 }
 runs() { # <conclusion>...
   jq -nc '{workflow_runs: ($ARGS.positional | map({conclusion: .}))}' --args "$@"
@@ -42,9 +42,10 @@ RUN=https://example.org/o/r/actions/runs/7
 NEW="api repos/o/r/issues --silent -f title=the smoke, run by the timer, is not green -f body="
 LINE="api repos/o/r/issues/5/comments --silent -f body="
 CLOSE="api -X PATCH repos/o/r/issues/5 --silent -f state=closed -f state_reason=completed"
+REOPEN="api -X PATCH repos/o/r/issues/5 --silent -f state=open"
 NOT_TESTED="No run has tested anything for 7 days: no machine. The newest: $RUN"
 
-check() { # <name> <results> <the open issues> <the runs of the week> <wanted: 0|1> <each wanted change, by its start>...
+check() { # <name> <results> <the issues> <the runs of the week> <wanted: 0|1> <each wanted change, by its start>...
   local rc=0 ok=1 i got=() wanted=("${@:6}")
   : >"$WORK/changes"
   RESULTS="$2" MISSING="no machine" ISSUES="[$3]" RUNS="$4" bash "$HERE/timer-issue.sh" >"$WORK/log" 2>&1 || rc=1
@@ -64,22 +65,34 @@ check() { # <name> <results> <the open issues> <the runs of the week> <wanted: 0
 
 none="$(runs)"
 mine="$(issue 5 "$(ago '1 hour')")"
+yesterday="$(issue 5 "$(ago '25 hours')")"
 old="$(issue 5 "$(ago '8 days')")"
+# Somebody wrote under the closed ones a moment ago.
+closed="$(issue 5 "$(ago '1 minute')" "" null "$(ago '1 hour')")"
+closed_yesterday="$(issue 5 "$(ago '1 minute')" "" null "$(ago '25 hours')")"
+closed_long="$(issue 5 "$(ago '1 minute')" "" null "$(ago '8 days')")"
 others="$(issue 3 "$(ago '1 hour')" "another smoke, run by the timer, is not green"),$(issue 4 "$(ago '1 hour')" "" '{"url":"x"}')"
 
 check "red: opens the issue" "success failure" "" "$none" 0 "${NEW}Red: $RUN"
-check "red with the open issue: one more line, no second issue" "success failure" "$others,$mine" "$none" 0 "${LINE}Red: $RUN"
+check "red with the open issue, on the same day: nothing to say" "success failure" "$others,$mine" "$none" 0
+check "red with the open issue, a day later: one more line, no second issue" "success failure" "$others,$yesterday" "$none" 0 "${LINE}Red: $RUN"
+check "red, closed on the same day: nothing to say" "success failure" "$closed" "$none" 0
+check "red, closed a day ago: the same issue again" "success failure" "$closed_yesterday" "$none" 0 "$REOPEN" "${LINE}Red: $RUN"
 check "red with other open issues: they are not touched" "success failure" "$others" "$none" 0 "${NEW}Red: $RUN"
 check "red before the smoke, which is skipped then" "failure skipped" "" "$none" 0 "${NEW}Red: $RUN"
 check "a job that hung to its time limit is red" "success cancelled" "" "$none" 0 "${NEW}Red: $RUN"
 check "green: nothing to say" "success success" "$others" "$none" 0
-check "green with the open issue: closes it" "success success" "$mine" "$none" 0 "${LINE}Green again: $RUN" "$CLOSE"
+check "green with the closed issue: nothing to say" "success success" "$closed_yesterday" "$none" 0
+check "green with the open issue, on the same day: nothing to say" "success success" "$mine" "$none" 0
+check "green with the open issue, a day later: closes it" "success success" "$yesterday" "$none" 0 "${LINE}Green again: $RUN" "$CLOSE"
 check "grey, tested in this week: nothing to say" "success skipped" "" "$(runs cancelled success cancelled)" 0
 check "grey, red in this week: nothing to say" "success skipped" "$mine" "$(runs cancelled failure)" 0
 check "grey for 7 days: opens the issue" "success skipped" "" "$(runs cancelled cancelled)" 0 "$NEW$NOT_TESTED"
 check "the control plane is off for 7 days: the same" "skipped skipped" "" "$(runs cancelled)" 0 "$NEW$NOT_TESTED"
 check "grey for 7 days, the issue says something new: no line" "success skipped" "$mine" "$(runs cancelled)" 0
 check "grey for 7 days, the issue is silent for as long: a line" "success skipped" "$old" "$(runs cancelled)" 0 "$LINE$NOT_TESTED"
+check "grey for 7 days, closed in this week: nothing to say" "success skipped" "$closed_yesterday" "$(runs cancelled)" 0
+check "grey for 7 days, closed before: the same issue again" "success skipped" "$closed_long" "$(runs cancelled)" 0 "$REOPEN" "$LINE$NOT_TESTED"
 check "no results: a failure" "" "" "$none" 1
 check "GitHub's answer is no list of issues: a failure" "success failure" '}' "$none" 1
 check "GitHub's answer has no runs: a failure" "success skipped" "" '{"message":"no"}' 1

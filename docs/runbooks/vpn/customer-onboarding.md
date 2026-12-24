@@ -118,8 +118,8 @@ every 3 hours, and by hand, against the live deployment + a long-lived test
 customer. While no machine is online in the region nothing can be tested: the
 run then says so and ends as cancelled, neither green nor red. While the runs of the
 timer are red, or could test nothing for 7 days, one open issue with the title
-`vpn-e2e-smoke, run by the timer, is not green` says so; the first green run
-closes it.
+`vpn-e2e-smoke, run by the timer, is not green` says so; a green run closes it,
+a day after its last line at the earliest.
 
 ---
 
