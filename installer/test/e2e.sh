@@ -319,7 +319,7 @@ if [ "$os" = darwin ]; then
     if sudo -u nobody "$program" pause >/dev/null 2>&1; then fail "every account can pause it"; fi
     # launchd starts the program for a connection. This one brings no order, so it ends.
     launchctl print system/org.iogrid.vm-host >/dev/null || fail "the service that starts virtual machines is not loaded"
-    same "$(sudo stat -f %Su:%Lp "$state/vm.sock")" _iogrid:600 "owner and rights of its socket"
+    same "$(sudo stat -f %Su:%Lp "/Library/Application Support/iogrid/vm.sock")" _iogrid:600 "owner and rights of its socket"
     # The real ones, from the releases of their maker.
     same "$(stat -f %u:%Sg:%Mp%Lp "$tools/softnet")" 0:_iogrid:4750 "owner and rights of Softnet"
     same "$(stat -f %u:%Mp%Lp "$tools")" 0:0755 "owner and rights of $tools"

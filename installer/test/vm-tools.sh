@@ -63,6 +63,7 @@ chmod +x "$work"/stand-in/*
 
 tools=$work/usr/local/libexec/iogrid
 
+xcode='' group=450
 # run <os-arch> <macOS> <GB of memory> <ios_runner in the settings, or nothing> <answer, or -:
 # nobody is there> <IOGRID_IOS_RUNNER, or nothing>. $said and $calls become what happened.
 run() {
@@ -78,9 +79,14 @@ ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6
 say() { echo "\$*" >>"$work/said"; }
 warn() { echo "warning: \$*" >>"$work/said"; }
 die() { exit 1; }
-id() { case "\$*" in "-g _iogrid") echo 450 ;; -u) echo 501 ;; *) exit 9 ;; esac; }
+id() { case "\$*" in "-g _iogrid") echo $group ;; -u) echo 501 ;; *) exit 9 ;; esac; }
 sw_vers() { echo $2.5.1; }
 sysctl() { echo $(($3 * 1073741824)); }
+# Which Xcode the Mac has.
+plutil() {
+    [ "\$*" = "-extract CFBundleShortVersionString raw /Applications/Xcode.app/Contents/version.plist" ] || exit 9
+    [ -n "$xcode" ] && echo "$xcode"
+}
 as_user() { [ "\$1" = _iogrid ] || exit 9; shift; "\$@"; }
 read_config() { said=\$(cat "\$1/config.toml" 2>/dev/null) || true; }
 download() {
@@ -129,7 +135,7 @@ for reply in "" n no what; do
     [ "$choice" = off ] || fail "the answer '$reply' is no yes"
     nothing_new "the answer '$reply'"
 done
-for word in "do not know" "50 GB" "8 GB of memory" "closed virtual machine" "administrator rights"; do
+for word in "do not know" "8 GB of memory" "closed virtual machine" "administrator rights"; do
     grep -q "$word" "$work/question" || fail "the question does not name: $word"
 done
 case "$said" in *"IOGRID_IOS_RUNNER=tart"*) ;; *) fail "it does not say how to switch them on" ;; esac
@@ -137,6 +143,22 @@ run darwin-arm64 26 16 "" - ""
 [ "$choice" = off ] || fail "nobody was there to say yes"
 nothing_new "nobody was there"
 echo "passed: only an explicit yes switches them on"
+
+# <macOS> <Xcode of the Mac, or none> <what is downloaded> <what has to be free>
+while read -r major has downloaded free; do
+    xcode=${has#none}
+    run darwin-arm64 "$major" 16 "" n ""
+    grep -A1 "$free GB have to be free" "$work/question" | grep -q " $downloaded GB" \
+        || fail "the question for macOS $major with Xcode $has: $(cat "$work/question")"
+done <<'EOF'
+26 26.5 36 90
+27 26.0 36 90
+26 none 69 125
+26 99.1 69 125
+15 26.5 69 125
+EOF
+xcode=
+echo "passed: the question names what this Mac needs"
 
 for old in off native tart; do
     run darwin-arm64 26 16 "$old" y ""
@@ -175,6 +197,10 @@ nothing_new "an update with the tools in place"
 chmod 700 "$tools/softnet"
 run darwin-arm64 26 16 tart - ""
 expect_tools "Softnet had lost its rights"
+group=451
+run darwin-arm64 26 16 tart - ""
+case "$calls" in *"chown root:451 $tools.new/softnet"*) ;; *) fail "the account has another number now: $calls" ;; esac
+group=450
 rm -rf "${work:?}/usr"
 run darwin-arm64 26 16 "" - tart
 expect_tools "IOGRID_IOS_RUNNER=tart"
@@ -215,6 +241,10 @@ chmod 775 "$work/usr/local"
 failure "a folder that others can change" "That failed, so"
 no_tools "a folder that others can change"
 chmod 755 "$work/usr/local"
+chmod 775 "$work/usr/local/libexec"
+failure "a folder that others can change, right above" "That failed, so"
+no_tools "a folder that others can change, right above"
+chmod 755 "$work/usr/local/libexec"
 echo "passed: without the right files, or a safe place, builds stay off"
 
 # The tools of before stay when something fails.

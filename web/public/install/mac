@@ -264,7 +264,13 @@ has_identity() { see as_owner -s "$1/key.pem" && see as_owner -s "$1/cert.pem"; 
 iogridd_with() {
     file=$1
     shift
-    as_owner env "IOGRID_STATE_DIR=$STATE" "$file" "$@"
+    as_service env "IOGRID_STATE_DIR=$STATE" "$file" "$@"
+}
+
+# Whoever writes into the state folder. On a Mac that is the account of the service, so
+# that nothing in its folder can lead root to a file of somebody else.
+as_service() {
+    if [ "$OS" = darwin ]; then as_user "$SERVICE_USER" "$@"; else as_owner "$@"; fi
 }
 
 # systemctl for the service of this installation. Everybody may ask, so a sudo that
@@ -408,6 +414,7 @@ check_service() {
     check_state
     if [ "$OS" = darwin ]; then
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
+        [ -z "${IOGRID_BIN_DIR:-}" ] || check_folder "$(dirname "$PROGRAM")"
         for folder in "$STATE" "$(dirname "$PROGRAM")"; do
             case "$folder/" in
                 /Users/*) die 1 "The service cannot use $folder: it runs in an account of its own, which reads nothing in a home folder. Leave IOGRID_STATE_DIR and IOGRID_BIN_DIR out." ;;
@@ -433,6 +440,22 @@ check_service() {
         [ -e /dev/net/tun ] || as_root modprobe tun 2>/dev/null || true
         [ -e /dev/net/tun ] || die 1 "A VPN exit needs /dev/net/tun, and this machine does not have it."
     fi
+}
+
+# macOS: root and the service start the program from this folder. So nobody else may be
+# able to put another one there, or another folder in the place of one above it.
+check_folder() {
+    case "$1" in /*) ;; *) die 1 "IOGRID_BIN_DIR must begin with a /." ;; esac
+    folder=$1
+    while [ ! -d "$folder" ]; do folder=$(dirname "$folder"); done
+    real=$(cd "$folder" && pwd -P)
+    [ "$real" = "$folder" ] || die 1 "$folder leads through a link to $real. Nothing was changed. Give IOGRID_BIN_DIR without links."
+    while [ "$folder" != / ]; do
+        if [ "$(stat -f %u "$folder")" != 0 ] || [ $((0$(stat -f %Lp "$folder") & 022)) != 0 ]; then
+            die 1 "Others than root can change $folder, so the program is not safe in $1. Nothing was changed. Leave IOGRID_BIN_DIR out."
+        fi
+        folder=$(dirname "$folder")
+    done
 }
 
 # macOS: an account of that name which this installer did not make stays as it is.
@@ -467,10 +490,19 @@ ask_about_vpn() {
 # where somebody can answer. Everybody else gets a line that says how to switch it on.
 ask_about_ios() {
     IOS_HINT=
-    if [ "$OS-$ARCH" != darwin-arm64 ] || [ -n "${IOGRID_IOS_RUNNER:-}" ]; then return 0; fi
-    read_config "${ADOPT:-$STATE}"
-    case "$(ios_runner_in "$said")" in
-        off | native | tart) return 0 ;;
+    [ "$OS-$ARCH" = darwin-arm64 ] || return 0
+    runner=${IOGRID_IOS_RUNNER:-}
+    if [ -z "$runner" ]; then
+        read_config "${ADOPT:-$STATE}"
+        runner=$(ios_runner_in "$said")
+    fi
+    case "$runner" in
+        native)
+            IOS_HINT="This Mac builds your own iPhone apps without a virtual machine (ios_runner is native). The program runs in the account $SERVICE_USER, which has none of the certificates in your keychain: a build that signs with them fails there. To build in virtual machines: IOGRID_IOS_RUNNER=tart in front of 'sh'."
+            return 0
+            ;;
+        off | tart) return 0 ;;
+        *) [ -z "${IOGRID_IOS_RUNNER:-}" ] || return 0 ;;
     esac
     # Older programs built straight on this Mac when it had Xcode and no Tart, and told
     # nobody. The new one does that for nobody who has not chosen it.
@@ -478,15 +510,21 @@ ask_about_ios() {
     can_carry_builds || return 0
     IOS_HINT="This Mac builds no iPhone apps for others. To switch that on: IOGRID_IOS_RUNNER=tart in front of 'sh'."
     can_answer || return 0
+    if has_own_xcode; then
+        room="It takes 50 GB of the disk for good, 90 GB have to be free now, and about 36 GB
+    are downloaded once."
+    else
+        room="It takes up to 85 GB of the disk for good, 125 GB have to be free now, and up to
+    69 GB are downloaded once."
+    fi
     question="
-This Mac can also build iPhone apps for other people, and you are paid for it.
-Before you say yes:
+This Mac can also build iPhone apps for other people. Nobody can order that yet. When
+people can, you are paid for it. Before you say yes:
 
   - Programs of people whom you do not know run on this Mac. Each one runs in a
     closed virtual machine that is deleted afterwards. It uses your internet line,
     but it reaches neither this Mac nor the other devices in your home.
-  - It takes 50 GB of the disk for good, 90 GB have to be free now, and about 36 GB
-    are downloaded once. (A Mac without Xcode needs 125 GB and downloads 69 GB.)
+  - $room
   - While a build runs, it takes 8 GB of memory and most of the processors.
   - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
     builds away from your home network, gets administrator rights.
@@ -508,6 +546,19 @@ ios_runner_in() { printf '%s\n' "$1" | sed -n 's/^ios_runner = "\(.*\)"$/\1/p'; 
 # The same limits as in the program (daemon/crates/workload-ios/src/lib.rs).
 can_carry_builds() {
     [ "$(macos_major)" -ge 15 ] && [ "$(sysctl -n hw.memsize)" -ge 17179869184 ]
+}
+
+# The versions of Xcode for which iogrid has builds. The program has the same ones
+# (daemon/crates/workload-ios/src/images.rs).
+XCODES='27.3 27.2 27.1 27 26.6 26.5 26.4.1 26.4 26.3 26.2 26.1.1 26.1 26.0.1 26 16.4 16.3 16.2 16.1 16 15.4'
+
+# With such an Xcode a Mac makes its image itself. Any other one fetches a larger image, in
+# which there is one. The program decides it in the same way (make.rs).
+has_own_xcode() {
+    [ "$(macos_major)" -ge 26 ] || return 1
+    xcode=$(plutil -extract CFBundleShortVersionString raw \
+        /Applications/Xcode.app/Contents/version.plist 2>/dev/null) || return 1
+    case " $XCODES " in *" ${xcode%.0} "*) ;; *) return 1 ;; esac
 }
 
 macos_major() {
@@ -840,6 +891,7 @@ sha256() {
 fetch() {
     if [ -n "$PROGRAM_FILE" ]; then
         cp "$PROGRAM_FILE" "$WORK/iogridd"
+        got=$(sha256 "$WORK/iogridd")
     else
         folder=latest
         [ "$VERSION" = latest ] || folder=v${VERSION#v}
@@ -864,7 +916,9 @@ fetch() {
     fi
     FETCHED=1
     as_root install -m 755 "$WORK/iogridd" "$NEW"
-    version=$(as_owner "$NEW" version 2>&1) \
+    # It was checked in a folder where the person's programs can write.
+    [ "$(sha256 "$NEW")" = "$got" ] || die 2 "The program is not the one that was checked. Nothing was changed."
+    version=$(as_user "$PERSON" "$NEW" version 2>&1) \
         || die 2 "The program does not run on this system. Nothing was changed. It says: $version"
     say "Got $version"
 }
@@ -920,16 +974,32 @@ state_back() {
         return 0
     fi
     for file in $STATE_FILES; do
-        if grep -qx "$file" "$WORK/saved"; then
-            at_state sh -c "$RESTORE" - "$WORK/state/$file" "$STATE/$file" || LOST=1
-        else
+        if ! grep -qx "$file" "$WORK/saved"; then
             at_state rm -f "$STATE/$file"
+        elif [ "$OS" = darwin ]; then
+            hand_over "$WORK/state/$file" "$STATE/$file" || LOST=1
+        else
+            at_state sh -c "$RESTORE" - "$WORK/state/$file" "$STATE/$file" || LOST=1
         fi
     done
-    # On a Mac cp has kept the owner. And root changes no owner in a folder whose files are
-    # of an account that it does not trust: one of them could be a second name of a file
-    # of the system.
+    # On a Mac the account of the service has written them itself.
     [ "$SYSTEM$OS" != 1linux ] || as_root chown -R "$(cat "$WORK/owner")" "$STATE" || LOST=1
+}
+
+# as_user <account> sh -c "$TAKE" - <file> <cksum of what comes on the standard input>
+# shellcheck disable=SC2016 # expanded by the shell that runs it
+TAKE='umask 077
+rm -f "$1.back"
+cat >"$1.back" && [ "$(cksum <"$1.back")" = "$2" ] && mv -f "$1.back" "$1" && exit 0
+rm -f "$1.back"
+exit 1'
+
+# hand_over <file> <file in the state folder>: root reads, and the account of the service
+# writes. The file is there whole or as it was.
+hand_over() {
+    # shellcheck disable=SC2016 # expanded by the shell of root
+    sum=$(as_root sh -c 'cksum <"$1"' - "$1") || return 1
+    as_root cat "$1" | as_service sh -c "$TAKE" - "$2" "$sum"
 }
 
 # Everything below goes into the state folder of the service.
@@ -962,11 +1032,7 @@ take_files() {
     say "This machine stays the one that it is: its identity moves from $ADOPT to $STATE"
     for file in $ALL_FILES; do
         see as_root -e "$ADOPT/$file" || continue
-        as_root rm -f "$STATE/$file"
-        as_root cp "$ADOPT/$file" "$STATE/$file" || die 1 "$ADOPT/$file could not be copied."
-        same_file "$ADOPT/$file" "$STATE/$file" || die 1 "$ADOPT/$file could not be copied whole."
-        as_root chmod 600 "$STATE/$file"
-        as_root chown "$SERVICE_USER:$SERVICE_USER" "$STATE/$file"
+        hand_over "$ADOPT/$file" "$STATE/$file" || die 1 "$ADOPT/$file could not be copied."
     done
 }
 
@@ -1047,7 +1113,7 @@ configure() {
     [ -z "${IOGRID_KEEP_AWAKE:-}" ] || set -- "$@" "IOGRID_KEEP_AWAKE=$IOGRID_KEEP_AWAKE"
     [ -z "${IOGRID_IOS_RUNNER:-}" ] || set -- "$@" "IOGRID_IOS_RUNNER=$IOGRID_IOS_RUNNER"
     [ $# -gt 0 ] || return 0
-    answer=$(as_owner env "IOGRID_STATE_DIR=$STATE" "$@" "$NEW" configure 2>&1) \
+    answer=$(as_service env "IOGRID_STATE_DIR=$STATE" "$@" "$NEW" configure 2>&1) \
         || die 1 "The program does not take these options: $answer"
 }
 
@@ -1225,7 +1291,8 @@ launch_daemon() {
 }
 
 # launchd listens, and starts the program for each connection. That is a virtual machine
-# then. Only the account of the service may connect.
+# then. Only the account of the service may connect, and the socket lies in a folder of
+# root. The same path is in daemon/crates/workload-ios/src/vm_host.rs.
 vm_host() {
     number=$(id -u "$SERVICE_USER")
     launchd_file "$VM_HOST" "  <key>ProgramArguments</key>
@@ -1240,7 +1307,7 @@ vm_host() {
   <dict>
     <key>Listeners</key>
     <dict>
-      <key>SockPathName</key><string>$STATE/vm.sock</string>
+      <key>SockPathName</key><string>$PUBLIC/vm.sock</string>
       <key>SockPathMode</key><integer>384</integer>
       <key>SockPathOwner</key><integer>$number</integer>
       <key>SockPathGroup</key><integer>$(id -g "$SERVICE_USER")</integer>
@@ -1314,6 +1381,19 @@ stop_processes() {
         signal=TERM
         [ "$i" -lt 45 ] || signal=KILL
         processes | while read -r pid; do as_root kill "-$signal" "$pid" </dev/null 2>/dev/null || true; done
+        i=$((i + 1))
+        sleep 1
+    done
+}
+
+# macOS: what else runs in the account of the service, for example a virtual machine that
+# has outlived it. Before root touches its folder.
+end_account() {
+    if [ "$OS" != darwin ] || ! id "$SERVICE_USER" >/dev/null 2>&1; then return 0; fi
+    number=$(id -u "$SERVICE_USER")
+    i=0
+    while pgrep -U "$number" >/dev/null && [ "$i" -lt 10 ]; do
+        as_root pkill -KILL -U "$number" </dev/null 2>/dev/null || true
         i=$((i + 1))
         sleep 1
     done
@@ -1424,6 +1504,7 @@ stop_old() {
         warn "Of its options only these carry over: the state folder, and for a VPN exit region, interface and address."
     done <"$WORK/by-hand"
     stop_processes || die 3 "Another iogridd comes back whenever it is stopped (process $(processes | tr '\n' ' ')). Stop what starts it, then run this again."
+    end_account
 }
 
 # remember_unit <ctl or user_ctl>
@@ -1551,15 +1632,30 @@ wait_until_up() {
         before=$pid
     done
     [ -z "$STATUS" ] || warn "$STATUS"
-    warn "The last lines of its log:"
-    if [ "$OS" = darwin ]; then
-        as_root tail -n 20 "$LOG" >&2 || true
-    elif [ "$SYSTEM" = 1 ]; then
-        as_root journalctl -u "$UNIT" -n 20 --no-pager >&2 || true
-    else
-        as_owner journalctl --user -u "$UNIT" -n 20 --no-pager >&2 || true
+    lines=$(last_lines | in_words)
+    if [ -n "$lines" ]; then
+        warn "The last lines of its log:"
+        (printf '%s\n' "$lines" >&2) || true
     fi
     return 1
+}
+
+last_lines() {
+    if [ "$OS" = darwin ]; then
+        as_root tail -n 20 "$LOG" || true
+    elif [ "$SYSTEM" = 1 ]; then
+        as_root journalctl -u "$UNIT" -n 20 --no-pager || true
+    else
+        as_owner journalctl --user -u "$UNIT" -n 20 --no-pager || true
+    fi
+}
+
+# Each line of the log is an object in JSON. A person needs the time, how bad it is, and
+# the words.
+in_words() {
+    sed -e 's/{"timestamp":"[^"T]*T\([0-9:]*\)[^"]*","level":"\([A-Z]*\)","fields":{"message":"\(.*\)},"target":"[^"]*"}/\1 UTC \2 \3/' \
+        -e 't words' -e b -e ':words' \
+        -e 's/"\{0,1\},"\([a-z_]*\)":"\{0,1\}/, \1: /g' -e 's/\([^\\]\)"$/\1/' -e 's/\\"/"/g'
 }
 
 # ---------------------------------------------------------------------------
@@ -1577,6 +1673,7 @@ put_back() {
         ctl disable --now "$UNIT" 2>/dev/null
     fi
     stop_processes
+    end_account
 
     if [ "$SWAPPED" = 1 ]; then
         if [ -f "$OLD" ]; then
@@ -1753,8 +1850,13 @@ main() {
         say "The disk of this Mac is encrypted (FileVault). After a restart nothing runs on it, iogridd neither, until somebody has typed the password of an account at the Mac."
     fi
     if [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ]; then
-        say "iOS builds: this Mac now gets the system in which it builds, and that takes an hour or more."
-        say "'iogridd status' shows how far it is. Nobody has to be signed in for it."
+        case "$STATUS" in
+            *"iOS builds: none"*) ;; # and why
+            *)
+                say "iOS builds: this Mac now gets the system in which it builds, and that takes an hour or more."
+                say "'iogridd status' shows how far it is. Nobody has to be signed in for it."
+                ;;
+        esac
     fi
     [ -z "${IOS_HINT:-}" ] || say "$IOS_HINT"
     [ -z "$REFUSED" ] || warn "The code was not used. $REFUSED"
