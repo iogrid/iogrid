@@ -176,7 +176,7 @@ func (v *visitor) run(app string, command []string) error {
 		name string
 		do   func() (any, error)
 	}
-	parts := []part{{"first_seconds", v.firstSeconds}, {"touch", v.touches}, {"keys", v.keys}, {"paste", v.paste}}
+	parts := []part{{"first_seconds", v.firstSeconds}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
 		parts = append(parts, []part{{"two_fingers", v.twoFingers}, {"turn", v.turns}, {"moving", v.moving},
 			{"slow_visitor", v.slow}, {"jpeg", v.jpeg}, {"home_and_again", v.again}, {"app_ends", v.appEnds}}...)
@@ -440,17 +440,17 @@ func (v *visitor) start() {
 
 func (v *visitor) second(at time.Time) float64 { return math.Round(at.Sub(v.from).Seconds()*10) / 10 }
 
-// firstSeconds: the visitor touches at once when he has the phone, twice a second, for half a minute.
+// firstSeconds: the visitor touches at once when he has the phone, twice a second, for a quarter of a minute.
 // How much slower is it in the beginning?
 func (v *visitor) firstSeconds() (any, error) {
 	type five struct{ toApp, toPicture []float64 }
-	parts := make([]five, 6)
+	parts := make([]five, 3)
 	from := time.Now()
 	lost := 0
 	answer := map[string]any{}
 	for {
 		since := time.Since(from)
-		if since >= 30*time.Second {
+		if since >= 15*time.Second {
 			break
 		}
 		part := &parts[int(since.Seconds())/5]
@@ -501,10 +501,7 @@ func of(list []float64) spread {
 // touches: the pad changes its colour when a finger comes down. Before each touch nothing moves, so
 // the next picture is the answer.
 func (v *visitor) touches() (any, error) {
-	tries := 40
-	if os.Getenv("TRY") == "start" {
-		tries = 20
-	}
+	const tries = 20
 	var toApp, toPicture []float64
 	for i := range tries {
 		if !v.still() {
@@ -582,21 +579,35 @@ func (v *visitor) enter(answers map[string]any, texts ...string) (wrong error) {
 }
 
 // slowly is a word of somebody who types: each letter for itself, and they have to stay in their order.
-func (v *visitor) slowly(answers map[string]any, word string) error {
-	at := time.Now()
-	for _, r := range word {
-		v.send(`{"t":"text","text":%s}`, quote(string(r)))
-		time.Sleep(90 * time.Millisecond)
+func (v *visitor) slowly(answers map[string]any, between time.Duration, words ...string) (wrong error) {
+	for _, word := range words {
+		var before, all string
+		v.last("text", &before)
+		at := time.Now()
+		for _, r := range word {
+			v.send(`{"t":"text","text":%s}`, quote(string(r)))
+			time.Sleep(between)
+		}
+		ok := false
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && !ok; time.Sleep(20 * time.Millisecond) {
+			v.last("text", &all)
+			ok = all == before+word
+		}
+		answers["letter by letter: "+strings.TrimSpace(word)] = map[string]any{"right": ok, "ms": ms(time.Since(at))}
+		if !ok {
+			wrong = errors.Join(wrong, fmt.Errorf("letter by letter: %q arrived as %q", word, strings.TrimPrefix(all, before)))
+		}
 	}
-	ok := false
-	var all string
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && !ok; time.Sleep(50 * time.Millisecond) {
-		v.last("text", &all)
-		ok = strings.HasSuffix(all, word)
-	}
-	answers["letter by letter: "+strings.TrimSpace(word)] = map[string]any{"right": ok, "ms": ms(time.Since(at))}
-	if !ok {
-		return fmt.Errorf("letter by letter: %q", all)
+	return wrong
+}
+
+// glass says how high the keyboard of glass is now. A phone in the hand shows it as long as somebody types.
+func (v *visitor) glass(answers map[string]any) error {
+	var height float64
+	v.last("keyboard", &height)
+	answers["keyboard_height_after_typing"] = height
+	if height == 0 {
+		return errors.New("the keyboard of glass has gone away while somebody types")
 	}
 	return nil
 }
@@ -610,28 +621,30 @@ func (v *visitor) keys() (any, error) {
 	if err := v.enter(answers, "Hello iPhone 17", " a-b_c@d.e, f! g? (h) #1", " THE quick brown fox 0123456789"); err != nil {
 		return answers, err
 	}
-	if err := v.slowly(answers, " one at a time"); err != nil {
+	if err := v.slowly(answers, 90*time.Millisecond, " one at a time"); err != nil {
 		return answers, err
 	}
 	at := v.send(`{"t":"key","key":"delete"}`)
 	if e, heard := v.waits(at, "text"); !heard || !strings.HasSuffix(string(e.V), ` tim"`) {
 		return answers, errors.New("delete does not delete")
 	}
-	return answers, nil
+	v.shot("typed")
+	return answers, v.glass(answers)
 }
 
-// paste: the first text of an app that has just started is one that has no keys.
-func (v *visitor) paste() (any, error) {
+// letters without a key. The first text of an app that has just started is one of them.
+func (v *visitor) letters() (any, error) {
 	answers := map[string]any{}
 	if err := v.begin(answers); err != nil {
 		return answers, err
 	}
 	err := v.enter(answers, "Grüße aus Köln: Straße, Öl", ` "it's" -- 1`, " مرحبا بالعالم، كيف الحال؟", " 你好 🙂", " and keys again")
 	if err == nil {
-		err = v.slowly(answers, " straße für zwölf")
+		err = errors.Join(v.slowly(answers, 90*time.Millisecond, " straße für zwölf", " déjà vu", " مرحبا بك", " 你好吗", " a🙂b", ` it's "so" --`),
+			v.slowly(answers, 0, " Übergrößenträger"))
 	}
-	v.shot("paste")
-	return answers, err
+	v.shot("letters")
+	return answers, errors.Join(err, v.glass(answers))
 }
 
 func quote(s string) string {

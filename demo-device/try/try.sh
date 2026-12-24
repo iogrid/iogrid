@@ -20,6 +20,7 @@ types() { # <sdk> <options and file...>
   return "$code"
 }
 types macosx demo/screen.swift > build/types.txt || wrong=1
+types iphonesimulator -target arm64-apple-ios17.0-simulator demo/letters.swift >> build/types.txt || wrong=1
 types iphonesimulator -parse-as-library -target arm64-apple-ios17.0-simulator probe/Probe.swift >> build/types.txt || wrong=1
 grep -E '^(==|[^ ]+: error:)' build/types.txt
 

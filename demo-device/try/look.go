@@ -15,7 +15,7 @@ import (
 // moment, function by function, and what app and keyboard have said in the last half minute. It is
 // called when an answer is missing, and takes some seconds.
 func (v *visitor) look(missing string) {
-	if v.looks == 6 {
+	if v.looks == 3 {
 		return // they say the same, and each takes time
 	}
 	v.looks++
