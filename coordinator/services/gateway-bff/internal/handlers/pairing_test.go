@@ -40,7 +40,7 @@ func issuePairing(t *testing.T, userID string, answer error) (*httptest.Response
 			return &providersv1.IssuePairingTokenResponse{
 				PairingToken: "the-token",
 				PairingId:    "the-id",
-				ExpiresAt:    timestamppb.New(time.Now().Add(30 * time.Minute)),
+				ExpiresAt:    timestamppb.New(time.Now().Add(35 * time.Minute)),
 			}, nil
 		},
 	}})
@@ -77,7 +77,7 @@ func TestIssuePairingToken_ForTheSignedInUserOnly(t *testing.T) {
 		out.ExpiresIn < 29*60 || out.ExpiresIn > 30*60 {
 		t.Errorf("answer %+v", out)
 	}
-	if len(asked) != 1 || asked[0].GetOwnerUserId().GetValue() != fakeUserID || asked[0].GetTtlSeconds() != 1800 {
+	if len(asked) != 1 || asked[0].GetOwnerUserId().GetValue() != fakeUserID || asked[0].GetTtlSeconds() != 2100 {
 		t.Errorf("providers-svc was asked %v", asked)
 	}
 	if !strings.Contains(log, fakeUserID) || strings.Contains(log, "the-token") {

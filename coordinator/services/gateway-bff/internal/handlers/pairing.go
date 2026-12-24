@@ -14,13 +14,18 @@ import (
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 )
 
-// pairingTokenTTL leaves time to carry the command to another machine and to
-// download the program there. providers-svc caps it at one hour.
-const pairingTokenTTL = 30 * time.Minute
+// How long somebody may take to start the command, for example on another
+// machine; the website shows this time. The installer uses the token last, when
+// the program runs, so the token itself lives longer by the time of an
+// installation. providers-svc caps the sum at one hour.
+const (
+	pairingStartTime   = 30 * time.Minute
+	pairingInstallTime = 5 * time.Minute
+)
 
 // IssuePairingToken returns a single-use token that ties the machine it is used
 // on to the signed-in user. The website shows it inside the install command and
-// "iogridd pair <token>" redeems it at providers-svc.
+// "iogridd pair" redeems it at providers-svc.
 //
 // The owner is always the caller: the request has no body. The token is a
 // secret, so it is neither cached nor logged. The id is not one, it names the
@@ -28,6 +33,8 @@ const pairingTokenTTL = 30 * time.Minute
 //
 //	POST /api/v1/provide/pairing-tokens
 //	  → 201 { "id": "...", "token": "...", "expires_at": "<RFC 3339>", "expires_in": <seconds> }
+//
+// expires_at is the time until which the command must be started.
 func (a *API) IssuePairingToken(w http.ResponseWriter, r *http.Request) {
 	owner, ok := a.pairingOwner(w, r)
 	if !ok {
@@ -35,13 +42,13 @@ func (a *API) IssuePairingToken(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := a.Clients.ProvidersRegistration.IssuePairingToken(r.Context(), &providersv1.IssuePairingTokenRequest{
 		OwnerUserId: &commonv1.UUID{Value: owner},
-		TtlSeconds:  uint32(pairingTokenTTL / time.Second),
+		TtlSeconds:  uint32((pairingStartTime + pairingInstallTime) / time.Second),
 	})
 	if err != nil {
 		writeUpstreamError(w, err)
 		return
 	}
-	expires := resp.GetExpiresAt().AsTime()
+	expires := resp.GetExpiresAt().AsTime().Add(-pairingInstallTime)
 	a.Logger.Info("pairing token issued",
 		slog.String("owner_user_id", owner), slog.Time("expires_at", expires))
 	writeJSON(w, http.StatusCreated, map[string]any{
