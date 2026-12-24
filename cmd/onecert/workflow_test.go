@@ -565,13 +565,13 @@ func TestTheWorkflowIsNarrow(t *testing.T) {
 		"\n      - name: " + asking + "\n        id: asked\n        if: inputs.make\n        timeout-minutes: 2\n        env:\n          GITHUB_TOKEN: ${{ github.token }}\n          SUM: ${{ inputs.sum }}\n" +
 			"          ONECERT_REQUEST: ${{ secrets.ONECERT_REQUEST }}\n          ADHOC_RECIPIENT: ${{ vars.ADHOC_RECIPIENT }}\n" +
 			"        run: exec bash scripts/one-certificate.sh ask\n\n      - name: Look, or order\n": 1,
-		"\n          NONE_BEFORE: ${{ steps.asked.outputs.none }}\n": 1,
-		"\n        run: exec bash scripts/one-certificate.sh run\n":  1,
-		"\n        run: exec bash scripts/one-certificate.sh lock\n": 1,
-		"\n        timeout-minutes: 10\n":                            1, // or the last two steps have no time, and nothing is kept
-		"\n        run: go test -short -count=1 ./... && go build ":  1,
-		"\n          retention-days: 3\n":                            1,
-		"run: ":                                                      4,
+		"\n          MAKE: ${{ inputs.make }}\n          SUM: ${{ inputs.sum }}\n          NONE_BEFORE: ${{ steps.asked.outputs.none }}\n": 1,
+		"\n        run: exec bash scripts/one-certificate.sh run\n":                                                                        1,
+		"\n        run: exec bash scripts/one-certificate.sh lock\n":                                                                       1,
+		"\n        timeout-minutes: 10\n":                                                                                                  1, // or the last two steps have no time, and nothing is kept
+		"\n        run: go test -short -count=1 ./... && go build ":                                                                        1,
+		"\n          retention-days: 3\n":                                                                                                  1,
+		"run: ":                                                                                                                            4,
 	} {
 		if n := strings.Count(text, what); n != want {
 			t.Errorf("%q is there %d times, not %d", what, n, want)
