@@ -48,7 +48,8 @@ Why the sockets are not in `build-gateway`:
 A demo is held by one pod. **Pattern: a lease with a fencing number.** The first pod that gets a socket for a demo takes the
 lease from `build-gateway` (`POST /internal/v1/demos/{id}/hold`; the row in PostgreSQL decides), renews it every 5 s and
 loses it 30 s after the last time. Each taking adds 1 to the number; a call with an old number gets `409`, and that pod drops
-the session. A pod that cannot renew for 30 s drops it by itself, so the old holder is gone before a new one can begin.
+the session. A pod that cannot renew drops it by itself after 29 s, counted from before its last call that was answered, and no call
+of it lasts longer than that. So the old holder is gone before a new one can begin.
 
 A pod that gets a socket for a demo of another pod **connects to that pod and passes the messages on**, one at a time. So
 the two TCP connections slow each other down as one would, and back-pressure still works. A passed-on socket is never
@@ -110,8 +111,9 @@ second at most, so his own connection slows him down. A device that takes nothin
 
 `build-gateway` writes the reason once; later ones change nothing. The order is cancelled in the same round and again until
 it has ended, so no failure leaves a machine running longer than the time limit of the order. The link gets its start back when
-no picture came and the fault was ours (`start_failed`, `no_machine`, `device_lost`, `switched_off`, `interrupted`), or when there
-was no order yet. Not when the visitor left: else he could start and leave without end, and the maker pays the minutes.
+no picture came and the fault was ours (`start_failed`, `no_machine`, `device_lost`, `switched_off`, `interrupted`). Not when the
+visitor left, with or without an order: else he could start and leave without end, and the maker pays the minutes or has no start
+left on that day. Not for `start_failed` with a device that was there: a visitor who keeps away until the time is over makes that.
 
 **Roll-out of `demo-gateway`:** a pod that is told to stop goes on with demos that have a device, up to 11 minutes. The
 others are closed with code 1012, and the page connects again at once, to the new pod. **A crash** ends its demos with
@@ -131,6 +133,10 @@ All are settings. In one transaction under one lock, so two starts do not both g
 | **orders of demos at a time** | 1 | the visitor waits in the line and sees his place |
 | orders of demos while one Mac is connected | behind every build that waits (`workloads-svc`) | the same |
 
+**No customer holds up the others.** The oldest demo that was not tried yet gets the next order. When an order is refused, because
+its maker has too many builds for example, that demo goes behind all the others. The names in the archives of a build are read for
+one call at a time in each pod, because that can take 100 MB.
+
 **No limit, block or trust uses the address of a visitor.** Our entries hide it: on both installations every visitor arrives with
 the same inside address (measured by the platform). A limit on it would count the whole world as one visitor, and one
 stranger could close all demos. So what counts is what somebody has: a link, a workspace, a demo. What strangers without
@@ -139,7 +145,8 @@ any of them can use is shared, and none of it lets one of them shut the others o
 - **Tries with an unknown reference** have no limit: 256 random bits cannot be guessed. Such a try is answered after one read of an
   index, before the lock of the starts, and all calls of visitors share 4 of the 10 connections to the database in each pod, so the
   builds keep theirs.
-- **Sockets without a key:** 100 in each pod. When one more comes, the one that has been silent the longest has to go. The page
+- **Sockets without a key:** 100 in each pod. When one more comes, the one that has been silent the longest has to go, at once and
+  without the word that a WebSocket ends with: waiting for its answer would keep thousands of them in a flood. The page
   shows its key at once, so 100 silent sockets do not keep it out. Whoever wants to has to open 100 new ones within the one round
   trip that the page needs for its key, about 1000 a second at 100 ms, and go on with it: the page tries again by itself.
 - **Sockets with a key:** 8 of one demo, 400 in each pod. Keys are checked 10 at a time.
@@ -201,7 +208,8 @@ what was not read (INFERRED from how iOS scrolls, not tried with a real app). It
   new version is a new image. A ConfigMap was the first choice and holds 1 MiB at most. The image grows by those 2.7 MB. The program
   itself needs a Mac only to run: its Swift part is compiled in the machine by the Xcode that is there.
 - One more service to run: 32 MiB at rest, one replica, up to 12 minutes to stop.
-- While demos are the only work of a Mac, a build that comes in waits up to 12 minutes for a VM slot if one Mac has only one.
+- While demos are the only work of a Mac, a build that comes in waits for a VM slot if one Mac has only one: as a rule up to
+  12 minutes, at worst 25 (15 without a picture, then 10 with one).
 - The time from "Start" to the picture is that of a fresh VM, and then some minutes in which the simulated iPhone starts and
   settles. On the first real Mac the first picture came after 253 s, and after 153 s at the second start. The page names no time that
   nobody keeps. It says which step it is at and shows the middle of the last 20 real starts, or that there is none yet.

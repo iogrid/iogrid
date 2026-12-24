@@ -125,7 +125,9 @@ type claimed struct {
 }
 
 // claim takes the oldest demo that may have an order and has none, or whose order never
-// got its source because a pod was stopped. ok is false when there is none.
+// got its source because a pod was stopped. One whose order was refused, because its maker
+// has too many builds, goes behind all that were not tried yet: it must not hold up the
+// demos of others. ok is false when there is none.
 func (s *Service) claim(ctx context.Context) (c claimed, ok bool, err error) {
 	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
 		var busy int
@@ -140,7 +142,7 @@ SELECT d.id, d.link_id, d.workspace_id, l.made_by, l.build_id, l.artifact, COALE
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
    AND (d.order_id IS NOT NULL OR $1)
- ORDER BY d.order_id IS NULL, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders).
+ ORDER BY d.order_id IS NULL, d.claimed_until, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders).
 			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.build, &c.artifact, &c.order)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

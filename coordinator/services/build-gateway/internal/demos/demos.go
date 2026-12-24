@@ -73,7 +73,8 @@ const (
 var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, TimeOver: true, DeviceLost: true}
 
 // ourFault: the link gets its start back. Not for what a visitor can bring about, or he
-// could use up the minutes of the maker without end.
+// could use up the minutes of the maker without end, or his starts of a day without one
+// machine. See also end: a device that was there and sent no picture to anybody.
 var ourFault = map[Reason]bool{DeviceLost: true, StartFailed: true, NoMachine: true, SwitchedOff: true, Interrupted: true}
 
 // Refusal is an answer to somebody who may not do what he asks for.
@@ -166,6 +167,7 @@ type Service struct {
 	kit       []kitFile
 	limits    Limits
 	calls     chan struct{} // a place for each call of a visitor
+	reads     chan struct{} // one: the names of the files in one archive can take 100 MB
 	tidied    atomic.Int64
 	sending   atomic.Int64 // orders that this pod sends at the moment
 }
@@ -180,6 +182,7 @@ func New(o Options) (*Service, error) {
 	}
 	s := &Service{pool: o.Pool, builds: o.Builds, log: o.Logger, on: o.On, limits: o.Limits.orDefaults()}
 	s.calls = make(chan struct{}, s.limits.Calls)
+	s.reads = make(chan struct{}, 1)
 	if !o.On {
 		return s, nil
 	}
@@ -306,19 +309,21 @@ func (s *Service) oneAtATime(ctx context.Context, f func(pgx.Tx) error) error {
 // by Round.
 func end(ctx context.Context, tx pgx.Tx, id string, why Reason) error {
 	var link string
-	var ordered, pictured bool
+	var device, pictured bool
 	err := tx.QueryRow(ctx, `
 UPDATE build_gateway_demos
    SET status = 'ended', reason = $2, ended_at = now(), order_done = order_id IS NULL AND claimed_until < now()
  WHERE id = $1 AND status <> 'ended'
-RETURNING link_id, order_id IS NOT NULL, picture_at IS NOT NULL`, id, string(why)).Scan(&link, &ordered, &pictured)
+RETURNING link_id, device_at IS NOT NULL, picture_at IS NOT NULL`, id, string(why)).Scan(&link, &device, &pictured)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if pictured || ordered && !ourFault[why] {
+	// No picture with a device that was there: a visitor who keeps away until the time is
+	// over brings that about.
+	if pictured || !ourFault[why] || device && why == StartFailed {
 		return nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE build_gateway_demo_links SET starts_left = starts_left + 1 WHERE id = $1`, link)

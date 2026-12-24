@@ -69,7 +69,7 @@ func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session 
 		kick: make(chan struct{}, 1), done: make(chan struct{}), state: a.State, begun: now, seen: now,
 		idle: h.seconds(a.IdleSeconds), run: h.seconds(a.RunSeconds), away: h.seconds(a.AwaySeconds), lease: h.seconds(a.LeaseSeconds),
 	}
-	s.heldTill = asked.Add(s.lease)
+	s.heldTill = s.ours(asked)
 	return s
 }
 
@@ -93,6 +93,10 @@ func (s *session) loop() {
 			_, _ = s.hold(control.Request{Release: true})
 			s.closeAll(websocket.StatusServiceRestart)
 			s.log.Info("demo released, the pod stops")
+			return
+		}
+		if now.After(s.heldTill) {
+			s.dropped() // no answer in time: another pod may have the demo from now on
 			return
 		}
 		s.look(now)
@@ -137,14 +141,23 @@ func (s *session) dropped() {
 func (s *session) hold(req control.Request) (*control.Answer, error) {
 	req.Relay, req.Epoch = s.hub.Self, s.epoch
 	asked := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), s.hub.seconds(renewEvery))
+	till := asked.Add(s.hub.seconds(renewEvery))
+	if s.heldTill.Before(till) {
+		till = s.heldTill // a call that hangs must not outlive the lease
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), till)
 	defer cancel()
 	a, err := s.hub.Control.Hold(ctx, s.id, req)
 	if err == nil {
-		s.heldTill = asked.Add(s.lease) // counted from before the call, so we are never the later one
+		s.heldTill = s.ours(asked)
 	}
 	return a, err
 }
+
+// ours is how long the demo is ours after a call that began at asked: counted from before
+// the call, and a second less than build-gateway counts, because the loop looks at the time
+// only every half second. So we are never the later one.
+func (s *session) ours(asked time.Time) time.Time { return asked.Add(s.lease - s.hub.Second) }
 
 // seenNow is what build-gateway learns with the next renewal.
 func (s *session) seenNow() control.Request {

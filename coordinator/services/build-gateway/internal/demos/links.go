@@ -112,7 +112,20 @@ SELECT id, build_id, artifact, app, created_at, expires_at, starts_left, ended_a
 
 // EndLink ends a link and the demo that runs on it. Ending it again changes nothing.
 func (s *Service) EndLink(ctx context.Context, workspaceID, buildID, id string) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	// Not while a start goes on, or its demo would not be seen here. And the demos are locked
+	// before the link, as everywhere: the other way round waits for a demo that ends in the
+	// same moment, which waits for the link.
+	err := s.oneAtATime(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+SELECT d.id FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
+ WHERE l.id = $1 AND l.workspace_id = $2 AND l.build_id = $3 AND d.status <> 'ended' FOR UPDATE OF d`, id, workspaceID, buildID)
+		if err != nil {
+			return err
+		}
+		open, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `
 UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()) WHERE id = $1 AND workspace_id = $2 AND build_id = $3`, id, workspaceID, buildID)
 		if err != nil {
@@ -120,14 +133,6 @@ UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()) WHERE i
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrNoLink
-		}
-		rows, err := tx.Query(ctx, `SELECT id FROM build_gateway_demos WHERE link_id = $1 AND status <> 'ended'`, id)
-		if err != nil {
-			return err
-		}
-		open, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return err
 		}
 		for _, demo := range open {
 			if err := end(ctx, tx, demo, LinkEnded); err != nil {
@@ -148,6 +153,12 @@ UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()) WHERE i
 
 // findApp returns the result that is an app for the simulator, and the name of the app.
 func (s *Service) findApp(ctx context.Context, b *builds.Build, artifact string) (*builds.Artifact, string, error) {
+	select {
+	case s.reads <- struct{}{}:
+		defer func() { <-s.reads }()
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
+	}
 	var found *builds.Artifact
 	var app string
 	for i := range b.Artifacts {

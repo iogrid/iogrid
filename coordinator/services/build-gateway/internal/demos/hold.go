@@ -60,6 +60,13 @@ func (s *Service) Hold(ctx context.Context, id string, req HoldRequest) (*HoldAn
 	if req.Relay == "" || req.End != "" && !ofRelay[req.End] {
 		return nil, ErrNoDemo
 	}
+	if req.Epoch == 0 { // a socket whose key may be wrong; a renewal never waits behind those
+		leave, err := s.enter(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer leave()
+	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status Status
 		var viewer, device []byte

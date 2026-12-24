@@ -10,11 +10,12 @@ Demos are switched off until one has worked on a real Mac. Until then every call
 
 ## Make the link
 
-1. Build for the simulator, with the app as a result. No signature is needed:
+1. Build for the simulator, with the app as a result. Say nothing about the signature: Xcode signs the app locally, and
+   without that its keychain does not work ([why](./submit-ios-build.md)):
 
    ```bash
    iogrid build --result 'build/**/*-iphonesimulator/*.app' \
-     --command 'xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build'
+     --command 'xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build ARCHS=arm64 build'
    ```
 
    An app for a real iPhone (`-sdk iphoneos`, an `.ipa`) does not run there.
@@ -76,8 +77,8 @@ no VPN and no phone calls.
 
 A demo runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like
 those of a build, and its log is yours to read. You pay from the begin on the Mac to the end.
-A start that failed on our side is given back to the link. The results of the build are
-kept as long as a link to it works, and count into
+A start that failed on our side is given back to the link; one that the visitor ended is not,
+also when he only waited. The results of the build are kept as long as a link to it works, and count into
 [what we keep for you](./submit-ios-build.md#limits) until then.
 
 ## What is kept, and what your app can see

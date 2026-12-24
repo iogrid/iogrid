@@ -1,14 +1,19 @@
 package relay
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,6 +191,19 @@ func TestLine_HasAnEnd(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if dropped, ask := put(l, false, 1); dropped != 2 || !ask {
 		t.Errorf("old pictures: %d dropped, asks %v", dropped, ask)
+	}
+}
+
+// Short messages are never dropped, so their number has an end.
+func TestLine_ShortMessagesHaveAnEnd(t *testing.T) {
+	l := newLine(second)
+	for n := range lineShorts {
+		if !l.short([]byte("x"), false) {
+			t.Fatalf("message %d finds no place", n)
+		}
+	}
+	if l.short([]byte("x"), false) {
+		t.Error("one more than there are places")
 	}
 }
 
@@ -457,7 +475,7 @@ func TestStrangersShutNobodyOut(t *testing.T) {
 					in = v.has("demo")()
 					continue
 				}
-				if in = v.has("demo")(); !in && v.code != wire.CloseNoFirst {
+				if in = v.has("demo")(); !in && v.code != wire.CloseNoFirst && v.code != -1 {
 					t.Errorf("visitor %d: closed with %d", n, v.code)
 				}
 				break
@@ -469,6 +487,112 @@ func TestStrangersShutNobodyOut(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+// Whoever has shown his key is no stranger any more: however many come, he stays.
+func TestStrangersPutNoVisitorOut(t *testing.T) {
+	e := newEnv(t)
+	p := e.pod(func(o *Options) { o.Strangers = 5 })
+	v, d := e.running(p, p)
+	for range 20 {
+		e.dial(p, "view", nil)
+	}
+	if err := d.show(2, false, 100); err != nil {
+		t.Fatal(err)
+	}
+	e.eventually("the next picture", v.saw(2))
+}
+
+// slowGate counts how many ask at a time.
+type slowGate struct {
+	*gateway
+	now, most atomic.Int64
+}
+
+func (g *slowGate) Hold(ctx context.Context, id string, r control.Request) (*control.Answer, error) {
+	n := g.now.Add(1)
+	defer g.now.Add(-1)
+	for m := g.most.Load(); n > m && !g.most.CompareAndSwap(m, n); m = g.most.Load() {
+	}
+	time.Sleep(second / 4)
+	return g.gateway.Hold(ctx, id, r)
+}
+
+// However many strangers try keys, build-gateway is asked by a few at a time.
+func TestKeysAreCheckedAFewAtATime(t *testing.T) {
+	e := newEnv(t)
+	g := &slowGate{gateway: e.gate}
+	p := e.pod(func(o *Options) { o.Control, o.Checks = g, 3 })
+	var all []*end
+	for range 20 {
+		s := e.dial(p, "view", nil)
+		s.send(`{"t":"view","key":"x"}`)
+		go s.read()
+		all = append(all, s)
+	}
+	for _, s := range all {
+		s.closes("a wrong key", wire.CloseUnknown)
+	}
+	if n := g.most.Load(); n != 3 {
+		t.Errorf("%d at a time, want 3", n)
+	}
+}
+
+// Strangers who answer nothing, not even that they were sent away for a wrong key, hold no
+// more sockets than there are places.
+func TestStrangersWhoAnswerNothing(t *testing.T) {
+	e := newEnv(t)
+	p := e.pod(func(o *Options) { o.Strangers = 10 })
+	var all []net.Conn
+	for i := range 30 {
+		c := silent(t, p)
+		if i%2 == 0 {
+			say(c)
+		}
+		all = append(all, c)
+	}
+	if n := stillOpen(all...); n > 10 {
+		t.Errorf("%d strangers are still there, with 10 places", n)
+	}
+}
+
+// stillOpen counts the connections that are open for two seconds more. Close of the library
+// waits five for an answer.
+func stillOpen(all ...net.Conn) int {
+	var n atomic.Int64
+	var wg sync.WaitGroup
+	for _, c := range all {
+		wg.Go(func() {
+			_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if _, err := io.Copy(io.Discard, c); errors.Is(err, os.ErrDeadlineExceeded) {
+				n.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	return int(n.Load())
+}
+
+// silent is a stranger's connection that answers nothing, also no close.
+func silent(t *testing.T, p *pod) net.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp", strings.TrimPrefix(p.url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	_, _ = io.WriteString(c, "GET /v1/demos/"+demoID+"/view HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"+
+		"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: "+wire.Protocol+"\r\n\r\n")
+	if line, err := bufio.NewReader(c).ReadString('\n'); err != nil || !strings.Contains(line, "101") {
+		t.Fatal(line, err)
+	}
+	return c
+}
+
+// say sends a wrong key.
+func say(c net.Conn) {
+	const text = `{"t":"view","key":"x"}`
+	_, _ = c.Write(append([]byte{0x81, 0x80 | byte(len(text)), 0, 0, 0, 0}, text...))
 }
 
 // 30 demos of 30 visitors, all with the address of the entry.
@@ -817,6 +941,53 @@ func TestLeaseLost(t *testing.T) {
 	}
 }
 
+// silentGate is build-gateway behind a line that takes a question and never answers.
+type silentGate struct {
+	*gateway
+	mu     sync.Mutex
+	silent bool
+	asked  time.Time     // the last question that had an answer
+	late   time.Duration // after that, until when the pod waits for another one
+}
+
+func (g *silentGate) Hold(ctx context.Context, id string, r control.Request) (*control.Answer, error) {
+	begin := time.Now()
+	g.mu.Lock()
+	silent := g.silent
+	if till, ok := ctx.Deadline(); silent && ok {
+		g.late = max(g.late, till.Sub(g.asked))
+	}
+	g.mu.Unlock()
+	if silent {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	a, err := g.gateway.Hold(ctx, id, r)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.asked = begin
+	return a, err
+}
+
+// A question that hangs does not outlive the lease: the demo may be another pod's by then.
+func TestLease_NoQuestionOutlivesIt(t *testing.T) {
+	const lease = 13 // the questions begin every 5 and hang for 5, so one of them would go past it
+	e := newEnv(t)
+	e.gate.answer.LeaseSeconds = lease
+	g := &silentGate{gateway: e.gate}
+	v := e.visitor(e.pod(func(o *Options) { o.Control = g }))
+	e.eventually("the state", v.has("demo"))
+	g.mu.Lock()
+	g.silent = true
+	g.mu.Unlock()
+	v.closes("the visitor", websocket.StatusServiceRestart)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.late == 0 || g.late > lease*second {
+		t.Errorf("it waits for an answer up to %.1f s after the last one, the lease is %d", float64(g.late)/float64(second), lease)
+	}
+}
+
 func TestStop(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.pod(), e.pod()
@@ -827,6 +998,8 @@ func TestStop(t *testing.T) {
 	if !e.gate.released() {
 		t.Error("the lease was not given back")
 	}
+	late := e.visitor(a)
+	late.closes("a pod that stops takes no demo", websocket.StatusServiceRestart)
 	v = e.visitor(b)
 	e.eventually("in the other pod at once", v.has("demo"))
 

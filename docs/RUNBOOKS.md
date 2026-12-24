@@ -932,7 +932,7 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 2. The network policies of `build-gateway` and `demo-gateway`, as in section 6. The new `workloads-svc`, then the new `build-gateway`: an older `workloads-svc` works, but does not let builds go first.
 3. `infra/k8s/base/demo-gateway` with `replicas: 1`.
 4. `infra/k8s/traefik/ingressroutes.yaml`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/demos -d '{"reference":"x"}'` answers `switched_off`, no longer `404`.
-5. `BUILD_GATEWAY_DEMOS: "on"` in `build-gateway-config`, then a restart of `build-gateway`. Without the token it does not start and says so; the old pod keeps running.
+5. Only when every pod of `build-gateway` is the new version, because an older one drops what is new in an order: `BUILD_GATEWAY_DEMOS: "on"` in `build-gateway-config`, then a restart of `build-gateway`. A demo that is started in the seconds in which pods with `off` still run may end with `switched_off`. Without the token it does not start and says so; the old pod keeps running.
 6. A build of an app for the simulator, a link to it, and the link opened in a browser ([how](./how-to/show-an-app-in-the-browser.md)).
 
 **Off**, for all at once: `BUILD_GATEWAY_DEMOS: "off"` and a restart of `build-gateway`. What runs ends within 5 seconds of the new pod's start with `switched_off`, and the machines are taken away. One link: its maker, or an operator with `UPDATE build_gateway_demo_links SET ended_at = now() WHERE id = '…';` (then the demo that runs goes on to its end).

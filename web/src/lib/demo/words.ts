@@ -17,7 +17,7 @@ export const REASONS: Record<string, Words> = {
   idle: say("The demo has ended.", "Nobody touched the app for a while. We need the machine for the next person."),
   time_over: say("The time is over.", "Each demo has the same length. The machine is deleted, with everything that you typed."),
   device_lost: say("The machine is gone.", "The Mac that showed the app does not answer any more. That was not your fault. Please start again."),
-  start_failed: say("The app did not start.", "No picture came in time. The start does not count. If it happens again, tell the person who gave you the link."),
+  start_failed: say("The app did not start.", "No picture came in time. You can start again. If it happens again, tell the person who gave you the link."),
   no_machine: say("No Mac was free.", "All Macs were busy for a long time. The start does not count. Please try again later."),
   link_ended: say("The link is closed.", "The maker of the app has ended this link. Ask for a new one.", false),
   switched_off: say("Demos are switched off at the moment.", "That is for all demos, not only for yours. Please try again later."),

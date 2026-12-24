@@ -137,6 +137,25 @@ func TestLink_OnlyForAnAppOfTheSimulator(t *testing.T) {
 	refused(t, "switched off", make(two, "b.app.zip"), ErrOff)
 }
 
+// The names in one archive can take 100 MB, so they are read for one call at a time.
+func TestLink_ReadsOneArchiveAtATime(t *testing.T) {
+	e := newEnv(t)
+	b := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator"))
+	s := e.pod()
+	s.reads <- struct{}{} // somebody else reads
+	short, cancel := context.WithTimeout(bg, 300*time.Millisecond)
+	defer cancel()
+	if _, err := s.CreateLink(short, maker, "maker", b.ID, ""); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a link while another archive is read: %v", err)
+	}
+	<-s.reads
+	for range 2 {
+		if _, err := s.CreateLink(bg, maker, "maker", b.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Only a hash is stored: whoever reads the database cannot open a link, nor watch.
 func TestSecretsAreNotStored(t *testing.T) {
 	e := newEnv(t)
@@ -368,7 +387,7 @@ func TestEnds(t *testing.T) {
 		want Reason
 		left int // starts of 20
 	}{
-		{"he never came", func(e *env, d *Started) { e.ago(d.ID, 31*time.Second) }, Left, 20},
+		{"he never came", func(e *env, d *Started) { e.ago(d.ID, 31*time.Second) }, Left, 19},
 		{"he left with an order", func(e *env, d *Started) { e.round(); e.ago(d.ID, 31*time.Second) }, Left, 19},
 		{"nobody took the order", func(e *env, d *Started) {
 			e.round()
@@ -388,6 +407,15 @@ func TestEnds(t *testing.T) {
 			e.ago(d.ID, 16*time.Minute)
 			e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
 		}, StartFailed, 20},
+		{"no picture was taken from the device", func(e *env, d *Started) {
+			e.round()
+			e.mac(e.order(d.ID), builds.StatusRunning)
+			e.round()
+			a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+			e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Device: true})
+			e.ago(d.ID, 16*time.Minute)
+			e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Viewer: true, Device: true})
+		}, StartFailed, 19},
 		{"the order ended while it ran", func(e *env, d *Started) { e.running(d); e.mac(e.order(d.ID), builds.StatusFailed) }, DeviceLost, 19},
 		{"the pod with the session is gone", func(e *env, d *Started) { e.running(d); e.ago(d.ID, 40*time.Second) }, Interrupted, 19},
 		{"nobody ended it in time", func(e *env, d *Started) {
@@ -443,6 +471,26 @@ func TestEndLink(t *testing.T) {
 	links, err := e.pod().Links(bg, maker, l.BuildID)
 	if err != nil || len(links) != 1 || links[0].EndedAt == nil || links[0].URL != "" {
 		t.Errorf("%+v %v", links, err)
+	}
+}
+
+// The maker ends a link in the moment in which its demo ends and gives the start back. Each
+// of the two locks the link and the demo.
+func TestEndLink_WhileItsDemoEnds(t *testing.T) {
+	e := newEnv(t)
+	for range 30 {
+		l, reference := e.link(maker)
+		d := e.start(reference)
+		a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+		s := e.pod()
+		var byMaker, byRelay error
+		var wg sync.WaitGroup
+		wg.Go(func() { byMaker = s.EndLink(bg, maker, l.BuildID, l.ID) })
+		wg.Go(func() { _, byRelay = s.Hold(bg, d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, End: DeviceLost}) })
+		wg.Wait()
+		if byMaker != nil || byRelay != nil {
+			t.Fatalf("the maker: %v, the pod: %v", byMaker, byRelay)
+		}
 	}
 }
 
@@ -574,6 +622,58 @@ func TestHold_ManyAtOnce(t *testing.T) {
 	}
 }
 
+// Strangers who try keys share a few connections to the database. A pod that renews its
+// lease does not wait behind them.
+func TestHold_StrangersWait(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+	s := e.pod()
+	for range s.limits.Calls {
+		s.calls <- struct{}{}
+	}
+	short, cancel := context.WithTimeout(bg, 300*time.Millisecond)
+	defer cancel()
+	unknown, _ := newKey()
+	_, err := s.Hold(short, d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: hexHash(unknown)})
+	refused(t, "a key while all places are taken", err, ErrBusy)
+	if _, err := s.Hold(bg, d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Viewer: true}); err != nil {
+		t.Errorf("a renewal: %v", err)
+	}
+	<-s.calls
+	for range 2 * s.limits.Calls { // each gives its place back
+		if _, err := s.Hold(bg, d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: hexHash(unknown)}); !errors.Is(err, ErrNoDemo) {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A maker who has as many builds as he may gets no order. The demos of others go on.
+func TestOrder_AFullWorkspaceHoldsNobodyUp(t *testing.T) {
+	e := newEnv(t)
+	_, blocked := e.link(maker)
+	_, free := e.link(other)
+	for n := 0; ; n++ {
+		if _, err := e.builds.Submit(bg, maker, "maker", "", builds.SubmitRequest{Source: builds.SourceUpload, BuildCommand: "make", ArtifactPaths: []string{}}); err != nil {
+			break
+		}
+		if n == 1000 {
+			t.Fatal("this workspace is never full: this test shows nothing")
+		}
+	}
+	first, second := e.start(blocked), e.start(free)
+	e.round()
+	if e.order(first.ID) != "" || e.order(second.ID) != "" {
+		t.Fatal("the full workspace has an order, or was not the first: this test shows nothing")
+	}
+	e.sql(`UPDATE build_gateway_demos SET claimed_until = now() - interval '1 second' WHERE claimed_until > now()`) // 10 s later
+	e.round()
+	if e.order(second.ID) == "" {
+		t.Error("the demo of another customer still waits")
+	}
+}
+
 // A pod is stopped while it sends the order. The next one sends the same again.
 func TestOrder_GoesOnAfterAStop(t *testing.T) {
 	e := newEnv(t)
@@ -627,6 +727,32 @@ func TestOrder_TriesAgainAndGivesUp(t *testing.T) {
 	}
 	e.round()
 	e.ended(d, StartFailed)
+}
+
+// A demo that ends while its order still waits for the source, because a pod was stopped: the
+// order goes, or it would keep the one place of all demos until nobody waits for the source.
+func TestOrder_EndsWithoutItsSource(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	c, _, err := e.pod().claim(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pod().submit(bg, c, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pod().end(bg, d.ID, Left); err != nil {
+		t.Fatal(err)
+	}
+	e.round()
+	e.round()
+	if b, err := e.builds.Get(bg, maker, e.order(d.ID)); err != nil || !b.Status.Terminal() {
+		t.Errorf("the order is %s, %v", b.Status, err)
+	}
+	if !one[bool](e, `SELECT order_done FROM build_gateway_demos`) {
+		t.Error("the order still has the place of the next one")
+	}
 }
 
 // A demo that ends in the moment in which its order is made leaves no order behind.

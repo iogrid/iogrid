@@ -7,6 +7,7 @@
 package relay
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -81,7 +82,7 @@ type Hub struct {
 	stopping  bool
 	sockets   int
 	perDemo   map[string]int
-	strangers []*websocket.Conn // the one that has been silent the longest is the first
+	strangers []*socket // the one that has been silent the longest is the first
 }
 
 type counters struct {
@@ -155,13 +156,16 @@ func (h *Hub) Internal() http.Handler {
 // stranger takes a visitor in who has not shown a key. When there are too many, the one
 // that has been silent the longest has to go: the page of a real visitor shows its key at
 // once, so nobody can shut him out with sockets that say nothing.
-func (h *Hub) stranger(conn *websocket.Conn) (known func()) {
+func (h *Hub) stranger(conn *socket) (known func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.strangers) >= h.Strangers {
+		// At once and without a word. Close waits up to 5 s for an answer, which a stranger need
+		// not give, and a flood would hold as many sockets as come in that time.
 		oldest := h.strangers[0]
+		oldest.gone()
+		_ = oldest.tcp.Close()
 		h.strangers = slices.Delete(h.strangers, 0, 1)
-		go func() { _ = oldest.Close(wire.CloseNoFirst, "") }()
 	}
 	h.strangers = append(h.strangers, conn)
 	return func() {
@@ -216,7 +220,8 @@ func (h *Hub) mayConnect(w http.ResponseWriter, r *http.Request, origins []strin
 }
 
 func accept(w http.ResponseWriter, r *http.Request, limit int64) (*socket, error) {
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+	taken := &hijacked{ResponseWriter: w}
+	conn, err := websocket.Accept(taken, r, &websocket.AcceptOptions{
 		Subprotocols: []string{wire.Protocol}, CompressionMode: websocket.CompressionDisabled,
 		InsecureSkipVerify: true, // mayConnect has looked at the Origin, with an exact list
 	})
@@ -224,12 +229,26 @@ func accept(w http.ResponseWriter, r *http.Request, limit int64) (*socket, error
 		return nil, err
 	}
 	conn.SetReadLimit(limit)
-	return &socket{Conn: conn}, nil
+	return &socket{Conn: conn, tcp: taken.tcp}, nil
+}
+
+// hijacked remembers the connection under a WebSocket.
+type hijacked struct {
+	http.ResponseWriter
+	tcp net.Conn
+}
+
+func (h *hijacked) Hijack() (conn net.Conn, b *bufio.ReadWriter, err error) {
+	conn, b, err = http.NewResponseController(h.ResponseWriter).Hijack()
+	h.tcp = conn
+	return conn, b, err
 }
 
 // socket is a connection that knows how many messages came in.
 type socket struct {
 	*websocket.Conn
+	tcp   net.Conn // to end it while a Close waits: CloseNow does nothing then
+	gone  func()   // of a stranger: ends what still goes on for him
 	heard atomic.Int64
 }
 
@@ -251,12 +270,13 @@ func (h *Hub) view(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer func() { _ = conn.CloseNow() }()
-	known := h.stranger(conn.Conn)
-	defer known()
-
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	conn.gone = cancel
+	known := h.stranger(conn)
+	defer known() // the last of all: he counts until his connection is closed
+	defer func() { _ = conn.CloseNow() }()
 	defer cancel()
+
 	late := time.AfterFunc(h.seconds(firstWithin), func() { _ = conn.Close(wire.CloseNoFirst, "") })
 	kind, raw, err := conn.Read(ctx)
 	if !late.Stop() || err != nil {
@@ -277,13 +297,15 @@ func (h *Hub) view(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusServiceRestart, "")
 		return
 	}
-	known()
 	free, ok := h.place(id)
 	if !ok {
 		_ = conn.Close(websocket.StatusTryAgainLater, "")
 		return
 	}
 	defer free()
+	if s != nil || holder != "" { // who only reads how his demo ended stays among the strangers
+		known()
+	}
 	go h.alive(ctx, conn)
 	switch {
 	case s != nil:
@@ -390,7 +412,8 @@ func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder 
 		return nil, "", nil, errors.New("too many keys to check")
 	}
 	asked := time.Now()
-	a, err = h.Control.Hold(ctx, id, control.Request{Relay: h.Self, As: as, KeySHA256: control.Hash(key)})
+	// Not cut off when he has to go: the lease may be ours by then, and nobody would have it.
+	a, err = h.Control.Hold(context.WithoutCancel(ctx), id, control.Request{Relay: h.Self, As: as, KeySHA256: control.Hash(key)})
 	<-h.checks
 	if err != nil {
 		if !errors.Is(err, control.ErrUnknown) && !errors.Is(err, control.ErrSpent) {

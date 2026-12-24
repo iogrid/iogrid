@@ -244,10 +244,10 @@ describe("words", () => {
     expect(Object.keys(REASONS).sort()).toEqual(reasons.sort());
   });
 
-  // demos.go gives the start back only when no picture came.
+  // demos.go gives a start back when no picture came and no visitor can have brought that about.
   it("promises a start back only where it is always given back", () => {
     const back = Object.entries(REASONS).filter(([, w]) => w.text.includes("does not count")).map(([r]) => r);
-    expect(back.sort()).toEqual(["no_machine", "start_failed"]);
+    expect(back.sort()).toEqual(["no_machine"]);
   });
 
   it("each refusal that a visitor can get has its sentence", () => {
