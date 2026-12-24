@@ -28,6 +28,10 @@ on:
     paths:
       - 'coordinator/**'
       - 'e2e/**'
+      # test-timer-issue.sh reads them.
+      - '.github/workflows/vpn-e2e-smoke.yml'
+      - '.github/workflows/vpn-stress-smoke.yml'
+      - '.github/workflows/harbor-mirror-verify.yml'
       - '.github/workflows/e2e-ci.yml'
 
 permissions:
@@ -53,6 +57,7 @@ jobs:
           bash e2e/scripts/test-run-smoke.sh
           bash e2e/scripts/test-harness.sh
           bash e2e/scripts/test-live-vpn.sh
+          bash e2e/scripts/test-timer-issue.sh
 
       # ----- toolchain -----
       - name: Install kind

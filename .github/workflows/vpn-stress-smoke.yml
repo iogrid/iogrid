@@ -24,7 +24,11 @@ name: vpn-stress-smoke
 # When nothing can be tested (no machine online, no credentials, the control plane
 # deliberately off), the run says so and ends as cancelled: not green, because
 # nothing was tested, and not red, because nothing is broken
-# (e2e/scripts/live-vpn.sh).
+# (e2e/scripts/live-vpn.sh). Each step has a time limit of its own: a step that
+# runs into it is red, a job that runs into its limit is only cancelled.
+#
+# Nobody looks at the runs of a timer. While they are red, or could test nothing for
+# 7 days, one open issue says so (e2e/scripts/timer-issue.sh).
 #
 # SWITCH: the repository variable IOGRID_CONTROL_PLANE. Set it to 'off' while
 # the control plane is deliberately down. Unset, or any other value, means it
@@ -60,10 +64,12 @@ jobs:
       missing: ${{ steps.look.outputs.missing }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
         with:
           persist-credentials: false
 
       - name: Is there something to test
+        timeout-minutes: 1
         id: look
         run: bash e2e/scripts/live-vpn.sh look
         env:
@@ -74,28 +80,32 @@ jobs:
     needs: ready
     if: ${{ !needs.ready.outputs.missing }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 20
     env:
       IOGRID_API_KEY: ${{ secrets.VPN_SMOKE_API_KEY }}
       IOGRID_CUSTOMER_ID: ${{ secrets.VPN_SMOKE_CUSTOMER_ID }}
       CONCURRENCY: ${{ inputs.concurrency || '10' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
         with:
           persist-credentials: false
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        timeout-minutes: 3
         with:
           go-version-file: cmd/iogrid/go.mod
           cache-dependency-path: 'sdks/go/vpn/go.sum'
 
       - name: Build CLI
+        timeout-minutes: 5
         run: |
           cd cmd/iogrid
           go build -o /usr/local/bin/iogrid .
           sudo setcap cap_net_admin+eip /usr/local/bin/iogrid
 
       - name: Run N concurrent vpn-run sessions
+        timeout-minutes: 4
         run: |
           set -e
           mkdir -p /tmp/stress
@@ -170,10 +180,34 @@ jobs:
           kill -KILL "${pids[@]}" 2>/dev/null || true
           iogrid logout 2>/dev/null || true
 
+  report:
+    name: Say it in an issue
+    needs: [ready, stress]
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # when was the last run that tested something
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+
+      - name: Open the issue, add a line to it, or close it
+        timeout-minutes: 2
+        run: bash e2e/scripts/timer-issue.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          MISSING: ${{ needs.ready.outputs.missing || 'the control plane is deliberately off (repository variable IOGRID_CONTROL_PLANE)' }}
+
   # The last job, so that a green run always means "tested" and a red one "broken".
   not-run:
     name: Not run
-    needs: ready
+    needs: [ready, report]
     if: ${{ !cancelled() && !failure() && (vars.IOGRID_CONTROL_PLANE == 'off' || needs.ready.outputs.missing) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

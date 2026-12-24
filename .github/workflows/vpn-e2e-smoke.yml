@@ -40,7 +40,11 @@ name: vpn-e2e-smoke
 # When nothing can be tested (no machine online, no credentials, the control plane
 # deliberately off), the run says so and ends as cancelled: not green, because
 # nothing was tested, and not red, because nothing is broken
-# (e2e/scripts/live-vpn.sh).
+# (e2e/scripts/live-vpn.sh). Each step has a time limit of its own: a step that
+# runs into it is red, a job that runs into its limit is only cancelled.
+#
+# Nobody looks at the runs of a timer. While they are red, or could test nothing for
+# 7 days, one open issue says so (e2e/scripts/timer-issue.sh).
 #
 # SWITCH: the repository variable IOGRID_CONTROL_PLANE. Set it to 'off' while
 # the control plane is deliberately down. Unset, or any other value, means it
@@ -68,15 +72,17 @@ jobs:
     name: Installer, regions, and is there something to test
     if: ${{ vars.IOGRID_CONTROL_PLANE != 'off' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       missing: ${{ steps.look.outputs.missing }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
         with:
           persist-credentials: false
 
       - name: Install iogrid CLI via the public one-liner
+        timeout-minutes: 2
         run: |
           set -e
           # Use the same path real customers hit — catches install-cli.sh
@@ -89,12 +95,14 @@ jobs:
           iogrid version
 
       - name: Is there something to test
+        timeout-minutes: 1
         id: look
         run: bash e2e/scripts/live-vpn.sh look
         env:
           CREDENTIALS: ${{ secrets.VPN_SMOKE_API_KEY != '' && secrets.VPN_SMOKE_CUSTOMER_ID != '' }}
 
       - name: The regions show it
+        timeout-minutes: 1
         run: |
           set -e
           # Without login: a customer needs to know where they can connect
@@ -113,12 +121,13 @@ jobs:
     needs: ready
     if: ${{ !needs.ready.outputs.missing }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     env:
       IOGRID_API_KEY: ${{ secrets.VPN_SMOKE_API_KEY }}
       IOGRID_CUSTOMER_ID: ${{ secrets.VPN_SMOKE_CUSTOMER_ID }}
     steps:
       - name: Capture runner's baseline exit IP
+        timeout-minutes: 1
         id: baseline
         run: |
           set -e
@@ -127,9 +136,11 @@ jobs:
           echo "baseline_ip=$IP" >> "$GITHUB_OUTPUT"
 
       - name: Install iogrid CLI via the public one-liner
+        timeout-minutes: 2
         run: curl -fsSL https://iogrid.org/install-cli.sh | sh
 
       - name: iogrid login
+        timeout-minutes: 1
         run: |
           set -e
           iogrid login \
@@ -138,6 +149,7 @@ jobs:
             --coordinator="$COORDINATOR"
 
       - name: iogrid vpn run (require CAP_NET_ADMIN, background)
+        timeout-minutes: 2
         run: |
           set -e
           # Userspace WireGuard via wireguard-go still needs
@@ -167,6 +179,7 @@ jobs:
           echo "Tunnel up, holding interface open via PID $(cat /tmp/iogrid.pid)"
 
       - name: Data-plane assertion — exit IP must change
+        timeout-minutes: 3
         env:
           BASELINE_IP: ${{ steps.baseline.outputs.baseline_ip }}
         run: |
@@ -195,6 +208,7 @@ jobs:
           echo "::notice::EXIT IP CHANGED: $BASELINE_IP → $NEW_IP via iogrid VPN"
 
       - name: Graceful cleanup
+        timeout-minutes: 1
         if: always()
         run: |
           set +e
@@ -205,10 +219,34 @@ jobs:
           fi
           iogrid logout 2>/dev/null || true
 
+  report:
+    name: Say it in an issue
+    needs: [ready, smoke]
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # when was the last run that tested something
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+
+      - name: Open the issue, add a line to it, or close it
+        timeout-minutes: 2
+        run: bash e2e/scripts/timer-issue.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          MISSING: ${{ needs.ready.outputs.missing || 'the control plane is deliberately off (repository variable IOGRID_CONTROL_PLANE)' }}
+
   # The last job, so that a green run always means "tested" and a red one "broken".
   not-run:
     name: Not run
-    needs: ready
+    needs: [ready, report]
     if: ${{ !cancelled() && !failure() && (vars.IOGRID_CONTROL_PLANE == 'off' || needs.ready.outputs.missing) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
