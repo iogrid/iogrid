@@ -100,7 +100,7 @@ func (c *cluster) key(id string, wait bool) (published, publicKey, error) {
 	// counts does not wait for each of them: that one has just failed is answer enough.
 	failed := c.err != nil && now.Before(c.next.Add(fetchTime))
 	counts := known && now.Sub(c.asked) < keepStale
-	if c.flight != nil && !(counts && failed) {
+	if c.flight != nil && (!counts || !failed) {
 		flight := c.flight
 		if !wait {
 			return published{}, publicKey{}, errNotYet
