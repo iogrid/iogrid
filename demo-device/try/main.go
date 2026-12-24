@@ -196,8 +196,8 @@ func (v *visitor) run(app string, command []string) error {
 		{"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
 		parts = append(parts, []part{{"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
-			{"moving", v.moving}, {"slow_visitor", v.slow}, {"slow_line", v.slowLine}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
-			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}}...)
+			{"moving", v.moving}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
+			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}, {"slow_line", v.slowLine}}...)
 	}
 	frozen := map[string][]float64{}
 	for _, part := range parts {
@@ -222,6 +222,12 @@ func (v *visitor) run(app string, command []string) error {
 		raw, _ := json.Marshal(answer)
 		fmt.Fprintf(os.Stderr, "try: %s, %.0f s: %s\n", part.name, time.Since(from).Seconds(), raw)
 		v.save()
+		v.mu.Lock()
+		lost := v.lost
+		v.mu.Unlock()
+		if lost != nil {
+			return fmt.Errorf("the connection is gone after %s, and the rest was not tried: %w", part.name, lost)
+		}
 	}
 
 	return v.over(ended)

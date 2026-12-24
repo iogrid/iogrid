@@ -13,10 +13,10 @@ demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor'
    +- sign (Objective-C, runs inside the phone): stands in the place of every other program of the phone
 ```
 
-**Why more than one language.** The program is Go, as the other end is, with the same WebSocket library: so the protocol, the order
-of what a visitor does and the back-pressure are tested without a Mac. Swift and Objective-C are only what needs Apple's frameworks. They are
-compiled in the machine by the Xcode that is there, so no built program lies in the repository and it always fits its
-simulator. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
+**Why more than one language.** The program is Go, as the other end is, with the same WebSocket library: so the protocol, the
+order of what a visitor does and the back-pressure are tested without a Mac. Swift and Objective-C are only what needs Apple's
+frameworks. They are compiled in the machine by the Xcode that is there, so no built program lies in the repository and it
+always fits its simulator. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
 the compiler said in `build/compile.txt`. No other dependency, no telemetry.
 
 **Why it is compiled for each demo.** It takes 8 s in a new machine and 2.5 s when the compiler has its caches (measured,
@@ -50,8 +50,9 @@ program of the phone (`closed.go`).
 
 1. It connects and says `hello` at once. The visitor sees how far it is, and the key is used up before the app, which is not
    ours, runs on this machine.
-2. It covers the phone's other programs, starts the newest plain iPhone, installs the app and opens it once. iOS keeps all processors busy for a minute after
-   its start, so nothing waits that need not: the screen program opens and the app is installed while iOS still starts.
+2. It covers the phone's other programs, starts the newest plain iPhone, installs the app and opens it once. iOS keeps all
+   processors busy for a minute after its start, so nothing waits that need not: the screen program opens and the app is
+   installed while iOS still starts.
    The image of the machine should have the shared cache of iOS (`simctl runtime dyld_shared_cache update --all`) and a
    phone that was started once; where the cache is missing it is made here. Measured with Xcode 26.5 on macOS 26,
    4 processors: making the cache takes 75 s; without it the first start of iOS takes 422 s, with it 50 s, and every later
@@ -64,7 +65,8 @@ program of the phone (`closed.go`).
 
 - **Pictures:** 800 x 1744, 30 a second while something moves, none while nothing does. A key frame only when somebody asks.
 - **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. So after
-  a gap the first picture is always a key frame of what is now. The bits go down to 70 %, and slowly up again.
+  a gap the first picture is always a key frame of what is now. The bits go down to 70 %, and slowly up again. While pictures go
+  out, and for 5 s after, a ping of the relay has no other answer than them: one that does not get into a full line would end it.
 - **What is typed** goes through a program inside the phone (`letters/letters.swift`), one thing after the other, so no
   letter can overtake another. Letters go in as from a keyboard that sends Unicode: every script in the same way, capital
   letters without a key that is held, and quotes and dashes stay as they were typed. Enter, delete, tab, escape and the arrows

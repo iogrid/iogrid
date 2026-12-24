@@ -296,27 +296,25 @@ func (c slowConn) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// slowLine: the upload of the Mac's owner is slow, 280 kbit/s. The pings of the relay have to come back, and when the line is
-// quick again the visitor sees what is now.
+// slowLine: the upload of the Mac's owner is slow, 280 kbit/s. After each ping the relay hears something, an answer or a picture
+// (else it would take the device for lost, contract, "silence"), and when the line is quick again the visitor sees what is now.
 func (v *visitor) slowLine() (any, error) {
 	if err := v.scroll(); err != nil {
 		return nil, err
 	}
 	v.rate.Store(35 << 10)
 	from := time.Now()
-	var pings []float64
-	unanswered := 0
+	pings, lonely := 0, 0
+	heard := func() int { v.mu.Lock(); defer v.mu.Unlock(); return len(v.pictures) + len(v.messages) }
 	for time.Since(from) < 25*time.Second {
 		v.send(`{"t":"keyframe"}`) // the largest pictures
-		at := time.Now()
-		ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
-		if err := v.conn.Ping(ctx); err != nil {
-			unanswered++
-		} else {
-			pings = append(pings, ms(time.Since(at)))
+		before := heard()
+		ctx, stop := context.WithTimeout(context.Background(), 4*time.Second)
+		pings++
+		if err := v.conn.Ping(ctx); err != nil && heard() == before {
+			lonely++
 		}
 		stop()
-		time.Sleep(1500 * time.Millisecond)
 	}
 	slow := v.flow(from, time.Now())
 	v.rate.Store(0)
@@ -326,10 +324,10 @@ func (v *visitor) slowLine() (any, error) {
 	lost := v.lost
 	v.mu.Unlock()
 	late := after["older_than_the_first_was_ms"].(spread)
-	answer := map[string]any{"pings_ms": of(pings), "without_an_answer": unanswered, "slow": slow, "after_it": after}
-	right := lost == nil && unanswered == 0 && len(pings) > 0 && late.N > 0 && late.P50 <= 300
-	v.verdict(right, "a line of 280 kbit/s for 25 s: %d pings answered, the last of them after %.0f ms at most, %d not; %v pictures a second; the connection holds: %v; pictures %.0f ms old after it",
-		len(pings), of(pings).Max, unanswered, slow["a_second"], lost == nil, late.P50)
+	answer := map[string]any{"pings": pings, "nothing_heard_after": lonely, "slow": slow, "after_it": after}
+	right := lost == nil && lonely == 0 && late.N > 0 && late.P50 <= 300
+	v.verdict(right, "a line of 280 kbit/s for 25 s: %d pings, after %d of them the relay heard nothing for 4 s; %v pictures a second; the connection holds: %v; pictures %.0f ms old after it",
+		pings, lonely, slow["a_second"], lost == nil, late.P50)
 	if !right {
 		return answer, fmt.Errorf("the slow line: %v", lost)
 	}

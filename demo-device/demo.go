@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -66,7 +68,8 @@ type demo struct {
 
 	spent     chan struct{} // closed when the relay has our hello
 	spentOnce sync.Once
-	sign      string // the file that says: the visitor sees the sign, not the app
+	sent      atomic.Int64 // when the last message to the relay was given to the system; in the time to come while it is not
+	sign      string       // the file that says: the visitor sees the sign, not the app
 
 	// Only act has these.
 	inside bool      // the last thing went in through the program inside the phone
@@ -647,7 +650,7 @@ func (d *demo) connect(ctx context.Context) (*websocket.Conn, error) {
 	}
 	end := time.Now().Add(d.again)
 	for {
-		conn, res, err := websocket.Dial(ctx, d.url, &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{wire.Protocol},
+		conn, res, err := websocket.Dial(ctx, d.url, &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{wire.Protocol}, OnPingReceived: d.answers,
 			HTTPHeader: http.Header{"Authorization": {"Bearer " + d.key}}})
 		if err == nil {
 			conn.SetReadLimit(wire.MaxMessage)
@@ -717,7 +720,7 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
 			if p.picture {
 				kind = websocket.MessageBinary
 			}
-			if err := send(ctx, conn, kind, p.data); err != nil {
+			if err := d.send(ctx, conn, kind, p.data); err != nil {
 				return
 			}
 			d.spentOnce.Do(func() { close(d.spent) }) // the first one is our hello
@@ -732,11 +735,12 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
 // pictureTime is for one message. A relay that takes a picture so slowly shows the visitor nothing any more.
 var pictureTime = 20 * time.Second // another one in tests
 
-// send writes a message in parts. The library answers a ping of the relay only between two of them, and when it has to
-// wait for longer than 5 s it gives the connection up, and with it the demo.
-func send(ctx context.Context, conn *websocket.Conn, kind websocket.MessageType, data []byte) error {
+// send gives the relay one message, a picture in parts: then a short word of the library gets in between.
+func (d *demo) send(ctx context.Context, conn *websocket.Conn, kind websocket.MessageType, data []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, pictureTime)
 	defer cancel()
+	d.sent.Store(math.MaxInt64)
+	defer func() { d.sent.Store(time.Now().UnixNano()) }()
 	w, err := conn.Writer(ctx, kind)
 	if err != nil {
 		return err
@@ -747,6 +751,13 @@ func send(ctx context.Context, conn *websocket.Conn, kind websocket.MessageType,
 		}
 	}
 	return w.Close()
+}
+
+// answers says whether the relay gets an answer to its ping. The library ends the connection when the answer is not on its
+// way within 5 s, and on a slow line that is full of pictures it may not be. But for the relay a device that sends is there
+// (contract, "silence"). So as long as something goes out, that is the answer.
+func (d *demo) answers(context.Context, []byte) bool {
+	return time.Now().UnixNano()-d.sent.Load() > int64(5*time.Second)
 }
 
 func (d *demo) read(ctx context.Context, conn *websocket.Conn) error {

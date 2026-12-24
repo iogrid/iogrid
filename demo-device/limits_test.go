@@ -149,19 +149,20 @@ func TestRelayTakesNothing(t *testing.T) {
 			t.Error(err)
 		}
 	}})
-	conn, err := newDemo(settings{url: "ws" + strings.TrimPrefix(server.URL, "http"), key: key}).connect(ctx)
+	d := newDemo(settings{url: "ws" + strings.TrimPrefix(server.URL, "http"), key: key})
+	conn, err := d.connect(ctx)
 	must(t, err)
 	defer func() { _ = conn.CloseNow() }()
 	if size == 0 || size > 2*128<<10 { // Linux says twice what it was asked for
 		t.Errorf("%d bytes can wait in the system", size)
 	}
 	from := time.Now()
-	if err := send(t.Context(), conn, websocket.MessageBinary, make([]byte, 16<<20)); err == nil || time.Since(from) > 5*time.Second {
+	if err := d.send(t.Context(), conn, websocket.MessageBinary, make([]byte, 16<<20)); err == nil || time.Since(from) > 5*time.Second {
 		t.Errorf("after %s: %v", time.Since(from), err)
 	}
 }
 
-// slowLine carries only so many bytes a second to the relay, as the line of a home does.
+// slowLine carries only so many bytes a second to the relay, as a bad line of a home does.
 type slowLine struct{ net.Listener }
 
 type slowConn struct {
@@ -179,17 +180,15 @@ func (l slowLine) Accept() (net.Conn, error) {
 }
 
 func (c *slowConn) Read(b []byte) (int, error) {
-	n, err := c.Conn.Read(b[:min(len(b), 4<<10)])
+	n, err := c.Conn.Read(b[:min(len(b), 1<<10)])
 	c.came += n
-	time.Sleep(time.Until(c.from.Add(time.Duration(c.came) * time.Second / (60 << 10))))
+	time.Sleep(time.Until(c.from.Add(time.Duration(c.came) * time.Second / (16 << 10))))
 	return n, err
 }
 
-// A ping of the relay comes while a large picture is on a slow line. The answer must not wait for all of the picture: after
-// 5 s the library would give up the connection.
-func TestPingBesideALargePicture(t *testing.T) {
-	t.Parallel()
-	conns := make(chan *websocket.Conn, 1)
+// pinged connects a device to a relay that pings it, and says when the device gives up.
+func pinged(t *testing.T, line func(net.Listener) net.Listener) (d *demo, conn, relay *websocket.Conn, ended <-chan error) {
+	conns, end := make(chan *websocket.Conn, 1), make(chan error, 1)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{wire.Protocol}}); err == nil {
 			c.SetReadLimit(wire.MaxPicture)
@@ -197,28 +196,63 @@ func TestPingBesideALargePicture(t *testing.T) {
 			<-r.Context().Done()
 		}
 	}))
-	server.Listener = slowLine{server.Listener}
+	server.Listener = line(server.Listener)
 	server.Start()
-	defer server.CloseClientConnections()
-	d := newDemo(settings{url: "ws" + strings.TrimPrefix(server.URL, "http"), key: key})
+	t.Cleanup(server.CloseClientConnections)
+	d = newDemo(settings{url: "ws" + strings.TrimPrefix(server.URL, "http"), key: key})
 	conn, err := d.connect(t.Context())
 	must(t, err)
-	defer func() { _ = conn.CloseNow() }()
-	relay, got, ended := <-conns, make(chan int, 1), make(chan error, 1)
-	go func() { _, raw, _ := relay.Read(context.Background()); got <- len(raw) }()
-	go func() { ended <- d.read(t.Context(), conn) }()
-	time.AfterFunc(300*time.Millisecond, func() { _ = relay.Ping(t.Context()) })
-	const size = 640 << 10
-	if err := send(t.Context(), conn, websocket.MessageBinary, make([]byte, size)); err != nil {
-		t.Errorf("the picture: %v", err)
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	relay = <-conns
+	go func() {
+		for {
+			if _, _, err := relay.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}()
+	go func() { end <- d.read(t.Context(), conn) }()
+	return d, conn, relay, end
+}
+
+// Pings of the relay come while pictures fill a slow line. An answer would not get into it within the 5 s of the library, and
+// then the connection would be gone.
+func TestPingOnAFullLine(t *testing.T) {
+	t.Parallel()
+	d, conn, relay, ended := pinged(t, func(l net.Listener) net.Listener { return slowLine{l} })
+	go func() {
+		for t.Context().Err() == nil {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			_ = relay.Ping(ctx)
+			cancel()
+		}
+	}()
+	for from := time.Now(); time.Since(from) < 12*time.Second; {
+		if err := d.send(t.Context(), conn, websocket.MessageBinary, make([]byte, 50<<10)); err != nil {
+			t.Fatalf("after %s: %v", time.Since(from), err)
+		}
 	}
 	select {
 	case err := <-ended:
 		t.Errorf("the connection is given up: %v", err)
-	case n := <-got:
-		if n != size {
-			t.Errorf("the relay has %d bytes", n)
+	default:
+	}
+}
+
+// Where nothing goes out, a ping has its answer. Right behind a picture it has none: that may still fill the line.
+func TestPingWhileNothingMoves(t *testing.T) {
+	d, conn, relay, _ := pinged(t, func(l net.Listener) net.Listener { return l })
+	for _, last := range []time.Time{{}, time.Now().Add(-6 * time.Second)} {
+		d.sent.Store(max(0, last.UnixNano()))
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		if err := relay.Ping(ctx); err != nil {
+			t.Errorf("%v: %v", last, err)
 		}
+		cancel()
+	}
+	must(t, d.send(t.Context(), conn, websocket.MessageText, []byte("{}")))
+	if d.answers(t.Context(), nil) {
+		t.Error("an answer right behind a picture")
 	}
 }
 
