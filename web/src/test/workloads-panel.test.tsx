@@ -27,7 +27,7 @@ describe("WorkloadsPanel", () => {
     localStorage.setItem("iogrid_workspace_id", "ws1");
   });
 
-  it("does not offer iOS builds and names their own API", async () => {
+  it("does not offer iOS builds and says how to submit one", async () => {
     render(<WorkloadsPanel />);
     const options = within(screen.getByLabelText("Type")).getAllByRole("option");
     expect(options.map((o) => o.getAttribute("value"))).toEqual([
@@ -35,7 +35,9 @@ describe("WorkloadsPanel", () => {
       "WORKLOAD_TYPE_DOCKER",
       "WORKLOAD_TYPE_GPU",
     ]);
-    expect(screen.getByText("https://build.iogrid.org/v1/builds")).toBeInTheDocument();
+    const hint = screen.getByText("https://build.iogrid.org/v1/builds").closest("p")!;
+    expect(hint).toHaveTextContent("does not take the API keys made here yet");
+    expect(within(hint).getByRole("link")).toHaveAttribute("href", "/ios-build#get-started");
     await screen.findByText("SUCCEEDED");
   });
 

@@ -17,7 +17,7 @@ id or a map from the client goes into [its own table](#gateway-bff-what-a-login-
 | Credential | Held by | Checked by |
 |---|---|---|
 | Login: `Authorization: Bearer <JWT>` | signed-in user | gateway-bff `internal/auth/auth.go`, identity-svc `internal/server/middleware/middleware.go` |
-| API key: `Authorization: Bearer <key>`, `X-API-Key` (vpn-svc), `X-Iogrid-Api-Key` (build-gateway) | customer: CLI, SDKs, iOS app | billing-svc `ValidateApiKey` |
+| API key: `Authorization: Bearer <key>`, `X-API-Key` (vpn-svc), `X-Iogrid-Api-Key` (build-gateway) | customer: CLI, SDKs, iOS app | billing-svc `ValidateApiKey`. build-gateway: only the keys in its own settings, which the operator gives out. It refuses (401) a key made on the website until #868 connects the two |
 | Provider credential: `Authorization: Bearer iogridp1.<provider id>.<signature>` | paired daemon: the signature is made with `key.pem` from its state directory | `coordinator/shared/providerauth`, against the public key stored at pairing |
 | Service token: `Authorization: Bearer $IOGRID_SERVICE_TOKEN` | coordinator services, web, admin; inside the cluster only | `coordinator/shared/svcauth`, constant time; refused with `X-Iogrid-From-Outside`, which the edge sets |
 | Dispatch token: `X-Iogrid-Dispatch-Token` | workloads-svc and build-gateway, each towards the other | build-gateway `internal/server/routes.go`; workloads-svc `internal/server/guard.go`, for an iOS build and for a workload with a `build_id` label |
@@ -42,7 +42,7 @@ providers-svc makes a new CA at every start.
 | **workloads-svc** | | `internal/server/guard.go` | `internal/server/routes.go` |
 | `WorkloadDispatchService/Dispatch` (stream) | daemon `transport/src/lib.rs` | provider credential; hello, status and tunnel frames only for its own attempts | nothing (`:78`): pose as any provider, end any workload |
 | `GET /v1/providers/{id}/assigned-workloads` | daemon `workload-ios/src/build_poller.rs` | that provider | nothing (`:54`): read a provider's jobs, upload URLs included |
-| `POST …/{attempt}/status`, `…/logs` | same | that provider, own attempts | nothing (`:60`, `:68`): report a build as succeeded, which leads to a payout |
+| `POST …/{attempt}/status`, `…/logs` | same | that provider, own attempts | nothing (`:60`, `:68`): report a build as succeeded, which is recorded as the provider's share |
 | **providers-svc** | | `internal/server/guard.go` | `internal/server/routes.go` |
 | `POST /api/v1/providers/pair` | daemon `transport/src/identity.rs` | pairing token (single use, at most 1 h) | the same |
 | `POST /api/v1/providers/{id}/capabilities` | daemon `core/src/capability_report.rs` | that provider | nothing (`:65`): overwrite a provider's capabilities |
@@ -125,9 +125,9 @@ is: gateway-bff does not look at the role, so READ_ONLY members can write there.
 
 | Host | Methods | Asks for |
 |---|---|---|
-| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `…/artifacts/{name}` | API key; builds of the key's workspace only. iOS builds enter nowhere else |
+| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `…/artifacts/{name}` | API key for iOS builds, given out by the operator; builds of the key's workspace only. iOS builds enter nowhere else |
 | | `GET /v1/xcode-versions` | open: a static list |
-| | no longer published: `/internal/v1/builds/*`, `POST /v1/builds/{id}/artifacts` | dispatch token. Without one configured they were open (`routes.go:489`): a false "succeeded" leads to a payout |
+| | no longer published: `/internal/v1/builds/*`, `POST /v1/builds/{id}/artifacts` | dispatch token. Without one configured they were open (`routes.go:489`): a false "succeeded" is recorded as the provider's share |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |

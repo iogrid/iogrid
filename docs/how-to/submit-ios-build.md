@@ -15,7 +15,7 @@ first customer.
 ## TL;DR
 
 ```bash
-export IOGRID_API_KEY=<your-iogrid-customer-api-key>
+export IOGRID_API_KEY=<your key for iOS builds, see below>
 
 ./scripts/submit-ios-build.sh \
   --repo https://github.com/ping/ping.git \
@@ -34,9 +34,9 @@ downloads the artifact via a pre-signed URL.
 - **Base URL:** `https://build.iogrid.org`
 - **Auth header:** `Authorization: Bearer <api_key>` (or `X-Iogrid-Api-Key: <api_key>`)
 
-Get an API key from the iogrid customer console (billing-svc issues
-workspace-scoped keys). For the devnet dogfood, the operator provisions a key on
-the build-gateway. **Never commit your key.**
+Keys for iOS builds are given out on request: write to support@iogrid.org. The
+operator adds the key to the settings of build-gateway. A key made on the website
+does not work here yet and gets `401` (#868). **Never commit your key.**
 
 ## The API
 
@@ -186,7 +186,6 @@ workflow. How the build API should deliver signed builds is an open decision
 
 ## Notes & limits
 
-- **Devnet only.** $GRID settlement runs against Solana **devnet**. No mainnet.
 - **Artifact durability (current dogfood limitation):** the build-gateway's
   artifact store is in-process today — artifacts are retrievable for the build's
   lifetime + a short window, but a gateway pod restart drops them. Download
