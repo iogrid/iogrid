@@ -273,6 +273,54 @@ func TestCancel_HappyPath(t *testing.T) {
 	}
 }
 
+// Asking for the state and opening the log are the signs of a customer; the lease ends
+// with a call of its own.
+func TestLease_Routes(t *testing.T) {
+	ts, hooks := newTestServer(t)
+	order := strings.Replace(validBody(), "{", `{"lease_secs": 300,`, 1)
+	for _, path := range []string{"", "/logs"} {
+		id, _ := decodeBody[map[string]any](t, doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", order, nil))["build_id"].(string)
+		seen := func() *time.Time {
+			b, err := hooks.svc.Get(context.Background(), "ws-pro", id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b.SeenAt
+		}
+		if seen() != nil {
+			t.Fatal("there was no sign yet")
+		}
+		if resp := doReq(t, ts, http.MethodGet, "/v1/builds/"+id+path, "api-key-pro", "", nil); resp.StatusCode != http.StatusOK || seen() == nil {
+			t.Errorf("GET %q: %d, seen %v", path, resp.StatusCode, seen())
+		}
+		if v := decodeBody[builds.Build](t, doReq(t, ts, http.MethodGet, "/v1/builds/"+id, "api-key-pro", "", nil)); v.LeaseSecs != 300 {
+			t.Errorf("lease_secs = %d", v.LeaseSecs)
+		}
+		resp := doReq(t, ts, http.MethodDelete, "/v1/builds/"+id+"/lease", "api-key-pro", "", nil)
+		if v := decodeBody[builds.Build](t, resp); resp.StatusCode != http.StatusOK || v.LeaseSecs != 0 || v.Status.Terminal() {
+			t.Errorf("%d, %+v", resp.StatusCode, v)
+		}
+	}
+}
+
+// Behind a proxy a log stays open for long after its reader is gone.
+func TestLease_OpenLogIsNoSign(t *testing.T) {
+	ts, hooks := newTestServer(t)
+	order := strings.Replace(validBody(), "{", `{"lease_secs": 10,`, 1) // a sign is stored after a second
+	id, _ := decodeBody[map[string]any](t, doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", order, nil))["build_id"].(string)
+	if resp := doReq(t, ts, http.MethodGet, "/v1/builds/"+id+"/logs", "api-key-pro", "", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("log: %d", resp.StatusCode)
+	}
+	opened, err := hooks.svc.Get(context.Background(), "ws-pro", id)
+	if err != nil || opened.SeenAt == nil {
+		t.Fatalf("%+v, %v", opened, err)
+	}
+	time.Sleep(3500 * time.Millisecond) // three rounds of the log
+	if b, err := hooks.svc.Get(context.Background(), "ws-pro", id); err != nil || !b.SeenAt.Equal(*opened.SeenAt) {
+		t.Errorf("seen %s and %s, %v", opened.SeenAt, b.SeenAt, err)
+	}
+}
+
 func TestLogs_SSEStream(t *testing.T) {
 	ts, hooks := newTestServer(t)
 	resp := doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", validBody(), nil)

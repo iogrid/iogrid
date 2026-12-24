@@ -12,6 +12,7 @@
 //	PUT    /v1/builds/{id}/source            send the source of a build with "source": "upload"
 //	GET    /v1/builds/{id}/logs              SSE stream of stdout/stderr
 //	DELETE /v1/builds/{id}                   cancel a build
+//	DELETE /v1/builds/{id}/lease             the build goes on without its customer
 //	GET    /v1/builds/{id}/artifacts/{name}  download a result
 //	GET    /v1/xcode-versions                discovery — approved Xcode toolchains
 //
@@ -99,6 +100,7 @@ func (h *handlers) mount(r chi.Router) {
 		r.With(limit).Get("/", h.listBuilds)
 		r.With(limit).Get("/{id}", h.getBuild)
 		r.With(limit).Delete("/{id}", h.cancelBuild)
+		r.With(limit).Delete("/{id}/lease", h.endLease)
 		r.With(idle).Put("/{id}/source", h.putSource)
 		r.With(idle).Get("/{id}/logs", h.streamLogs)
 		r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
@@ -226,6 +228,7 @@ type submitBody struct {
 	Secrets       map[string]string `json:"secrets,omitempty"`
 	ArtifactPaths []string          `json:"artifact_paths,omitempty"`
 	TimeoutSecs   int               `json:"timeout_secs,omitempty"`
+	LeaseSecs     int               `json:"lease_secs,omitempty"`
 	WebhookURL    string            `json:"webhook_url,omitempty"`
 	WebhookSecret string            `json:"webhook_secret,omitempty"`
 }
@@ -271,6 +274,7 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 		Secrets:       body.Secrets,
 		ArtifactPaths: body.ArtifactPaths,
 		TimeoutSecs:   body.TimeoutSecs,
+		LeaseSecs:     body.LeaseSecs,
 		WebhookURL:    body.WebhookURL,
 		WebhookSecret: body.WebhookSecret,
 	}
@@ -329,7 +333,7 @@ func (h *handlers) listBuilds(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) getBuild(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	buildID := chi.URLParam(r, "id")
-	b, err := h.deps.Service.Get(r.Context(), id.WorkspaceID, buildID)
+	b, err := h.deps.Service.Ask(r.Context(), id.WorkspaceID, buildID)
 	if err != nil {
 		h.serviceError(w, r, err)
 		return
@@ -352,6 +356,18 @@ func (h *handlers) cancelBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeBuild(w, r, http.StatusAccepted, b)
+}
+
+// --- DELETE /v1/builds/{id}/lease --------------------------------------------
+
+func (h *handlers) endLease(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.IdentityFrom(r.Context())
+	b, err := h.deps.Service.EndLease(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"))
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	h.writeBuild(w, r, http.StatusOK, b)
 }
 
 // --- GET /v1/xcode-versions -------------------------------------------------

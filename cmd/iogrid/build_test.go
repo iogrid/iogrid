@@ -433,6 +433,7 @@ func TestParseBuild(t *testing.T) {
 		{}, {"make"}, {"--command", "make", "test"}, {"--command", "x", "--no-results", "--result", "y"},
 		{"--command", "x", "--secret", "PASSWORD=hunter22"}, {"--command", "x", "--secret", "NOT_SET_ANYWHERE"},
 		{"--command", "x", "--secret", "EMPTY"}, {"--command", "x", "--env", "NOT_SET_ANYWHERE"}, {"--what"},
+		{"--command", "x", "--detach", "--max-wait", "5m"}, {"--attach", "b1", "--detach"},
 	} {
 		var wrong usageError
 		if _, err := parseBuild(bad); !errors.As(err, &wrong) || strings.Contains(err.Error(), "hunter22") {
@@ -451,7 +452,10 @@ type service struct {
 	got     buildRequest
 	source  []byte
 	view    buildView
-	hang    bool   // the build never begins
+	hang    bool   // the build never ends
+	asked   int    // for the state
+	refuse  int    // the answer to the third time
+	enough  func() // called at the tenth
 	warning string // about the room for its results
 	ended   chan struct{}
 }
@@ -505,6 +509,16 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(202, s.view)
 	case "GET /v1/builds/b1":
+		s.asked++
+		if s.asked == 10 && s.enough != nil {
+			s.enough()
+		}
+		if s.asked == 3 && s.refuse != 0 {
+			answer(s.refuse, nil)
+			return
+		}
+		answer(200, s.view)
+	case "DELETE /v1/builds/b1/lease":
 		answer(200, s.view)
 	case "DELETE /v1/builds/b1":
 		answer(202, s.view)
@@ -657,14 +671,15 @@ func TestBuild_NotAllowed(t *testing.T) {
 func TestBuild_Cancel(t *testing.T) {
 	statusEvery = 5 * time.Millisecond
 	for _, c := range []struct {
-		name          string
-		opts          buildOptions
-		interrupt     bool
-		want, deletes int
+		name      string
+		opts      buildOptions
+		interrupt bool
+		want      int
+		deletes   string
 	}{
-		{"interrupted", buildOptions{command: "x"}, true, exitCancelled, 1},
-		{"interrupted while watching", buildOptions{attach: "b1"}, true, exitCancelled, 0},
-		{"no Mac in time", buildOptions{command: "x", maxWait: 50 * time.Millisecond}, false, exitService, 1},
+		{"interrupted", buildOptions{command: "x"}, true, exitCancelled, "DELETE /v1/builds/b1"},
+		{"interrupted while watching", buildOptions{attach: "b1"}, true, exitCancelled, "DELETE /v1/builds/b1/lease"},
+		{"no Mac in time", buildOptions{command: "x", maxWait: 50 * time.Millisecond}, false, exitService, "DELETE /v1/builds/b1"},
 	} {
 		s, client, said := startService(t, buildView{Status: "queued", QueuePosition: 2, WaitingReason: "no trusted Mac is connected"})
 		s.hang, s.warning = true, "there may be too little room"
@@ -679,21 +694,87 @@ func TestBuild_Cancel(t *testing.T) {
 		}
 		cancel()
 		s.mu.Lock()
-		n := 0
-		for _, call := range s.calls {
-			if strings.HasPrefix(call, "DELETE") {
-				n++
-			}
-		}
+		deletes := slices.DeleteFunc(slices.Clone(s.calls), func(c string) bool { return !strings.HasPrefix(c, "DELETE") })
 		s.mu.Unlock()
 		if (c.opts.attach == "") != strings.Contains(said.String(), "warning: there may be too little room\n") {
 			t.Errorf("%s: said:\n%s", c.name, said)
 		}
-		if n != c.deletes || !strings.Contains(said.String(), "no trusted Mac is connected (place 2 in the queue)") {
-			t.Errorf("%s: %d cancellations, want %d; said:\n%s", c.name, n, c.deletes, said)
+		if !slices.Equal(deletes, []string{c.deletes}) || !strings.Contains(said.String(), "no trusted Mac is connected (place 2 in the queue)") {
+			t.Errorf("%s: %q, want %q; said:\n%s", c.name, deletes, c.deletes, said)
 		}
 	}
 }
+
+// ioGrid cancels a build that nobody asks for. So the tool says that at the order and asks
+// also while the build runs, unless somebody wants to leave it alone.
+func TestBuild_Lease(t *testing.T) {
+	statusEvery, signEvery = 5*time.Millisecond, 10*time.Millisecond
+	dir := t.TempDir()
+	write(t, dir, "a", "x")
+	s, client, said := startService(t, buildView{Status: "running"})
+	s.hang = true
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(500*time.Millisecond, cancel)
+	asked := 0
+	time.AfterFunc(300*time.Millisecond, func() { // the Mac disappears, and the build waits again
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		asked, s.view.Status = s.asked, "queued"
+	})
+	runBuild(ctx, client, &buildOptions{dir: dir, command: "x", maxWait: 50 * time.Millisecond}, io.Discard)
+	s.mu.Lock()
+	if s.got.LeaseSecs != 300 || asked < 5 {
+		t.Errorf("a lease of %d s, asked %d times for the running build; said:\n%s", s.got.LeaseSecs, asked, said)
+	}
+	s.mu.Unlock()
+	if strings.Contains(said.String(), "no Mac has begun") {
+		t.Errorf("--max-wait ends a build that had begun:\n%s", said)
+	}
+
+	s, client, said = startService(t, buildView{Status: "queued"})
+	s.hang = true
+	var out strings.Builder
+	if code := runBuild(context.Background(), client, &buildOptions{dir: dir, command: "x", detach: true}, &out); code != 0 || out.String() != "b1\n" {
+		t.Errorf("--detach: exit code %d, output %q", code, out.String())
+	}
+	if s.got.LeaseSecs != 0 || len(s.source) == 0 || !strings.Contains(said.String(), "--attach b1") {
+		t.Errorf("--detach: a lease of %d s, %d bytes of source; said:\n%s", s.got.LeaseSecs, len(s.source), said)
+	}
+
+	s, client, said = startService(t, buildView{Status: "running"})
+	client.giveUp = 0
+	s.calls = []string{"POST /v1/builds", "PUT /v1/builds/b1/source"} // only the log breaks off
+	if code := runBuild(context.Background(), client, &buildOptions{dir: dir, command: "x"}, io.Discard); code != exitService ||
+		!strings.Contains(said.String(), "cancels it when nobody has asked for it for 5 minutes") {
+		t.Errorf("the connection stays lost: exit code %d; said:\n%s", code, said)
+	}
+}
+
+// An edge that has just started may answer 404, a firewall 403. As long as the log comes,
+// the tool goes on giving signs, or ioGrid cancels the build of a customer who is there.
+func TestBuild_SignsGoOn(t *testing.T) {
+	if signEveryInUse*3 > lease {
+		t.Errorf("a sign every %s, and the build is cancelled after %s", signEveryInUse, lease)
+	}
+	statusEvery, signEvery = 5*time.Millisecond, 5*time.Millisecond
+	for _, status := range []int{400, 401, 403, 404, 503} {
+		s, client, said := startService(t, buildView{Status: "running"})
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		s.hang, s.refuse, s.enough = true, status, cancel
+		dir := t.TempDir()
+		write(t, dir, "a", "x")
+		runBuild(ctx, client, &buildOptions{dir: dir, command: "x"}, io.Discard)
+		if s.mu.Lock(); s.asked < 10 {
+			t.Errorf("after one %d the tool asks %d more times; said:\n%s", status, s.asked-3, said)
+		}
+		s.mu.Unlock()
+		if (status != 503) != strings.Contains(said.String(), "asking for the build: ") {
+			t.Errorf("%d: said:\n%s", status, said)
+		}
+	}
+}
+
+var signEveryInUse = signEvery // before a test shortens it
 
 // What a build prints is no command for the runner of a GitHub job, however the tool
 // ends. After that the runner takes commands again.

@@ -125,6 +125,8 @@ type SubmitRequest struct {
 	ArtifactPaths []string
 	// TimeoutSecs limits the build, see Job; 0 for DefaultTimeoutSecs.
 	TimeoutSecs int
+	// LeaseSecs, see Job; 0 for none.
+	LeaseSecs int
 	// WebhookURL and WebhookSecret are optional; if either is set the
 	// other must also be set (we'll refuse partial config).
 	WebhookURL    string
@@ -156,6 +158,7 @@ type Service struct {
 	sources, results, logReaders slots
 	checks                       chan struct{} // see parallelChecks
 	onTheirWay                   sync.Map      // the keys of the files that this process takes in, see begin
+	leases                       leases
 }
 
 // Options bundles dependencies for NewService.
@@ -262,7 +265,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		EnvVars:           req.EnvVars,
 		Status:            StatusQueued,
 		SubmittedAt:       now,
-		Job:               Job{Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, ArtifactPaths: req.ArtifactPaths},
+		Job:               Job{Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, LeaseSecs: req.LeaseSecs, ArtifactPaths: req.ArtifactPaths},
 	}
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
@@ -463,7 +466,7 @@ func (s *Service) withdraw(ctx context.Context, b *Build) {
 	}
 }
 
-// Get returns the build, scoped to workspaceID.
+// Get returns the build, scoped to workspaceID. For a request of the customer it is Ask.
 func (s *Service) Get(ctx context.Context, workspaceID, id string) (*Build, error) {
 	return s.store.Get(ctx, workspaceID, id)
 }
@@ -777,6 +780,7 @@ const settleRetry = time.Minute
 //   - the build is still queued here (the gateway stopped before it had
 //     dispatched it, or before it had noted that it did): submit it again,
 //     which changes nothing if workloads-svc has it already;
+//   - its customer had promised to ask for it and does not: cancel it (endLeft);
 //   - anything else that made no progress for ttl, measured from StartedAt or
 //     SubmittedAt, is failed. Nobody reported those, so nobody is paid.
 //
@@ -790,10 +794,14 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 		ttl = DefaultStaleTTL
 	}
 	open, err := s.store.ListOpen(ctx)
+	now := s.now()
+	s.leases.look(now)
+	if err != nil || silence(open, now) {
+		s.leases.restart(now)
+	}
 	if err != nil {
 		return nil, err
 	}
-	now := s.now()
 	var reaped []string
 	var ended []*Build
 	var lookupErr error
@@ -843,6 +851,10 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 			if b.StartedAt == nil {
 				limit = queueLimit
 			}
+		}
+		if lookupErr == nil && s.leaseOver(b) {
+			s.endLeft(ctx, b)
+			continue
 		}
 		if now.Sub(last) < limit {
 			if b.Status == StatusQueued && now.Sub(last) >= resubmitAfter && lookupErr == nil {
@@ -1217,6 +1229,9 @@ func validateSubmit(req *SubmitRequest) error {
 	}
 	if req.TimeoutSecs == 0 {
 		req.TimeoutSecs = DefaultTimeoutSecs
+	}
+	if req.LeaseSecs != 0 && (req.LeaseSecs < minLeaseSecs || req.LeaseSecs > maxLeaseSecs) {
+		return &ErrValidation{Field: "lease_secs", Message: fmt.Sprintf("must be from %d to %d, or left out", minLeaseSecs, maxLeaseSecs)}
 	}
 	if req.TimeoutSecs < minTimeoutSecs || req.TimeoutSecs > maxTimeoutSecs {
 		return &ErrValidation{Field: "timeout_secs", Message: fmt.Sprintf("must be from %d to %d", minTimeoutSecs, maxTimeoutSecs)}

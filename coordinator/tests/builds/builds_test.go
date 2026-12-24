@@ -63,6 +63,7 @@ func TestBuilds(t *testing.T) {
 		{"QueueAndCancel", queueAndCancel},
 		{"MacThatCannotGivesItBack", givenBack},
 		{"FailedCommand", failedCommand},
+		{"CustomerGone", customerGone},
 		{"GitHubAction", action},
 		{"StoppedInTheMiddleOfAFile", stoppedInTheMiddle},
 		{"LargeFiles", largeFiles},
@@ -448,6 +449,59 @@ func failedCommand(t *testing.T, w *world) {
 	if !strings.Contains(bad.say.String(), "package_not_an_app") || len(w.build(t, bad.id(t)).Artifacts) != 0 {
 		t.Fatalf("an .ipa that is no archive: %s", &bad.say)
 	}
+}
+
+// The machine of a customer is switched off while their build runs, so nobody cancels it.
+// ioGrid does, and the Mac takes the next build. One that is ordered with --detach needs
+// nobody.
+func customerGone(t *testing.T, w *world) {
+	m := w.mac(t, 1)
+	m.trust(t)
+	m.start(t)
+	dir, code := t.TempDir(), "private code "+random()
+	write(t, dir, "a", code)
+	left := w.tool(t, dir, nil, "--command", waits, "--no-results")
+	vm, _ := m.vm(t, "a", code)
+	eventually(t, "the log", func() bool { return strings.Contains(left.log.String(), "begun\n") })
+	alone := w.tool(t, dir, nil, "--detach", "--command", "mkdir build; python3 -m zipfile -c build/App.ipa a")
+	alone.exits(t, 0)
+	if got := alone.log.String(); got != alone.id(t)+"\n" {
+		t.Errorf("--detach prints %q", got)
+	}
+	_ = left.cmd.Process.Kill()
+	// The test reads the database: a request for the state would be a sign.
+	stored := func(id, change string) (secs int, status string) {
+		t.Helper()
+		if err := w.gateway.db.QueryRow(context.Background(), `UPDATE build_gateway_builds SET job = `+change+
+			` WHERE id = $1 RETURNING coalesce((job->>'lease_secs')::int, 0), status`, id).Scan(&secs, &status); err != nil {
+			t.Fatal(err)
+		}
+		return secs, status
+	}
+	if secs, _ := stored(left.id(t), "job"); secs != 300 {
+		t.Errorf("a lease of %d s", secs)
+	}
+	if secs, _ := stored(alone.id(t), "job"); secs != 0 {
+		t.Errorf("--detach: a lease of %d s", secs)
+	}
+	stored(left.id(t), "jsonb_set(job, '{lease_secs}', '10')") // or the test would take 5 minutes
+	eventually(t, "the end of the build that was left", func() bool {
+		_, status := stored(left.id(t), "job")
+		return status == "cancelled"
+	})
+	if v := w.build(t, left.id(t)); v.StatusNote != "no sign of its customer for 10s" {
+		t.Errorf("build = %+v", v)
+	}
+	w.paid(t, left.id(t), m) // as one that the customer cancels
+	again := w.tool(t, dir, nil, "--attach", alone.id(t))
+	again.exits(t, 0)
+	if got := inZip(t, filepath.Join(dir, "iogrid-results", "App.ipa"), "a"); got != code {
+		t.Errorf("result = %q", got)
+	}
+	if _, err := os.Stat(vm); !os.IsNotExist(err) {
+		t.Errorf("the virtual machine of the build that was left is still there: %v", err)
+	}
+	m.nothingLeft(t, code)
 }
 
 // A Mac whose program does not know ADR 0003 gets no build, and the customer reads why

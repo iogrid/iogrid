@@ -232,7 +232,8 @@ func main() {
 // TTL (a dead daemon, or a poll assignment never picked up) get failed instead
 // of leaking the slot forever. Interval and TTL are env-tunable:
 //
-//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 30s. "0" disables.
+//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 30s. "0" disables. At
+//	                             most 2m, or no lease ever ends.
 //	BUILD_GATEWAY_STALE_TTL      a build's max non-terminal age, default 60m
 //	                             (builds.DefaultStaleTTL).
 //
