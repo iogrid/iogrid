@@ -9,8 +9,9 @@
 # Run it as yourself. It calls sudo for the steps that need root, so that the code is
 # on no command line and not in the environment of root. Where there is no sudo, root
 # can run it. On a Mac you have to be an administrator: the program runs as a service of
-# the system in an account of its own (_iogrid), which cannot read your files. An
-# identity that an older version had in your ~/.iogrid moves there.
+# the system in an account of its own (_iogrid), which sees of your files only what every
+# account of the Mac may see. An identity that an older version had in your ~/.iogrid
+# moves there.
 #
 # It downloads the program, checks it, asks the server if the code is good, and
 # starts the service. If the new program does not come up, the old one is put back.
@@ -222,6 +223,7 @@ as_user() {
 }
 
 as_owner() { as_user "$OWNER" "$@"; }
+as_person() { as_user "$PERSON" "$@"; }
 
 # Whoever may see the state folder: root for a system service, otherwise the one who
 # runs this, which is its owner or root.
@@ -401,11 +403,20 @@ not_ours() {
 }
 
 # The service gets its state folder for itself, and 'iogridd uninstall' empties it. So
-# there must be nothing else in one that somebody names.
+# there must be nothing else in one that somebody names. Names alone do not say whose a
+# folder is: anybody can have a Library.
 check_state() {
     if [ -z "${IOGRID_STATE_DIR:-}" ] || [ "$STATE" = "$named" ] || is_empty "$STATE"; then return 0; fi
+    names=$(printf '%s\n' "$said" | tr '\n' ' ')
     others=$(printf '%s\n' "$said" | not_ours)
-    [ -z "$others" ] || die 1 "In $STATE are things that are not iogridd's: ${others}Nothing was changed. The program gets its state folder for itself. Name a new one, for example IOGRID_STATE_DIR=${STATE%/}/iogrid"
+    # shellcheck disable=SC2016 # expanded by the shell that answers
+    ask at_state 'cat "$1" 2>/dev/null' "$STATE/config.toml"
+    # The program writes this line when it starts for the first time.
+    if printf '%s\n' "$said" | grep -q '^coordinator_url = '; then
+        [ -z "$others" ] || die 1 "In $STATE is a machine of iogridd, and things that are not iogridd's: ${others}Nothing was changed. The program has its state folder for itself. Move these things away, then run this again."
+        return 0
+    fi
+    die 1 "In $STATE are things that are not iogridd's: ${others:-$names}Nothing was changed. The program gets its state folder for itself. Name a new one, for example IOGRID_STATE_DIR=${STATE%/}/iogrid"
 }
 
 same_file() {
@@ -951,8 +962,13 @@ save_state() {
         : >"$WORK/names"
         for file in $STATE_FILES; do
             see at_state -e "$STATE/$file" || continue
-            at_state cp -RPp "$STATE/$file" "$WORK/state/" \
-                || die 1 "$STATE/$file cannot be read. It must belong to $OWNER. Nothing was changed."
+            if [ "$OS" = darwin ]; then
+                hand_over as_service "$STATE/$file" as_root "$WORK/state/$file" \
+                    || die 1 "The account $SERVICE_USER cannot read $STATE/$file, which must be a file of its own. Nothing was changed. Look what it is: sudo ls -l '$STATE/$file'"
+            else
+                at_state cp -RPp "$STATE/$file" "$WORK/state/" \
+                    || die 1 "$STATE/$file cannot be read. It must belong to $OWNER. Nothing was changed."
+            fi
             echo "$file" >>"$WORK/names"
         done
         mv "$WORK/names" "$WORK/saved"
@@ -983,7 +999,7 @@ state_back() {
         if ! grep -qx "$file" "$WORK/saved"; then
             at_state rm -f "$STATE/$file"
         elif [ "$OS" = darwin ]; then
-            hand_over "$WORK/state/$file" "$STATE/$file" || LOST=1
+            hand_over as_root "$WORK/state/$file" as_service "$STATE/$file" || LOST=1
         else
             at_state sh -c "$RESTORE" - "$WORK/state/$file" "$STATE/$file" || LOST=1
         fi
@@ -992,7 +1008,7 @@ state_back() {
     [ "$SYSTEM$OS" != 1linux ] || as_root chown -R "$(cat "$WORK/owner")" "$STATE" || LOST=1
 }
 
-# as_user <account> sh -c "$TAKE" - <file> <cksum of what comes on the standard input>
+# sh -c "$TAKE" - <file> <cksum of what comes on the standard input>
 # shellcheck disable=SC2016 # expanded by the shell that runs it
 TAKE='umask 077
 rm -f "$1.back"
@@ -1000,12 +1016,13 @@ cat >"$1.back" && [ "$(cksum <"$1.back")" = "$2" ] && mv -f "$1.back" "$1" && ex
 rm -f "$1.back"
 exit 1'
 
-# hand_over <file> <file in the state folder>: root reads, and the account of the service
-# writes. The file is there whole or as it was.
+# hand_over <who reads> <file> <who writes> <file>, macOS: each account opens only its own
+# files. What another one has in its folder may be a link to a file that this one may
+# read and the other may not. The new file is there whole or as it was.
 hand_over() {
-    # shellcheck disable=SC2016 # expanded by the shell of root
-    sum=$(as_root sh -c 'cksum <"$1"' - "$1") || return 1
-    as_root cat "$1" | as_service sh -c "$TAKE" - "$2" "$sum"
+    # shellcheck disable=SC2016 # expanded by the shell that reads
+    sum=$("$1" sh -c 'test -f "$1" && cksum <"$1"' - "$2") || return 1
+    "$1" cat "$2" | "$3" sh -c "$TAKE" - "$4" "$sum"
 }
 
 # Everything below goes into the state folder of the service.
@@ -1038,7 +1055,8 @@ take_files() {
     say "This machine stays the one that it is: its identity moves from $ADOPT to $STATE"
     for file in $ALL_FILES; do
         see as_root -e "$ADOPT/$file" || continue
-        hand_over "$ADOPT/$file" "$STATE/$file" || die 1 "$ADOPT/$file could not be copied."
+        hand_over as_person "$ADOPT/$file" as_service "$STATE/$file" \
+            || die 1 "$ADOPT/$file could not be copied. It must be a file that $PERSON can read."
     done
 }
 
@@ -1758,7 +1776,10 @@ finish() {
     [ "$DONE" = 1 ] || unmake_account
     [ "$FETCHED" = 0 ] || [ ! -f "$NEW" ] || as_root rm -f "$NEW"
     if [ "$LOST" = 1 ]; then
-        warn "Identity and settings could not be put back. They are in $WORK/state. Copy them: sudo sh -c \"cp -p '$WORK/state/'* '$STATE/'\""
+        copy="sudo sh -c \"cp -p '$WORK/state/'* '$STATE/'\""
+        # Root writes nothing into the folder of the service, also not by hand.
+        [ "$OS" = linux ] || copy="sudo tar -cf - -C '$WORK/state' . | sudo -u $SERVICE_USER tar -xf - -C '$STATE'"
+        warn "Identity and settings could not be put back. They are in $WORK/state. Copy them: $copy"
         exit "$code"
     fi
     # For a system service this is root's.

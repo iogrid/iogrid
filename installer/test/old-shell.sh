@@ -13,8 +13,8 @@ else
 fi
 
 # The check itself: this shell is the old one, and says no to what it cannot read.
-version=$("${old[@]}" --version | head -n 1)
-case "$version" in *" 3.2."*) ;; *) echo "not a bash 3.2: $version" >&2; exit 2 ;; esac
+version=$("${old[@]}" --version)
+case "$version" in *" 3.2."*) ;; *) echo "not a bash 3.2: ${version%%$'\n'*}" >&2; exit 2 ;; esac
 if printf '%s\n' "x=\$(case a in a) echo b ;; esac)" | "${old[@]}" -n 2>/dev/null; then
     echo "this shell reads a case inside \$( ), so it is not the one of macOS" >&2
     exit 2

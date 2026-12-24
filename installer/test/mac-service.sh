@@ -67,7 +67,17 @@ printf 'sudo %s\n' "$(echo "$*" | tr '\n' ' ')" >>"$MAC/calls"
 [ ! -e "$MAC/no-sudo" ] || { echo "sudo: a password is required" >&2; exit 1; }
 to=root
 if [ "$1" = -n ]; then shift; fi
-if [ "$1" = -u ]; then to=$2; shift 3; if [ "$1" = -- ]; then shift; fi; fi
+if [ "$1" = -u ]; then to=$2; shift 2; fi
+if [ "$1" = -H ]; then shift; fi
+if [ "$1" = -- ]; then shift; fi
+# Nobody but root can read this file, whatever its name in another folder is.
+if [ "$to" = root ] && [ -e "$MAC/secret" ]; then
+    chmod 600 "$MAC/secret"
+    rc=0
+    env ME_NOW=root "$@" || rc=$?
+    chmod 0 "$MAC/secret"
+    exit "$rc"
+fi
 exec env "ME_NOW=$to" "$@"
 EOF
 stand_in id <<'EOF'
@@ -147,6 +157,12 @@ stand_in mv <<'EOF'
 /bin/mv "$@" || exit 1
 for to in "$@"; do :; done
 [ "$ME_NOW" != _iogrid ] || printf '%s\t_iogrid:_iogrid\n' "$to" >>"$MAC/owners"
+EOF
+# With a file $MAC/half the way back of the key breaks off in the middle.
+stand_in cat <<'EOF'
+#!/bin/sh
+case "$1" in */state/key.pem) if [ -e "$MAC/half" ]; then head -c 4 "$1"; exit 1; fi ;; esac
+exec /bin/cat "$@"
 EOF
 # With a file $MAC/swap somebody changes the program between the check and the copy.
 stand_in install <<'EOF'
@@ -297,8 +313,9 @@ esac
 EOF
 offer() { # <version> [broken]: what the download server has
     broken=:
-    [ $# = 1 ] || broken='exit 1'
-    sed -e "s/VERSION/$1/" -e "s/BROKEN/$broken/" "$work/iogridd" >"$work/www/latest/iogridd-darwin-arm64"
+    # It leaves something behind before it ends.
+    [ $# = 1 ] || broken='echo changed >"$state/key.pem"; echo new >"$state/wg.key"; exit 1'
+    sed -e "s/VERSION/$1/" -e "s|BROKEN|$broken|" "$work/iogridd" >"$work/www/latest/iogridd-darwin-arm64"
     sha256sum "$work/www/latest/iogridd-darwin-arm64" >"$work/www/latest/iogridd-darwin-arm64.sha256"
 }
 mkdir -p "$work/make/tart.app/Contents/MacOS"
@@ -375,13 +392,13 @@ go() {
     : >"$MAC/calls"
     # sh of macOS is bash in its POSIX mode.
     run_with env "ME_NOW=$person" "HOME=$MAC/Users/$person" "WWW=$work/www" "$@" \
-        bash --posix <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
+        timeout 120 bash --posix <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
 }
 owner() { run_with stat -f %u:%g "$1"; }
 # In the folder of the service another account may have put a link.
 root_writes_nothing() {
     if grep -v '^sudo -u _iogrid ' "$MAC/calls" \
-        | grep -E "\.back|(cp|mv|tee|install|ln) .*$state/[^ ]*\$|env IOGRID_STATE_DIR=$state "; then
+        | grep -E "\.back.* $state/|(cp|mv|tee|install|ln) .*$state/[^ ]*\$|env IOGRID_STATE_DIR=$state "; then
         fail "$1: root writes into the folder of the service"
     fi
 }
@@ -493,6 +510,64 @@ same "$rc" 0 "a Mac that cannot build"
 grep -q "too little memory" "$work/out" || fail "it does not say why the Mac does not build"
 if grep -q "now gets the system in which" "$work/out"; then fail "it promises a system for builds"; fi
 echo "passed: an update changes neither the machine nor who installed it"
+
+# A service that is there, and an update that fails: all is as it was.
+a_service() {
+    new_mac
+    offer 0.1.4
+    go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+    same "$rc" 0 "the first installation"
+    offer 0.1.5 broken
+}
+a_service
+echo "a token" >"$state/bearer.txt"
+snapshot "$state" >"$work/before"
+go me
+same "$rc" 3 "an update to a program that does not come up"
+same "$(snapshot "$state")" "$(cat "$work/before")" "the state folder after going back"
+same "$(owner "$state/key.pem")" _iogrid:_iogrid "owner of the key after going back"
+root_writes_nothing "going back"
+# The key does not come back whole. Then none takes the place of the one that is there.
+mkdir "$work/tmp"
+touch "$MAC/half"
+go me "TMPDIR=$work/tmp"
+same "$rc" 3 "a way back that breaks off"
+same "$(cat "$state/key.pem")" changed "the key after a way back that broke off"
+by_hand=$(sed -n 's/.*could not be put back.* Copy them: //p' "$work/out")
+[ -n "$by_hand" ] || fail "it does not say what to do"
+rm "$MAC/half"
+ME_NOW=me run_with bash -c "$by_hand"
+same "$(cat "$state/key.pem")" "a new key" "the key after what it says was done"
+echo "passed: an update that fails leaves the identity as it was"
+
+# Whoever was in the account of the service has left a link to a file of root, and hopes
+# that root reads it for him.
+a_secret() { echo "only root reads this" >"$MAC/secret"; chmod 0 "$MAC/secret"; }
+for link in "ln -s" ln; do
+    a_service
+    a_secret
+    $link "$MAC/secret" "$state/wg.key"
+    go me
+    same "$rc" 1 "$link, and an update"
+    grep -q "_iogrid cannot read $state/wg.key" "$work/out" || fail "it does not name the file"
+    [ "$state/wg.key" -ef "$MAC/secret" ] || fail "$link: root has read its file for the account of the service"
+    same "$(cat "$state/key.pem")" "a new key" "the key beside a link"
+    job system_org.iogrid.daemon || fail "the service does not run any more"
+done
+# And something that never ends when somebody reads it.
+a_service
+mkfifo "$state/paused"
+go me
+same "$rc" 1 "a pipe in the folder of the service"
+# The same in the folder of the person.
+old_mac
+a_secret
+ln -s "$MAC/secret" "$old/wg.key"
+offer 0.1.4
+go me IOGRID_IOS_RUNNER=off
+same "$rc" 1 "a link in the folder of the person"
+no_trace "a link in the folder of the person"
+echo "passed: root reads nothing for another account"
 
 new_mac
 offer 0.1.4 broken
@@ -606,6 +681,27 @@ for _ in first update; do
     same "$(cat "$disk/iogrid/key.pem")" "a new key" "the key in the other folder"
     echo "a remark" >"$disk/iogrid/remark" # the folder is the service's by now
 done
+# Names that iogridd has too, and all of it belongs to a person.
+mkdir -p "$MAC/big/tart/vms/mine" "$MAC/big/Library"
+snapshot "$MAC/big" >"$work/before"
+go me IOGRID_PAIR_CODE=good "IOGRID_STATE_DIR=$MAC/big"
+same "$rc" 1 "a folder with machines of the person"
+grep -q "things that are not iogridd's: Library tart Nothing" "$work/out" || fail "it does not name what is in it"
+same "$(snapshot "$MAC/big")" "$(cat "$work/before")" "the folder with machines of the person"
+same "$(owner "$MAC/big")" 0:0 "owner of the folder with machines of the person"
+# A machine of iogridd that somebody started by hand. A new folder would be a new machine.
+new_mac
+mkdir "$MAC/hand"
+echo 'coordinator_url = "https://api.iogrid.org"' >"$MAC/hand/config.toml"
+for file in key.pem cert.pem config.toml.bak; do echo "its $file" >"$MAC/hand/$file"; done
+go me "IOGRID_STATE_DIR=$MAC/hand"
+same "$rc" 1 "a machine with something beside it"
+grep -q "not iogridd's: config.toml.bak Nothing.*Move these things away" "$work/out" || fail "it does not say what to move"
+if grep -q "Name a new one" "$work/out"; then fail "it proposes to give the machine up"; fi
+rm "$MAC/hand/config.toml.bak"
+go me "IOGRID_STATE_DIR=$MAC/hand"
+same "$rc" 0 "a machine that was started by hand"
+same "$(cat "$MAC/hand/key.pem")" "its key.pem" "the key of a machine that was started by hand"
 echo "passed: a folder with other things in it does not become the state folder"
 
 new_mac
