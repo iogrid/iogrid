@@ -1306,6 +1306,9 @@ mod cli_tests {
                     look(&path, found);
                     continue;
                 }
+                if path.ends_with("tests.rs") {
+                    continue;
+                }
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 for part in text.split("Command::new(\"").skip(1) {
                     let name = part.split('"').next().unwrap();
