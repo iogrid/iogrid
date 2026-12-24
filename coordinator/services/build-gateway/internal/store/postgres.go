@@ -73,6 +73,8 @@ type persistedJob struct {
 	SourceSeenAt  *time.Time          `json:"source_seen_at,omitempty"`
 	QueuedAt      *time.Time          `json:"queued_at,omitempty"`
 	TimeoutSecs   int                 `json:"timeout_secs"`
+	LeaseSecs     int                 `json:"lease_secs,omitempty"`
+	SeenAt        *time.Time          `json:"seen_at,omitempty"`
 	ArtifactPaths []string            `json:"artifact_paths"`
 	ResultsNote   string              `json:"results_note,omitempty"`
 	Artifacts     []persistedArtifact `json:"artifacts,omitempty"`
@@ -102,6 +104,7 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 	p := &persistedJob{
 		Source: j.Source, SourceKey: j.SourceKey, SourceSHA256: j.SourceSHA256, SourceSize: j.SourceSize,
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
+		LeaseSecs: j.LeaseSecs, SeenAt: j.SeenAt,
 		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote,
 		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, DemoID: j.DemoID, KeepUntil: j.KeepUntil, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
 	}
@@ -115,6 +118,7 @@ func (p *persistedJob) toJob() builds.Job {
 	j := builds.Job{
 		Source: p.Source, SourceKey: p.SourceKey, SourceSHA256: p.SourceSHA256, SourceSize: p.SourceSize,
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
+		LeaseSecs: p.LeaseSecs, SeenAt: p.SeenAt,
 		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote,
 		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, DemoID: p.DemoID, KeepUntil: p.KeepUntil, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
 	}

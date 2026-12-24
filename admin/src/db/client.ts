@@ -46,11 +46,15 @@ function fromBinding(dir: string) {
   });
 }
 
-export const queryClient = bindingDir
-  ? fromBinding(bindingDir)
+// Another client with connections of its own, for whoever must not wait behind
+// one of queryClient that is dead.
+export const newClient = bindingDir
+  ? () => fromBinding(bindingDir)
   : connectionString
-    ? fromAddress(connectionString)
+    ? () => fromAddress(connectionString)
     : null;
+
+export const queryClient = newClient && newClient();
 
 export const db = queryClient
   ? drizzle(queryClient, { schema })

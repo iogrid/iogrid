@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/redis/go-redis/v9"
+	"gopkg.in/yaml.v3"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
@@ -39,6 +41,54 @@ func TestStop(t *testing.T) {
 	})
 	// The last one: it changes a setting of the Valkey that all of them use.
 	t.Run("while Valkey takes no write", func(t *testing.T) { valkeyTakesNoWrite(t, w) })
+}
+
+// Each pod gives its service stopLimit. The signal comes only when the preStop hook
+// has ended, and the grace time counts from its beginning.
+func TestPodsWaitForTheStop(t *testing.T) {
+	for _, s := range table(t) {
+		raw, err := os.ReadFile("../../../infra/k8s/base/" + s.name + "/deployment.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d struct {
+			Kind string
+			Spec struct {
+				Template struct {
+					Spec struct {
+						Grace      *int `yaml:"terminationGracePeriodSeconds"`
+						Containers []struct {
+							Lifecycle struct {
+								PreStop map[string]struct{ Seconds int } `yaml:"preStop"`
+							}
+						}
+					}
+				}
+			}
+		}
+		if err := yaml.Unmarshal(raw, &d); err != nil {
+			t.Fatalf("%s: %v", s.name, err)
+		}
+		pod := d.Spec.Template.Spec
+		if d.Kind != "Deployment" || len(pod.Containers) == 0 {
+			t.Fatalf("%s: no Deployment with a container", s.name)
+		}
+		grace, hook := 30, 0 // the default of Kubernetes
+		if pod.Grace != nil {
+			grace = *pod.Grace
+		}
+		for _, c := range pod.Containers {
+			for kind, h := range c.Lifecycle.PreStop {
+				if kind != "sleep" {
+					t.Errorf("%s: nobody knows how long the preStop hook %q takes", s.name, kind)
+				}
+				hook = max(hook, h.Seconds)
+			}
+		}
+		if left := time.Duration(grace-hook) * time.Second; left < stopLimit {
+			t.Errorf("%s has %s to stop (%d s less %d s of hook), want %s", s.name, left, grace, hook, stopLimit)
+		}
+	}
 }
 
 // NATS takes the connection and never says a word, as behind a broken network:
@@ -70,9 +120,15 @@ func authorized[T any](r *run, msg *T) *connectrpc.Request[T] {
 }
 
 // Each of these answers until its caller leaves. The caller has to see a proper
-// end, and the service must not wait for more than that.
+// end soon after the signal, and the service must not wait for more than that.
 func stopWithAnOpenStream(t *testing.T, w *world) {
 	ctx := context.Background()
+	// So long a service goes on taking calls after the signal, because the edge
+	// learns late that its pod goes (StayFor in shared/server). Streams do not wait
+	// for it.
+	stays := map[string]time.Duration{"workloads-svc": 5 * time.Second}
+	// shared/server cuts a stream that is still open so long after that.
+	const cut = 5 * time.Second
 	for name, follow := range map[string]func(*testing.T, *run) (end func() error){
 		"build-gateway": func(t *testing.T, r *run) func() error {
 			req, err := http.NewRequest(http.MethodGet, "http://"+r.health+"/v1/builds/"+submitBuild(t, r)+"/logs", nil)
@@ -132,12 +188,19 @@ func stopWithAnOpenStream(t *testing.T, w *world) {
 			r.ready(t)
 			end := follow(t, r)
 			start := time.Now()
+			ended := make(chan time.Duration, 1)
+			go func() {
+				if err := end(); err != nil {
+					t.Errorf("the stream ended with %v", err)
+				}
+				ended <- time.Since(start)
+			}()
 			r.stop(t)
-			if took := time.Since(start); took > 5*time.Second {
-				t.Errorf("it took %s to stop", took)
+			if took := time.Since(start); took < stays[name] || took > stays[name]+cut {
+				t.Errorf("it took %s to stop, want %s and less than %s more", took, stays[name], cut)
 			}
-			if err := end(); err != nil {
-				t.Errorf("the stream ended with %v", err)
+			if took := <-ended; took > 3*time.Second {
+				t.Errorf("the stream went on for %s after the signal", took)
 			}
 		})
 	}

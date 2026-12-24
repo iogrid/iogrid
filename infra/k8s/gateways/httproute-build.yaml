@@ -21,7 +21,7 @@ spec:
     - matches:
         - path:
             type: RegularExpression
-            value: "/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+|/demo-links(/[^/]+)?)?)?"
+            value: "/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/demo-links(/[^/]+)?)?)?"
         - path:
             type: RegularExpression
             value: "/v1/demos(/[^/]+/state)?"

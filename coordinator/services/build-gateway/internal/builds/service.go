@@ -125,6 +125,8 @@ type SubmitRequest struct {
 	ArtifactPaths []string
 	// TimeoutSecs limits the build, see Job; 0 for DefaultTimeoutSecs.
 	TimeoutSecs int
+	// LeaseSecs, see Job; 0 for none.
+	LeaseSecs int
 	// DemoID is Job.DemoID. No customer can set it.
 	DemoID string
 	// WebhookURL and WebhookSecret are optional; if either is set the
@@ -158,6 +160,7 @@ type Service struct {
 	sources, results, logReaders slots
 	checks                       chan struct{} // see parallelChecks
 	onTheirWay                   sync.Map      // the keys of the files that this process takes in, see begin
+	leases                       leases
 }
 
 // Options bundles dependencies for NewService.
@@ -264,7 +267,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		EnvVars:           req.EnvVars,
 		Status:            StatusQueued,
 		SubmittedAt:       now,
-		Job:               Job{Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, ArtifactPaths: req.ArtifactPaths},
+		Job:               Job{Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, LeaseSecs: req.LeaseSecs, ArtifactPaths: req.ArtifactPaths},
 	}
 	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
 	if req.ArtifactPaths == nil {
@@ -467,7 +470,7 @@ func (s *Service) withdraw(ctx context.Context, b *Build) {
 	}
 }
 
-// Get returns the build, scoped to workspaceID.
+// Get returns the build, scoped to workspaceID. For a request of the customer it is Ask.
 func (s *Service) Get(ctx context.Context, workspaceID, id string) (*Build, error) {
 	return s.store.Get(ctx, workspaceID, id)
 }
@@ -784,6 +787,7 @@ const settleRetry = time.Minute
 //   - the build is still queued here (the gateway stopped before it had
 //     dispatched it, or before it had noted that it did): submit it again,
 //     which changes nothing if workloads-svc has it already;
+//   - its customer had promised to ask for it and does not: cancel it (endLeft);
 //   - anything else that made no progress for ttl, measured from StartedAt or
 //     SubmittedAt, is failed. Nobody reported those, so nobody is paid.
 //
@@ -797,10 +801,13 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 		ttl = DefaultStaleTTL
 	}
 	open, err := s.store.ListOpen(ctx)
+	now := s.now()
+	s.leases.look(now)
 	if err != nil {
+		s.leases.restart(now)
 		return nil, err
 	}
-	now := s.now()
+	s.leases.silence(open, now)
 	var reaped []string
 	var ended []*Build
 	var lookupErr error
@@ -850,6 +857,10 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 			if b.StartedAt == nil {
 				limit = queueLimit
 			}
+		}
+		if lookupErr == nil && s.leaseOver(b) {
+			s.endLeft(ctx, b)
+			continue
 		}
 		if now.Sub(last) < limit {
 			if b.Status == StatusQueued && now.Sub(last) >= resubmitAfter && lookupErr == nil {
@@ -1225,6 +1236,9 @@ func validateSubmit(req *SubmitRequest) error {
 	if req.TimeoutSecs == 0 {
 		req.TimeoutSecs = DefaultTimeoutSecs
 	}
+	if req.LeaseSecs != 0 && (req.LeaseSecs < minLeaseSecs || req.LeaseSecs > maxLeaseSecs) {
+		return &ErrValidation{Field: "lease_secs", Message: fmt.Sprintf("must be from %d to %d, or left out", minLeaseSecs, maxLeaseSecs)}
+	}
 	if req.TimeoutSecs < minTimeoutSecs || req.TimeoutSecs > maxTimeoutSecs {
 		return &ErrValidation{Field: "timeout_secs", Message: fmt.Sprintf("must be from %d to %d", minTimeoutSecs, maxTimeoutSecs)}
 	}
@@ -1298,11 +1312,11 @@ func validGitURL(raw string) bool {
 
 func randomHexID() string {
 	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand can only fail if the system entropy source is
-		// borked; falling back to time gives us something unique-ish so
-		// the request doesn't 500.
-		return hex.EncodeToString([]byte(time.Now().UTC().Format("20060102150405000000")))
-	}
+	_, _ = rand.Read(b[:]) // never returns an error
 	return hex.EncodeToString(b[:])
 }
+
+var idFormat = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// IsID reports whether id can be one of a build, see randomHexID.
+func IsID(id string) bool { return idFormat.MatchString(id) }

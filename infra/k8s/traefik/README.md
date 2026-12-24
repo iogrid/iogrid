@@ -19,7 +19,8 @@ the Flux unsuspend gates clear — see `infra/k8s/flux/README.md`).
 
 | File | Purpose |
 |---|---|
-| `serverstransport-long-lived.yaml` | Disables Traefik→backend idle-conn / read / write timeouts so Connect-RPC bidi streams (`WorkloadDispatchService.Dispatch`) can stay open for the lifetime of a paired daemon (minutes-to-hours). Also enables h2 PING keepalive on the Traefik→backend leg. #271 |
+| `serverstransport-long-lived.yaml` | Disables Traefik→backend idle-conn / read / write timeouts so Connect-RPC bidi streams (`WorkloadDispatchService.Dispatch`) can stay open for the lifetime of a paired daemon (minutes-to-hours). Also enables h2 PING keepalive on the Traefik→backend leg: a pod that is gone is found after 30 s. #271 |
+| `serverstransport-plain-calls.yaml` | For calls that have an end (`vpn-svc`, and the pairing calls of `providers-svc`): the edge gives up on a pod it cannot reach after 5 s and on an answer after 25 s. Needs `scheme: http`; Traefik 3.6 keeps neither limit for `h2c`. |
 | `ingressroutes.yaml` | All HTTP IngressRoutes. Highlights: `api.iogrid.org` → `gateway-bff` (with per-prefix routes to identity-svc / providers-svc / vpn-svc / workloads-svc, the last referencing the long-lived `ServersTransport` for the daemon dispatch stream); `iogrid.org` / `www.iogrid.org` apex → `web`; `admin.iogrid.org` → the **separate `admin` Service**; `releases.iogrid.org` → redirects to the GitHub releases of the provider program, with no server behind it; and `app.iogrid.org` → a `redirect-app-to-apex` middleware that **301s the dropped `app` subdomain to the `iogrid.org` apex**. |
 | `middlewares.yaml` | CORS + the `redirect-app-to-apex` redirect + the two `releases-*` redirects referenced by `ingressroutes.yaml`. |
 | `certificates.yaml` | cert-manager `Certificate` objects for the iogrid hostnames. |
@@ -44,6 +45,11 @@ in #271 traced this to Traefik's default `ServersTransport` settings:
 * No explicit `responseForwarding.flushInterval` — defaults to 1s for
   non-SSE responses, which holds the `CoordinatorHello` frame in the
   proxy's write buffer past the daemon's 10s ack timeout
+
+(Measured with Traefik 3.6.7: for `h2c` it keeps neither `idleConnTimeout` nor
+`dialTimeout` and `responseHeaderTimeout`, and its pings do not end a healthy
+stream. What ends every stream after 60 s is the entry point's own
+`respondingTimeouts.readTimeout`, see `docs/RUNBOOKS.md`.)
 
 The `ServersTransport` here disables those timeouts and the `Middleware`
 forces an immediate flush on every server-sent frame. With both applied

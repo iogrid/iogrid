@@ -63,6 +63,8 @@ type Connection struct {
 	// Unregister doesn't evict a newer live stream for the same provider
 	// (#806). Assigned by Register.
 	seq uint64
+	// leaving is set by Leave and closed when the last tunnel has ended (tunMu).
+	leaving chan struct{}
 }
 
 // Assignment is what we push down the stream. The dispatcher.D registers
@@ -92,6 +94,11 @@ type TunnelSink interface {
 	OnTunnelClose(reason string)
 }
 
+type tunnel struct {
+	sink TunnelSink
+	home *Connection
+}
+
 // D is the dispatcher. Safe for concurrent use.
 type D struct {
 	Store     store.Store
@@ -112,7 +119,7 @@ type D struct {
 	regSeq      uint64 // monotonically increasing registration counter (#806)
 
 	tunMu   sync.RWMutex
-	tunnels map[string]TunnelSink
+	tunnels map[string]tunnel
 
 	attemptTimeout time.Duration
 
@@ -132,7 +139,7 @@ func New(s store.Store, log *slog.Logger) *D {
 		Scheduler:      scheduler.New(),
 		Log:            log,
 		connections:    make(map[string]*Connection),
-		tunnels:        make(map[string]TunnelSink),
+		tunnels:        make(map[string]tunnel),
 		attemptTimeout: DefaultAttemptTimeout,
 		BuildsPerMac:   1,
 		DemosWait:      DemosWaitOneMac,
@@ -144,11 +151,15 @@ func New(s store.Store, log *slog.Logger) *D {
 // this on accept, and the dispatch handler routes inbound TunnelData /
 // TunnelClose frames through the sink. Overwrites any existing sink for
 // the same attempt id (last-writer-wins; only one in-flight forwarder
-// connection per attempt).
-func (d *D) RegisterTunnel(attemptID string, sink TunnelSink) {
+// connection per attempt). False: the home is leaving and takes no more.
+func (d *D) RegisterTunnel(home *Connection, attemptID string, sink TunnelSink) bool {
 	d.tunMu.Lock()
 	defer d.tunMu.Unlock()
-	d.tunnels[attemptID] = sink
+	if home.leaving != nil {
+		return false
+	}
+	d.tunnels[attemptID] = tunnel{sink, home}
+	return true
 }
 
 // UnregisterTunnel removes the sink for an attempt id; safe to call
@@ -156,7 +167,54 @@ func (d *D) RegisterTunnel(attemptID string, sink TunnelSink) {
 func (d *D) UnregisterTunnel(attemptID string) {
 	d.tunMu.Lock()
 	defer d.tunMu.Unlock()
+	t, ok := d.tunnels[attemptID]
 	delete(d.tunnels, attemptID)
+	if ok && t.home.leaving != nil && len(d.tunnelsOf(t.home)) == 0 {
+		close(t.home.leaving)
+	}
+}
+
+// tunnelsOf returns the tunnels that go through a home. The caller has tunMu.
+func (d *D) tunnelsOf(home *Connection) map[string]TunnelSink {
+	out := map[string]TunnelSink{}
+	for id, t := range d.tunnels {
+		if t.home == home {
+			out[id] = t.sink
+		}
+	}
+	return out
+}
+
+// Leave is for a home whose stream is about to end because this pod stops. The
+// home gets nothing new from here. Leave returns when its last tunnel has ended,
+// or ends the tunnels that are left after limit. True: it had some.
+func (d *D) Leave(home *Connection, limit time.Duration) bool {
+	d.mu.Lock()
+	if d.connections[home.ProviderID] == home {
+		delete(d.connections, home.ProviderID)
+	}
+	d.mu.Unlock()
+
+	d.tunMu.Lock()
+	home.leaving = make(chan struct{})
+	open := len(d.tunnelsOf(home))
+	d.tunMu.Unlock()
+	if open == 0 {
+		return false
+	}
+	select {
+	case <-home.leaving:
+		return true
+	case <-time.After(limit):
+	}
+	d.tunMu.Lock()
+	left := d.tunnelsOf(home)
+	d.tunMu.Unlock()
+	for id, sink := range left {
+		_ = home.SendTunnelClose(id, "coordinator_restarts")
+		sink.OnTunnelClose("coordinator_restarts")
+	}
+	return true
 }
 
 // DeliverTunnelData fans daemon-side bytes back into the forwarder. The
@@ -164,12 +222,12 @@ func (d *D) UnregisterTunnel(attemptID string) {
 // false if no sink is registered (unknown / closed attempt).
 func (d *D) DeliverTunnelData(attemptID string, payload []byte) bool {
 	d.tunMu.RLock()
-	sink, ok := d.tunnels[attemptID]
+	t, ok := d.tunnels[attemptID]
 	d.tunMu.RUnlock()
 	if !ok {
 		return false
 	}
-	sink.OnTunnelData(payload)
+	t.sink.OnTunnelData(payload)
 	return true
 }
 
@@ -177,12 +235,12 @@ func (d *D) DeliverTunnelData(attemptID string, payload []byte) bool {
 // Returns false if no sink is registered.
 func (d *D) DeliverTunnelClose(attemptID, reason string) bool {
 	d.tunMu.RLock()
-	sink, ok := d.tunnels[attemptID]
+	t, ok := d.tunnels[attemptID]
 	d.tunMu.RUnlock()
 	if !ok {
 		return false
 	}
-	sink.OnTunnelClose(reason)
+	t.sink.OnTunnelClose(reason)
 	return true
 }
 

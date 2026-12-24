@@ -37,4 +37,4 @@ server (`scripts/with-s3.sh` starts one).
 
 A pod that is told to stop takes no new socket. It goes on with the demos that have a device for
 up to `DEMO_GATEWAY_STOP_MINUTES`, and closes the others with 1012, so that the page connects to
-the new pod. `terminationGracePeriodSeconds` of the pod has to be a minute longer.
+the new pod. `terminationGracePeriodSeconds` of the pod has to be a minute longer than that and the `preStop` hook.

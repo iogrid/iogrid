@@ -17,7 +17,7 @@ import (
 
 // ErrNotFound is returned when a lookup misses. The HTTP layer maps this to
 // 404 — callers MUST treat it as a not-found, not a transient failure.
-var ErrNotFound = errors.New("build not found")
+var ErrNotFound = builds.ErrNotFound
 
 // InMemory is a builds.Store for tests and local development.
 type InMemory struct {

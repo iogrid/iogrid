@@ -3,6 +3,7 @@
 package builds
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,7 +14,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,6 +64,7 @@ func TestBuilds(t *testing.T) {
 		{"QueueAndCancel", queueAndCancel},
 		{"MacThatCannotGivesItBack", givenBack},
 		{"FailedCommand", failedCommand},
+		{"CustomerGone", customerGone},
 		{"GitHubAction", action},
 		{"StoppedInTheMiddleOfAFile", stoppedInTheMiddle},
 		{"LargeFiles", largeFiles},
@@ -179,7 +183,7 @@ echo not returned > build/other.txt`)
 		result := filepath.Join(p.dir, "iogrid-results", "App.ipa")
 		digest := sum(t, result)
 		// What the Mac says itself does not count.
-		lines := slices.DeleteFunc(strings.SplitAfter(p.log.String(), "\n"), func(l string) bool { return strings.HasPrefix(l, "[iogrid] ") })
+		lines := slices.DeleteFunc(strings.SplitAfter(p.log.String(), "\n"), func(l string) bool { return itsLines.MatchString(l) })
 		// A line is there twice if a service was killed between storing it and saying so.
 		lines = slices.Compact(lines)
 		want := "password: ***\nbegun\nunmasked: ***\nline 1\nline 2\nline 3\n" + digest + "  build/ipa/App.ipa\n"
@@ -449,6 +453,65 @@ func failedCommand(t *testing.T, w *world) {
 	}
 }
 
+var itsLines = regexp.MustCompile(`^\d\d:\d\d:\d\d \[iogrid\] `)
+
+// The machine of a customer is switched off while their build runs, so nobody cancels it.
+// ioGrid does, and the Mac takes the next build. One that is ordered with --detach needs
+// nobody.
+func customerGone(t *testing.T, w *world) {
+	m := w.mac(t, 1)
+	m.trust(t)
+	m.start(t)
+	dir, code := t.TempDir(), "private code "+random()
+	write(t, dir, "a", code)
+	left := w.tool(t, dir, nil, "--command", waits, "--no-results")
+	vm, _ := m.vm(t, "a", code)
+	eventually(t, "the log", func() bool { return strings.Contains(left.log.String(), "begun\n") })
+	alone := w.tool(t, dir, nil, "--detach", "--command", "mkdir build; python3 -m zipfile -c build/App.ipa a")
+	alone.exits(t, 0)
+	if got := alone.log.String(); got != alone.id(t)+"\n" {
+		t.Errorf("--detach prints %q", got)
+	}
+	_ = left.cmd.Process.Kill()
+	// The test reads the database: a request for the state would be a sign.
+	stored := func(id, change string) (secs int, status string) {
+		t.Helper()
+		if err := w.gateway.db.QueryRow(context.Background(), `UPDATE build_gateway_builds SET job = `+change+
+			` WHERE id = $1 RETURNING coalesce((job->>'lease_secs')::int, 0), status`, id).Scan(&secs, &status); err != nil {
+			t.Fatal(err)
+		}
+		return secs, status
+	}
+	if secs, _ := stored(left.id(t), "job"); secs != 300 {
+		t.Errorf("a lease of %d s", secs)
+	}
+	if secs, _ := stored(alone.id(t), "job"); secs != 0 {
+		t.Errorf("--detach: a lease of %d s", secs)
+	}
+	stored(left.id(t), "jsonb_set(job, '{lease_secs}', '10')") // or the test would take 8 minutes
+	eventually(t, "the end of the build that was left", func() bool {
+		// PostgreSQL refuses such an id. That is no sign of anybody.
+		if code, body := w.ask(t, w.apiKey, "GET", "/%00", ""); code != 404 {
+			t.Errorf("an id that cannot be: %d %s", code, body)
+		}
+		_, status := stored(left.id(t), "job")
+		return status == "cancelled"
+	})
+	if v := w.build(t, left.id(t)); v.StatusNote != "no sign of its customer for 10s" {
+		t.Errorf("build = %+v", v)
+	}
+	w.paid(t, left.id(t), m) // as one that the customer cancels
+	again := w.tool(t, dir, nil, "--attach", alone.id(t))
+	again.exits(t, 0)
+	if got := inZip(t, filepath.Join(dir, "iogrid-results", "App.ipa"), "a"); got != code {
+		t.Errorf("result = %q", got)
+	}
+	if _, err := os.Stat(vm); !os.IsNotExist(err) {
+		t.Errorf("the virtual machine of the build that was left is still there: %v", err)
+	}
+	m.nothingLeft(t, code)
+}
+
 // A Mac whose program does not know ADR 0003 gets no build, and the customer reads why
 // theirs waits. That program is not here any more, so the test asks itself.
 func oldProgram(t *testing.T, w *world) {
@@ -483,15 +546,30 @@ func action(t *testing.T, w *world) {
 		t.Fatal(err)
 	}
 	dir, good := t.TempDir(), sum(t, filepath.Join(w.bin, "iogrid"))
+	bin := t.TempDir()
+	for _, name := range []string{"uname", "curl", "sha256sum", "git"} { // each says what it could read
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		more := ""
+		if name == "git" { // which the tool starts, and it was started with the key
+			more = "cat /proc/$PPID/environ; "
+		}
+		write(t, bin, name, "#!/bin/sh\n{ echo '"+name+":'; env; "+more+"} >> '"+bin+"/seen' 2>/dev/null\nexec '"+path+"' \"$@\"\n")
+		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	write(t, dir, "app/a", "x")
 	// What an ordinary React Native project has in Git.
 	write(t, dir, "app/android/app/debug.keystore", "public")
 	write(t, dir, "app/.env.production", "API=https://api.example.com\n")
 	env := []string{
-		"RUNNER_TEMP=" + t.TempDir(), "RELEASES_URL=" + release.URL, "TOOL_VERSION=v9.9.9",
+		"PATH=" + bin + ":" + os.Getenv("PATH"), "RUNNER_TEMP=" + t.TempDir(), "RELEASES_URL=" + release.URL, "TOOL_VERSION=v9.9.9",
 		"IOGRID_BUILD_COMMAND=mkdir out\nprintf '%s %s' \"$A\" \"$B\" > App\npython3 -m zipfile -c out/App.ipa App\necho \"$B\"", "IOGRID_BUILD_RESULTS=out/*.ipa\n",
 		"IOGRID_BUILD_ENV=A=one two\n", "IOGRID_BUILD_SECRETS=B=" + strings.Repeat("x", 20) + "\n",
-		"PROJECT_DIR=app", "OUTPUT_DIR=results", "TIMEOUT=10m",
+		"PROJECT_DIR=app", "OUTPUT_DIR=results", "TIMEOUT=10m", "GITHUB_ACTIONS=true",
 	}
 	bad := w.program(t, dir, append(env, "TOOL_SHA256="+strings.Repeat("0", 64)), "bash", script)
 	bad.exits(t, 125)
@@ -502,7 +580,7 @@ func action(t *testing.T, w *world) {
 	stopped := w.program(t, dir, env, "bash", script)
 	stopped.exits(t, 2)
 	if said := stopped.say.String(); m.begun(t) != 0 || strings.Contains(said, "debug.keystore") ||
-		!strings.Contains(said, "    .env.production\n") || !strings.Contains(said, "allow-key-files") {
+		!strings.Contains(said, "    .env.production: ") || !strings.Contains(said, "allow-key-files") {
 		t.Fatalf("with a file that looks like a key: %s %s", &stopped.log, &stopped.say)
 	}
 	r := w.program(t, dir, append(env, "IOGRID_BUILD_ALLOW_KEY_FILES=.env.production\n"), "bash", script)
@@ -510,8 +588,17 @@ func action(t *testing.T, w *world) {
 	if got := inZip(t, filepath.Join(dir, "results", "App.ipa"), "App"); got != "one two "+strings.Repeat("x", 20) {
 		t.Fatalf("result = %q", got)
 	}
-	if !strings.Contains(r.log.String(), "***\n") {
+	log, off := strings.CutPrefix(r.log.String(), "::stop-commands::")
+	word, output, _ := strings.Cut(log, "\n")
+	if !off || len(word) < 20 || !strings.Contains(output, "***\n") || !strings.HasSuffix(output, "\n::"+word+"::\n") {
 		t.Fatalf("log = %q", &r.log)
+	}
+	seen, err := os.ReadFile(filepath.Join(bin, "seen"))
+	if err != nil || !bytes.Contains(seen, []byte("curl:\n")) || !bytes.Contains(seen, []byte("git:\n")) {
+		t.Fatalf("the action started: %v\n%s", err, seen)
+	}
+	if bytes.Contains(seen, []byte(w.apiKey)) || bytes.Contains(seen, []byte(strings.Repeat("x", 20))) {
+		t.Error("a program that the action starts gets the API key or a secret")
 	}
 	// What the test sets here, a workflow can only set with an input.
 	inputs, err := os.ReadFile(filepath.Join(filepath.Dir(script), "action.yml"))

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -184,14 +185,182 @@ func TestPack_RefusesKeys(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	want := []string{".env", ".netrc", "AuthKey.p8", "android/app/release.keystore", "certs/dist.P12", "encrypted.pem", "plain.txt", "web/.env.production"}
-	if !slices.Equal(refused.files, want) {
-		t.Fatalf("refused %q,\n    want %q", refused.files, want)
+	if got := refused.names(); !slices.Equal(got, want) {
+		t.Fatalf("refused %q,\n    want %q", got, want)
 	}
 	src, err := pack(context.Background(), dir, "", append(want, "id_ed25519"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	os.Remove(src.path)
+}
+
+func (e *keyFilesError) names() (all []string) {
+	for _, f := range e.files {
+		all = append(all, f.name)
+	}
+	return all
+}
+
+// A token in a text that would be sent. The parts are put together here, so that no
+// scanner takes this file for a key.
+func TestPack_RefusesTokens(t *testing.T) {
+	const word = "Zx81Zx82Zx83Zx84Zx85"
+	dir, long := t.TempDir(), strings.Repeat("let a = 1\n", 250_000)
+	keys := map[string]struct{ text, kind string }{
+		"ghp.swift":  {`let t = "ghp` + "_" + word + `"`, "a token of GitHub (ghp_...)"},
+		"gho.txt":    {"https://x:gho" + "_" + word + "@example.com", "a token of GitHub (gho_...)"},
+		"ghs.txt":    {"ghs" + "_" + word, "a token of GitHub (ghs_...)"},
+		"ghs2.txt":   {"ghs" + "_12345_" + "eyJhbGciOi", "a token of GitHub (ghs_...)"},
+		"pat.txt":    {"github" + "_pat_" + word, "a token of GitHub (github_pat_...)"},
+		"aws.txt":    {"id=AKIA" + "ZX81ZX82ZX83ZX84", "an access key of AWS (AKIA...)"},
+		"stripe.js":  {"'sk" + "_live_" + word, "a live key of Stripe (sk_live_...)"},
+		"stripe2.js": {"'rk" + "_live_" + word, "a live key of Stripe (rk_live_...)"},
+		"slack.yml":  {"xoxb" + "-123456789012-1234", "a token of Slack (xoxb-...)"},
+		"slack2.yml": {"xoxp" + "-123456789012-1234", "a token of Slack (xoxp-...)"},
+		"gitlab.rb":  {"glpat" + "-" + word, "a token of GitLab (glpat-...)"},
+		"ours.txt":   {"iogk" + "_" + word, "an API key of ioGrid (iogk_...)"},
+		"ours2.json": {`{"env": "A=b\niog` + "_" + word + `"}`, "an API key of ioGrid (iog_...)"},
+		"long.txt":   {long + "ghp" + "_" + word + "\n" + long, "a token of GitHub (ghp_...)"},
+	}
+	for n, k := range keys {
+		write(t, dir, n, k.text)
+	}
+	for n, text := range map[string]string{
+		"Check.swift":  `if s.hasPrefix("ghp` + "_" + `") || s.hasPrefix("AKIA") { return }`,
+		"README.md":    "GITHUB_TOKEN=ghp" + "_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx or xoxb" + "-put-your-token-here-please",
+		"aws.md":       "AKIA" + "IOSFODNN7EXAMPLE",
+		"names.py":     "lengths_ABCDEFGHIJKLMNOP1 = weighs" + "_" + word,
+		"test.js":      "sk" + "_test_" + word,
+		"names.go":     "ghs" + "_eyJhbGciOi, ghs" + "_v1_eyJhbGciOi",
+		"picture.webp": "\x00ghp" + "_" + word,
+		"allowed.txt":  "ghp" + "_" + word,
+	} {
+		write(t, dir, n, text)
+	}
+	_, err := pack(context.Background(), dir, "", []string{"allowed.txt"})
+	var refused *keyFilesError
+	if !errors.As(err, &refused) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, f := range refused.files {
+		if keys[f.name].kind != f.kind {
+			t.Errorf("%s: %q, want %q", f.name, f.kind, keys[f.name].kind)
+		}
+		if !strings.Contains(err.Error(), "\n    "+f.name+": "+f.kind+"\n") {
+			t.Errorf("the message does not name %s", f.name)
+		}
+		delete(keys, f.name)
+	}
+	if len(keys) > 0 {
+		t.Errorf("not found: %v", keys)
+	}
+	if said := err.Error(); strings.Contains(said, "Zx81") || strings.Contains(said, "ZX81") || strings.Contains(said, "1234") {
+		t.Errorf("the message shows a token:\n%s", said)
+	}
+	src, err := pack(context.Background(), dir, "", append(refused.names(), "allowed.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(src.path)
+}
+
+// repeated reads as line again and again, size bytes in all, and last at the end.
+type repeated struct {
+	line, last string
+	size, at   int
+}
+
+func (r *repeated) Read(p []byte) (n int, err error) {
+	for n < len(p) && r.at < r.size+len(r.last) {
+		part := r.last[max(0, r.at-r.size):]
+		if r.at < r.size {
+			part = r.line[r.at%len(r.line):]
+			part = part[:min(len(part), r.size-r.at)]
+		}
+		c := copy(p[n:], part)
+		n, r.at = n+c, r.at+c
+	}
+	if n == 0 {
+		return 0, io.EOF
+	}
+	return n, nil
+}
+
+func TestFindToken_Large(t *testing.T) {
+	const size = 1 << 16
+	token := " ghp" + "_Zx81Zx82Zx83Zx84"
+	// Wherever the token stands between two parts, and in a part's two bytes before it.
+	for shift := -2 * tokenRoom; shift <= 2*tokenRoom; shift++ {
+		at := size + 2*tokenRoom + shift
+		if kind, err := findToken(context.Background(), &repeated{line: "-", last: token + strings.Repeat("-", size), size: at}, size); err != nil || kind == "" {
+			t.Fatalf("a token at byte %d is not found: %v", at, err)
+		}
+		if kind, _ := findToken(context.Background(), &repeated{line: "s", last: token[1:] + strings.Repeat("-", size), size: at}, size); kind != "" {
+			t.Fatalf("the end of a word at byte %d is a token", at)
+		}
+	}
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	began := time.Now()
+	kind, err := findToken(context.Background(), &repeated{line: "let key = highs_and_lows(AKIA, ghp_)\n", last: token, size: 300 << 20}, 1<<20)
+	took := time.Since(began)
+	runtime.ReadMemStats(&after)
+	if err != nil || kind == "" {
+		t.Fatalf("%q, %v", kind, err)
+	}
+	mb := (after.TotalAlloc - before.TotalAlloc) >> 20
+	t.Logf("300 MB took %s", took)
+	if took > time.Minute || mb > 8 {
+		t.Errorf("300 MB took %s and %d MB of memory", took, mb)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := findToken(ctx, &repeated{line: "a", size: 300 << 20}, 1<<20); !errors.Is(err, context.Canceled) {
+		t.Errorf("interrupted: %v", err)
+	}
+}
+
+// Git gets neither the API key nor the secrets of the build.
+func TestBuild_WhatGitGets(t *testing.T) {
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, bin := t.TempDir(), t.TempDir()
+	write(t, dir, "a", "x")
+	seen := filepath.Join(bin, "seen")
+	write(t, bin, "git", "#!/bin/sh\nenv >> '"+seen+"'\ncat /proc/$PPID/environ >/dev/null 2>&1 && echo READABLE >> '"+seen+"'\nexec '"+real+"' \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got buildRequest
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		if r.Header.Get("Authorization") != "Bearer hunter-key" || got.Secrets["ONE"] != "hunter-one" || got.Secrets["TWO"] != "hunter-two" {
+			t.Errorf("the service gets %v", got.Secrets)
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	for name, value := range map[string]string{
+		"PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH"), "IOGRID_BUILD_URL": srv.URL, "OTHER": "stays",
+		"IOGRID_API_KEY": "hunter-key", "IOGRID_BUILD_SECRETS": "ONE=hunter-one", "TWO": "hunter-two",
+	} {
+		t.Setenv(name, value)
+	}
+	if code := cmdBuild([]string{"--dir", dir, "--command", "x", "--secret", "TWO"}); code != exitService {
+		t.Errorf("exit code %d", code)
+	}
+	env, err := os.ReadFile(seen)
+	if err != nil || !bytes.Contains(env, []byte("OTHER=stays\n")) || bytes.Contains(env, []byte("hunter")) {
+		t.Errorf("git gets, %v:\n%s", err, env)
+	}
+	if bytes.Contains(env, []byte("READABLE")) && os.Getuid() != 0 {
+		t.Error("git can read what the tool was started with")
+	}
 }
 
 // .gitignore says nothing about a file that is committed already, so the advice to name
@@ -264,6 +433,7 @@ func TestParseBuild(t *testing.T) {
 		{}, {"make"}, {"--command", "make", "test"}, {"--command", "x", "--no-results", "--result", "y"},
 		{"--command", "x", "--secret", "PASSWORD=hunter22"}, {"--command", "x", "--secret", "NOT_SET_ANYWHERE"},
 		{"--command", "x", "--secret", "EMPTY"}, {"--command", "x", "--env", "NOT_SET_ANYWHERE"}, {"--what"},
+		{"--command", "x", "--detach", "--max-wait", "5m"}, {"--attach", "b1", "--detach"},
 	} {
 		var wrong usageError
 		if _, err := parseBuild(bad); !errors.As(err, &wrong) || strings.Contains(err.Error(), "hunter22") {
@@ -282,12 +452,20 @@ type service struct {
 	got     buildRequest
 	source  []byte
 	view    buildView
-	hang    bool   // the build never begins
+	hang    bool   // the build never ends
+	begun   bool   // and its log has a line
+	asked   int    // for the state
+	refuse  int    // the answer to the third time
+	enough  func() // called at the tenth
 	warning string // about the room for its results
 	ended   chan struct{}
+	always  map[string]int // the answer to these calls
 }
 
-const wantLog = "one\ntwo \"***\"\nthree\n"
+var (
+	lineAt  = time.Date(2026, 6, 24, 14, 5, 9, 0, time.UTC)
+	wantLog = "one\ntwo \"***\"\n" + lineAt.Local().Format("15:04:05") + " [iogrid] three\n"
+)
 
 var app = bytes.Repeat([]byte("the app "), 100_000)
 
@@ -314,6 +492,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(v)
 	}
+	if status := s.always[what]; status != 0 {
+		answer(status, nil)
+		return
+	}
 	switch what {
 	case "POST /v1/builds":
 		if first {
@@ -336,16 +518,29 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(202, s.view)
 	case "GET /v1/builds/b1":
+		s.asked++
+		if s.asked == 10 && s.enough != nil {
+			s.enough()
+		}
+		if s.asked == 3 && s.refuse != 0 {
+			answer(s.refuse, nil)
+			return
+		}
+		answer(200, s.view)
+	case "DELETE /v1/builds/b1/lease":
 		answer(200, s.view)
 	case "DELETE /v1/builds/b1":
 		answer(202, s.view)
 		close(s.ended)
 	case "GET /v1/builds/b1/logs":
 		line := func(id int, text string) {
-			raw, _ := json.Marshal(map[string]any{"seq": id, "stream": "stdout", "text": text})
+			raw, _ := json.Marshal(map[string]any{"seq": id, "stream": "stdout", "text": text, "at": lineAt})
 			fmt.Fprintf(w, "id: %d\nevent: log\ndata: %s\n\n", id, raw)
 		}
 		if s.hang {
+			if s.begun {
+				line(1, "one")
+			}
 			_ = http.NewResponseController(w).Flush()
 			s.mu.Unlock()
 			<-r.Context().Done()
@@ -363,7 +558,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		line(2, `two "***"`)
 		fmt.Fprint(w, ": keepalive\n\n")
-		line(3, "three")
+		line(3, "[iogrid] three")
 		fmt.Fprint(w, "event: end\ndata: {}\n\n")
 	case "GET /v1/builds/b1/artifacts/App.ipa":
 		if first {
@@ -488,14 +683,15 @@ func TestBuild_NotAllowed(t *testing.T) {
 func TestBuild_Cancel(t *testing.T) {
 	statusEvery = 5 * time.Millisecond
 	for _, c := range []struct {
-		name          string
-		opts          buildOptions
-		interrupt     bool
-		want, deletes int
+		name      string
+		opts      buildOptions
+		interrupt bool
+		want      int
+		deletes   string
 	}{
-		{"interrupted", buildOptions{command: "x"}, true, exitCancelled, 1},
-		{"interrupted while watching", buildOptions{attach: "b1"}, true, exitCancelled, 0},
-		{"no Mac in time", buildOptions{command: "x", maxWait: 50 * time.Millisecond}, false, exitService, 1},
+		{"interrupted", buildOptions{command: "x"}, true, exitCancelled, "DELETE /v1/builds/b1"},
+		{"interrupted while watching", buildOptions{attach: "b1"}, true, exitCancelled, "DELETE /v1/builds/b1/lease"},
+		{"no Mac in time", buildOptions{command: "x", maxWait: 50 * time.Millisecond}, false, exitService, "DELETE /v1/builds/b1"},
 	} {
 		s, client, said := startService(t, buildView{Status: "queued", QueuePosition: 2, WaitingReason: "no trusted Mac is connected"})
 		s.hang, s.warning = true, "there may be too little room"
@@ -510,18 +706,193 @@ func TestBuild_Cancel(t *testing.T) {
 		}
 		cancel()
 		s.mu.Lock()
-		n := 0
-		for _, call := range s.calls {
-			if strings.HasPrefix(call, "DELETE") {
-				n++
-			}
-		}
+		deletes := slices.DeleteFunc(slices.Clone(s.calls), func(c string) bool { return !strings.HasPrefix(c, "DELETE") })
 		s.mu.Unlock()
 		if (c.opts.attach == "") != strings.Contains(said.String(), "warning: there may be too little room\n") {
 			t.Errorf("%s: said:\n%s", c.name, said)
 		}
-		if n != c.deletes || !strings.Contains(said.String(), "no trusted Mac is connected (place 2 in the queue)") {
-			t.Errorf("%s: %d cancellations, want %d; said:\n%s", c.name, n, c.deletes, said)
+		if !slices.Equal(deletes, []string{c.deletes}) || !strings.Contains(said.String(), "no trusted Mac is connected (place 2 in the queue)") {
+			t.Errorf("%s: %q, want %q; said:\n%s", c.name, deletes, c.deletes, said)
+		}
+	}
+}
+
+// ioGrid cancels a build that nobody asks for. So the tool says that at the order and asks
+// also while the build runs, unless somebody wants to leave it alone.
+func TestBuild_Lease(t *testing.T) {
+	statusEvery, signEvery = 5*time.Millisecond, 10*time.Millisecond
+	dir := t.TempDir()
+	write(t, dir, "a", "x")
+	s, client, said := startService(t, buildView{Status: "running"})
+	s.hang = true
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(500*time.Millisecond, cancel)
+	asked := 0
+	time.AfterFunc(300*time.Millisecond, func() { // the Mac disappears, and the build waits again
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		asked, s.view.Status = s.asked, "queued"
+	})
+	runBuild(ctx, client, &buildOptions{dir: dir, command: "x", maxWait: 50 * time.Millisecond}, io.Discard)
+	s.mu.Lock()
+	if s.got.LeaseSecs != 300 || asked < 5 {
+		t.Errorf("a lease of %d s, asked %d times for the running build; said:\n%s", s.got.LeaseSecs, asked, said)
+	}
+	s.mu.Unlock()
+	if strings.Contains(said.String(), "no Mac has begun") {
+		t.Errorf("--max-wait ends a build that had begun:\n%s", said)
+	}
+
+	s, client, said = startService(t, buildView{Status: "queued"})
+	s.hang = true
+	var out strings.Builder
+	if code := runBuild(context.Background(), client, &buildOptions{dir: dir, command: "x", detach: true}, &out); code != 0 || out.String() != "b1\n" {
+		t.Errorf("--detach: exit code %d, output %q", code, out.String())
+	}
+	if s.got.LeaseSecs != 0 || len(s.source) == 0 || !strings.Contains(said.String(), "--attach b1") {
+		t.Errorf("--detach: a lease of %d s, %d bytes of source; said:\n%s", s.got.LeaseSecs, len(s.source), said)
+	}
+
+	s, client, said = startService(t, buildView{Status: "running"})
+	client.giveUp = 0
+	s.calls = []string{"POST /v1/builds", "PUT /v1/builds/b1/source"} // only the log breaks off
+	if code := runBuild(context.Background(), client, &buildOptions{dir: dir, command: "x"}, io.Discard); code != exitService ||
+		!strings.Contains(said.String(), "cancels it when nobody has asked for it for 5 minutes") {
+		t.Errorf("the connection stays lost: exit code %d; said:\n%s", code, said)
+	}
+}
+
+// An edge that has just started may answer 404, a firewall 403. As long as the log comes,
+// the tool goes on giving signs, or ioGrid cancels the build of a customer who is there.
+func TestBuild_SignsGoOn(t *testing.T) {
+	if signEveryInUse*3 > lease {
+		t.Errorf("a sign every %s, and the build is cancelled after %s", signEveryInUse, lease)
+	}
+	statusEvery, signEvery = 5*time.Millisecond, 5*time.Millisecond
+	for _, status := range []int{400, 401, 403, 404, 503} {
+		s, client, said := startService(t, buildView{Status: "running"})
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		s.hang, s.refuse, s.enough = true, status, cancel
+		dir := t.TempDir()
+		write(t, dir, "a", "x")
+		runBuild(ctx, client, &buildOptions{dir: dir, command: "x"}, io.Discard)
+		if s.mu.Lock(); s.asked < 10 {
+			t.Errorf("after one %d the tool asks %d more times; said:\n%s", status, s.asked-3, said)
+		}
+		s.mu.Unlock()
+		if (status != 503) != strings.Contains(said.String(), "asking for the build: ") {
+			t.Errorf("%d: said:\n%s", status, said)
+		}
+	}
+}
+
+// The service does not say what the build does, but the log is open. After --max-wait the
+// tool ends, unless the log says that a Mac has begun. It leaves the build alone: a Mac may
+// have begun all the same.
+func TestBuild_MaxWaitWithoutAnswer(t *testing.T) {
+	statusEvery, lastTry = 5*time.Millisecond, 50*time.Millisecond
+	const state, noAnswer, goesOn = "GET /v1/builds/b1", "after 100ms the service does not say whether a Mac has begun", "the build goes on without the tool"
+	for _, status := range []int{404, 503} {
+		for _, c := range []struct {
+			name string
+			opts buildOptions
+			want string
+		}{
+			{"ordered", buildOptions{command: "x"}, "\"iogrid build --attach b1\" goes on with the build.\n  ioGrid cancels it when nobody has asked for it for 5 minutes\n"},
+			{"attached", buildOptions{attach: "b1"}, goesOn},
+		} {
+			for _, begun := range []bool{false, true} {
+				s, client, said := startService(t, buildView{Status: "queued"})
+				s.hang, s.begun, s.always = true, begun, map[string]int{state: status}
+				c.opts.dir, c.opts.maxWait = t.TempDir(), 100*time.Millisecond
+				write(t, c.opts.dir, "a", "x")
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				if begun {
+					time.AfterFunc(time.Second, cancel)
+				}
+				code := runBuild(ctx, client, &c.opts, io.Discard)
+				cancel()
+				if begun {
+					if code != exitCancelled || strings.Contains(said.String(), noAnswer) {
+						t.Errorf("%d, %s: it had begun, and the tool ends with %d; said:\n%s", status, c.name, code, said)
+					}
+					continue
+				}
+				s.mu.Lock()
+				if code != exitService || !strings.Contains(said.String(), noAnswer) || !strings.Contains(said.String(), c.want) || slices.Contains(s.calls, "DELETE /v1/builds/b1") {
+					t.Errorf("%d, %s: exit code %d, %q; said:\n%s", status, c.name, code, s.calls, said)
+				}
+				s.mu.Unlock()
+			}
+		}
+	}
+}
+
+// Whoever attaches learns what becomes of the build when the service says no, unless it
+// says that at once: then nobody knows whether there is such a build.
+func TestBuild_AttachRefused(t *testing.T) {
+	const goesOn = "the build goes on without the tool; \"iogrid build --attach b1\" shows it again"
+	for call, want := range map[string]bool{"GET /v1/builds/b1/logs": true, "DELETE /v1/builds/b1/lease": false} {
+		s, client, said := startService(t, buildView{Status: "running"})
+		s.always = map[string]int{call: 404}
+		if code := runBuild(context.Background(), client, &buildOptions{attach: "b1"}, io.Discard); code != exitService || want != strings.Contains(said.String(), goesOn) {
+			t.Errorf("%s says no: exit code %d; said:\n%s", call, code, said)
+		}
+	}
+}
+
+var signEveryInUse = signEvery // before a test shortens it
+
+// What a build prints is no command for the runner of a GitHub job, however the tool
+// ends. After that the runner takes commands again.
+func TestBuild_InGitHub(t *testing.T) {
+	evil := "::add-path::/evil\r##[add-path]/evil"
+	words := map[string]bool{}
+	for _, c := range []struct {
+		name            string
+		hang, interrupt bool
+		away            bool // the service, after the first line
+		want            int
+	}{
+		{name: "ended", want: 7},
+		{name: "interrupted", hang: true, interrupt: true, want: exitCancelled},
+		{name: "the connection stays lost", away: true, want: exitService},
+	} {
+		s, client, said := startService(t, buildView{Status: "failed", ExitCode: 7})
+		s.hang = c.hang
+		if c.away {
+			client.giveUp = 0
+		}
+		dir := t.TempDir()
+		write(t, dir, "a", "x")
+		ctx, cancel := context.WithCancel(context.Background())
+		if c.interrupt {
+			time.AfterFunc(300*time.Millisecond, cancel)
+		}
+		if c.away { // the first try of everything goes wrong, and here there is no second one
+			s.calls = append(s.calls, "POST /v1/builds", "PUT /v1/builds/b1/source")
+		}
+		var log strings.Builder
+		if code := runBuild(ctx, client, &buildOptions{dir: dir, command: "x", inGitHub: true}, &log); code != c.want {
+			t.Errorf("%s: exit code %d, want %d\n%s", c.name, code, c.want, said)
+		}
+		cancel()
+		lines := strings.Split(strings.TrimSuffix(log.String(), "\n"), "\n")
+		word, found := strings.CutPrefix(lines[0], "::stop-commands::")
+		if !found || len(word) < 20 || words[word] || lines[len(lines)-1] != "::"+word+"::" {
+			t.Errorf("%s: the output is %q", c.name, lines)
+		}
+		words[word] = true
+		sent, _ := json.Marshal(s.got)
+		if strings.Contains(said.String()+string(sent)+string(s.source), word) {
+			t.Errorf("%s: the word is told to others", c.name)
+		}
+	}
+	for inGitHub, want := range map[bool]string{false: "iogrid: x\n" + evil + "\n", true: "iogrid: x\n: :add-path: :/evil ## [add-path]/evil\n"} {
+		var got strings.Builder
+		speaker(&got, inGitHub)("x\n%s", evil)
+		if got.String() != want {
+			t.Errorf("the tool itself says %q, want %q", &got, want)
 		}
 	}
 }

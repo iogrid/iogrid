@@ -219,7 +219,7 @@ func main() {
 		LongLivedStreams: true,
 	})
 	// A transfer that Run has cut off still tells the store and the count. Run takes 5 of the
-	// 30 seconds that Kubernetes gives.
+	// 35 seconds that Kubernetes leaves (45, of which its hook takes 10).
 	last, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := svc.Wait(last); err != nil {
@@ -237,7 +237,8 @@ func main() {
 // TTL (a dead daemon, or a poll assignment never picked up) get failed instead
 // of leaking the slot forever. Interval and TTL are env-tunable:
 //
-//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 30s. "0" disables.
+//	BUILD_GATEWAY_REAP_INTERVAL  how often to sweep, default 30s. "0" disables. At
+//	                             most 2m, or no lease ever ends.
 //	BUILD_GATEWAY_STALE_TTL      a build's max non-terminal age, default 60m
 //	                             (builds.DefaultStaleTTL).
 //
@@ -294,9 +295,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) (builds.Store, *pgxpoo
 			slog.String("impact", "builds are LOST on pod restart; set DATABASE_URL for prod"))
 		return store.NewInMemory(nil), nil
 	}
-	pool, err := db.NewPool(ctx, db.Config{URL: dsn})
+	pool, err := db.Connect(ctx, db.Config{URL: dsn})
 	if err != nil {
-		logger.Error("postgres pool create failed", slog.String("error", err.Error()))
+		logger.Error("postgres connect failed", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 	pg := store.NewPostgres(pool, nil)

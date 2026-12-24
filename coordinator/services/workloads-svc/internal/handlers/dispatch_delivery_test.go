@@ -276,3 +276,37 @@ func TestDispatch_LogsOneClientForInventedAddresses(t *testing.T) {
 		t.Fatalf("%d of 10 streams logged as 203.0.113.7:\n%s", n, log.String())
 	}
 }
+
+// panicStore has a fault that one frame of one daemon brings out.
+type panicStore struct{ store.Store }
+
+func (panicStore) GetWorkload(context.Context, string) (*store.Workload, error) { panic("fault") }
+
+// The frames are taken outside the goroutine of the call, where the router's
+// Recoverer does not reach. One stream ends then, not the service.
+func TestDispatch_AFaultEndsOneStream(t *testing.T) {
+	st := panicStore{store.NewInMemory()}
+	mux := http.NewServeMux()
+	mux.Handle(workloadsv1connect.NewWorkloadDispatchServiceHandler(NewDispatchHandler(st, dispatcher.New(st, nil), nil)))
+	srv := httptest.NewServer(h2c.NewHandler(mux, &http2.Server{}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stream := workloadsv1connect.NewWorkloadDispatchServiceClient(h2cClient(), srv.URL).Dispatch(ctx)
+	id := &commonv1.UUID{Value: "c0138910-9f41-4a05-972f-c6915760e0f0"}
+	for _, f := range []*workloadsv1.DispatchFrame{
+		{Frame: &workloadsv1.DispatchFrame_DaemonHello{DaemonHello: &workloadsv1.DaemonHello{ProviderId: id}}},
+		{Frame: &workloadsv1.DispatchFrame_Update{Update: &workloadsv1.WorkloadStatusUpdate{WorkloadId: id, AttemptId: id}}},
+	} {
+		if err := stream.Send(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var err error
+	for err == nil {
+		_, err = stream.Receive()
+	}
+	if connect.CodeOf(err) != connect.CodeInternal {
+		t.Errorf("the stream ended with %v, want an internal error", err)
+	}
+}

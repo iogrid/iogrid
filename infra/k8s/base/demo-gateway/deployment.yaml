@@ -37,9 +37,9 @@ spec:
     spec:
       serviceAccountName: demo-gateway
       automountServiceAccountToken: false
-      # A pod that stops goes on with the demos it has: a minute more than
-      # DEMO_GATEWAY_STOP_MINUTES (11).
-      terminationGracePeriodSeconds: 720
+      # A pod that stops goes on with the demos it has: a minute more than the preStop hook
+      # and DEMO_GATEWAY_STOP_MINUTES (11).
+      terminationGracePeriodSeconds: 730
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -87,6 +87,11 @@ spec:
             limits:
               cpu: 1000m
               memory: 256Mi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             httpGet:
               path: /healthz

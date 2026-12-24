@@ -13,7 +13,9 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/db"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
@@ -71,7 +73,7 @@ func main() {
 	var st store.Store
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL != "" {
-		pool, perr := shareddb.NewPool(ctx, shareddb.Config{URL: databaseURL})
+		pool, perr := shareddb.Connect(ctx, shareddb.Config{URL: databaseURL})
 		if perr != nil {
 			logger.Error("db pool failed", slog.String("error", perr.Error()))
 			os.Exit(1)
@@ -170,7 +172,9 @@ func main() {
 		Dispatcher: disp,
 		Log:        logger,
 	})
-	if _, err := fwd.Start(ctx); err != nil {
+	untilStop, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if _, err := fwd.Start(untilStop); err != nil {
 		logger.Error("forwarder start failed", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
@@ -185,7 +189,7 @@ func main() {
 	// #843: carries every unfinished iOS build over a restart of any service.
 	go disp.RunSweeper(ctx)
 
-	if err := sharedserver.Run(ctx, sharedserver.Options{
+	if err := sharedserver.Run(untilStop, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
@@ -197,6 +201,7 @@ func main() {
 			BuildGateway:             buildGatewayFwd,
 		}, serviceToken, dispatchToken, providerKeys),
 		LongLivedStreams: true,
+		StayFor:          handlers.StopTime,
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)
