@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,7 +33,7 @@ type source struct {
 type keyFilesError struct{ files []string }
 
 func (e *keyFilesError) Error() string {
-	return "these files look like keys or logins, so nothing was sent:\n    " + strings.Join(e.files, "\n    ") +
+	return "these files look like keys, logins, or lists of people's iPhones, so nothing was sent:\n    " + strings.Join(e.files, "\n    ") +
 		"\n  Keep them here: name them in .gitignore, take those that are committed out of Git" +
 		"\n  (git rm --cached FILE), and pass what the build needs with --secret." +
 		"\n  Or send a file all the same: --allow-key-file PATH, in the GitHub action allow-key-files."
@@ -213,7 +214,8 @@ func git(ctx context.Context, dir string, env []string, args ...string) ([]byte,
 }
 
 var (
-	keyNames = regexp.MustCompile(`(?i)(\.(p8|p12|pfx|jks|keystore)|(^|/)(id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.env(\..+)?))$`)
+	// A provisioning profile, and what cmd/adhoc keeps, hold the numbers or the names of iPhones.
+	keyNames = regexp.MustCompile(`(?i)(\.(p8|p12|pfx|jks|keystore|mobileprovision|provisionprofile)|(^|/)(apple-says\.txt|[^/]*adhoc-plan[^/]*\.json)|(^|/)(id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.env(\..+)?))$`)
 	// An example of an .env file has no values, and the debug key that React Native puts
 	// into every project is the same for all.
 	publicNames = regexp.MustCompile(`(?i)(\.env\.(example|sample|template|dist)|(^|/)android/app/debug\.keystore)$`)
@@ -231,5 +233,15 @@ func looksLikeKey(dir, name string) (bool, error) {
 		return false, err
 	}
 	raw, err := os.ReadFile(full)
-	return pemKey.Match(raw), err
+	return pemKey.Match(raw) || isAdhocPlan(name, raw), err
+}
+
+// isAdhocPlan reports whether a file is a plan of cmd/adhoc, whatever its name is.
+func isAdhocPlan(name string, raw []byte) bool {
+	var plan struct {
+		Devices []string
+		Apps    []struct{ Identifier, Profile string }
+	}
+	return strings.EqualFold(path.Ext(name), ".json") && json.Unmarshal(raw, &plan) == nil &&
+		len(plan.Devices) > 0 && len(plan.Apps) > 0 && plan.Apps[0].Identifier != "" && plan.Apps[0].Profile != ""
 }

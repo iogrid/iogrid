@@ -43,7 +43,9 @@ out of time, 125 that ioGrid could not do its part, 130 that the build was cance
   The limit is 300 MB, packed. Results that the tool has fetched before stay with you too:
   the folder it makes for them has a `.gitignore` of its own.
 - **Files that look like a key** (`.p12`, `.p8`, `.keystore`, `.env.production`, SSH keys
-  and others) stop the tool before anything is sent. Two ways out:
+  and others) stop the tool before anything is sent. In tools after `v0.1.3-cli` so do
+  provisioning profiles, which hold the numbers of iPhones, and what
+  [`cmd/adhoc`](./sign-ad-hoc.md) reads and writes. Two ways out:
   - It is a secret: name it in `.gitignore`, and if it is committed already also run
     `git rm --cached FILE` and commit that. `.gitignore` alone does nothing for a
     committed file. What the build needs from it goes into `--secret`.
