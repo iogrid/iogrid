@@ -100,12 +100,14 @@ describe("the screen", () => {
   let supported: boolean;
   let asked: ToServer[];
   let screen: Screen;
+  let ready: number;
   const picture = (number: number, key = false, jpeg = false): Picture => ({ jpeg, key: key || jpeg, number, time: number, data: new Uint8Array(3) });
   const settle = () => new Promise((r) => setTimeout(r, 0));
 
   beforeEach(() => {
     decoders = [];
     asked = [];
+    ready = 0;
     supported = true;
     vi.stubGlobal("EncodedVideoChunk", class {
       constructor(readonly o: { type: string; timestamp: number }) {}
@@ -130,7 +132,7 @@ describe("the screen", () => {
         this.queue.push(`${c.o.type} ${c.o.timestamp}`);
       }
     });
-    screen = new Screen(document.createElement("canvas"), (m) => asked.push(m), () => {});
+    screen = new Screen(document.createElement("canvas"), (m) => asked.push(m), () => ready++);
   });
   afterEach(() => {
     screen.close();
@@ -171,6 +173,31 @@ describe("the screen", () => {
     }
     expect(decoders).toHaveLength(3);
     expect(asked).toEqual([{ t: "keyframe" }, { t: "keyframe" }, { t: "codec", want: "jpeg" }]);
+  });
+
+  it("a picture that the decoder does not even take is a broken one", async () => {
+    screen.begin(h264);
+    await settle();
+    screen.picture(picture(1, true));
+    vi.stubGlobal("EncodedVideoChunk", class {
+      constructor() {
+        throw new TypeError("not a time");
+      }
+    });
+    screen.picture(picture(2));
+    await settle();
+    expect(decoders).toHaveLength(2);
+    expect(asked).toEqual([{ t: "keyframe" }]);
+  });
+
+  // A browser draws nothing in a tab that is not seen, and the title of the tab has to change there.
+  it("says that a picture is there before it is drawn", async () => {
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    screen.begin(h264);
+    await settle();
+    expect(ready).toBe(0);
+    decoders[0]!.output({ close() {} });
+    expect(ready).toBe(1);
   });
 
   it("a slow browser skips to the next key frame", async () => {

@@ -82,8 +82,9 @@ export function remember(m: Memory): void {
 }
 
 /**
- * Takes the reference out of the address: whoever sees the address bar or the history could
- * use up the link. It returns undefined if there is none, and "" for one that cannot be right.
+ * Takes the reference out of the address: whoever sees the address bar could use up the link.
+ * The browser's own history keeps the address of the first load all the same, and no page can
+ * change that. It returns undefined if there is none, and "" for one that cannot be right.
  */
 export function takeReference(): string | undefined {
   const part = window.location.hash.slice(1);

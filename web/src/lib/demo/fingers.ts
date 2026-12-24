@@ -5,8 +5,11 @@ export interface Point {
   y: number;
 }
 
+/** The place on the other side of the middle. */
+export const other = ({ x, y }: Point): Point => ({ x: 1 - x, y: 1 - y });
+
 /** What is needed of a PointerEvent. */
-export type Pointer = Pick<PointerEvent, "pointerId" | "pointerType" | "clientX" | "clientY" | "altKey">;
+export type Pointer = Pick<PointerEvent, "pointerId" | "clientX" | "clientY" | "altKey">;
 
 /** So long a finger that moves waits for the next message, in ms: 50 a second for each. */
 const EVERY = 20;
@@ -68,7 +71,7 @@ export class Fingers {
   }
 
   private tell(phase: "down" | "move" | "up", f: { ids: (0 | 1)[]; at: Point }): void {
-    const at = f.ids.map((_, i) => (i === 0 ? f.at : { x: 1 - f.at.x, y: 1 - f.at.y }));
+    const at = f.ids.map((_, i) => (i === 0 ? f.at : other(f.at)));
     f.ids.forEach((id, i) => this.send({ t: "touch", phase, ...at[i]!, id }));
     if (at.length === 2) this.pair(phase === "up" ? [] : at);
   }

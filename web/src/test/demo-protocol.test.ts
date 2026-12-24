@@ -1,9 +1,10 @@
 /** The page and the contract (docs/contracts/demo-v1), and each word of the servers. */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Fingers } from "@/lib/demo/fingers";
+import { KeyFinger } from "@/lib/demo/key-finger";
 import { keyMessage, readMessage, readPicture, textMessages, typed, type ToServer } from "@/lib/demo/protocol";
 import { REASONS, REFUSALS, about, clock, typical, waitingFor } from "@/lib/demo/words";
 
@@ -75,16 +76,27 @@ describe("typing", () => {
     expect(typed("", "a")).toEqual([{ t: "text", text: "a" }]);
     expect(typed("ab", "a")).toEqual([del]);
     expect(typed("👋", "")).toEqual([del]);
+    // One letter for a person and for iOS: a flag, a hand with a colour, a family.
+    for (const one of ["🇩🇪", "👍🏽", "👨‍👩‍👧"]) expect(typed(`a${one}`, "a"), one).toEqual([del]);
+    expect(typed("👍", "👍🏽")).toEqual([del, { t: "text", text: "👍🏽" }]);
+    // iOS takes each mark alone in Arabic, Hebrew, Hindi and Thai, but not the one of a Latin letter.
+    for (const two of ["\u0628\u064e", "\u05e9\u05c1", "\u0915\u093f", "\u0e01\u0e34"]) expect(typed(two, ""), two).toEqual([del, del]);
+    expect(typed("e\u0301", "")).toEqual([del]);
+    expect(typed("\u0628\u064e", "\u0628")).toEqual([del]);
     // A phone puts in another word.
     expect(typed("teh", "the ")).toEqual([del, del, { t: "text", text: "he " }]);
     expect(typed("same", "same")).toEqual([]);
   });
 
   const key = (k: Partial<KeyboardEvent>) =>
-    keyMessage({ key: "a", ctrlKey: false, metaKey: false, isComposing: false, getModifierState: () => false, ...k });
+    keyMessage({ key: "a", altKey: false, ctrlKey: false, metaKey: false, isComposing: false, getModifierState: () => false, ...k });
   it("keys", () => {
     expect(key({})).toEqual({ t: "text", text: "a" });
     expect(key({ key: "Backspace" })).toEqual({ t: "key", key: "delete" });
+    expect(key({ key: "\u0644\u0627" })).toEqual({ t: "text", text: "\u0644\u0627" }); // one key in Arabic
+    expect(key({ key: "@", altKey: true })).toEqual({ t: "text", text: "@" });
+    expect(key({ key: "ArrowLeft" })).toEqual({ t: "key", key: "arrow-left" });
+    expect(key({ key: "ArrowLeft", altKey: true })).toBeNull();
     // The way out for whoever has no mouse.
     expect(key({ key: "Tab" })).toBeNull();
     for (const k of [{ ctrlKey: true }, { metaKey: true }, { isComposing: true }, { key: "Shift" }, { key: "Dead" }, { key: "F5" }]) {
@@ -101,7 +113,7 @@ describe("fingers", () => {
     const f = new Fingers(() => new DOMRect(100, 50, 200, 400), (m) => sent.push(m), (p) => pairs.push(p.length));
     return { f, sent, pairs };
   };
-  const at = (clientX: number, clientY: number, more = {}) => ({ pointerId: 1, pointerType: "mouse", clientX, clientY, altKey: false, ...more });
+  const at = (clientX: number, clientY: number, more = {}) => ({ pointerId: 1, clientX, clientY, altKey: false, ...more });
 
   it("a place is a part of the picture, and never outside", () => {
     const { f, sent } = setup();
@@ -140,6 +152,88 @@ describe("fingers", () => {
   });
 });
 
+describe("the keys as a finger", () => {
+  let sent: string[];
+  let at: string;
+  let finger: KeyFinger;
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  const press = (key: string, more = {}) => finger.press(key, { shiftKey: false, repeat: false, ...more });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+    sent = [];
+    at = "";
+    const place = () => new DOMRect(100, 50, 200, 400);
+    const fingers = new Fingers(place, (m) => m.t === "touch" && sent.push(`${m.phase} ${round(m.x)} ${round(m.y)}`));
+    finger = new KeyFinger(place, fingers, (p) => (at = `${round(p.x)} ${round(p.y)}`));
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  it("the arrows move the point, Enter taps there", () => {
+    expect([press("arrow-right"), press("arrow-down")]).toEqual([true, true]);
+    expect([at, sent]).toEqual(["0.525 0.513", []]); // the same way in both directions, in points
+    expect(press("enter")).toBe(true);
+    press("enter", { repeat: true });
+    finger.lift();
+    expect(sent).toEqual(["down 0.525 0.513", "up 0.525 0.513"]);
+    expect([press("delete"), press("escape")]).toEqual([false, false]); // these are for the app
+  });
+
+  it("it goes faster while the key is held, and never out of the picture", () => {
+    press("arrow-left", { repeat: true });
+    expect(at).toBe("0.45 0.5");
+    for (let i = 0; i < 50; i++) press("arrow-left", { repeat: true });
+    for (let i = 0; i < 50; i++) press("arrow-down", { repeat: true });
+    expect(at).toBe("0 1");
+  });
+
+  it("Enter and the arrows pull something", () => {
+    press("enter");
+    vi.advanceTimersByTime(30);
+    press("arrow-up", { repeat: true });
+    finger.lift();
+    expect(sent).toEqual(["down 0.5 0.5", "move 0.5 0.475", "up 0.5 0.475"]);
+  });
+
+  it("Shift and an arrow swipe over more than half, and the finger rests at the end", () => {
+    expect(press("arrow-left", { shiftKey: true })).toBe(true);
+    vi.advanceTimersByTime(125);
+    // One after the other.
+    expect([press("arrow-left", { shiftKey: true }), press("arrow-down"), press("enter")]).toEqual([true, true, true]);
+    finger.lift();
+    vi.advanceTimersByTime(125);
+    expect(sent.slice(0, 2)).toEqual(["down 0.6 0.5", "move 0.54 0.5"]);
+    expect(sent.at(-1)).toBe("move 0 0.5");
+    vi.advanceTimersByTime(100);
+    expect(sent.at(-1)).toBe("move 0 0.5");
+    vi.advanceTimersByTime(25);
+    expect(sent.at(-1)).toBe("up 0 0.5");
+    const { length } = sent;
+    vi.advanceTimersByTime(1000);
+    expect([sent.length, at]).toEqual([length, ""]); // the point stays where it was
+  });
+
+  it("a swipe begins at the point where there is room, also at the edge", () => {
+    for (let i = 0; i < 20; i++) press("arrow-left", { repeat: true });
+    press("arrow-right", { shiftKey: true });
+    vi.advanceTimersByTime(1000);
+    expect([sent[0], sent.at(-1)]).toEqual(["down 0 0.5", "up 0.6 0.5"]);
+  });
+
+  it("goes up when the keys go somewhere else", () => {
+    press("arrow-up", { shiftKey: true });
+    vi.advanceTimersByTime(50);
+    finger.stop();
+    expect(sent.at(-1)).toMatch(/^up/);
+    const { length } = sent;
+    vi.advanceTimersByTime(1000);
+    expect(sent).toHaveLength(length);
+    press("enter");
+    finger.stop();
+    expect(sent.slice(length)).toEqual(["down 0.5 0.5", "up 0.5 0.5"]);
+  });
+});
+
 describe("words", () => {
   const go = read("coordinator/services/build-gateway/internal/demos/demos.go");
   const all = (pattern: RegExp) => [...go.matchAll(pattern)].map((m) => m[1]!);
@@ -148,6 +242,12 @@ describe("words", () => {
     const reasons = all(/\bReason = "([a-z_]+)"/g);
     expect(reasons.length).toBeGreaterThan(8);
     expect(Object.keys(REASONS).sort()).toEqual(reasons.sort());
+  });
+
+  // demos.go gives the start back only when no picture came.
+  it("promises a start back only where it is always given back", () => {
+    const back = Object.entries(REASONS).filter(([, w]) => w.text.includes("does not count")).map(([r]) => r);
+    expect(back.sort()).toEqual(["no_machine", "start_failed"]);
   });
 
   it("each refusal that a visitor can get has its sentence", () => {
@@ -165,9 +265,9 @@ describe("words", () => {
     expect(waitingFor({ ...s, machine: true })).toBe("It is your turn. We wait for a free Mac.");
     const starting = { ...s, state: "starting" } as const;
     expect(waitingFor(starting)).toBe("A Mac prepares a fresh machine for you.");
-    expect(waitingFor(starting, "booting")).toBe("The simulated iPhone starts. That can take a minute.");
+    expect(waitingFor(starting, "booting")).toBe("The simulated iPhone starts. That can take a few minutes.");
     expect(waitingFor(starting, "installing")).toBe("The app is being installed.");
-    expect(waitingFor(starting, "launching")).toMatch(/^The app opens\. .*two minutes/);
+    expect(waitingFor(starting, "launching")).toMatch(/^The app opens\. /);
     expect(waitingFor(starting, "running")).toBe("The first picture is on its way.");
     expect(typical(s)).toMatch(/not measured/);
     expect(typical({ ...s, typical_start_seconds: 250, typical_of_starts: 1 })).toMatch(/last start took about 4 minutes/);

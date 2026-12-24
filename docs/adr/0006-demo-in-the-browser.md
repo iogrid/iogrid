@@ -152,6 +152,11 @@ Pictures, touches, keys and text are in memory until they are sent on, and in no
 page. The logs have the id of the demo, its state, its reason, counts and times. The page loads no analytics, no wallet and
 no third-party script, and takes the reference out of the address bar before anything else.
 
+One place is out of its reach: the browser's own history, on the disk of the visitor, keeps the address of the first load with the
+reference (MEASURED: it is in the history file of Chromium). So whoever uses the same browser profile later can start the link as long as it lives. He gets
+a fresh machine and nothing of the first demo. A reference that works once would prevent it, and a link that is opened again on
+another day would be dead; the maker's 7 days, 20 starts and `DELETE` limit it instead.
+
 ### 9. Threats (STRIDE)
 
 | | Threat | What stands against it |
@@ -169,6 +174,15 @@ no third-party script, and takes the reference out of the address bar before any
 | D | a link is spread and burns the maker's minutes | 20 starts, one at a time, 2 per workspace, `DELETE` ends it at once |
 | D | demos take the only Mac | section 7 |
 | E | a breach of `demo-gateway` | it has no database, no store, no key of a customer, and may connect to two services |
+
+### 10. Keys as a finger
+
+Whoever can use neither a mouse nor a touch screen has to be able to tap and swipe (WCAG 2.1.1). After "Tap with keys" the arrow
+keys move a point over the picture, Enter is the finger there, for as long as it is held, and Shift with an arrow swipes. It is a
+mode with a button, because the app needs the arrow keys and Enter too, in a text for example; all other keys type also in the
+mode. The page makes touches of them, so the relay and the device know nothing of it. A swipe goes over 60 percent of the
+picture and rests for 0.1 s before the finger goes up: a page turns from its half on, and without the rest a list would run on past
+what was not read (INFERRED from how iOS scrolls, not tried with a real app). It helps people who see the picture.
 
 ## Not met yet
 
@@ -188,7 +202,8 @@ no third-party script, and takes the reference out of the address bar before any
   itself needs a Mac only to run: its Swift part is compiled in the machine by the Xcode that is there.
 - One more service to run: 32 MiB at rest, one replica, up to 12 minutes to stop.
 - While demos are the only work of a Mac, a build that comes in waits up to 12 minutes for a VM slot if one Mac has only one.
-- The time from "Start" to the picture is that of a fresh VM, and then one to three minutes in which the simulated iPhone starts and
-  settles. The page says which step it is at and shows the middle of the last 20 real starts, or that there is none yet.
+- The time from "Start" to the picture is that of a fresh VM, and then some minutes in which the simulated iPhone starts and
+  settles. On the first real Mac the first picture came after 253 s, and after 153 s at the second start. The page names no time that
+  nobody keeps. It says which step it is at and shows the middle of the last 20 real starts, or that there is none yet.
 
 **Status:** Accepted

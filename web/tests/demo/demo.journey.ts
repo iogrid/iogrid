@@ -109,6 +109,8 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await expect(page).toHaveTitle(/^Shop is ready/);
     await hasColour(page, "start");
     await isLive(page);
+    const icons = await page.getByRole("group", { name: "iPhone" }).locator("svg").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().width));
+    expect(icons, "each button has room for its icon").toEqual([16, 16, 16, 16, 16, 16]);
     // The keyboard is where it is needed.
     await expect(screen(page)).toBeFocused();
     await accessible(page, "while it runs");
@@ -240,6 +242,34 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await hasColour(page, "typed");
   await press("Home", "Space"); // Tab leaves the screen
   await hasColour(page, "home");
+
+  // A tap and a swipe, without a mouse: the picture changes only when a finger went up.
+  await press("Tap with keys");
+  await expect(screen(page)).toBeFocused();
+  await expect(page.getByRole("status").filter({ hasText: "You tap with keys." })).toBeVisible();
+  await expect(screen(page)).toHaveAccessibleDescription(/arrow keys move the point\. Enter taps/);
+  const point = screen(page).locator("xpath=following-sibling::span");
+  const where = () =>
+    point.evaluate((e) => {
+      const [p, c] = [e.getBoundingClientRect(), e.parentElement!.querySelector("canvas")!.getBoundingClientRect()];
+      return [(p.x + p.width / 2 - c.x) / c.width, (p.y + p.height / 2 - c.y) / c.height].map((v) => Math.round(v * 100) / 100);
+    });
+  expect(await where()).toEqual([0.5, 0.5]);
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowDown");
+  expect(await where()).toEqual([0.5, 0.73]);
+  await accessible(page, "with the point of the keys");
+  await keep(page, "computer-11-keys");
+  await page.keyboard.press("Enter");
+  await hasColour(page, "tapped");
+  await expect(page.getByText("The app waits for a text."), "the tap was where the point is").toBeVisible();
+  await press("Home", "Space");
+  await hasColour(page, "home");
+  await page.keyboard.press("Shift+Tab");
+  await expect(screen(page)).toBeFocused();
+  await page.keyboard.press("Shift+ArrowUp");
+  await hasColour(page, "tapped");
+  await page.keyboard.type("y");
+  await hasColour(page, "typed");
   await press("End");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "End", exact: true })).toBeFocused();
@@ -249,6 +279,16 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeFocused();
   await mac.ended;
   expect(wrong).toEqual([]);
+  await context.close();
+});
+
+test("with the few colours of the browser a button is still one", async ({ browser }) => {
+  const { context, page } = await visitor(browser, { forcedColors: "active" });
+  await page.goto(await stage.link());
+  const start = page.getByRole("button", { name: "Start" });
+  await expect(start).toBeEnabled();
+  expect(await start.evaluate((e) => getComputedStyle(e).borderTopWidth)).toBe("1px");
+  await keep(page, "computer-12-forced-colours");
   await context.close();
 });
 

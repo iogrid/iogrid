@@ -57,8 +57,10 @@ Demos are switched off until one has worked on a real Mac. Until then every call
 A page that tells what happens. Nothing starts before he presses **Start**. Then he waits for a
 fresh machine and sees for how long already, and how long others have waited. He taps and
 swipes with the mouse or a finger, types, turns the phone, and starts the app again. The page
-works with a keyboard alone. What is *inside* the picture cannot be read by a screen reader:
-it is a film of your app, so describe the app to a visitor who does not see.
+works with a keyboard alone: after **Tap with keys** the arrow keys move a point over the
+picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the picture cannot
+be read by a screen reader: it is a film of your app, so describe the app to a visitor who does
+not see.
 
 A demo lasts 10 minutes, and ends after 2 minutes without a touch. A simulated iPhone has no camera, no push messages,
 no VPN and no phone calls.

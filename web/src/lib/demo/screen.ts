@@ -65,7 +65,8 @@ export class Screen {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly ask: (m: ToServer) => void,
-    private readonly drawn: () => void,
+    /** A picture is there. The browser draws only in a tab that is seen, so this does not wait for that. */
+    private readonly ready: () => void,
   ) {}
 
   /** The next pictures are of this kind. */
@@ -106,7 +107,11 @@ export class Screen {
       this.ask({ t: "keyframe" });
       return;
     }
-    this.decoder.decode(new EncodedVideoChunk({ type: p.key ? "key" : "delta", timestamp: p.time, data: p.data }));
+    try {
+      this.decoder.decode(new EncodedVideoChunk({ type: p.key ? "key" : "delta", timestamp: p.time, data: p.data }));
+    } catch {
+      this.fails(hello); // it does not even take it
+    }
   }
 
   private reset(): void {
@@ -174,6 +179,7 @@ export class Screen {
   private show(f: VideoFrame | ImageBitmap): void {
     this.next?.close();
     this.next = f;
+    this.ready();
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
@@ -186,7 +192,6 @@ export class Screen {
       }
       canvas.getContext("2d")?.drawImage(next, 0, 0, hello.width, hello.height);
       next.close();
-      this.drawn();
     });
   }
 }

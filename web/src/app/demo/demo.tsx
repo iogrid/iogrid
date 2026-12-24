@@ -133,6 +133,9 @@ function Intro({ ready, asking, onStart }: { ready: boolean; asking: boolean; on
 }
 
 function Message({ title, text, children }: { title: string; text: string; children?: React.ReactNode }) {
+  React.useEffect(() => {
+    document.title = `${title} — iogrid`; // he may be in another tab
+  }, [title]);
   return (
     <div className="container-page max-w-3xl py-16 sm:py-24">
       <FocusedHeading className="text-3xl font-bold tracking-tight sm:text-4xl">{title}</FocusedHeading>

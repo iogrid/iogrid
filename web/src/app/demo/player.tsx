@@ -1,16 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { Hand, Home, Power, RefreshCw, RotateCw } from "lucide-react";
+import { Hand, Home, Keyboard, Power, RefreshCw, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { demoState, socketUrl } from "@/lib/demo/calls";
 import { Connection } from "@/lib/demo/connection";
-import { Fingers, type Point } from "@/lib/demo/fingers";
+import { Fingers, other, type Point } from "@/lib/demo/fingers";
+import { KeyFinger } from "@/lib/demo/key-finger";
 import { keyMessage, textMessages, typed, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
-import { REASONS, REFUSALS, UNKNOWN, clock, typical, waitingFor, type Words } from "@/lib/demo/words";
+import { REASONS, REFUSALS, UNHEARD, UNKNOWN, clock, typical, waitingFor, type Words } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { FocusedHeading } from "./heading";
@@ -31,6 +32,7 @@ const ASK_AFTER = 4;
 /** The demo from "Start" to its end: the line, the picture, and all that one can do. */
 export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: Props) {
   const canvas = React.useRef<HTMLCanvasElement>(null);
+  const question = React.useRef<HTMLDialogElement>(null);
   const [state, setState] = React.useState(first && { ...first, at: Date.now() });
   const [hello, setHello] = React.useState<Hello>();
   const [device, setDevice] = React.useState<string>();
@@ -40,6 +42,8 @@ export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: 
   const [lost, setLost] = React.useState(0);
   const [blocked, setBlocked] = React.useState(false);
   const [two, setTwo] = React.useState(false);
+  const [keys, setKeys] = React.useState(false);
+  const keysHelp = React.useId();
   const [ending, setEnding] = React.useState(false);
   const send = React.useRef<(m: ToServer) => void>(() => {});
   const tell = React.useCallback((m: ToServer) => send.current(m), []);
@@ -75,6 +79,7 @@ export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: 
       link(link, tries) {
         opened ||= link === "open";
         setLost(tries);
+        if (tries > 0) setWarning(undefined); // the next connection says it again if it is still so
         if (link === "open") setBlocked(false);
         if (tries === 0 || tries % ASK_AFTER !== 0) return;
         void demoState(buildUrl, id, viewerKey).then((a) => {
@@ -102,23 +107,35 @@ export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: 
     };
   }, [buildUrl, id, viewerKey, tell]);
 
+  // Also when the line comes back.
+  React.useEffect(() => {
+    if (ending && lost === 0) tell({ t: "end" });
+  }, [ending, lost, tell]);
   // Without an answer it is over for the visitor all the same: a machine without him is deleted.
   React.useEffect(() => {
     if (!ending) return;
-    tell({ t: "end" });
-    const t = setTimeout(() => ends.current.onOver(REASONS.ended_by_visitor!), 3000);
+    const t = setTimeout(() => ends.current.onOver(UNHEARD), 3000);
     return () => clearTimeout(t);
-  }, [ending, tell]);
+  }, [ending]);
 
   // The visitor may be in another tab while the machine starts, and the time runs from the first picture.
   const app = state?.app ?? "The app";
+  const idle = warning?.reason === "idle";
   React.useEffect(() => {
-    document.title = picture ? `${app} is ready — iogrid` : "Your demo starts — iogrid";
-  }, [picture, app]);
-  React.useEffect(() => {
+    const now = idle ? "Are you still there?" : picture ? `${app} is ready` : "Your demo starts";
+    document.title = `${now} — iogrid`;
+  }, [idle, picture, app]);
+  // The keyboard goes to the picture, unless it is in use somewhere else.
+  const toPicture = React.useCallback(() => {
     const now = document.activeElement;
-    if (picture && (!now || now === document.body || now.tagName === "H1")) canvas.current?.focus({ preventScroll: true });
-  }, [picture]);
+    if (!now || now === document.body || now.tagName === "H1") canvas.current?.focus({ preventScroll: true });
+  }, []);
+  React.useEffect(() => {
+    if (picture) toPicture();
+  }, [picture, toPicture]);
+  React.useEffect(() => {
+    if (keys) canvas.current?.focus();
+  }, [keys]);
 
   const happens = state ? waitingFor(state, device) : "We look for your demo.";
   const wide = hello !== undefined && hello.width > hello.height;
@@ -159,16 +176,28 @@ export function Player({ buildUrl, id, viewerKey, first, onOver, onElsewhere }: 
       {!picture && <Waiting state={state} happens={happens} />}
 
       <div className={cn("flex items-start justify-center lg:col-start-1 lg:row-span-2 lg:row-start-1", !picture && "hidden")}>
-        <Phone ref={canvas} app={app} tell={tell} two={two} />
+        <Phone ref={canvas} app={app} tell={tell} two={two} keys={keys} keysHelp={keysHelp} />
       </div>
 
       {picture ? (
-        <Tools tell={tell} wide={wide} keyboard={keyboard} two={two} onTwo={setTwo} onEnd={() => setEnding(true)} />
+        <Tools
+          tell={tell}
+          wide={wide}
+          keyboard={keyboard}
+          two={two}
+          onTwo={setTwo}
+          keys={keys}
+          keysHelp={keysHelp}
+          onKeys={setKeys}
+          onEnd={() => question.current!.showModal()}
+        />
       ) : (
         <div className="mt-6">
-          <End text="Stop waiting" onEnd={() => setEnding(true)} />
+          <End text="Stop waiting" className="w-full sm:w-auto" onEnd={() => question.current!.showModal()} />
         </div>
       )}
+      {/* Here, so that it stays open when the picture comes. The button that opened it may be gone then. */}
+      <Question ref={question} onEnd={() => setEnding(true)} onClose={toPicture} />
     </div>
   );
 }
@@ -235,26 +264,41 @@ function Waiting({ state, happens }: { state?: DemoState & { at: number }; happe
   );
 }
 
-/** The screen of the iPhone. `two`: one pointer is two fingers. */
 interface PhoneProps {
   app: string;
   tell(m: ToServer): void;
+  /** One pointer is two fingers. */
   two: boolean;
+  /** The arrow keys and Enter are a finger. */
+  keys: boolean;
+  /** The id of the text that says so. */
+  keysHelp: string;
 }
 
-const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ app, tell, two }, ref) {
+/** The screen of the iPhone. */
+const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ app, tell, two, keys, keysHelp }, ref) {
   const own = React.useRef<HTMLCanvasElement>(null);
   React.useImperativeHandle(ref, () => own.current!);
   const help = React.useId();
   const [pair, setPair] = React.useState<Point[]>([]);
-  const fingers = React.useMemo(() => new Fingers(() => own.current!.getBoundingClientRect(), tell, setPair), [tell]);
+  const [point, setPoint] = React.useState<Point>({ x: 0.5, y: 0.5 });
+  const { fingers, keyFinger } = React.useMemo(() => {
+    const place = () => own.current!.getBoundingClientRect();
+    const fingers = new Fingers(place, tell, setPair);
+    return { fingers, keyFinger: new KeyFinger(place, fingers, setPoint) };
+  }, [tell]);
   fingers.two = two;
 
   React.useEffect(() => {
     const leave = () => fingers.liftAll();
     window.addEventListener("blur", leave);
-    return () => window.removeEventListener("blur", leave);
-  }, [fingers]);
+    return () => {
+      window.removeEventListener("blur", leave);
+      keyFinger.stop();
+    };
+  }, [fingers, keyFinger]);
+
+  const marks = pair.length > 0 ? pair : keys ? (two ? [point, other(point)] : [point]) : [];
 
   return (
     <div className="relative rounded-[2.25rem] border border-border bg-neutral-900 p-2.5">
@@ -263,7 +307,7 @@ const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ a
         tabIndex={0}
         role="application"
         aria-label={`Screen of ${app}`}
-        aria-describedby={help}
+        aria-describedby={`${help} ${keysHelp}`}
         className="block h-auto max-h-[max(16rem,calc(100dvh-17rem))] w-auto max-w-full cursor-pointer touch-none select-none rounded-[1.75rem] outline-none focus-visible:ring-4 focus-visible:ring-ring lg:max-h-[max(20rem,calc(100dvh-11rem))]"
         onPointerDown={(e) => {
           if (e.button !== 0) return;
@@ -281,22 +325,26 @@ const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ a
           const m = keyMessage(e.nativeEvent);
           if (!m) return;
           e.preventDefault();
-          tell(m);
+          if (!(keys && m.t === "key" && keyFinger.press(m.key, e))) tell(m);
         }}
+        onKeyUp={(e) => {
+          if (e.key === "Enter") keyFinger.lift();
+        }}
+        onBlur={() => keyFinger.stop()}
         onPaste={(e) => textMessages(e.clipboardData.getData("text")).forEach(tell)}
       />
-      {pair.map((p, i) => (
+      {marks.map((p, i) => (
         <Finger key={i} at={p} />
       ))}
       <p id={help} className="sr-only">
-        A live picture of the app. A screen reader cannot read what is in it. Keys that you press go to the app. Tab
-        leaves the screen.
+        A live picture of the app. A screen reader cannot read what is in it. Tab leaves the screen.
+        {!keys && " Keys that you press go to the app. To tap and swipe with keys, press “Tap with keys” after the screen."}
       </p>
     </div>
   );
 });
 
-/** Shows where a finger is while one pointer is two. */
+/** Shows where a finger is while one pointer is two, or where the point of the keys is. */
 function Finger({ at }: { at: Point }) {
   const place = (part: number) => `calc(0.625rem + ${part} * (100% - 1.25rem))`; // inside the frame
   return (
@@ -315,39 +363,62 @@ function Tools(props: {
   keyboard: boolean;
   two: boolean;
   onTwo(on: boolean): void;
+  keys: boolean;
+  keysHelp: string;
+  onKeys(on: boolean): void;
   onEnd(): void;
 }) {
-  const { tell, wide, keyboard, two, onTwo, onEnd } = props;
+  const { tell, wide, keyboard, two, onTwo, keys, keysHelp, onKeys, onEnd } = props;
   return (
     <div className="space-y-5 lg:col-start-2">
-      <div role="group" aria-label="iPhone" className="grid grid-cols-2 gap-2">
-        <Button variant="secondary" size="lg" onClick={() => tell({ t: "button", name: "home" })}>
-          <Home aria-hidden="true" className="h-4 w-4" /> Home
-        </Button>
-        <Button variant="secondary" size="lg" onClick={() => tell({ t: "rotate", to: wide ? "portrait" : "landscape" })}>
-          <RotateCw aria-hidden="true" className="h-4 w-4" /> Turn
-        </Button>
-        <Button
-          variant="secondary"
-          size="lg"
-          aria-pressed={two}
-          className="aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-          onClick={() => onTwo(!two)}
-        >
-          <Hand aria-hidden="true" className="h-4 w-4" /> Two fingers
-        </Button>
-        <End text="End" onEnd={onEnd} />
-        <Button variant="secondary" size="lg" className="col-span-2" onClick={() => tell({ t: "restart" })}>
-          <RefreshCw aria-hidden="true" className="h-4 w-4" /> Start the app again
-        </Button>
+      <div>
+        <div role="group" aria-label="iPhone" className="grid grid-cols-2 gap-2">
+          <Button variant="secondary" size="lg" onClick={() => tell({ t: "button", name: "home" })}>
+            <Home aria-hidden="true" className="h-4 w-4" /> Home
+          </Button>
+          <Button variant="secondary" size="lg" onClick={() => tell({ t: "rotate", to: wide ? "portrait" : "landscape" })}>
+            <RotateCw aria-hidden="true" className="h-4 w-4" /> Turn
+          </Button>
+          <Switch on={two} onChange={onTwo}>
+            <Hand aria-hidden="true" className="h-4 w-4" /> Two fingers
+          </Switch>
+          <Switch on={keys} onChange={onKeys}>
+            <Keyboard aria-hidden="true" className="h-4 w-4" /> Tap with keys
+          </Switch>
+          <Button variant="secondary" size="lg" className="col-span-2" onClick={() => tell({ t: "restart" })}>
+            <RefreshCw aria-hidden="true" className="h-4 w-4" /> Start the app again
+          </Button>
+          <End text="End" onEnd={onEnd} className="col-span-2" />
+        </div>
+        {/* A screen reader says it when it changes, and again with the screen. */}
+        <p id={keysHelp} role="status" className="text-sm [&:not(:empty)]:mt-3">
+          {keys &&
+            "You tap with keys. The arrow keys move the point. Enter taps, and holds for as long as you hold it. Shift and an arrow swipe. All other keys type into the app."}
+        </p>
       </div>
       <TypeField tell={tell} wanted={keyboard} />
       <ul className="hidden list-disc space-y-1 pl-5 text-sm text-muted-foreground lg:block">
         <li>Click to tap. Hold and move to swipe.</li>
         <li>Hold Alt (Option on a Mac) for two fingers.</li>
         <li>After a click on the screen, your keyboard types into the app. Tab leaves the screen.</li>
+        <li>No mouse? “Tap with keys” gives you a point that the arrow keys move.</li>
       </ul>
     </div>
+  );
+}
+
+/** A button that stays pressed. */
+function Switch({ on, onChange, children }: { on: boolean; onChange(on: boolean): void; children: React.ReactNode }) {
+  return (
+    <Button
+      variant="secondary"
+      size="lg"
+      aria-pressed={on}
+      className="px-2 aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+      onClick={() => onChange(!on)}
+    >
+      {children}
+    </Button>
   );
 }
 
@@ -402,38 +473,43 @@ function TypeField({ tell, wanted }: { tell(m: ToServer): void; wanted: boolean 
   );
 }
 
-/** Ends the demo, after a question: the next one has to wait for a machine again. */
-function End({ text, onEnd }: { text: string; onEnd(): void }) {
-  const dialog = React.useRef<HTMLDialogElement>(null);
-  const title = React.useId();
+function End({ text, className, onEnd }: { text: string; className?: string; onEnd(): void }) {
   return (
-    <>
-      <Button variant="secondary" size="lg" className="w-full sm:w-auto" onClick={() => dialog.current!.showModal()}>
-        <Power aria-hidden="true" className="h-4 w-4" /> {text}
-      </Button>
-      <dialog
-        ref={dialog}
-        aria-labelledby={title}
-        className="m-auto max-w-sm rounded-lg border border-border bg-background p-6 text-foreground backdrop:bg-neutral-900/60"
-      >
-        <h2 id={title} className="text-lg font-semibold">
-          End the demo?
-        </h2>
-        <p className="mt-2 text-muted-foreground">The machine is deleted, with everything in it. A new start takes time again.</p>
-        <div className="mt-6 flex gap-2">
-          <Button
-            onClick={() => {
-              dialog.current!.close();
-              onEnd();
-            }}
-          >
-            End it
-          </Button>
-          <Button variant="secondary" onClick={() => dialog.current!.close()}>
-            Go on
-          </Button>
-        </div>
-      </dialog>
-    </>
+    <Button variant="secondary" size="lg" className={className} onClick={onEnd}>
+      <Power aria-hidden="true" className="h-4 w-4" /> {text}
+    </Button>
   );
 }
+
+/** Before the end: the next demo has to wait for a machine again. */
+const Question = React.forwardRef<HTMLDialogElement, { onEnd(): void; onClose(): void }>(function Question({ onEnd, onClose }, ref) {
+  const dialog = React.useRef<HTMLDialogElement>(null);
+  React.useImperativeHandle(ref, () => dialog.current!);
+  const title = React.useId();
+  return (
+    <dialog
+      ref={dialog}
+      onClose={onClose}
+      aria-labelledby={title}
+      className="m-auto max-w-sm rounded-lg border border-border bg-background p-6 text-foreground backdrop:bg-neutral-900/60"
+    >
+      <h2 id={title} className="text-lg font-semibold">
+        End the demo?
+      </h2>
+      <p className="mt-2 text-muted-foreground">The machine is deleted, with everything in it. A new start takes time again.</p>
+      <div className="mt-6 flex gap-2">
+        <Button
+          onClick={() => {
+            dialog.current!.close();
+            onEnd();
+          }}
+        >
+          End it
+        </Button>
+        <Button variant="secondary" onClick={() => dialog.current!.close()}>
+          Go on
+        </Button>
+      </div>
+    </dialog>
+  );
+});

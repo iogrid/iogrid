@@ -16,12 +16,12 @@ export const REASONS: Record<string, Words> = {
   left: say("The demo has ended.", "Your browser was away for more than half a minute, so the machine was deleted."),
   idle: say("The demo has ended.", "Nobody touched the app for a while. We need the machine for the next person."),
   time_over: say("The time is over.", "Each demo has the same length. The machine is deleted, with everything that you typed."),
-  device_lost: say("The machine is gone.", "The Mac that showed the app does not answer any more. That was not your fault. The start does not count."),
+  device_lost: say("The machine is gone.", "The Mac that showed the app does not answer any more. That was not your fault. Please start again."),
   start_failed: say("The app did not start.", "No picture came in time. The start does not count. If it happens again, tell the person who gave you the link."),
   no_machine: say("No Mac was free.", "All Macs were busy for a long time. The start does not count. Please try again later."),
   link_ended: say("The link is closed.", "The maker of the app has ended this link. Ask for a new one.", false),
-  switched_off: say("Demos are switched off at the moment.", "That is for all demos, not only for yours. The start does not count. Please try again later."),
-  interrupted: say("The demo was interrupted.", "Something on our side stopped. The start does not count. Please start again."),
+  switched_off: say("Demos are switched off at the moment.", "That is for all demos, not only for yours. Please try again later."),
+  interrupted: say("The demo was interrupted.", "Something on our side stopped. Please start again."),
 };
 
 /** For each answer that is a no (docs/how-to/show-an-app-in-the-browser.md). */
@@ -42,11 +42,17 @@ export const REFUSALS: Record<string, Words> = {
 /** The demo that this tab had is not known any more. */
 export const UNKNOWN = say("This demo is not there any more.", "It has ended, and its machine is deleted.");
 
-/** The states of the device while there is no picture: one to three minutes in all. */
+/** He pressed "End", and nobody has said yet that it is so: without him the machine is deleted as well. */
+export const UNHEARD = say(
+  "You have ended the demo.",
+  "We have no answer yet, perhaps because the connection is lost. The machine is deleted within half a minute, with everything that you typed.",
+);
+
+/** The states of the device while there is no picture. No step has a time that it surely keeps. */
 const STEPS: Record<string, string> = {
-  booting: "The simulated iPhone starts. That can take a minute.",
+  booting: "The simulated iPhone starts. That can take a few minutes.",
   installing: "The app is being installed.",
-  launching: "The app opens. The picture comes when the phone has settled, after two minutes at the latest.",
+  launching: "The app opens. The picture comes when the phone has settled. That can take a few minutes.",
   running: "The first picture is on its way.",
 };
 

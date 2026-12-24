@@ -137,21 +137,33 @@ const KEYS: Record<string, string> = {
  * as everywhere (WCAG 2.1.2), and for what belongs to the browser.
  */
 export function keyMessage(
-  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "isComposing"> & { getModifierState?(k: string): boolean },
+  e: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "isComposing"> & { getModifierState?(k: string): boolean },
 ): ToServer | null {
   // The right Alt key of many keyboards also says that Ctrl is down.
   if (e.isComposing || e.metaKey || (e.ctrlKey && !e.getModifierState?.("AltGraph"))) return null;
-  if (Object.hasOwn(KEYS, e.key)) return { t: "key", key: KEYS[e.key]! };
-  return Array.from(e.key).length === 1 ? { t: "text", text: e.key } : null;
+  // With Alt they belong to the browser: Alt and the left arrow go back.
+  if (Object.hasOwn(KEYS, e.key)) return e.altKey ? null : { t: "key", key: KEYS[e.key]! };
+  // The names of keys are Latin words. One key of an Arabic keyboard gives two letters.
+  return Array.from(e.key).length === 1 || /[^ -~]/.test(e.key) ? { t: "text", text: e.key } : null;
 }
+
+const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * What one "delete" takes away in iOS: a whole letter, also a flag or a hand with a colour,
+ * which are several characters. But in Hebrew, Arabic, Hindi, Thai and all others from
+ * U+0530 to U+194F each mark is taken alone (CoreFoundation, CFString.c, "backward deletion").
+ */
+const split = (s: string) =>
+  Array.from(letters.segment(s), (l) => l.segment.split(/(?=[\u0530-\u10ff\u1200-\u194f])/)).flat();
 
 /**
  * What has to be typed so that a text field that had `before` has `after`. Phones do not
  * tell which key was pressed, and put in whole words, so this is what works everywhere.
  */
 export function typed(before: string, after: string): ToServer[] {
-  const a = Array.from(before);
-  const b = Array.from(after);
+  const a = split(before);
+  const b = split(after);
   let same = 0;
   while (same < a.length && same < b.length && a[same] === b[same]) same++;
   return [

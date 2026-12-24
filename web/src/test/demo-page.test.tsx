@@ -17,7 +17,7 @@ class Socket {
   bufferedAmount = 0;
   sent: ToServer[] = [];
   onopen?: () => void;
-  onmessage?: (e: { data: string }) => void;
+  onmessage?: (e: { data: string | ArrayBuffer }) => void;
   onclose?: (e: { code: number }) => void;
   constructor(readonly url: string) {
     Socket.all.push(this);
@@ -36,6 +36,15 @@ const open = (hash: string) => {
   window.history.replaceState(null, "", `/demo${hash}`);
   return render(<Demo buildUrl="https://build.example" />);
 };
+/** The first picture comes, in JPEG. */
+const picture = async () => {
+  say({ t: "demo", ...demo, state: "running", left_seconds: 600 });
+  say({ t: "hello", width: 200, height: 400, codec: "jpeg", device: "iPhone" });
+  const data = Uint8Array.from({ length: 20 }, (_, i) => (i === 0 ? 2 : i === 1 ? 1 : 0)).buffer;
+  await act(async () => Socket.all.at(-1)!.onmessage!({ data }));
+  return screen.getByRole("application", { name: "Screen of Shop" });
+};
+const touches = () => Socket.all.at(-1)!.sent.flatMap((m) => (m.t === "touch" ? [`${m.phase} ${m.x} ${m.y}`] : []));
 const press = async (name: string) => {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name }));
@@ -49,10 +58,27 @@ beforeEach(() => {
   answer = () => json(201, started);
   vi.stubGlobal("fetch", fetched);
   vi.stubGlobal("WebSocket", Socket);
+  // jsdom has no pictures, no layout and no dialogs.
+  vi.stubGlobal("createImageBitmap", async () => ({ close() {} }));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 400));
+  Object.assign(HTMLCanvasElement.prototype, { setPointerCapture() {} });
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+      (document.activeElement as HTMLElement).blur(); // the button that opened it is gone in these tests
+      this.dispatchEvent(new Event("close"));
+    },
+  });
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("a link to a demo", () => {
@@ -145,8 +171,18 @@ describe("a demo", () => {
     expect(screen.queryByRole("button", { name: "I am still here" })).toBeNull();
   });
 
+  it("a warning goes with its connection, and the title has it", () => {
+    say({ t: "demo", ...demo, state: "running", left_seconds: 600 });
+    say({ t: "warning", reason: "idle", seconds: 30 });
+    expect(document.title).toBe("Are you still there? — iogrid");
+    act(() => Socket.all[0]!.onclose!({ code: 1006 }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.title).not.toContain("still there");
+  });
+
   it("says why it is over, and forgets the key", async () => {
     say({ t: "demo", ...demo, state: "ended", reason: "device_lost" });
+    expect(document.title).toBe("The machine is gone. — iogrid");
     expect(screen.getByRole("heading", { name: "The machine is gone." })).toHaveFocus();
     expect(sessionStorage.getItem("iogrid-demo")).toBe(`{"reference":"${REFERENCE}"}`);
     await press("Start again");
@@ -159,6 +195,76 @@ describe("a demo", () => {
     expect(screen.getByRole("heading", { name: "The link is closed." })).toBeVisible();
     const [url, init] = fetched.mock.calls.at(-1)!;
     expect([url, (init.headers as Record<string, string>).Authorization]).toEqual(["https://build.example/v1/demos/d1/state", `Bearer ${started.viewer_key}`]);
+  });
+
+  it("no finger stays down when the window is left", async () => {
+    const canvas = await picture();
+    fireEvent(canvas, new MouseEvent("pointerdown", { button: 0, clientX: 50, clientY: 100, bubbles: true }));
+    expect(touches()).toEqual(["down 0.25 0.25"]);
+    fireEvent(window, new Event("blur"));
+    expect(touches()).toEqual(["down 0.25 0.25", "up 0.25 0.25"]);
+  });
+
+  it("taps with keys when that is switched on", async () => {
+    const canvas = await picture();
+    const sent = () => Socket.all[0]!.sent.at(-1);
+    fireEvent.keyDown(canvas, { key: "Enter" });
+    expect(sent()).toEqual({ t: "key", key: "enter" });
+    expect(canvas.parentElement!.querySelectorAll("span")).toHaveLength(0);
+
+    await press("Tap with keys");
+    expect(canvas).toHaveFocus();
+    expect(screen.getByText(/Enter taps/)).toHaveAttribute("role", "status");
+    expect(canvas).toHaveAccessibleDescription(/arrow keys move the point\. Enter taps.*Shift and an arrow swipe/);
+    expect(canvas.parentElement!.querySelectorAll("span")).toHaveLength(1);
+    fireEvent.keyDown(canvas, { key: "Enter" });
+    fireEvent.keyUp(canvas, { key: "Enter" });
+    expect(touches()).toEqual(["down 0.5 0.5", "up 0.5 0.5"]);
+    fireEvent.keyDown(canvas, { key: "a" });
+    expect(sent()).toEqual({ t: "text", text: "a" });
+    // The focus goes away while Enter is held.
+    fireEvent.keyDown(canvas, { key: "Enter" });
+    fireEvent.blur(canvas);
+    expect(touches().at(-1)).toBe("up 0.5 0.5");
+
+    await press("Tap with keys");
+    expect(screen.queryByText(/Enter taps/)).toBeNull();
+    fireEvent.keyDown(canvas, { key: "ArrowUp" });
+    expect(sent()).toEqual({ t: "key", key: "arrow-up" });
+  });
+
+  it("the question before the end stays when the picture comes, and leaves the keyboard on it", async () => {
+    await press("Stop waiting");
+    const goOn = screen.getByRole("button", { name: "Go on" });
+    goOn.focus();
+    const canvas = await picture();
+    expect(goOn).toHaveFocus();
+    expect(goOn.closest("dialog")).toHaveAttribute("open");
+    await press("Go on");
+    expect(canvas).toHaveFocus();
+  });
+
+  it("ends when the server says so", async () => {
+    await press("Stop waiting");
+    await press("End it");
+    expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
+    say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+    expect(screen.getByText("The machine is deleted, with everything that you typed.")).toBeVisible();
+  });
+
+  it("says it again when the line comes back, and promises only what is sure", async () => {
+    vi.useFakeTimers();
+    act(() => Socket.all[0]!.onclose!({ code: 1006 }));
+    await press("Stop waiting");
+    await press("End it");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+    expect(Socket.all).toHaveLength(2);
+    expect(Socket.all[1]!.sent).toEqual([]);
+    say({ t: "demo", ...demo });
+    expect(Socket.all[1]!.sent).toEqual([{ t: "end" }]);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
+    expect(screen.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+    expect(screen.getByText(/no answer yet.* deleted within half a minute/)).toBeVisible();
   });
 
   it("open in another tab: here or there", async () => {
