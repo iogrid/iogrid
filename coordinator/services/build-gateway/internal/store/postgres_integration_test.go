@@ -42,7 +42,7 @@ func TestEnsureSchema_BesideARequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := "schema-" + time.Now().Format(time.RFC3339Nano)
-	if err := s.Create(ctx, &builds.Build{ID: id, WorkspaceID: "ws"}); err != nil {
+	if err := s.Create(ctx, &builds.Build{ID: id, WorkspaceID: id}, 1); err != nil {
 		t.Fatal(err)
 	}
 	started := make(chan error, 1)

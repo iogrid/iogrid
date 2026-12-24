@@ -78,6 +78,7 @@ type persistedJob struct {
 	Artifacts     []persistedArtifact `json:"artifacts,omitempty"`
 	HasSecrets    bool                `json:"has_secrets,omitempty"`
 	NeedsVM       bool                `json:"needs_vm,omitempty"`
+	StoreFull     bool                `json:"store_full,omitempty"`
 	GivenBack     int                 `json:"given_back,omitempty"`
 	PurgedAt      *time.Time          `json:"purged_at,omitempty"`
 }
@@ -100,7 +101,7 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 		Source: j.Source, SourceKey: j.SourceKey, SourceSHA256: j.SourceSHA256, SourceSize: j.SourceSize,
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
 		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote,
-		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
+		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, StoreFull: j.StoreFull, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
 	}
 	for _, a := range j.Artifacts {
 		p.Artifacts = append(p.Artifacts, persistedArtifact(a))
@@ -113,7 +114,7 @@ func (p *persistedJob) toJob() builds.Job {
 		Source: p.Source, SourceKey: p.SourceKey, SourceSHA256: p.SourceSHA256, SourceSize: p.SourceSize,
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
 		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote,
-		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
+		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, StoreFull: p.StoreFull, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
 	}
 	for _, a := range p.Artifacts {
 		j.Artifacts = append(j.Artifacts, builds.Artifact(a))
@@ -232,6 +233,16 @@ CREATE TABLE IF NOT EXISTS build_gateway_logs (
     total_bytes  BIGINT NOT NULL,
     PRIMARY KEY (build_id, seq)
 );
+
+-- What the object store holds and what is on its way there. Its sums decide whether a file
+-- is taken. A row goes when the object is deleted.
+CREATE TABLE IF NOT EXISTS build_gateway_files (
+    key           TEXT PRIMARY KEY,
+    build_id      TEXT NOT NULL,
+    workspace_id  TEXT NOT NULL,
+    bytes         BIGINT NOT NULL,
+    reserved_at   TIMESTAMPTZ NOT NULL
+);
 `
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
 		return fmt.Errorf("build-gateway: ensure schema: %w", err)
@@ -240,7 +251,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_logs (
 }
 
 // Create implements Store.
-func (s *Postgres) Create(ctx context.Context, b *builds.Build) error {
+func (s *Postgres) Create(ctx context.Context, b *builds.Build, maxOpen int) error {
 	if b == nil || b.ID == "" {
 		return errors.New("build: id required")
 	}
@@ -258,6 +269,18 @@ func (s *Postgres) Create(ctx context.Context, b *builds.Build) error {
 		return err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// One new build of a customer at a time, or two of them would both be the last.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-open:' || $1::text, 0))`, b.WorkspaceID); err != nil {
+			return err
+		}
+		var open int
+		if err := tx.QueryRow(ctx, `
+SELECT count(*) FROM build_gateway_builds WHERE workspace_id = $1 AND status NOT IN `+terminalStatuses, b.WorkspaceID).Scan(&open); err != nil {
+			return err
+		}
+		if open >= maxOpen {
+			return builds.ErrTooManyBuilds
+		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO build_gateway_builds (id, workspace_id, status, submitted_at, record, job)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -351,7 +374,7 @@ UPDATE build_gateway_builds
 
 // List implements Store — newest-first, optionally filtered by status.
 func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
-	q := `SELECT record, job FROM build_gateway_builds WHERE ($1 = '' OR workspace_id = $1)`
+	q := `SELECT record - 'env_vars', job FROM build_gateway_builds WHERE ($1 = '' OR workspace_id = $1)`
 	args := []any{workspaceID}
 	if status != "" {
 		q += ` AND status = $2`
@@ -395,7 +418,7 @@ DELETE FROM build_gateway_secrets s USING build_gateway_builds b
 		return nil, fmt.Errorf("build: delete secrets: %w", err)
 	}
 	return s.query(ctx, `
-SELECT record, job FROM build_gateway_builds
+SELECT record - 'env_vars', job FROM build_gateway_builds
  WHERE status NOT IN `+terminalStatuses+`
     OR record ? 'settle_due' OR record ? 'withdraw_due' OR job ? 'source_key'
  ORDER BY submitted_at ASC`)
@@ -406,7 +429,7 @@ const terminalStatuses = `('succeeded','failed','timed_out','cancelled','rejecte
 // ListExpired implements Store.
 func (s *Postgres) ListExpired(ctx context.Context, before time.Time, limit int) ([]*builds.Build, error) {
 	return s.query(ctx, `
-SELECT record, job FROM build_gateway_builds
+SELECT record - 'env_vars', job FROM build_gateway_builds
  WHERE status IN `+terminalStatuses+` AND submitted_at < $1
    AND (record->>'finished_at')::timestamptz < $1
    AND NOT COALESCE(job ? 'purged_at', FALSE)
@@ -457,11 +480,13 @@ SELECT seq, total_bytes FROM build_gateway_logs WHERE build_id = $1 ORDER BY seq
 	return uint64(last), nil
 }
 
-// Logs implements Store.
-func (s *Postgres) Logs(ctx context.Context, id string, after uint64, limit int) ([]builds.LogLine, error) {
+// Logs implements Store. The numbers have no gaps, and total_bytes is a running sum.
+func (s *Postgres) Logs(ctx context.Context, id string, after uint64) ([]builds.LogLine, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT seq, stream, text, at FROM build_gateway_logs
- WHERE build_id = $1 AND seq > $2 ORDER BY seq LIMIT $3`, id, int64(after), limit)
+ WHERE build_id = $1 AND seq > $2 AND (seq = $2 + 1 OR total_bytes <= $4 + COALESCE(
+       (SELECT total_bytes FROM build_gateway_logs WHERE build_id = $1 AND seq = $2), 0))
+ ORDER BY seq LIMIT $3`, id, int64(after), builds.LogPage, int64(builds.LogPageBytes))
 	if err != nil {
 		return nil, fmt.Errorf("build: read log: %w", err)
 	}
@@ -483,6 +508,79 @@ func (s *Postgres) DeleteLogs(ctx context.Context, id string) error {
 		return fmt.Errorf("build: delete log: %w", err)
 	}
 	return nil
+}
+
+// Reserve implements Store.
+func (s *Postgres) Reserve(ctx context.Context, f builds.StoredFile, may func(builds.Usage) error) error {
+	var refused error
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-files', 0))`); err != nil {
+			return err
+		}
+		with, err := usage(ctx, tx, f.WorkspaceID, f.Key)
+		if err != nil {
+			return err
+		}
+		with.Customer += f.Bytes
+		with.All += f.Bytes
+		if refused = may(with); refused != nil {
+			return refused
+		}
+		_, err = tx.Exec(ctx, `
+INSERT INTO build_gateway_files (key, build_id, workspace_id, bytes, reserved_at) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes`, f.Key, f.BuildID, f.WorkspaceID, f.Bytes, s.now())
+		return err
+	})
+	if refused != nil {
+		return refused
+	}
+	if err != nil {
+		return fmt.Errorf("build: reserve room: %w", err)
+	}
+	return nil
+}
+
+func usage(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, workspaceID, except string) (u builds.Usage, err error) {
+	err = q.QueryRow(ctx, `
+SELECT COALESCE(sum(bytes) FILTER (WHERE workspace_id = $1), 0)::bigint, COALESCE(sum(bytes), 0)::bigint
+  FROM build_gateway_files WHERE key <> $2`, workspaceID, except).Scan(&u.Customer, &u.All)
+	return u, err
+}
+
+// Usage implements Store.
+func (s *Postgres) Usage(ctx context.Context, workspaceID string) (builds.Usage, error) {
+	u, err := usage(ctx, s.pool, workspaceID, "")
+	if err != nil {
+		return u, fmt.Errorf("build: stored files: %w", err)
+	}
+	return u, nil
+}
+
+// Release implements Store.
+func (s *Postgres) Release(ctx context.Context, prefix string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_files WHERE starts_with(key, $1)`, prefix); err != nil {
+		return fmt.Errorf("build: release room: %w", err)
+	}
+	return nil
+}
+
+// Unclaimed implements Store.
+func (s *Postgres) Unclaimed(ctx context.Context, before time.Time, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT f.key FROM build_gateway_files f LEFT JOIN build_gateway_builds b ON b.id = f.build_id
+ WHERE f.reserved_at < $1 AND b.job->>'source_key' IS DISTINCT FROM f.key
+   AND NOT COALESCE(b.job->'artifacts' @> jsonb_build_array(jsonb_build_object('key', f.key)), FALSE)
+ ORDER BY f.reserved_at LIMIT $2`, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("build: unclaimed files: %w", err)
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("build: unclaimed files: %w", err)
+	}
+	return keys, nil
 }
 
 // scanRow is the minimal surface shared by pgx.Row and pgx.Rows.

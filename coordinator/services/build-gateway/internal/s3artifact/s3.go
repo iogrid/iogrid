@@ -107,10 +107,24 @@ func (s *S3) Put(ctx context.Context, key, contentType string, body io.Reader) e
 	_, err := s.client.PutObject(ctx, s.bucket, key, body, -1, minio.PutObjectOptions{
 		ContentType: contentType, PartSize: partSize,
 	})
+	if full(err) {
+		return fmt.Errorf("%w: %w", ErrFull, err)
+	}
 	if err != nil {
 		return fmt.Errorf("object store: put: %w", err)
 	}
 	return nil
+}
+
+// full knows the answers of MinIO to a quota and to a full disk, and of others the usual
+// name and status for them.
+func full(err error) bool {
+	answer := minio.ToErrorResponse(err)
+	switch answer.Code {
+	case "XMinioAdminBucketQuotaExceeded", "XMinioStorageFull", "QuotaExceeded":
+		return true
+	}
+	return answer.StatusCode == http.StatusInsufficientStorage
 }
 
 // Open implements Storage.

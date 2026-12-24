@@ -454,7 +454,8 @@ func TestBuild_NotAllowed(t *testing.T) {
 		status int
 		code   string
 		want   int
-	}{{400, "validation_failed", exitUsage}, {401, "", exitService}, {503, "no_object_store", exitService}} {
+	}{{400, "validation_failed", exitUsage}, {401, "", exitService}, {503, "no_object_store", exitService},
+		{507, "store_full", exitService}, {413, "too_much_stored", exitUsage}} {
 		var n atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			n.Add(1)

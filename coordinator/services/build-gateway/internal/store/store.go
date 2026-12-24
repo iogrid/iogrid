@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,7 +26,13 @@ type InMemory struct {
 	secrets map[string][]byte
 	logs    map[string][]builds.LogLine
 	logSize map[string]int64
+	files   map[string]storedFile
 	now     func() time.Time
+}
+
+type storedFile struct {
+	builds.StoredFile
+	at time.Time
 }
 
 var _ builds.Store = (*InMemory)(nil)
@@ -41,6 +48,7 @@ func NewInMemory(now func() time.Time) *InMemory {
 		secrets: make(map[string][]byte),
 		logs:    make(map[string][]builds.LogLine),
 		logSize: make(map[string]int64),
+		files:   make(map[string]storedFile),
 		now:     now,
 	}
 }
@@ -58,8 +66,14 @@ func clone(b *builds.Build) *builds.Build {
 	return &c
 }
 
+func withoutEnv(b *builds.Build) *builds.Build {
+	c := clone(b)
+	c.EnvVars = nil
+	return c
+}
+
 // Create implements Store.
-func (s *InMemory) Create(_ context.Context, b *builds.Build) error {
+func (s *InMemory) Create(_ context.Context, b *builds.Build, maxOpen int) error {
 	if b == nil || b.ID == "" {
 		return errors.New("build: id required")
 	}
@@ -70,6 +84,15 @@ func (s *InMemory) Create(_ context.Context, b *builds.Build) error {
 	defer s.mu.Unlock()
 	if _, exists := s.items[b.ID]; exists {
 		return errors.New("build: id collision")
+	}
+	open := 0
+	for _, o := range s.items {
+		if o.WorkspaceID == b.WorkspaceID && !o.Status.Terminal() {
+			open++
+		}
+	}
+	if open >= maxOpen {
+		return builds.ErrTooManyBuilds
 	}
 	if b.SubmittedAt.IsZero() {
 		b.SubmittedAt = s.now()
@@ -139,7 +162,7 @@ func (s *InMemory) List(_ context.Context, workspaceID string, status builds.Sta
 		if status != "" && b.Status != status {
 			continue
 		}
-		out = append(out, clone(b))
+		out = append(out, withoutEnv(b))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].SubmittedAt.After(out[j].SubmittedAt)
@@ -160,7 +183,7 @@ func (s *InMemory) ListOpen(_ context.Context) ([]*builds.Build, error) {
 		if b.Status.Terminal() && b.SettleDue == nil && !b.WithdrawDue && b.SourceKey == "" {
 			continue
 		}
-		out = append(out, clone(b))
+		out = append(out, withoutEnv(b))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].SubmittedAt.Before(out[j].SubmittedAt)
@@ -175,7 +198,7 @@ func (s *InMemory) ListExpired(_ context.Context, before time.Time, limit int) (
 	var out []*builds.Build
 	for _, b := range s.items {
 		if b.Status.Terminal() && b.PurgedAt == nil && b.FinishedAt != nil && b.FinishedAt.Before(before) && len(out) < limit {
-			out = append(out, clone(b))
+			out = append(out, withoutEnv(b))
 		}
 	}
 	return out, nil
@@ -205,7 +228,7 @@ func (s *InMemory) AppendLogs(_ context.Context, id string, lines []builds.LogLi
 }
 
 // Logs implements Store.
-func (s *InMemory) Logs(_ context.Context, id string, after uint64, limit int) ([]builds.LogLine, error) {
+func (s *InMemory) Logs(_ context.Context, id string, after uint64) ([]builds.LogLine, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	all := s.logs[id]
@@ -213,7 +236,14 @@ func (s *InMemory) Logs(_ context.Context, id string, after uint64, limit int) (
 		return nil, nil
 	}
 	all = all[after:]
-	return slices.Clone(all[:min(limit, len(all))]), nil
+	n, bytes := 0, int64(0)
+	for n < min(builds.LogPage, len(all)) {
+		if bytes += all[n].Cost(); n > 0 && bytes > builds.LogPageBytes {
+			break
+		}
+		n++
+	}
+	return slices.Clone(all[:n]), nil
 }
 
 // DeleteLogs implements Store.
@@ -223,4 +253,64 @@ func (s *InMemory) DeleteLogs(_ context.Context, id string) error {
 	delete(s.logs, id)
 	delete(s.logSize, id)
 	return nil
+}
+
+// Reserve implements Store.
+func (s *InMemory) Reserve(_ context.Context, f builds.StoredFile, may func(builds.Usage) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	with := s.usage(f.WorkspaceID, f.Key)
+	with.Customer += f.Bytes
+	with.All += f.Bytes
+	if err := may(with); err != nil {
+		return err
+	}
+	at := s.now()
+	if old, ok := s.files[f.Key]; ok {
+		at = old.at
+	}
+	s.files[f.Key] = storedFile{f, at}
+	return nil
+}
+
+func (s *InMemory) usage(workspaceID, except string) (u builds.Usage) {
+	for key, f := range s.files {
+		if key == except {
+			continue
+		}
+		u.All += f.Bytes
+		if f.WorkspaceID == workspaceID {
+			u.Customer += f.Bytes
+		}
+	}
+	return u
+}
+
+// Release implements Store.
+func (s *InMemory) Release(_ context.Context, prefix string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.files, func(key string, _ storedFile) bool { return strings.HasPrefix(key, prefix) })
+	return nil
+}
+
+// Usage implements Store.
+func (s *InMemory) Usage(_ context.Context, workspaceID string) (builds.Usage, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.usage(workspaceID, ""), nil
+}
+
+// Unclaimed implements Store.
+func (s *InMemory) Unclaimed(_ context.Context, before time.Time, limit int) (keys []string, _ error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for key, f := range s.files {
+		b := s.items[f.BuildID]
+		claimed := b != nil && (b.SourceKey == key || slices.ContainsFunc(b.Artifacts, func(a builds.Artifact) bool { return a.Key == key }))
+		if !claimed && f.at.Before(before) && len(keys) < limit {
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
 }

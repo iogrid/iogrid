@@ -83,6 +83,27 @@ func numberEnv(logger *slog.Logger, name string) int64 {
 	return n
 }
 
+// buildLimits reads the limits. What is not set is 0 here, and the service takes its
+// default.
+func buildLimits(logger *slog.Logger) builds.Limits {
+	l := builds.Limits{
+		Source:        numberEnv(logger, "BUILD_GATEWAY_MAX_SOURCE_MB") << 20,
+		Result:        numberEnv(logger, "BUILD_GATEWAY_MAX_RESULT_MB") << 20,
+		BuildBytes:    numberEnv(logger, "BUILD_GATEWAY_MAX_BUILD_MB") << 20,
+		BuildFiles:    int(numberEnv(logger, "BUILD_GATEWAY_MAX_BUILD_FILES")),
+		CustomerBytes: numberEnv(logger, "BUILD_GATEWAY_MAX_CUSTOMER_MB") << 20,
+		StoredBytes:   numberEnv(logger, "BUILD_GATEWAY_MAX_STORED_MB") << 20,
+		OpenBuilds:    int(numberEnv(logger, "BUILD_GATEWAY_MAX_OPEN_BUILDS")),
+		LogReaders:    int(numberEnv(logger, "BUILD_GATEWAY_MAX_LOG_READERS")),
+		List:          int(numberEnv(logger, "BUILD_GATEWAY_MAX_LIST")),
+	}
+	if err := l.Check(); err != nil {
+		logger.Error("refusing to start: the limits do not fit each other", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	return l
+}
+
 // startPurge deletes results and logs after their retention time, once an hour.
 func startPurge(ctx context.Context, svc *builds.Service, logger *slog.Logger) {
 	go func() {

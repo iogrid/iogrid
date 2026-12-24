@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 )
 
@@ -135,6 +136,52 @@ func TestFiles_FromTheCustomerToTheMacAndBack(t *testing.T) {
 		!strings.Contains(b, `"sha256":"`+sumOf(app)) || !strings.Contains(b, `"expires_at"`) || strings.Contains(b, "results/") ||
 		!strings.Contains(b, `"build_id":"`+id+`","provider_id":"the-mac","attempt_id":"the-attempt"`) {
 		t.Fatalf("build = %s", b)
+	}
+}
+
+// What a limit answers, so that a Mac and the tool know whether to try again, and that
+// the refusal does not take the memory that it is to save.
+func TestLimits_Answers(t *testing.T) {
+	ts, hooks := newTestServer(t)
+	id, _ := submitted(t, ts, validBody())["build_id"].(string)
+	in := "/internal/v1/builds/" + id + "/artifacts/App.txt"
+	sum := internalHeaders("X-Iogrid-Sha256", sumOf("x"))
+	hooks.files.Fail(s3artifact.ErrFull)
+	if b, _ := expect(t, ts, 507, "PUT", in, "", "x", sum); !strings.Contains(b, `"store_full"`) || !strings.Contains(b, "costs nothing") {
+		t.Errorf("the store is full: %s", b)
+	}
+	hooks.files.Fail(nil)
+
+	for range 2 { // follow the log
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/builds/"+id+"/logs", nil)
+		req.Header.Set("Authorization", "Bearer api-key-pro")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatal(resp, err)
+		}
+		defer resp.Body.Close()
+	}
+	if b, h := expect(t, ts, 429, "GET", "/v1/builds/"+id+"/logs", "api-key-pro", "", nil); !strings.Contains(b, `"too_many_log_readers"`) || h.Get("Retry-After") == "" {
+		t.Errorf("a third reader: %s, %v", b, h)
+	}
+
+	for range 3 {
+		submitted(t, ts, validBody())
+	}
+	for _, query := range []string{"", "?limit=1000"} {
+		if b, _ := expect(t, ts, 200, "GET", "/v1/builds"+query, "api-key-pro", "", nil); !strings.HasSuffix(b, `"count":3}`+"\n") {
+			t.Errorf("a list%s: %.300s", query, b)
+		}
+	}
+	for n := 5; ; n++ {
+		resp := doReq(t, ts, "POST", "/v1/builds", "api-key-pro", validBody(), nil)
+		if resp.StatusCode == http.StatusAccepted && n <= builds.DefaultLimits.OpenBuilds {
+			continue
+		}
+		if n != builds.DefaultLimits.OpenBuilds+1 || resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+			t.Errorf("build %d: %d, %v", n, resp.StatusCode, resp.Header)
+		}
+		break
 	}
 }
 

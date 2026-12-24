@@ -37,19 +37,23 @@ import (
 // here as a narrow interface to avoid an import cycle. Adapter is in
 // internal/store via the StoreAdapter helper.
 type Store interface {
-	Create(ctx context.Context, b *Build) error
+	// Create stores a new build, unless its workspace has maxOpen builds already that have
+	// not ended: then it returns ErrTooManyBuilds.
+	Create(ctx context.Context, b *Build, maxOpen int) error
 	Get(ctx context.Context, workspaceID, id string) (*Build, error)
 	GetByIDInternal(ctx context.Context, id string) (*Build, error)
 	Update(ctx context.Context, id string, mutator func(*Build) error) (*Build, error)
+	// List returns the newest builds first. They have no EnvVars: that can be 256 KiB for
+	// each one.
 	List(ctx context.Context, workspaceID string, status Status, limit int) ([]*Build, error)
 	// ListOpen returns every build (across all workspaces) that is not finished
 	// with: its status is not terminal, or it has ended and still has SettleDue
 	// or WithdrawDue (#843) or a SourceKey set. The stale-build reaper (#811)
 	// consults this to find rows stuck past their TTL with no daemon heartbeat so
-	// it can fail them rather than leak the slot forever.
+	// it can fail them rather than leak the slot forever. They have no EnvVars.
 	ListOpen(ctx context.Context) ([]*Build, error)
 	// ListExpired returns up to limit builds that ended before the given time and
-	// have no PurgedAt.
+	// have no PurgedAt. They have no EnvVars.
 	ListExpired(ctx context.Context, before time.Time, limit int) ([]*Build, error)
 	// Secrets returns the SealedSecrets that Create got, nil if there are none (any
 	// more). Update deletes them in the step in which a build becomes terminal.
@@ -57,9 +61,20 @@ type Store interface {
 	// AppendLogs adds lines to the log of a build, numbers them, and returns the
 	// number of the last one.
 	AppendLogs(ctx context.Context, id string, lines []LogLine) (uint64, error)
-	// Logs returns up to limit lines that come after the line with number after.
-	Logs(ctx context.Context, id string, after uint64, limit int) ([]LogLine, error)
+	// Logs returns the lines that come after the line with number after: up to LogPage of
+	// them, and of LogPageBytes if that is more than one line.
+	Logs(ctx context.Context, id string, after uint64) ([]LogLine, error)
 	DeleteLogs(ctx context.Context, id string) error
+	// Reserve counts a file of the object store, or changes its size. may gets the sums
+	// with it, and an error of may refuses it. Nobody else reserves while may runs, so two
+	// files do not both get the last room.
+	Reserve(ctx context.Context, f StoredFile, may func(with Usage) error) error
+	// Release forgets the files whose keys begin with prefix.
+	Release(ctx context.Context, prefix string) error
+	Usage(ctx context.Context, workspaceID string) (Usage, error)
+	// Unclaimed returns up to limit keys that were reserved before the given time, and
+	// that no build has as its source or as a result.
+	Unclaimed(ctx context.Context, before time.Time, limit int) ([]string, error)
 }
 
 // ListFilter is the public, handler-facing list filter. The Service
@@ -126,13 +141,13 @@ type Service struct {
 	now             func() time.Time
 	// idGen produces a new opaque build id. Defaults to a 16-byte random
 	// hex string; overridden in tests for deterministic ids.
-	idGen                func() string
-	maxSource, maxResult int64
-	retention            time.Duration
-	// sources are the uploads of customers, results those of Macs. Both are counted by
+	idGen     func() string
+	limits    Limits
+	retention time.Duration
+	// sources are the uploads of customers, results those of Macs. All are counted by
 	// workspace.
-	sources, results slots
-	checks           chan struct{} // see parallelChecks
+	sources, results, logReaders slots
+	checks                       chan struct{} // see parallelChecks
 }
 
 // Options bundles dependencies for NewService.
@@ -151,10 +166,9 @@ type Options struct {
 	Logger *slog.Logger
 	Now    func() time.Time
 	IDGen  func() string
-	// The limits of one file, and how long results and logs are kept. 0 means the
-	// default.
-	MaxSource, MaxResult int64
-	Retention            time.Duration
+	Limits Limits
+	// Retention is how long results and logs are kept, 0 for DefaultRetention.
+	Retention time.Duration
 }
 
 // NewService builds a Service. Store and dispatcher MUST be non-nil — NewService
@@ -187,15 +201,10 @@ func NewService(opts Options) *Service {
 	if opts.IDGen == nil {
 		opts.IDGen = randomHexID
 	}
-	if opts.MaxSource <= 0 {
-		opts.MaxSource = DefaultMaxSource
-	}
-	if opts.MaxResult <= 0 {
-		opts.MaxResult = DefaultMaxResult
-	}
 	if opts.Retention <= 0 {
 		opts.Retention = DefaultRetention
 	}
+	limits := opts.Limits.orDefaults()
 	return &Service{
 		store:           opts.Store,
 		dispatcher:      opts.Dispatcher,
@@ -209,9 +218,11 @@ func NewService(opts Options) *Service {
 		logger:          opts.Logger,
 		now:             opts.Now,
 		idGen:           opts.IDGen,
-		maxSource:       opts.MaxSource,
-		maxResult:       opts.MaxResult,
+		limits:          limits,
 		retention:       opts.Retention,
+		sources:         slots{most: parallelUploads, each: uploadsPerOwner},
+		results:         slots{most: parallelUploads, each: uploadsPerOwner},
+		logReaders:      slots{most: parallelLogReaders, each: limits.LogReaders},
 		checks:          make(chan struct{}, parallelChecks),
 	}
 }
@@ -255,8 +266,18 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 	if b.Source == SourceUpload {
 		b.Status, b.QueuedAt = StatusAwaitingSource, nil
 	}
-	if s.storage == nil && (b.Source == SourceUpload || len(b.ArtifactPaths) > 0) {
-		return nil, ErrNoObjectStore
+	if b.Source == SourceUpload || len(b.ArtifactPaths) > 0 {
+		if s.storage == nil {
+			return nil, ErrNoObjectStore
+		}
+		// Better now than after an hour on a Mac: there has to be room for one result.
+		u, err := s.store.Usage(ctx, workspaceID)
+		if err == nil {
+			err = s.room(Usage{Customer: u.Customer + s.limits.Result, All: u.All + s.limits.Result})
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(req.Secrets) > 0 {
 		if s.sealer == nil {
@@ -283,7 +304,11 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			b.CustomerWallet = wallet
 		}
 	}
-	if err := s.store.Create(ctx, b); err != nil {
+	err := s.store.Create(ctx, b, s.limits.OpenBuilds)
+	if errors.Is(err, ErrTooManyBuilds) {
+		return nil, fmt.Errorf("%w, at most %d at a time; wait for one of them, or cancel it", ErrTooManyBuilds, s.limits.OpenBuilds)
+	}
+	if err != nil {
 		return nil, err
 	}
 	b.SealedSecrets = nil
@@ -435,9 +460,9 @@ func (s *Service) Get(ctx context.Context, workspaceID, id string) (*Build, erro
 	return s.store.Get(ctx, workspaceID, id)
 }
 
-// List returns recent builds for the workspace.
+// List returns recent builds for the workspace, at most Limits.List.
 func (s *Service) List(ctx context.Context, f ListFilter) ([]*Build, error) {
-	return s.store.List(ctx, f.WorkspaceID, f.Status, f.Limit)
+	return s.store.List(ctx, f.WorkspaceID, f.Status, min(cmp.Or(f.Limit, s.limits.List), s.limits.List))
 }
 
 // View is a build as the customer sees it.
@@ -555,8 +580,13 @@ type statusUpdate struct {
 //
 // Not so a build that was given up (OWNER DECISION, #843): its Mac was silent for 15
 // minutes or stopped its program, for the second time, or ReapStale failed the build.
-// Nobody knows whether, or for how long, it really ran.
-func paysProvider(b *Build, abandoned bool) bool { return !abandoned && b.StartedAt != nil }
+// Nobody knows whether, or for how long, it really ran. And not one that failed because
+// our store had no room for its result.
+func paysProvider(b *Build, abandoned bool) bool {
+	return !abandoned && b.StartedAt != nil && !storeFailed(b)
+}
+
+func storeFailed(b *Build) bool { return b.StoreFull && b.Status != StatusSucceeded }
 
 // UpdateStatus applies a provider-reported status transition. Called by the
 // workloads-svc stream listener; exposed here so tests can drive the
@@ -652,6 +682,9 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		}
 		if next == StatusSucceeded && len(curr.ArtifactPaths) > 0 && len(curr.Artifacts) == 0 {
 			curr.ResultsNote = "the build left no file that matches artifact_paths"
+		}
+		if next.Terminal() && storeFailed(curr) {
+			curr.ResultsNote = ErrStoreFull.Error()
 		}
 		if next.Terminal() && paysProvider(curr, u.abandoned) {
 			due := now.Add(settleRetry)
@@ -902,7 +935,7 @@ func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build
 			return ErrInvalidTransition
 		}
 		begun, old = curr.StartedAt != nil, curr.Artifacts
-		curr.GivenBack, curr.Artifacts = givenBack, nil
+		curr.GivenBack, curr.Artifacts, curr.StoreFull = givenBack, nil, false
 		if !begun {
 			return nil // the customer has not seen anything of that Mac
 		}

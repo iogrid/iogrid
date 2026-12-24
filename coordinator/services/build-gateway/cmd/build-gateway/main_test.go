@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
 )
 
@@ -32,6 +33,28 @@ func TestBuildValidator_SingleKey(t *testing.T) {
 	}
 	if _, err := v.Validate(context.Background(), "nope"); err != auth.ErrInvalidKey {
 		t.Fatalf("unknown key must 401, got %v", err)
+	}
+}
+
+func TestBuildLimits(t *testing.T) {
+	if l := buildLimits(slog.Default()); l != (builds.Limits{}) {
+		t.Errorf("nothing is set: %+v", l)
+	}
+	for name, value := range map[string]string{
+		"SOURCE_MB": "1", "RESULT_MB": "2", "BUILD_MB": "3", "BUILD_FILES": "4", "CUSTOMER_MB": "5",
+		"STORED_MB": "6", "OPEN_BUILDS": "7", "LOG_READERS": "8", "LIST": "9",
+	} {
+		t.Setenv("BUILD_GATEWAY_MAX_"+name, value)
+	}
+	want := builds.Limits{Source: 1 << 20, Result: 2 << 20, BuildBytes: 3 << 20, BuildFiles: 4, CustomerBytes: 5 << 20,
+		StoredBytes: 6 << 20, OpenBuilds: 7, LogReaders: 8, List: 9}
+	if l := buildLimits(slog.Default()); l != want {
+		t.Errorf("%+v, want %+v", l, want)
+	}
+	for _, l := range []builds.Limits{{Result: 3000 << 20}, {StoredBytes: 100 << 20}} {
+		if l.Check() == nil {
+			t.Errorf("%+v fits", l)
+		}
 	}
 }
 

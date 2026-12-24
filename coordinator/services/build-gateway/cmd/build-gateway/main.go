@@ -44,10 +44,23 @@
 //	BUILD_GATEWAY_SECRETS_KEY       at least 32 random characters, to encrypt
 //	                                customers' secrets with. Without it builds
 //	                                with secrets are refused.
-//	BUILD_GATEWAY_MAX_SOURCE_MB     limit of an uploaded source, default 1024.
-//	BUILD_GATEWAY_MAX_RESULT_MB     limit of one result, default 2048.
+//	BUILD_GATEWAY_MAX_SOURCE_MB     limit of an uploaded source, default 300.
+//	BUILD_GATEWAY_MAX_RESULT_MB     limit of one result, default 500.
+//	BUILD_GATEWAY_MAX_BUILD_MB      limit of the results of one build together,
+//	                                default 1000.
+//	BUILD_GATEWAY_MAX_BUILD_FILES   the same as a number of files, default 50, which
+//	                                is also the most that a Mac sends.
+//	BUILD_GATEWAY_MAX_CUSTOMER_MB   limit of what is kept for one customer (API
+//	                                keys of one workspace), default 2500.
+//	BUILD_GATEWAY_MAX_STORED_MB     limit of all files of builds, default 5000. It
+//	                                has to be below the quota of the bucket.
+//	BUILD_GATEWAY_MAX_OPEN_BUILDS   how many builds of a customer may be under way
+//	                                or in the queue, default 20.
+//	BUILD_GATEWAY_MAX_LOG_READERS   how many connections of a customer may follow
+//	                                a log, default 20.
+//	BUILD_GATEWAY_MAX_LIST          the most builds in one list, default 100.
 //	BUILD_GATEWAY_RETENTION_DAYS    how long results and logs are kept,
-//	                                default 30.
+//	                                default 3.
 //	WORKLOADS_SVC_URL               when set, the gateway dispatches builds
 //	                                to workloads-svc over Connect-Go (the
 //	                                REAL provider path) instead of the
@@ -163,8 +176,7 @@ func main() {
 		Dispatcher:      disp,
 		Storage:         buildStorage(ctx, logger),
 		Sealer:          buildSealer(logger),
-		MaxSource:       numberEnv(logger, "BUILD_GATEWAY_MAX_SOURCE_MB") << 20,
-		MaxResult:       numberEnv(logger, "BUILD_GATEWAY_MAX_RESULT_MB") << 20,
+		Limits:          buildLimits(logger),
 		Retention:       time.Duration(numberEnv(logger, "BUILD_GATEWAY_RETENTION_DAYS")) * 24 * time.Hour,
 		Webhooks:        webhookDisp,
 		GridSettle:      gridSettler,

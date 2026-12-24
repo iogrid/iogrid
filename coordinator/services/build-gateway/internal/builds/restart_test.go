@@ -51,13 +51,14 @@ func (unreadableStore) GetByIDInternal(context.Context, string) (*builds.Build, 
 // restartEnv is what outlives a gateway pod: the database, workloads-svc, and
 // billing. gateway() is a freshly started pod.
 type restartEnv struct {
-	clock *fakeClock
-	store builds.Store
-	disp  *workloadclient.InMemory
-	files *s3artifact.InMemory
-	mu    sync.Mutex
-	paid  []gridsettle.BuildSettleInput
-	meter *metering.InMemory
+	clock  *fakeClock
+	store  builds.Store
+	disp   *workloadclient.InMemory
+	files  *s3artifact.InMemory
+	limits builds.Limits
+	mu     sync.Mutex
+	paid   []gridsettle.BuildSettleInput
+	meter  *metering.InMemory
 	// Called once, just before or after workloads-svc gets the next such call.
 	beforeSubmit, afterSubmit, beforeLookup, afterCancel func()
 	cancelErr                                            error
@@ -133,6 +134,7 @@ func newRestartEnv(t *testing.T) *restartEnv {
 	return &restartEnv{
 		clock: clock, store: newRestartStore(t, clock.Now),
 		disp: workloadclient.NewInMemory(clock.Now), meter: metering.NewInMemory(), files: s3artifact.NewInMemory(),
+		limits: builds.Limits{Source: 1 << 20, Result: 1 << 20},
 	}
 }
 
@@ -140,7 +142,7 @@ func (e *restartEnv) gateway() *builds.Service {
 	return builds.NewService(builds.Options{
 		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files,
 		Webhooks: webhook.NewRecorder(), Metering: e.meter, GridSettle: e, Now: e.clock.Now,
-		Wallets: e, ProviderWallets: e, Sealer: testSealer, MaxSource: 1 << 20, MaxResult: 1 << 20,
+		Wallets: e, ProviderWallets: e, Sealer: testSealer, Limits: e.limits,
 	})
 }
 
@@ -152,7 +154,7 @@ func (e *restartEnv) queued(t *testing.T) {
 	if err := e.store.Create(context.Background(), &builds.Build{
 		ID: queuedID, WorkspaceID: "ws-1", SubmittedByUserID: "u-1", CustomerWallet: "customer",
 		GitURL: "https://github.com/example/app.git", GitRef: "main", XcodeVersion: "16.2", BuildCommand: "make",
-	}); err != nil {
+	}, 1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -331,7 +333,7 @@ func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 			GitURL: "https://github.com/example/app.git", GitRef: "main", XcodeVersion: "16.2",
 			BuildCommand: "make",
 		}
-		if err := e.store.Create(ctx, b); err != nil {
+		if err := e.store.Create(ctx, b, 1); err != nil {
 			t.Fatal(err)
 		}
 		if known {
@@ -357,7 +359,7 @@ func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 func TestRestart_SettlesWithoutAttemptID(t *testing.T) {
 	e := newRestartEnv(t)
 	const id = "0123456789abcdef0123456789abcdef"
-	if err := e.store.Create(context.Background(), &builds.Build{ID: id, WorkspaceID: "ws-1", CustomerWallet: "customer"}); err != nil {
+	if err := e.store.Create(context.Background(), &builds.Build{ID: id, WorkspaceID: "ws-1", CustomerWallet: "customer"}, 1); err != nil {
 		t.Fatal(err)
 	}
 	e.disp.SetState(id, workloadclient.State{Status: "succeeded", StartedAt: e.clock.Now(), FinishedAt: e.clock.Now().Add(time.Minute)})
@@ -455,7 +457,7 @@ func TestSubmit_WorkloadsAwayKeepsTheBuild(t *testing.T) {
 			b := e.submitted(t, req)
 			if req.Source == builds.SourceUpload {
 				var err error
-				if b, err = e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("code"), strings.NewReader("code")); err != nil {
+				if b, err = e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("code"), -1, strings.NewReader("code")); err != nil {
 					t.Fatal(err)
 				}
 			}

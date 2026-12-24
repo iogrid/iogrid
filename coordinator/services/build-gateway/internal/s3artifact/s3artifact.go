@@ -16,7 +16,7 @@ import (
 // "builds/<build id>/results/<random>/App.ipa".
 type Storage interface {
 	// Put stores everything body delivers until io.EOF. Any other error of body
-	// ends the upload, and then nothing is stored.
+	// ends the upload, and then nothing is stored. ErrFull if there is no room.
 	Put(ctx context.Context, key, contentType string, body io.Reader) error
 	// Open returns the object for reading from any position, and its size.
 	// ErrNotFound if there is none. The caller closes it.
@@ -28,6 +28,9 @@ type Storage interface {
 
 // ErrNotFound is what Open returns for an object that does not exist.
 var ErrNotFound = errors.New("s3artifact: no such object")
+
+// ErrFull is what Put returns if the server has no room left: a quota, or its disk.
+var ErrFull = errors.New("s3artifact: no room left")
 
 // InMemory is a Storage for tests. The service never uses it: a store that
 // forgets everything at a restart would lose customers' results (ADR 0003).

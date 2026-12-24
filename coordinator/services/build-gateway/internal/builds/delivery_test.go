@@ -77,7 +77,7 @@ func (e *restartEnv) report(t *testing.T, id string, st builds.Status, exitCode 
 
 func (e *restartEnv) result(id, name, content string, round int) error {
 	from := builds.Origin{Round: round, ProviderID: fmt.Sprint("mac-", round+1), AttemptID: fmt.Sprint("attempt-", round+1)}
-	_, err := e.gateway().PutResult(bg, id, name, sumOf(content), from, strings.NewReader(content))
+	_, err := e.gateway().PutResult(bg, id, name, sumOf(content), -1, from, strings.NewReader(content))
 	return err
 }
 
@@ -110,10 +110,10 @@ func TestUpload_BuildIsQueuedOnlyWithItsSource(t *testing.T) {
 	if b.Status != builds.StatusAwaitingSource || len(e.disp.Submissions()) != 0 {
 		t.Fatalf("build %s, %d submissions before the source is there", b.Status, len(e.disp.Submissions()))
 	}
-	if _, err := e.gateway().PutSource(bg, "ws-2", b.ID, sumOf("x"), strings.NewReader("x")); err == nil {
+	if _, err := e.gateway().PutSource(bg, "ws-2", b.ID, sumOf("x"), -1, strings.NewReader("x")); err == nil {
 		t.Fatal("another customer could send the source")
 	}
-	got, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("the code"), strings.NewReader("the code"))
+	got, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("the code"), -1, strings.NewReader("the code"))
 	if err != nil || got.Status != builds.StatusDispatched || got.SourceSize != 8 {
 		t.Fatalf("%+v, %v", got, err)
 	}
@@ -122,10 +122,10 @@ func TestUpload_BuildIsQueuedOnlyWithItsSource(t *testing.T) {
 		t.Fatalf("submissions = %+v", subs)
 	}
 	// The answer got lost, and the customer sends it again.
-	if got, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("the code"), strings.NewReader("the code")); err != nil || got.ID != b.ID {
+	if got, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("the code"), -1, strings.NewReader("the code")); err != nil || got.ID != b.ID {
 		t.Fatalf("sent again: %v", err)
 	}
-	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("other code"), strings.NewReader("other code")); !errors.Is(err, builds.ErrOtherSource) {
+	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("other code"), -1, strings.NewReader("other code")); !errors.Is(err, builds.ErrOtherSource) {
 		t.Fatalf("another source: %v", err)
 	}
 	if n := len(e.disp.Submissions()); n != 1 {
@@ -166,13 +166,13 @@ func TestUpload_DamagedFilesAreRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newRestartEnv(t)
 			b := e.submitted(t, uploadRequest())
-			if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, c.sum, c.body); !errors.Is(err, c.want) {
+			if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, c.sum, -1, c.body); !errors.Is(err, c.want) {
 				t.Fatalf("err = %v, want %v", err, c.want)
 			}
 			if got := e.stored(t, b.ID); got.Status != builds.StatusAwaitingSource || len(e.files.Keys("")) != 0 {
 				t.Fatalf("build %s, stored %v", got.Status, e.files.Keys(""))
 			}
-			if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf(good), strings.NewReader(good)); err != nil {
+			if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf(good), -1, strings.NewReader(good)); err != nil {
 				t.Fatalf("and then the right one: %v", err)
 			}
 		})
@@ -180,7 +180,7 @@ func TestUpload_DamagedFilesAreRefused(t *testing.T) {
 	e := newRestartEnv(t)
 	b := e.submitted(t, uploadRequest())
 	var ve *builds.ErrValidation
-	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, "", strings.NewReader(good)); !errors.As(err, &ve) {
+	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, "", -1, strings.NewReader(good)); !errors.As(err, &ve) {
 		t.Fatalf("without a checksum: %v", err)
 	}
 }
@@ -205,14 +205,14 @@ func TestTransfers_NobodyTakesAllPlaces(t *testing.T) {
 		"sources of a customer": func(e *restartEnv, pod *builds.Service, owner string, body io.Reader) error {
 			b, err := pod.Submit(bg, owner, "u-1", "free", uploadRequest())
 			if err == nil {
-				_, err = pod.PutSource(bg, owner, b.ID, sumOf("x"), body)
+				_, err = pod.PutSource(bg, owner, b.ID, sumOf("x"), -1, body)
 			}
 			return err
 		},
 		"results of a customer": func(e *restartEnv, pod *builds.Service, owner string, body io.Reader) error {
 			b, err := pod.Submit(bg, owner, "u-1", "free", validSubmit())
 			if err == nil {
-				_, err = pod.PutResult(bg, b.ID, "App.txt", sumOf("x"), builds.Origin{}, body)
+				_, err = pod.PutResult(bg, b.ID, "App.txt", sumOf("x"), -1, builds.Origin{}, body)
 			}
 			return err
 		},
@@ -270,7 +270,7 @@ func TestTransfers_TooSlowIsCutOff(t *testing.T) {
 		e := newRestartEnv(t)
 		b := e.submitted(t, uploadRequest())
 		start := e.clock.Now()
-		_, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf(code), slow{strings.NewReader(code), e.clock, perSecond})
+		_, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf(code), -1, slow{strings.NewReader(code), e.clock, perSecond})
 		if !errors.Is(err, want) {
 			t.Fatalf("%d bytes a second: %v, want %v", perSecond, err, want)
 		}
@@ -294,7 +294,7 @@ func TestUpload_SentTwiceAtOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := pod.PutSource(bg, "ws-1", b.ID, sumOf("code"), strings.NewReader("code")); err != nil {
+			if _, err := pod.PutSource(bg, "ws-1", b.ID, sumOf("code"), -1, strings.NewReader("code")); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -310,7 +310,7 @@ func TestUpload_BuildWithoutSourceEnds(t *testing.T) {
 	b := e.submitted(t, uploadRequest())
 	e.clock.Advance(50 * time.Minute)
 	// A slow upload that breaks off: the time counts from its start.
-	_, _ = e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("x"), iotest.ErrReader(errors.New("gone")))
+	_, _ = e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("x"), -1, iotest.ErrReader(errors.New("gone")))
 	e.clock.Advance(50 * time.Minute)
 	if got := e.reconcile(t, b.ID); got.Status != builds.StatusAwaitingSource {
 		t.Fatalf("ended after 50 minutes: %s", got.StatusNote)
@@ -320,7 +320,7 @@ func TestUpload_BuildWithoutSourceEnds(t *testing.T) {
 	if got.Status != builds.StatusRejected || !strings.Contains(got.StatusNote, "source") {
 		t.Fatalf("build = %s (%s)", got.Status, got.StatusNote)
 	}
-	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("x"), strings.NewReader("x")); !errors.Is(err, builds.ErrInvalidTransition) {
+	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("x"), -1, strings.NewReader("x")); !errors.Is(err, builds.ErrInvalidTransition) {
 		t.Fatalf("the source after the end: %v", err)
 	}
 	if len(e.disp.Submissions()) != 0 || len(e.paid) != 0 {
@@ -339,7 +339,7 @@ func TestUpload_NothingIsLeftOfOneThatBrokeOff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("x"), iotest.ErrReader(errors.New("gone"))); !errors.Is(err, builds.ErrBrokenOff) {
+	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("x"), -1, iotest.ErrReader(errors.New("gone"))); !errors.Is(err, builds.ErrBrokenOff) {
 		t.Fatal(err)
 	}
 	left("one.tar.gz")
@@ -782,7 +782,7 @@ func TestGivenBack_FileThatArrivesTooLate(t *testing.T) {
 			next(e, b.ID)
 		}}
 		from := builds.Origin{ProviderID: "mac-1", AttemptID: "attempt-1"}
-		if _, err := e.gateway().PutResult(bg, b.ID, "App.txt", sumOf(content), from, slow); !errors.Is(err, builds.ErrInvalidTransition) {
+		if _, err := e.gateway().PutResult(bg, b.ID, "App.txt", sumOf(content), -1, from, slow); !errors.Is(err, builds.ErrInvalidTransition) {
 			t.Errorf("%s: %v", name, err)
 		}
 		for _, a := range e.stored(t, b.ID).Artifacts {
@@ -890,7 +890,7 @@ func TestRetention_ResultsAndLogGoAfterIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.report(t, b.ID, builds.StatusSucceeded, 0)
-	e.clock.Advance(29 * 24 * time.Hour)
+	e.clock.Advance(2 * 24 * time.Hour)
 	if err := e.gateway().Purge(bg); err != nil {
 		t.Fatal(err)
 	}
@@ -907,7 +907,7 @@ func TestRetention_ResultsAndLogGoAfterIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := e.stored(t, b.ID)
-	if len(e.files.Keys("")) != 0 || e.log(t, b.ID) != "" || len(got.Artifacts) != 0 || !strings.Contains(got.ResultsNote, "30 days") {
+	if len(e.files.Keys("")) != 0 || e.log(t, b.ID) != "" || len(got.Artifacts) != 0 || !strings.Contains(got.ResultsNote, "3 days") {
 		t.Fatalf("left: %v, log %q, build %+v", e.files.Keys(""), e.log(t, b.ID), got)
 	}
 }
@@ -986,7 +986,7 @@ func TestNote_HasALimit(t *testing.T) {
 func TestSource_DeletionIsRepeated(t *testing.T) {
 	e := newRestartEnv(t)
 	b := e.submitted(t, uploadRequest())
-	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("code"), strings.NewReader("code")); err != nil {
+	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("code"), -1, strings.NewReader("code")); err != nil {
 		t.Fatal(err)
 	}
 	e.report(t, b.ID, builds.StatusRunning, 0)

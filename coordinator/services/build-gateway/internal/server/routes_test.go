@@ -39,7 +39,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *testHooks) {
 		Storage:    storage,
 		Webhooks:   rec,
 		Sealer:     sealer,
-		MaxSource:  1 << 20,
+		Limits:     builds.Limits{Source: 1 << 20, LogReaders: 2, List: 3},
 	})
 	v := auth.NewStaticValidator()
 	v.Add("api-key-free", auth.Identity{WorkspaceID: "ws-free", Plan: "free"})

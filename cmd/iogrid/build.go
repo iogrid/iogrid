@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -254,7 +255,7 @@ func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Write
 			code = exitCancelled
 		} else {
 			c.say("%v", err)
-			if errors.As(err, &keys) || errors.As(err, &no) && (no.code == "validation_failed" || no.code == "too_large") {
+			if errors.As(err, &keys) || errors.As(err, &no) && (no.code == "validation_failed" || no.status == http.StatusRequestEntityTooLarge) {
 				code = exitUsage
 			}
 		}

@@ -23,8 +23,10 @@ const (
 	// line costs logLineCost too: the row, its key and the index.
 	MaxLogBytes = 64 << 20
 	logLineCost = 200
-	// LogPage is the most lines Logs returns at once.
-	LogPage = 500
+	// LogPage and LogPageBytes are the most that Logs returns at once, but always one
+	// line. The bytes are those of LogLine.Cost.
+	LogPage      = 500
+	LogPageBytes = 256 << 10
 
 	maxLogLine = 64 << 10
 	// logGrace is how long after the end of a build its last lines are taken. A
@@ -32,13 +34,16 @@ const (
 	logGrace = time.Minute
 )
 
+// Cost is the room that l takes in the database.
+func (l *LogLine) Cost() int64 { return int64(len(l.Text)) + logLineCost }
+
 // Fit counts l into a log that takes *total bytes so far. It returns false if that is
 // full already. The line that fills it says so, instead of its own text.
 func (l *LogLine) Fit(total *int64) bool {
 	if *total > MaxLogBytes {
 		return false
 	}
-	if *total += int64(len(l.Text)) + logLineCost; *total > MaxLogBytes {
+	if *total += l.Cost(); *total > MaxLogBytes {
 		l.Stream, l.Text = "stderr", "iogrid: the log is too long, the rest of it is not kept"
 	}
 	return true
@@ -103,7 +108,7 @@ func (s *Service) remark(ctx context.Context, id, text string) {
 	}
 }
 
-// Logs returns up to LogPage lines that come after the line with number after.
+// Logs returns the next page of the log, see Store.Logs.
 func (s *Service) Logs(ctx context.Context, id string, after uint64) ([]LogLine, error) {
-	return s.store.Logs(ctx, id, after, LogPage)
+	return s.store.Logs(ctx, id, after)
 }

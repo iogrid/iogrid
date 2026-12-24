@@ -56,7 +56,7 @@ func serveFile(w http.ResponseWriter, r *http.Request, f io.ReadSeeker, name, su
 
 func (h *handlers) putSource(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
-	b, err := h.deps.Service.PutSource(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"), checksum(r), r.Body)
+	b, err := h.deps.Service.PutSource(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"), checksum(r), r.ContentLength, r.Body)
 	if err != nil {
 		h.serviceError(w, r, err)
 		return
@@ -106,7 +106,7 @@ func (h *handlers) internalPutArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	from := builds.Origin{Round: round, ProviderID: r.Header.Get(providerHeader), AttemptID: r.Header.Get(attemptHeader)}
-	art, err := h.deps.Service.PutResult(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "name"), checksum(r), from, r.Body)
+	art, err := h.deps.Service.PutResult(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "name"), checksum(r), r.ContentLength, from, r.Body)
 	if err != nil {
 		h.serviceError(w, r, err)
 		return
@@ -137,6 +137,12 @@ func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
 		h.serviceError(w, r, err)
 		return
 	}
+	done, err := h.deps.Service.FollowLog(id.WorkspaceID)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	defer done()
 	var after uint64
 	if lid := r.Header.Get("Last-Event-ID"); lid != "" {
 		after, _ = strconv.ParseUint(lid, 10, 63)
@@ -169,9 +175,7 @@ func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
 			if rc.Flush() != nil {
 				return
 			}
-			if len(lines) == builds.LogPage {
-				continue
-			}
+			continue // there may be another page
 		case b.Status.Terminal() && (b.FinishedAt == nil || time.Since(*b.FinishedAt) > logTail):
 			_, _ = fmt.Fprintf(w, "event: end\ndata: {\"status\":%q,\"exit_code\":%d}\n\n", b.Status, b.ExitCode)
 			_ = rc.Flush()

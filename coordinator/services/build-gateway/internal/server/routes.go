@@ -423,6 +423,16 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusConflict, "already_terminal", "build already terminal")
 	case errors.Is(err, builds.ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "too_large", err.Error())
+	case errors.Is(err, builds.ErrTooMuchStored):
+		writeError(w, http.StatusRequestEntityTooLarge, "too_much_stored", err.Error())
+	case errors.Is(err, builds.ErrStoreFull):
+		writeError(w, http.StatusInsufficientStorage, "store_full", err.Error())
+	case errors.Is(err, builds.ErrTooManyBuilds):
+		w.Header().Set("Retry-After", "30")
+		writeError(w, http.StatusTooManyRequests, "too_many_builds", err.Error())
+	case errors.Is(err, builds.ErrTooManyReaders):
+		w.Header().Set("Retry-After", "30")
+		writeError(w, http.StatusTooManyRequests, "too_many_log_readers", err.Error())
 	case errors.Is(err, builds.ErrChecksum):
 		writeError(w, http.StatusBadRequest, "checksum_mismatch", err.Error())
 	case errors.Is(err, builds.ErrBrokenOff):

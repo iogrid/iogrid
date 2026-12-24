@@ -34,8 +34,6 @@ var (
 	ErrNoSecretsKey = errors.New("this installation has no key to encrypt secrets with, so it refuses them")
 	// ErrBusy: too many uploads at once.
 	ErrBusy = errors.New("too many files are being transferred at the moment, try again shortly")
-	// ErrTooLarge: a file is above its limit.
-	ErrTooLarge = errors.New("the file is too large")
 	// ErrChecksum: what arrived is not what was sent.
 	ErrChecksum = errors.New("the file does not match its checksum in X-Iogrid-Sha256")
 	// ErrBrokenOff: the sender went away, or stood still.
@@ -47,12 +45,10 @@ var (
 )
 
 const (
-	// DefaultMaxSource and DefaultMaxResult limit one file.
-	DefaultMaxSource = 1 << 30
-	DefaultMaxResult = 2 << 30
 	// DefaultRetention is how long results and logs are kept.
-	DefaultRetention = 30 * 24 * time.Hour
-	// MaxResults is how many files a build may return.
+	DefaultRetention = 3 * 24 * time.Hour
+	// MaxResults is how many files the program on a Mac returns, and how many patterns
+	// name them.
 	MaxResults = 50
 
 	// sourceWait is how long a build waits for its source.
@@ -65,6 +61,9 @@ const (
 	// a place for most of an hour, so the builds of one customer get only uploadsPerOwner.
 	parallelUploads = 6
 	uploadsPerOwner = 3
+	// parallelLogReaders is the same for connections that follow a log. Each holds a page
+	// of it.
+	parallelLogReaders = 100
 	// parallelChecks is the same for the archives that are looked through. The names of
 	// the files in one can take 100 MB.
 	parallelChecks = 1
@@ -74,18 +73,19 @@ const (
 	slowGrace = time.Minute
 )
 
-// slots counts the uploads under way, so that nobody takes all the places.
+// slots counts what is under way, so that nobody takes all the places.
 type slots struct {
-	mu    sync.Mutex
-	taken map[string]int // by owner
-	all   int
+	most, each int // in all, and for one owner
+	mu         sync.Mutex
+	taken      map[string]int // by owner
+	all        int
 }
 
 // take returns false if there is no place for owner. After a true comes a release.
 func (s *slots) take(owner string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.all >= parallelUploads || s.taken[owner] >= uploadsPerOwner {
+	if s.all >= s.most || s.taken[owner] >= s.each {
 		return false
 	}
 	if s.taken == nil {
@@ -153,42 +153,100 @@ func (c *checkedReader) Read(p []byte) (int, error) {
 	return 0, c.end
 }
 
-// upload stores body under key, if it has the checksum sum (hex) and is not larger
-// than limit. It returns the size. places is s.sources or s.results: customers who
-// send slowly must not keep the results of others waiting, nor the sources. check looks
-// at the stored file, which is deleted if it is refused.
-func (s *Service) upload(ctx context.Context, places *slots, owner, key, contentType, sum string, limit int64, body io.Reader,
-	check func(ctx context.Context, key string) error) (int64, error) {
-	want, err := hex.DecodeString(sum)
+// incoming is a file on its way into the store.
+type incoming struct {
+	key, contentType     string
+	buildID, workspaceID string
+	// sum is its SHA-256 in hex, and size what the sender says, below 0 for nothing.
+	sum  string
+	size int64
+	// limit is the most that such a file may have; what is its name in a refusal.
+	limit int64
+	what  string
+	body  io.Reader
+	// check looks at the stored file, which is deleted if it is refused. It may be nil.
+	check func(ctx context.Context, key string) error
+}
+
+// upload stores f if it is what it says and there is room for it. It returns the size.
+// places is s.sources or s.results: customers who send slowly must not keep the results
+// of others waiting, nor the sources.
+func (s *Service) upload(ctx context.Context, places *slots, f incoming) (int64, error) {
+	want, err := hex.DecodeString(f.sum)
 	if err != nil || len(want) != sha256.Size {
 		return 0, &ErrValidation{Field: "X-Iogrid-Sha256", Message: "must be the SHA-256 of the file in 64 hexadecimal digits"}
 	}
-	if !places.take(owner) {
+	tooLarge := fmt.Errorf("%w: %s may have %s", ErrTooLarge, f.what, megabytes(f.limit))
+	if f.size > f.limit {
+		return 0, tooLarge
+	}
+	if !places.take(f.workspaceID) {
 		return 0, ErrBusy
 	}
-	defer places.release(owner)
+	defer places.release(f.workspaceID)
 	// If the sender goes away, the request's context ends, but the store has to be
 	// told to drop what it has got.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), transferLimit)
 	defer cancel()
-	r := &checkedReader{r: body, now: s.now, hash: sha256.New(), want: want, limit: limit}
-	err = s.storage.Put(ctx, key, contentType, r)
-	switch {
-	case r.end != nil && !errors.Is(r.end, io.EOF):
-		return 0, r.end
-	case err != nil:
-		return 0, err
-	case r.end == nil:
-		return 0, errors.New("the object store took only a part of the file")
+	counted := StoredFile{Key: f.key, BuildID: f.buildID, WorkspaceID: f.workspaceID, Bytes: f.size}
+	if f.size < 0 {
+		counted.Bytes = f.limit
 	}
-	if err := check(ctx, key); err != nil {
-		s.remove(ctx, key)
+	if err := s.reserve(ctx, counted); err != nil {
 		return 0, err
+	}
+	r := &checkedReader{r: f.body, now: s.now, hash: sha256.New(), want: want, limit: f.limit}
+	err = s.storage.Put(ctx, f.key, f.contentType, r)
+	switch {
+	case errors.Is(r.end, ErrTooLarge):
+		err = tooLarge
+	case r.end != nil && !errors.Is(r.end, io.EOF):
+		err = r.end
+	case errors.Is(err, s3artifact.ErrFull):
+		s.logger.Error("the object store takes nothing more, although there should be room; is its quota, or its disk, smaller than BUILD_GATEWAY_MAX_STORED_MB?",
+			slog.String("error", err.Error()))
+		err = ErrStoreFull
+	case err == nil && r.end == nil:
+		err = errors.New("the object store took only a part of the file")
+	}
+	if err != nil {
+		s.release(ctx, f.key) // the store has kept nothing of it
+		return 0, err
+	}
+	if f.check != nil {
+		if err := f.check(ctx, f.key); err != nil {
+			s.remove(ctx, f.key)
+			return 0, err
+		}
+	}
+	if counted.Bytes != r.n {
+		counted.Bytes = r.n
+		if err := s.reserve(ctx, counted); err != nil {
+			s.logger.Warn("a file is counted too large", slog.String("key", f.key), slog.String("error", err.Error()))
+		}
 	}
 	return r.n, nil
 }
 
-func unchecked(context.Context, string) error { return nil }
+// reserve counts f before its first byte comes, or again with its real size.
+func (s *Service) reserve(ctx context.Context, f StoredFile) error {
+	return s.store.Reserve(ctx, f, func(with Usage) error {
+		if err := s.room(with); err != nil {
+			return err
+		}
+		s.nearlyFull(with)
+		return nil
+	})
+}
+
+// release takes files that are not in the store out of the count.
+func (s *Service) release(ctx context.Context, prefix string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := s.store.Release(ctx, prefix); err != nil {
+		s.logger.Warn("a file is still counted", slog.String("key", prefix), slog.String("error", err.Error())) // see Purge
+	}
+}
 
 // checkArchive is for a result that is an .ipa or .zip. It returns an *archive.Problem
 // if nobody should unpack it.
@@ -218,13 +276,16 @@ func (s *Service) remove(ctx context.Context, key string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	if err := s.storage.DeletePrefix(ctx, key); err != nil {
-		// Purge deletes everything of the build at the latest.
+		// Purge tries it again. Until then it counts.
 		s.logger.Warn("object not deleted yet", slog.String("key", key), slog.String("error", err.Error()))
+		return
 	}
+	s.release(ctx, key)
 }
 
-// PutSource takes the source of a build that waits for it, and queues the build.
-func (s *Service) PutSource(ctx context.Context, workspaceID, id, sum string, body io.Reader) (*Build, error) {
+// PutSource takes the source of a build that waits for it, and queues the build. size is
+// below 0 if the customer does not say it.
+func (s *Service) PutSource(ctx context.Context, workspaceID, id, sum string, size int64, body io.Reader) (*Build, error) {
 	if _, err := s.store.Get(ctx, workspaceID, id); err != nil {
 		return nil, err
 	}
@@ -247,7 +308,10 @@ func (s *Service) PutSource(ctx context.Context, workspaceID, id, sum string, bo
 	if err != nil || done {
 		return b, errors.Join(err, refused)
 	}
-	size, err := s.upload(ctx, &s.sources, workspaceID, key, "application/gzip", sum, s.maxSource, body, unchecked)
+	size, err = s.upload(ctx, &s.sources, incoming{
+		key: key, contentType: "application/gzip", buildID: id, workspaceID: workspaceID,
+		sum: sum, size: size, limit: s.limits.Source, what: "a source", body: body,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -318,20 +382,28 @@ type Origin struct {
 	ProviderID, AttemptID string
 }
 
-// PutResult stores a file the build returns. A file of the same name is replaced.
-func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Origin, body io.Reader) (*Artifact, error) {
+// PutResult stores a file the build returns. A file of the same name is replaced. size is
+// below 0 if the Mac does not say it.
+func (s *Service) PutResult(ctx context.Context, id, name, sum string, size int64, from Origin, body io.Reader) (*Artifact, error) {
 	if !resultName.MatchString(name) {
 		return nil, &ErrValidation{Field: "name", Message: "1 to 128 characters from A-Z a-z 0-9 . _ + -, not beginning with a dot"}
 	}
 	// Checked before the transfer, and again when it is over.
-	mayAdd := func(b *Build) error {
+	mayAdd := func(b *Build, size int64) error {
+		files, bytes := 1, size
+		for _, a := range b.Artifacts {
+			if a.Name != name {
+				files, bytes = files+1, bytes+a.SizeBytes
+			}
+		}
 		switch {
 		case b.Status.Terminal() || from.Round < b.GivenBack:
 			return ErrInvalidTransition
 		case len(b.ArtifactPaths) == 0:
 			return &ErrValidation{Field: "artifact_paths", Message: "this build returns nothing"}
-		case len(b.Artifacts) >= MaxResults && !slices.ContainsFunc(b.Artifacts, func(a Artifact) bool { return a.Name == name }):
-			return &ErrValidation{Field: "artifact_paths", Message: fmt.Sprintf("a build returns at most %d files", MaxResults)}
+		case files > s.limits.BuildFiles || bytes > s.limits.BuildBytes:
+			return fmt.Errorf("%w: the results of a build may be %d files with %s together",
+				ErrTooLarge, s.limits.BuildFiles, megabytes(s.limits.BuildBytes))
 		}
 		return nil
 	}
@@ -343,7 +415,7 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Orig
 	if err != nil {
 		return nil, err
 	}
-	if err := mayAdd(b); err != nil {
+	if err := mayAdd(b, max(size, 0)); err != nil {
 		return nil, err
 	}
 	if s.storage == nil {
@@ -354,11 +426,17 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Orig
 		contentType = "application/zip"
 	}
 	key := objectPrefix(id) + "results/" + randomHexID() + "/" + name
-	check := unchecked
-	if isArchive(name) {
-		check = s.checkArchive
+	f := incoming{
+		key: key, contentType: contentType, buildID: id, workspaceID: b.WorkspaceID,
+		sum: sum, size: size, limit: s.limits.Result, what: "a result", body: body,
 	}
-	size, err := s.upload(ctx, &s.results, b.WorkspaceID, key, contentType, sum, s.maxResult, body, check)
+	if isArchive(name) {
+		f.check = s.checkArchive
+	}
+	size, err = s.upload(ctx, &s.results, f)
+	if errors.Is(err, ErrStoreFull) {
+		s.markStoreFull(ctx, id, from)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +450,7 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Orig
 	var old []string
 	_, err = s.store.Update(ctx, id, func(curr *Build) error {
 		old = nil
-		if err := mayAdd(curr); err != nil {
+		if err := mayAdd(curr, size); err != nil {
 			return err
 		}
 		curr.Artifacts = slices.DeleteFunc(curr.Artifacts, func(a Artifact) bool {
@@ -392,6 +470,22 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Orig
 		s.remove(ctx, k)
 	}
 	return &art, nil
+}
+
+// markStoreFull records that a result of the build found no room, so that nobody pays for
+// it (paysProvider).
+func (s *Service) markStoreFull(ctx context.Context, id string, from Origin) {
+	_, err := s.store.Update(context.WithoutCancel(ctx), id, func(curr *Build) error {
+		if curr.Status.Terminal() || curr.GivenBack != from.Round {
+			return ErrInvalidTransition
+		}
+		curr.StoreFull = true
+		return nil
+	})
+	if err != nil && !errors.Is(err, ErrInvalidTransition) {
+		s.logger.Error("a build will be charged although our store was full",
+			slog.String("build_id", id), slog.String("error", err.Error()))
+	}
 }
 
 // stillHas asks workloads-svc whether the Mac has lost the build while its file came in. A
@@ -441,6 +535,9 @@ func (s *Service) dropSource(ctx context.Context, b *Build) {
 	// writes its object after this. So look once more when it has to be over.
 	underWay := b.SourceSHA256 == "" && b.SourceSeenAt != nil && s.now().Sub(*b.SourceSeenAt) <= transferLimit
 	if err == nil && !underWay {
+		err = s.store.Release(ctx, objectPrefix(b.ID)+"source/")
+	}
+	if err == nil && !underWay {
 		_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
 			curr.SourceKey = ""
 			return nil
@@ -456,8 +553,22 @@ func (s *Service) dropSource(ctx context.Context, b *Build) {
 // not keep all later ones for ever; with many the store itself is away.
 const purgeFailures = 10
 
-// Purge deletes results and logs that are older than the retention time.
+// uncounted is when a file that no build names is taken for the rest of a transfer that a
+// stopped pod has left.
+const uncounted = 2 * time.Hour // every transfer is over by then
+
+// Purge deletes results and logs that are older than the retention time, and what stopped
+// transfers have left.
 func (s *Service) Purge(ctx context.Context) error {
+	if s.storage != nil {
+		keys, err := s.store.Unclaimed(ctx, s.now().Add(-uncounted), 100)
+		if err != nil {
+			return err
+		}
+		for _, key := range keys {
+			s.remove(ctx, key)
+		}
+	}
 	failed := map[string]error{}
 	for {
 		expired, err := s.store.ListExpired(ctx, s.now().Add(-s.retention), 100)
@@ -488,7 +599,7 @@ func (s *Service) purge(ctx context.Context, b *Build) error {
 	} else if len(b.Artifacts) > 0 {
 		return ErrNoObjectStore
 	}
-	if err := s.store.DeleteLogs(ctx, b.ID); err != nil {
+	if err := errors.Join(s.store.Release(ctx, objectPrefix(b.ID)), s.store.DeleteLogs(ctx, b.ID)); err != nil {
 		return err
 	}
 	_, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
@@ -500,10 +611,6 @@ func (s *Service) purge(ctx context.Context, b *Build) error {
 		return nil
 	})
 	return err
-}
-
-func days(d time.Duration) string {
-	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
 
 // JobDetails is what the Mac needs to know beyond what workloads-svc stores.
