@@ -19,7 +19,9 @@
 //         "EVENT_KIND_ABUSE_FLAGGED"}.
 //       - calls Store.AppendAuditEvent, which both inserts into
 //         audit_events AND fans out to the in-process subscriber set
-//         feeding StreamAuditEvents.
+//         feeding StreamAuditEvents. The row has the id of the event, so
+//         an event that comes twice is one row.
+//       - puts an event that can never be stored aside as a dead letter.
 //
 // Fail mode: bridge errors NEVER block the proxy data plane — the
 // proxy's own AUDIT stream is the source of legal-retention truth.
@@ -33,7 +35,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -41,27 +42,15 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
-
-// AbuseSubject is the proxy-gateway abuse_flagged subject (a NATS
-// subject token, lower-cased + dot-free, matches proxy-gateway's
-// sanitiseSubjectToken("abuse_flagged")).
-const AbuseSubject = "iogrid.audit.proxy.abuse_flagged"
-
-// ConsumerName is the durable consumer name. One per providers-svc
-// replica; JetStream load-balances delivery across replicas with the
-// same durable name + same filter subject.
-const ConsumerName = "providers-svc-abuse-bridge"
-
-// redeliverAfter is the pause before an event that the Store did not take is
-// tried again.
-const redeliverAfter = 10 * time.Second
 
 // proxyAuditEvent mirrors proxy-gateway's audit.AuditEvent shape
 // (decoded from the JetStream payload). Keep the JSON tags in sync
 // with coordinator/services/proxy-gateway/internal/audit.AuditEvent.
 type proxyAuditEvent struct {
+	ID          string            `json:"id,omitempty"`
 	Timestamp   time.Time         `json:"timestamp"`
 	CustomerID  string            `json:"customer_id,omitempty"`
 	WorkspaceID string            `json:"workspace_id,omitempty"`
@@ -103,52 +92,33 @@ func Start(ctx context.Context, b *Bridge, natsURL string) (stop func(), err err
 		)
 		return stop, nil
 	}
-	client, err := natsconn.Open(natsURL, "iogrid-providers-svc-abuse-bridge", b.Logger, natsconn.Audit)
+	client, err := natsconn.Open(natsURL, "iogrid-providers-svc-abuse-bridge", b.Logger, natsconn.Audit, natsconn.DeadLetters)
 	if err != nil {
 		return stop, err
 	}
-	// The default is to deliver everything that the stream still has: a block
-	// that proxy-gateway reported before this consumer existed counts too.
-	go client.Consume(ctx, natsconn.Audit, jetstream.ConsumerConfig{
-		Durable:       ConsumerName,
-		FilterSubject: AbuseSubject,
-		AckPolicy:     jetstream.AckExplicitPolicy,
-	}, b.handleMessage)
+	// How often an event is tried, and why, is in natsconn/consumers.go.
+	go client.Consume(ctx, natsconn.AbuseFeed, func(ctx context.Context, msg jetstream.Msg) error {
+		_, err := b.ApplyEvent(ctx, msg.Data())
+		return err
+	})
 	return client.Close, nil
-}
-
-// errUnusable is an event that no later try can store.
-var errUnusable = errors.New("unusable event")
-
-func (b *Bridge) handleMessage(ctx context.Context, msg jetstream.Msg) {
-	_, err := b.ApplyEvent(ctx, msg.Data())
-	switch {
-	case errors.Is(err, errUnusable):
-		b.Logger.Warn("transparency abuse bridge: dropping an event", slog.String("error", err.Error()))
-		_ = msg.Term()
-	case err != nil:
-		b.Logger.Warn("transparency abuse bridge: store insert failed, will redeliver",
-			slog.String("error", err.Error()))
-		_ = msg.NakWithDelay(redeliverAfter)
-	default:
-		_ = msg.Ack()
-	}
 }
 
 // ApplyEvent appends an EVENT_KIND_ABUSE_FLAGGED row to the Store for a
 // proxy-gateway audit payload (JSON bytes) and returns it. An event without a
 // provider_id has no per-provider feed that could show it; it yields a zero
-// value, and the AUDIT stream keeps it for legal retention.
+// value, and the AUDIT stream keeps it for legal retention. An event that no
+// later try can store is natsconn.Unusable.
 func (b *Bridge) ApplyEvent(ctx context.Context, payload []byte) (store.AuditEvent, error) {
 	var ev proxyAuditEvent
 	if err := json.Unmarshal(payload, &ev); err != nil {
-		return store.AuditEvent{}, fmt.Errorf("%w: decode: %w", errUnusable, err)
+		return store.AuditEvent{}, natsconn.Unusable{Reason: natsconn.JSONFault(err)}
 	}
 	if ev.ProviderID == "" {
 		return store.AuditEvent{}, nil
 	}
 	if _, err := uuid.Parse(ev.ProviderID); err != nil {
-		return store.AuditEvent{}, fmt.Errorf("%w: provider_id: %w", errUnusable, err)
+		return store.AuditEvent{}, natsconn.Unusable{Reason: "provider_id is not a UUID"}
 	}
 	occurred := ev.Timestamp
 	if occurred.IsZero() {
@@ -175,6 +145,7 @@ func (b *Bridge) ApplyEvent(ctx context.Context, payload []byte) (store.AuditEve
 		meta["workspace_id"] = ev.WorkspaceID
 	}
 	row := store.AuditEvent{
+		ID:                 rowID(&ev),
 		ProviderID:         ev.ProviderID,
 		Kind:               "EVENT_KIND_ABUSE_FLAGGED",
 		OccurredAt:         occurred,
@@ -182,10 +153,26 @@ func (b *Bridge) ApplyEvent(ctx context.Context, payload []byte) (store.AuditEve
 		DestinationSummary: ev.Destination,
 		Metadata:           meta,
 	}
-	if err := b.Store.AppendAuditEvent(ctx, row); err != nil {
+	err := b.Store.AppendAuditEvent(ctx, row)
+	if reason, forGood := db.Refused(err); forGood {
+		err = natsconn.Unusable{Reason: reason}
+	}
+	if err != nil {
 		return store.AuditEvent{}, err
 	}
 	return row, nil
+}
+
+// rowID is the random number that proxy-gateway gave the event, so an event that comes
+// twice is one row. The provider sees it: it is never made from the event, which has the
+// address of the customer. An event of an older proxy-gateway has none and gets one here;
+// should it come twice, it is there twice.
+func rowID(ev *proxyAuditEvent) string {
+	id, err := uuid.Parse(ev.ID)
+	if err != nil {
+		id = uuid.New()
+	}
+	return id.String()
 }
 
 func firstCategory(cats []string) string {

@@ -318,10 +318,7 @@ func sentAgain(t *testing.T, addr string, valkey *redis.Client, billing *run, bi
 		info := consumer.CachedInfo()
 		return info.NumPending == 0 && info.NumAckPending == 0
 	})
-	rows := billing.query(t, `SELECT count(*) FROM usage_event`)
-	defer rows.Close()
-	var n int
-	if !rows.Next() || rows.Scan(&n) != nil || n != billed {
+	if n := billing.query(t, `SELECT count(*) FROM usage_event`)[0][0].(int64); n != int64(billed) {
 		t.Errorf("%d events are billed, want %d", n, billed)
 	}
 }

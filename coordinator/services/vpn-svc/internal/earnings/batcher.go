@@ -38,8 +38,7 @@ import (
 )
 
 // Subject is the BILLING stream subject billing-svc subscribes to via
-// `BILLING.metering.>`. Keep in sync with metering.SubjectMetering in
-// billing-svc.
+// `BILLING.metering.>`. Keep in sync with natsconn.Metering.
 const Subject = "BILLING.metering.vpn_bytes"
 
 // WorkloadType for the usage_event row. billing-svc treats this as an

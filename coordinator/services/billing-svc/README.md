@@ -37,6 +37,7 @@ $GRID amounts have **9 decimals** (never 6). See `docs/BUSINESS-STRATEGY.md` §4
 | `IOGRID_SERVICE_TOKEN` | for the ledger | — | The token of the services. When empty, `/v1/credit` and `/v1/alarms` refuse everybody |
 | `IOGRID_CREDIT_*` | no | as in `infra/k8s/base/billing-svc/configmap.yaml` | The limits of [RUNBOOKS §8](../../../docs/RUNBOOKS.md#8-credit-for-ios-builds-and-alarms). One that is no whole number above 0 stops the start |
 | `IOGRID_ALARM_MAIL_TO`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS` | no | —, —, `587`, —, —, —, `true` | Where a mail about each new alarm goes, and the server that sends it. Without them, or with a port that is none, an alarm stands on the first page of `admin` alone; the log says so |
+| `IOGRID_ALARM_EVENT_WAITS` | no | `1h` | For how long an event may wait in NATS, tried again and again, before an alarm says so ([RUNBOOKS §9](../../../docs/RUNBOOKS.md#9-dead-letters)) |
 | `STRIPE_SECRET_KEY` | no* | — | When empty, Stripe routes return 503 |
 | `STRIPE_WEBHOOK_SECRET` | no* | — | Required for webhook signature validation |
 | `STRIPE_PRICE_PAYG` | no* | — | Stripe Price id for the PAYG plan |
