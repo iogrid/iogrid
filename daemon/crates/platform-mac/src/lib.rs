@@ -69,7 +69,7 @@ pub const fn is_supported() -> bool {
 pub fn macos_major_version() -> Option<u32> {
     #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("sw_vers")
+        let out = std::process::Command::new("/usr/bin/sw_vers")
             .arg("-productVersion")
             .output()
             .ok()?;
@@ -89,7 +89,7 @@ pub fn macos_major_version() -> Option<u32> {
 /// `true` when a local Xcode toolchain is selected (`xcode-select -p` exits
 /// 0). The native (no-VM) iOS-build runner's host requirement.
 pub fn xcode_present() -> bool {
-    std::process::Command::new("xcode-select")
+    std::process::Command::new("/usr/bin/xcode-select")
         .arg("-p")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

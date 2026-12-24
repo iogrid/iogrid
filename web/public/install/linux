@@ -77,9 +77,11 @@ DAEMONS=/Library/LaunchDaemons
 PUBLIC="/Library/Application Support/iogrid"
 # The tools for iOS builds. The folder belongs to root, and so do those above it.
 TOOLS=/usr/local/libexec/iogrid
-# launchd gives a service a short PATH. A build without isolation finds the owner's
-# own programs through it, and Tart finds Softnet.
-MAC_PATH=$TOOLS:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+# The PATH of the service: Tart finds Softnet through it. No folder that may belong to a
+# person, as those of Homebrew do: what is in there would run in the account of the service.
+MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
+# All that iogridd may have in its state folder. The same names are in service.rs.
+STATE_NAMES='config.toml cert.pem key.pem bearer.txt wg.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock ios-image tart tart-incoming Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -99,7 +101,9 @@ die() {
 
 look_around() {
     case "$(uname -s)" in
-        Darwin) OS=darwin ;;
+        # All that this script needs is there. In other folders a person can put programs,
+        # and root would run them.
+        Darwin) OS=darwin PATH=/usr/bin:/bin:/usr/sbin:/sbin ;;
         Linux) OS=linux ;;
         MINGW* | MSYS* | CYGWIN*) die 1 "On Windows use PowerShell; the command is on $ONBOARD_URL" ;;
         *) die 1 "There is no iogrid program for $(uname -s)." ;;
@@ -380,6 +384,18 @@ is_empty() {
     esac
 }
 
+# The service gets its state folder for itself, and 'iogridd uninstall' empties it. So
+# there must be nothing else in one that somebody names.
+check_state() {
+    if [ -z "${IOGRID_STATE_DIR:-}" ] || [ "$STATE" = "$named" ] || is_empty "$STATE"; then return 0; fi
+    others=$(printf '%s\n' "$said" | while read -r name; do
+        # A file that was being written has an ending.
+        ours=${name%.tmp.*}
+        case " $STATE_NAMES " in *" ${ours%.back} "*) ;; *) printf '%s ' "$name" ;; esac
+    done)
+    [ -z "$others" ] || die 1 "In $STATE are things that are not iogridd's: ${others}Nothing was changed. The program gets its state folder for itself. Name a new one, for example IOGRID_STATE_DIR=${STATE%/}/iogrid"
+}
+
 same_file() {
     # shellcheck disable=SC2016 # expanded by the shell that answers
     ask as_root 'one=$(cksum <"$1") && two=$(cksum <"$2") && test "$one" = "$two" && echo yes' "$1" "$2"
@@ -389,6 +405,7 @@ same_file() {
 # May the service be written, and is this machine a VPN exit?
 check_service() {
     VPN=0
+    check_state
     if [ "$OS" = darwin ]; then
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
         for folder in "$STATE" "$(dirname "$PROGRAM")"; do

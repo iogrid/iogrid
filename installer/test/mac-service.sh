@@ -36,6 +36,7 @@ sed -e "s|=/Library/LaunchDaemons\$|=$MAC/Library/LaunchDaemons|" \
     -e "s|mkdir -p /usr/local/bin|mkdir -p $MAC/usr/local/bin|" \
     -e "s|is_writable /usr/local/bin|is_writable $MAC/usr/local/bin|" \
     -e "s|^PATH=/usr/bin:/bin:/usr/sbin:/sbin\$|PATH=$work/bin:/usr/bin:/bin|" \
+    -e "s| PATH=/usr/bin:/bin:/usr/sbin:/sbin ;;| PATH=$work/bin:/usr/bin:/bin ;;|" \
     "$here/../install.sh" >"$work/install.sh"
 if grep -nE '["=]/(private|Library)/' "$work/install.sh"; then fail "this test does not know these folders"; fi
 
@@ -326,7 +327,8 @@ EOF
     snapshot "$old" >"$work/before"
     cp "$agent" "$work/agent"
 }
-run_with() { env "PATH=$work/bin:$PATH" "$@"; }
+first= # a folder that comes before all others in the PATH of the person
+run_with() { env "PATH=$first$work/bin:$PATH" "$@"; }
 snapshot() { (cd "$1" && find . -type f -exec sha256sum {} + -o -type d -print | sort -k2); }
 # go <account> NAME=value...: the installer; $rc and $work/out say how it went.
 go() {
@@ -351,7 +353,16 @@ no_trace() {
 # ------------------------------------------------------------------ the ways
 new_mac
 offer 0.1.4
+# What a person has in his folders does not run in the place of what macOS has.
+mkdir "$work/theirs"
+for name in stat install mkdir awk launchctl sudo; do
+    printf '#!/bin/sh\necho "%s of the person" >>"$MAC/theirs"\nexit 1\n' "$name" >"$work/theirs/$name"
+    chmod 755 "$work/theirs/$name"
+done
+first=$work/theirs:
 go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=tart
+first=
+[ ! -e "$MAC/theirs" ] || fail "it runs what the person has in his folders: $(cat "$MAC/theirs")"
 same "$rc" 0 "a new Mac"
 same "$(grep '^_iogrid ' "$MAC/users")" "_iogrid 451 451 /usr/bin/false" "the account"
 same "$(grep '^_iogrid ' "$MAC/groups")" "_iogrid 451" "its group"
@@ -381,8 +392,9 @@ for label in "org.iogrid.daemon", "org.iogrid.vm-host":
     assert job.pop("Label") == label
     assert job.pop("UserName") == job.pop("GroupName") == "_iogrid"
     variables = job.pop("EnvironmentVariables")
-    # Nothing that the person's account or Homebrew can write comes before the tools.
-    assert variables.pop("PATH").startswith(mac + "/usr/local/libexec/iogrid:"), "PATH"
+    # Nothing in it that a person or Homebrew can write.
+    path = mac + "/usr/local/libexec/iogrid:/usr/bin:/bin:/usr/sbin:/sbin"
+    assert variables.pop("PATH") == path, "PATH"
     assert variables == {"HOME": state, "IOGRID_STATE_DIR": state}, variables
     assert job.pop("WorkingDirectory") == state
 log = mac + "/Library/Logs/iogrid/iogridd.log"
@@ -482,6 +494,26 @@ new_mac
 go me IOGRID_PAIR_CODE=good IOGRID_STATE_DIR=/Users/me/somewhere
 same "$rc" 1 "a state folder in a home folder"
 no_trace "a state folder in a home folder"
+# The service gets its state folder for itself, and the uninstall empties it.
+disk=$MAC/disk
+mkdir -p "$disk/photos" "$disk/tart"
+snapshot "$disk" >"$work/before"
+go me IOGRID_PAIR_CODE=good "IOGRID_STATE_DIR=$disk"
+same "$rc" 1 "a state folder with photos in it"
+grep -q "things that are not iogridd's: photos Nothing" "$work/out" || fail "it does not name what is in it"
+grep -q "IOGRID_STATE_DIR=$disk/iogrid" "$work/out" || fail "it names no other folder"
+same "$(snapshot "$disk")" "$(cat "$work/before")" "the folder with photos"
+[ ! -s "$MAC/owners" ] || fail "it gave something away: $(cat "$MAC/owners")"
+no_trace "a state folder with photos in it"
+for _ in first update; do
+    go me IOGRID_PAIR_CODE=good "IOGRID_STATE_DIR=$disk/iogrid"
+    same "$rc" 0 "a state folder of its own"
+    same "$(cat "$disk/iogrid/key.pem")" "a new key" "the key in the other folder"
+    echo "a remark" >"$disk/iogrid/remark" # the folder is the service's by now
+done
+echo "passed: a folder with other things in it does not become the state folder"
+
+new_mac
 touch "$MAC/no-sudo"
 go me IOGRID_PAIR_CODE=good
 same "$rc" 1 "no administrator"

@@ -40,6 +40,17 @@ const FILES: [&str; 9] = [
     "run/iogridd.sock",
 ];
 const FOLDERS: [&str; 2] = ["run", "ios-builds"];
+/// What else the service has in its state folder. That is also the home of its account, and
+/// the last two are what macOS puts there. `installer/install.sh` has all these names too.
+const OF_THE_SERVICE: [&str; 7] = [
+    "iogridd.log",
+    "vm.sock",
+    "ios-image",
+    "tart",
+    "tart-incoming",
+    "Library",
+    ".CFUserTextEncoding",
+];
 
 /// Where the person's `iogridd` and the menu bar app reach the service.
 pub fn socket() -> PathBuf {
@@ -144,7 +155,8 @@ impl Mac {
             }
         }
         say("removed the service".into());
-        for folder in [&self.at(state), &self.at(PUBLIC), &self.at(LOGS)] {
+        self.empty(state, &mut left, say);
+        for folder in [&self.at(PUBLIC), &self.at(LOGS)] {
             if folder.exists() && remove(folder, &mut left) {
                 say(format!("removed {}", folder.display()));
             }
@@ -166,6 +178,39 @@ impl Mac {
             return Ok(());
         }
         Err(format!("this could not be removed: {}", left.join(", ")))
+    }
+
+    /// Take what is iogridd's out of its state folder, and the folder too, unless somebody
+    /// has put something else into it.
+    fn empty(&self, state: &Path, left: &mut Vec<String>, say: &mut dyn FnMut(String)) {
+        let state = self.at(state);
+        let Ok(entries) = std::fs::read_dir(&state) else {
+            return;
+        };
+        let mut others = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_ours(&name) {
+                remove(&entry.path(), left);
+            } else {
+                others.push(name);
+            }
+        }
+        let shown = state.display();
+        if std::fs::remove_dir(&state).is_ok() {
+            return say(format!("removed {shown}"));
+        }
+        // It was closed for everybody but the account that goes now.
+        open_for_all(&state);
+        say(format!(
+            "removed what iogridd had in {shown}. The folder stays"
+        ));
+        if !others.is_empty() {
+            say(format!(
+                "in it is what is not iogridd's: {}",
+                others.join(", ")
+            ));
+        }
     }
 
     fn remove_account(&self) -> bool {
@@ -238,6 +283,15 @@ pub fn remove_files(folder: &Path, say: &mut dyn FnMut(String)) -> bool {
     gone
 }
 
+/// Whether something of this name in the state folder is iogridd's. A file that is being
+/// written has an ending, `.tmp.<process>` from iogridd and `.back` from the installer.
+fn is_ours(name: &str) -> bool {
+    let name = name.split(".tmp.").next().unwrap_or(name);
+    let name = name.strip_suffix(".back").unwrap_or(name);
+    let mut ours = FILES.iter().chain(&FOLDERS).chain(&OF_THE_SERVICE);
+    ours.any(|n| *n == name)
+}
+
 /// Whether it is gone now.
 fn remove(path: &Path, left: &mut Vec<String>) -> bool {
     let removed = if path.is_dir() {
@@ -251,6 +305,17 @@ fn remove(path: &Path, left: &mut Vec<String>) -> bool {
     }
     gone
 }
+
+#[cfg(unix)]
+fn open_for_all(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    // Only root may give it away.
+    let _ = std::os::unix::fs::chown(folder, Some(0), Some(0));
+    let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755));
+}
+
+#[cfg(not(unix))]
+fn open_for_all(_: &Path) {}
 
 fn soon(seconds: u32, done: impl Fn() -> bool) -> bool {
     for _ in 0..seconds * 4 {
@@ -378,6 +443,52 @@ esac
                 assert!(calls.contains(call), "{call}: {calls}");
             }
         }
+    }
+
+    #[test]
+    fn what_somebody_else_has_in_the_state_folder_stays() {
+        let test = Test::new(OURS);
+        test.put("private/var/iogrid/photos/one.jpg", "mine");
+        test.put("home/mine/two.jpg", "mine");
+        for name in [
+            "ios-image/now",
+            "tart-incoming/x",
+            "Library/Caches/x",
+            "key.pem.tmp.42",
+            "config.toml.back",
+        ] {
+            test.put(&format!("private/var/iogrid/{name}"), "");
+        }
+        // Not what it points to.
+        let link = test.path("private/var/iogrid/run");
+        std::os::unix::fs::symlink(test.path("home/mine"), link).unwrap();
+        let state = test.path("private/var/iogrid");
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (done, said) = test.remove();
+        assert_eq!(done, Ok(()), "{said}");
+        assert!(said.contains("not iogridd's: photos"), "{said}");
+        let names = std::fs::read_dir(&state).unwrap();
+        let names: Vec<_> = names.map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["photos"]);
+        assert_eq!(test.read("private/var/iogrid/photos/one.jpg"), "mine");
+        assert_eq!(test.read("home/mine/two.jpg"), "mine");
+        assert_eq!(
+            state.metadata().unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+
+    // It refuses a folder with any other name in it.
+    #[test]
+    fn the_installer_knows_the_same_names() {
+        let script = include_str!("../../../../installer/install.sh");
+        let line = script.lines().find_map(|l| l.strip_prefix("STATE_NAMES='"));
+        let mut theirs: Vec<&str> = line.unwrap().trim_end_matches('\'').split(' ').collect();
+        let ours = FILES.iter().chain(&FOLDERS).chain(&OF_THE_SERVICE);
+        let mut ours: Vec<&str> = ours.filter(|n| !n.contains('/')).copied().collect();
+        theirs.sort_unstable();
+        ours.sort_unstable();
+        assert_eq!(theirs, ours);
     }
 
     #[test]

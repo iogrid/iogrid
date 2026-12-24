@@ -241,6 +241,8 @@ impl Place {
     }
 }
 
+const HOMEBREW: &str = "/opt/homebrew/bin:/usr/local/bin";
+
 /// A shell on this Mac in the build's folder. Of this program's own settings it
 /// gets only what a login shell needs.
 fn host_shell(dir: &Path) -> Command {
@@ -256,6 +258,9 @@ fn host_shell(dir: &Path) -> Command {
             c.env(name, value);
         }
     }
+    // The owner's own build finds what he has installed. The service itself does not.
+    let path = std::env::var("PATH").unwrap_or_default();
+    c.env("PATH", format!("{HOMEBREW}:{path}"));
     c.env("TMPDIR", dir.join("tmp"));
     c
 }
@@ -448,6 +453,18 @@ mod tests {
         assert_eq!(of("/private/var/iogrid"), dir.join("home"));
         assert_eq!(of("/Users/me"), "/Users/me");
         assert_eq!(home_for(&dir, None), None);
+    }
+
+    #[test]
+    fn the_owners_own_build_finds_what_he_has_installed() {
+        let shell = host_shell(Path::new("/x"));
+        let mut set = shell.as_std().get_envs();
+        let path = set.find_map(|(name, value)| (name == "PATH").then_some(value?));
+        let path = path.unwrap().to_str().unwrap();
+        assert!(
+            path.starts_with("/opt/homebrew/bin:/usr/local/bin:"),
+            "{path}"
+        );
     }
 
     #[tokio::test]

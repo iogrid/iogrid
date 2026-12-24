@@ -19,6 +19,9 @@ pub(crate) const ASK: Duration = Duration::from_secs(20);
 /// The folder of Tart and Softnet, the ones that the installer brings. It belongs to
 /// root. A Tart of the owner is another one, which this program never uses.
 pub const TOOLS: &str = "/usr/local/libexec/iogrid";
+/// Where macOS has its own programs. What people install lies elsewhere, often in a folder of
+/// their account, and nothing from there may run in the account of the service.
+const OF_MACOS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 /// Where the Mac has its own Xcode.
 const XCODE: &str = "/Applications/Xcode.app";
 /// Older ones cannot do what this program asks of them.
@@ -88,18 +91,14 @@ impl Default for Tools {
 }
 
 impl Tools {
-    /// Tart with its VMs in `home`. It finds Softnet through the PATH.
+    /// Tart with its VMs in `home`. It finds Softnet and `diskutil` through the PATH.
     pub(crate) fn tart(&self, home: &Path) -> Command {
         let mut command = Command::new(&self.tart);
         command.env("TART_HOME", home);
         // Else Tart deletes images when it needs space.
         command.env("TART_NO_AUTO_PRUNE", "1");
         if let Some(folder) = Path::new(&self.softnet).parent().filter(|f| f.is_dir()) {
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            let folders = std::iter::once(folder.to_path_buf()).chain(std::env::split_paths(&path));
-            if let Ok(path) = std::env::join_paths(folders) {
-                command.env("PATH", path);
-            }
+            command.env("PATH", format!("{}:{OF_MACOS}", folder.display()));
         }
         command
     }
@@ -538,6 +537,21 @@ mod tests {
             (of(24), of(0)),
             ("198.51.100.0/24".into(), "0.0.0.0/0".into())
         );
+    }
+
+    // It looks there for Softnet and for `diskutil`.
+    #[test]
+    fn tart_looks_for_programs_only_beside_it_and_in_macos() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = Tools {
+            softnet: dir.path().join("softnet").display().to_string(),
+            ..Tools::default()
+        };
+        let tart = tools.tart(Path::new("/x"));
+        let mut set = tart.as_std().get_envs();
+        let path = set.find_map(|(name, value)| (name == "PATH").then_some(value?));
+        let expected = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", dir.path().display());
+        assert_eq!(path.unwrap(), expected.as_str());
     }
 
     #[test]

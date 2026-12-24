@@ -54,7 +54,9 @@ it a token of another account is refused before anything changes. The server say
 that it is another account, not whose: a token does not entitle anybody to learn that.
 
 An existing state folder is used as it is; the identity of a program that was started by
-hand with another state folder is taken over. The options (`IOGRID_KEEP_AWAKE`,
+hand with another state folder is taken over. A folder that `IOGRID_STATE_DIR` names must
+be new, empty or iogridd's own: the service gets it for itself, so one with other things in
+it is refused. The options (`IOGRID_KEEP_AWAKE`,
 `IOGRID_IOS_RUNNER`, `IOGRID_VPN` and others) and the exit codes are explained at the
 top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
@@ -94,14 +96,16 @@ Good to know:
   the token was accepted and before the old program stops. Version and SHA-256 are fixed in
   `install.sh`; root checks its own copies again and puts them into
   `/usr/local/libexec/iogrid`, which only root can change. Homebrew is not used, and a Tart
-  of the owner is not touched. Without them, or when a check fails, only the iOS builds
+  of the owner is not touched. The installer and the service run only programs of macOS and
+  these two, none from a folder that a person can change. Without them, or when a check fails, only the iOS builds
   stay off. To change a version: read its release notes, licence and source, then change
   the numbers in `install.sh` and Addendum 14 of the ADR.
 - `iogridd status` says whether the Mac builds, and if not, why: too little space or
   memory, no protection of the network, or an image that is still being made.
-- **`iogridd uninstall`** on a Mac asks for the password and removes both services, the state
-  folder with the build VMs and the images, the two tools, the log, the account and its
-  group. It says what stays.
+- **`iogridd uninstall`** on a Mac asks for the password and removes both services, the build
+  VMs and the images and all else that iogridd has in its state folder, the two tools, the
+  log, the account and its group. If something that is not iogridd's lies in the state
+  folder, that and the folder stay. It says what stays.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Docker** is not installed: container work is switched off in the program.

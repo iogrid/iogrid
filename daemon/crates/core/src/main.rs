@@ -688,6 +688,13 @@ async fn run_pair(
 
 /// `iogridd pair` ends with this when the machine is in another account.
 const EXIT_OTHER_ACCOUNT: i32 = 5;
+/// The one of macOS itself: a name alone could be another program.
+#[cfg(unix)]
+const PGREP: &str = if cfg!(target_os = "macos") {
+    "/usr/bin/pgrep"
+} else {
+    "pgrep"
+};
 
 /// What a person reads when the pairing fails, and the exit code for the
 /// installers.
@@ -843,7 +850,7 @@ async fn run_diag(state_dir: &Path, as_json: bool) -> Result<()> {
     let bearer_present = file_nonempty(&bearer_path);
     // pgrep iogridd minus our own pid → at least one other instance is
     // running. Best-effort; if pgrep is missing we report unknown.
-    let daemon_process_running = std::process::Command::new("pgrep")
+    let daemon_process_running = std::process::Command::new(PGREP)
         .arg("iogridd")
         .output()
         .map(|o| {
@@ -961,13 +968,13 @@ async fn run_stop() -> Result<()> {
     #[cfg(unix)]
     {
         // Best-effort: send SIGTERM via pidfile if present, else via pgrep.
-        if let Ok(out) = std::process::Command::new("pgrep").arg("iogridd").output() {
+        if let Ok(out) = std::process::Command::new(PGREP).arg("iogridd").output() {
             for line in String::from_utf8_lossy(&out.stdout).lines() {
                 if let Ok(pid) = line.trim().parse::<i32>() {
                     if pid == std::process::id() as i32 {
                         continue;
                     }
-                    let _ = std::process::Command::new("kill")
+                    let _ = std::process::Command::new("/bin/kill")
                         .arg("-TERM")
                         .arg(pid.to_string())
                         .status();
@@ -1289,6 +1296,42 @@ mod cli_tests {
         assert!(cfg.keep_awake);
         // Only pairing may set the identity.
         assert!(cfg.provider_id.is_empty());
+    }
+
+    // A person can put a program of the same name into a folder of his. Linux and Windows
+    // give a service a PATH without such folders.
+    #[test]
+    fn on_a_mac_a_program_is_started_by_its_full_path() {
+        fn look(folder: &Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    look(&path, found);
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                for part in text.split("Command::new(\"").skip(1) {
+                    let name = part.split('"').next().unwrap();
+                    if !name.starts_with('/') {
+                        found.push(format!("{} in {}", name, path.display()));
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for name in [
+            "core",
+            "platform-mac",
+            "transport",
+            "workload-gpu",
+            "workload-ios",
+        ] {
+            look(&crates.join(name).join("src"), &mut found);
+        }
+        // Of Windows, and of a test.
+        found.retain(|f| !f.starts_with("sc.exe in ") && !f.starts_with("setsid in "));
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]

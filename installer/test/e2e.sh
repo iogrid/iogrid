@@ -87,6 +87,16 @@ mkdir -p "$work/www/latest"
 cp "$here/../install.sh" "$work/www/install"
 cp "$older_installer" "$work/www/older"
 script=install
+# On a Mac it runs nothing from the folders of a person, so also no stand-in of this test.
+# Where one is needed, the script is served without that.
+sed '/Darwin) OS=darwin/s/ PATH=[^ ]*//' "$here/../install.sh" >"$work/www/with-stand-ins"
+! cmp -s "$here/../install.sh" "$work/www/with-stand-ins" || { echo "install.sh sets no PATH on a Mac" >&2; exit 1; }
+script_for() { # NAME=value ...
+    case "$os $script $*" in
+        "darwin install "*PATH=*) echo with-stand-ins ;;
+        *) echo "$script" ;;
+    esac
+}
 offer() { # <program file>: what the download server has from now on
     cp "$1" "$work/www/latest/$file"
     (cd "$work/www/latest" && { sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } >"$file.sha256")
@@ -138,7 +148,7 @@ install_with() { # [sudo] NAME=value ...: runs the installer; $rc and $work/out 
     root=()
     if [ "${1:-}" = sudo ]; then root=(sudo) && shift; fi
     rc=0
-    curl -fsSL "$downloads/$script" \
+    curl -fsSL "$downloads/$(script_for "$@")" \
         | ${root[@]+"${root[@]}"} env "IOGRID_RELEASE_URL=$downloads" "IOGRID_COORDINATOR_URL=$coordinator" "$@" sh \
             >"$work/out" 2>&1 || rc=$?
     sed 's/^/  | /' "$work/out"
@@ -146,7 +156,7 @@ install_with() { # [sudo] NAME=value ...: runs the installer; $rc and $work/out 
 # In a process group of its own, as in a terminal: $group. $work/out has the output.
 start_install() { # NAME=value ...
     set -m
-    curl -fsSL "$downloads/install" | env "IOGRID_RELEASE_URL=$downloads" "$@" sh >"$work/out" 2>&1 &
+    curl -fsSL "$downloads/$(script_for "$@")" | env "IOGRID_RELEASE_URL=$downloads" "$@" sh >"$work/out" 2>&1 &
     installer=$!
     group=$(jobs -p %%)
     set +m

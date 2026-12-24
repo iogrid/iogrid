@@ -518,6 +518,12 @@ program runs (`root:_iogrid`, mode 4750), and no other account can start it. The
 only these two; a Tart of the owner is not touched, and the program's VMs and images are in
 its own folder. `iogridd uninstall` removes everything.
 
+For the same reason the PATH of the service has only that folder and the four of macOS
+(`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`), and so has the PATH of the installer, whose
+commands root runs. The program starts everything by its full path. Tart looks for `softnet`
+and `diskutil` in the PATH, and Softnet for `sudo`, so they get the same one. A build without
+isolation (`native`) runs the owner's own code; it alone finds the programs of Homebrew.
+
 | Tool | Version | Why this one |
 |---|---|---|
 | Tart | 2.32.1 | the last one whose licence clearly allows this use; works on macOS 15 and 26 |

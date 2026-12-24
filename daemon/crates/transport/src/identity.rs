@@ -286,6 +286,12 @@ pub struct PairingClient {
 /// How often a pairing is tried when no answer comes. Asking again is safe: the
 /// coordinator gives the same machine to the same code and key.
 const PAIRING_TRIES: u32 = 3;
+/// The one of macOS itself: a name alone could be another program.
+const CURL: &str = if cfg!(target_os = "macos") {
+    "/usr/bin/curl"
+} else {
+    "curl"
+};
 
 impl PairingClient {
     /// Send the request until there is an answer.
@@ -331,12 +337,12 @@ impl PairingClient {
         }
     }
 
-    /// One HTTP request. `curl` is on every macOS, Windows and Linux that the
+    /// One HTTP request. [`CURL`] is on every macOS, Windows and Linux that the
     /// installer runs on. The code goes to it over its standard input.
     async fn post(&self, body: &str) -> Result<Vec<u8>, IdentityError> {
         use tokio::io::AsyncWriteExt;
         let no_answer = |why: String| IdentityError::NoAnswer(why);
-        let mut child = tokio::process::Command::new("curl")
+        let mut child = tokio::process::Command::new(CURL)
             .args(["-sSL", "--connect-timeout", "15", "--max-time", "60"])
             .args(["-X", "POST", "-H", "content-type: application/json"])
             .args(["--data-binary", "@-", "-w", "\n%{http_code}"])
