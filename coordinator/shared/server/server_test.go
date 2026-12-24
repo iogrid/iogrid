@@ -1,13 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -43,6 +48,122 @@ func TestClientIP(t *testing.T) {
 	if got := ClientIP(xff("198.51.100.1, 203.0.113.7"), peer); got != "203.0.113.7" {
 		t.Errorf("without the setting: %q, want the last entry", got)
 	}
+}
+
+func TestFromOutside(t *testing.T) {
+	addr := netip.MustParseAddr
+	for address, want := range map[string]bool{
+		"8.8.8.8": true, "203.0.113.7": true, "::ffff:203.0.113.7": true, "2001:db8::7": true,
+		// Just outside the carrier's NAT and the private 172.16.0.0/12.
+		addr("100.64.0.0").Prev().String(): true, addr("100.127.255.255").Next().String(): true,
+		addr("172.16.0.0").Prev().String(): true, addr("172.31.255.255").Next().String(): true,
+
+		"10.42.0.1": false, "172.16.0.0": false, "172.31.255.255": false, "192.168.1.1": false, // private
+		"127.0.0.1": false, "::1": false,
+		"169.254.3.4": false, "fe80::1": false, "fe80::1%eth0": false,
+		"100.64.0.0": false, "100.127.255.255": false, // carrier's NAT
+		"fd00::1": false, "fc00::1": false,
+		"0.0.0.0": false, "::": false, "255.255.255.255": false, "224.0.0.1": false, "ff02::1": false,
+		"::ffff:10.42.0.1": false, "::ffff:100.64.0.7": false, "::ffff:127.0.0.1": false,
+		"240.0.0.1": false, "fec0::1": false, "febf::1": false, "fec0::": false,
+		"64:ff9b::cb00:7107": true, "64:ff9b::a2a:1": false, // 203.0.113.7 and 10.42.0.1
+		"": false, "@": false, "gateway": false, "203.0.113.7:4711": false, "[2001:db8::7]:4711": false, "203.0.113.7, 10.42.0.1": false,
+	} {
+		if got := FromOutside(address); got != want {
+			t.Errorf("%q: %v, want %v", address, got, want)
+		}
+	}
+}
+
+func TestCaller(t *testing.T) {
+	for address, want := range map[string]string{
+		"203.0.113.7":               "203.0.113.7",
+		"::ffff:203.0.113.7":        "203.0.113.7",
+		"64:ff9b::cb00:7107":        "203.0.113.7",
+		"2001:db8:1:2::1":           "2001:db8:1:2::/64",
+		"2001:db8:1:2:aaaa::2":      "2001:db8:1:2::/64",
+		"2001:db8:1:2:aaaa::2%eth0": "2001:db8:1:2::/64",
+		"2001:db8:1:3::1":           "2001:db8:1:3::/64",
+		"10.42.0.1":                 "",
+		"fd00::1":                   "",
+		"":                          "",
+		"@":                         "",
+	} {
+		if got := Caller(address); got != want {
+			t.Errorf("%q: %q, want %q", address, got, want)
+		}
+	}
+}
+
+// Whether the caller's address is known is up to our proxies: nothing that the
+// caller sends changes it.
+func TestWhoseAddressIsKnown(t *testing.T) {
+	const inside = "10.42.0.9:4711"
+	xff := func(v ...string) http.Header { return http.Header{"X-Forwarded-For": v} }
+	for name, tc := range map[string]struct {
+		header http.Header
+		peer   string
+		hops   int
+		want   bool
+	}{
+		"the proxy passes it on":               {xff("203.0.113.7"), inside, 1, true},
+		"IPv6":                                 {xff("2001:db8::7"), "[fd00::9]:4711", 1, true},
+		"the proxy adds an inside address":     {xff("10.42.0.1"), inside, 1, false},
+		"an inside IPv6 address":               {xff("fd00::1"), "[fd00::9]:4711", 1, false},
+		"the proxy adds nothing":               {nil, inside, 1, false},
+		"the entry has a port":                 {xff("203.0.113.7:4711"), inside, 1, false},
+		"an outside address is invented":       {xff("198.51.100.1, 10.42.0.1"), inside, 1, false},
+		"in a header of its own":               {xff("198.51.100.1", "10.42.0.1"), inside, 1, false},
+		"an inside address is invented":        {xff("10.42.0.1, 203.0.113.7"), inside, 1, true},
+		"an unreadable one is invented":        {xff("x, ,203.0.113.7"), inside, 1, true},
+		"two proxies":                          {xff("198.51.100.1, 203.0.113.7, 10.0.0.5"), inside, 2, true},
+		"two proxies, the first is hidden":     {xff("198.51.100.1, 10.42.0.1, 10.0.0.5"), inside, 2, false},
+		"two proxies, the call came past one":  {xff("203.0.113.7"), inside, 2, false},
+		"no proxy, from outside":               {xff("10.42.0.1"), "203.0.113.7:4711", 0, true},
+		"no proxy, from outside, IPv6":         {nil, "[2001:db8::7]:4711", 0, true},
+		"no proxy, an outside one is invented": {xff("198.51.100.1"), inside, 0, false},
+		"no proxy, over a socket file":         {nil, "@", 0, false},
+		"no peer":                              {nil, "", 1, false},
+		"headers that only a client sets":      {http.Header{"X-Real-Ip": {"198.51.100.1"}, "Forwarded": {"for=198.51.100.2"}}, inside, 1, false},
+		"the same, and the proxy passes it on": {http.Header{"X-Real-Ip": {"10.42.0.1"}, "X-Forwarded-For": {"203.0.113.7"}}, inside, 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if ip := clientIP(tc.header, tc.peer, tc.hops); FromOutside(ip) != tc.want {
+				t.Errorf("%q counts as known: %v, want %v", ip, !tc.want, tc.want)
+			}
+		})
+	}
+}
+
+func TestUnknownCallersAreLoggedOnceAtTheStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		var callers UnknownCallers
+		log := slog.New(slog.NewTextHandler(&out, nil))
+		lines := func(want int) {
+			t.Helper()
+			if got := strings.Count(out.String(), "\n"); got != want {
+				t.Errorf("%d lines, want %d:\n%s", got, want, out.String())
+			}
+		}
+		var all sync.WaitGroup
+		for range 50 {
+			all.Go(func() { callers.Seen(log, "10.42.0.1") })
+		}
+		all.Wait()
+		for range 30 {
+			time.Sleep(10 * time.Minute)
+			callers.Seen(log, "10.42.0.1")
+		}
+		lines(1)
+		if !strings.Contains(out.String(), "level=WARN") || !strings.Contains(out.String(), "address=10.42.0.1") {
+			t.Errorf("the line does not say what is wrong: %s", out.String())
+		}
+		time.Sleep(time.Hour)
+		callers.Seen(log, "10.42.0.1")
+		callers.Seen(log, "10.42.0.1")
+		lines(2)
+	})
 }
 
 func TestTrustedHops(t *testing.T) {

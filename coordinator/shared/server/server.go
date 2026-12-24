@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -236,4 +237,71 @@ func clientIP(h http.Header, peer string, hops int) string {
 		return peer
 	}
 	return host
+}
+
+// notOutside are the inside addresses that net/netip does not call private.
+var notOutside = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"), // between a carrier and its customers
+	netip.MustParsePrefix("240.0.0.0/4"),   // reserved; some clouds give them to pods
+	netip.MustParsePrefix("fec0::/10"),     // site-local
+}
+
+// nat64 are IPv4 addresses, in the last four bytes, as an IPv6 network writes them.
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
+// fromOutside reads an address that ClientIP gave. It is false for one that
+// cannot be that of one caller on the internet.
+func fromOutside(address string) (netip.Addr, bool) {
+	ip, err := netip.ParseAddr(address)
+	if ip = ip.Unmap(); nat64.Contains(ip) {
+		b := ip.As16()
+		ip = netip.AddrFrom4([4]byte(b[12:]))
+	}
+	outside := err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate()
+	for _, p := range notOutside {
+		outside = outside && !p.Contains(ip)
+	}
+	return ip, outside
+}
+
+// FromOutside reports whether an address that ClientIP gave can be that of one
+// caller on the internet. It is not when the entry in front does not pass the
+// caller's address on: ClientIP then gives the inside address of that entry.
+func FromOutside(address string) bool {
+	_, ok := fromOutside(address)
+	return ok
+}
+
+// Caller names, for a limit, the one caller behind an address that ClientIP
+// gave: the address, or the whole /64 of an IPv6 address, which one home or one
+// machine has for itself. It is "" when FromOutside says no: such callers have
+// one common, larger limit.
+func Caller(address string) string {
+	ip, ok := fromOutside(address)
+	if !ok {
+		return ""
+	}
+	if ip.Is4() {
+		return ip.String()
+	}
+	return netip.PrefixFrom(ip, 64).Masked().String()
+}
+
+// UnknownCallers says in the log that a limiter does not know the addresses of
+// its callers. The zero value is ready for use.
+type UnknownCallers struct {
+	last atomic.Int64 // when the last one came, in Unix seconds
+}
+
+// Seen takes every call for which Caller gives "". It logs the first one,
+// and the first one after an hour without any.
+func (u *UnknownCallers) Seen(log *slog.Logger, address string) {
+	now := time.Now().Unix()
+	if now-u.last.Swap(now) < 3600 {
+		return
+	}
+	log.Warn("callers come without an address of their own; one common limit counts for them all",
+		slog.String("address", address),
+		slog.String("check", "the entry in front must pass the caller's address on in X-Forwarded-For, "+
+			"and TRUSTED_PROXY_HOPS must be the number of proxies that add an entry to it"))
 }

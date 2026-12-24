@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -573,17 +572,13 @@ func (h *RegisterCandidates) Handle(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]int{"candidate_count": len(candidates)})
 }
 
-var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
-
 // publicCandidates leaves out the addresses inside the provider's home. No
 // customer reaches it by them, and they are nobody's business. Earlier daemons
 // send them.
 func publicCandidates(all []*pb.IceCandidate) []*pb.IceCandidate {
 	public := make([]*pb.IceCandidate, 0, len(all))
 	for _, c := range all {
-		ip, err := netip.ParseAddr(c.GetConnectionAddress())
-		ip = ip.Unmap()
-		if err != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || carrierNAT.Contains(ip) {
+		if !server.FromOutside(c.GetConnectionAddress()) {
 			continue
 		}
 		c.RelatedAddress, c.RelatedPort = "", 0
