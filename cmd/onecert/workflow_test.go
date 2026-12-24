@@ -94,7 +94,7 @@ func newJob(t *testing.T, to receiver, handler http.Handler, change map[string]s
 	}
 	env := testEnv()
 	env["PATH"], env["HOME"], env["RUNNER_TEMP"], env[standInAddress] = os.Getenv("PATH"), j.temp, j.temp, server.Listener.Addr().String()
-	env["GITHUB_RUN_ATTEMPT"], env["NONE_BEFORE"] = "1", "yes"
+	env["GITHUB_RUN_ATTEMPT"], env["NONE_BEFORE"], env["SUM"] = "1", "yes", sumOf(newKey)
 	env["MAKE"], env["ONECERT_REQUEST"], env["ADHOC_RECIPIENT"] = "false", requestOf(newKey), to.certificate
 	for k, v := range change {
 		env[k] = v
@@ -334,6 +334,37 @@ func TestNoSecondOrderWithinADay(t *testing.T) {
 	}
 }
 
+// Whoever orders gives the sum that the look has printed. A wrong one, and what else can be seen to be
+// wrong, ends the job before it asks GitHub: from there on it counts as an order for a day.
+func TestTheJobWantsTheSum(t *testing.T) {
+	const before = "It stopped before the first call to Apple.\n"
+	const wrong = "The input sum is missing, or it is not that of the request in the secret. Read the look first. " + before
+	nobody := func(http.ResponseWriter, *http.Request) { t.Error("GitHub was asked") }
+	for change, want := range map[[2]string]string{
+		{"SUM", ""}:                     wrong,
+		{"SUM", sumOf(oldKey)}:          wrong,
+		{"SUM", "MARKER"}:               wrong,
+		{"ONECERT_REQUEST", "MARKER"}:   wrong,
+		{"ONECERT_REQUEST", ""}:         "The secret ONECERT_REQUEST is missing. " + before,
+		{"ONECERT_REQUEST", p8(newKey)}: "The secret ONECERT_REQUEST holds a private key. Take it out, and make a new pair. " + before,
+		{"ADHOC_RECIPIENT", ""}:         "The variable ADHOC_RECIPIENT is missing. " + before,
+	} {
+		j, output := askingJob(t, nobody, map[string]string{change[0]: change[1]})
+		j.says(t, "ask", want, 2)
+		if len(must(os.ReadFile(output))) > 0 {
+			t.Errorf("%v: it lets the order go on", change)
+		}
+	}
+	// The step that orders does not rely on that.
+	a := newApple(t)
+	for _, sum := range []string{"", sumOf(oldKey)} {
+		j := newJob(t, newReceiver(2048, time.Hour), a, map[string]string{"MAKE": "true", "SUM": sum})
+		if j.says(t, "run", "ordered: exit 2\n", 2); !strings.Contains(j.opened(t)["errors.txt"], "--sum is missing") || len(a.requests) > 0 {
+			t.Errorf("%q: Apple was asked %d times", sum, len(a.requests))
+		}
+	}
+}
+
 // askingJob is a job that can ask a stand-in for GitHub, and the file in which it tells the next step.
 func askingJob(t *testing.T, gitHub http.HandlerFunc, change map[string]string) (*jobRun, string) {
 	t.Helper()
@@ -499,8 +530,9 @@ func TestOutputThatGoesNowhere(t *testing.T) {
 func TestTheWorkflowIsNarrow(t *testing.T) {
 	text := regexp.MustCompile(`(?m)(^|\s+)#.*$`).ReplaceAllString(string(must(os.ReadFile("../../.github/workflows/one-certificate.yml"))), "")
 	for what, want := range map[string]int{
-		"\non:\n  workflow_dispatch:\n    inputs:\n      make:\n": 1,
-		"\n        type: boolean\n        default: false\n\npermissions:\n  actions: read\n  contents: read\n\nconcurrency:\n  group: one-certificate\n  cancel-in-progress: false\n\njobs:\n": 1,
+		"\non:\n  workflow_dispatch:\n    inputs:\n      make:\n":       1,
+		"\n        type: boolean\n        default: false\n      sum:\n": 1,
+		"\n        type: string\n        default: ''\n\npermissions:\n  actions: read\n  contents: read\n\nconcurrency:\n  group: one-certificate\n  cancel-in-progress: false\n\njobs:\n": 1,
 		"permissions:": 1,
 		"\n    if: github.ref == 'refs/heads/main'\n": 1,
 		"\n    timeout-minutes: 15\n":                 1,
@@ -508,11 +540,12 @@ func TestTheWorkflowIsNarrow(t *testing.T) {
 		"cache: false":                                1,
 		"cache:\n":                                    0,
 		"continue-on-error":                           0,
-		"secrets.":                                    4,
-		"vars.":                                       2,
+		"secrets.":                                    5,
+		"vars.":                                       3,
 		"\n        if: always()\n":                    2,
 		"          path: ${{ runner.temp }}/one-certificate.cms\n          if-no-files-found: error\n": 1,
-		"\n      - name: " + asking + "\n        id: asked\n        if: inputs.make\n        timeout-minutes: 2\n        env:\n          GITHUB_TOKEN: ${{ github.token }}\n" +
+		"\n      - name: " + asking + "\n        id: asked\n        if: inputs.make\n        timeout-minutes: 2\n        env:\n          GITHUB_TOKEN: ${{ github.token }}\n          SUM: ${{ inputs.sum }}\n" +
+			"          ONECERT_REQUEST: ${{ secrets.ONECERT_REQUEST }}\n          ADHOC_RECIPIENT: ${{ vars.ADHOC_RECIPIENT }}\n" +
 			"        run: exec bash scripts/one-certificate.sh ask\n\n      - name: Look, or order\n": 1,
 		"\n          NONE_BEFORE: ${{ steps.asked.outputs.none }}\n": 1,
 		"\n        run: exec bash scripts/one-certificate.sh run\n":  1,

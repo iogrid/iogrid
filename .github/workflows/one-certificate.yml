@@ -14,6 +14,10 @@ on:
         description: Order one certificate at Apple. Without it the job only looks.
         type: boolean
         default: false
+      sum:
+        description: Only with make, and needed then. The SHA-256 of the public key that the look has printed.
+        type: string
+        default: ''
 
 permissions:
   actions: read # which runs there were
@@ -52,12 +56,16 @@ jobs:
         timeout-minutes: 2
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          SUM: ${{ inputs.sum }} # it says nothing about the key, so it may stand in the log
+          ONECERT_REQUEST: ${{ secrets.ONECERT_REQUEST }}
+          ADHOC_RECIPIENT: ${{ vars.ADHOC_RECIPIENT }}
         run: exec bash scripts/one-certificate.sh ask
 
       - name: Look, or order
         timeout-minutes: 10 # and then the next two still have time
         env:
           MAKE: ${{ inputs.make }}
+          SUM: ${{ inputs.sum }}
           NONE_BEFORE: ${{ steps.asked.outputs.none }}
           ONECERT_REQUEST: ${{ secrets.ONECERT_REQUEST }}
           ADHOC_RECIPIENT: ${{ vars.ADHOC_RECIPIENT }}

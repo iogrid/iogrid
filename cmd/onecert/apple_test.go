@@ -361,6 +361,11 @@ func (a *apple) runWith(t *testing.T, ctx context.Context, wrap func(http.RoundT
 	if err := os.WriteFile(file, []byte(request), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if slices.Contains(args, "--make") && !slices.Contains(args, "--sum") { // somebody has read it in the look
+		if its, err := readRequest(file); err == nil {
+			args = append(slices.Clone(args), "--sum", its.sum)
+		}
+	}
 	server := httptest.NewUnstartedServer(a)
 	server.EnableHTTP2 = true // as Apple's
 	server.StartTLS()

@@ -60,6 +60,18 @@ take_request() {
   printf '%s\n' "$ONECERT_REQUEST" > "$request"
 }
 
+# take_sum wants the sum that the look has printed: then somebody has read it, and the secret still holds
+# the same request.
+take_sum() {
+  local its
+  if its=$(openssl req -in "$request" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r) &&
+    [ "${its%% *}" = "${SUM:-}" ]; then
+    return
+  fi
+  echo "The input sum is missing, or it is not that of the request in the secret. Read the look first. $1"
+  return 1
+}
+
 # first_attempt: "Re-run jobs" repeats what the first attempt was told, also an order.
 first_attempt() {
   [ "${GITHUB_RUN_ATTEMPT:-}" = 1 ] && return
@@ -87,6 +99,10 @@ ask() {
   local step="Ask whether one was ordered" # its name in the workflow, and so in GitHub's answer
   local unclear="GitHub does not say clearly whether an earlier run has sent an order, so this one sends none. $before"
   first_attempt "$before" || exit 2
+  # A run that comes past this step counts as an order for a day. What can be seen to be wrong ends it
+  # here, although the program looks at all of it again.
+  take_recipient "$before" && take_request "$before" && take_sum "$before" || exit 2
+  rm -f "$request"
   runs=$(github "workflows/one-certificate.yml/runs?per_page=100" | jq -nr --argjson me "${GITHUB_RUN_ID:?}" '
     input
     | if (.workflow_runs | length) != ([.total_count, 100] | min) then error("the list is not whole") else . end
@@ -126,7 +142,7 @@ run() {
         echo "Nobody has asked GitHub whether an earlier run has sent an order, so this one sends none. $before"
         exit 2
       fi
-      said=ordered call+=(--make)
+      said=ordered call+=(--make "--sum=${SUM:-}")
       ;;
     *)
       echo "$before"

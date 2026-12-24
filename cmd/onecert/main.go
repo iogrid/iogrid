@@ -21,7 +21,7 @@ import (
 
 const usage = `onecert: order one Apple Distribution certificate for a signing request
 
-  onecert --request FILE --out DIR [--make]
+  onecert --request FILE --out DIR [--make --sum HEX]
       Looks at Apple how many certificates the team has, and whether one of them has the key of
       this request already. It makes nothing without --make. It prints the SHA-256 of the public key
       of the request, so that a person can see whether it is the right one.
@@ -32,6 +32,8 @@ const usage = `onecert: order one Apple Distribution certificate for a signing r
       --make          sends one order for one certificate, and only if the team has exactly one for
                       distribution so far. There is never a second order: if Apple's answer is not
                       clear, it only reads whether the certificate is there now
+      --sum HEX       needed for an order: the SHA-256 that the look has printed. So only somebody who
+                      has read the look orders, and only for the same request
       The key for Apple is APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_ID and
       APP_STORE_CONNECT_PRIVATE_KEY in the environment, or each as a file that <name>_FILE names.
 
@@ -91,7 +93,8 @@ func untilEnded() (context.Context, context.CancelFunc) {
 func (p *program) run(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("onecert", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	request, out, makeOne := fs.String("request", "", ""), fs.String("out", "", ""), fs.Bool("make", false, "")
+	request, out := fs.String("request", "", ""), fs.String("out", "", "")
+	makeOne, sum := fs.Bool("make", false, ""), fs.String("sum", "", "")
 	err := fs.Parse(args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
@@ -104,7 +107,7 @@ func (p *program) run(ctx context.Context, args []string) int {
 	case *request == "" || *out == "":
 		return p.fail(exitUsage, errors.New("--request and --out are needed; onecert --help shows more"))
 	}
-	err = p.order(ctx, *request, *out, *makeOne)
+	err = p.order(ctx, *request, *out, *makeOne, *sum)
 	var wrong wrongCall
 	var open unsure
 	switch {

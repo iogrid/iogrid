@@ -119,6 +119,22 @@ func TestSumOfTheRequest(t *testing.T) {
 	}
 }
 
+// An order wants the sum from the look, so nobody orders who has not read it, or for another request.
+func TestOrderWantsTheSum(t *testing.T) {
+	right := sumOf(newKey)
+	for _, sum := range []string{"", sumOf(oldKey), right[:63], right + "0", right + " ", strings.ToUpper(right)} {
+		a := newApple(t)
+		r := a.run(t, requestOf(newKey), "--make", "--sum", sum)
+		if r.has(t, "--sum is missing, or it is not the SHA-256"); r.code != exitUsage || len(a.requests) > 0 || strings.Contains(r.text(), right) {
+			t.Errorf("%q: exit code %d after %d requests: %s", sum, r.code, len(a.requests), r.text())
+		}
+	}
+	a := newApple(t)
+	if wrong, look := a.run(t, requestOf(newKey), "--sum", sumOf(oldKey)), a.run(t, requestOf(newKey), "--sum", right); wrong.code != exitUsage || look.code != 0 || a.orders() > 0 {
+		t.Errorf("a look: exit codes %d and %d, %d orders", wrong.code, look.code, a.orders())
+	}
+}
+
 // The first step of the guide never writes over a key, wherever and however often somebody types it.
 func TestGuideKeepsTheKey(t *testing.T) {
 	home, bin := t.TempDir(), t.TempDir()
@@ -601,7 +617,7 @@ func TestFolder(t *testing.T) {
 		filepath.Join(top, "file"):        {exitUsage, "is no folder that can be read"},
 		closed:                            {exitStopped, "could not be written to the folder of --out"},
 	} {
-		for _, args := range [][]string{nil, {"--make"}} {
+		for _, args := range [][]string{nil, {"--make", "--sum", sumOf(newKey)}} {
 			var out, errs strings.Builder
 			p := &program{out: &out, err: &errs, now: func() time.Time { return now }, getenv: func(n string) string { return env[n] }, apple: tripper(func(*http.Request) (*http.Response, error) {
 				t.Errorf("%s: Apple was asked", dir)

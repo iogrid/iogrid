@@ -37,14 +37,17 @@ type job struct {
 	say     func(string, ...any) // for a log: numbers, yes and no
 }
 
-// order looks, and with makeOne it sends the one order.
-func (p *program) order(ctx context.Context, file, out string, makeOne bool) error {
+// order looks, and with makeOne it sends the one order, if sum is that of the request.
+func (p *program) order(ctx context.Context, file, out string, makeOne bool, sum string) error {
 	if err := checkOut(out); err != nil {
 		return wrongCall{err}
 	}
 	request, err := readRequest(file)
 	if err != nil {
 		return wrongCall{err}
+	}
+	if (makeOne || sum != "") && sum != request.sum { // the text does not say the right one: it is to be read in the look
+		return wrongCall{errors.New("--sum is missing, or it is not the SHA-256 of the public key in this request. Make a look without it. Only if that prints the sum that the owner of the key has sent, order with it")}
 	}
 	key, err := readKey(p.getenv)
 	if err != nil {

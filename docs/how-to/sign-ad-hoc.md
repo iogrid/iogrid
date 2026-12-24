@@ -408,21 +408,22 @@ Go on only if all of this is so:
 
 | | |
 |---|---|
-| `SHA-256 of its public key` | is the sum that the owner of the key has sent. Otherwise it is another request |
+| `SHA-256 of its public key` | is the sum that the owner of the key has sent. Otherwise it is another request. The order needs it |
 | `Certificates of the team before this run`, in `apple-says.txt` | are the ones that you expect, of each kind |
 | `The team in them`, in `apple-says.txt` | is yours. The key for Apple decides at which team the order is |
 | `this program would refuse --make now` | `no`. It orders only for a team that has exactly one certificate for distribution |
 
-**4. Only then order, once.**
+**4. Only then order, once**, with that sum in the place of `SUM`. Without it, or with another one, nothing is
+ordered: so nobody orders who has not read the look, or after somebody has changed the secret.
 
 ```bash
-./onecert --request request.pem --out made --make
+./onecert --request request.pem --out made --make --sum SUM
 ```
 
 or on GitHub, and never both:
 
 ```bash
-gh workflow run one-certificate --repo OWNER/REPOSITORY -f make=true
+gh workflow run one-certificate --repo OWNER/REPOSITORY -f make=true -f sum=SUM
 ```
 
 | Exit code | |
