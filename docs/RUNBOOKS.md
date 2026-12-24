@@ -486,6 +486,7 @@ Every secret can come from a mounted file instead of an environment variable. Th
 | Setting | What it names | Instead of |
 |---|---|---|
 | `X_FILE`, for every secret `X` | A file with the value. The names are the list `fileForm` in `coordinator/shared/settings/settings.go`, and `names` in `settings-from-files.cjs`. | `X` |
+| `SETTINGS_FILES` | Many `X_FILE` in one variable, with a space or a new line between them: `AUTH_SECRET=/run/a IOGRID_SERVICE_TOKEN=/run/b`. Also `REDIS_PASSWORD=` and `NATS_CREDENTIALS=`. For a cluster whose policy refuses a variable that is named like a secret and has a plain value, which a path is too. An entry with an unknown name stops the service. | the `X_FILE` of the same settings |
 | `DATABASE_BINDING_DIR` | A folder with the files `host`, `port`, `database`, `username`, `password`, `sslmode`, and `ca.crt` when `sslmode` is `verify-ca` or `verify-full` (the platform's postgres contract v1). Migrations use it too. | `DATABASE_URL`; in antiabuse-svc `AUDIT_POSTGRES_DSN` |
 | `REDIS_PASSWORD_FILE` | A file with the password that goes with `REDIS_URL` | a password inside `REDIS_URL` |
 | `NATS_CREDENTIALS_FILE` | The login that goes with `NATS_URL`, in one of two forms. A password: then `NATS_URL` names its user, `nats://product@<host>:4222` (a product's own `bp-nats-jetstream` on the platform). Or a NATS credentials file (`.creds`: user JWT and NKey seed). The service sees by itself which one it is. | a password or a login inside `NATS_URL` |

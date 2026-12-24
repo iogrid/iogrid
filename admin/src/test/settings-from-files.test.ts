@@ -54,6 +54,32 @@ function refused(env: Record<string, string>, ...words: string[]) {
   expect(r.err).not.toContain(nasty);
 }
 
+describe("the list of files in one variable", () => {
+  it("gives every setting in it, beside those that have a variable of their own", () => {
+    const { env } = start({
+      SETTINGS_FILES: `AUTH_SECRET=${file("a=b\n")}\n  IOGRID_SERVICE_TOKEN=${file("two")} `,
+      EMAIL_SERVER_HOST_FILE: file("three"),
+    });
+    expect(env).toMatchObject({
+      AUTH_SECRET: "a=b",
+      IOGRID_SERVICE_TOKEN: "two",
+      EMAIL_SERVER_HOST: "three",
+    });
+    // A worker thread runs the file again, in this environment.
+    expect(Object.keys(env).filter((name) => /FILES?$/.test(name))).toEqual([]);
+  });
+
+  it("is refused when an entry cannot be used, without its text", () => {
+    const good = `AUTH_SECRET=${file("x")}`;
+    for (const bad of ["s3cr3t", "AUTH_SECRET=", "=/x", "LOG_LEVEL=/x", "AUTH_SECRET_FILE=/x"]) {
+      refused({ SETTINGS_FILES: `${good} ${bad}` }, "SETTINGS_FILES: entry 2");
+    }
+    refused({ SETTINGS_FILES: `${good} ${good}` }, "AUTH_SECRET_FILE is set twice");
+    refused({ SETTINGS_FILES: good, AUTH_SECRET: "s3cr3t" }, "AUTH_SECRET and AUTH_SECRET_FILE");
+    refused({ SETTINGS_FILES: "AUTH_SECRET=/s3cr3t" }, "AUTH_SECRET_FILE: the file cannot be read");
+  });
+});
+
 const issuer: Record<string, string> = {
   IOGRID_OIDC_ISSUER: "https://sign-in.example.org/realms/grid",
   IOGRID_OIDC_CLIENT_ID: "grid",
