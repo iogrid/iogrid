@@ -1,5 +1,9 @@
 import NextAuth from "next-auth";
-import { NextResponse } from "next/server";
+import {
+  type NextFetchEvent,
+  type NextRequest,
+  NextResponse,
+} from "next/server";
 
 import { authConfig } from "@/auth.config";
 
@@ -45,7 +49,8 @@ const APP_PREFIXES = [
 const matches = (pathname: string, prefixes: string[]) =>
   prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
-export default auth(function middleware(req) {
+// The type of the second argument tells `auth` that this is a middleware.
+const gate = auth(function gate(req, _event: NextFetchEvent) {
   const { pathname, search } = req.nextUrl;
 
   if (
@@ -74,6 +79,21 @@ export default auth(function middleware(req) {
 
   return NextResponse.next();
 });
+
+/**
+ * Reads the session and never writes it: only a sign-in gives one, for 30 days.
+ * `auth` would renew the cookie with each answer. Then a link that was loaded
+ * in advance, or a slow page in another tab, could bring a session with it
+ * after the person has signed out.
+ */
+export default async function middleware(
+  request: NextRequest,
+  event: NextFetchEvent,
+) {
+  const answer = await gate(request, event);
+  answer?.headers.delete("set-cookie");
+  return answer;
+}
 
 export const config = {
   matcher: [

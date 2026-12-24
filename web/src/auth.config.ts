@@ -50,7 +50,10 @@ export const authConfig = {
       if (token.uid && session.user) {
         (session.user as { id?: string }).id = token.uid as string;
       }
-      return session;
+      // NextAuth names the end of a session that it would renew now. This one
+      // is not renewed (`src/middleware.ts`): it ends when its token does.
+      if (!token.exp) return session;
+      return { ...session, expires: new Date(token.exp * 1000).toISOString() };
     },
   },
 } satisfies NextAuthConfig;
