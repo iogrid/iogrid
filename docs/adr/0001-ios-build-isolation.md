@@ -469,9 +469,12 @@ time. An app with React Native and a VPN extension was built in such a copy with
 processors and 8 GB of memory, started on a simulated iPhone and photographed: 9 minutes in
 all.
 
-The program then made one on the same Mac by itself, behind the network filter: 40 GB, 39
-minutes for the base and about 20 for all the rest. `pod install` of that app works in a copy
-of it. The program measures and prints each part when it makes an image. What no build needs
+The program then made one on the same Mac, behind the network filter: 40 GB. The platform
+took about 12 minutes, CocoaPods 24 seconds and the trial in a copy about 50. It was not one
+run: faults that are repaired since broke it off, and it went on with the image that was
+begun. How long a making takes in one go is not measured; a download of the base alone took
+39 minutes there. `pod install` of that app works in a copy of the image. The program
+measures and prints each part when it makes an image. What no build needs
 is removed on the way: other Ruby versions, the runners of other CI systems, caches.
 Homebrew, Node and Ruby stay, because builds of React Native and Flutter apps use them, and
 so do the libraries of Homebrew that Ruby is linked against.
