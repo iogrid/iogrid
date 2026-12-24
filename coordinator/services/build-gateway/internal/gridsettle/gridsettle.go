@@ -2,10 +2,10 @@
 //
 // When a build reaches a terminal status the build-gateway computes the
 // consumed amount (billable minutes × the per-minute rate) and POSTs it to
-// billing-svc's /v1/grid/build-end (#712), which writes the 85/15 split
-// settlement that the settlement-worker drains. This package owns the wire
-// shape + the conversion; the build Service calls Settler.SettleBuild from
-// its terminal-status hook.
+// billing-svc's /v1/grid/build-end (#712), which records the 85/15 split.
+// Nobody pays from that record. This package owns the wire shape + the
+// conversion; the build Service calls Settler.SettleBuild from its
+// terminal-status hook.
 //
 // The customer wallet is NOT yet resolvable from a build (a build carries a
 // WorkspaceID, not a wallet) — that binding + a build escrow are the
@@ -136,8 +136,7 @@ func (NoopWalletResolver) ResolveWallet(context.Context, string) (string, error)
 // ProviderWalletResolver maps a provider id to the provider owner's bound
 // $GRID payout wallet (#748). The build Service calls it at terminal status so
 // a finished build's grid_build_settlement row carries a non-empty
-// provider_wallet — the settlement-worker only drains rows WHERE
-// provider_wallet <> ”, so without this the provider is never paid on-chain.
+// provider_wallet.
 // Implementations return "" (not an error) when unresolvable so settlement
 // degrades to a no-op rather than failing the build's status transition.
 type ProviderWalletResolver interface {

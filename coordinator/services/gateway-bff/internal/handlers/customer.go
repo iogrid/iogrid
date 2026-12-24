@@ -203,7 +203,8 @@ func reservedLabel(key string) bool {
 
 // SubmitWorkload forwards a customer workload submission. The id of the
 // workload and of the submitting user are always ours: workloads-svc answers a
-// known id with the workload it already has, whoever it belongs to.
+// known id with the workload it already has, whoever it belongs to. An iOS
+// build is refused: it enters only through build-gateway.
 //
 //	POST /api/v1/customer/workloads
 //	  { workload: { ...full Workload payload... } }
@@ -233,6 +234,11 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 	workload := &workloadsv1.Workload{}
 	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body.Workload, workload); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "workload: "+err.Error())
+		return
+	}
+	if workload.GetType() == commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD || workload.GetIosBuild() != nil {
+		writeError(w, http.StatusBadRequest, "bad_request",
+			"iOS builds are submitted to https://build.iogrid.org: POST /v1/builds with an API key")
 		return
 	}
 	wsID, ok := parseUUIDParam(w, workload.GetWorkspaceId().GetValue(), "workload.workspace_id")
@@ -425,11 +431,11 @@ func (a *API) ListCustomerVPNSessions(w http.ResponseWriter, r *http.Request) {
 //	         grace_overage_owed_atomic, grace_overage_cap_atomic,
 //	         available_atomic }
 //	   409 no_wallet_bound  — user must bind a Solana wallet first
-//	   503 unavailable      — billing-svc URL not wired / $GRID pre-TGE
+//	   503 unavailable      — billing-svc URL not wired, or no balance to show
 //
 // It resolves the caller's bound wallet (identity-svc) then forwards to
-// billing-svc /v1/grid/balance, which owns the Solana RPC read + the
-// unsettled-arrears query. Anti-fake-state (#417): on any upstream
+// billing-svc /v1/grid/balance, which has no balance to show today and
+// always answers 503. Anti-fake-state (#417): on any upstream
 // failure we propagate the error status rather than emitting a fake $0
 // balance — the web surface shows an explicit banner.
 func (a *API) GetCustomerBalance(w http.ResponseWriter, r *http.Request) {

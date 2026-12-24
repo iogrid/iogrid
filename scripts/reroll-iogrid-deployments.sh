@@ -67,18 +67,7 @@ cd "$REPO_ROOT"
 SERVICES=(
   gateway-bff billing-svc identity-svc providers-svc vpn-svc
   workloads-svc vpn-gateway telemetry-svc proxy-gateway build-gateway antiabuse-svc
-  admin releases settlement-worker
-)
-
-# Image-source aliases (#818): a Deployment that runs ANOTHER service's image
-# (different entrypoint, same binary/marker) reads its digest from the source
-# service's `infra(<src>):` marker — there is no `infra(<deploy>):` marker of
-# its own. settlement-worker is the $GRID payout cron; it runs the billing-svc
-# image with a different command, so it must track the billing-svc marker.
-# Without this it silently stayed on a stale image (the dead-locked worker that
-# motivated #818 was exactly this gap).
-declare -A IMAGE_SOURCE=(
-  [settlement-worker]=billing-svc
+  admin releases
 )
 
 # One reading for all: "<deployment> <container> <image>". A cluster that cannot be
@@ -91,9 +80,6 @@ changed=0
 present=()
 unfinished=()
 for svc in "${SERVICES[@]}"; do
-  # The service whose marker/harbor-path supplies this deployment's image —
-  # itself, unless aliased above (settlement-worker -> billing-svc).
-  img_src="${IMAGE_SOURCE[$svc]:-$svc}"
   # Latest gitops-declared digest = the most recent deploy marker for this svc.
   # `|| true`: under `set -euo pipefail` an empty grep (a service with no harbor
   # deploy marker yet, e.g. admin before its first harbor build) returns non-zero
@@ -105,7 +91,7 @@ for svc in "${SERVICES[@]}"; do
   # marker yet, e.g. admin before its first harbor build) from aborting the
   # whole script under `set -euo pipefail`; it falls through to the graceful
   # "no deploy marker" skip below.
-  gitops_img="$(resolve_gitops_img "$img_src" <<<"$markers")"
+  gitops_img="$(resolve_gitops_img "$svc" <<<"$markers")"
   if [[ -z "$gitops_img" ]]; then
     echo "skip  ${svc}: no deploy marker found"
     continue

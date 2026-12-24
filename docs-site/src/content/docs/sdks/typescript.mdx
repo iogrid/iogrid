@@ -91,31 +91,10 @@ const result = await client.workloads.wait(job.id);
 console.log(`exited with code ${result.exitCode}`);
 ```
 
-## Example 3: submit an iOS build
+## iOS builds
 
-```ts
-import { IogridClient } from "@iogrid/sdk";
-
-const client = new IogridClient({ apiKey: process.env.IOGRID_API_KEY! });
-
-const build = await client.workloads.create({
-  type: "ios-build",
-  gitUrl: "https://github.com/myorg/myapp",
-  gitRef: "main",
-  xcodeVersion: "16.2",
-  buildCommand:
-    "xcodebuild -scheme MyApp -archivePath build/MyApp.xcarchive archive",
-  artifacts: ["build/MyApp.xcarchive"],
-  timeLimitSeconds: 1800,
-});
-
-const finished = await client.workloads.wait(build.id);
-if (finished.status === "succeeded") {
-  for (const artifact of finished.artifacts) {
-    console.log(`download ${artifact.name}: ${artifact.downloadUrl}`);
-  }
-}
-```
+The SDK does not submit iOS builds. They have
+[an API of their own](/workloads/ios-build/#submit-a-build).
 
 ## Configuration
 

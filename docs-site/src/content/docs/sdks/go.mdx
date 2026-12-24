@@ -97,22 +97,10 @@ func main() {
 }
 ```
 
-## Example 3: iOS build
+## iOS builds
 
-```go
-build, err := client.Workloads.Create(ctx, &iogrid.WorkloadCreate{
-	Type:         "ios-build",
-	GitURL:       "https://github.com/myorg/myapp",
-	GitRef:       "main",
-	XcodeVersion: "16.2",
-	BuildCommand: "xcodebuild -scheme MyApp archive",
-	Artifacts:    []string{"build/MyApp.xcarchive"},
-})
-finished, _ := client.Workloads.Wait(ctx, build.ID)
-for _, a := range finished.Artifacts {
-	fmt.Printf("download %s: %s\n", a.Name, a.DownloadURL)
-}
-```
+The SDK does not submit iOS builds. They have
+[an API of their own](/workloads/ios-build/#submit-a-build).
 
 ## Configuration
 

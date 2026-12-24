@@ -3,9 +3,9 @@
 #
 # This is the turnkey "ping is the first iogrid customer" path: ONE API call +
 # an API key, then poll status + download the artifact. ZERO SSH, zero access to
-# the Mac. The build runs on a real macOS provider (e.g. Hatice's Mac) via the
-# iogrid build-gateway -> workloads-svc -> daemon poll dispatch, settles in
-# devnet $GRID, and returns the artifact to you over a pre-signed URL.
+# the Mac. The build runs on a real macOS provider via the iogrid build-gateway ->
+# workloads-svc -> daemon poll dispatch, and returns the artifact to you over a
+# pre-signed URL.
 #
 # Usage:
 #   IOGRID_API_KEY=<key> ./scripts/submit-ios-build.sh \
@@ -24,9 +24,9 @@
 #   --timeout <sec>  give up polling after N seconds  (default 2400 = 40 min)
 #
 # Auth: the API key is sent as `Authorization: Bearer <key>` (X-Iogrid-Api-Key
-# also accepted by the server). Obtain a key from the iogrid customer console /
-# billing-svc (or, for the devnet dogfood, the operator provisions one on the
-# build-gateway). NEVER commit your key.
+# also accepted by the server). iOS builds cannot be ordered yet, only our own projects have
+# a key (docs/how-to/submit-ios-build.md); one made on the website gets 401. NEVER
+# commit your key.
 #
 # Requires: bash, curl, and (optionally) jq for pretty output — falls back to
 # grep/sed if jq is absent.
@@ -56,7 +56,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-: "${IOGRID_API_KEY:?set IOGRID_API_KEY to your iogrid customer API key}"
+: "${IOGRID_API_KEY:?set IOGRID_API_KEY to your key for iOS builds}"
 if [[ -z "$CMD" ]]; then
   echo "ERROR: --cmd is required (the xcodebuild/shell command to run)" >&2
   exit 2
@@ -155,4 +155,4 @@ if [[ -n "$ARTIFACT" ]]; then
   ls -lh "$out"
 fi
 
-echo "==> done. Build ${BUILD_ID} succeeded; provider settled in devnet \$GRID."
+echo "==> done. Build ${BUILD_ID} succeeded."

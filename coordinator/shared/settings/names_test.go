@@ -18,23 +18,20 @@ const services = "../../services"
 
 // noSecret has the settings that are only named like a secret.
 var noSecret = map[string]string{
-	"ACCESS_TOKEN_TTL":               "a duration",
-	"AUTHED_BURST":                   "a number",
-	"AUTHED_RATE_PER_SEC":            "a number",
-	"BUILD_GATEWAY_STATIC_USER":      "the id of a user",
-	"GRID_TOKEN_PROGRAM":             "a public address",
-	"GRID_TOKEN_PROGRAM_ID":          "a public address",
-	"JWT_KEYPAIR_AUTOGEN":            "a switch",
-	"JWT_KEY_ID":                     "the public name of a key",
-	"JWT_PRIVATE_KEY_PATH":           "a file already",
-	"JWT_PUBLIC_KEY_PATH":            "a file already",
-	"REFRESH_TOKEN_TTL":              "a duration",
-	"SERVER_PUBLIC_KEY_B64":          "a public key",
-	"SOLANA_HOT_WALLET_KEYPAIR_PATH": "a file already",
-	"SQUADS_MULTISIG_PUBKEY":         "a public key",
-	"TLS_KEY_PATH":                   "a file already",
-	"USER_ROLE_ADMIN":                "no setting: a value of an enum",
-	"USER_ROLE_PROVIDER":             "no setting: a value of an enum",
+	"ACCESS_TOKEN_TTL":          "a duration",
+	"AUTHED_BURST":              "a number",
+	"AUTHED_RATE_PER_SEC":       "a number",
+	"BUILD_GATEWAY_STATIC_USER": "the id of a user",
+	"GRID_TOKEN_PROGRAM_ID":     "a public address",
+	"JWT_KEYPAIR_AUTOGEN":       "a switch",
+	"JWT_KEY_ID":                "the public name of a key",
+	"JWT_PRIVATE_KEY_PATH":      "a file already",
+	"JWT_PUBLIC_KEY_PATH":       "a file already",
+	"REFRESH_TOKEN_TTL":         "a duration",
+	"SERVER_PUBLIC_KEY_B64":     "a public key",
+	"TLS_KEY_PATH":              "a file already",
+	"USER_ROLE_ADMIN":           "no setting: a value of an enum",
+	"USER_ROLE_PROVIDER":        "no setting: a value of an enum",
 }
 
 var (
@@ -110,7 +107,7 @@ func TestEverySecretInTheCodeHasAFileForm(t *testing.T) {
 // Without this call a service would ignore the files without a word.
 func TestEveryServiceLoadsTheFilesFirst(t *testing.T) {
 	mains, err := filepath.Glob(services + "/*/cmd/*/main.go")
-	if err != nil || len(mains) < 13 {
+	if err != nil || len(mains) < 12 {
 		t.Fatalf("found only %v (%v)", mains, err)
 	}
 	first := regexp.MustCompile(`func main\(\) \{\n\tlogger := \w+\.Setup\(serviceName\)\n\tsettings\.LoadOrExit\(logger\)\n`)

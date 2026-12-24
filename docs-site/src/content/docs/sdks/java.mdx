@@ -101,22 +101,10 @@ var result = client.workloads().wait(job.id());
 System.out.println("exited with code " + result.exitCode());
 ```
 
-## Example 3: iOS build
+## iOS builds
 
-```java
-var build = client.workloads().create(WorkloadCreate.builder()
-    .type("ios-build")
-    .gitUrl("https://github.com/myorg/myapp")
-    .gitRef("main")
-    .xcodeVersion("16.2")
-    .buildCommand("xcodebuild -scheme MyApp archive")
-    .artifacts(List.of("build/MyApp.xcarchive"))
-    .build());
-
-var finished = client.workloads().wait(build.id());
-finished.artifacts().forEach(a ->
-    System.out.printf("download %s: %s%n", a.name(), a.downloadUrl()));
-```
+The SDK does not submit iOS builds. They have
+[an API of their own](/workloads/ios-build/#submit-a-build).
 
 ## Error handling
 

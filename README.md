@@ -14,7 +14,7 @@ Mobile users (iOS / Android) are VPN consumers only — they never share resourc
 
 A single one-command install turns your always-on home device into an earner. Pick how you get paid:
 
-- **Cash** — Stripe Connect payouts, ~$10–50/month per device
+- **Cash** — ~$10–50/month per device (payouts are not open yet)
 - **Free unlimited VPN** for all your devices (iOS, Android, Mac, Windows, Linux) — mesh-swap economics
 - **Charity donation** — bandwidth-share revenue is forwarded to EFF, Tor Project, Wikipedia, etc.
 
@@ -150,7 +150,7 @@ iogrid/
 
 ### 🔧 Build + operate
 
-- [RUNBOOKS](./docs/RUNBOOKS.md) — operator how-tos (Solana devnet bootstrap, status-page incident handling)
+- [RUNBOOKS](./docs/RUNBOOKS.md) — operator how-tos (status-page incident handling, secrets as files)
 - [Public API](./docs/operator/public-api.md) — every method reachable from the internet, who may call it, and how to upgrade a provider daemon
 
 ### 🟢 Live state ([ledger/](./docs/ledger/))
