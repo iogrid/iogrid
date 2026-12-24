@@ -12,9 +12,9 @@ nothing itself.
 | `adhoc profiles` | at Apple: the identifier of the app and of each extension, and one ad hoc profile for each |
 | `adhoc package` | from the results of a build: the unsigned app in one file, its SHA-256, the commit, the entitlements |
 
-**State on 24 December 2026: tested against a stand-in for Apple only.** Nobody has run
-`adhoc profiles` against Apple. [Look at this in the first dry run](#look-at-this-in-the-first-dry-run)
-lists what the first runs will show.
+**State on 25 December 2026: run against Apple once with `--make`.** It made three identifiers
+with two capabilities, and three profiles. [Look at this in the first dry
+run](#look-at-this-in-the-first-dry-run) says what to read before the first run of another team.
 
 Build it into a folder of its own, **outside of every repository**. The plan and the profiles
 name people's iPhones, and this repository is public:
