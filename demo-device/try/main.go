@@ -698,6 +698,7 @@ func (v *visitor) busy() (any, error) {
 			v.send(`{"t":"text","text":%s}`, quote(string(r)))
 			want += string(r)
 			if r == 'ö' || r == 's' {
+				time.Sleep(25 * time.Millisecond) // what waits is joined, and then nothing could change places
 				v.send(`{"t":"text","text":"x"}`)
 				v.send(`{"t":"key","key":"delete"}`)
 			}

@@ -233,6 +233,7 @@ func (w *world) has(want ...string) {
 }
 
 func TestDemo(t *testing.T) {
+	t.Setenv("STAND_IN_COMPILE", "1500ms") // who does not wait for the compiler is seen
 	w := newWorld(t)
 	w.connected()
 	first := w.next()

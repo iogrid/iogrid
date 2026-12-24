@@ -63,7 +63,8 @@ func xcrun(args []string) error {
 		if said := os.Getenv("STAND_IN_COMPILER"); said != "" {
 			return errors.New(said)
 		}
-		time.Sleep(100 * time.Millisecond) // who does not wait for it is seen
+		long, _ := time.ParseDuration(os.Getenv("STAND_IN_COMPILE"))
+		time.Sleep(long)
 		self, err := os.Executable()
 		return errors.Join(err, os.Symlink(self, args[len(args)-1]), note("compiled "+args[len(args)-3]))
 	}
