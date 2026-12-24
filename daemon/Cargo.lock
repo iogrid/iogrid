@@ -1271,6 +1271,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "serde",
+ "tempfile",
  "thiserror",
  "tracing",
 ]
