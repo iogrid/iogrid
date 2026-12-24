@@ -560,7 +560,7 @@ No build is lost on the way. From step 1 to step 3 they wait in the queue.
 
 1. `providers-svc`, then `workloads-svc`, which asks it whether a Mac is trusted.
 2. `build-gateway`. A build that the old one took is handed over from here on.
-3. The program on the Macs. One with an old program gets no builds, and `waiting_reason` says so to the customer.
+3. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. One with an older program gets no builds, and `waiting_reason` says so to the customer.
 4. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`.
 
 ### 6.4 Mark a Mac as trusted
