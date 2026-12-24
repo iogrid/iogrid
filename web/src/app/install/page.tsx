@@ -128,9 +128,10 @@ export default function InstallPage() {
             nothing.
           </p>
           <p className="mt-2 text-muted-foreground">
-            An update never switches on iPhone builds. A Mac builds apps for
-            others only after a yes of its owner: put IOGRID_IOS_RUNNER=tart in
-            front of sh for yes, IOGRID_IOS_RUNNER=off for no.
+            An update never switches on iPhone builds. They are in preparation
+            and cannot be ordered yet. A Mac takes part only after a yes of its
+            owner: put IOGRID_IOS_RUNNER=tart in front of sh for yes,
+            IOGRID_IOS_RUNNER=off for no.
           </p>
           {SYSTEMS.map((s) => (
             <div key={s.id} className="mt-4">

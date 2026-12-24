@@ -181,6 +181,7 @@ describe("AddMachine", () => {
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
     for (const words of [
+      /in preparation and cannot be ordered yet/,
       /Only a yes switches that on/,
       /programs of people whom you do not know/,
       /closed virtual machine/,
