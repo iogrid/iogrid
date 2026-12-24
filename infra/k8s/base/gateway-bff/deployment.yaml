@@ -31,10 +31,12 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T13:38:17Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T17:29:49Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
+      # The 10 s of the hook below, and up to 25 s for the calls that are under way.
+      terminationGracePeriodSeconds: 45
       priorityClassName: iogrid-serving
       serviceAccountName: gateway-bff
       automountServiceAccountToken: true
@@ -47,7 +49,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gateway-bff
-          image: harbor.openova.io/iogrid/gateway-bff@sha256:5b291ffe9bd1df5ea17a40cd85e73f0233b904af8d03a3c13e67c9b28aae959c
+          image: harbor.openova.io/iogrid/gateway-bff@sha256:faf6bb60a0bf5a90feeda66044300fe30cf21a40075fe1733b6c263832741712
           imagePullPolicy: Always
           ports:
             - name: http
@@ -97,6 +99,11 @@ spec:
             limits:
               cpu: 1000m
               memory: 512Mi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             httpGet:
               path: /healthz
@@ -109,7 +116,9 @@ spec:
             httpGet:
               path: /readyz
               port: http
-            initialDelaySeconds: 5
+            # It says ready without having reached anything, and its network rules open some
+            # seconds after its start.
+            initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3

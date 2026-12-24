@@ -84,7 +84,7 @@ func main() {
 		Sessions:           session.New(0),
 		SupportedCountries: parseCountries(os.Getenv("SUPPORTED_COUNTRIES")),
 		ServerPublicKeyB64: os.Getenv("SERVER_PUBLIC_KEY_B64"),
-		ServerEndpoint:     orDefault(os.Getenv("SERVER_ENDPOINT"), "vpn.iogrid.org:51820"),
+		ServerEndpoint:     os.Getenv("SERVER_ENDPOINT"),
 		DNSAddress:         orDefault(os.Getenv("DNS_ADDRESS"), "10.99.0.1"),
 	}
 

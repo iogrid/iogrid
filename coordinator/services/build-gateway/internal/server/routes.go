@@ -12,6 +12,7 @@
 //	PUT    /v1/builds/{id}/source            send the source of a build with "source": "upload"
 //	GET    /v1/builds/{id}/logs              SSE stream of stdout/stderr
 //	DELETE /v1/builds/{id}                   cancel a build
+//	DELETE /v1/builds/{id}/lease             the build goes on without its customer
 //	GET    /v1/builds/{id}/artifacts/{name}  download a result
 //	GET    /v1/xcode-versions                discovery — approved Xcode toolchains
 //
@@ -97,11 +98,15 @@ func (h *handlers) mount(r chi.Router) {
 		r.Use(auth.Middleware(h.deps.Validator, writeError))
 		r.With(limit).Post("/", h.submitBuild)
 		r.With(limit).Get("/", h.listBuilds)
-		r.With(limit).Get("/{id}", h.getBuild)
-		r.With(limit).Delete("/{id}", h.cancelBuild)
-		r.With(idle).Put("/{id}/source", h.putSource)
-		r.With(idle).Get("/{id}/logs", h.streamLogs)
-		r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
+		r.Group(func(r chi.Router) {
+			r.Use(onlyIDs)
+			r.With(limit).Get("/{id}", h.getBuild)
+			r.With(limit).Delete("/{id}", h.cancelBuild)
+			r.With(limit).Delete("/{id}/lease", h.endLease)
+			r.With(idle).Put("/{id}/source", h.putSource)
+			r.With(idle).Get("/{id}/logs", h.streamLogs)
+			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
+		})
 	})
 
 	// Internal provider/runner-facing subtree — dispatch-token guarded, NEVER
@@ -114,12 +119,15 @@ func (h *handlers) mount(r chi.Router) {
 	//     .../source and .../artifacts/{name} on between the Mac and us
 	r.Route("/internal/v1/builds", func(r chi.Router) {
 		r.Use(h.dispatchTokenMiddleware)
-		r.With(limit).Post("/{id}/status", h.internalUpdateStatus)
-		r.With(limit).Post("/{id}/logs", h.internalAppendLog)
-		r.With(limit).Post("/{id}/heartbeat", h.internalHeartbeat)
-		r.With(limit).Get("/{id}/job", h.internalJob)
-		r.With(idle).Get("/{id}/source", h.internalSource)
-		r.With(idle).Put("/{id}/artifacts/{name}", h.internalPutArtifact)
+		r.Group(func(r chi.Router) {
+			r.Use(onlyIDs)
+			r.With(limit).Post("/{id}/status", h.internalUpdateStatus)
+			r.With(limit).Post("/{id}/logs", h.internalAppendLog)
+			r.With(limit).Post("/{id}/heartbeat", h.internalHeartbeat)
+			r.With(limit).Get("/{id}/job", h.internalJob)
+			r.With(idle).Get("/{id}/source", h.internalSource)
+			r.With(idle).Put("/{id}/artifacts/{name}", h.internalPutArtifact)
+		})
 	})
 
 	// Bare /v1/ root: surface-area introspection for service-discovery
@@ -226,6 +234,7 @@ type submitBody struct {
 	Secrets       map[string]string `json:"secrets,omitempty"`
 	ArtifactPaths []string          `json:"artifact_paths,omitempty"`
 	TimeoutSecs   int               `json:"timeout_secs,omitempty"`
+	LeaseSecs     int               `json:"lease_secs,omitempty"`
 	WebhookURL    string            `json:"webhook_url,omitempty"`
 	WebhookSecret string            `json:"webhook_secret,omitempty"`
 }
@@ -271,6 +280,7 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 		Secrets:       body.Secrets,
 		ArtifactPaths: body.ArtifactPaths,
 		TimeoutSecs:   body.TimeoutSecs,
+		LeaseSecs:     body.LeaseSecs,
 		WebhookURL:    body.WebhookURL,
 		WebhookSecret: body.WebhookSecret,
 	}
@@ -329,7 +339,7 @@ func (h *handlers) listBuilds(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) getBuild(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	buildID := chi.URLParam(r, "id")
-	b, err := h.deps.Service.Get(r.Context(), id.WorkspaceID, buildID)
+	b, err := h.deps.Service.Ask(r.Context(), id.WorkspaceID, buildID)
 	if err != nil {
 		h.serviceError(w, r, err)
 		return
@@ -352,6 +362,18 @@ func (h *handlers) cancelBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeBuild(w, r, http.StatusAccepted, b)
+}
+
+// --- DELETE /v1/builds/{id}/lease --------------------------------------------
+
+func (h *handlers) endLease(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.IdentityFrom(r.Context())
+	b, err := h.deps.Service.EndLease(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"))
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	h.writeBuild(w, r, http.StatusOK, b)
 }
 
 // --- GET /v1/xcode-versions -------------------------------------------------
@@ -387,6 +409,18 @@ func (h *handlers) dispatchTokenMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// onlyIDs answers for every {id} that no build can have, so nothing is asked of the
+// database for it.
+func onlyIDs(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !builds.IsID(chi.URLParam(r, "id")) {
+			notFound(w)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // --- helpers ----------------------------------------------------------------
 
 // writeJSON serialises v as JSON with the given status code.
@@ -405,6 +439,10 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	})
 }
 
+func notFound(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, "not_found", "build not found")
+}
+
 // writeBuild answers with b as the customer sees it.
 func (h *handlers) writeBuild(w http.ResponseWriter, r *http.Request, status int, b *builds.Build) {
 	writeJSON(w, status, h.deps.Service.Views(r.Context(), b)[0])
@@ -420,7 +458,7 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 	case errors.As(err, &problem):
 		writeError(w, http.StatusUnprocessableEntity, problem.Code, problem.Error())
 	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "build not found")
+		notFound(w)
 	case errors.Is(err, builds.ErrNoSuchFile):
 		writeError(w, http.StatusNotFound, "no_such_file", err.Error())
 	case errors.Is(err, builds.ErrInvalidTransition):

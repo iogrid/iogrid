@@ -36,10 +36,12 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T13:37:17Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T17:37:35Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
+      # The 10 s of the hook below, and up to 20 s for open connections.
+      terminationGracePeriodSeconds: 45
       priorityClassName: iogrid-serving
       serviceAccountName: proxy-gateway
       automountServiceAccountToken: true
@@ -56,7 +58,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: proxy-gateway
-          image: harbor.openova.io/iogrid/proxy-gateway@sha256:12e6569c89d98298097260bfa4fcdf73c0e0f2c74604b007299c91da04e8f6a4
+          image: harbor.openova.io/iogrid/proxy-gateway@sha256:2681479f53f835df59c1e65eabbea3cc0d3c33b95a9af4eb1a828f757bd85e5c
           imagePullPolicy: Always
           ports:
             - name: tls
@@ -129,6 +131,11 @@ spec:
             limits:
               cpu: 2000m
               memory: 1Gi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             tcpSocket:
               port: tls
@@ -139,7 +146,9 @@ spec:
           readinessProbe:
             tcpSocket:
               port: tls
-            initialDelaySeconds: 5
+            # It says ready without having reached anything, and its network rules open some
+            # seconds after its start.
+            initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3

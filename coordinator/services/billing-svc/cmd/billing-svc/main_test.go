@@ -18,7 +18,9 @@ func TestAlarmMail(t *testing.T) {
 		says string // in the one line of the log; empty: there is a mail and no line
 	}{
 		"complete":     {config.Config{AlarmMailTo: "op@example.org", SMTP: good}, ""},
+		"with a name":  {config.Config{AlarmMailTo: "Operators <op@example.org>", SMTP: good}, ""},
 		"nobody named": {config.Config{SMTP: good}, "IOGRID_ALARM_MAIL_TO"},
+		"no address":   {config.Config{AlarmMailTo: "op@example.org, x", SMTP: good}, "IOGRID_ALARM_MAIL_TO"},
 		"no server":    {config.Config{AlarmMailTo: "op@example.org"}, "host required"},
 		"a wrong port": {config.Config{AlarmMailTo: "op@example.org", SMTP: good, SMTPError: errors.New("SMTP_PORT is not a port")}, "SMTP_PORT"},
 	} {

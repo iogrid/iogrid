@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,6 +209,85 @@ func TestStopEndsStreamsAndLetsCallsFinish(t *testing.T) {
 		if b := <-got[path]; b != want {
 			t.Errorf("%s got %q, want %q", path, b, want)
 		}
+	}
+}
+
+// With StayFor the streams end at the signal, and calls are answered for some time
+// more: over HTTP/1.1 on connections that nobody keeps, over HTTP/2 on the one that
+// is there.
+func TestStayFor(t *testing.T) {
+	const stay = time.Second
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	streamEnded, stopped := make(chan time.Time, 1), make(chan time.Time, 1)
+	go func() {
+		if err := Run(ctx, Options{ListenAddr: addr, LongLivedStreams: true, StayFor: stay, Mount: func(r chi.Router) {
+			r.Get("/stream", func(w http.ResponseWriter, r *http.Request) {
+				ctx, cancel := UntilStop(r.Context())
+				defer cancel()
+				w.(http.Flusher).Flush()
+				<-ctx.Done()
+				streamEnded <- time.Now()
+			})
+			r.Post("/home", func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) })
+		}}); err != nil {
+			t.Error(err)
+		}
+		stopped <- time.Now()
+	}()
+	var h2c http.Protocols
+	h2c.SetUnencryptedHTTP2(true)
+	var dials atomic.Int32
+	edge := &http.Client{Transport: &http.Transport{Protocols: &h2c, DialContext: func(_ context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		return net.Dial(network, addr)
+	}}}
+	defer edge.CloseIdleConnections()
+	var stream *http.Response
+	for range 100 {
+		if stream, err = edge.Get("http://" + addr + "/stream"); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Body.Close() }()
+
+	told := time.Now()
+	stop()
+	if took := (<-streamEnded).Sub(told); took > stay/2 {
+		t.Errorf("the stream ended after %s", took)
+	}
+	resp, err := http.Get("http://" + addr + "/healthz")
+	if err != nil {
+		t.Fatalf("a call after the signal: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !resp.Close {
+		t.Errorf("a call after the signal: %s, connection given up: %t", resp.Status, resp.Close)
+	}
+	// The edge has one connection for all homes. It has to carry who comes meanwhile.
+	for dialled := dials.Load(); time.Since(told) < stay*3/4; time.Sleep(20 * time.Millisecond) {
+		resp, err := edge.Post("http://"+addr+"/home", "", strings.NewReader("hello"))
+		if err != nil {
+			t.Fatalf("a home %s after the signal: %v", time.Since(told), err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusOK || dials.Load() != dialled {
+			t.Fatalf("a home %s after the signal: %s %s, %d new connections", time.Since(told), resp.Proto, resp.Status, dials.Load()-dialled)
+		}
+	}
+	if took := (<-stopped).Sub(told); took < stay || took > stay+3*time.Second {
+		t.Errorf("Run returned after %s, want %s", took, stay)
 	}
 }
 
