@@ -210,19 +210,24 @@ type buildRequest struct {
 	TimeoutSecs   int               `json:"timeout_secs,omitempty"`
 }
 
-// submit returns the id of the new build, which then waits for its source. If the
-// answer gets lost, a second build is made; the first one never gets a source,
-// which costs nothing, and ends by itself.
-func (c *buildClient) submit(ctx context.Context, in buildRequest) (string, error) {
-	var out struct {
-		BuildID string `json:"build_id"`
-		Status  string `json:"status"`
-	}
-	err := c.call(ctx, "submitting the build", http.MethodPost, "/v1/builds", in, &out)
+type submitted struct {
+	BuildID string `json:"build_id"`
+	Status  string `json:"status"`
+	// RoomLeft is how much may still be kept for this customer; an older service does not say
+	// it. Warning says that it may be too little for the results of the build.
+	RoomLeft *int64 `json:"room_left_bytes"`
+	Warning  string `json:"warning"`
+}
+
+// submit makes a new build, which then waits for its source. If the answer gets lost, a
+// second build is made; the first one never gets a source, which costs nothing, and ends by
+// itself.
+func (c *buildClient) submit(ctx context.Context, in buildRequest) (out submitted, err error) {
+	err = c.call(ctx, "submitting the build", http.MethodPost, "/v1/builds", in, &out)
 	if err == nil && (out.BuildID == "" || out.Status != "awaiting_source") {
 		err = fmt.Errorf("the service at %s does not take uploaded source yet (the build is %q)", c.base, out.Status)
 	}
-	return out.BuildID, err
+	return out, err
 }
 
 func buildPath(id string) string { return "/v1/builds/" + url.PathEscape(id) }

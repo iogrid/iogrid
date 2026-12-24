@@ -345,14 +345,20 @@ func start(ctx context.Context, c *buildClient, o *buildOptions, id *string) err
 	}
 	defer os.Remove(src.path)
 	c.say("packed %d files, %s", src.files, megabytes(src.size))
-	*id, err = c.submit(ctx, buildRequest{
+	b, err := c.submit(ctx, buildRequest{
 		Source: "upload", BuildCommand: o.command, XcodeVersion: o.xcode, EnvVars: o.env, Secrets: o.secrets,
 		ArtifactPaths: o.results, TimeoutSecs: int(o.timeout / time.Second),
 	})
+	*id = b.BuildID
 	if err != nil {
 		return err
 	}
 	c.say("build %s", *id)
+	if b.Warning != "" {
+		c.say("warning: %s", b.Warning)
+	} else if b.RoomLeft != nil {
+		c.say("%d MB are left for the files of your builds", *b.RoomLeft>>20)
+	}
 	if err := c.upload(ctx, *id, src); err != nil {
 		return endBuild{err}
 	}
