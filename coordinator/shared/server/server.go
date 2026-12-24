@@ -50,6 +50,12 @@ type Options struct {
 	// Connect bidi / server-stream RPCs can stay open for minutes-to-hours
 	// (heartbeats, dispatch, audit feeds).
 	LongLivedStreams bool
+	// StayFor is for how long Run still takes calls after it was told to stop.
+	// UntilStop does not wait for it: streams end at the signal. The edge learns
+	// up to 2 s late that a pod goes, and what it sends to one that is gone fails
+	// or, without TLS over HTTP/2, hangs. A preStop hook would hold the signal
+	// back, and the streams with it. 0: Run takes no call after the signal.
+	StayFor time.Duration
 }
 
 // stopKey is where the context of every call has the one that ends when the
@@ -156,6 +162,11 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	case <-shutdownCtx.Done():
 		log.Info("shutdown signal received, draining connections")
+	}
+	if opts.StayFor > 0 {
+		// Who keeps his connection would go on asking this pod.
+		srv.SetKeepAlivesEnabled(false)
+		time.Sleep(opts.StayFor)
 	}
 
 	// Requests get the time to finish. A stream would never finish by itself:

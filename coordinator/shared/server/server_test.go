@@ -210,6 +210,63 @@ func TestStopEndsStreamsAndLetsCallsFinish(t *testing.T) {
 	}
 }
 
+// With StayFor the streams end at the signal, and calls are answered for some time
+// more, on connections that nobody keeps.
+func TestStayFor(t *testing.T) {
+	const stay = time.Second
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	streamEnded, stopped := make(chan time.Time, 1), make(chan time.Time, 1)
+	go func() {
+		if err := Run(ctx, Options{ListenAddr: addr, LongLivedStreams: true, StayFor: stay, Mount: func(r chi.Router) {
+			r.Get("/stream", func(w http.ResponseWriter, r *http.Request) {
+				ctx, cancel := UntilStop(r.Context())
+				defer cancel()
+				w.(http.Flusher).Flush()
+				<-ctx.Done()
+				streamEnded <- time.Now()
+			})
+		}}); err != nil {
+			t.Error(err)
+		}
+		stopped <- time.Now()
+	}()
+	var stream *http.Response
+	for range 100 {
+		if stream, err = http.Get("http://" + addr + "/stream"); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Body.Close() }()
+
+	told := time.Now()
+	stop()
+	if took := (<-streamEnded).Sub(told); took > stay/2 {
+		t.Errorf("the stream ended after %s", took)
+	}
+	resp, err := http.Get("http://" + addr + "/healthz")
+	if err != nil {
+		t.Fatalf("a call after the signal: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !resp.Close {
+		t.Errorf("a call after the signal: %s, connection given up: %t", resp.Status, resp.Close)
+	}
+	if took := (<-stopped).Sub(told); took < stay || took > stay+2*time.Second {
+		t.Errorf("Run returned after %s, want %s", took, stay)
+	}
+}
+
 // Outside Run, as in the unit tests of the handlers, there is nothing to end with.
 func TestUntilStopWithoutAServer(t *testing.T) {
 	ctx, cancel := UntilStop(context.Background())
