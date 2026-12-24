@@ -28,6 +28,8 @@ type job struct {
 	out  string
 	say  func(string, ...any) // for a public log: counts, identifiers, yes and no
 
+	onlyLook bool
+
 	certificate string   // Apple's ids
 	devices     []string // sorted
 	apps        []*state
@@ -93,7 +95,7 @@ func (p *program) profiles(ctx context.Context, args []string) error {
 		}
 	}
 	var notes strings.Builder // what is not for the log
-	j := &job{plan: plan, out: *out, say: p.say, names: map[string]bool{}}
+	j := &job{plan: plan, out: *out, say: p.say, names: map[string]bool{}, onlyLook: !*makeThem}
 	j.client = newClient(p, key, *makeThem, func(text string) { notes.WriteString(text + "\n\n") })
 	err = j.run(ctx, *makeThem)
 	return p.keep(*out, notes.String(), err)
@@ -229,11 +231,14 @@ func (j *job) look(ctx context.Context) error {
 }
 
 func (j *job) lookAtCertificate(ctx context.Context) (wrong []error, err error) {
-	all, _, err := j.list(ctx, "/v1/certificates", url.Values{
+	all, err := j.list(ctx, "/v1/certificates", url.Values{
 		"fields[certificates]": {"certificateType,serialNumber,expirationDate"},
 	})
 	if err != nil {
 		return nil, err
+	}
+	if j.onlyLook { // whoever plans the next one has to know whether a place is free
+		j.note(byKind(all))
 	}
 	want := j.plan.Certificate
 	all = slices.DeleteFunc(all, func(c resource) bool {
@@ -257,6 +262,16 @@ func (j *job) lookAtCertificate(ctx context.Context) (wrong []error, err error) 
 	}
 	j.certificate = c.ID
 	return wrong, nil
+}
+
+// byKind counts certificates, with what each is for and its last day. Nothing in it says which.
+func byKind(all []resource) string {
+	var lines []string
+	for _, c := range all {
+		lines = append(lines, fmt.Sprintf("\n  %.40q until %s", c.Attributes.CertificateType, c.Attributes.ExpirationDate.UTC().Format(time.DateOnly)))
+	}
+	slices.Sort(lines)
+	return fmt.Sprintf("Certificates of the team: %d", len(all)) + strings.Join(lines, "")
 }
 
 // lookAtDevices takes the iPhones that the plan names, and no other one.
@@ -329,7 +344,7 @@ func (j *job) lookAtApps(ctx context.Context) (wrong []error, err error) {
 
 // spelledLike returns the identifier of the team that is this one but for capital letters, or "".
 func (j *job) spelledLike(ctx context.Context, identifier string) (string, error) {
-	all, _, err := j.list(ctx, "/v1/bundleIds", url.Values{"fields[bundleIds]": {"identifier"}})
+	all, err := j.list(ctx, "/v1/bundleIds", url.Values{"fields[bundleIds]": {"identifier"}})
 	if err != nil {
 		return "", err
 	}
@@ -368,12 +383,9 @@ func orNone(c []string) string {
 
 // readIdentifier returns nil if the team does not have it, and what is switched on for it.
 func (j *job) readIdentifier(ctx context.Context, identifier string) (*resource, []string, error) {
-	found, included, err := j.list(ctx, "/v1/bundleIds", url.Values{
-		"filter[identifier]":           {identifier},
-		"fields[bundleIds]":            {"identifier,name,platform,bundleIdCapabilities"},
-		"include":                      {"bundleIdCapabilities"},
-		"fields[bundleIdCapabilities]": {"capabilityType"},
-		"limit[bundleIdCapabilities]":  {fmt.Sprint(mostRelated)},
+	found, err := j.list(ctx, "/v1/bundleIds", url.Values{
+		"filter[identifier]": {identifier},
+		"fields[bundleIds]":  {"identifier,name,platform"},
 	})
 	if err != nil {
 		return nil, nil, err
@@ -383,21 +395,26 @@ func (j *job) readIdentifier(ctx context.Context, identifier string) (*resource,
 	if len(found) == 0 {
 		return nil, nil, nil
 	}
-	ids, all, err := found[0].related("bundleIdCapabilities")
+	if len(found) > 1 {
+		j.saw(identifier, found)
+		return nil, nil, fmt.Errorf("%s: Apple shows it %d times, so this program cannot decide", identifier, len(found))
+	}
+	all, err := j.list(ctx, "/v1/bundleIds/"+found[0].ID+"/bundleIdCapabilities", nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("%s, its capabilities: %w", identifier, err)
 	}
 	var has []string
-	for _, r := range included {
-		if c := r.Attributes.CapabilityType; slices.Contains(ids, r.ID) && harmless.MatchString(c) {
+	for _, r := range all {
+		if c := r.Attributes.CapabilityType; harmless.MatchString(c) {
 			has = append(has, c)
 		}
 	}
-	slices.Sort(has)
-	if has = slices.Compact(has); !all || len(found) > 1 || len(has) != len(ids) {
-		return nil, nil, fmt.Errorf("%s: Apple does not show all of its capabilities, so this program cannot decide", identifier)
+	if len(has) < len(all) {
+		j.saw("The capabilities of "+identifier, all)
+		return nil, nil, fmt.Errorf("%s: %d of its %d capabilities have no name that this program can read, so it cannot decide", identifier, len(all)-len(has), len(all))
 	}
-	return &found[0], has, nil
+	slices.Sort(has)
+	return &found[0], slices.Compact(has), nil
 }
 
 func (j *job) lookAtProfiles(ctx context.Context) error {
@@ -407,6 +424,9 @@ func (j *job) lookAtProfiles(ctx context.Context) error {
 	}
 	for _, p := range all {
 		j.names[p.Attributes.Name] = true
+	}
+	if err = j.tryProfile(ctx, all); err != nil {
+		return err
 	}
 	for _, s := range j.apps {
 		if s.id != "" {
@@ -432,24 +452,69 @@ func (j *job) lookAtProfiles(ctx context.Context) error {
 	return nil
 }
 
+// tryProfile reads one profile of the team as the new ones will be read. If Apple's answers are not
+// what this program thinks, that shows here and not only when something was made.
+func (j *job) tryProfile(ctx context.Context, all []resource) error {
+	var p *resource // an ad hoc one if there is one
+	for i := range all {
+		a := all[i].Attributes
+		if a.ProfileState == "ACTIVE" && (p == nil || a.ProfileType == adHoc && p.Attributes.ProfileType != adHoc) {
+			p = &all[i]
+		}
+	}
+	if p == nil {
+		j.say("a profile that is there can be read: none is active, so nobody knows yet")
+		return nil
+	}
+	if _, err := p.bundle(); err != nil {
+		return err
+	}
+	certificates, err := j.of(ctx, p, "certificates")
+	if err != nil {
+		return err
+	}
+	devices, err := j.of(ctx, p, "devices")
+	if err != nil {
+		return err
+	}
+	j.say("a profile that is there can be read: yes, certificates in it: %d, devices: %d", len(certificates), len(devices))
+	return nil
+}
+
+// bundle returns the id of the identifier that a profile is for.
+func (r *resource) bundle() (string, error) {
+	if id := r.Relationships.BundleID.Data.ID; id != "" {
+		return id, nil
+	}
+	return "", errors.New("one of the profiles comes without its bundleId, so this program cannot decide")
+}
+
+// of returns the ids of the certificates or devices of a profile, in order.
+func (j *job) of(ctx context.Context, p *resource, kind string) ([]string, error) {
+	all, err := j.list(ctx, "/v1/profiles/"+p.ID+"/"+kind, url.Values{
+		"fields[" + kind + "]": {map[string]string{"certificates": "certificateType", "devices": "status"}[kind]}, // or the numbers of the devices come along
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the %s of a profile: %w", kind, err)
+	}
+	var ids []string
+	for _, r := range all {
+		ids = append(ids, r.ID)
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
 // readProfiles returns all profiles of the team, or with an id that one with its content.
 func (j *job) readProfiles(ctx context.Context, id string) ([]resource, error) {
-	fields := "name,profileType,profileState,expirationDate,bundleId,devices,certificates"
-	query := url.Values{
-		"include":              {"bundleId,devices,certificates"},
-		"fields[bundleIds]":    {"identifier"},
-		"fields[certificates]": {"certificateType"},
-		"fields[devices]":      {"status"}, // or their numbers come along
-		"limit[certificates]":  {fmt.Sprint(mostRelated)},
-		"limit[devices]":       {fmt.Sprint(mostRelated)},
-	}
+	fields := "name,profileType,profileState,expirationDate,bundleId"
+	query := url.Values{"include": {"bundleId"}, "fields[bundleIds]": {"identifier"}}
 	if id != "" {
 		fields += ",profileContent"
 		query.Set("filter[id]", id)
 	}
 	query.Set("fields[profiles]", fields)
-	found, _, err := j.list(ctx, "/v1/profiles", query)
-	return found, err
+	return j.list(ctx, "/v1/profiles", query)
 }
 
 // takeFitting looks for a profile for s that is there. The one with the name of the plan is
@@ -457,7 +522,7 @@ func (j *job) readProfiles(ctx context.Context, id string) ([]resource, error) {
 func (j *job) takeFitting(ctx context.Context, s *state, all []resource) error {
 	var good []resource
 	for i := range all {
-		fits, err := j.fits(s, &all[i])
+		fits, err := j.fits(ctx, s, &all[i])
 		if err != nil {
 			return err
 		}
@@ -510,7 +575,7 @@ func (j *job) read(ctx context.Context, s *state, id string) ([]byte, error) {
 			return false, err
 		}
 		content = found[0].Attributes.ProfileContent
-		return j.fits(s, &found[0])
+		return j.fits(ctx, s, &found[0])
 	})
 	if err == nil && len(content) == 0 {
 		err = fmt.Errorf("%s: Apple gives the profile without its content", s.Identifier)
@@ -520,26 +585,19 @@ func (j *job) read(ctx context.Context, s *state, id string) ([]byte, error) {
 
 // fits reports whether p is a valid ad hoc profile for s with exactly the certificate and the
 // devices of the plan.
-func (j *job) fits(s *state, p *resource) (bool, error) {
+func (j *job) fits(ctx context.Context, s *state, p *resource) (bool, error) {
 	a := p.Attributes
 	if a.ProfileType != adHoc || a.ProfileState != "ACTIVE" || !a.ExpirationDate.After(j.now()) {
 		return false, nil
 	}
-	for _, want := range []struct {
-		name string
-		ids  []string
-	}{{"bundleId", []string{s.id}}, {"certificates", []string{j.certificate}}, {"devices", j.devices}} {
-		ids, all, err := p.related(want.name)
-		if err != nil {
-			return false, err
-		}
-		ids = slices.Clone(ids)
-		slices.Sort(ids)
-		if !all || !slices.Equal(ids, want.ids) {
-			return false, nil
-		}
+	if bundle, err := p.bundle(); err != nil || bundle != s.id {
+		return false, err
 	}
-	return true, nil
+	if certificates, err := j.of(ctx, p, "certificates"); err != nil || !slices.Equal(certificates, []string{j.certificate}) {
+		return false, err
+	}
+	devices, err := j.of(ctx, p, "devices")
+	return err == nil && slices.Equal(devices, j.devices), err
 }
 
 // finish makes what is missing of s and writes the profile down.
