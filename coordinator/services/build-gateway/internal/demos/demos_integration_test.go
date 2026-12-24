@@ -17,6 +17,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
 )
 
 // The whole way: a link, a visitor, his order, the machine, the picture, the end.
@@ -399,14 +400,14 @@ func TestEnds(t *testing.T) {
 			e.round()
 			e.mac(e.order(d.ID), builds.StatusRunning)
 			e.mac(e.order(d.ID), builds.StatusFailed)
-		}, StartFailed, 20},
+		}, StartFailed, 19},
 		{"no picture came", func(e *env, d *Started) {
 			e.round()
 			e.mac(e.order(d.ID), builds.StatusRunning)
 			e.round()
 			e.ago(d.ID, 16*time.Minute)
 			e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
-		}, StartFailed, 20},
+		}, StartFailed, 19},
 		{"no picture was taken from the device", func(e *env, d *Started) {
 			e.round()
 			e.mac(e.order(d.ID), builds.StatusRunning)
@@ -416,6 +417,20 @@ func TestEnds(t *testing.T) {
 			e.ago(d.ID, 16*time.Minute)
 			e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Viewer: true, Device: true})
 		}, StartFailed, 19},
+		{"the app is broken, so the device says hello and gives up", func(e *env, d *Started) {
+			e.round()
+			e.mac(e.order(d.ID), builds.StatusRunning)
+			e.round()
+			a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+			e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Viewer: true, Device: true, End: DeviceLost})
+		}, DeviceLost, 19},
+		{"the pod is gone before the first picture", func(e *env, d *Started) {
+			e.round()
+			a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+			e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Viewer: true, Device: true})
+			e.ago(d.ID, 40*time.Second)
+		}, Interrupted, 20},
+		{"switched off before the first picture", func(e *env, d *Started) { e.round(); e.off = true }, SwitchedOff, 20},
 		{"the order ended while it ran", func(e *env, d *Started) { e.running(d); e.mac(e.order(d.ID), builds.StatusFailed) }, DeviceLost, 19},
 		{"the pod with the session is gone", func(e *env, d *Started) { e.running(d); e.ago(d.ID, 40*time.Second) }, Interrupted, 19},
 		{"nobody ended it in time", func(e *env, d *Started) {
@@ -481,15 +496,14 @@ func TestEndLink_WhileItsDemoEnds(t *testing.T) {
 	for range 30 {
 		l, reference := e.link(maker)
 		d := e.start(reference)
-		a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
 		s := e.pod()
-		var byMaker, byRelay error
+		var byMaker, byUs error
 		var wg sync.WaitGroup
 		wg.Go(func() { byMaker = s.EndLink(bg, maker, l.BuildID, l.ID) })
-		wg.Go(func() { _, byRelay = s.Hold(bg, d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, End: DeviceLost}) })
+		wg.Go(func() { byUs = s.end(bg, d.ID, NoMachine) })
 		wg.Wait()
-		if byMaker != nil || byRelay != nil {
-			t.Fatalf("the maker: %v, the pod: %v", byMaker, byRelay)
+		if byMaker != nil || byUs != nil {
+			t.Fatalf("the maker: %v, the round: %v", byMaker, byUs)
 		}
 	}
 }
@@ -674,6 +688,116 @@ func TestOrder_AFullWorkspaceHoldsNobodyUp(t *testing.T) {
 	}
 }
 
+// A maker who sends his own sources slowly has all of his places taken. His demo has an order
+// by then, and with it the only place for a demo: it must get its source all the same.
+func TestOrder_TheMakersUploadsHoldNobodyUp(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	var err error
+	for n := 0; !errors.Is(err, builds.ErrBusy); n++ {
+		if n == 10 {
+			t.Fatal("his places are never taken: this test shows nothing")
+		}
+		b, submitted := e.builds.Submit(bg, maker, "maker", "", builds.SubmitRequest{Source: builds.SourceUpload, BuildCommand: "make", ArtifactPaths: []string{}})
+		if submitted != nil {
+			t.Fatal(submitted)
+		}
+		r, w := io.Pipe()
+		ended := make(chan error, 1)
+		go func() {
+			_, err := e.builds.PutSource(bg, maker, b.ID, strings.Repeat("ab", 32), 1<<20, r)
+			_ = r.CloseWithError(io.ErrClosedPipe)
+			ended <- err
+		}()
+		if _, refused := w.Write([]byte("slow")); refused != nil {
+			err = <-ended
+		}
+		t.Cleanup(func() { _ = w.CloseWithError(io.ErrUnexpectedEOF) })
+	}
+	d := e.start(reference)
+	e.round()
+	if b, err := e.builds.Get(bg, maker, e.order(d.ID)); err != nil || b.Status != builds.StatusDispatched {
+		t.Errorf("the order of the demo is %s, %v", b.Status, err)
+	}
+}
+
+// Nor can he send a source to the order of a demo himself.
+func TestOrder_TheSourceComesFromUs(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	c, _, err := e.pod().claim(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pod().submit(bg, c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.builds.PutSource(bg, maker, e.order(d.ID), strings.Repeat("ab", 32), 4, strings.NewReader("mine")); !errors.Is(err, builds.ErrOtherSource) {
+		t.Errorf("a source from the maker: %v", err)
+	}
+}
+
+// The room for his files is gone when the order is there already. That stays so for days.
+func TestOrder_NoRoomForTheSource(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	c, _, err := e.pod().claim(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pod().submit(bg, c); err != nil {
+		t.Fatal(err)
+	}
+	e.sql(`INSERT INTO build_gateway_files (key, build_id, place, workspace_id, bytes, touched_at) VALUES ('k', 'b', 'source', $1, 1::bigint << 40, now())`, maker)
+	e.sql(`UPDATE build_gateway_demos SET claimed_until = now() - interval '1 second'`)
+	for range 3 { // it ends, its order is cancelled, and that is recorded
+		e.round()
+	}
+	if b, err := e.builds.Get(bg, maker, e.order(d.ID)); err != nil || !b.Status.Terminal() {
+		t.Errorf("the order is %s, %v", b.Status, err)
+	}
+	if !one[bool](e, `SELECT order_done AND status = 'ended' FROM build_gateway_demos`) {
+		t.Error("the demo still has the place of the next one")
+	}
+	// It ends within seconds, so a visitor could use up the maker's starts of the day.
+	if left := one[int](e, `SELECT starts_left FROM build_gateway_demo_links`); left != 19 {
+		t.Errorf("%d starts left, want 19", left)
+	}
+}
+
+// The same before there is an order: his visitor does not wait half an hour for a Mac.
+func TestOrder_NoRoomForTheOrder(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	e.sql(`INSERT INTO build_gateway_files (key, build_id, place, workspace_id, bytes, touched_at) VALUES ('k', 'b', 'source', $1, 1::bigint << 40, now())`, maker)
+	e.round()
+	e.ended(d, StartFailed)
+}
+
+// An app may be built with a version of Xcode that no trusted Mac has. Its order would wait
+// for such a Mac, with the only place for a demo. So all demos run on the same one.
+func TestOrder_TheMakerDoesNotChooseTheMachine(t *testing.T) {
+	e := newEnv(t)
+	b := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator"))
+	e.sql(`UPDATE build_gateway_builds SET record = jsonb_set(record, '{xcode_version}', '"27.3"') WHERE id = $1`, b.ID)
+	if b, err := e.builds.Get(bg, maker, b.ID); err != nil || b.XcodeVersion != "27.3" {
+		t.Fatalf("%+v %v", b, err)
+	}
+	l, err := e.pod().CreateLink(bg, maker, "maker", b.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, reference, _ := strings.Cut(l.URL, "#")
+	d := e.start(reference)
+	e.round()
+	if order, err := e.builds.Get(bg, maker, e.order(d.ID)); err != nil || order.XcodeVersion != xcode.Latest {
+		t.Errorf("the order wants Xcode %s, %v", order.XcodeVersion, err)
+	}
+}
+
 // A pod is stopped while it sends the order. The next one sends the same again.
 func TestOrder_GoesOnAfterAStop(t *testing.T) {
 	e := newEnv(t)
@@ -683,7 +807,7 @@ func TestOrder_GoesOnAfterAStop(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if _, err := e.pod().submit(bg, c, ""); err != nil {
+	if _, err := e.pod().submit(bg, c); err != nil {
 		t.Fatal(err)
 	}
 	order, key := e.order(d.ID), e.deviceKey(d.ID)
@@ -739,7 +863,7 @@ func TestOrder_EndsWithoutItsSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.pod().submit(bg, c, ""); err != nil {
+	if _, err := e.pod().submit(bg, c); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.pod().end(bg, d.ID, Left); err != nil {
@@ -767,7 +891,7 @@ func TestOrder_ForADemoThatHasJustEnded(t *testing.T) {
 	if err := e.pod().end(bg, d.ID, Left); err != nil {
 		t.Fatal(err)
 	}
-	if id, err := e.pod().submit(bg, c, ""); id != "" || err != nil {
+	if id, err := e.pod().submit(bg, c); id != "" || err != nil {
 		t.Fatalf("%q %v", id, err)
 	}
 	list, err := e.builds.List(bg, builds.ListFilter{WorkspaceID: maker})

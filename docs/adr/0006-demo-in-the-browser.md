@@ -111,9 +111,11 @@ second at most, so his own connection slows him down. A device that takes nothin
 
 `build-gateway` writes the reason once; later ones change nothing. The order is cancelled in the same round and again until
 it has ended, so no failure leaves a machine running longer than the time limit of the order. The link gets its start back when
-no picture came and the fault was ours (`start_failed`, `no_machine`, `device_lost`, `switched_off`, `interrupted`). Not when the
-visitor left, with or without an order: else he could start and leave without end, and the maker pays the minutes or has no start
-left on that day. Not for `start_failed` with a device that was there: a visitor who keeps away until the time is over makes that.
+no picture came, for three reasons only: `no_machine`, `switched_off` and `interrupted`. All others can be brought about again and
+again: by a visitor who leaves, or keeps away until the time is over; by an app that is broken; by a maker who has no room for the
+order. With such a start for nothing one link could use machines without end, which its maker pays, or in minutes all the starts
+that he has for a day. The price: a start that fails by a fault of ours costs the link one of its 20 too, and the page does not
+promise it back.
 
 **Roll-out of `demo-gateway`:** a pod that is told to stop goes on with demos that have a device, up to 11 minutes. The
 others are closed with code 1012, and the page connects again at once, to the new pod. **A crash** ends its demos with
@@ -134,7 +136,11 @@ All are settings. In one transaction under one lock, so two starts do not both g
 | orders of demos while one Mac is connected | behind every build that waits (`workloads-svc`) | the same |
 
 **No customer holds up the others.** The oldest demo that was not tried yet gets the next order. When an order is refused, because
-its maker has too many builds for example, that demo goes behind all the others. The names in the archives of a build are read for
+its maker has too many builds for example, that demo goes behind all the others. A demo that has its order keeps the place, so
+nothing of the maker's may hold up an order. Its source does not count among the uploads he may have at a time, nobody but us can
+send it, and the demo ends when there is no room for it. And every order runs on the Xcode that a build gets by default, whatever
+the app was built with: for another version there may be no trusted Mac. An app that needs a newer iOS than that one has does not
+start in a demo. The names in the archives of a build are read for
 one call at a time in each pod, because that can take 100 MB.
 
 **No limit, block or trust uses the address of a visitor.** Our entries hide it: on both installations every visitor arrives with

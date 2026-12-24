@@ -158,9 +158,12 @@ type Service struct {
 	// sources are the uploads of customers, results those of Macs. All are counted by
 	// workspace.
 	sources, results, logReaders slots
-	checks                       chan struct{} // see parallelChecks
-	onTheirWay                   sync.Map      // the keys of the files that this process takes in, see begin
-	leases                       leases
+	// demoSources are those that we send ourselves, for demos: a customer who uploads slowly
+	// must not keep them waiting.
+	demoSources slots
+	checks      chan struct{} // see parallelChecks
+	onTheirWay  sync.Map      // the keys of the files that this process takes in, see begin
+	leases      leases
 }
 
 // Options bundles dependencies for NewService.
@@ -234,6 +237,7 @@ func NewService(opts Options) *Service {
 		limits:          limits,
 		retention:       opts.Retention,
 		sources:         slots{most: parallelUploads, each: uploadsPerOwner},
+		demoSources:     slots{most: parallelUploads, each: uploadsPerOwner},
 		results:         slots{most: parallelUploads, each: uploadsPerOwner},
 		logReaders:      slots{most: parallelLogReaders, each: limits.LogReaders},
 		checks:          make(chan struct{}, parallelChecks),

@@ -18,7 +18,9 @@ Demos are switched off until one has worked on a real Mac. Until then every call
      --command 'xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build ARCHS=arm64 build'
    ```
 
-   An app for a real iPhone (`-sdk iphoneos`, an `.ipa`) does not run there.
+   An app for a real iPhone (`-sdk iphoneos`, an `.ipa`) does not run there. All demos run on the iPhone of the Xcode
+   version that a build gets when it [names none](./submit-ios-build.md), also when you built with another one: the app must
+   not need a newer iOS.
 
 2. Ask for a link, with the id of the build and your API key for builds:
 
@@ -77,8 +79,8 @@ no VPN and no phone calls.
 
 A demo runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like
 those of a build, and its log is yours to read. You pay from the begin on the Mac to the end.
-A start that failed on our side is given back to the link; one that the visitor ended is not,
-also when he only waited. The results of the build are kept as long as a link to it works, and count into
+A start is given back to the link when no Mac was free or our service was interrupted before the first picture. Any other start
+counts, also when the visitor only waited or the app did not start. The results of the build are kept as long as a link to it works, and count into
 [what we keep for you](./submit-ios-build.md#limits) until then.
 
 ## What is kept, and what your app can see

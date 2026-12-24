@@ -39,7 +39,7 @@ type Builds interface {
 	OpenResult(ctx context.Context, workspaceID, id, name string) (*builds.Artifact, io.ReadSeekCloser, error)
 	Keep(ctx context.Context, id string, until *time.Time) error
 	Submit(ctx context.Context, workspaceID, userID, plan string, req builds.SubmitRequest) (*builds.Build, error)
-	PutSource(ctx context.Context, workspaceID, id, sum string, size int64, body io.Reader) (*builds.Build, error)
+	PutDemoSource(ctx context.Context, workspaceID, id, sum string, size int64, body io.Reader) (*builds.Build, error)
 	Cancel(ctx context.Context, workspaceID, id, reason string) (*builds.Build, error)
 }
 
@@ -72,10 +72,11 @@ const (
 // ofRelay are the reasons that demo-gateway may give: what it alone sees.
 var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, TimeOver: true, DeviceLost: true}
 
-// ourFault: the link gets its start back. Not for what a visitor can bring about, or he
-// could use up the minutes of the maker without end, or his starts of a day without one
-// machine. See also end: a device that was there and sent no picture to anybody.
-var ourFault = map[Reason]bool{DeviceLost: true, StartFailed: true, NoMachine: true, SwitchedOff: true, Interrupted: true}
+// givenBack: the link gets its start back, if there was no picture. Only for what neither a
+// visitor nor the app can bring about again and again: else one link could use the minutes of
+// its maker without end, or all his starts of a day. A broken app ends as DeviceLost or
+// StartFailed, and so does a maker without room, within seconds.
+var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true}
 
 // Refusal is an answer to somebody who may not do what he asks for.
 type Refusal struct {
@@ -309,21 +310,19 @@ func (s *Service) oneAtATime(ctx context.Context, f func(pgx.Tx) error) error {
 // by Round.
 func end(ctx context.Context, tx pgx.Tx, id string, why Reason) error {
 	var link string
-	var device, pictured bool
+	var pictured bool
 	err := tx.QueryRow(ctx, `
 UPDATE build_gateway_demos
    SET status = 'ended', reason = $2, ended_at = now(), order_done = order_id IS NULL AND claimed_until < now()
  WHERE id = $1 AND status <> 'ended'
-RETURNING link_id, device_at IS NOT NULL, picture_at IS NOT NULL`, id, string(why)).Scan(&link, &device, &pictured)
+RETURNING link_id, picture_at IS NOT NULL`, id, string(why)).Scan(&link, &pictured)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	// No picture with a device that was there: a visitor who keeps away until the time is
-	// over brings that about.
-	if pictured || !ourFault[why] || device && why == StartFailed {
+	if pictured || !givenBack[why] {
 		return nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE build_gateway_demo_links SET starts_left = starts_left + 1 WHERE id = $1`, link)

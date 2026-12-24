@@ -170,7 +170,7 @@ func (s *Service) order(ctx context.Context, c claimed) error {
 	}
 	size := b.Artifacts[i].SizeBytes
 	if c.order == "" {
-		if c.order, err = s.submit(ctx, c, b.XcodeVersion); err != nil || c.order == "" {
+		if c.order, err = s.submit(ctx, c); err != nil || c.order == "" {
 			return err
 		}
 	}
@@ -192,7 +192,7 @@ func (s *Service) order(ctx context.Context, c claimed) error {
 	}
 	r, w := io.Pipe()
 	go func() { w.CloseWithError(source(w)) }()
-	_, err = s.builds.PutSource(ctx, c.workspace, c.order, hex.EncodeToString(sum.Sum(nil)), n.n, r)
+	_, err = s.builds.PutDemoSource(ctx, c.workspace, c.order, hex.EncodeToString(sum.Sum(nil)), n.n, r)
 	_ = r.CloseWithError(io.ErrClosedPipe) // whatever was not read
 	if err != nil {
 		return err
@@ -214,14 +214,15 @@ func (c *counter) Write(p []byte) (int, error) {
 
 // submit makes the build that is the machine of the demo. It returns "" if the demo has
 // ended meanwhile.
-func (s *Service) submit(ctx context.Context, c claimed, version string) (string, error) {
-	if _, _, ok := xcode.Resolve(version); !ok {
-		version = "" // the list has moved on; an app for the simulator runs on a newer one
-	}
+//
+// The version of Xcode is ours, not that of the app: an order for one that no trusted Mac has
+// would wait half an hour for it, with the place that others wait for. And it is the one with
+// which the program of the device was tried.
+func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 	key, hash := newKey()
 	most := s.limits.StartWithin + s.limits.Run
 	b, err := s.builds.Submit(ctx, c.workspace, c.user, "", builds.SubmitRequest{
-		Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id,
+		Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: xcode.DefaultVersion, DemoID: c.id,
 		EnvVars: map[string]string{
 			envID: c.id, envURL: s.deviceURL + "/v1/demos/" + c.id + "/device", envApp: appPath,
 			envLimit: strconv.Itoa(seconds(most)),

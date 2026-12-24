@@ -166,10 +166,8 @@ func (s *Service) promote(ctx context.Context) error {
 		s.log.Warn("demo not ordered", slog.String("demo_id", c.id), slog.String("error", err.Error()))
 		ctx, cancelEnd := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancelEnd()
-		var no *Refusal
-		var wrong *builds.ErrValidation
-		if errors.As(err, &no) || errors.As(err, &wrong) || errors.Is(err, builds.ErrNoObjectStore) || errors.Is(err, builds.ErrNoSecretsKey) {
-			err = s.end(ctx, c.id, StartFailed) // the next try would end in the same way
+		if final(err) {
+			err = s.end(ctx, c.id, StartFailed)
 		} else {
 			// The next one a little later, by whichever pod: the maker may have too many
 			// builds, or the store may be away.
@@ -180,6 +178,15 @@ func (s *Service) promote(ctx context.Context) error {
 		}
 	}()
 	return nil
+}
+
+// final reports whether the next try to send an order would end in the same way. The files of
+// a maker without room stay for days, and an order without its source has the only place.
+func final(err error) bool {
+	var no *Refusal
+	var wrong *builds.ErrValidation
+	return errors.As(err, &no) || errors.As(err, &wrong) || errors.Is(err, builds.ErrNoObjectStore) || errors.Is(err, builds.ErrNoSecretsKey) ||
+		errors.Is(err, builds.ErrTooMuchStored) || errors.Is(err, builds.ErrTooLarge)
 }
 
 // tidy marks what ended before it had an order, and once an hour deletes what is old.
