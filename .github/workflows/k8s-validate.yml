@@ -13,6 +13,12 @@ on:
       - 'scripts/*server-dry-run.sh'
       - 'scripts/*check-public-routes*'
       - 'scripts/*check-network-policies*'
+      - 'scripts/*check-workload-identity*'
+      - 'scripts/*workload-calls*'
+      - 'scripts/*workload-patch*'
+      - 'coordinator/shared/workload/**'
+      - 'web/src/lib/workload.ts'
+      - 'admin/src/lib/workload.ts'
       - '.github/workflows/k8s-validate.yml'
   pull_request:
     paths:
@@ -24,6 +30,12 @@ on:
       - 'scripts/*server-dry-run.sh'
       - 'scripts/*check-public-routes*'
       - 'scripts/*check-network-policies*'
+      - 'scripts/*check-workload-identity*'
+      - 'scripts/*workload-calls*'
+      - 'scripts/*workload-patch*'
+      - 'coordinator/shared/workload/**'
+      - 'web/src/lib/workload.ts'
+      - 'admin/src/lib/workload.ts'
       - '.github/workflows/k8s-validate.yml'
 
 permissions:
@@ -170,6 +182,30 @@ jobs:
         run: >-
           python3 scripts/check-network-policies.py --chart /tmp/chart.yaml /tmp/dev.yaml
           /tmp/staging.yaml /tmp/prod.yaml /tmp/solana-validator.yaml /tmp/jwt-bootstrap.yaml
+
+      - name: Self-test of the next check
+        run: ./scripts/test-check-workload-identity.sh
+
+      - name: Every service can show which one it is, and no other one
+        run: python3 scripts/check-workload-identity.py /tmp/chart.yaml /tmp/dev.yaml /tmp/staging.yaml /tmp/prod.yaml
+
+      - name: Self-test of the check of the count (docs/RUNBOOKS.md, section 6.1)
+        run: ./scripts/test-workload-calls.sh
+
+      - name: Self-test of the patch that gives a running workload its tokens (the same section)
+        run: ./scripts/test-workload-patch.sh
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: coordinator/shared/go.mod
+          cache-dependency-path: coordinator/shared/go.sum
+
+      - name: A service account without rights reads the keys of the cluster above
+        working-directory: coordinator/shared
+        env:
+          GOWORK: "off"
+        run: go test -tags=kubernetes -run=TestRealAPIServer -count=1 -v ./workload/
 
       - name: kubeval dev
         run: |

@@ -63,6 +63,8 @@ export const TunnelControl = {
 
   sendProviderMessage: async (_command: string): Promise<string | null> => null,
 
+  ask: (): void => undefined,
+
   onStatusChange: (listener: (e: { status: TunnelStatus }) => void): Subscription => {
     listeners.add(listener);
     return { remove: () => listeners.delete(listener) };

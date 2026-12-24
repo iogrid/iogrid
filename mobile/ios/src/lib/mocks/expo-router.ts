@@ -14,6 +14,8 @@
 // Tests can reach into the mock state via __getRouter() and
 // __reset() exported from this file.
 
+import { useEffect } from 'react';
+
 type Path = string;
 
 let replaceCalls: Path[] = [];
@@ -54,6 +56,11 @@ export function useRouter() {
 
 export function useLocalSearchParams(): Record<string, string> {
   return {};
+}
+
+/** The screen under test is always the one in front. */
+export function useFocusEffect(effect: () => void | (() => void)): void {
+  useEffect(effect, [effect]);
 }
 
 export function usePathname(): string {
