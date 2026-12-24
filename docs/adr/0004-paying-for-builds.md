@@ -42,7 +42,8 @@ migration changes, so a reviewed pull request. It is copied into the hold at sub
 
 - `grant` (once per id, which the operator's form makes when it opens) and `topup` (once per receipt of Ping) add to
   `available`. Once per build each: `reserve` moves credit to `reserved`, `close` moves it back less the charge, `refund`
-  gives the whole charge back; on an open hold, `refund` is a `close` with nothing. An id with other content: `409`.
+  gives the whole charge back; on an open hold, `refund` is a `close` with nothing. An id with other content: `409`. `freeze`
+  and `unfreeze` move nothing and keep who and why.
 - **Two builds, one last credit.** Each posting locks the row of the workspace, checks, and writes entry and balance in one
   transaction; the second build waits a moment and gets "not enough credit".
 - *Rejected:* double entry (its other side would always be ioGrid); the balance on the chain; a sum over the usage events.
@@ -144,10 +145,9 @@ paid back. The wallet that receives cannot mint, and its key lies in no service.
 
 ### 8. Who may call, what people see, restore
 
-Today all services show one shared token, so a receiver knows that a service calls, but not which one. Instead each service
-shows its projected service-account token: 10 minutes, one audience per receiver, a header of its own, checked against the
-cluster's published keys. ASSUMED:
-our account may read them; piece 2 proves it first. *Rejected:* TokenReview, which needs a right over the whole cluster.
+Each service shows its own projected service-account token, so that a receiver knows which one calls: 10 minutes, one
+audience per receiver, a header of its own, checked against the cluster's published keys. ASSUMED: our account may read
+them; piece 2 proves it first. *Rejected:* TokenReview, which needs a right over the whole cluster.
 
 | Call | Only from |
 |---|---|
@@ -205,7 +205,7 @@ waits for Ping. `billing-svc` is released before `build-gateway`. No switch make
 |---|---|---|
 | 1 | **Merged, #879. Close what can pay out, and the second door.** Gone from `B:`: `/v1/payouts/*`, `/v1/solana/*`, `/v1/devnet/faucet`, the daily loop, `internal/solana`, `cmd/settlement-worker` with its cron, store, Deployment and lines in the Dockerfile, the mounted key and every use of its Secret; `/v1/grid/balance` answers `503` until 7, as today without a mint. Stays: `/v1/grid/build-end` until 5 (nobody pays from its rows), `session-end` (a record), subscriptions, Stripe webhook, off-ramp and tax (they pay nothing out), the Connect services. **Also stays, untouched:** the test chain (`infra/k8s/base/solana-validator`) with its Job, `gitops/`, and the Secret itself, perhaps the only copy of a key that mints test GRID. Network policy. Also `infra/k8s/{base,overlays}`, the chart, `scripts/*reroll*`, `docs/RUNBOOKS.md`. Second door: `gateway-bff` handler, `internal/server/guard.go` of `workloads-svc`, the website's workloads form and its iOS page, `docs/operator/public-api.md` | an iOS build at `/customer/workloads`, or at `workloads-svc` without the proof of `build-gateway`, is refused and reaches no Mac; a removed route: `404`; no manifest of a service names the Secret or the worker. **Done only when applied to the running system and seen there**: a merge does not do that (READ `infra/k8s/base/billing-svc/configmap.yaml:41-43`) |
 | 2 | **Services show who they are.** New `coordinator/shared/workload`; the website, the admin site, `gateway-bff`, `build-gateway`, `workloads-svc` and the transparency job send the token; receivers check and count, and refuse nobody | a call without it works and is counted. **F** keys unreadable: counted, calls go on |
-| 3 | **Only known callers** (table in 8), once the count was 0 for a day. The static token between `build-gateway` and `workloads-svc` goes | wrong audience, account or issuer, expired: refused; the shared token with a user id: refused by `gateway-bff` and `identity-svc`; `ADMIN` from the website: refused. **F** keys unreadable: refused, not open |
+| 3 | **Only known callers** (table in 8), once the count was 0 for a day. The static token between `build-gateway` and `workloads-svc` goes | wrong audience, account or issuer, expired: refused; a caller or a role that the table does not list: refused. **F** keys unreadable: refused, not open |
 | 4 | **Done. Ledger and holds.** Migration, new `B:internal/ledger`: reserve, close, "is the hold good", limits, grant, refund, freeze with a form in `admin/`; the alarms, on its first page and by mail | 50 at once for credit of 10: exactly 10; close twice, before reserve, with other numbers; a late reserve after a "no"; refund twice, and on an open hold; one grant sent twice, and with another amount; USD refused by the database; random steps keep every sum. An alarm stays until it is closed, also when no mail can be sent. **F** killed before and after the commit, then repeated: one entry |
 | 5 | **The saga**, still with the keys from the settings. `G:internal/builds`, `G:internal/store`, new `G:internal/credit`; `gridsettle`, the wallet lookups and `/v1/grid/build-end` go. The usage event keeps the minutes only, without the Mac's id and without a cost: today the owner's page adds it up as "Pending payout" (READ `B:internal/store/earnings.go:138-187`) and the usage page shows it as "Cost". The usage page shows minutes, the charge stands on the billing page | each row of the tables in 4 and 5, among them slow results, a lost connection, a Mac silent just before its time is over, a Mac that never begins; frozen while it waits: never handed out; after a charged build the page of the Mac's owner is unchanged. **F** `billing-svc` stopped at submission, hand-over and end; `build-gateway` killed after each step |
 | 6 | **Customers' keys work for builds**, with the mark and the limits per key. Migration, `proto/iogrid/billing/v1/api_keys.proto`, `B:internal/server/api_keys.go` (mark, id and maker of the key are missing), `gateway-bff` (owner or admin for the mark), `web/src/app/customer/api-keys`, `G:internal/auth`, `docs/operator/public-api.md`, the statement for a restore in `docs/RUNBOOKS.md`; keys in settings go | a marked key orders a build; revoked: its waiting builds never start; a key from before the release, a `vpn:` key and the number of a VPN account: `403`; a member without the role: no marked key, but a VPN key as before; the statement revokes marked keys only. **F** `billing-svc` stopped: log and cancelling work, an unknown key gets `503` |

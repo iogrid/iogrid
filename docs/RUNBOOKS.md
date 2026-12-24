@@ -923,12 +923,12 @@ A workspace pays its iOS builds from a balance in test GRID ([ADR 0004](./adr/00
 |---|---|
 | Give credit | Workspace, amount in GRID, reason. At most 1,000 at once and 10,000 in 24 hours for all workspaces. After a lost connection press the button again: the form books once |
 | Give the charge of a build back | The 32 characters of the build, and a reason. The whole charge, once. On a hold that is still open it ends the hold, and the build costs nothing |
-| Stop a workspace | Freeze, with a reason: no build of it is accepted or handed to a Mac. One that runs goes on and is charged. Unfreeze on the same form |
+| Stop a workspace | Freeze, with a reason: no build of it is accepted or handed to a Mac. One that runs goes on and is charged. Unfreeze on the same form. Who did it and why stays, as entries of 0 in `credit_entry` |
 | See what waits | The open holds, the oldest first |
 
 Nothing checks that a workspace exists: a grant to a mistyped id stays there. The form shows the balance that an id has, or that it has none yet.
 
-**An alarm** stands at the top of the first page of `admin` until somebody closes it there, and one mail about it goes to `IOGRID_ALARM_MAIL_TO`. A mail that fails is tried again every minute, and the page says "not mailed" until then.
+**An alarm** stands at the top of the first page of `admin` until somebody closes it there, and one mail about it goes to `IOGRID_ALARM_MAIL_TO`. A mail that fails is tried again after 1, 2, 4 and then up to 60 minutes, and the page says "not mailed" until then. A server that takes the mail and answers later than 30 seconds gets it several times: close the alarm.
 
 | Alarm | What it means, and what to do |
 |---|---|
