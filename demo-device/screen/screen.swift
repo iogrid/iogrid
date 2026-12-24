@@ -31,6 +31,13 @@ import VideoToolbox
 
 func note(_ text: String) { fputs("screen: \(text)\n", stderr) }
 
+/// Where the time until `ready` goes: this program starts beside iOS, on a machine that has nothing left.
+let begun = DispatchTime.now().uptimeNanoseconds
+var steps: [String] = []
+func step(_ name: String) {
+    steps.append("\(name) \(Double((DispatchTime.now().uptimeNanoseconds - begun) / 100_000_000) / 10)")
+}
+
 func fail(_ text: String) -> Never {
     note(text)
     exit(1)
@@ -73,6 +80,8 @@ let simulatorKit: UnsafeMutableRawPointer = {
     fail("SimulatorKit does not load from \(developer)")
 }()
 
+step("frameworks")
+
 func symbol<T>(_ name: String, in handle: UnsafeMutableRawPointer?) -> T {
     guard let found = dlsym(handle, name) else { fail("this Xcode has no \(name)") }
     return unsafeBitCast(found, to: T.self)
@@ -110,6 +119,7 @@ func phoneRuns() -> Bool {
     return state.uintValue == 3
 }
 guard phoneRuns() else { fail("the phone does not run") }
+step("phone")
 
 // MARK: - What goes out
 
@@ -306,6 +316,8 @@ final class Maker {
 
 /// Asked for by the other side, or owed because one was lost. On `work`.
 var keyWanted = true
+/// What is packed now is for nobody. On `work`; the encoder answers before `pack` is over.
+var rehearsing = false
 
 final class Encoder {
     let width: Int
@@ -359,6 +371,7 @@ final class Encoder {
             if status != noErr { work.async { keyWanted = true } }
             return
         }
+        if rehearsing { return }
         var key = true
         if let all = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]],
            let not = all.first?[kCMSampleAttachmentKey_NotSync] as? Bool { key = !not }
@@ -434,6 +447,22 @@ var sharper = 0
 var keep: [AnyObject] = []
 
 func nanoseconds() -> UInt64 { return DispatchTime.now().uptimeNanoseconds }
+
+/// A blank picture of the size of an iPhone 17 goes the whole way. The first one waits for the GPU, the scaler and the
+/// encoder, which macOS starts as a program of its own: 1.3 to 7.9 s on a machine that is busy with the start of iOS. The
+/// visitor would wait for that when all else is ready.
+func rehearse() {
+    let buffer = makeBuffer(1206, 2622)
+    guard let memory = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() else { return }
+    let blank = unsafeBitCast(memory, to: IOSurface.self)
+    let (width, height) = Maker.size(blank, longest: longest, landscape: false)
+    guard let picture = maker.picture(blank, width: width, height: height, landscape: false) else { return }
+    rehearsing = true
+    defer { rehearsing = false }
+    let first = Encoder(width: width, height: height, kbps: kbps)
+    if first.pack(picture, key: true) { encoder = first }
+}
+work.async { rehearse() }
 
 let screens: [NSObject] = {
     var all: [NSObject] = []
@@ -757,7 +786,10 @@ func order(_ line: Substring) {
     note("an order that is not understood: \(first)")
 }
 
+step("screen and touches")
 work.sync { findSurface() }
+step("first picture tried")
+note("seconds until: " + steps.joined(separator: ", "))
 tick.resume()
 send(3, 0, Data("{\"ready\":true}".utf8))
 while let line = readLine() { order(line[...]) }

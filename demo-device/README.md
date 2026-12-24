@@ -32,7 +32,9 @@ change here. Neither is worth 2.5 s. One compile of both files while the image i
    The image of the machine should have the shared cache of iOS (`simctl runtime dyld_shared_cache update --all`) and a
    phone that was started once; where the cache is missing it is made here. Measured with Xcode 26.5 on macOS 26,
    4 processors: making the cache takes 75 s; without it the first start of iOS takes 422 s, with it 50 s, and every later
-   one 16 s.
+   one 13 to 31 s. From the order to the first picture: 149 s on a new machine, 39 and 43 s when the phone was started once.
+   The screen program sends one blank picture through GPU and encoder at its start and throws it away, because the first
+   one takes some seconds.
 3. When the app is open, `running` and the pictures come. It does not wait until the phone has done all of its own work after
    a start: that takes 90 s and more, and touches were as quick before it was over.
 4. It ends with exit code 0 when the relay closes with 1000 or answers 410, and by itself 60 s after `DEMO_SECONDS`.
@@ -45,8 +47,9 @@ change here. Neither is worth 2.5 s. One compile of both files while the image i
   letters without a key that is held, and quotes and dashes stay as they were typed. Enter, delete, tab, escape and the arrows
   are real keys. Not by the clipboard: iOS puts blanks around what is pasted beside a word, so "straße" became "stra ß e".
   When that program does not run, keys go in from outside and the rest is pasted.
-- **The keyboard of glass** comes with a tap on a field. The phone also has a keyboard at a cable, and iOS takes the one of glass
-  away when a key of that is used, as an iPhone does. Nothing is lost by it.
+- **The keyboard of glass** comes with a tap on a field and stays while letters are typed. The phone also has a
+  keyboard at a cable, and with its enter or delete iOS takes the one of glass away, as an iPhone does. The next letter
+  brings it back.
 - **The phone's own work:** the one service that looks for faces in the sample photos is switched off before the phone starts
   (`services.go`): it took three of the four processors. All others stay on.
 - **Keychain:** an app that was built with `CODE_SIGNING_ALLOWED=NO` lacks the rights that the keychain asks for
