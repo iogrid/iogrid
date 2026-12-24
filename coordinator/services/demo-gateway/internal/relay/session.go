@@ -59,7 +59,8 @@ type viewer struct {
 
 type device struct {
 	conn *socket
-	ask  chan struct{} // for a key frame
+	ask  chan struct{}        // for a key frame
+	why  websocket.StatusCode // it broke the rules, and has to hear this code, whoever closes
 }
 
 func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session {
@@ -113,10 +114,6 @@ func (s *session) loop() {
 		case err != nil:
 			s.log.Warn("cannot renew the lease of a demo", slog.String("error", err.Error()))
 			renew = now.Add(s.hub.Second)
-			if time.Now().After(s.heldTill) {
-				s.dropped()
-				return
-			}
 		case s.tell(a.State):
 			return
 		}
@@ -276,12 +273,16 @@ func (s *session) closeAll(code websocket.StatusCode) {
 	s.mu.Lock()
 	s.closed = true
 	v, d := s.viewer, s.device
+	deviceCode := code
+	if d != nil && d.why != 0 {
+		deviceCode = d.why
+	}
 	s.mu.Unlock()
 	if v != nil {
 		v.line.end(code)
 	}
 	if d != nil {
-		go func() { _ = d.conn.Close(code, "") }()
+		go func() { _ = d.conn.Close(deviceCode, "") }()
 	}
 }
 
@@ -471,7 +472,7 @@ func (s *session) toDevice(ctx context.Context, d *device, data []byte) {
 func (s *session) serveDevice(ctx context.Context, conn *socket) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	d := &device{conn, make(chan struct{}, 1)}
+	d := &device{conn: conn, ask: make(chan struct{}, 1)}
 	late := time.AfterFunc(s.hub.seconds(helloWithin), func() { _ = conn.Close(wire.CloseNoFirst, "") })
 	defer late.Stop()
 	// Before the hello nobody else knows of this connection, so it has to watch the session itself.
@@ -492,6 +493,7 @@ func (s *session) serveDevice(ctx context.Context, conn *socket) {
 	code := s.readDevice(ctx, d, late)
 	s.mu.Lock()
 	if s.device == d {
+		d.why = code
 		s.endLocked(control.DeviceLost)
 	}
 	s.mu.Unlock()
