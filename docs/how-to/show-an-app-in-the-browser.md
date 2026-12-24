@@ -100,5 +100,6 @@ counts, also when the visitor only waited or the app did not start. The results 
   the visitor not to type a real password. Give demos test accounts and test data only.
 - The app starts empty each time. What it needs, such as a login for a demo, has to be in it.
 - **A visitor can use your app only.** Links to Safari, Settings and other apps show a short sign, and then your app again.
-- **Your app reaches the internet from the line of the Mac that shows it,** as during a build. Who sees your app can so also
-  see the address of that line, if your app shows it. We ourselves tell a visitor nothing about where the Mac is.
+  A page of the web that your app opens inside itself stays, and can lead on to any other page.
+- **Your app reaches the internet from the line of the Mac that shows it,** as during a build. Every server
+  that your app calls sees the address of that line, and so does who sees your app, if your app shows it. We ourselves tell a visitor nothing about where the Mac is.
