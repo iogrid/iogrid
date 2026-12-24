@@ -47,7 +47,9 @@ const picture = async () => {
 const touches = () => Socket.all.at(-1)!.sent.flatMap((m) => (m.t === "touch" ? [`${m.phase} ${m.x} ${m.y}`] : []));
 const press = async (name: string) => {
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name }));
+    const button = screen.getByRole("button", { name });
+    button.focus(); // as in a browser
+    fireEvent.click(button);
   });
 };
 
