@@ -30,7 +30,8 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		Validator: keys, DispatchToken: "dispatch", Logger: log, Callers: workload.NewReceiver(workload.BuildGateway, log),
 		Service: builds.NewService(builds.Options{Store: store.NewInMemory(nil), Dispatcher: workloadclient.NewInMemory(nil), Logger: log}),
 	})(r)
-	const door = "/internal/v1/builds/b1"
+	const id = "0123456789abcdef0123456789abcdef"
+	const door = "/internal/v1/builds/" + id
 	for path, method := range map[string]string{door + "/status": "POST", door + "/logs": "POST"} {
 		cluster.Door(t, workload.BuildGateway, r, func() *http.Request {
 			req := httptest.NewRequest(method, path, strings.NewReader(`{"status":""`))
@@ -38,7 +39,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 			return req
 		}, "X-Iogrid-Dispatch-Token", workload.WorkloadsSvc)
 	}
-	for _, path := range []string{"/v1/builds", "/v1/builds/b1", "/v1/xcode-versions"} {
+	for _, path := range []string{"/v1/builds", "/v1/builds/" + id, "/v1/xcode-versions"} {
 		cluster.NoDoor(t, workload.BuildGateway, r, func() *http.Request {
 			req := httptest.NewRequest("GET", path, nil)
 			req.Header.Set("Authorization", "Bearer customer-key")
