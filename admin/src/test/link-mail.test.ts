@@ -204,8 +204,9 @@ describe("a sign-in link", () => {
     };
     identity({});
     await expect(ask("website", "kate@example.org", away)).rejects.toThrow("no database");
-    await all();
+    await all(2); // at once, not when the time for a mail is over
     expect(did.steps.slice(2)).toEqual(["failed kate@example.org website counted true"]);
+    expect(said()).toContain("the link is not in the database");
 
     did.steps = [];
     const asked = ask("website", "kate@example.org", slow);
