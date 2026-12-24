@@ -28,7 +28,8 @@ kind: Kustomization
 #          (placed in the iogrid namespace so an ingress-nginx Ingress
 #           in dev can mount them without a separate gateway-system NS)
 #        - data/admin-stand-ins.yaml — dummy values for the two Secrets the
-#          admin pod cannot start without
+#          admin pod cannot start without, and the database addresses without
+#          which web and admin never get ready
 #
 # Bring-up:
 #   kind create cluster --name iogrid-dev
