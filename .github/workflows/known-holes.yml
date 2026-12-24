@@ -1,8 +1,10 @@
 name: known-holes
 
-# Is there a published security hole in what the two websites ship? Every day,
-# because a hole is published long after the code was merged, and on each change
-# of the packages. Red: a critical one. Repair it the same day.
+# Is there a published security hole in what the two websites, the docs site and
+# the phone app are made of? Every day, because a hole is published long after the
+# code was merged, and on each change of the packages. Red: a critical or a high
+# one. Repair it the same day. A pull request is not red for a hole that has no
+# repaired version yet. dependency-review.yml looks at what a pull request brings.
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -14,6 +16,10 @@ on:
       - "web/pnpm-lock.yaml"
       - "admin/package.json"
       - "admin/pnpm-lock.yaml"
+      - "docs-site/package.json"
+      - "docs-site/pnpm-lock.yaml"
+      - "mobile/ios/package.json"
+      - "mobile/ios/package-lock.json"
       - "scripts/known-holes.mjs"
       - ".github/workflows/known-holes.yml"
   pull_request:
@@ -22,6 +28,10 @@ on:
       - "web/pnpm-lock.yaml"
       - "admin/package.json"
       - "admin/pnpm-lock.yaml"
+      - "docs-site/package.json"
+      - "docs-site/pnpm-lock.yaml"
+      - "mobile/ios/package.json"
+      - "mobile/ios/package-lock.json"
       - "scripts/known-holes.mjs"
       - ".github/workflows/known-holes.yml"
 
@@ -29,22 +39,24 @@ permissions:
   contents: read
 
 jobs:
-  websites:
+  apps:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        app: [web, admin]
+        app: [web, admin, docs-site, mobile/ios]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
+        if: matrix.app != 'mobile/ios'
         with:
           version: 9.15.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Install what the image contains
+        if: matrix.app != 'mobile/ios'
         working-directory: ${{ matrix.app }}
         run: pnpm install --prod --frozen-lockfile --ignore-scripts
       - name: Ask the advisory database

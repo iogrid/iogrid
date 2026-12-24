@@ -1,0 +1,32 @@
+name: dependency-review
+
+# Does this pull request bring in a package with a published security hole?
+# Red: a critical or a high one in a package that is new here, or new in this
+# version, and that a product runs with. What was there before is not looked at:
+# known-holes.yml and known-holes-services.yml do that every day.
+
+on:
+  pull_request:
+    paths:
+      - "**/package.json"
+      - "**/pnpm-lock.yaml"
+      - "**/package-lock.json"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/Cargo.lock"
+      - ".github/workflows/dependency-review.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  new-packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+          fail-on-scopes: runtime
+          license-check: false
