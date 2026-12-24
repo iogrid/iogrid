@@ -1,14 +1,9 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- range $name, $svc := .Values.services }}
+{{- $cfg := include "iogrid.svcConfig" (dict "Values" $.Values "svcName" $name "svcCfg" $svc) | fromYaml }}
 ---
-# Default-deny + allow-intra-mesh policy for {{ $name }}. The proxy-gateway,
-# build-gateway, and gateway-bff services additionally accept traffic from
-# the ingress controller namespace. Other services are mesh-only (gRPC
-# calls between coordinator microservices), and a service with allowFrom
-# accepts only the services named there.
-#
-# Kept as L3/L4 defense-in-depth alongside the SPIFFE mutual-auth CNP in
-# ./ciliumnetworkpolicy.yaml (issue #35).
+# In: allowFrom of {{ $name }}. Out: its allowTo, and the DNS of the cluster.
+# A service without the lists has no connections.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -20,54 +15,31 @@ spec:
   podSelector:
     matchLabels:
       {{- include "iogrid.selectorLabels" (dict "Release" $.Release "svcName" $name) | nindent 6 }}
-  policyTypes:
-    - Ingress
-    - Egress
+  policyTypes: [Ingress, Egress]
   ingress:
-    {{- if $svc.allowFrom }}
+    {{- range $svc.allowFrom }}
+    {{- $c := include "iogrid.connection" (dict "root" $ "entry" . "port" $cfg.service.targetPort) | fromYaml }}
     - from:
-        {{- range $svc.allowFrom }}
-        - podSelector:
-            matchLabels:
-              {{- include "iogrid.selectorLabels" (dict "Release" $.Release "svcName" .) | nindent 14 }}
-        {{- end }}
+        {{- toYaml $c.peers | nindent 8 }}
+      ports: [{protocol: TCP, port: {{ $c.port }}}]
     {{- else }}
-    # Intra-mesh: any pod in the same namespace may call us.
-    - from:
-        - podSelector: {}
-    {{- end }}
-    # Ingress controller may reach the public-facing services.
-    {{- if or (eq $name "gateway-bff") (eq $name "proxy-gateway") (eq $name "build-gateway") }}
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ $.Values.networkPolicy.ingressNamespace }}
+    []
     {{- end }}
   egress:
-    # Allow DNS lookups (kube-dns / coredns).
-    - to:
-        - namespaceSelector: {}
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    # Intra-mesh egress to any pod in the namespace (Postgres / Redis / NATS / sibling services).
-    - to:
-        - podSelector: {}
-    # Outbound HTTPS to the public internet (Stripe, OAuth providers, OTLP collector).
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              - {{ $.Values.networkPolicy.podCIDR }}
-      ports:
-        - protocol: TCP
-          port: 443
-        - protocol: TCP
-          port: 4317  # OTLP gRPC
+    {{- range $svc.allowTo }}
+    {{- $c := include "iogrid.connection" (dict "root" $ "entry" . "port" $.Values.defaults.service.targetPort) | fromYaml }}
+    - ports: [{protocol: TCP, port: {{ $c.port }}}]
+      {{- with $c.peers }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- else }}
+    []
+    {{- end }}
+    {{- if $svc.allowTo }}
+    - ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+      to:
+        {{- toYaml $.Values.networkPolicy.peers.dns.peers | nindent 8 }}
+    {{- end }}
 {{- end }}
 {{- end }}

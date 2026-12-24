@@ -3,3 +3,4 @@ kind: Kustomization
 namespace: iogrid
 resources:
   - bootstrap-job.yaml
+  - networkpolicy.yaml

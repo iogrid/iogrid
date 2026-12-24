@@ -32,6 +32,8 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/wait"
 )
 
 const (
@@ -112,8 +114,12 @@ func main() {
 			incidentStore = incidents.NewInMemory()
 		} else {
 			defer pool.Close()
-			if err := incidents.Apply(ctx, cfg.DatabaseURL); err != nil {
-				logger.Warn("incident migrations failed; falling back to in-memory",
+			err := wait.For(ctx, "the database", shareddb.PingProbe(pool))
+			if err == nil {
+				err = incidents.Apply(ctx, cfg.DatabaseURL)
+			}
+			if err != nil {
+				logger.Warn("incident database failed; falling back to in-memory",
 					slog.String("error", err.Error()))
 				incidentStore = incidents.NewInMemory()
 			} else {
@@ -129,7 +135,7 @@ func main() {
 
 	hr.MarkReady()
 
-	deps := server.Deps{Cfg: cfg, Cat: cat, Store: incidentStore}
+	deps := server.Deps{Cfg: cfg, Cat: cat, Store: incidentStore, ServiceToken: svcauth.FromEnv(logger)}
 
 	if err := sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,

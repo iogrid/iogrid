@@ -1,0 +1,37 @@
+# Checked against infra/k8s/connections.yaml, where the reason for each rule is.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-bff
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: gateway-bff
+    app.kubernetes.io/part-of: iogrid
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gateway-bff
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: web}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: admin}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: antiabuse-svc-transparency-report}}
+      ports: [{protocol: TCP, port: 8080}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: identity-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: providers-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: workloads-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: antiabuse-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: billing-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: vpn-gateway}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: telemetry-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: vpn-svc}}
+      ports: [{protocol: TCP, port: 8080}]

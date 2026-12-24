@@ -35,31 +35,29 @@ providers-svc makes a new CA at every start.
 
 ## api.iogrid.org
 
-"Before" is what commit `f68f81c5` asked for, and what anybody could do.
-
-| Method | Outside caller | Now | Before |
-|---|---|---|---|
-| **workloads-svc** | | `internal/server/guard.go` | `internal/server/routes.go` |
-| `WorkloadDispatchService/Dispatch` (stream) | daemon `transport/src/lib.rs` | provider credential; hello, status and tunnel frames only for its own attempts | nothing (`:78`): pose as any provider, end any workload |
-| `GET /v1/providers/{id}/assigned-workloads` | daemon `workload-ios/src/build_poller.rs` | that provider | nothing (`:54`): read a provider's jobs, upload URLs included |
-| `POST …/{attempt}/status`, `…/logs` | same | that provider, own attempts | nothing (`:60`, `:68`): report a build as succeeded, which is recorded as the provider's share |
-| **providers-svc** | | `internal/server/guard.go` | `internal/server/routes.go` |
-| `POST /api/v1/providers/pair` | daemon `transport/src/identity.rs` | pairing token (single use, at most 1 h) | the same |
-| `POST /api/v1/providers/{id}/capabilities` | daemon `core/src/capability_report.rs` | that provider | nothing (`:65`): overwrite a provider's capabilities |
-| `SchedulingService/StreamHeartbeats` (stream) | daemon `transport/src/lib.rs` | provider credential, own heartbeats | nothing (`:72`): fake heartbeats |
-| **vpn-svc** (`/v1/vpn`) | | `internal/server/guard.go` | `internal/server/server.go` |
-| `GET /regions` | iOS app, CLI | open: region names and counts | the same |
-| `GET /regions/{r}/providers` | iOS tunnel, CLI, CI | open, but only the count. Note 2 | nothing (`:64`): home IP addresses and keys of all providers |
-| `POST /sessions`, `/sessions/mobile` | iOS app, CLI, SDKs | API key in the body | the same, but open without `BILLING_SVC_URL` |
-| `GET /sessions/{id}`; `confirm`, `refresh`, `terminate`, `failover`, `bind-customer-wg-key` | iOS app, CLI, Go SDK | API key of the session's customer | nothing (`:25`–`:28`, `:59`, `:94`): read, end or take over a session by its id |
-| `POST /sessions/{id}/heartbeat` | iOS tunnel, at the end of a session | API key of the session's customer | nothing (`:31`). Note 1 |
-| `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to | nothing (`:93`): put an own key into a customer's tunnel |
-| `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider | nothing (`:46`–`:56`, `:86`, `:92`): register as an exit node, receive customers' traffic, list sessions |
-| `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer | nothing (`:73`, `:79`): list or end anybody's sessions |
-| **identity-svc** | | `internal/server/handlers/handlers.go` | |
-| `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; rate limited; single-use token | the same |
-| `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body | the same |
-| **gateway-bff** (every other path) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature). `/healthz`, `/status/*` are open | open: `POST /api/v1/transparency/publish` (publish a report under our name). Login, but no owner check: submit for and watch any workspace's workloads, get any customer's VPN config, and what the next section marks as new |
+| Method | Outside caller | Asks for |
+|---|---|---|
+| **workloads-svc** | | `internal/server/guard.go` |
+| `WorkloadDispatchService/Dispatch` (stream) | daemon `transport/src/lib.rs` | provider credential; hello, status and tunnel frames only for its own attempts |
+| `GET /v1/providers/{id}/assigned-workloads` | daemon `workload-ios/src/build_poller.rs` | that provider |
+| `POST …/{attempt}/status`, `…/logs` | same | that provider, own attempts |
+| **providers-svc** | | `internal/server/guard.go` |
+| `POST /api/v1/providers/pair` | daemon `transport/src/identity.rs` | pairing token (single use, at most 1 h) |
+| `POST /api/v1/providers/{id}/capabilities` | daemon `core/src/capability_report.rs` | that provider |
+| `SchedulingService/StreamHeartbeats` (stream) | daemon `transport/src/lib.rs` | provider credential, own heartbeats |
+| **vpn-svc** (`/v1/vpn`) | | `internal/server/guard.go` |
+| `GET /regions` | iOS app, CLI | open: region names and counts |
+| `GET /regions/{r}/providers` | iOS tunnel, CLI, CI | open, but only the count. Note 2 |
+| `POST /sessions`, `/sessions/mobile` | iOS app, CLI, SDKs | API key in the body |
+| `GET /sessions/{id}`; `confirm`, `refresh`, `terminate`, `failover`, `bind-customer-wg-key` | iOS app, CLI, Go SDK | API key of the session's customer |
+| `POST /sessions/{id}/heartbeat` | iOS tunnel, at the end of a session | API key of the session's customer |
+| `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to |
+| `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
+| `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
+| **identity-svc** | | `internal/server/handlers/handlers.go` |
+| `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; rate limited; single-use token |
+| `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body |
+| **gateway-bff** (every other path) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature). `/healthz`, `/status/*` are open |
 
 Note 1: the released iOS app sends no key with this call and now gets 401. It
 sends it once, ignores the answer, and got an error before as well: the call
@@ -74,51 +72,48 @@ those answers is not a secret: nothing accepts it as proof.
 ### gateway-bff: what a login may reach
 
 Every handler that takes an id or a free-form map from the client, and what it
-is held against. "New" was open to any login until this change. All other
-handlers take the user from the login and nothing else. Handlers are in
+is held against. All other handlers take the user from the login and nothing
+else. Handlers are in
 `coordinator/services/gateway-bff/internal/handlers/`.
 
 | Route under `/api/v1` | From the client | Check |
 |---|---|---|
 | `POST /customer/workloads` | workspace id | member of the workspace |
-| | workload id, submitting user | **new:** ignored, set by us. With a known id workloads-svc answered with that workload, whoever it belongs to |
-| | `labels` | **new:** `build_id`, `dispatched_*` and `result_*` are refused (400), and removed from the answer. workloads-svc itself takes `build_id` only with the dispatch token |
+| | workload id, submitting user | ignored, set by us |
+| | `labels` | `build_id`, `dispatched_*` and `result_*` are refused (400), and removed from the answer. workloads-svc itself takes `build_id` only with the dispatch token |
 | | type iOS build, or its payload | refused (400), with a text that names `POST /v1/builds` of `build.iogrid.org`, the only way in for iOS builds. workloads-svc itself takes one only with the dispatch token |
 | | `docker.env`, `gpu.env` | none needed: they go into the customer's own container, no service reads them |
 | `GET /customer/workloads`, `/customer/usage` | workspace id | member of the workspace |
 | `GET /customer/workloads/{id}/events` | workload id | member of the workload's workspace |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
-| `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace; **new:** the key is one of its newest 200 |
+| `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |
 | `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
 | `GET /vpn/config-for-platform` | customer id | the user himself, or member of that workspace |
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream`, `/earnings`, `/earnings/summary` | provider id | one of the user's own providers |
-| `POST /provide/schedule` | provider id in `config` | **new:** one of the user's own providers |
+| `POST /provide/schedule` | provider id in `config` | one of the user's own providers |
 | `POST /provide/pairing-tokens` | nothing | the owner is the user from the login; ten per user and hour; the token works once, for 30 minutes |
 | `GET /provide/pairing-tokens/{id}` | id of a token, not the token | providers-svc answers only its owner (`GetPairing`), anybody else gets 404 |
 | `PUT /provide/primary-provider` | provider id | providers-svc changes it only for its owner (`SetPrimaryProvider`) |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
-| `POST /me/identifiers` | e-mail or account that is stored as verified | **new:** service token only. The web's server calls it after the sign-in; a user could claim somebody else's e-mail, and with it his later sign-ins |
+| `POST /me/identifiers` | e-mail or account that is stored as verified | service token only. The web's server calls it after the sign-in |
 | `DELETE /me/identifiers/{id}` | identifier id | identity-svc: one of the user's own |
 | `DELETE /account/sessions/{id}` | session id | identity-svc: one of the user's own |
 | `POST /account/wallets`, `/wallets/challenge`, `DELETE /wallets/{address}` | wallet address | the wallet's signature; to remove one, bound to the user |
 | `POST /account/notifications` | map `prefs` | none needed: stored for the user, given back to him, no service reads its keys |
 | `POST /onboard/customer` | workspace handle | not taken by another user |
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
-| `GET /offramp/status/{id}` | request id | **new:** started by the user |
+| `GET /offramp/status/{id}` | request id | started by the user |
 | `GET /admin/providers/{id}/earnings`, `/audit/stream` | any id | ADMIN role |
 
-A member of a workspace may use its workloads, keys and upgrade whatever his role
-is: gateway-bff does not look at the role, so READ_ONLY members can write there.
+### Not published
 
-### No longer published
-
-| Was open to anybody | Now |
+| Method | Asks for |
 |---|---|
-| `WorkloadSubmissionService/*` (submit, read, list and cancel all workloads), `WorkloadDispatchService/AckAssignment`, `GetAssignment` | service token |
-| `ProviderRegistrationService/*` (list all providers with their owners, issue a pairing token for any owner, deactivate any provider), `SchedulingService/*` except the stream (change any provider's limits), `DashboardService/*` | service token |
-| `/iogrid.identity.v1.*` | a login, as before. Exception, closed: `CompleteSiwsBinding` |
-| `/v1/auth/siws/*`: put your own wallet into any user's account by naming his id (`handlers.go:707`, `sessions.go:413`) | `user_id` must be the signed-in user |
-| `/v1/auth/google/*`, `/v1/auth/step-up/*` | not published, no outside caller |
+| `WorkloadSubmissionService/*`, `WorkloadDispatchService/AckAssignment`, `GetAssignment` | service token |
+| `ProviderRegistrationService/*`, `SchedulingService/*` except the stream, `DashboardService/*` | service token |
+| `/iogrid.identity.v1.*` | a login; `CompleteSiwsBinding` is closed |
+| `/v1/auth/siws/*` | `user_id` must be the signed-in user |
+| `/v1/auth/google/*`, `/v1/auth/step-up/*` | no outside caller |
 | `/v1/vpn/sessions/{id}/settle` | API key of the session's customer |
 | `/metrics` | reachable inside the cluster only |
 
@@ -128,7 +123,7 @@ is: gateway-bff does not look at the role, so READ_ONLY members can write there.
 |---|---|---|
 | `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `…/artifacts/{name}` | API key for iOS builds, given out by the operator; builds of the key's workspace only. iOS builds enter nowhere else |
 | | `GET /v1/xcode-versions` | open: a static list |
-| | no longer published: `/internal/v1/builds/*`, `POST /v1/builds/{id}/artifacts` | dispatch token. Without one configured they were open (`routes.go:489`): a false "succeeded" is recorded as the provider's share |
+| | not published: `/internal/v1/builds/*`, `POST /v1/builds/{id}/artifacts` | dispatch token |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |

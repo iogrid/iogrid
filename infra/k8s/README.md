@@ -235,18 +235,39 @@ kubectl kustomize infra/k8s/overlays/prod \
 
 ## Network policies
 
-Default-deny NetworkPolicies were **removed** — they are not applied in the
-base. Four **scoped allow** policies are there:
+Every workload has a NetworkPolicy of its own for both directions, beside its other
+manifests (`networkpolicy*.yaml`). What it opens is in **`connections.yaml`**: who
+connects to whom, on which port, and the line of code that does it. CI renders the
+overlays and the chart and fails when a policy opens more or less than that table
+says, or when a workload has no policy or is not in the table
+(`scripts/check-network-policies.py`).
 
-- `vpn-svc-allow` (`base/vpn-svc/networkpolicy.yaml`): ingress from
-  gateway-bff / providers-svc / proxy-gateway / web and egress to Postgres /
-  NATS / DNS / Traefik / monitoring / billing-svc.
-- `billing-svc-allow` (`base/billing-svc/networkpolicy.yaml`): ingress on 8080
-  from gateway-bff / build-gateway / proxy-gateway / vpn-svc only. A new caller
-  of `billing-svc` must be added there, in `allowFrom` of the chart and in
-  `scripts/check-public-routes.py`, which holds both against its own list in CI.
-- `web` and `admin` (`base/web/networkpolicy.yaml`, `base/admin/networkpolicy.yaml`):
-  what comes in is the edge, what goes out is only what the site needs.
+There is no default-deny for the whole namespace: pods that others make, such as the
+solvers of cert-manager, are not touched.
+
+**A new connection** needs three changes: a row in `connections.yaml`, the rule for
+the way out in the policy of the caller, the rule for the way in in the policy of the
+called one. For a service of the chart also `allowTo` and `allowFrom` in its
+`values.yaml`.
+
+What an installation has to look at:
+
+- **The internet** is every public address and no private one. The public addresses of
+  the nodes and the address of the mail server are known to the installation only and
+  never go into this repository: they are in its own overlay (`build-gateway`,
+  `vpn-gateway`, `identity-svc`, `admin`; `networkPolicy.peers` of the chart), and
+  `scripts/check-network-policies.py --installation` checks that they are there.
+- **Names**: the edge is Traefik in `kube-system`, the DNS `k8s-app: kube-dns`, the
+  operator of the database `cloudnative-pg` in `cnpg-system`, the API of Kubernetes
+  port 6443 of any address (k3s). The chart has the ingress controller and the stores
+  as values.
+- **Optional settings** that no manifest here sets, such as a Redis for
+  `proxy-gateway` or a chain address for `vpn-svc`, need a row and a rule first.
+- **Metrics** are on the same port as the API of a service: a collector needs a row for
+  each service it reads.
+
+How to apply them to a running system, one at a time:
+[`docs/RUNBOOKS.md` section 6](../../docs/RUNBOOKS.md#6-network-policies-one-at-a-time).
 
 ## CI validation
 
@@ -257,6 +278,8 @@ base. Four **scoped allow** policies are there:
   manifest, and `serviceType: ClusterIP` on every HTTP-01 solver
 - `kustomize build` for `base`, `overlays/staging`, `overlays/prod`,
   and `overlays/dev`
+- `scripts/check-network-policies.py`: the NetworkPolicies of the overlays, the chart
+  and the two set-up Jobs against `connections.yaml`
 - `kubeval --strict` against each rendered manifest. A schema that cannot be
   fetched fails the step; kinds without a published schema are listed in
   `KUBEVAL_FLAGS`

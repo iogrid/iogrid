@@ -22,6 +22,7 @@ Needs PyYAML. It also takes what a cluster really has:
 """
 import re
 import sys
+from pathlib import Path
 
 import yaml
 
@@ -111,9 +112,10 @@ CLOSED = [
 PAYER_SECRET = "iogrid-solana-payout"
 PAYER = "settlement-worker"
 
-# Most routes of billing-svc check no caller. A new caller is added here and in
-# infra/k8s/base/billing-svc/networkpolicy.yaml.
-BILLING_CALLERS = {"gateway-bff", "build-gateway", "proxy-gateway", "vpn-svc"}
+# Who connects to whom. check-network-policies.py checks all of it.
+CONNECTIONS = yaml.safe_load((Path(__file__).resolve().parent.parent / "infra/k8s/connections.yaml").read_text())
+
+BILLING_CALLERS = {c["from"] for c in CONNECTIONS["connections"] if c["to"] == "billing-svc"}
 
 
 def matches(rule, host, path):
@@ -232,13 +234,17 @@ def source(peer, workloads, namespace):
     return str(peer) if peer else "everybody"
 
 
+def covering(policies, kind, namespace, labels):
+    """The policies for pods with these labels that say who comes in (Ingress) or what goes out (Egress)."""
+    return [p["spec"] for p in policies
+            if p["metadata"].get("namespace") == namespace
+            and kind in (p["spec"].get("policyTypes") or ["Ingress", *(["Egress"] if p["spec"].get("egress") else [])])
+            and selects(p["spec"].get("podSelector") or {}, labels)]
+
+
 def callers(workload, policies, workloads):
     """Who gets a connection to the API of a workload. Policies add up; without one it is everybody."""
-    labels = pod_labels(workload)
-    specs = [p["spec"] for p in policies
-             if p["metadata"].get("namespace") == workload["metadata"].get("namespace")
-             and "Ingress" in (p["spec"].get("policyTypes") or ["Ingress"])
-             and selects(p["spec"].get("podSelector") or {}, labels)]
+    specs = covering(policies, "Ingress", workload["metadata"].get("namespace"), pod_labels(workload))
     if not specs:
         return {"everybody"}
     return {source(peer, workloads, workload["metadata"].get("namespace")) for spec in specs for rule in spec.get("ingress") or ()

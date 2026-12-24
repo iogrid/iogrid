@@ -58,6 +58,7 @@ defaults:
       port: 8080
     initialDelaySeconds: 5
     periodSeconds: 10
+    failureThreshold: 6 # a service waits up to 30 seconds for its stores before it listens
   readinessProbe:
     httpGet:
       path: /readyz
@@ -66,23 +67,37 @@ defaults:
     periodSeconds: 5
 
 # -- Per-service configuration. Add new microservices here without touching the templates.
+#
+# allowFrom and allowTo are who connects to a service and what it connects to, as
+# "<who>" or "<who>:<port of the pod>"; nothing else gets through. <who> is a service,
+# `ingress` or a key of networkPolicy.peers. The lists follow infra/k8s/connections.yaml,
+# and CI fails when they differ. Whoever reads the metrics of a service (on the port of
+# its API) or gives one a Redis of its own adds that here.
 services:
   identity-svc:
     image:
       repository: identity-svc
       tag: latest
+    allowFrom: [ingress, web, gateway-bff, build-gateway]
+    allowTo: [postgres, valkey, smtp, internet]
   providers-svc:
     image:
       repository: providers-svc
       tag: latest
+    allowFrom: [ingress, admin, gateway-bff, workloads-svc, vpn-svc, build-gateway]
+    allowTo: [postgres, nats, internet]
   workloads-svc:
     image:
       repository: workloads-svc
       tag: latest
+    allowFrom: [ingress, gateway-bff, build-gateway, proxy-gateway, "proxy-gateway:9091"]
+    allowTo: [postgres, providers-svc, build-gateway]
   antiabuse-svc:
     image:
       repository: antiabuse-svc
       tag: latest
+    allowFrom: [gateway-bff, proxy-gateway]
+    allowTo: [internet]
     # Operator deny-list (BLOCK_DOMAINS). Empty by default; staging /
     # e2e overlays pre-seed known-bad fixtures here, prod sources from
     # the DB-backed loader (issue #72).
@@ -93,23 +108,26 @@ services:
     image:
       repository: billing-svc
       tag: latest
-    # The only services of this release that may call billing-svc. Its metrics are
-    # on the same port, so a collector is shut out too. To let one in, install a
-    # NetworkPolicy for it next to this one: policies add up. It can then call
-    # the API as well.
     allowFrom: [gateway-bff, build-gateway, proxy-gateway, vpn-svc]
+    allowTo: [postgres, nats, internet]
   telemetry-svc:
     image:
       repository: telemetry-svc
       tag: latest
+    allowFrom: [gateway-bff]
+    allowTo: [postgres]
   gateway-bff:
     image:
       repository: gateway-bff
       tag: latest
+    allowFrom: [ingress, web, admin, antiabuse-svc-transparency-report]
+    allowTo: [identity-svc, providers-svc, workloads-svc, vpn-svc, vpn-gateway, billing-svc, antiabuse-svc, telemetry-svc]
   proxy-gateway:
     image:
       repository: proxy-gateway
       tag: latest
+    allowFrom: ["ingress:8443"]
+    allowTo: [antiabuse-svc, workloads-svc, "workloads-svc:9091", billing-svc, nats]
     # proxy-gateway is data-plane: scale horizontally aggressively.
     autoscaling:
       enabled: true
@@ -120,14 +138,51 @@ services:
     image:
       repository: build-gateway
       tag: latest
+    allowFrom: [ingress, workloads-svc]
+    allowTo: [postgres, nats, s3, identity-svc, providers-svc, workloads-svc, billing-svc, internet]
 
-# -- NetworkPolicy stubs. Only intra-mesh + ingress allowed by default.
+# -- One NetworkPolicy per service, for both directions, from allowFrom and allowTo.
 networkPolicy:
   enabled: true
-  # CIDR of the in-cluster mesh (overlay). Override per-environment.
-  podCIDR: 10.0.0.0/8
-  # Allow ingress controller to reach gateway-bff / proxy-gateway / build-gateway.
+  # The namespace of the ingress controller, `ingress` in allowFrom.
   ingressNamespace: ingress-nginx
+  # What the other names in allowTo stand for: `peers` as in a NetworkPolicy, and the
+  # port of their pods. Set them to where your stores run. An empty list of peers is
+  # every address.
+  peers:
+    dns:
+      peers:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+    postgres:
+      port: 5432
+      peers:
+        - podSelector: {matchLabels: {cnpg.io/cluster: iogrid-pg}}
+    valkey:
+      port: 6379
+      peers:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: redis}}
+    nats:
+      port: 4222
+      peers:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: nats}}
+    # The object store for the files of iOS builds.
+    s3:
+      port: 9000
+      peers:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: iogrid-minio}}
+    # The mail server may run in the same cluster or outside.
+    smtp:
+      port: 587
+      peers: []
+    # Every public address and no private one. Add the public addresses of the nodes to
+    # `except`.
+    internet:
+      port: 443
+      peers:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
   # SPIFFE-style mutual auth via Cilium 1.14+ (issue #35).
   # When enabled, a CiliumNetworkPolicy per service requires SPIRE-backed
   # mTLS on every intra-mesh ingress. Off by default so the chart still

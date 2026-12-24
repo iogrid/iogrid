@@ -284,7 +284,7 @@ func findProxy(t *testing.T, w *world, suffix, addr, address, workspace string) 
 	return r
 }
 
-// withValkey gives a proxy-gateway an empty database of its own at addr, which
+// withValkey gives a service an empty database of its own at addr, which
 // may be away, and returns a client for it.
 func (r *run) withValkey(t *testing.T, addr string, db int) *redis.Client {
 	t.Helper()

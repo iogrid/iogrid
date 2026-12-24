@@ -9,7 +9,7 @@
 //   - Serves /status (public status page feed) + /v1/slos (admin listing)
 //   - Exposes /admin/reload to regenerate the collector config on the
 //     fly (e.g. after a ConfigMap update lands but the otelcol watcher
-//     hasn't fired)
+//     hasn't fired). /admin takes the service token only.
 package server
 
 import (
@@ -24,14 +24,16 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/incidents"
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/slo"
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/status"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 // Deps carries the long-lived objects the handlers need. main() builds
 // one of these at boot and passes it to MountFunc.
 type Deps struct {
-	Cfg   config.Config
-	Cat   *slo.Catalogue
-	Store incidents.Store
+	Cfg          config.Config
+	Cat          *slo.Catalogue
+	Store        incidents.Store
+	ServiceToken string // empty: /admin refuses every call
 }
 
 // MountFunc returns a chi.Mount-compatible callback closed over Deps.
@@ -72,10 +74,23 @@ func MountFunc(d Deps) func(chi.Router) {
 			r.Get("/slos", slosHandler(d.Cat))
 		})
 
-		// Admin (cluster-internal only — NetworkPolicy gates this).
 		r.Route("/admin", func(r chi.Router) {
+			r.Use(serviceOnly(d.ServiceToken))
 			r.Post("/reload", reloadHandler(d.Cfg))
 			r.Get("/collector-config", collectorConfigHandler(d.Cfg))
+		})
+	}
+}
+
+// serviceOnly refuses every caller without the service token.
+func serviceOnly(token string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !svcauth.Allowed(r, token) {
+				svcauth.Refuse(w, token)
+				return
+			}
+			next.ServeHTTP(w, r)
 		})
 	}
 }
@@ -117,8 +132,14 @@ func reloadHandler(cfg config.Config) http.HandlerFunc {
 }
 
 // collectorConfigHandler returns the rendered collector YAML so an
-// operator can inspect the live config without exec-ing into the Pod.
+// operator can inspect the live config without exec-ing into the Pod. It
+// shows that a store has a login, not which: the login is in the file only.
 func collectorConfigHandler(cfg config.Config) http.HandlerFunc {
+	for _, login := range []*string{&cfg.MimirBasicAuth, &cfg.LokiBasicAuth} {
+		if *login != "" {
+			*login = "masked"
+		}
+	}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		out, err := collector.Build(cfg)
 		if err != nil {

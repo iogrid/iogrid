@@ -107,6 +107,8 @@ spec:
         app.kubernetes.io/name: postgres
         app.kubernetes.io/part-of: iogrid
         app.kubernetes.io/component: database
+        # The NetworkPolicies know the database by this label.
+        cnpg.io/cluster: iogrid-pg
     spec:
       containers:
         - name: postgres
