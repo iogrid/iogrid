@@ -22,7 +22,8 @@
 # the job fired is not enough: it also writes to its log when it skips, hangs
 # behind an older run, or fails.
 #   * log missing            → 🔴 NEVER INSTALLED  (the exact #799 failure)
-#   * no such line, or older → 🔴 NOT DEPLOYING    (with the last line of the log)
+#   * no such line, or older → 🔴 NOT DEPLOYING    (with the services that are not
+#     done, all others were rolled; else with the last line of the log)
 #   * younger                → ✓ healthy
 #
 # Usage:
@@ -44,8 +45,9 @@ good=0
 [[ -z "$last" ]] || good="$(date -u -d "$last" +%s 2>/dev/null || date -u -j -f %Y-%m-%dT%H:%M:%SZ "$last" +%s 2>/dev/null || echo 0)"
 age=$(( $(date +%s) - good ))
 
+why="$(tail -n 3 "$LOG" | grep -a '^NOT DONE: ' || tail -n 1 "$LOG")"
 if (( age > STALE )); then
-  printf '🔴 **DEPLOY CRON NOT DEPLOYING** — last successful image-reroll: %s; merged PRs are NOT reaching prod. The log `%s` ends with: `%s`\n' "${last:-none in the log}" "$LOG" "$(tail -n 1 "$LOG" | tr -d '`' | cut -c1-200)"
+  printf '🔴 **DEPLOY CRON NOT DEPLOYING** — last successful image-reroll: %s; not every merged PR reaches prod. The log `%s` ends with: `%s`\n' "${last:-none in the log}" "$LOG" "$(tr -d '`' <<<"$why" | tail -n 1 | cut -c1-200)"
 else
   printf '✓ deploy-cron healthy (last successful image-reroll %dm ago)\n' "$(( age / 60 ))"
 fi

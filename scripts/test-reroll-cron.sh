@@ -23,10 +23,11 @@ STUB
 cat >"$WORK/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
-*"get deploy -o name") [ "${READ:-ok}" = ok ] ;;
-*"get deploy"*image*) [ "${READ:-ok}" = ok ] && [[ "$*" == *" gateway-bff "* ]] && echo "harbor.openova.io/iogrid/gateway-bff@sha256:${LIVE:-bbbb}" ;;
-*"get deploy"*name*) echo c ;;
-*"set image"*) [ "${WRITE:-ok}" = ok ] && echo "SET IMAGE" ;;
+*"get deploy -o jsonpath="*)
+  [ "${READ:-ok}" = ok ] || exit 1
+  for d in ${HAVE-gateway-bff}; do echo "$d c harbor.openova.io/iogrid/$d@sha256:${LIVE:-bbbb}"; done ;;
+*"set image deploy/${REFUSED:-none} "*) exit 1 ;;
+*"set image"*) echo "SET IMAGE" ;;
 *"rollout status"*) [ "${READY:-ok}" = ok ] ;;
 *) exit 9 ;;
 esac
@@ -39,7 +40,9 @@ git init -q "$WORK/src"
 mkdir "$WORK/src/scripts"
 cp "$SCRIPTS/reroll-iogrid-deployments.sh" "$WORK/src/scripts/"
 git -C "$WORK/src" add scripts
-git -C "$WORK/src" commit -q -m "infra(gateway-bff): deploy harbor.openova.io/iogrid/gateway-bff@sha256:bbbb after CI x"
+for s in admin gateway-bff; do
+  git -C "$WORK/src" commit -q --allow-empty -m "infra($s): deploy harbor.openova.io/iogrid/$s@sha256:bbbb after CI x"
+done
 
 LOG="$WORK/log"
 fail=0
@@ -64,9 +67,14 @@ expect rolls green "a new image waits" LIVE=aaaa
 expect rolls green "a service behind the edge is off, a new image waits" LIVE=aaaa EDGE=503
 expect keeps red "nothing answers at the edge" LIVE=aaaa EDGE=000
 expect keeps red "the cluster cannot be read" LIVE=aaaa READ=no
-expect keeps red "the cluster cannot be written" LIVE=aaaa WRITE=no
+expect keeps red "the namespace is empty" HAVE=
+expect keeps red "the cluster refuses the image" LIVE=aaaa REFUSED=gateway-bff
+expect rolls red "it refuses one, the next is rolled all the same" LIVE=aaaa REFUSED=gateway-bff HAVE="gateway-bff admin"
+grep -q "NOT DONE: gateway-bff" <<<"$(bash "$SCRIPTS/deploy-cron-heartbeat.sh" "$LOG")" || { echo "FAIL  the heartbeat does not name the service"; fail=1; }
 expect rolls red "the new pods never get ready" LIVE=aaaa READY=no
 expect keeps red "the pods of an earlier run never got ready" READY=no
+for i in $(seq 200); do git -C "$WORK/src" commit -q --allow-empty -m "c$i"; done
+expect rolls green "the newest image is 200 commits old" LIVE=aaaa
 exec 8>"$WORK/lock"
 flock 8
 expect keeps red "an earlier run hangs" LIVE=aaaa
