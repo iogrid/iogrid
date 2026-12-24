@@ -416,8 +416,30 @@ port. A Mac with macOS 15 gets 0.23: its home is protected in the same way, but 
 open to a build. Most providers block it on home lines themselves. Whoever wants to be
 sure updates the Mac to macOS 26.
 
-**The home's address when the service does not tell it.** If the service does not answer
-the question, or is older, the build runs without that one rule, and the log says so.
+**No build before the home's address is known.** The program has one guard for the traffic
+of customers, `daemon/crates/routing/src/egress.rs`. It keeps proxy and VPN traffic away from
+the home, and it asks the service for the home's address: one question and one rule for how
+long an answer holds, for the builds too.
+
+- While the address is not known, the Mac begins no build in a VM. It tells the service
+  (`cannot_build`), and `iogridd status` says why.
+- An address that is not public does not count: then our server sees a gateway and not the
+  home.
+- This is so on every Mac, also on one that ioGrid trusts with private code. That mark says
+  what customers may expect of the Mac, not what the home may expect of them, and such a Mac
+  gets builds of everybody. Only the owner of a home can do without the rule:
+  `ios_without_home_address = true`, for a Mac of which he knows whose apps it builds. All
+  other rules hold there too, this one as soon as the address is known, and `iogridd status`
+  says that it is missing.
+- When nothing comes from the service for one minute, or it answers no question for five, the
+  address counts as unknown. The Mac takes no new build until it is told again. A build that
+  runs goes on.
+- The rules of a VM are fixed when it starts. If the home gets another address during a build
+  and the rules do not cover it, the program ends the build and says why, but not where the
+  owner does without the rule.
+- The making of an image does not wait for the address: only what this program brings runs in
+  that VM.
+- A native build has no such rule, and it is the owner's own.
 
 **Other ways.** A packet filter of macOS (`pf`) would be a second place for the same
 rules, and an update of macOS may change them. A bridged network puts the VM into
@@ -493,7 +515,10 @@ so do the libraries of Homebrew that Ruby is linked against.
 - **It has name servers of its own,** like every VM: the Mac would be its name server, and
   Softnet closes the Mac to it. Before a step loads something, two hosts have to answer.
 - **Ready-made images** stay possible: pinned by digest, counted with their real size, and
-  only where they fit. A Mac without Xcode, or with macOS 15, uses them.
+  only where they fit. A Mac without Xcode, with one that is not in the list, or with macOS
+  15 uses them. If the program only cannot see which Xcode is there, for example while the App
+  Store replaces it, it looks again later and fetches nothing. And nothing is fetched while an
+  image that was begun is younger than its two days, or its base would be lost for it.
 - **Which versions a Mac can build** the service learns with each poll: the images that are
   there, and why no other can come (`images`, `cannot_fetch`, ADR 0003 section 3). An image
   made here is reported under the name that the service has for this version of Xcode.
@@ -577,7 +602,7 @@ not see it, and we cannot repair it. An account of a service has none that could
 |---|---|---|
 | Runs | always | once for each VM, while it runs |
 | Program | `iogridd run` | `iogridd vm-host`, which becomes `tart run` |
-| How it is asked | the coordinator, and people of this Mac through a socket | the first one, through `/private/var/iogrid/vm.sock` (600) |
+| How it is asked | the coordinator, and people of this Mac through a socket | the first one, through `/Library/Application Support/iogrid/vm.sock` (600) |
 
 - **The account** has no password, no shell, no home and no rights, and is not in the group
   `staff` of the persons, so what they keep for themselves is closed to it. A program that
@@ -602,7 +627,15 @@ not see it, and we cannot repair it. An account of a service has none that could
   and the images are for administrators and for the person who installed it. The web page of
   the program on `127.0.0.1:7777` needs a password in this set-up, because every account of
   the Mac can reach it.
-- **The files of the program** belong to root, and only root changes the settings.
+- **The files of the program** belong to root. A folder for it that others can change is
+  refused, and so is one below such a folder.
+- **Root writes no file in the state folder.** Whatever ran in the account could have put a
+  link there. The installer lets the account write its files and first ends what else runs in
+  it, a command with `sudo` goes on as that account, and the socket for the VMs is in a folder
+  of root.
+- **The log** is one file as long as the service runs, because launchd opens it once. The
+  program cuts it to its last 5 MB when it has more than 20. `newsyslog` of macOS would give it
+  another name, and the service would go on writing into the old file.
 
 *Patterns:* least privilege for each process; the two services are coupled by a request with
 a fixed form, and the starter keeps no state (`vm_host.rs` has one trait with launchd behind
@@ -620,5 +653,5 @@ The Mac does not, neither at its inner address nor at the one in the home (ports
 two name servers no name is found.
 
 **Not proven.** `native` builds in this account: Xcode was never used in it, and the account
-does not see certificates of the owner. The home's own address outside (its rule needs the
-service), and everything of `daemon/README.md` that needs this program itself.
+does not see certificates of the owner; the installer says so on such a Mac. And everything of
+`daemon/README.md` that needs this program itself.

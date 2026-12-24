@@ -85,13 +85,19 @@ Good to know:
   moves its identity and settings out of `~/.iogrid` and removes them there when the new
   service runs. Other files in that folder stay. If the new program does not come up, the
   agent runs again and nothing has moved.
+- **The log of a Mac** is cut by the program itself when it has more than 20 MB.
+- **`IOGRID_BIN_DIR` on a Mac** must be a folder that only root can change, and so must those
+  above it, without a link on the way: a service of the system starts what is in there.
 - **Building iOS apps for others** is off until the owner says yes: with `y` to the
   question of the installer or with `IOGRID_IOS_RUNNER=tart`. The question names what it
   means: strangers' programs in a closed virtual machine, space, download, memory, and
-  administrator rights for one tool. It is asked once, on a Mac that can build and where
-  somebody can answer, and an update never switches builds on. `native` builds the owner's
+  administrator rights for one tool. The numbers in it are those of this Mac: with an own
+  Xcode it makes a small image, otherwise it fetches a large one. It is asked once, on a Mac
+  that can build and where somebody can answer, and an update never switches builds on.
+  `native` builds the owner's
   own apps straight on the Mac, without isolation
-  ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)).
+  ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)). The account of the service has none of
+  the certificates in the owner's keychain, and the installer says so.
 - **The tools for that,** Tart and Softnet, come from the releases of their maker, after
   the token was accepted and before the old program stops. Version and SHA-256 are fixed in
   `install.sh`; root checks its own copies again and puts them into
