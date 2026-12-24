@@ -1,0 +1,72 @@
+// @vitest-environment node
+import { type NextFetchEvent, NextRequest } from "next/server";
+import { encode } from "next-auth/jwt";
+import { describe, expect, it, vi } from "vitest";
+
+import { authConfig } from "@/auth.config";
+import middleware from "@/middleware";
+
+const COOKIE = "authjs.session-token";
+// NextAuth reads the settings when the middleware is loaded.
+const SECRET = vi.hoisted(() => {
+  process.env.AUTH_TRUST_HOST = "true";
+  return (process.env.AUTH_SECRET = "a secret for this test only");
+});
+
+const session = (idp: string) =>
+  encode({
+    token: { uid: "11111111-1111-4111-8111-111111111111", email: "a@example.org", idp },
+    secret: SECRET,
+    salt: COOKIE,
+  });
+
+const ask = async (path: string, cookie?: string) => {
+  const headers: Record<string, string> = cookie
+    ? { cookie: `${COOKIE}=${cookie}` }
+    : {};
+  const answer = await middleware(
+    new NextRequest(`http://localhost:3000${path}`, { headers }),
+    {} as NextFetchEvent,
+  );
+  return {
+    passes: answer?.headers.get("x-middleware-next") === "1",
+    leadsTo: answer?.headers.get("location"),
+    cookies: answer?.headers.getSetCookie(),
+  };
+};
+
+describe("the middleware", () => {
+  // Such an answer may arrive after the one to a sign-out.
+  it.each(["/customer", "/account", "/account/wallets"])(
+    "lets a signed-in person see %s and gives no new session",
+    async (path) => {
+      expect(await ask(path, await session("identity-svc"))).toEqual({
+        passes: true,
+        leadsTo: null,
+        cookies: [],
+      });
+    },
+  );
+
+  it.each([
+    ["no session", async () => undefined],
+    ["a session of another kind", () => session("website")],
+    ["a cookie that is no session", async () => "x"],
+  ])("sends a person with %s to the sign-in", async (_name, cookie) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await ask("/customer", await cookie())).toEqual({
+      passes: false,
+      leadsTo: "http://localhost:3000/account?callbackUrl=%2Fcustomer",
+      cookies: [],
+    });
+  });
+});
+
+it("a session says when it really ends", async () => {
+  const end = "2030-01-02T03:04:05.000Z";
+  const shown = await authConfig.callbacks.session({
+    session: { user: {}, expires: "2031-01-01T00:00:00.000Z" },
+    token: { exp: Date.parse(end) / 1000 },
+  } as unknown as Parameters<typeof authConfig.callbacks.session>[0]);
+  expect(shown.expires).toBe(end);
+});

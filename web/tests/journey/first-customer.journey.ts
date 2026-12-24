@@ -124,6 +124,28 @@ async function signIn(context: BrowserContext, email: string) {
   return page;
 }
 
+/**
+ * Another tab asks for the page of the account. The answer is ready when this
+ * returns, and arrives in the browser when the returned function is called.
+ */
+async function slowAccountPage(context: BrowserContext, email: string) {
+  const page = await context.newPage();
+  let ready!: (arrive: () => Promise<void>) => void;
+  const answer = new Promise<() => Promise<void>>((done) => (ready = done));
+  await page.route("**/account", async (route) => {
+    const response = await route.fetch();
+    ready(() => route.fulfill({ response }));
+  });
+  const loaded = page.goto(`${grid.webUrl}/account`);
+  const arrive = await answer;
+  return async () => {
+    await arrive();
+    await loaded;
+    await expect(page.getByText(email)).toBeVisible();
+    await page.close();
+  };
+}
+
 test("a new person signs in, gets a workspace and uses an API key", async () => {
   const context = await browser.newContext();
   // The sign-in makes the workspace. The dashboard would make one too, so they
@@ -154,8 +176,10 @@ test("a new person signs in, gets a workspace and uses an API key", async () => 
 test("a second person in the same browser sees nothing of the first", async () => {
   const { page } = first;
   await page.goto(`${grid.webUrl}/account`);
+  const arrive = await slowAccountPage(page.context(), FIRST);
   await page.getByRole("button", { name: "Sign out" }).first().click();
   await expect(page).toHaveURL(`${grid.webUrl}/`);
+  await arrive(); // the sign-out holds: the next page asks for a sign-in
 
   const own = await signIn(page.context(), SECOND);
   await own.goto(keysPage());
