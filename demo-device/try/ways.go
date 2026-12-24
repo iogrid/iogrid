@@ -142,6 +142,7 @@ func (v *visitor) waysOut() (any, error) {
 		{"way-home", "the button Home", false, false, func() { v.send(`{"t":"button","name":"home"}`) }},
 		{"way-settings", "Settings, started from outside", false, false, open("com.apple.Preferences")},
 		{"way-settings-link", "a link to the settings", false, false, link("app-settings:")},
+		{"way-photos", "a link to the photos", false, false, link("photos-redirect://")},
 		{"way-messages", "Messages, started from outside", false, false, open("com.apple.MobileSMS")},
 		{"way-sms", "a link for a message", false, true, link("sms:123")},
 		{"way-maps", "a link to a map", false, true, link("maps://?q=example")},

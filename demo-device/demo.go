@@ -177,6 +177,13 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return ctx.Err()
 	}
 
+	if p.isNew {
+		from = time.Now()
+		if err := p.learn(ctx); err != nil {
+			return err
+		}
+		d.log("the first start of this phone, for its list of programs: %.0f s", time.Since(from).Seconds())
+	}
 	from = time.Now()
 	if err := d.close(ctx, p, signProgram); err != nil {
 		return err

@@ -181,7 +181,7 @@ func TestPhoneHasToShowIt(t *testing.T) {
 		"a program elsewhere":    {"", "", browser, "com.example.browser in System/Library/CoreServices/Browser.app"},
 		"a strange list":         {"STAND_IN_LIST", "{ apps = 1; }", nil, "{ apps = 1; }"},
 		"a list without places":  {"STAND_IN_LIST", string(writePlist(map[string]any{safari: map[string]any{}, preferences: map[string]any{}})), nil, "no Path for " + preferences},
-		"an empty list":          {"STAND_IN_LIST", string(writePlist(map[string]any{})), nil, "Safari or Settings is not in it"},
+		"an empty list":          {"STAND_IN_LIST", string(writePlist(map[string]any{})), nil, "it names no Safari or no Settings"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if c.set != "" {
@@ -351,4 +351,129 @@ func TestAppThatCameBackCounts(t *testing.T) {
 	}
 	must(t, syscall.Kill(pid(), syscall.SIGKILL))
 	w.until("the app has stopped", isState(appStopped))
+}
+
+// iOS leaves a program out of its list for good when it is covered in the first start of a phone. So a new phone starts once
+// without covers, also when a demo with another phone has left some.
+func TestPhoneThatNeverRan(t *testing.T) {
+	before := toWrite
+	toWrite = 50 * time.Millisecond
+	t.Cleanup(func() { toWrite = before })
+	t.Setenv("STAND_IN_PHONE", "new")
+	w := newWorld(t)
+	w.connected()
+	w.until("running", isState(running))
+	if program, _ := stands(t, w.folder, "MobileSafari"); program != "our sign" {
+		t.Errorf("the visitor has the phone, and there stands %q", program)
+	}
+	w.has("xcrun simctl boot SEVENTEEN", "iOS is ready", "xcrun simctl listapps SEVENTEEN", "xcrun simctl shutdown SEVENTEEN", "sudo -n /sbin/mount_tmpfs",
+		"xcrun simctl boot SEVENTEEN", "xcrun simctl install SEVENTEEN", "xcrun simctl launch SEVENTEEN "+safari)
+	calls := strings.Join(w.calls(), "\n")
+	if first, _, _ := strings.Cut(calls, "simctl shutdown"); strings.Contains(first, "install") || strings.Contains(first, "screen:") || strings.Contains(first, "mount") {
+		t.Errorf("in the first start there is more than iOS: %s", first)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+	if n := strings.Count(strings.Join(w.calls(), "\n"), "simctl boot SEVENTEEN"); n != 2 {
+		t.Errorf("%d starts", n)
+	}
+}
+
+func TestCoversOfAnotherPhone(t *testing.T) {
+	before := toWrite
+	toWrite = 0
+	t.Cleanup(func() { toWrite = before })
+	t.Setenv("STAND_IN_PHONE", "new")
+	folder := standInsFor(t)
+	p := &phone{}
+	must(t, p.find(t.Context()))
+	must(t, cover(t.Context(), p.others, []byte("old sign"), "mark"))
+	must(t, p.find(t.Context()))
+	if !p.isNew {
+		t.Error("this phone never ran")
+	}
+	must(t, p.learn(t.Context()))
+	if program, _ := stands(t, folder, "MobileSafari"); program != "Apple's MobileSafari" {
+		t.Errorf("in its first start there stood %q", program)
+	}
+	must(t, p.find(t.Context()))
+	if p.isNew || p.runs {
+		t.Errorf("it ran once and is off: %+v", p)
+	}
+}
+
+// A phone that knows no Safari would show the visitor nothing at all, so there is no demo.
+func TestPhoneWithoutItsPrograms(t *testing.T) {
+	t.Setenv("STAND_IN_PHONE", "new")
+	folder := standInsFor(t)
+	p := &phone{root: runtimeRoot(folder), udid: "SEVENTEEN"}
+	var err error
+	p.others, err = p.programs(t.Context())
+	must(t, err)
+	must(t, cover(t.Context(), p.others, []byte("sign"), "mark"))
+	must(t, p.begin(t.Context()))
+	if err := p.proof(t.Context(), "mark", filepath.Join(folder, "listapps.txt")); !errors.Is(err, errOpen) || !strings.Contains(err.Error(), "it names no Safari or no Settings") {
+		t.Errorf("%v", err)
+	}
+}
+
+// The programs of iOS 26.5 as a Mac had them (testdata/ios-26.5.txt): the phone can be closed, and iOS's own list, with the
+// covers and without them, names nothing that we have not seen. The list of a phone whose first start was with covers is none.
+func TestRealProgramsOfIOS(t *testing.T) {
+	raw, err := os.ReadFile("testdata/ios-26.5.txt")
+	must(t, err)
+	standInsFor(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	lists := map[string]map[string]any{}
+	for line := range strings.Lines(string(raw)) {
+		words := strings.Split(strings.TrimRight(line, "\n"), " | ")
+		if strings.HasPrefix(line, "#") || len(words) != 3 {
+			continue
+		}
+		kind, place, _ := strings.Cut(words[0], " ")
+		at, id, tags := filepath.Join(root, place), words[1], []any{}
+		for _, tag := range strings.Fields(words[2]) {
+			tags = append(tags, tag)
+		}
+		must(t, os.MkdirAll(at, 0o755))
+		if _, err := os.Stat(filepath.Join(at, "Info.plist")); err != nil && id != "-" {
+			must(t, os.WriteFile(filepath.Join(at, "Info.plist"), writePlist(map[string]any{"CFBundleIdentifier": id, "CFBundleExecutable": "x", "SBAppTags": tags}), 0o600))
+		}
+		if kind != "folder" {
+			if lists[kind] == nil {
+				lists[kind] = map[string]any{"com.example.shop": map[string]any{"Path": t.TempDir()}}
+			}
+			lists[kind][id] = map[string]any{"Path": at, "SBAppTags": tags}
+		}
+	}
+	p := &phone{root: root, bundle: "com.example.shop"}
+	p.others, err = p.programs(t.Context())
+	must(t, err)
+	covered, names, photos := 0, 0, false
+	for _, o := range p.others {
+		if o.info == nil {
+			names++
+		} else if !o.stays {
+			covered++
+			photos = photos || o.id == "com.apple.mobileslideshow"
+		}
+	}
+	if len(p.others) != 245 || covered != 31 || names != 86 || !photos {
+		t.Errorf("%d folders, %d to cover (Photos: %v), %d only a name", len(p.others), covered, photos, names)
+	}
+	if len(lists) != 3 {
+		t.Errorf("lists: %d", len(lists))
+	}
+	for name, list := range lists {
+		left, err := p.compare(t.Context(), string(writePlist(list)))
+		if name == "fresh" {
+			if err == nil || !strings.Contains(err.Error(), "it names no Safari or no Settings") {
+				t.Errorf("%s: %v", name, err)
+			}
+		} else if err != nil || len(left) > 0 || len(list) != 26 {
+			t.Errorf("%s, %d programs: %v, left: %v", name, len(list), err, left)
+		}
+	}
 }

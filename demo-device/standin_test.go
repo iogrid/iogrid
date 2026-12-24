@@ -73,6 +73,8 @@ func xcrun(args []string) error {
 		return errors.Join(err, os.Symlink(self, args[len(args)-1]), note("compiled "+args[len(args)-3]))
 	}
 	switch args[1] {
+	case "boot":
+		return learnt()
 	case "bootstatus":
 		long, _ := time.ParseDuration(os.Getenv("STAND_IN_BOOT"))
 		time.Sleep(long)
@@ -88,7 +90,13 @@ func xcrun(args []string) error {
 				{"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5","runtimeRoot":%q}]}`, runtimeRoot(os.Getenv(standInFolder)))
 			return nil
 		}
-		fmt.Println(phones)
+		said := phones
+		if os.Getenv("STAND_IN_PHONE") == "new" {
+			if _, err := os.Stat(theList()); err != nil {
+				said = strings.ReplaceAll(said, `"lastBootedAt":"2026-12-24T23:47:13Z",`, "")
+			}
+		}
+		fmt.Println(said)
 	case "spawn":
 		if filepath.Base(args[3]) == "letters" {
 			return fakeLetters()
@@ -105,16 +113,13 @@ func xcrun(args []string) error {
 		for _, id := range strings.Fields(os.Getenv("STAND_IN_LEFT")) {
 			all[id] = map[string]any{"Path": os.Getenv(standInFolder)}
 		}
-		folders, _ := filepath.Glob(filepath.Join(runtimeRoot(os.Getenv(standInFolder)), "Applications", "*.app"))
-		for _, folder := range folders {
-			info, err := infoIn(folder)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			all[info["CFBundleIdentifier"].(string)] = map[string]any{"Path": folder}
+		list, err := os.ReadFile(theList())
+		if err != nil {
+			return err
+		}
+		for line := range strings.Lines(string(list)) {
+			id, folder, _ := strings.Cut(strings.TrimSpace(line), " ")
+			all[id] = map[string]any{"Path": folder}
 		}
 		more, _ := filepath.Glob(filepath.Join(runtimeRoot(os.Getenv(standInFolder)), "System/Library/CoreServices/*.app"))
 		for _, folder := range more {
@@ -152,6 +157,30 @@ func xcrun(args []string) error {
 		return note("clipboard " + string(text))
 	}
 	return nil
+}
+
+// theList is what this iOS knows of its programs.
+func theList() string { return filepath.Join(os.Getenv(standInFolder), "programs of iOS") }
+
+// learnt makes that list as the real one does: in the first start of a phone, and without a program that is covered then.
+func learnt() error {
+	isNew := os.Getenv("STAND_IN_PHONE") == "new"
+	if _, err := os.Stat(theList()); err == nil {
+		return nil
+	}
+	folders, err := filepath.Glob(filepath.Join(runtimeRoot(os.Getenv(standInFolder)), "Applications", "*.app"))
+	var list strings.Builder
+	for _, folder := range folders {
+		info, err := infoIn(folder)
+		if errors.Is(err, fs.ErrNotExist) || isNew && info[signFile] != nil {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(&list, info["CFBundleIdentifier"], folder)
+	}
+	return errors.Join(err, os.WriteFile(theList(), []byte(list.String()), 0o600))
 }
 
 // ditto unpacks an app. STAND_IN_APP says what is wrong with it.
@@ -294,6 +323,8 @@ func sudo(args []string) error {
 	case "/sbin/mount_tmpfs":
 		aside := folder + " covered"
 		return errors.Join(os.Rename(folder, aside), os.Mkdir(folder, 0o555))
+	case "/sbin/umount":
+		return errors.Join(os.RemoveAll(folder), os.Rename(folder+" covered", folder))
 	case "/usr/sbin/chown":
 		return os.Chmod(folder, 0o755)
 	}
@@ -409,4 +440,4 @@ const phones = `{"devices":{
  "com.apple.CoreSimulator.SimRuntime.iOS-18-6":[{"udid":"OLD","name":"iPhone 19","state":"Shutdown"}],
  "com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
   {"udid":"PRO","name":"iPhone 17 Pro","state":"Shutdown"},{"udid":"E","name":"iPhone 17e","state":"Shutdown"},
-  {"udid":"SEVENTEEN","name":"iPhone 17","state":"Shutdown"},{"udid":"SIXTEEN","name":"iPhone 16","state":"Shutdown"}]}}`
+  {"udid":"SEVENTEEN","name":"iPhone 17","lastBootedAt":"2026-12-24T23:47:13Z","state":"Shutdown"},{"udid":"SIXTEEN","name":"iPhone 16","state":"Shutdown"}]}}`

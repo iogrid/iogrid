@@ -1,0 +1,299 @@
+# The programs of iOS 26.5 (23F77) in the simulator of Xcode 26.5, as a Mac had them on 25 December 2026.
+# folder <place> | <id, - = only a name> | <tags>            what lies there
+# <list> <place> | <id> | <tags>                             what simctl listapps says: open = without covers, closed = with them, fresh = a phone that never ran
+folder Applications/AAUIViewService.app | com.apple.AAUIViewService | hidden
+folder Applications/AMSEngagementViewService.app | com.apple.AMSEngagementViewService | hidden
+folder Applications/AMSUIAuthenticationViewService.app | com.apple.AMSUIAuthenticationViewService | hidden
+folder Applications/AVKitRoutingService.app | com.apple.avkit.AVKitRoutingService | hidden
+folder Applications/AXRemoteViewService.app | com.apple.AXRemoteViewService | hidden
+folder Applications/AXUIViewService.app | com.apple.AXUIViewService | hidden
+folder Applications/AccessibilityReader_iOS.app | com.apple.accessibility.AccessibilityReader | hidden
+folder Applications/AccessoryLiveActivities_AuthorizationAppSheet.app | com.apple.chrono.AccessoryLiveActivities-AuthorizationAppSheet | hidden
+folder Applications/AccessoryNotificationsSourceSelection.app | com.apple.AccessoryNotifications.SourceSelection | hidden
+folder Applications/AccessorySetupUI.app | com.apple.AccessorySetupUI | hidden
+folder Applications/AccountAuthenticationDialog.app | com.apple.AccountAuthenticationDialog | hidden
+folder Applications/ActivityMessagesApp.app | com.apple.ActivityMessagesApp | 
+folder Applications/ActivityProgressUI.app | com.apple.ActivityProgress.ActivityProgressUI | hidden
+folder Applications/AdaptiveMusicApp.app | com.apple.AdaptiveMusicApp | hidden
+folder Applications/AegirProxyApp.app | - | 
+folder Applications/AirDropUI.app | com.apple.Sharing.AirDropUI | hidden
+folder Applications/AirPlaySenderUIApp.app | - | 
+folder Applications/AnimojiStickers.app | com.apple.Animoji.StickersApp | 
+folder Applications/AppDeletionUIHost.app | - | 
+folder Applications/AppDistributionLaunchAngel.app | com.apple.AppDistributionLaunchAngel | hidden
+folder Applications/AppProtectionUIHost.app | com.apple.AppProtectionUIHost | hidden
+folder Applications/AppSSOUIService.app | com.apple.AppSSOUIService | hidden
+folder Applications/AppStore.app | - | 
+folder Applications/AppleCashStickerPackHost.app | com.apple.AppleCashStickerPackHost | hidden
+folder Applications/AppleIDSetupUIService.app | com.apple.AppleIDSetupUIService | hidden
+folder Applications/AppleTV.app | - | 
+folder Applications/AppleVisionProApp.app | - | 
+folder Applications/AskPermissionUI.app | com.apple.AskPermissionUI | hidden
+folder Applications/AskToUIHost.app | com.apple.AskToUIHost | hidden
+folder Applications/AuthKitUIService.app | com.apple.AuthKitUIService | hidden
+folder Applications/AuthenticationServicesUI.app | com.apple.AuthenticationServicesUI | hidden
+folder Applications/BacklinkIndicator.app | com.apple.BacklinkIndicator | hidden
+folder Applications/BarcodeScanner.app | com.apple.BarcodeScanner | hidden
+folder Applications/Batteries.app | com.apple.Batteries | hidden
+folder Applications/Books.app | - | 
+folder Applications/Bridge.app | com.apple.Bridge | watch-companion
+folder Applications/BrowserKitViewService.app | com.apple.BrowserKitViewService | hidden
+folder Applications/BusinessActionSheet.app | com.apple.BusinessActionSheet | hidden
+folder Applications/BusinessChatViewService.app | com.apple.BusinessChatViewService | hidden
+folder Applications/BusinessExtensionsWrapper.app | com.apple.icloud.apps.messages.business | 
+folder Applications/CTCarrierSpaceAuth.app | - | 
+folder Applications/CTKUIService.app | com.apple.ctkui | hidden
+folder Applications/CTNotifyUIService.app | com.apple.CTNotifyUIService | hidden
+folder Applications/Calculator.app | - | 
+folder Applications/Camera.app | - | 
+folder Applications/CameraOverlayAngel.app | com.apple.CameraOverlayAngel | hidden
+folder Applications/CarCamera.app | - | 
+folder Applications/CarPlaySettings.app | com.apple.CarPlaySettings | hidden
+folder Applications/CarPlaySetup.app | com.apple.CarPlaySetupApp | hidden
+folder Applications/CarPlaySplashScreen.app | com.apple.CarPlaySplashScreen | hidden
+folder Applications/CarPlayWallpaper.app | com.apple.CarPlayWallpaper | hidden
+folder Applications/Charge.app | - | 
+folder Applications/CheckerBoard.app | - | 
+folder Applications/CheckerBoardRemoteSetup.app | - | 
+folder Applications/CinematicFramingOnboardingUI.app | - | 
+folder Applications/ClarityCamera.app | - | 
+folder Applications/ClarityPhotos.app | - | 
+folder Applications/Climate.app | - | 
+folder Applications/ClipViewService.app | com.apple.ClipViewService | hidden
+folder Applications/ClockAngel.app | com.apple.ClockAngel | hidden
+folder Applications/Closures.app | - | 
+folder Applications/ColorPickerUIService.app | com.apple.UIKit.ColorPickerUIService | hidden
+folder Applications/CompanionSetup.app | com.apple.CompanionSetup | hidden
+folder Applications/CompanionViewService.app | com.apple.CompanionViewService | hidden
+folder Applications/ContactPhotoCarouselRemoteAlert.app | com.apple.ContactsUI.Carousel | hidden
+folder Applications/Contacts.app | com.apple.MobileAddressBook | stand-alone-contacts
+folder Applications/ContinuityCaptureShieldUI.app | - | 
+folder Applications/ContinuitySingShieldUI.app | - | 
+folder Applications/CoreIDVUIService.app | com.apple.coreidv.CoreIDVUIService | hidden
+folder Applications/Coverage Details.app | - | 
+folder Applications/CredentialSharingUIViewService.app | com.apple.CredentialSharingService | hidden
+folder Applications/DDActionsService.app | com.apple.datadetectors.DDActionsService | hidden
+folder Applications/DKPairingUIService.app | - | 
+folder Applications/Device Recovery Assistant.app | - | 
+folder Applications/Devices.app | - | 
+folder Applications/Diagnostics.app | - | 
+folder Applications/DiagnosticsReporter.app | - | 
+folder Applications/DiagnosticsService.app | - | 
+folder Applications/DisplayCal.app | - | 
+folder Applications/DockFolderViewService.app | com.apple.DocumentManager.DockFolderViewService | hidden
+folder Applications/EmojiPoster.app | com.apple.EmojiPoster | 
+folder Applications/EventViewService.app | com.apple.EventViewService | hidden
+folder Applications/ExposureNotificationRemoteViewService.app | - | 
+folder Applications/EyeReliefUI.app | - | 
+folder Applications/FMDMagSafeSetupRemoteUI.app | - | 
+folder Applications/FTMInternal.app | - | 
+folder Applications/FaceTime.app | - | 
+folder Applications/FaceTimeLinkTrampoline.app | com.apple.FaceTimeLinkTrampoline | hidden
+folder Applications/Family.app | com.apple.family | hidden
+folder Applications/FamilyControlsAuthenticationUI.app | com.apple.FCAuthenticationUI | hidden
+folder Applications/FamilyExtensionHost.app | com.apple.FamilyExtensionHost | hidden
+folder Applications/Feedback Assistant iOS.app | - | 
+folder Applications/FeedbackRemoteView.app | com.apple.feedback.remote | hidden
+folder Applications/Files.app | com.apple.DocumentsApp | 
+folder Applications/FinanceStub.app | com.apple.FinanceStub | hidden
+folder Applications/FinanceUIService.app | com.apple.FinanceUIService | hidden
+folder Applications/FindMyExtensionContainer.app | - | 
+folder Applications/FindMyRemoteUIService.app | com.apple.findmy.remoteuiservice | hidden
+folder Applications/Fitness.app | com.apple.Fitness | 
+folder Applications/FontInstallViewService.app | com.apple.FontInstallViewService | hidden
+folder Applications/FontPickerUIService.app | com.apple.UIKit.FontPickerUIService | hidden
+folder Applications/Freeform.app | - | 
+folder Applications/GAXApp.app | - | 
+folder Applications/GameCenterRemoteAlert.app | com.apple.GameCenterRemoteAlert | hidden
+folder Applications/GameCenterUIService.app | com.apple.gamecenter.GameCenterUIService | hidden
+folder Applications/GameCenterWidgets.app | - | 
+folder Applications/GameTrampoline.app | com.apple.GameTrampoline | hidden
+folder Applications/Games.app | - | 
+folder Applications/GradientPoster.app | com.apple.GradientPoster | 
+folder Applications/GuestUserHandoverSetup.app | com.apple.GuestUserHandoverSetup | hidden
+folder Applications/HDSViewService.app | - | 
+folder Applications/HashtagImages.app | com.apple.siri.parsec.HashtagImagesApp | 
+folder Applications/HeadphoneProxService.app | - | 
+folder Applications/Health.app | com.apple.Health | 
+folder Applications/HealthENBuddy.app | - | 
+folder Applications/HealthENLauncher.app | - | 
+folder Applications/HealthPrivacyService.app | com.apple.HealthPrivacyService | hidden
+folder Applications/HearingApp.app | com.apple.HearingApp | hidden
+folder Applications/HelloPoster.app | - | 
+folder Applications/HomeCaptiveViewService.app | com.apple.HomeCaptiveViewService | hidden
+folder Applications/HomeControlService.app | com.apple.Home.HomeControlService | hidden
+folder Applications/HomeUIService.app | com.apple.Home.HomeUIService | hidden
+folder Applications/Image Playground.app | - | 
+folder Applications/InputUI.app | com.apple.InputUI | hidden
+folder Applications/Jellyfish.app | com.apple.Jellyfish | 
+folder Applications/Journal.app | - | 
+folder Applications/KaleidoscopePosterApp.app | com.apple.Posters.KaleidoscopePosterApp | 
+folder Applications/LimitedAccessPromptView.app | com.apple.ContactsUI.LimitedAccessPromptView | hidden
+folder Applications/LocalAuthenticationUIService.app | com.apple.LocalAuthenticationUIService | hidden
+folder Applications/LoginUI.app | com.apple.LoginUI | hidden
+folder Applications/MBHelperApp.app | - | 
+folder Applications/MTLReplayer.app | com.apple.MTLReplayer | hidden
+folder Applications/MXUIServiceApp.app | - | 
+folder Applications/Magnifier.app | - | 
+folder Applications/MagnifierAngel.app | - | 
+folder Applications/Maps.app | com.apple.Maps | 
+folder Applications/Measure.app | - | 
+folder Applications/Media.app | - | 
+folder Applications/MediaRemoteUI.app | com.apple.MediaRemoteUI | hidden
+folder Applications/MediaRemoteUIService.app | com.apple.MediaRemoteUIService | hidden
+folder Applications/MessagesViewService.app | com.apple.mobilesms.compose | hidden
+folder Applications/MobileCal.app | com.apple.mobilecal | 
+folder Applications/MobileMail.app | - | 
+folder Applications/MobileNotes.app | - | 
+folder Applications/MobileSMS.app | com.apple.MobileSMS | 
+folder Applications/MobileSafari.app | com.apple.mobilesafari | 
+folder Applications/MobileTimer.app | - | 
+folder Applications/MomentsUIService.app | - | 
+folder Applications/Music.app | - | 
+folder Applications/MusicRecognition.app | com.apple.musicrecognition | hidden
+folder Applications/MusicUIService.app | com.apple.MusicUIService | hidden
+folder Applications/NetworkEndpointPickerUI.app | com.apple.NetworkEndpointPickerUI | hidden
+folder Applications/NewDeviceSetupUIService.app | - | 
+folder Applications/News.app | com.apple.news | 
+folder Applications/PASViewService.app | com.apple.PASViewService | hidden
+folder Applications/PDUIApp.app | - | 
+folder Applications/Passbook.app | com.apple.Passbook | 
+folder Applications/PassbookSecureUIService.app | com.apple.PassbookSecureUIService | hidden
+folder Applications/PassbookStub.app | com.apple.PassbookStub | hidden
+folder Applications/PassbookUISceneService.app | com.apple.PassbookUISceneService | hidden
+folder Applications/PassbookUIService.app | com.apple.PassbookUIService | hidden
+folder Applications/Passwords.app | com.apple.Passwords | 
+folder Applications/PeopleMessageService.app | com.apple.PeopleMessageService | hidden
+folder Applications/PeopleViewService.app | com.apple.PeopleViewService | hidden
+folder Applications/Photo Booth.app | - | 
+folder Applications/Photos.app | com.apple.mobileslideshow | 
+folder Applications/PhotosUIService.app | com.apple.Photos.PhotosUIService | hidden
+folder Applications/Podcasts.app | - | 
+folder Applications/PosterBoard.app | com.apple.PosterBoard | hidden
+folder Applications/PreBoard.app | - | 
+folder Applications/Preferences.app | com.apple.Preferences | 
+folder Applications/Preview.app | com.apple.Preview | 
+folder Applications/PreviewShell.app | com.apple.PreviewShell | 
+folder Applications/PridePosterApp.app | com.apple.PridePoster | 
+folder Applications/Print Center.app | - | 
+folder Applications/ProximityReaderSceneUI.app | com.apple.ProximityReaderSceneUI | hidden
+folder Applications/ProximityReaderUIService.app | com.apple.ProximityReaderUIService | hidden
+folder Applications/RecoverDeviceUI.app | - | 
+folder Applications/Reminders.app | com.apple.reminders | 
+folder Applications/RemotePaymentPassActionsService.app | com.apple.RemotePassUIService | hidden
+folder Applications/RemoteiCloudQuotaUI.app | com.apple.RemoteiCloudQuotaUI | hidden
+folder Applications/RepairCal.app | - | 
+folder Applications/ReplayKitAngel.app | - | 
+folder Applications/SESUIServiceApp.app | - | 
+folder Applications/SIMSetupUIService.app | - | 
+folder Applications/SLYahooAuth.app | com.apple.social.SLYahooAuth | hidden
+folder Applications/SOSBuddy.app | - | 
+folder Applications/SafariViewService.app | com.apple.SafariViewService | hidden
+folder Applications/SafetyMonitorApp.app | com.apple.SafetyMonitorApp | hidden
+folder Applications/Screen Time.app | com.apple.ScreenTimeWidgetApplication | hidden
+folder Applications/ScreenContinuityShell.app | - | 
+folder Applications/ScreenSharingViewService.app | - | 
+folder Applications/ScreenTimeUnlock.app | com.apple.ScreenTimeUnlock | hidden
+folder Applications/ScreenshotServicesService.app | com.apple.ScreenshotServicesService | hidden
+folder Applications/SequoiaTranslator.app | - | 
+folder Applications/SharedWebCredentialViewService.app | com.apple.SharedWebCredentialViewService | hidden
+folder Applications/SharingUIService.app | com.apple.SharingUIService | hidden
+folder Applications/SharingViewService.app | com.apple.SharingViewService | hidden
+folder Applications/ShazamEventsApp.app | com.apple.ShazamEventsApp | hidden
+folder Applications/Shortcuts.app | com.apple.shortcuts | 
+folder Applications/ShortcutsUI.app | com.apple.ShortcutsUI | hidden
+folder Applications/ShortcutsViewService.app | com.apple.shortcuts.runtime | hidden
+folder Applications/Sidecar.app | - | 
+folder Applications/Siri.app | com.apple.siri | hidden
+folder Applications/SleepLockScreen.app | com.apple.SleepLockScreen | hidden
+folder Applications/SleepWidgetContainer.app | com.apple.Health.Sleep | hidden
+folder Applications/SoftwareUpdateUIService.app | - | 
+folder Applications/Spotlight.app | com.apple.Spotlight | hidden
+folder Applications/SpringBoardEducation.app | com.apple.SpringBoardEducation | hidden
+folder Applications/StickerPickerService.app | - | 
+folder Applications/StickersUltra.app | com.apple.Stickers.UserGenerated | 
+folder Applications/StoreDemoViewService.app | - | 
+folder Applications/StoreKitUISceneService.app | com.apple.StoreKitUISceneService | hidden
+folder Applications/StoreKitUIService.app | com.apple.ios.StoreKitUIService | hidden
+folder Applications/SubcredentialUIService.app | com.apple.SubcredentialUIService | hidden
+folder Applications/SupportFlow.app | com.apple.SupportFlow | hidden
+folder Applications/SystemActions.app | com.apple.systemactions | hidden
+folder Applications/SystemPaperViewService.app | com.apple.SystemPaperViewService | hidden
+folder Applications/SystemVoiceAssistant.app | - | 
+folder Applications/TDGSharingViewService.app | com.apple.TDGSharingViewService | hidden
+folder Applications/TVAccessViewService.app | com.apple.TVAccessViewService | hidden
+folder Applications/TVRemoteUIService.app | com.apple.TVRemoteUIService | hidden
+folder Applications/TVSetupUIService.app | com.apple.TVSetupUIService | hidden
+folder Applications/Tamale.app | - | 
+folder Applications/Text Message Filter.app | - | 
+folder Applications/TirePressure.app | - | 
+folder Applications/TrackingUIService.app | - | 
+folder Applications/Transfer to Android.app | - | 
+folder Applications/Trip.app | - | 
+folder Applications/UnityPosterApp.app | com.apple.Posters.UnityPosterApp | 
+folder Applications/Vehicle.app | - | 
+folder Applications/VideoSubscriberAccountViewService.app | com.apple.VSViewService | hidden
+folder Applications/WeatherPosterApp.app | com.apple.Posters.WeatherPosterApp | 
+folder Applications/Web.app | com.apple.webapp | 
+folder Applications/WebContentRestrictionsUI.app | com.apple.WebContentFilter.remoteUI.WebContentAnalysisUI | hidden
+folder Applications/WebSheet.app | com.apple.WebSheet | hidden
+folder Applications/WidgetRenderer_Activities.app | com.apple.chrono.WidgetRenderer-Activities | hidden
+folder Applications/WidgetRenderer_CarPlay.app | com.apple.chrono.WidgetRenderer-CarPlay | hidden
+folder Applications/WidgetRenderer_Default.app | com.apple.chrono.WidgetRenderer-Default | hidden
+folder Applications/WidgetRenderer_WatchFaces.app | com.apple.chrono.WidgetRenderer-WatchFaces | hidden
+folder Applications/WorkoutRemoteViewService.app | com.apple.WorkoutRemoteViewService | hidden
+folder Applications/WritingToolsUIService.app | - | 
+folder Applications/iCloud+.app | com.apple.icq | hidden
+folder Applications/iCloud.app | com.apple.CloudKit.ShareBear | hidden
+folder Applications/iMessageAppsViewService.app | com.apple.iMessageAppsViewService | hidden
+open Applications/Bridge.app | com.apple.Bridge | watch-companion
+open Applications/Files.app | com.apple.DocumentsApp | 
+open Applications/EmojiPoster.app | com.apple.EmojiPoster | 
+open Applications/Fitness.app | com.apple.Fitness | 
+open Applications/GradientPoster.app | com.apple.GradientPoster | 
+open Applications/Health.app | com.apple.Health | 
+open Applications/Maps.app | com.apple.Maps | 
+open Applications/Contacts.app | com.apple.MobileAddressBook | stand-alone-contacts
+open Applications/MobileSMS.app | com.apple.MobileSMS | 
+open Applications/Passbook.app | com.apple.Passbook | 
+open Applications/Passwords.app | com.apple.Passwords | 
+open Applications/KaleidoscopePosterApp.app | com.apple.Posters.KaleidoscopePosterApp | 
+open Applications/UnityPosterApp.app | com.apple.Posters.UnityPosterApp | 
+open Applications/WeatherPosterApp.app | com.apple.Posters.WeatherPosterApp | 
+open Applications/Preferences.app | com.apple.Preferences | 
+open Applications/Preview.app | com.apple.Preview | 
+open Applications/PreviewShell.app | com.apple.PreviewShell | 
+open Applications/PridePosterApp.app | com.apple.PridePoster | 
+open Applications/MobileCal.app | com.apple.mobilecal | 
+open Applications/MobileSafari.app | com.apple.mobilesafari | 
+open Applications/Photos.app | com.apple.mobileslideshow | 
+open Applications/News.app | com.apple.news | 
+open Applications/Reminders.app | com.apple.reminders | 
+open Applications/Shortcuts.app | com.apple.shortcuts | 
+open Applications/Web.app | com.apple.webapp | 
+closed Applications/Bridge.app | com.apple.Bridge | watch-companion
+closed Applications/Files.app | com.apple.DocumentsApp | 
+closed Applications/EmojiPoster.app | com.apple.EmojiPoster | 
+closed Applications/Fitness.app | com.apple.Fitness | 
+closed Applications/GradientPoster.app | com.apple.GradientPoster | 
+closed Applications/Health.app | com.apple.Health | 
+closed Applications/Maps.app | com.apple.Maps | 
+closed Applications/Contacts.app | com.apple.MobileAddressBook | stand-alone-contacts
+closed Applications/MobileSMS.app | com.apple.MobileSMS | 
+closed Applications/Passbook.app | com.apple.Passbook | 
+closed Applications/Passwords.app | com.apple.Passwords | 
+closed Applications/KaleidoscopePosterApp.app | com.apple.Posters.KaleidoscopePosterApp | 
+closed Applications/UnityPosterApp.app | com.apple.Posters.UnityPosterApp | 
+closed Applications/WeatherPosterApp.app | com.apple.Posters.WeatherPosterApp | 
+closed Applications/Preferences.app | com.apple.Preferences | 
+closed Applications/Preview.app | com.apple.Preview | 
+closed Applications/PreviewShell.app | com.apple.PreviewShell | 
+closed Applications/PridePosterApp.app | com.apple.PridePoster | 
+closed Applications/MobileCal.app | com.apple.mobilecal | 
+closed Applications/MobileSafari.app | com.apple.mobilesafari | 
+closed Applications/Photos.app | com.apple.mobileslideshow | 
+closed Applications/News.app | com.apple.news | 
+closed Applications/Reminders.app | com.apple.reminders | 
+closed Applications/Shortcuts.app | com.apple.shortcuts | 
+closed Applications/Web.app | com.apple.webapp | 
+fresh Applications/Photos.app | com.apple.mobileslideshow | 

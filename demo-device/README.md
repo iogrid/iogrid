@@ -34,6 +34,9 @@ program of the phone (`closed.go`).
   and with the same links. It is done from outside and once, so nothing that the visitor does can undo it.
 - **When one of them cannot be covered there is no demo,** and the phone does not start: "the rest of the phone cannot be
   closed, so there is no demo". So it is when Safari and Settings are not where we look for them, as in an iOS to come.
+- **A phone that never ran starts once without covers,** before anybody can see it. iOS makes the list of its programs in its first
+  start and leaves out a covered folder: no link would lead to the sign then, and the visitor would not learn why nothing happens.
+  An image of the machine whose phone was started once has that behind it.
 - **Then iOS itself has to show it.** Before the visitor gets the phone, iOS's own list of its programs (`simctl listapps`, kept in
   `build/listapps.txt`) is compared with what was covered, and Safari is opened once: the sign has to come. A list that is not as
   we know it ends the demo too, with its words in the log. When a cover is gone later, the demo is over within half a second.
@@ -42,7 +45,7 @@ program of the phone (`closed.go`).
   as he left it. The page can leave the button Home away.
 - **When the app has ended** the home screen is there. Nothing of the visitor goes to it, only `restart`.
 - **What stays:** Spotlight, of which the home screen is made, without its way to the net (`services.go`); the program that
-  draws the background; the photo picker with its sample photos; and the page of the web that an app can open inside itself,
+  draws the background; what iOS shows inside of an app, as the photo picker; and the page of the web that an app can open inside itself,
   also to sign in, which has no field for an address. The list of a demo is in `build/closed.txt`.
 - **What the app itself may reach** is not limited here. It speaks to the internet from the line of the Mac: every server that the
   app or a page in it calls sees the address of that line, and a page of the web inside the app can lead on to any other page.

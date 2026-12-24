@@ -61,6 +61,7 @@ func simctl(ctx context.Context, most time.Duration, args ...string) (string, er
 type phone struct {
 	udid, name string
 	runs       bool      // before we have switched it on
+	isNew      bool      // it never ran
 	root       string    // where the files of its iOS are
 	others     []program // the programs of iOS beside the app
 	app        string    // its folder
@@ -79,6 +80,7 @@ type simulated struct {
 	UDID  string `json:"udid"`
 	Name  string `json:"name"`
 	State string `json:"state"`
+	Last  string `json:"lastBootedAt"` // empty: it never ran
 	iOS   string // the identifier of its runtime
 }
 
@@ -143,6 +145,7 @@ func (p *phone) find(ctx context.Context) error {
 		return err
 	}
 	p.udid, p.name, p.runs = chosen.UDID, chosen.Name, chosen.State != "Shutdown"
+	p.isNew = !p.runs && chosen.Last == ""
 	if list, err = simctl(ctx, time.Minute, "list", "runtimes", "--json"); err != nil {
 		return err
 	}

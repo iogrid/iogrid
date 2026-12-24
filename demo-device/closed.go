@@ -43,7 +43,6 @@ var kept = map[string]string{
 	"com.apple.PosterBoard":       "draws the background",
 	"com.apple.Spotlight":         "the home screen is made of it, and its way to the net is switched off (services.go)",
 	"com.apple.SafariViewService": "apps show a page of the web in it, also to sign in. It has no field for an address",
-	"com.apple.mobileslideshow":   "apps let a person choose a photo with a part of it. It has only the sample photos",
 	"com.apple.springboard":       "the home screen itself",
 }
 
@@ -275,16 +274,9 @@ func (p *phone) compare(ctx context.Context, said string) (left []string, err er
 	strange := func(what string) error {
 		return fmt.Errorf("iOS's list of its programs is not as we know it, %s: %.300q", what, said)
 	}
-	raw, err := run(ctx, time.Minute, said, "plutil", "-convert", "xml1", "-o", "-", "-")
+	apps, err := known(ctx, said)
 	if err != nil {
 		return nil, strange(err.Error())
-	}
-	apps, err := readPlist(raw)
-	if err != nil {
-		return nil, strange(err.Error())
-	}
-	if apps[safari] == nil || apps[preferences] == nil {
-		return nil, strange("Safari or Settings is not in it")
 	}
 	root, err := filepath.EvalSymlinks(p.root)
 	if err != nil {
@@ -322,6 +314,62 @@ func (p *phone) compare(ctx context.Context, said string) (left []string, err er
 	}
 	return left, nil
 }
+
+// known reads iOS's list of its programs. Safari and Settings are in every one.
+func known(ctx context.Context, said string) (map[string]any, error) {
+	raw, err := run(ctx, time.Minute, said, "plutil", "-convert", "xml1", "-o", "-", "-")
+	if err != nil {
+		return nil, err
+	}
+	apps, err := readPlist(raw)
+	if err == nil && (apps[safari] == nil || apps[preferences] == nil) {
+		err = errors.New("it names no Safari or no Settings")
+	}
+	return apps, err
+}
+
+// learn is for a phone that never ran: it runs once without covers, before anybody can see it. iOS makes the list of its
+// programs in its first start, and leaves out a folder that something lies over. Then no link would lead to the sign, and
+// nothing would tell the visitor why. The list stays for each start that follows. A prepared machine has done that already.
+func (p *phone) learn(ctx context.Context) error {
+	for _, o := range p.others {
+		if o.info[signFile] == nil {
+			continue // else it is the cover of a demo with another phone
+		}
+		if _, err := run(ctx, time.Minute, "", "sudo", "-n", "/sbin/umount", o.folder); err != nil {
+			return fmt.Errorf("%w: %w", errOpen, err)
+		}
+	}
+	if err := p.begin(ctx); err != nil {
+		return err
+	}
+	if err := p.ready(ctx); err != nil {
+		return err
+	}
+	for end := time.Now().Add(2 * time.Minute); ; wait(ctx, time.Second) {
+		said, err := simctl(ctx, time.Minute, "listapps", p.udid)
+		if err == nil {
+			_, err = known(ctx, said)
+		}
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil || time.Now().After(end) {
+			return fmt.Errorf("%w: iOS does not name its programs after its first start: %w", errOpen, err)
+		}
+	}
+	wait(ctx, toWrite)
+	if _, err := simctl(ctx, 2*time.Minute, "shutdown", p.udid); err != nil {
+		return err
+	}
+	p.runs = false
+	var err error
+	p.others, err = p.programs(ctx)
+	return err
+}
+
+// toWrite is for iOS to write its list down before it ends. On the Mac 24 s were enough; how many it needs nobody knows.
+var toWrite = 20 * time.Second // another one in tests
 
 // signInfo is the Info.plist of the sign in the place of this program. With its links: else iOS would find nobody for
 // them, and a visitor who taps on one would see nothing at all.

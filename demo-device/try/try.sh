@@ -3,13 +3,15 @@
 # visitor. bash try.sh; the results are in build/. No key, no network. Made by: bash kit.sh --try <folder>
 # In an order: bash try.sh || true. A command that ends red brings no results back.
 # bash try.sh prepare: only what has to be right before a phone starts: compile, link, cover. Then: bash try.sh go
+# NEW_PHONE=1 bash try.sh go: the second run is with a phone that never ran. The simulated iPhone of the first run is deleted
+# for it, with all that is in it, so only for a machine that is thrown away.
 cd "$(dirname "$0")" || exit 1
 export TRY_ON_MAC=1
 
 prepare() {
   rm -rf build work
   mkdir -p build/again work/probe/Probe.app
-  { sw_vers; xcodebuild -version; sysctl hw.ncpu hw.memsize; uptime; } > build/machine.txt 2>&1
+  { sw_vers; xcodebuild -version; sysctl hw.ncpu hw.memsize; uptime; xcrun simctl list devices available --json; } > build/machine.txt 2>&1
   # The product's own call makes our programs, with its flags: compiled and linked.
   ./phone.test -test.v -test.run '^TestCompileOnMac$' 2>&1 | tee build/ours.txt
   [ "${PIPESTATUS[0]}" = 0 ] || return 1
@@ -47,25 +49,25 @@ busy > build/busy.txt 2>&1 &
 looking=$!
 trap 'kill "$looking"' EXIT
 
-# The image of the machine has a phone that was started once, when all programs of iOS were still there. So the covers of the
-# demo before are taken away, and it starts without a demo.
-as_in_the_image() {
-  xcrun simctl shutdown all
-  uncover
-  local udid
+# new_phone deletes the phone of the first run and makes one like it. What simctl says of an erased and of a new one is kept.
+new_phone() {
+  local udid name
   udid="$(sed -n 's/^phone //p' build/closed.txt)"
-  xcrun simctl boot "$udid" && xcrun simctl bootstatus "$udid" -b | tail -n 1
-  sleep 5
-  xcrun simctl shutdown all
+  name="$(sed -n 's/^demo + *[0-9]*s \(iPhone .*\) is on: .*/\1/p' build/log.txt | head -n 1)"
+  [ -n "$udid" ] && [ -n "$name" ] || return 1
+  xcrun simctl list devices available --json
+  xcrun simctl erase "$udid" && xcrun simctl list devices available --json
+  xcrun simctl delete "$udid" && xcrun simctl create "$name" "$name" && xcrun simctl list devices available --json
 }
 
 ./try work/app.zip build bash demo/run.sh 2>&1 | tee build/log.txt
 [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
 xcrun simctl shutdown all
 if grep -q 'the visitor has the phone' build/log.txt; then
-  # Once more with a phone that was started before, as in an image of the machine that is prepared.
+  # Once more, with new covers.
   cp build/closed.txt build/memory.txt build/again/ 2> /dev/null
-  as_in_the_image > build/again/image.txt 2>&1
+  uncover
+  if [ -n "${NEW_PHONE:-}" ]; then new_phone > build/again/new-phone.txt 2>&1 || { echo "try: WRONG: there is no new phone"; wrong=1; }; fi
   TRY=start ./try work/app.zip build/again bash demo/run.sh 2>&1 | tee build/log-again.txt
   [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
   if [ -f own.app.tar.gz ]; then
