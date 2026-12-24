@@ -813,6 +813,8 @@ An address without a bucket, or a bucket without an address, counts as no store:
 
 The access key needs read, write, list and delete in this one bucket, nothing else. Give the bucket a rule that removes unfinished multipart uploads after a day.
 
+The network policy of `build-gateway` (section 6) lets it reach `iogrid-minio:9000` and addresses on the internet on 443. A store at another place inside the cluster needs a row in `infra/k8s/connections.yaml` and a rule first; until then it counts as away (7.5).
+
 **A customer's API key for builds** is made by hand until billing-svc does it: a long random text (`openssl rand -hex 32`) as one more line `key=workspace:user:plan` in `BUILD_GATEWAY_STATIC_API_KEYS` of build-gateway, then a restart. `user` is the customer's user id; without it nobody can be charged. The key goes to the customer on a private way, never into Git or an issue. A key of the VPN page is unknown there and gets `401 invalid_api_key`. The keys lie there in clear text. One is taken back by deleting its line and a restart. One with fewer than 24 characters is reported in the log at the start, by its workspace: replace it.
 
 ### 7.2 The edge
@@ -821,13 +823,24 @@ A source of 300 MB and a result of 500 MB pass the ingress as one request. Traef
 
 ### 7.3 Order of an update
 
-In this order builds wait in the queue from step 1 to step 4, and none is lost. Only in this order: a build that a new `build-gateway` hands to an old `workloads-svc` ends as `rejected`, and the customer has to submit it again. The job that rolls out new images does not keep the order, so nobody orders a build until all services are up.
+The services can go first and the Macs days later. Until then nothing is built, and nothing else changes for a Mac: the program 0.1.3 does not say that it knows the new way, so it gets no build. One that is ordered stays `queued` and costs nothing; `waiting_reason` says that no Mac is connected, or that the program on the connected ones is too old. After 24 hours it ends as `rejected`.
 
-1. `providers-svc`, then `workloads-svc`, which asks it whether a Mac is trusted.
-2. `build-gateway`. A build that the old one took is handed over from here on.
-3. The website, by hand like always: its image has the installer for the Macs. An older one sets up neither Tart nor Softnet, and every build waits then. Proof: `curl -fsSL https://iogrid.org/install/mac | grep -c Softnet` prints a number above 0.
-4. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. One with an older program gets no builds, and `waiting_reason` says so to the customer.
-5. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
+`scripts/reroll-iogrid-deployments.sh` changes images only, and in no order. Where it runs by itself after a merge, the new programs start with the settings from before, but builds do not work with those. So take from `main`, of one service after the other, `configmap.yaml` and `deployment.yaml` in `infra/k8s/base/<service>`: `kubectl diff -f`, then `kubectl apply -f`, never a whole overlay ([why](../infra/k8s/README.md#apply-paths)). A build that a new `build-gateway` hands to an old `workloads-svc` ends as `rejected`, so nobody orders one until step 5 is done.
+
+**The services**
+
+1. The bucket, the keys and the edge (7.1, 7.2). A service reads its settings when it starts.
+2. The network policies of `providers-svc`, `workloads-svc`, `gateway-bff` and `build-gateway`, each as in section 6.
+3. `providers-svc`, then `workloads-svc`, which asks it whether a Mac is trusted. Without the setting `BUILD_GATEWAY_INTERNAL_URL` in its `deployment.yaml` no build is taken or handed to a Mac.
+4. `gateway-bff`. The mark of 7.4 has its route only there.
+5. `build-gateway`, then `infra/k8s/traefik/ingressroutes.yaml`: without the new routes neither a source nor a result gets through. A build that the old `build-gateway` took is handed over from here on.
+
+**The Macs**
+
+6. The website, by hand like always: its image has the installer for the Macs. An older one sets up neither Tart nor Softnet, and every build waits then. Proof: `curl -fsSL https://iogrid.org/install/mac | grep -c Softnet` prints a number above 0.
+7. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. `iogridd status` says `iOS builds: ready`.
+8. The trust mark (7.4) for our own Macs. Without it every build with an uploaded source or with secrets waits.
+9. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
 
 **The way back** is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
 
@@ -856,10 +869,10 @@ One customer must not be able to fill the store or the memory for all others. Th
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB` | 2500 | all sources and results that are kept for one customer | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_STORED_MB` | 5000 | the same for all customers together | `507 store_full` |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
-| `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica | `429 too_many_log_readers` |
+| `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
 | `BUILD_GATEWAY_MAX_LIST` | 100 | builds in one answer of `GET /v1/builds` | a shorter list |
 
-`build-gateway` counts in its database (table `build_gateway_files`) what the store holds and what is on its way there, and decides before a transfer begins. The quota of the bucket is only the last fence: MinIO measures it now and then, so several files can pass it at once. `BUILD_GATEWAY_MAX_STORED_MB` has to be below that quota, and the quota below the free space of the disk, above all where the database's backups are on the same disk. The disk itself needs an alarm of its own; nothing here watches it.
+`build-gateway` counts in its database (table `build_gateway_files`) what the store holds and what is on its way there, and decides before a transfer begins. A file that is sent again counts once. A replica that is stopped takes its unfinished files out of the count before it ends; what a killed one leaves, another one deletes after five to seven minutes. The quota of the bucket is only the last fence: MinIO measures it now and then, so several files can pass it at once. `BUILD_GATEWAY_MAX_STORED_MB` has to be below that quota, and the quota below the free space of the disk, above all where the database's backups are on the same disk. The disk itself needs an alarm of its own; nothing here watches it.
 
 **The store fills up.** From 80 % on, `build-gateway` logs `the store for the files of builds is nearly full` with each new file. At the limit builds that return something are refused with `507`, and one whose result finds no room ends as `failed` and is not charged. What helps, in this order:
 
@@ -868,3 +881,5 @@ One customer must not be able to fill the store or the memory for all others. Th
 3. A larger bucket on a disk that has the space, then a larger `BUILD_GATEWAY_MAX_STORED_MB`.
 
 Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file.
+
+**The store does not answer.** `build-gateway` logs `the object store does not work` with the reason. It answers `507 store_unavailable` to a file that comes in and `503 store_unavailable` to one that is asked for. A build that ends because of it is `failed` and is not charged.

@@ -11,9 +11,6 @@ metadata:
     app.kubernetes.io/part-of: iogrid
     app.kubernetes.io/component: workloads
 data:
-  # What a Mac needs for a build is fetched from here, and its reports go here.
-  # Works together with BUILD_GATEWAY_DISPATCH_TOKEN (a secret).
-  BUILD_GATEWAY_INTERNAL_URL: "http://build-gateway.iogrid.svc.cluster.local:8080"
   FORWARDER_LISTEN_ADDR: ":9091"
   # iOS builds on one Mac at a time: 1 or 2 (Apple's limit for macOS VMs).
   WORKLOADS_SVC_BUILDS_PER_MAC: "1"

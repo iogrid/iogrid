@@ -158,7 +158,9 @@ For an indie shop doing 5 builds/day, the iogrid annual cost difference is
 - Duration of a build with source and results: 1 hour, up to 2 hours with `timeout_secs`
 - Source that you send: 300 MB, packed
 - Results: 500 MB each, 1000 MB and 50 files for one build, kept for 3 days
-- Everything that we keep for one account: 2500 MB
+- Everything that we keep for one account: 2500 MB. The answer to an order says how much is
+  left (`room_left_bytes`), and warns when it may be too little: a build whose result finds no
+  room there fails and is charged
 - Builds of one account that wait or run: 20
 - Time in the queue: 24 hours
 
