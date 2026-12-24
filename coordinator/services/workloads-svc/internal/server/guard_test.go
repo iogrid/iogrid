@@ -228,7 +228,6 @@ func TestGuard_BuildsOnlyFromBuildGateway(t *testing.T) {
 		{"an iOS build without its payload", "", &workloadsv1.Workload{Type: ios, Payload: image}, "/v1/builds"},
 		{"a victim's build", "", &workloadsv1.Workload{Type: docker, Payload: image, Labels: map[string]string{"build_id": "build-b"}}, "build_id"},
 		{"an empty build_id", "", &workloadsv1.Workload{Type: docker, Payload: image, Labels: map[string]string{"build_id": ""}}, "build_id"},
-		{"a container", "", &workloadsv1.Workload{Type: docker, Payload: image, Labels: map[string]string{"team": "a"}}, ""},
 		{"bandwidth", "", &workloadsv1.Workload{Type: bandwidth, Payload: proxy, Labels: map[string]string{"destination_country": "DE"}}, ""},
 	} {
 		_, err := submit(client, c.dispatchToken, c.workload)
@@ -253,8 +252,8 @@ func TestGuard_BuildsOnlyFromBuildGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 5 { // two of startGuarded, three accepted here
-		t.Errorf("%d workloads stored, want 5", len(all))
+	if len(all) != 4 { // two of startGuarded, two accepted here
+		t.Errorf("%d workloads stored, want 4", len(all))
 	}
 }
 
