@@ -9,6 +9,7 @@ package install
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -55,6 +56,8 @@ const (
 	// wait for their turn. The database has 10 connections for us, so a flood of links that
 	// nobody knows leaves six to those who have an account.
 	strangers = 4
+	// longest is how long one such question may take, once it has its turn.
+	longest = 5 * time.Second
 	// mostLinks is how many links of a build a list has.
 	mostLinks = 100
 )
@@ -70,6 +73,8 @@ var (
 	ErrLinkReplaced = errors.New("the maker has made a newer version of this app, with a new link")
 	// ErrLinkWithdrawn: the maker does not want it any more.
 	ErrLinkWithdrawn = errors.New("the maker has withdrawn this link")
+	// ErrAttempt: a slip of the helper, which would find out only when an answer gets lost.
+	ErrAttempt = errors.New(`nothing was used up: "attempt" has to be 43 characters, 32 random bytes in base64url, or has to be left out`)
 	// ErrKeyUnknown: the request has no key of an installation.
 	ErrKeyUnknown = errors.New("the key of the installation is missing or not known")
 	// ErrReplaced: the app was installed again with a newer link.
@@ -107,7 +112,7 @@ var (
 	// ErrStoreAway: the store did not do what it should.
 	ErrStoreAway = errors.New("our store for apps does not answer at the moment; try again shortly")
 
-	// ErrCrowd: the line of those who ask without an account is too long.
+	// ErrCrowd: the line of those who ask without an account is too long, or the database too slow.
 	ErrCrowd = errors.New("too many ask at the moment; try again shortly")
 
 	// ErrNoFile is what a Store returns for a file that is not there, or not ready.
@@ -199,6 +204,14 @@ func (s Secret) Reveal() string { return s.text }
 func (Secret) String() string               { return "[secret]" }
 func (Secret) GoString() string             { return "[secret]" }
 func (Secret) MarshalText() ([]byte, error) { return []byte("[secret]"), nil }
+
+// keyFor makes the key of an installation out of a secret that the helper has drawn for this use
+// of a link. So the same request again gets the same key, and we have to keep neither of them.
+func keyFor(attempt, reference Secret) Secret {
+	mac := hmac.New(sha256.New, []byte(attempt.text))
+	mac.Write([]byte("installation key of " + reference.text))
+	return Secret{base64.RawURLEncoding.EncodeToString(mac.Sum(nil))}
+}
 
 // Hash is what we keep of a reference or a key. It needs no salt and no slow function: nobody
 // can go through 256 random bits.
@@ -311,7 +324,8 @@ type Store interface {
 	WithdrawFiles(ctx context.Context, makerID, buildID, result string, at time.Time) (TakenBack, error)
 	// Redeem uses up a link and stores an installation for it with the hash of its key, both
 	// or neither. One of the errors ErrLink… if it cannot be used. An installation of the same
-	// kind of the same app of the same maker ends by it.
+	// kind of the same app of the same maker ends by it. If it was used for this very key, the
+	// answer is the same once more, or ErrReplaced or ErrWithdrawn if that installation has ended.
 	Redeem(ctx context.Context, link, key Hash, at time.Time) (l *Link, mark Secret, err error)
 	// Installation returns ErrKeyUnknown if there is none. It counts as a sign of life.
 	Installation(ctx context.Context, key Hash, at time.Time) (*Installation, error)
@@ -349,8 +363,8 @@ type Limits struct {
 	StoredBytes int64
 	// DailyLinks is how many links one maker can make in 24 hours, default 100.
 	DailyLinks int
-	// Patience is how long a call without an account waits for its turn at the database, default
-	// 45 seconds. A request has a minute.
+	// Patience is how long after its start a call without an account still gets a turn at the
+	// database, default 45 seconds. A request has a minute.
 	Patience time.Duration
 }
 
@@ -453,21 +467,36 @@ func (s *Service) NewLink(ctx context.Context, workspaceID, buildID, result stri
 	return o, nil
 }
 
-// asStranger asks the database something for a caller without an account. Of these questions a
-// few run at a time, and the others wait in line. So a flood of links that nobody knows makes the
-// real ones slower and does not refuse them, and the customers do not notice it. A limit by
-// number could not do that: nothing tells a stranger from a guest before the answer is there.
-func (s *Service) asStranger(ctx context.Context, ask func() error) error {
-	inLine, cancel := context.WithTimeout(ctx, s.Limits.Patience)
-	defer cancel()
-	if err := s.line.Acquire(inLine, 1); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+// patient returns the context for all questions of one call without an account.
+func (s *Service) patient(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, s.Limits.Patience)
+}
+
+// asStranger asks the database something for a caller without an account, whose context is from
+// patient. Of these questions a few run at a time, and the others wait in line. So a flood of links
+// that nobody knows makes the real ones slower and does not refuse them, and the customers hardly
+// notice it. A limit by number could not do that: nothing tells a stranger from a guest before the
+// answer is there.
+//
+// A question goes on when its caller has gone. Else it would end with its connection to the
+// database, and strangers who hang up would have us open new ones all the time.
+func (s *Service) asStranger(ctx context.Context, ask func(context.Context) error) error {
+	err := func() error {
+		if err := s.line.Acquire(ctx, 1); err != nil {
+			return err
 		}
+		defer s.line.Release(1)
+		question, stop := context.WithTimeout(context.WithoutCancel(ctx), longest)
+		defer stop()
+		return ask(question)
+	}()
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		return ctx.Err() // nobody hears the answer
+	case errors.Is(err, context.DeadlineExceeded):
 		return ErrCrowd
 	}
-	defer s.line.Release(1)
-	return ask()
+	return err
 }
 
 // trusted returns since when we trust the Mac of a build that began at that time. A mark that
@@ -480,7 +509,9 @@ func (s *Service) trusted(ctx context.Context, providerID string, began time.Tim
 	since, err := s.TrustedSince(ctx, providerID)
 	switch {
 	case err != nil:
-		s.Logger.Error("whether a Mac is trusted is not known", slog.String("provider_id", providerID), slog.String("error", err.Error()))
+		if ctx.Err() == nil { // else the caller has gone, or has waited too long before
+			s.Logger.Error("whether a Mac is trusted is not known", slog.String("provider_id", providerID), slog.String("error", err.Error()))
+		}
 		return time.Time{}, ErrTrustUnknown
 	case since.IsZero(), since.After(began):
 		return time.Time{}, ErrNotTrusted
@@ -494,8 +525,10 @@ func (s *Service) Lookup(ctx context.Context, reference string) (*Link, error) {
 	if !ok {
 		return nil, ErrLinkUnknown
 	}
+	ctx, cancel := s.patient(ctx)
+	defer cancel()
 	var l *Link
-	err := s.asStranger(ctx, func() (err error) { l, err = s.Store.Link(ctx, ref.Hash()); return err })
+	err := s.asStranger(ctx, func(ctx context.Context) (err error) { l, err = s.Store.Link(ctx, ref.Hash()); return err })
 	switch {
 	case err != nil:
 		return nil, err
@@ -526,16 +559,39 @@ type Redeemed struct {
 	Mark Secret
 }
 
-// Redeem uses the link up. Of several calls at the same moment one gets the key.
-func (s *Service) Redeem(ctx context.Context, reference string) (*Redeemed, error) {
-	if _, err := s.Lookup(ctx, reference); err != nil {
+// Redeem uses the link up. Of several calls at the same moment one gets the key. attempt is a
+// Secret of the helper for this use of the link, or nil: the same call with the same attempt gets
+// the same answer again, for when the first one got lost on its way.
+func (s *Service) Redeem(caller context.Context, reference string, attempt *string) (*Redeemed, error) {
+	ref, ok := ParseSecret(reference)
+	if !ok {
+		return nil, ErrLinkUnknown
+	}
+	key := NewSecret()
+	if attempt != nil {
+		a, ok := ParseSecret(*attempt)
+		if !ok {
+			return nil, ErrAttempt
+		}
+		key = keyFor(a, ref)
+	}
+	ctx, cancel := s.patient(caller)
+	defer cancel()
+	// A used link goes on to the store, which knows for which key it was used.
+	if _, err := s.Lookup(ctx, reference); err != nil && !errors.Is(err, ErrLinkUsed) {
 		return nil, err
 	}
-	ref, _ := ParseSecret(reference)
-	key := NewSecret()
 	var l *Link
 	var mark Secret
-	err := s.asStranger(ctx, func() (err error) { l, mark, err = s.Store.Redeem(ctx, ref.Hash(), key.Hash(), s.Now()); return err })
+	err := s.asStranger(ctx, func(ctx context.Context) (err error) {
+		// This one does end with its caller, or the link would be used and nobody have the key.
+		// Only who has a real link gets here, and not often with the same one.
+		ctx, stop := context.WithCancel(ctx)
+		defer stop()
+		defer context.AfterFunc(caller, stop)()
+		l, mark, err = s.Store.Redeem(ctx, ref.Hash(), key.Hash(), s.Now())
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -546,14 +602,17 @@ func (s *Service) Redeem(ctx context.Context, reference string) (*Redeemed, erro
 	return r, nil
 }
 
-// installed returns the file of the installation that has this key.
+// installed returns the file of the installation that has this key. ctx is from patient.
 func (s *Service) installed(ctx context.Context, key string) (*File, error) {
 	k, ok := ParseSecret(key)
 	if !ok {
 		return nil, ErrKeyUnknown
 	}
 	var in *Installation
-	err := s.asStranger(ctx, func() (err error) { in, err = s.Store.Installation(ctx, k.Hash(), s.Now()); return err })
+	err := s.asStranger(ctx, func(ctx context.Context) (err error) {
+		in, err = s.Store.Installation(ctx, k.Hash(), s.Now())
+		return err
+	})
 	switch {
 	case err != nil:
 		return nil, err
@@ -569,12 +628,14 @@ func (s *Service) installed(ctx context.Context, key string) (*File, error) {
 
 // Rights returns what the app of the installation with this key was built for.
 func (s *Service) Rights(ctx context.Context, key string) (Rights, error) {
+	ctx, cancel := s.patient(ctx)
+	defer cancel()
 	f, err := s.installed(ctx, key)
 	if err != nil {
 		return Rights{}, err
 	}
 	var r Rights
-	err = s.asStranger(ctx, func() (err error) { r, err = s.Store.Rights(ctx, f.ID); return err })
+	err = s.asStranger(ctx, func(ctx context.Context) (err error) { r, err = s.Store.Rights(ctx, f.ID); return err })
 	if errors.Is(err, ErrNoFile) {
 		err = ErrOtherFile // withdrawn or replaced just now; the next call says which
 	}
@@ -584,7 +645,9 @@ func (s *Service) Rights(ctx context.Context, key string) (Rights, error) {
 // Open returns the file of the installation that has this key. sum is the SHA-256 that the
 // caller expects, or empty.
 func (s *Service) Open(ctx context.Context, key, sum string) (*File, io.ReadSeekCloser, error) {
-	in, err := s.installed(ctx, key)
+	patient, cancel := s.patient(ctx) // the file itself may take longer
+	defer cancel()
+	in, err := s.installed(patient, key)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -593,6 +656,9 @@ func (s *Service) Open(ctx context.Context, key, sum string) (*File, io.ReadSeek
 	}
 	f, _, err := s.Storage.Open(ctx, in.key())
 	if err != nil {
+		if _, ended := s.installed(patient, key); errors.Is(ended, ErrWithdrawn) || errors.Is(ended, ErrReplaced) {
+			return nil, nil, ended // just now, and its file was deleted at once
+		}
 		if ctx.Err() == nil {
 			s.Logger.Error("the file of an installation cannot be read", slog.String("file_id", in.ID), slog.String("error", err.Error()))
 		}

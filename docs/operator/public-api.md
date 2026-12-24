@@ -130,7 +130,7 @@ else. Handlers are in
 |---|---|---|
 | `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/lease`, `…/artifacts/{name}` | API key for iOS builds, given out by the operator; builds of the key's workspace only. iOS builds enter nowhere else |
 | | `POST`, `GET`, `DELETE /v1/builds/{id}/install-links`, `DELETE …/{link}` | the same API key, builds and links of its workspace only |
-| | `POST /v1/install-links/lookup`, `POST /v1/installs` | no account: the reference of a link in the body, 256 random bits, 24 hours, used once ([ADR 0005](../adr/0005-install-links.md)). 300 requests per link and minute; no limit by address. With the row below at most 4 of them ask the database at a time, the others wait |
+| | `POST /v1/install-links/lookup`, `POST /v1/installs` | no account: the reference of a link in the body, 256 random bits, 24 hours, used once; the same `attempt` again gets the same answer ([ADR 0005](../adr/0005-install-links.md)). 300 requests per link and minute; no limit by address. With the row below at most 4 of them ask the database at a time, the others wait |
 | | `GET /v1/installs/current/app`, `…/rights` | the installation key that `POST /v1/installs` gave; one file only. 300 requests per key and minute |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | not published: `/internal/v1/builds/*` | dispatch token |

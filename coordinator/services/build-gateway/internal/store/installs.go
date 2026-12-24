@@ -144,7 +144,8 @@ func oneFile(ctx context.Context, q querier, where string, args ...any) (*instal
 // failed names the step that failed. Errors that the caller goes by stay as they are.
 func failed(what string, err error) error {
 	for _, known := range []error{install.ErrNoFile, install.ErrBusy, install.ErrTooMuchStored, install.ErrStoreFull, install.ErrTooManyLinks,
-		install.ErrLinkUnknown, install.ErrLinkUsed, install.ErrLinkExpired, install.ErrLinkReplaced, install.ErrLinkWithdrawn, install.ErrKeyUnknown} {
+		install.ErrLinkUnknown, install.ErrLinkUsed, install.ErrLinkExpired, install.ErrLinkReplaced, install.ErrLinkWithdrawn, install.ErrKeyUnknown,
+		install.ErrReplaced, install.ErrWithdrawn} {
 		if errors.Is(err, known) {
 			return err
 		}
@@ -518,7 +519,8 @@ SELECT redeemed_at IS NOT NULL, COALESCE(end_reason, '') FROM build_gateway_inst
 			case err != nil:
 				return err
 			case used:
-				return install.ErrLinkUsed
+				l, mark, err = usedFor(ctx, tx, link, key)
+				return err
 			case end == install.Withdrawn:
 				return install.ErrLinkWithdrawn
 			case end == install.Replaced:
@@ -535,9 +537,8 @@ SELECT redeemed_at IS NOT NULL, COALESCE(end_reason, '') FROM build_gateway_inst
 		if err := tx.QueryRow(ctx, `SELECT mark FROM build_gateway_makers WHERE workspace_id = $1 FOR UPDATE`, l.MakerID).Scan(&text); err != nil {
 			return err
 		}
-		var ok bool
-		if mark, ok = install.ParseSecret(text); !ok {
-			return errors.New("the mark of a maker is damaged")
+		if mark, err = markOf(text); err != nil {
+			return err
 		}
 		if fileID == nil {
 			return install.ErrLinkExpired // and the link is not used up
@@ -564,6 +565,44 @@ INSERT INTO build_gateway_installations (key_hash, kind, maker_id, bundle_id, fi
 		return nil, install.Secret{}, failed("use a link", err)
 	}
 	return l, mark, nil
+}
+
+// usedFor returns what the use of a link gave to this key, for a helper that asks again because it
+// has got no answer. ErrLinkUsed if the link was used for another key.
+func usedFor(ctx context.Context, tx pgx.Tx, link, key install.Hash) (*install.Link, install.Secret, error) {
+	l := &install.Link{Hash: link}
+	var fileID, text string
+	var end install.End
+	err := tx.QueryRow(ctx, `
+SELECT l.id, l.kind, l.maker_id, l.build_id, l.created_at, l.expires_at, l.redeemed_at, COALESCE(i.file_id, ''), COALESCE(i.end_reason, ''), m.mark
+  FROM build_gateway_install_links l
+  JOIN build_gateway_installations i ON i.link_id = l.id AND i.key_hash = $2
+  JOIN build_gateway_makers m ON m.workspace_id = l.maker_id
+ WHERE l.reference_hash = $1`, link[:], key[:]).
+		Scan(&l.ID, &l.Kind, &l.MakerID, &l.BuildID, &l.CreatedAt, &l.ExpiresAt, &l.RedeemedAt, &fileID, &end, &text)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, install.Secret{}, install.ErrLinkUsed
+	case err != nil:
+		return nil, install.Secret{}, err
+	case end == install.Withdrawn:
+		return nil, install.Secret{}, install.ErrWithdrawn
+	case end != "":
+		return nil, install.Secret{}, install.ErrReplaced
+	}
+	if l.File, err = oneFile(ctx, tx, `f.id = $1`, fileID); err != nil {
+		return nil, install.Secret{}, err
+	}
+	mark, err := markOf(text)
+	return l, mark, err
+}
+
+func markOf(text string) (install.Secret, error) {
+	mark, ok := install.ParseSecret(text)
+	if !ok {
+		return mark, errors.New("the mark of a maker is damaged")
+	}
+	return mark, nil
 }
 
 // Installation implements install.Store. The sign of life is written down once a day at most:

@@ -207,6 +207,10 @@ type installed struct {
 
 func refBody(ref string) string { return `{"reference":"` + ref + `"}` }
 
+func tryBody(ref, attempt string) string {
+	return `{"reference":"` + ref + `","attempt":"` + attempt + `"}`
+}
+
 // ask sends a request to one of the replicas and returns status, reason and body.
 func (p *phones) ask(pod int, method, path, key, body string, headers ...string) (int, string, []byte, http.Header) {
 	p.Helper()
@@ -508,7 +512,14 @@ func TestNoSecretInARecord(t *testing.T) {
 	}
 	unused := behindTheFront.reference(t)
 	p.wants("look", 200, "", "POST", "/v1/install-links/lookup", "", refBody(ref))
-	in := p.redeem(ref)
+	attempt := install.NewSecret().Reveal()
+	var in installed
+	if err := json.Unmarshal(p.wants("use the link", 201, "", "POST", "/v1/installs", "", tryBody(ref, attempt)), &in); err != nil {
+		t.Fatal(err)
+	}
+	p.wants("again", 201, "", "POST", "/v1/installs", "", tryBody(ref, attempt))
+	p.wants("another attempt", 410, "link_used", "POST", "/v1/installs", "", tryBody(ref, unused))
+	p.wants("half an attempt", 400, "invalid_attempt", "POST", "/v1/installs", "", tryBody(unused, attempt[:30]))
 	p.wants("used", 410, "link_used", "POST", "/v1/installs", "", refBody(ref))
 	p.wants("no JSON", 404, "link_unknown", "POST", "/v1/installs", "", unused)
 	p.wants("the file", 200, "", "GET", "/v1/installs/current/app", in.Key, "")
@@ -534,7 +545,7 @@ func TestNoSecretInARecord(t *testing.T) {
 		if _, err := p.pool.Exec(context.Background(), "ALTER TABLE "+table+" RENAME TO "+table+"_away"); err != nil {
 			t.Fatal(err)
 		}
-		p.wants("the database fails", 500, "internal_error", "POST", "/v1/installs", "", refBody(unused))
+		p.wants("the database fails", 500, "internal_error", "POST", "/v1/installs", "", tryBody(unused, attempt))
 		p.wants("the database fails", 500, "internal_error", "GET", "/v1/installs/current/app", in.Key, "")
 	}
 	stop()
@@ -552,7 +563,7 @@ func TestNoSecretInARecord(t *testing.T) {
 	if !strings.Contains(string(traces), "/v1/installs") || !strings.Contains(log.String(), "the database") && !strings.Contains(log.String(), "request failed") {
 		t.Fatalf("nothing was recorded: %d bytes of traces, log: %s", len(traces), log.String())
 	}
-	for what, secret := range map[string]string{"a used reference": ref, "a reference": unused, "the key": in.Key, "the mark": in.Mark,
+	for what, secret := range map[string]string{"a used reference": ref, "a reference": unused, "the attempt": attempt, "the key": in.Key, "the mark": in.Mark,
 		"the API key": apiKey, "the service token": serviceToken} {
 		if len(secret) < 10 {
 			t.Fatalf("%s is empty", what)
@@ -971,8 +982,12 @@ func TestInstalls_HowOften(t *testing.T) {
 func TestInstalls_OnlyHashesAreKept(t *testing.T) {
 	p := newPhones(t, install.Limits{}, nil)
 	ref := p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.demo", "1.0")))
-	key := p.redeem(ref).Key
-	for what, secret := range map[string]string{"link": ref, "key": key} {
+	attempt := install.NewSecret().Reveal()
+	var in installed
+	if err := json.Unmarshal(p.wants("use the link", 201, "", "POST", "/v1/installs", "", tryBody(ref, attempt)), &in); err != nil {
+		t.Fatal(err)
+	}
+	for what, secret := range map[string]string{"link": ref, "attempt": attempt, "key": in.Key} {
 		raw, _ := base64.RawURLEncoding.DecodeString(secret)
 		for _, table := range []string{"install_files", "makers", "install_links", "installations", "builds"} {
 			for _, form := range []string{secret, fmt.Sprintf("%x", secret[:16]), fmt.Sprintf("%x", raw[:16])} {

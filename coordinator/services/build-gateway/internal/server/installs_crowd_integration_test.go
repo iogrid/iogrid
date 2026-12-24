@@ -298,3 +298,99 @@ func TestInstalls_TheLineIsTooLong(t *testing.T) {
 		t.Errorf("the log: %s", s)
 	}
 }
+
+// The database stands, for five seconds and longer. Then the helper on the iPhone is told to come
+// back, no link is used up, and it is no error of ours.
+func TestInstalls_TheDatabaseStands(t *testing.T) {
+	var log syncBuffer
+	p := newPhones(t, install.Limits{}, slog.New(slog.NewJSONHandler(&log, nil)))
+	ref := p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.demo", "1.0")))
+	key := p.redeem(p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.other", "1.0")))).Key
+	ctx := context.Background()
+	calls := map[string][4]string{"look": {"POST", look, "", refBody(ref)}, "use": {"POST", use, "", refBody(ref)}, "file": {"GET", app, key, ""}, "rights": {"GET", "/v1/installs/current/rights", key, ""}}
+	for held, asks := range map[string][]string{
+		`LOCK TABLE build_gateway_install_links, build_gateway_installations IN ACCESS EXCLUSIVE MODE`: {"look", "use", "file", "rights"},
+		`SELECT 1 FROM build_gateway_makers FOR UPDATE`:                                                {"use"}, // which has marked the link as used by then
+	} {
+		tx, err := p.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, held); err != nil {
+			t.Fatal(err)
+		}
+		var all sync.WaitGroup
+		began := time.Now()
+		for _, what := range asks {
+			all.Go(func() {
+				c := calls[what]
+				status, why, raw, h := p.ask(0, c[0], c[1], c[2], c[3])
+				if status != 503 || why != "busy" || h.Get("Retry-After") != "5" {
+					t.Errorf("%s: %d %s, again after %q", what, status, raw, h.Get("Retry-After"))
+				}
+			})
+		}
+		all.Wait()
+		if took := time.Since(began); took < 4*time.Second || took > 10*time.Second {
+			t.Errorf("they have waited %s", took)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.redeem(ref)
+	if s := log.String(); strings.Contains(s, `"level":"ERROR"`) {
+		t.Errorf("the log: %s", s)
+	}
+}
+
+// Strangers who hang up while the database works do not cost us its connections: the customers
+// would wait for new ones.
+func TestInstalls_StrangersHangUp(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	key := p.redeem(p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.demo", "1.0")))).Key
+	ctx := context.Background()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `LOCK TABLE build_gateway_install_links, build_gateway_installations IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	hangUp, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var strangers sync.WaitGroup
+	for _, c := range [][4]string{{"POST", look, "", refBody(install.NewSecret().Reveal())}, {"POST", use, "", refBody(install.NewSecret().Reveal())},
+		{"GET", app, key, ""}, {"GET", "/v1/installs/current/rights", key, ""}} {
+		strangers.Go(func() {
+			req, err := http.NewRequestWithContext(hangUp, c[0], p.pods[0].URL+c[1], strings.NewReader(c[3]))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			req.Header.Set("Authorization", "Bearer "+c[2])
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				_ = resp.Body.Close()
+				t.Errorf("%s: %d", c[1], resp.StatusCode)
+			}
+		})
+	}
+	p.soon("four are at the database", func() bool {
+		return p.count("pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()") >= 4
+	})
+	before := p.pool.Stat().TotalConns()
+	cancel()
+	strangers.Wait()
+	time.Sleep(300 * time.Millisecond) // the service knows about it
+	if n := p.count("pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"); n < 4 {
+		t.Errorf("%d of 4 questions go on", n)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p.soon("they have ended", func() bool { return p.pool.Stat().AcquiredConns() == 0 })
+	if after := p.pool.Stat().TotalConns(); after != before {
+		t.Errorf("%d connections to the database, and %d before", after, before)
+	}
+}

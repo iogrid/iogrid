@@ -572,6 +572,9 @@ func TestInstalls_AClientGoesAway(t *testing.T) {
 		_ = resp.Body.Close()
 		t.Fatalf("an answer: %d", resp.StatusCode)
 	}
+	if err := tx.Rollback(ctx); err != nil { // the question goes on without its caller
+		t.Fatal(err)
+	}
 	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(log.String(), "a client went away"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("nothing about it: %s", log.String())

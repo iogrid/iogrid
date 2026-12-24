@@ -223,16 +223,28 @@ func (h *handlers) withdrew(w http.ResponseWriter, r *http.Request, err error) {
 // maxInstallJSON is far more than a reference needs.
 const maxInstallJSON = 4 << 10
 
-// reference returns what the body has as one, or nothing. The error is not told: its text
-// could have a piece of the body.
-func reference(r *http.Request) string {
-	var body struct {
-		Reference string `json:"reference"`
+// linkRequest is what a request says about a link.
+type linkRequest struct {
+	Reference string `json:"reference"`
+	Attempt   any    `json:"attempt"`
+}
+
+// attempt returns nil if there is none. What is no text is not taken for that.
+func (b linkRequest) attempt() *string {
+	if b.Attempt == nil {
+		return nil
 	}
-	if json.NewDecoder(io.LimitReader(r.Body, maxInstallJSON)).Decode(&body) != nil {
-		return ""
+	text, _ := b.Attempt.(string)
+	return &text
+}
+
+// aboutLink returns an empty one if it cannot be read. The error is not told: its text could have
+// a piece of the body.
+func aboutLink(r *http.Request) (b linkRequest) {
+	if json.NewDecoder(io.LimitReader(r.Body, maxInstallJSON)).Decode(&b) != nil {
+		return linkRequest{}
 	}
-	return body.Reference
+	return b
 }
 
 type lookupAnswer struct {
@@ -246,7 +258,7 @@ type lookupAnswer struct {
 }
 
 func (h *handlers) lookupLink(w http.ResponseWriter, r *http.Request) {
-	ref := reference(r)
+	ref := aboutLink(r).Reference
 	if h.tooOften(w, ref) {
 		return
 	}
@@ -279,11 +291,11 @@ type installAnswer struct {
 }
 
 func (h *handlers) redeemLink(w http.ResponseWriter, r *http.Request) {
-	ref := reference(r)
-	if h.tooOften(w, ref) {
+	link := aboutLink(r)
+	if h.tooOften(w, link.Reference) {
 		return
 	}
-	in, err := h.deps.Installs.Redeem(r.Context(), ref)
+	in, err := h.deps.Installs.Redeem(r.Context(), link.Reference, link.attempt())
 	if err != nil {
 		h.installError(w, r, err)
 		return
@@ -341,6 +353,7 @@ func (h *handlers) installError(w http.ResponseWriter, r *http.Request, err erro
 		{install.ErrLinkExpired, http.StatusGone, "link_expired", 0},
 		{install.ErrLinkReplaced, http.StatusGone, "link_replaced", 0},
 		{install.ErrLinkWithdrawn, http.StatusGone, "link_withdrawn", 0},
+		{install.ErrAttempt, http.StatusBadRequest, "invalid_attempt", 0},
 		{install.ErrKeyUnknown, http.StatusUnauthorized, "key_unknown", 0},
 		{install.ErrReplaced, http.StatusGone, "replaced", 0},
 		{install.ErrWithdrawn, http.StatusGone, "withdrawn", 0},

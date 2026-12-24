@@ -109,7 +109,7 @@ All answers below these paths have `Cache-Control: no-store`, also `401`, `404` 
 | `DELETE /v1/builds/{id}/install-links/{link}`, with the `id` of a link | the maker | `204`. The link ends, or the installation from it if it was used |
 | `DELETE /v1/builds/{id}/install-links`, with `?file=<name of a result>` for that one only | the maker | `204`. All links for the build and all installations from it end, and the file is deleted. `400`, and nothing has changed: `unknown_result` if the build has no result of that name and no app made of one is kept, `invalid_query` for anything else in the query. So a slip neither looks as if it were done, nor takes back more than was meant |
 | `POST /v1/install-links/lookup`, body `{"reference": "…"}` | whoever has the link | `200` with `kind`, `name`, `maker`, `size`, `usable`. Changes nothing |
-| `POST /v1/installs`, body `{"reference": "…"}` | the helper | `201` with `installation_key`, `maker_mark`, `statement` (SHA-256, size, bundle identifier, version, build number, time), `name`, `minimum_ios`. Uses the link up |
+| `POST /v1/installs`, body `{"reference": "…", "attempt": "…"}` | the helper | `201` with `installation_key`, `maker_mark`, `statement` (SHA-256, size, bundle identifier, version, build number, time), `name`, `minimum_ios`. Uses the link up. The same request again gets the same answer |
 | `GET /v1/installs/current/rights`, `Authorization: Bearer <installation key>` | the helper | the rights, as in section 1. A call of its own, so that no other one has to read a list that a build has written |
 | `GET /v1/installs/current/app`, `Authorization: Bearer <installation key>` | the helper | the file, with `ETag` (its SHA-256) and `Range`; with `?sha256=` only that one |
 
@@ -123,6 +123,8 @@ read it, with `history.replaceState`, and must not load anything from others.
 - `404 link_unknown`, `410 link_used`, `410 link_expired`, `410 link_replaced` (there is a newer
   version, with a new link), `410 link_withdrawn`. A body without a whole reference is
   `link_unknown` too, and no error repeats a piece of it.
+- `attempt` is a secret in the same form that the helper draws by itself for this one use of the link. It may be
+  left out; one in a wrong form is `400 invalid_attempt`, and nothing is used up.
 - `maker` is empty for now. Nobody has checked the name of a maker yet, and a claimed one
   would help whoever wants to pass for somebody else.
 - `maker_mark` is a random value, always the same for one maker. By it the helper knows that a
@@ -142,11 +144,17 @@ the rights are built now, because without the file a used link would lead to not
 form already: it is the same call that a renewal will use. So the helper does not have to change later, and
 no second, temporary way to a file exists that somebody would have to close again.
 
-**If the answer to `POST /v1/installs` gets lost**, the link is used and nobody has the key. The
-maker makes a new link, and the lost key ends when that one is used. If the same app was
-installed before, that installation has ended too (`410 replaced`): until the new link is used,
-no iPhone has a working key for this app. The app on it goes on running meanwhile. The other way, to give the
-key out again to whoever repeats the request, would make the link work twice.
+**If the answer to `POST /v1/installs` gets lost**, the link is used. That can happen at any time: the network
+of the iPhone goes away, or a pod of ours stops in the middle of the answer and the entry says `502`. So
+the helper draws `attempt`, keeps it, and only then sends the request. The key of the installation is made out
+of both, attempt and reference (HMAC-SHA256). Whoever sends the same request again gets the same answer with
+the same key, also after the 24 hours of the link; or `410 replaced` or `410 withdrawn` if the installation
+has ended meanwhile. The link still works once: with another attempt, or without one, it is
+`410 link_used`. We keep neither the attempt nor the key, only the hash of the key, as before.
+
+Without an `attempt` a lost answer costs the link. The maker makes a new one, and if the same app was
+installed before, that installation has ended too: until the new link is used, no iPhone has a working key for
+this app. The app on it goes on running meanwhile.
 
 ### 3. Patterns
 
@@ -155,13 +163,14 @@ key out again to whoever repeats the request, would make the link work twice.
 | Who may install | **Capability link**: having it is the right. The iPhone has no account with us, and needs none | a login on the iPhone; a code to type in, which is short enough to be guessed |
 | Used once | **One-time token by an atomic update**: `UPDATE … WHERE redeemed_at IS NULL AND expires_at > now`. One statement decides; whoever comes at the same moment waits for that row and finds it used. **At most once** | read and then write, which two pods can do at the same time; a lock in Valkey, a second store that has to agree with the first |
 | Link and installation | **One transaction** in one database | a saga or an outbox: no second service takes part |
+| A lost answer | **An idempotent request**: the client brings the secret by which we know the request again, and the key follows from it. So there is no answer that we would have to keep | the usual stored answer of an idempotency key, which would be the installation key itself in our database; a key that the helper confirms with a second call, which can get lost as well |
 | **Order** | Locks always in the order link, maker, file, installation, and several links in the order of their hashes; so it is for the clearing-up as well. Uses of links of *one* maker go one after the other, those of different makers do not touch each other. A unique index allows one installation in force per maker and app, whatever the program does | one lock for all; serializable transactions with retries |
 | The file | **A lasting job with a lease**: a row in the database says that it is being made, the pod renews it every 5 seconds, and after 5 minutes of silence another one starts anew. Its result counts only while the lease is its own | a queue: whoever waits is a person at a screen, and the next request starts the job again anyway |
 | Room | **Reserved before the work**, under the same lock as the files of builds, once it is known which app it is and how large its file becomes | counting afterwards, when the store is full already |
 | Room among makers | **A share for each that no other can take**, and one common part above that (section 4) | one limit for all, with which two makers can stop everybody else; a fixed share only, which wastes the store |
 | Turns in making | **First come, first served, with one place in the line per maker** | whoever finds a free place at the right moment |
 | Turns in clearing up | **Round robin**: once a minute 100 files, one of each maker, then a second one of each | the oldest or any 100, with which one maker who leaves many keeps the others from their room |
-| Callers without an account | **A bulkhead**: they have 4 of the 10 connections to the database together, and wait in one line for them | a limit by number, which refuses the real ones with the others (section 4) |
+| Callers without an account | **A bulkhead**: they have 4 of the 10 connections to the database together, and wait in one line for them. A question goes on when its caller hangs up, because it would else take its connection along | a limit by number, which refuses the real ones with the others (section 4) |
 | Whether a Mac is trusted | A **synchronous** question that **fails closed** (consistency before availability) | a copy in a cache or from events, which would let an app through after the mark is gone |
 | Secrets | A **type** that prints `[secret]` in every log, error and trace; only one method gives the characters | care at each place |
 
@@ -223,8 +232,11 @@ links with the others. 256 random bits need no protection against guessing.
 
 **What a flood of unknown links must not do** is stop the customers. So the calls without an account
 have at most 4 questions at the database at a time, in each pod, and the rest waits in line. That holds
-for looking at a link, using it and checking an installation key, not for sending the file. Whoever has
-waited 45 seconds hears `503 busy` with `Retry-After`; no link is used up by that. The choice was made
+for looking at a link, using it and checking an installation key, not for sending the file. A call gets no
+turn later than 45 seconds after its start, and a turn takes 5 seconds at most. Whoever has no answer by then hears
+`503 busy` with `Retry-After`, within the minute that a request has. No link is used up by that. The one
+exception is a database that does the very last step and does not say so in 5 seconds; the same `attempt` again
+gets the answer then. The choice was made
 by a measurement in an independent reading, with a trial of each: one process on one processor, 600
 connections that ask for unknown links as fast as they can, one run each:
 
@@ -238,6 +250,13 @@ connections that ask for unknown links as fast as they can, one run each:
 
 The program as it is now, measured again on another machine with and without the line: a customer's list 4 ms instead
 of 142 (worst 55 instead of 273), a real link 158 ms instead of 267, an installation key 311 instead of 425, none refused.
+It has a price where the database is 2 ms away: with 600 strangers a real link takes 479 ms instead of 369. With 3,000 it is
+faster again (2.3 s instead of 2.7), and a customer's list takes 4 ms instead of 1.4 s.
+
+Strangers who **hang up** are another case. A question that ends with its caller takes its connection to the
+database along, and everybody waits for new ones, the customers too: with 20 who hang up within 4 ms a customer's
+list took 14 to 376 ms, worst 2.2 s. So the question goes on without its caller: 2 to 19 ms, worst 0.1 s. Only the use of a
+link ends with its caller, because nobody would have the key. That costs a connection only with a real link.
 
 The line protects the customers, and in this flood it refused no real link. It does not end a flood: with a
 larger one the wait gets longer, up to the 45 seconds. Only the entry could end it, and nothing there does today.
@@ -256,15 +275,16 @@ larger one the wait gets longer, up to the 45 seconds. Only the entry could end 
 | | An archive that attacks whoever unpacks it | Section 1. We unpack nothing to a disk. Every list has a limit that is checked before the list is kept: files, bundles, 8 MiB of names, 1 MiB for one `Info.plist` and for all `.entitlements` together, 500 rights. The readers of the formats are tested with random input |
 | | A build says that its app needs no rights, or those of another one | The rights are what the build says, and the contract says so. The app does not get more by it: Apple decides that with the person's own account |
 | **R**epudiation | "I never got a link" | The row says when a link was made and used. By whom, we do not know, on purpose |
-| **I**nformation disclosure | A reference or key in a log, a trace or a referrer | Behind `#`, in bodies and in `Authorization` only; one test sends every request through the real middleware and searches all records. The `id` of a link stands in addresses; it opens nothing |
+| **I**nformation disclosure | A reference, attempt or key in a log, a trace or a referrer | Behind `#`, in bodies and in `Authorization` only; one test sends every request through the real middleware and searches all records. The `id` of a link stands in addresses; it opens nothing |
 | | A reference in the history of the browser | It stays there until the page takes it out of the address (section 2). *Left over:* who does not run the page, for example without JavaScript. The link works once |
-| | Our database gets out | Only hashes of references and keys. The marks are readable, and open nothing |
+| | Our database gets out | Only hashes of references and keys, and nothing of an attempt. The marks are readable, and open nothing |
 | | A cache in between keeps an answer | `no-store` on all, also on `401`, `404` and `405` |
 | | The preview of a messenger uses the link up | It does not get the part behind `#`; and only `POST /v1/installs` uses a link |
 | **D**enial of service | Many requests | Limits per link and per installation key, body at most 4 KiB. An unknown reference costs one indexed read, one in a wrong form none, and all calls without an account share 4 of the 10 connections to the database. No open call reads anything that a build can make long; with the largest list of rights and 32 callers at once a process stays below 100 MB. *Left over:* a flood makes the installs slower as long as it lasts (section 4). Only the entry can end it, and nothing there does today |
 | | Stop the installs of others | No limit goes by the address or by unknown links. Each maker has room for sure, and the makers take turns, in making and in clearing up. Who begins files and takes them back has one at a time, and what is left of it goes at once. *Left over:* two makers who fill the common part leave the others 100 MB each |
 | | Many or large files | Limits per maker and in all, two files at a time per pod, fixed memory, 30 minutes at most for each |
-| **E**levation of privilege | Use one link on many iPhones | The atomic update |
+| **E**levation of privilege | Use one link on many iPhones | The atomic update. The same request again gives no second key |
+| | Send the same request again to get the key of somebody else | It needs the attempt as well, 256 random bits that were never in the link. *Left over:* a helper that does not draw it at random gives its key to whoever has the link |
 | | Use a key for another app | A key is bound to one file; the request names none but by its SHA-256 |
 | | Go on after our trust in a Mac is gone | Links that are not used end at once. *Left over:* what is installed already can still fetch its file. Its maker can withdraw it; an operator cannot yet, that comes with the renewals |
 | | Take back what belongs to another maker | Link, build and workspace have to fit together; else `404`, as for one that does not exist |
