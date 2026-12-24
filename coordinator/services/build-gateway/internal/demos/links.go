@@ -41,7 +41,7 @@ func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, 
 	if err != nil {
 		return nil, err
 	}
-	if b.Status != builds.StatusSucceeded || b.DemoID != "" {
+	if b.Status != builds.StatusSucceeded {
 		return nil, ErrBuildOpen
 	}
 	found, app, err := s.findApp(ctx, b, artifact)

@@ -139,8 +139,8 @@ SELECT count(*) FROM build_gateway_demos
 SELECT d.id, d.link_id, d.workspace_id, l.made_by, l.build_id, l.artifact, COALESCE(d.order_id, '')
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
-   AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at > now() - $2::interval)
- ORDER BY d.order_id IS NULL, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.VisitorAway).
+   AND (d.order_id IS NOT NULL OR $1)
+ ORDER BY d.order_id IS NULL, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders).
 			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.build, &c.artifact, &c.order)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
