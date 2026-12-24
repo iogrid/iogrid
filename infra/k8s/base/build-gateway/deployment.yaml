@@ -127,17 +127,9 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            # The program for the machines of demos (docs/RUNBOOKS.md, 7.6).
-            - name: demo-kit
-              mountPath: /etc/iogrid/demo-kit
-              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
-        - name: demo-kit
-          configMap:
-            name: demo-kit
-            optional: true
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

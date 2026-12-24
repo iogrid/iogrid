@@ -928,12 +928,11 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
    shred -u /dev/shm/token
    ```
 
-2. The program for the device, one `tar.gz` with `run.sh` at its top: `kubectl -n iogrid create configmap demo-kit --from-file=kit.tar.gz`. A ConfigMap holds 1 MiB; a larger one needs another volume at `/etc/iogrid/demo-kit` of `build-gateway`.
-3. The network policies of `build-gateway` and `demo-gateway`, as in section 6. The new `workloads-svc`, then the new `build-gateway`: an older `workloads-svc` works, but does not let builds go first.
-4. `infra/k8s/base/demo-gateway` with `replicas: 1`.
-5. `infra/k8s/traefik/ingressroutes.yaml`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/demos -d '{"reference":"x"}'` answers `switched_off`, no longer `404`.
-6. `BUILD_GATEWAY_DEMOS: "on"` in `build-gateway-config`, then a restart of `build-gateway`. Without the token or the program it does not start and says so; the old pod keeps running.
-7. A build of an app for the simulator, a link to it, and the link opened in a browser ([how](./how-to/show-an-app-in-the-browser.md)).
+2. The network policies of `build-gateway` and `demo-gateway`, as in section 6. The new `workloads-svc`, then the new `build-gateway`: an older `workloads-svc` works, but does not let builds go first.
+3. `infra/k8s/base/demo-gateway` with `replicas: 1`.
+4. `infra/k8s/traefik/ingressroutes.yaml`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/demos -d '{"reference":"x"}'` answers `switched_off`, no longer `404`.
+5. `BUILD_GATEWAY_DEMOS: "on"` in `build-gateway-config`, then a restart of `build-gateway`. Without the token it does not start and says so; the old pod keeps running.
+6. A build of an app for the simulator, a link to it, and the link opened in a browser ([how](./how-to/show-an-app-in-the-browser.md)).
 
 **Off**, for all at once: `BUILD_GATEWAY_DEMOS: "off"` and a restart of `build-gateway`. What runs ends within 5 seconds of the new pod's start with `switched_off`, and the machines are taken away. One link: its maker, or an operator with `UPDATE build_gateway_demo_links SET ended_at = now() WHERE id = '…';` (then the demo that runs goes on to its end).
 
@@ -945,7 +944,7 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | `BUILD_GATEWAY_DEMO_PER_WORKSPACE`, `_PER_WORKSPACE_DAY` | build-gateway | 2, 100 | of one customer at a time, and starts in 24 hours: `429 too_many_for_workspace` |
 | `BUILD_GATEWAY_DEMO_LINK_DAYS`, `_LINK_STARTS`, `_LINKS_PER_BUILD` | build-gateway | 7, 20, 5 | a link; the results of its build are kept as long |
 | `BUILD_GATEWAY_DEMO_MINUTES`, `_IDLE_SECONDS`, `_START_MINUTES`, `_WAIT_MINUTES` | build-gateway | 10, 120, 15, 30 | with a picture; without a touch; from the begin on the Mac to the picture; in the line. More `_MINUTES` need a larger `DEMO_GATEWAY_STOP_MINUTES`, or a roll-out cuts demos off |
-| `BUILD_GATEWAY_DEMO_PAGE_URL`, `_DEVICE_URL`, `_KIT` | build-gateway | | the page of the website, the base address for the machines (`wss://`), the file of step 2 |
+| `BUILD_GATEWAY_DEMO_PAGE_URL`, `_DEVICE_URL`, `_KIT` | build-gateway | | the page of the website, the base address for the machines (`wss://`), the program for them. That one is built from `demo-device/` into the image, which also sets `_KIT` |
 | `DEMO_GATEWAY_ORIGINS` | demo-gateway | `https://iogrid.org` | the websites whose page may connect |
 | `DEMO_GATEWAY_SOCKETS`, `_STRANGERS` | demo-gateway | 400, 100 | sockets in one pod, and visitors who have not shown a key yet |
 | `DEMO_GATEWAY_STOP_MINUTES` | demo-gateway | 11 | how long a pod that stops goes on with its demos; `terminationGracePeriodSeconds` is a minute more |

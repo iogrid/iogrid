@@ -183,11 +183,12 @@ no third-party script, and takes the reference out of the address bar before any
 ## Consequences
 
 - `demo-gateway` has no pod and the switch is off until a demo has worked on a real Mac. The page `/demo` exists; nothing links to it.
-- The program for the device comes from a Mac, not from the build of our images. `build-gateway` reads it as a file at its start: from
-  the ConfigMap `demo-kit`, which holds up to 1 MiB, or from any other volume. A new version is a new file and a restart.
+- The program for the device (`demo-device/`, 2.7 MB) is built into the image of `build-gateway`, so the two always fit together, and a
+  new version is a new image. A ConfigMap was the first choice and holds 1 MiB at most. The image grows by those 2.7 MB. The program
+  itself needs a Mac only to run: its Swift part is compiled in the machine by the Xcode that is there.
 - One more service to run: 32 MiB at rest, one replica, up to 12 minutes to stop.
 - While demos are the only work of a Mac, a build that comes in waits up to 12 minutes for a VM slot if one Mac has only one.
-- The time from "Start" to the picture is that of a fresh VM. The page shows the middle of the last 20 real starts, and says
-  so when there is none yet.
+- The time from "Start" to the picture is that of a fresh VM, and then one to three minutes in which the simulated iPhone starts and
+  settles. The page says which step it is at and shows the middle of the last 20 real starts, or that there is none yet.
 
 **Status:** Accepted

@@ -7,6 +7,9 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -114,6 +117,31 @@ func TestNew_RefusesAddressesThatCannotBeRight(t *testing.T) {
 	for _, u := range []string{"", "iogrid.example/demo", "http:///demo", "https://host/demo#x", "https://host/demo?x=1", "https://me:pw@host/demo", "ftp://host/demo"} {
 		if _, err := New(Options{Pool: nil, On: true, PageURL: u}); err == nil {
 			t.Errorf("%q accepted", u)
+		}
+	}
+}
+
+// The program that the Dockerfile builds into the image is one that an order can be made of.
+func TestReadKit_OfTheRepository(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "kit.tar.gz")
+	if out, err := exec.Command("bash", "../../../../../demo-device/kit.sh", file).CombinedOutput(); err != nil {
+		t.Fatalf("kit.sh: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := readKit(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	can := map[string]bool{} // be started
+	for _, f := range files {
+		can[f.name] = f.run
+	}
+	for name, run := range map[string]bool{"run.sh": true, "demo-device": true, "screen.swift": false} {
+		if got, there := can[name]; !there || got != run {
+			t.Errorf("%s: there %v, can be started %v", name, there, got)
 		}
 	}
 }
