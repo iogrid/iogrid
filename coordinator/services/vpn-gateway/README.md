@@ -8,7 +8,8 @@ the same provider pool that `proxy-gateway` consumes.
 
 Customers (iOS / Android / macOS / Windows / Linux) install the WireGuard
 client of their choice, import the configuration shipped to them by
-`gateway-bff`, and connect to `vpn.iogrid.org:51820`. The vpn-gateway
+`gateway-bff`, and connect to `SERVER_ENDPOINT`, the address that the
+installation publishes for this service (none by default). The vpn-gateway
 authenticates the peer against the customer registry, enforces the
 tier-specific limits, and forwards the packets out via a provider exit
 matching the customer's chosen country.
@@ -47,7 +48,7 @@ PNG in-browser from the payload field on the API response.
                                 ┌──────────────┐
                                 │ WG client    │
                                 └──────┬───────┘
-                                       │ UDP :51820  (vpn.iogrid.org)
+                                       │ UDP :51820  (SERVER_ENDPOINT)
                                        ▼
                           ┌───────────────────────┐
                           │  vpn-gateway (this)   │
