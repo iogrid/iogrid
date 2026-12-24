@@ -203,11 +203,11 @@ func TestSignInMail_ASiteThatHasGivenUp(t *testing.T) {
 	} {
 		waits, ended := false, make(chan struct{}, 1)
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer func() { ended <- struct{}{} }()
 			if waits {
 				l.request <- r.Context()
 			}
 			c.route(w, r)
-			ended <- struct{}{}
 		}))
 		ask := func(ctx context.Context) int {
 			t.Helper()
