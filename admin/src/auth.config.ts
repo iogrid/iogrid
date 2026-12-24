@@ -1,6 +1,7 @@
 import type { NextAuthConfig } from "next-auth";
 import Google from "next-auth/providers/google";
 
+import { maySignIn } from "@/lib/admin-sign-in";
 import { authLogger } from "@/lib/auth-logger";
 import { provenPerson } from "@/lib/google-oauth";
 
@@ -39,7 +40,7 @@ export const authConfig = {
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      // Safe because `signIn` in `src/lib/auth.ts` only lets in an address that
+      // Safe because `signIn` below only lets in an address that
       // Google has verified and whose mailbox it runs.
       allowDangerousEmailAccountLinking: true,
     }),
@@ -94,6 +95,8 @@ export const authConfig = {
     },
   },
   callbacks: {
+    // The list of administrators is a list of addresses.
+    signIn: maySignIn,
     authorized({ auth }) {
       return !!auth?.user;
     },

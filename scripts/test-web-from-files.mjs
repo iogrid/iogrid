@@ -273,8 +273,7 @@ async function main() {
   const files = {
     NODE_EXTRA_CA_CERTS: db.guest.ca,
     DATABASE_BINDING_DIR: db.dir,
-    AUTH_SECRET_FILE: file("auth", `${secret("AUTH_SECRET")}\n`),
-    IOGRID_SERVICE_TOKEN_FILE: file("token", serviceToken),
+    SETTINGS_FILES: `AUTH_SECRET=${file("auth", `${secret("AUTH_SECRET")}\n`)} IOGRID_SERVICE_TOKEN=${file("token", serviceToken)}`,
     GOOGLE_CLIENT_SECRET_FILE: file("google", secret("GOOGLE_CLIENT_SECRET")),
     EMAIL_SERVER_HOST_FILE: file("mail-host", "127.0.0.1\n"),
     EMAIL_SERVER_PORT_FILE: file("mail-port", `${mail.port}\n`),
@@ -321,6 +320,11 @@ async function main() {
   if (app === "web") {
     check("/proxy shows the address of this installation", (await shown("/proxy")).includes("proxy.example.org:8443"));
     check("/robots.txt shows the address of this installation", (await shown("/robots.txt")).includes(`${base}/sitemap.xml`));
+    // Only iogrid.org has the server behind this script.
+    const count = "/_m/script.js";
+    const own = await serve({ ...files, AUTH_URL: "https://iogrid.org" });
+    check("the visitor count is loaded on iogrid.org and nowhere else", (await (await fetch(own.base)).text()).includes(count) && !(await shown("/")).includes(count));
+    own.stop();
   } else check("/account links to the website of this installation", (await shown("/account")).includes("https://site.example.org"));
 
   await db.changePassword();
