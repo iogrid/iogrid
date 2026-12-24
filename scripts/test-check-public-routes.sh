@@ -130,8 +130,9 @@ http_route() { # <filters of the rule> [<filters of the backend>]
   printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {rules: [{filters: [%s], backendRefs: [{name: gateway-bff, filters: [%s]}]}]}\n' "$1" "${2:-}"
 }
 
-build_route() { # <what may stand behind the id>
-  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {rules: [{matches: [{path: {type: RegularExpression, value: "/v1/builds(/[^/]+(%s)?)?"}}, {path: {type: Exact, value: /v1/xcode-versions}}], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' "$1" "$2"
+build_route() { # <what may stand behind the id> <filters of the rule> [<the last call of an iPhone>]
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {rules: [{matches: [{path: {type: RegularExpression, value: "/v1/builds(/[^/]+(%s)?)?"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: Exact, value: /v1/install-links/lookup}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
+    "$1" "${3:-/v1/installs/current/rights}" "$2"
 }
 
 bff='{name: gateway-bff, port: 8080}'
@@ -180,8 +181,12 @@ expect fail "another one that undoes it" "Middleware late touches the headers" \
 mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
 expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"
 expect fail "an HTTPRoute without it" "without the headers of from-outside" "$(http_route '')"
-expect pass "an HTTPRoute to build-gateway" ", 0 wrong" "$(build_route '/logs|/source|/lease|/artifacts/[^/]+' "$mark")"
-expect fail "an HTTPRoute that forgets a path of build-gateway" "does not publish /v1/builds/b1/lease"   "$(build_route '/logs|/source|/artifacts/[^/]+' "$mark")"
+paths='/logs|/source|/artifacts/[^/]+|/install-links(/[0-9a-f]{32})?'
+expect pass "an HTTPRoute to build-gateway" ", 0 wrong" "$(build_route "/lease|$paths" "$mark")"
+expect fail "an HTTPRoute that forgets a path of build-gateway" "does not publish /v1/builds/b1/lease" "$(build_route "$paths" "$mark")"
+expect fail "an HTTPRoute that forgets a call of an iPhone" "does not publish /v1/installs/current/rights" "$(build_route "/lease|$paths" "$mark" /v1/xcode-versions)"
+expect fail "an HTTPRoute that lets the internal calls in" "publishes /internal/v1/builds/b1/status" "$(build_route "/lease|$paths" "$mark" '/v1/installs/current/rights}}, {path: {type: PathPrefix, value: /internal')"
+expect fail "an HTTPRoute that takes a link in the address" "publishes /v1/install-links/x" "$(build_route "/lease|$paths" "$mark" '/v1/installs/current/rights}}, {path: {type: PathPrefix, value: /v1/install-links')"
 expect fail "an HTTPRoute whose backend undoes it" "without the headers of from-outside" \
   "$(http_route "$mark" '{requestHeaderModifier: {remove: [X-Iogrid-From-Outside]}}')"
 expect fail "an HTTPRoute that sets the mark and removes it" "without the headers of from-outside" \

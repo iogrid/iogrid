@@ -9,8 +9,8 @@ docs/operator/public-api.md: whoever publishes a new method adds it in both
 places. Every rule that leads to a coordinator service, on whatever host, must have
 the middleware `from-outside`; that must be there once, set exactly OUTSIDE, and no
 other may touch those headers. An HTTPRoute has a filter for it, and one that leads
-to build-gateway must publish all its paths of the table; what others publish is not
-checked. No other kind of route may lead to a service.
+to build-gateway must publish all its paths of the table and none of the closed ones;
+what others publish is not checked. No other kind of route may lead to a service.
 Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. That no workload
 names the Secret with the key of the test chain's payer: no service pays out. And
@@ -354,6 +354,9 @@ def main(files):
                         for path in PUBLISHED[BUILD, "build-gateway"]:
                             if not any(takes(m.get("path") or {}, path) for m in r.get("matches") or [{}]):
                                 wrong(f"does not publish {path}")
+                        for host, path in CLOSED:
+                            if host == BUILD and any(takes(m.get("path") or {}, path) for m in r.get("matches") or [{}]):
+                                wrong(f"publishes {path}")
             if kind in OTHER_ROUTES and any(is_name(s, c) for s in strings(spec) for c in COORDINATOR):
                 wrong("leads to a service past the headers of from-outside")
             if kind == "Middleware":
