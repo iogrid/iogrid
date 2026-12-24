@@ -9,7 +9,15 @@ the UI until `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are configured.
 (Mobile apps sign in with Apple — handled in the mobile client, not here.)
 
 1. **Magic link** via Stalwart SMTP at `mail.openova.io`. One-shot,
-   10-minute, SHA-256-hashed at rest. Rate-limited per-email + per-IP.
+   10-minute, SHA-256-hashed at rest. Rate-limited per-email + per-IP; an
+   hour begins with the first mail and ends an hour later.
+   One bare address, `name@domain`, is taken (`mail.Address` in
+   `coordinator/shared/mail`) for a link, for a step-up, as a new
+   `primary_email` and for an invitation to a workspace; a domain with letters
+   outside ASCII is written with them, not as `xn--`. An address that a sign-in
+   has proven is kept as the website, Google or Apple gives it, and
+   `EnsureIdentifier` keeps the `verified_email` of our own web server, in small
+   letters; a mail to one of them still goes only to a bare address.
 2. **Google OAuth** (authorization-code + PKCE). We pull `sub`, `email`,
    `email_verified`, `hd`, plus the full verified-emails list via the
    People API. Verified secondaries enable auto-merge.

@@ -37,6 +37,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // ServiceTokenEnv names the env-var that, when set, enables the BFF
@@ -427,7 +428,10 @@ func (v *JWTVerifier) Verify(token string) (*Claims, error) {
 // its own — that's RequireAuth's job. This split lets routes opt into
 // optional auth (e.g. /api/v1/me returns 401 explicitly with an error
 // envelope; rate limiters can still see the IP).
-func Middleware(v Verifier, logger *slog.Logger) func(http.Handler) http.Handler {
+//
+// callers counts who names a user in a header: only the two websites do, and
+// only the one for operators names an administrator.
+func Middleware(v Verifier, logger *slog.Logger, callers *workload.Receiver) func(http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -447,6 +451,11 @@ func Middleware(v Verifier, logger *slog.Logger) func(http.Handler) http.Handler
 			// browser fetches to /api/v1/* without a real JWT.
 			if svcauth.Allowed(r, os.Getenv(ServiceTokenEnv)) {
 				if c, ok := claimsFromServiceHeaders(r); ok {
+					if c.IsAdmin() {
+						callers.Count(r, workload.Admin)
+					} else {
+						callers.Count(r, workload.Web, workload.Admin)
+					}
 					next.ServeHTTP(w, r.WithContext(withClaims(r.Context(), c)))
 					return
 				}

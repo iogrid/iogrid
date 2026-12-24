@@ -15,6 +15,7 @@ import re
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 from unittest import mock
 
 from cryptography import x509
@@ -27,7 +28,8 @@ import ios_signing
 
 TEAM = "TEAM123456"
 PASSWORD = "p12-password"
-WORKFLOW = pathlib.Path(__file__).resolve().parents[3] / ".github/workflows/mobile-ios-ci.yml"
+SCRIPTS = pathlib.Path(__file__).resolve().parent
+WORKFLOW = SCRIPTS.parents[2] / ".github/workflows/mobile-ios-ci.yml"
 
 
 def make_cert(name="Apple Distribution: Example (TEAM123456)", team=TEAM, days=200):
@@ -65,6 +67,14 @@ def asc_record(cert, cert_id="LIVECERT01"):
         "expirationDate": "2027-06-18T06:09:10.000+0000"}}
 
 
+def api_key():
+    """The secrets of an App Store Connect key that nobody has."""
+    p8 = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    return {"APP_STORE_CONNECT_KEY_ID": "KEYID", "APP_STORE_CONNECT_ISSUER_ID": "issuer",
+            "APP_STORE_CONNECT_PRIVATE_KEY": base64.b64encode(p8).decode()}
+
+
 class VerifyCert(unittest.TestCase):
     def setUp(self):
         self.key, self.cert = make_cert()
@@ -72,16 +82,11 @@ class VerifyCert(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.out = os.path.join(self.tmp.name, "dist.p12")
         self.github_env = os.path.join(self.tmp.name, "github_env")
-        p8 = ec.generate_private_key(ec.SECP256R1()).private_bytes(
-            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption())
         self.env = {
+            **api_key(),
             "IOS_DIST_CERT_P12": p12_b64(self.key, self.cert),
             "IOS_DIST_P12_PASSWORD": PASSWORD,
             "APPLE_TEAM_ID": TEAM,
-            "APP_STORE_CONNECT_KEY_ID": "KEYID",
-            "APP_STORE_CONNECT_ISSUER_ID": "issuer",
-            "APP_STORE_CONNECT_PRIVATE_KEY": base64.b64encode(p8).decode(),
             "GITHUB_ENV": self.github_env,
         }
         self.live = [asc_record(self.cert)]
@@ -238,16 +243,198 @@ class VerifyProfile(unittest.TestCase):
         self.assertEqual(self.check("io.iogrid.app", None), 1)
 
 
-class SharedCertInvariant(unittest.TestCase):
-    """The release workflow must never create or revoke a certificate."""
+class Apple:
+    """A stand-in of App Store Connect with the profiles of all apps of the team."""
 
-    def test_workflow_never_touches_certificates(self):
+    def __init__(self):
+        self.profiles, self.apps, self.requests = [], [], []
+
+    def add(self, name, app, content=b"", expires="2099-01-01T00:00:00.000+0000", **other):
+        self.apps.append({"type": "bundleIds", "id": f"APP{len(self.apps)}", "attributes": {"identifier": app}})
+        self.profiles.append({
+            "type": "profiles", "id": f"PROFILE{len(self.profiles)}",
+            "attributes": {"name": name, "profileType": "IOS_APP_STORE", "profileState": "ACTIVE",
+                           "profileContent": base64.b64encode(content).decode(),
+                           "expirationDate": expires, **other},
+            "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": self.apps[-1]["id"]}}}})
+
+    def urlopen(self, request, timeout=None):
+        """Like Apple's: the filter also finds longer names. Takes no request that changes anything."""
+        url = urllib.parse.urlsplit(request.full_url)
+        query = dict(urllib.parse.parse_qsl(url.query))
+        self.requests.append(request)
+        if (request.get_method(), url.path, query["include"]) != ("GET", "/v1/profiles", "bundleId"):
+            raise AssertionError(f"{request.get_method()} {request.full_url}")
+        found = [p for p in self.profiles if query["filter[name]"] in p["attributes"]["name"]]
+        return io.BytesIO(json.dumps({"data": found, "included": self.apps}).encode())
+
+
+class FetchProfile(unittest.TestCase):
+    APP = "io.iogrid.app"
+    NAME = "iogrid App Store"
+
+    def setUp(self):
+        self.apple = Apple()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = pathlib.Path(tmp.name, "app.mobileprovision")
+
+    def fetch(self, bundle_id=APP):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, api_key(), clear=True), \
+                mock.patch("urllib.request.urlopen", self.apple.urlopen), \
+                mock.patch("time.sleep"), contextlib.redirect_stdout(out):
+            rc = ios_signing.main(["ios_signing.py", "fetch-profile", bundle_id, str(self.file)])
+        return rc, out.getvalue()
+
+    def add_siblings(self):
+        self.apple.add(f"Sibling {self.NAME}", "com.sibling.app", b"sibling, longer name")
+        self.apple.add(f"{self.NAME} 2", "com.sibling.app", b"sibling, name begins with ours")
+        self.apple.add(self.NAME, "com.sibling.app", b"sibling, our name")
+        self.apple.add(self.NAME, f"{self.APP}.other", b"sibling, identifier begins with ours")
+        self.apple.add(self.NAME, f"com.sibling.{self.APP}", b"sibling, identifier ends with ours")
+
+    def test_takes_ours_out_of_those_of_the_team(self):
+        self.add_siblings()
+        self.apple.add(self.NAME, self.APP, b"ours")
+        self.apple.add("iogrid PacketTunnelProvider App Store", f"{self.APP}.PacketTunnelProvider", b"extension")
+        self.add_siblings()
+        self.assertEqual(self.fetch()[0], 0)
+        self.assertEqual(self.file.read_bytes(), b"ours")
+        self.assertEqual(self.fetch(f"{self.APP}.PacketTunnelProvider")[0], 0)
+        self.assertEqual(self.file.read_bytes(), b"extension")
+
+    def test_takes_the_usable_one_of_two(self):
+        self.apple.add(self.NAME, self.APP, b"old", profileState="INVALID")
+        self.apple.add(self.NAME, self.APP, b"ours")
+        self.assertEqual(self.fetch()[0], 0)
+        self.assertEqual(self.file.read_bytes(), b"ours")
+
+    def test_stops_with_a_sentence_and_changes_nothing(self):
+        def only_longer_names():
+            self.apple.add(f"Sibling {self.NAME}", "com.sibling.app")
+
+        def nothing():
+            pass
+
+        for add, says in (
+                (nothing, "there is no profile 'iogrid App Store' at Apple"),
+                (only_longer_names, "there is no profile 'iogrid App Store' at Apple"),
+                (self.add_siblings, "belongs to another app of the team"),
+                (lambda: self.apple.add(self.NAME, self.APP, profileState="INVALID"), "INVALID"),
+                (lambda: self.apple.add(self.NAME, self.APP, profileType="IOS_APP_ADHOC"), "IOS_APP_ADHOC"),
+                (lambda: self.apple.add(self.NAME, self.APP, expires="2020-01-31T00:00:00.000+0000"),
+                 "expires 2020-01-31")):
+            with self.subTest(says):
+                self.apple = Apple()
+                add()
+                rc, out = self.fetch()
+                self.assertEqual(rc, 1)
+                self.assertIn("::error title=iOS signing::", out)
+                self.assertIn(says, out)
+                self.assertIn("beside those that are there and under a new name", out)
+                self.assertNotIn("sibling", out)  # the log is public
+                self.assertFalse(self.file.exists())
+                self.assertEqual(len(self.apple.requests), 1)
+
+    def test_asks_nothing_for_an_app_that_is_not_ours(self):
+        self.add_siblings()
+        rc, out = self.fetch("com.sibling.app")
+        self.assertEqual((rc, self.apple.requests), (1, []))
+        self.assertIn("not an app of this repository", out)
+
+    def test_xcode_is_told_the_same_names(self):
+        ruby = (SCRIPTS / "add-network-extension-target.rb").read_text()
+        told = re.findall(r"PROVISIONING_PROFILE_SPECIFIER'\]?\s*=>?\s*'([^']+)'", ruby)
+        self.assertEqual(sorted(told), sorted(ios_signing.PROFILES.values()))
+
+
+class CheckGroups(unittest.TestCase):
+    def check(self, *groups):
+        """Each group: the app it belongs to, its name, whether it gets every build."""
+        apps = {}
+        for i, (app, _, _) in enumerate(groups):
+            apps.setdefault(app, []).append({"type": "betaGroups", "id": f"G{i}"})
+        answer = {
+            "data": [{"attributes": {"bundleId": app}, "relationships": {"betaGroups": {"data": of}}}
+                     for app, of in apps.items()],
+            "included": [{"type": "betaGroups", "id": f"G{i}",
+                          "attributes": {"name": name, "hasAccessToAllBuilds": every}}
+                         for i, (_, name, every) in enumerate(groups)]}
+        requests = []
+
+        def urlopen(request, timeout=None):
+            requests.append(request.get_method())
+            return io.BytesIO(json.dumps(answer).encode())
+
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, api_key(), clear=True), \
+                mock.patch("urllib.request.urlopen", urlopen), contextlib.redirect_stdout(out):
+            rc = ios_signing.main(["ios_signing.py", "check-groups", "io.iogrid.app"])
+        self.assertEqual(requests, ["GET"])
+        return rc, out.getvalue()
+
+    def test_stops_when_an_upload_would_reach_a_phone(self):
+        ours, other = "io.iogrid.app", "io.iogrid.app.sibling"
+        self.assertEqual(self.check((ours, "team", False), (other, "their group", True))[0], 0)
+        rc, out = self.check((ours, "vpn-beta", None), (ours, "team", True), (other, "their group", True))
+        self.assertEqual(rc, 1)
+        self.assertIn("in place of the one they have installed: team.", out)
+        rc, out = self.check((other, "their group", False))
+        self.assertEqual(rc, 1)
+        self.assertIn("has no app io.iogrid.app:", out)
+
+
+class MatchEntitlements(unittest.TestCase):
+    SIGN_IN = "com.apple.developer.applesignin"
+    LINKS = "com.apple.developer.associated-domains"
+    VPN = "com.apple.developer.networking.networkextension"
+
+    def left(self, *granted):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, app = pathlib.Path(tmp, "p.plist"), pathlib.Path(tmp, "a.entitlements")
+            profile.write_bytes(plistlib.dumps({"Entitlements": {right: ["*"] for right in granted}}))
+            app.write_bytes(plistlib.dumps({right: ["x"] for right in (self.SIGN_IN, self.LINKS, self.VPN)}))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = ios_signing.main(["ios_signing.py", "match-entitlements", str(profile), str(app)])
+            self.assertEqual(rc, 0)
+            return set(plistlib.loads(app.read_bytes())), out.getvalue().count("::warning::")
+
+    def test_leaves_out_only_what_the_app_can_do_without(self):
+        self.assertEqual(self.left(self.SIGN_IN, self.LINKS, self.VPN), ({self.SIGN_IN, self.LINKS, self.VPN}, 0))
+        self.assertEqual(self.left(self.SIGN_IN, self.VPN), ({self.SIGN_IN, self.VPN}, 1))
+        # Without the VPN there is no app: the archive has to fail.
+        self.assertEqual(self.left(), ({self.VPN}, 2))
+
+
+class OnlyTheUpload(unittest.TestCase):
+    """At Apple the workflow changes nothing but to upload its own build, and that by hand."""
+
+    def test_workflow_changes_nothing_else_at_apple(self):
         code = "\n".join(line for line in WORKFLOW.read_text().splitlines()
                          if not line.lstrip().startswith("#"))
-        self.assertEqual(re.findall(r"fastlane\s+(?:run\s+)?(?:cert|get_certificates|match)\b", code), [])
-        self.assertEqual(code.count("/v1/certificates"), 0)
-        deletes = re.findall(r"v1/(\w+)/\{\w+\}',\s*headers=\w+, method='DELETE'", code)
-        self.assertEqual((deletes, code.count("DELETE")), (["profiles"], 1))
+        self.assertEqual(re.findall(r"fastlane|\bsigh\b|api\.appstoreconnect|allowProvisioningUpdates|"
+                                    r"\b(?:DELETE|POST|PATCH|PUT)\b", code), [])
+        self.assertEqual(re.findall(r"\baltool +(-\S+)", code), ["--upload-app"])
+        self.assertEqual(set(re.findall(r"scripts/([\w.-]+)", code)),
+                         {"ios_signing.py", "add-network-extension-target.rb", "test-swift.sh"})
+        script = (SCRIPTS / "ios_signing.py").read_text()
+        self.assertEqual(re.findall(r"method=|data=|\b(?:DELETE|POST|PATCH|PUT)\b", script), [])
+
+    def test_build_on_our_own_mac(self):
+        """It runs the Swift tests, and leaves the signature of the simulator app to Xcode."""
+        code = "\n".join(line for line in (SCRIPTS / "build-for-simulator.sh").read_text().splitlines()
+                         if not line.lstrip().startswith("#"))
+        self.assertIn("\nbash scripts/test-swift.sh\n", code)
+        self.assertNotIn("CODE_SIGN", code)
+
+    def test_no_merge_uploads_the_app(self):
+        workflow = WORKFLOW.read_text()
+        triggers = workflow.split("\non:\n")[1].split("\nconcurrency:")[0]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch", "pull_request"])
+        upload = workflow.split("\n  build:\n")[1].split("\n  pr-build-validation:\n")[0]
+        self.assertIn("\n    if: github.event_name != 'pull_request'\n", upload)
+        self.assertIn("altool --upload-app", upload)
 
 
 if __name__ == "__main__":

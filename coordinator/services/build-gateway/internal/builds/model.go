@@ -237,6 +237,11 @@ type Job struct {
 	// source, command and results together. 0 if a gateway from before ADR 0003 took the
 	// build; that means DefaultTimeoutSecs.
 	TimeoutSecs int `json:"timeout_secs"`
+	// LeaseSecs: the customer has promised to ask for the build at least that often, and
+	// ReapStale cancels it when they do not. 0 if they need not.
+	LeaseSecs int `json:"lease_secs,omitempty"`
+	// SeenAt is when they last asked, to a tenth of LeaseSecs. nil if they never did.
+	SeenAt *time.Time `json:"-"`
 	// ArtifactPaths are the patterns of what the build returns; nil for nothing.
 	ArtifactPaths []string `json:"artifact_paths"`
 	// ResultsNote says why nothing comes back.

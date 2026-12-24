@@ -39,6 +39,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { auth } from "@/lib/auth";
+import { workloadHeader } from "@/lib/workload";
 
 /** Options for a single proxy call. */
 export interface ProxyToBffOptions {
@@ -134,6 +135,7 @@ export async function proxyToBff(
   const outHeaders: Record<string, string> = {
     authorization: `Bearer ${serviceToken}`,
     "x-iogrid-user-id": userId,
+    ...(await workloadHeader("gateway-bff")),
   };
   if (session_user.email) {
     outHeaders["x-iogrid-user-email"] = session_user.email;
@@ -167,6 +169,8 @@ export async function proxyToBff(
       body,
       // SSE: never cache.
       cache: "no-store",
+      // It would take who we and the user are to another host.
+      redirect: "error",
       // Hint Node fetch to keep the connection alive for streaming.
       // @ts-expect-error — `duplex` is Node-specific but required for
       // streaming the response body back; ignored by TS dom-fetch.

@@ -17,8 +17,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	netmail "net/mail"
 	"os"
-	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/grid"
@@ -39,6 +39,7 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -70,9 +71,7 @@ func main() {
 	}
 
 	// Postgres pool — shared infra package handles DSN + pooling.
-	dbCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	pool, err := db.NewPool(dbCtx, db.Config{URL: cfg.DatabaseURL})
+	pool, err := db.Connect(ctx, db.Config{URL: cfg.DatabaseURL})
 	if err != nil {
 		logger.Error("db pool failed", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -138,6 +137,7 @@ func main() {
 		OffRamp: offRampSvc,
 		Grid:    gridDeps,
 		Credit:  &server.CreditDeps{Ledger: credit, ServiceToken: svcauth.FromEnv(logger), Logger: logger},
+		Callers: workload.NewReceiver(workload.BillingSvc, logger),
 	}
 
 	if err := sharedserver.Run(ctx, sharedserver.Options{
@@ -159,13 +159,18 @@ func alarmMail(cfg *config.Config, logger *slog.Logger) ledger.Mail {
 		logger.Error("IOGRID_ALARM_MAIL_TO is not set: nobody gets a mail about an alarm")
 		return nil
 	}
+	to, err := netmail.ParseAddress(cfg.AlarmMailTo) // the operators may have written a name with it
+	if err != nil {
+		logger.Error("nobody gets a mail about an alarm: IOGRID_ALARM_MAIL_TO is not one e-mail address")
+		return nil
+	}
 	sender, err := mail.NewSMTP(cfg.SMTP)
 	if err = errors.Join(cfg.SMTPError, err); err != nil {
 		logger.Error("nobody gets a mail about an alarm", slog.String("error", err.Error()))
 		return nil
 	}
 	return func(ctx context.Context, subject, text string) error {
-		return sender.Send(ctx, mail.Message{To: cfg.AlarmMailTo, Subject: subject, TextBody: text})
+		return sender.Send(ctx, mail.Message{To: to.Address, Subject: subject, TextBody: text})
 	}
 }
 

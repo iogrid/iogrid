@@ -71,7 +71,7 @@ func main() {
 	var st store.Store
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL != "" {
-		pool, err := db.NewPool(ctx, db.Config{URL: databaseURL})
+		pool, err := db.Connect(ctx, db.Config{URL: databaseURL})
 		if err != nil {
 			logger.Error("db pool failed", slog.String("error", err.Error()))
 			os.Exit(1)

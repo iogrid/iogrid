@@ -17,6 +17,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 var assignedRe = regexp.MustCompile(`^/v1/providers/([^/]+)/assigned-workloads(/|$)`)
@@ -53,8 +54,11 @@ func MountGuarded(deps Deps, serviceToken, dispatchToken string, keys providerau
 				svcauth.Refuse(w, serviceToken)
 				return
 			case r.URL.Path == workloadsv1connect.WorkloadSubmissionServiceSubmitWorkloadProcedure:
-				r = r.WithContext(context.WithValue(r.Context(), fromBuildGateway{},
-					svcauth.Equal(r.Header.Get("X-Iogrid-Dispatch-Token"), dispatchToken)))
+				builds := svcauth.Equal(r.Header.Get("X-Iogrid-Dispatch-Token"), dispatchToken)
+				if builds {
+					deps.Callers.Count(r, workload.BuildGateway)
+				}
+				r = r.WithContext(context.WithValue(r.Context(), fromBuildGateway{}, builds))
 			}
 			next.ServeHTTP(w, r)
 		})
