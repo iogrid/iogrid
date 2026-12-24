@@ -12,9 +12,7 @@ const root = existsSync(path.join(above, "pnpm-workspace.yaml")) ? above : __dir
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  experimental: {
-    typedRoutes: true,
-  },
+  typedRoutes: true,
   // 301 redirects for the /provide → /provider rename done in EPIC #422
   // (the "Provider" persona virtual app got a singular noun to match
   // /customer / /vpn / /account). Any external link that still says

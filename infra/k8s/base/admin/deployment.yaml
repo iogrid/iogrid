@@ -30,7 +30,7 @@ spec:
         prometheus.io/path: "/metrics"
     spec:
       serviceAccountName: admin
-      automountServiceAccountToken: true
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
