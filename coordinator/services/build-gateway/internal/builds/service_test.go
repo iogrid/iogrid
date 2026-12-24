@@ -161,7 +161,7 @@ func TestSubmit_DefaultsXcodeVersion(t *testing.T) {
 		t.Fatalf("expected default xcode version, got %q", b.XcodeVersion)
 	}
 	subs := fx.disp.Submissions()
-	if !strings.HasSuffix(subs[0].TartImage, ":"+xcode.Latest) {
+	if _, latest, _ := xcode.Resolve(xcode.Latest); subs[0].TartImage != latest {
 		t.Fatalf("expected latest tart image, got %s", subs[0].TartImage)
 	}
 }
