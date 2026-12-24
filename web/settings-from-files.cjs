@@ -1,6 +1,7 @@
 // Lets web and admin take their secrets from mounted files instead of
 // environment variables: X_FILE for every setting X in `names`, and
-// DATABASE_BINDING_DIR (docs/RUNBOOKS.md §5, "Secrets as files").
+// DATABASE_BINDING_DIR (docs/RUNBOOKS.md §5, "Secrets as files"). And refuses
+// half a sign-in at the organization's own issuer (IOGRID_OIDC_…, same place).
 //
 // The image starts the server with `node -r ./settings-from-files.cjs`, so this
 // runs before the first module of the app, also before those that read
@@ -22,6 +23,7 @@ const names = [
   "EMAIL_SERVER_USER",
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
+  "IOGRID_OIDC_CLIENT_SECRET",
   "IOGRID_SERVICE_TOKEN",
   "NEXTAUTH_SECRET",
 ];
@@ -66,8 +68,24 @@ function load(env) {
   }
 }
 
+// src/lib/organization.ts uses these settings. No value is in a message.
+function checkIssuer(env) {
+  const needed = ["IOGRID_OIDC_ISSUER", "IOGRID_OIDC_CLIENT_ID", "IOGRID_OIDC_CLIENT_SECRET"];
+  const given = [...needed, "IOGRID_OIDC_NAME"].filter((name) => env[name]);
+  const missing = needed.filter((name) => !env[name]);
+  if (given.length === 0) return;
+  if (missing.length > 0) {
+    throw new Error(`${given.join(", ")} set without ${missing.join(", ")}: set all of them or none`);
+  }
+  // Whoever answers under this address says who somebody is: it needs TLS.
+  if (!/^https:\/\/[^\s?#@]+$/.test(env.IOGRID_OIDC_ISSUER) || !URL.canParse(env.IOGRID_OIDC_ISSUER)) {
+    throw new Error("IOGRID_OIDC_ISSUER is not an https address without a query, a fragment and a login");
+  }
+}
+
 try {
   load(process.env);
+  checkIssuer(process.env);
 } catch (err) {
   console.error(`refusing to start: ${err.message}`);
   process.exit(1);

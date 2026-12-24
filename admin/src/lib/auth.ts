@@ -5,8 +5,10 @@ import Nodemailer from "next-auth/providers/nodemailer";
 import { authConfig } from "@/auth.config";
 import { db } from "@/db/client";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
-import { addressIsProven } from "@/lib/google-oauth";
+import { maySignIn } from "@/lib/admin-sign-in";
+import { findByAddress } from "@/lib/find-by-address";
 import { mailServer } from "@/lib/mail-server";
+import { organizationProviders } from "@/lib/organization";
 
 /**
  * iogrid admin identity — NextAuth.js v5 (node-only configuration).
@@ -23,20 +25,23 @@ import { mailServer } from "@/lib/mail-server";
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
   adapter: db
-    ? DrizzleAdapter(db, {
-        usersTable: users,
-        accountsTable: accounts,
-        sessionsTable: sessions,
-        verificationTokensTable: verificationTokens,
-      })
+    ? findByAddress(
+        DrizzleAdapter(db, {
+          usersTable: users,
+          accountsTable: accounts,
+          sessionsTable: sessions,
+          verificationTokensTable: verificationTokens,
+        }),
+      )
     : undefined,
   providers: [
     ...authConfig.providers,
+    ...organizationProviders(),
     Nodemailer({ server: mailServer(), from: process.env.EMAIL_FROM }),
   ],
   callbacks: {
     ...authConfig.callbacks,
     // The list of administrators is a list of addresses.
-    signIn: addressIsProven,
+    signIn: maySignIn,
   },
 });

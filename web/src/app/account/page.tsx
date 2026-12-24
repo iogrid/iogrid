@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import { auth, signIn } from "@/lib/auth";
 import { googleSignInEnabled } from "@/lib/google-oauth";
+import { organizationButton } from "@/lib/organization";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 import { PortalShell } from "@/components/layout/portal-shell";
 import { ACCOUNT_NAV } from "@/app/account/nav";
@@ -14,7 +15,8 @@ export const metadata = { title: "Account — iogrid" };
 /**
  * /account — gateway for the identity surface.
  *
- *   - Unauthenticated: render the sign-in panel (Google OAuth + magic link).
+ *   - Unauthenticated: render the sign-in panel (the organization's issuer,
+ *     Google OAuth, magic link).
  *   - Authenticated: render the profile card + section nav.
  *
  * NextAuth v5's `auth()` works inside a Server Component, so the
@@ -34,6 +36,10 @@ export default async function AccountPage({
       "use server";
       await signIn("google", { redirectTo: callbackUrl ?? "/" });
     }
+    async function signInWithOrganization() {
+      "use server";
+      await signIn("organization", { redirectTo: callbackUrl ?? "/" });
+    }
     async function signInWithEmail(formData: FormData) {
       "use server";
       const email = String(formData.get("email") ?? "");
@@ -44,6 +50,7 @@ export default async function AccountPage({
       );
       redirect(url as Route);
     }
+    const organization = organizationButton();
     return (
       <SignInPanel
         signInWithGoogle={signInWithGoogle}
@@ -51,6 +58,9 @@ export default async function AccountPage({
         callbackUrl={callbackUrl}
         message={signInMessage(error)}
         googleEnabled={googleSignInEnabled()}
+        organization={organization}
+        signInWithOrganization={signInWithOrganization}
+        emailEnabled={!organization || !!process.env.EMAIL_SERVER_HOST}
       />
     );
   }

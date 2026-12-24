@@ -3,6 +3,8 @@
 # Lower the number, or take the line away, when a place is gone.
 
 # Stays.
+admin/src/test/gate.test.ts mail 3 | who may open the admin console, with made-up people
+scripts/test-organization-sign-in.mjs mail 1 | the sign-in of a made-up person
 coordinator/services/vpn-gateway/internal/wireguard/mail_test.go address 1 | a public IPv6 address is what the test is about
 coordinator/shared/publicnet/publicnet.go address 1 | the range of the 6to4 relays, from the standard
 coordinator/shared/publicnet/publicnet_test.go address 19 | borders of public ranges are what the test is about

@@ -513,6 +513,28 @@ Every secret can come from a mounted file instead of an environment variable. Th
 - **TLS to PostgreSQL.** `sslmode` works as in libpq, from the address, `PGSSLMODE` or the file of `DATABASE_BINDING_DIR`: `disable`; `prefer` (the default, encrypted when the server offers it); `require` (encrypted, any certificate); `verify-ca` and `verify-full` (a certificate of `sslrootcert`, `PGSSLROOTCERT` or `ca.crt`; without one, of a public CA).
 - **Mail.** Without `EMAIL_SERVER_USER` no login is sent. With it the server must offer STARTTLS, or no mail is sent: a login never travels unencrypted. Port 465 starts with TLS.
 
+### Sign-in at the organization's own issuer
+
+`web` and `admin` can sign people in at one OpenID Connect issuer of the installation, for example the Keycloak of the platform it runs on. Without these settings the sign-in page has no button for it.
+
+| Setting | What it is |
+|---|---|
+| `IOGRID_OIDC_ISSUER` | The address of the issuer, exactly as it writes it itself: `https://<sign-in host>/realms/<realm>` for a Keycloak. Only https. |
+| `IOGRID_OIDC_CLIENT_ID` | The id of the client that is registered there. One client can serve both apps. |
+| `IOGRID_OIDC_CLIENT_SECRET` or `IOGRID_OIDC_CLIENT_SECRET_FILE` | Its secret. Read once at the start: restart the workload after a change. |
+| `IOGRID_OIDC_NAME` | The text on the button. Default `Sign in with your organization`. |
+
+- **All or none.** With only some of the first three the server refuses to start and names what is missing.
+- **At the issuer** register a confidential client for the authorization code flow, with the scopes `openid profile email` and the return addresses `https://<website host>/api/auth/callback/organization` and `https://<console host>/api/auth/callback/organization`. `email` and `email_verified` must be in the ID token; at a Keycloak they are. Every address that the issuer names for the server must be https too, or nobody can sign in. The address of its sign-in page is not checked: look at it once, `authorization_endpoint` in `<issuer>/.well-known/openid-configuration`.
+- **Whom this trusts.** This one issuer decides who owns an address, any address: who has it there, verified, gets the account that the address has here, also one that was made by a link by email or with Google, and also the console when the address is one of an administrator. So set only an issuer that you trust that far. An address without `email_verified: true` gets no account; the page says why. Two people with the same address there, which a Keycloak can be set to allow, are one account here.
+- **The address is the person.** The name and the picture are kept with it, but neither the issuer's number of the person nor a token. So who gets a new address there starts here with a new, empty account: workspaces, keys and earnings stay with the old address, and whoever has that one next gets them.
+- **Administrators** are still the addresses in `IOGRID_ADMIN_EMAILS`. Roles and groups of the issuer are not read. With Google only an address counts there whose mailbox Google runs: gmail.com or a company's at Google.
+- **Sign-out** ends the session of iogrid, not the one at the issuer: the next press of the button can sign the same person in without a question. The other way round, who is locked out at the issuer keeps an open session of iogrid until it ends, 30 days after the sign-in. For the console take the address off the list; a new `AUTH_SECRET` ends every session.
+- **Network.** The policies in `infra/k8s/base/web` and `infra/k8s/base/admin` do not let the two reach an issuer. The installation opens the way to it on port 443 for both, in its own overlay. The comparison of section 6 then names this rule as not in the table: that line is right and stays. An issuer with a certificate of a private CA also needs `NODE_EXTRA_CA_CERTS`.
+- **Without a mail server** (`EMAIL_SERVER_HOST` is not set) the page has no field for a link by email.
+- **Closed website.** With `IOGRID_PRIVATE_BETA=true` the sign-in page of `web` is closed, also for this way. Only the page: `/api/auth` still signs in whoever calls it, so the switch hides the website and is no lock.
+- **When it does not work** the page says that the sign-in did not work, after about 10 seconds when the issuer does not answer. The reason is in the log of the app, in the line with `[auth][error]`, with the issuer's own word for it, for example `invalid_scope` when the client has no scope `email`: never a token, a name or an address of a person.
+
 ### Adding a new env var
 
 Adding a new operator-facing env var to any coordinator service or to the Next.js web:
@@ -560,7 +582,7 @@ kubectl -n iogrid get deployment,statefulset,daemonset,cronjob,configmap,secret 
     | (capture("^[a-z][a-z0-9+.-]*://([^/?#@]*@)?(?<h>[\\w.-]+(:\\d+)?)([/?#][^@]*)?$")
     // capture("^(?<h>[\\w-]*(\\.[\\w-]+)*:\\d+|[\\w-]+(\\.[\\w-]+)+|\\d+)$") // {h: "?"}).h;
   def switch: test("^(google_client_id|iogrid_private_beta)$"; "i");
-  def wanted: switch or test("(^|_)(url|uri|dsn|addr|address|host|port|endpoint)(_file)?$"; "i");
+  def wanted: switch or test("(^|_)(url|uri|dsn|addr|address|host|port|endpoint)(_file)?$|^iogrid_oidc_issuer$"; "i");
   def shown($name): if $name | switch | not then host elif IN("", "true", "false") then tojson else "set" end;
   .items[] | "\(.kind)/\(.metadata.name)" as $o
   | if .kind == "Secret" or .kind == "ConfigMap" then
@@ -579,7 +601,7 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
   | [.. | strings | scan("[\\w-]+\\.iogrid(?:\\.svc[\\w.]*)?(?::\\d+)?(?![\\w.-])")] | unique[] | "\($o) \(.)"'
 ```
 
-Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet), or `IOGRID_PRIVATE_BETA` of `web` is not `"true"` (443 or 587). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
+Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet), or `IOGRID_PRIVATE_BETA` of `web` is not `"true"` (443 or 587). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
 **The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, and the mail server before you apply `identity-svc` and `admin`: only in the installation's own overlay, in a folder outside this repository.
 
