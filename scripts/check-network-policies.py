@@ -18,17 +18,20 @@ The file of an installation has what only that one knows, and never goes into Gi
 
     nodes: [203.0.113.7/32]                   # the public addresses of its nodes
     mail: [{ipBlock: {cidr: 203.0.113.25/32}}]  # its mail server, as a NetworkPolicy writes it
+    kubernetesApi: {addresses: [203.0.113.7/32], port: 6443}  # its API server
 
 With it, a policy leaves out the nodes where its row says so, and mail goes to that
 server only. `nodes: none` = no node has a public address, `mail: none` = no mail is
-sent, and no policy may have a rule for it. Without the file, an address of a machine
-in a policy is wrong.
+sent, and no policy may have a rule for it. With `kubernetesApi` each rule for the API
+server has exactly these addresses and this port; without it, that rule is for every
+address on port 6443. Without the file, an address of a machine in a policy is wrong.
 
 What it does not see: a Service whose targetPort is another port than the one in the
 table, and pods made by a kind that `pods` does not know.
 """
 import argparse
 import importlib.util
+import ipaddress
 import sys
 from pathlib import Path
 
@@ -46,6 +49,24 @@ OUTSIDE = {*TABLE["peers"], "internet", "anywhere"}  # no workload of ours
 PRIVATE = {"10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"}
 DNS = {("dns", "53/UDP"), ("dns", "53")}
 NODES = set()
+API_PORT = 6443  # of the API server, in the rows of the table: k3s and kubeadm
+
+
+def api_server(path, own):
+    """Puts the addresses and the port of the installation in place of every address."""
+    try:
+        port, addresses = own["port"], [str(ipaddress.ip_network(a)) for a in own["addresses"]]
+        good = set(own) == {"port", "addresses"} and isinstance(port, int) and addresses and all(
+            ipaddress.ip_network(a).prefixlen >= 16 for a in addresses)
+    except (KeyError, TypeError, ValueError):
+        good = False
+    if not good:
+        sys.exit(f"{path}: `kubernetesApi` needs `addresses`, a list like [203.0.113.7/32] of machines or their own "
+                 "network, and `port`")
+    TABLE["peers"] |= {f"the API server {a}": [{"ipBlock": {"cidr": a}}] for a in addresses}
+    ROWS[:] = [new for r in ROWS for new in (
+        [{**r, "to": f"the API server {a}", "port": port} for a in addresses]
+        if r["to"] == "anywhere" and r["port"] == API_PORT else [r])]
 
 
 def installation(path):
@@ -54,6 +75,8 @@ def installation(path):
     if not all(x == "none" or x and isinstance(x, list) for x in (nodes, mail)):
         sys.exit(f"{path}: `nodes` and `mail` must be filled in: a list, or `none`")
     NODES.update(() if nodes == "none" else nodes)
+    if "kubernetesApi" in own:
+        api_server(path, own["kubernetesApi"])
     mails = [r for r in ROWS if r["to"] == "anywhere" and r["port"] == 587]
     if mail == "none":
         ROWS[:] = [r for r in ROWS if r not in mails]
@@ -116,7 +139,8 @@ def opened(specs, side, peers, workloads):
 
 def nodes_open(specs):
     """The nodes that the rules for the internet do not leave out."""
-    blocks = [p["ipBlock"] for s in specs for rule in s.get("egress") or () for p in rule.get("to") or () if "ipBlock" in p]
+    blocks = [p["ipBlock"] for s in specs for rule in s.get("egress") or () for p in rule.get("to") or ()
+              if "ipBlock" in p and who(p, {}) == {"internet"}]
     return {node for b in blocks for node in NODES - set(b.get("except") or ())}
 
 

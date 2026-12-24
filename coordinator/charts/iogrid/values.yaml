@@ -188,8 +188,9 @@ networkPolicy:
     smtp:
       port: 587
       peers: []
-    # The API server, which no label names: every address, on the port of k3s and kubeadm. A
-    # managed cluster has its own on 443; put the addresses here where they are known.
+    # The API server, which no label names: every address on port 6443 (k3s, kubeadm), the
+    # internet included. Put its own addresses and port here, `peers: [{ipBlock: {cidr: ...}}]`;
+    # `kubectl -n default get endpoints kubernetes` shows both. A managed cluster has it on 443.
     kubernetes-api:
       port: 6443
       peers: []

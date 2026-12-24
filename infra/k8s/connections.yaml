@@ -129,7 +129,8 @@ connections:
   - {from: redis, to: redis, port: 6379, at: "infra/k8s/base/data/redis.yaml:50"}
   - {from: redis, to: redis, port: 16379, at: "infra/k8s/base/data/redis.yaml:50"}
 
-  # The API of Kubernetes (k3s: port 6443 of the nodes), which no selector can name.
+  # The API of Kubernetes, which no selector can name: every address on port 6443 (k3s, kubeadm).
+  # `kubernetesApi` in the file of an installation puts its own addresses and port here.
   - {from: iogrid-pg, to: anywhere, port: 6443, at: "infra/k8s/base/data/postgres.yaml:7"}
   - {from: identity-svc-jwt-bootstrap, to: anywhere, port: 6443, at: "infra/k8s/base/identity-svc-jwt-bootstrap/bootstrap-job.yaml:39"}
   - {from: solana-grid-bootstrap, to: anywhere, port: 6443, at: "infra/k8s/base/solana-validator/bootstrap-job.yaml:53"}

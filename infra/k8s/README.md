@@ -262,10 +262,14 @@ What an installation has to look at:
   never go into this repository: they are in its own overlay (`build-gateway`,
   `vpn-gateway`, `identity-svc`, `billing-svc`, `admin`; `networkPolicy.peers` of the chart), and
   `scripts/check-network-policies.py --installation` checks that they are there.
+- **The API of Kubernetes** has no label that a policy could name. Without more, six
+  policies are open **to every address on port 6443**, the internet included. An
+  installation that says where its API server is (`kubernetesApi` in that file, and in its
+  overlay) has it on these addresses and this port only; the same check then takes nothing
+  else.
 - **Names**: the edge is Traefik in `kube-system`, the DNS `k8s-app: kube-dns`, the
-  operator of the database `cloudnative-pg` in `cnpg-system`, the API of Kubernetes
-  port 6443 of any address (k3s). The chart has the ingress controller and the stores
-  as values.
+  operator of the database `cloudnative-pg` in `cnpg-system`. The chart has the ingress
+  controller and the stores as values.
 - **Optional settings** that no manifest here sets, such as a Redis for
   `proxy-gateway` or a chain address for `vpn-svc`, need a row and a rule first.
 - **Metrics** are on the same port as the API of a service: a collector needs a row for

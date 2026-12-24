@@ -155,4 +155,38 @@ expect fail "a machine that is no node of ours" "vpn-gateway reaches {'ipBlock'"
 expect fail "every mail server" "Deployment admin reaches anywhere on 587" "$(change admin '/203.0.113.25/{N;s|to:.*ports|ports|}')"
 expect fail "another mail server" "identity-svc: egress is closed for mail on 587" "$(change identity-svc 's|203.0.113.25|203.0.113.26|')"
 
+# The API server at its own address and port instead of every address on port 6443. Here it
+# is one of the nodes, which stay closed for the internet rules.
+api() { # <port> <address>...: writes the file, and prints $good with this rule for the API server
+  local port="$1" to
+  shift
+  to="$(printf '{ipBlock: {cidr: %s}}, ' "$@")"
+  printf '%s\n' "$nodes" "$mail" "kubernetesApi: {addresses: [$(printf '%s, ' "$@")], port: $port}" >"$WORK/own.yaml"
+  sed -E "s|^    - ports: \[\{protocol: TCP, port: 6443\}\]|    - to: [$to]\n      ports: [{protocol: TCP, port: $port}]|" <<<"$good"
+}
+everywhere="$good"
+good="$(api 6443 203.0.113.7/32 203.0.113.8/32)"
+expect pass "an API server on two machines" ", 0 wrong" "$good"
+expect fail "one of its machines left out" "Deployment gateway-bff: egress is closed for the API server 203.0.113.8/32 on 6443" \
+  "$(change gateway-bff 's|, \{ipBlock: \{cidr: 203.0.113.8/32\}\}||')"
+good="$everywhere"
+narrow="$(api 443 203.0.113.7/32)"
+expect fail "every address on port 6443, although its own is known" "Deployment billing-svc reaches anywhere on 6443" "$good"
+expect fail "and the way to it is closed" "Cluster iogrid-pg: egress is closed for the API server 203.0.113.7/32 on 443" "$good"
+good="$narrow"
+expect pass "a managed one on port 443" ", 0 wrong" "$good"
+expect fail "every address on port 443" "Deployment gateway-bff reaches anywhere on 443, which is not in the table" \
+  "$(change gateway-bff '/203.0.113.7/{N;s|to:.*ports|ports|}')"
+expect fail "another machine" "Deployment workloads-svc reaches {'ipBlock': {'cidr': '203.0.113.9/32'}} on 443" \
+  "$(change workloads-svc 's|203.0.113.7/32|203.0.113.9/32|')"
+expect fail "another port of it" "Deployment identity-svc reaches the API server 203.0.113.7/32 on 6443" \
+  "$(change identity-svc '/cidr: 203.0.113.7/{N;s|port: 443|port: 6443|}')"
+printf '%s\n' "$nodes" "$mail" >"$WORK/own.yaml"
+expect fail "an address that the file does not name" "Deployment gateway-bff reaches {'ipBlock': {'cidr': '203.0.113.7/32'}} on 443" "$good"
+for own in none '{port: 443}' '{addresses: [], port: 443}' '{addresses: [0.0.0.0/0], port: 443}' '{addresses: [here], port: 443}' \
+  '{addresses: [203.0.113.7/32]}' '{addresses: [203.0.113.7/32], port: https}' '{addresses: [203.0.113.7/32], port: 443, mail: x}'; do
+  printf '%s\n' "$nodes" "$mail" "kubernetesApi: $own" >"$WORK/own.yaml"
+  expect fail "no API server: $own" "\`kubernetesApi\` needs" "$good"
+done
+
 exit "$fail"
