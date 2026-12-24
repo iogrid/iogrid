@@ -21,7 +21,8 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { eventually, freePort, layOut, newBrowser, startIdentity, startServer } from "./built-app.mjs";
+import { eventually, layOut, newBrowser, ready, startIdentity, startServer } from "./built-app.mjs";
+import { freePort, onFreePorts } from "./free-port.mjs";
 
 const app = process.argv[2];
 if (app !== "web" && app !== "admin") {
@@ -160,7 +161,7 @@ async function main() {
   const secretFile = path.join(tmp, "client-secret");
   writeFileSync(secretFile, `${SECRET}\n`, { mode: 0o600 });
 
-  async function serve(env) {
+  const serve = (env) => onFreePorts(async () => {
     const port = await freePort();
     // Next.js makes localhost of 127.0.0.1 in some places, and the return address
     // has to be the same everywhere.
@@ -178,12 +179,9 @@ async function main() {
       ...env,
     });
     cleanups.unshift(s.stop);
-    await eventually("the server", async () => {
-      if (s.code !== undefined) throw new Error(`the server ended with ${s.code}:\n${s.out}`);
-      return fetch(`${base}/healthz`).then((r) => r.ok, () => false);
-    });
+    await ready(s, `${base}/healthz`);
     return Object.assign(s, { base });
-  }
+  });
   const at = (url) => ({
     NODE_EXTRA_CA_CERTS: issuer.cert,
     IOGRID_OIDC_ISSUER: url,

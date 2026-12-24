@@ -1,29 +1,33 @@
 name: harbor-mirror-verify
 
-# After every push to main, verify the harbor.openova.io/iogrid project
-# has a fresh artifact for every coordinator + frontend service. Catches
-# the case where ghcr push lands but harbor push silently fails (e.g.
-# robot token expired or robot lost permission).
+# Every six hours, verify the harbor.openova.io/iogrid project has an
+# artifact for every coordinator + frontend service. Catches the case where
+# the ghcr push lands but the harbor push silently fails (e.g. robot token
+# expired or robot lost permission).
+#
+# Not for a push: it asks a live server, and the images of that push are only
+# built then. While the runs of the timer are red, one open issue says so
+# (e2e/scripts/timer-issue.sh).
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/coordinator-ci.yml'
-      - '.github/workflows/web-ci.yml'
-      - '.github/workflows/admin-ci.yml'
-      - '.github/workflows/harbor-mirror-verify.yml'
   schedule:
     - cron: '23 */6 * * *'   # every 6h
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
       - name: Probe every harbor.openova.io/iogrid/* artifact
+        timeout-minutes: 5
         env:
           HARBOR_USER: ${{ secrets.HARBOR_USERNAME }}
           HARBOR_PASS: ${{ secrets.HARBOR_PASSWORD }}
@@ -57,3 +61,25 @@ jobs:
             exit 1
           fi
           echo "All $(wc -w <<<"$SERVICES") services present in harbor mirror."
+
+  report:
+    name: Say it in an issue
+    needs: verify
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+
+      - name: Open the issue, add a line to it, or close it
+        timeout-minutes: 2
+        run: bash e2e/scripts/timer-issue.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}

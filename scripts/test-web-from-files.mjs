@@ -24,7 +24,8 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { eventually, freePort, layOut, newBrowser, startIdentity, startMailServer, startServer } from "./built-app.mjs";
+import { eventually, layOut, newBrowser, ready, startIdentity, startMailServer, startServer } from "./built-app.mjs";
+import { freePort, onFreePorts } from "./free-port.mjs";
 
 const app = process.argv[2];
 if (app !== "web" && app !== "admin") {
@@ -225,7 +226,7 @@ async function main() {
   const serviceToken = secret("IOGRID_SERVICE_TOKEN");
 
   // One server; the settings of each are only different in `env`.
-  async function serve(env) {
+  const serve = (env) => onFreePorts(async () => {
     const port = await freePort();
     const base = `http://127.0.0.1:${port}`;
     const s = start({
@@ -240,12 +241,9 @@ async function main() {
       EMAIL_FROM: "no-reply@example.org",
       ...env,
     });
-    await eventually("the server", async () => {
-      if (s.code !== undefined) throw new Error(`the server ended with ${s.code}:\n${s.out}`);
-      return fetch(`${base}/healthz`).then((r) => r.ok, () => false);
-    });
+    await ready(s, `${base}/healthz`);
     return Object.assign(s, { base });
-  }
+  });
 
   // What the probes of a cluster ask, and the first page, which needs no database.
   const answers = async ({ base }) => {

@@ -2551,30 +2551,21 @@ mod tests {
         let svc = wlv1::workload_dispatch_service_server::WorkloadDispatchServiceServer::new(
             stub.clone(),
         );
-        // Bind a TCP listener on an OS-picked port to discover the addr,
-        // then immediately drop it so tonic's Server can re-bind. We retry
-        // on the off-chance of a TOCTOU collision with another test.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        drop(listener);
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
         tokio::spawn(async move {
             Server::builder()
                 .add_service(svc)
-                .serve_with_shutdown(addr, async {
-                    let _ = shutdown_rx.await;
-                })
+                .serve_with_incoming_shutdown(
+                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    async {
+                        let _ = shutdown_rx.await;
+                    },
+                )
                 .await
                 .ok();
         });
-        // Wait for the server to start listening — poll TCP connect.
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while std::time::Instant::now() < deadline {
-            if tokio::net::TcpStream::connect(addr).await.is_ok() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
         (addr, shutdown_tx, stub)
     }
 
