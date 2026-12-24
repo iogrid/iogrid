@@ -109,7 +109,7 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.LongLivedStreams {
 		r.Use(BodyWithin(cmp.Or(opts.BodyWithin, bodyWithin)))
 	} else {
-		r.Use(middleware.Timeout(60 * time.Second))
+		r.Use(middleware.Timeout(60*time.Second), plainLate)
 	}
 
 	r.Get("/healthz", hr.Healthz)
