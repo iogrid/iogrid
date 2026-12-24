@@ -14,12 +14,13 @@ import (
 	"net/mail"
 	"net/smtp"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Message is the payload Sender accepts. Without an HTMLBody it goes out as plain text.
 type Message struct {
-	To       string
+	To       string // one bare address, see Address
 	Subject  string
 	HTMLBody string
 	TextBody string
@@ -70,6 +71,9 @@ func NewSMTP(cfg Config) (*SMTPSender, error) {
 	if _, err := mail.ParseAddress(cfg.From); err != nil {
 		return nil, fmt.Errorf("mail: parse from %q: %w", cfg.From, err)
 	}
+	if !oneLine(cfg.From) || !oneLine(cfg.FromName) {
+		return nil, errNotOneLine("From")
+	}
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 30 * time.Second
 	}
@@ -80,11 +84,14 @@ func NewSMTP(cfg Config) (*SMTPSender, error) {
 // the message. Stalwart's internal-route path requires no AUTH; we keep
 // PLAIN AUTH wired for the case where SMTP_USERNAME is set.
 func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
-	if msg.To == "" {
-		return errors.New("mail: empty To address")
+	to, err := Address(msg.To)
+	if err != nil {
+		return fmt.Errorf("mail: the recipient: %w", err)
 	}
-	if _, err := mail.ParseAddress(msg.To); err != nil {
-		return fmt.Errorf("mail: parse to %q: %w", msg.To, err)
+	msg.To = to
+	body, err := buildMIME(s.cfg, msg)
+	if err != nil {
+		return err
 	}
 
 	addr := net.JoinHostPort(s.cfg.Host, fmt.Sprintf("%d", s.cfg.Port))
@@ -94,10 +101,10 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("mail: dial %s: %w", addr, err)
 	}
 	defer func() { _ = conn.Close() }()
-	return s.talk(conn, msg)
+	return s.talk(conn, to, body)
 }
 
-func (s *SMTPSender) talk(conn net.Conn, msg Message) error {
+func (s *SMTPSender) talk(conn net.Conn, to string, body []byte) error {
 	if err := conn.SetDeadline(time.Now().Add(s.cfg.Timeout)); err != nil {
 		return fmt.Errorf("mail: set deadline: %w", err)
 	}
@@ -127,18 +134,13 @@ func (s *SMTPSender) talk(conn net.Conn, msg Message) error {
 	if err := c.Mail(fromAddr.Address); err != nil {
 		return fmt.Errorf("mail: MAIL FROM: %w", err)
 	}
-	toAddr, _ := mail.ParseAddress(msg.To)
-	if err := c.Rcpt(toAddr.Address); err != nil {
+	if err := c.Rcpt(to); err != nil {
 		return fmt.Errorf("mail: RCPT TO: %w", err)
 	}
 
 	wr, err := c.Data()
 	if err != nil {
 		return fmt.Errorf("mail: DATA: %w", err)
-	}
-	body, err := buildMIME(s.cfg, msg)
-	if err != nil {
-		return err
 	}
 	if _, err := wr.Write(body); err != nil {
 		return fmt.Errorf("mail: write body: %w", err)
@@ -147,6 +149,11 @@ func (s *SMTPSender) talk(conn net.Conn, msg Message) error {
 		return fmt.Errorf("mail: close DATA: %w", err)
 	}
 	return nil
+}
+
+// errNotOneLine refuses a header. It does not quote what stands in it.
+func errNotOneLine(header string) error {
+	return fmt.Errorf("mail: a line end or a control character in %s", header)
 }
 
 // buildMIME returns a multipart/alternative payload with both plain-text
@@ -159,10 +166,16 @@ func buildMIME(cfg Config, msg Message) ([]byte, error) {
 	if cfg.FromName != "" {
 		from = fmt.Sprintf("%q <%s>", cfg.FromName, cfg.From)
 	}
+	if !oneLine(cfg.FromName) { // %q writes a line end as \n
+		return nil, errNotOneLine("From")
+	}
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "From: %s\r\n", from)
-	fmt.Fprintf(&b, "To: %s\r\n", msg.To)
-	fmt.Fprintf(&b, "Subject: %s\r\n", msg.Subject)
+	for _, header := range [][2]string{{"From", from}, {"To", msg.To}, {"Subject", msg.Subject}} {
+		if !oneLine(header[1]) {
+			return nil, errNotOneLine(header[0])
+		}
+		fmt.Fprintf(&b, "%s: %s\r\n", header[0], header[1])
+	}
 	fmt.Fprintf(&b, "MIME-Version: 1.0\r\n")
 	fmt.Fprintf(&b, "Date: %s\r\n", time.Now().UTC().Format(time.RFC1123Z))
 	if msg.HTMLBody == "" {
@@ -197,10 +210,17 @@ func buildMIME(cfg Config, msg Message) ([]byte, error) {
 type MemorySender struct {
 	Inbox []Message
 	Fail  error
+
+	sending sync.Mutex // some mails are sent in the background
 }
 
-// Send implements Sender.
+// Send implements Sender. It takes the recipients that SMTPSender takes.
 func (m *MemorySender) Send(_ context.Context, msg Message) error {
+	if _, err := Address(msg.To); err != nil {
+		return err
+	}
+	m.sending.Lock()
+	defer m.sending.Unlock()
 	if m.Fail != nil {
 		return m.Fail
 	}
