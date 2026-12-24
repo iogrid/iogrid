@@ -40,6 +40,8 @@ type Config struct {
 	// TelemetrySvcURL backs the public /status/* proxy (posture + uptime
 	// feeds for the iogrid.org/status dashboard, #674).
 	TelemetrySvcURL  string `env:"TELEMETRY_SVC_URL"  envDefault:"http://telemetry-svc:8080"`
+	// BuildGatewayURL is where the links that install an app on an iPhone are made.
+	BuildGatewayURL  string `env:"BUILD_GATEWAY_URL"  envDefault:"http://build-gateway:8080"`
 
 	// Downstream timeouts ------------------------------------------------
 

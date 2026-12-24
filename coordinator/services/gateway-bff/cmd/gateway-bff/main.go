@@ -67,6 +67,7 @@ func main() {
 		WorkloadsURL: cfg.WorkloadsSvcURL,
 		AntiabuseURL: cfg.AntiAbuseSvcURL,
 		BillingURL:   cfg.BillingSvcURL,
+		BuildsURL:    cfg.BuildGatewayURL,
 		Timeout:      cfg.DownstreamTimeout,
 		Retries:      cfg.DownstreamRetries,
 		ServiceToken: cfg.ServiceToken,

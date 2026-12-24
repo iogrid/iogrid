@@ -246,6 +246,8 @@ func Mount(deps Deps) func(chi.Router) {
 				// + grace-overage owed. Resolves the caller's bound wallet
 				// then reads billing-svc /v1/grid/balance.
 				r.Get("/billing/balance", api.GetCustomerBalance)
+				// A link that installs the app of a build on an iPhone (ADR 0005).
+				r.Post("/builds/{id}/install-links", api.CreateInstallLink)
 			})
 
 			// /admin ------------------------------------------------------
