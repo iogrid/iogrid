@@ -9,8 +9,6 @@ metadata:
     app.kubernetes.io/component: backend
 spec:
   replicas: 1
-  # A new pod counts only when its network rules have had the time to open.
-  minReadySeconds: 10
   revisionHistoryLimit: 3
   strategy:
     type: RollingUpdate
@@ -33,11 +31,11 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T12:51:32Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T13:37:11Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
-      # 10 s of the hook below, up to 25 s for the calls that are under way.
+      # The 10 s of the hook below, and 5 s, because its streams never end by themselves.
       terminationGracePeriodSeconds: 45
       serviceAccountName: providers-svc
       automountServiceAccountToken: true
@@ -141,7 +139,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: providers-svc
-          image: harbor.openova.io/iogrid/providers-svc@sha256:d3ca281cdf09e999228a5ea327c7318e2af88a484731f3f79ec86688386ccc6a
+          image: harbor.openova.io/iogrid/providers-svc@sha256:7ac6cdfeca3e010767bd2b9b93f187131951fb5d829d544ab442982e32e945e9
           imagePullPolicy: Always
           ports:
             - name: http
@@ -211,6 +209,11 @@ spec:
             limits:
               cpu: 1000m
               memory: 512Mi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             httpGet:
               path: /healthz
@@ -219,11 +222,6 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 3
             failureThreshold: 3
-          # The edge still sends calls here for a moment after this pod has been told to stop.
-          lifecycle:
-            preStop:
-              sleep:
-                seconds: 10
           readinessProbe:
             httpGet:
               path: /readyz

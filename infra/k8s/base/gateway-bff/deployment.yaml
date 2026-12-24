@@ -9,8 +9,6 @@ metadata:
     app.kubernetes.io/component: gateway
 spec:
   replicas: 2
-  # A new pod counts only when its network rules have had the time to open.
-  minReadySeconds: 10
   revisionHistoryLimit: 3
   strategy:
     type: RollingUpdate
@@ -33,11 +31,11 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T12:50:53Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T13:38:17Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
-      # 10 s of the hook below, up to 25 s for the calls that are under way.
+      # The 10 s of the hook below, and up to 25 s for the calls that are under way.
       terminationGracePeriodSeconds: 45
       priorityClassName: iogrid-serving
       serviceAccountName: gateway-bff
@@ -51,7 +49,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gateway-bff
-          image: harbor.openova.io/iogrid/gateway-bff@sha256:bdbea17eca60d234554d08b54f1b5af79794756599dbd4bafd7f65ea0bac3aaa
+          image: harbor.openova.io/iogrid/gateway-bff@sha256:5b291ffe9bd1df5ea17a40cd85e73f0233b904af8d03a3c13e67c9b28aae959c
           imagePullPolicy: Always
           ports:
             - name: http
@@ -101,6 +99,11 @@ spec:
             limits:
               cpu: 1000m
               memory: 512Mi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             httpGet:
               path: /healthz
@@ -109,16 +112,13 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 3
             failureThreshold: 3
-          # The edge still sends calls here for a moment after this pod has been told to stop.
-          lifecycle:
-            preStop:
-              sleep:
-                seconds: 10
           readinessProbe:
             httpGet:
               path: /readyz
               port: http
-            initialDelaySeconds: 5
+            # It says ready without having reached anything, and its network rules open some
+            # seconds after its start.
+            initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3

@@ -117,6 +117,10 @@ CLOSED = [
     (BUILD, "/v1/builds/b1/artifacts"),
 ]
 
+# When a new version takes over, the edge still sends calls to the old pod for some seconds.
+# Not workloads-svc: a home's stream lives in one pod, so there the old one has to go at once.
+OVERLAP = ({s for _, s in PUBLISHED} | {"admin", "proxy-gateway"}) - {"workloads-svc"}
+
 PAYER_SECRET = "iogrid-solana-payout"
 PAYER = "settlement-worker"
 
@@ -280,6 +284,12 @@ def main(files):
 
             for token in other_tokens(spec):
                 wrong(f"takes IOGRID_SERVICE_TOKEN from {token}")
+            if kind == "Deployment" and name in OVERLAP:
+                pod = spec["template"]["spec"]
+                waits = min(((c.get("lifecycle") or {}).get("preStop") or {}).get("sleep", {}).get("seconds", 0)
+                            for c in pod.get("containers") or [{}])
+                if waits < 10 or pod.get("terminationGracePeriodSeconds", 30) < waits + 25:
+                    wrong("cuts calls when a new version takes over: preStop sleep of 10 s, and 25 s more to end")
             if any(PAYER_SECRET in s for s in strings(spec)) or is_service(obj, PAYER):
                 wrong("can pay out")
             if obj in workloads and is_service(obj, "billing-svc"):

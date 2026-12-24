@@ -1,4 +1,5 @@
 import { AdminShell } from "@/components/layout/admin-shell";
+import { Alarms } from "@/app/alarms";
 import { ADMIN_NAV } from "@/app/nav";
 
 export const metadata = { title: "Overview — iogrid admin" };
@@ -20,15 +21,21 @@ export default function AdminOverviewPage() {
     <AdminShell
       badge="Admin"
       title="Staff console"
-      subtitle="Provider pool and abuse rules."
+      subtitle="Alarms, provider pool, credit and abuse rules."
       nav={ADMIN_NAV}
       activeHref="/"
     >
+      <Alarms />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Tile
           href="/providers"
           title="Providers"
           description="Every paired iogrid daemon + per-provider audit lookup."
+        />
+        <Tile
+          href="/credit"
+          title="Credit"
+          description="What workspaces pay iOS builds from: give, refund, freeze."
         />
         <Tile
           href="/abuse"

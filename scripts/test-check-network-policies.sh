@@ -143,12 +143,12 @@ done
 printf 'nodes: none\nmail: none\n' >"$WORK/own.yaml"
 expect fail "no mail, and a way out for it" "Deployment admin reaches anywhere on 587, which is not in the table" "$good"
 with_mail="$good"
-for p in admin identity-svc; do good="$(change "$p" '/port: 587/d')"; done
+for p in admin identity-svc billing-svc-allow; do good="$(change "$p" '/port: 587/d')"; done
 expect pass "no mail, and no node with a public address" ", 0 wrong" "$good"
 good="$with_mail"
 printf '%s\n' "$nodes" "$mail" >"$WORK/own.yaml"
 for p in build-gateway vpn-gateway; do good="$(change "$p" 's|172.16.0.0/12|&, 203.0.113.7/32, 203.0.113.8/32|')"; done
-for p in admin identity-svc; do good="$(change "$p" 's|- ports: (.*port: 587.*)|- to: [{ipBlock: {cidr: 203.0.113.25/32}}]\n      ports: \1|')"; done
+for p in admin identity-svc billing-svc-allow; do good="$(change "$p" 's|- ports: (.*port: 587.*)|- to: [{ipBlock: {cidr: 203.0.113.25/32}}]\n      ports: \1|')"; done
 expect pass "the nodes closed, one mail server" ", 0 wrong" "$good"
 expect fail "a node left open" "Deployment vpn-gateway reaches the node 203.0.113.8/32" "$(change vpn-gateway 's|, 203.0.113.8/32||')"
 expect fail "a machine that is no node of ours" "vpn-gateway reaches {'ipBlock'" "$(change vpn-gateway 's|203.0.113.8/32|&, 203.0.113.9/32|')"

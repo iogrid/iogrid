@@ -255,7 +255,7 @@ What an installation has to look at:
 - **The internet** is every public address and no private one. The public addresses of
   the nodes and the address of the mail server are known to the installation only and
   never go into this repository: they are in its own overlay (`build-gateway`,
-  `vpn-gateway`, `identity-svc`, `admin`; `networkPolicy.peers` of the chart), and
+  `vpn-gateway`, `identity-svc`, `billing-svc`, `admin`; `networkPolicy.peers` of the chart), and
   `scripts/check-network-policies.py --installation` checks that they are there.
 - **Names**: the edge is Traefik in `kube-system`, the DNS `k8s-app: kube-dns`, the
   operator of the database `cloudnative-pg` in `cnpg-system`, the API of Kubernetes

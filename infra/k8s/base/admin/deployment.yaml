@@ -9,8 +9,6 @@ metadata:
     app.kubernetes.io/component: admin-frontend
 spec:
   replicas: 1
-  # A new pod counts only when its network rules have had the time to open.
-  minReadySeconds: 10
   revisionHistoryLimit: 3
   strategy:
     type: RollingUpdate
@@ -31,7 +29,7 @@ spec:
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
-      # 10 s of the hook below, up to 25 s for the calls that are under way.
+      # The 10 s of the hook below, and the calls that are under way.
       terminationGracePeriodSeconds: 45
       serviceAccountName: admin
       automountServiceAccountToken: false
@@ -49,7 +47,7 @@ spec:
           # admin-ci pushed (sha-d85e56b). The admin-ci.yml deploy-bot
           # step that should auto-bump this on each main push is a
           # separate gap tracked in the same fix.
-          image: harbor.openova.io/iogrid/admin@sha256:766bf384e8132364b492e0d66fb64bd5ef9dc847567af81659569db880a2af7b
+          image: harbor.openova.io/iogrid/admin@sha256:6a78192617ffda72a67ef70bb88df478a7af3cc884688b7b7386cf867bac793f
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -154,6 +152,11 @@ spec:
             limits:
               cpu: 1000m
               memory: 512Mi
+          # The edge still sends calls here for a moment after this pod has been told to stop.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             httpGet:
               path: /healthz
@@ -162,16 +165,13 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 3
             failureThreshold: 3
-          # The edge still sends calls here for a moment after this pod has been told to stop.
-          lifecycle:
-            preStop:
-              sleep:
-                seconds: 10
           readinessProbe:
             httpGet:
               path: /readyz
               port: http
-            initialDelaySeconds: 5
+            # It says ready without having reached anything, and its network rules open some
+            # seconds after its start.
+            initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3

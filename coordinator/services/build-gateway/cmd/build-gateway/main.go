@@ -214,7 +214,7 @@ func main() {
 		LongLivedStreams: true,
 	})
 	// A transfer that Run has cut off still tells the store and the count. Run takes 5 of the
-	// 30 seconds that Kubernetes gives.
+	// 35 seconds that Kubernetes leaves (45, of which its hook takes 10).
 	last, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := svc.Wait(last); err != nil {

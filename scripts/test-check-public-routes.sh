@@ -14,7 +14,7 @@ trap 'rm -rf "$WORK"' EXIT
 fail=0
 
 deployment() { # <name> <service> [<volumes of the pod>]
-  printf -- '---\nkind: Deployment\nmetadata: {name: %s, namespace: iogrid}\nspec: {template: {metadata: {labels: {app.kubernetes.io/name: %s, tier: backend}}, spec: {volumes: [%s]}}}\n' \
+  printf -- '---\nkind: Deployment\nmetadata: {name: %s, namespace: iogrid}\nspec: {template: {metadata: {labels: {app.kubernetes.io/name: %s, tier: backend}}, spec: {terminationGracePeriodSeconds: 45, containers: [{lifecycle: {preStop: {sleep: {seconds: 10}}}}], volumes: [%s]}}}\n' \
     "$1" "$2" "${3:-}"
 }
 
