@@ -7,8 +7,8 @@ import (
 )
 
 // IdleLimit ends a request whose client sends or takes nothing for that long. It is
-// for routes that carry large files in a service with LongLivedStreams, which has no
-// other limit.
+// for routes that carry large files in a service with LongLivedStreams, in the place of
+// BodyWithin.
 func IdleLimit(limit time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

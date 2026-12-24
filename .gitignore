@@ -16,7 +16,7 @@ vendor/
 bin/
 dist/
 
-# Top-level pnpm workspace artefacts (web/ + marketing/ + docs-site/)
+# pnpm
 /node_modules/
 .pnpm-store/
 
@@ -55,6 +55,7 @@ secrets/
 apple-says.txt
 *adhoc-plan*.json
 /cmd/adhoc/adhoc
+/cmd/onecert/onecert
 
 # Tart / VM images (large, don't commit)
 *.qcow2
@@ -127,17 +128,12 @@ sdks/java/build/
 sdks/java/out/
 
 # Web (Next.js management plane) — safety net on top of web/.gitignore.
-# pnpm install at the repo root hoists shared deps into the root
-# node_modules/ (covered above) and writes a single pnpm-lock.yaml at
-# the root. Neither belongs in git — CI installs fresh and per-app
-# Docker images use their own copies.
 web/node_modules/
 web/.next/
 web/out/
 web/coverage/
 web/playwright-report/
 web/test-results/
-web/storybook-static/
 web/*.tsbuildinfo
 
 # Local Playwright/Claude artefacts — session screenshots,

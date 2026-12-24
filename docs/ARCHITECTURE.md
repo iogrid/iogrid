@@ -221,7 +221,10 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 - **Service-to-service:** gRPC over mTLS via Cilium service-mesh policies. Each service has a SPIFFE-style identity (`spiffe://iogrid/ns/iogrid/sa/billing-svc`). Identity-aware policy + SPIRE-backed mutual auth implemented as `CiliumNetworkPolicy` per service with `authentication.mode: required` — see §5.4 below.
 - **Service-to-daemon:** Connect-Go (gRPC-compatible, HTTP/2 with JSON fallback for easier debugging).
 - **Daemon-to-coordinator:** persistent bi-directional gRPC stream over mTLS (re-establish on disconnect with exponential backoff, max 60 s).
-- **Inter-service async:** NATS JetStream for events (provider-came-online, workload-completed, abuse-flag-raised, payout-eligible).
+- **Inter-service async:** NATS JetStream for events. Two are consumed today: usage, by `billing-svc`, and what `proxy-gateway` blocks, by `providers-svc`.
+  - *Transactional outbox:* `vpn-svc` and `build-gateway` keep usage in their database, and `proxy-gateway` in Valkey, until NATS has stored it.
+  - *At-least-once delivery, idempotent receiver:* an event may come twice and counts once. Usage has one row for each `workload_id`; a block has a random id that `proxy-gateway` gives it. It is not made from the event, because the provider sees it and is not told the address of the customer.
+  - *Dead letter channel:* an event that can never be stored goes to `iogrid.deadletter.<consumer>` with the reason, and only then is it acknowledged. `coordinator/shared/natsconn/consumers.go` has every consumer, how often it tries, and why. Whoever plays one in again stands in `AUDIT` with his reason. An event that is tried again for more than an hour raises an alarm as well. What to do with a letter: [`RUNBOOKS.md` section 9](./RUNBOOKS.md#9-dead-letters).
 
 ### 3.4 Database strategy
 
@@ -288,7 +291,6 @@ Sign-in is email **magic-link** (working) plus **Google OAuth** (the button is h
 - **WebSocket** for the in-product chat support widget.
 - **Playwright** for E2E tests.
 - **Vitest** for unit tests.
-- **Storybook** for component library development.
 
 ### 4.3 Data fetching pattern
 

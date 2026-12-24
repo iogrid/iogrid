@@ -1,0 +1,315 @@
+{
+  "plotly.js@1.0.0": [
+    {
+      "cwes": [
+        {
+          "cwe_id": "CWE-1321",
+          "name": "Improperly Controlled Modification of Object Prototype Attributes"
+        }
+      ],
+      "ghsa_id": "GHSA-wjc4-73q6-gv3m",
+      "html_url": "https://github.com/advisories/GHSA-wjc4-73q6-gv3m",
+      "published_at": "2024-01-03T06:30:27Z",
+      "severity": "critical",
+      "summary": "plotly.js prototype pollution vulnerability",
+      "type": "reviewed",
+      "vulnerabilities": [
+        {
+          "first_patched_version": "2.25.2",
+          "package": {
+            "ecosystem": "composer",
+            "name": "plotly/plotly.js"
+          },
+          "vulnerable_version_range": "< 2.25.2"
+        },
+        {
+          "first_patched_version": "2.25.2",
+          "package": {
+            "ecosystem": "npm",
+            "name": "plotly.js"
+          },
+          "vulnerable_version_range": "< 2.25.2"
+        }
+      ],
+      "withdrawn_at": null
+    },
+    {
+      "cwes": [
+        {
+          "cwe_id": "CWE-79",
+          "name": "Improper Neutralization of Input During Web Page Generation"
+        }
+      ],
+      "ghsa_id": "GHSA-2fqv-h3r5-m4vf",
+      "html_url": "https://github.com/advisories/GHSA-2fqv-h3r5-m4vf",
+      "published_at": "2017-10-24T18:33:35Z",
+      "severity": "medium",
+      "summary": "Cross Site Scripting (XSS) in plotly.js",
+      "type": "reviewed",
+      "vulnerabilities": [
+        {
+          "first_patched_version": "1.16.0",
+          "package": {
+            "ecosystem": "npm",
+            "name": "plotly.js"
+          },
+          "vulnerable_version_range": "< 1.16.0"
+        }
+      ],
+      "withdrawn_at": null
+    }
+  ],
+  "opsie@1.0.0": [
+    {
+      "cwes": [
+        {
+          "cwe_id": "CWE-506",
+          "name": "Embedded Malicious Code"
+        }
+      ],
+      "ghsa_id": "GHSA-5qp4-hqhx-c3q8",
+      "html_url": "https://github.com/advisories/GHSA-5qp4-hqhx-c3q8",
+      "published_at": "2022-05-09T21:16:00Z",
+      "severity": "critical",
+      "summary": "Malware in opsie",
+      "type": "malware",
+      "vulnerabilities": [
+        {
+          "first_patched_version": null,
+          "package": {
+            "ecosystem": "npm",
+            "name": "opsie"
+          },
+          "vulnerable_version_range": ">= 0"
+        }
+      ],
+      "withdrawn_at": null
+    }
+  ],
+  "chalk@5.6.1": [
+    {
+      "cwes": [
+        {
+          "cwe_id": "CWE-506",
+          "name": "Embedded Malicious Code"
+        }
+      ],
+      "ghsa_id": "GHSA-2v46-p5h4-248w",
+      "html_url": "https://github.com/advisories/GHSA-2v46-p5h4-248w",
+      "published_at": "2025-09-08T17:11:19Z",
+      "severity": "critical",
+      "summary": "Malware in chalk",
+      "type": "malware",
+      "vulnerabilities": [
+        {
+          "first_patched_version": null,
+          "package": {
+            "ecosystem": "npm",
+            "name": "chalk"
+          },
+          "vulnerable_version_range": "= 5.6.1"
+        }
+      ],
+      "withdrawn_at": null
+    }
+  ],
+  "flatmap-stream@0.1.1": [
+    {
+      "cwes": [
+        {
+          "cwe_id": "CWE-506",
+          "name": "Embedded Malicious Code"
+        }
+      ],
+      "ghsa_id": "GHSA-9x64-5r7x-2q53",
+      "html_url": "https://github.com/advisories/GHSA-9x64-5r7x-2q53",
+      "published_at": "2020-09-01T21:21:32Z",
+      "severity": "critical",
+      "summary": "Malicious Package in flatmap-stream",
+      "type": "reviewed",
+      "vulnerabilities": [
+        {
+          "first_patched_version": null,
+          "package": {
+            "ecosystem": "npm",
+            "name": "flatmap-stream"
+          },
+          "vulnerable_version_range": "= 0.1.1"
+        }
+      ],
+      "withdrawn_at": null
+    },
+    {
+      "cwes": [
+        {
+          "cwe_id": "CWE-506",
+          "name": "Embedded Malicious Code"
+        }
+      ],
+      "ghsa_id": "GHSA-mh6f-8j2x-4483",
+      "html_url": "https://github.com/advisories/GHSA-mh6f-8j2x-4483",
+      "published_at": "2018-11-26T23:58:21Z",
+      "severity": "critical",
+      "summary": "Critical severity vulnerability that affects event-stream and flatmap-stream",
+      "type": "reviewed",
+      "vulnerabilities": [
+        {
+          "first_patched_version": "4.0.0",
+          "package": {
+            "ecosystem": "npm",
+            "name": "event-stream"
+          },
+          "vulnerable_version_range": "= 3.3.6"
+        },
+        {
+          "first_patched_version": null,
+          "package": {
+            "ecosystem": "npm",
+            "name": "flatmap-stream"
+          },
+          "vulnerable_version_range": ">= 0"
+        }
+      ],
+      "withdrawn_at": null
+    }
+  ],
+  "ip@2.0.1": [
+    {
+      "cwes": [
+        {
+          "cwe_id": "CWE-918",
+          "name": "Server-Side Request Forgery"
+        }
+      ],
+      "ghsa_id": "GHSA-2p57-rm9w-gvfp",
+      "html_url": "https://github.com/advisories/GHSA-2p57-rm9w-gvfp",
+      "published_at": "2024-06-02T22:29:29Z",
+      "severity": "high",
+      "summary": "ip SSRF improper categorization in isPublic",
+      "type": "reviewed",
+      "vulnerabilities": [
+        {
+          "first_patched_version": null,
+          "package": {
+            "ecosystem": "npm",
+            "name": "ip"
+          },
+          "vulnerable_version_range": "<= 2.0.1"
+        }
+      ],
+      "withdrawn_at": null
+    }
+  ],
+  "minimist@0.0.8": [
+    {
+      "cwes": [
+        {
+          "cwe_id": "CWE-1321",
+          "name": "Improperly Controlled Modification of Object Prototype Attributes"
+        }
+      ],
+      "ghsa_id": "GHSA-xvch-5gv4-984h",
+      "html_url": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+      "published_at": "2022-03-18T00:01:09Z",
+      "severity": "critical",
+      "summary": "Prototype Pollution in minimist",
+      "type": "reviewed",
+      "vulnerabilities": [
+        {
+          "first_patched_version": "1.2.6",
+          "package": {
+            "ecosystem": "npm",
+            "name": "minimist"
+          },
+          "vulnerable_version_range": ">= 1.0.0, < 1.2.6"
+        },
+        {
+          "first_patched_version": "0.2.4",
+          "package": {
+            "ecosystem": "npm",
+            "name": "minimist"
+          },
+          "vulnerable_version_range": "< 0.2.4"
+        }
+      ],
+      "withdrawn_at": null
+    },
+    {
+      "cwes": [
+        {
+          "cwe_id": "CWE-1321",
+          "name": "Improperly Controlled Modification of Object Prototype Attributes"
+        }
+      ],
+      "ghsa_id": "GHSA-vh95-rmgr-6w4m",
+      "html_url": "https://github.com/advisories/GHSA-vh95-rmgr-6w4m",
+      "published_at": "2020-04-03T21:48:32Z",
+      "severity": "medium",
+      "summary": "Prototype Pollution in minimist",
+      "type": "reviewed",
+      "vulnerabilities": [
+        {
+          "first_patched_version": "0.2.1",
+          "package": {
+            "ecosystem": "npm",
+            "name": "minimist"
+          },
+          "vulnerable_version_range": "< 0.2.1"
+        },
+        {
+          "first_patched_version": "1.2.3",
+          "package": {
+            "ecosystem": "npm",
+            "name": "minimist"
+          },
+          "vulnerable_version_range": ">= 1.0.0, < 1.2.3"
+        }
+      ],
+      "withdrawn_at": null
+    },
+    {
+      "cwes": [],
+      "ghsa_id": "GHSA-7fhm-mqm4-2wp7",
+      "html_url": "https://github.com/advisories/GHSA-7fhm-mqm4-2wp7",
+      "published_at": "2020-03-13T20:36:16Z",
+      "severity": "medium",
+      "summary": "Withdrawn: ESLint dependencies are vulnerable (ReDoS and Prototype Pollution)",
+      "type": "reviewed",
+      "vulnerabilities": [
+        {
+          "first_patched_version": "1.2.2",
+          "package": {
+            "ecosystem": "npm",
+            "name": "minimist"
+          },
+          "vulnerable_version_range": "< 1.2.2"
+        },
+        {
+          "first_patched_version": "5.7.4",
+          "package": {
+            "ecosystem": "npm",
+            "name": "acorn"
+          },
+          "vulnerable_version_range": "< 5.7.4"
+        },
+        {
+          "first_patched_version": "6.4.1",
+          "package": {
+            "ecosystem": "npm",
+            "name": "acorn"
+          },
+          "vulnerable_version_range": ">= 6.0.0, < 6.4.1"
+        },
+        {
+          "first_patched_version": "7.1.1",
+          "package": {
+            "ecosystem": "npm",
+            "name": "acorn"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.1.1"
+        }
+      ],
+      "withdrawn_at": "2020-04-03T21:47:06Z"
+    }
+  ]
+}
