@@ -105,6 +105,7 @@ about an unknown publisher; the command from the website does not run into that.
 `installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS and `test/e2e.ps1` on Windows,
 with the program built in the same run, a local download server and the real
 providers-svc. It checks the first installation, a restart, an update, a wrong
-checksum, a program that does not come up, Ctrl-C, programs started by hand, the service
-of an older installer, a VPN exit and the removal. The scripts install and remove the
+checksum, a program that does not come up, a `sudo` that refuses, Ctrl-C at the moments
+that matter, programs started by hand, the service of an older installer, a VPN exit
+and the removal. The scripts install and remove the
 program for real: run them only on a machine that can be thrown away.

@@ -84,6 +84,20 @@ install_with() { # NAME=value ...: runs the installer; $rc and $work/out say how
             >"$work/out" 2>&1 || rc=$?
     sed 's/^/  | /' "$work/out"
 }
+# As on every Mac: without "sudo" in front, so that the installer calls it itself. In
+# a process group of its own, as in a terminal: $group. $work/out has the output.
+start_install() { # NAME=value ...
+    set -m
+    curl -fsSL "$downloads/install" | env "IOGRID_RELEASE_URL=$downloads" "$@" sh >"$work/out" 2>&1 &
+    installer=$!
+    group=$(jobs -p %%)
+    set +m
+}
+wait_install() { # $rc says how it went
+    rc=0
+    wait "$installer" || rc=$?
+    sed 's/^/  | /' "$work/out"
+}
 hash_of() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -c1-64; }
 provider_id() { sed -n 's/^provider_id = "\(.*\)"/\1/p' "$state/config.toml"; }
 # No option and no variable: the command and the service must use the same folder.
@@ -212,6 +226,61 @@ same "$(hash_of "$program")" "$(hash_of "$work/second")" "installed program"
 same "$(provider_id)" "$id" "provider id"
 only_the_service "after going back"
 
+step "sudo refuses once, at each question about the state folder: nothing is changed"
+mkdir "$work/refuse"
+cat >"$work/refuse/sudo" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+    *"$state"*)
+        echo >>"$work/refuse/calls"
+        if [ "\$(wc -l <"$work/refuse/calls")" -eq "\$(cat "$work/refuse/at")" ]; then
+            echo "sudo: 3 incorrect password attempts" >&2
+            exit 1
+        fi
+        ;;
+esac
+exec "$(command -v sudo)" "\$@"
+EOF
+chmod 755 "$work/refuse/sudo"
+files() { cat "$state/config.toml" "$state/cert.pem" "$state/key.pem" >"$work/files" && hash_of "$work/files"; }
+before=$(files)
+pid=$(service_pid)
+for at in $(seq 40); do
+    echo "$at" >"$work/refuse/at"
+    : >"$work/refuse/calls"
+    start_install "PATH=$work/refuse:$PATH"
+    wait_install
+    same "$(files)" "$before" "identity and settings after refusal $at"
+    if [ "$(wc -l <"$work/refuse/calls")" -lt "$at" ]; then break; fi
+    same "$rc" 1 "exit code after refusal $at"
+    same "$(service_pid)" "$pid" "process of the service after refusal $at"
+done
+[ "$at" -gt 1 ] || fail "it never asked sudo about the state folder"
+same "$rc" 3 "exit code when nothing is refused"
+wait_up "after going back"
+
+step "Ctrl-C while it looks at what runs: nothing is changed"
+if [ "$os" = darwin ]; then manager=launchctl; else manager=systemctl; fi
+mkdir "$work/ctrl-c"
+cat >"$work/ctrl-c/$manager" <<EOF
+#!/usr/bin/env bash
+if mkdir "$work/ctrl-c/pressed" 2>/dev/null; then
+    trap '' INT
+    kill -INT 0
+fi
+exec "$(command -v "$manager")" "\$@"
+EOF
+chmod 755 "$work/ctrl-c/$manager"
+pid=$(service_pid)
+start_install "PATH=$work/ctrl-c:$PATH"
+wait_install
+same "$rc" 130 "exit code"
+[ -d "$work/ctrl-c/pressed" ] || fail "it did not ask $manager"
+same "$(service_pid)" "$pid" "process of the service"
+is_up || fail "status: $(cat "$work/status")"
+if [ "$os" = linux ]; then systemctl --user is-enabled iogridd >/dev/null || fail "the service does not start by itself any more"; fi
+[ ! -e "$program.new" ] || fail "$program.new is still there"
+
 step "Ctrl-C twice, and nobody reads the output any more: the old one is back"
 set -m # a process group of its own, as in a terminal
 curl -fsSL "$downloads/install" \
@@ -251,6 +320,24 @@ esac
 if [ "$os" = linux ]; then
     tr '\0' '\n' <"/proc/$pid/environ" | grep -qx IOGRID_REGION=test-region || fail "its variables are gone"
 fi
+
+step "Ctrl-C, and once more when the program that was started by hand runs again: it stays"
+start_install
+for _ in $(seq 120); do
+    if [ "$(hash_of "$program")" = "$(hash_of "$work/broken")" ]; then break; fi
+    sleep 0.5
+done
+kill -INT -- "-$group"
+for _ in $(seq 60); do
+    if [ -n "$(processes)" ] && [ "$(processes)" != "$pid" ] && is_up; then break; fi
+    sleep 0.2
+done
+pid=$(processes)
+kill -INT -- "-$group" || fail "the installer ended before the second Ctrl-C"
+wait_install
+same "$rc" 130 "exit code"
+same "$(processes)" "$pid" "running programs after the second Ctrl-C"
+wait_up "after the second Ctrl-C"
 offer "$iogridd"
 
 step "A program that somebody started by hand is replaced"
@@ -258,6 +345,22 @@ install_with
 same "$rc" 0 "exit code"
 is_up || fail "status: $(cat "$work/status")"
 only_the_service "after a start by hand"
+
+step "An iogridd that has ended, and that its parent never collected, is not running"
+mkdir "$work/ended"
+cp "$iogridd" "$work/ended/iogridd"
+python3 -c 'import subprocess, sys, time; subprocess.Popen([sys.argv[1], "version"]); time.sleep(600)' "$work/ended/iogridd" &
+parent=$!
+for _ in $(seq 50); do
+    if ps -ax -o ppid=,stat= | grep -q "^ *$parent  *Z"; then break; fi
+    sleep 0.2
+done
+ps -ax -o ppid=,stat= | grep -q "^ *$parent  *Z" || fail "there is no such process"
+install_with
+same "$rc" 0 "exit code"
+is_up || fail "status: $(cat "$work/status")"
+kill "$parent"
+wait "$parent" || true
 
 step "Started by hand by root with another state folder: the machine stays the same"
 stop_service

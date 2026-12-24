@@ -170,7 +170,36 @@ as_user() {
 
 as_owner() { as_user "$OWNER" "$@"; }
 
-has_identity() { as_owner test -s "$1/key.pem" && as_owner test -s "$1/cert.pem"; }
+# ask <as_root or as_owner> <line of shell> <its arguments>: $said becomes what the
+# line prints. A sudo that refuses prints nothing either, and that must never read
+# as "not there" or "empty". So every answer ends with a mark, and without it this
+# stops. Not inside $( ), where it could not stop anything.
+ask() {
+    asked=$1
+    question=$2
+    shift 2
+    said=$("$asked" sh -c "$question
+printf ." - "$@") || true
+    case "$said" in
+        *.) said=$(printf '%s' "${said%.}") ;;
+        *) die 1 "sudo was refused, so this machine could not be looked at. Nothing was changed. Run the same command again." ;;
+    esac
+}
+
+# see <as_root or as_owner> <-d, -e or -s> <path>
+see() {
+    # shellcheck disable=SC2016 # expanded by the shell that answers
+    ask "$1" 'test "$1" "$2" && echo yes' "$2" "$3"
+    [ "$said" = yes ]
+}
+
+# read_config <state folder>
+read_config() {
+    # shellcheck disable=SC2016 # expanded by the shell that answers
+    ask as_root 'cat "$1" 2>/dev/null' "$1/config.toml"
+}
+
+has_identity() { see as_owner -s "$1/key.pem" && see as_owner -s "$1/cert.pem"; }
 
 # iogridd_with <program file> <arguments>: with the state folder of the service.
 iogridd_with() {
@@ -254,7 +283,7 @@ check_machine() {
     look_at_running
     need_identity
     # Only a VPN exit has this key. One that was started by hand has no service.
-    if [ -z "$named" ] && [ "$VPN" = 0 ] && as_root test -e "${ADOPT:-$STATE}/wg.key"; then
+    if [ -z "$named" ] && [ "$VPN" = 0 ] && see as_root -e "${ADOPT:-$STATE}/wg.key"; then
         ask_about_vpn "The provider in ${ADOPT:-$STATE}"
     fi
     if [ -n "$ADOPT" ] && ! is_empty "$STATE"; then
@@ -269,13 +298,22 @@ need_identity() {
     die 1 "Sign in at $ONBOARD_URL and run the command it shows."
 }
 
+# The state folder needs no sudo: whoever runs this is its owner, or root. One that
+# is not seen may still lie where this account may not look. Only root knows.
 is_empty() {
-    as_root test -d "$1" || return 0
-    files=$(as_root ls -A "$1") || die 1 "$1 cannot be read."
+    if [ ! -d "$1" ]; then
+        ! see as_root -e "$1" || die 1 "$1 cannot be read. Nothing was changed."
+        return 0
+    fi
+    files=$(ls -A "$1") || die 1 "$1 cannot be read. Nothing was changed."
     [ -z "$files" ]
 }
 
-same_file() { [ "$(as_root cat "$1" | cksum)" = "$(as_root cat "$2" | cksum)" ]; }
+same_file() {
+    # shellcheck disable=SC2016 # expanded by the shell that answers
+    ask as_root 'one=$(cksum <"$1") && two=$(cksum <"$2") && test "$one" = "$two" && echo yes' "$1" "$2"
+    [ "$said" = yes ]
+}
 
 # May the service be written, and is this machine a VPN exit?
 check_service() {
@@ -332,10 +370,12 @@ find_network() {
 
 # Every iogridd of this person, of root and of the system service, also under the
 # file name of the download. Linux cuts the name of a process after 15 characters.
+# pgrep also lists the ones that have ended and that their parent never collected.
 processes() {
     ids=$(id -u "$PERSON"),0
     if id "$SERVICE_USER" >/dev/null 2>&1; then ids="$ids,$(id -u "$SERVICE_USER")"; fi
-    pgrep -x -U "$ids" 'iogridd(-(darwin|linux)-.*)?' || true
+    pgrep -x -U "$ids" 'iogridd(-(darwin|linux)-.*)?' \
+        | while read -r pid; do is_gone "$pid" || echo "$pid"; done
 }
 
 # The machine must stay the provider that it is, and a VPN exit must stay one. So
@@ -354,9 +394,9 @@ look_at_running() {
             IOGRID_PUBLIC_IP=${IOGRID_PUBLIC_IP:-$(option "$pid" --public-ip IOGRID_PUBLIC_IP)}
         fi
         [ "$theirs" != "$STATE" ] || continue
-        as_root test -d "$theirs" \
+        see as_root -d "$theirs" \
             || die 1 "Process $pid uses the state folder $theirs, which is not there. Stop that process ('kill $pid'), then run this again."
-        if ! as_root test -s "$theirs/key.pem" || ! as_root test -s "$theirs/cert.pem"; then
+        if ! see as_root -s "$theirs/key.pem" || ! see as_root -s "$theirs/cert.pem"; then
             continue
         fi
         if [ "$PAIRED" = 0 ]; then
@@ -368,9 +408,10 @@ look_at_running() {
     done
 
     # A program that this installer does not know would make the new one fail.
-    port=$(as_root sed -n 's/^ui_listen = ".*:\([0-9]*\)"$/\1/p' "${ADOPT:-$STATE}/config.toml" 2>/dev/null | head -n 1)
+    read_config "${ADOPT:-$STATE}"
+    port=$(printf '%s\n' "$said" | sed -n 's/^ui_listen = ".*:\([0-9]*\)"$/\1/p' | head -n 1)
     port=${port:-7777}
-    holder=$(port_holder "$port")
+    find_holder "$port"
     if [ -n "$holder" ] && ! processes | grep -qx "$holder"; then
         who="A process of another account"
         [ "$holder" = '?' ] || who="Process $holder ($(ps -ww -o args= -p "$holder"))"
@@ -401,7 +442,7 @@ remember() {
     program=$(sed -n '/^ftxt$/{n;s/^n//p;q;}' "$note.files")
     line=$(ps -ww -o args= -p "$1")
     first=$(ps -ww -o comm= -p "$1")
-    more=$(as_root ps -E -ww -o command= -p "$1")
+    more=$(as_root ps -E -ww -o command= -p "$1") || return 1
     [ -n "$line" ] && [ -n "$program" ] || return 1
     case "$line" in
         "$first"*) words=${line#"$first"} ;;
@@ -447,17 +488,23 @@ state_of() {
 }
 
 is_vpn_exit() {
-    [ -n "$(option "$1" --vpn-svc IOGRID_VPN_SVC_URL)" ] \
-        || as_root grep -qs '^vpn_svc_url = "[^"]' "$2/config.toml"
+    [ -z "$(option "$1" --vpn-svc IOGRID_VPN_SVC_URL)" ] || return 0
+    read_config "$2"
+    printf '%s\n' "$said" | grep -q '^vpn_svc_url = "[^"]'
 }
 
-# The process that listens on a port: its number, ? if it may not be seen, or nothing.
-port_holder() {
+# $holder becomes the process that listens on a port: its number, ? if it may not be
+# seen, or nothing.
+# shellcheck disable=SC2016 # expanded by the shell that answers
+find_holder() {
+    holder=
     if [ "$OS" = darwin ]; then
-        as_root lsof -nP -iTCP:"$1" -sTCP:LISTEN -Fp 2>/dev/null | sed -n 's/^p//p' | head -n 1
+        ask as_root 'lsof -nP -iTCP:"$1" -sTCP:LISTEN -Fp 2>/dev/null' "$1"
+        holder=$(printf '%s\n' "$said" | sed -n 's/^p//p' | head -n 1)
     elif command -v ss >/dev/null; then
-        as_root ss -ltnp "sport = :$1" | grep '^LISTEN' \
-            | sed -e 's/.*pid=\([0-9]*\),.*/\1/' -e 's/^LISTEN.*/?/' | head -n 1
+        ask as_root 'ss -ltnp "sport = :$1"' "$1"
+        holder=$(printf '%s\n' "$said" | grep '^LISTEN' \
+            | sed -e 's/.*pid=\([0-9]*\),.*/\1/' -e 's/^LISTEN.*/?/' | head -n 1)
     fi
 }
 
@@ -525,7 +572,8 @@ fetch() {
 # ---------------------------------------------------------------------------
 
 # The files that pairing and the options change. SAVED=0: nothing was changed. No
-# $WORK/state: there was no state folder.
+# $WORK/state: there was nothing in the state folder. Like is_empty without sudo: what
+# is not seen here is deleted on the way back.
 STATE_FILES="config.toml cert.pem key.pem"
 
 save_state() {
@@ -534,24 +582,29 @@ save_state() {
         mkdir "$WORK/state"
         [ "$SYSTEM" = 0 ] || stat -c %u:%g "$STATE" >"$WORK/owner"
         for file in $STATE_FILES; do
-            if as_root test -e "$STATE/$file"; then as_root cp -p "$STATE/$file" "$WORK/state/"; fi
+            [ -e "$STATE/$file" ] || continue
+            cp -p "$STATE/$file" "$WORK/state/" \
+                || die 1 "$STATE/$file cannot be read. It must belong to $OWNER. Nothing was changed."
         done
+    elif [ "$PAIRED" = 1 ] && [ -z "$ADOPT" ]; then
+        die 1 "The identity in $STATE cannot be read. Nothing was changed."
     fi
     SAVED=1
 }
 
 state_back() {
     [ "$SAVED" = 1 ] || return 0
-    if [ "$WAS_PAIRED" = 0 ] && has_identity "$STATE"; then
+    if [ "$WAS_PAIRED" = 0 ] && [ -s "$STATE/key.pem" ] && [ -s "$STATE/cert.pem" ]; then
         warn "The code was accepted, and this machine is paired now. When the reason is gone, run the same command again without the code."
     elif [ ! -d "$WORK/state" ]; then
-        as_root rm -rf "$STATE"
+        # All of it is from this run. What pair() copied may still belong to root.
+        rm -rf "$STATE" 2>/dev/null || as_root rm -rf "$STATE"
     else
         for file in $STATE_FILES; do
             if [ -f "$WORK/state/$file" ]; then
-                as_root cp -p "$WORK/state/$file" "$STATE/$file"
+                cp -p "$WORK/state/$file" "$STATE/$file"
             else
-                as_root rm -f "$STATE/$file"
+                rm -f "$STATE/$file"
             fi
         done
         [ "$SYSTEM" = 0 ] || chown -R "$(cat "$WORK/owner")" "$STATE"
@@ -567,7 +620,7 @@ pair() {
         # macOS says that it cannot copy the socket of a running program.
         as_root cp -R "$ADOPT/." "$STATE/" || true
         for file in key.pem cert.pem wg.key; do
-            as_root test ! -e "$ADOPT/$file" || same_file "$ADOPT/$file" "$STATE/$file" \
+            ! see as_root -e "$ADOPT/$file" || same_file "$ADOPT/$file" "$STATE/$file" \
                 || die 1 "$ADOPT could not be copied."
         done
         as_root chown -R "$OWNER:$(id -gn "$OWNER")" "$STATE"
@@ -741,6 +794,15 @@ remove_file() { [ ! -f "$1" ] || as_owner_of "$1" rm -f "$1"; }
 # Stop, start, wait
 # ---------------------------------------------------------------------------
 
+# sh -c "$APART" - <log> <program and arguments>: start it in the background, in a
+# process group of its own. A Ctrl-C goes to the whole group of this installer, and
+# the program must not hear it. macOS has no setsid; its shell can make the group.
+# shellcheck disable=SC2016 # expanded by the shell that runs it
+APART='log=$1
+shift
+if command -v setsid >/dev/null; then set -- setsid "$@"; else set -m; fi
+nohup "$@" </dev/null >>"$log" 2>&1 &'
+
 # Stop every iogridd and wait until it is gone.
 stop_processes() {
     i=0
@@ -754,22 +816,29 @@ stop_processes() {
     done
 }
 
+# job_pid <label>: the process of a service of launchd, or nothing.
+job_pid() {
+    launchctl print "$DOMAIN/$1" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9]*\)$/\1/p' | head -n 1
+}
+
 # launch_out <label>: stop it and wait until its process is gone.
 launch_out() {
-    launchctl print "$DOMAIN/$1" >"$WORK/job" 2>/dev/null || return 0
-    pid=$(sed -n 's/^[[:space:]]*pid = \([0-9]*\)$/\1/p' "$WORK/job" | head -n 1)
+    launchctl print "$DOMAIN/$1" >/dev/null 2>&1 || return 0
+    pid=$(job_pid "$1")
     as_user "$PERSON" launchctl bootout "$DOMAIN/$1" 2>/dev/null || true
     i=0
-    while [ -n "$pid" ] && ps -p "$pid" >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
+    while [ -n "$pid" ] && ! is_gone "$pid" && [ "$i" -lt 20 ]; do
         i=$((i + 1))
         sleep 1
     done
 }
 
-# Stop what runs now, and note how to start it again.
-stop_old() {
+# Write down what runs now and how it is started again. This changes nothing, so
+# somebody who presses Ctrl-C here finds everything as it was.
+note_old() {
     : >"$WORK/running"
     : >"$WORK/by-hand"
+    : >"$WORK/of-services"
     [ -z "$(processes)" ] || RAN=1
     n=0
     service_files | while read -r file; do
@@ -783,28 +852,45 @@ stop_old() {
             if [ -f "$file" ] && launchctl print "$DOMAIN/$label" >/dev/null 2>&1; then
                 echo "$file" >>"$WORK/running"
             fi
-            launch_out "$label" </dev/null
+            job_pid "$label" >>"$WORK/of-services"
         done
     else
         remember_unit ctl
+        if [ "$SYSTEM" = 1 ]; then
+            [ "$PERSON" = root ] || remember_unit user_ctl
+        elif is_dead_unit; then
+            systemctl show -p MainPID --value "$UNIT" >>"$WORK/of-services" 2>/dev/null || true
+        fi
+    fi
+
+    for pid in $(processes); do
+        if grep -qx "$pid" "$WORK/of-services"; then continue; fi
+        if ! [ -s "$WORK/process.$pid.command" ] && ! remember "$pid"; then
+            is_gone "$pid" || die 1 "Process $pid cannot be read. Nothing was changed. Stop it ('sudo kill $pid'), then run this again."
+            continue
+        fi
+        echo "$pid" >>"$WORK/by-hand"
+    done
+}
+
+# Stop what runs now. note_old wrote down how to start it again.
+stop_old() {
+    if [ "$OS" = darwin ]; then
+        service_files | while read -r file; do launch_out "$(label_of "$file")" </dev/null; done
+    else
         ctl stop "$UNIT" 2>/dev/null || true
         if [ "$SYSTEM" = 1 ]; then
-            if [ "$PERSON" != root ]; then
-                remember_unit user_ctl
-                user_ctl disable --now "$UNIT" 2>/dev/null || true
-            fi
+            [ "$PERSON" = root ] || user_ctl disable --now "$UNIT" 2>/dev/null || true
         elif is_dead_unit; then
             as_root systemctl disable --now "$UNIT" 2>/dev/null || true
             as_root rm -f "$SYSTEM_UNIT"
         fi
     fi
 
-    for pid in $(processes); do
-        [ -s "$WORK/process.$pid.command" ] || remember "$pid" || continue
-        echo "$pid" >>"$WORK/by-hand"
+    while read -r pid; do
         warn "Stopping a program that somebody started by hand: $(command_of "$pid")"
         warn "Of its options only these carry over: the state folder, and for a VPN exit region, interface and address."
-    done
+    done <"$WORK/by-hand"
     stop_processes || die 3 "Another iogridd comes back whenever it is stopped (process $(processes | tr '\n' ' ')). Stop what starts it, then run this again."
 }
 
@@ -812,6 +898,7 @@ stop_old() {
 remember_unit() {
     if "$1" is-enabled --quiet "$UNIT" 2>/dev/null; then echo "$1 enable" >>"$WORK/running"; fi
     if "$1" is-active --quiet "$UNIT" 2>/dev/null; then echo "$1 start" >>"$WORK/running"; fi
+    "$1" show -p MainPID --value "$UNIT" >>"$WORK/of-services" 2>/dev/null || true
 }
 
 start_new() {
@@ -860,9 +947,7 @@ start_launch_agent() {
         say "After a restart it starts when $PERSON logs in on the screen. For a Mac that nobody"
         say "logs in to, turn on automatic login."
         LAUNCHD=0
-        # shellcheck disable=SC2016 # expanded by the inner shell
-        as_owner sh -c 'IOGRID_STATE_DIR=$1 nohup "$2" run </dev/null >>"$3" 2>&1 &' - \
-            "$STATE" "$PROGRAM" "$LOG"
+        as_owner sh -c "$APART" - "$LOG" env "IOGRID_STATE_DIR=$STATE" "$PROGRAM" run
         return 0
     fi
     as_user "$PERSON" launchctl enable "$DOMAIN/$(label_of "$1")" 2>/dev/null || true
@@ -882,7 +967,7 @@ service_pid() {
     elif [ "$LAUNCHD" = 0 ]; then
         processes | head -n 1
     else
-        launchctl print "$DOMAIN/$LABEL" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | head -n 1
+        job_pid "$LABEL"
     fi
 }
 
@@ -935,7 +1020,7 @@ put_back() {
 
     if [ "$SWAPPED" = 1 ]; then
         if [ -f "$OLD" ]; then
-            as_root mv -f "$OLD" "$PROGRAM"
+            as_root mv -f "$OLD" "$PROGRAM" || warn "The old program is still in $OLD. Put it back: sudo mv '$OLD' '$PROGRAM'"
         else
             as_root rm -f "$PROGRAM"
         fi
@@ -974,10 +1059,9 @@ put_back() {
 # in the background it would get no input.
 start_again() {
     note=$WORK/process.$1
-    # shellcheck disable=SC2016 # expanded by the inner shells
+    # shellcheck disable=SC2016 # expanded by the inner shell
     cat "$note.variables" "$note.command" | as_user "$(cat "$note.user")" \
-        sh -c 'cd "$1"; xargs -0 sh -c "$2" -' - "$(cat "$note.folder")" \
-        'nohup env -i "$@" </dev/null >/dev/null 2>&1 &'
+        sh -c 'cd "$1"; xargs -0 sh -c "$2" - /dev/null env -i' - "$(cat "$note.folder")" "$APART"
     sleep 2
 }
 
@@ -1066,6 +1150,7 @@ main() {
     # The password may be asked again now, but not while nothing runs.
     [ -z "$SUDO" ] || sudo -v
 
+    note_old
     CHANGED=1
     stop_old
     as_root rm -f "$OLD"
