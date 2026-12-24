@@ -132,6 +132,19 @@ func Run(ctx context.Context, opts Options) error {
 	shutdownCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if opts.StayFor > 0 {
+		next := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Who keeps his connection would go on asking this pod. Not over HTTP/2: all
+			// homes share one connection of the edge, and whoever is on his way when that
+			// one closes (SetKeepAlivesEnabled closes it) gets a 500.
+			if r.ProtoMajor == 1 && shutdownCtx.Err() != nil {
+				w.Header().Set("Connection", "close")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
@@ -164,8 +177,6 @@ func Run(ctx context.Context, opts Options) error {
 		log.Info("shutdown signal received, draining connections")
 	}
 	if opts.StayFor > 0 {
-		// Who keeps his connection would go on asking this pod.
-		srv.SetKeepAlivesEnabled(false)
 		time.Sleep(opts.StayFor)
 	}
 

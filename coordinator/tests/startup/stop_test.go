@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/redis/go-redis/v9"
+	"gopkg.in/yaml.v3"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
@@ -39,6 +41,54 @@ func TestStop(t *testing.T) {
 	})
 	// The last one: it changes a setting of the Valkey that all of them use.
 	t.Run("while Valkey takes no write", func(t *testing.T) { valkeyTakesNoWrite(t, w) })
+}
+
+// Each pod gives its service stopLimit. The signal comes only when the preStop hook
+// has ended, and the grace time counts from its beginning.
+func TestPodsWaitForTheStop(t *testing.T) {
+	for _, s := range table(t.TempDir()) {
+		raw, err := os.ReadFile("../../../infra/k8s/base/" + s.name + "/deployment.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d struct {
+			Kind string
+			Spec struct {
+				Template struct {
+					Spec struct {
+						Grace      *int `yaml:"terminationGracePeriodSeconds"`
+						Containers []struct {
+							Lifecycle struct {
+								PreStop map[string]struct{ Seconds int } `yaml:"preStop"`
+							}
+						}
+					}
+				}
+			}
+		}
+		if err := yaml.Unmarshal(raw, &d); err != nil {
+			t.Fatalf("%s: %v", s.name, err)
+		}
+		pod := d.Spec.Template.Spec
+		if d.Kind != "Deployment" || len(pod.Containers) == 0 {
+			t.Fatalf("%s: no Deployment with a container", s.name)
+		}
+		grace, hook := 30, 0 // the default of Kubernetes
+		if pod.Grace != nil {
+			grace = *pod.Grace
+		}
+		for _, c := range pod.Containers {
+			for kind, h := range c.Lifecycle.PreStop {
+				if kind != "sleep" {
+					t.Errorf("%s: nobody knows how long the preStop hook %q takes", s.name, kind)
+				}
+				hook = max(hook, h.Seconds)
+			}
+		}
+		if left := time.Duration(grace-hook) * time.Second; left < stopLimit {
+			t.Errorf("%s has %s to stop (%d s less %d s of hook), want %s", s.name, left, grace, hook, stopLimit)
+		}
+	}
 }
 
 // NATS takes the connection and never says a word, as behind a broken network:

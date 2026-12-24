@@ -177,9 +177,18 @@ func (h *home) isAt(t *testing.T, want *pod, within time.Duration) {
 	for {
 		select {
 		case p := <-h.came:
-			if p == want {
-				return
+			if p != want {
+				continue
 			}
+			// The pod registers a home just after the greeting.
+			for p.d.ConnectionByProviderID(h.id) == nil {
+				select {
+				case <-time.After(time.Millisecond):
+				case <-limit:
+					t.Fatalf("the home is greeted and not registered after %s", within)
+				}
+			}
+			return
 		case <-limit:
 			t.Fatalf("the home is not there after %s", within)
 		}

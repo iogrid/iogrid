@@ -139,7 +139,9 @@ func (h *DispatchHandler) Dispatch(
 		slog.Int("max_concurrent", int(dh.GetMaxConcurrent())),
 	)
 
-	// Send back a coordinator-hello so the daemon knows we adopted it.
+	// Send back a coordinator-hello so the daemon knows we adopted it. Only then is
+	// it registered: the daemon ends a stream whose first frame is another one, and
+	// an order could be faster. What the daemon sends meanwhile waits in the stream.
 	if err := stream.Send(&workloadsv1.DispatchFrame{
 		Frame: &workloadsv1.DispatchFrame_CoordinatorHello{
 			CoordinatorHello: &workloadsv1.CoordinatorHello{

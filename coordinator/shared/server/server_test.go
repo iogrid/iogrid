@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -211,7 +213,8 @@ func TestStopEndsStreamsAndLetsCallsFinish(t *testing.T) {
 }
 
 // With StayFor the streams end at the signal, and calls are answered for some time
-// more, on connections that nobody keeps.
+// more: over HTTP/1.1 on connections that nobody keeps, over HTTP/2 on the one that
+// is there.
 func TestStayFor(t *testing.T) {
 	const stay = time.Second
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -232,14 +235,23 @@ func TestStayFor(t *testing.T) {
 				<-ctx.Done()
 				streamEnded <- time.Now()
 			})
+			r.Post("/home", func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) })
 		}}); err != nil {
 			t.Error(err)
 		}
 		stopped <- time.Now()
 	}()
+	var h2c http.Protocols
+	h2c.SetUnencryptedHTTP2(true)
+	var dials atomic.Int32
+	edge := &http.Client{Transport: &http.Transport{Protocols: &h2c, DialContext: func(_ context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		return net.Dial(network, addr)
+	}}}
+	defer edge.CloseIdleConnections()
 	var stream *http.Response
 	for range 100 {
-		if stream, err = http.Get("http://" + addr + "/stream"); err == nil {
+		if stream, err = edge.Get("http://" + addr + "/stream"); err == nil {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -262,7 +274,19 @@ func TestStayFor(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !resp.Close {
 		t.Errorf("a call after the signal: %s, connection given up: %t", resp.Status, resp.Close)
 	}
-	if took := (<-stopped).Sub(told); took < stay || took > stay+2*time.Second {
+	// The edge has one connection for all homes. It has to carry who comes meanwhile.
+	for dialled := dials.Load(); time.Since(told) < stay*3/4; time.Sleep(20 * time.Millisecond) {
+		resp, err := edge.Post("http://"+addr+"/home", "", strings.NewReader("hello"))
+		if err != nil {
+			t.Fatalf("a home %s after the signal: %v", time.Since(told), err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusOK || dials.Load() != dialled {
+			t.Fatalf("a home %s after the signal: %s %s, %d new connections", time.Since(told), resp.Proto, resp.Status, dials.Load()-dialled)
+		}
+	}
+	if took := (<-stopped).Sub(told); took < stay || took > stay+3*time.Second {
 		t.Errorf("Run returned after %s, want %s", took, stay)
 	}
 }
