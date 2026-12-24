@@ -162,9 +162,9 @@ export default function LandingPage() {
           <InstallButton />
           <p className="mt-4 text-center text-xs text-neutral-600">
             Prefer the terminal?{" "}
-            <code className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-neutral-700">
-              curl -fsSL https://iogrid.org/install/sh | sh
-            </code>
+            <Link href="/install" className="font-medium text-primary-700 hover:underline">
+              One command for each system
+            </Link>
           </p>
         </div>
       </section>
