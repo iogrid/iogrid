@@ -32,7 +32,8 @@ var now = time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 
 // apple is a stand-in for Apple's API. It does what the documentation of the App Store Connect
 // API says, and only for what this program asks; docs/how-to/sign-ad-hoc.md says what the
-// documentation leaves open.
+// documentation leaves open. Where answers of Apple that others have published are more exact, it
+// follows them: recorded_test.go.
 type apple struct {
 	t      *testing.T
 	public *ecdsa.PublicKey
@@ -113,7 +114,7 @@ func device(id, name, class, status string, n int) *thing {
 
 func (a *apple) addBundle(identifier string, has ...string) *thing {
 	b := &thing{id: fmt.Sprintf("BUNDLE%04d", len(a.bundles)+1),
-		attributes: map[string]any{"identifier": identifier, "name": "Some App", "platform": "IOS", "seedId": "TEAM123456"},
+		attributes: map[string]any{"identifier": identifier, "name": "Some App", "platform": "UNIVERSAL", "seedId": "TEAM123456"}, // so it is shown, also if IOS was ordered
 		related:    map[string][]string{"bundleIdCapabilities": append(slices.Clone(a.byItself), has...)}}
 	a.bundles = append(a.bundles, b)
 	return b
@@ -220,7 +221,12 @@ func (a *apple) serve(w *httptest.ResponseRecorder, r *http.Request) {
 		problem(w, 401, "NOT_AUTHORIZED", "")
 		return
 	}
-	what := r.Method + " " + r.URL.Path
+	// A list that belongs to one entry: its address with {id}, and the entry.
+	path, of := strings.Split(r.URL.Path, "/"), ""
+	if len(path) == 5 {
+		path[3], of = "{id}", path[3]
+	}
+	what := r.Method + " " + strings.Join(path, "/")
 	afterwards := ""
 	if next := a.refuse[what]; len(next) > 0 {
 		a.refuse[what] = next[1:]
@@ -245,6 +251,10 @@ func (a *apple) serve(w *httptest.ResponseRecorder, r *http.Request) {
 		a.list(w, r, "bundleIds", a.bundles)
 	case "GET /v1/profiles":
 		a.list(w, r, "profiles", a.profiles)
+	case "GET /v1/bundleIds/{id}/bundleIdCapabilities":
+		a.listOf(w, r, "bundleIdCapabilities", a.bundles, of)
+	case "GET /v1/profiles/{id}/certificates", "GET /v1/profiles/{id}/devices":
+		a.listOf(w, r, path[4], a.profiles, of)
 	case "POST /v1/bundleIds", "POST /v1/bundleIdCapabilities", "POST /v1/profiles":
 		a.create(w, r)
 	default:
@@ -319,11 +329,40 @@ func problem(w http.ResponseWriter, status int, code, pointer string) {
 	}}})
 }
 
+// noLimit is what Apple writes where it knows no limit.
+const noLimit = 1<<31 - 1
+
+// listOf answers with what belongs to one entry of all.
+func (a *apple) listOf(w http.ResponseWriter, r *http.Request, kind string, all []*thing, id string) {
+	at := slices.IndexFunc(all, func(t *thing) bool { return t.id == id })
+	if at < 0 {
+		problem(w, 404, "NOT_FOUND", "")
+		return
+	}
+	var its []*thing
+	for _, one := range all[at].related[kind] {
+		if kind == "bundleIdCapabilities" {
+			its = append(its, &thing{id: id + "_" + one, attributes: map[string]any{"capabilityType": one, "settings": nil}, related: map[string][]string{"bundleId": {id}}})
+			continue
+		}
+		for _, t := range append(slices.Clone(a.certificates), a.devices...) {
+			if t.id == one {
+				its = append(its, t)
+			}
+		}
+	}
+	a.list(w, r, kind, its)
+}
+
 // list answers with one page, with the wanted fields, and with what include asks for.
 func (a *apple) list(w http.ResponseWriter, r *http.Request, kind string, all []*thing) {
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit < 1 || limit > 200 {
+	q, size := r.URL.Query(), a.page
+	if limit, err := strconv.Atoi(q.Get("limit")); kind == "bundleIdCapabilities" {
+		if size = noLimit; q.Has("limit") {
+			problem(w, 400, "PARAMETER_ERROR.ILLEGAL", "")
+			return
+		}
+	} else if size = min(size, limit); err != nil || limit < 1 || limit > 200 {
 		problem(w, 400, "PARAMETER_ERROR.INVALID", "")
 		return
 	}
@@ -339,7 +378,6 @@ func (a *apple) list(w http.ResponseWriter, r *http.Request, kind string, all []
 	a.hide--
 	total := len(found)
 	from, _ := strconv.Atoi(q.Get("cursor"))
-	size := min(limit, a.page)
 	found = found[min(from, total):min(from+size, total)]
 
 	self := "https://" + appleHost + r.URL.Path
@@ -353,8 +391,11 @@ func (a *apple) list(w http.ResponseWriter, r *http.Request, kind string, all []
 		data = append(data, a.show(q, kind, t, &included))
 	}
 	w.Header().Set("X-Rate-Limit", "user-hour-lim:3500;user-hour-rem:3400;")
-	_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "included": included, "links": links,
-		"meta": map[string]any{"paging": map[string]any{"total": total, "limit": size}}})
+	page := map[string]any{"data": data, "links": links, "meta": map[string]any{"paging": map[string]any{"total": total, "limit": size}}}
+	if len(included) > 0 {
+		page["included"] = included
+	}
+	_ = json.NewEncoder(w).Encode(page)
 }
 
 func (a *apple) show(q url.Values, kind string, t *thing, included *[]any) map[string]any {
@@ -374,16 +415,18 @@ func (a *apple) show(q url.Values, kind string, t *thing, included *[]any) map[s
 		}
 		one := map[string]any{"links": map[string]string{"self": "https://" + appleHost + "/v1/x"}}
 		relationships[name] = one
-		if !slices.Contains(strings.Split(q.Get("include"), ","), name) {
-			continue // then Apple gives only links
-		}
-		of := map[string]string{"bundleId": "bundleIds"}[name]
-		if of == "" {
-			of = name
-		}
 		most, err := strconv.Atoi(q.Get("limit[" + name + "]"))
 		if err != nil {
-			most = 10
+			most = noLimit
+		}
+		of := name
+		if name == "bundleId" {
+			of = "bundleIds"
+		} else {
+			one["meta"] = map[string]any{"paging": map[string]any{"total": 0, "limit": most}} // 0, however many there are
+		}
+		if !slices.Contains(strings.Split(q.Get("include"), ","), name) {
+			continue // then Apple gives only this and links
 		}
 		data := []any{}
 		for _, id := range ids[:min(len(ids), most)] {
@@ -396,10 +439,8 @@ func (a *apple) show(q url.Values, kind string, t *thing, included *[]any) map[s
 			}
 			data = append(data, entry)
 		}
-		one["data"], one["meta"] = data, map[string]any{"paging": map[string]any{"total": len(ids), "limit": most}}
-		if name == "bundleId" {
+		if one["data"] = data; name == "bundleId" {
 			one["data"] = data[0]
-			delete(one, "meta")
 		}
 	}
 	return map[string]any{"type": kind, "id": t.id, "attributes": attributes, "relationships": relationships}
@@ -488,7 +529,7 @@ func (a *apple) create(w http.ResponseWriter, r *http.Request) {
 	made.fresh = true
 	a.made = append(a.made, kind+" "+name)
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(map[string]any{"data": a.show(url.Values{}, kind, made, new([]any)), "links": map[string]string{}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": a.show(url.Values{"include": {"bundleId,bundleIdCapabilities,certificates,devices"}}, kind, made, new([]any)), "links": map[string]string{}})
 }
 
 // standIn takes the requests that passed the gate to the stand-in. There is no way to Apple.
@@ -628,7 +669,7 @@ func (a *apple) harmless(t *testing.T, r result) {
 		}
 	}
 	for _, r := range a.requests {
-		if makes, known := allowed[r.Method+" "+r.URL.Path]; !known || !makes && r.Method != http.MethodGet {
+		if makes, known := allowed[r.Method+" "+route(r.URL.Path)]; !known || !makes && r.Method != http.MethodGet {
 			t.Errorf("Apple was asked: %s %s", r.Method, r.URL.Path)
 		}
 	}

@@ -577,7 +577,8 @@ func TestThirdIdentifierOfASiblingThatFits(t *testing.T) {
 		t.Errorf("the name belongs into the private file, and only there: %s", r.text())
 	}
 	a.bundles[0].attributes["name"] = "Example App"
-	if r = a.run(t, aPlan(), ""); !strings.Contains(r.text(), "name of the plan: yes") || strings.Contains(r.text(), "more to read") {
+	dir = t.TempDir()
+	if r = a.run(t, aPlan(), dir); !strings.Contains(r.text(), "name of the plan: yes") || strings.Contains(files(t, dir)["apple-says.txt"], "has the name") {
 		t.Errorf("it has the name of the plan now: %s", r.text())
 	}
 }
