@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use iogrid_workload_ios::host_macos_major;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
@@ -115,6 +116,15 @@ pub struct DaemonConfig {
     /// How this Mac builds iOS apps for others: `auto`, `native` or `tart`.
     #[serde(default)]
     pub ios_runner: iogrid_workload_ios::RunnerChoice,
+    /// iOS builds at the same time: 1, or 2, which is Apple's limit for VMs.
+    #[serde(default = "default_ios_max_builds")]
+    pub ios_max_builds: usize,
+    /// How many VM images the daemon keeps of those it fetched, about 50 GB each.
+    #[serde(default = "default_ios_keep_images")]
+    pub ios_keep_images: usize,
+    /// No iOS build starts with less free disk space than this, in GB.
+    #[serde(default = "default_ios_min_free_gb")]
+    pub ios_min_free_gb: u64,
     /// Keep the machine awake while the daemon runs. macOS only, and only on
     /// mains power.
     #[serde(default)]
@@ -130,6 +140,16 @@ pub struct DaemonConfig {
     /// --region` populate this when present.
     #[serde(default)]
     pub vpn: VpnConfig,
+}
+
+fn default_ios_max_builds() -> usize {
+    1
+}
+fn default_ios_keep_images() -> usize {
+    2
+}
+fn default_ios_min_free_gb() -> u64 {
+    40
 }
 
 /// VPN-side configuration. Populated from the `--vpn-svc` etc. CLI
@@ -211,6 +231,9 @@ impl Default for DaemonConfig {
             heartbeat_secs: 5,
             filter_refresh_secs: 300,
             ios_runner: iogrid_workload_ios::RunnerChoice::default(),
+            ios_max_builds: default_ios_max_builds(),
+            ios_keep_images: default_ios_keep_images(),
+            ios_min_free_gb: default_ios_min_free_gb(),
             keep_awake: false,
             updater: updater::UpdateConfig::default(),
             vpn: VpnConfig::default(),
@@ -222,6 +245,15 @@ impl DaemonConfig {
     /// Path of the config TOML file on disk.
     pub fn config_path(&self) -> PathBuf {
         self.state_dir.join("config.toml")
+    }
+
+    fn ios_settings(&self) -> iogrid_workload_ios::Settings {
+        iogrid_workload_ios::Settings::new(
+            self.state_dir.clone(),
+            self.ios_max_builds,
+            self.ios_keep_images,
+            self.ios_min_free_gb,
+        )
     }
 
     /// Load config from disk; if missing, write defaults and return them.
@@ -375,24 +407,6 @@ pub fn eligible_workload_types(builds_ios: bool) -> Vec<String> {
     types
 }
 
-/// Host macOS MAJOR version to advertise (e.g. 14 = Sonoma, 15 = Sequoia).
-/// Returns 0 on non-macOS hosts and on a macOS host where `sw_vers` can't
-/// be read. Carried in `DispatchHello`/the providers-svc capability upsert
-/// so workloads-svc can route iOS-build jobs by the required Xcode /
-/// guest-macOS image: Apple Virtualization.framework requires the host
-/// macOS to be at least the guest macOS, so a Sonoma (14) host can't run a
-/// Sequoia (15) image (#737, ADR 0001 Addendum 10).
-pub fn host_macos_major() -> u32 {
-    #[cfg(target_os = "macos")]
-    {
-        iogrid_platform_mac::macos_major_version().unwrap_or(0)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        0
-    }
-}
-
 /// Supervisor — owns the tokio runtime and subsystem joinset.
 pub struct Supervisor {
     config: DaemonConfig,
@@ -401,15 +415,19 @@ pub struct Supervisor {
     filter: Arc<InMemoryFilter>,
     bridge: BridgeState,
     runners: WorkloadRouterRunners,
+    /// The runner for iOS builds, until the poller takes it.
+    ios: Option<iogrid_workload_ios::Runner>,
     builds_ios: bool,
     shutdown: Arc<tokio::sync::Notify>,
     // Holds the dispatch-bridge watch sender for the lifetime of the
     // supervisor so the bridge's `run_with_reconnect` cancel-receiver
     // doesn't see a closed channel and spin-loop. See #482.
     dispatch_cancel: Option<tokio::sync::watch::Sender<bool>>,
-    // #705: holds the iOS-build poller's shutdown sender for the daemon's
-    // lifetime (same rationale as dispatch_cancel). None until spawned.
-    build_poller_cancel: Option<tokio::sync::watch::Sender<bool>>,
+    // #705: the iOS-build poller and what stops it. None until spawned.
+    build_poller: Option<(
+        tokio::sync::watch::Sender<bool>,
+        tokio::task::JoinHandle<()>,
+    )>,
 }
 
 impl std::fmt::Debug for Supervisor {
@@ -425,9 +443,15 @@ impl std::fmt::Debug for Supervisor {
 impl Supervisor {
     /// Build a supervisor with the supplied config.
     pub fn new(config: DaemonConfig) -> Self {
-        let ios = iogrid_workload_ios::runner_for(config.ios_runner);
+        let ios = iogrid_workload_ios::runner_for(config.ios_runner, &config.ios_settings());
+        let ios_builds = match &ios {
+            Err(why) if host_macos_major() > 0 => format!("none: {why}"),
+            Err(_) => String::new(),
+            Ok(_) => "not asked for any yet".into(),
+        };
+        let ios = ios.ok();
         let builds_ios = ios.is_some();
-        let runners = WorkloadRouterRunners::scaffold(ios);
+        let runners = WorkloadRouterRunners::scaffold();
         let scheduler = SchedulerHandle::new(config.scheduler());
         let filter = Arc::new(InMemoryFilter::new());
         let bridge = BridgeState::default()
@@ -467,6 +491,7 @@ impl Supervisor {
             version: env!("CARGO_PKG_VERSION").to_string(),
             provider_id: config.provider_id.clone(),
             coordinator_url: config.coordinator_url.clone(),
+            ios_builds,
             ..Default::default()
         });
         Self {
@@ -476,10 +501,11 @@ impl Supervisor {
             filter,
             bridge,
             runners,
+            ios,
             builds_ios,
             shutdown: Arc::new(tokio::sync::Notify::new()),
             dispatch_cancel: None,
-            build_poller_cancel: None,
+            build_poller: None,
         }
     }
 
@@ -816,24 +842,22 @@ impl Supervisor {
                 // server→client Assignment push is dropped by the edge for a
                 // REMOTE daemon; the poller fetches assignments over a plain
                 // GET (which traverses the edge, like the VPN binder) and
-                // runs them through the same iOS-build runner. Only spawned
-                // on a host that can actually build iOS (advertises the type)
-                // and that has a real provider id.
-                if self.builds_ios && !self.config.provider_id.trim().is_empty() {
+                // runs them. Only spawned on a host that can actually build
+                // iOS (advertises the type); this branch has a provider id.
+                if let Some(runner) = self.ios.take() {
                     let (tx, rx) = tokio::sync::watch::channel(false);
-                    // The JoinHandle is intentionally dropped: the poll task
-                    // runs detached for the daemon's lifetime and is stopped
-                    // via the watch sender below, not by joining.
-                    let _poller_task = iogrid_workload_ios::build_poller::spawn_build_poller(
+                    let view = self.bridge.view.clone();
+                    let task = iogrid_workload_ios::build_poller::spawn_build_poller(
                         iogrid_workload_ios::build_poller::BuildPollerConfig {
                             provider_id: self.config.provider_id.clone(),
                             coordinator_base_url: self.config.coordinator_url.clone(),
                         },
                         coordinator_http(&self.config),
-                        self.runners.ios.clone(),
+                        runner,
+                        move |state| view.lock().ios_builds = state,
                         rx,
                     );
-                    self.build_poller_cancel = Some(tx);
+                    self.build_poller = Some((tx, task));
                     tracing::info!(
                         provider_id = %self.config.provider_id,
                         "iOS-build poller spawned (#705 poll-based dispatch)"
@@ -862,6 +886,12 @@ impl Supervisor {
                 daemon_side
             }
         };
+        // The poller clears up after interrupted builds before it asks for new
+        // ones. A Mac that builds no more has to do it too.
+        if self.build_poller.is_none() && host_macos_major() > 0 {
+            let settings = self.config.ios_settings();
+            tokio::spawn(async move { iogrid_workload_ios::sweep(&settings).await });
+        }
         let router = Arc::new(WorkloadRouter::new(
             self.runners.clone(),
             daemon_side.tx.clone(),
@@ -951,6 +981,9 @@ impl Supervisor {
         tracing::info!("iogridd shutdown requested");
         // Best-effort: cancel everything still in-flight.
         router.revoke_all("daemon_shutdown").await;
+        if let Some((cancel, _)) = &self.build_poller {
+            let _ = cancel.send(true);
+        }
         // Signal the VPN modules to exit; the BoringTun pump and all
         // 3 reporter loops watch this `watch::Sender<bool>`.
         if let Some(handles) = vpn_handles {
@@ -959,6 +992,10 @@ impl Supervisor {
             // bounded shutdown path (offline POST budget = 3 s on the
             // health loop, instant on the others); the JoinSet drain
             // below catches any straggler the tokio runtime tracks.
+        }
+        // Its running builds delete their VMs; it has its own time limit.
+        if let Some((_, task)) = self.build_poller.take() {
+            let _ = task.await;
         }
         tasks.shutdown().await;
         Ok(())
@@ -1001,7 +1038,7 @@ pub fn live_transport_config(cfg: &DaemonConfig) -> Option<TransportConfig> {
         coordinator_url: cfg.coordinator_url.clone(),
         cert_pem: cert,
         key_pem: key,
-        ca_pem: None,
+        ca_pem: test_ca(),
         max_backoff: Duration::from_secs(60),
         initial_backoff: Duration::from_secs(1),
         // `Supervisor::run` populates both of these after this builder
@@ -1012,6 +1049,12 @@ pub fn live_transport_config(cfg: &DaemonConfig) -> Option<TransportConfig> {
         connect_semaphore: None,
         provider_token: provider_token(cfg),
     })
+}
+
+/// The certificate authority of a test, whose services have no public name.
+fn test_ca() -> Option<PathBuf> {
+    let file = std::env::var_os("IOGRID_TEST_CA")?;
+    cfg!(feature = "stand-in-mac").then(|| file.into())
 }
 
 /// The credential of this host, or `None` (with an error in the log) when it
@@ -1042,11 +1085,15 @@ pub(crate) fn coordinator_http(cfg: &DaemonConfig) -> reqwest::Client {
             headers.insert(AUTHORIZATION, value);
         }
     }
-    reqwest::Client::builder()
+    let mut client = reqwest::Client::builder()
         .user_agent(format!("iogridd/{}", env!("CARGO_PKG_VERSION")))
-        .default_headers(headers)
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .default_headers(headers);
+    if let Some(pem) = test_ca().and_then(|file| std::fs::read(file).ok()) {
+        if let Ok(ca) = reqwest::Certificate::from_pem(&pem) {
+            client = client.add_root_certificate(ca);
+        }
+    }
+    client.build().unwrap_or_else(|_| reqwest::Client::new())
 }
 
 /// The workload types on offer: all this machine `runs`, but the proxy only
@@ -1304,18 +1351,20 @@ mod tests {
         let mut cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
         cfg.ios_runner = iogrid_workload_ios::RunnerChoice::Native;
         cfg.keep_awake = true;
+        cfg.ios_max_builds = 2;
         cfg.save().unwrap();
         let path = dir.path().join("config.toml");
         let body = std::fs::read_to_string(&path).unwrap();
         assert!(body.contains("ios_runner = \"native\"") && body.contains("keep_awake = true"));
         let old: String = body
             .lines()
-            .filter(|l| !l.starts_with("ios_runner") && !l.starts_with("keep_awake"))
+            .filter(|l| !l.starts_with("ios_") && !l.starts_with("keep_awake"))
             .map(|l| format!("{l}\n"))
             .collect();
         std::fs::write(&path, old).unwrap();
         let cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
         assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Auto);
+        assert_eq!((cfg.ios_max_builds, cfg.ios_keep_images), (1, 2));
         assert!(!cfg.keep_awake);
     }
 

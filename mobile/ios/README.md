@@ -14,10 +14,11 @@
   no Google on iOS) — wired end-to-end against identity-svc, not a stub.
 - **Universal Links** active: `applinks:iogrid.org` declared in
   `app.json` associatedDomains; AASA served from the web app.
-- **Ping payment** integration via Universal Links
-  `https://ping.cash/approve` + SPL Approve (delegate). See
-  [`src/lib/wallets/ping-pay.ts`](src/lib/wallets/ping-pay.ts). The
-  return bounce uses the registered `iogrid://` scheme.
+- **Top-up is being replaced** ([#884](https://github.com/iogrid/iogrid/issues/884)):
+  Ping's payment service, where the person signs one amount to iogrid, once.
+  The code for Ping's approve page, a standing right to spend, is still in
+  [`src/lib/wallets/ping-pay.ts`](src/lib/wallets/ping-pay.ts). It was never
+  used and goes away.
 
 ### Account model
 
@@ -32,8 +33,8 @@ Apple ID + Ping wallet IS the identity (the earlier Mullvad-style
   Apple's JWKS, exchanged for an iogrid session JWT + refresh token,
   persisted in iOS Keychain (App Group scoped so the NetworkExtension
   can read it).
-- **Wallet / payment**: $GRID balance held in a Ping wallet; VPN top-ups
-  burn $GRID via Ping's SPL-Approve surface.
+- **Wallet / payment**: $GRID balance held in a Ping wallet; a top-up will be
+  one payment through Ping's payment service (#884).
 
 ### $GRID token
 
@@ -75,13 +76,13 @@ The complete bootstrap runbook is at
 │  │     sign-in-with-apple, connect-wallet                    │
 │  ├─ src/app/index.tsx — VPN toggle screen                    │
 │  ├─ src/app/regions.tsx — region picker                      │
-│  ├─ src/app/topup.tsx — $GRID top-up (Ping Approve launch)   │
+│  ├─ src/app/topup.tsx — $GRID top-up (to be replaced, #884)  │
 │  ├─ src/app/settings.tsx — account + session                │
 │  └─ src/lib/                                                 │
 │     ├─ auth.ts — Sign in with Apple + session persistence    │
 │     ├─ coordinator.ts — JSON-over-fetch RPC to vpn-svc        │
 │     ├─ grid_balance.ts — Solana RPC $GRID balance            │
-│     └─ wallets/ — Ping bind + ping-pay SPL Approve           │
+│     └─ wallets/ — Ping bind; ping-pay goes away (#884)       │
 └──────────┬──────────────────────────────────────────────────┘
            │ NETunnelProviderManager IPC
 ┌──────────▼──────────────────────────────────────────────────┐

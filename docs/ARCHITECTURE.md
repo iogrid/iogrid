@@ -73,7 +73,7 @@ iogrid is a single coordinated platform with pluggable workload modules. The sam
 | **Coordinator microservices** | Go 1.25+ | grpc-go + connect-go, k8s-native | Matches OpenOva stack patterns, fastest iteration loop, excellent observability ecosystem. |
 | **Management plane** | TypeScript 5.x + Next.js 15 | React Server Components + Edge runtime | Server-first rendering, SEO, instant hot reload. shadcn/ui on Radix primitives, Tailwind 4. |
 | **Data plane** | Postgres (CloudNativePG, the `iogrid-pg` cluster) + Valkey (today still Redis) + NATS JetStream | k8s | Postgres-per-service (logical) for isolation; continuous WAL archiving + PITR to an **in-cluster MinIO** today (offsite Hetzner is a follow-up). Valkey for hot session/routing state. NATS for cross-service events. |
-| **Object storage** | S3-compatible (in-cluster MinIO; Hetzner Object Storage as a later offsite target) | | Postgres backups. Build artifacts are meant to go here too; `build-gateway` still keeps them in memory and loses them at a restart. |
+| **Object storage** | S3-compatible (in-cluster MinIO; Hetzner Object Storage as a later offsite target) | | Postgres backups. The source and the results of iOS builds, once `build-gateway` has a bucket ([RUNBOOKS, section 7](./RUNBOOKS.md)). |
 | **Observability** | OpenTelemetry + Grafana + Loki + Tempo | k8s | Existing OpenOva mothership stack — federated in. |
 | **Service mesh** | Cilium (existing) | k8s | mTLS via SPIFFE-style identities, network policy isolation per microservice. |
 | **CI/CD** | GitHub Actions → ghcr.io + harbor.openova.io (dual-push) → `scripts/reroll-iogrid-deployments.sh` (image-only roll) | k8s | SHA-pinned image deploys. ghcr.io is the public source of truth; `harbor.openova.io/iogrid` is the in-cluster mirror the cluster actually pulls from (bypasses per-package ACLs). The 6h `harbor-mirror-verify` cron catches silent dual-push regressions. **iogrid is NOT Flux-wired yet** — the reference Flux Kustomizations are suspended because the committed manifests drifted from working prod; the only safe live deploy is the image-only reroll script. An off-prod runtime-validation gate runs green in CI. See [`runbooks/2026-05-24-harbor-mirror-bypass.md`](./runbooks/2026-05-24-harbor-mirror-bypass.md). |
@@ -205,7 +205,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 | **telemetry-svc** | Observability | Metric collection, log/trace ingestion, alerting rules |
 | **gateway-bff** | Web BFF | Backend-for-Frontend for the management plane: aggregates calls across services, handles real-time SSE/WebSocket streams to web clients |
 | **proxy-gateway** | Customer-facing proxy | SOCKS5/HTTP CONNECT entry on `proxy.iogrid.org:443`, TLS termination, dispatches to providers via providers-svc |
-| **build-gateway** | Customer-facing iOS-CI | Receives build jobs, schedules to Mac providers, manages S3 artifact bucket |
+| **build-gateway** | Customer-facing iOS-CI | Receives build jobs and their source, passes them to Mac providers through workloads-svc, keeps source, results and logs ([ADR 0003](./adr/0003-ios-build-delivery.md)) |
 | **vpn-svc** | VPN sessions | Consumer-VPN session bring-up (incl. `POST /v1/vpn/sessions/mobile`), per-session inner-IP allocation, quota/entitlement |
 | **vpn-gateway** | Customer-facing VPN | VPN data-plane ingress; consumes from the same opted-in residential provider pool |
 
@@ -271,7 +271,7 @@ The user-facing web management plane serves provider, customer, account, and con
 
 iogrid **staff/admin tooling** (abuse review, customer KYC, financial ops) lives in a **separate, independent admin app** served from `admin.iogrid.org` — its own codebase, Deployment, CI, and auth session. The admin app never renders provider/customer surfaces, and the user app never renders admin surfaces; the same human needs two distinct sessions.
 
-Sign-in is email **magic-link** (working) plus **Google OAuth** (the button is hidden until a real OAuth client is configured). The user lands on a context-appropriate dashboard based on their primary role. Role-switching is available in nav (a provider who is also a customer can toggle).
+Sign-in is email **magic-link** (working) plus **Google OAuth** (the button is hidden until a real OAuth client is configured), plus the installation's own **OpenID Connect issuer** where one is set ([`RUNBOOKS.md` §5](./RUNBOOKS.md#sign-in-at-the-organizations-own-issuer)). The user lands on a context-appropriate dashboard based on their primary role. Role-switching is available in nav (a provider who is also a customer can toggle).
 
 > **Note on `app.iogrid.org`:** the `app.` subdomain was **dropped** (EPIC #422). It now 301-redirects to the apex; the product app serves `iogrid.org` directly. Do not treat `app.iogrid.org` as a live surface.
 
@@ -675,7 +675,7 @@ If a new subdomain is needed, edit `infra/dynadot/iogrid-org-records.json` + the
 
 ### 10.3 Independence from OpenOva DNS
 
-OpenOva runs a central PowerDNS in `openova-system` and delegates `omani.works` etc. to `ns1.openova.io`/`ns2.openova.io`. We deliberately do NOT do this for iogrid:
+OpenOva runs a central PowerDNS for its own domains. We deliberately do NOT use it for iogrid:
 
 - Per the end-state lock (commit `f49fe50` in this repo), iogrid is an independent brand. Its DNS resolution path must not transit OpenOva control.
 - Outages on the OpenOva PowerDNS pods should not blacken iogrid.

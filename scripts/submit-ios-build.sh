@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# submit-ios-build.sh — submit an iOS build to iogrid AS A CUSTOMER (#700/#757).
+# submit-ios-build.sh — build a PUBLIC repository on iogrid with plain requests
+# (#700/#757): submit, show the log, wait for the end, download one result.
 #
-# This is the turnkey "ping is the first iogrid customer" path: ONE API call +
-# an API key, then poll status + download the artifact. ZERO SSH, zero access to
-# the Mac. The build runs on a real macOS provider via the iogrid build-gateway ->
-# workloads-svc -> daemon poll dispatch, and returns the artifact to you over a
-# pre-signed URL.
+# For private code, secrets, or without this repository at hand use the tool:
+# "iogrid build", see docs/how-to/submit-ios-build.md.
 #
 # Usage:
 #   IOGRID_API_KEY=<key> ./scripts/submit-ios-build.sh \
@@ -19,9 +17,13 @@
 #   --ref    <ref>   branch / tag / commit            (default main)
 #   --cmd    <str>   the xcodebuild/shell command run after clone+checkout (REQUIRED)
 #   --xcode  <ver>   approved Xcode version           (default: server default; see /v1/xcode-versions)
-#   --artifact <name> artifact filename to download on success (default: none — just print the record)
+#   --result <pattern> what the build returns, relative to the repository's folder
+#                    (default: .ipa, .xcarchive and simulator .app under build/)
+#   --artifact <name> result to download on success, for example App.app.zip
+#                    (default: none — just print the record)
 #   --no-logs        skip the live SSE log tail
-#   --timeout <sec>  give up polling after N seconds  (default 2400 = 40 min)
+#   --timeout <sec>  give up polling after N seconds  (default 2400 = 40 min);
+#                    the build goes on
 #
 # Auth: the API key is sent as `Authorization: Bearer <key>` (X-Iogrid-Api-Key
 # also accepted by the server). iOS builds cannot be ordered yet, only our own projects have
@@ -37,6 +39,7 @@ REPO="https://github.com/iogrid/iogrid.git"
 REF="main"
 CMD=""
 XCODE=""
+RESULT=""
 ARTIFACT=""
 TAIL_LOGS=1
 TIMEOUT_SECS=2400
@@ -48,10 +51,11 @@ while [[ $# -gt 0 ]]; do
     --ref)      REF="$2"; shift 2;;
     --cmd)      CMD="$2"; shift 2;;
     --xcode)    XCODE="$2"; shift 2;;
+    --result)   RESULT="$2"; shift 2;;
     --artifact) ARTIFACT="$2"; shift 2;;
     --no-logs)  TAIL_LOGS=0; shift;;
     --timeout)  TIMEOUT_SECS="$2"; shift 2;;
-    -h|--help)  sed -n '2,40p' "$0"; exit 0;;
+    -h|--help)  sed -n '2,/^set /{/^#/p}' "$0"; exit 0;;
     *) echo "unknown flag: $1" >&2; exit 2;;
   esac
 done
@@ -74,16 +78,19 @@ AUTH=(-H "Authorization: Bearer ${IOGRID_API_KEY}")
 
 echo "==> iogrid build-gateway: ${BASE}"
 echo "==> discovering approved Xcode versions"
-curl -fsS "${BASE}/v1/xcode-versions" "${AUTH[@]}" || true
+curl --fail-with-body -sS "${BASE}/v1/xcode-versions" "${AUTH[@]}" || true
 echo
 
 # Build the JSON submit body. xcode_version is omitted when unset so the server
 # applies its default.
 xcode_json=""
 [[ -n "$XCODE" ]] && xcode_json="\"xcode_version\": $(printf '%s' "$XCODE" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().strip()))'),"
+result_json=""
+[[ -n "$RESULT" ]] && result_json="\"artifact_paths\": [$(printf '%s' "$RESULT" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().strip()))')],"
 body=$(cat <<EOF
 {
   ${xcode_json}
+  ${result_json}
   "git_url": $(printf '%s' "$REPO" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().strip()))'),
   "git_ref": $(printf '%s' "$REF" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().strip()))'),
   "build_command": $(printf '%s' "$CMD" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().strip()))')
@@ -92,8 +99,9 @@ EOF
 )
 
 echo "==> POST /v1/builds"
-resp=$(curl -fsS -X POST "${BASE}/v1/builds" "${AUTH[@]}" \
-  -H 'Content-Type: application/json' --data "$body")
+# A refusal says why in its body.
+resp=$(curl --fail-with-body -sS -X POST "${BASE}/v1/builds" "${AUTH[@]}" \
+  -H 'Content-Type: application/json' --data "$body") || { echo "$resp" >&2; exit 1; }
 echo "$resp" | { have_jq && jq . || cat; }
 
 BUILD_ID=$(get_field "$resp" build_id)
@@ -106,7 +114,7 @@ echo "==> build_id: ${BUILD_ID}"
 # Tail live logs in the background (best-effort; SSE stream).
 if [[ "$TAIL_LOGS" == "1" ]]; then
   echo "==> tailing logs (Ctrl-C to stop the tail; the build keeps running)"
-  ( curl -fsS -N "${BASE}/v1/builds/${BUILD_ID}/logs" "${AUTH[@]}" 2>/dev/null \
+  ( curl --fail-with-body -sS -N "${BASE}/v1/builds/${BUILD_ID}/logs" "${AUTH[@]}" 2>/dev/null \
       | sed -n 's/^data: //p' || true ) &
   LOGS_PID=$!
   trap '[[ -n "${LOGS_PID:-}" ]] && kill "$LOGS_PID" 2>/dev/null || true' EXIT
@@ -117,7 +125,7 @@ echo "==> polling GET /v1/builds/${BUILD_ID}"
 deadline=$(( $(date +%s) + TIMEOUT_SECS ))
 status=""
 while :; do
-  rec=$(curl -fsS "${BASE}/v1/builds/${BUILD_ID}" "${AUTH[@]}")
+  rec=$(curl --fail-with-body -sS "${BASE}/v1/builds/${BUILD_ID}" "${AUTH[@]}")
   status=$(get_field "$rec" status)
   echo "    status=${status}"
   case "$status" in
@@ -133,25 +141,18 @@ done
 [[ -n "${LOGS_PID:-}" ]] && kill "$LOGS_PID" 2>/dev/null || true
 
 echo "==> terminal status: ${status}"
-curl -fsS "${BASE}/v1/builds/${BUILD_ID}" "${AUTH[@]}" | { have_jq && jq . || cat; }
+curl --fail-with-body -sS "${BASE}/v1/builds/${BUILD_ID}" "${AUTH[@]}" | { have_jq && jq . || cat; }
 
 if [[ "$status" != "succeeded" ]]; then
   echo "build did not succeed (status=${status})" >&2
   exit 1
 fi
 
-# Download the named artifact via a pre-signed URL.
 if [[ -n "$ARTIFACT" ]]; then
-  echo "==> resolving pre-signed download URL for ${ARTIFACT}"
-  pres=$(curl -fsS "${BASE}/v1/builds/${BUILD_ID}/artifacts/${ARTIFACT}" "${AUTH[@]}")
-  url=$(get_field "$pres" url)
-  if [[ -z "$url" ]]; then
-    echo "ERROR: no pre-signed url returned for artifact ${ARTIFACT}" >&2
-    echo "$pres"; exit 1
-  fi
   out="./${ARTIFACT}"
   echo "==> downloading ${ARTIFACT} -> ${out}"
-  curl -fsS -o "$out" "$url"
+  curl --fail-with-body -sS -o "$out" "${BASE}/v1/builds/${BUILD_ID}/artifacts/${ARTIFACT}" "${AUTH[@]}" ||
+    { cat "$out" >&2; rm -f "$out"; exit 1; }
   ls -lh "$out"
 fi
 

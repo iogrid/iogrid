@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T07:59:13Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T10:58:50Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -46,7 +46,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: build-gateway
-          image: harbor.openova.io/iogrid/build-gateway@sha256:4b2e1aadeda7c28fcd8aaed636b14fcf9167453ef6fbb873b33a22d23189e156
+          image: harbor.openova.io/iogrid/build-gateway@sha256:2e9767b407081ff48fac6b06dff44e5740a6bb1fef1dc8392bf0932a18d31a77
           imagePullPolicy: Always
           ports:
             - name: http
@@ -68,6 +68,10 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: build-gateway
+            # Files pass through in parts, so the memory in use stays small. This
+            # makes the garbage collector keep it below the limit.
+            - name: GOMEMLIMIT
+              value: 400MiB
             # Token for calls between coordinator services: providers-svc,
             # workloads-svc and vpn-svc refuse callers without it. One value for
             # all of them, so it comes from the one Secret. Without the Secret the pod does

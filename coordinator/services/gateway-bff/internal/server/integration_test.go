@@ -217,7 +217,7 @@ func TestIntegration_IndexAndAccount(t *testing.T) {
 	}
 
 	// /api/v1/account/sign-in/magic — no auth required
-	body, _ := json.Marshal(map[string]string{"email": "a@b.com"})
+	body, _ := json.Marshal(map[string]string{"email": "a@example.org"})
 	resp2, _ := http.Post(srv.URL+"/api/v1/account/sign-in/magic", "application/json", bytes.NewReader(body))
 	if resp2.StatusCode != 200 {
 		t.Fatalf("magic-link: %d", resp2.StatusCode)

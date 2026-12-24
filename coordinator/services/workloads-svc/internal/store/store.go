@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -74,6 +75,61 @@ type Workload struct {
 	IOSBuild  *IOSBuildSpec
 
 	Result *Result
+
+	// GivenBack counts the Macs that began this iOS build and disappeared, NotBegun
+	// those that had it and did not begin. GivenBackAt is when either happened last.
+	GivenBack, NotBegun int
+	GivenBackAt         time.Time
+}
+
+// Round counts the Macs that had this iOS build before the one that has it now, whether
+// they had begun or not. The build-gateway knows by it which files and times still count.
+func (w *Workload) Round() int { return w.GivenBack + w.NotBegun }
+
+// What build-gateway demands for an iOS build travels as labels (ADR 0003).
+
+// NeedsTrustedMac: only a Mac that an administrator marked may get the build.
+func (w *Workload) NeedsTrustedMac() bool { return w.Labels["needs_trusted_mac"] == "true" }
+
+// NeedsVM: it brings a signing certificate, which goes into a VM only.
+func (w *Workload) NeedsVM() bool { return w.Labels["needs_vm"] == "true" }
+
+// HasSecrets: what its Mac says in its own words may hold one of them.
+func (w *Workload) HasSecrets() bool { return w.Labels["has_secrets"] == "true" }
+
+// Timeout is how long the build may take from the "running" report of its Mac to the
+// final one. The Mac ends it then.
+func (w *Workload) Timeout() time.Duration {
+	if s, err := strconv.Atoi(w.Labels["timeout_secs"]); err == nil && s > 0 {
+		return time.Duration(s) * time.Second
+	}
+	return 2 * time.Hour // the most that the build-gateway allows
+}
+
+// Mac is a provider that polls for iOS builds.
+type Mac struct {
+	ProviderID string
+	// Protocol is what its program understands: 2 is ADR 0003, below that it knows
+	// only the fields from before.
+	Protocol int
+	// Native: it builds without a VM.
+	Native bool
+	// MaxBuilds is how many builds it takes at a time; 0 if it did not say.
+	MaxBuilds int
+	// CannotBuild says why it can take none now.
+	CannotBuild string
+	// CannotFetch says why it cannot load another image than Images now.
+	CannotFetch string
+	Images      []string
+	// CannotStart are images with which it begins no build now. The Mac names them, and
+	// the dispatcher adds others.
+	CannotStart []string
+	LastPollAt  time.Time
+	// Trusted and OwnerUserID are what providers-svc said at that poll.
+	Trusted     bool
+	OwnerUserID string
+	// MacOS is the major version, 0 if unknown.
+	MacOS uint32
 }
 
 type BandwidthSpec struct {
@@ -160,6 +216,20 @@ type Assignment struct {
 	LastSeenAt time.Time
 }
 
+// BuildAttempt is an attempt at an iOS build, with the image that the build needs.
+type BuildAttempt struct {
+	*Assignment
+	Image string
+	// Started: the build has a start now. Only its newest attempt can have made it.
+	Started bool
+}
+
+// Began reports whether the provider said that the build runs, or that it succeeded.
+func (a BuildAttempt) Began() bool {
+	return a.LatestStatus == StatusSucceeded ||
+		a.Accepted && (a.Started || a.LatestStatus == StatusRejected) // the latter came back
+}
+
 // Event captures every workload-status transition; tail of the list is
 // the canonical timeline for StreamWorkloadEvents.
 type Event struct {
@@ -193,23 +263,35 @@ type Store interface {
 	GetAssignment(ctx context.Context, id string) (*Assignment, error)
 	UpdateAssignment(ctx context.Context, a *Assignment) error
 	AssignmentsForWorkload(ctx context.Context, workloadID string) ([]*Assignment, error)
-	// DeliverAssignments returns the iOS-build attempts waiting for a provider
-	// (LatestStatus==dispatched) — the poll-based delivery path (#705) for
-	// daemons whose server→client push half is dropped by the edge. Mirrors the
-	// VPN binder's /assigned-sessions. Returning an attempt stamps it as
-	// delivered in the same step, and the poll counts as a sign of life for
-	// every live attempt of that provider (#843).
+	// DeliverAssignments returns the live iOS-build attempts of a provider, oldest
+	// first. That is for its poll (#705): each of them counts as delivered from
+	// then on, and the poll as a sign of life (#843).
 	DeliverAssignments(ctx context.Context, providerID string) ([]*Assignment, error)
+	// LastBuildAttempts returns up to n attempts of a provider at iOS builds, the
+	// newest first.
+	LastBuildAttempts(ctx context.Context, providerID string, n int) ([]BuildAttempt, error)
+	// ClaimBuild writes a, the attempt with which a provider gets the queued build
+	// a.WorkloadID. It returns ErrInvalidState, and changes nothing, if the build is
+	// not in the queue any more or the provider has max live builds already. Any
+	// number of replicas may try at the same time.
+	ClaimBuild(ctx context.Context, a *Assignment, max int) error
+	// SaveMac records a poll and fills in m.MacOS.
+	SaveMac(ctx context.Context, m *Mac) error
+	// SetMacOS records the macOS version of a provider.
+	SetMacOS(ctx context.Context, providerID string, version uint32) error
+	// Macs returns the providers that have polled since then.
+	Macs(ctx context.Context, since time.Time) ([]Mac, error)
 	// UpdateAttempt runs fn on a workload and one of its attempts while both
 	// are locked against every other writer, and persists the result
 	// atomically. attemptID "" selects the newest attempt (nil if there is
-	// none). fn may change w's Status, StartedAt, FinishedAt and Result, and
-	// returns the attempt to write: the one it got, a new one, or nil for none.
+	// none). fn may change w's Status, StartedAt, FinishedAt, Result, GivenBack,
+	// NotBegun and GivenBackAt, and returns the attempt to write: the one it got, a new
+	// one, or nil for none.
 	// When fn returns an error nothing is written. fn must not call the store.
 	UpdateAttempt(ctx context.Context, workloadID, attemptID string,
 		fn func(w *Workload, a *Assignment) (*Assignment, error)) error
-	// ListLiveIOSBuilds returns every iOS build that is not terminal, oldest
-	// first — what the dispatcher's sweep has to look after (#843).
+	// ListLiveIOSBuilds returns every iOS build that is not terminal, in the order
+	// of the queue: what the dispatcher has to look after (#843).
 	ListLiveIOSBuilds(ctx context.Context) ([]*Workload, error)
 
 	AppendEvent(ctx context.Context, e Event) error
@@ -222,6 +304,7 @@ type memStore struct {
 	mu          sync.RWMutex
 	workloads   map[string]*Workload
 	assignments map[string]*Assignment
+	macs        map[string]Mac
 	events      []Event
 
 	subsMu sync.Mutex
@@ -232,6 +315,7 @@ func NewInMemory() Store {
 	return &memStore{
 		workloads:   make(map[string]*Workload),
 		assignments: make(map[string]*Assignment),
+		macs:        make(map[string]Mac),
 		subs:        make(map[string][]chan Event),
 	}
 }
@@ -357,7 +441,8 @@ func (m *memStore) CancelWorkload(ctx context.Context, id, reason string) error 
 
 // cancelWorkload is CancelWorkload for both stores. The workload and its live
 // attempt end together: a cancelled build is no longer handed to a polling
-// daemon, and a late report on it is refused.
+// daemon, and a late report on it is refused. An iOS build that ran ends at the last
+// sign of life of its Mac: until then the customer pays.
 func cancelWorkload(ctx context.Context, s Store, id, reason string) error {
 	err := s.UpdateAttempt(ctx, id, "", func(w *Workload, a *Assignment) (*Assignment, error) {
 		if w.Status == StatusCancelled {
@@ -372,6 +457,12 @@ func cancelWorkload(ctx context.Context, s Store, id, reason string) error {
 		w.Result = &Result{TerminalStatus: string(StatusCancelled), ExitCode: -1, Note: reason, CompletedAt: now}
 		if a == nil || a.LatestStatus.Terminal() {
 			return nil, nil
+		}
+		if w.Type == TypeIOSBuild && !w.StartedAt.IsZero() && a.LastSeenAt.Before(now) {
+			w.FinishedAt = a.LastSeenAt
+			if w.FinishedAt.Before(w.StartedAt) {
+				w.FinishedAt = w.StartedAt
+			}
 		}
 		a.LatestStatus = StatusCancelled
 		a.RejectionReason = reason
@@ -438,26 +529,99 @@ func (m *memStore) DeliverAssignments(_ context.Context, providerID string) ([]*
 	defer m.mu.Unlock()
 	now := time.Now().UTC()
 	out := []*Assignment{}
-	for _, a := range m.assignments {
-		w := m.workloads[a.WorkloadID]
-		if a.ProviderID != providerID || a.LatestStatus.Terminal() || w == nil ||
-			w.Type != TypeIOSBuild || (w.Status != StatusDispatched && w.Status != StatusRunning) {
-			continue
-		}
+	for _, a := range m.liveOf(providerID) {
 		a.LastSeenAt = now
 		if a.DeliveredAt.IsZero() {
 			a.DeliveredAt = now
 		}
-		// Dispatched-but-not-yet-running: the daemon hasn't reported back
-		// (no RUNNING/terminal update). Once it polls + starts the work it
-		// reports RUNNING, which moves LatestStatus off "dispatched" and
-		// drops the row from this list.
-		if a.LatestStatus == StatusDispatched {
-			cp := *a
-			out = append(out, &cp)
-		}
+		cp := *a
+		out = append(out, &cp)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+// liveOf returns the live iOS-build attempts of a provider. The caller has the lock.
+func (m *memStore) liveOf(providerID string) []*Assignment {
+	var out []*Assignment
+	for _, a := range m.assignments {
+		w := m.workloads[a.WorkloadID]
+		if a.ProviderID == providerID && !a.LatestStatus.Terminal() && w != nil &&
+			w.Type == TypeIOSBuild && (w.Status == StatusDispatched || w.Status == StatusRunning) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (m *memStore) LastBuildAttempts(_ context.Context, providerID string, n int) ([]BuildAttempt, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []BuildAttempt{}
+	for _, a := range m.assignments {
+		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.Type == TypeIOSBuild {
+			cp := *a
+			b := BuildAttempt{Assignment: &cp, Started: !w.StartedAt.IsZero()}
+			if w.IOSBuild != nil {
+				b.Image = w.IOSBuild.TartImage
+			}
+			out = append(out, b)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out[:min(n, len(out))], nil
+}
+
+func (m *memStore) ClaimBuild(_ context.Context, a *Assignment, max int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w := m.workloads[a.WorkloadID]
+	if w == nil || w.Type != TypeIOSBuild || w.Status != StatusQueued || len(m.liveOf(a.ProviderID)) >= max {
+		return ErrInvalidState
+	}
+	for _, old := range m.assignments {
+		if old.WorkloadID != w.ID {
+			continue
+		}
+		if old.LatestStatus != StatusRejected || !old.DeliveredAt.IsZero() {
+			return ErrInvalidState
+		}
+		if !a.CreatedAt.After(old.CreatedAt) {
+			a.CreatedAt = old.CreatedAt.Add(time.Millisecond)
+		}
+	}
+	w.Status = a.LatestStatus
+	cp := *a
+	m.assignments[a.ID] = &cp
+	return nil
+}
+
+func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mac.MacOS = m.macs[mac.ProviderID].MacOS
+	m.macs[mac.ProviderID] = *mac
+	return nil
+}
+
+func (m *memStore) SetMacOS(_ context.Context, providerID string, version uint32) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mac := m.macs[providerID]
+	mac.ProviderID, mac.MacOS = providerID, version
+	m.macs[providerID] = mac
+	return nil
+}
+
+func (m *memStore) Macs(_ context.Context, since time.Time) ([]Mac, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []Mac
+	for _, mac := range m.macs {
+		if !mac.LastPollAt.Before(since) {
+			out = append(out, mac)
+		}
+	}
 	return out, nil
 }
 
@@ -505,7 +669,12 @@ func (m *memStore) ListLiveIOSBuilds(_ context.Context) ([]*Workload, error) {
 			out = append(out, &cp)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].SubmittedAt.Before(out[j].SubmittedAt) })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SubmittedAt.Equal(out[j].SubmittedAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].SubmittedAt.Before(out[j].SubmittedAt)
+	})
 	return out, nil
 }
 

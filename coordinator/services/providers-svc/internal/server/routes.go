@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
@@ -71,10 +72,14 @@ func Mount(deps Deps) func(chi.Router) {
 
 		// Connect-Go handlers return (path, http.Handler) — the path is the
 		// "/iogrid.providers.v1.<Service>/" prefix.
+		// Any paired machine may call some of them, and a message is held in memory.
+		limit := connect.WithReadMaxBytes(4 << 20)
 		for _, mount := range []func() (string, http.Handler){
-			func() (string, http.Handler) { return providersv1connect.NewProviderRegistrationServiceHandler(reg) },
-			func() (string, http.Handler) { return providersv1connect.NewSchedulingServiceHandler(sched) },
-			func() (string, http.Handler) { return providersv1connect.NewDashboardServiceHandler(dash) },
+			func() (string, http.Handler) {
+				return providersv1connect.NewProviderRegistrationServiceHandler(reg, limit)
+			},
+			func() (string, http.Handler) { return providersv1connect.NewSchedulingServiceHandler(sched, limit) },
+			func() (string, http.Handler) { return providersv1connect.NewDashboardServiceHandler(dash, limit) },
 		} {
 			path, h := mount()
 			r.Mount(path, h)

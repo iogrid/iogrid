@@ -322,7 +322,7 @@ func TestMemoryPersistSessionPeerConfig_SetsProviderWgPublicKey(t *testing.T) {
 func TestMemoryPersistSessionPeerConfig_NotFoundError(t *testing.T) {
 	m := NewMemory().(*Memory)
 	err := m.PersistSessionPeerConfig(context.Background(), uuid.New(),
-		"key=", "1.2.3.4:5678")
+		"key=", "203.0.113.4:5678")
 	if err == nil {
 		t.Fatal("expected error for unknown session, got nil")
 	}

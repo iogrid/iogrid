@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 
 /**
  * SignInPanel — the unauthenticated /account view. Server Component;
- * the two sign-in handlers are passed as Server Actions from the
+ * the sign-in handlers are passed as Server Actions from the
  * parent so the secrets stay server-side.
  */
 export function SignInPanel({
@@ -13,6 +13,9 @@ export function SignInPanel({
   callbackUrl,
   message,
   googleEnabled = true,
+  organization,
+  signInWithOrganization,
+  emailEnabled = true,
 }: {
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (data: FormData) => Promise<void>;
@@ -26,7 +29,17 @@ export function SignInPanel({
    * magic-link path instead of a Google `invalid_client` error page.
    */
   googleEnabled?: boolean;
+  /** The text on the button of the organization's issuer, when there is one. */
+  organization?: string;
+  signInWithOrganization?: () => Promise<void>;
+  /** False where there is an issuer and no mail server for the links. */
+  emailEnabled?: boolean;
 }) {
+  const ways = [
+    organization && "your organization",
+    googleEnabled && "Google",
+    emailEnabled && "email",
+  ].filter(Boolean);
   return (
     <main className="mx-auto max-w-md px-6 py-16">
       <Link href="/" className="text-sm text-muted-foreground hover:underline">
@@ -35,8 +48,8 @@ export function SignInPanel({
       <h1 className="mt-6 text-3xl font-bold">Sign in to iogrid</h1>
       <p className="mt-2 text-sm text-muted-foreground dark:text-muted-foreground">
         One account for both providing and consuming compute. Sign in with
-        {googleEnabled ? " Google or email" : " email"} — your role (provider /
-        customer / both) is chosen after first login.
+        {` ${ways.join(" or ")}`} — your role (provider / customer / both) is chosen
+        after first login.
       </p>
 
       {message ? (
@@ -49,6 +62,13 @@ export function SignInPanel({
       ) : null}
 
       <div className="mt-8 space-y-3">
+        {organization ? (
+          <form action={signInWithOrganization}>
+            <Button type="submit" className="w-full">
+              {organization}
+            </Button>
+          </form>
+        ) : null}
         {googleEnabled ? (
           <form action={signInWithGoogle}>
             <Button type="submit" variant="outline" className="w-full">
@@ -56,18 +76,20 @@ export function SignInPanel({
             </Button>
           </form>
         ) : null}
-        <form action={signInWithEmail} className="space-y-2">
-          <Input
-            type="email"
-            name="email"
-            placeholder="you@example.com"
-            required
-            aria-label="Email"
-          />
-          <Button type="submit" className="w-full">
-            Send magic link
-          </Button>
-        </form>
+        {emailEnabled ? (
+          <form action={signInWithEmail} className="space-y-2">
+            <Input
+              type="email"
+              name="email"
+              placeholder="you@example.com"
+              required
+              aria-label="Email"
+            />
+            <Button type="submit" className="w-full">
+              Send magic link
+            </Button>
+          </form>
+        ) : null}
       </div>
 
       {callbackUrl ? (

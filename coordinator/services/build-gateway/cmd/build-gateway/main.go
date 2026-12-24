@@ -34,10 +34,33 @@
 //	                                first key. One per line / ';'-separated;
 //	                                each entry is key=workspace:user:plan
 //	                                (user/plan optional). #806.
-//	BUILD_GATEWAY_S3_ENDPOINT       synthetic S3 endpoint used in
-//	                                pre-signed URL output (the real S3
-//	                                client is plugged in once Hetzner
-//	                                credentials are wired).
+//	BUILD_GATEWAY_S3_ENDPOINT, _REGION, _BUCKET, _PATH_STYLE (default true),
+//	_ACCESS_KEY_ID, _SECRET_ACCESS_KEY, _CA_FILE
+//	                                the object store for sources and results.
+//	                                Without it builds that need one are refused.
+//	OBJECT_STORAGE_BINDING_DIR      the same as a folder with the files of the
+//	                                platform's object-storage contract v1
+//	                                (coordinator/shared/settings).
+//	BUILD_GATEWAY_SECRETS_KEY       at least 32 random characters, to encrypt
+//	                                customers' secrets with. Without it builds
+//	                                with secrets are refused.
+//	BUILD_GATEWAY_MAX_SOURCE_MB     limit of an uploaded source, default 300.
+//	BUILD_GATEWAY_MAX_RESULT_MB     limit of one result, default 500.
+//	BUILD_GATEWAY_MAX_BUILD_MB      limit of the results of one build together,
+//	                                default 1000.
+//	BUILD_GATEWAY_MAX_BUILD_FILES   the same as a number of files, default 50, which
+//	                                is also the most that a Mac sends.
+//	BUILD_GATEWAY_MAX_CUSTOMER_MB   limit of what is kept for one customer (API
+//	                                keys of one workspace), default 2500.
+//	BUILD_GATEWAY_MAX_STORED_MB     limit of all files of builds, default 5000. It
+//	                                has to be below the quota of the bucket.
+//	BUILD_GATEWAY_MAX_OPEN_BUILDS   how many builds of a customer may be under way
+//	                                or in the queue, default 20.
+//	BUILD_GATEWAY_MAX_LOG_READERS   how many connections of a customer may follow
+//	                                a log, default 20.
+//	BUILD_GATEWAY_MAX_LIST          the most builds in one list, default 100.
+//	BUILD_GATEWAY_RETENTION_DAYS    how long results and logs are kept,
+//	                                default 3.
 //	WORKLOADS_SVC_URL               when set, the gateway dispatches builds
 //	                                to workloads-svc over Connect-Go (the
 //	                                REAL provider path) instead of the
@@ -62,7 +85,6 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/gridsettle"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/providerwallet"
-	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/webhook"
@@ -105,9 +127,8 @@ func main() {
 	hr := health.New()
 	hr.MarkReady()
 
-	// Wire dependencies. Every concrete impl here is the development
-	// default; production overrides land via env-driven config (S3
-	// credentials, billing-svc Connect-Go client, NATS publisher).
+	// Wire dependencies. The defaults are for development; production sets
+	// the environment variables above.
 
 	// Store: Postgres when DATABASE_URL is set (builds survive pod
 	// restarts), otherwise the in-memory default for unit tests / local dev.
@@ -117,8 +138,6 @@ func main() {
 	// WORKLOADS_SVC_URL is set, otherwise the in-memory test dispatcher.
 	disp := buildDispatcher(logger)
 
-	storage := s3artifact.NewInMemory(nil, os.Getenv("BUILD_GATEWAY_S3_ENDPOINT"))
-	hub := builds.NewLogHub(2048)
 	webhookDisp := webhook.NewAsyncDispatcher(ctx, logger, 4, 256)
 
 	// $GRID build settlement (#700/#712): POST /v1/grid/build-end to
@@ -155,13 +174,15 @@ func main() {
 	svc := builds.NewService(builds.Options{
 		Store:           st,
 		Dispatcher:      disp,
-		Storage:         storage,
+		Storage:         buildStorage(ctx, logger),
+		Sealer:          buildSealer(logger),
+		Limits:          buildLimits(logger),
+		Retention:       time.Duration(numberEnv(logger, "BUILD_GATEWAY_RETENTION_DAYS")) * 24 * time.Hour,
 		Webhooks:        webhookDisp,
 		GridSettle:      gridSettler,
 		Wallets:         walletResolver,
 		ProviderWallets: providerWalletResolver,
 		Metering:        buildMeteringEmitter(logger),
-		Logs:            hub,
 		Logger:          logger,
 	})
 
@@ -172,6 +193,7 @@ func main() {
 	// BUILD_GATEWAY_REAP_INTERVAL=0; the TTL is
 	// builds.DefaultStaleTTL (60m) unless BUILD_GATEWAY_STALE_TTL overrides it.
 	startReaper(ctx, svc, logger)
+	startPurge(ctx, svc, logger)
 
 	validator := buildValidator(logger)
 
@@ -182,12 +204,23 @@ func main() {
 		Logger:        logger,
 	})
 
-	if err := sharedserver.Run(ctx, sharedserver.Options{
+	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
 		Mount:       mount,
-	}); err != nil {
+		// Files and the live log take longer than the limits for a plain request;
+		// internal/server sets its own.
+		LongLivedStreams: true,
+	})
+	// A transfer that Run has cut off still tells the store and the count. Run takes 5 of the
+	// 30 seconds that Kubernetes gives.
+	last, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := svc.Wait(last); err != nil {
+		logger.Warn("stopped in the middle; another pod cleans up", slog.String("error", err.Error()))
+	}
+	if err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
@@ -322,6 +355,9 @@ func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 	return &metering.NATSEmitter{Pub: nc}
 }
 
+// minAPIKey is how many characters a key should have at least.
+const minAPIKey = 24
+
 // buildValidator wires the API-key validator. Production substitutes a
 // billing-svc Connect-Go client; until then, an env-driven static
 // validator gives us working keys for smoke tests + the dog-food.
@@ -341,6 +377,13 @@ func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 func buildValidator(logger *slog.Logger) auth.Validator {
 	static := auth.NewStaticValidator()
 	registered := 0
+	checkLength := func(key, workspace string) {
+		// Not refused: a customer has it already.
+		if len(key) < minAPIKey {
+			logger.Warn("an api key is so short that it can be guessed; give out another one",
+				slog.String("workspace_id", workspace), slog.Int("shortest", minAPIKey))
+		}
+	}
 
 	if key := os.Getenv("BUILD_GATEWAY_STATIC_API_KEY"); key != "" {
 		ws := os.Getenv("BUILD_GATEWAY_STATIC_WORKSPACE")
@@ -356,6 +399,7 @@ func buildValidator(logger *slog.Logger) auth.Validator {
 		// settlement no-ops — the static key must carry a real user for the
 		// dog-food to settle (#718/#740).
 		userID := os.Getenv("BUILD_GATEWAY_STATIC_USER")
+		checkLength(key, ws)
 		static.Add(key, auth.Identity{
 			WorkspaceID: ws,
 			UserID:      userID,
@@ -398,6 +442,7 @@ func buildValidator(logger *slog.Logger) auth.Validator {
 			if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
 				plan = strings.TrimSpace(parts[2])
 			}
+			checkLength(key, ws)
 			static.Add(key, auth.Identity{WorkspaceID: ws, UserID: userID, Plan: plan})
 			registered++
 			logger.Info("static api key registered (multi)",

@@ -1,0 +1,70 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+)
+
+// buildTrust is the answer of both calls. workloads-svc reads the first two fields.
+type buildTrust struct {
+	Trusted     bool       `json:"trusted"`
+	OwnerUserID string     `json:"owner_user_id"`
+	TrustedAt   *time.Time `json:"trusted_at,omitempty"`
+	TrustedBy   string     `json:"trusted_by,omitempty"`
+}
+
+// getBuildTrust tells whether a Mac may get builds with private code or secrets.
+func getBuildTrust(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, err := st.GetProvider(r.Context(), chi.URLParam(r, "id"))
+		answerBuildTrust(w, p, err)
+	}
+}
+
+// putBuildTrust changes that. gateway-bff calls it for an administrator:
+//
+//	{"trusted": true, "by": "<user id>", "reason": "..."}
+func putBuildTrust(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Trusted *bool  `json:"trusted"`
+			By      string `json:"by"`
+			Reason  string `json:"reason"`
+		}
+		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in)
+		in.Reason = strings.TrimSpace(in.Reason)
+		if _, idErr := uuid.Parse(in.By); err != nil || idErr != nil || in.Trusted == nil || in.Reason == "" || len(in.Reason) > 1000 {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"trusted" (true or false), "by" and a "reason" of up to 1000 bytes are needed`)
+			return
+		}
+		p, err := st.SetBuildTrust(r.Context(), chi.URLParam(r, "id"), *in.Trusted, in.By, in.Reason)
+		answerBuildTrust(w, p, err)
+	}
+}
+
+func answerBuildTrust(w http.ResponseWriter, p *store.Provider, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		svcauth.Error(w, http.StatusNotFound, "not_found", "no such provider")
+	case errors.Is(err, store.ErrNotTrustable):
+		svcauth.Error(w, http.StatusConflict, "failed_precondition", "the provider is suspended, deactivated or not paired")
+	case err != nil:
+		svcauth.Error(w, http.StatusInternalServerError, "internal", "the mark could not be read or written")
+	default:
+		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID}
+		if out.Trusted {
+			out.TrustedAt, out.TrustedBy = &p.BuildTrust.At, p.BuildTrust.By
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
+	}
+}

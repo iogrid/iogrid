@@ -147,11 +147,11 @@ public class TunnelControlModule: Module {
         // is refreshed below on every start") was wrong on-device.
         //
         // EVIDENCE the recreate must key on MORE than the client key:
-        // capturing the founder's real handshake init (188.135.27.125:51820)
+        // capturing a real handshake init of a phone
         // and decrypting it with the daemon's responder static proved the
         // init's MAC1 + static-key AEAD are computed for a STALE
         // *peerPublicKey* — a server key from a pre-Jun-10 daemon deployment,
-        // NOT the current server key cM9MQ…Gzs= and NOT any client key.
+        // NOT the current server key and NOT any client key.
         // Because Noise-IK mixes the responder pubkey into BOTH the MAC1 key
         // and the handshake hash, a stale peerPublicKey alone makes the server
         // log "did not decapsulate against any known peer". #756 recreated the
@@ -190,7 +190,7 @@ public class TunnelControlModule: Module {
         // manager exists AND we hold a current device key AND every
         // identity-bearing field baked into it (clientPrivateKey, peerPublicKey,
         // peerEndpoint) already equals what we're about to configure. ANY
-        // client-key drift (the #789 stale `l2bX…` symptom), server-key drift,
+        // client-key drift (the #789 symptom), server-key drift,
         // endpoint change, or a leftover manager whose baked client key is
         // absent/mismatched → RECREATE (awaited remove + fresh manager). A
         // stale baked client key can therefore NEVER survive a Connect.
@@ -262,7 +262,7 @@ public class TunnelControlModule: Module {
           // returned when a manager exists, so the force-unwrap is safe.
           configureAndStart(manager!)
         case .recreate:
-          // Drift detected (stale client key — the #789 `l2bX…` case — stale
+          // Drift detected (stale client key — the #789 case — stale
           // server key, or endpoint change), or a leftover manager from an
           // earlier build: tear the installed manager DOWN to completion, THEN
           // recreate a fresh one so iOS installs the current key + server
@@ -451,8 +451,8 @@ public class TunnelControlModule: Module {
   ///   - an installed manager exists (`hasManager`), AND
   ///   - we hold a non-empty current device private key, AND
   ///   - the manager's baked clientPrivateKey == that current device key
-  ///     (this is the #789 guard: a STALE baked client key — e.g. the
-  ///     founder's `l2bX…` left over from an expired session — forces
+  ///     (this is the #789 guard: a STALE baked client key — e.g. one
+  ///     left over from an expired session — forces
   ///     recreate so iOS installs the current key into the NE), AND
   ///   - the baked peerPublicKey == the desired server key, AND
   ///   - the baked peerEndpoint == the desired endpoint.

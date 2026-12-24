@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# Phase 0 vCard LinkedIn enrichment demo — runnable container.
+# Example customer (completing a contact card) — runnable container.
 #
 # Multi-stage build: compile a static Go binary on golang:1.26-bookworm,
 # then drop it into a distroless static base. Final image is ~12 MB,
@@ -10,9 +10,9 @@
 #
 #   docker run --rm \
 #     -e IOGRID_API_KEY=ig_live_... \
-#     -e IOGRID_WORKSPACE=vcard-prod \
+#     -e IOGRID_WORKSPACE=my-workspace \
 #     ghcr.io/iogrid/example-vcard-enrich:latest \
-#     -vanity satyanadella
+#     -vanity jane-doe
 #
 # (Image is built by the example-vcard-ci workflow; not yet pushed —
 # the push step lands in Phase 1 when we cut external customer images.)

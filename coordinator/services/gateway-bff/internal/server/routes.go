@@ -261,6 +261,10 @@ func Mount(deps Deps) func(chi.Router) {
 				// billing-svc.GetEarningsSummary.
 				r.Get("/providers/{id}/earnings", api.GetAdminProviderEarnings)
 				r.Get("/providers/{id}/audit/stream", api.StreamAdminProviderAudit)
+				// Whether a Mac may get builds with private code or secrets
+				// (ADR 0003). Only here: its owner cannot change it.
+				r.Get("/providers/{id}/build-trust", api.BuildTrust)
+				r.Put("/providers/{id}/build-trust", api.BuildTrust)
 			})
 
 			// /transparency ----------------------------------------------

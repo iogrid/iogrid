@@ -265,6 +265,29 @@ func TestGetWorkload_BuildCarriesOnlyItsOutcome(t *testing.T) {
 	}
 }
 
+// The build-gateway must know of every Mac that had the build, also of one that did not
+// begin: it may have sent a file.
+func TestGetWorkload_TellsHowManyMacsHadTheBuild(t *testing.T) {
+	h, s := newTestSubmission()
+	ctx := context.Background()
+	for _, c := range []struct {
+		begun, not int
+		want       string
+	}{{0, 0, ""}, {1, 0, "1"}, {0, 1, "1"}, {1, 2, "3"}} {
+		w := &store.Workload{Type: store.TypeIOSBuild, Status: store.StatusRunning, GivenBack: c.begun, NotBegun: c.not}
+		if err := s.CreateWorkload(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: w.ID}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.Msg.GetWorkload().GetLabels()["given_back"]; got != c.want {
+			t.Errorf("%d had begun, %d had not: %q, want %q", c.begun, c.not, got, c.want)
+		}
+	}
+}
+
 // AckAssignment on a build goes through the same guards as every other report.
 // Before, declining a running build gave it to a second Mac.
 func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
@@ -273,22 +296,16 @@ func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
 	ctx := context.Background()
 	d := dispatcher.New(s, nil)
 	h := NewDispatchHandler(s, d, nil)
-	for _, id := range []string{mac1, mac2} {
-		d.Register(&dispatcher.Connection{ProviderID: id, Snapshot: scheduler.ProviderSnapshot{
-			ID: id, Status: "active", State: "SCHEDULER_STATE_ACTIVE",
-			SupportedTypes: []string{store.TypeIOSBuild}, IOSBuildEnabled: true, Platform: "macos",
-		}, Send: func(*dispatcher.Assignment) error { return nil }})
-	}
-	submit := func() (workloadID, attemptID string) {
+	submit := func(mac string) (workloadID, attemptID string) {
 		t.Helper()
 		w := &store.Workload{Type: store.TypeIOSBuild, Status: store.StatusQueued,
 			SubmittedAt: time.Now().Add(-time.Minute), IOSBuild: &store.IOSBuildSpec{RepoURL: "x"}}
 		_ = s.CreateWorkload(ctx, w)
-		a, err := d.TryAssign(ctx, w)
-		if err != nil {
-			t.Fatal(err)
+		_, got, err := d.Poll(ctx, store.Mac{ProviderID: mac, Protocol: 2})
+		if err != nil || len(got) != 1 || got[0].Build.ID != w.ID {
+			t.Fatalf("poll: %+v, %v", got, err)
 		}
-		return w.ID, a.ID
+		return w.ID, got[0].Attempt.ID
 	}
 	ack := func(attemptID string, accepted bool) error {
 		_, err := h.AckAssignment(ctx, connect.NewRequest(&workloadsv1.AckAssignmentRequest{
@@ -308,7 +325,7 @@ func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
 		}
 	}
 
-	w, a := submit()
+	w, a := submit(mac1)
 	if err := ack(a, true); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +335,7 @@ func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
 	}
 	check(w, store.StatusRunning)
 
-	w, a = submit()
+	w, a = submit(mac2)
 	if err := ack(a, false); err != nil {
 		t.Fatal(err)
 	}

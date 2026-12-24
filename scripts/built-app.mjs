@@ -1,10 +1,14 @@
 // What the tests of the built web and admin share: the server laid out as in its
-// image, and a mail server to read the sign-in links from. Used by
-// test-web-from-files.mjs and web/tests/journey.
+// image and started, a browser, a stand-in for identity-svc, and a mail server to
+// read the sign-in links from. Used by test-web-from-files.mjs,
+// test-organization-sign-in.mjs and web/tests/journey.
 
+import { spawn } from "node:child_process";
 import { cpSync, existsSync, readFileSync } from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import tls from "node:tls";
 
 /**
@@ -25,6 +29,73 @@ export function layOut(dir, to) {
   const cmd = readFileSync(path.join(dir, "Dockerfile"), "utf8").match(/^CMD (\[.*\])$/m);
   if (!cmd) throw new Error(`${dir}/Dockerfile has no CMD`);
   return { site, args: /** @type {string[]} */ (JSON.parse(cmd[1]).slice(1)) };
+}
+
+/**
+ * Starts what `layOut` returned. `out` is what it has written so far, `code` its
+ * exit code once it has ended.
+ * @param {{ site: string, args: string[] }} app
+ * @param {Record<string, string>} env
+ */
+export function startServer({ site, args }, env) {
+  const p = spawn(process.execPath, args, { cwd: site, env: { NODE_ENV: "production", HOSTNAME: "127.0.0.1", ...env } });
+  const s = { out: "", code: /** @type {number | undefined} */ (undefined), stop: () => p.kill("SIGKILL") };
+  p.stdout.on("data", (d) => (s.out += d));
+  p.stderr.on("data", (d) => (s.out += d));
+  p.on("exit", (code) => (s.code = code ?? -1));
+  return s;
+}
+
+/**
+ * Asks `fn` until it returns something, for 60 seconds at most.
+ * @template T
+ * @param {string} what
+ * @param {() => T | Promise<T>} fn
+ */
+export async function eventually(what, fn) {
+  for (const end = Date.now() + 60_000; Date.now() < end; await sleep(200)) {
+    const v = await fn();
+    if (v) return v;
+  }
+  throw new Error(`waited 60 s for ${what}`);
+}
+
+/**
+ * A browser with cookies of its own. Every address leads to the server at
+ * `base`, and a redirect is returned, not followed.
+ * @param {string} base
+ */
+export function newBrowser(base) {
+  const jar = new Map();
+  /** @param {string} url @param {RequestInit} [init] */
+  return async (url, init = {}) => {
+    const r = await fetch(url.replace(/^https?:\/\/[^/]+/, base), {
+      redirect: "manual",
+      ...init,
+      headers: { ...init.headers, cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") },
+    });
+    for (const c of r.headers.getSetCookie()) {
+      const [, k, v] = /** @type {RegExpMatchArray} */ (c.match(/^([^=]+)=([^;]*)/));
+      jar.set(k, v);
+    }
+    return r;
+  };
+}
+
+/** A stand-in for identity-svc that knows everybody, by the website's id. */
+export async function startIdentity() {
+  /** @type {Record<string, any>[]} */
+  const asked = [];
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const d of req) body += d;
+    asked.push({ path: req.url, authorization: req.headers.authorization, ...JSON.parse(body) });
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ id: asked.at(-1)?.web_id ?? "an-id-of-identity-svc", created: true }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", () => r(undefined)));
+  const { port } = /** @type {net.AddressInfo} */ (server.address());
+  return { url: `http://127.0.0.1:${port}`, asked, close: () => server.close() };
 }
 
 /** @returns {Promise<number>} a port of 127.0.0.1 that nobody listens on */

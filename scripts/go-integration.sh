@@ -9,7 +9,8 @@
 #   needs go, jq, psql, Docker (some suites start their own Postgres container)
 #   and a THROWAWAY Postgres server; PGHOST, PGPORT, PGUSER and PGPASSWORD
 #   default to localhost, 5432, postgres and postgres. And a throwaway Valkey
-#   (or Redis) without a password; REDIS_URL defaults to localhost:6379.
+#   (or Redis) without a password; REDIS_URL defaults to localhost:6379. One
+#   package needs an S3 server as well: start this behind scripts/with-s3.sh.
 #
 # Every package under coordinator/ with a "//go:build integration" test file is
 # found and run, so a new one gates by default. Each gets its own empty

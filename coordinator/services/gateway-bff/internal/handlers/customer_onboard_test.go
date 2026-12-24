@@ -109,8 +109,8 @@ func TestOnboardCustomer_HappyPathReturnsKeyOnce(t *testing.T) {
 	api.ProxyEndpoint = "proxy.example.org:1443"
 	r := withAuth(onboardCustomerReq(map[string]any{
 		"handle":                  "vcard-prod",
-		"display_name":            "Dynolabs vCard — Production",
-		"billing_email":           "billing@dynolabs.io",
+		"display_name":            "Example App — Production",
+		"billing_email":           "billing@example.org",
 		"initial_api_key_label":   "linkedin-enrich-cronjob",
 	}))
 	w := httptest.NewRecorder()
@@ -124,10 +124,10 @@ func TestOnboardCustomer_HappyPathReturnsKeyOnce(t *testing.T) {
 	if resp.Handle != "vcard-prod" {
 		t.Errorf("handle: %q", resp.Handle)
 	}
-	if resp.DisplayName != "Dynolabs vCard — Production" {
+	if resp.DisplayName != "Example App — Production" {
 		t.Errorf("display_name: %q", resp.DisplayName)
 	}
-	if resp.BillingEmail != "billing@dynolabs.io" {
+	if resp.BillingEmail != "billing@example.org" {
 		t.Errorf("billing_email: %q", resp.BillingEmail)
 	}
 	if resp.WorkspaceID == "" {

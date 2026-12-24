@@ -1,12 +1,14 @@
 // @vitest-environment node
+import { AuthError } from "next-auth";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { keepSession } from "@/auth.config";
+import { authConfig, keepSession } from "@/auth.config";
 import { plainAddress } from "@/lib/address";
-import { addressIsProven } from "@/lib/google-oauth";
+import { addressIsProven, provenPerson } from "@/lib/google-oauth";
 import { apiUrl, proxyEndpoint, siteUrl } from "@/lib/hosts";
 import { SignInRefused, signInAtIdentity } from "@/lib/identity";
 import { mailServer } from "@/lib/mail-server";
+import { organizationButton, organizationProviders } from "@/lib/organization";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 
 afterEach(() => {
@@ -98,14 +100,137 @@ describe("plainAddress", () => {
 });
 
 describe("addressIsProven", () => {
-  it("needs the word of Google for a Google account", () => {
-    const google = { provider: "google" };
-    const says = (email_verified?: boolean) =>
-      addressIsProven({ account: google, profile: { email_verified } });
-    expect(says(true)).toBe(true);
-    expect(says(false)).toBe(false);
-    expect(says()).toBe(false);
+  const email = "a@example.org";
+
+  it.each([
+    ["google", false],
+    ["organization", "/account?error=AddressNotProven"],
+    ["one that somebody adds later", false],
+  ])("needs the word of the provider: %s", (provider, no) => {
+    const says = (profile?: object) => addressIsProven({ account: { provider }, profile });
+    expect(says({ email, email_verified: true })).toBe(true);
+    expect(says({ email, email_verified: false })).toBe(no);
+    expect(says({ email, email_verified: "true" })).toBe(no);
+    expect(says({ email })).toBe(no);
+    for (const odd of [` ${email}`, `${email},b@example.org`, `"a"@example.org`, "a", "fran\u212a@example.org"]) {
+      expect(says({ email: odd, email_verified: true })).toBe(no);
+    }
+    expect(says({ email_verified: true })).toBe(no);
+    expect(says()).toBe(no);
+  });
+
+  it("is always so for a link by email", () => {
     expect(addressIsProven({ account: { provider: "nodemailer" } })).toBe(true);
+  });
+
+  it("has a message for the person", () => {
+    expect(signInMessage("AddressNotProven")).toContain("has not given us a verified email address");
+  });
+});
+
+describe("provenPerson", () => {
+  it("is who the provider says now, not who the website's table has", () => {
+    const user = { email: "a@example.org", name: "Who had it before", image: "https://old.example" };
+    const nobody = { email: "", name: null, picture: null };
+    for (const provider of ["google", "organization"]) {
+      const says = (profile?: object) => provenPerson({ account: { provider }, profile, user });
+      expect(says({ email: "A@Example.org", name: "A Person", picture: "https://new.example", sub: "1" })).toEqual({
+        email: "a@example.org",
+        name: "A Person",
+        picture: "https://new.example",
+      });
+      expect(says({ email: "a@example.org" })).toEqual({ ...nobody, email: "a@example.org" });
+      expect(says()).toEqual(nobody);
+    }
+    expect(provenPerson({ account: { provider: "nodemailer" }, user })).toEqual({
+      email: "a@example.org",
+      name: "Who had it before",
+      picture: "https://old.example",
+    });
+  });
+});
+
+describe("the log of NextAuth", () => {
+  // As oauth4webapi, drizzle and nodemailer make them.
+  const claims = { sub: "1", name: "A Person", email: "a@example.org" };
+  const body = { access_token: "a-token", id_token: "e30.e30.e30" };
+  const code = (text: string) => ({ code: text });
+
+  it.each([
+    [
+      "a refused ID token",
+      Object.assign(new Error('unexpected JWT "aud"', { cause: { claims, expected: "grid" } }), code("OAUTH_CLAIM")),
+      'unexpected JWT "aud" OAUTH_CLAIM',
+    ],
+    [
+      "an answer that is not in order",
+      new Error('"response" body "id_token" property must be a string', { cause: { body } }),
+      'body "id_token" property must be a string',
+    ],
+    [
+      "a word of the issuer",
+      Object.assign(new Error("the issuer says no", { cause: { ...body } }), { error: "invalid_client" }),
+      "the issuer says no invalid_client",
+    ],
+    [
+      "an answer that is no JSON",
+      new Error("failed to parse", { cause: new SyntaxError(`"${body.access_token}" is not valid JSON`) }),
+      "failed to parse SyntaxError",
+    ],
+    ["the same, one step nearer", new SyntaxError(`"${body.access_token}" is not valid JSON`), "SyntaxError"],
+    [
+      "a query",
+      new Error(`Failed query: insert into "user"\nparams: 1,${claims.name},${claims.email}`, {
+        cause: Object.assign(new Error(`Key (${claims.email}) exists`), code("23505")),
+      }),
+      'Failed query: insert into "user" 23505',
+    ],
+    ["a mail server", new Error(`550 <${claims.email}>: no such person`), "550 <…@…>: no such person"],
+  ])("says what is wrong and not what was in it: %s", (_what, err, want) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    // NextAuth puts what the error of the library carries beside it.
+    authConfig.logger.error(new AuthError("", { cause: { err, ...(err.cause as object) } }));
+    const line = log.mock.calls.flat().join(" ");
+    log.mockRestore();
+    expect(line).toContain("[auth][error] AuthError: ");
+    expect(line).toContain(want);
+    for (const secret of [...Object.values(claims).slice(1), ...Object.values(body)]) {
+      expect(line).not.toContain(secret);
+    }
+  });
+});
+
+it("says in the log which word the issuer sent the person back with, and nothing else of it", () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const answer = { providerId: "organization", state: "a state", error_description: "not for A Person" };
+  authConfig.logger.debug("OAuthCallbackError", { ...answer, error: "invalid_scope" });
+  authConfig.logger.debug("OAuthCallbackError", { ...answer, error: "A Person" });
+  authConfig.logger.debug("OAuthCallbackError", answer);
+  authConfig.logger.debug("authorization result", { ...answer, error: "a_token" });
+  authConfig.logger.debug("callback route error details");
+  const lines = log.mock.calls.flat();
+  log.mockRestore();
+  expect(lines).toEqual(["[auth][error] OAuthCallbackError: the issuer says invalid_scope"]);
+});
+
+describe("the organization's issuer", () => {
+  it("is not there without a setting", () => {
+    vi.stubEnv("IOGRID_OIDC_ISSUER", "");
+    expect(organizationProviders()).toEqual([]);
+    expect(organizationButton()).toBeUndefined();
+  });
+
+  it("is a way to sign in when there is one", () => {
+    vi.stubEnv("IOGRID_OIDC_ISSUER", "https://sign-in.example.org/realms/grid");
+    expect(organizationProviders()).toMatchObject([
+      {
+        id: "organization",
+        name: "Sign in with your organization",
+        checks: ["pkce", "state", "nonce"],
+      },
+    ]);
+    vi.stubEnv("IOGRID_OIDC_NAME", "Sign in with Example");
+    expect(organizationButton()).toBe("Sign in with Example");
   });
 });
 

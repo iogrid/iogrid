@@ -104,8 +104,7 @@ func TestListAuditEvents_MissingProviderID(t *testing.T) {
 // with zero workloads, that meant the gateway-bff Connect client sat in
 // Receive() until its per-call timeout fired, surfacing as
 // deadline_exceeded at the BFF and a permanent "Connecting…" status in
-// the web /provide/audit feed. Hatice flagged this on the DoD walk for
-// EPIC #309.
+// the web /provide/audit feed. Found on the DoD walk for EPIC #309.
 //
 // After the fix, the server emits a KEEPALIVE AuditEvent synchronously
 // BEFORE entering the receive loop, so:

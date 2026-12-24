@@ -1,0 +1,106 @@
+name: ios-builds-ci
+
+# The whole way of an iOS build with the real programs: the iogrid command, the
+# services, PostgreSQL, an S3 server, and iogridd on a stand-in for a Mac. What it
+# proves is in coordinator/tests/builds; it needs no Mac.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'daemon/**'
+      - 'proto/**'
+      - 'coordinator/internal/pb/**'
+      - 'coordinator/shared/**'
+      - 'coordinator/services/identity-svc/**'
+      - 'coordinator/services/providers-svc/**'
+      - 'coordinator/services/workloads-svc/**'
+      - 'coordinator/services/build-gateway/**'
+      - 'coordinator/tests/builds/**'
+      - 'cmd/iogrid/**'
+      - 'infra/k8s/traefik/*.yaml'
+      - 'scripts/with-s3.sh'
+      - '.github/actions/ios-build/**'
+      - '.github/actions/install-protoc/**'
+      - '.github/workflows/ios-builds-ci.yml'
+  pull_request:
+    paths:
+      - 'daemon/**'
+      - 'proto/**'
+      - 'coordinator/internal/pb/**'
+      - 'coordinator/shared/**'
+      - 'coordinator/services/identity-svc/**'
+      - 'coordinator/services/providers-svc/**'
+      - 'coordinator/services/workloads-svc/**'
+      - 'coordinator/services/build-gateway/**'
+      - 'coordinator/tests/builds/**'
+      - 'cmd/iogrid/**'
+      - 'infra/k8s/traefik/*.yaml'
+      - 'scripts/with-s3.sh'
+      - '.github/actions/ios-build/**'
+      - '.github/actions/install-protoc/**'
+      - '.github/workflows/ios-builds-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-builds-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  whole-way:
+    name: iOS builds, the whole way
+    runs-on: ubuntu-24.04
+    # Six minutes on four cores with nothing in the cache, half of it to build iogridd.
+    timeout-minutes: 15
+    services:
+      postgres:
+        # Same major version as infra/k8s/base/data/postgres.yaml.
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install protoc
+        uses: ./.github/actions/install-protoc
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: coordinator/go.work
+          cache: true
+          cache-dependency-path: |
+            cmd/iogrid/go.sum
+            coordinator/shared/go.sum
+            coordinator/services/*/go.sum
+            coordinator/tests/builds/go.sum
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            daemon/target
+          key: ios-builds-${{ runner.os }}-cargo-${{ hashFiles('daemon/Cargo.lock', 'daemon/rust-toolchain.toml') }}
+          restore-keys: |
+            ios-builds-${{ runner.os }}-cargo-
+
+      - name: Test
+        working-directory: coordinator/tests/builds
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+          GOWORK: 'off'
+          # iogridd is built for this run only.
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: bash ../../../scripts/with-s3.sh go test -tags=integration -count=1 -v -timeout 12m .

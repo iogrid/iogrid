@@ -10,6 +10,7 @@ package dispatcher
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -97,6 +98,14 @@ type D struct {
 	Scheduler *scheduler.Scheduler
 	Log       *slog.Logger
 
+	// For iOS builds, set before use. BuildsPerMac is the limit for each Mac.
+	BuildsPerMac int
+	// Trust says whether an administrator marked a provider as trusted; nil: none is.
+	Trust func(ctx context.Context, providerID string) (Trust, error)
+	// Job returns what a Mac needs for a build besides the fields of the workload
+	// (ErrNoJob, or store.ErrInvalidState if the build has ended). nil: nothing.
+	Job func(ctx context.Context, buildID string) (map[string]json.RawMessage, error)
+
 	mu          sync.RWMutex
 	connections map[string]*Connection
 	regSeq      uint64 // monotonically increasing registration counter (#806)
@@ -124,6 +133,7 @@ func New(s store.Store, log *slog.Logger) *D {
 		connections:    make(map[string]*Connection),
 		tunnels:        make(map[string]TunnelSink),
 		attemptTimeout: DefaultAttemptTimeout,
+		BuildsPerMac:   1,
 		now:            func() time.Time { return time.Now().UTC() },
 	}
 }
@@ -320,12 +330,8 @@ func (d *D) SnapshotAll() []scheduler.ProviderSnapshot {
 // timeout (or send-failure) it moves to the next candidate. Returns the
 // successful Assignment, or an error if no candidate accepted.
 //
-// iOS builds go through placeBuild instead: they are never turned away here,
-// a build that cannot be placed now stays queued for Sweep (#843).
+// Not for iOS builds: they wait until a Mac fetches them, see Poll.
 func (d *D) TryAssign(ctx context.Context, w *store.Workload) (*Assignment, error) {
-	if w.Type == store.TypeIOSBuild {
-		return d.placeBuild(ctx, w, "")
-	}
 	req := workloadToRequest(w)
 	candidates := d.Scheduler.PickCandidates(d.SnapshotAll(), req, 5)
 	if len(candidates) == 0 {

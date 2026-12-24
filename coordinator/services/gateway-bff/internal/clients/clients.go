@@ -188,6 +188,8 @@ type Set struct {
 	//
 	// Used by: SetMyPreferredLandingRole (#449 / #422).
 	IdentityRaw IdentityRawForwarder
+	// ProvidersRaw is the same for providers-svc.
+	ProvidersRaw IdentityRawForwarder
 }
 
 // IdentityRawForwarder lets handlers reach identity-svc's JSON HTTP
@@ -258,6 +260,11 @@ func New(cfg Config, httpClient *http.Client) *Set {
 		Workspaces:            &workspaceAdapter{c: workspaceRaw, retries: cfg.Retries},
 		IdentityRaw: IdentityRawForwarder{
 			BaseURL:      cfg.IdentityURL,
+			ServiceToken: cfg.ServiceToken,
+			HTTPClient:   httpClient,
+		},
+		ProvidersRaw: IdentityRawForwarder{
+			BaseURL:      cfg.ProvidersURL,
 			ServiceToken: cfg.ServiceToken,
 			HTTPClient:   httpClient,
 		},

@@ -6,27 +6,37 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "iogridd iOS-build workload — Tart subprocess driver (macOS only)."
+description = "iogridd iOS builds: in a Tart virtual machine, or straight on the owner's Mac."
 
 [lib]
 name = "iogrid_workload_ios"
 path = "src/lib.rs"
 
+[features]
+# For coordinator/tests/builds, which runs the whole program on Linux: this host
+# counts as a Mac, and the programs of macOS and Tart come from the PATH, where
+# `stand-in/mac` takes their place. It does not compile into a release.
+stand-in-mac = []
+
 [dependencies]
 tokio = { workspace = true }
-async-trait = { workspace = true }
-anyhow = { workspace = true }
-thiserror = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
-# #705: the build poller GETs the coordinator's assigned-workloads endpoint
-# (client→server, which traverses the edge — unlike the dropped server-push).
+bytes = { workspace = true }
+# A result goes out as a stream (`reqwest::Body::wrap`).
+http-body = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[target.'cfg(unix)'.dependencies]
+# Ends the process group of a build that runs without a VM.
+nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 iogrid-platform-mac = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
+axum = { workspace = true }
+sha2 = "0.10"
+tempfile = "3"

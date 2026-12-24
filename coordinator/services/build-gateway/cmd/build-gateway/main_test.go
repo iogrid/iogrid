@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
 )
 
@@ -31,6 +33,60 @@ func TestBuildValidator_SingleKey(t *testing.T) {
 	}
 	if _, err := v.Validate(context.Background(), "nope"); err != auth.ErrInvalidKey {
 		t.Fatalf("unknown key must 401, got %v", err)
+	}
+}
+
+// The address alone was harmless before anything read it, and installations have it. It
+// must not stop the service.
+func TestBuildStorage_HalfOfItIsNone(t *testing.T) {
+	for _, name := range []string{"BUILD_GATEWAY_S3_ENDPOINT", "BUILD_GATEWAY_S3_BUCKET"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "http://store:8333")
+			if st := buildStorage(context.Background(), slog.Default()); st != nil {
+				t.Errorf("a store: %v", st)
+			}
+		})
+	}
+}
+
+func TestBuildLimits(t *testing.T) {
+	if l := buildLimits(slog.Default()); l != (builds.Limits{}) {
+		t.Errorf("nothing is set: %+v", l)
+	}
+	for name, value := range map[string]string{
+		"SOURCE_MB": "1", "RESULT_MB": "2", "BUILD_MB": "3", "BUILD_FILES": "4", "CUSTOMER_MB": "5",
+		"STORED_MB": "6", "OPEN_BUILDS": "7", "LOG_READERS": "8", "LIST": "9",
+	} {
+		t.Setenv("BUILD_GATEWAY_MAX_"+name, value)
+	}
+	want := builds.Limits{Source: 1 << 20, Result: 2 << 20, BuildBytes: 3 << 20, BuildFiles: 4, CustomerBytes: 5 << 20,
+		StoredBytes: 6 << 20, OpenBuilds: 7, LogReaders: 8, List: 9}
+	if l := buildLimits(slog.Default()); l != want {
+		t.Errorf("%+v, want %+v", l, want)
+	}
+	for _, l := range []builds.Limits{{Result: 3000 << 20}, {StoredBytes: 100 << 20}} {
+		if l.Check() == nil {
+			t.Errorf("%+v fits", l)
+		}
+	}
+}
+
+// A key that can be guessed is a warning, without the key.
+func TestBuildValidator_ShortKeys(t *testing.T) {
+	long := strings.Repeat("k", 24)
+	for keys, warned := range map[[2]string]bool{
+		{long, long + "2=ws-2"}: false, {"guess-me", ""}: true, {long, "guess-me=ws-2"}: true,
+	} {
+		t.Setenv("BUILD_GATEWAY_STATIC_API_KEY", keys[0])
+		t.Setenv("BUILD_GATEWAY_STATIC_API_KEYS", keys[1])
+		var out strings.Builder
+		v := buildValidator(slog.New(slog.NewTextHandler(&out, nil)))
+		if _, err := v.Validate(context.Background(), keys[0]); err != nil {
+			t.Errorf("a key that customers have: %v", err)
+		}
+		if got := strings.Contains(out.String(), "can be guessed"); got != warned || strings.Contains(out.String(), "guess-me") {
+			t.Errorf("warned %v, want %v: %s", got, warned, &out)
+		}
 	}
 }
 

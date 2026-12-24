@@ -331,7 +331,7 @@ export default function MainScreen() {
       // pattern (#675/#685/#686) had lived right here.
       console.warn('vpn start failed', e);
       // #701: surface the REAL failing leg, not a generic sentence. The
-      // founder's device reproducibly lands here while the server side is
+      // iPhone of a tester reproducibly lands here while the server side is
       // verified healthy (session created, key registered, peer bound) —
       // so the only way to find the failing leg (NEVPN SAVE_FAILED /
       // RELOAD_FAILED / START_FAILED vs an HTTP/parse error) is for the

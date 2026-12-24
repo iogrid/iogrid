@@ -1,29 +1,29 @@
 # Roadmap
 
+> The plan of May 2026, by phases. What works today and what is being built stands in [ledger/TRACKER.md](./ledger/TRACKER.md).
+
 ## Phase 0 — Internal pilot (2 weeks)
 
-**Goal:** prove the architecture works end-to-end. Bandwidth workload only. Single internal customer: Dynolabs vCard's LinkedIn enrichment.
+**Goal:** prove the architecture works end-to-end. Bandwidth workload only. One internal customer: an app that completes contact cards from public profile pages.
 
 **Scope:**
-- 1 coordinator running on existing Contabo mothership k8s
-- 1 provider daemon binary, installed on founder's home Mac via SSH
-- Optional: 2–4 additional provider devices (founder's phones, home Linux/Windows PCs)
+- 1 coordinator on an existing Kubernetes cluster
+- 1 provider daemon on one Mac
+- Optional: 2–4 more provider machines (Linux, Windows)
 - Single workload type: SOCKS5 bandwidth proxy
 - Static API key auth (no Stripe billing yet)
 - Minimal "is anything live" dashboard
 
-**Internal customer (vCard LinkedIn enrichment):**
-- vcard-api's `/v1/enrich/email` handler currently calls Apollo (returns empty without paid plan)
-- Phase 0 makes vcard-api route LinkedIn-profile-scraping requests through iogrid bandwidth proxy
-- Resolves the Build-170 "title/company not imported" issue at zero per-lookup cost
+**Internal customer (completing contact cards):**
+- The app reads a public profile page through the iogrid bandwidth proxy
 - Validates: routing works, anti-abuse filter is sound, latency is acceptable
 
 **Out of scope for Phase 0:**
 - Docker / GPU / iOS-build workloads (Phase 1)
-- Provider billing or payouts (just one provider, the founder)
+- Provider billing or payouts (just one provider)
 - Public dashboard / web UI
 - Provider transparency dashboard (single internal use, no need yet)
-- Cross-platform installers (only Mac via SSH for now)
+- Cross-platform installers (one Mac for now)
 
 **Engineering deliverables:**
 - `coordinator/` — Go microservices (identity-svc, providers-svc, workloads-svc, antiabuse-svc, proxy-gateway, gateway-bff) over Connect-Go + a long-lived provider transport; SOCKS5 customer entry on `proxy.iogrid.org:443`
@@ -32,10 +32,10 @@
 - Provider Mac install instructions (folded into the install runbooks under `docs/runbooks/`)
 
 **Success criteria:**
-- vCard LinkedIn enrichment calls succeed via iogrid bandwidth, return title + company + photo
+- The app's lookups succeed via iogrid bandwidth and return title + company + photo
 - 99%+ uptime over a 5-day soak test
 - Per-request latency p95 < 600ms (versus Proxycurl's ~1s)
-- Zero LinkedIn account flags (founder's home IP, single provider)
+- Zero complaints from the destinations (single provider)
 
 **Timeline:** 2 weeks from name confirmation.
 
@@ -46,13 +46,12 @@
 **Goal:** validate the multi-provider model + multi-workload platform. Onboard external providers and customers.
 
 **Scope:**
-- 10–100 invited providers (founder's network, friends-of-friends, opportunistic crypto/passive-income community recruitment)
-- 1–3 design-partner B2B customers (likely Dynolabs-portfolio adjacent at first)
+- 10–100 invited providers
+- 1–3 design-partner B2B customers
 - All 4 workload types live: bandwidth, Docker, GPU, iOS build
 - Provider transparency dashboard live
 - Anti-abuse v1: PhotoDNA CSAM hash check, PhishTank URL blocklist, port restrictions
 - Free-VPN incentive tier live (provider gets unlimited VPN in exchange for bandwidth share)
-- OpenOva-premium incentive tier live (provider gets free vCard Pro + Stalwart email + custom domain)
 - Lawyer-drafted Provider ToS + DPA + AUP + Customer ToS + AUP
 - $10K legal defense fund seeded
 
@@ -84,8 +83,6 @@
 
 **Scope:**
 - Public marketing site (`iogrid.org`) — provider acquisition funnel, customer pricing page
-- Crypto-skeptical brand: no tokens, no governance — straightforward SaaS model with payouts
-- Cross-product cross-sell from OpenOva portfolio (Dynolabs vCard "earn free Pro" upsell, etc.)
 - KYC/AML for provider payouts >$600/year (US 1099, EU equivalents)
 - Anti-abuse v2: ML-based traffic classification, behavioral fingerprinting, per-customer abuse pattern detection
 - Cyber liability insurance ($1M coverage, ~$3K/yr)
@@ -101,7 +98,7 @@
 - Provider acquisition mobile-friendly site (`https://provide.iogrid.org`)
 - Referral program: 30 days free VPN per referred provider
 - Customer Slack/Discord communities
-- OpenTelemetry stack (Grafana mothership integration)
+- OpenTelemetry stack (Grafana)
 
 **Success criteria:**
 - 1K+ active provider devices
@@ -136,7 +133,6 @@ iogrid's target by year 3: $5–15M ARR (proxy + iOS-build + compute combined). 
 
 **Strategic decisions deferred to Phase 3:**
 - Open-source the daemon? (AGPL increases trust, especially post-Hola; lets us argue defensibility to LE)
-- Tokenize provider payouts? (Probably no — defer to Phase 4 if at all)
 - Pursue Marketing Developer Platform partnership with LinkedIn? (Would let us drop residential-proxy fallback for LinkedIn enrichment specifically)
 - Federation: open the protocol so partners can run their own coordinators against shared provider pool
 
@@ -145,7 +141,7 @@ iogrid's target by year 3: $5–15M ARR (proxy + iOS-build + compute combined). 
 ## Critical-path dependencies
 
 ```
-Phase 0 ─┬─ vCard LinkedIn enrichment works
+Phase 0 ─┬─ the internal customer's lookups work
          │
          ▼
 Phase 1 ─┬─ Provider ToS lawyer-drafted ($10K, ~6 weeks lead time)
@@ -165,8 +161,7 @@ Phase 3 ─┬─ Public marketing launch (would-be PR risk — needs all anti-a
 
 ## What we will NOT pursue (decided)
 
-- **Bundling iogrid into the Dynolabs vCard iOS app** — Apple's Guideline 5.4.6 forbids it; would risk vCard's App Store status
-- **Crypto tokens for provider payouts** — regulatory complexity, our target users aren't crypto-native
+- **Bundling the provider program into an iOS app** — Apple's Guideline 5.4.6 forbids it
 - **Real-time audio/video meeting recording workload** — legal exposure around consent, latency intolerant to home jitter
 - **Decentralized blockchain coordinator** — adds operational complexity without product benefit for our customers
 - **iOS-app providers** — single biggest workload-type miss, but unavoidable per Apple platform policy

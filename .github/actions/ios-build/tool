@@ -1,0 +1,8 @@
+# The release of the iogrid tool that this action uses: "version <tag>", then the
+# lines of the file SHA256SUMS in that release.
+version v0.1.3-cli
+30021bbbcaa86d12ae1160a900ccf74c78caef6ac50e25d44ba543b2aacc0a1b  iogrid-darwin-amd64
+ffa8935a0ee974a9afadbf1dfbb7b453a3f11a192713a625b63ab1c14380a5b0  iogrid-darwin-arm64
+87ae7299f916c214ec75860a8334ba50371bbe4e1992c008608ccd768ebd7790  iogrid-linux-amd64
+1eadf0d6f1d440557baadac490c609ba09e83a477aaad1ffee2d3067253c3273  iogrid-linux-arm64
+081da0926933108f4f676b0ea8471ee9df5ac4e8653ea66a11477311733ef9ff  iogrid-windows-amd64.exe

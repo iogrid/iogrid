@@ -214,8 +214,10 @@ spec:
   # relay (#763) — the daemon streams build stdout/stderr to /logs and
   # workloads-svc forwards it to the build-gateway so the customer's SSE log
   # tail is non-empty. Applied + verified live (returns 200 from workloads-svc).
+  # /source and /artifacts/{name} carry the customer's archive to the Mac and the
+  # results back (docs/adr/0003): a Mac gets no address of the object store.
   - kind: Rule
-    match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/providers/[^/]+/assigned-workloads(/[^/]+/(status|logs))?$`)
+    match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/providers/[^/]+/assigned-workloads(/[^/]+/(status|logs|source|artifacts/[^/]+))?$`)
     middlewares:
     - name: from-outside
     priority: 110
@@ -327,11 +329,12 @@ spec:
 # + ready.
 #
 # Customer-facing iOS-build CI API: POST /v1/builds (Authorization: Bearer
-# <api_key> or X-Iogrid-Api-Key), GET /v1/builds/{id}, GET .../logs (SSE),
-# GET .../artifacts/{name}. No CORS middleware: this is a server-to-server /
+# <api_key> or X-Iogrid-Api-Key), PUT .../source (the customer's archive), GET
+# /v1/builds/{id}, GET .../logs (SSE), GET .../artifacts/{name} (the file itself).
+# No CORS middleware: this is a server-to-server /
 # curl / SDK / CI surface (ping submits from its CI), not a browser origin —
-# the API key is the credential. The provider-side routes (/internal/v1/builds/*
-# and the artifact upload) are called by workloads-svc inside the cluster and
+# the API key is the credential. The provider-side routes (/internal/v1/builds/*)
+# are called by workloads-svc inside the cluster and
 # are not published. Default h1 scheme is correct; build-gateway
 # speaks REST/JSON, not gRPC h2c.
 apiVersion: traefik.io/v1alpha1
@@ -346,7 +349,7 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/builds(/[^/]+(/logs|/artifacts/[^/]+)?)?$`) || Path(`/v1/xcode-versions`))
+    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+)?)?$`) || Path(`/v1/xcode-versions`))
     middlewares:
     - name: from-outside
     priority: 100

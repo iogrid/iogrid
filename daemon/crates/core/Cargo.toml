@@ -16,6 +16,11 @@ path = "src/lib.rs"
 name = "iogridd"
 path = "src/main.rs"
 
+[features]
+# For coordinator/tests/builds: a stand-in for the Mac, and a certificate
+# authority of the test (IOGRID_TEST_CA). It does not compile into a release.
+stand-in-mac = ["iogrid-workload-ios/stand-in-mac"]
+
 [dependencies]
 tokio = { workspace = true }
 tokio-stream = { workspace = true }

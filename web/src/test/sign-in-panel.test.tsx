@@ -59,5 +59,22 @@ describe("SignInPanel", () => {
   it("defaults to showing the Google button when the flag is omitted", () => {
     render(<SignInPanel signInWithGoogle={noop} signInWithEmail={noop} />);
     expect(screen.getByText("Continue with Google")).toBeInTheDocument();
+    expect(screen.getByText(/Sign in with Google or email — your role/)).toBeInTheDocument();
+  });
+
+  it("shows the button of the organization, and only the ways that work", () => {
+    render(
+      <SignInPanel
+        signInWithGoogle={noop}
+        signInWithEmail={noop}
+        googleEnabled={false}
+        organization="Sign in with Example"
+        signInWithOrganization={noop}
+        emailEnabled={false}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Sign in with Example" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Email")).not.toBeInTheDocument();
+    expect(screen.getByText(/Sign in with your organization — your role/)).toBeInTheDocument();
   });
 });

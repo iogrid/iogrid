@@ -3,7 +3,11 @@
 // docs/RUNBOOKS.md §5, "Secrets as files".
 //
 //	X_FILE                  a file with the value of the setting X, for every X in fileForm
+//	SETTINGS_FILES          many of them in one variable: X=<path> Y=<path>. For clusters whose
+//	                        policy refuses a variable that is named like a secret, whatever it holds
 //	DATABASE_BINDING_DIR    a folder with the files of the platform's postgres contract v1
+//	OBJECT_STORAGE_BINDING_DIR
+//	                        a folder with the files of the platform's object-storage contract v1
 //	REDIS_PASSWORD_FILE     the password that goes with REDIS_URL
 //	NATS_CREDENTIALS_FILE   the login that goes with NATS_URL: the password of the user named
 //	                        there, or a NATS credentials file (user JWT and seed)
@@ -31,14 +35,28 @@ import (
 
 const (
 	bindingDir      = "DATABASE_BINDING_DIR"
+	storageDir      = "OBJECT_STORAGE_BINDING_DIR"
+	storageCA       = "BUILD_GATEWAY_S3_CA_FILE"
 	redisPassword   = "REDIS_PASSWORD_FILE"
 	natsCredentials = "NATS_CREDENTIALS_FILE"
+	settingsFiles   = "SETTINGS_FILES"
 	fileSuffix      = "_FILE"
 )
 
 // databaseSettings are the names under which services read their database
 // address. antiabuse-svc has the second one.
 var databaseSettings = []string{"DATABASE_URL", "AUDIT_POSTGRES_DSN"}
+
+// storageSettings are the settings of the object store, with the file of the
+// binding that each is read from. Only build-gateway has one.
+var storageSettings = map[string]string{
+	"BUILD_GATEWAY_S3_ENDPOINT":          "endpoint",
+	"BUILD_GATEWAY_S3_REGION":            "region",
+	"BUILD_GATEWAY_S3_BUCKET":            "bucket",
+	"BUILD_GATEWAY_S3_PATH_STYLE":        "path-style",
+	"BUILD_GATEWAY_S3_ACCESS_KEY_ID":     "access-key-id",
+	"BUILD_GATEWAY_S3_SECRET_ACCESS_KEY": "secret-access-key",
+}
 
 // kind says what the value of a setting is, and so what of it Writer hides.
 type kind int
@@ -55,36 +73,39 @@ const (
 // setting that is named like a secret must be added here: names_test.go fails
 // until it is.
 var fileForm = map[string]kind{
-	"ADMIN_TOKEN":                   secret,
-	"AUDIT_POSTGRES_DSN":            address,
-	"BUILD_GATEWAY_DISPATCH_TOKEN":  secret,
-	"BUILD_GATEWAY_STATIC_API_KEY":  secret,
-	"BUILD_GATEWAY_STATIC_API_KEYS": secret,
-	"CASH_WEBHOOK_SECRET":           secret,
-	"DATABASE_URL":                  address,
-	"DEV_API_KEYS":                  secret,
-	"GOOGLE_CLIENT_ID":              open,
-	"GOOGLE_CLIENT_SECRET":          secret,
-	"GRID_TOKEN_MINT_ADDRESS":       open,
-	"GSB_API_KEY":                   secret,
-	"IDENTITY_INTERNAL_TOKEN":       secret,
-	"IOGRID_SERVICE_TOKEN":          secret,
-	"JWT_PREVIOUS_SIGNING_SECRET":   secret,
-	"JWT_SIGNING_SECRET":            secret,
-	"LOKI_BASIC_AUTH":               secret,
-	"MIMIR_BASIC_AUTH":              secret,
-	"MOONPAY_API_KEY":               secret,
-	"MOONPAY_WEBHOOK_SECRET":        secret,
-	"NATS_URL":                      servers,
-	"PHISHTANK_API_KEY":             secret,
-	"PHOTODNA_API_KEY":              secret,
-	"REDIS_URL":                     address,
-	"SMTP_PASSWORD":                 secret,
-	"SMTP_USERNAME":                 open,
-	"SOLANA_RPC_URL":                keyed,
-	"STRIPE_SECRET_KEY":             secret,
-	"STRIPE_WEBHOOK_SECRET":         secret,
-	"TRANSPARENCY_PUBLISH_TOKEN":    secret,
+	"ADMIN_TOKEN":                        secret,
+	"AUDIT_POSTGRES_DSN":                 address,
+	"BUILD_GATEWAY_DISPATCH_TOKEN":       secret,
+	"BUILD_GATEWAY_S3_ACCESS_KEY_ID":     open,
+	"BUILD_GATEWAY_S3_SECRET_ACCESS_KEY": secret,
+	"BUILD_GATEWAY_SECRETS_KEY":          secret,
+	"BUILD_GATEWAY_STATIC_API_KEY":       secret,
+	"BUILD_GATEWAY_STATIC_API_KEYS":      secret,
+	"CASH_WEBHOOK_SECRET":                secret,
+	"DATABASE_URL":                       address,
+	"DEV_API_KEYS":                       secret,
+	"GOOGLE_CLIENT_ID":                   open,
+	"GOOGLE_CLIENT_SECRET":               secret,
+	"GRID_TOKEN_MINT_ADDRESS":            open,
+	"GSB_API_KEY":                        secret,
+	"IDENTITY_INTERNAL_TOKEN":            secret,
+	"IOGRID_SERVICE_TOKEN":               secret,
+	"JWT_PREVIOUS_SIGNING_SECRET":        secret,
+	"JWT_SIGNING_SECRET":                 secret,
+	"LOKI_BASIC_AUTH":                    secret,
+	"MIMIR_BASIC_AUTH":                   secret,
+	"MOONPAY_API_KEY":                    secret,
+	"MOONPAY_WEBHOOK_SECRET":             secret,
+	"NATS_URL":                           servers,
+	"PHISHTANK_API_KEY":                  secret,
+	"PHOTODNA_API_KEY":                   secret,
+	"REDIS_URL":                          address,
+	"SMTP_PASSWORD":                      secret,
+	"SMTP_USERNAME":                      open,
+	"SOLANA_RPC_URL":                     keyed,
+	"STRIPE_SECRET_KEY":                  secret,
+	"STRIPE_WEBHOOK_SECRET":              secret,
+	"TRANSPARENCY_PUBLISH_TOKEN":         secret,
 }
 
 // bindingURL is the address that Load built from DATABASE_BINDING_DIR.
@@ -102,7 +123,13 @@ func LoadOrExit(log *slog.Logger) {
 // from them. Its errors name the setting, never a value or a path: whoever
 // swaps X and X_FILE by mistake has the secret where the path should be.
 func Load() error {
+	if err := loadList(); err != nil {
+		return err
+	}
 	if err := loadDatabase(); err != nil {
+		return err
+	}
+	if err := loadStorage(); err != nil {
 		return err
 	}
 	names := slices.Sorted(maps.Keys(fileForm))
@@ -134,6 +161,25 @@ func Load() error {
 	return nil
 }
 
+// loadList makes X_FILE=<path> of every X=<path> in SETTINGS_FILES.
+func loadList() error {
+	for i, entry := range strings.Fields(os.Getenv(settingsFiles)) {
+		name, path, _ := strings.Cut(entry, "=")
+		_, known := fileForm[name]
+		name += fileSuffix
+		if !known && name != redisPassword && name != natsCredentials || path == "" {
+			return fmt.Errorf("%s: entry %d is not <setting>=<path> with a setting that can come from a file", settingsFiles, i+1)
+		}
+		if os.Getenv(name) != "" {
+			return fmt.Errorf("%s is set twice: once in %s", name, settingsFiles)
+		}
+		if err := set(name, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func loadDatabase() error {
 	dir := os.Getenv(bindingDir)
 	if dir == "" {
@@ -157,6 +203,35 @@ func loadDatabase() error {
 		}
 	}
 	return nil
+}
+
+func loadStorage() error {
+	dir := os.Getenv(storageDir)
+	if dir == "" {
+		return nil
+	}
+	for _, name := range append(slices.Sorted(maps.Keys(storageSettings)), storageCA) {
+		for _, other := range []string{name, name + fileSuffix} {
+			if os.Getenv(other) != "" {
+				return bothSet(other, storageDir)
+			}
+		}
+	}
+	for name, file := range storageSettings {
+		value, err := read(storageDir+", file "+file, filepath.Join(dir, file))
+		if err != nil {
+			return err
+		}
+		if err := set(name, value); err != nil {
+			return err
+		}
+	}
+	// Only there when the certificate of the endpoint is not publicly trusted.
+	ca := filepath.Join(dir, "ca.crt")
+	if _, err := os.Stat(ca); err != nil {
+		return nil
+	}
+	return set(storageCA, ca)
 }
 
 // databaseURL builds the address from the files of the postgres contract v1.

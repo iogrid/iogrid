@@ -1,0 +1,24 @@
+# What check-no-personal-details.py finds and lets stand:
+#   <file> <mail|home|address> <number of places at most> | <reason>
+# Lower the number, or take the line away, when a place is gone.
+
+# Stays.
+admin/src/test/gate.test.ts mail 3 | who may open the admin console, with made-up people
+scripts/test-organization-sign-in.mjs mail 1 | the sign-in of a made-up person
+coordinator/services/vpn-gateway/internal/wireguard/mail_test.go address 1 | a public IPv6 address is what the test is about
+coordinator/shared/publicnet/publicnet.go address 1 | the range of the 6to4 relays, from the standard
+coordinator/shared/publicnet/publicnet_test.go address 19 | borders of public ranges are what the test is about
+daemon/crates/routing/src/egress.rs address 28 | which addresses are public is what the tests are about
+daemon/scripts/exit-rules-net.py address 2 | the public internet of a test network without a way out
+infra/dynadot/iogrid-org-records.json address 11 | the DNS records of iogrid.org, public by nature
+infra/k8s/gateways/gateway.yaml address 1 | the address in those records, given to the load balancer
+
+# In use: goes when the installation gets the value from elsewhere, or its owner changes the file.
+infra/k8s/base/admin/configmap.yaml mail 2 | who may open the admin console
+infra/k8s/base/admin/deployment.yaml mail 2 | the same list
+CLAUDE.md home 1 | instructions of the agent sessions, a script of their machine
+
+# To be cleaned: an open branch changes these files (24 December 2026).
+daemon/crates/routing/src/boringtun_impl.rs address 3 | next change of the file
+docs/ARCHITECTURE.md address 14 | next change of the file
+docs/ARCHITECTURE.md mail 4 | next change of the file

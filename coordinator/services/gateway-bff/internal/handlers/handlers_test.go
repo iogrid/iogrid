@@ -333,7 +333,7 @@ func TestGetMe_ForwardsToIdentity(t *testing.T) {
 					},
 					Identifiers: []*identityv1.Identifier{
 						{
-							Id:            &commonv1.UUID{Value: "720a2323-8f8f-43a9-a90d-ed5202800dd7"},
+							Id:            &commonv1.UUID{Value: "bbbbbbbb-0000-4000-8000-00000000000b"},
 							UserId:        &commonv1.UUID{Value: fakeUserID},
 							Kind:          identityv1.IdentifierKind_IDENTIFIER_KIND_MAGIC_LINK,
 							VerifiedEmail: "test@iogrid.org",
@@ -1199,7 +1199,7 @@ func TestUpstreamErrorMapping_NotFound(t *testing.T) {
 // direct regression receipt for #325: with two paired daemons, the
 // primary-flagged row MUST be returned even if a non-primary row is
 // ACTIVE and the primary is OFFLINE. Pre-fix the BFF picked "first
-// ACTIVE", so Hatice's manual-test daemon (ACTIVE) shadowed her real
+// ACTIVE", so an owner's manual-test daemon (ACTIVE) shadowed their real
 // Mac (primary, OFFLINE between heartbeats).
 func TestResolveOwnedProviderID_PrimaryWinsOverActiveNonPrimary(t *testing.T) {
 	primary := uuid.NewString()

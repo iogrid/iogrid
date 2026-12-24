@@ -5,9 +5,8 @@
 //
 // macOS + Windows need different syscalls (utun/route(8) + WinTun/PowerShell
 // netsh respectively); follow-up to #529 path c will add them under their
-// own build tags. Until then non-Linux builds compile cleanly but `iogrid
-// vpn connect` won't route traffic — the tunnel handshake succeeds, but
-// the customer's default route stays where it was.
+// own build tags. Until then non-Linux builds compile, and Connect refuses
+// with ErrPlatform: the customer's default route would stay where it was.
 
 package vpn
 

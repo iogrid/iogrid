@@ -26,7 +26,7 @@ afterAll(() => rmSync(dir, { recursive: true }));
 
 let n = 0;
 function file(content: string) {
-  const p = path.join(dir, `f${n++}`);
+  const p = path.join(dir, `f=${n++}`);
   writeFileSync(p, content);
   return p;
 }
@@ -54,10 +54,91 @@ function refused(env: Record<string, string>, ...words: string[]) {
   expect(r.err).not.toContain(nasty);
 }
 
+describe("the list of files in one variable", () => {
+  it("gives every setting in it, beside those that have a variable of their own", () => {
+    const { env } = start({
+      SETTINGS_FILES: `AUTH_SECRET=${file("a=b\n")}\n  IOGRID_SERVICE_TOKEN=${file("two")} `,
+      EMAIL_SERVER_HOST_FILE: file("three"),
+    });
+    expect(env).toMatchObject({
+      AUTH_SECRET: "a=b",
+      IOGRID_SERVICE_TOKEN: "two",
+      EMAIL_SERVER_HOST: "three",
+    });
+    // A worker thread runs the file again, in this environment.
+    expect(Object.keys(env).filter((name) => /FILES?$/.test(name))).toEqual([]);
+  });
+
+  it("is refused when an entry cannot be used, without its text", () => {
+    const good = `AUTH_SECRET=${file("x")}`;
+    for (const bad of ["s3cr3t", "AUTH_SECRET=", "=/x", "LOG_LEVEL=/x", "AUTH_SECRET_FILE=/x"]) {
+      refused({ SETTINGS_FILES: `${good} ${bad}` }, "SETTINGS_FILES: entry 2");
+    }
+    refused({ SETTINGS_FILES: `${good} ${good}` }, "AUTH_SECRET_FILE is set twice");
+    refused({ SETTINGS_FILES: good, AUTH_SECRET: "s3cr3t" }, "AUTH_SECRET and AUTH_SECRET_FILE");
+    refused({ SETTINGS_FILES: "AUTH_SECRET=/s3cr3t" }, "AUTH_SECRET_FILE: the file cannot be read");
+  });
+});
+
+const issuer: Record<string, string> = {
+  IOGRID_OIDC_ISSUER: "https://sign-in.example.org/realms/grid",
+  IOGRID_OIDC_CLIENT_ID: "grid",
+  IOGRID_OIDC_CLIENT_SECRET: "s3cr3t",
+};
+
+describe("the organization's issuer", () => {
+  const without = (name: string) => {
+    const { [name]: _, ...rest } = issuer;
+    return rest;
+  };
+
+  it("is there with all its settings, with or without a text for the button", () => {
+    expect(start(issuer).code).toBe(0);
+    expect(start({ ...issuer, IOGRID_OIDC_NAME: "Sign in" }).code).toBe(0);
+    const { env } = start({
+      ...without("IOGRID_OIDC_CLIENT_SECRET"),
+      IOGRID_OIDC_CLIENT_SECRET_FILE: file("from-a-file\n"),
+    });
+    expect(env.IOGRID_OIDC_CLIENT_SECRET).toBe("from-a-file");
+  });
+
+  it("is not there without any of them, also when they are empty", () => {
+    expect(start({}).code).toBe(0);
+    const empty = Object.keys(issuer).map((name) => [name, ""]);
+    expect(start({ ...Object.fromEntries(empty), IOGRID_OIDC_NAME: "" }).code).toBe(0);
+  });
+
+  it.each(Object.keys(issuer))("is refused without %s", (name) => {
+    refused(without(name), `without ${name}: set all of them or none`);
+    refused({ ...issuer, [name]: "" }, `without ${name}:`);
+    refused(
+      { [name]: issuer[name]! },
+      `${name} set without ${Object.keys(without(name)).join(", ")}:`,
+    );
+  });
+
+  it("is refused with nothing but a text for the button", () => {
+    refused({ IOGRID_OIDC_NAME: "Sign in" }, "IOGRID_OIDC_NAME set without IOGRID_OIDC_ISSUER");
+  });
+
+  it.each([
+    "http://sign-in.example.org/realms/grid",
+    "sign-in.example.org/realms/grid",
+    "https://",
+    "https://user:s3cr3t@sign-in.example.org/",
+    "https://sign-in.example.org/?realm=s3cr3t",
+    "https://sign-in.example.org/#s3cr3t",
+    " https://sign-in.example.org/",
+  ])("is refused with the address %s", (address) => {
+    refused({ ...issuer, IOGRID_OIDC_ISSUER: address }, "IOGRID_OIDC_ISSUER is not an https address");
+  });
+});
+
 describe("X_FILE", () => {
   it.each(names)("%s", (name) => {
-    expect(start({ [`${name}_FILE`]: file(`${nasty}\n`) }).env[name]).toBe(nasty);
-    expect(start({ [name]: "plain" }).env[name]).toBe("plain");
+    const { [name]: _, ...rest } = name.startsWith("IOGRID_OIDC_") ? issuer : {};
+    expect(start({ ...rest, [`${name}_FILE`]: file(`${nasty}\n`) }).env[name]).toBe(nasty);
+    expect(start({ ...rest, [name]: "plain" }).env[name]).toBe("plain");
     refused(
       { [name]: "s3cr3t", [`${name}_FILE`]: file(nasty) },
       `${name} and ${name}_FILE`,
@@ -213,8 +294,11 @@ describe("the app", () => {
     "src/db/tls.ts",
     "src/instrumentation.ts",
     "src/lib/api.ts",
+    "src/lib/auth-logger.ts",
+    "src/lib/find-by-address.ts",
     "src/lib/google-oauth.ts",
     "src/lib/mail-server.ts",
+    "src/lib/organization.ts",
     "src/lib/sign-in-message.ts",
     "src/test/settings-from-files.test.ts",
   ])("has the same %s in web and admin", (name) => {

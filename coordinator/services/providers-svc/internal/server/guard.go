@@ -58,6 +58,8 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 		r.Group(func(r chi.Router) {
 			r.Use(guard)
 			Mount(deps)(r)
+			r.Get("/internal/v1/providers/{id}/build-trust", getBuildTrust(deps.Store))
+			r.Put("/internal/v1/providers/{id}/build-trust", putBuildTrust(deps.Store))
 			// The other services check provider credentials with this key.
 			r.Get("/internal/v1/providers/{id}/public-key", func(w http.ResponseWriter, r *http.Request) {
 				key, err := keys(r.Context(), chi.URLParam(r, "id"))

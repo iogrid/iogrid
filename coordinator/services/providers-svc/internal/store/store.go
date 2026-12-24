@@ -111,6 +111,8 @@ type Provider struct {
 	// an owner is promoted to primary; subsequent pairings stay false
 	// until the owner promotes them via SetPrimaryProvider. See #325.
 	IsPrimary bool
+	// BuildTrust is changed by SetBuildTrust only.
+	BuildTrust BuildTrust
 }
 
 // SchedulingConfig is the persisted desired-state for a single provider.
@@ -185,6 +187,9 @@ type Store interface {
 	GetProvider(ctx context.Context, id string) (*Provider, error)
 	ListProviders(ctx context.Context, opts ListOptions) (providers []*Provider, nextToken string, err error)
 	DeactivateProvider(ctx context.Context, id, reason string) error
+	// SetBuildTrust gives or takes the mark that Provider.Trusted reads, and
+	// writes an audit entry with it. by is the administrator's user id.
+	SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string) (*Provider, error)
 	// UpdateLastSeen bumps providers.last_seen_at for one row. Called on
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
@@ -338,6 +343,7 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 		return ErrNotFound
 	}
 	copy := *p
+	copy.BuildTrust = m.providers[p.ID].BuildTrust
 	m.providers[p.ID] = &copy
 	return nil
 }
@@ -558,7 +564,7 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err
 		}
 		known = true
 		p.ID, p.RegisteredAt, p.IsPrimary = q.ID, q.RegisteredAt, q.IsPrimary
-		p.Capabilities = q.Capabilities
+		p.Capabilities, p.BuildTrust = q.Capabilities, q.BuildTrust
 	}
 	name := p.DisplayName
 	if name == "" {
@@ -587,22 +593,35 @@ func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID string, ttl 
 	return tok, nil
 }
 
-func (m *memStore) Pair(_ context.Context, token string, p *Provider) error {
+func (m *memStore) Pair(ctx context.Context, token string, p *Provider) error {
+	events, err := m.pair(token, p)
+	for _, e := range events {
+		err = errors.Join(err, m.AppendAuditEvent(ctx, e))
+	}
+	return err
+}
+
+func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now().UTC()
 	pt, owned, err := m.openPairing(token, p.PublicKey, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	p.OwnerUserID = pt.OwnerUserID
 	if _, err := mergePaired(p, owned, now); err != nil {
-		return err
+		return nil, err
 	}
 	stored := *p
 	m.providers[p.ID] = &stored
 	pt.ConsumedAt, pt.ConsumedBy = &now, p.ID
-	return nil
+	for _, q := range m.providers {
+		if q.OwnerUserID != p.OwnerUserID && bytes.Equal(q.PublicKey, p.PublicKey) && !q.BuildTrust.At.IsZero() {
+			events = append(events, pairedAway(q))
+		}
+	}
+	return events, nil
 }
 
 func (m *memStore) PairingOwner(_ context.Context, token string, publicKey []byte) (string, error) {

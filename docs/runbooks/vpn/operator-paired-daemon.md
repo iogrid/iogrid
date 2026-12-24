@@ -1,6 +1,5 @@
 # Operator runbook — pair a real provider daemon for VPN
 
-> Source: live verification 2026-06-01 by iogrid-lead.
 > Companion to `docs/runbooks/vpn/customer-onboarding.md`.
 
 End-state: a residential PC or Mac runs the `iogridd` daemon, registers
@@ -45,7 +44,7 @@ directory is the same.
 
 ---
 
-## Smoke pair (Linux host on a public IP)
+## Smoke pair on a Linux host with a public address
 
 Use this when you want a paired provider running on the same Linux box
 you're testing from. Such a provider isn't "residential" — it's a stand-in so

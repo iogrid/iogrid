@@ -41,6 +41,8 @@ providers-svc makes a new CA at every start.
 | `WorkloadDispatchService/Dispatch` (stream) | daemon `transport/src/lib.rs` | provider credential; hello, status and tunnel frames only for its own attempts |
 | `GET /v1/providers/{id}/assigned-workloads` | daemon `workload-ios/src/build_poller.rs` | that provider |
 | `POST …/{attempt}/status`, `…/logs` | same | that provider, own attempts |
+| `GET …/{attempt}/source` | same | that provider, own attempt that is not over; the provider is marked as trusted |
+| `PUT …/{attempt}/artifacts/{name}` | same | that provider, own attempt that is not over |
 | **providers-svc** | | `internal/server/guard.go` |
 | `POST /api/v1/providers/pair` | daemon `transport/src/identity.rs` | pairing token (single use, at most 1 h) |
 | `GET /api/v1/providers/address` | daemon `routing/src/egress.rs` | open: the address the caller is seen under |
@@ -105,6 +107,7 @@ else. Handlers are in
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | started by the user |
 | `GET /admin/providers/{id}/earnings`, `/audit/stream` | any id | ADMIN role |
+| `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
 
 ### Not published
 
@@ -122,9 +125,9 @@ else. Handlers are in
 
 | Host | Methods | Asks for |
 |---|---|---|
-| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `…/artifacts/{name}` | API key for iOS builds, given out by the operator; builds of the key's workspace only. iOS builds enter nowhere else |
+| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/artifacts/{name}` | API key for iOS builds, given out by the operator; builds of the key's workspace only. iOS builds enter nowhere else |
 | | `GET /v1/xcode-versions` | open: a static list |
-| | not published: `/internal/v1/builds/*`, `POST /v1/builds/{id}/artifacts` | dispatch token |
+| | not published: `/internal/v1/builds/*` | dispatch token |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |

@@ -26,12 +26,12 @@ func TestInternalRoutesFailClosed(t *testing.T) {
 		if configured == "" {
 			want = http.StatusServiceUnavailable
 		}
-		for _, path := range []string{
-			"/internal/v1/builds/b1/status", "/internal/v1/builds/b1/logs", "/internal/v1/builds/b1/heartbeat",
-			"/v1/builds/b1/artifacts?name=a",
+		for path, method := range map[string]string{
+			"/internal/v1/builds/b1/status": "POST", "/internal/v1/builds/b1/logs": "POST", "/internal/v1/builds/b1/heartbeat": "POST",
+			"/internal/v1/builds/b1/job": "GET", "/internal/v1/builds/b1/source": "GET", "/internal/v1/builds/b1/artifacts/a": "PUT",
 		} {
 			for _, sent := range []string{"", "wrong"} {
-				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"status":"succeeded"}`))
+				req := httptest.NewRequest(method, path, strings.NewReader(`{"status":"succeeded"}`))
 				req.Header.Set("Authorization", "Bearer customer-key")
 				if sent != "" {
 					req.Header.Set("X-Iogrid-Dispatch-Token", sent)

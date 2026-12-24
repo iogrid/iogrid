@@ -3,7 +3,8 @@
 //! The transport crate delivers `DispatchFrame::Assignment` envelopes whose
 //! `workload_type` is one of `BANDWIDTH | DOCKER | GPU | IOS_BUILD`. The
 //! supervisor decodes the per-type `payload_json` into the runner-specific
-//! workload struct and dispatches to the matching runner crate.
+//! workload struct and dispatches to the matching runner crate. `IOS_BUILD` is
+//! left to `iogrid_workload_ios::build_poller`.
 //!
 //! Concrete responsibilities of [`WorkloadRouter`]:
 //!
@@ -28,7 +29,6 @@ use iogrid_scheduler::{SchedulerHandle, State as SchedState};
 use iogrid_transport::DispatchFrame;
 use iogrid_workload_docker::{DockerRunner, DockerWorkload, ScaffoldDockerRunner};
 use iogrid_workload_gpu::{GpuRunner, GpuWorkload, NoopGpuRunner};
-use iogrid_workload_ios::{IosBuildRunner, IosBuildWorkload};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -116,17 +116,15 @@ impl ActiveRegistry {
     }
 }
 
-/// Trait erasure for the runner trio. The router holds one `Arc` of each;
+/// Trait erasure for the runners. The router holds one `Arc` of each;
 /// tests can plug in stubs that record what was dispatched without spinning
-/// up a real Docker daemon / Tart VM.
+/// up a real Docker daemon.
 #[derive(Clone)]
 pub struct WorkloadRouterRunners {
     /// Docker runner.
     pub docker: Arc<dyn DockerRunner>,
     /// GPU runner.
     pub gpu: Arc<dyn GpuRunner>,
-    /// iOS-build runner.
-    pub ios: Arc<dyn IosBuildRunner>,
 }
 
 impl std::fmt::Debug for WorkloadRouterRunners {
@@ -136,17 +134,13 @@ impl std::fmt::Debug for WorkloadRouterRunners {
 }
 
 impl WorkloadRouterRunners {
-    /// Build the default scaffold trio (works on every target, no vendor
-    /// deps). The production wiring swaps these out for the bollard /
-    /// nvidia / Tart-backed concrete types when the `*-real` features are on.
-    /// `ios` is what `iogrid_workload_ios::runner_for` gave; without a runner
-    /// the host does not advertise iOS builds, and the Tart runner refuses one
-    /// that arrives anyway.
-    pub fn scaffold(ios: Option<Arc<dyn IosBuildRunner>>) -> Self {
+    /// Build the default scaffolds (works on every target, no vendor deps).
+    /// The production wiring swaps these out for the bollard / nvidia concrete
+    /// types when the `*-real` features are on.
+    pub fn scaffold() -> Self {
         Self {
             docker: Arc::new(ScaffoldDockerRunner::default()),
             gpu: Arc::new(NoopGpuRunner),
-            ios: ios.unwrap_or_else(|| Arc::new(iogrid_workload_ios::TartRunner::default())),
         }
     }
 }
@@ -348,28 +342,6 @@ impl WorkloadRouter {
                     }
                 }
             }
-            workload_type::IOS_BUILD => {
-                let ios = self.runners.ios.clone();
-                match decode_or_reject::<IosBuildWorkload>(&payload_json) {
-                    Ok(w) => tokio::spawn(async move {
-                        let res = iogrid_workload_ios::run_with_timeout(&*ios, w).await;
-                        finish_update(
-                            outbound,
-                            workload_id_for_log,
-                            attempt_id_for_log,
-                            &res.as_ref().map(|r| r.exit_code).unwrap_or(-1),
-                            res.as_ref().map(|r| r.timed_out).unwrap_or(false),
-                            res.as_ref().err().map(|e| e.to_string()),
-                            workload_type::IOS_BUILD,
-                        )
-                        .await;
-                    }),
-                    Err(e) => {
-                        self.send_rejection(&workload_id, &attempt_id, &e).await;
-                        return;
-                    }
-                }
-            }
             other => {
                 self.send_rejection(
                     &workload_id,
@@ -474,7 +446,6 @@ mod tests {
     use super::*;
     use iogrid_scheduler::SchedulerConfig;
     use iogrid_workload_docker::WorkloadResult;
-    use iogrid_workload_ios::TartRunner;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     fn paused_scheduler() -> SchedulerHandle {
@@ -530,7 +501,6 @@ mod tests {
                 calls: calls.clone(),
             }),
             gpu: Arc::new(NoopGpuRunner),
-            ios: Arc::new(TartRunner::default()),
         };
         let (tx, rx) = mpsc::channel::<DispatchFrame>(32);
         (WorkloadRouter::new(runners, tx, scheduler), calls, rx)
@@ -673,7 +643,6 @@ mod tests {
         let runners = WorkloadRouterRunners {
             docker: Arc::new(ScaffoldDockerRunner::default()),
             gpu: Arc::new(NoopGpuRunner),
-            ios: Arc::new(TartRunner::default()),
         };
         let (tx, rx) = mpsc::channel::<DispatchFrame>(32);
         (WorkloadRouter::new(runners, tx, scheduler), rx)
@@ -808,7 +777,6 @@ mod tests {
         let runners = WorkloadRouterRunners {
             docker: Arc::new(SlowDocker),
             gpu: Arc::new(NoopGpuRunner),
-            ios: Arc::new(TartRunner::default()),
         };
         let (tx, mut rx) = mpsc::channel::<DispatchFrame>(32);
         let router = WorkloadRouter::new(runners, tx, scheduler);

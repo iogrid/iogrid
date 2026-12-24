@@ -160,6 +160,9 @@ func (k withAPIKey) RoundTrip(r *http.Request) (*http.Response, error) {
 // Connect establishes a VPN tunnel to a provider in the specified region.
 // This is the main entry point for VPN client usage.
 func (c *BastionClient) Connect(ctx context.Context, region string) error {
+	if platform != "linux" {
+		return ErrPlatform
+	}
 	c.vlog("Connecting to VPN in region: %s\n", region)
 
 	// Step 1: Request VPN session from Coordinator

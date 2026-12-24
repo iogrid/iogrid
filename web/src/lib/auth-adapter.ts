@@ -1,26 +1,26 @@
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
-import type {
-  Adapter,
-  AdapterAccount,
-  AdapterUser,
-} from "next-auth/adapters";
+import type { Adapter, AdapterUser } from "next-auth/adapters";
 
 import type { db as database } from "@/db/client";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
+import { findByAddress } from "@/lib/find-by-address";
 import { signInAtIdentity } from "@/lib/identity";
 
 /**
- * The website's own tables for NextAuth, with two differences from the stock
- * adapter: a sign-in link is only used up once identity-svc knows the person,
- * and two first sign-ins of one person at the same moment both succeed.
+ * The website's own tables for NextAuth, with three differences from the stock
+ * adapter: a person is only found by the address, a sign-in link is only used up
+ * once identity-svc knows the person, and two first sign-ins of one person at the
+ * same moment both succeed.
  */
 export function signInAdapter(db: typeof database): Adapter {
-  const base = DrizzleAdapter(db, {
-    usersTable: users,
-    accountsTable: accounts,
-    sessionsTable: sessions,
-    verificationTokensTable: verificationTokens,
-  });
+  const base = findByAddress(
+    DrizzleAdapter(db, {
+      usersTable: users,
+      accountsTable: accounts,
+      sessionsTable: sessions,
+      verificationTokensTable: verificationTokens,
+    }),
+  );
 
   const createUser = async (user: Omit<AdapterUser, "id">) => {
     const [created] = await db
@@ -35,13 +35,6 @@ export function signInAdapter(db: typeof database): Adapter {
     ...base,
 
     createUser: ({ id: _, ...user }) => createUser(user),
-
-    async linkAccount(account) {
-      await db
-        .insert(accounts)
-        .values(account as AdapterAccount)
-        .onConflictDoNothing();
-    },
 
     async useVerificationToken(params) {
       const link = await base.useVerificationToken!(params);

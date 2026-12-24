@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
 
 // TestSplitBrain_StreamRejectionDoesNotDowngradeRunning reproduces the #811
@@ -90,7 +91,7 @@ func TestSplitBrain_StreamRejectionDoesNotDowngradeDispatched(t *testing.T) {
 
 // TestNeverDispatched_GenuineRejectionStillRecords is the no-regression guard:
 // a build that genuinely never started must still record `rejected`. The
-// dispatcher-rejection path (workloads-svc has no eligible provider) carries a
+// dispatcher-rejection path (workloads-svc does not accept the build) carries a
 // note that is NOT scheduler_paused, so it stays authoritative.
 func TestNeverDispatched_GenuineRejectionStillRecords(t *testing.T) {
 	t.Parallel()
@@ -98,7 +99,7 @@ func TestNeverDispatched_GenuineRejectionStillRecords(t *testing.T) {
 	ctx := context.Background()
 
 	// Make the dispatcher reject the submission outright.
-	fx.disp.FailNextSubmit(context.DeadlineExceeded)
+	fx.disp.FailNextSubmit(workloadclient.ErrRefused)
 	b, err := svc.Submit(ctx, "ws-1", "u-1", "free", validSubmit())
 	if err != nil {
 		t.Fatalf("Submit should still persist the record: %v", err)

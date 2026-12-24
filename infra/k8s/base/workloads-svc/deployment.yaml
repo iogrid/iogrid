@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T07:59:14Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T10:58:39Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -46,7 +46,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: workloads-svc
-          image: harbor.openova.io/iogrid/workloads-svc@sha256:f25425da079c59325eba7d96a140022cfaadf36153a53ffc82a7c076bac51696
+          image: harbor.openova.io/iogrid/workloads-svc@sha256:42593824fb3777e6d7d0d887ecbca09d5520aead3bcd73978b9c41612eff0b4d
           imagePullPolicy: Always
           ports:
             - name: http
@@ -77,6 +77,10 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: workloads-svc
+            # Files pass through in parts, so the memory in use stays small. This
+            # makes the garbage collector keep it below the limit.
+            - name: GOMEMLIMIT
+              value: 400MiB
             # Token for calls between coordinator services: this service refuses
             # callers without it, and sends it itself. One value for all of them,
             # so it comes from the one Secret. Without the Secret the pod does

@@ -546,7 +546,7 @@ func TestIntegration_RegionAutoPicksAcrossRegions(t *testing.T) {
 	_ = json.NewEncoder(buf).Encode(body)
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/vpn/sessions", buf)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Forwarded-For", "85.214.10.1")
+	req.Header.Set("X-Forwarded-For", "198.51.100.1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("POST /sessions auto: %v", err)
@@ -606,7 +606,7 @@ func TestIntegration_TopProvidersInRegion(t *testing.T) {
 	// Seed candidates on pA.
 	pbCands := []*pb.IceCandidate{
 		{Foundation: "1", Transport: "udp", CandidateType: "host", ConnectionAddress: "10.0.0.1", ConnectionPort: 51820, LatencyMs: 30, DiscoveredAtUnixMs: time.Now().UnixMilli()},
-		{Foundation: "2", Transport: "udp", CandidateType: "srflx", ConnectionAddress: "1.2.3.4", ConnectionPort: 51820, LatencyMs: 70, DiscoveredAtUnixMs: time.Now().UnixMilli()},
+		{Foundation: "2", Transport: "udp", CandidateType: "srflx", ConnectionAddress: "203.0.113.4", ConnectionPort: 51820, LatencyMs: 70, DiscoveredAtUnixMs: time.Now().UnixMilli()},
 	}
 	_ = st.RegisterCandidates(ctx, pA, pbCands)
 

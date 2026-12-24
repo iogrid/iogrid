@@ -1,13 +1,12 @@
 //go:build integration
 
-// End-to-end proof for #758: seed the EXACT prod grid_build_settlement
-// rows for provider 808ce330 (= "Hatices-Mac-mini-2"), call the REAL
+// End-to-end test for #758: seed three settled grid_build_settlement
+// rows of one provider, call the REAL
 // EarningsService.GetEarningsSummary RPC, and marshal the response with
 // protojson — the exact bytes gateway-bff's writeProtoJSON streams to the
 // browser. Asserts the headline TotalEarned renders 4.25 $GRID (4_250_000
-// micros) + settled_builds=3, proving the dashboard number traces to real
-// on-chain settlement rows (tx sigs 4Zrmyw8…/24ZBknAf…/5gTP6ZA5…), never
-// hardcoded.
+// micros) + settled_builds=3: the dashboard number comes from the
+// settlement rows, never hardcoded.
 //
 // Run with the same throwaway PG fixture as the grid integration suite:
 //
@@ -32,10 +31,10 @@ import (
 
 const e2eDSN = "postgres://postgres:postgres@localhost:55433/billing_svc_test?sslmode=disable"
 
-// The exact prod attribution: provider 808ce330's 3 settled build rows.
-const provider808 = "808ce330-79c1-4390-8cc6-87c5ce5a94d8"
+// The provider the three settled build rows belong to.
+const providerA = "aaaaaaaa-0000-4000-8000-00000000000a"
 
-func TestGridEarningsE2E_ProdRowsRenderNonZeroGrid(t *testing.T) {
+func TestGridEarningsE2E_SettledRowsRenderNonZeroGrid(t *testing.T) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		dsn = e2eDSN
@@ -55,8 +54,8 @@ func TestGridEarningsE2E_ProdRowsRenderNonZeroGrid(t *testing.T) {
 	if _, err := pool.Exec(ctx, `TRUNCATE grid_build_settlement`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
-	// Seed the 3 rows attributed to provider 808ce330 with the REAL prod
-	// provider_share + tx_signatures, settled_at stamped (= on-chain confirmed).
+	// Seed the 3 rows of the provider with a provider_share, a tx_signature
+	// and settled_at stamped (= on-chain confirmed).
 	const seed = `
 INSERT INTO grid_build_settlement
   (id, build_id, attempt_id, customer_wallet, provider_id, provider_wallet,
@@ -65,21 +64,21 @@ INSERT INTO grid_build_settlement
 VALUES
  (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'Cust', $1::uuid, 'Wal',
   3000000000, 3000000000, 0, 2550000000, 450000000,
-  '5gTP6ZA5HWZKZnAFu7SL4LYLimBMHsvxMPYGC399kPFZW1ciaNRPJxD9aPy5k2eTKtwTHLvkhc13112fiFY2Who4', now()),
+  'test-signature-1', now()),
  (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'Cust', $1::uuid, 'Wal',
   1000000000, 1000000000, 0, 850000000, 150000000,
-  '4Zrmyw8oT97CnCR54wugVVK5ihXqgpsNPjKYiggK7psVctLLcagtxTx7PW3EpgJ9omXAuxomXmkotB3TSq7LU5yX', now()),
+  'test-signature-2', now()),
  (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'Cust', $1::uuid, 'Wal',
   1000000000, 1000000000, 0, 850000000, 150000000,
-  '24ZBknAf2syLtHkN9wsqGKD7hunubBCHPaFYNwQTvGBnPKmWEi7K3H9u5rssorw128PD691CsWPv5kecDkqFLAhc', now())`
-	if _, err := pool.Exec(ctx, seed, provider808); err != nil {
+  'test-signature-3', now())`
+	if _, err := pool.Exec(ctx, seed, providerA); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
 	// Call the REAL RPC handler — same code path the running service uses.
 	h := NewEarningsHandler(billingstore.New(pool))
 	resp, err := h.GetEarningsSummary(ctx, connect.NewRequest(&billingv1.GetEarningsSummaryRequest{
-		ProviderId: &commonv1.UUID{Value: provider808},
+		ProviderId: &commonv1.UUID{Value: providerA},
 	}))
 	if err != nil {
 		t.Fatalf("GetEarningsSummary: %v", err)
@@ -107,5 +106,5 @@ VALUES
 	// Emit the EXACT proto3-JSON bytes gateway-bff's writeProtoJSON streams
 	// to the browser — this is the dashboard payload.
 	js, _ := protojson.MarshalOptions{Multiline: true, Indent: "  "}.Marshal(resp.Msg)
-	t.Logf("BFF→browser payload (real on-chain $GRID for Hatices-Mac-mini-2):\n%s", js)
+	t.Logf("BFF→browser payload:\n%s", js)
 }

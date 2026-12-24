@@ -96,7 +96,7 @@ type Store interface {
 	// received a /refresh heartbeat in `staleAfter`. Customer SDKs
 	// heartbeat every 30s by default, so a 5-minute threshold means
 	// ~10 missed ticks before cleanup — generous enough that a
-	// transient network hiccup on the bastion doesn't yank the session.
+	// transient network hiccup on the customer's side doesn't yank the session.
 	// Returns the number of sessions cleaned up.
 	CleanupStaleSessions(ctx context.Context, staleAfter time.Duration) (int, error)
 

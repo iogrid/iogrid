@@ -6,6 +6,7 @@ on:
     paths:
       - "admin/**"
       - "scripts/test-web-from-files.mjs"
+      - "scripts/test-organization-sign-in.mjs"
       - "scripts/built-app.mjs"
       - "infra/k8s/base/admin/**"
       - ".github/workflows/admin-ci.yml"
@@ -13,6 +14,7 @@ on:
     paths:
       - "admin/**"
       - "scripts/test-web-from-files.mjs"
+      - "scripts/test-organization-sign-in.mjs"
       - "scripts/built-app.mjs"
       - "infra/k8s/base/admin/**"
       - ".github/workflows/admin-ci.yml"
@@ -78,6 +80,9 @@ jobs:
 
       - name: Start the built server with its secrets in files
         run: node ../scripts/test-web-from-files.mjs admin
+
+      - name: Sign in at an issuer of the installation's own
+        run: node ../scripts/test-organization-sign-in.mjs admin
 
   docker:
     runs-on: ubuntu-latest

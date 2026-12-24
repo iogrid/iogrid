@@ -462,7 +462,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | gateway-bff base URL (browser bundle) | `NEXT_PUBLIC_GATEWAY_URL` | Browser-side `ApiClient` + the `/provide/audit` SSE feed only | Next.js requires the `NEXT_PUBLIC_` prefix to expose any env var to the browser bundle. This is the **only** legal browser-visible spelling — it is the browser-bundle mirror of `IOGRID_GATEWAY_BFF_URL`. Leave it unset in production so all `/api/v1/*` traffic stays same-origin (the BFF proxy bridges to gateway-bff). |
 | Shared inter-service bearer token | `IOGRID_SERVICE_TOKEN` | Next.js Route Handlers, gateway-bff auth middleware, identity-svc auth middleware, antiabuse-svc transparency-report; providers-svc, workloads-svc, vpn-svc (refuse other services without it), build-gateway, proxy-gateway (send it) | Sealed-Secret material; same value mounted in every pod that calls another iogrid service with the `Authorization: Bearer <tok>` + `X-Iogrid-User-Id` shim. |
 | identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | `web`: every sign-in and the first workspace | Default in-cluster value: `http://identity-svc.iogrid.svc.cluster.local:8080`. |
-| Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
+| Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap; the script of the visitor count is loaded only when it is `https://iogrid.org` | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
 | Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page | Default `https://iogrid.org`. |
 | Public address of the API | `IOGRID_API_URL` | `web`: the status page, and the server in the install command of `/onboard` and `/install` when it is not the default | Default `https://api.iogrid.org`. |
 | Public address of the proxy | `PROXY_ENDPOINT` | `web`: host and port in the commands of `/proxy`; `gateway-bff`: the same in the answer to a new customer | Default `proxy.iogrid.org:443`. Empty: this installation has no proxy, and the page says so. |
@@ -486,6 +486,7 @@ Every secret can come from a mounted file instead of an environment variable. Th
 | Setting | What it names | Instead of |
 |---|---|---|
 | `X_FILE`, for every secret `X` | A file with the value. The names are the list `fileForm` in `coordinator/shared/settings/settings.go`, and `names` in `settings-from-files.cjs`. | `X` |
+| `SETTINGS_FILES` | Many `X_FILE` in one variable, with a space or a new line between them: `AUTH_SECRET=/run/a IOGRID_SERVICE_TOKEN=/run/b`. Also `REDIS_PASSWORD=` and `NATS_CREDENTIALS=`. For a cluster whose policy refuses a variable that is named like a secret and has a plain value, which a path is too. A path cannot hold a blank. Each program knows only the settings that it reads itself, and an entry with another name stops it: `AUTH_SECRET` is only for `web` and `admin`, `REDIS_PASSWORD`, `NATS_CREDENTIALS` and `JWT_SIGNING_SECRET` only for Go services. | the `X_FILE` of the same settings |
 | `DATABASE_BINDING_DIR` | A folder with the files `host`, `port`, `database`, `username`, `password`, `sslmode`, and `ca.crt` when `sslmode` is `verify-ca` or `verify-full` (the platform's postgres contract v1). Migrations use it too. | `DATABASE_URL`; in antiabuse-svc `AUDIT_POSTGRES_DSN` |
 | `REDIS_PASSWORD_FILE` | A file with the password that goes with `REDIS_URL` | a password inside `REDIS_URL` |
 | `NATS_CREDENTIALS_FILE` | The login that goes with `NATS_URL`, in one of two forms. A password: then `NATS_URL` names its user, `nats://product@<host>:4222` (a product's own `bp-nats-jetstream` on the platform). Or a NATS credentials file (`.creds`: user JWT and NKey seed). The service sees by itself which one it is. | a password or a login inside `NATS_URL` |
@@ -512,6 +513,28 @@ Every secret can come from a mounted file instead of an environment variable. Th
 - **Tables.** Both make the tables of NextAuth when they start, and add a column or the unique index on `"user".email` when it is missing. Complete tables stay as they are, and a role that may not create tables is fine then. What cannot be added is named in the log, for example the index when two rows have the same address. A database that does not answer does not stop the start: the log says `nobody can sign in, the tables are not ready`, and it is tried again every 10 seconds.
 - **TLS to PostgreSQL.** `sslmode` works as in libpq, from the address, `PGSSLMODE` or the file of `DATABASE_BINDING_DIR`: `disable`; `prefer` (the default, encrypted when the server offers it); `require` (encrypted, any certificate); `verify-ca` and `verify-full` (a certificate of `sslrootcert`, `PGSSLROOTCERT` or `ca.crt`; without one, of a public CA).
 - **Mail.** Without `EMAIL_SERVER_USER` no login is sent. With it the server must offer STARTTLS, or no mail is sent: a login never travels unencrypted. Port 465 starts with TLS.
+
+### Sign-in at the organization's own issuer
+
+`web` and `admin` can sign people in at one OpenID Connect issuer of the installation, for example the Keycloak of the platform it runs on. Without these settings the sign-in page has no button for it.
+
+| Setting | What it is |
+|---|---|
+| `IOGRID_OIDC_ISSUER` | The address of the issuer, exactly as it writes it itself: `https://<sign-in host>/realms/<realm>` for a Keycloak. Only https. |
+| `IOGRID_OIDC_CLIENT_ID` | The id of the client that is registered there. One client can serve both apps. |
+| `IOGRID_OIDC_CLIENT_SECRET` or `IOGRID_OIDC_CLIENT_SECRET_FILE` | Its secret. Read once at the start: restart the workload after a change. |
+| `IOGRID_OIDC_NAME` | The text on the button. Default `Sign in with your organization`. |
+
+- **All or none.** With only some of the first three the server refuses to start and names what is missing.
+- **At the issuer** register a confidential client for the authorization code flow, with the scopes `openid profile email` and the return addresses `https://<website host>/api/auth/callback/organization` and `https://<console host>/api/auth/callback/organization`. `email` and `email_verified` must be in the ID token; at a Keycloak they are. Every address that the issuer names for the server must be https too, or nobody can sign in. The address of its sign-in page is not checked: look at it once, `authorization_endpoint` in `<issuer>/.well-known/openid-configuration`.
+- **Whom this trusts.** This one issuer decides who owns an address, any address: who has it there, verified, gets the account that the address has here, also one that was made by a link by email or with Google, and also the console when the address is one of an administrator. So set only an issuer that you trust that far. An address without `email_verified: true` gets no account; the page says why. Two people with the same address there, which a Keycloak can be set to allow, are one account here.
+- **The address is the person.** The name and the picture are kept with it, but neither the issuer's number of the person nor a token. So who gets a new address there starts here with a new, empty account: workspaces, keys and earnings stay with the old address, and whoever has that one next gets them.
+- **Administrators** are still the addresses in `IOGRID_ADMIN_EMAILS`. Roles and groups of the issuer are not read. With Google only an address counts there whose mailbox Google runs: gmail.com or a company's at Google.
+- **Sign-out** ends the session of iogrid, not the one at the issuer: the next press of the button can sign the same person in without a question. The other way round, who is locked out at the issuer keeps an open session of iogrid until it ends, 30 days after the sign-in. For the console take the address off the list; a new `AUTH_SECRET` ends every session.
+- **Network.** The policies in `infra/k8s/base/web` and `infra/k8s/base/admin` do not let the two reach an issuer. The installation opens the way to it on port 443 for both, in its own overlay. The comparison of section 6 then names this rule as not in the table: that line is right and stays. An issuer with a certificate of a private CA also needs `NODE_EXTRA_CA_CERTS`.
+- **Without a mail server** (`EMAIL_SERVER_HOST` is not set) the page has no field for a link by email.
+- **Closed website.** With `IOGRID_PRIVATE_BETA=true` the sign-in page of `web` is closed, also for this way. Only the page: `/api/auth` still signs in whoever calls it, so the switch hides the website and is no lock.
+- **When it does not work** the page says that the sign-in did not work, after about 10 seconds when the issuer does not answer. The reason is in the log of the app, in the line with `[auth][error]`, with the issuer's own word for it, for example `invalid_scope` when the client has no scope `email`: never a token, a name or an address of a person.
 
 ### Adding a new env var
 
@@ -560,7 +583,7 @@ kubectl -n iogrid get deployment,statefulset,daemonset,cronjob,configmap,secret 
     | (capture("^[a-z][a-z0-9+.-]*://([^/?#@]*@)?(?<h>[\\w.-]+(:\\d+)?)([/?#][^@]*)?$")
     // capture("^(?<h>[\\w-]*(\\.[\\w-]+)*:\\d+|[\\w-]+(\\.[\\w-]+)+|\\d+)$") // {h: "?"}).h;
   def switch: test("^(google_client_id|iogrid_private_beta)$"; "i");
-  def wanted: switch or test("(^|_)(url|uri|dsn|addr|address|host|port|endpoint)(_file)?$"; "i");
+  def wanted: switch or test("(^|_)(url|uri|dsn|addr|address|host|port|endpoint)(_file)?$|^iogrid_oidc_issuer$"; "i");
   def shown($name): if $name | switch | not then host elif IN("", "true", "false") then tojson else "set" end;
   .items[] | "\(.kind)/\(.metadata.name)" as $o
   | if .kind == "Secret" or .kind == "ConfigMap" then
@@ -579,7 +602,7 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
   | [.. | strings | scan("[\\w-]+\\.iogrid(?:\\.svc[\\w.]*)?(?::\\d+)?(?![\\w.-])")] | unique[] | "\($o) \(.)"'
 ```
 
-Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet), or `IOGRID_PRIVATE_BETA` of `web` is not `"true"` (443 or 587). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
+Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet), or `IOGRID_PRIVATE_BETA` of `web` is not `"true"` (443 or 587). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
 **The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, and the mail server before you apply `identity-svc` and `admin`: only in the installation's own overlay, in a folder outside this repository.
 
@@ -790,3 +813,96 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
 
 At the end: `kubectl -n iogrid delete pod probe`, and step 1 once more.
+
+---
+
+## 7. iOS builds — object store, keys, trusted Macs
+
+What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-delivery.md). Without these settings `build-gateway` starts, and refuses the builds that need them.
+
+### 7.1 Settings
+
+| Setting | Service | What it is |
+|---|---|---|
+| `OBJECT_STORAGE_BINDING_DIR` | build-gateway | A folder with the files `endpoint`, `region`, `bucket`, `path-style`, `access-key-id`, `secret-access-key`, and `ca.crt` when the certificate is not publicly trusted (the platform's object-storage contract v1). |
+| `BUILD_GATEWAY_S3_ENDPOINT` (with `http://` or `https://`), `_REGION`, `_BUCKET`, `_PATH_STYLE` (default `true`), `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_CA_FILE` | build-gateway | The same, one by one, instead of the folder. The two keys also as `…_FILE`. |
+| `BUILD_GATEWAY_SECRETS_KEY` | build-gateway | At least 32 random characters; customers' secrets are encrypted with it. All replicas have the same. After a change, builds with secrets that still wait end as `failed`, uncharged. |
+| `BUILD_GATEWAY_RETENTION_DAYS` | build-gateway | How long results and logs are kept (3). |
+| `BUILD_GATEWAY_MAX_…` | build-gateway | The limits in section 7.5. |
+| `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time: 1 (default) or 2. |
+| `BUILD_GATEWAY_INTERNAL_URL`, `BUILD_GATEWAY_DISPATCH_TOKEN` | workloads-svc | Address of `build-gateway` in the cluster, and the token that both services have. Without them no build is taken or handed to a Mac. |
+
+An address without a bucket, or a bucket without an address, counts as no store: the log says `no object store set`, and which of the two there is. Address and bucket without keys stop the start.
+
+The access key needs read, write, list and delete in this one bucket, nothing else. Give the bucket a rule that removes unfinished multipart uploads after a day.
+
+The network policy of `build-gateway` (section 6) lets it reach `iogrid-minio:9000` and addresses on the internet on 443. A store at another place inside the cluster needs a row in `infra/k8s/connections.yaml` and a rule first; until then it counts as away (7.5).
+
+**A customer's API key for builds** is made by hand until billing-svc does it: a long random text (`openssl rand -hex 32`) as one more line `key=workspace:user:plan` in `BUILD_GATEWAY_STATIC_API_KEYS` of build-gateway, then a restart. `user` is the customer's user id; without it nobody can be charged. The key goes to the customer on a private way, never into Git or an issue. A key of the VPN page is unknown there and gets `401 invalid_api_key`. The keys lie there in clear text. One is taken back by deleting its line and a restart. One with fewer than 24 characters is reported in the log at the start, by its workspace: replace it.
+
+### 7.2 The edge
+
+A source of 300 MB and a result of 500 MB pass the ingress as one request. Traefik 3 breaks a request off that takes longer than `entryPoints.websecure.transport.respondingTimeouts.readTimeout`, by default 60 seconds: set it to `3600s`. `0s` means no limit and is fine too. The services themselves end a transfer in which nothing moves for a minute, or that stays below 50 KB a second.
+
+### 7.3 Order of an update
+
+The services can go first and the Macs days later. Until then nothing is built, and nothing else changes for a Mac: the program 0.1.3 does not say that it knows the new way, so it gets no build. One that is ordered stays `queued` and costs nothing; `waiting_reason` says that no Mac is connected, or that the program on the connected ones is too old. After 24 hours it ends as `rejected`.
+
+`scripts/reroll-iogrid-deployments.sh` changes images only, and in no order. Where it runs by itself after a merge, the new programs start with the settings from before, but builds do not work with those. So take from `main`, of one service after the other, `configmap.yaml` and `deployment.yaml` in `infra/k8s/base/<service>`: `kubectl diff -f`, then `kubectl apply -f`, never a whole overlay ([why](../infra/k8s/README.md#apply-paths)). A build that a new `build-gateway` hands to an old `workloads-svc` ends as `rejected`, so nobody orders one until step 5 is done.
+
+**The services**
+
+1. The bucket, the keys and the edge (7.1, 7.2). A service reads its settings when it starts.
+2. The network policies of `providers-svc`, `workloads-svc`, `gateway-bff` and `build-gateway`, each as in section 6.
+3. `providers-svc`, then `workloads-svc`, which asks it whether a Mac is trusted. Without the setting `BUILD_GATEWAY_INTERNAL_URL` in its `deployment.yaml` no build is taken or handed to a Mac.
+4. `gateway-bff`. The mark of 7.4 has its route only there.
+5. `build-gateway`, then `infra/k8s/traefik/ingressroutes.yaml`: without the new routes neither a source nor a result gets through. A build that the old `build-gateway` took is handed over from here on.
+
+**The Macs**
+
+6. The website, by hand like always: its image has the installer for the Macs. An older one sets up neither Tart nor Softnet, and every build waits then. Proof: `curl -fsSL https://iogrid.org/install/mac | grep -c Softnet` prints a number above 0.
+7. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. `iogridd status` says `iOS builds: ready`.
+8. The trust mark (7.4) for our own Macs. Without it every build with an uploaded source or with secrets waits.
+9. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
+
+**The way back** is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
+
+### 7.4 Mark a Mac as trusted
+
+Only for a Mac that ioGrid runs itself, or whose owner has signed for it: its owner could read customers' code and signing keys. With the login of an administrator:
+
+```bash
+curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/build-trust" \
+  -H "Authorization: Bearer $ADMIN_JWT" -H 'Content-Type: application/json' \
+  --data '{"trusted": true, "reason": "our own machine"}'
+```
+
+`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now.
+
+### 7.5 Limits
+
+One customer must not be able to fill the store or the memory for all others. The defaults fit one node, `build-gateway` with 512 MiB of memory and a bucket of 6 GiB. Each is a whole number above 0:
+
+| Setting | Default | What it limits | Answer |
+|---|---|---|---|
+| `BUILD_GATEWAY_MAX_SOURCE_MB` | 300 | one source | `413 too_large` |
+| `BUILD_GATEWAY_MAX_RESULT_MB` | 500 | one result | `413 too_large` |
+| `BUILD_GATEWAY_MAX_BUILD_MB` | 1000 | the results of one build together | `413 too_large` |
+| `BUILD_GATEWAY_MAX_BUILD_FILES` | 50 | their number; the program on the Mac returns no more than 50 | `413 too_large` |
+| `BUILD_GATEWAY_MAX_CUSTOMER_MB` | 2500 | all sources and results that are kept for one customer | `413 too_much_stored` |
+| `BUILD_GATEWAY_MAX_STORED_MB` | 5000 | the same for all customers together | `507 store_full` |
+| `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
+| `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
+| `BUILD_GATEWAY_MAX_LIST` | 100 | builds in one answer of `GET /v1/builds` | a shorter list |
+
+`build-gateway` counts in its database (table `build_gateway_files`) what the store holds and what is on its way there, and decides before a transfer begins. A file that is sent again counts once. A replica that is stopped takes its unfinished files out of the count before it ends; what a killed one leaves, another one deletes after five to seven minutes. The quota of the bucket is only the last fence: MinIO measures it now and then, so several files can pass it at once. `BUILD_GATEWAY_MAX_STORED_MB` has to be below that quota, and the quota below the free space of the disk, above all where the database's backups are on the same disk. The disk itself needs an alarm of its own; nothing here watches it.
+
+**The store fills up.** From 80 % on, `build-gateway` logs `the store for the files of builds is nearly full` with each new file. At the limit builds that return something are refused with `507`, and one whose result finds no room ends as `failed` and is not charged. What helps, in this order:
+
+1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`
+2. A shorter `BUILD_GATEWAY_RETENTION_DAYS`, then a restart: what is older is deleted at once.
+3. A larger bucket on a disk that has the space, then a larger `BUILD_GATEWAY_MAX_STORED_MB`.
+
+Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file.
+
+**The store does not answer.** `build-gateway` logs `the object store does not work` with the reason. It answers `507 store_unavailable` to a file that comes in and `503 store_unavailable` to one that is asked for. A build that ends because of it is `failed` and is not charged.

@@ -1,9 +1,11 @@
 # Ledger — live state
 
-> **WHAT:** Cron-refreshed authoritative state of what's verified and what's still open.
-> **AUTHORITY:** Live, never frozen. Changes on every PR + every operator walk.
+> **WHAT:** What works, what is being built, what is planned, and what a person has walked.
+> **AUTHORITY:** Live. The pull request that changes a row's truth changes the row.
 
-- [TRUST.md](./TRUST.md) — verification ledger (UNVERIFIED / VERIFIED-PASS / VERIFIED-FAIL / VERIFIED-PARTIAL per surface).
-- [TRACKER.md](./TRACKER.md) — open work + DoD progress board.
+- [TRACKER.md](./TRACKER.md) — what works today, what is being built, what is planned.
+- [TRUST.md](./TRUST.md) — which surfaces a person has walked on a running installation.
+- [UAT-TEMPLATE.md](./UAT-TEMPLATE.md) — the form of such a walk.
 
-Both files are intended to be updated by any operator after a verification walk. Don't fork copies — edit in place.
+These pages are public: no names of persons, no private mail addresses, no addresses or names of machines.
+Screenshots and logs of a walk go into the issue, not into the repository.

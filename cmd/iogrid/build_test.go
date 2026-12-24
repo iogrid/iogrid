@@ -1,0 +1,562 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func write(t *testing.T, dir, name, content string) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "protocol.file.allow=always"}, args...)...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
+// contents packs dir and returns what is in the archive.
+func contents(t *testing.T, dir, skip string) map[string]*tar.Header {
+	t.Helper()
+	src, err := pack(context.Background(), dir, skip, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(src.path)
+	raw, err := os.ReadFile(src.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := sha256.Sum256(raw); hex.EncodeToString(s[:]) != src.sha256 || int64(len(raw)) != src.size {
+		t.Fatal("checksum or size is not that of the archive")
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]*tar.Header{}
+	for tr := tar.NewReader(zr); ; {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Uname != "" || h.Uid != 0 {
+			t.Errorf("%s tells who packed it: %+v", h.Name, h)
+		}
+		out[h.Name] = h
+	}
+}
+
+func names(m map[string]*tar.Header) []string {
+	var out []string
+	for n := range m {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestPack_TakesWhatGitWouldTake(t *testing.T) {
+	lib := t.TempDir()
+	write(t, lib, "lib.swift", "x")
+	write(t, lib, ".gitignore", "junk\n")
+	runGit(t, lib, "init", "--quiet")
+	runGit(t, lib, "add", ".")
+	runGit(t, lib, "commit", "--quiet", "-m", "x")
+
+	repo := t.TempDir()
+	runGit(t, repo, "init", "--quiet")
+	app := filepath.Join(repo, "app") // the project is a folder of the repository
+	write(t, repo, ".gitignore", "*.log\n")
+	write(t, repo, "server/main.go", "x")
+	write(t, app, ".gitignore", "/build/\n")
+	write(t, app, "App.xcodeproj/project.pbxproj", "x")
+	write(t, app, "with space/ü.swift", "x")
+	write(t, app, "gone.swift", "x")
+	write(t, app, "run.sh", "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(app, "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("run.sh", filepath.Join(app, "link")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "submodule", "--quiet", "add", lib, "app/Lib")
+	runGit(t, repo, "add", ".")
+	write(t, app, "new.swift", "not added yet")
+	write(t, app, "build/App.app/App", "ignored")
+	write(t, app, "x.log", "ignored by the folder above")
+	write(t, app, "Lib/junk", "ignored by the submodule")
+	write(t, app, "iogrid-results/App.ipa", "of the last build")
+	if err := os.Remove(filepath.Join(app, "gone.swift")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := contents(t, app, "iogrid-results")
+	want := []string{".gitignore", "App.xcodeproj/project.pbxproj", "Lib/.gitignore", "Lib/lib.swift", "link", "new.swift", "run.sh", "with space/ü.swift"}
+	if !slices.Equal(names(got), want) {
+		t.Fatalf("packed %q,\n   want %q", names(got), want)
+	}
+	if got["link"].Typeflag != tar.TypeSymlink || got["link"].Linkname != "run.sh" || got["run.sh"].Mode&0o111 == 0 {
+		t.Fatalf("link %+v, run.sh %+v", got["link"], got["run.sh"])
+	}
+
+	// Somebody who cloned the repository without its submodules.
+	clone := filepath.Join(t.TempDir(), "clone")
+	runGit(t, repo, "commit", "--quiet", "-m", "x")
+	runGit(t, repo, "clone", "--quiet", repo, clone)
+	if got := names(contents(t, filepath.Join(clone, "app"), "")); slices.Contains(got, "Lib/lib.swift") || !slices.Contains(got, "run.sh") {
+		t.Fatalf("packed %q", got)
+	}
+}
+
+func TestPack_FolderWithoutGit(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, ".gitignore", "secret.txt\n")
+	write(t, dir, "secret.txt", "x")
+	write(t, dir, "a/b.swift", "x")
+	if got := names(contents(t, dir, "")); !slices.Equal(got, []string{".gitignore", "a/b.swift"}) {
+		t.Fatalf("packed %q", got)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 3 {
+		t.Fatalf("something was left in the folder: %v", entries)
+	}
+	if _, err := pack(context.Background(), t.TempDir(), "", nil); err == nil {
+		t.Fatal("an empty folder was packed")
+	}
+}
+
+func TestPack_RefusesKeys(t *testing.T) {
+	dir := t.TempDir()
+	body := strings.Repeat("QUJD", 16)
+	begin := "-----BEGIN " // so that no scanner takes this file for a key
+	keys := map[string]string{
+		"AuthKey.p8": "x", "certs/dist.P12": "x", "id_ed25519": "x", ".env": "A=b", "web/.env.production": "A=b", ".netrc": "x",
+		"android/app/release.keystore": "x",
+		"plain.txt":                    begin + "PRIVATE KEY-----\n" + body + "\n",
+		"encrypted.pem":                begin + "RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00\n\n" + body + "\n",
+	}
+	fine := map[string]string{
+		"android/app/debug.keystore": "public", // of React Native
+		".env.example":               "A=", "ca.pem": begin + "CERTIFICATE-----\n" + body + "\n", "environment.swift": "x",
+		"Check.swift": `if s.hasPrefix("` + begin + `PRIVATE KEY-----") { return }`, "keyboard.key.swift": "x",
+	}
+	for n, c := range keys {
+		write(t, dir, n, c)
+	}
+	for n, c := range fine {
+		write(t, dir, n, c)
+	}
+	_, err := pack(context.Background(), dir, "", []string{"id_ed25519"})
+	var refused *keyFilesError
+	if !errors.As(err, &refused) {
+		t.Fatalf("err = %v", err)
+	}
+	want := []string{".env", ".netrc", "AuthKey.p8", "android/app/release.keystore", "certs/dist.P12", "encrypted.pem", "plain.txt", "web/.env.production"}
+	if !slices.Equal(refused.files, want) {
+		t.Fatalf("refused %q,\n    want %q", refused.files, want)
+	}
+	src, err := pack(context.Background(), dir, "", append(want, "id_ed25519"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(src.path)
+}
+
+// .gitignore says nothing about a file that is committed already, so the advice to name
+// it there did not help.
+func TestPack_KeyThatIsCommitted(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, ".env.production", "API=https://api.example.com")
+	write(t, dir, "App.tsx", "x")
+	runGit(t, dir, "init", "--quiet")
+	runGit(t, dir, "add", ".")
+	write(t, dir, ".gitignore", ".env.production\n")
+	_, err := pack(context.Background(), dir, "", nil)
+	if err == nil || !strings.Contains(err.Error(), "git rm --cached") {
+		t.Fatalf("err = %v", err)
+	}
+	runGit(t, dir, "rm", "--quiet", "--cached", ".env.production")
+	if got := names(contents(t, dir, "")); !slices.Equal(got, []string{".gitignore", "App.tsx"}) {
+		t.Fatalf("packed %q", got)
+	}
+}
+
+// The action passes all secrets in one text. If a value has several lines, the second
+// one is no entry, and it must not appear in the log of the job.
+func TestParseBuild_SecretOfSeveralLines(t *testing.T) {
+	for _, rest := range []string{"MIIKhunter22/+", "MIIKhunter22", "MIIKhunter22=", "MIIKhunter22==", "-----END hunter22-----", `"hunter22": "a=b"`} {
+		t.Setenv("IOGRID_BUILD_SECRETS", "TOKEN=abcd\n\nP12=MIIKQQQQ\n"+rest+"\n")
+		_, err := parseBuild([]string{"--command", "x"})
+		var wrong usageError
+		if !errors.As(err, &wrong) || strings.Contains(err.Error(), "hunter22") {
+			t.Fatalf("%q: %v", rest, err)
+		}
+		for _, hint := range []string{"line 4 of IOGRID_BUILD_SECRETS", "after P12", "one line", "base64"} {
+			if !strings.Contains(err.Error(), hint) {
+				t.Errorf("%q: %q is not in %v", rest, hint, err)
+			}
+		}
+	}
+	// A secret that the workflow has no value for.
+	t.Setenv("IOGRID_BUILD_SECRETS", "TOKEN=\n")
+	if _, err := parseBuild([]string{"--command", "x"}); err == nil || !strings.Contains(err.Error(), "line 1 of IOGRID_BUILD_SECRETS is") {
+		t.Fatalf("an empty secret: %v", err)
+	}
+}
+
+func TestParseBuild(t *testing.T) {
+	t.Setenv("FROM_ENV", "value=with=signs")
+	t.Setenv("EMPTY", "")
+	t.Setenv("IOGRID_BUILD_ENV", "A=1\n\n  B= 2 \nC=\n")
+	t.Setenv("IOGRID_BUILD_SECRETS", "P12=QUJD==\nFROM_ENV")
+	t.Setenv("IOGRID_BUILD_ALLOW_KEY_FILES", ".env.production\n web/.env \n")
+	o, err := parseBuild([]string{"--command", "make", "--env", "A=2", "--env", "FROM_ENV", "--allow-key-file", "a.p8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.env["A"] != "2" || o.env["B"] != " 2" || len(o.env) != 4 || o.env["FROM_ENV"] != "value=with=signs" || o.secrets["P12"] != "QUJD==" || o.secrets["FROM_ENV"] != "value=with=signs" {
+		t.Fatalf("env %v, secrets %v", o.env, o.secrets)
+	}
+	if !slices.Equal(o.allow, []string{"a.p8", ".env.production", "web/.env"}) {
+		t.Fatalf("key files that may be sent: %q", o.allow)
+	}
+	if len(o.results) != 3 {
+		t.Fatalf("results %v", o.results)
+	}
+	t.Setenv("IOGRID_BUILD_ENV", "")
+	t.Setenv("IOGRID_BUILD_SECRETS", "")
+	if o, err := parseBuild([]string{"--command", "make", "--no-results"}); err != nil || o.results == nil || len(o.results) != 0 {
+		t.Fatalf("%+v, %v", o, err)
+	}
+	for _, bad := range [][]string{
+		{}, {"make"}, {"--command", "make", "test"}, {"--command", "x", "--no-results", "--result", "y"},
+		{"--command", "x", "--secret", "PASSWORD=hunter22"}, {"--command", "x", "--secret", "NOT_SET_ANYWHERE"},
+		{"--command", "x", "--secret", "EMPTY"}, {"--command", "x", "--env", "NOT_SET_ANYWHERE"}, {"--what"},
+	} {
+		var wrong usageError
+		if _, err := parseBuild(bad); !errors.As(err, &wrong) || strings.Contains(err.Error(), "hunter22") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+// service is a build service that loses connections: the first try of everything
+// goes wrong.
+type service struct {
+	t *testing.T
+
+	mu      sync.Mutex
+	calls   []string
+	got     buildRequest
+	source  []byte
+	view    buildView
+	hang    bool   // the build never begins
+	warning string // about the room for its results
+	ended   chan struct{}
+}
+
+const wantLog = "one\ntwo \"***\"\nthree\n"
+
+var app = bytes.Repeat([]byte("the app "), 100_000)
+
+func (s *service) first(what string) bool {
+	s.calls = append(s.calls, what)
+	n := 0
+	for _, c := range s.calls {
+		if c == what {
+			n++
+		}
+	}
+	return n == 1
+}
+
+func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer key" {
+		s.t.Errorf("%s %s without the key", r.Method, r.URL)
+	}
+	what := r.Method + " " + r.URL.Path
+	first := s.first(what)
+	answer := func(status int, v any) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	switch what {
+	case "POST /v1/builds":
+		if first {
+			answer(502, nil)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&s.got); err != nil {
+			s.t.Error(err)
+		}
+		answer(202, map[string]any{"build_id": "b1", "status": "awaiting_source", "room_left_bytes": 700 << 20, "warning": s.warning})
+	case "PUT /v1/builds/b1/source":
+		if first {
+			w.Header().Set("Retry-After", "0")
+			answer(503, map[string]string{"error": "busy", "message": "too many uploads"})
+			return
+		}
+		s.source, _ = io.ReadAll(r.Body)
+		if sum := sha256.Sum256(s.source); hex.EncodeToString(sum[:]) != r.Header.Get("X-Iogrid-Sha256") {
+			s.t.Error("wrong checksum")
+		}
+		answer(202, s.view)
+	case "GET /v1/builds/b1":
+		answer(200, s.view)
+	case "DELETE /v1/builds/b1":
+		answer(202, s.view)
+		close(s.ended)
+	case "GET /v1/builds/b1/logs":
+		line := func(id int, text string) {
+			raw, _ := json.Marshal(map[string]any{"seq": id, "stream": "stdout", "text": text})
+			fmt.Fprintf(w, "id: %d\nevent: log\ndata: %s\n\n", id, raw)
+		}
+		if s.hang {
+			_ = http.NewResponseController(w).Flush()
+			s.mu.Unlock()
+			<-r.Context().Done()
+			s.mu.Lock()
+			return
+		}
+		if first {
+			line(1, "one")
+			fmt.Fprint(w, "id: 2\nevent: log\ndata: {\"te") // and the connection is gone
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}
+		if r.Header.Get("Last-Event-ID") != "1" {
+			s.t.Errorf("the log goes on after %q", r.Header.Get("Last-Event-ID"))
+		}
+		line(2, `two "***"`)
+		fmt.Fprint(w, ": keepalive\n\n")
+		line(3, "three")
+		fmt.Fprint(w, "event: end\ndata: {}\n\n")
+	case "GET /v1/builds/b1/artifacts/App.ipa":
+		if first {
+			w.Header().Set("Content-Length", fmt.Sprint(len(app)))
+			_, _ = w.Write(app[:300_000])
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}
+		if r.Header.Get("Range") == "" {
+			s.t.Error("the download began anew")
+		}
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(app))
+	default:
+		s.t.Errorf("unexpected call: %s", what)
+	}
+}
+
+func startService(t *testing.T, view buildView) (*service, *buildClient, *strings.Builder) {
+	t.Helper()
+	view.ID = "b1"
+	s := &service{t: t, view: view, ended: make(chan struct{})}
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	said, mu := &strings.Builder{}, sync.Mutex{}
+	c := newBuildClient(srv.URL, "key", func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		fmt.Fprintf(said, format+"\n", args...)
+	})
+	c.first = time.Millisecond
+	return s, c, said
+}
+
+func TestBuild_SurvivesLostConnections(t *testing.T) {
+	sum := sha256.Sum256(app)
+	s, c, said := startService(t, buildView{Status: "succeeded", Artifacts: []artifact{{"App.ipa", int64(len(app)), hex.EncodeToString(sum[:])}}})
+	dir := t.TempDir()
+	write(t, dir, "a.swift", "x")
+	o := &buildOptions{dir: dir, out: filepath.Join(dir, "out"), command: "make", results: listFlag{"*.ipa"},
+		secrets: map[string]string{"PW": "hunter22"}, timeout: 10 * time.Minute}
+	var log strings.Builder
+	if code := runBuild(context.Background(), c, o, &log); code != 0 {
+		t.Fatalf("exit code %d\n%s", code, said)
+	}
+	if log.String() != wantLog {
+		t.Fatalf("log = %q", log.String())
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "out", "App.ipa"))
+	if err != nil || !bytes.Equal(got, app) {
+		t.Fatalf("result: %d bytes, %v", len(got), err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, "out")); len(entries) != 2 {
+		t.Fatalf("left behind: %v", entries)
+	}
+	// The next build may put its results elsewhere.
+	if names, err := listFiles(context.Background(), dir); err != nil || !slices.Equal(names, []string{"a.swift"}) {
+		t.Fatalf("the next build sends %v, %v", names, err)
+	}
+	if s.got.Source != "upload" || s.got.BuildCommand != "make" || s.got.TimeoutSecs != 600 || s.got.Secrets["PW"] != "hunter22" || len(s.source) == 0 {
+		t.Fatalf("sent %+v and %d bytes", s.got, len(s.source))
+	}
+	if !strings.Contains(said.String(), "700 MB are left for the files of your builds") {
+		t.Errorf("the tool does not say how much room is left:\n%s", said)
+	}
+	if strings.Contains(said.String(), "hunter22") {
+		t.Fatalf("the tool showed the secret:\n%s", said)
+	}
+	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "iogrid-source-*")); len(left) != 0 {
+		t.Fatalf("the archive was left behind: %v", left)
+	}
+}
+
+func TestBuild_ExitCode(t *testing.T) {
+	for _, c := range []struct {
+		view buildView
+		want int
+	}{
+		{buildView{Status: "failed", ExitCode: 65}, 65},
+		{buildView{Status: "failed", ExitCode: -1, StatusNote: "the VM did not start"}, exitService},
+		{buildView{Status: "timed_out", ExitCode: 124}, exitTimeout},
+		{buildView{Status: "cancelled"}, exitCancelled},
+		{buildView{Status: "rejected", StatusNote: "no Mac"}, exitService},
+	} {
+		_, client, said := startService(t, c.view)
+		if code := runBuild(context.Background(), client, &buildOptions{attach: "b1"}, io.Discard); code != c.want {
+			t.Errorf("%+v: exit code %d, want %d", c.view, code, c.want)
+		}
+		if !strings.Contains(said.String(), c.view.StatusNote) {
+			t.Errorf("%+v: said %q", c.view, said)
+		}
+	}
+}
+
+func TestBuild_NotAllowed(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		code   string
+		want   int
+	}{{400, "validation_failed", exitUsage}, {401, "", exitService}, {503, "no_object_store", exitService},
+		{507, "store_full", exitService}, {413, "too_much_stored", exitUsage}} {
+		var n atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if n.Add(1) > 1 { // it tries again: wrong, and it would do so for long
+				w.WriteHeader(400)
+				return
+			}
+			w.WriteHeader(c.status)
+			fmt.Fprintf(w, `{"error":%q,"message":"because"}`, c.code)
+		}))
+		dir := t.TempDir()
+		write(t, dir, "a", "x")
+		client := newBuildClient(srv.URL, "key", func(string, ...any) {})
+		client.first = time.Millisecond
+		if code := runBuild(context.Background(), client, &buildOptions{dir: dir, command: "x"}, io.Discard); code != c.want || n.Load() != 1 {
+			t.Errorf("%d %s: exit code %d after %d calls, want %d after one", c.status, c.code, code, n.Load(), c.want)
+		}
+		srv.Close()
+	}
+}
+
+// Ctrl-C, and no Mac in time: the build is cancelled, unless the tool only watches.
+func TestBuild_Cancel(t *testing.T) {
+	statusEvery = 5 * time.Millisecond
+	for _, c := range []struct {
+		name          string
+		opts          buildOptions
+		interrupt     bool
+		want, deletes int
+	}{
+		{"interrupted", buildOptions{command: "x"}, true, exitCancelled, 1},
+		{"interrupted while watching", buildOptions{attach: "b1"}, true, exitCancelled, 0},
+		{"no Mac in time", buildOptions{command: "x", maxWait: 50 * time.Millisecond}, false, exitService, 1},
+	} {
+		s, client, said := startService(t, buildView{Status: "queued", QueuePosition: 2, WaitingReason: "no trusted Mac is connected"})
+		s.hang, s.warning = true, "there may be too little room"
+		c.opts.dir = t.TempDir()
+		write(t, c.opts.dir, "a", "x")
+		ctx, cancel := context.WithCancel(context.Background())
+		if c.interrupt {
+			time.AfterFunc(300*time.Millisecond, cancel)
+		}
+		if code := runBuild(ctx, client, &c.opts, io.Discard); code != c.want {
+			t.Errorf("%s: exit code %d, want %d", c.name, code, c.want)
+		}
+		cancel()
+		s.mu.Lock()
+		n := 0
+		for _, call := range s.calls {
+			if strings.HasPrefix(call, "DELETE") {
+				n++
+			}
+		}
+		s.mu.Unlock()
+		if (c.opts.attach == "") != strings.Contains(said.String(), "warning: there may be too little room\n") {
+			t.Errorf("%s: said:\n%s", c.name, said)
+		}
+		if n != c.deletes || !strings.Contains(said.String(), "no trusted Mac is connected (place 2 in the queue)") {
+			t.Errorf("%s: %d cancellations, want %d; said:\n%s", c.name, n, c.deletes, said)
+		}
+	}
+}
+
+// The service sends nothing any more, but the connection stays.
+func TestBuild_StalledConnection(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+			return
+		}
+		fmt.Fprint(w, "event: end\ndata: {}\n\n")
+	}))
+	defer srv.Close()
+	c := newBuildClient(srv.URL, "key", func(string, ...any) {})
+	c.first, c.stall = time.Millisecond, 100*time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := c.follow(ctx, "b1", io.Discard); err != nil || n.Load() != 2 {
+		t.Fatalf("%v after %d connections", err, n.Load())
+	}
+	c.giveUp = 0
+	srv.Close()
+	if err := c.follow(ctx, "b1", io.Discard); err == nil || !strings.Contains(err.Error(), "gave up") {
+		t.Fatalf("the service is gone: %v", err)
+	}
+}
+
+func TestDownload_NameFromTheService(t *testing.T) {
+	c := newBuildClient("http://127.0.0.1:1", "key", func(string, ...any) {})
+	for _, n := range []string{"../x", ".x", "a/b", "", `a\b`} {
+		if err := c.download(context.Background(), "b1", artifact{Name: n}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "not allowed") {
+			t.Errorf("%q: %v", n, err)
+		}
+	}
+}

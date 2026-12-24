@@ -55,10 +55,9 @@ func TestService_TerminalStatus_FiresGridSettle(t *testing.T) {
 	svc := builds.NewService(builds.Options{
 		Store:      store.NewInMemory(clock.Now),
 		Dispatcher: workloadclient.NewInMemory(clock.Now),
-		Storage:    s3artifact.NewInMemory(clock.Now, ""),
+		Storage:    s3artifact.NewInMemory(),
 		Webhooks:   webhook.NewRecorder(),
 		Metering:   metering.NewInMemory(),
-		Logs:       builds.NewLogHub(64),
 		Now:        clock.Now,
 		GridSettle: rec,
 		Wallets:    fixedWallet{wallet: wallet},
@@ -118,10 +117,9 @@ func TestService_NonTerminal_NoSettle(t *testing.T) {
 	svc := builds.NewService(builds.Options{
 		Store:      store.NewInMemory(clock.Now),
 		Dispatcher: workloadclient.NewInMemory(clock.Now),
-		Storage:    s3artifact.NewInMemory(clock.Now, ""),
+		Storage:    s3artifact.NewInMemory(),
 		Webhooks:   webhook.NewRecorder(),
 		Metering:   metering.NewInMemory(),
-		Logs:       builds.NewLogHub(64),
 		Now:        clock.Now,
 		GridSettle: rec,
 		Wallets:    fixedWallet{wallet: "w"},
@@ -150,15 +148,14 @@ func TestService_TerminalStatus_ThreadsProviderWallet(t *testing.T) {
 	rec := &recordingSettler{}
 	const custWallet = "7gWxQ3iogridCustomerWalletXXXXXXXXXXXXXXXXXX"
 	const provWallet = "2ctXibVyProviderPayoutWalletXXXXXXXXXXXXXXXX"
-	const providerID = "prov-c0138910"
+	const providerID = "prov-a"
 
 	svc := builds.NewService(builds.Options{
 		Store:           store.NewInMemory(clock.Now),
 		Dispatcher:      workloadclient.NewInMemory(clock.Now),
-		Storage:         s3artifact.NewInMemory(clock.Now, ""),
+		Storage:         s3artifact.NewInMemory(),
 		Webhooks:        webhook.NewRecorder(),
 		Metering:        metering.NewInMemory(),
-		Logs:            builds.NewLogHub(64),
 		Now:             clock.Now,
 		GridSettle:      rec,
 		Wallets:         fixedWallet{wallet: custWallet},

@@ -1,182 +1,150 @@
-// Package s3artifact is the build-gateway's artifact-storage abstraction.
-//
-// Production wires this against Hetzner Object Storage (S3-compatible) with
-// per-workspace buckets, server-side encryption (SSE-C or SSE-KMS depending
-// on tier), and a 30-day default lifecycle rule.
-//
-// The Storage interface lets handlers be tested without standing up a real
-// S3 backend — the InMemory implementation in this package gives identical
-// semantics for unit tests.
+// Package s3artifact stores the files of a build: the source a customer uploads
+// and the results a Mac returns. Files pass through as streams.
 package s3artifact
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"strings"
 	"sync"
-	"time"
 )
 
-// Object is the minimum surface the gateway needs to expose an artifact to
-// a customer download flow.
-type Object struct {
-	// Bucket is the bucket name we wrote to.
-	Bucket string
-	// Key is the canonical S3 key for the object.
-	Key string
-	// Size is the on-S3 length in bytes.
-	Size int64
-	// ContentType is the MIME type stored on the object.
-	ContentType string
-}
-
-// Storage is the seam between the gateway and S3.
+// Storage is the seam between the gateway and the object store. A key looks like
+// "builds/<build id>/results/<random>/App.ipa".
 type Storage interface {
-	// EnsureWorkspaceBucket idempotently creates the per-workspace
-	// bucket, applying the configured SSE + lifecycle policy. The bucket
-	// name is returned so callers can pin it on the Build record.
-	EnsureWorkspaceBucket(ctx context.Context, workspaceID string) (string, error)
-	// Put uploads body under key in bucket. Provider artifact uploads use
-	// this path.
-	Put(ctx context.Context, bucket, key, contentType string, body io.Reader) (Object, error)
-	// PresignGet returns a time-limited GET URL the customer can use to
-	// download the artifact directly from S3. ttl <= 0 means "service
-	// default".
-	PresignGet(ctx context.Context, bucket, key string, ttl time.Duration) (string, error)
-	// SourcePrefixFor returns the canonical S3 prefix where the gateway
-	// expects to find the customer-uploaded source tarball for a given
-	// build. Used by workloads-svc dispatch payloads.
-	SourcePrefixFor(workspaceID, buildID string) (bucket, key string)
-	// ArtifactPrefixFor returns the canonical S3 prefix the provider
-	// should upload artifacts under. Mirrored into the IosBuildRequest
-	// proto sent to workloads-svc.
-	ArtifactPrefixFor(workspaceID, buildID string) (bucket, prefix string)
+	// Put stores everything body delivers until io.EOF. Any other error of body
+	// ends the upload, and then nothing is stored. ErrFull if there is no room.
+	Put(ctx context.Context, key, contentType string, body io.Reader) error
+	// Open returns the object for reading from any position, and its size.
+	// ErrNotFound if there is none. The caller closes it.
+	Open(ctx context.Context, key string) (io.ReadSeekCloser, int64, error)
+	// DeletePrefix removes every object whose key begins with prefix, and the
+	// remains of uploads that broke off. That there is none is no error.
+	DeletePrefix(ctx context.Context, prefix string) error
 }
 
-// ErrUnknownObject is returned by InMemory.PresignGet when no such object
-// has been Put. Production S3 wouldn't 404 here (it'd happily presign a
-// missing key) but tests benefit from the stricter signal.
-var ErrUnknownObject = errors.New("s3artifact: unknown object")
+// ErrNotFound is what Open returns for an object that does not exist.
+var ErrNotFound = errors.New("s3artifact: no such object")
 
-// --- InMemory implementation ------------------------------------------------
+// ErrFull is what Put returns if the server has no room left: a quota, or its disk.
+var ErrFull = errors.New("s3artifact: no room left")
 
-// InMemory is a goroutine-safe Storage backed by a map. Used in unit tests
-// and the early stub deployment.
+// InMemory is a Storage for tests. The service never uses it: a store that
+// forgets everything at a restart would lose customers' results (ADR 0003).
 type InMemory struct {
-	mu      sync.RWMutex
-	objects map[string]inMemObj
-	now     func() time.Time
-	// urlBase is what InMemory pretends is the S3 endpoint when minting
-	// pre-signed URLs. Defaults to https://s3.example.invalid.
-	urlBase string
-	// defaultTTL applies when PresignGet is called with ttl<=0.
-	defaultTTL time.Duration
+	mu      sync.Mutex
+	objects map[string][]byte
+	err     error
+	// See FailReads.
+	readErr error
+	whole   int
 }
 
-type inMemObj struct {
-	bucket      string
-	key         string
-	contentType string
-	size        int64
-	data        []byte
+// NewInMemory returns an empty InMemory.
+func NewInMemory() *InMemory { return &InMemory{objects: map[string][]byte{}} }
+
+// Fail makes every call return err until it is called with nil.
+func (s *InMemory) Fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.err = err
 }
 
-// NewInMemory returns a fresh InMemory storage. Pass nil for now to get
-// time.Now. urlBase is the synthetic endpoint used in pre-signed URLs (e.g.
-// "https://fsn1.your-objectstorage.com" in production); leave empty for the
-// test default.
-func NewInMemory(now func() time.Time, urlBase string) *InMemory {
-	if now == nil {
-		now = time.Now
-	}
-	if urlBase == "" {
-		urlBase = "https://s3.example.invalid"
-	}
-	return &InMemory{
-		objects:    make(map[string]inMemObj),
-		now:        now,
-		urlBase:    strings.TrimRight(urlBase, "/"),
-		defaultTTL: 15 * time.Minute,
-	}
+// FailReads makes each object that is opened from now on end with err after n bytes, until
+// it is called with nil.
+func (s *InMemory) FailReads(n int, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.whole, s.readErr = n, err
 }
 
-// EnsureWorkspaceBucket implements Storage.
-func (s *InMemory) EnsureWorkspaceBucket(_ context.Context, workspaceID string) (string, error) {
-	if workspaceID == "" {
-		return "", errors.New("s3artifact: workspaceID required")
+type brokenObject struct {
+	*bytes.Reader
+	end int
+	err error
+}
+
+func (o brokenObject) Read(p []byte) (int, error) {
+	at := int(o.Size()) - o.Len()
+	if at >= o.end {
+		return 0, o.err
 	}
-	return WorkspaceBucketName(workspaceID), nil
+	return o.Reader.Read(p[:min(len(p), o.end-at)])
+}
+
+func (o brokenObject) ReadAt([]byte, int64) (int, error) { return 0, o.err }
+
+func (o brokenObject) WriteTo(io.Writer) (int64, error) { return 0, o.err }
+
+// Keys returns the keys of all objects that begin with prefix.
+func (s *InMemory) Keys(prefix string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for k := range s.objects {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func (s *InMemory) failure() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
 }
 
 // Put implements Storage.
-func (s *InMemory) Put(_ context.Context, bucket, key, contentType string, body io.Reader) (Object, error) {
-	if bucket == "" || key == "" {
-		return Object{}, errors.New("s3artifact: bucket+key required")
+func (s *InMemory) Put(_ context.Context, key, _ string, body io.Reader) error {
+	if err := s.failure(); err != nil {
+		return err
 	}
 	data, err := io.ReadAll(body)
 	if err != nil {
-		return Object{}, fmt.Errorf("s3artifact: read body: %w", err)
+		return fmt.Errorf("s3artifact: read body: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.objects[bucket+"/"+key] = inMemObj{
-		bucket:      bucket,
-		key:         key,
-		contentType: contentType,
-		size:        int64(len(data)),
-		data:        data,
-	}
-	return Object{
-		Bucket:      bucket,
-		Key:         key,
-		Size:        int64(len(data)),
-		ContentType: contentType,
-	}, nil
+	s.objects[key] = data
+	return nil
 }
 
-// PresignGet implements Storage. The synthetic URL embeds the canonical
-// query params real S3 SDKs emit so downstream tooling sees a recognisable
-// shape.
-func (s *InMemory) PresignGet(_ context.Context, bucket, key string, ttl time.Duration) (string, error) {
-	if ttl <= 0 {
-		ttl = s.defaultTTL
+type nopCloser struct{ io.ReadSeeker }
+
+func (nopCloser) Close() error { return nil }
+
+// Open implements Storage.
+func (s *InMemory) Open(_ context.Context, key string) (io.ReadSeekCloser, int64, error) {
+	if err := s.failure(); err != nil {
+		return nil, 0, err
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if _, ok := s.objects[bucket+"/"+key]; !ok {
-		return "", ErrUnknownObject
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, ok := s.objects[key]
+	if !ok {
+		return nil, 0, ErrNotFound
 	}
-	exp := s.now().Add(ttl).Unix()
-	u := fmt.Sprintf("%s/%s/%s?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=%d&X-Amz-Signature=stub-%d",
-		s.urlBase, url.PathEscape(bucket), url.PathEscape(key), int(ttl.Seconds()), exp)
-	return u, nil
+	if s.readErr != nil {
+		return nopCloser{brokenObject{bytes.NewReader(data), s.whole, s.readErr}}, int64(len(data)), nil
+	}
+	return nopCloser{bytes.NewReader(data)}, int64(len(data)), nil
 }
 
-// SourcePrefixFor implements Storage.
-func (s *InMemory) SourcePrefixFor(workspaceID, buildID string) (string, string) {
-	bucket := WorkspaceBucketName(workspaceID)
-	return bucket, fmt.Sprintf("source/%s/source.tar.gz", buildID)
-}
-
-// ArtifactPrefixFor implements Storage.
-func (s *InMemory) ArtifactPrefixFor(workspaceID, buildID string) (string, string) {
-	bucket := WorkspaceBucketName(workspaceID)
-	return bucket, fmt.Sprintf("artifacts/%s/", buildID)
-}
-
-// WorkspaceBucketName is the canonical bucket-naming scheme. Public so the
-// production S3 adapter and the in-memory adapter use the same value.
-//
-// Hetzner Object Storage allows lower-case alphanumerics + dashes, 3-63
-// chars. Workspace IDs are UUIDs so we strip dashes and prefix with
-// "iogrid-build-" to fit comfortably.
-func WorkspaceBucketName(workspaceID string) string {
-	cleaned := strings.ToLower(strings.ReplaceAll(workspaceID, "-", ""))
-	if len(cleaned) > 36 {
-		cleaned = cleaned[:36]
+// DeletePrefix implements Storage.
+func (s *InMemory) DeletePrefix(_ context.Context, prefix string) error {
+	if err := s.failure(); err != nil {
+		return err
 	}
-	return "iogrid-build-" + cleaned
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.objects {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.objects, k)
+		}
+	}
+	return nil
 }

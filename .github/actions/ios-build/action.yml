@@ -1,0 +1,75 @@
+name: iOS build on ioGrid
+description: >-
+  Runs a build command on a trusted Mac of ioGrid, in a fresh VM, with the files of
+  this checkout. Shows the log and brings the results back. Also from Linux runners.
+
+inputs:
+  api-key:
+    description: Your ioGrid API key for builds (one for the VPN does not work). Pass it from a secret.
+    required: true
+  command:
+    description: What to run, with bash, in the project folder. Several lines are fine.
+    required: true
+  project-directory:
+    description: The folder to send. What .gitignore names stays here.
+    default: .
+  results:
+    description: |
+      Patterns of the files to bring back, one in each line, relative to the project
+      folder. Default: .ipa, .xcarchive and simulator .app under build/.
+    default: ''
+  output-directory:
+    description: Where the results go.
+    default: iogrid-results
+  env:
+    description: Settings for the build, NAME=VALUE, one in each line. They are shown in logs.
+    default: ''
+  secrets:
+    description: |
+      Secrets for the build, NAME=VALUE, one in each line. The log shows *** for them.
+      A value has to be on one line. For a file or a text of several lines that is
+      base64 without line breaks: base64 -w0 FILE on Linux, base64 < FILE | tr -d '\n'
+      on any system.
+    default: ''
+  allow-key-files:
+    description: |
+      Files to send although they look like keys or logins, such as .env.production,
+      one path in each line, relative to the project folder. Without this the build
+      does not start when the checkout has such a file.
+    default: ''
+  xcode-version:
+    description: One of https://build.iogrid.org/v1/xcode-versions. Default is what resolves_to says there.
+    default: ''
+  timeout:
+    description: Limit for the build with source and results, for example 45m. From 1m to 2h. Default is 1h.
+    default: ''
+  max-wait:
+    description: Cancel the build if no Mac has begun by then, for example 30m.
+    default: ''
+  version:
+    description: Another release of the iogrid tool than the one in ./tool. Needs sha256.
+    default: ''
+  sha256:
+    description: The SHA-256 of the tool's file for this runner in that release.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        IOGRID_API_KEY: ${{ inputs.api-key }}
+        IOGRID_BUILD_COMMAND: ${{ inputs.command }}
+        IOGRID_BUILD_RESULTS: ${{ inputs.results }}
+        IOGRID_BUILD_ENV: ${{ inputs.env }}
+        IOGRID_BUILD_SECRETS: ${{ inputs.secrets }}
+        IOGRID_BUILD_ALLOW_KEY_FILES: ${{ inputs.allow-key-files }}
+        PROJECT_DIR: ${{ inputs.project-directory }}
+        OUTPUT_DIR: ${{ inputs.output-directory }}
+        XCODE_VERSION: ${{ inputs.xcode-version }}
+        TIMEOUT: ${{ inputs.timeout }}
+        MAX_WAIT: ${{ inputs.max-wait }}
+        TOOL_VERSION: ${{ inputs.version }}
+        TOOL_SHA256: ${{ inputs.sha256 }}
+      # exec: when the job is cancelled, the signal has to reach the tool.
+      run: exec bash "$GITHUB_ACTION_PATH/run.sh"

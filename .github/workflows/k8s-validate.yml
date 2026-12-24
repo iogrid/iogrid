@@ -226,7 +226,7 @@ jobs:
       # while the apply still breaks. This runs the FULL CNPG operator (not just
       # CRDs) so the iogrid-pg Cluster CR is validated by its real admission
       # webhook, then server-side dry-runs overlays/prod against the kind
-      # apiserver. An ad-hoc agent run on the bastion showed 107/108 resources
+      # apiserver. An ad-hoc run by hand showed 107/108 resources
       # apply cleanly here (the 1 miss was a missing CNPG controller — which
       # THIS step installs). Wire this green as the precondition for Flux.
       - name: Install full CNPG operator (for prod Cluster webhook validation)

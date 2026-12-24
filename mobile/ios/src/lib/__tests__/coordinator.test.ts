@@ -127,7 +127,7 @@ describe('topProvidersInRegion', () => {
             {
               provider_id: 'prov-1',
               wg_public_key: 'pubkey1',
-              candidate_set: [{ type: 'host', address: '1.2.3.4', port: 51820 }],
+              candidate_set: [{ type: 'host', address: '203.0.113.4', port: 51820 }],
               median_rtt_ms: 42,
             },
             { provider_id: 'prov-2', wg_public_key: 'pubkey2' }, // no candidates, no rtt
@@ -139,7 +139,7 @@ describe('topProvidersInRegion', () => {
     expect(out[0]).toEqual({
       providerId: 'prov-1',
       wgPublicKey: 'pubkey1',
-      candidateSet: [{ type: 'host', address: '1.2.3.4', port: 51820 }],
+      candidateSet: [{ type: 'host', address: '203.0.113.4', port: 51820 }],
       medianRttMs: 42,
     });
     expect(out[1].candidateSet).toEqual([]);
@@ -219,7 +219,7 @@ describe('requestMobileSession', () => {
         json: {
           session_id: 'sess-9',
           peer_public_key: 'peerpub',
-          peer_endpoint: '5.6.7.8:51820',
+          peer_endpoint: '198.51.100.8:51820',
           inner_ip: '10.64.0.2',
           region: 'us-east',
         },
@@ -229,7 +229,7 @@ describe('requestMobileSession', () => {
     expect(out).toEqual({
       sessionId: 'sess-9',
       peerPublicKey: 'peerpub',
-      peerEndpoint: '5.6.7.8:51820',
+      peerEndpoint: '198.51.100.8:51820',
       innerIP: '10.64.0.2',
       region: 'us-east',
       status: 201,

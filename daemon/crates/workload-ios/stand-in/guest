@@ -1,0 +1,33 @@
+#!/bin/bash
+# Stands in for the programs of a macOS guest in the tests of this crate, see
+# `mac`. What it was asked is in ~/guest-calls.
+name="$(basename "$0")"
+echo "$name $*" >> "$HOME/guest-calls"
+last="${*: -1}"
+case "$name" in
+  git)
+    if [ "$1" = clone ]; then
+      mkdir "$last"
+      echo "prompt=$GIT_TERMINAL_PROMPT protocol=$GIT_ALLOW_PROTOCOL" > "$last/how-it-was-cloned"
+    fi ;;
+  networksetup)
+    if [ "$1" = -listallnetworkservices ]; then
+      printf 'An asterisk (*) denotes that a network service is disabled.\nEthernet\n*Wi-Fi\n'
+    fi ;;
+  sudo)
+    shift
+    exec "$@" ;;
+  ditto)
+    from="${*: -2:1}"
+    to="$(realpath "$(dirname "$last")")/$(basename "$last")"
+    cd "$(dirname "$from")" || exit 1
+    exec python3 -m zipfile -c "$to" "$(basename "$from")" ;;
+  shasum)
+    exec sha256sum ;;
+  security)
+    if [ "$1" = import ]; then cp "$2" "$HOME/imported"; fi ;;
+  plutil)
+    echo the-uuid-of-the-profile ;;
+  uuidgen)
+    echo a-password ;;
+esac

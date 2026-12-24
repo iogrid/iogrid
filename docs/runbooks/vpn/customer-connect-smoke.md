@@ -2,11 +2,11 @@
 
 > Refs: [EPIC #504](https://github.com/iogrid/iogrid/issues/504), [VPN-18 #523](https://github.com/iogrid/iogrid/issues/523)
 
-This runbook validates the Phase 1 P2P VPN end-to-end on the live mothership cluster. Run after `vpn-svc` is `Running` (check `kubectl -n iogrid get pod -l app.kubernetes.io/name=vpn-svc`).
+This runbook validates the Phase 1 P2P VPN on a running cluster. Run after `vpn-svc` is `Running` (check `kubectl -n iogrid get pod -l app.kubernetes.io/name=vpn-svc`).
 
 ## Prerequisites
 
-- Kubeconfig pointed at the iogrid mothership
+- Kubeconfig pointed at the cluster iogrid runs on
 - `curl`, `jq`, `kubectl`
 - A paired provider daemon (any `iogridd` running on a real machine + paired with this Coordinator)
 
@@ -176,7 +176,7 @@ After all 6 pass, comment evidence on issue #523 and close EPIC #504.
 
 ## Known limitations (deferred to Phase 2-4)
 
-- **No customer SDK integration on the bastion yet** — this smoke validates only the Coordinator side. The full bastion → provider WireGuard tunnel requires a paired daemon running with VPN-6 (ICE discovery) + VPN-7 (health) actually firing against this `vpn-svc`. That's the next milestone after this smoke passes.
+- **No customer SDK in this smoke** — it validates only the Coordinator side. The full customer → provider WireGuard tunnel requires a paired daemon running with VPN-6 (ICE discovery) + VPN-7 (health) actually firing against this `vpn-svc`. That's the next milestone after this smoke passes.
 - **External IP check** (the headline DoD: "external IP returns provider's IP") needs a real WireGuard tunnel + customer SDK Connect() call against this `vpn-svc`. Track separately once Phase 2 customer integration ships.
 - **DERP fallback** for symmetric NAT — issue #521, Phase 4.
 - **Stress testing** at 100+ concurrent sessions — issue #522, Phase 4.

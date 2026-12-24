@@ -31,7 +31,10 @@ func start(t *testing.T) {
 		t.Setenv(name, "")
 		t.Setenv(name+fileSuffix, "")
 	}
-	for _, name := range []string{bindingDir, redisPassword, natsCredentials} {
+	for _, name := range []string{bindingDir, storageDir, storageCA, redisPassword, natsCredentials, settingsFiles} {
+		t.Setenv(name, "")
+	}
+	for name := range storageSettings {
 		t.Setenv(name, "")
 	}
 	bindingURL, natsUserFile = "", ""
@@ -41,7 +44,7 @@ func start(t *testing.T) {
 
 func file(t *testing.T, content string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "value")
+	path := filepath.Join(t.TempDir(), "a=b")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +126,45 @@ func TestEverySettingHasAFileForm(t *testing.T) {
 				t.Errorf("the plain variable became %q", got)
 			}
 		})
+	}
+}
+
+func TestListOfFiles(t *testing.T) {
+	start(t)
+	t.Setenv("REDIS_URL", "redis://cache:6379")
+	t.Setenv("NATS_URL", "nats://product@nats:4222")
+	t.Setenv("ADMIN_TOKEN_FILE", file(t, "alone"))
+	t.Setenv(settingsFiles, "IOGRID_SERVICE_TOKEN="+file(t, "a=b\n")+
+		"\n  REDIS_PASSWORD="+file(t, "one")+" NATS_CREDENTIALS="+file(t, "two")+"\n")
+	mustLoad(t)
+	for name, want := range map[string]string{
+		"IOGRID_SERVICE_TOKEN": "a=b",
+		"ADMIN_TOKEN":          "alone",
+		"REDIS_URL":            "redis://:one@cache:6379",
+		"NATS_URL":             "nats://product:two@nats:4222",
+	} {
+		if got := os.Getenv(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestListOfFilesThatCannotBeUsed(t *testing.T) {
+	good := "ADMIN_TOKEN=" + file(t, "x")
+	for list, want := range map[string]string{
+		good + " sup3r-s3cret":                 "entry 2",
+		good + " LOG_LEVEL=/x":                 "entry 2",
+		good + " ADMIN_TOKEN_FILE=/x":          "entry 2",
+		"IOGRID_SERVICE_TOKEN=":                "entry 1",
+		"=/x":                                  "entry 1",
+		good + " " + good:                      "ADMIN_TOKEN_FILE is set twice",
+		"IOGRID_SERVICE_TOKEN=/sup3r-s3cret":   "IOGRID_SERVICE_TOKEN_FILE: the file cannot be read",
+		"DATABASE_URL=" + file(t, "postgres:"): "DATABASE_URL and DATABASE_URL_FILE are both set",
+	} {
+		start(t)
+		t.Setenv("DATABASE_URL", "plain")
+		t.Setenv(settingsFiles, list)
+		refused(t, want)
 	}
 }
 
@@ -260,6 +302,57 @@ func TestDatabaseBindingBesideAnAddress(t *testing.T) {
 		t.Setenv(bindingDir, binding(t, nil))
 		t.Setenv(other, "postgres://u:sup3r-s3cret@h/db")
 		refused(t, other, bindingDir)
+	}
+}
+
+func TestObjectStorageBinding(t *testing.T) {
+	parts := map[string]string{
+		"type": "s3", "provider": "bp-object-bucket", "endpoint": "http://s3.data.svc.cluster.local:8333",
+		"region": "us-east-1", "bucket": "builds", "path-style": "true", "access-key-id": "id-1",
+		"secret-access-key": nasty, "ca.crt": string(testCA(t)),
+	}
+	folder := func(without string) string {
+		dir := t.TempDir()
+		for name, v := range parts {
+			if name == without {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(v+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	for _, ca := range []bool{true, false} {
+		start(t)
+		dir, wantCA := folder(""), ""
+		if ca {
+			wantCA = filepath.Join(dir, "ca.crt")
+		} else {
+			dir = folder("ca.crt")
+		}
+		t.Setenv(storageDir, dir)
+		mustLoad(t)
+		for setting, part := range storageSettings {
+			if got := os.Getenv(setting); got != parts[part] {
+				t.Errorf("%s = %q, want %q", setting, got, parts[part])
+			}
+		}
+		if got := os.Getenv(storageCA); got != wantCA {
+			t.Errorf("CA file %q, want %q", got, wantCA)
+		}
+		if got := write(t, "key "+nasty); got != "key "+hiddenText {
+			t.Errorf("in the log: %s", got)
+		}
+	}
+	for setting, part := range storageSettings {
+		start(t)
+		t.Setenv(storageDir, folder(part))
+		refused(t, storageDir, "file "+part)
+		start(t)
+		t.Setenv(storageDir, folder(""))
+		t.Setenv(setting, "sup3r-s3cret")
+		refused(t, storageDir, setting, "both")
 	}
 }
 
