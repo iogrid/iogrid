@@ -20,11 +20,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 	"github.com/iogrid/iogrid/coordinator/shared/workload/workloadtest"
@@ -311,19 +314,18 @@ func TestClusterChangesItsKey(t *testing.T) {
 // calls go on, and none of them waits.
 func TestKeysThatCannotBeRead(t *testing.T) {
 	cluster := workloadtest.New(t)
-	silent, err := net.Listen("tcp", "127.0.0.1:0") // takes connections and says nothing
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = silent.Close() }()
-	host, port, _ := net.SplitHostPort(silent.Addr().String())
 	token := cluster.Token(workloadtest.Claims(workload.Web, "unreadable"))
 
 	for name, set := range map[string]func(t *testing.T){
 		"API server broken": func(*testing.T) { cluster.Break(true) },
-		"API server silent": func(t *testing.T) {
-			t.Setenv("KUBERNETES_SERVICE_HOST", host)
-			t.Setenv("KUBERNETES_SERVICE_PORT", port)
+		"API server silent": silentAPIServer,
+		"sent elsewhere": func(t *testing.T) { // the credential of the pod is for the API server alone
+			to := "https://" + net.JoinHostPort(os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT"))
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, to+r.URL.Path, http.StatusTemporaryRedirect)
+			}))
+			t.Cleanup(srv.Close)
+			apiServerAt(t, srv.Listener.Addr())
 		},
 		"no pod":         func(t *testing.T) { t.Setenv("KUBERNETES_SERVICE_HOST", "") },
 		"no credential":  func(t *testing.T) { t.Setenv(workload.ClusterDirVar, t.TempDir()) },
@@ -350,6 +352,69 @@ func TestKeysThatCannotBeRead(t *testing.T) {
 				t.Errorf("a token is in the log:\n%s", text)
 			}
 		})
+	}
+}
+
+func apiServerAt(t *testing.T, addr net.Addr) {
+	t.Helper()
+	host, port, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBERNETES_SERVICE_HOST", host)
+	t.Setenv("KUBERNETES_SERVICE_PORT", port)
+}
+
+// silentAPIServer takes connections and says nothing.
+func silentAPIServer(t *testing.T) {
+	t.Helper()
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = silent.Close() })
+	apiServerAt(t, silent.Addr())
+}
+
+// Calls that come faster than the API server answers do not pile up in memory.
+func TestOnlyAFewChecksWait(t *testing.T) {
+	cluster := workloadtest.New(t)
+	cluster.Setenv(t, "limit")
+	silentAPIServer(t)
+	rc := workload.NewReceiver("limit", slog.New(slog.DiscardHandler))
+	token := cluster.Token(workloadtest.Claims(workload.Web, "limit"))
+	for range 1000 {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set(workload.Header, token)
+		rc.Count(r, workload.Web)
+	}
+	if n := workloadtest.Calls(t, "limit")["unknown keys"]; n < 800 {
+		t.Errorf("%d of 1000 calls are counted while the API server is silent, so the others wait", n)
+	}
+}
+
+// increase() does not see the first call of a series that begins with it.
+func TestSeriesBeginAtZero(t *testing.T) {
+	workload.NewReceiver("zero", slog.New(slog.DiscardHandler))
+	families, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var results []string
+	for _, family := range families {
+		for _, m := range family.GetMetric() {
+			label := map[string]string{}
+			for _, l := range m.GetLabel() {
+				label[l.GetName()] = l.GetValue()
+			}
+			if label["receiver"] == "zero" && label["caller"] == "unknown" && m.GetCounter().GetValue() == 0 {
+				results = append(results, label["result"])
+			}
+		}
+	}
+	slices.Sort(results)
+	if got, want := strings.Join(results, " "), "audience caller issuer keys malformed missing signature time"; got != want {
+		t.Errorf("%s begin at zero, want %s", got, want)
 	}
 }
 

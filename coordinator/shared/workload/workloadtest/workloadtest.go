@@ -67,7 +67,7 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 	case r.URL.Path == "/.well-known/openid-configuration":
 		// The address of the keys is that of the issuer, where no pod gets to.
-		fmt.Fprintf(w, `{"issuer":%q,"jwks_uri":%q}`, Issuer, Issuer+"/openid/v1/jwks")
+		_, _ = fmt.Fprintf(w, `{"issuer":%q,"jwks_uri":%q}`, Issuer, Issuer+"/openid/v1/jwks")
 	case r.URL.Path == "/openid/v1/jwks":
 		c.looks++
 		if c.broken {
