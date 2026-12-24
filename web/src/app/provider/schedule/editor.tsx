@@ -27,13 +27,11 @@ import type {
 } from "@/lib/types";
 
 /** Caps validation. UI-side only; the BFF re-validates on POST. */
-// The words stand next to the cap on the page.
-const cap = (most: number) =>
-  z
-    .number("Expected number, received nan")
-    .int("Expected integer, received float")
-    .min(0, "Number must be greater than or equal to 0")
-    .max(most, `Number must be less than or equal to ${most}`);
+const cap = (most: number) => {
+  // Stands next to the cap on the page, whatever is wrong with the number.
+  const allowed = `Choose a whole number from 0 to ${most.toLocaleString("en-US")}.`;
+  return z.number(allowed).int(allowed).min(0, allowed).max(most, allowed);
+};
 
 const capsSchema = z.object({
   bandwidthCapGbPerMonth: cap(100_000),
