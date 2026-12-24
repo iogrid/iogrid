@@ -24,9 +24,9 @@
 #   --timeout <sec>  give up polling after N seconds  (default 2400 = 40 min)
 #
 # Auth: the API key is sent as `Authorization: Bearer <key>` (X-Iogrid-Api-Key
-# also accepted by the server). Keys for iOS builds are given out on request, see
-# docs/how-to/submit-ios-build.md; one made on the website gets 401. NEVER commit
-# your key.
+# also accepted by the server). iOS builds cannot be ordered yet, only our own projects have
+# a key (docs/how-to/submit-ios-build.md); one made on the website gets 401. NEVER
+# commit your key.
 #
 # Requires: bash, curl, and (optionally) jq for pretty output — falls back to
 # grep/sed if jq is absent.

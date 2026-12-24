@@ -109,25 +109,17 @@ func (m *BuildMeter) Settle(ctx context.Context, in BuildInput) (*BuildSettlemen
 		return existing, nil
 	}
 
-	// Self-pay guard (#818): a real customer→provider economy requires the
-	// build SUBMITTER's wallet (customer_wallet) and the Mac PROVIDER owner's
-	// wallet (provider_wallet) to be DISTINCT — the customer pays, the
-	// provider earns. When they're the same address (the dogfood case, where
-	// one identity both submits the build and owns the provider Mac), the
-	// provider has earned nothing. We still persist the row for audit +
-	// idempotency, but with provider_wallet cleared, which marks it as self-pay.
-	providerWallet := in.ProviderWallet
-	if providerWallet != "" && providerWallet == in.CustomerWallet {
-		providerWallet = ""
-	}
-
 	providerShare, iogridShare := ComputeShares(in.ConsumedAtomic)
+	// Whoever builds on a Mac of their own has earned nothing (#818).
+	if in.ProviderWallet == in.CustomerWallet {
+		providerShare = 0
+	}
 	row := &BuildSettlement{
 		ID:             uuid.New(),
 		BuildID:        in.BuildID,
 		AttemptID:      in.AttemptID,
 		CustomerWallet: in.CustomerWallet,
-		ProviderWallet: providerWallet,
+		ProviderWallet: in.ProviderWallet,
 		ProviderID:     in.ProviderID,
 		EscrowedAtomic: in.EscrowedAtomic,
 		ConsumedAtomic: in.ConsumedAtomic,

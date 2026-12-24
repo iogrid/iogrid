@@ -84,7 +84,7 @@ var onlyBuildGateway = connect.UnaryInterceptorFunc(func(next connect.UnaryFunc)
 			w := in.GetWorkload()
 			if w.GetType() == commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD || w.GetIosBuild() != nil {
 				return nil, connect.NewError(connect.CodePermissionDenied,
-					errors.New("iOS builds enter only through build-gateway: POST /v1/builds"))
+					errors.New("iOS builds enter only through build-gateway, which must send X-Iogrid-Dispatch-Token"))
 			}
 			if _, labelled := w.GetLabels()["build_id"]; labelled {
 				return nil, connect.NewError(connect.CodePermissionDenied,

@@ -79,20 +79,6 @@ result = client.workloads.wait(job.id)
 print(f"exited with code {result.exit_code}")
 ```
 
-## Example 3: async client
-
-```python
-import asyncio, os
-from iogrid import AsyncIogridClient
-
-async def main():
-    async with AsyncIogridClient(api_key=os.environ["IOGRID_API_KEY"]) as client:
-        session = await client.proxy.sessions.create(geo={"country": "DE"})
-        print(f"proxy.iogrid.org:443 user={session.username} pass={session.password}")
-
-asyncio.run(main())
-```
-
 ## iOS builds
 
 The SDK does not submit iOS builds. They have

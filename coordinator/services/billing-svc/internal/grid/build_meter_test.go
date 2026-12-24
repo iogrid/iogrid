@@ -57,19 +57,14 @@ func TestBuildMeter_Settle_SplitIs85Provider(t *testing.T) {
 	}
 }
 
-func TestBuildMeter_Settle_SelfPayClearsProviderWallet(t *testing.T) {
-	// #818: when the build submitter (customer) and the Mac provider owner
-	// resolve to the SAME wallet — the dogfood case where one identity both
-	// submits the build and owns the provider — the provider has earned
-	// nothing. The row is still persisted (audit + idempotency), but with
-	// provider_wallet cleared, which marks it as self-pay.
-	const sameWallet = "3TuRAZPs7YUpcigdjoZsyQ7f7iLf6ZGbjcpsMfwhxbmT"
+func TestBuildMeter_Settle_OwnBuildEarnsNothing(t *testing.T) {
+	const wallet = "3TuRAZPs7YUpcigdjoZsyQ7f7iLf6ZGbjcpsMfwhxbmT"
 	m := &BuildMeter{St: newFakeBuildStore()}
 	row, err := m.Settle(context.Background(), BuildInput{
 		BuildID:        uuid.New(),
 		AttemptID:      uuid.New(),
-		CustomerWallet: sameWallet,
-		ProviderWallet: sameWallet, // self-pay
+		CustomerWallet: wallet,
+		ProviderWallet: wallet,
 		ProviderID:     uuid.New(),
 		EscrowedAtomic: 10_000_000_000,
 		ConsumedAtomic: 10_000_000_000,
@@ -77,15 +72,8 @@ func TestBuildMeter_Settle_SelfPayClearsProviderWallet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Settle: %v", err)
 	}
-	if row.ProviderWallet != "" {
-		t.Errorf("self-pay row keeps provider_wallet %q", row.ProviderWallet)
-	}
-	if row.CustomerWallet != sameWallet {
-		t.Errorf("customer_wallet should be preserved for audit, got %q", row.CustomerWallet)
-	}
-	// Shares are still computed: the ledger records the build.
-	if row.ProviderShare == 0 {
-		t.Errorf("provider_share should still be computed for audit, got 0")
+	if row.ProviderShare != 0 || row.ConsumedAtomic != 10_000_000_000 {
+		t.Errorf("share %d of %d, want 0 of 10e9", row.ProviderShare, row.ConsumedAtomic)
 	}
 }
 

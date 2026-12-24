@@ -222,10 +222,10 @@ func TestGuard_BuildsOnlyFromBuildGateway(t *testing.T) {
 		workload            *workloadsv1.Workload
 		refused             string // what the refusal names; "": accepted
 	}{
-		{"an iOS build", "", &workloadsv1.Workload{Type: ios, Payload: build}, "/v1/builds"},
-		{"an iOS build with a wrong dispatch token", "wrong", &workloadsv1.Workload{Type: ios, Payload: build}, "/v1/builds"},
-		{"an iOS build that says it is a container", "", &workloadsv1.Workload{Type: docker, Payload: build}, "/v1/builds"},
-		{"an iOS build without its payload", "", &workloadsv1.Workload{Type: ios, Payload: image}, "/v1/builds"},
+		{"an iOS build", "", &workloadsv1.Workload{Type: ios, Payload: build}, "only through build-gateway"},
+		{"an iOS build with a wrong dispatch token", "wrong", &workloadsv1.Workload{Type: ios, Payload: build}, "only through build-gateway"},
+		{"an iOS build that says it is a container", "", &workloadsv1.Workload{Type: docker, Payload: build}, "only through build-gateway"},
+		{"an iOS build without its payload", "", &workloadsv1.Workload{Type: ios, Payload: image}, "only through build-gateway"},
 		{"a victim's build", "", &workloadsv1.Workload{Type: docker, Payload: image, Labels: map[string]string{"build_id": "build-b"}}, "build_id"},
 		{"an empty build_id", "", &workloadsv1.Workload{Type: docker, Payload: image, Labels: map[string]string{"build_id": ""}}, "build_id"},
 		{"bandwidth", "", &workloadsv1.Workload{Type: bandwidth, Payload: proxy, Labels: map[string]string{"destination_country": "DE"}}, ""},
