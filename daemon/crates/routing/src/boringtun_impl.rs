@@ -628,7 +628,7 @@ async fn run_pump(
                     // Tag the likely client kind from the SOURCE port so a
                     // future G1 is diagnosable from the log alone: a pinned
                     // :51820 is a desktop/kernel wg client (a red herring,
-                    // per the days lost on `188.135.27.125:51820`), while an
+                    // per the days lost on `203.0.113.5:51820`), while an
                     // ephemeral port is the iOS NE / real phone (#797).
                     let likely_client = likely_client_for_port(src.port());
                     match diag.mac1_ok {
@@ -1191,13 +1191,13 @@ mod tests {
         // on-wire flow it is so a future G1 isn't mis-diagnosed.
         //
         // Pinned default WG ListenPort ⇒ desktop/kernel `wg` client
-        // (the `188.135.27.125:51820` red herring that cost days).
+        // (the `203.0.113.5:51820` red herring that cost days).
         assert_eq!(
             likely_client_for_port(51820),
             "desktop/kernel wg (pinned :51820) — NOT the iOS app",
         );
         // Ephemeral cellular port ⇒ the real iPhone NE
-        // (`212.72.24.20:51549`). The NE never pins listenPort.
+        // (`198.51.100.20:51549`). The NE never pins listenPort.
         assert_eq!(
             likely_client_for_port(51549),
             "mobile/iOS NE or other ephemeral-port client",
