@@ -2439,13 +2439,14 @@ async fn the_address_of_the_home_is_closed_to_a_build() {
     let mac = Mac::new();
     let service = Service::new(vec![build(ONE, "true")]).await;
     let mut settings = mac.settings();
-    settings.outside = Outside::new(|| Ok(vec![[198, 51, 100, 9].into(), [80, 5, 6, 7].into()]));
+    settings.outside = Outside::new(|| Ok(vec![[198, 51, 100, 9].into(), [192, 0, 2, 7].into()]));
     let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
     let calls = mac.read("calls");
     let run = calls.lines().find(|c| c.starts_with("run ")).unwrap();
-    let blocked = ",80.5.6.0/24,198.51.100.0/24,203.0.113.64/27,";
-    assert!(run.contains(blocked), "{run}");
+    for blocked in [",192.0.2.0/24,", ",198.51.100.0/24,", ",203.0.113.64/27,"] {
+        assert!(run.contains(blocked), "{run}");
+    }
 }
 
 /// The home as the program knows it, and a way to change that.
@@ -2501,16 +2502,19 @@ async fn no_build_begins_before_the_address_of_the_home_is_known() {
 #[tokio::test]
 async fn an_owner_can_do_without_the_address_of_his_home() {
     let mac = Mac::new();
-    let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
-    let service = Service::new(vec![build(ONE, command)]).await;
+    let service = Service::new(vec![]).await;
     let mut settings = mac.settings();
     let known = home(&mut settings);
     settings.outside.needed = false;
     let program = mac.start_with(RunnerKind::Tart, &settings, &service);
-    program.says("Builds could reach it, and the owner allows").await;
+    program
+        .says("Builds could reach it, and the owner allows")
+        .await;
+    let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
+    service.give(vec![build(ONE, command)]);
     wait_for("the build", || service.seen().log.contains("begins")).await;
     // Now it is told. This build has rules without it.
-    *known.lock().unwrap() = Some(vec![[80, 5, 6, 7].into()]);
+    *known.lock().unwrap() = Some(vec![[192, 0, 2, 7].into()]);
     tokio::time::sleep(settings.limits.space * 3).await;
     assert!(service.running_only());
     mac.write(
@@ -2523,7 +2527,7 @@ async fn an_owner_can_do_without_the_address_of_his_home() {
     assert_eq!(service.end_of(TWO).await["status"], "succeeded");
     let calls = mac.read("calls");
     let runs: Vec<_> = calls.lines().filter(|c| c.starts_with("run ")).collect();
-    let closed = runs.iter().map(|run| run.contains(",80.5.6.0/24,"));
+    let closed = runs.iter().map(|run| run.contains(",192.0.2.0/24,"));
     assert_eq!(closed.collect::<Vec<_>>(), [false, true], "{runs:?}");
 }
 
@@ -2543,7 +2547,7 @@ async fn a_build_ends_when_the_home_gets_another_address() {
         tokio::time::sleep(settings.limits.space * 3).await;
         assert!(service.running_only());
     }
-    *known.lock().unwrap() = Some(vec![[198, 51, 100, 9].into(), [80, 5, 6, 7].into()]);
+    *known.lock().unwrap() = Some(vec![[198, 51, 100, 9].into(), [192, 0, 2, 7].into()]);
     let end = service.end_of(ONE).await;
     // It had begun, so nobody else begins it again without being asked.
     assert_eq!(

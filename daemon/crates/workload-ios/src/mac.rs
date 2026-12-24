@@ -455,7 +455,9 @@ impl Outside {
 
     pub(crate) fn addresses(&self) -> Known {
         (self.ask)().map_err(|why| {
-            format!("the ioGrid server does not tell the address of this home on the internet: {why}")
+            format!(
+                "the ioGrid server does not tell the address of this home on the internet: {why}"
+            )
         })
     }
 
@@ -470,7 +472,9 @@ impl Outside {
 
 impl std::fmt::Debug for Outside {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.addresses().fmt(f)
+        let mut outside = f.debug_struct("Outside");
+        outside.field("addresses", &self.addresses());
+        outside.field("needed", &self.needed).finish()
     }
 }
 

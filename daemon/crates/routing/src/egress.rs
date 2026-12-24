@@ -572,7 +572,9 @@ impl EgressGuard {
     pub fn own_addresses(&self) -> Result<Vec<Ipv4Addr>, String> {
         if self.known.borrow().is_none() {
             let failed = self.failed.read().unwrap_or_else(PoisonError::into_inner);
-            return Err(failed.clone().unwrap_or_else(|| "it has not answered".into()));
+            return Err(failed
+                .clone()
+                .unwrap_or_else(|| "it has not answered".into()));
         }
         Ok(self.with_home(|home| home.outside.iter().chain(&self.by_hand).copied().collect()))
     }

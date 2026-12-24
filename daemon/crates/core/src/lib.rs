@@ -472,7 +472,9 @@ impl Supervisor {
         let ios = iogrid_workload_ios::runner_for(config.ios_runner, &settings);
         let ios_builds = match &ios {
             Err(_) if host_macos_major() == 0 => String::new(),
-            Err(why) if config.ios_runner == RunnerChoice::Off => why.to_string(),
+            Err(why) if config.ios_runner == iogrid_workload_ios::RunnerChoice::Off => {
+                why.to_string()
+            }
             Err(why) => format!("none: {why}"),
             Ok(_) => "not asked for any yet".into(),
         };
@@ -1631,14 +1633,14 @@ mod tests {
     #[tokio::test]
     async fn builds_know_the_home_by_the_same_guard() {
         let (url, _) = address_service().await;
-        let by_hand = [80, 5, 6, 7].into();
+        let by_hand = [192, 0, 2, 7].into();
         let guard = Arc::new(iogrid_routing::EgressGuard::new(&url, Some(by_hand)));
         let settings = settings_for_builds(&DaemonConfig::default(), &guard);
         // The address set by hand does not stand for the answer of our server.
         assert!(format!("{settings:?}").contains("has not answered"));
         assert!(format!("{settings:?}").contains("needed: true"));
         assert!(guard.refresh().await);
-        let known = "Ok([93.184.215.14, 80.5.6.7])";
+        let known = "Ok([93.184.215.14, 192.0.2.7])";
         let now = format!("{settings:?}");
         assert!(now.contains(known), "{now}");
         let said = DaemonConfig {

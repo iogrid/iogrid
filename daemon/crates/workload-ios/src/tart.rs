@@ -334,14 +334,13 @@ impl Tart {
     /// those of its start.
     pub(crate) async fn home_moves(&self, vm: &Vm) -> String {
         let covered = |a: &Ipv4Addr| vm.blocked.as_ref().is_some_and(|b| b.covers(*a));
-        while self.images.outside.needed {
+        loop {
             tokio::time::sleep(self.images.limits.space).await;
             let now = self.images.outside.addresses().unwrap_or_default();
-            if !now.iter().all(covered) {
+            if self.images.outside.needed && !now.iter().all(covered) {
                 return "the home of this Mac got another address on the internet".into();
             }
         }
-        std::future::pending().await
     }
 
     /// The image or the Mac? The next trials tell, with other images. If this is the

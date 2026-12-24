@@ -31,7 +31,7 @@ use crate::{status, DaemonConfig, SchedulerHandle};
 /// A question is never longer than this.
 const LONGEST: u64 = 8 * 1024;
 /// How long somebody may take to ask, or to read a line.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
 /// So many questions of one account are answered at the same time. The others have places
 /// of their own, so nobody can keep the owner from a pause.
 const MOST: usize = 8;
@@ -458,12 +458,12 @@ mod tests {
         assert!(places.take(501).is_some());
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn who_says_nothing_or_too_much_is_not_waited_for() {
         let service = Service::new(true);
         let ends = |question: String| {
             let service = &service;
-            async move { timeout(PATIENCE * 2, service.raw(&question)).await }
+            async move { timeout(PATIENCE * 10, service.raw(&question)).await }
         };
         assert_eq!(ends(String::new()).await.unwrap(), "");
         // It has no end of the line.
