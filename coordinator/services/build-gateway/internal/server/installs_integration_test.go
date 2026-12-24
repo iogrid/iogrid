@@ -265,12 +265,14 @@ func (p *phones) count(sql string, args ...any) (n int) {
 
 const activeOwn = `build_gateway_installations WHERE kind = 'own' AND ended_at IS NULL`
 
+// sweep deletes the files that nobody needs, and a minute later their rows.
 func (p *phones) sweep() {
 	p.Helper()
-	for range 2 {
+	for range 3 { // the first one may forget only what still needed the file
 		if err := p.installs[0].Sweep(context.Background()); err != nil {
 			p.Fatal(err)
 		}
+		p.later(time.Minute + time.Second)
 	}
 }
 
@@ -516,7 +518,7 @@ func TestNoSecretInARecord(t *testing.T) {
 		links := prefix + build + "/install-links"
 		p.wants("the links", 200, "", "GET", links, key, "")
 		p.wants("withdraw one", 204, "", "DELETE", links+"/"+p.linkAnswer(apiKey, build, "").ID, key, "")
-		p.wants("withdraw nothing", 204, "", "DELETE", links+"?file=nothing", key, "")
+		p.wants("withdraw nothing", 400, "unknown_result", "DELETE", links+"?file=nothing", key, "")
 	}
 	// Everything that fails on our side writes more into the log.
 	p.askingFails(errors.New("who knows the Macs is away"))
@@ -893,12 +895,40 @@ func randomBytes(n int) []byte { // that do not get smaller when they are packed
 // What the store does wrong is not the fault of the app: nothing is remembered, and the next
 // try works. So it is when the replica is stopped in the middle.
 func TestInstalls_AfterAFailure(t *testing.T) {
-	p := newPhones(t, install.Limits{}, nil)
+	var log syncBuffer
+	p := newPhones(t, install.Limits{}, slog.New(slog.NewJSONHandler(&log, nil)))
 	path := "/v1/builds/" + p.build("key-of-ada", demoApp("org.example.demo", "1.0")) + "/install-links"
 	p.files.FailReads(500, errors.New("the store is away"))
 	p.wants("the store fails", 503, "store_unavailable", "POST", path, "key-of-ada", "")
 	p.files.FailReads(0, nil)
 	p.wants("the next try", 201, "", "POST", path, "key-of-ada", "")
+
+	// The store is full although it should not be, by our own count. That is what the maker hears
+	// and what we have to look after.
+	full := linksOf(p.build("key-of-ada", demoApp("org.example.demo", "1.5")))
+	p.files.FailPuts(s3artifact.ErrFull)
+	p.wants("the store is full", 507, "store_full", "POST", full, "key-of-ada", "")
+	if s := log.String(); !strings.Contains(s, "although there should be room") {
+		t.Errorf("nobody of us hears of it: %s", s)
+	}
+	p.files.FailPuts(nil)
+	p.wants("when it has room again", 201, "", "POST", full, "key-of-ada", "")
+
+	// It fails in the middle, and not even what is there can be deleted. The sweep does it, and
+	// the room is taken until then.
+	half := linksOf(p.build("key-of-ada", demoApp("org.example.half", "1.0")))
+	p.files.FailPuts(errors.New("the store is away"))
+	p.files.FailDeletes(errors.New("the store is away"))
+	p.wants("the store fails in the middle", 503, "store_unavailable", "POST", half, "key-of-ada", "")
+	p.files.FailPuts(nil)
+	if n := p.count(filesTable + " WHERE state = 'gone' AND bytes > 0 AND bundle_id = 'org.example.half'"); n != 1 {
+		t.Errorf("%d files still take their room, want that one", n)
+	}
+	p.files.FailDeletes(nil)
+	p.sweep()
+	if n := p.count(filesTable + " WHERE state = 'gone'"); n != 0 {
+		t.Errorf("%d are left", n)
+	}
 
 	// A replica that died: its row is there, and nobody touches it.
 	path = "/v1/builds/" + p.build("key-of-ada", demoApp("org.example.demo", "2.0")) + "/install-links"

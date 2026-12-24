@@ -147,6 +147,10 @@ func TestMaking_ALongWork(t *testing.T) {
 	if !one.Idle() {
 		t.Error("it goes on with what nobody waits for")
 	}
+	if s := state(build); s != "gone" {
+		t.Errorf("the row says %q", s)
+	}
+	ahead.Add(int64(2 * time.Minute))
 	if err := two.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -245,4 +249,75 @@ func TestMaking_ALongWork(t *testing.T) {
 	if n, s := len(files.Keys("installs/")), state(build); n != there || s != "gone" || !one.Idle() {
 		t.Errorf("%d files, want %d; the one that was taken back is %q", n, there, s)
 	}
+
+	// Somebody waits, and looks once a second by now. The file gets ready in between and goes at
+	// once, taken back or for a newer version. The reason is still there.
+	for how, want := range map[string]error{"taken back": install.ErrWithdrawn, "a newer version": install.ErrFileReplaced} {
+		build = begin("dan")
+		go func() { _, err := two.NewLink(ctx, "dan", build, "", 10*time.Second); answer <- err }()
+		time.Sleep(900 * time.Millisecond)
+		files.goOn <- struct{}{}
+		for deadline := time.Now().Add(5 * time.Second); state(build) != "ready" && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		if how == "taken back" {
+			err = one.Withdraw(ctx, "dan", build, "")
+		} else {
+			files.goOn <- struct{}{}
+			_, err = one.NewLink(ctx, "dan", newBuild(), "", 10*time.Second)
+			<-files.begun
+		}
+		if err != nil {
+			t.Errorf("%s: %v", how, err)
+		}
+		if err := <-answer; !errors.Is(err, want) {
+			t.Errorf("%s: whoever waited: %v", how, err)
+		}
+	}
+
+	// It is taken back on the other replica, and the one that is at work on it does not know yet.
+	// Until it does, the maker can begin no other one. When it is dead, that is after 5 minutes.
+	install.SetTouchEvery(time.Hour)
+	far := begin("dan")
+	if err := two.Withdraw(ctx, "dan", far, ""); err != nil {
+		t.Error(err)
+	}
+	for _, next := range []string{far, newBuild()} {
+		if _, err := two.NewLink(ctx, "dan", next, "", 0); !errors.Is(err, install.ErrBusy) {
+			t.Errorf("while the other replica is at work: %v", err)
+		}
+	}
+	if err := two.Sweep(ctx); err != nil {
+		t.Error(err)
+	}
+	if s := state(far); s != "stopping" {
+		t.Errorf("the sweep takes it for %q", s)
+	}
+	ahead.Add(int64(6 * time.Minute))
+	files.goOn <- struct{}{} // and now it is ready after all
+	files.goOn <- struct{}{}
+	if _, err := two.NewLink(ctx, "dan", newBuild(), "", 10*time.Second); err != nil {
+		t.Errorf("after 6 minutes: %v", err)
+	}
+	<-files.begun
+
+	// On its own replica it ends at once, also in the line.
+	begin("eve")
+	builds := map[string]string{"bob": begin("bob"), "joe": newBuild()}
+	if _, err := one.NewLink(ctx, "joe", builds["joe"], "", 0); !errors.Is(err, install.ErrMaking) {
+		t.Fatal(err)
+	}
+	for _, maker := range []string{"joe", "bob"} {
+		build := builds[maker]
+		if err := one.Withdraw(ctx, maker, build, ""); err != nil {
+			t.Error(err)
+		}
+		for deadline := time.Now().Add(5 * time.Second); state(build) != "gone" && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		if s := state(build); s != "gone" {
+			t.Errorf("%s: it is still %q", maker, s)
+		}
+	}
+	files.goOn <- struct{}{}
 }

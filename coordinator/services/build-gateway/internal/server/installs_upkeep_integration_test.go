@@ -304,8 +304,18 @@ func TestInstalls_WithdrawTheFile(t *testing.T) {
 	in, open := p.redeem(p.link("key-of-ada", full)), p.link("key-of-ada", full)
 	p.wants("no room", 413, "too_much_stored", "POST", linksOf(other), "key-of-ada", "")
 	p.wants("somebody else", 404, "not_found", "DELETE", linksOf(full), "key-of-bob", "")
-	p.wants("another result", 204, "", "DELETE", linksOf(full)+"?file=Other.ipa", "key-of-ada", "")
+	for query, why := range map[string]string{
+		"?file=Other.ipa": "unknown_result", "?file=demo.xcarchive.zip": "unknown_result", "?file=Demo.xcarchive": "unknown_result",
+		"?flie=Demo.xcarchive.zip": "invalid_query", "?file=": "invalid_query", "?file": "invalid_query", "?file=Demo.xcarchive.zip&x=1": "invalid_query",
+		"?file=Demo.xcarchive.zip&file=Other.ipa": "invalid_query", "?file=%zz": "invalid_query",
+	} {
+		raw := p.wants("a slip: "+query, 400, why, "DELETE", linksOf(full)+query, "key-of-ada", "")
+		if !strings.Contains(string(raw), "nothing was taken back") {
+			t.Errorf("%s: it does not say that nothing has happened: %s", query, raw)
+		}
+	}
 	p.wants("nothing has changed", 200, "", "GET", app, in.Key, "")
+	p.wants("nor for the link", 200, "", "POST", look, "", refBody(open))
 	for range 2 {
 		p.wants("the file", 204, "", "DELETE", linksOf(full), "key-of-ada", "")
 	}
@@ -321,11 +331,55 @@ func TestInstalls_WithdrawTheFile(t *testing.T) {
 	// The store does not answer. The maker has withdrawn it all the same, and the sweep goes on.
 	p.files.Fail(errors.New("the store is away"))
 	p.wants("without the store", 204, "", "DELETE", linksOf(full), "key-of-ada", "")
+	p.wants("the same once more", 204, "", "DELETE", linksOf(full), "key-of-ada", "")
 	p.files.Fail(nil)
 	p.wants("its room, until it is deleted", 413, "too_much_stored", "POST", linksOf(other), "key-of-ada", "")
 	p.sweep()
 	if keys := p.files.Keys("installs/"); len(keys) != 0 {
 		t.Errorf("the sweep has left %v", keys)
+	}
+
+	// The build has no results any more, and what was made of one of them is still here.
+	p.wants("one more", 201, "", "POST", linksOf(other), "key-of-ada", "")
+	p.exec(`UPDATE build_gateway_builds SET record = record - 'artifacts'`)
+	p.wants("a slip", 400, "unknown_result", "DELETE", linksOf(other)+"?file=Other.ipa", "key-of-ada", "")
+	for range 2 {
+		p.wants("without the results", 204, "", "DELETE", linksOf(other)+"?file=Demo.xcarchive.zip", "key-of-ada", "")
+	}
+	if n := len(p.files.Keys("installs/")); n != 0 {
+		t.Errorf("%d files are left", n)
+	}
+}
+
+// The file is ready, and goes in the moment before the link for it is stored. The maker hears
+// why.
+func TestInstalls_GoneBeforeTheLink(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	build := p.build("key-of-ada", demoApp("org.example.demo", "1.0"))
+	for how, want := range map[string]error{"refusal_code = 'withdrawn'": install.ErrWithdrawn, "refusal_code = 'replaced'": install.ErrFileReplaced, "refusal_code = ''": install.ErrMaking} {
+		p.link("key-of-ada", build)
+		ctx := context.Background()
+		tx, err := p.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM build_gateway_makers FOR UPDATE`); err != nil { // whoever stores a link needs it
+			t.Fatal(err)
+		}
+		answer := make(chan error, 1)
+		go func() { _, err := p.installs[0].NewLink(ctx, "ada", build, "", 5*time.Second); answer <- err }()
+		p.soon("the link waits", func() bool {
+			return p.count("pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()") > 0
+		})
+		if _, err := tx.Exec(ctx, `UPDATE `+filesTable+` SET state = 'gone', `+how+` WHERE state = 'ready'`); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-answer; !errors.Is(err, want) {
+			t.Errorf("%s: %v", how, err)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,9 +37,9 @@ const (
 // file of 500 MB in pieces of 2 MB stays below it.
 //
 // Nothing here goes by the address of the caller: behind some entries all iPhones have the same
-// one, and a stranger could then stop the installs of everybody. Nor is there a limit for all
-// unknown links together. In front of the look into the database it would stop the real ones
-// too, behind it it would save nothing; and guessing 256 random bits is hopeless without it.
+// one, and a stranger could then stop the installs of everybody. Nor is there a number for all
+// unknown links together: it would refuse the real ones too. They stand in one line with them
+// (install.strangers), and guessing 256 random bits is hopeless without any limit.
 var perSecret = 300 // a test changes it
 
 func (h *handlers) mountInstalls(r chi.Router, limit func(http.Handler) http.Handler, idle func(http.Handler) http.Handler) {
@@ -67,11 +68,29 @@ func (h *handlers) linkRoutes(r chi.Router, wait time.Duration, maker func(*http
 	r.Post("/{id}/install-links", func(w http.ResponseWriter, r *http.Request) { h.newLink(w, r, maker(r), wait) })
 	r.Get("/{id}/install-links", func(w http.ResponseWriter, r *http.Request) { h.listLinks(w, r, maker(r)) })
 	r.Delete("/{id}/install-links", func(w http.ResponseWriter, r *http.Request) {
-		h.withdrew(w, r, h.deps.Installs.Withdraw(r.Context(), maker(r), chi.URLParam(r, "id"), r.URL.Query().Get("file")))
+		file, ok := oneFile(r.URL.RawQuery)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_query", "nothing was taken back: the address may have ?file=<name of a result>, once, and nothing else; without it everything of the build is taken back")
+			return
+		}
+		h.withdrew(w, r, h.deps.Installs.Withdraw(r.Context(), maker(r), chi.URLParam(r, "id"), file))
 	})
 	r.Delete("/{id}/install-links/{link}", func(w http.ResponseWriter, r *http.Request) {
 		h.withdrew(w, r, h.deps.Installs.WithdrawLink(r.Context(), maker(r), chi.URLParam(r, "id"), chi.URLParam(r, "link")))
 	})
+}
+
+// oneFile returns the result that a query names, or nothing if there is no query. It takes no
+// other one: with a slip in "file", or nothing behind it, the caller did not mean all results.
+func oneFile(query string) (string, bool) {
+	if query == "" {
+		return "", true
+	}
+	q, err := url.ParseQuery(query)
+	if err != nil || len(q) != 1 || len(q["file"]) != 1 || q["file"][0] == "" {
+		return "", false
+	}
+	return q["file"][0], true
 }
 
 // noStoreForLinks is noStore for the paths of linkRoutes. It stands in front of the sign-in,
@@ -324,6 +343,8 @@ func (h *handlers) installError(w http.ResponseWriter, r *http.Request, err erro
 		{install.ErrReplaced, http.StatusGone, "replaced", 0},
 		{install.ErrWithdrawn, http.StatusGone, "withdrawn", 0},
 		{install.ErrOtherFile, http.StatusNotFound, "no_such_file", 0},
+		{install.ErrFileReplaced, http.StatusGone, "replaced", 0},
+		{install.ErrNoResult, http.StatusBadRequest, "unknown_result", 0},
 		{install.ErrNotFinished, http.StatusConflict, "build_not_succeeded", 0},
 		{install.ErrSeveralApps, http.StatusConflict, "several_apps", 0},
 		{install.ErrNoApp, http.StatusUnprocessableEntity, "no_app", 0},
@@ -334,6 +355,7 @@ func (h *handlers) installError(w http.ResponseWriter, r *http.Request, err erro
 		{install.ErrStoreAway, http.StatusServiceUnavailable, "store_unavailable", askAgain},
 		{install.ErrTrustUnknown, http.StatusServiceUnavailable, "trust_unknown", askAgain},
 		{install.ErrBusy, http.StatusServiceUnavailable, "busy", askAgain},
+		{install.ErrCrowd, http.StatusServiceUnavailable, "busy", askAgain},
 	} {
 		if !errors.Is(err, known.err) {
 			continue

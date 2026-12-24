@@ -125,6 +125,9 @@ func rightsOf(programs []archive.Program, lists map[string][]string) Rights {
 	fileName := func(p archive.Program) string { return notInAName.ReplaceAllString(p.Name, "_") }
 	for _, p := range programs {
 		called[fileName(p)]++
+		if p.BundleID != fileName(p) {
+			called[p.BundleID]++ // a file with this name is not of another program with it
+		}
 	}
 	// The Mac calls the second file of one name "2-<name>", and then nobody knows which is which.
 	named := func(name string) (names []string, ok bool) {

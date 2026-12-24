@@ -40,6 +40,7 @@ func TestRightsOf(t *testing.T) {
 		"for each":               {[]archive.Program{app, widget}, map[string][]string{"My_Demo": push, "Widget": {}}, true, []ProgramRights{list(app, "aps-environment"), list(widget)}},
 		"two of one program":     {[]archive.Program{widget, twin}, map[string][]string{"Widget": push}, false, nil},
 		"which of the two":       {[]archive.Program{widget, twin}, map[string][]string{"Widget": push, "org.example.demo.twin": {}}, false, []ProgramRights{list(twin)}},
+		"called like the widget": {[]archive.Program{{BundleID: "org.example.demo", Name: "org.example.demo.widget"}, widget}, map[string][]string{"org.example.demo.widget": push}, false, []ProgramRights{list(widget, "aps-environment")}},
 		"beside what is foreign": {[]archive.Program{app}, map[string][]string{"My_Demo": push, "Other": {"get-task-allow"}}, true, []ProgramRights{list(app, "aps-environment")}},
 	} {
 		want := Rights{Known: c.known, Programs: append([]ProgramRights{}, c.want...)}

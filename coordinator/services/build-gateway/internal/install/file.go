@@ -15,6 +15,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 )
 
 // fileOf returns the file for the iPhone out of a build, and makes it if there is none.
@@ -48,7 +49,11 @@ func (s *Service) fileOf(ctx context.Context, b *builds.Build, result string, wa
 	if commit.MatchString(b.GitRef) {
 		facts.Commit = b.GitRef
 	}
-	f, created, err := s.Store.Begin(ctx, &File{
+	// Also if the person hangs up at this moment: a file that is begun needs somebody at work on
+	// it, or its maker can begin no other one for some minutes.
+	whole, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	f, created, err := s.Store.Begin(whole, &File{
 		ID: newID(), WorkspaceID: b.WorkspaceID, BuildID: b.ID, Result: art.Name, ResultSHA256: art.SHA256,
 		ProviderID: art.ProviderID, AttemptID: art.AttemptID, State: Making, Facts: facts, MadeAt: s.Now(),
 	}, s.Now().Add(-silent))
@@ -59,7 +64,13 @@ func (s *Service) fileOf(ctx context.Context, b *builds.Build, result string, wa
 		// It goes on if the person does not wait for the answer. The copy is for the work, f
 		// for the answer.
 		work := *f
-		s.making.Go(func() { s.make(&work, b, art.SizeBytes) })
+		ctx, stop := context.WithCancel(s.running)
+		s.stops.Store(f.ID, stop)
+		s.making.Go(func() {
+			defer s.stops.Delete(work.ID)
+			defer stop()
+			s.make(ctx, stop, &work, b, art.SizeBytes)
+		})
 	}
 	return s.wait(ctx, f, wait)
 }
@@ -146,7 +157,7 @@ func (s *Service) wait(ctx context.Context, f *File, wait time.Duration) (*File,
 			return f, nil
 		case Refused:
 			return nil, f.Refusal
-		case Gone:
+		case Stopping, Gone:
 			return nil, f.whyGone()
 		}
 		select {
@@ -158,7 +169,7 @@ func (s *Service) wait(ctx context.Context, f *File, wait time.Duration) (*File,
 		}
 		next, err := s.Store.File(ctx, f.ID)
 		if errors.Is(err, ErrNoFile) {
-			return nil, ErrStoreAway // it failed, and what was left of it is deleted
+			return nil, ErrStoreAway // nobody knows any more why; a file says it for a minute
 		}
 		if err != nil {
 			return nil, err
@@ -178,15 +189,15 @@ func (f *File) whyGone() error {
 		return ErrStoreFull
 	case withdrawn:
 		return ErrWithdrawn
+	case replaced:
+		return ErrFileReplaced
 	}
 	return ErrStoreAway
 }
 
-// make fills f and stores what became of it.
-func (s *Service) make(f *File, b *builds.Build, size int64) {
-	ctx, cancel := context.WithCancel(s.running)
-	defer cancel()
-	s.making.Go(func() { s.keepAlive(ctx, cancel, f.ID) })
+// make fills f and stores what became of it. stop ends ctx.
+func (s *Service) make(ctx context.Context, stop func(), f *File, b *builds.Build, size int64) {
+	s.making.Go(func() { s.keepAlive(ctx, stop, f.ID) })
 	log := s.Logger.With(slog.String("file_id", f.ID), slog.String("build_id", f.BuildID))
 	began := time.Now()
 	var rights Rights
@@ -195,8 +206,8 @@ func (s *Service) make(f *File, b *builds.Build, size int64) {
 	err := s.places.Acquire(ctx, 1)
 	if err == nil {
 		defer s.places.Release(1)
-		work, stop := context.WithTimeout(ctx, makeLimit)
-		defer stop()
+		work, cancel := context.WithTimeout(ctx, makeLimit)
+		defer cancel()
 		began = time.Now()
 		rights, err = s.fill(work, f, b, size)
 	}
@@ -213,6 +224,10 @@ func (s *Service) make(f *File, b *builds.Build, size int64) {
 		f.Refusal = &archive.Problem{Code: noRoom, Detail: s.largest(ctx, f.WorkspaceID)}
 		log.Info("the maker has no room for this app")
 	case errors.Is(err, ErrStoreFull):
+		f.Refusal = &archive.Problem{Code: storeFull}
+	case errors.Is(err, s3artifact.ErrFull):
+		log.Error("the object store takes nothing more, although there should be room; is its quota, or its disk, smaller than BUILD_GATEWAY_MAX_STORED_MB?",
+			slog.String("error", err.Error()))
 		f.Refusal = &archive.Problem{Code: storeFull}
 	case errors.Is(err, ErrNoFile), ctx.Err() != nil:
 		// The program ends, or the file was given up from outside: its maker has withdrawn it, or
@@ -240,21 +255,29 @@ func (s *Service) largest(ctx context.Context, makerID string) string {
 	return ". The most is kept for " + strings.Join(each, ", ")
 }
 
-// finish stores what became of f, also when the program is about to end.
+// finish stores what became of f, also when the program is about to end. A file that was given up
+// from outside, by its maker or by another replica, is deleted by us: we were at work on it, and
+// what was there before may be deleted already.
 func (s *Service) finish(ctx context.Context, f *File, r Rights) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	if f.State != Ready && f.Bytes > 0 {
+		// Room was kept for it, so a part of it may be in the store. If that cannot be deleted
+		// now, the room stays taken until the sweep has done it.
+		if err := s.Storage.DeletePrefix(ctx, prefix(f.ID)); err != nil {
+			s.Logger.Warn("a file that was not finished may still be there", slog.String("file_id", f.ID), slog.String("error", err.Error()))
+		} else {
+			f.Bytes = 0
+		}
+	}
 	kept, gone, err := s.Store.Finish(ctx, f, r)
 	if err != nil {
 		// It counts as being made until it was silent for a while, and is then deleted.
 		s.Logger.Warn("what became of a file for the iPhone is not stored", slog.String("file_id", f.ID), slog.String("error", err.Error()))
 		return
 	}
-	if !kept && f.State == Ready {
-		// It was given up from outside, and what was there by then may be deleted already.
-		if err := s.Storage.DeletePrefix(ctx, prefix(f.ID)); err != nil {
-			s.Logger.Error("a file that nobody knows is left in the store", slog.String("key", f.key()), slog.String("error", err.Error()))
-		}
+	if !kept {
+		gone = append(gone, f.ID)
 	}
 	s.clear(ctx, gone)
 }
@@ -303,6 +326,7 @@ func (s *Service) fill(ctx context.Context, f *File, b *builds.Build, size int64
 	if err := s.Store.KeepRoom(ctx, f.ID, app.BundleID, app.Bytes, s.room); err != nil {
 		return Rights{}, err
 	}
+	f.Bytes = app.Bytes
 	if err := s.unchanged(from, f); err != nil {
 		return Rights{}, err
 	}
