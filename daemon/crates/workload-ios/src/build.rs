@@ -5,7 +5,7 @@ use std::time::Duration;
 use bytes::BytesMut;
 use tokio::sync::Notify;
 
-use crate::api::{checksum, Answer, Assignment, Attempt, Source};
+use crate::api::{checksum, Answer, Assignment, Attempt, NotTaken, Source};
 use crate::logs::{Logs, Masker};
 use crate::place::Place;
 use crate::scripts::{self, Pattern, Results};
@@ -348,16 +348,14 @@ async fn send_result(
     for _ in 0..TRIES {
         let content = place.read(scripts::RESULT).map_err(lost)?;
         let answer = attempt.result(name, size, sha256, content).await;
-        // It is what the build has made, so another try or another Mac changes nothing.
-        let refused = |why| End::Refused(format!("{name} cannot be returned: {why}"));
+        let refused = |why| match why {
+            // It is what the build has made, so another try or another Mac changes nothing.
+            NotTaken::Wrong(why) => End::Refused(format!("{name} cannot be returned: {why}")),
+            NotTaken::Store(why) => End::Fault(format!("{name} cannot be returned: {why}")),
+        };
         match answer.map_err(refused)? {
             Answer::Taken => return Ok(()),
             Answer::Over => return Err(End::Stopped(StopReason::Over)),
-            Answer::Refused(413) => {
-                return Err(End::Fault(format!(
-                    "{name} is larger than a result may be ({size} bytes)"
-                )));
-            }
             // It broke off on the way or arrived damaged.
             Answer::Refused(400) => tokio::time::sleep(Duration::from_secs(1)).await,
             Answer::Refused(code) => {

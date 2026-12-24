@@ -4,6 +4,7 @@
 //! A script goes in over standard input, because it holds the customer's
 //! settings and secrets: a command line can be read by every program on the Mac.
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -18,7 +19,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::logs::Masker;
-use crate::mac;
+use crate::mac::{self, Tools};
 
 /// The end of a script is a line of its own with a random word (`$0`) and the
 /// exit code. `tart exec` also ends with 1 when it loses the VM, so without that
@@ -46,8 +47,10 @@ const ANSWER_PAUSE: Duration = Duration::from_secs(5);
 pub(crate) enum Place {
     /// A running VM; scripts start in `~/build`.
     Vm {
-        /// The `tart` program.
-        tart: String,
+        /// The programs of this Mac.
+        tools: Box<Tools>,
+        /// Where Tart has the VM.
+        home: PathBuf,
         /// The VM's name.
         name: String,
     },
@@ -78,8 +81,8 @@ impl Place {
     ) -> Result<i32, String> {
         let marker = format!("iogrid-exit-{}", Uuid::new_v4().simple());
         let mut command = match self {
-            Self::Vm { tart, name } => {
-                let mut c = Command::new(tart);
+            Self::Vm { tools, home, name } => {
+                let mut c = tools.tart(home);
                 c.args(["exec", "-i", name, "/bin/bash", "-lc", VM_SHELL, &marker]);
                 c
             }
@@ -115,18 +118,22 @@ impl Place {
 
     /// Whether scripts can still run here.
     pub(crate) async fn answers(&self) -> bool {
-        let Self::Vm { tart, name } = self else {
-            return true;
-        };
         for pause in [Duration::ZERO, ANSWER_PAUSE, ANSWER_PAUSE] {
             tokio::time::sleep(pause).await;
-            let mut command = Command::new(tart);
-            let answer = mac::output(command.args(["exec", name, "true"]), ANSWER_LIMIT);
-            if answer.await.is_ok() {
+            if self.answers_now(ANSWER_LIMIT).await {
                 return true;
             }
         }
         false
+    }
+
+    pub(crate) async fn answers_now(&self, limit: Duration) -> bool {
+        let Self::Vm { tools, home, name } = self else {
+            return true;
+        };
+        let mut command = tools.tart(home);
+        // The program that answers is in the hands of the customer.
+        mac::succeeds(command.args(["exec", name, "true"]), limit).await
     }
 
     /// End what the last script left running on this Mac, and wait until it is
@@ -160,14 +167,18 @@ impl Place {
         let mut command = self.plain(&format!("cat >> {file}"), true);
         command.stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = spawn(command.stdin(Stdio::piped()))?;
-        if let Some(mut pipe) = child.stdin.take() {
-            let _ = pipe.write_all(&data).await;
-        }
-        let out = child.wait_with_output().await.map_err(|e| e.to_string())?;
-        if out.status.success() {
+        let pipe = child.stdin.take();
+        let write = async move {
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.write_all(&data).await;
+            }
+        };
+        let ((), said) = tokio::join!(write, mac::end_of(child.stderr.take()));
+        let status = child.wait().await.map_err(|e| e.to_string())?;
+        if status.success() {
             return Ok(());
         }
-        Err(format!("{}; {}", out.status, last_line(&out.stderr)))
+        Err(format!("{status}; {}", last_line(&said)))
     }
 
     /// Read `file`, a fixed name in the build's folder, as a stream. The stream
@@ -211,8 +222,8 @@ impl Place {
     /// A command without anything of the customer in it.
     fn plain(&self, text: &str, stdin: bool) -> Command {
         match self {
-            Self::Vm { tart, name } => {
-                let mut c = Command::new(tart);
+            Self::Vm { tools, home, name } => {
+                let mut c = tools.tart(home);
                 c.arg("exec");
                 if stdin {
                     c.arg("-i");
@@ -235,13 +246,28 @@ impl Place {
 fn host_shell(dir: &Path) -> Command {
     let mut c = Command::new("/bin/bash");
     c.current_dir(dir).env_clear();
-    for name in ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG"] {
+    if let Some(home) = home_for(dir, std::env::var_os("HOME")) {
+        // Apple's programs take the folder of the account, which nobody can write in for
+        // that of a service, unless this names another one.
+        c.env("HOME", &home).env("CFFIXED_USER_HOME", home);
+    }
+    for name in ["USER", "LOGNAME", "SHELL", "PATH", "LANG"] {
         if let Some(value) = std::env::var_os(name) {
             c.env(name, value);
         }
     }
     c.env("TMPDIR", dir.join("tmp"));
     c
+}
+
+/// The home folder for a build in `dir`: that of the person who runs this program. The one
+/// of the service is its state folder, with its key, so a build gets its own there.
+fn home_for(dir: &Path, home: Option<OsString>) -> Option<OsString> {
+    let state_dir = dir.parent().and_then(Path::parent);
+    if home.is_some() && home.as_deref().map(Path::new) == state_dir {
+        return Some(dir.join("home").into());
+    }
+    home
 }
 
 #[cfg(unix)]
@@ -412,6 +438,16 @@ mod tests {
             })
             .await;
         (code, seen)
+    }
+
+    #[test]
+    fn a_build_in_the_service_does_not_write_beside_its_key() {
+        let state = Path::new("/private/var/iogrid");
+        let dir = state.join("ios-builds/one");
+        let of = |home: &str| home_for(&dir, Some(home.into())).unwrap();
+        assert_eq!(of("/private/var/iogrid"), dir.join("home"));
+        assert_eq!(of("/Users/me"), "/Users/me");
+        assert_eq!(home_for(&dir, None), None);
     }
 
     #[tokio::test]

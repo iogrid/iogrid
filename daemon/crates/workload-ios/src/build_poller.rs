@@ -18,12 +18,11 @@ use uuid::Uuid;
 
 use crate::api::{Assignment, Assignments, Attempt, PROTOCOL, REQUEST_TIMEOUT};
 use crate::build::End;
+use crate::images::Job;
 use crate::logs::{Logs, Masker};
 use crate::tart::Offer;
 use crate::{Runner, RunnerKind, Stop, StopReason};
 
-/// How often this Mac looks whether it can still build.
-const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 /// How long a final status is reported to a service that does not take it (#843).
 /// Before that the service gives up the build itself, after eight hours, and says so.
 const REPORT_LIMIT: Duration = Duration::from_secs(12 * 3600);
@@ -70,6 +69,8 @@ pub fn spawn_build_poller(
         running: HashMap::new(),
         reports: HashMap::new(),
         trial: None,
+        job: None,
+        paused: None,
         tasks: JoinSet::new(),
         problem: None,
         offer: Offer::default(),
@@ -93,6 +94,10 @@ struct Poller {
     reports: HashMap<Uuid, Value>,
     /// A trial start of a virtual machine that runs now.
     trial: Option<Stop>,
+    /// An image that is being made or fetched now.
+    job: Option<Stop>,
+    /// Why the owner wants no builds now.
+    paused: Option<String>,
     tasks: JoinSet<Done>,
     /// Why this Mac cannot build now.
     problem: Option<String>,
@@ -105,6 +110,7 @@ enum Done {
     /// The build is over here. With its final report, if there is one.
     Build(Uuid, Option<Value>),
     Trial,
+    Job,
 }
 
 impl Poller {
@@ -139,7 +145,7 @@ impl Poller {
                 state = now;
             }
         }
-        for stop in self.running.values().chain(&self.trial) {
+        for stop in self.running.values().chain(&self.trial).chain(&self.job) {
             stop.now(StopReason::Shutdown);
         }
         let all = async { while self.tasks.join_next().await.is_some() {} };
@@ -156,19 +162,37 @@ impl Poller {
                     self.running.remove(&build);
                     self.reports.extend(report.map(|r| (build, r)));
                 }
+                Ok(Done::Job) => self.job = None,
                 Ok(Done::Trial) | Err(_) => self.trial = None,
             }
             self.check_at = Instant::now();
         }
-        if Instant::now() >= self.check_at {
-            (self.offer, self.problem) = match self.runner.ready().await {
-                Ok(offer) => (offer, None),
-                Err(why) => (Offer::default(), Some(why)),
-            };
-            self.check_at = Instant::now() + CHECK_INTERVAL;
+        let paused = (self.runner.paused)();
+        if paused != self.paused {
+            self.paused = paused;
+            self.check_at = Instant::now();
+        }
+        if Instant::now() < self.check_at {
+            return;
+        }
+        (self.offer, self.problem) = match self.runner.ready().await {
+            Ok(offer) => (offer, None),
+            Err(why) => (Offer::default(), Some(why)),
+        };
+        self.check_at = Instant::now() + self.runner.limits.check;
+        if self.runner.kind != RunnerKind::Tart {
+            return;
+        }
+        if self.paused.is_some() {
+            // Whoever pauses his Mac wants his line and his memory back. The job goes on
+            // later from where it is.
+            for stop in self.trial.iter().chain(&self.job) {
+                stop.now(StopReason::Over);
+            }
+            return;
         }
         if self.trial.is_none() {
-            if let Some(image) = self.runner.tart.trial().await {
+            if let Some(image) = self.runner.tart.trial() {
                 let stop = Stop::default();
                 self.trial = Some(stop.clone());
                 let (runner, free) = (Arc::clone(&self.runner), Arc::clone(&self.free));
@@ -176,6 +200,17 @@ impl Poller {
                     let _place = free.acquire().await;
                     runner.trial(&image, &stop).await;
                     Done::Trial
+                });
+            }
+        }
+        if self.job.is_none() {
+            if let Some(job) = self.runner.tart.job().await {
+                let stop = Stop::default();
+                self.job = Some(stop.clone());
+                let runner = Arc::clone(&self.runner);
+                self.tasks.spawn(async move {
+                    get_an_image(&runner, &job, &stop).await;
+                    Done::Job
                 });
             }
         }
@@ -312,6 +347,9 @@ impl Poller {
             (Some(why), _) => format!("cannot build: {why}"),
             (None, RunnerKind::Tart) => {
                 let mut ready = "ready, each build in its own virtual machine".to_string();
+                if let Some(job) = self.runner.tart.images.job() {
+                    ready += &format!("; {job}");
+                }
                 if !self.offer.cannot_start.is_empty() {
                     let images = self.offer.cannot_start.join(", ");
                     ready += &format!("; none starts with {images}");
@@ -326,6 +364,21 @@ impl Poller {
 /// Resolves when the program is to end.
 async fn ended(shutdown: &mut watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|end| *end).await;
+}
+
+/// Make or fetch an image. It belongs to this program and not to a build.
+async fn get_an_image(runner: &Runner, job: &Job, stop: &Stop) {
+    let what = job.what();
+    tracing::info!("{what}");
+    let work = runner.tart.images.run(job, |line| tracing::info!("{line}"));
+    tokio::select! {
+        biased;
+        _ = stop.wait() => tracing::info!("{what}: stopped, it goes on later"),
+        done = work => match done {
+            Ok(image) => tracing::info!(image = image.name, "{what}: done"),
+            Err(broken) => tracing::warn!(?broken, "{what}: not done"),
+        },
+    }
 }
 
 /// Wait for a free place on this Mac, then build. Everything of the build is

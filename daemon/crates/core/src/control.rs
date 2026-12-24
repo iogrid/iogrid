@@ -1,0 +1,449 @@
+//! What the people of a Mac ask the service: `iogridd status`, `pause`, `resume`, `stop`
+//! and `ios-image`, and the menu bar app.
+//!
+//! On macOS iogridd is a service with an account of its own, and its state folder, with
+//! the key of the local web interface, is closed for everybody else. So it listens on a
+//! Unix socket that all may open, and the kernel says who asks. Everybody may see how it
+//! is. The rest is for the administrators and for the person who installed it.
+//!
+//! One question for each connection, a line of JSON: `{"cmd":"pause"}`. The answer is any
+//! number of lines `{"say":"..."}` for the person and a last one, `{"ok":true}` or
+//! `{"ok":false,"error":"..."}`. For `quit` it is the last one alone, which is all that
+//! `installer/macos/statusbar` reads.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::OwnedWriteHalf;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{mpsc, Notify, Semaphore};
+use tokio::time::timeout;
+
+use crate::ios_image::{self, ImageCmd};
+use crate::{status, DaemonConfig, SchedulerHandle};
+
+/// A question is never longer than this.
+const LONGEST: u64 = 8 * 1024;
+/// How long somebody may take to ask, or to read a line.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// More people do not ask at the same time.
+const MOST: usize = 16;
+
+/// A question.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "kebab-case")]
+pub enum Ask {
+    /// How is it?
+    Status,
+    /// Take no builds and no traffic, until `Resume`.
+    Pause,
+    /// Go on.
+    Resume,
+    /// End. launchd starts it again with the Mac.
+    Quit,
+    /// See [`ImageCmd`].
+    IosImage {
+        /// What to do.
+        what: ImageCmd,
+    },
+}
+
+/// A line of the answer.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Line {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    say: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    /// How `iogridd` ends that has asked, if not with 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<i32>,
+}
+
+/// Who may do more than look.
+#[derive(Debug, Clone)]
+pub struct People {
+    /// A file of root with the number of the person who installed iogridd.
+    pub installed_by: PathBuf,
+    /// The group of the administrators.
+    pub admins: u32,
+}
+
+impl People {
+    async fn may_change(&self, uid: u32) -> bool {
+        let is = |text: &str, number: u32| text.trim().parse() == Ok(number);
+        if uid == 0 || std::fs::read_to_string(&self.installed_by).is_ok_and(|t| is(&t, uid)) {
+            return true;
+        }
+        let mut id = tokio::process::Command::new("/usr/bin/id");
+        id.args(["-G", &uid.to_string()]).kill_on_drop(true);
+        let groups = timeout(PATIENCE, id.stdin(Stdio::null()).output()).await;
+        groups.is_ok_and(|out| {
+            out.is_ok_and(|out| {
+                let groups = String::from_utf8_lossy(&out.stdout);
+                out.status.success() && groups.split_whitespace().any(|g| is(g, self.admins))
+            })
+        })
+    }
+}
+
+/// The side of the service.
+#[derive(Debug)]
+pub struct Control {
+    /// Its state folder.
+    pub state_dir: PathBuf,
+    /// Knows the pause.
+    pub scheduler: SchedulerHandle,
+    /// Ends the program.
+    pub shutdown: Arc<Notify>,
+    /// Who may do more than look.
+    pub people: People,
+}
+
+/// Listen on `socket`, for everybody on this machine. Its folder has to be there.
+pub fn listen(socket: &Path) -> io::Result<UnixListener> {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::remove_file(socket) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let listener = UnixListener::bind(socket)?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o666))?;
+    Ok(listener)
+}
+
+/// Answer until this future is dropped.
+pub async fn serve(listener: UnixListener, control: Arc<Control>) {
+    let places = Arc::new(Semaphore::new(MOST));
+    loop {
+        let connection = match listener.accept().await {
+            Ok((connection, _)) => connection,
+            Err(e) => {
+                tracing::warn!(error = %e, "the control socket");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+        };
+        let Ok(place) = Arc::clone(&places).try_acquire_owned() else {
+            continue;
+        };
+        let control = Arc::clone(&control);
+        tokio::spawn(async move {
+            let _place = place;
+            if let Err(e) = control.answer(connection).await {
+                tracing::debug!(error = %e, "somebody asked and did not hear the answer");
+            }
+        });
+    }
+}
+
+impl Control {
+    async fn answer(&self, connection: UnixStream) -> io::Result<()> {
+        let who = connection.peer_cred()?.uid();
+        let (question, mut to) = connection.into_split();
+        let mut question = BufReader::new(question);
+        let mut line = String::new();
+        let mut first = (&mut question).take(LONGEST);
+        timeout(PATIENCE, first.read_line(&mut line)).await??;
+        let ask = match serde_json::from_str(&line) {
+            Ok(ask) => ask,
+            Err(_) => return refuse(&mut to, "this iogridd does not know that").await,
+        };
+        if !matches!(ask, Ask::Status) {
+            if !self.people.may_change(who).await {
+                let why = "only an administrator of this Mac, or the person who installed \
+                           iogridd, may do that";
+                return refuse(&mut to, why).await;
+            }
+            tracing::info!(?ask, who, "asked on the control socket");
+        }
+        let mut code = 0;
+        match ask {
+            Ask::Status => match DaemonConfig::read(&self.state_dir) {
+                Ok(config) => {
+                    let (words, exit) = status::report(&config).await;
+                    say(&mut to, &words).await?;
+                    code = exit;
+                }
+                Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
+            },
+            Ask::Pause => {
+                self.scheduler.set_manual_pause(true);
+                say(&mut to, status::PAUSED).await?;
+            }
+            Ask::Resume => {
+                self.scheduler.set_manual_pause(false);
+                say(&mut to, status::RESUMED).await?;
+            }
+            Ask::Quit => self.shutdown.notify_one(),
+            Ask::IosImage { what } => {
+                let config = match DaemonConfig::read(&self.state_dir) {
+                    Ok(config) => config,
+                    Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
+                };
+                let (heard, mut lines) = mpsc::unbounded_channel();
+                let job = ios_image::run(&config, what, move |line: &str| {
+                    let _ = heard.send(line.to_string());
+                });
+                tokio::pin!(job);
+                let mut more = [0];
+                let done = loop {
+                    tokio::select! {
+                        biased;
+                        Some(line) = lines.recv() => say(&mut to, &line).await?,
+                        done = &mut job => break done,
+                        // Whoever asked has pressed Ctrl-C. The job ends with that.
+                        _ = question.read(&mut more) => return Ok(()),
+                    }
+                };
+                while let Ok(line) = lines.try_recv() {
+                    say(&mut to, &line).await?;
+                }
+                if let Err(why) = done {
+                    return refuse(&mut to, &why).await;
+                }
+            }
+        }
+        let end = Line {
+            ok: Some(true),
+            code: (code != 0).then_some(code),
+            ..Line::default()
+        };
+        write(&mut to, &end).await
+    }
+}
+
+async fn say(to: &mut OwnedWriteHalf, words: &str) -> io::Result<()> {
+    let line = Line {
+        say: Some(words.into()),
+        ..Line::default()
+    };
+    write(to, &line).await
+}
+
+async fn refuse(to: &mut OwnedWriteHalf, why: &str) -> io::Result<()> {
+    let line = Line {
+        ok: Some(false),
+        error: Some(why.into()),
+        ..Line::default()
+    };
+    write(to, &line).await
+}
+
+async fn write(to: &mut OwnedWriteHalf, line: &Line) -> io::Result<()> {
+    let line = serde_json::to_string(line)? + "\n";
+    timeout(PATIENCE, to.write_all(line.as_bytes())).await?
+}
+
+/// What came of a question.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// It is done, and `iogridd` ends with this.
+    Done(i32),
+    /// The service says why it did not do it.
+    No(String),
+    /// Nobody answers.
+    Nobody(String),
+}
+
+/// Ask the service that listens on `socket`. `hear` gets each line for the person.
+pub async fn ask(socket: &Path, what: &Ask, mut hear: impl FnMut(&str)) -> Answer {
+    let nobody = |e: &dyn std::fmt::Display| Answer::Nobody(e.to_string());
+    let connection = match UnixStream::connect(socket).await {
+        Ok(connection) => connection,
+        Err(e) => return nobody(&format!("nothing answers on {}: {e}", socket.display())),
+    };
+    let (from, mut to) = connection.into_split();
+    let question = serde_json::to_string(what).unwrap_or_default() + "\n";
+    if let Err(e) = to.write_all(question.as_bytes()).await {
+        return nobody(&e);
+    }
+    let mut lines = BufReader::new(from).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let line: Line = match serde_json::from_str(&line) {
+            Ok(line) => line,
+            Err(_) => return nobody(&"another program answers there"),
+        };
+        if let Some(words) = &line.say {
+            hear(words);
+        }
+        match line.ok {
+            Some(true) => return Answer::Done(line.code.unwrap_or(0)),
+            Some(false) => return Answer::No(line.error.unwrap_or_default()),
+            None => {}
+        }
+    }
+    nobody(&"it ended before it had answered")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iogrid_scheduler::{PauseReason, State};
+
+    struct Service {
+        dir: tempfile::TempDir,
+        scheduler: SchedulerHandle,
+        shutdown: Arc<Notify>,
+    }
+
+    impl Service {
+        /// `installed_by` this user, or by another one.
+        fn new(by_me: bool) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let me = std::os::unix::fs::MetadataExt::uid(&dir.path().metadata().unwrap());
+            let person = if by_me { me } else { me + 1 };
+            std::fs::write(dir.path().join("installed-by"), format!("{person}\n")).unwrap();
+            let config = DaemonConfig {
+                state_dir: dir.path().into(),
+                // A port on which nobody listens.
+                ui_listen: "127.0.0.1:9".parse().unwrap(),
+                ..DaemonConfig::default()
+            };
+            config.save().unwrap();
+            let service = Self {
+                scheduler: SchedulerHandle::new(config.scheduler()),
+                shutdown: Arc::new(Notify::new()),
+                dir,
+            };
+            let control = Control {
+                state_dir: service.dir.path().into(),
+                scheduler: service.scheduler.clone(),
+                shutdown: Arc::clone(&service.shutdown),
+                people: People {
+                    installed_by: service.dir.path().join("installed-by"),
+                    // Nobody is in it.
+                    admins: 4_000_000_000,
+                },
+            };
+            let listener = listen(&service.socket()).unwrap();
+            tokio::spawn(serve(listener, Arc::new(control)));
+            service
+        }
+
+        fn socket(&self) -> PathBuf {
+            self.dir.path().join("iogridd.sock")
+        }
+
+        async fn ask(&self, what: Ask) -> (Answer, Vec<String>) {
+            let mut said = Vec::new();
+            let hear = |line: &str| said.push(line.to_string());
+            let answer = ask(&self.socket(), &what, hear).await;
+            (answer, said)
+        }
+
+        fn paused(&self) -> bool {
+            self.scheduler.current() == State::Paused(PauseReason::ManuallyPaused)
+        }
+
+        async fn raw(&self, question: &str) -> String {
+            let mut connection = UnixStream::connect(self.socket()).await.unwrap();
+            connection.write_all(question.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            connection.read_to_string(&mut answer).await.unwrap();
+            answer
+        }
+    }
+
+    #[tokio::test]
+    async fn the_person_who_installed_it_can_pause_and_stop_it() {
+        let service = Service::new(true);
+        assert_eq!(service.ask(Ask::Pause).await.0, Answer::Done(0));
+        assert!(service.paused());
+        assert_eq!(service.ask(Ask::Resume).await.0, Answer::Done(0));
+        assert!(!service.paused());
+        // The menu bar app reads one short line.
+        assert_eq!(service.raw("{\"cmd\":\"quit\"}\n").await, "{\"ok\":true}\n");
+        timeout(PATIENCE, service.shutdown.notified())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn everybody_else_can_only_look() {
+        let service = Service::new(false);
+        let image = ImageCmd::Delete {
+            version: None,
+            all: true,
+        };
+        for ask in [
+            Ask::Pause,
+            Ask::Resume,
+            Ask::Quit,
+            Ask::IosImage { what: image },
+        ] {
+            let Answer::No(why) = service.ask(ask.clone()).await.0 else {
+                panic!("{ask:?} was done");
+            };
+            assert!(why.contains("only an administrator"), "{why}");
+        }
+        assert!(!service.paused());
+        let quit = timeout(Duration::from_millis(100), service.shutdown.notified()).await;
+        assert!(quit.is_err());
+        // It does not run, or not as this machine: `status` says that with its exit code.
+        let (answer, said) = service.ask(Ask::Status).await;
+        assert_eq!(answer, Answer::Done(3));
+        assert!(said[0].contains("does not run"), "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn administrators_may_do_it_too() {
+        let people = |admins| People {
+            installed_by: "/nowhere".into(),
+            admins,
+        };
+        let out = std::process::Command::new("/usr/bin/id").output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let number = |name: &str| -> u32 {
+            let rest = text.split_once(name).unwrap().1;
+            rest[..rest.find('(').unwrap()].parse().unwrap()
+        };
+        let (uid, gid) = (number("uid="), number("gid="));
+        assert!(people(gid).may_change(uid).await);
+        assert!(uid == 0 || !people(4_000_000_000).may_change(uid).await);
+        assert!(people(4_000_000_000).may_change(0).await);
+    }
+
+    #[tokio::test]
+    async fn what_the_images_say_reaches_the_person() {
+        let service = Service::new(true);
+        let list = Ask::IosImage {
+            what: ImageCmd::List,
+        };
+        let (answer, said) = service.ask(list).await;
+        assert_eq!(
+            (answer, said),
+            (Answer::Done(0), vec!["no image is here".into()])
+        );
+        let delete = Ask::IosImage {
+            what: ImageCmd::Delete {
+                version: Some("26.5".into()),
+                all: false,
+            },
+        };
+        let (answer, _) = service.ask(delete).await;
+        assert_eq!(answer, Answer::No("there is no such image here".into()));
+    }
+
+    #[tokio::test]
+    async fn nonsense_and_a_service_that_is_gone() {
+        let service = Service::new(true);
+        for nonsense in ["nonsense\n".to_string(), "{\"cmd\":\"rm\"}\n".into()] {
+            let answer = service.raw(&nonsense).await;
+            assert!(
+                answer.contains("\"ok\":false") && answer.contains("does not know"),
+                "{answer}"
+            );
+        }
+        std::fs::remove_file(service.socket()).unwrap();
+        let (answer, _) = service.ask(Ask::Status).await;
+        assert!(matches!(answer, Answer::Nobody(_)), "{answer:?}");
+    }
+}

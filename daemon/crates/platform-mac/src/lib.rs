@@ -3,17 +3,14 @@
 //! Responsibilities:
 //!  * Idle detection — reads `HIDIdleTime` from `ioreg` (safe subprocess) so
 //!    we don't need IOKit FFI / `unsafe` blocks in the static binary.
-//!  * The label and path of the LaunchAgent that `installer/install.sh`
-//!    writes, for `iogridd uninstall`.
+//!  * The service that `installer/install.sh` sets up, and how it is taken away again
+//!    ([`service`]).
 //!  * macOS version and Xcode detection for the iOS-build runner.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use std::path::PathBuf;
-
-/// launchd label of the daemon. The same one as in `installer/install.sh`.
-pub const LAUNCH_AGENT_LABEL: &str = "org.iogrid.daemon";
+pub mod service;
 
 /// Return the number of seconds the user has been idle (no HID activity).
 ///
@@ -35,7 +32,8 @@ pub fn idle_seconds() -> u64 {
 
 #[cfg(target_os = "macos")]
 fn idle_from_ioreg() -> Option<u64> {
-    let out = std::process::Command::new("ioreg")
+    // It reads the registry of the kernel and needs no session on the screen.
+    let out = std::process::Command::new("/usr/sbin/ioreg")
         .args(["-c", "IOHIDSystem", "-d", "4"])
         .output()
         .ok()?;
@@ -98,12 +96,6 @@ pub fn xcode_present() -> bool {
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
-}
-
-/// Resolve `$HOME` → LaunchAgent plist absolute path.
-pub fn launch_agent_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    Some(home.join(format!("Library/LaunchAgents/{LAUNCH_AGENT_LABEL}.plist")))
 }
 
 #[cfg(test)]

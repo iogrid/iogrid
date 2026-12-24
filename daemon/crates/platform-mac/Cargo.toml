@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "iogridd platform-mac — IOKit idle detection, LaunchAgent paths."
+description = "iogridd platform-mac — IOKit idle detection, the service of macOS and its account."
 
 [lib]
 name = "iogrid_platform_mac"
@@ -17,3 +17,6 @@ anyhow = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

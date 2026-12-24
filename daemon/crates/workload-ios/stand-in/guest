@@ -1,9 +1,26 @@
 #!/bin/bash
 # Stands in for the programs of a macOS guest in the tests of this crate, see
-# `mac`. What it was asked is in ~/guest-calls.
+# `mac`. What it was asked is in ~/guest-calls. With a file ~/hang-<program> it hangs,
+# and with ~/fail-<program> it fails: the file has a number for each call to come, how
+# often that one fails before it works.
 name="$(basename "$0")"
 echo "$name $*" >> "$HOME/guest-calls"
+if [ -e "$HOME/hang-$name" ]; then exec sleep 600; fi
+if [ -e "$HOME/fail-$name" ]; then
+  read -r now rest < "$HOME/fail-$name"
+  if [ "$now" -gt 0 ]; then
+    echo "$((now - 1)) $rest" > "$HOME/fail-$name"
+    echo "$name: the server is busy" >&2
+    exit 1
+  elif [ -n "$rest" ]; then
+    echo "$rest" > "$HOME/fail-$name"
+  else
+    rm "$HOME/fail-$name"
+  fi
+fi
 last="${*: -1}"
+# What `xcode-select -s` has chosen.
+plist() { sed -n "s/^$1=//p" "$(cat "$HOME/selected")/../version.plist"; }
 case "$name" in
   git)
     if [ "$1" = clone ]; then
@@ -17,7 +34,14 @@ case "$name" in
   sudo)
     shift
     exec "$@" ;;
+  tar)
+    for option in "$@"; do
+      shift
+      if [ "$option" != --hfsCompression ]; then set -- "$@" "$option"; fi
+    done
+    PATH=/usr/bin:/bin exec tar "$@" ;;
   ditto)
+    case "$2" in *"My Shared Files"*) echo "ditto: Too many levels of symbolic links" >&2; exit 1 ;; esac
     from="${*: -2:1}"
     to="$(realpath "$(dirname "$last")")/$(basename "$last")"
     cd "$(dirname "$from")" || exit 1
@@ -30,4 +54,43 @@ case "$name" in
     echo the-uuid-of-the-profile ;;
   uuidgen)
     echo a-password ;;
+  df)
+    gb=50
+    if [ -e "$HOME/../disk-gb" ]; then gb=$(cat "$HOME/../disk-gb"); fi
+    echo "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on"
+    # Something of a disk is never in what df reports.
+    echo "/dev/disk3s1s1 $(((gb - 6) * 1000000000 / 1024)) 1 1 1% 1 1 1% /" ;;
+  xcode-select)
+    echo "$2" > "$HOME/selected" ;;
+  xcodebuild)
+    case "$1" in
+      -version)
+        echo "Xcode $(plist CFBundleShortVersionString)"
+        echo "Build version $(plist ProductBuildVersion)" ;;
+      -downloadPlatform)
+        printf 'Downloading iOS 26.5 Simulator (23F77): 10.0%%\rDownloading iOS 26.5 Simulator (23F77): Done.\n'
+        touch "$HOME/runtime" ;;
+    esac ;;
+  xcrun)
+    case "$*" in
+      "simctl list runtimes")
+        echo "== Runtimes =="
+        if [ -e "$HOME/runtime" ]; then
+          echo "iOS 26.5 (26.5 - 23F77) - com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+        fi ;;
+      "simctl list devices available")
+        echo "== Devices =="
+        if [ -e "$HOME/runtime" ]; then echo "    iPhone 17 (0-0) (Shutdown)"; fi ;;
+    esac ;;
+  gem)
+    touch "$HOME/pod" ;;
+  pod)
+    [ -e "$HOME/pod" ] && echo 1.16.2 ;;
+  node)
+    echo v24.1.0 ;;
+  sw_vers)
+    echo 26.5 ;;
+  shutdown)
+    kill "$(cat "$HOME/../pid")"
+    rm -f "$HOME/../pid" "$HOME/../ready" ;;
 esac

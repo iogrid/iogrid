@@ -50,7 +50,7 @@ ureq = { version = "2.10", default-features = false, features = ["tls"] }
 rustls = { workspace = true }
 # rcgen — generates the daemon's local ECDSA-P256 keypair + the PKCS#10
 # CSR that travels in the PairingRequest. Before #235 the daemon wrote
-# a placeholder string to ~/.iogrid/key.pem, which made every
+# a placeholder string to key.pem, which made every
 # subsequent `Identity::from_pem` call return garbage and aborted tonic
 # TLS handshakes at <1ms with "tls configuration failed: transport
 # error" — the Phase 0 vCard E2E blocker.
@@ -79,6 +79,8 @@ iogrid-workload-gpu = { workspace = true }
 iogrid-workload-ios = { workspace = true }
 clap = { version = "4", features = ["derive", "env"] }
 futures = { workspace = true }
+# Memory and processors of this machine. The scheduler reads the load with it.
+sysinfo = "0.32"
 
 [dev-dependencies]
 tempfile = "3"

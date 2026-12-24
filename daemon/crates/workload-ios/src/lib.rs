@@ -5,8 +5,8 @@
 //! afterwards, or straight on the Mac if its owner chose that:
 //!
 //! ```text
-//!   tart clone <image> iogridd-ios-<attempt>
-//!   tart run   --net-softnet-block=@host ... iogridd-ios-<attempt>
+//!   tart clone iogridd-image-<version>-... iogridd-ios-<attempt>
+//!   tart run   --net-softnet-block=@host,... iogridd-ios-<attempt>
 //!   tart exec  ... source in, build command, results out
 //!   tart stop, tart delete
 //! ```
@@ -16,8 +16,11 @@
 //!   part of a command line.
 //! - The VM cannot reach this Mac or the owner's home network. Without that
 //!   protection there are no builds in VMs ([`runner_for`]).
-//! - The VM is deleted in every case. If this program is killed or the Mac
-//!   restarts, the next start does it.
+//! - The image with macOS and Xcode is made on this Mac or fetched ready-made, by a job
+//!   of its own: no build waits for it ([`images`], [`make`]).
+//! - launchd starts the VM, not this program ([`vm_host`]).
+//! - The VM is deleted in every case. If this program is killed, the VM goes on, and the
+//!   next start ends and deletes it, as after a restart of the Mac.
 //!
 //! The crate compiles everywhere, so that its tests run on Linux with a
 //! stand-in for `tart`; only a Mac gets a [`Runner`], and with the feature
@@ -32,17 +35,22 @@ compile_error!("stand-in-mac is for tests, not for a release");
 mod api;
 mod build;
 pub mod build_poller;
+pub mod image;
+mod images;
 mod logs;
 mod mac;
+mod make;
 mod native;
 mod place;
 mod scripts;
 mod tart;
 #[cfg(all(test, unix))]
 mod tests;
+mod vm_host;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,13 +60,15 @@ use uuid::Uuid;
 
 use api::{Assignment, Attempt};
 use build::End;
+use images::{mac_is_full, Image};
 use logs::Logs;
+pub use mac::TOOLS;
 use native::Native;
 use place::Place;
-use tart::{is_image, Limits, Offer, Tart, Vm};
+use tart::{Limits, Offer, Tart, Vm, FEWEST_CPUS};
+use vm_host::Starter;
 
-/// Every VM and folder of a build is called this and the attempt's id. Nothing
-/// else on the Mac is ever deleted.
+/// Every VM and folder of a build is called this and the attempt's id.
 const PREFIX: &str = "iogridd-ios-";
 
 /// The build that a VM or folder belongs to, if it is one of ours.
@@ -69,7 +79,8 @@ fn ours(name: &str) -> Option<Uuid> {
     (build.to_string() == id).then_some(build)
 }
 
-/// A build is stopped when it leaves less free space on the disk of this Mac, in GB.
+/// A build or the making of an image is stopped when it leaves less free space on the
+/// disk of this Mac, in GB.
 const RESERVE_GB: u64 = 15;
 
 /// The customer's secrets. Their values never show in a debug line.
@@ -136,18 +147,19 @@ impl Stop {
     }
 }
 
-/// Which runner the owner of this Mac allows for iOS builds. It is stored as
-/// `ios_runner` in the daemon's `config.toml`; ADR 0001 explains the two.
+/// Whether the owner of this Mac allows iOS builds, and how they run. It is stored as
+/// `ios_runner` in the daemon's `config.toml`; ADR 0001 explains the two ways.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunnerChoice {
-    /// Tart if this Mac has it, otherwise no iOS builds.
+    /// No iOS builds. The code of strangers runs on a Mac only when its owner has said
+    /// yes to that. (Releases before 0.1.4 wrote `auto` for a Mac nobody had asked.)
     #[default]
-    Auto,
-    /// Straight on this Mac with its own Xcode, without isolation. Never
-    /// picked for the owner: he has to choose it (ADR 0001, Addendum 8).
+    #[serde(alias = "auto")]
+    Off,
+    /// Straight on this Mac with its own Xcode, without isolation (ADR 0001, Addendum 8).
     Native,
-    /// Only in a Tart VM. Like `auto`, but a missing Tart is an error.
+    /// Each build in a virtual machine of its own.
     Tart,
 }
 
@@ -156,11 +168,49 @@ impl std::str::FromStr for RunnerChoice {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "auto" => Ok(Self::Auto),
+            "off" | "auto" => Ok(Self::Off),
             "native" => Ok(Self::Native),
             "tart" => Ok(Self::Tart),
-            other => Err(format!("{other:?} is not one of auto, native, tart")),
+            other => Err(format!("{other:?} is not one of off, tart, native")),
         }
+    }
+}
+
+/// How large this host is.
+#[derive(Debug, Clone, Copy)]
+pub struct Host {
+    /// Memory in GB.
+    pub memory_gb: u64,
+    /// Processors.
+    pub cpus: usize,
+}
+
+/// Memory that a Mac needs for one VM of 8 GB beside macOS and the owner's programs, and
+/// for two, in GB.
+const MEMORY_FOR_ONE: u64 = 16;
+const MEMORY_FOR_TWO: u64 = 32;
+/// Processors that are left to the owner.
+const CPUS_FOR_THE_OWNER: usize = 2;
+
+impl Host {
+    /// How many VMs this Mac can carry. Apple allows two at a time.
+    fn most_vms(self) -> Result<usize, String> {
+        if self.memory_gb < MEMORY_FOR_ONE {
+            return Err(format!(
+                "this Mac has {} GB of memory, and builds need {MEMORY_FOR_ONE}",
+                self.memory_gb
+            ));
+        }
+        let for_vms = self.cpus.saturating_sub(CPUS_FOR_THE_OWNER);
+        if for_vms < FEWEST_CPUS {
+            return Err(format!(
+                "this Mac has {} processors, and builds need {}",
+                self.cpus,
+                FEWEST_CPUS + CPUS_FOR_THE_OWNER
+            ));
+        }
+        let two = self.memory_gb >= MEMORY_FOR_TWO && for_vms >= 2 * FEWEST_CPUS;
+        Ok(if two { 2 } else { 1 })
     }
 }
 
@@ -169,8 +219,8 @@ impl std::str::FromStr for RunnerChoice {
 struct HostTools {
     /// macOS major version, 0 when this is not a Mac.
     macos_major: u32,
-    /// `tart` runs.
-    tart: bool,
+    /// Apple's own processor. An Intel Mac runs no VM with macOS for it.
+    apple_silicon: bool,
     /// A local Xcode is selected.
     xcode: bool,
 }
@@ -178,11 +228,9 @@ struct HostTools {
 impl HostTools {
     /// Look at this host.
     fn detect() -> Self {
-        let macos_major = host_macos_major();
-        let tart = || std::process::Command::new("tart").arg("--version").output();
         Self {
-            macos_major,
-            tart: macos_major > 0 && tart().is_ok_and(|o| o.status.success()),
+            macos_major: host_macos_major(),
+            apple_silicon: cfg!(target_arch = "aarch64") || cfg!(feature = "stand-in-mac"),
             #[cfg(target_os = "macos")]
             xcode: iogrid_platform_mac::xcode_present(),
             #[cfg(not(target_os = "macos"))]
@@ -223,52 +271,101 @@ impl RunnerChoice {
             return Err("not a Mac");
         }
         match self {
+            Self::Off => Err("off; the install command with IOGRID_IOS_RUNNER=tart turns them on"),
             Self::Native if host.xcode => Ok(RunnerKind::Native),
             Self::Native => Err("ios_runner is native but no Xcode is selected (xcode-select -p)"),
-            Self::Auto | Self::Tart if host.macos_major < 15 => {
-                Err("Tart builds need macOS 15 or newer")
-            }
-            Self::Auto | Self::Tart if host.tart => Ok(RunnerKind::Tart),
-            Self::Auto | Self::Tart => Err("Tart is not installed"),
+            Self::Tart if !host.apple_silicon => Err("they need a Mac with an Apple processor"),
+            Self::Tart if host.macos_major < 15 => Err("they need macOS 15 or newer"),
+            Self::Tart => Ok(RunnerKind::Tart),
         }
     }
 }
 
-/// What the owner of the Mac set for builds.
+/// What the owner of the Mac set for builds, and what the Mac is.
 #[derive(Debug, Clone)]
 pub struct Settings {
     state_dir: PathBuf,
     max_builds: usize,
     keep_images: usize,
     min_free_gb: u64,
+    host: Host,
+    /// See [`host_macos_major`].
+    macos: u32,
+    coordinator_url: Option<String>,
     tools: mac::Tools,
+    starter: Arc<dyn Starter>,
     limits: Limits,
+    catalog: &'static [images::Ready],
+    guest: images::Guest,
 }
 
 impl Settings {
-    /// `max_builds` is 1 or 2, because Apple allows two macOS VMs on a Mac.
-    /// `keep_images` counts the images that this program fetched; there are fewer when
-    /// a new one needs the room. No build starts with less than `min_free_gb` of free
-    /// space.
+    /// `max_builds` is 1 or 2, and 1 on a Mac that cannot carry two VMs. `keep_images` is
+    /// how many images stay when there is a new one. No build starts with less than
+    /// `min_free_gb` of free space.
     pub fn new(
         state_dir: PathBuf,
         max_builds: usize,
         keep_images: usize,
         min_free_gb: u64,
+        host: Host,
+        coordinator_url: Option<String>,
     ) -> Self {
+        let host = if cfg!(feature = "stand-in-mac") {
+            Host {
+                memory_gb: 64,
+                cpus: 12,
+            }
+        } else {
+            host
+        };
+        #[cfg(not(feature = "stand-in-mac"))]
+        let starter = vm_host::Launchd(state_dir.join(vm_host::SOCKET));
+        #[cfg(feature = "stand-in-mac")]
+        let starter = vm_host::Child {
+            program: std::env::current_exe().unwrap_or_default(),
+            args: vec!["vm-host".into()],
+            state_dir: state_dir.clone(),
+        };
         Self {
+            starter: Arc::new(starter),
             state_dir,
             max_builds: max_builds.clamp(1, 2),
             keep_images: keep_images.max(1),
             min_free_gb,
+            host,
+            macos: host_macos_major(),
+            coordinator_url,
             tools: mac::Tools::default(),
             limits: Limits::default(),
+            catalog: images::CATALOG,
+            guest: images::Guest::default(),
         }
+    }
+
+    /// How many VMs run at the same time.
+    fn vms(&self) -> usize {
+        self.host.most_vms().unwrap_or(1).min(self.max_builds)
+    }
+
+    fn cpus_of_a_vm(&self) -> usize {
+        let for_vms = self.host.cpus.saturating_sub(CPUS_FOR_THE_OWNER);
+        (for_vms / self.vms()).max(FEWEST_CPUS)
     }
 }
 
+/// `iogridd vm-host`, which launchd starts when this program wants a VM: it takes one
+/// order from the standard input and becomes that VM. It returns only with the reason why
+/// it could not, and whoever asked has got that too.
+#[cfg(unix)]
+pub fn vm_host(state_dir: &Path) -> String {
+    vm_host::serve(&mac::Tools::default(), &images::home(state_dir))
+}
+
+/// Says why the owner wants no builds now, if he does.
+type Pause = Box<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// Runs the builds of this Mac.
-#[derive(Debug)]
 pub struct Runner {
     kind: RunnerKind,
     max_builds: usize,
@@ -278,6 +375,7 @@ pub struct Runner {
     disk: PathBuf,
     /// See [`RESERVE_GB`].
     reserve_gb: u64,
+    paused: Pause,
     tart: Tart,
     native: Native,
 }
@@ -289,18 +387,24 @@ pub fn runner_for(choice: RunnerChoice, settings: &Settings) -> Result<Runner, S
     let kind = choice.resolve(host).map_err(String::from);
     let kind = kind.and_then(|kind| {
         if kind == RunnerKind::Tart {
+            settings.host.most_vms()?;
             mac::protection(&settings.tools)?;
         }
         Ok(kind)
     });
     match &kind {
-        Ok(RunnerKind::Tart) => {}
+        Ok(RunnerKind::Tart) => {
+            let (vms, wanted) = (settings.vms(), settings.max_builds);
+            if vms < wanted {
+                tracing::warn!(host = ?settings.host, "this Mac carries only one build at a time");
+            }
+        }
         Ok(RunnerKind::Native) => tracing::warn!(
             "iOS builds run straight on this Mac without isolation, \
              because its owner set ios_runner = \"native\""
         ),
         Err(why) if host.macos_major == 0 => tracing::debug!(why, "no iOS builds on this host"),
-        Err(why) if choice == RunnerChoice::Auto => {
+        Err(why) if choice == RunnerChoice::Off => {
             tracing::info!(why, "no iOS builds on this Mac");
         }
         Err(why) => tracing::error!(why, "no iOS builds on this Mac, its ios_runner cannot work"),
@@ -319,18 +423,29 @@ impl Runner {
     fn new(kind: RunnerKind, settings: &Settings) -> Self {
         Self {
             kind,
-            max_builds: settings.max_builds,
+            max_builds: match kind {
+                RunnerKind::Tart => settings.vms(),
+                RunnerKind::Native => settings.max_builds,
+            },
             limits: settings.limits,
             df: settings.tools.df.clone(),
-            disk: match kind {
-                RunnerKind::Tart => settings.tools.tart_home.clone(),
-                RunnerKind::Native => settings.state_dir.clone(),
-            },
+            disk: settings.state_dir.clone(),
             // Below what a build may start with, whatever the owner has set.
             reserve_gb: RESERVE_GB.min(settings.min_free_gb / 2),
+            paused: Box::new(|| None),
             tart: Tart::new(settings),
             native: Native::new(settings),
         }
+    }
+
+    /// Take no build while `paused` gives a reason. One that runs goes on to its end.
+    #[must_use]
+    pub fn pause_when(
+        mut self,
+        paused: impl Fn() -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.paused = Box::new(paused);
+        self
     }
 
     fn poll_interval(&self) -> Duration {
@@ -339,6 +454,9 @@ impl Runner {
 
     /// What this Mac can take. An error says why it cannot build now.
     async fn ready(&self) -> Result<Offer, String> {
+        if let Some(why) = (self.paused)() {
+            return Err(why);
+        }
         match self.kind {
             RunnerKind::Tart => {
                 let offer = self.tart.ready().await?;
@@ -349,9 +467,9 @@ impl Runner {
     }
 
     /// Start a VM and delete it again, to see whether that works again.
-    async fn trial(&self, image: &str, stop: &Stop) {
+    async fn trial(&self, image: &Image, stop: &Stop) {
         tracing::info!(
-            image,
+            image = image.name,
             "a trial start, because the last virtual machine failed"
         );
         let mut vm = Vm::new(Uuid::new_v4());
@@ -369,27 +487,23 @@ impl Runner {
     }
 
     /// Do the steps of a build as long as there is space: the disk of a VM grows while it
-    /// is used, and a full disk harms everything on the owner's Mac.
+    /// is used, and a full disk harms everything on the owner's Mac. `full` tells whether
+    /// it ended them.
     async fn while_there_is_space(
         &self,
-        steps: impl std::future::Future<Output = Result<End, End>>,
+        full: &mut bool,
+        steps: impl Future<Output = Result<End, End>>,
     ) -> Result<End, End> {
-        let full = async {
-            loop {
-                tokio::time::sleep(self.limits.space).await;
-                match mac::free_gb(&self.df, &self.disk).await {
-                    Ok(free) if free < self.reserve_gb => return free,
-                    Ok(_) => {}
-                    Err(why) => tracing::warn!(why, "cannot see how much space is free"),
-                }
-            }
-        };
+        let reserve = self.reserve_gb;
         tokio::select! {
             end = steps => end,
-            free = full => Err(End::Fault(format!(
-                "the disk of this Mac is nearly full: {free} GB free, {} GB have to stay free",
-                self.reserve_gb
-            ))),
+            free = mac_is_full(&self.df, &self.disk, reserve, self.limits.space) => {
+                *full = true;
+                Err(End::Fault(format!(
+                    "the disk of this Mac is nearly full: {free} GB free, {reserve} GB have to \
+                     stay free"
+                )))
+            }
         }
     }
 
@@ -408,27 +522,30 @@ impl Runner {
         if let Err(why) = self.ready().await {
             return End::NotBegun(format!("this Mac cannot build: {why}"));
         }
-        let image = &a.tart_image;
+        let mut full = false;
         match self.kind {
-            // No Mac can do it, so it must not go to another one.
-            RunnerKind::Tart if !is_image(image) => {
-                End::Refused(format!("{image:?} is not the name of an image"))
-            }
             RunnerKind::Tart => {
-                if let Some(why) = self.tart.trouble_with(image) {
-                    let why = format!("this Mac cannot build with {image}: {why}");
+                let images = &self.tart.images;
+                let name = &a.tart_image;
+                let Some(image) = images.of(name) else {
+                    let why = format!("this Mac does not have the image {name}");
+                    return End::NotBegun(why);
+                };
+                if let Some(why) = self.tart.trouble_with(&image) {
+                    let why = format!("this Mac cannot build with {name}: {why}");
                     return End::NotBegun(why);
                 }
                 let mut vm = Vm::new(a.attempt_id);
                 let end = {
                     let work = async {
-                        let start = self.tart.start(image, a.cpu, &mut vm, logs);
+                        let start = self.tart.start(&image, a.cpu, &mut vm, logs);
                         let place = start.await.map_err(End::NotBegun)?;
                         let steps = build::steps(&place, a, attempt, logs);
-                        self.while_there_is_space(steps).await
+                        self.while_there_is_space(&mut full, steps).await
                     };
                     until_stopped(stop, work).await
                 };
+                vm.at_once = full;
                 self.tart.remove(vm).await;
                 end
             }
@@ -445,7 +562,7 @@ impl Runner {
                     let work = async {
                         self.native.create(&dir).map_err(End::NotBegun)?;
                         let steps = build::steps(&place, a, attempt, logs);
-                        self.while_there_is_space(steps).await
+                        self.while_there_is_space(&mut full, steps).await
                     };
                     until_stopped(stop, work).await
                 };
@@ -457,10 +574,7 @@ impl Runner {
     }
 }
 
-async fn until_stopped(
-    stop: &Stop,
-    work: impl std::future::Future<Output = Result<End, End>>,
-) -> End {
+async fn until_stopped(stop: &Stop, work: impl Future<Output = Result<End, End>>) -> End {
     tokio::select! {
         biased;
         why = stop.wait() => End::Stopped(why),

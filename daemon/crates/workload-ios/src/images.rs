@@ -1,0 +1,1033 @@
+//! The images on this Mac: which ones are here, what they were made of, and the one
+//! job at a time that brings another one.
+//!
+//! An image is a VM that never runs, in a folder `iogridd-image-...` beside the VMs of
+//! the builds. Everything below [`Images::home`] belongs to this program, so a Tart of
+//! the owner and his VMs are not touched.
+
+use std::fs::{File, TryLockError};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use tokio::io::AsyncRead;
+use tokio::time::Instant;
+use uuid::Uuid;
+
+use crate::mac::{self, Outside, Tools};
+use crate::make::Xcode;
+use crate::place::{last_line, spawn};
+use crate::tart::{lock, Limits};
+use crate::vm_host::Starter;
+use crate::{Settings, RESERVE_GB};
+
+/// The folder of each image begins with this.
+const IMAGE: &str = "iogridd-image-";
+/// An image on its way out, and one that is not whole.
+const OLD: &str = "iogridd-old-";
+/// The VM in which an image is made.
+pub(crate) const MAKING: &str = "iogridd-making";
+/// What an image was made of. It lies in the folder of the image.
+const RECORD: &str = "iogrid.json";
+/// The files without which Tart knows no VM.
+const FILES: [&str; 3] = ["config.json", "disk.img", "nvram.bin"];
+
+/// Tries in a row that bring nothing, before a job gives its space back.
+const MOST_TRIES: u32 = 10;
+const LONGEST_PAUSE: Duration = Duration::from_secs(3600);
+/// After a job that has failed for good. It may have cost the home a big download.
+const DAY: Duration = Duration::from_secs(24 * 3600);
+const MOST_DAYS: u32 = 8;
+
+/// A ready-made image with an Xcode in it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ready {
+    /// The version of Xcode.
+    pub(crate) xcode: &'static str,
+    /// Its name without the tag.
+    pub(crate) name: &'static str,
+    pub(crate) digest: &'static str,
+    /// Space that it takes on the disk of a Mac, in GB. Measured from its manifest: all
+    /// parts but those of zeros only.
+    pub(crate) gb: u64,
+    /// The macOS in it. The Mac needs the same or a newer one.
+    pub(crate) macos: u32,
+}
+
+const SONOMA: &str = "ghcr.io/cirruslabs/macos-sonoma-xcode";
+const SEQUOIA: &str = "ghcr.io/cirruslabs/macos-sequoia-xcode";
+const TAHOE: &str = "ghcr.io/cirruslabs/macos-tahoe-xcode";
+const GOLDEN_GATE: &str = "ghcr.io/cirruslabs/macos-golden-gate-xcode";
+
+/// The version for a Mac without an own Xcode: what a build gets that names none.
+pub(crate) const USUAL: &str = "26.5";
+
+/// What the service has builds for (`build-gateway/internal/xcode/versions.go`), newest
+/// first. A test compares the two.
+#[rustfmt::skip]
+pub(crate) const CATALOG: &[Ready] = &[
+    ready("27.3", GOLDEN_GATE, "sha256:94b7a957fc748b3e0a8c70a13f51bd81500cd7114b08669525b50446275fc896", 80, 27),
+    ready("27.2", TAHOE, "sha256:f8315a2f627daf64ab2c4e11d29a4d267953902a16151ee28fcdd7185927c317", 79, 26),
+    ready("27.1", TAHOE, "sha256:2e0dce09b0e0f18a1666c399a9bd333dbab38fad3fd40dd280aaad4be925c9d7", 77, 26),
+    ready("27", TAHOE, "sha256:71d9dc1d6c4614b7ecbb328753124912b43425fc8cf1c4085d7f352026df6601", 70, 26),
+    ready("26.6", SEQUOIA, "sha256:985623eba2a05fd455527464229f41ddccf7875b8fcd7a9f04712cbbc19acc2d", 83, 15),
+    ready("26.5", TAHOE, "sha256:923c98d32e40ffadb6e6815a9722124b7a57bdf7d7763a708a2b28d1970831bd", 84, 26),
+    ready("26.4.1", SEQUOIA, "sha256:31413f28df83c37b94e76f8feea8046fb1950b3ed42195523408477189a3f76d", 80, 15),
+    ready("26.4", SEQUOIA, "sha256:1cb3a442505d759f760dedd66f8dd4ae763d596a8a5f6ebd3b7313c08b475988", 81, 15),
+    ready("26.3", SEQUOIA, "sha256:76122670c984f52fbbcb44cf3356001920c4dd881249b52afbd01a837553d22b", 83, 15),
+    ready("26.2", SEQUOIA, "sha256:424c4df3b4cd2d2132d6226adde9410d624dc564b59373d61b1c166fae19ef20", 82, 15),
+    ready("26.1.1", SEQUOIA, "sha256:d2f7c8de8651e0572ef316544f0fa05429781c9fc8b0117ac0d7f16435900fc5", 80, 15),
+    ready("26.1", SEQUOIA, "sha256:cb58e9946d6dff976d7db225d10cdfe8cb68b9da15104d9be3cf2f85e8f4f887", 79, 15),
+    ready("26.0.1", TAHOE, "sha256:65babda876eef85a1d5cf13e3da06b680e1ac0716143f50a21bfad6bda687f03", 83, 26),
+    ready("26", SEQUOIA, "sha256:9245e9da333de523a32309312e768f5eaa0cf546284c8faa67d58d8170a1ab9e", 78, 15),
+    ready("16.4", SEQUOIA, "sha256:d25b1ba480166790c90326c33f9add68c745f38bad443db0bf803ddb50931f72", 85, 15),
+    ready("16.3", SEQUOIA, "sha256:ea240f0ec17ab959ad6edff926e6118d9517300397a06a4f40de2925119994a9", 85, 15),
+    ready("16.2", SEQUOIA, "sha256:2686c2cbbfcac1b392424fb4ecc5e2373e6e07217136a86d4cdd002af2a3d5d3", 85, 15),
+    ready("16.1", SEQUOIA, "sha256:9e4e2883673c0fe3e67cefd422cab273cfb7c2603a20546955b849cdd690290a", 83, 15),
+    ready("16", SEQUOIA, "sha256:f450c1ab5c96a37acf180130b295a4bca0d305739d5f2161deac990b85c1c4d3", 84, 15),
+    ready("15.4", SONOMA, "sha256:1bd3978c8d73206d0b21a7cd6a941e11e37a005309dd1131524d712cb6acaf8d", 74, 14),
+];
+
+const fn ready(
+    xcode: &'static str,
+    name: &'static str,
+    digest: &'static str,
+    gb: u64,
+    macos: u32,
+) -> Ready {
+    Ready {
+        xcode,
+        name,
+        digest,
+        gb,
+        macos,
+    }
+}
+
+impl Ready {
+    /// What exactly is fetched. A tag could be given to another image at any time.
+    pub(crate) fn pinned(&self) -> String {
+        format!("{}@{}", self.name, self.digest)
+    }
+
+    /// What the service calls it, now and before it had the digests. A Mac says which
+    /// images it has in these words, also for one that it made itself.
+    pub(crate) fn names(&self) -> [String; 2] {
+        [self.pinned(), format!("{}:{}", self.name, self.xcode)]
+    }
+}
+
+/// What is written down about an image.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Record {
+    /// Its version of Xcode, as the service writes it.
+    pub(crate) xcode: String,
+    /// The build number of that Xcode, for an image that was made here.
+    pub(crate) build: String,
+    /// The simulator of iOS in it, with its build number.
+    pub(crate) runtime: String,
+    /// The macOS in it.
+    pub(crate) macos: String,
+    /// The image it was made from, or that it is.
+    pub(crate) from: String,
+    /// Space it took when it was new, in GB.
+    pub(crate) gb: u64,
+    /// The steps that are done while it is being made.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) done: Vec<String>,
+}
+
+impl Record {
+    pub(crate) fn read(folder: &Path) -> Option<Self> {
+        let text = std::fs::read(folder.join(RECORD)).ok()?;
+        serde_json::from_slice(&text).ok()
+    }
+
+    pub(crate) fn write(&self, folder: &Path) -> Result<(), String> {
+        let text = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        write_whole(&folder.join(RECORD), &text)
+    }
+
+    pub(crate) fn made_here(&self) -> bool {
+        !self.build.is_empty()
+    }
+}
+
+/// An image that is here.
+#[derive(Debug, Clone)]
+pub(crate) struct Image {
+    /// The name of its folder. A copy that is made later has another one.
+    pub(crate) name: String,
+    pub(crate) record: Record,
+    used: SystemTime,
+}
+
+/// What brings an image.
+#[derive(Debug, Clone)]
+pub(crate) enum Job {
+    /// Make it here, with the Xcode of this Mac.
+    Make(Xcode),
+    /// Fetch a ready-made one.
+    Fetch(Ready),
+}
+
+impl Job {
+    pub(crate) fn what(&self) -> String {
+        match self {
+            Self::Make(x) => format!("making the image for Xcode {}", x.version),
+            Self::Fetch(r) => format!("fetching the image for Xcode {}", r.xcode),
+        }
+    }
+}
+
+/// How a job ended that did not bring an image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Broken {
+    /// It goes on where it stopped: what it has is kept.
+    Off(String),
+    /// Another try would end the same way: all its space is given back.
+    ForGood(String),
+}
+
+impl Broken {
+    pub(crate) fn why(&self) -> &str {
+        match self {
+            Self::Off(why) | Self::ForGood(why) => why,
+        }
+    }
+}
+
+/// Everything else that goes wrong passes.
+impl From<String> for Broken {
+    fn from(why: String) -> Self {
+        Self::Off(why)
+    }
+}
+
+/// Tells the owner how a job goes on.
+pub(crate) struct Report {
+    /// Gets each thing that is done.
+    say: Box<dyn Fn(&str) + Send + Sync>,
+    /// What it does now, for `iogridd status` and for the service. Another process
+    /// may ask, so it is a file.
+    now: PathBuf,
+    last: Mutex<String>,
+}
+
+impl Report {
+    pub(crate) fn say(&self, text: &str) {
+        (self.say)(text);
+    }
+
+    pub(crate) fn now(&self, text: &str) {
+        let mut last = lock(&self.last);
+        if *last != text {
+            if let Err(e) = write_whole(&self.now, text.as_bytes()) {
+                tracing::warn!(error = %e, "cannot write down what the job does");
+            }
+            *last = text.to_string();
+        }
+    }
+}
+
+/// Why the last job failed, and when the next one may begin. It is a file, because a
+/// restart of the program must not bring the next download forward.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Failure {
+    why: String,
+    /// Tries in a row that brought nothing.
+    times: u32,
+    for_good: u32,
+    /// Seconds since 1970.
+    again: u64,
+    /// What the broken-off job had on the disk.
+    bytes: u64,
+}
+
+#[derive(Debug)]
+pub(crate) struct Images {
+    pub(crate) tools: Tools,
+    pub(crate) limits: Limits,
+    pub(crate) state_dir: PathBuf,
+    /// Where Tart has the images and the VMs of the builds.
+    pub(crate) home: PathBuf,
+    /// Where Tart puts what it fetches. Each of its commands deletes what lies around
+    /// in the temporary folder of its home, also the half of a download that broke off.
+    /// So nothing but the downloads runs here.
+    pub(crate) incoming: PathBuf,
+    pub(crate) catalog: &'static [Ready],
+    /// The macOS of this Mac.
+    pub(crate) macos: u32,
+    /// Processors that a VM may have at most.
+    pub(crate) cpus: usize,
+    pub(crate) guest: Guest,
+    pub(crate) outside: Outside,
+    pub(crate) starter: Arc<dyn Starter>,
+    keep: usize,
+    pub(crate) min_free_gb: u64,
+}
+
+/// Folders in a VM. A test has others.
+#[derive(Debug, Clone)]
+pub(crate) struct Guest {
+    pub(crate) apps: String,
+    /// Where macOS shows what the Mac lends the VM.
+    pub(crate) shared: String,
+}
+
+impl Default for Guest {
+    fn default() -> Self {
+        Self {
+            apps: "/Applications".into(),
+            shared: "/Volumes/My Shared Files".into(),
+        }
+    }
+}
+
+/// Where Tart has the images and the VMs of the builds.
+pub(crate) fn home(state_dir: &Path) -> PathBuf {
+    state_dir.join("tart")
+}
+
+/// A file of this folder that is locked, by this process or another one. The lock ends with
+/// this value. Closing the file would not do: a program that is being started has a copy
+/// of it for a moment, and the lock would stay as long as that.
+#[derive(Debug)]
+pub(crate) struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+impl Images {
+    pub(crate) fn new(settings: &Settings) -> Self {
+        Self {
+            tools: settings.tools.clone(),
+            limits: settings.limits,
+            starter: Arc::clone(&settings.starter),
+            home: home(&settings.state_dir),
+            incoming: settings.state_dir.join("tart-incoming"),
+            state_dir: settings.state_dir.clone(),
+            catalog: settings.catalog,
+            macos: settings.macos,
+            cpus: settings.cpus_of_a_vm(),
+            guest: settings.guest.clone(),
+            outside: Outside::new(settings.coordinator_url.as_deref()),
+            keep: settings.keep_images,
+            min_free_gb: settings.min_free_gb,
+        }
+    }
+
+    pub(crate) fn vm(&self, name: &str) -> PathBuf {
+        self.home.join("vms").join(name)
+    }
+
+    /// The VMs and images that are here, half ones too.
+    pub(crate) fn folders(&self) -> Vec<String> {
+        folders(&self.home)
+    }
+
+    /// The images that a build can use, the one that was needed last first.
+    pub(crate) fn here(&self) -> Vec<Image> {
+        let image = |name: String| {
+            let folder = self.vm(&name);
+            let used = folder.join(RECORD).metadata().and_then(|m| m.modified());
+            let record = Record::read(&folder)?;
+            let entry = self.entry(&record.xcode)?;
+            // The service has another one for this version now.
+            let old = !record.made_here() && record.from != entry.pinned();
+            let whole = FILES.iter().all(|f| folder.join(f).exists());
+            (whole && !old).then_some(Image {
+                name,
+                record,
+                used: used.unwrap_or(UNIX_EPOCH),
+            })
+        };
+        let names = self.folders().into_iter().filter(|n| n.starts_with(IMAGE));
+        let mut images: Vec<Image> = names.filter_map(image).collect();
+        images.sort_by_key(|i| std::cmp::Reverse(i.used));
+        images
+    }
+
+    fn entry(&self, xcode: &str) -> Option<&'static Ready> {
+        self.catalog.iter().find(|r| r.xcode == xcode)
+    }
+
+    /// The version of Xcode that the service means with this name.
+    pub(crate) fn xcode_of(&self, name: &str) -> Option<&'static str> {
+        let of = |r: &&Ready| r.names().iter().any(|n| n == name);
+        self.catalog.iter().find(of).map(|r| r.xcode)
+    }
+
+    /// The image for a build: one that was made here first.
+    pub(crate) fn of(&self, name: &str) -> Option<Image> {
+        let xcode = self.xcode_of(name)?;
+        let mut images = self.here();
+        images.retain(|i| i.record.xcode == xcode);
+        images.sort_by_key(|i| !i.record.made_here());
+        images.into_iter().next()
+    }
+
+    /// All that the service calls these images.
+    pub(crate) fn names_of<'a>(&self, images: impl IntoIterator<Item = &'a Image>) -> Vec<String> {
+        let entries = images.into_iter().map(|i| self.entry(&i.record.xcode));
+        let mut names: Vec<String> = entries.flatten().flat_map(Ready::names).collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    pub(crate) fn mark_used(&self, image: &Image) {
+        let file = File::options()
+            .write(true)
+            .open(self.vm(&image.name).join(RECORD));
+        if let Err(e) = file.and_then(|f| f.set_modified(SystemTime::now())) {
+            tracing::warn!(error = %e, "cannot write down when an image was used");
+        }
+    }
+
+    // ---- which job ----
+
+    /// The job that this Mac needs now. An error says why it cannot be done.
+    pub(crate) async fn wanted(&self) -> Result<Option<Job>, String> {
+        let here = self.here();
+        let xcode = Xcode::of_this_mac(self, &self.tools.xcode).await;
+        if let Ok(xcode) = xcode {
+            if here.iter().any(|i| i.record.build == xcode.build) {
+                return Ok(None);
+            }
+            let job = Job::Make(xcode);
+            return match self.room_for(&job).await {
+                Ok(()) => Ok(Some(job)),
+                // It goes on with what it has.
+                Err(_) if !here.is_empty() => Ok(None),
+                Err(why) => Err(why),
+            };
+        }
+        if !here.is_empty() {
+            return Ok(None);
+        }
+        let fits = |r: &&Ready| r.macos <= self.macos;
+        let usual = self.entry(USUAL).filter(fits);
+        let Some(ready) = usual.or_else(|| self.catalog.iter().find(fits)) else {
+            return Err("no image fits the macOS of this Mac".into());
+        };
+        let job = Job::Fetch(*ready);
+        self.room_for(&job).await.map(|()| Some(job))
+    }
+
+    /// A job for the version of Xcode that the owner names. `None`: it is here.
+    pub(crate) fn fetch(&self, version: &str) -> Result<Option<Job>, String> {
+        let entry = self.entry(version).ok_or_else(|| {
+            let versions: Vec<&str> = self.catalog.iter().map(|r| r.xcode).collect();
+            format!(
+                "there is no image for Xcode {version}; there are: {}",
+                versions.join(", ")
+            )
+        })?;
+        if entry.macos > self.macos {
+            return Err(format!(
+                "the image for Xcode {version} needs macOS {} on this Mac, and it has {}",
+                entry.macos, self.macos
+            ));
+        }
+        let is_it = |i: &Image| i.record.from == entry.pinned();
+        Ok((!self.here().iter().any(is_it)).then_some(Job::Fetch(*entry)))
+    }
+
+    /// Is there enough space for a job and, afterwards, for a build?
+    async fn room_for(&self, job: &Job) -> Result<(), String> {
+        let (most, in_the_end, name) = match job {
+            Job::Make(_) => (
+                crate::make::MOST_GB,
+                crate::make::GB,
+                crate::make::BASE.into(),
+            ),
+            Job::Fetch(r) => (r.gb, r.gb, r.pinned()),
+        };
+        let needed = (most + RESERVE_GB).max(in_the_end + self.min_free_gb);
+        let free = mac::free_gb(&self.tools.df, &self.state_dir).await?;
+        let there = self.half().await + taken(download(&self.home, &name)).await;
+        let there = there / (1 << 30);
+        if free + there < needed {
+            return Err(mac::too_little_space(free, needed - there));
+        }
+        Ok(())
+    }
+
+    /// What a job that broke off has on the disk, in bytes.
+    async fn half(&self) -> u64 {
+        let places = [self.incoming.clone(), self.vm(MAKING)];
+        let look = move || places.iter().map(|p| mac::taken(p)).sum();
+        tokio::task::spawn_blocking(look).await.unwrap_or(0)
+    }
+
+    // ---- one job at a time, of all processes ----
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.state_dir.join("ios-image").join(name)
+    }
+
+    fn open(&self, name: &str) -> Result<Lock, String> {
+        let file = self.file(name);
+        let folder = self.state_dir.join("ios-image");
+        let open = || {
+            std::fs::create_dir_all(folder)?;
+            File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&file)
+        };
+        let file = open().map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(Lock(file))
+    }
+
+    /// What the job of any process does now, if one runs.
+    pub(crate) fn job(&self) -> Option<String> {
+        let lock = self.open("job.lock").ok()?;
+        match lock.0.try_lock_shared() {
+            Err(TryLockError::WouldBlock) => {
+                let now = std::fs::read_to_string(self.file("now")).unwrap_or_default();
+                Some(if now.is_empty() {
+                    "it is getting an image".into()
+                } else {
+                    now
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Held by each VM of a build. While an image is made there is none: a Mac with
+    /// little memory cannot run both.
+    pub(crate) fn place_for_a_build(&self) -> Result<Lock, String> {
+        let making = || self.job().unwrap_or_else(|| "it is making an image".into());
+        // Whoever wants to make one and waits has the next turn, or he would wait as long
+        // as there are builds.
+        let turn = self.open("turn.lock")?;
+        turn.0.try_lock_shared().map_err(|_| making())?;
+        let place = self.open("vm.lock")?;
+        place.0.try_lock_shared().map_err(|_| making())?;
+        Ok(place)
+    }
+
+    /// Wait until no build runs.
+    pub(crate) async fn place_for_the_making(&self, report: &Report) -> Result<[Lock; 2], String> {
+        let turn = self.open("turn.lock")?;
+        let place = self.open("vm.lock")?;
+        for lock in [&turn, &place] {
+            self.wait_for(lock, report).await?;
+        }
+        Ok([turn, place])
+    }
+
+    async fn wait_for(&self, lock: &Lock, report: &Report) -> Result<(), String> {
+        while let Err(e) = lock.0.try_lock() {
+            if let TryLockError::Error(e) = e {
+                return Err(e.to_string());
+            }
+            report.now("the image waits until the running build is over");
+            tokio::time::sleep(self.limits.pause).await;
+        }
+        Ok(())
+    }
+
+    /// Why the last job failed, while it is not time for another one.
+    pub(crate) fn pausing(&self) -> Option<String> {
+        self.failure().filter(|f| now() < f.again).map(|f| f.why)
+    }
+
+    /// How long that pause still is, in seconds, to the next hour.
+    #[cfg(test)]
+    pub(crate) fn pause_left(&self) -> u64 {
+        let left = self.failure().map_or(0, |f| f.again - now());
+        left.div_ceil(3600) * 3600
+    }
+
+    fn failure(&self) -> Option<Failure> {
+        let text = std::fs::read(self.file("failure.json")).ok()?;
+        serde_json::from_slice(&text).ok()
+    }
+
+    async fn failed(&self, broken: &Broken) {
+        let bytes = self.half().await;
+        let last = self.failure().unwrap_or_default();
+        let (times, for_good) = match broken {
+            Broken::Off(_) if bytes > last.bytes => (1, 0),
+            Broken::Off(_) => (last.times + 1, last.for_good),
+            Broken::ForGood(_) => (0, last.for_good + 1),
+        };
+        let pause = if for_good > last.for_good {
+            DAY * (1 << (for_good - 1).min(3)).min(MOST_DAYS)
+        } else {
+            (self.limits.again * (1 << times.saturating_sub(1).min(16))).min(LONGEST_PAUSE)
+        };
+        let failure = Failure {
+            why: broken.why().to_string(),
+            times,
+            for_good,
+            again: now() + pause.as_secs(),
+            bytes,
+        };
+        let text = serde_json::to_vec(&failure).unwrap_or_default();
+        if let Err(e) = write_whole(&self.file("failure.json"), &text) {
+            tracing::warn!(error = %e, "cannot write down why the image failed");
+        }
+    }
+
+    /// Do a job to its end. Only one runs at a time, whoever began it. When this future
+    /// is dropped, the job stops, and the next one goes on from there.
+    pub(crate) async fn run(
+        &self,
+        job: &Job,
+        say: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Result<Image, Broken> {
+        let lock = self.open("job.lock")?;
+        let mut tries = 0;
+        while lock.0.try_lock().is_err() {
+            // Somebody may just be asking whether a job runs.
+            tries += 1;
+            if tries > 20 {
+                let now = self.job().unwrap_or_default();
+                return Err(Broken::Off(format!("only one job at a time: {now}")));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Another job may have brought it while this one waited.
+        let there = self.here().into_iter().find(|i| match job {
+            Job::Make(xcode) => i.record.build == xcode.build,
+            Job::Fetch(ready) => i.record.from == ready.pinned(),
+        });
+        if let Some(image) = there {
+            return Ok(image);
+        }
+        let report = Report {
+            say: Box::new(say),
+            now: self.file("now"),
+            last: Mutex::default(),
+        };
+        report.now(&job.what());
+        let _awake = mac::awake(&self.tools);
+        let done = async {
+            self.prepare(job).await?;
+            self.room_for(job).await?;
+            self.while_there_is_space(async {
+                match job {
+                    Job::Make(xcode) => crate::make::make(self, xcode, &report).await,
+                    Job::Fetch(ready) => self.fetch_ready(ready, &report).await,
+                }
+            })
+            .await
+        };
+        let mut done = done.await;
+        if let Err(broken) = &done {
+            self.failed(broken).await;
+            let tries = self.failure().map_or(0, |f| f.times);
+            if let (Broken::Off(why), MOST_TRIES..) = (broken, tries) {
+                let broken = Broken::ForGood(format!("{why} ({tries} tries brought nothing)"));
+                self.failed(&broken).await;
+                done = Err(broken);
+            }
+        }
+        match &done {
+            Ok(image) => {
+                let _ = std::fs::remove_file(self.file("failure.json"));
+                self.only_as_many_as_wanted(image).await;
+                if let Err(why) = self.forget_downloads().await {
+                    tracing::warn!(why, "a download that is not needed any more stays");
+                }
+            }
+            Err(Broken::Off(_)) => {}
+            Err(Broken::ForGood(_)) => {
+                self.give_back().await;
+                report.say("all space that it had taken is free again");
+            }
+        }
+        let _ = std::fs::remove_file(self.file("now"));
+        done
+    }
+
+    /// The folders of the two homes, and nothing in them that this job cannot use.
+    async fn prepare(&self, job: &Job) -> Result<(), String> {
+        for home in [&self.home, &self.incoming] {
+            std::fs::create_dir_all(home.join("vms"))
+                .map_err(|e| format!("{}: {e}", home.display()))?;
+            // An image can be made again, so it does not belong into a backup.
+            let mut command = tokio::process::Command::new(&self.tools.tmutil);
+            command.arg("addexclusion").arg(home);
+            if let Err(why) = mac::output(&mut command, mac::ASK).await {
+                tracing::warn!(why, "Time Machine will keep copies of the images");
+            }
+        }
+        let usable: Vec<String> = self.here().into_iter().map(|i| i.name).collect();
+        for name in self.folders() {
+            if name.starts_with(IMAGE) && !usable.contains(&name) {
+                self.delete(&name).await?;
+            }
+        }
+        let making = Record::read(&self.vm(MAKING));
+        let same = match job {
+            Job::Make(xcode) => making.is_some_and(|r| r.build == xcode.build),
+            Job::Fetch(_) => false,
+        };
+        if self.vm(MAKING).exists() {
+            // It still runs if this program was killed.
+            self.stop(MAKING).await;
+            if !same {
+                self.delete(MAKING).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A full disk harms everything on the owner's Mac.
+    async fn while_there_is_space(
+        &self,
+        work: impl Future<Output = Result<Image, Broken>>,
+    ) -> Result<Image, Broken> {
+        let reserve = RESERVE_GB.min(self.min_free_gb / 2);
+        tokio::select! {
+            done = work => done,
+            free = mac_is_full(&self.tools.df, &self.state_dir, reserve, self.limits.space) => {
+                Err(Broken::ForGood(format!(
+                    "the disk of this Mac is nearly full: {free} GB free, {reserve} GB have to \
+                     stay free"
+                )))
+            }
+        }
+    }
+
+    async fn only_as_many_as_wanted(&self, new: &Image) {
+        let mut images = self.here();
+        // One that is made again takes the place of the old one of its version.
+        let same = |i: &Image| i.record.xcode == new.record.xcode && i.name != new.name;
+        let made_here = new.record.made_here();
+        let replaced = images.extract_if(.., |i| made_here && same(i));
+        let mut old: Vec<Image> = replaced.collect();
+        images.retain(|i| i.name != new.name);
+        old.extend(images.into_iter().skip(self.keep.saturating_sub(1)));
+        for image in old {
+            tracing::info!(image = image.name, "deleting an image that is not needed");
+            if let Err(why) = self.delete(&image.name).await {
+                tracing::warn!(why, "cannot delete it");
+            }
+        }
+    }
+
+    /// Delete an image or what is left of one. Nothing sees a half one meanwhile.
+    pub(crate) async fn delete(&self, name: &str) -> Result<(), String> {
+        let folder = self.vm(name);
+        let old = self.vm(&format!("{OLD}{}", Uuid::new_v4()));
+        std::fs::rename(&folder, &old).map_err(|e| format!("{}: {e}", folder.display()))?;
+        remove(old).await
+    }
+
+    /// Delete what a killed program was about to delete.
+    pub(crate) async fn sweep(&self) {
+        for name in self.folders().iter().filter(|n| n.starts_with(OLD)) {
+            if let Err(why) = remove(self.vm(name)).await {
+                tracing::warn!(why, "cannot delete an old image");
+            }
+        }
+    }
+
+    /// Delete what was fetched, when a VM has been made of it.
+    pub(crate) async fn forget_downloads(&self) -> Result<(), String> {
+        for home in [&self.incoming, &self.home] {
+            if home.join("cache").exists() {
+                remove(home.join("cache")).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete what a job has begun.
+    async fn give_back(&self) {
+        if self.vm(MAKING).exists() {
+            self.stop(MAKING).await;
+        }
+        for place in [self.incoming.clone(), self.vm(MAKING)] {
+            if place.exists() {
+                if let Err(why) = remove(place).await {
+                    tracing::error!(why, "cannot give the space of a failed image back");
+                }
+            }
+        }
+    }
+
+    // ---- fetching ----
+
+    async fn fetch_ready(&self, ready: &Ready, report: &Report) -> Result<Image, Broken> {
+        let what = format!("the image for Xcode {}", ready.xcode);
+        let folder = self.pull(&ready.pinned(), &what, report).await?;
+        let record = Record {
+            xcode: ready.xcode.into(),
+            macos: ready.macos.to_string(),
+            from: ready.pinned(),
+            gb: gb(taken(folder.clone()).await),
+            ..Record::default()
+        };
+        self.settle(&folder, record)
+    }
+
+    /// Let builds use the VM in this folder.
+    pub(crate) fn settle(&self, folder: &Path, record: Record) -> Result<Image, Broken> {
+        record.write(folder)?;
+        let id = Uuid::new_v4().simple().to_string();
+        let name = format!("{IMAGE}{}-{}", record.xcode, &id[..8]);
+        let to = self.vm(&name);
+        std::fs::rename(folder, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        Ok(Image {
+            name,
+            record,
+            used: SystemTime::now(),
+        })
+    }
+
+    /// Fetch what `name` pins and return the folder in which it is.
+    pub(crate) async fn pull(
+        &self,
+        name: &str,
+        what: &str,
+        report: &Report,
+    ) -> Result<PathBuf, Broken> {
+        let folder = download(&self.incoming, name);
+        let whole = |f: &Path| FILES.iter().all(|file| f.join(file).exists());
+        if whole(&folder) {
+            return Ok(folder);
+        }
+        // Somebody fetched it by hand, for the VMs of this program.
+        let by_hand = download(&self.home, name);
+        if whole(&by_hand) {
+            report.say(&format!("{what} is here already"));
+            let above = folder.parent().map_or(Ok(()), std::fs::create_dir_all);
+            let moved = above.and_then(|()| std::fs::rename(&by_hand, &folder));
+            moved.map_err(|e| format!("{}: {e}", by_hand.display()))?;
+            return Ok(folder);
+        }
+        report.say(&format!("fetching {what}: {name}"));
+        let begun = Instant::now();
+        let mut command = self.tools.tart(&self.incoming);
+        command.args(["pull", name]).stdin(Stdio::null());
+        let mut child = spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+        let watch = Watch {
+            heard: Mutex::new(Instant::now()),
+            words: Mutex::default(),
+            what: format!("fetching {what}"),
+            report,
+        };
+        let status = {
+            let (out, err) = (child.stdout.take(), child.stderr.take());
+            tokio::select! {
+                (status, (), ()) = async {
+                    tokio::join!(child.wait(), watch.listen(out), watch.listen(err))
+                } => status.map_err(|e| e.to_string())?,
+                () = self.stands_still(&self.incoming, 1, &watch.heard) => {
+                    let minutes = self.limits.stall.as_secs() / 60;
+                    return Err(Broken::Off(format!(
+                        "{what}: nothing more came for {minutes} minutes"
+                    )));
+                }
+            }
+        };
+        if !status.success() || !whole(&folder) {
+            let words = last_line(&lock(&watch.words));
+            return Err(Broken::Off(format!("{what} could not be fetched: {words}")));
+        }
+        let size = gb(taken(folder.clone()).await);
+        report.say(&format!("{what} is here: {size} GB, {}", since(begun)));
+        Ok(folder)
+    }
+
+    /// Ends when work says nothing and writes less than `least` bytes into `folder` for
+    /// too long. How long it takes in all is the business of the owner's line.
+    pub(crate) async fn stands_still(&self, folder: &Path, least: u64, heard: &Mutex<Instant>) {
+        let mut bytes = taken(folder.to_path_buf()).await;
+        loop {
+            tokio::time::sleep(self.limits.stall / 20).await;
+            let now = taken(folder.to_path_buf()).await;
+            if now.abs_diff(bytes) >= least {
+                bytes = now;
+                *lock(heard) = Instant::now();
+            }
+            if lock(heard).elapsed() >= self.limits.stall {
+                return;
+            }
+        }
+    }
+}
+
+/// Ends when less than `reserve` GB are free, and says how much is.
+pub(crate) async fn mac_is_full(df: &str, disk: &Path, reserve: u64, pause: Duration) -> u64 {
+    loop {
+        tokio::time::sleep(pause).await;
+        match mac::free_gb(df, disk).await {
+            Ok(free) if free < reserve => return free,
+            Ok(_) => {}
+            Err(why) => tracing::warn!(why, "cannot see how much space is free"),
+        }
+    }
+}
+
+/// Listens to what Tart says while it fetches.
+struct Watch<'a> {
+    /// When it said something last.
+    heard: Mutex<Instant>,
+    words: Mutex<Vec<u8>>,
+    what: String,
+    report: &'a Report,
+}
+
+impl Watch<'_> {
+    async fn listen(&self, stream: Option<impl AsyncRead + Unpin>) {
+        let hear = |new: &[u8]| {
+            *lock(&self.heard) = Instant::now();
+            let said = {
+                let mut words = lock(&self.words);
+                mac::keep_end(&mut words, new);
+                last_line(&words)
+            };
+            if said.len() < 5 && said.ends_with('%') {
+                self.report.now(&format!("{} ({said})", self.what));
+            }
+        };
+        mac::listen(stream, hear).await;
+    }
+}
+
+/// Where Tart keeps what it has fetched: ghcr.io/a/b@sha256:1 is in
+/// cache/OCIs/ghcr.io/a/b/sha256:1.
+fn download(home: &Path, name: &str) -> PathBuf {
+    home.join("cache/OCIs").join(name.replacen('@', "/", 1))
+}
+
+fn folders(home: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(home.join("vms"));
+    let names = entries
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name());
+    let mut names: Vec<String> = names.filter_map(|n| n.into_string().ok()).collect();
+    names.sort();
+    names
+}
+
+/// The VMs of builds in this home of Tart, whatever state they are in.
+pub(crate) fn vms_of_builds(home: &Path) -> Vec<String> {
+    let mut names = folders(home);
+    names.retain(|n| crate::ours(n).is_some());
+    names
+}
+
+pub(crate) async fn taken(dir: PathBuf) -> u64 {
+    let look = move || mac::taken(&dir);
+    tokio::task::spawn_blocking(look).await.unwrap_or(0)
+}
+
+pub(crate) fn gb(bytes: u64) -> u64 {
+    bytes.div_ceil(1 << 30)
+}
+
+/// How long something took, for the owner.
+pub(crate) fn since(begun: Instant) -> String {
+    let s = begun.elapsed().as_secs();
+    if s < 60 {
+        format!("{s} s")
+    } else {
+        format!("{} min {} s", s / 60, s % 60)
+    }
+}
+
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |d| d.as_secs())
+}
+
+/// Nobody ever reads a half file, and none is left by a power cut.
+fn write_whole(file: &Path, content: &[u8]) -> Result<(), String> {
+    let new = file.with_extension("new");
+    let write = || {
+        use std::io::Write;
+        let mut to = File::create(&new)?;
+        to.write_all(content)?;
+        to.sync_all()?;
+        std::fs::rename(&new, file)
+    };
+    write().map_err(|e| format!("{}: {e}", file.display()))
+}
+
+pub(crate) async fn remove(folder: PathBuf) -> Result<(), String> {
+    let delete = move || {
+        let deleted = std::fs::remove_dir_all(&folder);
+        deleted.map_err(|e| format!("{}: {e}", folder.display()))
+    };
+    let deleted = tokio::task::spawn_blocking(delete).await;
+    deleted.map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Both sides name an image in the same words, or the service gives this Mac nothing.
+    #[test]
+    fn the_service_has_the_same_list() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../coordinator/services/build-gateway/internal/xcode/versions.go"
+        );
+        let go = std::fs::read_to_string(file).unwrap();
+        let quoted = |line: &str| -> Vec<String> {
+            line.split('"')
+                .skip(1)
+                .step_by(2)
+                .map(String::from)
+                .collect()
+        };
+        let mut names = std::collections::BTreeMap::new();
+        let mut rows = Vec::new();
+        for line in go.lines().map(str::trim) {
+            if let Some((name, value)) = line.split_once(" = \"ghcr.io/") {
+                names.insert(
+                    name.trim().to_string(),
+                    format!("ghcr.io/{}", value.trim_end_matches(['"', '@'])),
+                );
+            } else if line.starts_with("{\"") {
+                let words = quoted(line);
+                let name = line.split(',').nth(1).unwrap().split('+').next().unwrap();
+                rows.push((
+                    words[0].clone(),
+                    format!("{}@{}", names[name.trim()], words[1]),
+                ));
+            } else if let Some(usual) = line.strip_prefix("const Latest = ") {
+                assert_eq!(usual.trim_matches('"'), USUAL);
+            }
+        }
+        let ours = CATALOG.iter().map(|r| (r.xcode.to_string(), r.pinned()));
+        assert_eq!(ours.collect::<Vec<_>>(), rows);
+        assert!(rows.len() > 10);
+    }
+
+    #[test]
+    fn the_macos_of_an_image_is_in_its_name() {
+        for r in CATALOG {
+            let macos = match r.name {
+                GOLDEN_GATE => 27,
+                TAHOE => 26,
+                SEQUOIA => 15,
+                SONOMA => 14,
+                other => panic!("{other}"),
+            };
+            assert_eq!(r.macos, macos, "{}", r.xcode);
+            assert_eq!(r.digest.len(), "sha256:".len() + 64);
+        }
+    }
+}

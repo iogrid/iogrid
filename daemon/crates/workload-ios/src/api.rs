@@ -175,15 +175,15 @@ impl Attempt {
         }
     }
 
-    /// Send one result as a stream. `Err` is an archive that the service does not take,
-    /// with its reason.
+    /// Send one result as a stream. `Err` is a file that the service will never take, with
+    /// its reason.
     pub(crate) async fn result(
         &self,
         name: &str,
         size: u64,
         sha256: &str,
         content: mpsc::Receiver<io::Result<Bytes>>,
-    ) -> Result<Answer, String> {
+    ) -> Result<Answer, NotTaken> {
         let request = self
             .http
             .put(format!("{}/artifacts/{name}", self.url))
@@ -191,15 +191,36 @@ impl Attempt {
             .header(CHECKSUM, sha256)
             .body(reqwest::Body::wrap(Content(content)));
         let (answer, response) = answered(request).await;
-        match response {
-            Some(r) if r.status() == StatusCode::UNPROCESSABLE_ENTITY => Err(reason(r).await),
+        let Some(response) = response else {
+            return Ok(answer);
+        };
+        match response.status().as_u16() {
+            // Too large, more than this customer may keep, or an archive that nobody
+            // should unpack.
+            413 | 422 => Err(NotTaken::Wrong(reason(response).await.1)),
+            500.. => match reason(response).await {
+                (code, why) if code.split('_').any(|word| word == "store") => {
+                    Err(NotTaken::Store(why))
+                }
+                _ => Ok(answer),
+            },
             _ => Ok(answer),
         }
     }
 }
 
-/// The words of the service in `{"error": "<code>", "message": "..."}`.
-async fn reason(mut response: Response) -> String {
+/// Why the service does not take a result, in its own words.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NotTaken {
+    /// It is the customer's file.
+    Wrong(String),
+    /// The store of the service is full or away: `store` is a word of its code. Trying
+    /// for minutes would only keep this Mac from its next build.
+    Store(String),
+}
+
+/// The code in `{"error": "<code>", "message": "..."}`, and both as words for a person.
+async fn reason(mut response: Response) -> (String, String) {
     let mut body = Vec::new();
     let read = async {
         while let Ok(Some(part)) = response.chunk().await {
@@ -212,8 +233,8 @@ async fn reason(mut response: Response) -> String {
     let _ = tokio::time::timeout(REQUEST_TIMEOUT, read).await;
     let said: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
     match (said["message"].as_str(), said["error"].as_str()) {
-        (Some(message), Some(code)) => format!("{message} ({code})"),
-        _ => "the service does not take it".into(),
+        (Some(message), Some(code)) => (code.into(), format!("{message} ({code})")),
+        _ => (String::new(), "the service does not take it".into()),
     }
 }
 

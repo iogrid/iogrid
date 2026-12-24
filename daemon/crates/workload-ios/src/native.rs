@@ -44,6 +44,7 @@ impl Native {
         let make = || {
             only_for_the_owner(&self.root, true)?;
             only_for_the_owner(dir, false)?;
+            only_for_the_owner(&dir.join("home"), false)?;
             only_for_the_owner(&dir.join("tmp"), false)
         };
         make().map_err(|e: io::Error| format!("{}: {e}", dir.display()))

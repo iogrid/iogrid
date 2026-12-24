@@ -27,6 +27,8 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::host::HostFacts;
+
 /// How long a single capability POST may take before we give up and let
 /// the next startup retry. Generous (the edge may be cold) but bounded so
 /// a hung coordinator never stalls daemon boot.
@@ -47,6 +49,9 @@ pub struct CapabilityReport {
     pub supported_types: Vec<String>,
     /// Host macOS major version (0 if not macOS / undetectable).
     pub host_macos_version: u32,
+    /// What this machine is. Pairing does not say it, so without this the website
+    /// shows a machine without a system, a processor and a version.
+    pub host: HostFacts,
 }
 
 /// Wire body for `POST /api/v1/providers/{id}/capabilities`. Flat JSON so
@@ -63,6 +68,27 @@ struct CapabilityReportBody {
     ios_build_enabled: bool,
     /// Host macOS major version (0 = unknown / not macOS).
     host_macos_version: u32,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    host: Option<HostFacts>,
+}
+
+impl CapabilityReportBody {
+    /// Derives the per-capability booleans from the slug list so there's one
+    /// source of truth (the daemon's eligible-types gate) — matches how
+    /// workloads-svc's snapshotFromHello infers them on the dispatch path.
+    fn new(report: &CapabilityReport) -> Self {
+        let offers = |slug: &str| {
+            let types = &report.supported_types;
+            types.iter().any(|t| t.eq_ignore_ascii_case(slug))
+        };
+        Self {
+            supported_types: report.supported_types.clone(),
+            gpu_enabled: offers("GPU"),
+            ios_build_enabled: offers("IOS_BUILD"),
+            host_macos_version: report.host_macos_version,
+            host: Some(report.host.clone()),
+        }
+    }
 }
 
 /// Errors surfaced by [`report_capabilities`]. The supervisor logs these
@@ -98,30 +124,17 @@ pub async fn report_capabilities(
         report.coordinator_base_url.trim_end_matches('/'),
         report.provider_id
     );
-    // Derive the per-capability booleans from the slug list so there's one
-    // source of truth (the daemon's eligible-types gate) — matches how
-    // workloads-svc's snapshotFromHello infers them on the dispatch path.
-    let upper: Vec<String> = report
-        .supported_types
-        .iter()
-        .map(|s| s.to_ascii_uppercase())
-        .collect();
-    let body = CapabilityReportBody {
-        supported_types: report.supported_types.clone(),
-        gpu_enabled: upper.iter().any(|t| t == "GPU"),
-        ios_build_enabled: upper.iter().any(|t| t == "IOS_BUILD"),
-        host_macos_version: report.host_macos_version,
+    let mut body = CapabilityReportBody::new(report);
+    let sent = match send(http, &url, &body).await {
+        // providers-svc refuses a whole report for one word that it does not know.
+        Err(CapabilityReportError::BadStatus(400)) => {
+            tracing::info!("the service does not know the facts about this machine yet");
+            body.host = None;
+            send(http, &url, &body).await
+        }
+        sent => sent,
     };
-
-    let post = http.post(&url).json(&body).send();
-    let resp = match tokio::time::timeout(POST_TIMEOUT, post).await {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => return Err(CapabilityReportError::HttpPost(e)),
-        Err(_) => return Err(CapabilityReportError::Timeout),
-    };
-    if !resp.status().is_success() {
-        return Err(CapabilityReportError::BadStatus(resp.status().as_u16()));
-    }
+    sent?;
     tracing::info!(
         provider_id = %report.provider_id,
         ios_build_enabled = body.ios_build_enabled,
@@ -131,8 +144,29 @@ pub async fn report_capabilities(
     Ok(())
 }
 
+async fn send(
+    http: &reqwest::Client,
+    url: &str,
+    body: &CapabilityReportBody,
+) -> Result<(), CapabilityReportError> {
+    let post = http.post(url).json(body).send();
+    let resp = match tokio::time::timeout(POST_TIMEOUT, post).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return Err(CapabilityReportError::HttpPost(e)),
+        Err(_) => return Err(CapabilityReportError::Timeout),
+    };
+    if !resp.status().is_success() {
+        return Err(CapabilityReportError::BadStatus(resp.status().as_u16()));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    use serde_json::Value;
+
     use super::*;
 
     #[tokio::test]
@@ -142,6 +176,7 @@ mod tests {
             provider_id: "   ".into(),
             supported_types: vec!["BANDWIDTH".into()],
             host_macos_version: 0,
+            host: HostFacts::read(),
         };
         let http = reqwest::Client::new();
         let err = report_capabilities(&report, &http).await.unwrap_err();
@@ -156,23 +191,113 @@ mod tests {
             provider_id: "p".into(),
             supported_types: vec!["BANDWIDTH".into(), "ios_build".into()],
             host_macos_version: 14,
+            host: HostFacts::read(),
         };
-        let upper: Vec<String> = report
-            .supported_types
-            .iter()
-            .map(|s| s.to_ascii_uppercase())
-            .collect();
-        let body = CapabilityReportBody {
-            supported_types: report.supported_types.clone(),
-            gpu_enabled: upper.iter().any(|t| t == "GPU"),
-            ios_build_enabled: upper.iter().any(|t| t == "IOS_BUILD"),
-            host_macos_version: report.host_macos_version,
-        };
+        let body = CapabilityReportBody::new(&report);
         assert!(body.ios_build_enabled);
         assert!(!body.gpu_enabled);
         assert_eq!(body.host_macos_version, 14);
         let json = serde_json::to_string(&body).unwrap();
         assert!(json.contains("\"ios_build_enabled\":true"));
         assert!(json.contains("\"host_macos_version\":14"));
+    }
+
+    /// A service that takes only the fields in `known`, like providers-svc, and the
+    /// reports that it took.
+    fn service(known: &'static [&'static str]) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let answers = std::thread::spawn(move || {
+            let mut taken = Vec::new();
+            while taken.is_empty() {
+                let (mut stream, _) = listener.accept().unwrap();
+                let body = read_request(&mut stream);
+                let strange = body.as_object().unwrap().keys();
+                let strange = strange.filter(|k| !known.contains(&k.as_str())).count();
+                let status = if strange > 0 {
+                    "400 Bad Request"
+                } else {
+                    "200 OK"
+                };
+                let head = "Content-Length: 0\r\nConnection: close";
+                write!(stream, "HTTP/1.1 {status}\r\n{head}\r\n\r\n").unwrap();
+                if strange == 0 {
+                    taken.push(body);
+                }
+            }
+            taken
+        });
+        (url, answers)
+    }
+
+    fn read_request(stream: &mut std::net::TcpStream) -> Value {
+        let mut reader = BufReader::new(stream);
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = n.trim().parse().unwrap();
+            }
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    const OLD: &[&str] = &[
+        "supported_types",
+        "gpu_enabled",
+        "ios_build_enabled",
+        "host_macos_version",
+    ];
+    const NEW: &[&str] = &[
+        "supported_types",
+        "gpu_enabled",
+        "ios_build_enabled",
+        "host_macos_version",
+        "platform",
+        "architecture",
+        "os_version",
+        "daemon_version",
+        "total_memory_mib",
+        "cpu_model",
+        "cpu_logical_cores",
+    ];
+
+    async fn report_to(known: &'static [&'static str]) -> Value {
+        let (url, answers) = service(known);
+        let report = CapabilityReport {
+            coordinator_base_url: url,
+            provider_id: "p".into(),
+            supported_types: vec!["BANDWIDTH".into()],
+            host_macos_version: 26,
+            host: HostFacts::read(),
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        report_capabilities(&report, &http).await.unwrap();
+        answers.join().unwrap().remove(0)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_service_learns_what_this_machine_is() {
+        let host = HostFacts::read();
+        let body = report_to(NEW).await;
+        assert_eq!(body["platform"], host.platform);
+        assert_eq!(body["architecture"], host.architecture);
+        assert_eq!(body["os_version"], host.os_version);
+        assert_eq!(body["daemon_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(body["total_memory_mib"], host.total_memory_mib);
+        assert_eq!(body["cpu_logical_cores"], host.cpu_logical_cores);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_service_that_knows_none_of_it_still_gets_the_rest() {
+        let body = report_to(OLD).await;
+        assert_eq!(body["host_macos_version"], 26);
+        assert_eq!(body.as_object().unwrap().len(), OLD.len());
     }
 }

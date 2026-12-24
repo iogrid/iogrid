@@ -1,0 +1,419 @@
+//! Making the image for builds on this Mac: a small base with macOS, the Mac's own
+//! Xcode and the iOS platform from Apple, and nothing that no build needs. The
+//! ready-made images with Xcode take 70 to 85 GB, more than most Macs have to spare.
+//!
+//! The work is done in a VM of its own, which is kept away from the home network like
+//! that of a build. What a finished step has done stays: a job that broke off goes on
+//! with the next step.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tokio::process::Command;
+use tokio::time::Instant;
+use uuid::Uuid;
+
+use crate::images::{
+    gb, since, taken, vms_of_builds, Broken, Image, Images, Record, Report, MAKING,
+};
+use crate::logs::Masker;
+use crate::mac::{self, output};
+use crate::place::Place;
+use crate::tart::lock;
+use crate::PREFIX;
+
+/// The base: macOS 26 with the program that `tart exec` talks to, Homebrew, Node and
+/// Ruby.
+pub(crate) const BASE: &str = "ghcr.io/cirruslabs/macos-tahoe-base@sha256:\
+                               f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a";
+/// The macOS in it.
+const MACOS: u32 = 26;
+/// Space that a finished image takes, and the most that is needed on the way: Apple's
+/// download of the platform lies beside the platform for a while.
+pub(crate) const GB: u64 = 50;
+pub(crate) const MOST_GB: u64 = 62;
+/// The disk that a build sees, in GB as Tart counts them. It takes only what is on it.
+const DISK: &str = "90";
+/// What macOS reports of it at least, once it has grown to its size, in KB.
+const DISK_KB: &str = "70000000";
+
+/// Xcode has thousands of files to check.
+const SIGNATURE_LIMIT: Duration = Duration::from_secs(1800);
+/// What Apple's Xcode says of itself: from the App Store, or signed by its developers for
+/// the page where they offer it. `anchor apple` alone is the mark of macOS itself, and no
+/// Xcode has it.
+const FROM_APPLE: &str = "(anchor apple generic and certificate \
+    leaf[field.1.2.840.113635.100.6.1.9] exists or anchor apple generic and certificate \
+    1[field.1.2.840.113635.100.6.2.6] exists and certificate \
+    leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \
+    \"59GAB85EFG\") and identifier \"com.apple.dt.Xcode\"";
+/// Tries for a step that loads something.
+const TRIES: u32 = 3;
+
+/// The Xcode of this Mac.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Xcode {
+    pub(crate) app: PathBuf,
+    /// As the service writes it.
+    pub(crate) version: String,
+    pub(crate) build: String,
+}
+
+impl Xcode {
+    /// An error says why no image can be made with it.
+    pub(crate) async fn of_this_mac(images: &Images, app: &Path) -> Result<Self, String> {
+        if images.macos < MACOS {
+            return Err(format!(
+                "the image has macOS {MACOS}, and this Mac has only macOS {}",
+                images.macos
+            ));
+        }
+        let plist = app.join("Contents/version.plist");
+        if !plist.exists() {
+            return Err(format!("there is no Xcode in {}", app.display()));
+        }
+        let read = |key: &str| {
+            let mut command = Command::new(&images.tools.plutil);
+            command.args(["-extract", key, "raw"]).arg(&plist);
+            async move { output(&mut command, mac::ASK).await }
+        };
+        let version = read("CFBundleShortVersionString").await?;
+        let build = read("ProductBuildVersion").await?;
+        let (version, build) = (version.trim(), build.trim());
+        // The service writes 26 for 26.0.
+        let short = version.strip_suffix(".0").unwrap_or(version);
+        let offered = images.catalog.iter().find(|r| r.xcode == short);
+        let offered = offered
+            .ok_or_else(|| format!("iogrid has no builds for Xcode {version}, which is here"))?;
+        let plain = |c: char| c.is_ascii_alphanumeric();
+        if build.is_empty() || !build.chars().all(plain) {
+            return Err(format!("{build:?} is not the build number of an Xcode"));
+        }
+        Ok(Self {
+            app: app.to_path_buf(),
+            version: offered.xcode.to_string(),
+            build: build.to_string(),
+        })
+    }
+}
+
+/// One thing that is done in the VM.
+struct Step {
+    /// How the record calls it.
+    id: &'static str,
+    what: String,
+    script: String,
+    /// It loads something, so that a second try can help.
+    loads: bool,
+}
+
+fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
+    let step = |id, what: &str, loads, script: String| Step {
+        id,
+        what: what.to_string(),
+        script,
+        loads,
+    };
+    let guest = &images.guest;
+    let app = format!("{}/Xcode_{}.app", guest.apps, xcode.version);
+    vec![
+        step(
+            "disk",
+            "waiting for the larger disk",
+            false,
+            format!(
+                "n=0; until [ \"$(df -k / | awk 'NR == 2 {{ print $2 }}')\" -ge {DISK_KB} ]; do\n\
+                   n=$((n + 1)); [ $n -lt 90 ] || {{ df -k /; exit 1; }}; sleep 2\n\
+                 done"
+            ),
+        ),
+        // Before Xcode comes in, so that it takes the place of this.
+        step(
+            "room",
+            "removing what no build of an iPhone app needs",
+            false,
+            "export HOMEBREW_NO_AUTO_UPDATE=1\n\
+             for name in awscli gitlab-runner buildkite-agent otel-cli git-credential-manager \
+                gcc cmake wget mise; do\n\
+               brew uninstall --force --ignore-dependencies \"$name\" >/dev/null 2>&1 || true\n\
+             done\n\
+             brew autoremove >/dev/null 2>&1 || true\n\
+             now=\"$(rbenv global 2>/dev/null || true)\"\n\
+             for version in $(rbenv versions --bare 2>/dev/null || true); do\n\
+               [ \"$version\" = \"$now\" ] || rbenv uninstall --force \"$version\" || true\n\
+             done\n\
+             rm -rf ~/actions-runner ~/hostedtoolcache\n\
+             brew cleanup --prune=all -s >/dev/null 2>&1 || true\n\
+             rm -rf ~/Library/Caches/* ~/.npm\n\
+             sudo -n rm -rf /Library/Caches/*"
+                .into(),
+        ),
+        // ditto and cp stop at the first symbolic link in a folder that a Mac lends to its
+        // VM ("Too many levels of symbolic links"): they ask for its attributes. tar does
+        // not. Both keep the files compressed.
+        step(
+            "xcode",
+            "copying Xcode",
+            false,
+            format!(
+                "set -eo pipefail\nsudo -n rm -rf {app}\nsudo -n mkdir {app}\n\
+                 sudo -n tar -cf - -C \"{shared}/xcode\" . |\n\
+                   sudo -n tar -xpf - --hfsCompression -C {app}\n\
+                 sudo -n chown -R root:wheel {app}\n\
+                 codesign --verify --strict '-R={FROM_APPLE}' {app}",
+                shared = guest.shared,
+            ),
+        ),
+        step(
+            "first-start",
+            "the first start of Xcode",
+            false,
+            format!(
+                "set -e\nsudo -n xcode-select -s {app}/Contents/Developer\n\
+                 sudo -n xcodebuild -license accept\nsudo -n xcodebuild -runFirstLaunch\n\
+                 xcodebuild -version | grep -qx 'Build version {}'",
+                xcode.build
+            ),
+        ),
+        step(
+            "platform",
+            "the iOS platform from Apple",
+            true,
+            "xcodebuild -downloadPlatform iOS 2>&1 | tr '\\r' '\\n'\n\
+             [ \"${PIPESTATUS[0]}\" -eq 0 ] && xcrun simctl list runtimes | grep -q '^iOS '"
+                .into(),
+        ),
+        step(
+            "tools",
+            "CocoaPods",
+            true,
+            "gem install cocoapods --no-document --silent && pod --version".into(),
+        ),
+        step(
+            "tidy",
+            "tidying up",
+            false,
+            "rm -rf ~/Library/Caches/* ~/.npm ~/.cocoapods\n\
+             sudo -n rm -rf /Library/Caches/* /Library/Developer/CoreSimulator/Caches/*\n\
+             rm -f ~/.zsh_history ~/.bash_history"
+                .into(),
+        ),
+    ]
+}
+
+/// Prints a name and a size for each part of the image.
+const SIZES: &str = "for part in {app} /Library/Developer /System/Library/AssetsV2 \
+                     /opt/homebrew ~/.rbenv; do\n\
+                       size=\"$(sudo -n du -sm $part 2>/dev/null | awk '{ n += $1 } END { print n }')\"\n\
+                       echo \"part $part: ${size:-0} MB\"\n\
+                     done\n\
+                     echo \"runtime $(xcrun simctl list runtimes | sed -n 's/^\\(iOS .*)\\) - .*/\\1/p' \
+                     | tail -n 1)\"\n\
+                     echo \"macos $(sw_vers -productVersion)\"";
+
+/// What a build finds in a copy of the image.
+const PROOF: &str = "xcodebuild -version && xcrun simctl list runtimes | grep '^iOS ' && \
+                     xcrun simctl list devices available | grep -m 1 iPhone && node --version && \
+                     pod --version";
+
+/// Make the image, or go on with it.
+pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Result<Image, Broken> {
+    let tools = &images.tools;
+    mac::protection(tools)?;
+    let ports = mac::versions(tools).await?;
+    images.starter.ready()?;
+
+    report.now("the image: checking the signature of Xcode");
+    let mut check = Command::new(&tools.codesign);
+    check.args(["--verify", "--strict", &format!("-R={FROM_APPLE}")]);
+    let genuine = output(check.arg(&xcode.app), SIGNATURE_LIMIT).await;
+    genuine.map_err(|why| Broken::ForGood(format!("this Xcode is not as Apple made it: {why}")))?;
+    report.say(&format!(
+        "Xcode {} ({}) is signed by Apple",
+        xcode.version, xcode.build
+    ));
+
+    let folder = images.vm(MAKING);
+    let begun = Record::read(&folder);
+    let mut record = match begun {
+        Some(record) => {
+            report.say("going on with the image that was begun");
+            record
+        }
+        None => {
+            let base = images.pull(BASE, "the base with macOS", report).await?;
+            let record = Record {
+                xcode: xcode.version.clone(),
+                build: xcode.build.clone(),
+                from: BASE.into(),
+                ..Record::default()
+            };
+            record.write(&base)?;
+            std::fs::rename(&base, &folder).map_err(|e| e.to_string())?;
+            record
+        }
+    };
+    images.forget_downloads().await?;
+
+    let alone = images.place_for_the_making(report).await?;
+    // No build runs now, so these are copies from a try that was killed.
+    for name in vms_of_builds(&images.home) {
+        let grace = crate::tart::STOP_GRACE;
+        images.delete_vm(&images.home, &name, None, grace).await?;
+    }
+    let blocked = mac::blocked(&tools.ifconfig, images.outside.address().await, ports).await?;
+    in_the_vm(images, xcode, &blocked, &mut record, report).await?;
+    prove(images, xcode, &blocked, report).await?;
+    record.gb = gb(taken(folder.clone()).await);
+    record.done.clear();
+    let image = images.settle(&folder, record)?;
+    drop(alone);
+    report.say(&format!(
+        "the image for Xcode {} is ready: {} GB",
+        xcode.version, image.record.gb
+    ));
+    Ok(image)
+}
+
+/// All steps that are not done yet.
+async fn in_the_vm(
+    images: &Images,
+    xcode: &Xcode,
+    blocked: &mac::Blocked,
+    record: &mut Record,
+    report: &Report,
+) -> Result<(), Broken> {
+    let cpus = images.cpus.to_string();
+    let size = ["--cpu", &cpus, "--memory", crate::tart::MEMORY];
+    let set = [
+        &["set", MAKING, "--random-mac", "--disk-size", DISK][..],
+        &size[..],
+    ]
+    .concat();
+    images.call(&set, mac::ASK).await?;
+    report.now("the image: starting its virtual machine");
+    let mut run = images.run_vm(MAKING, blocked, Some(&xcode.app)).await?;
+    let place = images.boots(MAKING, &mut run).await?;
+    for step in steps(images, xcode) {
+        if record.done.iter().any(|d| d == step.id) {
+            continue;
+        }
+        report.now(&format!("the image: {}", step.what));
+        let begun = Instant::now();
+        let tries = if step.loads { TRIES } else { 1 };
+        for n in 1.. {
+            let words = match images.step(&place, &step.script, report).await? {
+                Ok(_) => break,
+                Err(words) => words,
+            };
+            if n >= tries {
+                return Err(Broken::ForGood(format!("{} failed: {words}", step.what)));
+            }
+            report.say(&format!("{} failed, trying again: {words}", step.what));
+            tokio::time::sleep(images.limits.again).await;
+        }
+        record.done.push(step.id.into());
+        record.write(&images.vm(MAKING))?;
+        let free = mac::free_gb(&images.tools.df, &images.state_dir).await?;
+        let size = gb(taken(images.vm(MAKING)).await);
+        report.say(&format!(
+            "{}: {}; the image has {size} GB, {free} GB are free on this Mac",
+            step.what,
+            since(begun)
+        ));
+    }
+    let app = format!("{}/Xcode_{}.app", images.guest.apps, xcode.version);
+    let sizes = SIZES.replace("{app}", &app);
+    if let Ok(lines) = images.step(&place, &sizes, report).await? {
+        for line in lines.lines() {
+            match line.split_once(' ') {
+                Some(("runtime", name)) => record.runtime = name.trim().into(),
+                Some(("macos", version)) => record.macos = version.trim().into(),
+                _ => {}
+            }
+        }
+        record.write(&images.vm(MAKING))?;
+    }
+    // Not `tart stop`: what is written has to be on the disk.
+    let _ = images.step(&place, "sudo -n shutdown -h now", report).await;
+    images.ends(MAKING, run).await;
+    Ok(())
+}
+
+impl Images {
+    /// Run a script in a VM and show the owner what it says. `Ok(Err)` has its last
+    /// words, and an error means that nobody knows how it ended.
+    async fn step(
+        &self,
+        place: &Place,
+        script: &str,
+        report: &Report,
+    ) -> Result<Result<String, String>, Broken> {
+        let mut said = String::new();
+        let heard = Mutex::new(Instant::now());
+        let line = |_, l: &[u8]| {
+            *lock(&heard) = Instant::now();
+            let l = String::from_utf8_lossy(l);
+            let l = l.trim_end();
+            if l.contains('%') {
+                // How far a download is. Only the last one counts.
+                report.now(&format!("the image: {}", l.trim()));
+            } else if !l.is_empty() && said.len() < 64 * 1024 {
+                report.say(&format!("  {l}"));
+                said += l;
+                said.push('\n');
+            }
+        };
+        // A VM that is killed after this step keeps what the step has done.
+        let script = format!("(\n{script}\n)\ncode=$?; sync; exit $code");
+        let no_secrets = Masker::default();
+        let code = tokio::select! {
+            code = place.run(&script, &no_secrets, line) => code?,
+            () = self.stands_still(&self.home, 64 << 20, &heard) => {
+                let minutes = self.limits.stall.as_secs() / 60;
+                let why = format!("nothing more happened in its VM for {minutes} minutes");
+                return Err(Broken::Off(why));
+            }
+        };
+        if code == 0 {
+            return Ok(Ok(said));
+        }
+        let last = said.lines().last().unwrap_or("it says nothing");
+        Ok(Err(format!("exit {code}, {last}")))
+    }
+}
+
+/// Does a build find all that it needs in a copy? Only then the image counts.
+async fn prove(
+    images: &Images,
+    xcode: &Xcode,
+    blocked: &mac::Blocked,
+    report: &Report,
+) -> Result<(), Broken> {
+    report.now("the image: trying it in a copy");
+    // The next start deletes it if this program is killed here.
+    let name = format!("{PREFIX}{}", Uuid::new_v4());
+    images
+        .call(&["clone", MAKING, &name], crate::tart::CLONE_LIMIT)
+        .await?;
+    let begun = Instant::now();
+    let mut run = images.run_vm(&name, blocked, None).await?;
+    let tried = async {
+        let place = images.boots(&name, &mut run).await?;
+        report.say(&format!("a copy of it answers after {}", since(begun)));
+        images.step(&place, PROOF, report).await
+    };
+    let tried = tried.await;
+    let grace = crate::tart::STOP_GRACE;
+    images
+        .delete_vm(&images.home, &name, Some(run), grace)
+        .await?;
+    match tried? {
+        Ok(words) if words.contains(&xcode.build) => Ok(()),
+        Ok(words) => Err(Broken::ForGood(format!(
+            "a build would find another Xcode: {words}"
+        ))),
+        Err(words) => Err(Broken::ForGood(format!("a build would not work: {words}"))),
+    }
+}

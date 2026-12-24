@@ -510,7 +510,7 @@ impl Channel {
         // keychains, TCC-prompted trust settings, or simply a Keychain
         // in a state that triggers the upstream rustls-native-certs#75 /
         // #110 bug) blocks indefinitely. Issue #327 caught this on
-        // Hatices-Mac-mini-2 (14.6.1 arm64) under a LaunchAgent context:
+        // a Mac (14.6.1 arm64) under a LaunchAgent context:
         // the daemon booted through "live dispatch bridge spawned", then
         // both tokio worker threads sat for minutes inside
         // `SecTrustSettingsCopyTrustSettings → tsCopyTrustSettings →
@@ -2569,7 +2569,11 @@ mod tests {
             let ping = in_rx.recv().await.unwrap();
             assert!(matches!(ping, DispatchFrame::Ping { .. }), "{ping:?}");
         }
-        assert_eq!(stub.hellos.load(Ordering::SeqCst), 1, "it is still the first");
+        assert_eq!(
+            stub.hellos.load(Ordering::SeqCst),
+            1,
+            "it is still the first"
+        );
         stub.pings.store(false, Ordering::SeqCst);
         let silent = tokio::time::Instant::now();
         while opened.load(Ordering::SeqCst) == 1 {
@@ -2598,7 +2602,11 @@ mod tests {
         let trying = run_with_reconnect(second, second * 60, cancel, || {
             begins.lock().unwrap().push(tokio::time::Instant::now());
             // The seventh is open for an hour.
-            let open = if begins.lock().unwrap().len() == 7 { 3600 } else { 0 };
+            let open = if begins.lock().unwrap().len() == 7 {
+                3600
+            } else {
+                0
+            };
             let ends = &ends;
             async move {
                 tokio::time::sleep(second * open).await;

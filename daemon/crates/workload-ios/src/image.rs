@@ -1,0 +1,109 @@
+//! What the owner of a Mac can do with its images himself: `iogridd ios-image`.
+
+use std::path::Path;
+
+use crate::images::{Broken, Image, Images, Job};
+use crate::make::Xcode;
+use crate::Settings;
+
+/// Make the image with the Xcode of this Mac, or go on with the one that was begun.
+/// `say` gets each thing that is done.
+pub async fn make(
+    settings: &Settings,
+    xcode: Option<&Path>,
+    say: impl Fn(&str) + Send + Sync + Clone + 'static,
+) -> Result<(), String> {
+    settings.host.most_vms()?;
+    let images = Images::new(settings);
+    let app = xcode.unwrap_or(&settings.tools.xcode);
+    let xcode = Xcode::of_this_mac(&images, app).await?;
+    let here = images.here();
+    if let Some(there) = here.iter().find(|i| i.record.build == xcode.build) {
+        say(&format!("it is here already: {}", line(&images, there)));
+        return Ok(());
+    }
+    run(&images, &Job::Make(xcode), say).await
+}
+
+/// Fetch the ready-made image for a version of Xcode.
+pub async fn fetch(
+    settings: &Settings,
+    version: &str,
+    say: impl Fn(&str) + Send + Sync + Clone + 'static,
+) -> Result<(), String> {
+    settings.host.most_vms()?;
+    let images = Images::new(settings);
+    match images.fetch(version)? {
+        Some(job) => run(&images, &job, say).await,
+        None => {
+            say(&format!("the image for Xcode {version} is here already"));
+            Ok(())
+        }
+    }
+}
+
+/// Do a job, again and again as long as that brings something.
+async fn run(
+    images: &Images,
+    job: &Job,
+    say: impl Fn(&str) + Send + Sync + Clone + 'static,
+) -> Result<(), String> {
+    loop {
+        match images.run(job, say.clone()).await {
+            Ok(image) => {
+                say(&line(images, &image));
+                return Ok(());
+            }
+            Err(Broken::Off(why)) if images.pausing().is_some() => {
+                say(&format!("{why}; trying again"));
+                tokio::time::sleep(images.limits.again).await;
+            }
+            Err(broken) => return Err(broken.why().to_string()),
+        }
+    }
+}
+
+/// The images that are here, and what is going on.
+pub async fn list(settings: &Settings) -> Vec<String> {
+    let images = Images::new(settings);
+    let mut lines: Vec<String> = images.here().iter().map(|i| line(&images, i)).collect();
+    if lines.is_empty() {
+        lines.push("no image is here".into());
+    }
+    match (images.job(), images.pausing()) {
+        (Some(job), _) => lines.push(format!("now: {job}")),
+        (None, Some(why)) => lines.push(format!("the last try: {why}")),
+        (None, None) => {}
+    }
+    lines
+}
+
+/// Delete the images for a version of Xcode, or all.
+pub async fn delete(settings: &Settings, version: Option<&str>) -> Result<Vec<String>, String> {
+    let images = Images::new(settings);
+    let mut deleted = Vec::new();
+    for image in images.here() {
+        if version.is_none_or(|v| v == image.record.xcode) {
+            images.delete(&image.name).await?;
+            deleted.push(format!("deleted: {}", line(&images, &image)));
+        }
+    }
+    if deleted.is_empty() {
+        return Err("there is no such image here".into());
+    }
+    Ok(deleted)
+}
+
+fn line(images: &Images, image: &Image) -> String {
+    let r = &image.record;
+    let what = if r.made_here() {
+        format!(
+            "Xcode {} ({}), {}, macOS {}, made here from {}",
+            r.xcode, r.build, r.runtime, r.macos, r.from
+        )
+    } else {
+        format!("Xcode {}, {}", r.xcode, r.from)
+    };
+    let folder = images.vm(&image.name);
+    format!("{what}: {} GB in {}", r.gb, folder.display())
+}

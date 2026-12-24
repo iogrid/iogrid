@@ -1,101 +1,155 @@
 #!/bin/bash
 # Stands in for tart and for the programs of macOS in the tests of this crate and in
-# coordinator/tests/builds. It is called through a link; all it knows lies in the
-# folder of that link:
+# coordinator/tests/builds. It is called through a link or as a copy; all it knows lies
+# in the folder of that link:
 #   calls        what tart was asked
-#   images       the images tart has
-#   vms/<name>   one folder for each VM, `home` in it is the guest's home folder
-#   free-gb      the free space; an image takes 50 of it
+#   pulls        how much of an image was there when a download began, in percent
+#   vms/<name>   leads to the VM of that name, `home` in it is the guest's home folder
+#   free-gb      the free space; what was fetched takes the GB in its file `taken`
 #   <a fault>    makes it fail or hang
+# The VMs and images themselves are where the real tart has them, below TART_HOME.
 here="$(dirname "$0")"
+# These two lie in a folder of their own in the tests of the crate.
+if [ "$(basename "$here")" = tools ]; then here="$(dirname "$here")"; fi
+programs="$(dirname "$(realpath "$0")")"
 has() { [ -e "$here/$1" ]; }
 die() { echo "$1" >&2; exit 1; }
 hang() { exec sleep 600; }
-more_space() { echo $(($(cat "$here/free-gb") + $1)) > "$here/free-gb.new"; mv "$here/free-gb.new" "$here/free-gb"; }
-# Where Tart keeps an image: ghcr.io/a/b:tag in ghcr.io/a/b/tag.
-place_of() {
-  local name="${1##*/}"
-  echo "$here/.tart/cache/OCIs/${1%/*}/${name/[@:]//}"
-}
 
 case "$(basename "$0")" in
   softnet)
-    if has old-softnet; then echo "--block <nets>"; else echo "--block <nets, or @host>"; fi
+    if [ -e "$here/tools/old-softnet" ]; then echo "softnet 0.18.2-1a2b3c4"; else echo "softnet 0.25.0-f9bdedb"; fi
     exit ;;
   sudo)
-    if has no-rights; then exit 1; fi
     exit ;;
   ifconfig)
     printf 'en0: flags=8863<UP>\n\tinet 192.168.1.20 netmask 0xffffff00\n'
     printf 'en1: flags=8863<UP>\n\tinet 203.0.113.77 netmask 0xffffffe0\n'
     exit ;;
   df)
+    free=$(cat "$here/free-gb")
+    while read -r gb; do free=$((free - gb)); done \
+      < <(find "$here" -name taken -exec cat {} + 2> /dev/null)
     echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
-    echo "/dev/disk3s5 1 1 $(($(cat "$here/free-gb") * 1024 * 1024)) 1% /"
+    echo "/dev/disk3s5 1 1 $((free * 1024 * 1024)) 1% /"
     exit ;;
-  launchctl)
-    if has no-session; then exit 113; fi
+  codesign)
+    case "$*" in # `anchor apple` is the mark of macOS itself, and Apple's own Xcode has not got it
+      *'-R=(anchor apple generic and '*'[subject.OU] = "59GAB85EFG") and identifier "com.apple.dt.Xcode" '*) ;;
+      *) die "test-requirement: code failed to satisfy specified code requirement(s)" ;;
+    esac
+    if has not-of-apple; then die "test-requirement: code failed to satisfy specified code requirement(s)"; fi
     exit ;;
+  plutil) # -extract <key> raw <file>
+    sed -n "s/^$2=//p" "$4"
+    exit ;;
+  tmutil)
+    echo "$*" >> "$here/not-in-backup"
+    exit ;;
+  caffeinate) # -i -s -w <process>
+    echo $$ >> "$here/awake"
+    hang ;;
 esac
 
-if [ "$*" = "run --help" ]; then
-  if has old-tart; then echo "--net-softnet"; else echo "--net-softnet-block <nets>"; fi
+if [ "$1" = --version ]; then
+  if [ -e "$here/tools/old-tart" ]; then echo 2.29.0; else echo 2.32.1; fi
   exit
 fi
 echo "$*" >> "$here/calls"
 verb="$1"
 shift
+tart="${TART_HOME:-$here/.tart}"
+mkdir -p "$tart/vms" "$tart/tmp"
+# So does the real one, whatever lies there.
 case "$verb" in
-  list)
-    if [ "$2" = oci ]; then cat "$here/images"; else ls "$here/vms"; fi ;;
+  pull | clone) ;;
+  *) find "$tart/tmp" -mindepth 1 -delete ;;
+esac
+
+# new_vm <name> <where its files come from>
+new_vm() {
+  mkdir -p "$tart/vms/$1"
+  cp "$2/config.json" "$2/disk.img" "$2/nvram.bin" "$tart/vms/$1"
+  if [ -d "$2/home" ]; then
+    cp -a "$2/home" "$tart/vms/$1/home"
+  else
+    mkdir -p "$tart/vms/$1/home/bin"
+    for name in git networksetup sudo ditto tar shasum security plutil uuidgen df chown \
+      codesign xcode-select xcodebuild xcrun gem pod node brew sw_vers shutdown; do
+      ln -s "$programs/guest" "$tart/vms/$1/home/bin/$name"
+    done
+    if has faults; then cp "$here"/faults/* "$tart/vms/$1/home"; fi
+    # A login shell sets its own PATH first.
+    echo "PATH=\"\$HOME/bin:\$PATH\"" > "$tart/vms/$1/home/.profile"
+  fi
+  mkdir -p "$here/vms"
+  ln -sfn "$(realpath "$tart/vms/$1")" "$here/vms/$1"
+}
+
+case "$verb" in
   pull)
     if has fail-pull; then die "$(cat "$here/fail-pull")"; fi
-    echo "$1" >> "$here/images"
-    mkdir -p "$(place_of "$1")"
-    more_space -50 ;;
+    # It goes on with the half that is there.
+    half="$tart/tmp/half"
+    [ -e "$half" ] || echo 0 > "$half"
+    cat "$half" >> "$here/pulls"
+    while n=$(cat "$half") && [ "$n" -lt 100 ]; do
+      if has hang-pull && [ "$n" -ge "$(cat "$here/hang-pull")" ]; then hang; fi
+      if has break-pull && [ "$n" -ge "$(cat "$here/break-pull")" ]; then die "the network is gone"; fi
+      if has slow-pull; then sleep 0.3; fi
+      echo $((n + 25)) > "$half"
+      echo "$((n + 25))%"
+    done
+    folder="$tart/cache/OCIs/${1/@//}"
+    mkdir -p "$folder"
+    echo "$1" | tee "$folder/config.json" "$folder/disk.img" > "$folder/nvram.bin"
+    if has size-of-image; then cat "$here/size-of-image"; else echo 50; fi > "$folder/taken"
+    rm "$half" ;;
   clone)
     if has hang-clone; then hang; fi
-    grep -qxF -- "$1" "$here/images" || die "$1 is not here"
-    vm="$here/vms/$2"
-    mkdir -p "$vm/home/bin"
-    for name in git networksetup sudo ditto shasum security plutil uuidgen; do
-      ln -s "$(dirname "$(readlink "$0")")/guest" "$vm/home/bin/$name"
-    done
-    echo "$1" > "$vm/image"
-    # A login shell sets its own PATH first.
-    echo "PATH=\"\$HOME/bin:\$PATH\"" > "$vm/home/.profile" ;;
+    [ -e "$tart/vms/$1/config.json" ] || die "the specified VM \"$1\" does not exist"
+    new_vm "$2" "$tart/vms/$1"
+    rm -f "$tart/vms/$2/pid" "$tart/vms/$2/ready" ;;
+  set)
+    vm="$tart/vms/$1"
+    [ -d "$vm/home" ] || new_vm "$1" "$vm" 2> /dev/null
+    while [ $# -gt 1 ]; do
+      if [ "$2" = --disk-size ]; then echo "$3" > "$vm/disk-gb"; fi
+      shift
+    done ;;
   run)
     if has fail-run; then die "$(cat "$here/fail-run")"; fi
-    vm="$here/vms/${*: -1}"
-    [ -d "$vm" ] || die "no such VM"
-    if has fail-image && grep -qxF -- "$(cat "$vm/image")" "$here/fail-image"; then die "a broken image"; fi
+    vm="$tart/vms/${*: -1}"
+    [ -e "$vm/config.json" ] || die "no such VM"
+    if has fail-image && grep -qxF -- "$(cat "$vm/config.json")" "$here/fail-image"; then die "a broken image"; fi
+    for option in "$@"; do
+      case "$option" in
+        --dir=xcode:*:ro)
+          lent="${option#--dir=xcode:}"
+          mkdir -p "$here/My Shared Files"
+          ln -sfn "${lent%:ro}" "$here/My Shared Files/xcode" ;;
+      esac
+    done
     echo $$ > "$vm/pid"
     if ! has hang-boot; then touch "$vm/ready"; fi
     hang ;;
   exec)
     interactive=
     if [ "$1" = -i ]; then interactive=1; shift; fi
-    vm="$here/vms/$1"
+    vm="$tart/vms/$1"
     shift
     [ -e "$vm/ready" ] || die "Failed to connect to the VM"
     if [ -z "$interactive" ]; then exec < /dev/null; fi
     env -i HOME="$vm/home" PATH="$vm/home/bin:/usr/bin:/bin" TART_EXEC=$$ "$@" ;;
   stop)
-    vm="$here/vms/$1"
+    vm="$tart/vms/$1"
     [ -e "$vm/pid" ] || die "$1 is not running"
     kill "$(cat "$vm/pid")"
     rm -f "$vm/pid" "$vm/ready" ;;
   delete)
     if has refuse-delete; then die "cannot delete $1"; fi
-    vm="$here/vms/$1"
+    vm="$tart/vms/$1"
+    [ -e "$vm/config.json" ] || die "the specified VM \"$1\" does not exist"
     if [ -e "$vm/pid" ] && kill -0 "$(cat "$vm/pid")" 2> /dev/null; then die "$1 is running"; fi
-    if [ -d "$vm" ]; then
-      rm -rf "$vm"
-    else
-      grep -qxF -- "$1" "$here/images" || die "$1 is not here"
-      grep -vxF -- "$1" "$here/images" > "$here/images.new"
-      mv "$here/images.new" "$here/images"
-      rm -rf "$(place_of "$1")"
-      more_space 50
-    fi ;;
+    rm -rf "$vm" "$here/vms/$1" ;;
 esac

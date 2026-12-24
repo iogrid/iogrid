@@ -7,7 +7,7 @@
 //!
 //! Concrete responsibilities:
 //!
-//! 1. Load `DaemonConfig` from `~/.iogrid/config.toml` (creating defaults
+//! 1. Load `DaemonConfig` from `config.toml` in the state folder (creating defaults
 //!    on first boot).
 //! 2. Initialise the scheduler + anti-abuse filter + ui-bridge state.
 //! 3. Spawn the platform-specific idle-detection / sysinfo poller.
@@ -19,6 +19,10 @@
 #![deny(missing_docs)]
 
 pub mod capability_report;
+#[cfg(unix)]
+pub mod control;
+pub mod host;
+pub mod ios_image;
 pub mod status;
 pub mod tunnel;
 pub mod vpn_wiring;
@@ -45,13 +49,6 @@ pub mod pair_handler;
 pub mod updater;
 
 pub use pair_handler::SupervisorPairHandler;
-
-// macOS-only IPC server for the status-bar menu app (issue #388 /
-// EPIC #348 Phase 2-mac). Compiled out on every other target so the
-// public surface stays identical and Linux / Windows builds carry
-// zero extra deps.
-#[cfg(target_os = "macos")]
-pub mod ipc_mac;
 
 /// Top-level supervisor state. Mirrors the public dashboard chip in the web UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,13 +110,13 @@ pub struct DaemonConfig {
     pub heartbeat_secs: u64,
     /// Anti-abuse filter refresh cadence (seconds).
     pub filter_refresh_secs: u64,
-    /// How this Mac builds iOS apps for others: `auto`, `native` or `tart`.
+    /// How this Mac builds iOS apps for others: `off`, `tart` or `native`.
     #[serde(default)]
     pub ios_runner: iogrid_workload_ios::RunnerChoice,
     /// iOS builds at the same time: 1, or 2, which is Apple's limit for VMs.
     #[serde(default = "default_ios_max_builds")]
     pub ios_max_builds: usize,
-    /// How many VM images the daemon keeps of those it fetched, about 50 GB each.
+    /// How many VM images the daemon keeps, 50 to 85 GB each.
     #[serde(default = "default_ios_keep_images")]
     pub ios_keep_images: usize,
     /// No iOS build starts with less free disk space than this, in GB.
@@ -256,12 +253,28 @@ impl DaemonConfig {
         self.state_dir.join("config.toml")
     }
 
-    fn ios_settings(&self) -> iogrid_workload_ios::Settings {
+    /// The config in `state_dir`, or the defaults if there is none. Unlike
+    /// [`Self::load_or_init`] it writes nothing: a command that only looks, or a pairing
+    /// that fails, must not leave a half-made state folder.
+    pub fn read(state_dir: &Path) -> anyhow::Result<Self> {
+        if state_dir.join("config.toml").exists() {
+            return Self::load_or_init(state_dir);
+        }
+        Ok(Self {
+            state_dir: state_dir.to_path_buf(),
+            ..Self::default()
+        })
+    }
+
+    /// What the iOS builds on this machine get.
+    pub fn ios_settings(&self) -> iogrid_workload_ios::Settings {
         iogrid_workload_ios::Settings::new(
             self.state_dir.clone(),
             self.ios_max_builds,
             self.ios_keep_images,
             self.ios_min_free_gb,
+            host::HostFacts::read().for_builds(),
+            Some(self.coordinator_url.clone()),
         )
     }
 
@@ -458,10 +471,12 @@ impl Supervisor {
             Err(_) => String::new(),
             Ok(_) => "not asked for any yet".into(),
         };
-        let ios = ios.ok();
-        let builds_ios = ios.is_some();
         let runners = WorkloadRouterRunners::scaffold();
         let scheduler = SchedulerHandle::new(config.scheduler());
+        scheduler.keep_manual_pause_in(config.state_dir.join("paused"));
+        let paused = scheduler.clone();
+        let ios = ios.ok().map(|r| r.pause_when(move || why_paused(&paused)));
+        let builds_ios = ios.is_some();
         let filter = Arc::new(InMemoryFilter::new());
         let bridge = BridgeState::default()
             .with_scheduler(scheduler.clone())
@@ -549,10 +564,26 @@ impl Supervisor {
         self.shutdown.clone()
     }
 
+    /// Everybody on the machine reaches the local web interface, and it cannot see who
+    /// asks. Where the control socket does, only a program that may read the state folder
+    /// gets in there.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn close_the_local_port(&mut self) -> anyhow::Result<()> {
+        self.bridge.pair_handler = None;
+        if self.bridge.bearer_snapshot().is_none() {
+            let bearer = BridgeState::generate_bearer();
+            iogrid_transport::identity::IdentityBundle::save_bearer(
+                &self.config.state_dir,
+                &bearer,
+            )?;
+            self.bridge.set_bearer_token(Some(bearer));
+        }
+        Ok(())
+    }
+
     /// Drive the supervisor to completion. Returns when shutdown is
-    /// requested (SIGINT / SIGTERM on Unix, Ctrl+C on Windows, or the
-    /// macOS status-bar UI's `Quit` action via the [`ipc_mac`] UDS
-    /// listener — see issue #388).
+    /// requested (SIGINT / SIGTERM on Unix, Ctrl+C on Windows, or `quit` on
+    /// the control socket of the macOS service).
     pub async fn run(mut self) -> anyhow::Result<()> {
         tracing::info!(
             coordinator = %self.config.coordinator_url,
@@ -577,19 +608,32 @@ impl Supervisor {
             keep_awake();
         }
 
-        // Spawn the menu-bar IPC listener on macOS. The listener notifies
-        // `shutdown` when the user picks Quit from the status-bar menu,
-        // which `wait_for_shutdown` awaits alongside SIGINT/SIGTERM. On
-        // every other platform this block compiles to nothing — there's no
-        // status-bar UI to host.
+        // Only the service of macOS may write into the folder of this socket.
         #[cfg(target_os = "macos")]
         {
-            let sock = ipc_mac::socket_path(&self.config.state_dir);
-            let handle = ipc_mac::spawn_listener(sock, self.shutdown.clone());
-            tasks.spawn(async move {
-                handle.await.map_err(anyhow::Error::from)??;
-                Ok(())
-            });
+            use iogrid_platform_mac::service;
+            match control::listen(&service::socket()) {
+                Ok(listener) => {
+                    self.close_the_local_port()?;
+                    let control = control::Control {
+                        state_dir: self.config.state_dir.clone(),
+                        scheduler: self.scheduler.clone(),
+                        shutdown: self.shutdown.clone(),
+                        people: control::People {
+                            installed_by: service::installed_by(),
+                            admins: service::ADMINS,
+                        },
+                    };
+                    tasks.spawn(async move {
+                        control::serve(listener, Arc::new(control)).await;
+                        Ok(())
+                    });
+                }
+                Err(e) => tracing::warn!(
+                    error = %e,
+                    "not the service of this Mac: nobody can pause this program"
+                ),
+            }
         }
 
         // Idle + sysinfo poller.
@@ -814,6 +858,7 @@ impl Supervisor {
                         provider_id: self.config.provider_id.clone(),
                         supported_types: eligible_workload_types(self.builds_ios),
                         host_macos_version: host_macos_major(),
+                        host: host::HostFacts::read(),
                     };
                     let http = coordinator_http(&self.config);
                     tokio::spawn(async move {
@@ -1127,8 +1172,7 @@ pub(crate) fn coordinator_http(cfg: &DaemonConfig) -> reqwest::Client {
 ///   * SIGTERM / SIGINT (Unix, including macOS)
 ///   * Ctrl+C (Windows)
 ///   * [`Supervisor::shutdown_handle`] — fired by the Windows service
-///     control handler and by the macOS status-bar UI's `Quit` action via
-///     the `ipc_mac` UDS listener.
+///     control handler and by `quit` on the control socket of macOS.
 async fn wait_for_shutdown(shutdown: Arc<tokio::sync::Notify>) {
     let notified = shutdown.notified();
     tokio::pin!(notified);
@@ -1230,6 +1274,22 @@ fn default_fallback_install_dir() -> PathBuf {
     }
 }
 
+/// Why this machine takes no builds now, if its owner or the service has paused it.
+///
+/// The other rules of the scheduler (only while nobody uses the machine, the limits
+/// for processors, memory and traffic) are about proxy traffic: a build takes more
+/// than those limits by itself and can last an hour, so it would stop itself.
+fn why_paused(scheduler: &SchedulerHandle) -> Option<String> {
+    use iogrid_scheduler::{PauseReason, State};
+    match scheduler.current() {
+        State::Paused(PauseReason::ManuallyPaused) => Some("you have paused this machine".into()),
+        State::Paused(PauseReason::OperationsPause) => {
+            Some("iogrid has paused this machine".into())
+        }
+        _ => None,
+    }
+}
+
 /// Keep a Mac awake for as long as this process lives. `caffeinate -s` only
 /// holds on mains power, so a laptop on battery still sleeps.
 fn keep_awake() {
@@ -1276,6 +1336,90 @@ mod tests {
         assert_eq!(sup.state(), SupervisorState::Starting);
     }
 
+    // An update or a restart of the machine must not end it.
+    #[test]
+    fn a_pause_outlives_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = || Supervisor::new(DaemonConfig::load_or_init(dir.path()).unwrap());
+        start().scheduler().set_manual_pause(true);
+        let again = start();
+        assert!(why_paused(again.scheduler())
+            .unwrap()
+            .contains("you have paused"));
+        again.scheduler().set_manual_pause(false);
+        assert_eq!(why_paused(start().scheduler()), None);
+    }
+
+    // `POST /pair` gave everybody on the machine the key of the interface.
+    #[tokio::test]
+    async fn the_local_port_of_a_service_is_closed() {
+        use iogrid_transport::identity::IdentityBundle;
+        let dir = tempfile::tempdir().unwrap();
+        let mut service = Supervisor::new(DaemonConfig::load_or_init(dir.path()).unwrap());
+        assert_eq!(service.bridge.bearer_snapshot(), None);
+        service.close_the_local_port().unwrap();
+        let bearer = IdentityBundle::load_bearer(dir.path()).unwrap().unwrap();
+        assert_eq!(service.bridge.bearer_snapshot(), Some(bearer.clone()));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(iogrid_ui_bridge::serve(listener, service.bridge.clone()));
+        let pause = serde_json::json!({ "manual_pause": true });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let ask = |path: &str, body: &serde_json::Value| {
+            http.post(format!("{url}{path}")).json(body).send()
+        };
+        let pair = serde_json::json!({ "pairing_token": "x" });
+        assert_eq!(ask("/pair", &pair).await.unwrap().status(), 503);
+        assert_eq!(ask("/config", &pause).await.unwrap().status(), 401);
+        assert_eq!(why_paused(service.scheduler()), None);
+        let mine = http.post(format!("{url}/config")).bearer_auth(bearer);
+        assert!(mine
+            .json(&pause)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_success());
+        assert!(why_paused(service.scheduler()).is_some());
+    }
+
+    #[test]
+    fn a_pause_is_for_builds_too() {
+        let scheduler = SchedulerHandle::new(DaemonConfig::default().scheduler());
+        scheduler.set_sensors(iogrid_scheduler::SensorSnapshot {
+            cpu_used_pct: 100,
+            idle_secs: 0,
+            ..Default::default()
+        });
+        assert_eq!(why_paused(&scheduler), None);
+        scheduler.set_manual_pause(true);
+        assert!(why_paused(&scheduler).unwrap().contains("you have paused"));
+        scheduler.set_operations_pause(true);
+        assert!(why_paused(&scheduler)
+            .unwrap()
+            .contains("iogrid has paused"));
+        scheduler.set_manual_pause(false);
+        scheduler.set_operations_pause(false);
+        assert_eq!(why_paused(&scheduler), None);
+    }
+
+    // Who had `auto` in his settings was never asked.
+    #[test]
+    fn nobody_builds_without_having_said_yes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
+        assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Off);
+        cfg.ios_runner = iogrid_workload_ios::RunnerChoice::Tart;
+        cfg.save().unwrap();
+        let path = dir.path().join("config.toml");
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(body.contains("ios_runner = \"tart\""));
+        std::fs::write(&path, body.replace("\"tart\"", "\"auto\"")).unwrap();
+        let cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
+        assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Off);
+    }
+
     #[test]
     fn eligible_types_follow_the_ios_runner() {
         assert_eq!(eligible_workload_types(false), ["BANDWIDTH"]);
@@ -1314,7 +1458,7 @@ mod tests {
             .collect();
         std::fs::write(&path, old).unwrap();
         let cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
-        assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Auto);
+        assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Off);
         assert_eq!((cfg.ios_max_builds, cfg.ios_keep_images), (1, 2));
         assert!(!cfg.keep_awake);
     }
