@@ -80,7 +80,7 @@ func (c *ICEChecker) checkCandidate(ctx context.Context, candidate *MockIceCandi
 		return 0, fmt.Errorf("skipping %s candidate", candidate.CandidateType)
 	}
 
-	endpoint := fmt.Sprintf("%s:%d", candidate.ConnectionAddress, candidate.ConnectionPort)
+	endpoint := net.JoinHostPort(candidate.ConnectionAddress, fmt.Sprint(candidate.ConnectionPort))
 
 	// Create a UDP socket and send a STUN BINDING REQUEST
 	// (simplified: we'll use UDP echo as a connectivity probe for MVP)

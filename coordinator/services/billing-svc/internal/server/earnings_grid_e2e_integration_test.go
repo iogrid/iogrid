@@ -100,6 +100,9 @@ VALUES
 	if got := s.GetSettledGrid().GetMicros(); got != 4_250_000 {
 		t.Errorf("settledGrid.micros = %d, want 4_250_000", got)
 	}
+	if got := s.GetPendingPayout().GetMicros(); got != 0 {
+		t.Errorf("pendingPayout.micros = %d, want 0", got)
+	}
 
 	// Emit the EXACT proto3-JSON bytes gateway-bff's writeProtoJSON streams
 	// to the browser — this is the dashboard payload.

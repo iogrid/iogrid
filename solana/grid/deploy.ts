@@ -13,9 +13,7 @@
  *      freeze authority = NULL (so no holder can ever be frozen — non-
  *      negotiable transparency property called out in TOKENOMICS.md).
  *   3. Create the treasury ATA and mint the full 1_000_000_000 supply
- *      (i.e. 10^9 with 9 decimals = 10^18 atomic units) into it. The
- *      payout cron transfers OUT of this ATA per provider settlement
- *      (#598); the burn cron BurnCheck's from it (#597 / TOKENOMICS).
+ *      (i.e. 10^9 with 9 decimals = 10^18 atomic units) into it.
  *   4. Attach Metaplex Token-Metadata: name='iogrid', symbol='GRID',
  *      uri='https://iogrid.org/grid-token.json'. URI is content-
  *      addressable JSON served by the marketing site — kept off-chain so
@@ -258,7 +256,7 @@ async function main() {
   };
   console.log('\n=== deployment summary ===');
   console.log(JSON.stringify(out, null, 2));
-  console.log('\nNext: commit to docs/SOLANA-ADDRESSES.md and set GRID_TOKEN_MINT_ADDRESS in billing-svc env.');
+  console.log('\nNext: commit to docs/SOLANA-ADDRESSES.md.');
 }
 
 main().catch((err) => {

@@ -18,12 +18,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stripe/stripe-go/v79"
-	"github.com/stripe/stripe-go/v79/account"
-	"github.com/stripe/stripe-go/v79/accountlink"
 	billingportal "github.com/stripe/stripe-go/v79/billingportal/session"
 	checkoutsession "github.com/stripe/stripe-go/v79/checkout/session"
 	"github.com/stripe/stripe-go/v79/customer"
-	stripepayout "github.com/stripe/stripe-go/v79/payout"
 	"github.com/stripe/stripe-go/v79/webhook"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/config"
@@ -36,10 +33,6 @@ type Backend interface {
 	NewCheckoutSession(ctx context.Context, params *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error)
 	NewBillingPortalSession(ctx context.Context, params *stripe.BillingPortalSessionParams) (*stripe.BillingPortalSession, error)
 	NewCustomer(ctx context.Context, params *stripe.CustomerParams) (*stripe.Customer, error)
-	NewConnectAccount(ctx context.Context, params *stripe.AccountParams) (*stripe.Account, error)
-	NewAccountLink(ctx context.Context, params *stripe.AccountLinkParams) (*stripe.AccountLink, error)
-	GetConnectAccount(ctx context.Context, id string) (*stripe.Account, error)
-	NewPayout(ctx context.Context, params *stripe.PayoutParams) (*stripe.Payout, error)
 }
 
 // liveBackend talks to the real Stripe API.
@@ -56,23 +49,6 @@ func (liveBackend) NewBillingPortalSession(ctx context.Context, p *stripe.Billin
 func (liveBackend) NewCustomer(ctx context.Context, p *stripe.CustomerParams) (*stripe.Customer, error) {
 	p.Context = ctx
 	return customer.New(p)
-}
-func (liveBackend) NewConnectAccount(ctx context.Context, p *stripe.AccountParams) (*stripe.Account, error) {
-	p.Context = ctx
-	return account.New(p)
-}
-func (liveBackend) NewAccountLink(ctx context.Context, p *stripe.AccountLinkParams) (*stripe.AccountLink, error) {
-	p.Context = ctx
-	return accountlink.New(p)
-}
-func (liveBackend) GetConnectAccount(ctx context.Context, id string) (*stripe.Account, error) {
-	p := &stripe.AccountParams{}
-	p.Context = ctx
-	return account.GetByID(id, p)
-}
-func (liveBackend) NewPayout(ctx context.Context, p *stripe.PayoutParams) (*stripe.Payout, error) {
-	p.Context = ctx
-	return stripepayout.New(p)
 }
 
 // Service exposes the billing-svc Stripe operations as a single object.
@@ -351,138 +327,6 @@ func (s *Service) onInvoiceEvent(ctx context.Context, inv *stripe.Invoice, event
 		PaidAt:           paidAt,
 	}
 	return s.store.UpsertInvoice(ctx, row)
-}
-
-// ── Stripe Connect (provider payouts) ───────────────────────────────
-
-// StartPayoutOnboarding returns a Stripe Express onboarding URL for a
-// provider. If no Connect account exists yet it creates one and persists
-// the binding.
-func (s *Service) StartPayoutOnboarding(ctx context.Context, userID uuid.UUID, returnURL, refreshURL string) (string, error) {
-	if !s.cfg.StripeEnabled() {
-		return "", errStripeDisabled
-	}
-	pa, err := s.store.GetPayoutAccountByUser(ctx, userID)
-	connectID := ""
-	if err == nil && pa != nil {
-		connectID = pa.StripeConnectAccountID
-	} else if !errors.Is(err, store.ErrNotFound) && err != nil {
-		return "", err
-	}
-	if connectID == "" {
-		ap := &stripe.AccountParams{
-			Type: stripe.String(string(stripe.AccountTypeExpress)),
-			Capabilities: &stripe.AccountCapabilitiesParams{
-				Transfers: &stripe.AccountCapabilitiesTransfersParams{
-					Requested: stripe.Bool(true),
-				},
-			},
-		}
-		ap.AddMetadata("user_id", userID.String())
-		acct, err := s.backend.NewConnectAccount(ctx, ap)
-		if err != nil {
-			return "", fmt.Errorf("stripe connect account: %w", err)
-		}
-		connectID = acct.ID
-		_ = s.store.UpsertPayoutAccount(ctx, store.PayoutAccount{
-			UserID:                 userID,
-			StripeConnectAccountID: connectID,
-			Status:                 "PENDING_INFO",
-		})
-	}
-	link, err := s.backend.NewAccountLink(ctx, &stripe.AccountLinkParams{
-		Account:    stripe.String(connectID),
-		RefreshURL: stripe.String(refreshURL),
-		ReturnURL:  stripe.String(returnURL),
-		Type:       stripe.String("account_onboarding"),
-	})
-	if err != nil {
-		return "", fmt.Errorf("stripe account link: %w", err)
-	}
-	return link.URL, nil
-}
-
-// GetPayoutAccount returns the current Stripe Connect status for the user.
-func (s *Service) GetPayoutAccount(ctx context.Context, userID uuid.UUID) (*store.PayoutAccount, error) {
-	pa, err := s.store.GetPayoutAccountByUser(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	if s.cfg.StripeEnabled() {
-		acct, aerr := s.backend.GetConnectAccount(ctx, pa.StripeConnectAccountID)
-		if aerr == nil && acct != nil {
-			pa.Status = mapConnectStatus(acct)
-			now := time.Now().UTC()
-			if acct.PayoutsEnabled && pa.OnboardedAt == nil {
-				pa.OnboardedAt = &now
-			}
-			_ = s.store.UpsertPayoutAccount(ctx, *pa)
-		}
-	}
-	return pa, nil
-}
-
-// RequestInstantPayout debits the Connect balance and records a payout row.
-// The amount/currency are read from the latest available balance — for
-// Phase 0/1 the caller passes 0 to mean "all available".
-func (s *Service) RequestInstantPayout(ctx context.Context, userID uuid.UUID, amountCents int64, currency string) (*store.Payout, error) {
-	if !s.cfg.StripeEnabled() {
-		return nil, errStripeDisabled
-	}
-	pa, err := s.store.GetPayoutAccountByUser(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	if pa.Status != "ACTIVE" {
-		return nil, fmt.Errorf("payout account not active: %s", pa.Status)
-	}
-	if currency == "" {
-		if pa.DefaultCurrency != nil {
-			currency = *pa.DefaultCurrency
-		} else {
-			currency = "usd"
-		}
-	}
-	pp := &stripe.PayoutParams{
-		Amount:   stripe.Int64(amountCents),
-		Currency: stripe.String(currency),
-		Method:   stripe.String("instant"),
-	}
-	pp.SetStripeAccount(pa.StripeConnectAccountID)
-	po, err := s.backend.NewPayout(ctx, pp)
-	if err != nil {
-		return nil, fmt.Errorf("stripe payout: %w", err)
-	}
-	now := time.Now().UTC()
-	row := store.Payout{
-		UserID:          userID,
-		PayoutAccountID: pa.ID,
-		AmountCents:     amountCents,
-		Currency:        currency,
-		Status:          string(po.Status),
-		StripePayoutID:  &po.ID,
-		PeriodStart:     now.Add(-24 * time.Hour),
-		PeriodEnd:       now,
-	}
-	if err := s.store.InsertPayout(ctx, row); err != nil {
-		return nil, err
-	}
-	return &row, nil
-}
-
-// mapConnectStatus folds Stripe's "charges_enabled / payouts_enabled /
-// requirements.disabled_reason" triplet into our proto enum string.
-func mapConnectStatus(acct *stripe.Account) string {
-	if acct == nil {
-		return "PENDING_INFO"
-	}
-	if acct.Requirements != nil && acct.Requirements.DisabledReason != "" {
-		return "RESTRICTED"
-	}
-	if acct.PayoutsEnabled {
-		return "ACTIVE"
-	}
-	return "PENDING_INFO"
 }
 
 // ── helpers ─────────────────────────────────────────────────────────

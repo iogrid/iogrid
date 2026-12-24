@@ -67,25 +67,19 @@ cd "$REPO_ROOT"
 SERVICES=(
   gateway-bff billing-svc identity-svc providers-svc vpn-svc
   workloads-svc vpn-gateway telemetry-svc proxy-gateway build-gateway antiabuse-svc
-  admin releases settlement-worker
+  admin releases
 )
 
-# Image-source aliases (#818): a Deployment that runs ANOTHER service's image
-# (different entrypoint, same binary/marker) reads its digest from the source
-# service's `infra(<src>):` marker — there is no `infra(<deploy>):` marker of
-# its own. settlement-worker is the $GRID payout cron; it runs the billing-svc
-# image with a different command, so it must track the billing-svc marker.
-# Without this it silently stayed on a stale image (the dead-locked worker that
-# motivated #818 was exactly this gap).
-declare -A IMAGE_SOURCE=(
-  [settlement-worker]=billing-svc
-)
+# One reading for all: "<deployment> <container> <image>". A cluster that cannot be
+# read, or the wrong one, must not look like "nothing is installed, nothing to do".
+live="$(kubectl -n "$NS" get deploy -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.containers[0].name} {.spec.template.spec.containers[0].image}{"\n"}{end}')" \
+  || { echo "FATAL: cannot read the deployments of ns/${NS}" >&2; exit 1; }
+markers="$(git log origin/main --format=%s)"
 
 changed=0
+present=()
+unfinished=()
 for svc in "${SERVICES[@]}"; do
-  # The service whose marker/harbor-path supplies this deployment's image —
-  # itself, unless aliased above (settlement-worker -> billing-svc).
-  img_src="${IMAGE_SOURCE[$svc]:-$svc}"
   # Latest gitops-declared digest = the most recent deploy marker for this svc.
   # `|| true`: under `set -euo pipefail` an empty grep (a service with no harbor
   # deploy marker yet, e.g. admin before its first harbor build) returns non-zero
@@ -97,34 +91,34 @@ for svc in "${SERVICES[@]}"; do
   # marker yet, e.g. admin before its first harbor build) from aborting the
   # whole script under `set -euo pipefail`; it falls through to the graceful
   # "no deploy marker" skip below.
-  gitops_img="$(git log origin/main --oneline -200 2>/dev/null \
-    | resolve_gitops_img "$img_src")"
+  gitops_img="$(resolve_gitops_img "$svc" <<<"$markers")"
   if [[ -z "$gitops_img" ]]; then
     echo "skip  ${svc}: no deploy marker found"
     continue
   fi
 
-  live_img="$(kubectl -n "$NS" get deploy "$svc" \
-    -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+  read -r _ cn live_img <<<"$(grep "^${svc} " <<<"$live")" || true
   if [[ -z "$live_img" ]]; then
     echo "skip  ${svc}: deployment not found in ns/${NS}"
     continue
   fi
 
   if [[ "$live_img" == "$gitops_img" ]]; then
+    present+=("$svc")
     echo "ok    ${svc}: already at gitops digest"
     continue
   fi
 
-  cn="$(kubectl -n "$NS" get deploy "$svc" \
-    -o jsonpath='{.spec.template.spec.containers[0].name}')"
   echo "ROLL  ${svc}: ${live_img##*@} -> ${gitops_img##*@}"
   changed=$((changed + 1))
-  if [[ "${DRY_RUN:-0}" == "1" ]]; then
-    continue
+  if [[ "${DRY_RUN:-0}" == "1" ]] || kubectl -n "$NS" set image "deploy/${svc}" "${cn}=${gitops_img}"; then
+    present+=("$svc")
+  else
+    echo "warn  ${svc}: the cluster refused the new image"
+    unfinished+=("$svc")
   fi
-  kubectl -n "$NS" set image "deploy/${svc}" "${cn}=${gitops_img}"
 done
+(( ${#present[@]} + ${#unfinished[@]} > 0 )) || { echo "FATAL: ns/${NS} has none of our deployments" >&2; exit 1; }
 
 if [[ "${DRY_RUN:-0}" == "1" ]]; then
   echo "DRY_RUN: ${changed} deployment(s) would be rolled."
@@ -132,13 +126,21 @@ if [[ "${DRY_RUN:-0}" == "1" ]]; then
 fi
 
 if [[ "$changed" -eq 0 ]]; then
-  echo "All iogrid deployments already at gitops digests — nothing to do."
-  exit 0
+  echo "All iogrid deployments already at gitops digests — nothing to roll."
+else
+  echo "Rolled ${changed} deployment(s). Waiting for rollouts…"
 fi
 
-echo "Rolled ${changed} deployment(s). Waiting for rollouts…"
-for svc in "${SERVICES[@]}"; do
-  kubectl -n "$NS" rollout status "deploy/${svc}" --timeout=180s 2>/dev/null || \
+# Also what an earlier run rolled: a Deployment names the new image from the
+# first moment, whether its pods ever get ready or not.
+for svc in "${present[@]}"; do
+  kubectl -n "$NS" rollout status "deploy/${svc}" --timeout=180s 2>/dev/null || {
     echo "warn  ${svc}: rollout did not complete in 180s — check probes/logs"
+    unfinished+=("$svc")
+  }
 done
+if [[ ${#unfinished[@]} -gt 0 ]]; then
+  echo "NOT DONE: ${unfinished[*]}"
+  exit 1
+fi
 echo "Done. Verify: kubectl -n ${NS} get deploy"

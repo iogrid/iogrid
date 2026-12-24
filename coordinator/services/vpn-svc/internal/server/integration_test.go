@@ -546,7 +546,7 @@ func TestIntegration_RegionAutoPicksAcrossRegions(t *testing.T) {
 	_ = json.NewEncoder(buf).Encode(body)
 	req, _ := http.NewRequest("POST", srv.URL+"/v1/vpn/sessions", buf)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Forwarded-For", "85.214.10.1, 10.0.0.1")
+	req.Header.Set("X-Forwarded-For", "85.214.10.1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("POST /sessions auto: %v", err)

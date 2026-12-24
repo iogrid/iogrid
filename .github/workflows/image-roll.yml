@@ -1,0 +1,28 @@
+name: image-roll
+
+# The job that brings new images to the services, and the line that says whether
+# it does. The job itself runs outside GitHub, which has no access to the cluster.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/*reroll*'
+      - 'scripts/deploy-cron-heartbeat.sh'
+      - '.github/workflows/image-roll.yml'
+  pull_request:
+    paths:
+      - 'scripts/*reroll*'
+      - 'scripts/deploy-cron-heartbeat.sh'
+      - '.github/workflows/image-roll.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/test-reroll-resolver.sh
+      - run: scripts/test-reroll-cron.sh

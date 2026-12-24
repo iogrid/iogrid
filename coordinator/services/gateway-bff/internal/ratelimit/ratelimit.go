@@ -14,13 +14,13 @@ package ratelimit
 
 import (
 	"encoding/json"
-	"net"
 	"net/http"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // bucket is a single token bucket. Tokens float so we can refill
@@ -138,7 +138,7 @@ func Middleware(authed, anon *Limiter) func(http.Handler) http.Handler {
 				key = "user:" + c.UserID().String()
 			} else {
 				limiter = anon
-				key = "ip:" + clientIP(r)
+				key = "ip:" + server.ClientIP(r.Header, r.RemoteAddr)
 			}
 			ok, retry := limiter.Allow(key)
 			if !ok {
@@ -155,27 +155,4 @@ func Middleware(authed, anon *Limiter) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-// clientIP picks the strongest signal we trust for the caller's source
-// address. The shared chi middleware already populated `RemoteAddr`
-// using X-Forwarded-For when configured upstream.
-func clientIP(r *http.Request) string {
-	if h := r.Header.Get("X-Real-IP"); h != "" {
-		return h
-	}
-	if h := r.Header.Get("X-Forwarded-For"); h != "" {
-		// First entry is the original client.
-		for i, c := range h {
-			if c == ',' {
-				return h[:i]
-			}
-		}
-		return h
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }

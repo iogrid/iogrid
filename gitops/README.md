@@ -78,7 +78,7 @@ This creates:
 
 ### 3. Populate the secrets
 
-The chart references 7 Secrets that the bootstrap deliberately does NOT
+The chart references 6 Secrets that the bootstrap deliberately does NOT
 create. See [`flux/iogrid-secrets-skeleton.yaml`](flux/iogrid-secrets-skeleton.yaml)
 for the exact key set and inline `kubectl create secret` recipes:
 
@@ -89,14 +89,13 @@ for the exact key set and inline `kubectl create secret` recipes:
 | 3 | `iogrid-database`        | wrap CNPG's auto-generated `iogrid-pg-app` Secret      |
 | 4 | `iogrid-nats`            | in-cluster URL; no creds needed for Phase 0            |
 | 5 | `iogrid-redis`           | bitnami Redis chart's auto-generated password          |
-| 6 | `iogrid-solana-payout`   | `solana-keygen new -o` → fund the resulting pubkey     |
-| 7 | `iogrid-apollo`          | https://app.apollo.io/#/settings/integrations/api      |
+| 6 | `iogrid-apollo`          | https://app.apollo.io/#/settings/integrations/api      |
 
 Verify:
 
 ```bash
 kubectl -n iogrid get secrets | grep iogrid-
-# expect 7 rows (plus iogrid-pg-app from CNPG = 8 total)
+# expect 6 rows (plus iogrid-pg-app from CNPG = 7 total)
 ```
 
 ### 4. Watch reconcile

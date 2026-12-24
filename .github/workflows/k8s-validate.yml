@@ -7,15 +7,19 @@ on:
     paths:
       - 'infra/**'
       - 'gitops/**'
+      - 'coordinator/charts/**'
       - 'scripts/*check-no-nodeports.sh'
       - 'scripts/*server-dry-run.sh'
+      - 'scripts/*check-public-routes*'
       - '.github/workflows/k8s-validate.yml'
   pull_request:
     paths:
       - 'infra/**'
       - 'gitops/**'
+      - 'coordinator/charts/**'
       - 'scripts/*check-no-nodeports.sh'
       - 'scripts/*server-dry-run.sh'
+      - 'scripts/*check-public-routes*'
       - '.github/workflows/k8s-validate.yml'
 
 permissions:
@@ -142,8 +146,16 @@ jobs:
           kustomize build infra/k8s/overlays/prod > /tmp/prod.yaml
           wc -l /tmp/prod.yaml
 
-      - name: Public routes
-        run: python3 scripts/check-public-routes.py /tmp/prod.yaml
+      - name: helm template
+        run: |
+          helm template iogrid coordinator/charts/iogrid > /tmp/chart.yaml
+          wc -l /tmp/chart.yaml
+
+      - name: Self-test of the next check
+        run: ./scripts/test-check-public-routes.sh
+
+      - name: Public routes, Secrets of the workloads, callers of billing-svc
+        run: python3 scripts/check-public-routes.py /tmp/prod.yaml /tmp/chart.yaml infra/k8s/gateways/httproute-*.yaml
 
       - name: kubeval dev
         run: |

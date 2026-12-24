@@ -1,6 +1,6 @@
 // build_meter.go implements the $GRID earnings meter for iOS-BUILD
 // workloads — the provider-earnings half of G2/G3 (iOS builds through
-// iogrid, paid in devnet $GRID).
+// iogrid, recorded in devnet $GRID).
 //
 // Mirrors session_meter.go (the VPN-bandwidth meter) but keyed on a
 // (build_id, attempt_id) pair instead of a session_id. The economics are
@@ -18,13 +18,10 @@
 //     /v1/grid/build-end with the (build_id, attempt_id, customer_wallet,
 //     provider_wallet/id, escrowed, consumed) tuple.
 //  2. BuildMeter.Settle() computes the split and writes a build settlement
-//     row with status=PENDING and tx_signature=NULL.
-//  3. The same settlement-worker cron (#598) that drains session
-//     settlements drains build settlements — one batched SPL
-//     TransferChecked per provider wallet per tick.
+//     row with settled_at and tx_signature NULL.
 //
-// Devnet-only: the mint is the devnet $GRID (BaQvWwb1…WorR); mainnet is a
-// founder go-live. Refs #700 (iOS builds EPIC), #581 (LOCKED economics).
+// Nobody pays from the row. Refs #700 (iOS builds EPIC), #581 (LOCKED
+// economics).
 package grid
 
 import (
@@ -42,14 +39,14 @@ const BuildMemoPrefix = "iogrid.v1:build:ios:"
 
 // BuildSettlement is one row of the build-earnings ledger. It mirrors
 // Settlement (the VPN-session row) but carries the build identity instead
-// of a session id, so the two ledgers can share the worker + the share
-// arithmetic without conflating their primary keys.
+// of a session id, so the two ledgers can share the share arithmetic
+// without conflating their primary keys.
 type BuildSettlement struct {
 	ID             uuid.UUID
 	BuildID        uuid.UUID
 	AttemptID      uuid.UUID
 	CustomerWallet string
-	ProviderWallet string // empty if not yet supplied — worker re-resolves
+	ProviderWallet string // empty if not supplied
 	ProviderID     uuid.UUID
 	EscrowedAtomic uint64
 	ConsumedAtomic uint64
@@ -81,7 +78,7 @@ type BuildStore interface {
 // BuildMeter is the entry point — called from the /v1/grid/build-end
 // handler. Settle is idempotent on (build_id, attempt_id): a re-POST of an
 // already-settled attempt re-fetches and returns the existing row
-// unchanged (so a build-gateway retry can't double-pay a provider).
+// unchanged.
 type BuildMeter struct {
 	St      BuildStore
 	Metrics MetricsRecorder
@@ -92,8 +89,7 @@ type BuildMeter struct {
 var ErrNoBuildConsumption = errors.New("grid: build ended with zero consumption")
 
 // Settle creates (or fetches) the build settlement row for the input.
-// Idempotent on (build_id, attempt_id). The on-chain transfer is queued
-// separately by the settlement-worker.
+// Idempotent on (build_id, attempt_id).
 func (m *BuildMeter) Settle(ctx context.Context, in BuildInput) (*BuildSettlement, error) {
 	if in.BuildID == uuid.Nil {
 		return nil, errors.New("grid: build_id required")
@@ -113,28 +109,17 @@ func (m *BuildMeter) Settle(ctx context.Context, in BuildInput) (*BuildSettlemen
 		return existing, nil
 	}
 
-	// Self-pay guard (#818): a real customer→provider economy requires the
-	// build SUBMITTER's wallet (customer_wallet) and the Mac PROVIDER owner's
-	// wallet (provider_wallet) to be DISTINCT — the customer pays, the
-	// provider earns. When they're the same address (the dogfood case, where
-	// one identity both submits the build and owns the provider Mac), there is
-	// no real transfer to make: paying that wallet would move treasury $GRID to
-	// the very party who "spent" it, manufacturing fake earnings. We still
-	// persist the row for audit + idempotency, but with provider_wallet cleared
-	// so the settlement-worker (which only drains rows WHERE provider_wallet
-	// <> '') treats it as a non-payable self-pay row instead of transferring.
-	providerWallet := in.ProviderWallet
-	if providerWallet != "" && providerWallet == in.CustomerWallet {
-		providerWallet = ""
-	}
-
 	providerShare, iogridShare := ComputeShares(in.ConsumedAtomic)
+	// Whoever builds on a Mac of their own has earned nothing (#818).
+	if in.ProviderWallet == in.CustomerWallet {
+		providerShare = 0
+	}
 	row := &BuildSettlement{
 		ID:             uuid.New(),
 		BuildID:        in.BuildID,
 		AttemptID:      in.AttemptID,
 		CustomerWallet: in.CustomerWallet,
-		ProviderWallet: providerWallet,
+		ProviderWallet: in.ProviderWallet,
 		ProviderID:     in.ProviderID,
 		EscrowedAtomic: in.EscrowedAtomic,
 		ConsumedAtomic: in.ConsumedAtomic,

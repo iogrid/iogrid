@@ -11,10 +11,7 @@ package startup
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -50,7 +47,7 @@ type world struct {
 
 // service is one binary and what it needs to start.
 type service struct {
-	name, dir string            // services/<dir>/cmd/<name>; dir defaults to name
+	name      string            // services/*/cmd/<name>
 	database  bool              // DATABASE_BINDING_DIR
 	table     string            // a table that exists when the migrations have run
 	valkeyDB  int               // REDIS_URL with this database number, and REDIS_PASSWORD_FILE
@@ -96,10 +93,6 @@ func (o *output) String() string {
 
 func table(tmp string) []service {
 	const token = "IOGRID_SERVICE_TOKEN"
-	solana := map[string]string{
-		"SOLANA_HOT_WALLET_KEYPAIR_PATH": keypair(tmp),
-		"GRID_TOKEN_MINT_ADDRESS":        "So11111111111111111111111111111111111111112",
-	}
 	return []service{
 		{
 			name: "identity-svc", database: true, table: "goose_db_version", valkeyDB: 1,
@@ -134,26 +127,13 @@ func table(tmp string) []service {
 		{
 			name: "vpn-svc", database: true, table: "goose_db_version", nats: true,
 			secrets: []string{token, "SOLANA_RPC_URL"},
-			env:     map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": solana["GRID_TOKEN_MINT_ADDRESS"]},
+			env:     map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": "So11111111111111111111111111111111111111112"},
 		},
 		{
 			name: "billing-svc", database: true, table: "goose_db_version", nats: true,
 			secrets: []string{"STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
-				"CASH_WEBHOOK_SECRET", "SOLANA_RPC_URL"},
-			env: with(solana, "OFFRAMP_PROVIDERS", "moonpay,sociable-cash"),
-		},
-		{
-			// It pays out only on the chain that billing-svc has recorded.
-			name: "settlement-worker", dir: "billing-svc", database: true, table: "goose_db_version",
-			secrets: []string{"SOLANA_RPC_URL"},
-			env:     solana,
-			prepare: func(t *testing.T, r *run) {
-				billing := &run{w: r.w, env: with(r.env, "LISTEN_ADDR", freeAddr(t))}
-				billing.health = billing.env["LISTEN_ADDR"]
-				billing.start(t, "billing-svc")
-				billing.ready(t)
-				billing.stop(t)
-			},
+				"CASH_WEBHOOK_SECRET"},
+			env: map[string]string{"OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
 		},
 		{
 			name: "antiabuse-svc", database: true, table: "antiabuse_audit", valkeyDB: 2, nats: true,
@@ -213,16 +193,6 @@ func table(tmp string) []service {
 			env: map[string]string{"BLOCKLIST_URL": "http://127.0.0.1:1/"},
 		},
 	}
-}
-
-func with(m map[string]string, name, value string) map[string]string {
-	out := map[string]string{name: value}
-	for k, v := range m {
-		if k != name {
-			out[k] = v
-		}
-	}
-	return out
 }
 
 func newWorld(t *testing.T) *world {
@@ -412,26 +382,6 @@ func connect(t *testing.T, addr, key string) string {
 	return status
 }
 
-func keypair(dir string) string {
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		panic(err)
-	}
-	numbers := make([]int, len(key))
-	for i, b := range key {
-		numbers[i] = int(b)
-	}
-	b, err := json.Marshal(numbers)
-	if err != nil {
-		panic(err)
-	}
-	path := filepath.Join(dir, "keypair.json")
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		panic(err)
-	}
-	return path
-}
-
 func TestStartFromFiles(t *testing.T) {
 	w := newWorld(t)
 	tested := map[string]bool{"transparency-report": true}
@@ -579,7 +529,6 @@ func TestPasswordThatIsNotEscaped(t *testing.T) {
 		{"workloads-svc", "DATABASE_URL", "postgres"},
 		{"vpn-svc", "DATABASE_URL", "postgres"},
 		{"billing-svc", "DATABASE_URL", "postgres"},
-		{"settlement-worker", "DATABASE_URL", "postgres"},
 		{"build-gateway", "DATABASE_URL", "postgres"},
 		{"telemetry-svc", "DATABASE_URL", "postgres"},
 		{"antiabuse-svc", "AUDIT_POSTGRES_DSN", "postgres"},
@@ -619,40 +568,30 @@ func TestPasswordThatIsNotEscaped(t *testing.T) {
 }
 
 // The address of the Solana RPC can have its API key in several places.
-// vpn-svc says at the start which RPC it uses. Nobody answers at the address, so
-// billing-svc has an error about it, which it also gives to its caller.
+// vpn-svc says at the start which RPC it uses.
 func TestRPCAddress(t *testing.T) {
 	w := newWorld(t)
 	const mint = "So11111111111111111111111111111111111111112"
-	billing := service{name: "billing-svc", database: true, env: map[string]string{
-		"SOLANA_HOT_WALLET_KEYPAIR_PATH": keypair(t.TempDir()), "GRID_TOKEN_MINT_ADDRESS": mint,
-	}}
 	vpn := service{name: "vpn-svc", env: map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": mint}}
 	for _, shape := range []string{
 		"http://HOST/?api-key=ONE", "http://HOST?api-key=ONE", "http://HOST/v2/ONE", "http://user:ONE@HOST",
 		"http://user:ONE@HOST/v2/TWO", "http://ONE@HOST/", "http://user:ONE/TWO@HOST", "http://user:/ONE@HOST/?api-key=TWO",
 	} {
-		for _, s := range []service{vpn, billing} {
-			t.Run(s.name+" "+shape, func(t *testing.T) {
-				one, mark1 := newSecret("", "")
-				two, mark2 := newSecret("", "")
-				r := newRun(t, w, s)
-				r.marks["the first secret"], r.marks["the second secret"] = mark1, mark2
-				r.env["SOLANA_RPC_URL_FILE"] = writeFile(t, t.TempDir(), "rpc",
-					strings.NewReplacer("ONE", one, "TWO", two, "HOST", freeAddr(t)).Replace(shape))
-				r.start(t, s.name)
-				r.ready(t)
-				if s.name == "vpn-svc" {
-					if !strings.Contains(r.out.String(), `"solana_rpc":`) {
-						t.Errorf("no line about the RPC:\n%s", &r.out)
-					}
-				} else if code := r.call(t, "GET", "/v1/grid/balance?wallet="+mint, "", "", ""); code != http.StatusBadGateway {
-					t.Errorf("the balance without an RPC: %d", code)
-				}
-				r.stop(t)
-				r.silent(t)
-			})
-		}
+		t.Run(shape, func(t *testing.T) {
+			one, mark1 := newSecret("", "")
+			two, mark2 := newSecret("", "")
+			r := newRun(t, w, vpn)
+			r.marks["the first secret"], r.marks["the second secret"] = mark1, mark2
+			r.env["SOLANA_RPC_URL_FILE"] = writeFile(t, t.TempDir(), "rpc",
+				strings.NewReplacer("ONE", one, "TWO", two, "HOST", freeAddr(t)).Replace(shape))
+			r.start(t, "vpn-svc")
+			r.ready(t)
+			if !strings.Contains(r.out.String(), `"solana_rpc":`) {
+				t.Errorf("no line about the RPC:\n%s", &r.out)
+			}
+			r.stop(t)
+			r.silent(t)
+		})
 	}
 }
 
