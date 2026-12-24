@@ -8,8 +8,9 @@ nothing else of a service may be reachable. PUBLISHED is the list of what may be
 public, and the other half of docs/operator/public-api.md: whoever publishes a new
 method adds it in both places. All else that a rule lets through is an error, and the
 message has an example of it. That is worked out, not tried: no path has to be thought
-of here. It holds for HTTPRoutes too, and one that leads to build-gateway must publish
-all of its list. Every rule that leads to a coordinator service, on whatever host, must
+of here. A rule that it cannot read to its end is an error as well, and so is a
+middleware on the way to a service that changes the path. It holds for HTTPRoutes too,
+and one that leads to build-gateway must publish all of its list. Every rule that leads to a coordinator service, on whatever host, must
 have the middleware `from-outside`; that must be there once, set exactly OUTSIDE, and no
 other may touch those headers. An HTTPRoute has a filter for it. No other kind of route
 may lead to a service.
@@ -131,34 +132,61 @@ def list_of(host, service):
     return []
 
 
+def same(pattern):
+    """The expression itself, if Python reads it as Go does, which the edge is written in. [[:alpha:]], (?i),
+    \\d or {,5} are something else there, or nothing."""
+    if found := re.search(r"\(\?(?!:)|\\[^\W_]|\[:|\{,|[^\x00-\x7f]", pattern):
+        raise ValueError(f"{found[0]!r} in a regular expression")
+    return pattern
+
+
 # The regular expression for what a function of a Traefik rule says about the path.
-PATHS = {"Path": lambda p: f"^{re.escape(p)}$", "PathPrefix": lambda p: f"^{re.escape(p)}", "PathRegexp": str}
+PATHS = {"Path": lambda p: f"^{re.escape(p)}$", "PathPrefix": lambda p: f"^{re.escape(p)}", "PathRegexp": same}
 # They look at something else, and can be true or false.
 UNKNOWN = ("Method", "Headers", "HeadersRegexp", "Header", "HeaderRegexp", "Query", "QueryRegexp", "ClientIP")
+
+# What a rule is made of. A string of Go stands in backticks or in double quotes.
+STRING = r'(?:`[^`]*`|"[^"\\\n]*")'
+WORD = re.compile(rf"(&&|\|\||!|\(|\))|({'|'.join(('Host', 'HostRegexp', *PATHS, *UNKNOWN))})\s*\(\s*({STRING}(?:\s*,\s*{STRING})*)\s*\)")
+SIGNS_OF_PYTHON = {"&&": "and", "||": "or", "!": "not"}
+
+
+@functools.lru_cache(None)
+def read(rule):
+    """A Traefik rule: its functions, each with what it is given, and the rule as Python, where holds[n] stands
+    for the n-th of them. This is the only place that reads a rule. What it does not know is an error: the
+    edge may know it, and let more through than this check sees."""
+    functions, words, rest = [], [], rule.strip()
+    while rest:
+        if not (word := WORD.match(rest)):
+            raise ValueError(f"{rest!r} in a rule")
+        sign, name, given = word.groups()
+        words.append(SIGNS_OF_PYTHON.get(sign, sign) or f"holds[{len(functions)}]")
+        if name:
+            functions.append((name, [text[1:-1] for text in re.findall(STRING, given)]))
+        rest = rest[word.end():].lstrip()
+    try:
+        return functions, compile(" ".join(words), "rule", "eval")
+    except SyntaxError:
+        raise ValueError(f"the rule {rule!r}") from None
 
 
 def matches(rule, host, takes):
     """Can this Traefik rule be true on this host? takes(regular expression) answers for the path."""
-    expr = re.sub(r"`([^`]*)`", lambda m: repr(m.group(1)), rule)
-    expr = expr.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
-    expr = " ".join(expr.split())
-    unknown = len(re.findall(rf"\b({'|'.join(UNKNOWN)})\(", expr))
-    for guess in itertools.product((True, False), repeat=unknown):
+    functions, python = read(rule)
+    known = {"Host": lambda h: h.lower() == host, "HostRegexp": lambda p: re.search(same(p), host) is not None,
+             **{name: lambda p, to=to: takes(to(p)) for name, to in PATHS.items()}}
+    holds = [any(map(known[name], given)) if name in known else None for name, given in functions]
+    for guess in itertools.product((True, False), repeat=holds.count(None)):
         answers = iter(guess)
-        if eval(expr, {"__builtins__": {}}, {  # our own manifests
-            "Host": lambda *hosts: host in (h.lower() for h in hosts),
-            "HostRegexp": lambda p: re.search(p, host) is not None,
-            **{name: lambda p, to=to: takes(to(p)) for name, to in PATHS.items()},
-            **dict.fromkeys(UNKNOWN, lambda *_: next(answers)),
-        }):
+        if eval(python, {"__builtins__": {}, "holds": [next(answers) if h is None else h for h in holds]}):
             return True
     return False
 
 
 def paths_in(rule):
     """The regular expressions that matches asks for."""
-    return [PATHS[name](p) for name, args in re.findall(r"\b(Path|PathPrefix|PathRegexp)\(([^)`]*(?:`[^`]*`[^)`]*)*)\)", rule)
-            for p in re.findall("`([^`]*)`", args)]
+    return [PATHS[name](p) for name, given in read(rule)[0] if name in PATHS for p in given]
 
 
 # What a path is made of here, and the marks for its two ends.
@@ -217,7 +245,7 @@ class Automaton:
             return SIGNS - self.signs(kind, arg[1:])
         if kind is op.IN:
             return frozenset().union(*(self.signs(*a) for a in arg))
-        raise ValueError(f"this check cannot read {kind} {arg} in a regular expression")
+        raise ValueError(f"{kind} {arg} in a regular expression")
 
     def go(self, states, sign):
         """The states after a sign, or with None those that are reached without one."""
@@ -261,9 +289,10 @@ def beyond(rule_takes, patterns, allowed):
 
 def too_open(rule, service):
     """What a Traefik rule lets through to this service, and must not: an example for each host."""
-    if "HostRegexp" in rule:
+    functions = read(rule)[0]
+    if "HostRegexp" in dict(functions):
         return ["on the hosts of an expression"]
-    named = {h.lower() for args in re.findall(r"Host\(([^)]*)\)", rule) for h in re.findall("`([^`]*)`", args)}
+    named = {h.lower() for name, given in functions if name == "Host" for h in given}
     found = ((h, beyond(lambda takes: matches(rule, h, takes), paths_in(rule), list_of(h, service))) for h in sorted(named | {"any.other.host"}))
     return [f"at {h}{path}" for h, path in found if path]
 
@@ -307,7 +336,7 @@ def expression(match, seen_as=None):
     if seen_as is not None:
         kind, value = "PathPrefix", seen_as
     if kind == "RegularExpression":
-        return value
+        return same(value)
     return f"^{re.escape(value)}$" if kind == "Exact" else f"^{re.escape(value.rstrip('/'))}(/|$)"
 
 
@@ -316,6 +345,8 @@ def http_route(spec, rule, service):
     paths = [m.get("path") or {} for m in rule.get("matches") or [{}]]
     seen_as = None
     for f in rule.get("filters") or ():
+        if "extensionRef" in f:
+            return ["has an extension, which may change the address"]
         if new := f.get("urlRewrite"):
             to = new.get("path") or {}
             if set(new) != {"path"} or to.get("type") != "ReplacePrefixMatch" or any(p.get("type", "PathPrefix") != "PathPrefix" for p in paths):
@@ -330,6 +361,13 @@ def http_route(spec, rule, service):
     return found
 
 
+def led_to(ref):
+    """The name of the Service behind a route. Anything else, such as a TraefikService, may lead anywhere, so its
+    name says nothing and nothing may be public there."""
+    kind = ref.get("kind", "Service")
+    return ref["name"] if kind == "Service" else f"{kind} {ref['name']}"
+
+
 def is_service(obj, service):
     """Goes by the name."""
     return is_name(obj["metadata"].get("name"), service)
@@ -337,7 +375,7 @@ def is_service(obj, service):
 
 def is_name(name, service):
     """The chart puts its release in front: iogrid-billing-svc."""
-    return f"-{name}".endswith(f"-{service}")
+    return " " not in f"{name}" and f"-{name}".endswith(f"-{service}")
 
 
 def selects(selector, labels):
@@ -408,6 +446,7 @@ def callers(workload, policies, workloads):
 
 def main(files):
     rules, bad, outside = [], 0, []
+    ways, changing = [], set()  # (route, middleware) on the way to a service, and the middlewares that change the path
     for f in files:
         with open(f) as fh:
             objs = [obj for doc in yaml.safe_load_all(fh) if doc for obj in doc.get("items") or [doc]]
@@ -451,15 +490,23 @@ def main(files):
                     wrong(f"leads to the pods of {app}")
             if kind == "IngressRoute":
                 for r in spec["routes"]:
-                    to = [s["name"] if s.get("kind", "Service") == "Service" else f"{s['kind']} {s['name']}"
-                          for s in r.get("services") or () if s["name"] != "noop@internal"]
+                    try:
+                        if r.get("syntax", "v3") != "v3":  # there a path is a template
+                            raise ValueError(f"the syntax {r['syntax']}")
+                        for p in [*paths_in(r["match"]), *(same(p) for f, given in read(r["match"])[0] if f == "HostRegexp" for p in given)]:
+                            automaton(p)
+                    except (ValueError, re.error) as e:
+                        wrong(f"has a rule that may let anything through: this check cannot read {e}")
+                        continue
+                    to = [led_to(s) for s in r.get("services") or () if s["name"] != "noop@internal"]
                     if any(s.get("scheme") == "h2c" for s in r.get("services") or ()) and "/iogrid." not in r["match"]:
                         wrong(f"has no limit for a pod that does not answer (h2c is for the streams) at {r['match']}")
                     rules.append((r.get("priority") or len(r["match"]), r["match"], to[0] if to else None))
-                    if set(to) - SITES and ("from-outside", "iogrid") not in [
-                            (m["name"], m.get("namespace", obj["metadata"].get("namespace")))
-                            for m in r.get("middlewares") or ()]:
-                        wrong(f"has no middleware from-outside at {r['match']}")
+                    through = [(m["name"], m.get("namespace", obj["metadata"].get("namespace"))) for m in r.get("middlewares") or ()]
+                    if set(to) - SITES:
+                        ways += [(f"{kind} {name}", m) for m in through]
+                        if ("from-outside", "iogrid") not in through:
+                            wrong(f"has no middleware from-outside at {r['match']}")
                     # The mark helps only where a service looks at it, so no service is
                     # let out as a whole.
                     for svc in sorted(set(to) - SITES):
@@ -469,10 +516,15 @@ def main(files):
                 for r in spec["rules"]:
                     to = [*(r.get("backendRefs") or ()),
                           *(f["requestMirror"]["backendRef"] for f in r.get("filters") or () if f.get("requestMirror"))]
-                    if {b["name"] if b.get("kind", "Service") == "Service" else b["kind"] for b in to} - SITES and (not marks(r) or any(b.get("filters") for b in to)):
+                    services = {led_to(b) for b in to} - SITES
+                    if services and (not marks(r) or any(b.get("filters") for b in to)):
                         wrong("has a rule without the headers of from-outside")
-                    for svc in sorted({b["name"] for b in to} - SITES):
-                        for what in http_route(spec, r, svc):
+                    for svc in sorted(services):
+                        try:
+                            found = http_route(spec, r, svc)
+                        except (ValueError, re.error) as e:
+                            found = [f"has a rule that may let anything through: this check cannot read {e}"]
+                        for what in found:
                             wrong(what)
             if kind in OTHER_ROUTES and any(is_name(s, c) for s in strings(spec) for c in COORDINATOR):
                 wrong("leads to a service past the headers of from-outside")
@@ -484,6 +536,12 @@ def main(files):
                     wrong("touches the headers of from-outside")
                 elif {"errors", "forwardAuth"} & set(spec):
                     wrong("can lead to a service, or set its headers")
+                if {"addPrefix", "chain", "plugin", "replacePath", "replacePathRegex", "stripPrefix", "stripPrefixRegex"} & set(spec):
+                    changing.add((name, obj["metadata"].get("namespace")))
+    for title, middleware in ways:
+        if middleware in changing:
+            bad += 1
+            print(f"{title} leads to a service through {middleware[0]}, which changes the path behind this check")
     if outside != [OUTSIDE]:
         bad += 1
         print(f"the middleware from-outside sets {outside}, must be there once and set {OUTSIDE}")

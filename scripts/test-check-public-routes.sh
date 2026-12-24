@@ -191,9 +191,43 @@ open_at "one of two services" build-gateway 'Path(`/v1/vpn/regions`)' api.iogrid
 expect pass "a part of what may be public" ", 0 wrong" "$(route 'Host(`build.iogrid.org`) && PathRegexp(`^/v1/builds/[0-9a-f]{32}/(logs|source)$`)' '{name: build-gateway}' '{name: from-outside}')"
 expect fail "an expression that the check cannot read" "cannot read" "$(route 'Host(`build.iogrid.org`) && PathRegexp(`^/v1/builds(?=/)`)' '{name: build-gateway}' '{name: from-outside}')"
 
+# Other ways to write a rule. The edge takes them, so the check has to see through them or to say that it cannot.
+written() { # <pass|fail> <name> <text> <rule for build-gateway> [<more in the route>] [<one more middleware>] [<manifest>]
+  expect "$1" "$2" "$3" "$(printf -- "---\nkind: IngressRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {routes: [{%s match: '%s', priority: 1, services: [{name: build-gateway}], middlewares: [{name: from-outside}%s]}]}\n" \
+    "${5:-}" "$4" "${6:+, {name: $6\}}")" "${@:7}"
+}
+built='Host(`build.iogrid.org`)' open='publishes build-gateway at build.iogrid.org' lost='may let anything through: this check cannot read'
+written pass "a right rule in double quotes" ", 0 wrong" 'Host("build.iogrid.org") && Path("/v1/builds")'
+written fail "the host in double quotes" "$open/internal" 'Host("build.iogrid.org") && PathPrefix(`/internal`)'
+written fail "the path in double quotes" "$open/internal" "$built"' && PathPrefix("/internal")'
+written fail "both in double quotes" "$open/internal" 'Host("build.iogrid.org") && PathPrefix("/internal")'
+written fail "all of a service, in double quotes" "$open/" 'Host("build.iogrid.org")'
+written fail "a second host in double quotes" "$open/internal" 'Host(`x.org`, "build.iogrid.org") && PathPrefix(`/internal`)'
+written fail "a space before the bracket" "$open/internal" 'Host (`build.iogrid.org`) && PathPrefix ( `/internal` )'
+written fail "large letters in the host" "$open/internal" 'Host("Build.ioGrid.org") && PathPrefix(`/internal`)'
+written fail "the name of a function inside a path" "$open/Method(" "$built"' && (Path(`/v1/builds`) || Path(`/Method(`))'
+written fail "an escape in double quotes" "$lost" "$built"' && PathPrefix("/\x69nternal")'
+written fail "functions in small letters" "$lost" 'host(`build.iogrid.org`) && pathprefix(`/internal`)'
+written fail "a function that the check does not know" "$lost" "$built"' && Path(`/v1/builds`) || Anything(`/internal`)'
+written fail "a rule that does not end" "$lost" "$built"' && (Path(`/v1/builds`)'
+written fail "an empty rule" "$lost" ''
+written fail "the syntax of Traefik 2" "$lost the syntax v2" "$built"' && Path(`/v1/builds/{x:.*}`)' 'syntax: v2,'
+for expression in '(?m)^/v1/builds$' '(?i)^/v1/builds$' '^/v1/builds/[[:print:]]+$' '^/v1/builds/[^[:space:]]+$' '^/v1/builds/[^/]+\x{2f}internal$' '^/v1/builds/\S+$' '^/v1/builds/[^/]{,5}$' '^/v1/builds/é$'; do
+  written fail "the expression $expression" "$lost" "$built && PathRegexp(\`$expression\`)"
+done
+late() { # <what it does>
+  printf '{kind: Middleware, metadata: {name: late, namespace: iogrid}, spec: {%s}}' "$1"
+}
+for change in 'stripPrefix: {prefixes: [/v1]}' 'stripPrefixRegex: {regex: [/v1]}' 'replacePath: {path: /metrics}' 'replacePathRegex: {regex: ., replacement: /}' 'addPrefix: {prefix: /internal}' 'chain: {middlewares: [{name: x}]}' 'plugin: {x: {}}'; do
+  written fail "a middleware with ${change%%:*}" "leads to a service through late, which changes the path" "$built"' && Path(`/v1/builds`)' '' late "$(late "$change")"
+done
+expect pass "such a middleware in front of a site" ", 0 wrong" "$(route 'Host(`www.iogrid.org`)' '{name: web}' '{name: late}')" "$(late 'stripPrefix: {prefixes: [/x]}')"
+expect fail "a TraefikService that ends like a service" "publishes TraefikService x-build-gateway at build.iogrid.org/v1/builds" \
+  "$(route "$built"' && Path(`/v1/builds`)' '{name: x-build-gateway, kind: TraefikService}' '{name: from-outside}')"
+
 # The check follows expressions with a program of its own. Here it is held against re, with
 # expressions and paths by chance.
-if python3 - "$SCRIPTS/check-public-routes.py" <<'PY'
+if python3 -B - "$SCRIPTS/check-public-routes.py" <<'PY'
 import importlib.util, itertools, random, re, sys
 spec = importlib.util.spec_from_file_location("check", sys.argv[1])
 check = importlib.util.module_from_spec(spec)
@@ -273,6 +307,8 @@ expect fail "one that puts something else in front" "publishes gateway-bff at st
 expect fail "one that changes the whole path" "does not follow" "$(status '{path: {type: ReplaceFullPath, replaceFullPath: /internal}}' 'hostnames: [status.iogrid.org],')"
 expect fail "one that changes the host as well" "does not follow" "$(status "${below/path:/hostname: x, path:}" 'hostnames: [status.iogrid.org],')"
 expect fail "one that names no host" "publishes gateway-bff at any.other.host/status" "$(status "$below" '')"
+expect fail "one with an extension, which may be any middleware" "has an extension" "$(http_route "$mark, {type: ExtensionRef, extensionRef: {group: traefik.io, kind: Middleware, name: late}}")"
+expect fail "one with an expression that Go reads in another way" "$lost" "$(build_route "/lease|/[[:print:]]+|$paths" "$mark")"
 expect fail "an HTTPRoute whose backend undoes it" "without the headers of from-outside" \
   "$(http_route "$mark" '{requestHeaderModifier: {remove: [X-Iogrid-From-Outside]}}')"
 expect fail "an HTTPRoute that sets the mark and removes it" "without the headers of from-outside" \
