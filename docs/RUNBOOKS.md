@@ -926,6 +926,7 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 | `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/account/identifiers` |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
 | `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build that a Mac works on until its end. The last call is made only when the user of the key has a wallet |
+| `gateway-bff` to `build-gateway` | `GET /api/v1/customer/builds/<id>/install-links?workspace_id=<uuid>` with the login of a person who may see this workspace. It makes no link |
 | the report to `gateway-bff` | `kubectl -n iogrid create job report-once --from=cronjob/antiabuse-svc-transparency-report`. By itself it runs once a quarter. It publishes the report of the last full quarter, as that run does |
 
 **To look at the count** of a service, for each pod by itself, since its start:

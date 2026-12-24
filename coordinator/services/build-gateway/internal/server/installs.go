@@ -18,6 +18,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // The routes that bring a finished app to an iPhone (ADR 0005). A link, a key and a mark stand
@@ -130,6 +131,7 @@ func (h *handlers) serviceTokenMiddleware(next http.Handler) http.Handler {
 			svcauth.Refuse(w, h.deps.ServiceToken)
 			return
 		}
+		h.deps.Callers.Count(r, workload.GatewayBFF)
 		next.ServeHTTP(w, r)
 	})
 }

@@ -143,6 +143,7 @@ spec:
           projected:
             sources:
               - serviceAccountToken: {audience: iogrid/billing-svc, path: billing-svc, expirationSeconds: 600}
+              - serviceAccountToken: {audience: iogrid/build-gateway, path: build-gateway, expirationSeconds: 600}
               - serviceAccountToken: {audience: iogrid/identity-svc, path: identity-svc, expirationSeconds: 600}
       topologySpreadConstraints:
         - maxSkew: 1
