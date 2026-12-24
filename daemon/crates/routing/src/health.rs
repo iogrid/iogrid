@@ -4,6 +4,8 @@
 //! reach a provider; this one tells vpn-svc *whether* the provider is
 //! reachable at all.
 //!
+//! A provider is on offer only while it can serve ([`Offer`]).
+//!
 //! Two responsibilities:
 //!
 //! 1. **Periodic health POST** (every 15 s) — keeps the provider's
@@ -22,10 +24,17 @@
 //! what the new vpn-svc handlers `POST /v1/vpn/providers/{id}/health`
 //! and `POST /v1/vpn/providers/{id}/offline` accept.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use serde::Serialize;
+use tokio::sync::watch;
+
+/// The address of the home customers can come to now; `None` while it cannot
+/// serve them. Only an exit makes one (`TunForwardSink::offer`): it is closed
+/// while the home's address is not known or its firewall rules do not stand.
+#[derive(Debug, Clone)]
+pub struct Offer(pub(crate) watch::Receiver<Option<Ipv4Addr>>);
 
 /// How often the reporter re-publishes a healthy heartbeat.
 ///
@@ -143,9 +152,9 @@ pub struct OfflineReport {
 
 /// Spawn the health reporter task. The task:
 ///
-///  * Immediately fires one healthy POST so a freshly-paired daemon
-///    flips its row to `healthy` without waiting [`HEALTH_INTERVAL`].
-///  * Re-POSTs every [`HEALTH_INTERVAL`] thereafter.
+///  * Registers the provider as soon as `offer` has an address, and withdraws
+///    it (offline POST) while it has none.
+///  * POSTs `healthy` every [`HEALTH_INTERVAL`] while it is on offer.
 ///  * Watches `shutdown_rx` — when it flips to `true`, sends one final
 ///    offline POST with reason `sigterm` (capped at [`SHUTDOWN_BUDGET`])
 ///    and exits.
@@ -155,29 +164,18 @@ pub struct OfflineReport {
 pub fn spawn_reporter(
     config: HealthConfig,
     http: reqwest::Client,
-    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    offer: Offer,
+    shutdown_rx: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        run_health_loop(config, http, shutdown_rx).await;
-    })
+    tokio::spawn(run_health_loop(config, http, offer, shutdown_rx))
 }
 
 async fn run_health_loop(
     config: HealthConfig,
     http: reqwest::Client,
-    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    Offer(mut offer): Offer,
+    mut shutdown_rx: watch::Receiver<bool>,
 ) {
-    // Register before the heartbeat loop so vpn-svc's
-    // `UpdateProviderHealth` UPDATE has a row to hit — otherwise the
-    // first `/health` POST 404s on a freshly-paired daemon. The
-    // handler is idempotent (preserves SessionCount per Store
-    // contract) so a restart-after-pair stays clean. Best-effort:
-    // failure here logs WARN and the loop continues — the operator
-    // can restart the daemon once vpn-svc is reachable.
-    if let Err(e) = register_provider(&config, &http).await {
-        tracing::warn!(error = %e, "register provider failed; first /health POST may 404 until next daemon restart");
-    }
-
     let health_url = format!(
         "{}/v1/vpn/providers/{}/health",
         config.vpn_svc_base_url.trim_end_matches('/'),
@@ -185,6 +183,10 @@ async fn run_health_loop(
     );
     let mut ticker = tokio::time::interval(HEALTH_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    // What vpn-svc has been told; `None` = nothing yet. An earlier run may have
+    // left this provider on offer there.
+    let mut on_offer = None;
 
     loop {
         tokio::select! {
@@ -202,39 +204,53 @@ async fn run_health_loop(
                     return;
                 }
             }
-            _ = ticker.tick() => {
-                let report = HealthReport {
-                    provider_id: config.provider_id.clone(),
-                    status: HealthStatus::Healthy,
-                    at_unix_ms: now_unix_ms(),
-                    vpn_listen_addr: config.vpn_listen_addr.to_string(),
-                };
-                let post = http.post(&health_url).json(&report).send();
-                match tokio::time::timeout(TICK_TIMEOUT, post).await {
-                    Ok(Ok(resp)) if resp.status().is_success() => {
-                        tracing::debug!(
-                            status = %resp.status(),
-                            "health heartbeat published"
-                        );
-                    }
-                    Ok(Ok(resp)) => {
-                        tracing::warn!(
-                            status = %resp.status(),
-                            url = %health_url,
-                            "vpn-svc rejected health heartbeat"
-                        );
-                    }
-                    Ok(Err(e)) => {
-                        tracing::warn!(error = %e, "health heartbeat POST failed; will retry next tick");
-                    }
-                    Err(_) => {
-                        tracing::warn!(
-                            timeout_ms = TICK_TIMEOUT.as_millis(),
-                            "health heartbeat POST timed out; will retry next tick"
-                        );
-                    }
-                }
+            Ok(()) = offer.changed() => {}
+            _ = ticker.tick() => {}
+        }
+        let can_serve = offer.borrow_and_update().is_some();
+        if !can_serve {
+            if on_offer != Some(false) {
+                let told = notify_offline(&config, &http, "cannot_serve").await;
+                on_offer = told.is_ok().then_some(false);
             }
+            continue;
+        }
+        if on_offer != Some(true) {
+            // Before the first heartbeat: vpn-svc's `UpdateProviderHealth`
+            // only updates a row that exists. Registering again is harmless.
+            if let Err(e) = register_provider(&config, &http).await {
+                tracing::warn!(error = %e, "register provider failed; will retry next tick");
+                continue;
+            }
+            on_offer = Some(true);
+        }
+        report_healthy(&config, &http, &health_url).await;
+    }
+}
+
+async fn report_healthy(config: &HealthConfig, http: &reqwest::Client, url: &str) {
+    let report = HealthReport {
+        provider_id: config.provider_id.clone(),
+        status: HealthStatus::Healthy,
+        at_unix_ms: now_unix_ms(),
+        vpn_listen_addr: config.vpn_listen_addr.to_string(),
+    };
+    let post = http.post(url).json(&report).send();
+    match tokio::time::timeout(TICK_TIMEOUT, post).await {
+        Ok(Ok(resp)) if resp.status().is_success() => {
+            tracing::debug!(status = %resp.status(), "health heartbeat published");
+        }
+        Ok(Ok(resp)) => {
+            tracing::warn!(status = %resp.status(), url = %url, "vpn-svc rejected health heartbeat");
+        }
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "health heartbeat POST failed; will retry next tick");
+        }
+        Err(_) => {
+            tracing::warn!(
+                timeout_ms = TICK_TIMEOUT.as_millis(),
+                "health heartbeat POST timed out; will retry next tick"
+            );
         }
     }
 }
@@ -244,8 +260,8 @@ async fn run_health_loop(
 /// `config.provider_id` with `region`, `status=healthy`, and
 /// `last_seen_at=now`; existing rows preserve `session_count`.
 ///
-/// Called once at the top of [`run_health_loop`] before the periodic
-/// `/health` heartbeat — without this seed the first health POST would
+/// Called by [`run_health_loop`] before the periodic `/health`
+/// heartbeat — without this seed the first health POST would
 /// 404 because `UpdateProviderHealth` only UPDATEs existing rows.
 /// Capped at [`TICK_TIMEOUT`] so a hung coordinator doesn't stall
 /// daemon boot.
@@ -354,7 +370,11 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
-    use tokio::sync::watch;
+
+    /// A home that can serve from the start.
+    fn offer() -> Offer {
+        Offer(watch::channel(Some(Ipv4Addr::new(93, 184, 215, 14))).1)
+    }
 
     fn test_config(base: String) -> HealthConfig {
         HealthConfig {
@@ -478,7 +498,7 @@ mod tests {
                         // header — small bodies fit inside the same
                         // read.
                         let _ = sock
-                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                            .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok")
                             .await;
                     });
                 }
@@ -509,7 +529,7 @@ mod tests {
         let cfg = test_config(format!("http://{}", srv.addr));
         let http = reqwest::Client::new();
         let (tx, rx) = watch::channel(false);
-        let handle = spawn_reporter(cfg, http, rx);
+        let handle = spawn_reporter(cfg, http, offer(), rx);
 
         // Give the immediate tick time to fire.
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -553,7 +573,7 @@ mod tests {
         let cfg = test_config(format!("http://{}", srv.addr));
         let http = reqwest::Client::new();
         let (tx, rx) = watch::channel(false);
-        let handle = spawn_reporter(cfg, http, rx);
+        let handle = spawn_reporter(cfg, http, offer(), rx);
 
         // Let register + first heartbeat both fire.
         tokio::time::sleep(Duration::from_millis(400)).await;
@@ -578,6 +598,41 @@ mod tests {
         let _ = tokio::time::timeout(Duration::from_secs(4), handle).await;
     }
 
+    async fn eventually(what: &str, met: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if met() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("not within 5 s: {what}");
+    }
+
+    #[tokio::test]
+    async fn a_provider_is_registered_only_while_it_is_on_offer() {
+        let srv = CountingServer::spawn().await;
+        let cfg = test_config(format!("http://{}", srv.addr));
+        let (known, address) = watch::channel(None);
+        let (_shutdown, rx) = watch::channel(false);
+        let task = spawn_reporter(cfg, reqwest::Client::new(), Offer(address), rx);
+        let hits = |of: &Arc<AtomicUsize>| of.load(Ordering::Relaxed);
+
+        // An offer that an earlier run has left behind is withdrawn.
+        eventually("withdrawn", || hits(&srv.offline_hits) == 1).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(hits(&srv.register_hits) + hits(&srv.health_hits), 0);
+
+        known.send_replace(Some(Ipv4Addr::new(93, 184, 215, 14)));
+        eventually("offered", || hits(&srv.health_hits) == 1).await;
+        assert_eq!(hits(&srv.register_hits), 1);
+
+        known.send_replace(None);
+        eventually("withdrawn again", || hits(&srv.offline_hits) == 2).await;
+        known.send_replace(Some(Ipv4Addr::new(80, 5, 6, 7)));
+        eventually("offered again", || hits(&srv.register_hits) == 2).await;
+        task.abort();
+    }
+
     #[tokio::test]
     async fn reporter_survives_coordinator_down() {
         // Point at a black-hole port — the loop must continue ticking
@@ -585,7 +640,7 @@ mod tests {
         let cfg = test_config("http://127.0.0.1:1".into());
         let http = reqwest::Client::new();
         let (tx, rx) = watch::channel(false);
-        let handle = spawn_reporter(cfg, http, rx);
+        let handle = spawn_reporter(cfg, http, offer(), rx);
 
         // Let the immediate tick fail + the loop park.
         tokio::time::sleep(Duration::from_millis(800)).await;

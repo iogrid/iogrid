@@ -49,6 +49,43 @@ jobs:
       - name: cargo test --workspace
         run: cargo test --workspace --all-targets
 
+  exit-rules-net:
+    name: VPN exit on a real kernel (linux)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: daemon
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install protoc
+        uses: ./.github/actions/install-protoc
+      - name: Cache cargo registry + target (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            daemon/target
+          key: daemon-${{ runner.os }}-cargo-${{ hashFiles('daemon/Cargo.toml', 'daemon/rust-toolchain.toml', 'daemon/crates/**/Cargo.toml') }}
+          restore-keys: |
+            daemon-${{ runner.os }}-cargo-
+      - name: Build the test program of iogrid-routing
+        run: |
+          set -euo pipefail
+          cargo test --locked -p iogrid-routing --all-features --lib --no-run --message-format=json > "$RUNNER_TEMP/built.json"
+          jq -r 'select(.executable != null and .target.name == "iogrid_routing") | .executable' "$RUNNER_TEMP/built.json" > "$RUNNER_TEMP/program"
+          test -x "$(cat "$RUNNER_TEMP/program")"
+      - name: Install iptables and nftables
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iptables nftables
+          sudo modprobe tun
+          sudo modprobe -a iptable_mangle iptable_nat iptable_filter || echo "no iptables-legacy in this kernel"
+      # Prints PASS or FAIL for each case, and SKIPPED where the kernel has no
+      # iptables-legacy.
+      - name: Try the firewall rules and the tunnel device
+        run: sudo python3 scripts/exit-rules-net.py "$(cat "$RUNNER_TEMP/program")"
+
   build-release:
     name: release build (${{ matrix.target }})
     needs: fmt-clippy-test

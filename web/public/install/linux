@@ -407,7 +407,7 @@ find_network() {
         case "$IOGRID_PUBLIC_IP" in
             10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 169.254.* | \
                 100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*)
-                say "The machine is behind a router. Its public address will be asked from a STUN server."
+                say "The machine is behind a router. The provider finds out its public address itself."
                 IOGRID_PUBLIC_IP= ;;
         esac
     fi

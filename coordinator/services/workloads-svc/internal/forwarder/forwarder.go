@@ -279,7 +279,9 @@ func (p *tunnelPipe) OnTunnelClose(reason string) {
 		close(p.done)
 	})
 	if reason != "" {
-		p.log.Debug("daemon-side tunnel close",
+		// The customer has had his "connection established" already, so this
+		// is the only place that says why he got nothing.
+		p.log.Info("daemon-side tunnel close",
 			slog.String("attempt_id", p.attemptID),
 			slog.String("reason", reason))
 	}

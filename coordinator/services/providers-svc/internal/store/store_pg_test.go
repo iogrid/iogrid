@@ -605,3 +605,37 @@ func TestPgStore_PrimaryUniqueConstraint(t *testing.T) {
 		t.Fatalf("expected unique-violation on second-primary insert")
 	}
 }
+
+func TestPG_CountOwnersAt(t *testing.T) {
+	pool, _, cleanup := pgFixture(t)
+	defer cleanup()
+	ctx := context.Background()
+	st := NewPostgres(pool)
+	now := time.Now()
+	one, two := uuid.NewString(), uuid.NewString()
+	for _, p := range []Provider{
+		{OwnerUserID: one, NetworkInfo: NetworkInfo{PublicIP: "93.184.215.14"}},
+		{OwnerUserID: one, NetworkInfo: NetworkInfo{PublicIP: "93.184.215.14"}},
+		{OwnerUserID: two, NetworkInfo: NetworkInfo{PublicIP: "93.184.215.14"}},
+		{OwnerUserID: uuid.NewString(), NetworkInfo: NetworkInfo{PublicIP: "93.184.216.34"}},
+		{OwnerUserID: uuid.NewString()},
+		{OwnerUserID: uuid.NewString(), NetworkInfo: NetworkInfo{PublicIP: "93.184.215.14"}, Status: StatusSuspended},
+		{OwnerUserID: uuid.NewString(), NetworkInfo: NetworkInfo{PublicIP: "93.184.215.14"}, LastSeenAt: now.Add(-time.Hour)},
+	} {
+		p.ID, p.PublicKey = uuid.NewString(), []byte(uuid.NewString())
+		if p.LastSeenAt.IsZero() {
+			p.LastSeenAt = now
+		}
+		if err := st.CreateProvider(ctx, &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for address, want := range map[string]int{"93.184.215.14": 2, "93.184.216.34": 1, "192.0.2.3": 0, "2001:db8::1": 0} {
+		if got, err := st.CountOwnersAt(ctx, address, now.Add(-time.Minute)); err != nil || got != want {
+			t.Errorf("%s: %d, %v, want %d", address, got, err, want)
+		}
+	}
+	if _, err := st.CountOwnersAt(ctx, "no address", now); err == nil {
+		t.Error("no error for something that is no address")
+	}
+}

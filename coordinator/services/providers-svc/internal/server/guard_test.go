@@ -9,12 +9,17 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -27,6 +32,7 @@ import (
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/ca"
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
@@ -248,6 +254,181 @@ func TestGuard_LargeBodies(t *testing.T) {
 			t.Errorf("%s: %d %.200s, want %q", path, code, got, c.want)
 		}
 	}
+}
+
+// A daemon asks which address its home has. The edge puts it into the header.
+func TestGuard_AddressIsOpenAndTheCallersOwn(t *testing.T) {
+	base, _ := startGuarded(t, svcToken)
+	for _, c := range []struct{ header, want string }{
+		{"93.184.215.14", "93.184.215.14"},
+		{"198.51.100.1, 93.184.215.14", "93.184.215.14"}, // the first one is the caller's own
+		{"", "127.0.0.1"},
+	} {
+		req, err := http.NewRequest(http.MethodGet, base+"/api/v1/providers/address", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.header != "" {
+			req.Header.Set("X-Forwarded-For", c.header)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if want := `{"address":"` + c.want + `"}`; resp.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != want {
+			t.Errorf("%d %s, want %s", resp.StatusCode, body, want)
+		}
+		if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control %q: a cache would answer with another home's address", got)
+		}
+	}
+}
+
+// Three owners under one address: it is not that of a home, and none is told it.
+// How many there are is counted every ten seconds.
+func TestAddressOfManyHomesIsNotTold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const proxy, home, carrier = "203.0.113.9", "93.184.215.14", "198.51.100.3"
+		ctx := context.Background()
+		st := store.NewInMemory()
+		known, err := homeaddr.ParseKnown(carrier)
+		if err != nil {
+			t.Fatal(err)
+		}
+		broken := &brokenStore{Store: st}
+		r := chi.NewRouter()
+		MountGuarded(Deps{Store: broken, CarrierNAT: known}, svcToken)(r)
+		sender := "192.0.2.1:1234"
+		ask := func(address string) (int, string) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/providers/address", nil)
+			req.RemoteAddr = sender
+			req.Header.Set("X-Forwarded-For", address)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if got := w.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control %q", got)
+			}
+			return w.Code, w.Body.String()
+		}
+		told := func(address string) bool {
+			t.Helper()
+			code, body := ask(address)
+			if code != http.StatusOK && code != http.StatusServiceUnavailable || (code == http.StatusOK) != strings.Contains(body, address) {
+				t.Fatalf("%s: %d %s", address, code, body)
+			}
+			return code == http.StatusOK
+		}
+		see := func(owner, address string, status store.Status, ago time.Duration) *store.Provider {
+			p := &store.Provider{
+				OwnerUserID: owner, Status: status, LastSeenAt: time.Now().Add(-ago),
+				NetworkInfo: store.NetworkInfo{PublicIP: address},
+			}
+			if err := st.CreateProvider(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+		for _, address := range []string{proxy, carrier} {
+			see("one", address, store.StatusActive, 0)
+			see("one", address, store.StatusActive, 0)
+			see("two", address, store.StatusActive, 0)
+			see("gone", address, store.StatusActive, 5*time.Minute+time.Second)
+			see("suspended", address, store.StatusSuspended, 0)
+		}
+		if !told(proxy) || !told(home) {
+			t.Error("two owners can live in one home")
+		}
+		third := see("three", proxy, store.StatusActive, 4*time.Minute)
+		see("three", carrier, store.StatusActive, 0)
+		time.Sleep(10 * time.Second)
+		if told(proxy) {
+			t.Error("the address of three owners was told")
+		}
+		if !told(home) || !told(carrier) {
+			t.Error("another home, or one behind a known carrier NAT, was not told its address")
+		}
+		third.Status = store.StatusSuspended
+		if err := st.UpdateProvider(ctx, third); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Second)
+		if !told(proxy) {
+			t.Error("it is over, and the address is still not told")
+		}
+		sender = "@" // of a connection over a socket file
+		if code, body := ask(""); code != http.StatusServiceUnavailable {
+			t.Errorf("%d %s", code, body)
+		}
+		broken.err = errors.New("the database is away")
+		for range 2 {
+			if told(home) {
+				t.Error("told without a look at the others")
+			}
+		}
+	})
+}
+
+// Everybody can ask; the database is not asked each time.
+func TestAddressQuestionsShareOneCount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		counted := &brokenStore{Store: store.NewInMemory(), slow: time.Second}
+		r := chi.NewRouter()
+		MountGuarded(Deps{Store: counted}, svcToken)(r)
+		ask := func(times int, address string) {
+			t.Helper()
+			var all sync.WaitGroup
+			for range times {
+				all.Go(func() {
+					req := httptest.NewRequest(http.MethodGet, "/api/v1/providers/address", nil)
+					req.RemoteAddr = address + ":1234"
+					w := httptest.NewRecorder()
+					r.ServeHTTP(w, req)
+					if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), address) {
+						t.Errorf("%s: %d %s", address, w.Code, w.Body)
+					}
+				})
+			}
+			all.Wait()
+		}
+		for step, want := range []int32{1, 1, 2} {
+			ask(50, "93.184.215.14")
+			if got := counted.counts.Load(); got != want {
+				t.Errorf("question %d: counted %d times, want %d", step, got, want)
+			}
+			time.Sleep(5 * time.Second)
+		}
+		ask(1, "93.184.216.34")
+		if got := counted.counts.Load(); got != 3 {
+			t.Errorf("another address: counted %d times, want 3", got)
+		}
+		// Many addresses do not fill the memory: the first is forgotten.
+		counted.slow = 0
+		for i := range 10_000 {
+			ask(1, fmt.Sprintf("80.1.%d.%d", i/256, i%256))
+		}
+		ask(1, "93.184.216.34")
+		if got := counted.counts.Load(); got != 10_004 {
+			t.Errorf("after many addresses: counted %d times, want 10004", got)
+		}
+	})
+}
+
+type brokenStore struct {
+	store.Store
+	err    error
+	slow   time.Duration
+	counts atomic.Int32
+}
+
+func (b *brokenStore) CountOwnersAt(ctx context.Context, address string, since time.Time) (int, error) {
+	b.counts.Add(1)
+	time.Sleep(b.slow)
+	if b.err != nil {
+		return 0, b.err
+	}
+	return b.Store.CountOwnersAt(ctx, address, since)
 }
 
 func TestGuard_HeartbeatStream(t *testing.T) {

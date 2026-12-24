@@ -12,3 +12,8 @@ metadata:
     app.kubernetes.io/component: providers
 data:
   GEOIP_DB_PATH: "/var/lib/iogrid/geoip/dbip-city-lite.mmdb"
+  # Addresses and CIDR ranges of carriers' NATs, with commas between them. Homes
+  # behind any other address that three or more owners share are not told it and
+  # go off offer (docs/runbooks/vpn/operator-paired-daemon.md, "Many homes under
+  # one address"). Never the address of a proxy in front of the edge.
+  CARRIER_NAT_ADDRESSES: ""

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 )
 
@@ -55,6 +56,9 @@ func (f *fakeStore) upsert(p *store.Provider) {
 func (f *fakeStore) CreateProvider(context.Context, *store.Provider) error { panic("unused") }
 func (f *fakeStore) UpdateProvider(context.Context, *store.Provider) error { panic("unused") }
 func (f *fakeStore) GetProvider(context.Context, string) (*store.Provider, error) {
+	panic("unused")
+}
+func (f *fakeStore) CountOwnersAt(context.Context, string, time.Time) (int, error) {
 	panic("unused")
 }
 func (f *fakeStore) DeactivateProvider(context.Context, string, string) error { panic("unused") }
@@ -216,5 +220,62 @@ func TestAlerter_ZeroLastSeenIsSkipped(t *testing.T) {
 	a.scanOnce(context.Background())
 	if containsEvent(buf, "provider.heartbeat_loss") {
 		t.Fatalf("provider with zero LastSeenAt should be skipped; got:\n%s", buf.String())
+	}
+}
+
+// A proxy in front of the edge makes many homes look like one.
+func TestAlerter_ManyOwnersUnderOneAddress(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	a, st, buf := newTestAlerter(t, now)
+	see := func(id, owner, address string, ago time.Duration) {
+		st.upsert(&store.Provider{
+			ID: id, OwnerUserID: owner, Status: store.StatusActive,
+			LastSeenAt:  now.Add(-ago),
+			NetworkInfo: store.NetworkInfo{PublicIP: address},
+		})
+	}
+	scan := func() bool {
+		buf.Reset()
+		a.scanOnce(context.Background())
+		return containsEvent(buf, "provider.shared_address")
+	}
+	const one, other = "203.0.113.7", "203.0.113.8"
+	// One owner's machines, a second owner, one not heard any more, and homes
+	// whose address is not recorded.
+	see("p1", "u1", one, time.Second)
+	see("p2", "u1", one, time.Second)
+	see("p3", "u2", one, time.Second)
+	see("p4", "u3", one, 10*time.Minute)
+	see("p5", "u4", other, time.Second)
+	for _, id := range []string{"p6", "p7", "p8"} {
+		see(id, id, "", time.Second)
+	}
+	if scan() {
+		t.Fatalf("two owners can share an address; got:\n%s", buf.String())
+	}
+	see("p4", "u3", one, time.Second)
+	if !scan() || !strings.Contains(buf.String(), one) {
+		t.Fatalf("three owners under one address were not told; got:\n%s", buf.String())
+	}
+	if scan() {
+		t.Fatalf("told twice; got:\n%s", buf.String())
+	}
+	see("p4", "u3", other, time.Second)
+	if scan() {
+		t.Fatalf("it is over; got:\n%s", buf.String())
+	}
+	see("p4", "u3", one, time.Second)
+	if !scan() {
+		t.Fatal("it has come back and was not told")
+	}
+
+	// The operator has named it as a carrier's NAT.
+	known, err := homeaddr.ParseKnown(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cfg.CarrierNAT, a.shared = known, map[string]bool{}
+	if scan() {
+		t.Fatalf("a known carrier NAT was told; got:\n%s", buf.String())
 	}
 }
