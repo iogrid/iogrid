@@ -2,11 +2,17 @@ package mail
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"io"
+	"mime/quotedprintable"
 	"net"
+	"net/mail"
 	"net/textproto"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -170,5 +176,62 @@ func TestSMTPSender_Send_GivesUpOnASilentServer(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("still waiting for a silent server")
+	}
+}
+
+// 30 seconds are for the whole conversation: the sign-in mails had no limit for it before.
+func TestSMTPSender_HowLongAServerMayTake(t *testing.T) {
+	for greets, want := range map[time.Duration]bool{25 * time.Second: true, 31 * time.Second: false} {
+		synctest.Test(t, func(t *testing.T) {
+			sender, err := NewSMTP(Config{Host: "mail.example.org", From: "x@x.x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ours, theirs := net.Pipe()
+			var server sync.WaitGroup
+			server.Go(func() {
+				time.Sleep(greets)
+				c := textproto.NewConn(theirs)
+				defer func() { _ = c.Close() }()
+				for answer := "220 ready"; c.PrintfLine("%s", answer) == nil; {
+					line, err := c.ReadLine()
+					if err != nil {
+						return
+					}
+					answer = "250 OK"
+					if line == "DATA" {
+						_ = c.PrintfLine("354 go")
+						_, _ = c.ReadDotBytes()
+					}
+				}
+			})
+			err = sender.talk(ours, Message{To: "y@y.y", TextBody: "hi"})
+			_ = ours.Close()
+			server.Wait()
+			if (err == nil) != want {
+				t.Errorf("a server that greets after %s: %v", greets, err)
+			}
+		})
+	}
+}
+
+func TestBuildMIME_ALongLineArrives(t *testing.T) {
+	long := strings.Repeat("ä ", 1000) + "end"
+	body, err := buildMIME(Config{From: "x@x.x"}, Message{To: "y@y.y", TextBody: long})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(string(body), "\r\n") {
+		if len(line) > 998 || strings.ContainsFunc(line, func(r rune) bool { return r > 126 }) {
+			t.Fatalf("a server may refuse this line of %d bytes: %.60q", len(line), line)
+		}
+	}
+	m, err := mail.ReadMessage(bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := io.ReadAll(quotedprintable.NewReader(m.Body))
+	if err != nil || string(text) != long || m.Header.Get("Content-Transfer-Encoding") != "quoted-printable" {
+		t.Errorf("%v, %d bytes arrive of %d", err, len(text), len(long))
 	}
 }

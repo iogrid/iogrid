@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -39,9 +40,13 @@ type Config struct {
 	From     string
 	FromName string
 	StartTLS bool
-	// Timeout caps the total dial+handshake+send cost. Defaults to 10s.
+	// Timeout is for the whole conversation, from the greeting to the server's yes, once
+	// the connection is there. Defaults to 30s.
 	Timeout time.Duration
 }
+
+// connectWithin is for the connection alone.
+const connectWithin = 10 * time.Second
 
 // SMTPSender talks to a real SMTP server: Stalwart on port 587 with
 // STARTTLS in production. The wire format is plain SMTP, so any MTA works
@@ -66,7 +71,7 @@ func NewSMTP(cfg Config) (*SMTPSender, error) {
 		return nil, fmt.Errorf("mail: parse from %q: %w", cfg.From, err)
 	}
 	if cfg.Timeout == 0 {
-		cfg.Timeout = 10 * time.Second
+		cfg.Timeout = 30 * time.Second
 	}
 	return &SMTPSender{cfg: cfg}, nil
 }
@@ -83,12 +88,16 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 	}
 
 	addr := net.JoinHostPort(s.cfg.Host, fmt.Sprintf("%d", s.cfg.Port))
-	dialer := &net.Dialer{Timeout: s.cfg.Timeout}
+	dialer := &net.Dialer{Timeout: connectWithin}
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("mail: dial %s: %w", addr, err)
 	}
 	defer func() { _ = conn.Close() }()
+	return s.talk(conn, msg)
+}
+
+func (s *SMTPSender) talk(conn net.Conn, msg Message) error {
 	if err := conn.SetDeadline(time.Now().Add(s.cfg.Timeout)); err != nil {
 		return fmt.Errorf("mail: set deadline: %w", err)
 	}
@@ -157,9 +166,12 @@ func buildMIME(cfg Config, msg Message) ([]byte, error) {
 	fmt.Fprintf(&b, "MIME-Version: 1.0\r\n")
 	fmt.Fprintf(&b, "Date: %s\r\n", time.Now().UTC().Format(time.RFC1123Z))
 	if msg.HTMLBody == "" {
-		fmt.Fprintf(&b, "Content-Type: text/plain; charset=\"utf-8\"\r\n\r\n")
-		b.WriteString(msg.TextBody)
-		return b.Bytes(), nil
+		// A server may refuse a line of more than 998 characters, or one that is not ASCII.
+		fmt.Fprintf(&b, "Content-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+		w := quotedprintable.NewWriter(&b)
+		_, err := w.Write([]byte(msg.TextBody))
+		err = errors.Join(err, w.Close())
+		return b.Bytes(), err
 	}
 	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n", boundary)
 	fmt.Fprintf(&b, "\r\n")

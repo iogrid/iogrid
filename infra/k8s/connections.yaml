@@ -67,7 +67,7 @@ connections:
 
   - {from: identity-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go:79"}
   - {from: identity-svc, to: redis, port: 6379, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go:100"}
-  - {from: identity-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go:87"}
+  - {from: identity-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go:92"}
   # Sign-in with Google and Apple.
   - {from: identity-svc, to: internet, port: 443, at: "coordinator/services/identity-svc/internal/oauth/google/google.go:152"}
 
@@ -80,10 +80,10 @@ connections:
   - {from: workloads-svc, to: providers-svc, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:162"}
   - {from: workloads-svc, to: build-gateway, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go:119"}
 
-  - {from: billing-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/billing-svc/cmd/billing-svc/main.go:74"}
+  - {from: billing-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/billing-svc/cmd/billing-svc/main.go:75"}
   - {from: billing-svc, to: nats, port: 4222, at: "coordinator/services/billing-svc/internal/metering/metering.go:120"}
   # The alarms, to the operators of the installation.
-  - {from: billing-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go:87"}
+  - {from: billing-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go:92"}
   - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/stripeapi/stripe.go:41"}
 
   - {from: vpn-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go:70"}
