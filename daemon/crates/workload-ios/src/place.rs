@@ -18,6 +18,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::logs::Masker;
+use crate::mac;
 
 /// The end of a script is a line of its own with a random word (`$0`) and the
 /// exit code. `tart exec` also ends with 1 when it loses the VM, so without that
@@ -35,6 +36,10 @@ const FOLDER_SHELL: &str = r#"IFS= read -r -d '' script; exec 3<&0 </dev/null
 
 /// How long output may still come after the script has ended.
 const AFTER_END: Duration = Duration::from_secs(2);
+/// Limit for the question whether a VM still answers, and the pause before the next
+/// try. A build can end the program in the VM that answers; macOS starts it again.
+const ANSWER_LIMIT: Duration = Duration::from_secs(20);
+const ANSWER_PAUSE: Duration = Duration::from_secs(5);
 
 /// Where a build lives.
 #[derive(Debug)]
@@ -63,8 +68,8 @@ impl Place {
         }
     }
 
-    /// Run `script`, pass on each line of its output and give its exit code. An
-    /// error means that nobody knows how it ended.
+    /// Run `script`, pass on each line of its output without the secrets, and give its
+    /// exit code. An error means that nobody knows how it ended.
     pub(crate) async fn run(
         &self,
         script: &str,
@@ -106,6 +111,22 @@ impl Place {
             Ok(Ok(s)) => format!("{s}; {last_words}"),
             _ => last_words,
         })
+    }
+
+    /// Whether scripts can still run here.
+    pub(crate) async fn answers(&self) -> bool {
+        let Self::Vm { tart, name } = self else {
+            return true;
+        };
+        for pause in [Duration::ZERO, ANSWER_PAUSE, ANSWER_PAUSE] {
+            tokio::time::sleep(pause).await;
+            let mut command = Command::new(tart);
+            let answer = mac::output(command.args(["exec", name, "true"]), ANSWER_LIMIT);
+            if answer.await.is_ok() {
+                return true;
+            }
+        }
+        false
     }
 
     /// End what the last script left running on this Mac, and wait until it is
@@ -263,30 +284,30 @@ async fn read_output(
     while out.is_some() || err.is_some() {
         tokio::select! {
             n = read_some(&mut out, &mut out_chunk), if out.is_some() => {
-                let take = |l: &[u8]| match end_of_script(l, marker) {
+                let take = |raw: &[u8], masked: &[u8]| match end_of_script(raw, marker) {
                     Some(c) => {
                         code = Some(c);
                         until = Instant::now() + AFTER_END;
                     }
-                    None => line("stdout", l),
+                    None => line("stdout", masked),
                 };
                 if n == 0 {
                     out = None;
-                    out_lines.finish(take);
+                    out_lines.finish(masker, take);
                 } else {
                     out_lines.feed(&out_chunk[..n], masker, take);
                 }
             }
             n = read_some(&mut err, &mut err_chunk), if err.is_some() => {
-                let take = |l: &[u8]| {
-                    if !l.is_empty() {
-                        last_words = String::from_utf8_lossy(l).into_owned();
+                let take = |_: &[u8], masked: &[u8]| {
+                    if !masked.is_empty() {
+                        last_words = String::from_utf8_lossy(masked).into_owned();
                     }
-                    line("stderr", l);
+                    line("stderr", masked);
                 };
                 if n == 0 {
                     err = None;
-                    err_lines.finish(take);
+                    err_lines.finish(masker, take);
                 } else {
                     err_lines.feed(&err_chunk[..n], masker, take);
                 }
@@ -294,6 +315,8 @@ async fn read_output(
             // Something the build left running can keep the streams open.
             () = tokio::time::sleep_until(until), if code.is_some() => break,
         }
+        // However fast the output comes, a stop and the time limit get their turn.
+        tokio::task::yield_now().await;
     }
     (code, last_words)
 }
@@ -306,13 +329,11 @@ async fn read_some(stream: &mut Option<impl AsyncRead + Unpin>, chunk: &mut [u8]
     }
 }
 
+/// The build knows the word too (`$0`), so it can only say what a shell can.
 fn end_of_script(line: &[u8], marker: &str) -> Option<i32> {
-    std::str::from_utf8(line)
-        .ok()?
-        .strip_prefix(marker)?
-        .trim()
-        .parse()
-        .ok()
+    let line = std::str::from_utf8(line).ok()?;
+    let code: u8 = line.strip_prefix(marker)?.trim().parse().ok()?;
+    Some(code.into())
 }
 
 /// The last line with text in `output`.
@@ -325,31 +346,43 @@ pub(crate) fn last_line(output: &[u8]) -> String {
         .to_string()
 }
 
-/// Cuts a stream into lines.
+/// Cuts a stream into lines, and gives each of them as it came and without secrets.
 #[derive(Default)]
 struct Lines {
     rest: Vec<u8>,
+    /// So many bytes of `rest` belong to a secret that began in a part of this line
+    /// which has already gone out.
+    hidden: usize,
 }
 
 impl Lines {
-    fn feed(&mut self, chunk: &[u8], masker: &Masker, mut line: impl FnMut(&[u8])) {
-        self.rest.extend_from_slice(chunk);
+    fn feed(&mut self, chunk: &[u8], masker: &Masker, mut line: impl FnMut(&[u8], &[u8])) {
+        let mut searched = self.rest.len();
+        // A log has no zero bytes. Between the letters of a secret, as in UTF-16, they
+        // would keep the masker from seeing it.
+        self.rest.extend(chunk.iter().filter(|b| **b != 0));
         let mut start = 0;
-        while let Some(n) = self.rest[start..].iter().position(|b| *b == b'\n') {
-            line(trim_cr(&self.rest[start..start + n]));
-            start += n + 1;
+        while let Some(n) = self.rest[searched..].iter().position(|b| *b == b'\n') {
+            let end = searched + n;
+            let raw = trim_cr(&self.rest[start..end]);
+            line(raw, &masker.hide(raw, std::mem::take(&mut self.hidden)));
+            start = end + 1;
+            searched = start;
         }
         self.rest.drain(..start);
-        // A line without end is passed on in parts, never cut inside a secret.
-        if let Some(n) = masker.cut(&self.rest) {
-            line(&self.rest[..n]);
-            self.rest.drain(..n);
+        // A line without end is passed on in parts.
+        while let Some(front) = masker.cut(&self.rest, self.hidden) {
+            line(&self.rest[..front.len], &front.masked);
+            self.hidden = front.hidden;
+            let len = front.len;
+            self.rest.drain(..len);
         }
     }
 
-    fn finish(&mut self, mut line: impl FnMut(&[u8])) {
+    fn finish(&mut self, masker: &Masker, mut line: impl FnMut(&[u8], &[u8])) {
         if !self.rest.is_empty() {
-            line(trim_cr(&self.rest));
+            let raw = trim_cr(&self.rest);
+            line(raw, &masker.hide(raw, self.hidden));
             self.rest.clear();
         }
     }
@@ -390,6 +423,31 @@ mod tests {
             assert!(seen.iter().any(|l| l == expected), "{expected} in {seen:?}");
         }
         assert!(!seen.iter().any(|l| l.contains("iogrid-exit-")), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn a_build_can_only_tell_the_exit_code_of_a_shell() {
+        let (_dir, place) = folder();
+        let (code, _) = run(&place, "echo \"$0 -1\"; echo \"$0 4711\"; exit 3").await;
+        assert_eq!(code, Ok(3));
+    }
+
+    // Some programs write UTF-16.
+    #[tokio::test]
+    async fn a_secret_with_zero_bytes_between_its_letters_is_masked() {
+        let (_dir, place) = folder();
+        let masker = Masker::new(
+            &[("A".to_string(), "hunter22".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        let mut seen = Vec::new();
+        let script = r"printf 'x=h\0u\0n\0t\0e\0r\0002\0002\0\n\0'; printf 'h\0u\0n\0ter22' >&2";
+        let line = |_, l: &[u8]| seen.push(String::from_utf8_lossy(l).into_owned());
+        assert_eq!(place.run(script, &masker, line).await, Ok(0));
+        seen.retain(|l| !l.is_empty());
+        seen.sort();
+        assert_eq!(seen, ["***", "x=***"]);
     }
 
     #[tokio::test]

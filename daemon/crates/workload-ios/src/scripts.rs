@@ -1,7 +1,7 @@
 //! The scripts of a build and the patterns of its results. Everything here is
 //! text in, text out; [`crate::place`] runs it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::Secrets;
 
@@ -12,8 +12,12 @@ pub(crate) const RESULT: &str = "result";
 /// Exit code of [`unpack`] when the archive did not come through whole.
 pub(crate) const DAMAGED: i32 = 66;
 /// More results a build cannot have.
-pub(crate) const MAX_RESULTS: usize = 50;
+const MAX_RESULTS: usize = 50;
 const MAX_NAME: usize = 128;
+/// More files are not looked at, and no path is longer. The list comes out of the
+/// build's place, so it can hold anything.
+const MAX_LISTED: usize = 1_000_000;
+const MAX_PATH: usize = 4096;
 
 /// These three go into a keychain; all other secrets are exported.
 const CERTIFICATE: &str = "IOS_CERTIFICATE_P12";
@@ -183,13 +187,13 @@ fn is_name(name: &str) -> bool {
 }
 
 /// A pattern of `artifact_paths`: `*` and `?` inside one folder, `**` any number
-/// of folders.
+/// of folders, and at the end what is in the folder.
 #[derive(Debug)]
 pub(crate) struct Pattern(Vec<String>);
 
 impl Pattern {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let parts: Vec<String> = text
+        let mut parts: Vec<String> = text
             .split('/')
             .filter(|p| !p.is_empty() && *p != ".")
             .map(String::from)
@@ -199,6 +203,9 @@ impl Pattern {
             return Err(format!(
                 "{text:?} in artifact_paths is not inside the project"
             ));
+        }
+        if parts.last().is_some_and(|p| p == "**") {
+            parts.push("*".into());
         }
         Ok(Self(parts))
     }
@@ -212,48 +219,62 @@ impl Pattern {
 
     fn matches(&self, path: &str) -> bool {
         let path: Vec<&str> = path.split('/').collect();
-        parts_match(&self.0, &path)
+        let fits = |p: &String, name: &&str| {
+            let one = |p: &u8, n: &u8| *p == b'?' || p == n;
+            glob(p.as_bytes(), name.as_bytes(), |p| *p == b'*', one)
+        };
+        glob(&self.0, &path, |p| p == "**", fits)
     }
 }
 
-fn parts_match(pattern: &[String], path: &[&str]) -> bool {
-    match (pattern, path) {
-        ([], []) => true,
-        // At the end it means what is in the folder, not the folder.
-        ([p], [_, ..]) if p == "**" => true,
-        ([p, rest @ ..], _) if p == "**" => {
-            !rest.is_empty() && (0..=path.len()).any(|n| parts_match(rest, &path[n..]))
+/// Compare `text` with a pattern in which a star stands for any number of items.
+/// Customers write the patterns and name the files, so this never tries again more
+/// than the last star: the time grows with the two lengths, whatever is in them.
+fn glob<P, T>(
+    pattern: &[P],
+    text: &[T],
+    is_star: impl Fn(&P) -> bool,
+    fits: impl Fn(&P, &T) -> bool,
+) -> bool {
+    let (mut p, mut t) = (0, 0);
+    // The place behind the last star, and up to where the star reaches.
+    let mut star = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some(part) if is_star(part) => {
+                p += 1;
+                star = Some((p, t));
+            }
+            Some(part) if fits(part, &text[t]) => {
+                p += 1;
+                t += 1;
+            }
+            _ => {
+                let Some((behind, reach)) = star else {
+                    return false;
+                };
+                (p, t) = (behind, reach + 1);
+                star = Some((p, t));
+            }
         }
-        ([p, rest @ ..], [name, below @ ..]) => {
-            name_matches(p.as_bytes(), name.as_bytes()) && parts_match(rest, below)
-        }
-        _ => false,
     }
+    pattern[p..].iter().all(is_star)
 }
 
-fn name_matches(pattern: &[u8], name: &[u8]) -> bool {
-    match (pattern, name) {
-        ([], []) => true,
-        ([b'*', rest @ ..], _) => (0..=name.len()).any(|n| name_matches(rest, &name[n..])),
-        ([b'?', rest @ ..], [_, below @ ..]) => name_matches(rest, below),
-        ([p, rest @ ..], [n, below @ ..]) => p == n && name_matches(rest, below),
-        _ => false,
-    }
-}
-
-/// List what could be a result: `d ./folder` and `f ./file`.
+/// List what could be a result: `d ./folder` and `f ./file`. All folders come before
+/// the files, and a folder before what is in it.
 pub(crate) fn list(patterns: &[Pattern]) -> String {
     let roots: BTreeSet<String> = patterns.iter().map(Pattern::root).collect();
     let roots: Vec<String> = roots.iter().map(|r| sh_quote(r)).collect();
     format!(
-        "cd repo\n\
-         for root in {roots}; do\n\
-           if [ -d \"$root\" ]; then\n\
-             find \"$root\" -name .git -prune \
-               -o -type d -exec printf 'd %s\\n' {{}} + \
-               -o -type f -exec printf 'f %s\\n' {{}} +\n\
-           fi\n\
-         done",
+        r#"cd repo
+for kind in d f; do
+  for root in {roots}; do
+    if [ -d "$root" ]; then
+      find "$root" -name .git -prune -o -type $kind -exec printf "$kind %s\n" {{}} +
+    fi
+  done
+done"#,
         roots = roots.join(" "),
     )
 }
@@ -268,7 +289,10 @@ pub(crate) struct Found {
 
 impl Found {
     /// Read a line of [`list`]. `None` when no pattern wants it.
-    pub(crate) fn wanted(line: &[u8], patterns: &[Pattern]) -> Option<Self> {
+    fn wanted(line: &[u8], patterns: &[Pattern]) -> Option<Self> {
+        if line.len() > MAX_PATH {
+            return None;
+        }
         let line = std::str::from_utf8(line).ok()?;
         let (kind, path) = line.split_once(" ./")?;
         patterns.iter().any(|p| p.matches(path)).then(|| Self {
@@ -305,29 +329,60 @@ pub(crate) fn packed(line: &[u8]) -> Option<(u64, String)> {
     Some((size.parse().ok()?, sum.to_string()))
 }
 
-/// Give each result its name at the service. What lies in a folder that is a
-/// result itself is left out.
-pub(crate) fn name_results(found: &BTreeSet<Found>) -> Vec<(String, Found)> {
-    let mut results: Vec<(String, Found)> = Vec::new();
-    for f in found {
-        let inside =
-            |r: &(String, Found)| r.1.is_folder && f.path.starts_with(&format!("{}/", r.1.path));
-        if results.iter().any(inside) {
-            continue;
+/// The results of a build, from the lines of [`list`].
+#[derive(Debug, Default)]
+pub(crate) struct Results {
+    listed: usize,
+    found: BTreeSet<Found>,
+}
+
+impl Results {
+    /// Read a line. An error says why this build cannot return its results; the
+    /// rest of the list changes nothing then.
+    pub(crate) fn add(&mut self, line: &[u8], patterns: &[Pattern]) -> Result<(), String> {
+        self.listed += 1;
+        if self.listed > MAX_LISTED {
+            return Err(format!(
+                "more than {MAX_LISTED} files lie in the folders of artifact_paths, name smaller ones"
+            ));
         }
-        let name = service_name(f);
-        let mut unique = name.clone();
-        let mut n = 2;
-        while results.iter().any(|r| r.0 == unique) {
-            let prefix = format!("{n}-");
-            // The front goes, the ending says what the file is.
-            let over = (prefix.len() + name.len()).saturating_sub(MAX_NAME);
-            unique = prefix + &name[over..];
-            n += 1;
+        let Some(new) = Found::wanted(line, patterns) else {
+            return Ok(());
+        };
+        // What lies in a folder that is a result itself is left out.
+        let inside = |f: &Found| {
+            let below = new.path.strip_prefix(f.path.as_str());
+            f.is_folder && below.is_some_and(|rest| rest.starts_with('/'))
+        };
+        if !self.found.iter().any(inside) {
+            self.found.insert(new);
         }
-        results.push((unique, f.clone()));
+        if self.found.len() > MAX_RESULTS {
+            return Err(format!(
+                "more than {MAX_RESULTS} files match artifact_paths, and a build can return only so many"
+            ));
+        }
+        Ok(())
     }
-    results
+
+    /// Give each result its name at the service.
+    pub(crate) fn named(self) -> Vec<(String, Found)> {
+        let mut names = HashSet::new();
+        let with_name = |f: Found| {
+            let name = service_name(&f);
+            let mut unique = name.clone();
+            let mut n = 2;
+            while !names.insert(unique.clone()) {
+                let prefix = format!("{n}-");
+                // The front goes, the ending says what the file is.
+                let over = (prefix.len() + name.len()).saturating_sub(MAX_NAME);
+                unique = prefix + &name[over..];
+                n += 1;
+            }
+            (unique, f)
+        };
+        self.found.into_iter().map(with_name).collect()
+    }
 }
 
 fn service_name(found: &Found) -> String {
@@ -445,6 +500,12 @@ mod tests {
             ("**/*.log", "x.log", true),
             ("App-?.ipa", "App-1.ipa", true),
             ("App-?.ipa", "App-12.ipa", false),
+            ("**", "a", true),
+            ("a/**/b/**/c", "a/x/b/b/y/c", true),
+            ("a/**/b/**/c", "a/x/y/c", false),
+            ("a*b*c", "aXbXbXc", true),
+            ("a*b*c", "aXbXbX", false),
+            ("*.ipa", ".ipa", true),
         ] {
             assert_eq!(pattern(p).matches(path), expected, "{p} {path}");
         }
@@ -461,34 +522,70 @@ mod tests {
         assert_eq!(pattern("App.ipa").root(), ".");
     }
 
+    // With a matcher that tries every star again this takes longer than the Mac lives.
+    #[test]
+    fn many_stars_take_no_time() {
+        let began = std::time::Instant::now();
+        let stars = pattern(&format!("build/{}b", "*a".repeat(200)));
+        assert!(!stars.matches(&format!("build/{}", "a".repeat(250))));
+        let folders = pattern(&format!("{}b", "**/a/".repeat(100)));
+        assert!(!folders.matches(&"a/".repeat(2000)));
+        assert!(began.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// The results from these lines, or why there are none.
+    fn results(patterns: &[Pattern], lines: &[&str]) -> Result<Vec<String>, String> {
+        let mut results = Results::default();
+        for l in lines {
+            results.add(l.as_bytes(), patterns)?;
+        }
+        Ok(results.named().into_iter().map(|r| r.0).collect())
+    }
+
     #[test]
     fn a_folder_is_one_result_and_names_are_unique() {
-        let patterns = [pattern("build/**")];
-        let lines: [&[u8]; 6] = [
-            b"d ./build",
-            b"d ./build/My App.xcarchive",
-            b"f ./build/My App.xcarchive/Info.plist",
-            b"f ./build/a.ipa",
-            b"f ./build/.hidden",
-            b"noise",
-        ];
-        let mut found: BTreeSet<Found> = lines
-            .iter()
-            .filter_map(|l| Found::wanted(l, &patterns))
-            .collect();
-        found.insert(Found {
-            path: "other/a.ipa".into(),
-            is_folder: false,
-        });
-        found.insert(Found {
-            path: format!("other/{}.ipa", "x".repeat(200)),
-            is_folder: false,
-        });
-        let names: Vec<String> = name_results(&found).into_iter().map(|r| r.0).collect();
+        let long = format!("f ./other/{}.ipa", "x".repeat(200));
+        let names = results(
+            &[pattern("build/**"), pattern("other/*")],
+            &[
+                "d ./build",
+                "d ./build/My App.xcarchive",
+                "d ./build/My App.xcarchive/Products",
+                "f ./build/My App.xcarchive/Info.plist",
+                "f ./build/a.ipa",
+                "f ./build/a.ipa",
+                "f ./build/.hidden",
+                "f ./elsewhere/a.ipa",
+                "noise",
+                "f ./other/a.ipa",
+                &long,
+            ],
+        )
+        .unwrap();
         assert_eq!(names[..3], ["_hidden", "My_App.xcarchive.zip", "a.ipa"]);
         assert_eq!(names[3], "2-a.ipa");
         assert!(names[4].len() == MAX_NAME && names[4].ends_with("x.ipa"));
         assert_eq!(names.len(), 5);
+    }
+
+    // The list comes out of the build's place and can be invented.
+    #[test]
+    fn a_list_without_end_is_given_up() {
+        let same: Vec<String> = (0..60).map(|n| format!("f ./{n}/a.ipa")).collect();
+        let same: Vec<&str> = same.iter().map(String::as_str).collect();
+        let all = [pattern("**")];
+        let names = results(&all, &same[..50]).unwrap();
+        assert_eq!(names.len(), 50);
+        assert!(names.contains(&"50-a.ipa".to_string()));
+        assert!(results(&all, &same)
+            .unwrap_err()
+            .contains("more than 50 files"));
+        let noise = vec!["f ./x"; MAX_LISTED + 1];
+        let why = results(&[pattern("nothing")], &noise).unwrap_err();
+        assert!(why.contains("name smaller ones"), "{why}");
+        let mut line = String::from("f ./");
+        line += &"x".repeat(MAX_PATH);
+        assert_eq!(results(&all, &[&line]), Ok(vec![]));
     }
 
     #[test]

@@ -10,20 +10,25 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::Value;
 use tokio::sync::{watch, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::api::{Answer, Assignment, Assignments, Attempt, PROTOCOL, REQUEST_TIMEOUT};
+use crate::api::{Assignment, Assignments, Attempt, PROTOCOL, REQUEST_TIMEOUT};
 use crate::build::End;
 use crate::logs::{Logs, Masker};
+use crate::tart::Offer;
 use crate::{Runner, RunnerKind, Stop, StopReason};
 
 /// How often this Mac looks whether it can still build.
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
-/// Tries to deliver a final status, an hour with the usual pause (#843).
-const REPORT_TRIES: u32 = 240;
+/// How long a final status is reported to a service that does not take it (#843).
+/// Before that the service gives up the build itself, after eight hours, and says so.
+const REPORT_LIMIT: Duration = Duration::from_secs(12 * 3600);
+/// More of them are kept only while the service counts on them.
+const REPORTS_KEPT: usize = 200;
 /// Time for the last lines of a log to go out.
 const LAST_LINES: Duration = Duration::from_secs(60);
 /// The same when the program ends. macOS kills it soon after.
@@ -63,8 +68,11 @@ pub fn spawn_build_poller(
         answered: false,
         begun: HashSet::new(),
         running: HashMap::new(),
+        reports: HashMap::new(),
+        trial: None,
         tasks: JoinSet::new(),
         problem: None,
+        offer: Offer::default(),
         check_at: Instant::now(),
     };
     tokio::spawn(poller.run(on_state, shutdown))
@@ -81,10 +89,22 @@ struct Poller {
     /// read the first report.
     begun: HashSet<Uuid>,
     running: HashMap<Uuid, Stop>,
-    tasks: JoinSet<Uuid>,
+    /// The final reports of the builds that are over here, for a service that has lost one.
+    reports: HashMap<Uuid, Value>,
+    /// A trial start of a virtual machine that runs now.
+    trial: Option<Stop>,
+    tasks: JoinSet<Done>,
     /// Why this Mac cannot build now.
     problem: Option<String>,
+    offer: Offer,
     check_at: Instant,
+}
+
+/// A task has ended.
+enum Done {
+    /// The build is over here. With its final report, if there is one.
+    Build(Uuid, Option<Value>),
+    Trial,
 }
 
 impl Poller {
@@ -119,7 +139,7 @@ impl Poller {
                 state = now;
             }
         }
-        for stop in self.running.values() {
+        for stop in self.running.values().chain(&self.trial) {
             stop.now(StopReason::Shutdown);
         }
         let all = async { while self.tasks.join_next().await.is_some() {} };
@@ -131,14 +151,33 @@ impl Poller {
     /// Look again whether this Mac can build, now and then and after each build.
     async fn check(&mut self) {
         while let Some(done) = self.tasks.try_join_next() {
-            if let Ok(build) = done {
-                self.running.remove(&build);
-                self.check_at = Instant::now();
+            match done {
+                Ok(Done::Build(build, report)) => {
+                    self.running.remove(&build);
+                    self.reports.extend(report.map(|r| (build, r)));
+                }
+                Ok(Done::Trial) | Err(_) => self.trial = None,
             }
+            self.check_at = Instant::now();
         }
         if Instant::now() >= self.check_at {
-            self.problem = self.runner.ready().await.err();
+            (self.offer, self.problem) = match self.runner.ready().await {
+                Ok(offer) => (offer, None),
+                Err(why) => (Offer::default(), Some(why)),
+            };
             self.check_at = Instant::now() + CHECK_INTERVAL;
+        }
+        if self.trial.is_none() {
+            if let Some(image) = self.runner.tart.trial() {
+                let stop = Stop::default();
+                self.trial = Some(stop.clone());
+                let (runner, free) = (Arc::clone(&self.runner), Arc::clone(&self.free));
+                self.tasks.spawn(async move {
+                    let _place = free.acquire().await;
+                    runner.trial(&image, &stop).await;
+                    Done::Trial
+                });
+            }
         }
     }
 
@@ -154,6 +193,10 @@ impl Poller {
         ];
         if let Some(why) = &self.problem {
             query.push(("cannot_build", why.clone()));
+        }
+        if let Some(why) = &self.offer.cannot_fetch {
+            query.push(("cannot_fetch", why.clone()));
+            query.push(("images", self.offer.images.join(",")));
         }
         let request = self.http.get(&self.url).query(&query);
         let response = request.timeout(REQUEST_TIMEOUT).send().await;
@@ -171,20 +214,20 @@ impl Poller {
                 }
             }
         }
-        // What the first answer names but does not offer ran when the program was
-        // killed. Nobody else can tell what became of it. In a later answer it is a
-        // build that the service cannot hand over at the moment.
         let first = !std::mem::replace(&mut self.answered, true);
-        let mut lost = answer.active.unwrap_or_default();
+        let mut others = answer.active.unwrap_or_default();
+        if self.reports.len() > REPORTS_KEPT {
+            self.reports.retain(|build, _| others.contains(build));
+        }
         for value in answer.assignments {
             let id = value["attempt_id"].as_str();
             let Some(build) = id.and_then(|s| s.parse::<Uuid>().ok()) else {
                 continue;
             };
-            lost.remove(&build);
             if self.begun.contains(&build) {
                 continue;
             }
+            others.remove(&build);
             let attempt = self.attempt(build);
             match serde_json::from_value::<Assignment>(value) {
                 Ok(a) => {
@@ -194,7 +237,9 @@ impl Poller {
                         let masker = Arc::new(Masker::new(&a.secrets));
                         let end = build_it(&runner, &a, &attempt, &masker, &stop, &free).await;
                         tracing::info!(attempt_id = %build, "the iOS build is over");
-                        report_final(&attempt, &end, &masker, &stop).await;
+                        let body = end.report(&masker)?;
+                        report_final(&attempt, &body, &stop).await;
+                        Some(body)
                     });
                 }
                 Err(e) => {
@@ -204,8 +249,18 @@ impl Poller {
                 }
             }
         }
-        for build in lost {
-            if first && !self.begun.contains(&build) {
+        for build in others {
+            if self.running.contains_key(&build) {
+                continue;
+            }
+            // It is over here, and this question was asked after its end. So the service
+            // has not kept the report.
+            if let Some(body) = self.reports.get(&build).cloned() {
+                self.report(build, body);
+            } else if first || self.begun.contains(&build) {
+                // It ran when the program was killed, or was stopped without a report, and
+                // nobody else can tell it. Any other one is a build that the service cannot
+                // hand over at the moment.
                 tracing::warn!(attempt_id = %build, "this build was interrupted");
                 self.only_report(build, End::Stopped(StopReason::Shutdown));
             }
@@ -213,9 +268,16 @@ impl Poller {
     }
 
     fn only_report(&mut self, build: Uuid, end: End) {
+        if let Some(body) = end.report(&Masker::default()) {
+            self.report(build, body);
+        }
+    }
+
+    fn report(&mut self, build: Uuid, body: Value) {
         let attempt = self.attempt(build);
         self.begin(build, |stop| async move {
-            report_final(&attempt, &end, &Masker::default(), &stop).await;
+            report_final(&attempt, &body, &stop).await;
+            Some(body)
         });
     }
 
@@ -225,16 +287,14 @@ impl Poller {
 
     fn begin<F>(&mut self, build: Uuid, work: impl FnOnce(Stop) -> F)
     where
-        F: Future<Output = ()> + Send + 'static,
+        F: Future<Output = Option<Value>> + Send + 'static,
     {
         let stop = Stop::default();
         let work = work(stop.clone());
         self.begun.insert(build);
         self.running.insert(build, stop);
-        self.tasks.spawn(async move {
-            work.await;
-            build
-        });
+        self.tasks
+            .spawn(async move { Done::Build(build, work.await) });
     }
 
     fn state(&self) -> String {
@@ -285,23 +345,20 @@ async fn build_it(
     end
 }
 
-/// Report how a build ended until the service has answered (#843): nobody else
-/// knows it. The service ignores a repeated report.
-async fn report_final(attempt: &Attempt, end: &End, masker: &Masker, stop: &Stop) {
-    let Some(body) = end.report(masker) else {
-        return;
-    };
-    // `end` itself may hold a secret, the report does not.
+/// Report how a build ended until the service has it or does not want it any more
+/// (#843): nobody else knows it. The service ignores a repeated report.
+async fn report_final(attempt: &Attempt, body: &Value, stop: &Stop) {
     tracing::info!(%body, "reporting how the iOS build ended");
-    for _ in 0..REPORT_TRIES {
-        let Answer::Later(pause) = attempt.status(&body).await else {
-            return;
-        };
+    let until = Instant::now() + REPORT_LIMIT;
+    let mut tries = 0;
+    while let Some(pause) = attempt.status(body).await.pause(tries) {
+        tries += 1;
         tokio::select! {
+            biased;
             // One more try is not worth the time that is left.
             _ = stop.wait() => break,
+            () = tokio::time::sleep_until(until) => break,
             () = tokio::time::sleep(pause) => {}
         }
     }
-    tracing::error!("the final status of a build could not be delivered");
 }

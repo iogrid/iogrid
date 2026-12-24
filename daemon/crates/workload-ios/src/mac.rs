@@ -156,6 +156,18 @@ fn has_root_rights(program: &str) -> bool {
     file.is_some_and(|(uid, mode)| uid == 0 && mode & 0o4000 != 0)
 }
 
+/// The number of a file, folder or link on its disk.
+#[cfg(unix)]
+pub(crate) fn file_number(file: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Some(std::fs::symlink_metadata(file).ok()?.ino())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn file_number(_: &Path) -> Option<u64> {
+    None
+}
+
 #[cfg(unix)]
 fn owner_and_mode(file: &Path) -> Option<(u32, u32)> {
     use std::os::unix::fs::MetadataExt;

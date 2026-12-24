@@ -1,5 +1,8 @@
 //! The live log of a build: secrets out, then in order to the service.
 
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,64 +24,153 @@ const LINES_PER_REQUEST: usize = 500;
 const BYTES_PER_REQUEST: usize = 256 * 1024;
 const TRIES: u32 = 4;
 
-/// Replaces the values of secrets by `***`.
+/// Replaces the values of secrets by `***`. build-gateway does the same once more
+/// (`internal/builds/secrets.go`), so both have to find the same places.
 #[derive(Default)]
 pub(crate) struct Masker {
-    /// The longest first: a short one may be a part of a long one.
-    needles: Vec<Vec<u8>>,
+    needles: Vec<Needle>,
+    /// The length of the longest one.
+    longest: usize,
+}
+
+/// One text to hide. With the table of Knuth, Morris and Pratt one pass finds all its
+/// places, also those that overlap.
+struct Needle {
+    text: Vec<u8>,
+    /// With how much of the beginning of `text` its first `n + 1` bytes end.
+    back: Vec<usize>,
+}
+
+impl Needle {
+    fn new(text: &str) -> Self {
+        let mut needle = Self {
+            text: text.as_bytes().to_vec(),
+            back: vec![0],
+        };
+        for n in 1..needle.text.len() {
+            let same = needle.step(needle.back[n - 1], needle.text[n]);
+            needle.back.push(same);
+        }
+        needle
+    }
+
+    /// How much of the text is there after one more byte.
+    fn step(&self, mut have: usize, byte: u8) -> usize {
+        while have == self.text.len() || have > 0 && self.text[have] != byte {
+            have = self.back[have - 1];
+        }
+        have + usize::from(self.text[have] == byte)
+    }
+}
+
+/// The front of a line whose end does not come.
+pub(crate) struct Front<'a> {
+    pub(crate) masked: Cow<'a, [u8]>,
+    /// Bytes of the line that are in it.
+    pub(crate) len: usize,
+    /// Bytes behind it that belong to a secret which began in it.
+    pub(crate) hidden: usize,
 }
 
 impl Masker {
     pub(crate) fn new(secrets: &Secrets) -> Self {
-        let mut needles = Vec::new();
-        for value in secrets.values() {
-            needles.push(value.trim_end().as_bytes().to_vec());
-            if value.trim_end().contains('\n') {
+        let mut texts = BTreeSet::new();
+        for value in secrets.values().map(|v| v.trim()) {
+            texts.insert(value);
+            if value.contains('\n') {
                 // A shorter part of a value would mask half of the log.
-                let parts = value.lines().map(str::trim).filter(|l| l.len() >= 4);
-                needles.extend(parts.map(|l| l.as_bytes().to_vec()));
+                texts.extend(value.lines().map(str::trim).filter(|l| l.len() >= 4));
             }
         }
-        needles.retain(|n| !n.is_empty());
-        needles.sort_by_key(|n| std::cmp::Reverse(n.len()));
-        needles.dedup();
-        Self { needles }
+        texts.remove("");
+        Self {
+            longest: texts.iter().map(|t| t.len()).max().unwrap_or(0),
+            needles: texts.into_iter().map(Needle::new).collect(),
+        }
     }
 
-    pub(crate) fn mask(&self, line: &[u8]) -> String {
-        let mut out = Vec::with_capacity(line.len());
+    /// The text without the secrets.
+    pub(crate) fn mask(&self, text: &str) -> String {
+        String::from_utf8_lossy(&self.hide(text.as_bytes(), 0)).into_owned()
+    }
+
+    /// The line without the secrets. Its first `hidden` bytes are the rest of one that
+    /// began in an earlier part.
+    pub(crate) fn hide<'a>(&self, line: &'a [u8], hidden: usize) -> Cow<'a, [u8]> {
+        let places = self.places(line, hidden);
+        if places.is_empty() {
+            return Cow::Borrowed(line);
+        }
+        let mut masked = Vec::with_capacity(line.len());
         let mut at = 0;
-        while at < line.len() {
-            match self.needles.iter().find(|n| line[at..].starts_with(n)) {
-                Some(n) => {
-                    out.extend_from_slice(b"***");
-                    at += n.len();
-                }
-                None => {
-                    out.push(line[at]);
-                    at += 1;
+        for place in places {
+            masked.extend_from_slice(&line[at..place.start]);
+            masked.extend_from_slice(b"***");
+            at = place.end;
+        }
+        masked.extend_from_slice(&line[at..]);
+        Cow::Owned(masked)
+    }
+
+    /// Where secrets lie in the line. Those that overlap or touch are one place.
+    fn places(&self, line: &[u8], hidden: usize) -> Vec<Range<usize>> {
+        // For each place where secrets end, where the longest of them begins.
+        let mut begins: Vec<usize> = Vec::new();
+        let mut found = |begin: usize, end: usize| {
+            if begins.is_empty() {
+                begins.extend(0..=line.len());
+            }
+            begins[end] = begins[end].min(begin);
+        };
+        if hidden > 0 {
+            found(0, hidden.min(line.len()));
+        }
+        for needle in &self.needles {
+            let mut have = 0;
+            for (at, byte) in line.iter().enumerate() {
+                have = needle.step(have, *byte);
+                if have == needle.text.len() {
+                    found(at + 1 - have, at + 1);
                 }
             }
         }
-        String::from_utf8_lossy(&out).into_owned()
+        let mut places = Vec::new();
+        let mut at = begins.len().saturating_sub(1);
+        while at > 0 {
+            let (mut begin, end) = (begins[at], at);
+            if begin == end {
+                at -= 1;
+                continue;
+            }
+            while at > begin {
+                at -= 1;
+                begin = begin.min(begins[at]);
+            }
+            places.push(begin..end);
+        }
+        places.reverse();
+        places
     }
 
-    /// Where a line without end can be cut. `None`: it is not too long yet.
-    pub(crate) fn cut(&self, line: &[u8]) -> Option<usize> {
-        let longest = self.needles.first().map_or(0, Vec::len);
-        if line.len() <= LONG_LINE + longest {
+    /// Take the front off a line without end. `None`: it is not too long yet.
+    pub(crate) fn cut<'a>(&self, line: &'a [u8], hidden: usize) -> Option<Front<'a>> {
+        if line.len() <= LONG_LINE + self.longest {
             return None;
         }
         // A secret of which only the beginning has come lies behind this.
-        let mut cut = line.len() - longest;
-        // And one that has come whole may lie across it.
-        while let Some(start) = (cut.saturating_sub(longest)..cut).find(|at| {
-            let across = |n: &Vec<u8>| at + n.len() > cut && line[*at..].starts_with(n);
-            self.needles.iter().any(across)
-        }) {
-            cut = start;
-        }
-        Some(cut)
+        let cut = line.len() - self.longest;
+        let places = self.places(line, hidden);
+        let (len, in_front, behind) = match places.iter().find(|p| p.contains(&cut)) {
+            None => (cut, hidden, 0),
+            Some(across) if across.start > 0 => (across.start, hidden, 0),
+            // Secrets without a gap, from the beginning of the line on.
+            Some(across) => (cut, cut, across.end - cut),
+        };
+        Some(Front {
+            masked: self.hide(&line[..len], in_front),
+            len,
+            hidden: behind,
+        })
     }
 }
 
@@ -108,27 +200,34 @@ impl Logs {
         (logs, task)
     }
 
+    /// For a virtual machine without a build.
+    pub(crate) fn nowhere() -> Self {
+        Self {
+            lines: mpsc::channel(1).0,
+            dropped: Arc::default(),
+            masker: Arc::default(),
+        }
+    }
+
     pub(crate) fn masker(&self) -> &Masker {
         &self.masker
     }
 
-    /// A line of the build.
-    pub(crate) fn line(&self, stream: &'static str, line: &[u8]) {
-        if line.is_empty() {
+    /// A line of the build, already without its secrets.
+    pub(crate) fn line(&self, stream: &'static str, masked: &[u8]) {
+        if masked.is_empty() {
             return;
         }
-        if self
-            .lines
-            .try_send((stream, self.masker.mask(line)))
-            .is_err()
-        {
+        let text = String::from_utf8_lossy(masked).into_owned();
+        if self.lines.try_send((stream, text)).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    /// A line of ours.
+    /// A line of ours. The name of a file in it may hold a secret.
     pub(crate) fn say(&self, text: &str) {
-        self.line("stdout", format!("[iogrid] {text}").as_bytes());
+        let line = self.masker.mask(&format!("[iogrid] {text}"));
+        self.line("stdout", line.as_bytes());
     }
 }
 
@@ -189,38 +288,90 @@ mod tests {
         Masker::new(&secrets.collect())
     }
 
+    // The same cases are in secrets_test.go of build-gateway.
     #[test]
     fn every_value_of_a_secret_is_replaced() {
-        let m = masker(&["hunter22", "hunter22-long", "one line\nsecond line\nab\n"]);
+        let m = masker(&[
+            "hunter22",
+            "hunter22-long",
+            " one line\n  second line\nab\n",
+            " spaces around ",
+            "abcdefgh",
+            "efghijkl",
+            "aaaa",
+        ]);
         let cases = [
             ("a hunter22 b hunter22", "a *** b ***"),
             ("x=hunter22-long", "x=***"),
             ("got second line here", "got *** here"),
             ("ab stays, it is too short", "ab stays, it is too short"),
+            ("<spaces around>", "<***>"),
+            // Of two that overlap nothing stays.
+            ("x abcdefghijkl y", "x *** y"),
+            ("aaaaaaa, aaa", "***, aaa"),
         ];
         for (line, expected) in cases {
-            assert_eq!(m.mask(line.as_bytes()), expected);
+            assert_eq!(m.mask(line), expected);
         }
     }
 
     #[test]
-    fn a_line_without_end_is_never_cut_inside_a_secret() {
+    fn many_secrets_that_overlap_take_little_time() {
+        let values: Vec<String> = (4..100).map(|n| "a".repeat(n)).collect();
+        let m = masker(&values.iter().map(String::as_str).collect::<Vec<_>>());
+        let began = std::time::Instant::now();
+        assert_eq!(m.mask(&"a".repeat(LONG_LINE)), "***");
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    const CHUNK: usize = 16 * 1024;
+
+    /// The parts of a line without end that comes in chunks.
+    fn parts(m: &Masker, line: &[u8]) -> Vec<String> {
+        let (mut rest, mut hidden, mut out) = (Vec::new(), 0, Vec::new());
+        for chunk in line.chunks(CHUNK) {
+            rest.extend_from_slice(chunk);
+            while let Some(front) = m.cut(&rest, hidden) {
+                out.push(String::from_utf8(front.masked.into_owned()).unwrap());
+                hidden = front.hidden;
+                let len = front.len;
+                rest.drain(..len);
+            }
+            assert!(rest.len() <= LONG_LINE + m.longest);
+        }
+        out.push(String::from_utf8(m.hide(&rest, hidden).into_owned()).unwrap());
+        out
+    }
+
+    #[test]
+    fn a_line_without_end_shows_no_part_of_a_secret() {
         let secret = "0123456789abcdef";
-        let m = masker(&[secret, "z"]);
-        assert_eq!(m.cut(&vec![b'x'; LONG_LINE]), None);
-        // The secret in every position around the place of the cut.
-        for before in LONG_LINE - 40..LONG_LINE + 40 {
+        let m = masker(&[secret, "zzzz"]);
+        // The secret in every position around the first cut.
+        let cut = 5 * CHUNK - secret.len();
+        for before in cut - 40..cut + 40 {
             let mut line = vec![b'x'; before];
             line.extend_from_slice(secret.as_bytes());
-            line.resize(LONG_LINE + 60, b'y');
-            let cut = m.cut(&line).unwrap();
-            let seen = m.mask(&line[..cut]) + &m.mask(&line[cut..]);
-            assert_eq!(seen.matches("***").count(), 1, "secret at {before}");
-            // Only a part of the secret has come: that part waits.
-            let part = &line[..before + 5];
-            if let Some(cut) = m.cut(part) {
-                assert!(cut <= before, "cut {cut}, secret at {before}");
-            }
+            line.resize(3 * LONG_LINE, b'y');
+            let out = parts(&m, &line);
+            assert!(out.len() > 1);
+            let all = out.concat();
+            assert_eq!(all.matches("***").count(), 1, "secret at {before}");
+            assert_eq!(all.len(), line.len() - secret.len() + 3, "{before}");
+        }
+    }
+
+    // It has no gap where it could be cut.
+    #[test]
+    fn a_line_of_nothing_but_secrets_does_not_wait_for_its_end() {
+        for (secrets, line) in [
+            (vec!["hunter22"], "hunter22".repeat(LONG_LINE / 2)),
+            (vec!["aaaa"], "a".repeat(4 * LONG_LINE)),
+            (vec!["abcab", "cabcabca"], "abc".repeat(LONG_LINE) + "ab"),
+        ] {
+            let out = parts(&masker(&secrets), (line + "!").as_bytes());
+            assert!(out.len() > 2, "{secrets:?}");
+            assert_eq!(out.concat().trim_start_matches('*'), "!", "{secrets:?}");
         }
     }
 }

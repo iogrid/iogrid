@@ -37,7 +37,6 @@ pub(crate) struct Assignment {
     pub(crate) build_command: String,
     pub(crate) tart_image: String,
     pub(crate) cpu: u32,
-    pub(crate) protocol: u32,
     pub(crate) source: Source,
     pub(crate) source_sha256: String,
     #[serde(deserialize_with = "or_default")]
@@ -48,8 +47,8 @@ pub(crate) struct Assignment {
     pub(crate) artifact_paths: Vec<String>,
     pub(crate) timeout_secs: u64,
     pub(crate) xcode_version: String,
-    /// The service has checked that this build may run without a VM here: it is
-    /// the owner's own, or this Mac is trusted.
+    /// The service has checked that the owner of this Mac submitted this build, so it
+    /// may run here without a VM. An older coordinator does not say it.
     pub(crate) native_allowed: bool,
 }
 
@@ -104,11 +103,24 @@ impl Answer {
         }
         match status {
             StatusCode::CONFLICT => Self::Over,
-            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS => {
-                Self::Later(retry_after(response))
-            }
+            // The first two also come while the service or the edge in front of it is
+            // being updated.
+            StatusCode::UNAUTHORIZED
+            | StatusCode::NOT_FOUND
+            | StatusCode::REQUEST_TIMEOUT
+            | StatusCode::TOO_MANY_REQUESTS => Self::Later(retry_after(response)),
             s if s.is_client_error() => Self::Refused(s.as_u16()),
             _ => Self::Later(retry_after(response)),
+        }
+    }
+
+    /// The pause before the same status is reported again, `None` when it is done. Only
+    /// this program knows how a build goes, so no refusal but "over" is final.
+    pub(crate) fn pause(self, tries: u32) -> Option<Duration> {
+        match self {
+            Self::Taken | Self::Over => None,
+            Self::Later(pause) => Some(pause),
+            Self::Refused(_) => Some(Duration::from_secs(1 << tries.min(7)).min(LONGEST_PAUSE)),
         }
     }
 }
@@ -240,8 +252,8 @@ mod tests {
             "cpu": 4
         });
         let a: Assignment = serde_json::from_value(old).unwrap();
-        assert_eq!((a.protocol, a.source, a.cpu), (0, Source::Git, 4));
-        assert!(a.secrets.is_empty() && a.artifact_paths.is_empty());
+        assert_eq!((a.source, a.cpu), (Source::Git, 4));
+        assert!(a.secrets.is_empty() && a.artifact_paths.is_empty() && !a.native_allowed);
         let r: Assignments = serde_json::from_str(r#"{"count":0,"assignments":null}"#).unwrap();
         assert!(r.assignments.is_empty() && r.active.is_none());
     }

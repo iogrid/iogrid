@@ -1,22 +1,28 @@
 //! One build from its source to its results, the same in a VM and on the Mac.
 
-use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::Duration;
 
 use bytes::BytesMut;
+use tokio::sync::Notify;
 
 use crate::api::{checksum, Answer, Assignment, Attempt, Source};
 use crate::logs::{Logs, Masker};
 use crate::place::Place;
-use crate::scripts::{self, Found, Pattern};
+use crate::scripts::{self, Pattern, Results};
 use crate::StopReason;
 
 /// Limit for a build command when the service names none.
 const BUILD_LIMIT: u64 = 3600;
 const SOURCE_LIMIT: Duration = Duration::from_secs(3600);
 const SIGNING_LIMIT: Duration = Duration::from_secs(300);
+const LISTING_LIMIT: Duration = Duration::from_secs(300);
 const RESULTS_LIMIT: Duration = Duration::from_secs(3600);
+/// How long the service may be away when a build is to begin. After that another Mac
+/// can have it.
+const BEGIN_LIMIT: Duration = Duration::from_secs(600);
+/// What a shell says of a program that was ended with SIGKILL.
+const KILLED: i32 = 137;
 /// The source goes into the VM in parts of this size. `tart exec` reads all it
 /// gets into memory, however slowly the VM takes it.
 const PART: usize = 32 * 1024 * 1024;
@@ -61,7 +67,7 @@ impl End {
         let mut body = serde_json::json!({
             "status": status,
             "exit_code": exit_code,
-            "note": masker.mask(note.as_bytes()),
+            "note": masker.mask(note),
         });
         if again {
             // Another Mac, or this one later, can do it.
@@ -92,7 +98,7 @@ pub(crate) async fn steps(
     let signing = scripts::signing(&a.secrets);
     if signing.is_some() && !in_vm {
         let why = "a certificate goes only into a virtual machine, and this Mac builds without";
-        return Err(End::Refused(why.into()));
+        return Err(End::NotBegun(why.into()));
     }
 
     report_begin(attempt).await?;
@@ -117,8 +123,11 @@ pub(crate) async fn steps(
         BUILD_LIMIT
     };
     let limit = Duration::from_secs(limit);
-    let code = match tokio::time::timeout(limit, run(place, &command, logs)).await {
-        Ok(code) => code?,
+    let line = |stream, l: &[u8]| logs.line(stream, l);
+    let command = place.run(&command, logs.masker(), line);
+    let code = match tokio::time::timeout(limit, command).await {
+        Ok(Ok(code)) => code,
+        Ok(Err(why)) => return Err(broken(place, why).await),
         Err(_) => return Ok(End::TimedOut),
     };
     if code != 0 || patterns.is_empty() {
@@ -133,14 +142,20 @@ pub(crate) async fn steps(
 /// start of the VM.
 async fn report_begin(attempt: &Attempt) -> Result<(), End> {
     let body = serde_json::json!({ "status": "running" });
-    for _ in 0..TRIES {
-        match attempt.status(&body).await {
-            Answer::Taken => return Ok(()),
-            Answer::Over | Answer::Refused(_) => return Err(End::Stopped(StopReason::Over)),
-            Answer::Later(pause) => tokio::time::sleep(pause).await,
+    let report = async {
+        for tries in 0.. {
+            let answer = attempt.status(&body).await;
+            match answer.pause(tries) {
+                Some(pause) => tokio::time::sleep(pause).await,
+                None if answer == Answer::Over => return Err(End::Stopped(StopReason::Over)),
+                None => break,
+            }
         }
-    }
-    Err(End::NotBegun("the service could not be reached".into()))
+        Ok(())
+    };
+    tokio::time::timeout(BEGIN_LIMIT, report)
+        .await
+        .unwrap_or_else(|_| Err(End::NotBegun("the service could not be reached".into())))
 }
 
 /// Our own steps have a limit too, and running into it is not the customer's fault.
@@ -165,6 +180,16 @@ async fn run(place: &Place, script: &str, logs: &Logs) -> Result<i32, End> {
 
 fn lost(why: String) -> End {
     End::Fault(format!("the connection to the build was lost: {why}"))
+}
+
+/// A script ended without its exit code, after the build command had begun. Then the VM
+/// was in the customer's hands: only if it is gone is that the fault of this Mac.
+async fn broken(place: &Place, why: String) -> End {
+    if !place.answers().await {
+        return lost(why);
+    }
+    let note = format!("the build ended the shell that ran it: {why}");
+    End::Exited(KILLED, note)
 }
 
 async fn fetch_source(
@@ -267,39 +292,63 @@ async fn return_results(
     attempt: &Attempt,
     logs: &Logs,
 ) -> Result<String, End> {
-    // Names of files hold no secret that `Logs` would not mask.
+    // A name must stay as it is, so nothing is masked here.
     let nothing = Masker::default();
-    let mut found = BTreeSet::new();
+    let mut results = Results::default();
+    let mut wrong = None;
+    let enough = Notify::new();
     let list = scripts::list(patterns);
-    let listed = place.run(&list, &nothing, |stream, l| {
-        if stream == "stdout" {
-            found.extend(Found::wanted(l, patterns));
+    let listing = place.run(&list, &nothing, |stream, l| {
+        if stream == "stdout" && wrong.is_none() {
+            wrong = results.add(l, patterns).err();
+            if wrong.is_some() {
+                enough.notify_one();
+            }
         }
     });
-    listed.await.map_err(lost)?;
-    let results = scripts::name_results(&found);
+    let listed = tokio::time::timeout(LISTING_LIMIT, async {
+        tokio::select! {
+            biased;
+            () = enough.notified() => Ok(0),
+            code = listing => code,
+        }
+    });
+    match listed.await {
+        Ok(Ok(_)) => {}
+        Ok(Err(why)) => return Err(broken(place, why).await),
+        Err(_) => {
+            wrong = Some("the files for artifact_paths could not be listed in 5 minutes".into());
+        }
+    }
+    if let Some(why) = wrong {
+        return Err(End::Refused(why));
+    }
+    let results = results.named();
     if results.is_empty() {
         let note = "no file matches artifact_paths, nothing is returned";
         logs.say(note);
         return Ok(note.into());
     }
-    if results.len() > scripts::MAX_RESULTS {
-        let (n, most) = (results.len(), scripts::MAX_RESULTS);
-        let why = format!("{n} files match artifact_paths, a build can return {most}");
-        return Err(End::Refused(why));
-    }
     for (name, result) in results {
         let mut about = None;
+        let mut said = Vec::new();
         let pack = result.pack();
         let packing = place.run(&pack, &nothing, |stream, l| {
             match scripts::packed(l).filter(|_| stream == "stdout") {
                 Some(p) => about = Some(p),
-                None => logs.line(stream, l),
+                None if said.len() < 20 => said.push(String::from_utf8_lossy(l).into_owned()),
+                None => {}
             }
         });
-        let code = packing.await.map_err(lost)?;
+        let code = match packing.await {
+            Ok(code) => code,
+            Err(why) => return Err(broken(place, why).await),
+        };
+        for line in said.iter().filter(|l| !l.is_empty()) {
+            logs.say(line);
+        }
         let (0, Some((size, sha256))) = (code, about) else {
-            return Err(End::Fault(format!(
+            return Err(End::Refused(format!(
                 "{name} could not be packed, see the log"
             )));
         };

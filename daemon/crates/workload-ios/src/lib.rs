@@ -50,12 +50,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use api::{Assignment, Attempt, Source};
+use api::{Assignment, Attempt};
 use build::End;
 use logs::Logs;
 use native::Native;
 use place::Place;
-use tart::{Limits, Tart, Vm};
+use tart::{Limits, Offer, Tart, Vm};
 
 /// Every VM and folder of a build is called this and the attempt's id. Nothing
 /// else on the Mac is ever deleted.
@@ -68,6 +68,9 @@ fn ours(name: &str) -> Option<Uuid> {
     // `parse_str` knows other spellings too, this program does not use them.
     (build.to_string() == id).then_some(build)
 }
+
+/// A build is stopped when it leaves less free space on the disk of this Mac, in GB.
+const RESERVE_GB: u64 = 15;
 
 /// The customer's secrets. Their values never show in a debug line.
 #[derive(Clone, Default, Deserialize)]
@@ -244,8 +247,9 @@ pub struct Settings {
 
 impl Settings {
     /// `max_builds` is 1 or 2, because Apple allows two macOS VMs on a Mac.
-    /// `keep_images` counts the images that this program fetched. No build
-    /// starts with less than `min_free_gb` of free space.
+    /// `keep_images` counts the images that this program fetched; there are fewer when
+    /// a new one needs the room. No build starts with less than `min_free_gb` of free
+    /// space.
     pub fn new(
         state_dir: PathBuf,
         max_builds: usize,
@@ -269,6 +273,11 @@ pub struct Runner {
     kind: RunnerKind,
     max_builds: usize,
     limits: Limits,
+    df: String,
+    /// Where builds take space.
+    disk: PathBuf,
+    /// See [`RESERVE_GB`].
+    reserve_gb: u64,
     tart: Tart,
     native: Native,
 }
@@ -312,6 +321,13 @@ impl Runner {
             kind,
             max_builds: settings.max_builds,
             limits: settings.limits,
+            df: settings.tools.df.clone(),
+            disk: match kind {
+                RunnerKind::Tart => settings.tools.tart_home.clone(),
+                RunnerKind::Native => settings.state_dir.clone(),
+            },
+            // Below what a build may start with, whatever the owner has set.
+            reserve_gb: RESERVE_GB.min(settings.min_free_gb / 2),
             tart: Tart::new(settings),
             native: Native::new(settings),
         }
@@ -321,11 +337,59 @@ impl Runner {
         self.limits.poll
     }
 
-    /// An error says why this Mac cannot build now.
-    async fn ready(&self) -> Result<(), String> {
+    /// What this Mac can take. An error says why it cannot build now.
+    async fn ready(&self) -> Result<Offer, String> {
         match self.kind {
-            RunnerKind::Tart => self.tart.ready().await,
-            RunnerKind::Native => self.native.ready().await,
+            RunnerKind::Tart => {
+                let offer = self.tart.ready().await?;
+                self.tart.trouble().map_or(Ok(offer), Err)
+            }
+            RunnerKind::Native => self.native.ready().await.map(|()| Offer::default()),
+        }
+    }
+
+    /// Start a VM and delete it again, to see whether that works again.
+    async fn trial(&self, image: &str, stop: &Stop) {
+        tracing::info!(
+            image,
+            "a trial start, because the last virtual machine failed"
+        );
+        let mut vm = Vm::new(Uuid::new_v4());
+        let logs = Logs::nowhere();
+        let work = async {
+            self.tart.ready().await?;
+            self.tart.start(image, 0, &mut vm, &logs).await
+        };
+        tokio::select! {
+            biased;
+            _ = stop.wait() => {}
+            started = work => tracing::info!(error = ?started.err(), "the trial is over"),
+        }
+        self.tart.remove(vm).await;
+    }
+
+    /// Do the steps of a build as long as there is space: the disk of a VM grows while it
+    /// is used, and a full disk harms everything on the owner's Mac.
+    async fn while_there_is_space(
+        &self,
+        steps: impl std::future::Future<Output = Result<End, End>>,
+    ) -> Result<End, End> {
+        let full = async {
+            loop {
+                tokio::time::sleep(self.limits.space).await;
+                match mac::free_gb(&self.df, &self.disk).await {
+                    Ok(free) if free < self.reserve_gb => return free,
+                    Ok(_) => {}
+                    Err(why) => tracing::warn!(why, "cannot see how much space is free"),
+                }
+            }
+        };
+        tokio::select! {
+            end = steps => end,
+            free = full => Err(End::Fault(format!(
+                "the disk of this Mac is nearly full: {free} GB free, {} GB have to stay free",
+                self.reserve_gb
+            ))),
         }
     }
 
@@ -351,14 +415,17 @@ impl Runner {
                     let work = async {
                         let start = self.tart.start(&a.tart_image, a.cpu, &mut vm, logs);
                         let place = start.await.map_err(End::NotBegun)?;
-                        build::steps(&place, a, attempt, logs).await
+                        let steps = build::steps(&place, a, attempt, logs);
+                        self.while_there_is_space(steps).await
                     };
                     until_stopped(stop, work).await
                 };
                 self.tart.remove(vm).await;
                 end
             }
-            RunnerKind::Native if !allowed_without_vm(a) => End::NotBegun(
+            // Whether this Mac is trusted does not matter here: without a VM a build can
+            // read the builds beside it and the key of this program.
+            RunnerKind::Native if !a.native_allowed => End::NotBegun(
                 "this Mac builds without a virtual machine and takes only builds of its owner"
                     .into(),
             ),
@@ -368,7 +435,8 @@ impl Runner {
                 let end = {
                     let work = async {
                         self.native.create(&dir).map_err(End::NotBegun)?;
-                        build::steps(&place, a, attempt, logs).await
+                        let steps = build::steps(&place, a, attempt, logs);
+                        self.while_there_is_space(steps).await
                     };
                     until_stopped(stop, work).await
                 };
@@ -378,14 +446,6 @@ impl Runner {
             }
         }
     }
-}
-
-/// The service says whether a build may run without a VM: it knows whose build
-/// it is and whether this Mac is trusted. Uploaded source and secrets go to
-/// trusted Macs only. An older coordinator cannot say it (protocol 0).
-fn allowed_without_vm(a: &Assignment) -> bool {
-    let private = a.source == Source::Upload || !a.secrets.is_empty();
-    a.protocol < api::PROTOCOL || a.native_allowed || private
 }
 
 async fn until_stopped(
