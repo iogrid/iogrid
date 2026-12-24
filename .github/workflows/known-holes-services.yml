@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['**/go.mod', '**/go.sum', '**/Cargo.lock', '.github/workflows/known-holes-services.yml']
+    paths: ['**/go.mod', '**/go.sum', '**/Cargo.lock', 'daemon/rust-toolchain.toml', 'daemon/.cargo/audit.toml', '.github/workflows/known-holes-services.yml']
   pull_request:
-    paths: ['**/go.mod', '**/go.sum', '**/Cargo.lock', '.github/workflows/known-holes-services.yml']
+    paths: ['**/go.mod', '**/go.sum', '**/Cargo.lock', 'daemon/rust-toolchain.toml', 'daemon/.cargo/audit.toml', '.github/workflows/known-holes-services.yml']
 
 permissions:
   contents: read
@@ -48,4 +48,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo install --locked cargo-audit@0.23.0
-      - run: cargo audit --file daemon/Cargo.lock
+      # .cargo/audit.toml accepts one hole, because only a nightly compiler
+      # builds the part that has it. So this is red with a nightly one.
+      - working-directory: daemon
+        run: |
+          rustc --version
+          if rustc --version | grep -q nightly; then exit 1; fi
+          cargo audit
