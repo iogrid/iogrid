@@ -93,7 +93,12 @@ entry counts, and the services read no other (`ClientIP` in
 entry the real address of the client.
 
 A second proxy in front of Traefik, for example a CDN, adds one more entry: set
-`TRUSTED_PROXY_HOPS=2` for the services then, or every client counts as the CDN.
+`TRUSTED_PROXY_HOPS=2` for the services then, or every client counts as the CDN,
+and homes cannot learn their own address. From providers of three owners under
+one address on, providers-svc tells none of these homes an address, so that they
+go off offer, and logs `provider.shared_address`. A carrier's NAT, which many
+homes really share, is named in `CARRIER_NAT_ADDRESSES`
+(`infra/k8s/base/providers-svc/configmap.yaml`).
 
 ### Apply
 
@@ -126,8 +131,3 @@ every `heartbeat: stream opened` line should now carry a non-empty
 corresponding provider row's geo columns populate within ≤ 24h
 (immediately on the first heartbeat of a fresh stream, per the
 `LastGeoLookupAt`-zero short-circuit in `scheduling.go`).
-
-Reference live state (mothership chart revision 8, applied 2026-05-21
-08:24:32Z): `provider-a7a93576` resolved `public_ip=188.66.253.46`,
-`country_code=OM`, `region_name=Muscat` on its first reconnect
-after the providers-svc rollout that followed the ETP=Local flip.

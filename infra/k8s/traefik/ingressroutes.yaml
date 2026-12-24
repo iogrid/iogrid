@@ -129,8 +129,10 @@ spec:
         flushInterval: 100ms
       scheme: h2c
       serversTransport: long-lived-bidi
+  # /address tells a home the address it is seen under. With one more proxy in
+  # front of this edge, set TRUSTED_PROXY_HOPS (see README.md here) first.
   - kind: Rule
-    match: Host(`api.iogrid.org`) && PathRegexp(`^/api/v1/providers/(pair|[^/]+/capabilities)$`)
+    match: Host(`api.iogrid.org`) && PathRegexp(`^/api/v1/providers/(pair|address|[^/]+/capabilities)$`)
     middlewares:
     - name: from-outside
     - name: cors-app-iogrid

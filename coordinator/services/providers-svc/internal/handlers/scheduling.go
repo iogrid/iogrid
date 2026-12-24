@@ -49,8 +49,10 @@ type liveState struct {
 	// the country/region columns to repopulate when a provider's egress
 	// shifts (ISP renumber, laptop on a new wifi), but doing a maxmind
 	// lookup + UPDATE on every 5-second heartbeat is wasteful. Refresh
-	// once per heartbeatGeoRefreshInterval per provider.
+	// once per heartbeatGeoRefreshInterval per provider, and when the
+	// provider comes from another address than before.
 	LastGeoLookupAt time.Time
+	Address         string
 }
 
 // heartbeatGeoRefreshInterval is how often we re-run the geoip lookup
@@ -199,14 +201,15 @@ func (h *SchedulingHandler) StreamHeartbeats(
 			Seq:             hb.GetSequence(),
 			At:              now,
 			LastGeoLookupAt: prev.LastGeoLookupAt,
+			Address:         clientIP,
 		}
 		// #359: rate-limit the geoip refresh to once per
 		// heartbeatGeoRefreshInterval per provider. The very first
-		// frame (LastGeoLookupAt zero) always triggers a refresh so a
+		// frame (Address empty) always triggers a refresh so a
 		// provider that paired before the .mmdb was loaded gets its
 		// country/region populated as soon as it first connects.
 		shouldRefreshGeo := clientIP != "" &&
-			(prev.LastGeoLookupAt.IsZero() || now.Sub(prev.LastGeoLookupAt) >= heartbeatGeoRefreshInterval)
+			(prev.Address != clientIP || now.Sub(prev.LastGeoLookupAt) >= heartbeatGeoRefreshInterval)
 		if shouldRefreshGeo {
 			next.LastGeoLookupAt = now
 		}
@@ -234,21 +237,23 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		// written in parallel. Failure is non-fatal: a stale geo cell
 		// is recoverable on the next 24h tick.
 		if shouldRefreshGeo {
-			res, err := h.GeoIP.Lookup(clientIP)
+			found, err := h.GeoIP.Lookup(clientIP)
+			res := &found
 			switch {
 			case err == nil:
-				if err := h.applyHeartbeatGeo(ctx, id, clientIP, res); err != nil {
-					h.Log.Warn("heartbeat: apply geo failed",
-						slog.String("provider_id", id),
-						slog.String("error", err.Error()),
-					)
-				}
 			case errors.Is(err, geoip.ErrNotFound), errors.Is(err, geoip.ErrUnavailable):
-				// soft miss — skip
+				res = nil // soft miss: the address alone, which the alerter compares
 			default:
+				res = nil
 				h.Log.Warn("heartbeat: geoip lookup failed",
 					slog.String("provider_id", id),
 					slog.String("public_ip", clientIP),
+					slog.String("error", err.Error()),
+				)
+			}
+			if err := h.applyHeartbeatGeo(ctx, id, clientIP, res); err != nil {
+				h.Log.Warn("heartbeat: apply geo failed",
+					slog.String("provider_id", id),
 					slog.String("error", err.Error()),
 				)
 			}
@@ -273,13 +278,13 @@ func (h *SchedulingHandler) StreamHeartbeats(
 	}
 }
 
-// applyHeartbeatGeo refreshes the provider row's geo columns from a
-// fresh geoip.Lookup result. Skips the UPDATE entirely when nothing
-// changed so we don't churn writes on a stable IP. Returns the
-// underlying store error verbatim so the caller can decide whether to
-// log; never wraps in a Connect code (this is a side-channel refresh,
-// not on the request path).
-func (h *SchedulingHandler) applyHeartbeatGeo(ctx context.Context, providerID, ip string, res geoip.Result) error {
+// applyHeartbeatGeo refreshes the provider row's address, and its geo
+// columns from a fresh geoip.Lookup result (nil = there is none). Skips
+// the UPDATE entirely when nothing changed so we don't churn writes on a
+// stable IP. Returns the underlying store error verbatim so the caller
+// can decide whether to log; never wraps in a Connect code (this is a
+// side-channel refresh, not on the request path).
+func (h *SchedulingHandler) applyHeartbeatGeo(ctx context.Context, providerID, ip string, res *geoip.Result) error {
 	p, err := h.Store.GetProvider(ctx, providerID)
 	if err != nil {
 		return err
@@ -288,6 +293,13 @@ func (h *SchedulingHandler) applyHeartbeatGeo(ctx context.Context, providerID, i
 	if p.NetworkInfo.PublicIP != ip {
 		p.NetworkInfo.PublicIP = ip
 		changed = true
+	}
+	if res == nil {
+		res = &geoip.Result{ // as recorded
+			CountryCode: p.NetworkInfo.CountryCode,
+			RegionName:  p.NetworkInfo.RegionName,
+			RegionSlug:  p.NetworkInfo.RegionSlug,
+		}
 	}
 	if p.NetworkInfo.CountryCode != res.CountryCode {
 		p.NetworkInfo.CountryCode = res.CountryCode

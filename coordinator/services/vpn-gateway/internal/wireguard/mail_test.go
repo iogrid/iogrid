@@ -15,6 +15,7 @@ func TestCustomerControl(t *testing.T) {
 		"8.8.8.8:587":         nil,
 		"8.8.8.8:2525":        nil,
 		"10.0.0.1:443":        publicnet.ErrNotPublic,
+		"8.8.8.8:5060":        publicnet.ErrRefusedPort,
 	} {
 		if got := customerControl("tcp", dst, nil); !errors.Is(got, want) {
 			t.Errorf("%s: %v, want %v", dst, got, want)

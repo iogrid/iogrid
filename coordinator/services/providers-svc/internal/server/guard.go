@@ -20,6 +20,7 @@ var capabilitiesRe = regexp.MustCompile(`^/api/v1/providers/([^/]+)/capabilities
 // MountGuarded is Mount with access control in front; main uses only this one.
 //
 //   - Pairing is open to anybody who has a pairing token.
+//   - Anybody may ask for the address he is seen under himself.
 //   - A daemon's own two calls (capability report, heartbeat stream) need that
 //     provider's credential.
 //   - Everything else is for coordinator services and needs the service token.
@@ -35,7 +36,7 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 				// chi routes on RawPath, the rules below read Path.
 				svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "bad path")
 				return
-			case path == "/api/v1/providers/pair":
+			case path == "/api/v1/providers/pair", path == "/api/v1/providers/address":
 			case own != nil || path == providersv1connect.SchedulingServiceStreamHeartbeatsProcedure:
 				id, ok := providerauth.Authenticate(w, r, keys)
 				if !ok {

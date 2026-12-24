@@ -1022,6 +1022,7 @@ For every outbound destination, before iogrid relays traffic:
    - No SMTP outbound (port 25, 465, 587, 2525) — no spam.
    - No IRC (port 6667, 6697) — no DDoS coordination.
    - No Tor exit ports (9001, 9030) — don't be a Tor exit ourselves.
+   - No ports of protocols that home routers take part in, such as FTP and SIP (`RefusedPorts` in `coordinator/shared/publicnet`).
    - No SSH brute-force patterns (rate-limit per-target SSH).
 4. **High-risk target list:**
    - Banking domains: customer must explicitly request, KYC verified.

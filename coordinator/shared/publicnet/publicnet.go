@@ -1,6 +1,6 @@
 // Package publicnet keeps connections that a customer asked for on the public
 // internet: never this machine, its own network, or another private or special
-// address.
+// address, and none of [RefusedPorts].
 //
 // Set Control on the net.Dialer. The net package calls it with the address it
 // is about to connect to, after the name was looked up and for every address
@@ -9,6 +9,10 @@
 // The last blocks of the table are public addresses that carriers and clouds use
 // inside their own networks. The address a NAT gives this machine on the outside
 // is not known here; the NetworkPolicy of an installation leaves it out.
+//
+// The provider daemon has the same IPv4 table and the same ports in
+// daemon/crates/routing/src/egress.rs, where the reasons are written. Change
+// both.
 package publicnet
 
 import (
@@ -16,11 +20,39 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"syscall"
 )
 
 // ErrNotPublic is returned for an address customers may not reach.
 var ErrNotPublic = errors.New("not an address of the public internet")
+
+// ErrRefusedPort is returned for one of [RefusedPorts].
+var ErrRefusedPort = errors.New("not a port customers may reach")
+
+// RefusedPorts are the ports of protocols that home routers take part in, over
+// TCP or UDP.
+var RefusedPorts = []uint16{
+	21,    // FTP
+	69,    // TFTP
+	111,   // Sun RPC
+	137,   // NetBIOS names
+	161,   // SNMP
+	514,   // remote shell
+	554,   // RTSP
+	1701,  // L2TP
+	1719,  // H.323
+	1720,  // H.323
+	1723,  // PPTP
+	2000,  // SCCP
+	5060,  // SIP
+	5061,  // SIP over TLS
+	6566,  // SANE
+	6667,  // IRC
+	7070,  // RTSP
+	8554,  // RTSP
+	10080, // Amanda
+}
 
 // globalV6 is the only block IPv6 addresses of the public internet are given
 // from. The IPv6 forms that carry an IPv4 address are outside it or in notPublic.
@@ -61,12 +93,15 @@ var notPublic = []netip.Prefix{
 	netip.MustParsePrefix("55.0.0.0/8"),
 }
 
-// Control refuses every connection that does not go to the public internet. It
-// fits net.Dialer.Control.
+// Control refuses every connection that does not go to the public internet, or
+// goes to one of [RefusedPorts]. It fits net.Dialer.Control.
 func Control(_, address string, _ syscall.RawConn) error {
 	target, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return err
+	}
+	if slices.Contains(RefusedPorts, target.Port()) {
+		return fmt.Errorf("port %d: %w", target.Port(), ErrRefusedPort)
 	}
 	own, err := net.InterfaceAddrs()
 	if err != nil {

@@ -211,6 +211,18 @@ func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time
 	return nil
 }
 
+func (p *pgStore) CountOwnersAt(ctx context.Context, address string, since time.Time) (int, error) {
+	var owners int
+	err := p.pool.QueryRow(ctx, `
+		SELECT COUNT(DISTINCT owner_user_id) FROM providers
+		WHERE public_ip = $1::text::inet AND status = 'active' AND last_seen_at > $2`,
+		address, since).Scan(&owners)
+	if err != nil {
+		return 0, fmt.Errorf("count owners at an address: %w", err)
+	}
+	return owners, nil
+}
+
 func (p *pgStore) UpdateProvider(ctx context.Context, pr *Provider) error {
 	return updateProvider(ctx, p.pool, pr, time.Now().UTC())
 }

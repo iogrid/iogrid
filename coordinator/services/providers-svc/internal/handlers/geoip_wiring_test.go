@@ -280,5 +280,21 @@ func TestStreamHeartbeats_RefreshesGeoFromXFF(t *testing.T) {
 	if after.NetworkInfo.PublicIP != "203.0.113.7" {
 		t.Errorf("PublicIP = %q; want 203.0.113.7", after.NetworkInfo.PublicIP)
 	}
+
+	// The line reconnects, with an address no country is known for.
+	stream = client.StreamHeartbeats(ctx)
+	stream.RequestHeader().Set("X-Forwarded-For", "203.0.113.9")
+	if err := stream.Send(&providersv1.Heartbeat{ProviderId: &commonv1.UUID{Value: p.ID}}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if _, err := stream.Receive(); err != nil {
+		t.Fatalf("recv ack: %v", err)
+	}
+	after, _ = s.GetProvider(ctx, p.ID)
+	if got := after.NetworkInfo; got.PublicIP != "203.0.113.9" || got.CountryCode != "TR" {
+		t.Errorf("after the line has reconnected: %+v; want 203.0.113.9, TR", got)
+	}
+	_ = stream.CloseRequest()
+	_ = stream.CloseResponse()
 }
 

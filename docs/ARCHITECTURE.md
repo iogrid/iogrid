@@ -559,7 +559,7 @@ A customer submits malicious code to be executed (Docker workload) or pushes tra
 
 - Pre-flight URL/domain check via CSAM hash, PhishTank, OpenPhish (every bandwidth request).
 - Container submission requires approved image source OR sandboxed signed-by-iogrid container builder.
-- Outbound port restrictions: no SMTP (25, 465, 587), no IRC (6667), no SSH brute-force patterns.
+- Outbound port restrictions: no SMTP (25; for the proxy also 465 and 587), no IRC (6667), no ports of protocols that home routers take part in, such as FTP and SIP (`RefusedPorts` in `coordinator/shared/publicnet`), no SSH brute-force patterns.
 - Per-customer rate limits, abuse-flag escalation.
 - Provider isolation: containers run in user-namespaced cgroups, no host filesystem access, no host network namespace.
 - iOS builds run in Tart VMs (Apple's Virtualization framework, hypervisor isolation).
