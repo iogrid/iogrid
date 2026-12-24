@@ -1,0 +1,38 @@
+# Never merged: the chart's home is the repository of the platform. This branch publishes trial versions of
+# it, private, as ghcr.io/iogrid/charts/bp-iogrid. chart-version names the version; none is pushed twice.
+name: chart
+on:
+  push:
+    branches: [ops/chart]
+permissions:
+  contents: read
+  packages: write
+defaults:
+  run:
+    shell: bash
+jobs:
+  chart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      REPO: oci://ghcr.io/iogrid/charts
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          V=$(cat chart-version); [[ "$V" =~ ^0\.1\.0-poc\.[0-9]+$ ]] || { echo "chart-version: $V"; exit 1; }
+          helm version --short
+          helm lint chart
+          helm package chart --version "$V"
+          echo "$TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'helm registry logout ghcr.io' EXIT
+          if helm show chart "$REPO/bp-iogrid" --version "$V" > /dev/null 2> there; then echo "version $V is there already"; exit 1; fi
+          cat there
+          helm push "bp-iogrid-$V.tgz" "$REPO" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir back && helm pull "$REPO/bp-iogrid" --version "$V" -d back
+          cmp "bp-iogrid-$V.tgz" "back/bp-iogrid-$V.tgz" && echo "pulled back: the same file"
+          helm template grid "back/bp-iogrid-$V.tgz" -f chart/ci/render-values.yaml --api-versions cilium.io/v2 > out
+          grep "^kind" out | sort | uniq -c
+          grep " image:" out | sort -u

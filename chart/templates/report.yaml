@@ -1,0 +1,56 @@
+{{- /* The quarterly report about abuse. It reads and publishes through gateway-bff. */ -}}
+{{- if include "iogrid.bound" . }}
+{{- $me := dict "root" . "name" "report" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-report
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-report
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+spec:
+  suspend: {{ not .Values.transparencyReport.enabled }}
+  schedule: {{ .Values.transparencyReport.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    metadata:
+      # managed-by flux: the platform's policy against Jobs nobody declared admits a Job whose label
+      # says that Flux reconciles its owner, and this CronJob is an object of the release.
+      labels:
+        {{- include "iogrid.selector" $me | nindent 8 }}
+        app.kubernetes.io/managed-by: flux
+        catalyst.openova.io/blueprint: bp-iogrid
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels: {{- include "iogrid.labels" $me | nindent 12 }}
+        spec:
+          {{- include "iogrid.podSpec" $me | nindent 10 }}
+          restartPolicy: Never
+          containers:
+            - name: report
+              image: {{ include "iogrid.image" (dict "root" . "name" "transparency-report") | quote }}
+              imagePullPolicy: IfNotPresent
+              env:
+                {{- include "iogrid.env" $me | trim | nindent 16 }}
+              resources: {{- toYaml .Values.resources.report | nindent 16 }}
+              securityContext: {{- include "iogrid.containerSecurity" . | nindent 16 }}
+              volumeMounts:
+                {{- include "iogrid.mounts" $me | trim | nindent 16 }}
+          volumes:
+            {{- include "iogrid.volumes" $me | trim | nindent 12 }}
+{{- end }}

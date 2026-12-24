@@ -1,0 +1,25 @@
+# What the platform and the order give a real installation, for the tests. Release name `grid`,
+# namespace `default`. No template has a value of its own from here.
+bindings:
+  identity: {capability: postgres, contract: v1, path: mounted/data/default/shared/binding-identity/e1, mountPath: /bindings/identity}
+  providers: {capability: postgres, contract: v1, path: mounted/data/default/shared/binding-providers/e1, mountPath: /bindings/providers}
+  workloads: {capability: postgres, contract: v1, path: mounted/data/default/shared/binding-workloads/e1, mountPath: /bindings/workloads}
+  antiabuse: {capability: postgres, contract: v1, path: mounted/data/default/shared/binding-antiabuse/e1, mountPath: /bindings/antiabuse}
+  billing: {capability: postgres, contract: v1, path: mounted/data/default/shared/binding-billing/e1, mountPath: /bindings/billing}
+  vpn: {capability: postgres, contract: v1, path: mounted/data/default/shared/binding-vpn/e1, mountPath: /bindings/vpn}
+  web: {capability: postgres, contract: v1, path: mounted/data/default/shared/binding-web/e1, mountPath: /bindings/web}
+  admin: {capability: postgres, contract: v1, path: mounted/data/default/shared/binding-admin/e1, mountPath: /bindings/admin}
+openova:
+  application: {name: grid, namespace: default}
+  endpoints:
+    - {name: web, hostname: grid.acme.example.org, port: 443, tls: true, launchDefault: true}
+    - {name: api, hostname: api-grid.acme.example.org, port: 443, tls: true}
+    - {name: admin, hostname: admin-grid.acme.example.org, port: 443, tls: true}
+global:
+  imageRegistry: registry.example.org
+cache: {install: true}
+events: {install: true}
+secretsBirth: {install: true}
+admins:
+  emails: [operator@example.org]
+mail: {logBody: true}

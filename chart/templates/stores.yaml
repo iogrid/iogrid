@@ -1,0 +1,187 @@
+{{- /*
+The product's own cache and event server, one pod each, for as long as the platform's catalogue has
+neither for products. cache.install and events.install; their images come through the registry of the
+Sovereign. Neither server reads a password from a file, so a line of shell writes the one line of its
+configuration that holds it into memory. The password is on no command line and in no variable.
+*/ -}}
+{{- /* iogrid.config.<store>: its configuration. The store reads it once at start, so its pod carries the checksum. */ -}}
+{{- define "iogrid.config.cache" -}}
+# Nothing is written to a disk: what is in the cache may be lost.
+port 6379
+dir /run/iogrid
+save ""
+appendonly no
+maxmemory 96mb
+maxmemory-policy volatile-ttl
+include /run/iogrid/password.conf
+{{- end }}
+{{- define "iogrid.config.events" -}}
+port: 4222
+# Answers the probes. No policy and no Service opens it.
+http: 8222
+server_name: iogrid
+jetstream {
+  store_dir: /data
+  max_memory_store: 32MB
+  # G counts in thousands and Gi does not, so the volume never fills up.
+  max_file_store: {{ trimSuffix "i" .Values.events.storage }}
+}
+authorization {
+  include password.conf
+}
+{{- end }}
+{{- if include "iogrid.bound" . }}
+{{- $root := . }}
+{{- if .Values.cache.install }}
+{{- $me := dict "root" . "name" "cache" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-cache
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+data:
+  valkey.conf: |
+    {{- include "iogrid.config.cache" . | nindent 4 }}
+{{- end }}
+{{- if .Values.events.install }}
+{{- $me := dict "root" . "name" "events" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-events
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+data:
+  nats.conf: |
+    {{- include "iogrid.config.events" . | nindent 4 }}
+---
+# The metering records of two weeks and the abuse records of 90 days. Kept when the release goes.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-events
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "iogrid.labels" $me | nindent 4 }}
+    openova.io/volume-scope: region-local
+    openova.io/volume-name: events
+  annotations:
+    helm.sh/resource-policy: keep
+    openova.io/volume-replication: none
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.events.storage }}
+{{- end }}
+{{- range $name := list "cache" "events" }}
+{{- if (get $root.Values $name).install }}
+{{- $me := dict "root" $root "name" $name }}
+{{- $cache := eq $name "cache" }}
+{{- $port := ternary 6379 4222 $cache }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $root.Release.Name }}-{{ $name }}
+  namespace: {{ $root.Release.Namespace }}
+  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $root.Release.Name }}-{{ $name }}
+  namespace: {{ $root.Release.Namespace }}
+  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "iogrid.selector" $me | nindent 4 }}
+  ports:
+    - {name: main, port: {{ $port }}, targetPort: main}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $root.Release.Name }}-{{ $name }}
+  namespace: {{ $root.Release.Namespace }}
+  labels: {{- include "iogrid.labels" $me | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "iogrid.selector" $me | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "iogrid.labels" $me | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (printf "iogrid.config.%s" $name) $root | sha256sum }}
+    spec:
+      {{- include "iogrid.podSpec" $me | nindent 6 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "iogrid.helperImage" $me | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, -c]
+          args:
+            - |
+              set -eu
+              umask 077
+              cd /run/iogrid
+              # Fails when the file is empty: a server without a password never starts.
+              password=
+              read -r password < /var/run/secrets/iogrid/{{ $name }}-password || [ -n "$password" ]
+              {{- if $cache }}
+              printf 'requirepass %s\n' "$password" > password.conf
+              exec valkey-server /etc/iogrid/valkey.conf
+              {{- else }}
+              printf 'user: iogrid\npassword: "%s"\n' "$password" > password.conf
+              cp /etc/iogrid/nats.conf nats.conf
+              exec nats-server --config /run/iogrid/nats.conf
+              {{- end }}
+          ports:
+            - {name: main, containerPort: {{ $port }}}
+            {{- if not $cache }}
+            - {name: health, containerPort: 8222}
+            {{- end }}
+          livenessProbe:
+            {{- if $cache }}
+            tcpSocket: {port: main}
+            {{- else }}
+            httpGet: {path: "/healthz?js-server-only=true", port: health}
+            {{- end }}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+          readinessProbe:
+            {{- if $cache }}
+            tcpSocket: {port: main}
+            {{- else }}
+            httpGet: {path: "/healthz?js-server-only=true", port: health}
+            {{- end }}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources: {{- toYaml (get $root.Values.resources $name) | nindent 12 }}
+          securityContext: {{- include "iogrid.containerSecurity" $root | nindent 12 }}
+          volumeMounts:
+            {{- include "iogrid.mounts" $me | trim | nindent 12 }}
+            - {name: config, mountPath: /etc/iogrid, readOnly: true}
+            - {name: run, mountPath: /run/iogrid}
+            {{- if not $cache }}
+            - {name: data, mountPath: /data}
+            {{- end }}
+      volumes:
+        {{- include "iogrid.volumes" $me | trim | nindent 8 }}
+        - {name: config, configMap: {name: {{ $root.Release.Name }}-{{ $name }}}}
+        - {name: run, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        {{- if not $cache }}
+        - {name: data, persistentVolumeClaim: {claimName: {{ $root.Release.Name }}-events}}
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
