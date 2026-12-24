@@ -884,6 +884,20 @@ go me IOGRID_IOS_RUNNER=off
 same "$rc" 1 "a folder of root that a program of the person names"
 grep -q "me cannot read and delete all of it" "$work/out" || fail "a folder of root that a program of the person names: another reason"
 no_trace "a folder of root that a program of the person names"
+# A program of root names it, but by a link of the person, who can let it lead elsewhere.
+new_mac
+mkdir -p "$roots"
+chmod 700 "$roots"
+echo 'coordinator_url = "https://api.iogrid.org"' >"$roots/config.toml"
+for file in key.pem cert.pem; do echo "root's $file" >"$roots/$file"; done
+belongs root "$roots"/*
+ln -s "$roots" "$home/link"
+/bin/sleep 1000 &
+echo "0 $MAC/opt/iogridd $home/link" >"$MAC/procs/$!"
+go me IOGRID_IOS_RUNNER=off
+same "$rc" 1 "a link of the person that a program of root names"
+grep -q "me cannot read and delete all of it" "$work/out" || fail "a link of the person that a program of root names: another reason"
+no_trace "a link of the person that a program of root names"
 # The service has had its folder in another place. It reads there itself.
 a_service
 mv "$state" "$MAC/before"
