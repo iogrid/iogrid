@@ -40,7 +40,7 @@ curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=<code> sh
   <TabItem label="Linux">
 
 ```bash
-curl -fsSL https://iogrid.org/install/linux | sudo IOGRID_PAIR_CODE=<code> sh
+curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<code> sh
 ```
 
   </TabItem>
@@ -89,20 +89,6 @@ You see, in real time:
 
 Your share of every job is recorded and shown on your dashboard. Paying out is
 [not open yet](/billing/payouts/).
-
-Realistic monthly earnings for a typical provider (numbers are projections,
-not guarantees — see [provider economics](/concepts/providers/)):
-
-| Device profile | Bandwidth-only | All workloads |
-|---|---|---|
-| Home desktop (Linux, no GPU) | $9 | $25 |
-| Home desktop (Linux, RTX 4070) | $9 | $80 |
-| Apple Silicon Mac Mini | $9 | **$145** |
-| Idle datacenter Linux server | $30 | $200 |
-
-The Mac Mini number is where the iOS-build wedge kicks in: 4 hours/day of
-Xcode-minutes at $0.04/minute = ~$145/month with the host computer 99% idle the
-rest of the time.
 
 ## What can go wrong (real talk)
 
