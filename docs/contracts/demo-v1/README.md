@@ -73,7 +73,7 @@ missing field) ends the connection.
 | visitor | 120 messages a second; faster ones wait |
 | device | 1 MiB for a picture, 2 MiB a second on the average; one that takes nothing for 10 s is lost |
 | slow visitor | behind a picture goes a ping. The next picture waits while that has no answer and is a second old, or 256 KiB are behind it. What waits is dropped up to the next key frame. No answer for 15 s: he is gone |
-| silence | a ping every 15 s; two of them without an answer within 20 s end the connection |
+| silence | a ping every 15 s; two of them in a row without an answer within 20 s, and without a whole message in that time, end the connection. So whoever sends is there |
 | sockets | 8 of one demo; 400 in one pod; 100 visitors who have not shown a key; 100 devices whose key is not checked yet, one more gets `503` and tries again. No limit counts an address: our entries hide it |
 
 ## Close codes

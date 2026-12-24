@@ -227,7 +227,7 @@ another day would be dead; the maker's 7 days, 20 starts and `DELETE` limit it i
 | S | a program of the maker in the VM plays the device | it can: the app's maker owns this order. It reaches only this visitor's page, which takes pictures and five kinds of short messages, and shows no text of a device as HTML |
 | T | huge or broken messages | size, rate and form are checked before anything is passed on; JSON must have one `t`, once |
 | R | who made a link that is misused? | link, workspace and user are stored; the maker answers for the app, an operator ends the link |
-| I | the visitor learns where the Mac is | the relay ends both connections; the device's messages have no field for it, and unknown kinds are dropped |
+| I | the visitor learns where the Mac is | the relay ends both connections; the device's messages have no field for it, and unknown kinds are dropped. The phone's other programs are covered, so he has no browser. **What is left:** the app itself can show the address of the line; its maker answers for that |
 | I | the visitor attacks the home network of the Mac from inside the app | the VM's fence (ADR 0001) is the same as for each build: the app is code of a stranger there anyway |
 | I | an operator or a log reads what is typed | section 8 |
 | D | many sockets, slow ones, 100 idle ones | first message within 5 s, the oldest silent one makes room; places per demo and in all; bounded lines |
@@ -251,8 +251,11 @@ one sentence under its field for text.
 
 ### 11. The app, and nothing else of the phone
 
-The visitor is a stranger, and the phone uses the internet from the line of the Mac's owner. So the page has no button Home. What
-else leads out of an app is for the program in the machine to close.
+The visitor is a stranger, and the phone uses the internet from the line of the Mac's owner. So the page has no button Home,
+and in the machine every other program of the phone is covered by a sign before the phone starts; when that fails there is no demo
+(`demo-device/README.md`). A link that leads out shows the sign for three seconds, then the app again. The sign is a part of the
+picture, so the protocol has no word for it. What the app itself opens inside itself, a page of the web or the sample photos, stays.
+The covers are tested with stand-ins only, not on a Mac yet.
 
 ## Not met yet
 

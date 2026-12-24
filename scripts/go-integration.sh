@@ -75,8 +75,9 @@ for pkg in ${PACKAGES[@]+"${PACKAGES[@]}"}; do
   awk -v pkg="$pkg" '$1 == pkg { print "NOT RUN " $0 }' "$NOT_GATED"
 
   result=ok
+  # Go's own limit of 10 minutes is too short for tests/startup. This one still ends
+  # before the job's 30, so that the log names the test that hangs.
   # Some suites read their own variable instead of DATABASE_URL.
-  # tests/startup starts all services many times: it needs more than the 10 minutes of go test.
   if ! (cd "$COORDINATOR/$pkg" \
     && DATABASE_URL="$dsn" WORKLOADS_SVC_SRV_DATABASE_URL="$dsn" AUDIT_POSTGRES_DSN="$dsn" \
        WORKLOADS_SVC_DISP_DATABASE_URL="$dsn" BUILD_GATEWAY_TEST_DATABASE_URL="$dsn" \
