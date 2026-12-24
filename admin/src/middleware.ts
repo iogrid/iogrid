@@ -1,5 +1,9 @@
 import NextAuth from "next-auth";
-import { NextResponse } from "next/server";
+import {
+  type NextFetchEvent,
+  type NextRequest,
+  NextResponse,
+} from "next/server";
 
 import { authConfig } from "@/auth.config";
 import { isAdminEmail } from "@/lib/admin-emails";
@@ -26,7 +30,8 @@ import { isAdminEmail } from "@/lib/admin-emails";
  */
 const { auth } = NextAuth(authConfig);
 
-export default auth(function middleware(req) {
+// The type of the second argument tells `auth` that this is a middleware.
+const gate = auth(function gate(req, _event: NextFetchEvent) {
   const { pathname } = req.nextUrl;
 
   // Sign-in & NextAuth callback routes are NOT auth-gated — they ARE
@@ -66,6 +71,20 @@ export default auth(function middleware(req) {
 
   return NextResponse.next();
 });
+
+/**
+ * Reads the session and never writes it: only a sign-in gives one, for 30 days.
+ * `auth` would renew the cookie with each answer, and one that arrives after a
+ * sign-out would sign the administrator in again.
+ */
+export default async function middleware(
+  request: NextRequest,
+  event: NextFetchEvent,
+) {
+  const answer = await gate(request, event);
+  answer?.headers.delete("set-cookie");
+  return answer;
+}
 
 export const config = {
   // Match every request EXCEPT static assets + the readiness probes.

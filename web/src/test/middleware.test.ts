@@ -70,7 +70,7 @@ it("a session says when it really ends", async () => {
   const end = "2030-01-02T03:04:05.000Z";
   const shown = await authConfig.callbacks.session({
     session: { user: {}, expires: "2031-01-01T00:00:00.000Z" },
-    token: { exp: Date.parse(end) / 1000 },
+    token: { uid: "1", exp: Date.parse(end) / 1000 },
   } as unknown as Parameters<typeof authConfig.callbacks.session>[0]);
   expect(shown.expires).toBe(end);
 });
