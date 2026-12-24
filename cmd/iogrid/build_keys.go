@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -15,6 +17,9 @@ var (
 	// An example of an .env file has no values, and the debug key that React Native puts
 	// into every project is the same for all.
 	publicNames = regexp.MustCompile(`(?i)(\.env\.(example|sample|template|dist)|(^|/)android/app/debug\.keystore)$`)
+	// Both hold the numbers of iPhones. The second one is what cmd/adhoc keeps.
+	profileNames = regexp.MustCompile(`(?i)\.(mobileprovision|provisionprofile)$`)
+	adhocNames   = regexp.MustCompile(`(?i)(^|/)(apple-says\.txt|[^/]*adhoc-plan[^/]*\.json)$`)
 	// With content, so that code which only looks for the first line is none.
 	pemKey = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----\s+([A-Za-z-]+: .*\s+)*[A-Za-z0-9+/=]{32}`)
 )
@@ -58,10 +63,28 @@ func (t token) in(rest []byte) bool {
 	return n == 16 && looksRandom(rest[:n])
 }
 
+const adhocList = "a list of people's iPhones, for or from cmd/adhoc"
+
+// isAdhocPlan reports whether a file is a plan of cmd/adhoc, whatever its name is.
+func isAdhocPlan(name string, raw []byte) bool {
+	var plan struct {
+		Devices []string
+		Apps    []struct{ Identifier, Profile string }
+	}
+	return strings.EqualFold(path.Ext(name), ".json") && json.Unmarshal(raw, &plan) == nil &&
+		len(plan.Devices) > 0 && len(plan.Apps) > 0 && plan.Apps[0].Identifier != "" && plan.Apps[0].Profile != ""
+}
+
 // looksLikeKey says what kind of key the file may be, or nothing.
 func looksLikeKey(ctx context.Context, dir, name string) (string, error) {
 	if keyNames.MatchString(name) && !publicNames.MatchString(name) {
 		return "its name is that of a key or login", nil
+	}
+	if profileNames.MatchString(name) {
+		return "a provisioning profile, with the numbers of iPhones", nil
+	}
+	if adhocNames.MatchString(name) {
+		return adhocList, nil
 	}
 	full := filepath.Join(dir, filepath.FromSlash(name))
 	info, err := os.Lstat(full)
@@ -72,6 +95,9 @@ func looksLikeKey(ctx context.Context, dir, name string) (string, error) {
 		raw, err := os.ReadFile(full)
 		if pemKey.Match(raw) {
 			return "a private key", err
+		}
+		if isAdhocPlan(name, raw) {
+			return adhocList, err
 		}
 		return findToken(ctx, bytes.NewReader(raw), len(raw))
 	}

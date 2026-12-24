@@ -11,6 +11,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // InternalSignIn finds or creates the user of a person whom the website has
@@ -24,13 +25,14 @@ import (
 //	409 when it belongs to another Google account
 //
 // The caller decides who somebody is, so it needs the service token, and the
-// path must never be public (scripts/check-public-routes.py).
-func (a *API) InternalSignIn(serviceToken string) http.HandlerFunc {
+// path must never be public (scripts/check-public-routes.py). callers counts who it is.
+func (a *API) InternalSignIn(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !svcauth.Allowed(r, serviceToken) {
 			svcauth.Refuse(w, serviceToken)
 			return
 		}
+		callers.Count(r, workload.Web)
 		var in struct {
 			Kind          store.IdentifierKind `json:"kind"`
 			Email         string               `json:"email"`

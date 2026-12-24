@@ -34,7 +34,8 @@ const palette = {
   gray200: '#E4E4E7',
   gray300: '#D4D4D8',
   gray400: '#A1A1AA',
-  gray500: '#71717A',
+  gray450: '#8F8F99',
+  gray550: '#6B6B74',
   gray600: '#52525B',
   gray700: '#3F3F46',
   gray800: '#27272A',
@@ -69,10 +70,12 @@ export const Colors = {
     backgroundSelected: palette.gray200,
     backgroundOverlay: 'rgba(0,0,0,0.4)',
 
-    // Text
+    // Text — a contrast of at least 4.5 (WCAG 2.2, 1.4.3) on all surfaces up to
+    // backgroundElement, not on backgroundSelected. src/lib/__tests__/contrast.test.tsx
+    // looks at every page.
     text: palette.gray900,
     textSecondary: palette.gray600,
-    textTertiary: palette.gray400,
+    textTertiary: palette.gray550,
     textInverse: palette.white,
 
     // Borders & dividers
@@ -87,6 +90,10 @@ export const Colors = {
     warningDim: palette.warnAmberDim,
     error: palette.errorRed,
     errorDim: palette.errorRedDim,
+    // The same for words, which need more contrast than a ring or a border
+    accentText: palette.accentGreenDim,
+    warningText: palette.warnAmberDim,
+    errorText: palette.errorRedDim,
 
     // Connect button states
     ringOff: palette.gray400,
@@ -106,10 +113,10 @@ export const Colors = {
     backgroundSelected: palette.gray700,
     backgroundOverlay: 'rgba(0,0,0,0.7)',
 
-    // Text
+    // Text (see light-scheme note; errorText only up to backgroundCard)
     text: palette.white,
     textSecondary: palette.gray400,
-    textTertiary: palette.gray500,
+    textTertiary: palette.gray450,
     textInverse: palette.gray950,
 
     // Borders & dividers
@@ -124,6 +131,9 @@ export const Colors = {
     warningDim: palette.warnAmberDim,
     error: palette.errorRed,
     errorDim: palette.errorRedDim,
+    accentText: palette.accentGreen,
+    warningText: palette.warnAmber,
+    errorText: palette.errorRed,
 
     // Connect button states
     ringOff: palette.gray600,

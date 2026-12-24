@@ -36,3 +36,4 @@ spec:
         - podSelector: {matchLabels: {app.kubernetes.io/name: vpn-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: build-gateway}}
       ports: [{protocol: TCP, port: 8080}]
+    - ports: [{protocol: TCP, port: 6443}]

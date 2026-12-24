@@ -30,6 +30,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/ratelimit"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // Deps bundles everything Mount needs. Constructed at boot in main.go.
@@ -66,6 +67,10 @@ type Deps struct {
 	// TelemetrySvcURL backs the public /status/posture + /status/uptime
 	// proxy (#674). When empty those routes return 503.
 	TelemetrySvcURL string
+	// Callers counts which service names a user or publishes the report.
+	Callers *workload.Receiver
+	// Transport shows other services which one this is. nil: the default one.
+	Transport http.RoundTripper
 }
 
 // Mount builds the routes from the supplied Deps. Pass the returned
@@ -86,6 +91,7 @@ func Mount(deps Deps) func(chi.Router) {
 	api.Workspaces = deps.Workspaces
 	api.OffRamp = deps.OffRamp
 	api.BillingSvcBaseURL = deps.BillingSvcBaseURL
+	api.HTTPClient.Transport = deps.Transport
 	api.TelemetrySvcURL = deps.TelemetrySvcURL
 	api.ProxyEndpoint = deps.Config.ProxyEndpoint
 	// Phase 0: default to an in-memory customer-onboard store so
@@ -124,7 +130,7 @@ func Mount(deps Deps) func(chi.Router) {
 					AllowedOrigins: deps.Config.CORSAllowedOrigins,
 				}))
 			}
-			r.Use(auth.Middleware(deps.Verifier, deps.Logger))
+			r.Use(auth.Middleware(deps.Verifier, deps.Logger, deps.Callers))
 			// Bridge auth.Claims → clients.CallerClaims so every
 			// outbound Connect-RPC call automatically forwards the
 			// caller's identity through the header-forwarding
@@ -286,7 +292,7 @@ func Mount(deps Deps) func(chi.Router) {
 			// call needs the service token, which the CronJob takes from the
 			// same Secret as this service (cronjob-transparency.yaml), or
 			// TransparencyPublishToken. With neither set it is refused.
-			r.With(serviceTokenOnly(deps.Config.ServiceToken, deps.TransparencyPublishToken)).
+			r.With(serviceTokenOnly(deps.Config.ServiceToken, deps.TransparencyPublishToken), deps.Callers.From(workload.TransparencyReport)).
 				Post("/transparency/publish", api.PublishTransparencyReport)
 
 			// /workspaces ---------------------------------------------

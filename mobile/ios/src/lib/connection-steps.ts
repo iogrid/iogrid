@@ -8,11 +8,10 @@
  * This mirrors how `src/lib/grid_balance.ts` and `src/lib/wallets/*`
  * keep their pure logic out of the component tree.
  *
- * Both functions are the #684-pass-5 "connection state honesty" fix:
- * before it, a failed connect attempt froze the step list on a perpetual
- * spinner and then vanished under the failure alert, so the user never
- * learned WHICH stage broke. The transforms below make that observable
- * and — being pure — keep it regression-guarded.
+ * `failActiveConnectingStep` is the #684-pass-5 "connection state honesty"
+ * fix: before it, a failed connect attempt froze the step list on a
+ * perpetual spinner and then vanished under the failure alert, so the user
+ * never learned WHICH stage broke.
  *
  * The type-only imports below are erased at compile time (ts-jest with
  * `import type`), so importing this module touches zero native code.
@@ -23,33 +22,30 @@
 import type { ConnectState } from '@/components/connect-button';
 import type { ConnectionStep } from '@/components/connection-status';
 
-// `TunnelState` is owned by connection-gate.ts (which added the #701
-// `VERIFYING` member — NE up but no confirmed handshake yet). Re-exported
-// here so existing importers of `@/lib/connection-steps` keep resolving it
-// against a single source of truth instead of a drifting duplicate union.
-export type { TunnelState } from '@/lib/connection-gate';
 import type { TunnelState } from '@/lib/connection-gate';
 
-/**
- * Collapse the native tunnel lifecycle into the 3-state visual the
- * ConnectButton renders. DISCONNECTING shows the same in-progress
- * affordance as CONNECTING (the button is busy either way). VERIFYING
- * (#701: NE up but the WireGuard handshake isn't confirmed yet) ALSO reads
- * as the in-progress `connecting` visual — critically NEVER `connected` —
- * so the green "Protected" affordance cannot appear on a black-hole tunnel.
- * Everything that isn't actively up or actively transitioning reads as
- * `off`.
- */
+const LOOK: Record<TunnelState, ConnectState> = {
+  READING: 'checking',
+  UNREADABLE: 'unknown',
+  OFF: 'off',
+  CONNECTING: 'connecting',
+  VERIFYING: 'checking',
+  CONNECTED: 'connected',
+  NO_CONNECTION: 'no-connection',
+  DISCONNECTING: 'disconnecting',
+};
+
+/** How the ConnectButton shows a state. Only CONNECTED looks connected. */
 export function tunnelToConnectState(state: TunnelState): ConnectState {
-  if (state === 'CONNECTED') return 'connected';
-  if (
-    state === 'CONNECTING' ||
-    state === 'VERIFYING' ||
-    state === 'DISCONNECTING'
-  ) {
-    return 'connecting';
-  }
-  return 'off';
+  return LOOK[state];
+}
+
+/** The step list of a tunnel that is up and waits for its first answer. */
+export function lastConnectingStep(steps: ConnectionStep[]): ConnectionStep[] {
+  return steps.map((step, i) => ({
+    ...step,
+    state: i === steps.length - 1 ? ('active' as const) : ('done' as const),
+  }));
 }
 
 /**
