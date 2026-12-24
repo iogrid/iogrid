@@ -454,6 +454,7 @@ async function main() {
   const second = await signIn(base);
   check("a sign-in works after a new database password", second.user?.email === "person@example.org", second.problem);
   const last = mail.mails.length;
+  mail.slow = 3_000;
   await goesAway();
   const told = Date.now();
   s.end();

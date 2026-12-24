@@ -153,6 +153,8 @@ export async function startMailServer({ login, cert } = {}) {
     full: false,
     /** While true, nobody hears a word. */
     silent: false,
+    /** So many milliseconds pass before it takes the text of a mail. */
+    slow: 0,
     close: () => server.close(),
   };
 
@@ -201,7 +203,7 @@ export async function startMailServer({ login, cert } = {}) {
         else if (state.full) say("452 no room");
         else if (/^DATA/i.test(line)) {
           text = [];
-          say("354 go on");
+          setTimeout(() => say("354 go on"), state.slow);
         } else {
           to = line.match(/^RCPT TO:<([^>]*)>/i)?.[1] ?? to;
           say("250 ok");
