@@ -53,12 +53,12 @@ type session struct {
 }
 
 type viewer struct {
-	conn *websocket.Conn
+	conn *socket
 	line *line
 }
 
 type device struct {
-	conn *websocket.Conn
+	conn *socket
 	ask  chan struct{} // for a key frame
 }
 
@@ -291,7 +291,7 @@ func (s *session) askKey() {
 }
 
 // serveViewer passes the messages of a visitor on until his connection ends.
-func (s *session) serveViewer(ctx context.Context, conn *websocket.Conn) {
+func (s *session) serveViewer(ctx context.Context, conn *socket) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	v := &viewer{conn, newLine(s.hub.Second)}
@@ -338,7 +338,7 @@ func (s *session) serveViewer(ctx context.Context, conn *websocket.Conn) {
 
 // write sends what is in the line of the visitor.
 func (s *session) write(ctx context.Context, v *viewer) {
-	out := &paced{conn: v.conn, second: s.hub.Second}
+	out := &paced{conn: v.conn.Conn, second: s.hub.Second}
 	for {
 		err := out.ready(ctx)
 		var it item
@@ -455,7 +455,7 @@ func (s *session) toDevice(ctx context.Context, d *device, data []byte) {
 
 // serveDevice passes the messages of a device on until its connection ends. The first one
 // that says hello is the device of the demo.
-func (s *session) serveDevice(ctx context.Context, conn *websocket.Conn) {
+func (s *session) serveDevice(ctx context.Context, conn *socket) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d := &device{conn, make(chan struct{}, 1)}

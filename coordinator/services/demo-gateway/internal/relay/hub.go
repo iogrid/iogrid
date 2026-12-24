@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -214,15 +215,30 @@ func (h *Hub) mayConnect(w http.ResponseWriter, r *http.Request, origins []strin
 	return false
 }
 
-func accept(w http.ResponseWriter, r *http.Request, limit int64) (*websocket.Conn, error) {
+func accept(w http.ResponseWriter, r *http.Request, limit int64) (*socket, error) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols: []string{wire.Protocol}, CompressionMode: websocket.CompressionDisabled,
 		InsecureSkipVerify: true, // mayConnect has looked at the Origin, with an exact list
 	})
-	if err == nil {
-		conn.SetReadLimit(limit)
+	if err != nil {
+		return nil, err
 	}
-	return conn, err
+	conn.SetReadLimit(limit)
+	return &socket{Conn: conn}, nil
+}
+
+// socket is a connection that knows how many messages came in.
+type socket struct {
+	*websocket.Conn
+	heard atomic.Int64
+}
+
+func (s *socket) Read(ctx context.Context) (websocket.MessageType, []byte, error) {
+	kind, raw, err := s.Conn.Read(ctx)
+	if err == nil {
+		s.heard.Add(1)
+	}
+	return kind, raw, err
 }
 
 // view is the socket of a visitor. His key comes with the first message: a browser cannot
@@ -236,7 +252,7 @@ func (h *Hub) view(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
-	known := h.stranger(conn)
+	known := h.stranger(conn.Conn)
 	defer known()
 
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
@@ -469,7 +485,7 @@ func (h *Hub) open() int {
 
 // alive ends a connection whose other end does not answer any more. It asks twice: on a
 // slow line a ping can wait for a while behind a large picture.
-func (h *Hub) alive(ctx context.Context, conn *websocket.Conn) {
+func (h *Hub) alive(ctx context.Context, conn *socket) {
 	t := time.NewTicker(h.seconds(pingEvery))
 	defer t.Stop()
 	for silent := 0; ; {
@@ -478,10 +494,12 @@ func (h *Hub) alive(ctx context.Context, conn *websocket.Conn) {
 			return
 		case <-t.C:
 		}
+		heard := conn.heard.Load()
 		to, cancel := context.WithTimeout(ctx, h.seconds(pongWithin))
 		err := conn.Ping(to)
 		cancel()
-		if silent++; err == nil {
+		// On a slow line the answer waits behind what the other end has sent before.
+		if silent++; err == nil || conn.heard.Load() > heard {
 			silent = 0
 		} else if silent == 2 || errors.Is(err, net.ErrClosed) {
 			_ = conn.CloseNow()

@@ -41,15 +41,15 @@ func TestDemo(t *testing.T) {
 			e.eventually("the keyboard", v.has(`{"t":"keyboard","shown":true}`))
 
 			sent := []string{
-				`{"id":0,"y":0.25,"x":0.5,"more":1,"phase":"down","t":"touch"}`, `{"t":"shell"}`,
-				`{"t":"touch","phase":"up","x":0.5,"y":0.25,"id":0}`, `{"t":"text","text":"a secret word"}`, `{"t":"key","key":"enter"}`,
+				`{"id":0,"y":0.253917,"x":0.5,"more":1,"phase":"down","t":"touch"}`, `{"t":"shell"}`,
+				`{"t":"touch","phase":"up","x":0.5,"y":0.253917,"id":0}`, `{"t":"text","text":"a secret word"}`, `{"t":"key","key":"enter"}`,
 				`{"t":"button","name":"home"}`, `{"t":"rotate","to":"landscape"}`, `{"t":"quality","kbps":1500}`, `{"t":"restart"}`}
 			for _, m := range sent {
 				v.send(m)
 			}
 			e.eventually("the last message", d.has("restart"))
 			got := slices.DeleteFunc(d.all(), func(s string) bool { return strings.Contains(s, "keyframe") })
-			want := append([]string{`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`}, sent[2:]...)
+			want := append([]string{`{"t":"touch","phase":"down","x":0.5,"y":0.253917,"id":0}`}, sent[2:]...)
 			if !slices.Equal(got, want) {
 				t.Errorf("the device reads %q, want %q", got, want)
 			}
@@ -63,7 +63,7 @@ func TestDemo(t *testing.T) {
 			if v.wrong != "" {
 				t.Error(v.wrong)
 			}
-			for _, secret := range []string{"a secret word", viewerKey, deviceKey, "0.25", "token-of"} {
+			for _, secret := range []string{"a secret word", viewerKey, deviceKey, "0.253917", "token-of"} {
 				if strings.Contains(e.logs.String(), secret) {
 					t.Errorf("the log has %q:\n%s", secret, e.logs)
 				}
@@ -81,6 +81,7 @@ func TestSlowVisitor(t *testing.T) {
 	for _, pods := range []int{1, 2} {
 		t.Run(fmt.Sprint(pods, " pods"), func(t *testing.T) {
 			e := newEnv(t)
+			e.gate.answer.RunSeconds, e.gate.answer.IdleSeconds = 10_000, 10_000 // a busy machine needs many of these
 			a, b := e.pod(), e.pod()
 			if pods == 1 {
 				b = a
@@ -226,6 +227,7 @@ func TestSlowDevice(t *testing.T) {
 	e := newEnv(t)
 	p := e.pod()
 	v := e.visitor(p)
+	e.eventually("the visitor is there", v.has(`"t":"demo"`))
 	conn, _, err := websocket.Dial(bg, p.url+"/v1/demos/"+demoID+"/device", &websocket.DialOptions{HTTPClient: small, Subprotocols: []string{wire.Protocol},
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + deviceKey}}})
 	if err != nil {
@@ -263,6 +265,65 @@ func TestPace_Visitor(t *testing.T) {
 	if took := time.Since(begin); took < 7*second/2 {
 		t.Errorf("%d messages in %v, that is more than %d a second", n, took, visitorRate)
 	}
+}
+
+// A device cannot fill the relay's line, however fast its own is.
+func TestPace_Device(t *testing.T) {
+	const second = 200 * time.Millisecond
+	e := newEnv(t)
+	p := e.pod(func(o *Options) { o.Second = second })
+	v, d := e.running(p, p)
+	begin := time.Now()
+	for n := range uint32(16) { // 4 MiB may come at once, then 2 in each second
+		if err := d.show(n+2, true, 1<<20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.send(`{"t":"keyboard","shown":true}`)
+	e.eventually("what came after them", v.has("keyboard"))
+	if took := time.Since(begin); took < 5*second {
+		t.Errorf("16 MiB in %v", took)
+	}
+}
+
+// However often a visitor asks, the device hears it once a second.
+func TestPace_KeyFrames(t *testing.T) {
+	e := newEnv(t)
+	begin := time.Now()
+	p := e.pod()
+	v, d := e.running(p, p)
+	for range 100 {
+		v.send(`{"t":"keyframe"}`)
+	}
+	v.send(`{"t":"restart"}`)
+	e.eventually("what came after them", d.has("restart"))
+	time.Sleep(2 * second)
+	n := strings.Count(strings.Join(d.all(), ""), "keyframe")
+	if most := int(time.Since(begin)/second) + 1; n < 2 || n > most {
+		t.Errorf("the device was asked %d times, at most %d are right", n, most)
+	}
+}
+
+// A device in a home may have a slow line: its answer to a ping waits behind its pictures.
+// Whoever sends is there, and who does neither is gone.
+func TestAlive_WithoutPongs(t *testing.T) {
+	const second = 20 * time.Millisecond
+	e := newEnv(t)
+	e.gate.answer.RunSeconds, e.gate.answer.IdleSeconds = 10_000, 10_000
+	p := e.pod(func(o *Options) { o.Second = second })
+	v := e.visitor(p)
+	e.eventually("the visitor is there", v.has(`"t":"demo"`))
+	d := e.dial(p, "device", http.Header{"Authorization": {"Bearer " + deviceKey}}) // it never reads, so it never answers
+	d.send(hello)
+	last := uint32(0)
+	for begin := time.Now(); time.Since(begin) < 3*(pingEvery+pongWithin)*second; time.Sleep(second) {
+		last++
+		if err := d.show(last, true, 100); err != nil {
+			t.Fatalf("closed after %v: %v", time.Since(begin), err)
+		}
+	}
+	e.eventually("the last picture", v.saw(last))
+	e.endsWith(control.DeviceLost)
 }
 
 func TestBrokenAndHuge(t *testing.T) {
@@ -519,12 +580,18 @@ func TestRefusals(t *testing.T) {
 func TestDevice_FirstHelloCounts(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.pod(), e.pod()
-	first, second := e.device(a), e.device(b)
+	v := e.visitor(a)
+	e.eventually("the visitor is there", v.has(`"t":"demo"`))
+	first, other := e.device(a), e.device(b)
 	if err := first.show(1, true, 10); err != nil { // before the hello: dropped
 		t.Fatal(err)
 	}
-	second.send(hello)
-	e.eventually("asked for a key frame", second.has("keyframe"))
+	time.Sleep(2 * second)
+	if v.saw(1)() {
+		t.Error("a picture of a device that has not said hello")
+	}
+	other.send(hello)
+	e.eventually("asked for a key frame", other.has("keyframe"))
 	first.send(hello)
 	first.closes("the other one", wire.CloseReplaced)
 	silent := newEnv(t)
@@ -604,14 +671,17 @@ func TestJPEG(t *testing.T) {
 	e := newEnv(t)
 	p := e.pod()
 	v := e.visitor(p)
+	e.eventually("the visitor is there", v.has(`"t":"demo"`))
 	d := e.device(p)
 	d.send(strings.Replace(hello, "avc1.640032", "jpeg", 1))
 	_ = d.show(1, true, 10)
+	d.send(`{"t":"keyboard","shown":true}`) // comes behind the picture, had that been passed on
+	e.eventually("the keyboard", v.has("keyboard"))
+	if v.saw(1)() {
+		t.Error("H.264, and hello said JPEG")
+	}
 	_ = d.conn.Write(bg, websocket.MessageBinary, picture(2, 2, false, 10))
 	e.eventually("the JPEG", v.saw(2))
-	if len(v.pictures) != 1 {
-		t.Errorf("%v", v.pictures)
-	}
 	l := newLine(time.Hour)
 	for range 100 {
 		l.picture(&wire.Picture{Out: make([]byte, 500<<10), Key: true, JPEG: true})

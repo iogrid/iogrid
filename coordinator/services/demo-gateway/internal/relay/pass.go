@@ -23,11 +23,11 @@ var toPods = &http.Client{
 // passOn connects the socket to the pod that has the demo. Each message is written before
 // the next one is read, so a slow end slows the other one down as if they were connected
 // directly, and nothing piles up here.
-func (h *Hub) passOn(ctx context.Context, conn *websocket.Conn, holder string, a *control.Answer, id, as string) {
+func (h *Hub) passOn(ctx context.Context, conn *socket, holder string, a *control.Answer, id, as string) {
 	log := h.log.With(slog.String("demo_id", id), slog.String("as", as))
 	limit := int64(wire.MaxPicture)
 	to, cancel := context.WithTimeout(ctx, h.seconds(firstWithin))
-	far, res, err := websocket.Dial(to, "ws://"+holder+"/internal/v1/demos/"+id+"/"+as, &websocket.DialOptions{
+	dialled, res, err := websocket.Dial(to, "ws://"+holder+"/internal/v1/demos/"+id+"/"+as, &websocket.DialOptions{
 		HTTPClient: toPods, Subprotocols: []string{wire.Protocol}, CompressionMode: websocket.CompressionDisabled,
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + h.Token}},
 	})
@@ -41,6 +41,7 @@ func (h *Hub) passOn(ctx context.Context, conn *websocket.Conn, holder string, a
 		_ = conn.Close(websocket.StatusServiceRestart, "")
 		return
 	}
+	far := &socket{Conn: dialled}
 	defer func() { _ = far.CloseNow() }()
 	far.SetReadLimit(limit)
 	ctx, cancel = context.WithCancel(ctx)
@@ -56,8 +57,8 @@ func (h *Hub) passOn(ctx context.Context, conn *websocket.Conn, holder string, a
 }
 
 // copy passes messages on until one end closes, and gives its code to the other.
-func (h *Hub) copy(ctx context.Context, from, to *websocket.Conn) {
-	out := &paced{conn: to, second: h.Second}
+func (h *Hub) copy(ctx context.Context, from, to *socket) {
+	out := &paced{conn: to.Conn, second: h.Second}
 	for {
 		if out.ready(ctx) != nil {
 			_ = to.CloseNow()
