@@ -92,6 +92,13 @@ type Config struct {
 	// installation offers no proxy.
 	ProxyEndpoint string `env:"PROXY_ENDPOINT" envDefault:"proxy.iogrid.org:443"`
 
+	// Builds --------------------------------------------------------------
+
+	// BuildsOff says that this installation has no build-gateway and leads its public
+	// address for builds here. It is a setting because every other path of the API's
+	// address ends here too, also where builds are on.
+	BuildsOff bool `env:"BUILDS_OFF"`
+
 	// SSE -----------------------------------------------------------------
 
 	// SSEKeepAliveInterval is how often the BFF emits a keep-alive comment

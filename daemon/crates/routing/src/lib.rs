@@ -531,7 +531,9 @@ impl SocksAcceptor for NoopSocksAcceptor {
 #[cfg(test)]
 mod test_log {
     use std::io;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use tracing::subscriber::NoSubscriber;
+    use tracing::Dispatch;
 
     struct Log(Arc<Mutex<Vec<u8>>>);
 
@@ -548,6 +550,11 @@ mod test_log {
     /// Warnings and errors of this thread for as long as the first value lives,
     /// and how to read them.
     pub(crate) fn warnings() -> (tracing::subscriber::DefaultGuard, impl Fn() -> Vec<String>) {
+        // As long as there is one subscriber only, tracing asks the thread that comes to
+        // a line first whether it is wanted, and keeps the answer for all threads. That
+        // may be a test which listens to nothing. With a second one it asks them all.
+        static SECOND: OnceLock<Dispatch> = OnceLock::new();
+        SECOND.get_or_init(|| Dispatch::new(NoSubscriber::default()));
         let log = Arc::new(Mutex::new(Vec::new()));
         let writer = log.clone();
         let subscriber = tracing_subscriber::fmt()
@@ -561,6 +568,16 @@ mod test_log {
             text.lines().map(str::to_owned).collect()
         };
         (logging, read)
+    }
+
+    #[test]
+    fn a_line_that_another_thread_came_to_first_is_heard() {
+        let (_logging, log) = warnings();
+        let line = || tracing::warn!("a line");
+        std::thread::scope(|other| drop(other.spawn(line)));
+        assert_eq!(log(), [""; 0], "the other thread's");
+        line();
+        assert_eq!(log().len(), 1, "{:?}", log());
     }
 }
 
