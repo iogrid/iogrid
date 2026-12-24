@@ -37,9 +37,12 @@ const (
 	infoList = "Info.plist"
 	seals    = "_CodeSignature"
 
-	longestPart    = 255 // one name in a path
-	deepestPath    = 64
-	deepestBundle  = 16 // how many bundles may lie inside each other
+	longestPart   = 255 // one name in a path
+	deepestPath   = 64
+	deepestBundle = 16 // how many bundles may lie inside each other
+	// mostBundles is our own limit, far above any app: what is kept about each one would
+	// else grow faster than the list of the archive.
+	mostBundles    = 2000
 	longestName    = 50
 	longestVersion = 20
 	// Over a gap up to this long it is cheaper to read on than to ask the store again.
@@ -63,8 +66,12 @@ const deepestApp = 4 // in an .xcarchive it is the fourth name of the path
 // archive always gives the same bytes. What it has written is of no use after an error; a
 // *Problem says that no such file can be made.
 func Repack(f io.ReadSeeker, size int64, to io.Writer) (*App, error) {
-	return repack(usual, f, size, to)
+	return repack(forOneApp, f, size, to)
 }
+
+// forOneApp is as usual, with a shorter list: 60,000 files with names of 90 letters are
+// enough for an app, and two files that are made at once have to fit into the memory.
+var forOneApp = func() limits { l := usual; l.list = 8 << 20; return l }()
 
 func repack(most limits, f io.ReadSeeker, size int64, to io.Writer) (*App, error) {
 	c := &checker{f: f, size: uint64(max(size, 0)), app: true, most: most, damaged: Damaged}
@@ -309,6 +316,9 @@ func (in *inside) path(name string, parts []string, isFolder bool) error {
 				in.folders[here] = name
 			}
 		}
+		if len(in.folders) > mostBundles {
+			return problem(TooLarge, "it has more than %d extensions and frameworks", mostBundles)
+		}
 	}
 	if hidden {
 		return problem(Ambiguous, "with %.100q some readers take another list for that of the app or of a part of it", name)
@@ -419,11 +429,11 @@ func (in *inside) app() (*App, error) {
 	}
 	app := &App{
 		BundleID: l.text("CFBundleIdentifier"), MinimumOS: minimum,
-		Version: forTheScreen(text("CFBundleShortVersionString"), longestVersion),
-		Build:   forTheScreen(text("CFBundleVersion"), longestVersion),
+		Version: OneLine(text("CFBundleShortVersionString"), longestVersion),
+		Build:   OneLine(text("CFBundleVersion"), longestVersion),
 	}
-	app.Name = cmp.Or(forTheScreen(text("CFBundleDisplayName"), longestName), forTheScreen(text("CFBundleName"), longestName),
-		forTheScreen(l.text("CFBundleExecutable"), longestName), app.BundleID)
+	app.Name = cmp.Or(OneLine(text("CFBundleDisplayName"), longestName), OneLine(text("CFBundleName"), longestName),
+		OneLine(l.text("CFBundleExecutable"), longestName), app.BundleID)
 	return app, nil
 }
 
@@ -507,11 +517,11 @@ func iosVersion(s string) (string, bool) {
 	return fmt.Sprintf("%d.%d", major, minor), err == nil && err2 == nil
 }
 
-// forTheScreen returns a text from an app in one line without anything that nobody sees or
+// OneLine returns a text from an app in one line without anything that nobody sees or
 // that turns the direction of writing, because a person decides by it. A sign that joins two
 // others stays where a writing needs it: between two letters from Arabic to Sinhala, and in
 // small pictures.
-func forTheScreen(s string, longest int) string {
+func OneLine(s string, longest int) string {
 	joins := func(r rune) bool {
 		return r >= 0x600 && r <= 0xdff && unicode.IsLetter(r) || unicode.IsMark(r) && r <= 0xdff
 	}

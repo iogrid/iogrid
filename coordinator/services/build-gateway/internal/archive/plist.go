@@ -6,6 +6,8 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -371,6 +373,21 @@ func (l *binaryList) text(ref uint64) (*string, error) {
 		return nil, errUnreadable
 	}
 	return &s, nil
+}
+
+// Names returns the names at the top of a property list with at most 1 MiB, such as the
+// rights in an .entitlements file. ok is false if it cannot be read.
+func Names(r io.Reader) (names []string, ok bool, err error) {
+	b, ok, err := readAtMost(r, usual.infoList)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	left := room(usual.values)
+	l, unreadable := readList(b, &left)
+	if unreadable != nil {
+		return nil, false, nil
+	}
+	return slices.Sorted(maps.Keys(l)), true, nil
 }
 
 // readAtMost reads all of r, or says that it has more than most bytes.

@@ -1,0 +1,155 @@
+//go:build integration
+
+package install_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive/apptest"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
+)
+
+// slowStore takes a file only when it is told to.
+type slowStore struct {
+	*s3artifact.InMemory
+	begun chan struct{}
+	goOn  chan struct{}
+}
+
+func (s *slowStore) Put(ctx context.Context, key, contentType string, body io.Reader) error {
+	s.begun <- struct{}{}
+	select {
+	case <-s.goOn:
+		return s.InMemory.Put(ctx, key, contentType, body)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// oneApp is a build with an app, and what a Service needs beside it.
+type oneApp struct{ app []byte }
+
+func (o oneApp) Get(_ context.Context, workspaceID, id string) (*builds.Build, error) {
+	began := time.Now()
+	return &builds.Build{ID: id, WorkspaceID: workspaceID, Status: builds.StatusSucceeded, StartedAt: &began,
+		Job: builds.Job{Artifacts: []builds.Artifact{{Name: "Demo.xcarchive.zip", SizeBytes: int64(len(o.app)), ProviderID: "a-mac"}}}}, nil
+}
+
+func (o oneApp) OpenResult(context.Context, string, string, string) (*builds.Artifact, io.ReadSeekCloser, error) {
+	return nil, struct {
+		io.ReadSeeker
+		io.Closer
+	}{bytes.NewReader(o.app), io.NopCloser(nil)}, nil
+}
+
+func TestMaking_ALongWork(t *testing.T) {
+	defer install.SetTouchEvery(20 * time.Millisecond)()
+	dsn := os.Getenv("BUILD_GATEWAY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("BUILD_GATEWAY_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var ahead atomic.Int64
+	now := func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
+	st := store.NewPostgres(pool, now)
+	if err := st.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	files := &slowStore{s3artifact.NewInMemory(), make(chan struct{}, 9), make(chan struct{}, 9)}
+	replica := func() *install.Service {
+		s := install.New(install.Options{Store: st, Builds: oneApp{apptest.Archive("Demo", "org.example.demo", "1", nil)}, Storage: files, Now: now,
+			TrustedSince: func(context.Context, string) (time.Time, error) { return time.Unix(1, 0), nil }, Logger: slog.New(slog.DiscardHandler)})
+		t.Cleanup(func() { _ = s.Close(ctx) })
+		return s
+	}
+	one, two := replica(), replica()
+	n := 0
+	begin := func() (build string) {
+		t.Helper()
+		n++
+		build = fmt.Sprintf("build-%d-%d", time.Now().UnixNano(), n)
+		if _, err := one.NewLink(ctx, "ada", build, "", 0); !errors.Is(err, install.ErrMaking) {
+			t.Fatal(err)
+		}
+		<-files.begun
+		return build
+	}
+	state := func(build string) (s string) {
+		t.Helper()
+		_ = pool.QueryRow(ctx, `SELECT state FROM build_gateway_install_files WHERE build_id = $1`, build).Scan(&s)
+		return s
+	}
+
+	// It takes 20 minutes, and the other replica cleans up all the while.
+	build := begin()
+	for range 5 {
+		ahead.Add(int64(4 * time.Minute))
+		time.Sleep(150 * time.Millisecond) // it says that it is alive
+		if err := two.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if s := state(build); s != "making" {
+			t.Fatalf("after a while it is %q", s)
+		}
+	}
+	files.goOn <- struct{}{}
+	if _, err := two.NewLink(ctx, "ada", build, "", 10*time.Second); err != nil {
+		t.Errorf("a long work: %v", err)
+	}
+
+	// The replica is stopped in the middle. The other one can begin at once.
+	build = begin()
+	began := time.Now()
+	if err := one.Close(ctx); err != nil || time.Since(began) > 2*time.Second {
+		t.Errorf("the end took %s: %v", time.Since(began), err)
+	}
+	if s := state(build); s != "gone" {
+		t.Errorf("after the end it is %q", s)
+	}
+	files.goOn <- struct{}{}
+	if _, err := two.NewLink(ctx, "ada", build, "", 10*time.Second); err != nil {
+		t.Errorf("the other replica: %v", err)
+	}
+	<-files.begun
+
+	// The others took it for dead. It gives the work up and leaves nothing.
+	one = replica()
+	build = begin()
+	if _, err := pool.Exec(ctx, `UPDATE build_gateway_install_files SET state = 'gone' WHERE build_id = $1`, build); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); !one.Idle() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !one.Idle() {
+		t.Error("it goes on with what nobody waits for")
+	}
+	if err := two.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := state(build); s != "" {
+		t.Errorf("the row is still there: %q", s)
+	}
+	if n := len(files.Keys("installs/")); n != 2 {
+		t.Errorf("%d files, want the 2 that are ready", n)
+	}
+}

@@ -247,7 +247,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_files (
     bytes         BIGINT NOT NULL,
     touched_at    TIMESTAMPTZ NOT NULL
 );
-`
+` + installSchema
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
 		return fmt.Errorf("build-gateway: ensure schema: %w", err)
 	}
@@ -556,11 +556,16 @@ ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes, touched_at = EXCLUDED.to
 	return nil
 }
 
+// noFile is none in particular, for usage.
+var noFile builds.StoredFile
+
+// usage counts the files for iPhones as well, in what all have together.
 func usage(ctx context.Context, q interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, workspaceID string, except builds.StoredFile) (u builds.Usage, err error) {
 	err = q.QueryRow(ctx, `
-SELECT COALESCE(sum(bytes) FILTER (WHERE workspace_id = $1), 0)::bigint, COALESCE(sum(bytes), 0)::bigint
+SELECT COALESCE(sum(bytes) FILTER (WHERE workspace_id = $1), 0)::bigint,
+       (COALESCE(sum(bytes), 0) + (SELECT COALESCE(sum(bytes), 0) FROM build_gateway_install_files))::bigint
   FROM (SELECT workspace_id, max(bytes) AS bytes FROM build_gateway_files
          WHERE NOT (build_id = $2 AND place = $3) GROUP BY workspace_id, build_id, place) AS each_file`,
 		workspaceID, except.BuildID, except.Place).Scan(&u.Customer, &u.All)

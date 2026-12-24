@@ -13,53 +13,29 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive/apptest"
 )
 
 // --- programs ---------------------------------------------------------------
 
-func command(kind uint32, words ...uint32) []byte {
-	b := binary.LittleEndian.AppendUint32(nil, kind)
-	b = binary.LittleEndian.AppendUint32(b, uint32(8+4*len(words)))
-	for _, w := range words {
-		b = binary.LittleEndian.AppendUint32(b, w)
-	}
-	return b
-}
-
-func segmentAt(name string, begin, size uint32) []byte {
-	b := command(0x19, make([]uint32, 16)...)
-	copy(b[8:24], name)
-	binary.LittleEndian.PutUint32(b[40:], begin)
-	binary.LittleEndian.PutUint32(b[48:], size)
-	return b
-}
+// Short names for what other tests need as well.
+var (
+	command, segmentAt  = apptest.Command, apptest.Segment
+	onlyCommands, machO = apptest.Header, apptest.Program
+	xmlOf, str          = apptest.List, apptest.Text
+)
 
 var (
-	forPhone     = command(0x32, 2, 0x00110000, 0x001a0000, 0)
+	forPhone     = apptest.ForPhone
 	forSimulator = command(0x32, 7, 0x00110000, 0x001a0000, 0)
 	forMac       = command(0x32, 1, 0x00110000, 0x001a0000, 0)
 	forOldPhone  = command(0x25, 0x000b0000, 0x000d0000)
 )
 
 const intel = 0x01000007
-
-func onlyCommands(cpu uint32, cmds ...[]byte) []byte {
-	all := bytes.Join(cmds, nil)
-	b := []byte{0xcf, 0xfa, 0xed, 0xfe}
-	for _, w := range []uint32{cpu, 0, 2, uint32(len(cmds)), uint32(len(all)), 0, 0} {
-		b = binary.LittleEndian.AppendUint32(b, w)
-	}
-	return append(b, all...)
-}
-
-// machO is a program without code: its commands, room for one more, and an empty segment
-// for the signature.
-func machO(cpu uint32, cmds ...[]byte) []byte {
-	end := 32 + len(bytes.Join(cmds, nil)) + 72 + 16
-	b := onlyCommands(cpu, append(slices.Clone(cmds), segmentAt("__LINKEDIT", uint32(end), 0))...)
-	return append(b, make([]byte, end-len(b))...)
-}
 
 func signedMachO(cmds ...[]byte) []byte {
 	begin := uint32(len(machO(cpuARM64, append(slices.Clone(cmds), command(0x1d, 0, 0))...)))
@@ -153,21 +129,6 @@ func TestReadProgram(t *testing.T) {
 
 // --- property lists ----------------------------------------------------------
 
-func xmlOf(names ...string) string {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-`)
-	for i := 0; i < len(names); i += 2 {
-		fmt.Fprintf(&b, "\t<key>%s</key>\n\t%s\n", names[i], names[i+1])
-	}
-	return b.String() + "</dict>\n</plist>\n"
-}
-
-func str(s string) string { return "<string>" + s + "</string>" }
-
 // binaryOf writes the values as they are; refs in them take one byte. The first one is the
 // top one.
 func binaryOf(values ...string) []byte {
@@ -237,6 +198,21 @@ func TestReadList(t *testing.T) {
 		if err != c.err || err == nil && strings.Join(got, " ") != c.want {
 			t.Errorf("%s: %q, %v; want %q, %v", name, got, err, c.want, c.err)
 		}
+	}
+}
+
+func TestNames(t *testing.T) {
+	names, ok, err := Names(strings.NewReader(xmlOf("com.apple.b", "<true/>", "a", str("x"))))
+	if err != nil || !ok || !slices.Equal(names, []string{"a", "com.apple.b"}) {
+		t.Errorf("%q, %v, %v", names, ok, err)
+	}
+	for name, content := range map[string]string{"no list": "a text", "too long": strings.Repeat(" ", 1<<20) + xmlOf()} {
+		if names, ok, err := Names(strings.NewReader(content)); err != nil || ok || names != nil {
+			t.Errorf("%s: %q, %v, %v", name, names, ok, err)
+		}
+	}
+	if _, _, err := Names(iotest.ErrReader(errAway)); !errors.Is(err, errAway) {
+		t.Error(err)
 	}
 }
 
@@ -517,7 +493,7 @@ func TestRepack_Facts(t *testing.T) {
 	}
 }
 
-func TestForTheScreen(t *testing.T) {
+func TestOneLine(t *testing.T) {
 	for in, want := range map[string]string{
 		"  My   App\t2 ":                  "My App 2",
 		"a\u202eb\u2066c\ufeff\u00add":    "abcd",
@@ -531,7 +507,7 @@ func TestForTheScreen(t *testing.T) {
 		strings.Repeat("ä", 51):           strings.Repeat("ä", 49) + "\u2026",
 		"tag\U000e0041 private\ue000 end": "tag private end",
 	} {
-		if got := forTheScreen(in, 50); got != want {
+		if got := OneLine(in, 50); got != want {
 			t.Errorf("%q becomes %q, want %q", in, got, want)
 		}
 	}
@@ -636,14 +612,20 @@ type counting struct{ n int64 }
 
 func (c *counting) Write(p []byte) (int, error) { c.n += int64(len(p)); return len(p), nil }
 
-// Many files with long names in folders that all look like bundles: what is kept about them
+// Many files with long names, each in fourteen folders of its own: what is kept about them
 // grows with the list of the archive, which has a limit, and not faster.
 func TestRepack_ManyNames(t *testing.T) {
+	for ending, want := range map[string]string{".folder": NotAnApp, ".framework": TooLarge} {
+		t.Run(ending, func(t *testing.T) { manyNames(t, ending, want) })
+	}
+}
+
+func manyNames(t *testing.T, ending, want string) {
 	var b bytes.Buffer
 	w := zip.NewWriter(&b)
 	n := 0
-	for left := int(usual.list) - 1<<20; left > 0; n++ {
-		name := fmt.Sprintf("Payload/Demo.app/%s%05d", strings.Repeat(fmt.Sprintf("%05d.framework/", n), 14), n)
+	for left := int(forOneApp.list) - 1<<19; left > 0; n++ {
+		name := fmt.Sprintf("Payload/Demo.app/%s%05d", strings.Repeat(fmt.Sprintf("%05d%s/", n, ending), 14), n)
 		if _, err := w.CreateRaw(&zip.FileHeader{Name: name}); err != nil {
 			t.Fatal(err)
 		}
@@ -659,13 +641,13 @@ func TestRepack_ManyNames(t *testing.T) {
 	before, most := m.HeapAlloc, m.HeapAlloc
 	done := make(chan string)
 	began := time.Now()
-	go func() { _, _, code := repacked(t, b.Bytes(), usual); done <- code }()
+	go func() { _, _, code := repacked(t, b.Bytes(), forOneApp); done <- code }()
 	for {
 		select {
 		case code := <-done:
 			mb := (most - before) >> 20
 			t.Logf("%d files, %d MB, %s", n, mb, time.Since(began).Round(time.Millisecond))
-			if code != NotAnApp || mb > 250 {
+			if code != want || mb > 60 {
 				t.Errorf("%q, %d MB", code, mb)
 			}
 			return
