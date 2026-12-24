@@ -19,6 +19,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/geoip"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -153,18 +154,15 @@ func (h *SchedulingHandler) StreamHeartbeats(
 	// rebalance mid-stream). Used by the #359 geoip refresh path
 	// below.
 	//
-	// #381: pass the Connect peer address as a fallback so we always
-	// get *something* — even if it's the in-cluster Traefik pod IP
-	// (RFC1918, so the GeoIP lookup will skip it). The peer is a
-	// useful diagnostic signal: when it's the only candidate, we know
-	// the upstream proxy stripped/never-set the forwarded headers.
+	// #381: without X-Forwarded-For it is the peer, the in-cluster Traefik
+	// pod (RFC1918, so the GeoIP lookup will skip it).
 	hdr := stream.RequestHeader()
 	peerAddr := stream.Peer().Addr
-	clientIP := geoip.ExtractClientIP(hdr.Get, peerAddr)
+	clientIP := server.ClientIP(hdr, peerAddr)
 	// One-shot log per stream (not per heartbeat — bidi streams live
 	// for minutes-to-hours, so this is a single line per provider
-	// reconnect). Captures the full set of forwarded-header sources
-	// + peer addr so a future "geo cell still NULL after roll" symptom
+	// reconnect). Captures X-Forwarded-For as it came and the peer
+	// addr so a future "geo cell still NULL after roll" symptom
 	// is one `kubectl logs | grep heartbeat: stream opened` away from
 	// diagnosis instead of a multi-hop wire trace. The peer.Addr
 	// being RFC1918 (in-cluster) when XFF is missing is the canonical
@@ -174,8 +172,6 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		slog.String("client_ip", clientIP),
 		slog.String("peer_addr", peerAddr),
 		slog.String("xff", hdr.Get("X-Forwarded-For")),
-		slog.String("forwarded", hdr.Get("Forwarded")),
-		slog.String("x_real_ip", hdr.Get("X-Real-Ip")),
 	)
 	for {
 		hb, err := stream.Receive()

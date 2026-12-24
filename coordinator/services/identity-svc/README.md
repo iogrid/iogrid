@@ -19,7 +19,7 @@ identifier we **auto-merge silently** and audit the merge. See
 `docs/ARCHITECTURE.md` §"Authentication & identity model" for the model.
 
 Tokens:
-- **Access token** — RS256-signed, 15min, includes `sub` + `identifiers`
+- **Access token** — signed (EdDSA or RS256), 15min, includes `sub` + `identifiers`
   + `primary_email` + `roles` + `step_up` claim
 - **Refresh token** — opaque 32-byte random; SHA-256 hashed in DB;
   rotated on every refresh
@@ -28,7 +28,8 @@ Tokens:
 
 | Method | Path                                  | Auth        | Purpose                                  |
 |--------|---------------------------------------|-------------|------------------------------------------|
-| POST   | `/v1/auth/google/start`               | none        | Returns Google authorize URL + state     |
+| GET    | `/v1/.well-known/jwks.json`           | none        | The public keys of the access tokens; not published outside the cluster |
+| POST   | `/v1/auth/google/start`               | none        | Returns Google authorize URL + state; 501 without a Google client |
 | POST   | `/v1/auth/google/complete`            | none        | Exchanges code → AuthBundle              |
 | GET    | `/v1/auth/google/callback`            | none        | Browser-redirect form of Complete        |
 | POST   | `/v1/auth/magic-link/request`         | none        | Sends an emailed link                    |
@@ -55,6 +56,7 @@ Tokens:
 | POST   | `/v1/auth/siws/complete`              | bearer? *   | Verifies signature, binds wallet         |
 | GET    | `/v1/wallets/`                        | bearer      | Lists wallets bound to caller            |
 | DELETE | `/v1/wallets/{address}`               | bearer      | Removes one wallet binding               |
+| POST   | `/internal/v1/users/sign-in`          | service token | Finds or creates the user of a website sign-in |
 
 \* SIWS endpoints accept an optional bearer token. A `user_id` in the
 body must be the bearer's own; without a bearer no `user_id` is
@@ -115,13 +117,19 @@ BASE_URL=https://api.iogrid.org/identity   # public base for magic links
 DATABASE_URL=postgres://...                # required
 REDIS_URL=redis://localhost:6379/0         # optional (in-memory fallback)
 
-GOOGLE_CLIENT_ID=...                       # required for Google flow
-GOOGLE_CLIENT_SECRET=...                   # required for Google flow
+GOOGLE_CLIENT_ID=...                       # with neither, there is no sign-in with
+GOOGLE_CLIENT_SECRET=...                   # Google and the service never calls it
 GOOGLE_REDIRECT_URL=https://.../v1/auth/google/callback
 
-JWT_PRIVATE_KEY_PATH=/etc/identity/jwt/private.pem   # prod: SealedSecret mount
+# The signing key, in one of two forms (docs/runbooks/jwt-keypair-rotation.md):
+JWT_SIGNING_SECRET=...                     # at least 32 random characters
+# or
+JWT_PRIVATE_KEY_PATH=/etc/identity/jwt/private.pem   # RSA
 JWT_PUBLIC_KEY_PATH=/etc/identity/jwt/public.pem
-JWT_KEY_ID=primary                         # for kid rotation
+JWT_KEY_ID=primary                         # of the key in the files
+# Keys that only verify, for 15 minutes after a change:
+JWT_PREVIOUS_SIGNING_SECRET=
+JWT_VERIFIER_PUBLIC_KEY_PATHS=             # <key id>=<path>, comma-separated
 JWT_ISSUER=https://api.iogrid.org/identity
 JWT_AUDIENCE=gateway-bff,proxy-gateway     # comma-separated
 
@@ -154,8 +162,8 @@ ALLOWED_RETURN_HOSTS=iogrid.org                  # open-redirect allowlist
 
 ## Local development
 
-Three ways to satisfy the RS256 JWT keypair requirement — pick whichever
-matches your environment.
+The shortest way to a signing key is `JWT_SIGNING_SECRET=$(openssl rand -hex 32)`.
+There are three ways to an RSA keypair instead.
 
 ### Option 1 — committed dev fixture (preferred for unit / integration tests)
 
@@ -206,8 +214,7 @@ volumes:
 ```
 
 The Secret carries two keys: `private.pem` + `public.pem` (PEM-encoded
-RS256). Rotation playbook lives in `docs/RUNBOOKS.md` (see "JWT
-key rotation"). For local docker-compose dev, manually generate the
+RS256). Changing the key: `docs/runbooks/jwt-keypair-rotation.md`. For local docker-compose dev, manually generate the
 keypair:
 
 ```bash
@@ -248,32 +255,38 @@ The default CI workflow `.github/workflows/coordinator-ci.yml` runs only
 the unit suite. Integration tests run in the separate
 `identity-svc-integration.yml` workflow with a Postgres service container.
 
-## Auto-merge model
+## One person, one user
 
-```
-on Google sign-in (sub=X, email=Y, verified-secondaries=[Z1, Z2, ...]):
-  if identifier exists with (kind=google, subject=X):
-    use that user
-  else:
-    for each secondary in [Z1, Z2, ...]:
-      if identifier exists with (kind=magic_link, email=secondary, verified=true):
-        attach (google, X, Y) to that user
-        log merge_audit
-        notify both primary + secondary email
-        return that user
-    create fresh user with (google, X, Y)
+Every way to sign in ends in `userForSignIn` (`internal/auth/sign_in.go`): the
+e-mail link and Google on the API, and the website, which signs people in
+itself and asks `POST /internal/v1/users/sign-in` for the id (service token,
+never public). The first rule that fits decides:
 
-on magic-link redemption (email=W):
-  if identifier exists with (kind=magic_link, email=W):
-    use that user
-  else if identifier exists with (kind=google, email=W, verified=true):
-    -- this row is created if W was previously a Google-verified secondary
-    attach (magic_link, W) to that Google user
-    log merge_audit
-    return that user
-  else:
-    create fresh user with (magic_link, W)
-```
+1. The provider's own id of the person (Google `sub`) is known: that user.
+2. The proven address has a verified identifier:
+   - an e-mail link finds the user of the same address, else the user whose
+     Google account has it;
+   - Google finds the user of an e-mail link with its address or one of its
+     verified secondary addresses. An address of *another* Google account is
+     refused: Google gives an address of a closed account to a new one.
+   When the kind is new for the user, it is attached, a `merge_audit` row is
+   written and both addresses get a mail.
+3. The website knows the person under an id (`web_id`): a user with this id and
+   without any identifier gets the address. A user who has only a wallet does
+   not: they may have given the address up, and it may be somebody else's now.
+   If the id is free, it becomes the id of the new user, so that machines and
+   payouts registered under it stay.
+4. A new user with a personal workspace; pending invites become memberships.
+
+Addresses are compared without regard to capital letters. The website must
+send the address as it was proven, in small letters and without spaces around
+it; another one is refused and never changed into one that fits. Only verified
+identifiers count, never `users.primary_email`, which a person can write
+freely. The identifiers of a deleted account no longer count and are removed.
+Two first sign-ins at the same moment give one user (`store.ErrRetryTx`).
+
+Two users of one person from the time before this rule are joined by hand:
+`docs/runbooks/join-user-ids.md`.
 
 Audit row format: `merge_audit (primary_user_id, merged_user_id, reason,
 matched_email, matched_via, merged_at)`.

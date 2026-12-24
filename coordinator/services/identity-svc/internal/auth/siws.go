@@ -260,11 +260,13 @@ func (s *Service) UnbindWallet(ctx context.Context, userID uuid.UUID, walletAddr
 	if _, err := siws.DecodeAddress(walletAddress); err != nil {
 		return err
 	}
-	ident, err := s.Store.FindIdentifierBySubjectAndUser(ctx, nil, store.KindSolana, walletAddress, userID)
-	if err != nil {
-		return err
-	}
-	if err := s.Store.DeleteIdentifier(ctx, nil, ident.ID); err != nil {
+	if err := s.Store.WithTx(ctx, func(tx pgx.Tx) error {
+		ident, err := s.Store.FindIdentifierBySubjectAndUser(ctx, tx, store.KindSolana, walletAddress, userID)
+		if err != nil {
+			return err
+		}
+		return s.Store.RemoveIdentifier(ctx, tx, ident.ID, userID)
+	}); err != nil {
 		return err
 	}
 	s.Logger.Info("siws: wallet unbound",

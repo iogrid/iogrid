@@ -4,7 +4,8 @@
 # Default-deny + allow-intra-mesh policy for {{ $name }}. The proxy-gateway,
 # build-gateway, and gateway-bff services additionally accept traffic from
 # the ingress controller namespace. Other services are mesh-only (gRPC
-# calls between coordinator microservices).
+# calls between coordinator microservices), and a service with allowFrom
+# accepts only the services named there.
 #
 # Kept as L3/L4 defense-in-depth alongside the SPIFFE mutual-auth CNP in
 # ./ciliumnetworkpolicy.yaml (issue #35).
@@ -23,9 +24,18 @@ spec:
     - Ingress
     - Egress
   ingress:
+    {{- if $svc.allowFrom }}
+    - from:
+        {{- range $svc.allowFrom }}
+        - podSelector:
+            matchLabels:
+              {{- include "iogrid.selectorLabels" (dict "Release" $.Release "svcName" .) | nindent 14 }}
+        {{- end }}
+    {{- else }}
     # Intra-mesh: any pod in the same namespace may call us.
     - from:
         - podSelector: {}
+    {{- end }}
     # Ingress controller may reach the public-facing services.
     {{- if or (eq $name "gateway-bff") (eq $name "proxy-gateway") (eq $name "build-gateway") }}
     - from:

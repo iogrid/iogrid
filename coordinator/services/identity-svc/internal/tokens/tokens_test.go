@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
@@ -163,13 +165,134 @@ func TestEnsureAutogenKeypair_RegeneratesOnEachCall(t *testing.T) {
 	}
 }
 
-func TestSigner_PublicKeyPEM_RoundTrip(t *testing.T) {
-	signer := freshSigner(t)
-	pem, err := signer.PublicKeyPEM()
+const (
+	secretA = "0123456789abcdefghijklmnopqrstuv" // 32 characters
+	secretB = "vutsrqponmlkjihgfedcba9876543210"
+)
+
+func newSigner(t *testing.T, cfg SignerConfig) *Signer {
+	t.Helper()
+	cfg.Issuer, cfg.AccessTokenTTL = "https://test.iogrid.org", time.Minute
+	s, err := NewSigner(cfg)
 	if err != nil {
-		t.Fatalf("PublicKeyPEM: %v", err)
+		t.Fatal(err)
 	}
-	if !strings.Contains(string(pem), "BEGIN PUBLIC KEY") {
-		t.Fatalf("PEM missing BEGIN header: %s", pem)
+	return s
+}
+
+func issue(t *testing.T, s *Signer) string {
+	t.Helper()
+	tok, _, err := s.IssueAccessToken(uuid.New(), uuid.New(), "x@x.x", nil, nil, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+// The key must be the same after every start and in every later release, or all
+// users are signed out.
+func TestDerivedKeyNeverChanges(t *testing.T) {
+	s := newSigner(t, SignerConfig{Secret: secretA})
+	// Computed with another implementation (Python's cryptography).
+	const (
+		wantKid = "_WviWZ80rTk_BZeg9Qk90m6UdMku0waXgCR7NAFtGvg"
+		wantX   = "YLNNNhK05-ANGUwFQc0KHFURAytqVVaiR4lXJ2QFGDo"
+	)
+	if k := s.Keys(); len(k) != 1 || k[0].Kid != wantKid || k[0].X != wantX || s.KeyID() != wantKid ||
+		k[0].Kty != "OKP" || k[0].Crv != "Ed25519" || k[0].Alg != "EdDSA" {
+		t.Errorf("the key is %+v", k)
+	}
+	if newSigner(t, SignerConfig{Secret: secretB}).KeyID() == wantKid {
+		t.Error("another text gives the same key")
+	}
+}
+
+func TestSigningKeyHasOneSource(t *testing.T) {
+	priv, pub, err := EnsureAutogenKeypair(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, cfg := range map[string]SignerConfig{
+		"none":           {},
+		"both":           {Secret: secretA, PrivateKeyPath: priv, PublicKeyPath: pub},
+		"half a pair":    {PrivateKeyPath: priv},
+		"short":          {Secret: secretA[1:]},
+		"short in bytes": {Secret: strings.Repeat("é", 31)},
+		"short previous": {Secret: secretA, PreviousSecret: "short"},
+		"same id twice":  {PrivateKeyPath: priv, PublicKeyPath: pub, KeyID: "a", VerifyOnlyPaths: []string{"a=" + pub}},
+		"path alone":     {Secret: secretA, VerifyOnlyPaths: []string{pub}},
+	} {
+		s, err := NewSigner(cfg)
+		if err == nil {
+			t.Errorf("%s: accepted, key %s", name, s.KeyID())
+		} else if strings.Contains(err.Error(), secretA[1:]) {
+			t.Errorf("%s: the error has the secret in it", name)
+		}
+	}
+}
+
+// From key files to a secret and from one secret to the next: the tokens of the
+// key before stay good as long as it is given as a previous one.
+func TestChangeOfTheKey(t *testing.T) {
+	priv, pub, err := EnsureAutogenKeypair(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := newSigner(t, SignerConfig{PrivateKeyPath: priv, PublicKeyPath: pub, KeyID: "primary"})
+	first := newSigner(t, SignerConfig{Secret: secretA, VerifyOnlyPaths: []string{"primary=" + pub}})
+	second := newSigner(t, SignerConfig{Secret: secretB, PreviousSecret: secretA})
+	for _, c := range []struct {
+		name     string
+		from, by *Signer
+		ok       bool
+	}{
+		{"files by files", files, files, true},
+		{"files by first", files, first, true},
+		{"first by first", first, first, true},
+		{"first by second", first, second, true},
+		{"second by second", second, second, true},
+		{"files by second", files, second, false},
+		{"second by first", second, first, false},
+	} {
+		if _, err := c.by.Verify(issue(t, c.from)); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	if n := len(second.Keys()); n != 2 {
+		t.Errorf("%d keys are published during the change, want 2", n)
+	}
+}
+
+// A token cannot choose how it is checked.
+func TestVerifyTakesOnlyTheAlgorithmOfTheKey(t *testing.T) {
+	path, pub, err := EnsureAutogenKeypair(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := newSigner(t, SignerConfig{PrivateKeyPath: path, PublicKeyPath: pub, KeyID: "primary"})
+	derived := newSigner(t, SignerConfig{Secret: secretA})
+	for _, c := range []struct {
+		name   string
+		by     *Signer
+		method jwt.SigningMethod
+		key    any
+		ok     bool
+	}{
+		{"its own algorithm", files, jwt.SigningMethodRS256, files.key, true},
+		{"another RSA algorithm", files, jwt.SigningMethodPS256, files.key, false},
+		{"another hash", files, jwt.SigningMethodRS512, files.key, false},
+		{"its own algorithm", derived, jwt.SigningMethodEdDSA, derived.key, true},
+		{"public key as a shared secret", derived, jwt.SigningMethodHS256, []byte(derived.key.Public().(ed25519.PublicKey)), false},
+		{"no signature", derived, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, false},
+	} {
+		tok := jwt.NewWithClaims(c.method, jwt.MapClaims{"iss": "https://test.iogrid.org", "exp": time.Now().Add(time.Minute).Unix()})
+		tok.Header["kid"] = c.by.keyID
+		raw, err := tok.SignedString(c.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.by.Verify(raw); (err == nil) != c.ok {
+			t.Errorf("%s (%s): %v", c.name, c.method.Alg(), err)
+		}
 	}
 }

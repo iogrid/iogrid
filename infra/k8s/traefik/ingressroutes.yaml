@@ -51,6 +51,7 @@ spec:
     match: Host(`api.iogrid.org`) && !PathPrefix(`/metrics`)
     priority: 10
     middlewares:
+    - name: from-outside
     - name: cors-app-iogrid
     services:
     - name: gateway-bff
@@ -72,6 +73,7 @@ spec:
     # Sign-in by e-mailed link. The mail links to /v1/auth/magic-link/complete.
     match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/auth/magic-link/(request|complete)$`)
     middlewares:
+    - name: from-outside
     - name: cors-app-iogrid
     priority: 100
     services:
@@ -95,6 +97,7 @@ spec:
   - kind: Rule
     match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/auth/(refresh|sign-out)$`)
     middlewares:
+    - name: from-outside
     - name: cors-app-iogrid
     priority: 100
     services:
@@ -116,6 +119,7 @@ spec:
   - kind: Rule
     match: Host(`api.iogrid.org`) && Path(`/iogrid.providers.v1.SchedulingService/StreamHeartbeats`)
     middlewares:
+    - name: from-outside
     - name: cors-app-iogrid
     priority: 100
     services:
@@ -128,6 +132,7 @@ spec:
   - kind: Rule
     match: Host(`api.iogrid.org`) && PathRegexp(`^/api/v1/providers/(pair|[^/]+/capabilities)$`)
     middlewares:
+    - name: from-outside
     - name: cors-app-iogrid
     priority: 100
     services:
@@ -161,6 +166,7 @@ spec:
       || PathRegexp(`^/v1/vpn/customers/[^/]+/sessions(/terminate-all)?$`)
       || PathRegexp(`^/v1/vpn/providers/[^/]+/(register|candidates|health|offline|assigned-sessions|bound-sessions)$`))
     middlewares:
+    - name: from-outside
     - name: cors-app-iogrid
     priority: 100
     services:
@@ -188,6 +194,7 @@ spec:
   - kind: Rule
     match: Host(`api.iogrid.org`) && Path(`/iogrid.workloads.v1.WorkloadDispatchService/Dispatch`)
     middlewares:
+    - name: from-outside
     - name: cors-app-iogrid
     priority: 100
     services:
@@ -209,6 +216,8 @@ spec:
   # results back (docs/adr/0003): a Mac gets no address of the object store.
   - kind: Rule
     match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/providers/[^/]+/assigned-workloads(/[^/]+/(status|logs|source|artifacts/[^/]+))?$`)
+    middlewares:
+    - name: from-outside
     priority: 110
     services:
     - name: workloads-svc
@@ -339,6 +348,8 @@ spec:
   routes:
   - kind: Rule
     match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+)?)?$`) || Path(`/v1/xcode-versions`))
+    middlewares:
+    - name: from-outside
     priority: 100
     services:
     - name: build-gateway

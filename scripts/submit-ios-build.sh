@@ -26,9 +26,9 @@
 #                    the build goes on
 #
 # Auth: the API key is sent as `Authorization: Bearer <key>` (X-Iogrid-Api-Key
-# also accepted by the server). Obtain a key from the iogrid customer console /
-# billing-svc (or, for the devnet dogfood, the operator provisions one on the
-# build-gateway). NEVER commit your key.
+# also accepted by the server). iOS builds cannot be ordered yet, only our own projects have
+# a key (docs/how-to/submit-ios-build.md); one made on the website gets 401. NEVER
+# commit your key.
 #
 # Requires: bash, curl, and (optionally) jq for pretty output — falls back to
 # grep/sed if jq is absent.
@@ -60,7 +60,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-: "${IOGRID_API_KEY:?set IOGRID_API_KEY to your iogrid customer API key}"
+: "${IOGRID_API_KEY:?set IOGRID_API_KEY to your key for iOS builds}"
 if [[ -z "$CMD" ]]; then
   echo "ERROR: --cmd is required (the xcodebuild/shell command to run)" >&2
   exit 2

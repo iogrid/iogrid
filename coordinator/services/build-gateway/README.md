@@ -19,7 +19,7 @@ It does NOT:
 
 ## API
 
-All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer API key (or `X-Iogrid-Api-Key` header) validated against `billing-svc`. Every successful request is tagged with the `workspace_id` resolved from the key.
+All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer API key (or `X-Iogrid-Api-Key` header) from this service's own settings (`BUILD_GATEWAY_STATIC_API_KEY*`, below). A key made on the website is `billing-svc`'s and gets `401` here until #868 connects the two. Every successful request is tagged with the `workspace_id` resolved from the key.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -162,7 +162,8 @@ The random part keeps a repeated upload from changing a file that is being read.
 | `LISTEN_ADDR` | `:8080` | HTTP bind address. |
 | `BUILD_GATEWAY_DISPATCH_TOKEN` | (empty) | Shared secret for the internal endpoints (artifact upload, status, logs); the same value as on `workloads-svc`. Without it those endpoints refuse every call. Also sent to `workloads-svc`, which takes builds only with it. |
 | `IOGRID_SERVICE_TOKEN` | (empty) | Token this service sends to `workloads-svc` and `providers-svc`. Without it they refuse its calls. |
-| `BUILD_GATEWAY_STATIC_API_KEY` | (empty) | One-off API key registered in the in-memory validator. Useful for smoke testing before `billing-svc` is wired in. |
+| `BUILD_GATEWAY_STATIC_API_KEY` | (empty) | One API key. Without it and `BUILD_GATEWAY_STATIC_API_KEYS` every request gets `401`. |
+| `BUILD_GATEWAY_STATIC_API_KEYS` | (empty) | More keys, one per line or separated by `;`: `key=workspace:user:plan`. |
 | `BUILD_GATEWAY_STATIC_WORKSPACE` | `default-workspace` | Workspace id bound to `BUILD_GATEWAY_STATIC_API_KEY`. |
 | `BUILD_GATEWAY_STATIC_PLAN` | `free` | Plan tier (`free` / `pro` / `enterprise`) bound to the static key. |
 | `BUILD_GATEWAY_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_PATH_STYLE`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_CA_FILE` | (empty), path style `true` | The object store. |
@@ -189,7 +190,7 @@ The random part keeps a repeated upload from changing a file that is being read.
         v                          v                       v
 +-------------------+      +----------------+      +-------------------+
 |  auth.Validator   |      |  s3artifact    |      |  metering.Emitter |
-| (billing-svc API) |      |     (S3)       |      |   (NATS subject)  |
+| (keys in settings)|      |     (S3)       |      |   (NATS subject)  |
 +-------------------+      +----------------+      +-------------------+
 ```
 

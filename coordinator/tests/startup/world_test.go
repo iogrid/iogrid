@@ -13,11 +13,13 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	mathrand "math/rand/v2"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,7 +58,8 @@ func writeFile(t *testing.T, dir, name, content string) string {
 // postgres is the throwaway server of scripts/go-integration.sh, made as strict
 // as the platform's: it takes these logins only over TLS and with a password.
 type postgres struct {
-	admin      *pgx.Conn
+	mu         sync.Mutex
+	admin      *pgx.Conn // one statement at a time
 	host, port string
 	ca         string
 }
@@ -105,6 +108,8 @@ host all "/^startup_" all reject
 
 func (p *postgres) exec(t *testing.T, sql string) {
 	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if _, err := p.admin.Exec(context.Background(), sql); err != nil {
 		t.Fatalf("%.60s: %v", sql, err)
 	}
@@ -112,6 +117,8 @@ func (p *postgres) exec(t *testing.T, sql string) {
 
 func (p *postgres) scan(t *testing.T, into any, sql string, args ...any) {
 	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if err := p.admin.QueryRow(context.Background(), sql, args...).Scan(into); err != nil {
 		t.Fatalf("%.60s: %v", sql, err)
 	}
@@ -287,7 +294,10 @@ func startNATS(t *testing.T) *broker {
 
 func (b *broker) start(t *testing.T, opts *server.Options) {
 	t.Helper()
-	opts.Host, opts.Port, opts.NoSigs, opts.NoLog = "127.0.0.1", server.RANDOM_PORT, true, true
+	opts.Host, opts.NoSigs, opts.NoLog = "127.0.0.1", true, true
+	if opts.Port == 0 {
+		opts.Port = server.RANDOM_PORT
+	}
 	opts.JetStream, opts.StoreDir = true, t.TempDir()
 	srv, err := server.NewServer(opts)
 	if err != nil {
@@ -384,14 +394,25 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	t.Fatalf("waited 30 s for %s", what)
 }
 
+var handedOut sync.Map
+
+// freeAddr returns an address for a program that may start much later. A port
+// that the kernel chooses could be taken by then: it is from the range that the
+// kernel also uses for outgoing connections. These are below that range.
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		addr := fmt.Sprintf("127.0.0.1:%d", 15000+mathrand.IntN(17000))
+		if _, given := handedOut.LoadOrStore(addr, true); given {
+			continue
+		}
+		if l, err := net.Listen("tcp", addr); err == nil {
+			_ = l.Close()
+			return addr
+		}
 	}
-	defer l.Close()
-	return l.Addr().String()
+	t.Fatal("no free port")
+	return ""
 }
 
 // withDatabase sets the database number of a redis:// address.

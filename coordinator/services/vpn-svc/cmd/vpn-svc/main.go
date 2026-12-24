@@ -16,7 +16,6 @@ import (
 	"os"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nats-io/nats.go"
 
 	vdb "github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/db"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/earnings"
@@ -164,7 +163,7 @@ func main() {
 		}
 		logger.Info("$GRID escrow enabled",
 			slog.String("mint", mint),
-			slog.String("solana_rpc", rpcURL))
+			slog.String("solana_rpc", settings.Host(rpcURL))) // the rest can hold an API key
 	} else {
 		logger.Warn("$GRID escrow DISABLED — set GRID_TOKEN_MINT_ADDRESS to enable",
 			slog.String("impact", "payment_authorization in session requests is ignored; /heartbeat returns 503"))
@@ -175,17 +174,15 @@ func main() {
 	// stream. NATS_URL empty → batcher disabled (dev/local mode), the
 	// service still serves traffic but providers don't earn.
 	if natsURL := os.Getenv("NATS_URL"); natsURL != "" {
-		nc, err := natsconn.Connect(natsURL,
-			nats.Name(serviceName),
-			nats.MaxReconnects(-1))
+		nc, err := natsconn.Open(natsURL, serviceName, logger, natsconn.Billing)
 		if err != nil {
-			logger.Error("nats connect failed", slog.String("error", err.Error()))
+			logger.Error("nats setup failed", slog.String("error", err.Error()))
 			os.Exit(1)
 		}
 		defer nc.Close()
 		batcher, err := earnings.New(earnings.Config{
 			Store:     st,
-			Publisher: &earnings.NATSPublisher{NC: nc},
+			Publisher: nc,
 			Logger:    logger.With(slog.String("subsystem", "earnings")),
 		})
 		if err != nil {
@@ -197,7 +194,7 @@ func main() {
 				logger.Warn("earnings batcher exited", slog.String("error", err.Error()))
 			}
 		}()
-		logger.Info("earnings batcher started", slog.String("nats_url", nc.ConnectedUrlRedacted())) // natsURL may carry a password
+		logger.Info("earnings batcher started")
 	} else {
 		logger.Warn("earnings batcher DISABLED — set NATS_URL to enable",
 			slog.String("impact", "providers earn nothing from VPN bytes"))

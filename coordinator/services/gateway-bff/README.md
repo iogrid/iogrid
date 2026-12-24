@@ -44,7 +44,7 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/customer/api-keys?workspace_id=`                     | Lists keys (no plaintexts).                                      |
 | DELETE | `/customer/api-keys/{id}?workspace_id=`                | Revokes a key.                                                   |
 | GET    | `/customer/usage?workspace_id=&start=&end=`            | Metering aggregates from billing-svc.                            |
-| POST   | `/customer/workloads`                                  | Submits a workload to workloads-svc.                             |
+| POST   | `/customer/workloads`                                  | Submits a workload to workloads-svc. iOS builds: 400, they go to `POST /v1/builds` of build-gateway. |
 | GET    | `/customer/workloads/{id}/events`                      | **SSE** — per-workload status updates.                           |
 
 ### Admin (`/admin`) — `ADMIN` role required
@@ -52,7 +52,8 @@ in `Authorization: Bearer <jwt>`.
 | Method | Path                                | Notes                                                |
 | ------ | ----------------------------------- | ---------------------------------------------------- |
 | GET    | `/admin/abuse-queue`                | Active anti-abuse rule set + ruleset hash.           |
-| POST   | `/admin/abuse/{id}/resolve`         | Records an allow/block decision for a flagged event. |
+| GET    | `/admin/providers/{id}/earnings`    | Earnings of any provider.                            |
+| GET    | `/admin/providers/{id}/audit/stream` | **SSE** — transparency feed of any provider.        |
 
 ### Consumer VPN (`/vpn`)
 
@@ -93,8 +94,9 @@ data: <JSON payload>
 
 ## Authentication
 
-- Bearer JWTs (RS256), validated against the JWKS set fetched from
-  `identity-svc`. The JWKS set is cached and refreshed every
+- Bearer JWTs, validated against the JWKS set fetched from
+  `identity-svc`: RS256 with an RSA key, EdDSA with an Ed25519 key. The key
+  decides which one, not the token. The JWKS set is cached and refreshed every
   `JWKS_REFRESH_INTERVAL` (default 15 min); the resolver also re-polls
   on cache-miss to pick up freshly rotated `kid`s without waiting a
   full TTL.
@@ -109,7 +111,7 @@ Per-key token-bucket, applied AFTER auth runs so authenticated callers
 key on user-id rather than IP:
 
 - Authenticated: `AUTHED_RATE_PER_SEC` (60/s default), burst `AUTHED_BURST` (120 default), keyed on user UUID.
-- Anonymous: `ANONYMOUS_RATE_PER_SEC` (10/s default), burst `ANONYMOUS_BURST` (20 default), keyed on client IP (with `X-Forwarded-For` + `X-Real-IP` honored).
+- Anonymous: `ANONYMOUS_RATE_PER_SEC` (10/s default), burst `ANONYMOUS_BURST` (20 default), keyed on the address of the client: the last entry of `X-Forwarded-For`, which the edge adds (`TRUSTED_PROXY_HOPS`, 1 by default). `X-Real-IP` is not read.
 - Exceeded → HTTP 429 with `Retry-After` header and a JSON envelope
   `{code:"rate_limited", message, retry_after_s}`.
 
@@ -143,6 +145,7 @@ bounded under churn.
 | `DOWNSTREAM_TIMEOUT`      | `10s`                                                         | Per-call timeout for every Connect client.             |
 | `DOWNSTREAM_RETRIES`      | `2`                                                           | Retries on transient (Unavailable / DeadlineExceeded). |
 | `JWKS_URL`                | `http://identity-svc:8080/v1/.well-known/jwks.json`           | Identity-svc JWKS endpoint.                            |
+| `PROXY_ENDPOINT`          | `proxy.iogrid.org:443`                                        | Proxy address for a new customer. Empty: no proxy here. |
 | `JWT_ISSUER`              | `https://api.iogrid.org/identity`                             | Expected `iss` claim.                                  |
 | `JWT_AUDIENCE`            | `gateway-bff`                                                 | Expected entry in `aud`.                               |
 | `JWKS_REFRESH_INTERVAL`   | `15m`                                                         | How often to re-poll the JWKS.                         |

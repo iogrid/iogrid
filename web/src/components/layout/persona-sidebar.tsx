@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useWorkspaceLink } from "@/lib/use-workspace";
 import { cn } from "@/lib/utils";
 
 /**
@@ -26,6 +27,7 @@ export function PersonaSidebar({
   items: SectionNavItem[];
 }) {
   const pathname = usePathname();
+  const link = useWorkspaceLink();
   return (
     <aside
       aria-label={`${title} navigation`}
@@ -47,7 +49,7 @@ export function PersonaSidebar({
           return (
             <li key={it.href}>
               <Link
-                href={it.href}
+                href={link(it.href)}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "block rounded-md px-3 py-2 text-sm font-medium transition",

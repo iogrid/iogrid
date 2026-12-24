@@ -121,6 +121,20 @@ func TestVerifyBearer_ServiceToken_SetsUserFromHeader(t *testing.T) {
 	}
 }
 
+func TestVerifyBearer_ServiceToken_RefusedFromOutside(t *testing.T) {
+	t.Setenv("IOGRID_SERVICE_TOKEN", "shh-secret")
+	h := VerifyBearer(freshSigner(t))(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if id, ok := AuthedUser(r.Context()); ok {
+			t.Errorf("a caller from outside is user %s", id)
+		}
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer shh-secret")
+	req.Header.Set("X-Iogrid-User-Id", uuid.NewString())
+	req.Header.Set("X-Iogrid-From-Outside", "1")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+}
+
 func TestVerifyBearer_ServiceToken_BadHeaderRejected(t *testing.T) {
 	signer := freshSigner(t)
 	t.Setenv("IOGRID_SERVICE_TOKEN", "shh-secret")

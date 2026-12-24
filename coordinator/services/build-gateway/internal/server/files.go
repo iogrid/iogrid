@@ -12,6 +12,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // The routes that carry files (ADR 0003), and the log.
@@ -121,7 +122,8 @@ const (
 // Last-Event-ID, and goes on until the build has ended. It reads the store, so that
 // it does not matter which replica gets the lines, and an old log can be read too.
 func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	ctx, stop := sharedserver.UntilStop(r.Context())
+	defer stop()
 	id, _ := auth.IdentityFrom(ctx)
 	buildID := chi.URLParam(r, "id")
 	// Tenancy check: 404 if the caller doesn't own the build.

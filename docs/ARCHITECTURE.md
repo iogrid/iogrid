@@ -201,7 +201,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 | **providers-svc** | Providers | Registration, capability inventory, scheduling state, opt-ins, transparency dashboard backend, audit log |
 | **workloads-svc** | Workloads | Customer workload submission, scheduling, dispatch, retry/failover, result delivery |
 | **antiabuse-svc** | Anti-abuse | Pre-flight filtering (CSAM, fraud, port restrictions, rate limits), abuse detection, customer flagging |
-| **billing-svc** | Billing | Prepaid balances, provider payouts in $GRID, metering aggregation, invoice generation. The Stripe and MoonPay adapters are switched off: no key is set |
+| **billing-svc** | Billing | API keys, metering aggregation, the record of sessions and builds in $GRID, invoice generation. It pays nothing out. The Stripe and MoonPay adapters are switched off: no key is set |
 | **telemetry-svc** | Observability | Metric collection, log/trace ingestion, alerting rules |
 | **gateway-bff** | Web BFF | Backend-for-Frontend for the management plane: aggregates calls across services, handles real-time SSE/WebSocket streams to web clients |
 | **proxy-gateway** | Customer-facing proxy | SOCKS5/HTTP CONNECT entry on `proxy.iogrid.org:443`, TLS termination, dispatches to providers via providers-svc |
@@ -226,7 +226,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 ### 3.4 Database strategy
 
 - **Postgres per service** — logical separation; physically shares the same CNPG cluster in Phase 0/1 (graduates to per-service Postgres clusters in Phase 2). No cross-service joins; cross-service reads via gRPC API. Outbox pattern for transactional event emission.
-- **Valkey** (today still one Redis; plain commands only) for hot routing state (active sessions, provider capability snapshots, rate-limit counters).
+- **Valkey** (today still one Redis; plain commands only) for hot routing state (active sessions, provider capability snapshots, rate-limit counters), and for the usage of the proxy until NATS has stored it.
 - **Object storage** (S3-compatible) for build artefacts, audit log archives, large transient blobs.
 
 ### 3.5 Proto management (Buf)
@@ -359,7 +359,7 @@ The Google verified-emails trick: Google APIs expose all emails verified on a Go
 
 ### 5.3 JWT issuance
 
-- Short-lived access token: 15 minutes, RS256-signed, includes user ID + active roles.
+- Short-lived access token: 15 minutes, signed (EdDSA or RS256), includes user ID + active roles.
 - Refresh token: 30 days, opaque, stored server-side (rotation on use).
 - Session revocation: users can revoke any session from `/account/sessions`.
 

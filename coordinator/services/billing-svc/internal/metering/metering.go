@@ -28,24 +28,29 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nats-io/nats.go"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
-// StreamName is the JetStream stream containing metering events.
-const StreamName = "BILLING"
-
-// SubjectMetering is the wildcard subject pattern: BILLING.<workload_type>.
+// SubjectMetering is the wildcard subject pattern: BILLING.metering.<what>.
 const SubjectMetering = "BILLING.metering.>"
 
 // ConsumerName is the durable consumer used by billing-svc.
 const ConsumerName = "billing-svc-metering"
+
+// redeliverAfter is the pause before an event that the database did not take is
+// tried again.
+const redeliverAfter = 10 * time.Second
+
+// storeLimit is the time that the database has for one event.
+const storeLimit = 10 * time.Second
 
 // Event is the on-wire JSON envelope.
 type Event struct {
@@ -103,108 +108,70 @@ func (e *Event) ToStoreEvent() (store.UsageEvent, error) {
 	}, nil
 }
 
-// Consumer wraps the JetStream consumer + store mutator.
+// Consumer stores the metering events of the BILLING stream.
 type Consumer struct {
-	nc     *nats.Conn
-	js     jetstream.JetStream
-	cons   jetstream.Consumer
+	nats   *natsconn.Client
 	store  *store.Store
 	logger *slog.Logger
 }
 
-// NewConsumer connects to NATS, ensures the BILLING stream + durable
-// consumer exists, and returns a Consumer ready for Run().
-func NewConsumer(ctx context.Context, url string, st *store.Store, logger *slog.Logger) (*Consumer, error) {
-	if logger == nil {
-		logger = slog.Default()
-	}
-	nc, err := natsconn.Connect(url)
+// NewConsumer returns a Consumer ready for Run. NATS may be away.
+func NewConsumer(url string, st *store.Store, logger *slog.Logger) (*Consumer, error) {
+	client, err := natsconn.Open(url, "iogrid-billing-svc", logger, natsconn.Billing)
 	if err != nil {
-		return nil, fmt.Errorf("nats connect: %w", err)
+		return nil, err
 	}
-	js, err := jetstream.New(nc)
-	if err != nil {
-		nc.Close()
-		return nil, fmt.Errorf("jetstream new: %w", err)
-	}
-	stream, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:      StreamName,
-		Subjects:  []string{SubjectMetering},
-		Retention: jetstream.LimitsPolicy,
-		MaxAge:    14 * 24 * time.Hour,
-	})
-	if err != nil {
-		nc.Close()
-		return nil, fmt.Errorf("create stream: %w", err)
-	}
-	cons, err := stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
+	return &Consumer{nats: client, store: st, logger: logger}, nil
+}
+
+// Run stores events until ctx is cancelled.
+func (c *Consumer) Run(ctx context.Context) {
+	c.nats.Consume(ctx, natsconn.Billing, jetstream.ConsumerConfig{
 		Durable:       ConsumerName,
-		AckPolicy:     jetstream.AckExplicitPolicy,
-		MaxDeliver:    5,
 		FilterSubject: SubjectMetering,
-	})
-	if err != nil {
-		nc.Close()
-		return nil, fmt.Errorf("create consumer: %w", err)
-	}
-	return &Consumer{nc: nc, js: js, cons: cons, store: st, logger: logger}, nil
-}
-
-// Run blocks on the consumer pull loop. Returns when ctx is cancelled.
-func (c *Consumer) Run(ctx context.Context) error {
-	iter, err := c.cons.Messages()
-	if err != nil {
-		return err
-	}
-	defer iter.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-		msg, err := iter.Next()
-		if err != nil {
-			if errors.Is(err, jetstream.ErrMsgIteratorClosed) {
-				return nil
-			}
-			return err
-		}
-		c.handle(ctx, msg)
-	}
-}
-
-// HandleEvent persists a single event. Exported so unit tests can call
-// it without spinning up a real NATS stream.
-func (c *Consumer) HandleEvent(ctx context.Context, e *Event) error {
-	row, err := e.ToStoreEvent()
-	if err != nil {
-		return err
-	}
-	return c.store.RecordUsageEvent(ctx, row)
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		// No MaxDeliver: the sender has already marked the event as billed, so
+		// it must outlast any time that the database is away.
+	}, c.handle)
 }
 
 func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) {
 	var e Event
-	if err := json.Unmarshal(msg.Data(), &e); err != nil {
-		c.logger.Warn("metering: invalid JSON, acking and dropping",
-			slog.String("error", err.Error()))
-		_ = msg.Ack()
-		return
+	err := json.Unmarshal(msg.Data(), &e)
+	var row store.UsageEvent
+	if err == nil {
+		row, err = e.ToStoreEvent()
 	}
-	if err := c.HandleEvent(ctx, &e); err != nil {
-		c.logger.Error("metering: persist failed, will redeliver",
-			slog.String("workload_id", e.WorkloadID),
+	if err == nil {
+		// Without an end, one silent connection would hold all events after this one.
+		ctx, cancel := context.WithTimeout(ctx, storeLimit)
+		defer cancel()
+		err = c.store.RecordUsageEvent(ctx, row)
+		if err != nil && !unusable(err) {
+			c.logger.Error("metering: persist failed, will redeliver",
+				slog.String("workload_id", e.WorkloadID),
+				slog.String("error", err.Error()))
+			_ = msg.NakWithDelay(redeliverAfter)
+			return
+		}
+	}
+	if err != nil {
+		c.logger.Error("metering: event cannot be used, dropping it",
+			slog.String("event", string(msg.Data())),
+			slog.String("subject", msg.Subject()),
 			slog.String("error", err.Error()))
-		_ = msg.Nak()
+		_ = msg.Term()
 		return
 	}
 	_ = msg.Ack()
 }
 
-// Close releases the NATS connection.
-func (c *Consumer) Close() {
-	if c.nc != nil {
-		c.nc.Drain() //nolint:errcheck
-	}
+// unusable says that the database will never take this event, however often it is
+// tried: its values are not possible (class 22) or not allowed (class 23).
+func unusable(err error) bool {
+	var refused *pgconn.PgError
+	return errors.As(err, &refused) && (strings.HasPrefix(refused.Code, "22") || strings.HasPrefix(refused.Code, "23"))
 }
+
+// Close releases the NATS connection.
+func (c *Consumer) Close() { c.nats.Close() }

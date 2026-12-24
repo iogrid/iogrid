@@ -71,4 +71,4 @@ export const PROVIDER_EMPTY_AUDIT_SUBTITLE =
 
 /** Canonical subtitle for /provider/staking (issue #313). */
 export const PROVIDER_EMPTY_STAKING_SUBTITLE =
-  "Stake $GRID against a paired provider to earn yield bonuses.";
+  "The lockup of your earnings will appear here once a provider is paired.";

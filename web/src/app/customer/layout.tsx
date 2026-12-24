@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { WorkspaceChoice } from "@/components/dashboard/workspace-choice";
 import { AppShell } from "@/components/layout/app-shell";
 
 export const metadata: Metadata = {
@@ -16,7 +17,7 @@ const ITEMS = [
 export default function CustomerLayout({ children }: { children: React.ReactNode }) {
   return (
     <AppShell persona="customer" title="Customer" items={ITEMS}>
-      {children}
+      <WorkspaceChoice>{children}</WorkspaceChoice>
     </AppShell>
   );
 }

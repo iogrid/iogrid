@@ -9,11 +9,13 @@ import (
 	"encoding/pem"
 	"log/slog"
 	"math/big"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -36,7 +38,7 @@ func start(t *testing.T) {
 		t.Setenv(name, "")
 	}
 	bindingURL, natsUserFile = "", ""
-	hidden = map[string]bool{}
+	hidden = map[string]string{}
 	replacer.Store(nil)
 }
 
@@ -185,7 +187,7 @@ func TestDatabaseBinding(t *testing.T) {
 	for name, change := range map[string]map[string]string{
 		"as the platform writes it": nil,
 		"special characters everywhere": {
-			"username": nasty, "database": "my/db?x#y%20z", "host": "db.example.org",
+			"username": nasty, "database": "my@db/x?y#z%20", "host": "db.example.org",
 		},
 		"IPv6":             {"host": "fd00::1"},
 		"another password": {"password": "%2F%zz"},
@@ -204,8 +206,8 @@ func TestDatabaseBinding(t *testing.T) {
 			}
 			for _, setting := range databaseSettings {
 				cfg, err := pgx.ParseConfig(os.Getenv(setting))
-				if err != nil {
-					t.Fatalf("%s: the driver refuses it", setting)
+				if err != nil || Misread(os.Getenv(setting)) {
+					t.Fatalf("%s: it is refused", setting)
 				}
 				for part, got := range map[string]string{
 					"host": cfg.Host, "database": cfg.Database, "username": cfg.User, "password": cfg.Password,
@@ -485,6 +487,123 @@ func TestWriterHidesWhatIsSecret(t *testing.T) {
 		if got := write(t, in); got != want {
 			t.Errorf("%s\n came out as %s\n want %s", in, got, want)
 		}
+	}
+}
+
+// The RPC address can have its API key everywhere but in the host. What is
+// checked is the address itself and the error that net/http makes of it.
+func TestWriterHidesTheRPCAddress(t *testing.T) {
+	for _, addr := range []string{
+		"http://127.0.0.1:1?api-key=S3cret-key-1",
+		"http://127.0.0.1:1/?api-key=S3cret-key-1",
+		"http://127.0.0.1:1?S3cret-key-1",
+		"http://127.0.0.1:1/v2/S3cret-key-1",
+		"http://127.0.0.1:1/S3cret-key-1/?network=devnet&k=S3cret-key-2",
+		"http://127.0.0.1:1?api-key=short",
+		"http://rpcuser:S3cret-key-1@127.0.0.1:1",
+		"http://rpcuser:S3cret%2Fkey-1@127.0.0.1:1/",
+		"http://rpcuser:short@127.0.0.1:1",
+		"http://rpcuser:S3cret-key-1@127.0.0.1:1/v2/S3cret-key-2",
+		"http://S3cret-key-1@127.0.0.1:1",
+		"http://S3cret-key-1:@127.0.0.1:1/",
+		"http://S3cret-key-1:x@127.0.0.1:1/",
+		// Not percent-encoded: the first three are not valid, the others are
+		// and mean something else.
+		"http://rpcuser:S3cret-key-1/S3cret-key-2@127.0.0.1:1",
+		"http://rpcuser:S3cret-key-1%zz@127.0.0.1:1",
+		`http://rpcuser:S3cret-"key"-1 /x@127.0.0.1:1/?k=S3cret-key-2`,
+		"http://rpcuser:/S3cret-key-1@127.0.0.1:1/?api-key=S3cret-key-2",
+		"http://rpcuser:1/S3cret-key-1@127.0.0.1:1",
+		"http://rpcuser:1?S3cret-key-1@127.0.0.1:1",
+		"http://rpcuser:1#S3cret-key-1@127.0.0.1:1",
+		"http://rpcuser:S3cret-key-1@S3cret-key-2/x@127.0.0.1:1",
+	} {
+		start(t)
+		t.Setenv("SOLANA_RPC_URL", addr)
+		mustLoad(t)
+		client := http.Client{Timeout: time.Second}
+		_, err := client.Get(addr)
+		if err == nil {
+			t.Fatalf("%s: somebody answers", addr)
+		}
+		for what, text := range map[string]string{"the address": addr, "the error": err.Error()} {
+			got := write(t, text)
+			for _, s := range []string{"S3cret", "short", "key-1", "key-2"} {
+				if strings.Contains(got, s) {
+					t.Errorf("%s: %s in the log has the secret in it: %s", addr, what, got)
+					break
+				}
+			}
+			if !Misread(addr) && !strings.Contains(got, "127.0.0.1:1") {
+				t.Errorf("%s: %s in the log has lost the host: %s", addr, what, got)
+			}
+		}
+	}
+}
+
+// On a developer's machine the password is often a word that stands in every
+// other line of the log.
+func TestWriterLeavesOrdinaryWordsAlone(t *testing.T) {
+	for _, word := range []string{"postgres", "identity-svc", "iogrid"} {
+		start(t)
+		t.Setenv("DATABASE_URL", "postgres://postgres:"+word+"@db/postgres")
+		t.Setenv("REDIS_URL", "redis://:"+word+"@cache:6379")
+		t.Setenv("NATS_URL", "nats://"+word+":"+word+"@a:4222,nats://"+word+"@b:4222")
+		t.Setenv("SOLANA_RPC_URL", "https://"+word+":short@rpc.example.org/?cluster="+word)
+		mustLoad(t)
+		for in, want := range map[string]string{
+			word + " build store ready":                  word + " build store ready",
+			"incident store wired (" + word + ")":        "incident store wired (" + word + ")",
+			"user=" + word + " database=" + word:         "user=" + word + " database=" + word,
+			os.Getenv("DATABASE_URL"):                    "postgres://postgres:[hidden]@db/postgres",
+			os.Getenv("REDIS_URL"):                       "redis://:[hidden]@cache:6379",
+			os.Getenv("NATS_URL"):                        "nats://" + word + ":[hidden]@a:4222,nats://[hidden]@b:4222",
+			os.Getenv("SOLANA_RPC_URL"):                  "https://[hidden]@rpc.example.org[hidden]",
+			`dial "nats://x:` + word + `@a:4222" failed`: `dial \"nats://x:[hidden]@a:4222\" failed`,
+		} {
+			if got := write(t, in); got != want {
+				t.Errorf("%s\n came out as %s\n want %s", in, got, want)
+			}
+		}
+	}
+
+	start(t)
+	dir := binding(t, map[string]string{"password": "postgres"})
+	t.Setenv(bindingDir, dir)
+	mustLoad(t)
+	if _, ok, err := DatabasePassword(os.Getenv("DATABASE_URL")); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if got := write(t, "vpn store ready: postgres"); got != "vpn store ready: postgres" {
+		t.Errorf("with a binding: %s", got)
+	}
+}
+
+func TestMisreadAndHost(t *testing.T) {
+	for addr, host := range map[string]string{
+		"postgres://u:p@db:5432/x":              "db:5432",
+		"postgres://u:p@ss@db/x":                "db",
+		"postgres://u:%2Fp%3F%23%40@db/a%40b":   "db",
+		"postgres://db/x?user=u":                "db",
+		"redis://cache:6379/0":                  "cache:6379",
+		"redis://:p@[fd00::1]:6379":             "[fd00::1]:6379",
+		"https://rpc.example.org?api-key=k":     "rpc.example.org",
+		"https://user:p@rpc.example.org/v2/key": "rpc.example.org",
+	} {
+		if Misread(addr) || Host(addr) != host {
+			t.Errorf("%s: misread %v, host %q, want %q", addr, Misread(addr), Host(addr), host)
+		}
+	}
+	for _, password := range []string{"/p", "1/p", "a/b", "?p", "1?p", "#p", "1#p", "a@b/c", "a@b?c", "a@b#c", "a@1/b", "/", "/@"} {
+		for _, rest := range []string{"db:5432/x", "db", "db:1?y=z"} {
+			addr := "postgres://u:" + password + "@" + rest
+			if !Misread(addr) || Host(addr) != "" {
+				t.Errorf("%s: misread %v, host %q", addr, Misread(addr), Host(addr))
+			}
+		}
+	}
+	if got := Host("http://u:p%zz@h"); got != "" {
+		t.Errorf("host of an address that is not valid: %q", got)
 	}
 }
 

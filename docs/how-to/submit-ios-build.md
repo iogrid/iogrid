@@ -4,6 +4,9 @@ You give ioGrid a build command. A Mac runs it in a fresh VM, you see the log li
 and get the finished app back. The VM is deleted afterwards. The contract behind
 this page is [ADR 0003](../adr/0003-ios-build-delivery.md).
 
+This is the only way in: the website's workloads form and
+`POST /api/v1/customer/workloads` refuse iOS builds. Refs #868.
+
 | Your code | How | Which Macs |
 |---|---|---|
 | private | `iogrid build`, or the GitHub action below: they send your checkout | trusted Macs only |
@@ -12,10 +15,9 @@ this page is [ADR 0003](../adr/0003-ios-build-delivery.md).
 
 ## The API key
 
-You need an API key for builds. There is no page that makes one yet: write to
-<support@iogrid.org>, and ioGrid sends you one for your workspace. The key from
-`iogrid.org/customer/vpn`, which `iogrid login` stores, is for the VPN. With it, or with
-any other unknown key, the service answers `401 invalid_api_key`.
+iOS builds cannot be ordered yet. Only our own projects have a key for them: the operator
+adds it to the settings of build-gateway. A key made on the website, also the one that
+`iogrid login` stores, does not work here and gets `401 invalid_api_key` (#868).
 
 Give the key to the tool in the environment variable `IOGRID_API_KEY`, and in GitHub
 Actions as a secret. Never commit it.

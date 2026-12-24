@@ -23,8 +23,7 @@ customer. Switch ping's build path to the iogrid API. ZERO SSH from here on.
 WHAT IOGRID GIVES YOU
 - A REST API at https://build.iogrid.org. You submit a build with one POST +
   an API key; a real macOS provider runs your xcodebuild on Xcode 26.5; you
-  poll status and stream live logs. The provider is paid in devnet $GRID.
-  You never touch the Mac.
+  poll status and stream live logs. You never touch the Mac.
 
 CREDENTIAL
 - You need an iogrid customer API key. Ask the iogrid operator/session for one

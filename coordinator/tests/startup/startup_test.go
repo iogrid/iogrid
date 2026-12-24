@@ -11,10 +11,7 @@ package startup
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -32,7 +29,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
@@ -51,7 +47,7 @@ type world struct {
 
 // service is one binary and what it needs to start.
 type service struct {
-	name, dir string            // services/<dir>/cmd/<name>; dir defaults to name
+	name      string            // services/*/cmd/<name>
 	database  bool              // DATABASE_BINDING_DIR
 	table     string            // a table that exists when the migrations have run
 	valkeyDB  int               // REDIS_URL with this database number, and REDIS_PASSWORD_FILE
@@ -97,25 +93,23 @@ func (o *output) String() string {
 
 func table(tmp string) []service {
 	const token = "IOGRID_SERVICE_TOKEN"
-	solana := map[string]string{
-		"SOLANA_HOT_WALLET_KEYPAIR_PATH": keypair(tmp),
-		"GRID_TOKEN_MINT_ADDRESS":        "So11111111111111111111111111111111111111112",
-	}
 	return []service{
 		{
 			name: "identity-svc", database: true, table: "goose_db_version", valkeyDB: 1,
-			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "GOOGLE_CLIENT_SECRET", "SMTP_PASSWORD", "SMTP_USERNAME"},
-			// It asks accounts.google.com for its addresses at every start.
-			env: map[string]string{"GOOGLE_CLIENT_ID": "test", "JWT_KEYPAIR_AUTOGEN": "true", "JWT_AUTOGEN_DIR": filepath.Join(tmp, "jwt")},
+			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "GOOGLE_CLIENT_SECRET", "SMTP_PASSWORD", "SMTP_USERNAME",
+				"JWT_SIGNING_SECRET", "JWT_PREVIOUS_SIGNING_SECRET"},
+			// Google cannot be reached, whatever the machine of the test can reach.
+			env: map[string]string{"GOOGLE_CLIENT_ID": "test", "HTTPS_PROXY": "http://127.0.0.1:1"},
 			check: func(t *testing.T, r *run) {
+				if code := r.call(t, "POST", "/v1/auth/google/complete", "", "", `{"code":"c","state":"s"}`); code != 503 {
+					t.Errorf("a sign-in with Google while Google is away: %d", code)
+				}
 				path := "/internal/v1/users/11111111-1111-4111-8111-111111111111/wallet"
 				r.guarded(t, "GET", path, "X-Internal-Token", r.value["IDENTITY_INTERNAL_TOKEN"], "")
 			},
 		},
 		{
 			name: "providers-svc", database: true, table: "goose_db_version", nats: true, secrets: []string{token},
-			// It reads a stream that another service creates.
-			prepare: func(t *testing.T, r *run) { r.createStream(t, "AUDIT", "iogrid.audit.proxy.>") },
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "POST", "/iogrid.providers.v1.ProviderRegistrationService/ListProviders",
 					"Authorization", "Bearer "+r.value[token], "{}")
@@ -133,26 +127,13 @@ func table(tmp string) []service {
 		{
 			name: "vpn-svc", database: true, table: "goose_db_version", nats: true,
 			secrets: []string{token, "SOLANA_RPC_URL"},
-			env:     map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": solana["GRID_TOKEN_MINT_ADDRESS"]},
+			env:     map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": "So11111111111111111111111111111111111111112"},
 		},
 		{
 			name: "billing-svc", database: true, table: "goose_db_version", nats: true,
 			secrets: []string{"STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
-				"CASH_WEBHOOK_SECRET", "SOLANA_RPC_URL"},
-			env: with(solana, "OFFRAMP_PROVIDERS", "moonpay,sociable-cash"),
-		},
-		{
-			// It pays out only on the chain that billing-svc has recorded.
-			name: "settlement-worker", dir: "billing-svc", database: true, table: "goose_db_version",
-			secrets: []string{"SOLANA_RPC_URL"},
-			env:     solana,
-			prepare: func(t *testing.T, r *run) {
-				billing := &run{w: r.w, env: with(r.env, "LISTEN_ADDR", freeAddr(t))}
-				billing.health = billing.env["LISTEN_ADDR"]
-				billing.start(t, "billing-svc")
-				billing.ready(t)
-				billing.stop(t)
-			},
+				"CASH_WEBHOOK_SECRET"},
+			env: map[string]string{"OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
 		},
 		{
 			name: "antiabuse-svc", database: true, table: "antiabuse_audit", valkeyDB: 2, nats: true,
@@ -212,18 +193,10 @@ func table(tmp string) []service {
 		},
 		{
 			name: "vpn-gateway", // reads no secret
+			// The address starts the weekly refresh, which has to end with the service.
+			env: map[string]string{"BLOCKLIST_URL": "http://127.0.0.1:1/"},
 		},
 	}
-}
-
-func with(m map[string]string, name, value string) map[string]string {
-	out := map[string]string{name: value}
-	for k, v := range m {
-		if k != name {
-			out[k] = v
-		}
-	}
-	return out
 }
 
 func newWorld(t *testing.T) *world {
@@ -271,6 +244,8 @@ func newRun(t *testing.T, w *world, s service) *run {
 			value += value // at least 32 characters
 		case "MIMIR_BASIC_AUTH", "LOKI_BASIC_AUTH":
 			value = "user:" + value
+		case "JWT_SIGNING_SECRET", "JWT_PREVIOUS_SIGNING_SECRET":
+			value += value // at least 32 characters
 		case "SOLANA_RPC_URL":
 			value = "http://" + freeAddr(t) + "/?api-key=" + value // nobody is there
 		}
@@ -348,7 +323,7 @@ func (r *run) stop(t *testing.T) {
 	}
 }
 
-// silent checks that no secret is in what the service printed.
+// silent checks that no secret is in what the service printed or answered.
 func (r *run) silent(t *testing.T) {
 	t.Helper()
 	out := r.out.String()
@@ -379,7 +354,7 @@ func (r *run) call(t *testing.T, method, path, header, value, body string) int {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(&r.out, resp.Body) // silent looks at the answers, too
 	return resp.StatusCode
 }
 
@@ -393,32 +368,6 @@ func (r *run) guarded(t *testing.T, method, path, header, secret, body string) {
 	}
 	if code := r.call(t, method, path, header, strings.TrimSuffix(secret, secret[len(secret)-1:])+"_", body); !refused(code) {
 		t.Errorf("%s %s with a wrong secret: %d", method, path, code)
-	}
-}
-
-func (r *run) createStream(t *testing.T, name, subject string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	login := nats.UserCredentials(r.env["NATS_CREDENTIALS_FILE"])
-	if r.user == "product" {
-		b, err := os.ReadFile(r.env["NATS_CREDENTIALS_FILE"])
-		if err != nil {
-			t.Fatal(err)
-		}
-		login = nats.UserInfo(r.user, string(b))
-	}
-	nc, err := nats.Connect(strings.Replace(r.env["NATS_URL"], "product@", "", 1), login)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer nc.Close()
-	js, err := jetstream.New(nc)
-	if err == nil {
-		_, err = js.CreateStream(ctx, jetstream.StreamConfig{Name: name, Subjects: []string{subject}})
-	}
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -437,26 +386,6 @@ func connect(t *testing.T, addr, key string) string {
 	_, rest, _ := strings.Cut(string(answer), " ")
 	status, _, _ := strings.Cut(rest, " ")
 	return status
-}
-
-func keypair(dir string) string {
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		panic(err)
-	}
-	numbers := make([]int, len(key))
-	for i, b := range key {
-		numbers[i] = int(b)
-	}
-	b, err := json.Marshal(numbers)
-	if err != nil {
-		panic(err)
-	}
-	path := filepath.Join(dir, "keypair.json")
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		panic(err)
-	}
-	return path
 }
 
 func TestStartFromFiles(t *testing.T) {
@@ -595,13 +524,19 @@ func transparencyReport(t *testing.T, w *world) {
 	r.silent(t)
 }
 
-// A plain address with a password that nobody has escaped: the drivers quote
-// it, or pieces of it, in their errors.
-func TestAddressThatCannotBeParsed(t *testing.T) {
+// A plain address with a password that nobody has escaped. The drivers quote
+// it, or pieces of it, in their errors. Most of these are even valid URLs, in
+// which a part of the password is the host or the name of the database.
+func TestPasswordThatIsNotEscaped(t *testing.T) {
 	w := newWorld(t)
 	for _, c := range []struct{ service, setting, scheme string }{
 		{"identity-svc", "DATABASE_URL", "postgres"},
+		{"providers-svc", "DATABASE_URL", "postgres"},
+		{"workloads-svc", "DATABASE_URL", "postgres"},
+		{"vpn-svc", "DATABASE_URL", "postgres"},
+		{"billing-svc", "DATABASE_URL", "postgres"},
 		{"build-gateway", "DATABASE_URL", "postgres"},
+		{"telemetry-svc", "DATABASE_URL", "postgres"},
 		{"antiabuse-svc", "AUDIT_POSTGRES_DSN", "postgres"},
 		{"antiabuse-svc", "REDIS_URL", "redis"},
 		{"proxy-gateway", "REDIS_URL", "redis"},
@@ -611,22 +546,56 @@ func TestAddressThatCannotBeParsed(t *testing.T) {
 		{"build-gateway", "NATS_URL", "nats"},
 		{"vpn-svc", "NATS_URL", "nats"},
 	} {
-		t.Run(c.service+" "+c.setting, func(t *testing.T) {
-			one, mark1 := newSecret("", "")
-			two, mark2 := newSecret("/", "%zz")
-			r := &run{
-				w: w, health: freeAddr(t), marks: map[string]string{"the first half": mark1, "the second half": mark2},
-				env: map[string]string{c.setting: c.scheme + "://user:" + one + two + "@localhost:1/x", "STUN_LISTEN_ADDR": "127.0.0.1:0"},
-			}
-			r.env["LISTEN_ADDR"], r.env["HEALTH_ADDR"] = r.health, r.health
-			if c.service == "proxy-gateway" {
-				r.env["LISTEN_ADDR"] = freeAddr(t)
-			}
-			r.start(t, c.service)
-			eventually(t, "a line about the address", func() bool {
-				return regexp.MustCompile(`not a valid (URL|address)`).MatchString(r.out.String())
+		for _, password := range []string{"ONE/TWO%zz", "/ONE+TWO", "1/ONE+TWO", "1?ONE+TWO", "ONE@TWO/x"} {
+			t.Run(c.service+" "+c.setting+" "+password, func(t *testing.T) {
+				one, mark1 := newSecret("", "")
+				two, mark2 := newSecret("", "")
+				password := strings.NewReplacer("ONE", one, "TWO", two).Replace(password)
+				r := &run{
+					w: w, health: freeAddr(t), marks: map[string]string{"the first half": mark1, "the second half": mark2},
+					env: map[string]string{
+						c.setting + "_FILE": writeFile(t, t.TempDir(), "address", c.scheme+"://user:"+password+"@localhost:1/x\n"),
+						"STUN_LISTEN_ADDR":  "127.0.0.1:0",
+					},
+				}
+				r.env["LISTEN_ADDR"], r.env["HEALTH_ADDR"] = r.health, r.health
+				if c.service == "proxy-gateway" {
+					r.env["LISTEN_ADDR"] = freeAddr(t)
+				}
+				r.start(t, c.service)
+				eventually(t, "a line about the address", func() bool {
+					return regexp.MustCompile(`not a valid (URL|address)`).MatchString(r.out.String())
+				})
+				_ = r.cmd.Process.Kill()
+				r.silent(t)
 			})
-			_ = r.cmd.Process.Kill()
+		}
+	}
+}
+
+// The address of the Solana RPC can have its API key in several places.
+// vpn-svc says at the start which RPC it uses.
+func TestRPCAddress(t *testing.T) {
+	w := newWorld(t)
+	const mint = "So11111111111111111111111111111111111111112"
+	vpn := service{name: "vpn-svc", env: map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": mint}}
+	for _, shape := range []string{
+		"http://HOST/?api-key=ONE", "http://HOST?api-key=ONE", "http://HOST/v2/ONE", "http://user:ONE@HOST",
+		"http://user:ONE@HOST/v2/TWO", "http://ONE@HOST/", "http://user:ONE/TWO@HOST", "http://user:/ONE@HOST/?api-key=TWO",
+	} {
+		t.Run(shape, func(t *testing.T) {
+			one, mark1 := newSecret("", "")
+			two, mark2 := newSecret("", "")
+			r := newRun(t, w, vpn)
+			r.marks["the first secret"], r.marks["the second secret"] = mark1, mark2
+			r.env["SOLANA_RPC_URL_FILE"] = writeFile(t, t.TempDir(), "rpc",
+				strings.NewReplacer("ONE", one, "TWO", two, "HOST", freeAddr(t)).Replace(shape))
+			r.start(t, "vpn-svc")
+			r.ready(t)
+			if !strings.Contains(r.out.String(), `"solana_rpc":`) {
+				t.Errorf("no line about the RPC:\n%s", &r.out)
+			}
+			r.stop(t)
 			r.silent(t)
 		})
 	}

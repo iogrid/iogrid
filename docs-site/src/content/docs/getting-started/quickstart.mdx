@@ -26,7 +26,7 @@ terminal.
    Google or send yourself a magic link.
 
 2. Add a payment method. We use Stripe — no card data ever touches iogrid
-   servers. Most workloads have a free monthly credit ($5 of metered usage).
+   servers.
 
 3. Go to **Settings → API keys**, click **Create key**. Two key types:
    - **`sandbox_`** — no billing, fixtures only, no real provider traffic.
@@ -111,22 +111,22 @@ curl -X POST https://api.iogrid.org/v1/workloads \
   </TabItem>
   <TabItem label="iOS build">
 
+iOS builds cannot be ordered yet: a key made in the dashboard does not work here.
+This is how it will look.
+
 ```bash
-curl -X POST https://api.iogrid.org/v1/workloads \
-  -H "Authorization: Bearer sk_live_..." \
-  -H "Content-Type: application/json" \
-  -d '{
-    "type": "ios-build",
-    "git_url": "https://github.com/myorg/myapp",
+curl -sS -X POST https://build.iogrid.org/v1/builds \
+  -H "Authorization: Bearer $IOGRID_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{
+    "git_url": "https://github.com/myorg/myapp.git",
     "git_ref": "main",
-    "xcode_version": "16.2",
-    "build_command": "xcodebuild -scheme MyApp -archivePath build/MyApp.xcarchive archive",
-    "artifacts": ["build/MyApp.xcarchive"],
-    "time_limit_seconds": 1800
+    "build_command": "xcodebuild -workspace MyApp.xcworkspace -scheme MyApp -destination \"platform=iOS Simulator,name=iPhone 16 Pro\" build"
   }'
 ```
 
-Artifacts upload to your iogrid S3 bucket and surface as signed URLs.
+The answer has the build id and the address of the live logs. More in the
+[iOS build guide](/workloads/ios-build/).
 
   </TabItem>
 </Tabs>

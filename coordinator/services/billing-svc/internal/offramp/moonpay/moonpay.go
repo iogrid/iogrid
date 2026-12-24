@@ -43,8 +43,7 @@ const (
 	defaultBaseURL = "https://sell.moonpay.com"
 
 	// gridDecimals is the SPL token decimal count for $GRID. Token-2022
-	// standard. Mirrors coordinator/services/billing-svc/internal/solana
-	// constants.
+	// standard.
 	gridDecimals = 9
 )
 

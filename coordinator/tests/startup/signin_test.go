@@ -1,0 +1,182 @@
+//go:build integration
+
+package startup
+
+import (
+	"bufio"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// mailbox is a mail server that keeps what it gets.
+func mailbox(t *testing.T) (host, port string, mails <-chan string) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	got := make(chan string, 10)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				fmt.Fprint(c, "220 test\r\n")
+				for in := bufio.NewScanner(c); in.Scan(); {
+					if in.Text() != "DATA" {
+						fmt.Fprint(c, "250 ok\r\n")
+						continue
+					}
+					fmt.Fprint(c, "354 go on\r\n")
+					var mail strings.Builder
+					for in.Scan() && in.Text() != "." {
+						mail.WriteString(in.Text() + "\n")
+					}
+					got <- mail.String()
+					fmt.Fprint(c, "250 ok\r\n")
+				}
+			}()
+		}
+	}()
+	host, port, _ = net.SplitHostPort(l.Addr().String())
+	return host, port, got
+}
+
+// signIn follows the link of the mail and returns the access token.
+func signIn(t *testing.T, identity *run, mails <-chan string, email string) string {
+	t.Helper()
+	identity.post(t, "/v1/auth/magic-link/request", "Accept", "*/*", fmt.Sprintf(`{"email":%q}`, email))
+	var link []string
+	select {
+	case m := <-mails:
+		link = regexp.MustCompile(`token=([\w-]+)`).FindStringSubmatch(m)
+	case <-time.After(10 * time.Second):
+	}
+	if link == nil {
+		t.Fatalf("no mail with a link:\n%s", &identity.out)
+	}
+	var answer struct {
+		AccessToken string `json:"access_token"`
+	}
+	body := identity.post(t, "/v1/auth/magic-link/complete", "Accept", "*/*", fmt.Sprintf(`{"token":%q}`, link[1]))
+	if err := json.Unmarshal(body, &answer); err != nil || answer.AccessToken == "" {
+		t.Fatalf("no token (%v)", err)
+	}
+	return answer.AccessToken
+}
+
+// The token that identity-svc gives at a sign-in is good at gateway-bff, which
+// keeps running while the signing key changes twice: from key files to a secret,
+// and to another secret.
+func TestTokenOfASignIn(t *testing.T) {
+	w := newWorld(t)
+	identity, bff := find(t, w, "identity-svc", "signin", "127.0.0.1:1"), find(t, w, "gateway-bff", "signin", "127.0.0.1:1")
+	host, port, mails := mailbox(t)
+	identity.env["SMTP_HOST"], identity.env["SMTP_PORT"], identity.env["SMTP_STARTTLS"] = host, port, "false"
+	const pair = services + "/identity-svc/internal/auth/fixtures/jwt_test"
+	first, second := identity.env["JWT_PREVIOUS_SIGNING_SECRET_FILE"], identity.env["JWT_SIGNING_SECRET_FILE"]
+	for _, name := range []string{"GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET_FILE", "SMTP_USERNAME_FILE", "SMTP_PASSWORD_FILE"} {
+		delete(identity.env, name)
+	}
+	setKeys := func(keys map[string]string) {
+		for _, name := range []string{"JWT_PRIVATE_KEY_PATH", "JWT_PUBLIC_KEY_PATH", "JWT_SIGNING_SECRET_FILE",
+			"JWT_PREVIOUS_SIGNING_SECRET_FILE", "JWT_VERIFIER_PUBLIC_KEY_PATHS"} {
+			delete(identity.env, name)
+		}
+		maps.Copy(identity.env, keys)
+	}
+
+	bff.env["IDENTITY_SVC_URL"] = "http://" + identity.health
+	bff.env["JWKS_URL"] = "http://" + identity.health + "/v1/.well-known/jwks.json"
+	bff.env["IOGRID_SERVICE_TOKEN_FILE"] = identity.env["IOGRID_SERVICE_TOKEN_FILE"]
+	bff.start(t, "gateway-bff")
+	bff.ready(t)
+
+	var tokens []string
+	for i, keys := range []map[string]string{
+		{"JWT_PRIVATE_KEY_PATH": pair + ".key", "JWT_PUBLIC_KEY_PATH": pair + ".pub"},
+		{"JWT_SIGNING_SECRET_FILE": first, "JWT_VERIFIER_PUBLIC_KEY_PATHS": "primary=" + pair + ".pub"},
+		{"JWT_SIGNING_SECRET_FILE": second, "JWT_PREVIOUS_SIGNING_SECRET_FILE": first},
+	} {
+		setKeys(keys)
+		identity.start(t, "identity-svc")
+		identity.ready(t)
+		tokens = append(tokens, signIn(t, identity, mails, fmt.Sprintf("user%d@example.com", i)))
+		// The newest first: its unknown key makes gateway-bff read the keys again.
+		for n := i; n >= 0; n-- {
+			want := 200
+			if n < i-1 {
+				want = 401 // its key is gone since two changes
+			}
+			for _, r := range []*run{bff, identity} {
+				path := map[*run]string{bff: "/api/v1/me", identity: "/v1/sessions/"}[r]
+				if got := r.call(t, "GET", path, "Authorization", "Bearer "+tokens[n], ""); got != want {
+					t.Errorf("with key %d, the token of key %d gets %d from %s, want %d", i, n, got, path, want)
+				}
+			}
+		}
+		if got := identity.call(t, "POST", "/v1/auth/google/start", "", "", "{}"); got != 501 {
+			t.Errorf("a sign-in with Google, which is not set up, gets %d", got)
+		}
+		identity.stop(t)
+	}
+
+	// Everything in the token is right, only the key is not the one it names.
+	_, foreign, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := tokens[2][:strings.LastIndexByte(tokens[2], '.')]
+	forged := signed + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(foreign, []byte(signed)))
+	if got := bff.call(t, "GET", "/api/v1/me", "Authorization", "Bearer "+forged, ""); got != 401 {
+		t.Errorf("a token signed with a foreign key gets %d", got)
+	}
+	// Its own signature is good without identity-svc, which is gone: 503 is what the page behind it says.
+	if got := bff.call(t, "GET", "/api/v1/me", "Authorization", "Bearer "+tokens[2], ""); got != 503 {
+		t.Errorf("the token with its own signature gets %d", got)
+	}
+	bff.stop(t)
+	identity.silent(t)
+	bff.silent(t)
+
+	short := identity.value["JWT_SIGNING_SECRET"][:31]
+	for name, keys := range map[string]map[string]string{
+		"no key":     {},
+		"both forms": {"JWT_SIGNING_SECRET_FILE": second, "JWT_PRIVATE_KEY_PATH": pair + ".key", "JWT_PUBLIC_KEY_PATH": pair + ".pub"},
+		"too short":  {"JWT_SIGNING_SECRET_FILE": writeFile(t, t.TempDir(), "short", short)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setKeys(keys)
+			refused := &run{w: w, env: identity.env, marks: map[string]string{"the secret": short}}
+			refused.start(t, "identity-svc")
+			select {
+			case err := <-refused.exited:
+				if err == nil {
+					t.Error("it ended without an error")
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("it started")
+			}
+			if !strings.Contains(refused.out.String(), "JWT_SIGNING_SECRET") {
+				t.Errorf("it does not name the setting:\n%s", &refused.out)
+			}
+			refused.silent(t)
+		})
+	}
+	if _, err := os.Stat(pair + ".key"); err != nil {
+		t.Fatal(err) // else "both forms" proves nothing
+	}
+}

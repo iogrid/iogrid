@@ -84,27 +84,16 @@ The `replicas: 2` bump exists so that during a Traefik pod rollout
 restarts — without it, the LB's per-node healthcheck flaps and traffic
 briefly drops for every Traefik upgrade.
 
-### Why XFF / `forwardedHeaders.insecure: true` is safe
+### What the services believe of `X-Forwarded-For`
 
-The knob accepts XFF/Forwarded headers from any upstream hop. This is
-safe on the iogrid Phase-0 topology because:
+With `forwardedHeaders.insecure: true` Traefik keeps what a client wrote into
+`X-Forwarded-For` and adds the address it saw itself at the end. So only the last
+entry counts, and the services read no other (`ClientIP` in
+`coordinator/shared/server/server.go`). `externalTrafficPolicy: Local` makes that
+entry the real address of the client.
 
-1. The only thing in front of mothership Traefik is a **Hetzner L4
-   load balancer** (TCP-mode, no proxy-protocol). With ETP=Local the
-   LB-forwarded source IP IS the real client IP. Clients cannot
-   directly inject XFF — their TLS connection terminates at Traefik,
-   and Traefik unconditionally overwrites XFF with the connection's
-   `RemoteAddr` (now the real client IP, not the LB's).
-2. The daemon's mTLS chain authenticates the daemon to the
-   coordinator at the application layer; even if a malicious client
-   somehow injected an XFF, it could only forge the **geo** cells (not
-   identity) and the daemon's mTLS cert is the authoritative provider
-   identity.
-
-If/when the platform puts a CDN (Cloudflare, Fastly) in front of the
-LB, swap `insecure: true` for `trustedIPs: [<LB CIDR>, <CDN CIDR>]` so
-only those hops can populate XFF — clients still cannot forge it
-because they terminate TLS at the CDN edge first.
+A second proxy in front of Traefik, for example a CDN, adds one more entry: set
+`TRUSTED_PROXY_HOPS=2` for the services then, or every client counts as the CDN.
 
 ### Apply
 

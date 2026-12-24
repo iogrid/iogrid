@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
+import { siteUrl } from "@/lib/hosts";
 
 export const metadata: Metadata = {
   title: "iogrid VPN — Free 2 GB / month, Plus $2.99, Pro $4.99",
@@ -9,16 +11,16 @@ export const metadata: Metadata = {
     "Mesh VPN funded by enterprise customers, not your data. Free 2 GB / month, $2.99 Plus, $4.99 Pro. No logs sold. Same daemon ships on iOS, Android, Mac, Windows, Linux.",
 };
 
-const STEPS = [
+const steps = (site: string) => [
   {
     n: "1",
     title: "Install the CLI (one line)",
-    body: "On a Mac or Linux box, run: curl -fsSL https://iogrid.org/install-cli.sh | sh. Windows users grab the .msi from releases.iogrid.org. The iogrid CLI is a small static binary — no daemon, no system tray, no autostart. Mobile users install the iogrid app from the App Store / Play Store (consume-only by App Store policy).",
+    body: `On a Mac or Linux box, run: curl -fsSL ${site}/install-cli.sh | sh. Windows users grab the .msi from releases.iogrid.org. The iogrid CLI is a small static binary — no daemon, no system tray, no autostart. Mobile users install the iogrid app from the App Store / Play Store (consume-only by App Store policy).`,
   },
   {
     n: "2",
     title: "Mint a VPN key + connect",
-    body: "Sign in at iogrid.org/customer/vpn and click 'Mint VPN key'. Paste it: iogrid login --api-key=KEY --customer-id=ID. Then: iogrid vpn connect --region us-east-1. WireGuard handshake happens over an automatically-discovered direct path to a residential provider — no central proxy hop, no latency tax.",
+    body: `Sign in at ${site}/customer/vpn and click 'Mint VPN key'. Paste it: iogrid login --api-key=KEY --customer-id=ID. Then: iogrid vpn connect --region us-east-1. WireGuard handshake happens over an automatically-discovered direct path to a residential provider — no central proxy hop, no latency tax.`,
   },
   {
     n: "3",
@@ -80,7 +82,7 @@ const USE_CASES = [
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
     q: "How is this free? What is the catch?",
-    a: "iogrid VPN runs on the same residential mesh that enterprise customers pay $0.30–0.60 / GB to use for proxy traffic. The B2B revenue subsidises the consumer VPN. You are not the product — there is no logging or reselling of your traffic. The free tier exists to onboard providers and consumers into the same network; the bandwidth cap covers our marginal cost.",
+    a: `iogrid VPN runs on the same residential mesh that enterprise customers pay ${PRODUCTS.proxy.price} to use for proxy traffic. The B2B revenue subsidises the consumer VPN. You are not the product — there is no logging or reselling of your traffic. The free tier exists to onboard providers and consumers into the same network; the bandwidth cap covers our marginal cost.`,
   },
   {
     q: "What is the difference vs Hola VPN?",
@@ -166,7 +168,7 @@ export default function VpnPage() {
             How it works
           </h2>
           <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-3">
-            {STEPS.map((s) => (
+            {steps(siteUrl()).map((s) => (
               <div key={s.n} className="flex flex-col gap-3 bg-background p-8">
                 <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   Step {s.n}

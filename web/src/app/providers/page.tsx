@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -199,9 +200,8 @@ export default function ProvidersPage() {
             </table>
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
-            Customer pricing: bandwidth $0.30–$0.60 / GB, Docker $0.018 /
-            vCPU-hour, GPU $0.20–$2.00 / GPU-hour, iOS builds $0.04 /
-            Xcode-minute. See the{" "}
+            Customers pay {PRODUCTS.proxy.price} for the residential proxy. See
+            the{" "}
             <Link
               href="/pricing"
               className="text-foreground underline-offset-2 hover:underline"

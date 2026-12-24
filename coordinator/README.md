@@ -22,7 +22,7 @@ coordinator/
 │   ├── providers-svc/       Provider registry, scheduling state, transparency feed
 │   ├── workloads-svc/       Customer workload submission + dispatch + retry
 │   ├── antiabuse-svc/       Pre-flight filtering + abuse detection (+ transparency-report CronJob)
-│   ├── billing-svc/         Prepaid $GRID metering + capped grace; Stripe top-up; payouts
+│   ├── billing-svc/         API keys, metering, $GRID record of sessions + builds; Stripe top-up
 │   ├── telemetry-svc/       Metric / log / trace ingestion + alerting
 │   ├── gateway-bff/         BFF for the Next.js management plane
 │   ├── proxy-gateway/       SOCKS5 / HTTP-CONNECT customer entrypoint

@@ -30,6 +30,17 @@ func TestAllowed(t *testing.T) {
 	}
 }
 
+func TestTheTokenDoesNotCountFromOutside(t *testing.T) {
+	for _, v := range []string{"1", ""} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.Header.Set("Authorization", "Bearer s3cret")
+		r.Header.Set("x-iogrid-from-outside", v)
+		if Allowed(r, "s3cret") {
+			t.Errorf("allowed with %s: %q", OutsideHeader, v)
+		}
+	}
+}
+
 func TestTransportAddsTheTokenOnlyWhereNoneIsSet(t *testing.T) {
 	var got string
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.Header.Get("Authorization") }))

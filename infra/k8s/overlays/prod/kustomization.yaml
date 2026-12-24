@@ -9,8 +9,8 @@ commonAnnotations:
 
 # Prod is ONE node with 6 CPUs and 12 GB, shared with other products. A second
 # replica there is no redundancy, only memory, so every service runs one and no
-# autoscaler may add more. The rest already have 1 in base; telemetry-svc,
-# updates and settlement-worker are off (0) and stay off.
+# autoscaler may add more. The rest already have 1 in base; telemetry-svc and
+# updates are off (0) and stay off.
 # Raise these, and the HPA maximum below, when there is a second node.
 replicas:
   - name: gateway-bff

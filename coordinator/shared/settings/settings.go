@@ -61,7 +61,8 @@ type kind int
 const (
 	secret  kind = iota // all of it
 	address             // a URL: only the password in it
-	keyed               // a URL that carries an API key in its path or query: all after the host
+	servers             // URLs with a comma between them: the password, or a user without one, which is a token
+	keyed               // a URL that carries an API key somewhere: all but the host
 	open                // no secret, but kept in the same place as one
 )
 
@@ -86,18 +87,19 @@ var fileForm = map[string]kind{
 	"GSB_API_KEY":                        secret,
 	"IDENTITY_INTERNAL_TOKEN":            secret,
 	"IOGRID_SERVICE_TOKEN":               secret,
+	"JWT_PREVIOUS_SIGNING_SECRET":        secret,
+	"JWT_SIGNING_SECRET":                 secret,
 	"LOKI_BASIC_AUTH":                    secret,
 	"MIMIR_BASIC_AUTH":                   secret,
 	"MOONPAY_API_KEY":                    secret,
 	"MOONPAY_WEBHOOK_SECRET":             secret,
-	"NATS_URL":                           address,
+	"NATS_URL":                           servers,
 	"PHISHTANK_API_KEY":                  secret,
 	"PHOTODNA_API_KEY":                   secret,
 	"REDIS_URL":                          address,
 	"SMTP_PASSWORD":                      secret,
 	"SMTP_USERNAME":                      open,
 	"SOLANA_RPC_URL":                     keyed,
-	"STRIPE_CONNECT_CLIENT_ID":           open,
 	"STRIPE_SECRET_KEY":                  secret,
 	"STRIPE_WEBHOOK_SECRET":              secret,
 	"TRANSPARENCY_PUBLISH_TOKEN":         secret,
@@ -232,7 +234,7 @@ func databaseURL(dir string) (string, error) {
 		User:     url.UserPassword(part["username"], part["password"]),
 		Host:     net.JoinHostPort(part["host"], part["port"]),
 		Path:     "/" + part["database"],
-		RawPath:  "/" + url.PathEscape(part["database"]),
+		RawPath:  "/" + strings.ReplaceAll(url.PathEscape(part["database"]), "@", "%40"), // see Misread
 		RawQuery: query.Encode(),
 	}
 	return u.String(), nil
@@ -249,7 +251,7 @@ func DatabasePassword(addr string) (password string, ok bool, err error) {
 	if err != nil {
 		return "", true, err
 	}
-	hide(password)
+	hideIn(":", password, "@")
 	return password, true, nil
 }
 

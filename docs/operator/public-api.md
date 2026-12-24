@@ -5,7 +5,9 @@ cluster, and what it asks of the caller. Routes:
 [`infra/k8s/traefik/ingressroutes.yaml`](../../infra/k8s/traefik/ingressroutes.yaml).
 `scripts/check-public-routes.py` checks them against this list in CI.
 
-**Adding a method:** publish exactly its path, add its caller to the service's
+**Adding a method:** publish exactly its path with the middleware
+`from-outside` (without it the service takes the service token from anybody who
+has a copy, and believes who the user is), add its caller to the service's
 `guard.go`, and add it here and in the script. A route without a rule in
 `guard.go` takes the service token only. A new gateway-bff handler that takes an
 id or a map from the client goes into [its own table](#gateway-bff-what-a-login-may-reach).
@@ -15,10 +17,10 @@ id or a map from the client goes into [its own table](#gateway-bff-what-a-login-
 | Credential | Held by | Checked by |
 |---|---|---|
 | Login: `Authorization: Bearer <JWT>` | signed-in user | gateway-bff `internal/auth/auth.go`, identity-svc `internal/server/middleware/middleware.go` |
-| API key: `Authorization: Bearer <key>`, `X-API-Key` (vpn-svc), `X-Iogrid-Api-Key` (build-gateway) | customer: CLI, SDKs, iOS app | billing-svc `ValidateApiKey` |
+| API key: `Authorization: Bearer <key>`, `X-API-Key` (vpn-svc), `X-Iogrid-Api-Key` (build-gateway) | customer: CLI, SDKs, iOS app | billing-svc `ValidateApiKey`. build-gateway: only the keys in its own settings, which the operator gives out. It refuses (401) a key made on the website until #868 connects the two |
 | Provider credential: `Authorization: Bearer iogridp1.<provider id>.<signature>` | paired daemon: the signature is made with `key.pem` from its state directory | `coordinator/shared/providerauth`, against the public key stored at pairing |
-| Service token: `Authorization: Bearer $IOGRID_SERVICE_TOKEN` | coordinator services, web, admin | `coordinator/shared/svcauth`, constant time |
-| Dispatch token: `X-Iogrid-Dispatch-Token` | workloads-svc and build-gateway, each towards the other | build-gateway `internal/server/routes.go`; workloads-svc `internal/server/guard.go`, for a workload with a `build_id` label |
+| Service token: `Authorization: Bearer $IOGRID_SERVICE_TOKEN` | coordinator services, web, admin; inside the cluster only | `coordinator/shared/svcauth`, constant time; refused with `X-Iogrid-From-Outside`, which the edge sets |
+| Dispatch token: `X-Iogrid-Dispatch-Token` | workloads-svc and build-gateway, each towards the other | build-gateway `internal/server/routes.go`; workloads-svc `internal/server/guard.go`, for an iOS build and for a workload with a `build_id` label |
 
 A service without its token, or without the address it checks a credential at,
 refuses the call (503). There is no switch that turns a check off.
@@ -40,7 +42,7 @@ providers-svc makes a new CA at every start.
 | **workloads-svc** | | `internal/server/guard.go` | `internal/server/routes.go` |
 | `WorkloadDispatchService/Dispatch` (stream) | daemon `transport/src/lib.rs` | provider credential; hello, status and tunnel frames only for its own attempts | nothing (`:78`): pose as any provider, end any workload |
 | `GET /v1/providers/{id}/assigned-workloads` | daemon `workload-ios/src/build_poller.rs` | that provider | nothing (`:54`): read a provider's jobs, upload URLs included |
-| `POST …/{attempt}/status`, `…/logs` | same | that provider, own attempts | nothing (`:60`, `:68`): report a build as succeeded, which leads to a payout |
+| `POST …/{attempt}/status`, `…/logs` | same | that provider, own attempts | nothing (`:60`, `:68`): report a build as succeeded, which is recorded as the provider's share |
 | `GET …/{attempt}/source` | same | that provider, own attempt that is not over; the provider is marked as trusted | new |
 | `PUT …/{attempt}/artifacts/{name}` | same | that provider, own attempt that is not over | new |
 | **providers-svc** | | `internal/server/guard.go` | `internal/server/routes.go` |
@@ -83,6 +85,7 @@ handlers take the user from the login and nothing else. Handlers are in
 | `POST /customer/workloads` | workspace id | member of the workspace |
 | | workload id, submitting user | **new:** ignored, set by us. With a known id workloads-svc answered with that workload, whoever it belongs to |
 | | `labels` | **new:** `build_id`, `dispatched_*` and `result_*` are refused (400), and removed from the answer. workloads-svc itself takes `build_id` only with the dispatch token |
+| | type iOS build, or its payload | refused (400), with a text that names `POST /v1/builds` of `build.iogrid.org`, the only way in for iOS builds. workloads-svc itself takes one only with the dispatch token |
 | | `docker.env`, `gpu.env` | none needed: they go into the customer's own container, no service reads them |
 | `GET /customer/workloads`, `/customer/usage` | workspace id | member of the workspace |
 | `GET /customer/workloads/{id}/events` | workload id | member of the workload's workspace |
@@ -103,7 +106,7 @@ handlers take the user from the login and nothing else. Handlers are in
 | `POST /onboard/customer` | workspace handle | not taken by another user |
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | **new:** started by the user |
-| `GET /admin/providers/{id}/earnings`, `POST /admin/abuse/{id}/resolve` | any id | ADMIN role |
+| `GET /admin/providers/{id}/earnings`, `/audit/stream` | any id | ADMIN role |
 | `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
 
 A member of a workspace may use its workloads, keys and upgrade whatever his role
@@ -125,9 +128,9 @@ is: gateway-bff does not look at the role, so READ_ONLY members can write there.
 
 | Host | Methods | Asks for |
 |---|---|---|
-| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/artifacts/{name}` | API key; builds of the key's workspace only |
+| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/artifacts/{name}` | API key for iOS builds, given out by the operator; builds of the key's workspace only. iOS builds enter nowhere else |
 | | `GET /v1/xcode-versions` | open: a static list |
-| | no longer published: `/internal/v1/builds/*` | dispatch token. Without one configured they were open (`routes.go:489`): a false "succeeded" leads to a payout |
+| | no longer published: `/internal/v1/builds/*` | dispatch token. Without one configured they were open (`routes.go:489`): a false "succeeded" is recorded as the provider's share |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |

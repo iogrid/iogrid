@@ -3,13 +3,15 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { Input } from "@/components/ui/input";
 import { browserApi } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import type { APIKey, ListAPIKeysResponse } from "@/lib/types";
+import { useWorkspace } from "@/lib/use-workspace";
 
 export function ApiKeysPanel() {
-  const [wsId, setWsId] = React.useState<string | null>(null);
+  const { id: wsId, error: wsError } = useWorkspace();
   const [keys, setKeys] = React.useState<APIKey[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [creating, setCreating] = React.useState(false);
@@ -17,15 +19,8 @@ export function ApiKeysPanel() {
   const [justCreated, setJustCreated] = React.useState<APIKey | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    setWsId(localStorage.getItem("iogrid_workspace_id"));
-  }, []);
-
   const refresh = React.useCallback(async () => {
-    if (!wsId) {
-      setLoading(false);
-      return;
-    }
+    if (!wsId) return;
     try {
       const res = await browserApi().get<ListAPIKeysResponse>(
         `/api/v1/customer/api-keys?workspace_id=${wsId}`,
@@ -42,17 +37,7 @@ export function ApiKeysPanel() {
     void refresh();
   }, [refresh]);
 
-  if (!wsId) {
-    return (
-      <div className="rounded-md border border-warning/30 bg-warning/10 p-4 text-sm text-warning dark:border-warning/40 dark:bg-warning/15 dark:text-warning">
-        Select a workspace on the{" "}
-        <a href="/customer" className="underline">
-          Overview tab
-        </a>{" "}
-        before managing API keys.
-      </div>
-    );
-  }
+  if (!wsId) return <WorkspaceNotice error={wsError} />;
 
   const onCreate = async () => {
     if (!newLabel.trim()) {

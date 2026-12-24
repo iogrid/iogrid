@@ -125,9 +125,13 @@ func main() {
 	// the gateway's BUILD_GATEWAY_DISPATCH_TOKEN); build-gateway sends the
 	// same value with the builds it submits. Empty == forwarding off, and no
 	// builds are accepted.
+	dispatchToken := os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN")
+	if dispatchToken == "" {
+		logger.Warn("BUILD_GATEWAY_DISPATCH_TOKEN is not set, every iOS build is refused")
+	}
 	var buildGatewayFwd handlers.BuildGatewayForwarder
 	if u := os.Getenv("BUILD_GATEWAY_INTERNAL_URL"); u != "" {
-		fwd := handlers.NewHTTPBuildGatewayForwarder(u, os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"))
+		fwd := handlers.NewHTTPBuildGatewayForwarder(u, dispatchToken)
 		buildGatewayFwd, disp.Job = fwd, fwd.Job
 		logger.Info("build-gateway status forwarding enabled",
 			slog.String("build_gateway_url", u))
@@ -181,7 +185,7 @@ func main() {
 			Log:                      logger,
 			ProviderEndpointTemplate: providerEndpoint,
 			BuildGateway:             buildGatewayFwd,
-		}, serviceToken, os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"), providerKeys),
+		}, serviceToken, dispatchToken, providerKeys),
 		LongLivedStreams: true,
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))

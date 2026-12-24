@@ -50,7 +50,7 @@ describe("StatusPageClient", () => {
       "fetch",
       vi.fn().mockResolvedValue({ ok: false, status: 502 } as Response),
     );
-    render(<StatusPageClient />);
+    render(<StatusPageClient apiUrl="https://api.example.org" />);
     await waitFor(() =>
       expect(screen.getByTestId("status-feed-unavailable")).toBeInTheDocument(),
     );
@@ -68,7 +68,7 @@ describe("StatusPageClient", () => {
         } as Response),
       ),
     );
-    render(<StatusPageClient />);
+    render(<StatusPageClient apiUrl="https://api.example.org" />);
     await waitFor(() =>
       expect(screen.getByText("All systems operational")).toBeInTheDocument(),
     );
@@ -85,7 +85,7 @@ describe("StatusPageClient", () => {
       } as Response),
     );
     vi.stubGlobal("fetch", fetchMock);
-    render(<StatusPageClient />);
+    render(<StatusPageClient apiUrl="https://api.example.org" />);
     await waitFor(() =>
       expect(screen.getAllByTestId("uptime-strip").length).toBeGreaterThan(0),
     );

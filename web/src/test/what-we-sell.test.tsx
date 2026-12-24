@@ -1,0 +1,406 @@
+import fs from "node:fs";
+import path from "node:path";
+import type * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import robots from "@/app/robots";
+import { PRODUCTS, type Product } from "@/content/products";
+import { UNTIL_PROVIDER_PAIRING } from "./until-provider-pairing";
+
+/**
+ * Nobody may be sold work that cannot be ordered. What can be ordered stands in
+ * content/products.ts. This file renders every public page, found from the
+ * folders, together with its menu, footer and metadata, llms.txt and the root
+ * layout, and holds them against it. For work that is not available:
+ *
+ *  - no price in any notation, except the planned price, called planned;
+ *  - no link to a place where one orders or signs up, and no button;
+ *  - its name never without its state, in the same sentence, in the heading
+ *    above it or as a badge in the same card.
+ *
+ * And the proxy has one price everywhere.
+ */
+
+vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.stubGlobal("matchMedia", () => ({ matches: false }));
+vi.mock("@/lib/auth", () => ({ auth: async () => null }));
+vi.mock("@/lib/solana/provider", () => ({
+  SolanaWalletProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
+
+// ---------------------------------------------------------------- the words
+
+type Key = keyof typeof PRODUCTS;
+const KEYS = Object.keys(PRODUCTS) as Key[];
+const product = (k: Key): Product => PRODUCTS[k];
+const notOnSale = (k: Key) => product(k).state !== "available";
+
+/** How the site speaks of each kind of work. */
+const WORDS: Record<Key, RegExp> = {
+  proxy: /\bprox(?:y|ies)\b|\bbandwidth\b|\bSOCKS5/i,
+  iosBuild:
+    /\biOS\b[\s/-]*(?:(?:macOS|apps?)\s+)?(?:builds?|built|CI)\b|\bbuil[dt]\w*\s+(?:\S+\s+){0,3}(?:iOS|iPhone|iPad)\b|\bxcode|\bmac(?:OS)?[\s-]+(?:CI|builds?|minutes?|hours?|time|runners?)\b|\bbuild CI\b/i,
+  containers: /\bdocker\b|\bcontainers?\b|\bkubernetes\b|\bOCI\b|\bv?CPUs?\b|\bgVisor\b|\bcompute\b/i,
+  gpu: /\bGPUs?\b|\bgraphics cards?\b|\binference\b|\bfine-tuning\b|\bLLMs?\b|\bNVIDIA\b|\bCUDA\b/i,
+};
+
+/** The same words where they are no offer. */
+const NO_OFFER =
+  /distributed compute (?:mesh|(?:and|\+) bandwidth mesh)|shared compute fleet|container-escape|container registry|App Group container|Container images cosign|container image refs you run|CPU\/GPU model|\(CPU, GPU,\s+OS\)/gi;
+
+const STATE =
+  /\b(?:planned|we plan|in preparation|not available|cannot be ordered|missing|not (?:\S+ ){0,5}yet)\b/i;
+const ONLY_STATE = /^(?:planned|in preparation|not (?:available )?yet)\.?$/i;
+
+const MONEY =
+  /[$€£]\s?\d|\d\s?[$€£]|\d\s?(?:USDC?|EUR|GBP|OMR|dollars?|euros?|\$?GRID)\b|\b(?:USDC?|EUR|GBP|OMR)\s?\d|\bcents?\b|¢/i;
+const WORK_RATE =
+  /(?:\d[.,]\d+\s*(?:[A-Z]+\s*)?|\d\s*)(?:\/|\bper\b|\ban?\b|\beach\b)\s*(?:v?CPU|GPU|core|xcode|container|build|job|hour|hr|h|second|sec|s|minute|min)\b/i;
+const CHEAPER = /\bcheaper\b|\bhalf[\s-](?:the[\s-])?price\b/i;
+const isPrice = (s: string) =>
+  MONEY.test(s) || WORK_RATE.test(s) || CHEAPER.test(s);
+
+const PER_GB = /[$€£]?\d[\d.,–-]*\s*(?:USD\s*)?(?:\/|per)\s*(?:GB|gigabyte)\b/i;
+/** Prices per GB that are not ours: competitors, and what a provider earns. */
+const OTHER_PRICE = /Bright Data|Honeygain|Pawns|of bandwidth shared/;
+
+const mentions = (text: string) => {
+  const offer = text.replace(NO_OFFER, "");
+  return KEYS.filter((k) => WORDS[k].test(offer));
+};
+const sentences = (text: string) => text.split(/(?<=[.!?])\s+/);
+/** "We sell A, with B planned" says nothing about the state of A. */
+const clauses = (sentence: string) =>
+  sentence.split(/;\s+|,\s+(?=(?:with|while|but|and)\b)/);
+
+// ------------------------------------------------------- a page as its reader
+
+const HEADING = "h1,h2,h3,h4,h5,h6,dt";
+const INLINE = /^(?:a|b|code|em|i|small|span|strong|sub|sup|button)$/i;
+
+interface Block {
+  el: Element;
+  text: string;
+}
+
+/** The texts of a page: paragraphs, headings, cells, links that stand alone. */
+function blocks(el: Element): Block[] {
+  const out: Block[] = [];
+  for (const name of ["alt", "title", "aria-label", "placeholder"]) {
+    const text = el.getAttribute(name);
+    if (text) out.push({ el, text });
+  }
+  const nodes = [...el.childNodes];
+  const hasOwnText = nodes.some((n) => n.nodeType === 3 && n.nodeValue!.trim());
+  let own = "";
+  for (const node of nodes) {
+    if (node.nodeType === 3) own += node.nodeValue;
+    if (node.nodeType !== 1) continue;
+    const child = node as Element;
+    if (hasOwnText && INLINE.test(child.tagName)) own += child.textContent;
+    else if (!/^(?:script|style)$/i.test(child.tagName)) out.push(...blocks(child));
+  }
+  const text = own.replace(/\s+/g, " ").trim();
+  if (text) out.push({ el, text });
+  return out;
+}
+
+const textOf = (el: Element) => blocks(el).map((b) => b.text).join(" . ");
+
+/** The card around an element: as far up as there is only one heading. */
+function cardOf(el: Element): Element {
+  let card = el;
+  while (
+    card.parentElement &&
+    !card.matches("main,nav,header,footer,body") &&
+    card.parentElement.querySelectorAll(HEADING).length <= 1
+  ) {
+    card = card.parentElement;
+  }
+  return card;
+}
+
+/** Whether the state stands in the heading or as a badge around an element. */
+function stateIsAround(el: Element): boolean {
+  if (el.matches("thead th")) {
+    // A comparison: the state stands in our own row.
+    const column = [...el.parentElement!.children].indexOf(el);
+    return [...el.closest("table")!.querySelectorAll("tbody tr")].some(
+      (row) =>
+        /^iogrid$/i.test(row.children[0].textContent!.trim()) &&
+        ONLY_STATE.test(row.children[column].textContent!.trim()),
+    );
+  }
+  return blocks(el.closest("tr") ?? cardOf(el)).some(
+    (b) =>
+      (b.el.matches(HEADING) && STATE.test(b.text)) ||
+      sentences(b.text).some((s) => ONLY_STATE.test(s)),
+  );
+}
+
+// ----------------------------------------------------------------- the rules
+
+interface Finding {
+  text: string;
+  why: string;
+}
+
+function findings(body: Element, route = ""): Finding[] {
+  const out: Finding[] = [];
+  const ownPage = KEYS.filter((k) => product(k).page === route);
+
+  for (const { el, text } of blocks(body)) {
+    for (const sentence of sentences(text)) {
+      const report = (why: string) => out.push({ text: sentence, why });
+
+      const named = clauses(sentence)
+        .filter((c) => !STATE.test(c))
+        .flatMap(mentions)
+        .filter(notOnSale);
+      if (named.length && !stateIsAround(el)) {
+        report(`names ${named.join(" and ")} without the state`);
+      }
+
+      // What a price is for: said in the sentence, else around it.
+      const about =
+        [sentence, text, textOf(el.closest("tr,li") ?? el), textOf(cardOf(el))]
+          .map(mentions)
+          .find((m) => m.length) ?? ownPage;
+      if (
+        isPrice(sentence) &&
+        (about.some(notOnSale) || WORK_RATE.test(sentence)) &&
+        !isPlannedPrice(sentence, about)
+      ) {
+        report(`has a price for ${about.join(" and ") || "work by the hour"}`);
+      }
+      if (
+        PER_GB.test(sentence.replace(PRODUCTS.proxy.price, "")) &&
+        !OTHER_PRICE.test(sentence)
+      ) {
+        report(`the price of the proxy is ${PRODUCTS.proxy.price}`);
+      }
+    }
+  }
+
+  for (const el of body.querySelectorAll("a[href],button,form,input[type=submit]")) {
+    const text = textOf(el);
+    const inMenu = el.closest("nav,header,footer");
+    const about =
+      ownPage.some(notOnSale) && !inMenu
+        ? ownPage
+        : ([text, inMenu ? "" : textOf(cardOf(el))].map(mentions).find((m) => m.length) ?? []);
+    if (!about.some(notOnSale)) continue;
+    const href = el.getAttribute("href");
+    if (href === null) {
+      out.push({ text, why: `a <${el.localName}> for ${about.join(" and ")}` });
+    } else if (!isHarmless(href, route)) {
+      out.push({ text, why: `leads from ${about.join(" and ")} to ${href}` });
+    }
+  }
+  return out;
+}
+
+function isPlannedPrice(sentence: string, about: Key[]): boolean {
+  const [p, ...others] = about.map(product);
+  return (
+    p?.state === "in preparation" &&
+    others.length === 0 &&
+    /\bplanned\b/i.test(sentence) &&
+    sentence.includes(p.plannedPrice) &&
+    !isPrice(sentence.replace(p.plannedPrice, ""))
+  );
+}
+
+// --------------------------------------------------------- where links may go
+
+const under = (route: string, areas: string[]) =>
+  areas.some((a) => route === a || route.startsWith(`${a}/`));
+
+/** Adding a machine is no order; everything else behind the sign-in is one. */
+const PROVIDER_AREAS = ["/provider", "/onboard"];
+const ORDER_AREAS = [
+  "/vpn/upgrade",
+  ...([robots().rules].flat()[0].disallow as string[]).filter(
+    (area) => !PROVIDER_AREAS.includes(area),
+  ),
+];
+
+/** Links next to work that is not on sale lead to public pages or to GitHub. */
+function isHarmless(href: string, route: string): boolean {
+  const url = new URL(href, `https://iogrid.org${route}`);
+  if (url.hostname === "github.com") return true;
+  if (url.origin !== "https://iogrid.org") return false;
+  const target = url.pathname.replace(/(.)\/$/, "$1");
+  return (
+    under(target, PROVIDER_AREAS) ||
+    (PUBLIC.some((p) => p.route === target) && !under(target, ORDER_AREAS))
+  );
+}
+
+// ------------------------------------------------- what is there, from the folders
+
+const SRC = path.resolve(__dirname, "..");
+const APP = path.join(SRC, "app");
+
+/** An area behind the sign-in is a folder whose layout is the app shell. */
+function isBehindSignIn(dir: string): boolean {
+  for (let d = dir; d !== APP; d = path.dirname(d)) {
+    const layout = path.join(d, "layout.tsx");
+    if (fs.existsSync(layout) && /\bAppShell\b/.test(fs.readFileSync(layout, "utf8"))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const files = (root: string, name: RegExp) =>
+  (fs.readdirSync(root, { recursive: true }) as string[])
+    .filter((f) => name.test(f))
+    .sort()
+    .map((f) => ({ name: f, file: path.join(root, f) }));
+
+const PUBLIC = files(APP, /(?:^|\/)page\.[jt]sx?$/)
+  .filter(({ file }) => !isBehindSignIn(path.dirname(file)))
+  .map(({ name, file }) => ({
+    file,
+    route: `/${name}`.replace(/\/\([^)]*\)/g, "").replace(/\/page\.\w+$/, "") || "/",
+  }));
+
+const parse = (html: string) =>
+  new DOMParser().parseFromString(html, "text/html").body;
+
+/** Every string in metadata or structured data, each as a page of its own. */
+function strings(value: unknown): Element[] {
+  if (typeof value === "string") {
+    const body = parse("<p></p>");
+    body.firstElementChild!.textContent = value;
+    return [body];
+  }
+  return value && typeof value === "object" && !(value instanceof URL)
+    ? Object.values(value).flatMap(strings)
+    : [];
+}
+
+/** Markdown, one line at a time, with its links. */
+const markdown = (text: string) =>
+  text.split("\n").map((line) =>
+    parse(`<p>${line.replace(/\[([^\]]*)\]\(([^)]*)\)/g, '<a href="$2">$1</a>')}</p>`),
+  );
+
+async function render(file: string, route: string): Promise<Element[]> {
+  const mod = await import(file);
+  const params = Object.fromEntries(
+    [...route.matchAll(/\[(\w+)\]/g)].map((m) => [m[1], "x"]),
+  );
+  const props = { params: Promise.resolve(params), searchParams: Promise.resolve({}) };
+  const Page = mod.default;
+  let html = "";
+  try {
+    html = renderToStaticMarkup(
+      Page.constructor.name === "AsyncFunction" ? await Page(props) : <Page {...props} />,
+    );
+  } catch (e) {
+    // It sends a visitor who is not signed in elsewhere: nothing to read.
+    if (!String((e as { digest?: string }).digest).startsWith("NEXT_REDIRECT")) throw e;
+  }
+  return [parse(html), ...strings(mod.metadata ?? (await mod.generateMetadata?.(props)))];
+}
+
+/** All findings are new, and what is left to the other branch is still there. */
+function expectHonest(where: string, bodies: Element[]) {
+  const all = bodies.flatMap((b) => findings(b, where));
+  const known = UNTIL_PROVIDER_PAIRING[where] ?? [];
+  expect(all.filter((f) => !known.includes(f.text)), where).toEqual([]);
+  expect(
+    known.filter((text) => !all.some((f) => f.text === text)),
+    "gone from the page: take them out of until-provider-pairing.ts",
+  ).toEqual([]);
+}
+
+// ----------------------------------------------------------------- the tests
+
+describe("work that cannot be ordered is not sold", () => {
+  it.each(PUBLIC)("on $route", async ({ file, route }) => {
+    expectHonest(route, await render(file, route));
+  }, 60_000);
+
+  it("in the root layout: description, preview text, structured data", async () => {
+    const { default: Layout, generateMetadata } = await import("@/app/layout");
+    const html = renderToStaticMarkup(<Layout>{null}</Layout>);
+    const data = [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)];
+    expect(data).not.toHaveLength(0);
+    expectHonest("layout", [
+      ...strings(generateMetadata()),
+      ...data.flatMap((m) => strings(JSON.parse(m[1]))),
+    ]);
+  }, 60_000);
+
+  it.each(files(APP, /\.(?:txt|md)\/route\.ts$/))("in $name", async ({ name, file }) => {
+    const text = await (await import(file)).GET().text();
+    expectHonest(`/${path.dirname(name)}`, markdown(text));
+  });
+
+  it.each(files(path.resolve(SRC, "../public"), /\.(?:txt|md|html)$/))("in $name", ({ name, file }) => {
+    expectHonest(`/${name}`, markdown(fs.readFileSync(file, "utf8")));
+  });
+
+  it("finds the pages, and leaves nothing to a page that does not exist", () => {
+    const routes = PUBLIC.map((p) => p.route);
+    expect(routes).toEqual(
+      expect.arrayContaining(["/", ...KEYS.map((k) => product(k).page)]),
+    );
+    expect([...routes, "layout", "/llms.txt"]).toEqual(
+      expect.arrayContaining(Object.keys(UNTIL_PROVIDER_PAIRING)),
+    );
+  });
+});
+
+describe("the rules themselves", () => {
+  const found = (html: string, route?: string) => findings(parse(html), route);
+
+  it.each([
+    "<p>Docker compute</p>",
+    "<p>Buy iOS builds, with containers and GPU jobs planned.</p>",
+    "<p>Containers run today; GPU jobs are planned.</p>",
+    "<p>Containers cost $0.018.</p>",
+    "<p>Containers (planned) at 0.018 USD.</p>",
+    "<p>Containers (planned) at USD 0.018.</p>",
+    "<p>Containers (planned): 2 cents.</p>",
+    "<p>Our machines for 0.018 per vCPU-hour.</p>",
+    "<p>Your job for 0.02 a minute.</p>",
+    "<p>Your job for 0.02 credits per hour.</p>",
+    "<p>Containers (planned) at 0,018 €.</p>",
+    "<p>We build your iPhone app.</p>",
+    "<h3>GPU jobs (planned)</h3><p>$0.20</p>",
+    "<table><tr><td>Containers</td><td>Planned</td></tr><tr><td>GPU</td></tr></table>",
+    "<h3>Containers (planned)</h3><a href='/customer/workloads'>Start</a>",
+    "<h3>Containers (planned)</h3><a href='https://iogrid.org/account'>Start</a>",
+    "<h3>Containers (planned)</h3><a href='https://buy.stripe.com/x'>Start</a>",
+    "<h3>Containers (planned)</h3><button>Start</button>",
+    "<a href='/customer'>iOS builds (in preparation)</a>",
+    "<p>iOS builds are in preparation at $0.04 per minute.</p>",
+    "<p>The planned price of iOS builds is $0.03 per minute.</p>",
+    "<p>Half the price of any other Mac CI (planned).</p>",
+    "<p>The proxy costs $0.30 per GB.</p>",
+  ])("find %s", (html) => {
+    expect(found(html)).not.toEqual([]);
+  });
+
+  it("find an order link anywhere on the page of work that is not on sale", () => {
+    const html = "<main><p><a href='/customer'>Get an API key</a> for the proxy</p></main>";
+    expect(found(html, "/compute")).not.toEqual([]);
+    expect(found(html, "/proxy")).toEqual([]);
+  });
+
+  it.each([
+    "<h3>Residential proxy</h3><p>$0.40 per GB</p><a href='/customer'>Get an API key</a>",
+    "<h3>iOS builds</h3><p>In preparation</p><p>The planned price is $0.04 per minute.</p>",
+    "<h3>What we plan</h3><p>A container runs on an idle PC.</p>",
+    "<h3>Containers</h3><p>Planned</p><a href='/compute'>Containers: our plan</a>",
+    "<p>Bright Data asks for $5–20/GB.</p>",
+    "<p>No more than 10 requests/second.</p>",
+  ])("leave %s alone", (html) => {
+    expect(found(html)).toEqual([]);
+  });
+});

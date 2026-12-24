@@ -3,6 +3,7 @@ package status
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -100,7 +101,9 @@ func TestSubscribeHandler_RateLimited(t *testing.T) {
 	for i := 0; i < 70; i++ {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/status/subscribe", bytes.NewReader(body))
-		req.RemoteAddr = "9.9.9.9:1234"
+		req.RemoteAddr = "10.0.0.5:1234"
+		// An invented address in front does not make it another client.
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 9.9.9.9", i))
 		h(rec, req)
 		if rec.Code == http.StatusTooManyRequests {
 			return // rate limit fired — pass.

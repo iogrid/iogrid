@@ -53,12 +53,7 @@ export function CategoryGrid({
                 aria-describedby={`cat-desc-${cat.slug}`}
               />
               <div className="min-w-0 flex-1">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-sm font-medium">{cat.label}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {cat.customers} customers
-                  </span>
-                </div>
+                <span className="text-sm font-medium">{cat.label}</span>
                 <p
                   id={`cat-desc-${cat.slug}`}
                   className="mt-0.5 text-xs text-muted-foreground dark:text-muted-foreground"

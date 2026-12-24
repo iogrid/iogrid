@@ -1,4 +1,7 @@
 import type { MetadataRoute } from "next";
+import { siteUrl } from "@/lib/hosts";
+
+export const dynamic = "force-dynamic";
 
 /** Search engines and AI assistants may read and cite the public site. */
 const AI_CRAWLERS = [
@@ -14,7 +17,7 @@ export default function robots(): MetadataRoute.Robots {
       { userAgent: "*", allow: "/", disallow: APP },
       { userAgent: AI_CRAWLERS, allow: "/", disallow: APP },
     ],
-    sitemap: "https://iogrid.org/sitemap.xml",
-    host: "https://iogrid.org",
+    sitemap: `${siteUrl()}/sitemap.xml`,
+    host: siteUrl(),
   };
 }

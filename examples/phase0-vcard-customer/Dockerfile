@@ -2,7 +2,7 @@
 #
 # Phase 0 vCard LinkedIn enrichment demo — runnable container.
 #
-# Multi-stage build: compile a static Go binary on golang:1.23-bookworm,
+# Multi-stage build: compile a static Go binary on golang:1.26-bookworm,
 # then drop it into a distroless static base. Final image is ~12 MB,
 # runs as non-root uid 65532, no shell, no package manager.
 #
@@ -17,7 +17,7 @@
 # (Image is built by the example-vcard-ci workflow; not yet pushed —
 # the push step lands in Phase 1 when we cut external customer images.)
 
-FROM --platform=$BUILDPLATFORM golang:1.23-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64

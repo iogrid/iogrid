@@ -40,7 +40,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: coordinator/services/identity-svc/go.mod
           cache: true
           cache-dependency-path: |
             coordinator/services/identity-svc/go.sum

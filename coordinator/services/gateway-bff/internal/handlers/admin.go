@@ -12,14 +12,9 @@ import (
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 )
 
-// ListAbuseQueue returns the active anti-abuse filter rules and (when
-// the antiabuse-svc grows a queue RPC) the pending review-flagged
-// events.
-//
-// Phase 0 maps to antiabuse-svc.ListFilters, which surfaces the active
-// rule snapshot the abuse team uses to audit what the platform is
-// blocking. The proper "abuse queue" of yellow-flagged events will
-// land here once the proto is extended.
+// ListAbuseQueue returns the active anti-abuse filter rules, which the abuse
+// team uses to audit what the platform is blocking. antiabuse-svc keeps no
+// queue of flagged events.
 //
 //	GET /api/v1/admin/abuse-queue
 //	-> 200 { rules: [...], ruleset_hash }
@@ -81,45 +76,20 @@ func (a *API) GetAdminProviderEarnings(w http.ResponseWriter, r *http.Request) {
 	writeProtoJSON(w, http.StatusOK, resp)
 }
 
-// ResolveAbuseEvent is the manual reviewer's "allow" / "block"
-// decision. Once antiabuse-svc grows a corresponding RPC this handler
-// will forward to it. Today we return 202 with the recorded note —
-// stored only in the audit log — so the web UI can ship even before
-// the backend RPC lands.
+// StreamAdminProviderAudit is the live transparency feed of any provider, for
+// the staff console. The feed of the website, /provide/audit/stream, shows a
+// person only the providers they own.
 //
-//	POST /api/v1/admin/abuse/{id}/resolve
-//	  { decision: "allow"|"block", note }
-func (a *API) ResolveAbuseEvent(w http.ResponseWriter, r *http.Request) {
+//	GET /api/v1/admin/providers/{id}/audit/stream  (SSE)
+func (a *API) StreamAdminProviderAudit(w http.ResponseWriter, r *http.Request) {
 	if !mustAdmin(w, r) {
 		return
 	}
-	id, ok := parseUUIDParam(w, chi.URLParam(r, "id"), "id")
+	pid, ok := parseUUIDParam(w, chi.URLParam(r, "id"), "id")
 	if !ok {
 		return
 	}
-	var body struct {
-		Decision string `json:"decision"`
-		Note     string `json:"note"`
-	}
-	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	switch body.Decision {
-	case "allow", "block":
-	default:
-		writeError(w, http.StatusBadRequest, "bad_request", `decision must be "allow" or "block"`)
-		return
-	}
-	// Once antiabuse-svc grows a Resolve RPC, swap this stub for a
-	// real forward. For now we acknowledge so the admin UI surface
-	// can ship in parallel.
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"event_id": id.String(),
-		"decision": body.Decision,
-		"note":     body.Note,
-		"status":   "queued",
-	})
+	a.streamAudit(w, r, pid.String())
 }
 
 // mustAdmin is defence-in-depth: even though RequireRole("ADMIN")

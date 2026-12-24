@@ -2,11 +2,13 @@
 
 import * as React from "react";
 import { toast } from "sonner";
+import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { browserApi } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import type { UUIDValue, WorkloadType } from "@/lib/types";
+import { useWorkspace } from "@/lib/use-workspace";
 
 interface RecentRow {
   id: string;
@@ -16,6 +18,7 @@ interface RecentRow {
   submittedAt: string;
 }
 
+/** For the list of what ran; the form offers residential bandwidth only. */
 const TYPE_LABELS: Record<string, string> = {
   WORKLOAD_TYPE_BANDWIDTH: "Bandwidth (residential)",
   WORKLOAD_TYPE_DOCKER: "Docker container",
@@ -26,17 +29,12 @@ const TYPE_LABELS: Record<string, string> = {
 const TYPES = Object.keys(TYPE_LABELS) as WorkloadType[];
 
 export function WorkloadsPanel() {
-  const [type, setType] = React.useState<WorkloadType>("WORKLOAD_TYPE_BANDWIDTH");
   const [destination, setDestination] = React.useState("");
   const [category, setCategory] = React.useState("e_commerce");
   const [submitting, setSubmitting] = React.useState(false);
   const [recent, setRecent] = React.useState<RecentRow[]>([]);
   const [filter, setFilter] = React.useState<string>("all");
-  const [wsId, setWsId] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    setWsId(localStorage.getItem("iogrid_workspace_id"));
-  }, []);
+  const { id: wsId, error: wsError } = useWorkspace();
 
   // Server-backed dispatch list (#677): before this, `recent` was purely
   // browser-local state, so a customer's workloads vanished on refresh or
@@ -72,20 +70,15 @@ export function WorkloadsPanel() {
       // {type, category, destination} shape never matched the contract —
       // protojson silently dropped the unknown fields and workloads-svc
       // rejected the empty oneof ("exactly one of ... must be set"), so
-      // every UI submission failed (#683, layer 2). Build the typed
-      // payload from the form fields per selected type.
+      // every UI submission failed (#683, layer 2). It is always bandwidth:
+      // nothing else can be ordered (content/products.ts), and workloads-svc
+      // refuses containers and GPU jobs.
+      const type: WorkloadType = "WORKLOAD_TYPE_BANDWIDTH";
       const url =
         destination && !/^https?:\/\//.test(destination)
           ? `https://${destination}`
           : destination;
-      const payload =
-        type === "WORKLOAD_TYPE_BANDWIDTH"
-          ? { bandwidth: { targetUrl: url || "", category } }
-          : type === "WORKLOAD_TYPE_DOCKER"
-            ? { docker: { image: destination } }
-            : type === "WORKLOAD_TYPE_GPU"
-              ? { gpu: { image: destination } }
-              : { iosBuild: { sourceTarballS3Key: destination } };
+      const payload = { bandwidth: { targetUrl: url || "", category } };
       const res = await browserApi().post<{ workloadId?: UUIDValue }>(
         "/api/v1/customer/workloads",
         {
@@ -94,7 +87,7 @@ export function WorkloadsPanel() {
             // Stamp the workspace so the workload lands in (and lists from)
             // this workspace — the live probe showed it persisting with an
             // empty workspaceId otherwise, invisible to the filtered list.
-            ...(wsId ? { workspaceId: { value: wsId } } : {}),
+            workspaceId: { value: wsId },
             ...payload,
           },
         },
@@ -127,33 +120,19 @@ export function WorkloadsPanel() {
   const filtered =
     filter === "all" ? recent : recent.filter((r) => r.type === filter);
 
+  if (!wsId) return <WorkspaceNotice error={wsError} />;
+
   return (
     <div className="space-y-6">
       <section className="rounded-md border border-border bg-card p-4 dark:border-border">
-        <h2 className="text-sm font-medium">Submit workload</h2>
+        <h2 className="text-sm font-medium">Submit a residential proxy request</h2>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void onSubmit();
           }}
-          className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3"
+          className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2"
         >
-          <label className="text-sm">
-            <span className="block text-xs font-medium text-muted-foreground dark:text-muted-foreground">
-              Type
-            </span>
-            <select
-              value={type}
-              onChange={(e) => setType(e.target.value as WorkloadType)}
-              className="mt-1 h-10 w-full rounded-md border border-border-strong bg-transparent px-2 text-sm dark:border-border-strong"
-            >
-              {TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {TYPE_LABELS[t]}
-                </option>
-              ))}
-            </select>
-          </label>
           <label className="text-sm">
             <span className="block text-xs font-medium text-muted-foreground dark:text-muted-foreground">
               Category
@@ -178,7 +157,7 @@ export function WorkloadsPanel() {
               className="mt-1"
             />
           </label>
-          <div className="md:col-span-3">
+          <div className="md:col-span-2">
             <Button type="submit" disabled={submitting}>
               {submitting ? "Submitting…" : "Submit workload"}
             </Button>

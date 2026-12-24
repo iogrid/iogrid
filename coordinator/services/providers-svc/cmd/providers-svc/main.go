@@ -135,11 +135,7 @@ func main() {
 	// is non-fatal — the per-provider feed simply stays empty for
 	// abuse events; the proxy-gateway's AUDIT stream remains the
 	// legal-retention source of truth.
-	bridge := &transparency.Bridge{Store: st}
-	bridgeCleanup, err := transparency.Start(ctx, bridge, transparency.Options{
-		NATSURL: os.Getenv("NATS_URL"),
-		Logger:  logger,
-	})
+	bridgeCleanup, err := transparency.Start(ctx, &transparency.Bridge{Store: st, Logger: logger}, os.Getenv("NATS_URL"))
 	if err != nil {
 		logger.Warn("transparency abuse bridge: start returned error (continuing)",
 			slog.String("error", err.Error()))

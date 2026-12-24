@@ -29,6 +29,11 @@ func FromEnv(log *slog.Logger) string {
 	return t
 }
 
+// OutsideHeader is set by the edge on every request that came in through a public
+// host, whatever the client sent. The service token does not count there: a copy
+// of it is worth nothing without a place inside the cluster.
+const OutsideHeader = "X-Iogrid-From-Outside"
+
 // Bearer returns the credential of an "Authorization: Bearer" header, or "".
 func Bearer(h http.Header) string {
 	const scheme = "bearer "
@@ -46,9 +51,10 @@ func Equal(got, want string) bool {
 	return want != "" && subtle.ConstantTimeCompare(g[:], w[:]) == 1
 }
 
-// Allowed reports whether the request carries the service token.
+// Allowed reports whether the request carries the service token and comes from
+// inside the cluster.
 func Allowed(r *http.Request, token string) bool {
-	return Equal(Bearer(r.Header), token)
+	return len(r.Header.Values(OutsideHeader)) == 0 && Equal(Bearer(r.Header), token)
 }
 
 // Refuse answers a call that lacks the service token.

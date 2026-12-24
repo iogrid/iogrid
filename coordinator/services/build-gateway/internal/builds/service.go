@@ -120,7 +120,7 @@ type Service struct {
 	gridSettle gridsettle.Settler
 	wallets    gridsettle.WalletResolver
 	// providerWallets resolves a build's provider_id to the provider owner's
-	// $GRID payout wallet so settlement pays the provider on-chain (#748).
+	// $GRID payout wallet, for the settlement row (#748).
 	providerWallets gridsettle.ProviderWalletResolver
 	sealer          *Sealer
 	logger          *slog.Logger
@@ -1043,12 +1043,10 @@ func (s *Service) settleGrid(ctx context.Context, b *Build) error {
 	}
 	consumed := gridsettle.BillableToAtomic(b.BillableMinutes(s.now()), gridsettle.DefaultRatePerMinuteAtomic)
 	// Resolve the provider's payout wallet (provider_id → owner user → bound
-	// $GRID wallet) so the settlement row carries a non-empty provider_wallet.
-	// The settlement-worker only drains rows WHERE provider_wallet <> '', so
-	// without this the provider is never paid on-chain (#748). An owner without
-	// a wallet stays empty and settlement still records the row for later
-	// reconciliation. A failed lookup is not that: the row can be written only
-	// once, so without the wallet it would cost the provider the payout.
+	// $GRID wallet) so the settlement row says whose wallet earned it (#748). An
+	// owner without a wallet stays empty and settlement still records the row
+	// for later reconciliation. A failed lookup is not that: the row can be
+	// written only once, and would stay without the wallet.
 	var providerWallet string
 	if s.providerWallets != nil && b.ProviderID != "" {
 		w, err := s.providerWallets.ResolveProviderWallet(ctx, b.ProviderID)

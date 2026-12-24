@@ -41,6 +41,7 @@ export const authConfig = {
   session: { strategy: "jwt" },
   pages: {
     signIn: "/account",
+    error: "/account",
   },
   cookies: {
     sessionToken: {

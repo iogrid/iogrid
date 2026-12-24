@@ -1,19 +1,19 @@
 ---
 title: Provider quickstart
-description: Install the iogrid daemon, pick a payout, watch every byte that flows.
+description: Install the iogrid daemon and watch every byte that flows.
 sidebar:
   label: Quickstart (providers)
   order: 2
 ---
 
-import { Tabs, TabItem, Steps, Aside, Card, CardGrid } from '@astrojs/starlight/components';
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 
 This page gets the iogrid daemon running on your device in about five minutes.
 You'll need a few prerequisites:
 
 - A device that's online most of the day (home desktop, idle server, Mac Mini, Apple Silicon laptop)
 - Admin (sudo / Run-as-Administrator) on first install — the daemon installs a system service
-- A free iogrid account ([signup at iogrid.org](https://iogrid.org/signup)) so we can pay you
+- A free iogrid account ([signup at iogrid.org](https://iogrid.org/signup)), to which your device and your share of every job belong
 
 <Aside type="caution" title="What you're agreeing to">
   By becoming a provider you're sharing **idle** bandwidth and compute with
@@ -84,31 +84,7 @@ The link establishes a mTLS-authenticated long-lived gRPC stream from your
 daemon to the coordinator. No port forwarding required — the daemon
 **dials out**, never accepts inbound connections from the public internet.
 
-## 3. Pick a payout
-
-<CardGrid>
-  <Card title="Cash — Tier 1" icon="approve-check-circle">
-    **$0.30/GB** bandwidth, Stripe Connect payout, $10 minimum threshold,
-    1099 issued at year-end for >$600. The Honeygain-equivalent.
-  </Card>
-  <Card title="Free VPN — Tier 2" icon="seti:lock">
-    Your share pays for unlimited iogrid VPN on all your devices. Equivalent
-    to $5/month NordVPN at zero cash cost to you. Marginal cost to us: $0.20/mo.
-  </Card>
-  <Card title="$GRID token — Tier 3" icon="rocket">
-    SPL token, paid weekly, auto-locked 30/90-day vest. Optional 1.25× / 1.5× /
-    2× lockup tiers. See [tokenomics](/concepts/tokenomics/).
-  </Card>
-  <Card title="Charity — Tier 4" icon="heart">
-    Donate the cash equivalent to EFF, Tor Project, Wikipedia, Doctors Without
-    Borders — your pick. Tax receipt issued by the recipient.
-  </Card>
-</CardGrid>
-
-Switch payout tiers any time. Tier choice affects future earnings only; never
-retroactive.
-
-## 4. Watch the dashboard
+## 3. Watch the dashboard
 
 Open the local control UI at [http://localhost:7777](http://localhost:7777) or
 the hosted view at
@@ -129,10 +105,10 @@ You see, in real time:
   scheduler level, not advisory.
 </Aside>
 
-## 5. Earn
+## 4. Earn
 
-Your accumulated earnings update every five minutes. Payouts run weekly on
-Mondays for cash and $GRID; instantly available for VPN credits and charity.
+Your share of every job is recorded and shown on your dashboard. Paying out is
+[not open yet](/billing/payouts/).
 
 Realistic monthly earnings for a typical provider (numbers are projections,
 not guarantees — see [provider economics](/concepts/providers/)):
@@ -165,5 +141,5 @@ rest of the time.
 
 - [Concepts: providers](/concepts/providers/) — the supply side, deep dive
 - [Concepts: transparency](/concepts/transparency/) — what you see, anti-Hola
-- [Billing: payouts](/billing/payouts/) — taxes, currencies, Stripe Connect
+- [Billing: payouts](/billing/payouts/) — not open yet, and what we plan
 - [Security: anti-abuse](/security/anti-abuse/) — exactly what we block

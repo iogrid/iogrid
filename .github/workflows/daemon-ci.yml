@@ -2,7 +2,7 @@ name: daemon-ci
 
 on:
   push:
-    branches: ["**"]
+    branches: [main] # a branch is checked through its pull request; both would run every Mac job twice
     paths:
       - "daemon/**"
       - ".github/workflows/daemon-ci.yml"

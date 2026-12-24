@@ -30,7 +30,7 @@ spec:
         prometheus.io/path: "/metrics"
     spec:
       serviceAccountName: admin
-      automountServiceAccountToken: true
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -45,7 +45,7 @@ spec:
           # admin-ci pushed (sha-d85e56b). The admin-ci.yml deploy-bot
           # step that should auto-bump this on each main push is a
           # separate gap tracked in the same fix.
-          image: harbor.openova.io/iogrid/admin:local
+          image: harbor.openova.io/iogrid/admin@sha256:57d88dfe30b3cdccf50a91c0b1aa5729504961cf2faf8a12c7ffdc773ef57227
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -117,11 +117,8 @@ spec:
                 secretKeyRef:
                   name: iogrid-smtp
                   key: username
-            - name: EMAIL_SERVER_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: iogrid-smtp
-                  key: password
+            - name: EMAIL_SERVER_PASSWORD_FILE
+              value: /run/secrets/mail/password
             - name: EMAIL_FROM
               valueFrom:
                 secretKeyRef:
@@ -178,9 +175,17 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: mail
+              mountPath: /run/secrets/mail
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: mail
+          secret:
+            secretName: iogrid-smtp
+            defaultMode: 0440
+            items: [{key: password, path: password}]
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

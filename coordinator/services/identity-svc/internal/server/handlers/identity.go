@@ -350,24 +350,7 @@ func (h *IdentityHandler) removeIdentifierTx(ctx context.Context, userID, identi
 	}
 	var out []store.Identifier
 	txErr := h.Store.WithTx(ctx, func(tx pgx.Tx) error {
-		current, qerr := h.Store.GetIdentifierForUser(ctx, tx, identifierID, userID)
-		if qerr != nil {
-			return qerr
-		}
-		all, qerr := h.Store.ListIdentifiersForUser(ctx, tx, userID)
-		if qerr != nil {
-			return qerr
-		}
-		verified := 0
-		for _, i := range all {
-			if i.Verified {
-				verified++
-			}
-		}
-		if current.Verified && verified <= 1 {
-			return errLastIdentifier
-		}
-		if qerr := h.Store.DeleteIdentifier(ctx, tx, identifierID); qerr != nil {
+		if qerr := h.Store.RemoveIdentifier(ctx, tx, identifierID, userID); qerr != nil {
 			return qerr
 		}
 		remaining, qerr := h.Store.ListIdentifiersForUser(ctx, tx, userID)
@@ -575,13 +558,11 @@ func identifierKindToProto(k store.IdentifierKind) identityv1.IdentifierKind {
 
 // --- error mapping ------------------------------------------------------
 
-var errLastIdentifier = errors.New("identity-svc: cannot remove the last verified identifier")
-
 func mapStoreError(err error) error {
 	if errors.Is(err, store.ErrNotFound) {
 		return connect.NewError(connect.CodeNotFound, err)
 	}
-	if errors.Is(err, errLastIdentifier) {
+	if errors.Is(err, store.ErrLastIdentifier) {
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	}
 	return connect.NewError(connect.CodeInternal, err)
@@ -592,7 +573,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
-	if errors.Is(err, errLastIdentifier) {
+	if errors.Is(err, store.ErrLastIdentifier) {
 		writeError(w, http.StatusConflict, "last_identifier", err.Error())
 		return
 	}

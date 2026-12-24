@@ -3,9 +3,11 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { Input } from "@/components/ui/input";
 import { browserApi } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
+import { useWorkspace } from "@/lib/use-workspace";
 
 // VPN-tagged API key. Reuses the same billing-svc ApiKeyService shape
 // the existing /customer/api-keys page uses; we just filter to keys
@@ -38,8 +40,9 @@ type ListSessionsResponse = { sessions: VpnSession[]; count: number };
 
 const VPN_KEY_PREFIX = "vpn:";
 
-export function VpnPanel() {
-  const [wsId, setWsId] = React.useState<string | null>(null);
+export function VpnPanel({ siteUrl }: { siteUrl: string }) {
+  const install = `curl -fsSL ${siteUrl}/install-cli.sh | sh`;
+  const { id: wsId, error: wsError } = useWorkspace();
   const [keys, setKeys] = React.useState<APIKey[]>([]);
   const [sessions, setSessions] = React.useState<VpnSession[]>([]);
   const [loadingKeys, setLoadingKeys] = React.useState(true);
@@ -48,15 +51,8 @@ export function VpnPanel() {
   const [newLabel, setNewLabel] = React.useState("My laptop");
   const [justCreated, setJustCreated] = React.useState<APIKey | null>(null);
 
-  React.useEffect(() => {
-    setWsId(localStorage.getItem("iogrid_workspace_id"));
-  }, []);
-
   const refreshKeys = React.useCallback(async () => {
-    if (!wsId) {
-      setLoadingKeys(false);
-      return;
-    }
+    if (!wsId) return;
     try {
       const res = await browserApi().get<ListAPIKeysResponse>(
         `/api/v1/customer/api-keys?workspace_id=${wsId}`,
@@ -72,10 +68,7 @@ export function VpnPanel() {
   }, [wsId]);
 
   const refreshSessions = React.useCallback(async () => {
-    if (!wsId) {
-      setLoadingSessions(false);
-      return;
-    }
+    if (!wsId) return;
     try {
       const res = await browserApi().get<ListSessionsResponse>(
         `/api/v1/customer/vpn/sessions?workspace_id=${wsId}`,
@@ -97,17 +90,7 @@ export function VpnPanel() {
     return () => clearInterval(t);
   }, [refreshKeys, refreshSessions]);
 
-  if (!wsId) {
-    return (
-      <div className="rounded-md border border-warning/30 bg-warning/10 p-4 text-sm text-warning">
-        Select a workspace on the{" "}
-        <a href="/customer" className="underline">
-          Overview tab
-        </a>{" "}
-        before managing VPN keys.
-      </div>
-    );
-  }
+  if (!wsId) return <WorkspaceNotice error={wsError} />;
 
   const onCreate = async () => {
     if (!newLabel.trim()) {
@@ -266,9 +249,9 @@ export function VpnPanel() {
         </p>
         <div className="flex items-center gap-2">
           <code className="flex-1 break-all rounded bg-muted px-2 py-1.5 font-mono text-xs">
-            curl -fsSL https://iogrid.org/install-cli.sh | sh
+            {install}
           </code>
-          <Button size="sm" variant="outline" onClick={() => copy("curl -fsSL https://iogrid.org/install-cli.sh | sh")}>
+          <Button size="sm" variant="outline" onClick={() => copy(install)}>
             Copy
           </Button>
         </div>

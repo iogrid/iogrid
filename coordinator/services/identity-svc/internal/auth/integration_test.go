@@ -41,6 +41,9 @@ import (
 // hands back the connection pool. Caller defers cleanup.
 func pgFixture(t *testing.T) (*pgxpool.Pool, func()) {
 	t.Helper()
+	if os.Getenv("DATABASE_URL") != "" {
+		return concurrentPGFixture(t)
+	}
 	pool, err := dockertest.NewPool("")
 	if err != nil {
 		t.Skipf("dockertest pool unavailable: %v", err)
@@ -239,9 +242,9 @@ func TestAutoMergeFromMagicLinkToGoogle(t *testing.T) {
 		Picture:             "https://x/p.png",
 		VerifiedSecondaries: []string{"alice@company.com"},
 	}
-	bundle, err := svc.completeGoogleForTest(context.Background(), googleID, req)
+	bundle, err := svc.signInWithGoogle(context.Background(), googleID, req)
 	if err != nil {
-		t.Fatalf("completeGoogleForTest: %v", err)
+		t.Fatalf("signInWithGoogle: %v", err)
 	}
 	if !bundle.Merged {
 		t.Fatalf("expected Merged=true")

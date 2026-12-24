@@ -5,9 +5,7 @@
 //	owner_user_id --identity-svc wallet--> bound $GRID wallet
 //
 // The build Service calls it at terminal status so a finished build's
-// grid_build_settlement row carries a non-empty provider_wallet. Without it
-// the settlement-worker (which only drains rows WHERE provider_wallet <> ”)
-// never pays the provider on-chain — the provider half of the G3 money path.
+// grid_build_settlement row carries a non-empty provider_wallet.
 package providerwallet
 
 import (

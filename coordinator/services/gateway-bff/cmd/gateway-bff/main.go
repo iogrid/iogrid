@@ -72,7 +72,7 @@ func main() {
 		ServiceToken: cfg.ServiceToken,
 	}, httpClient)
 
-	// JWKS resolver — caches identity-svc's RSA public key set and
+	// JWKS resolver — caches identity-svc's public key set and
 	// rotates on the configured interval.
 	resolver := auth.NewJWKSResolver(cfg.JWKSURL, cfg.JWKSRefreshInterval, httpClient, logger)
 	verifier := &auth.JWTVerifier{

@@ -1,7 +1,6 @@
 # Integration tests that go-integration.sh does NOT run:
 #   <package under coordinator/> <test> | <reason>
 # A test that needs only Postgres belongs here only while it is known to be red.
-services/billing-svc/internal/grid TestKilledWorkerProcess | not a test: the process that TestExactlyOnce_KilledBetweenAnyTwoSteps starts and kills
 services/billing-svc/internal/stripeapi TestEndToEndCheckoutSession_FakeStripe | unfinished: always calls t.Skip
 tests/builds TestBuilds | also needs Rust and protoc: .github/workflows/ios-builds-ci.yml runs it
 services/telemetry-svc/internal/collector TestIntegration_ValidateRenderedConfig | needs the otelcol-contrib binary

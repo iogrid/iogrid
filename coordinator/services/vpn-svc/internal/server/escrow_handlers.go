@@ -18,9 +18,9 @@ import (
 // EscrowDeps wires the payment service + a session-end callback into
 // the escrow handler set. The callback is fired by /heartbeat when the
 // escrow exhausts AND by /terminate when the session ends — billing-svc
-// then computes refund + provider/iogrid shares (#597) and queues the
-// on-chain settlement (#598). When nil, the session ends without a
-// settlement (dev-mode + tests with no billing-svc wired).
+// then computes refund + provider/iogrid shares (#597) and records them.
+// When nil, the session ends without a record (dev-mode + tests with no
+// billing-svc wired).
 type EscrowDeps struct {
 	Svc          *payment.Service
 	SessionEnded SessionEndedCallback
@@ -163,8 +163,8 @@ func (h *SettleSession) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.deps.SessionEnded != nil {
 		// Fire-and-forget — if billing-svc is unreachable, we still
-		// return success to the caller; the settlement-worker reconciles
-		// from the DB row in the next cron tick.
+		// return success to the caller, and billing-svc has no record of
+		// the session. Nobody is paid from that record.
 		go func(snap payment.Escrow) {
 			cb, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()

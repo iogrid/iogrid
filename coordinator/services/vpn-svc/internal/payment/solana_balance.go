@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
 	"github.com/mr-tron/base58"
+
+	"github.com/iogrid/iogrid/coordinator/shared/settings"
 )
 
 // BalanceFetcher abstracts the Solana RPC call for tests. The real
@@ -44,8 +48,7 @@ func NewSolanaRPCBalance(rpcURL, mintB58, tokenProg string) *SolanaRPCBalance {
 	}
 }
 
-// LegacyTokenProgramID is the well-known legacy SPL Token program (matches
-// the constant in billing-svc/internal/solana/chain.go).
+// LegacyTokenProgramID is the well-known legacy SPL Token program.
 const LegacyTokenProgramID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 
 // AssociatedTokenProgramID is the Associated Token Account program id.
@@ -73,12 +76,16 @@ func (s *SolanaRPCBalance) GRIDAtomicBalance(ctx context.Context, wallet string)
 		"params":  []any{ata},
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.RPCURL, bytes.NewReader(body))
-	if err != nil {
-		return 0, err
+	if err != nil || settings.Misread(s.RPCURL) {
+		return 0, errors.New("payment: SOLANA_RPC_URL is not a valid address") // err has it in it, with the API key
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.HTTP.Do(req)
 	if err != nil {
+		var withAddress *url.Error
+		if errors.As(err, &withAddress) {
+			err = withAddress.Err
+		}
 		return 0, fmt.Errorf("payment: solana rpc: %w", err)
 	}
 	defer resp.Body.Close()

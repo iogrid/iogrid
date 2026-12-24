@@ -14,36 +14,13 @@ func TestLoadRequiresDatabaseURL(t *testing.T) {
 
 func TestLoadAppliesDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
-	t.Setenv("BURN_PERCENTAGE", "")
-	t.Setenv("JUPITER_API_URL", "")
+	t.Setenv("LISTEN_ADDR", "")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.BurnPercentage != defaultBurnPercentage {
-		t.Errorf("BurnPercentage default: got %f want %f",
-			cfg.BurnPercentage, defaultBurnPercentage)
-	}
-	if cfg.JupiterAPIURL != defaultJupiterAPIURL {
-		t.Errorf("JupiterAPIURL default: got %q", cfg.JupiterAPIURL)
-	}
-	if cfg.IncineratorAddress != defaultIncineratorAddress {
-		t.Errorf("IncineratorAddress default: got %q", cfg.IncineratorAddress)
-	}
-}
-
-func TestSolanaEnabled(t *testing.T) {
-	cfg := &Config{GRIDTokenMint: "", SolanaHotWalletPath: ""}
-	if cfg.SolanaEnabled() {
-		t.Errorf("expected disabled when both empty")
-	}
-	cfg.GRIDTokenMint = "MintAddrXYZ"
-	if cfg.SolanaEnabled() {
-		t.Errorf("expected disabled when wallet path empty")
-	}
-	cfg.SolanaHotWalletPath = "/tmp/keypair.json"
-	if !cfg.SolanaEnabled() {
-		t.Errorf("expected enabled when both set")
+	if cfg.ListenAddr != defaultListenAddr {
+		t.Errorf("ListenAddr default: got %q", cfg.ListenAddr)
 	}
 }
 

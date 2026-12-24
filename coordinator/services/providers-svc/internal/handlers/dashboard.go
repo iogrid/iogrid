@@ -12,6 +12,7 @@ import (
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -109,6 +110,8 @@ func (h *DashboardHandler) StreamAuditEvents(
 		kindFilter[k.String()] = struct{}{}
 	}
 
+	ctx, stop := server.UntilStop(ctx)
+	defer stop()
 	sub, cancel := h.Store.SubscribeAuditEvents(id)
 	defer cancel()
 

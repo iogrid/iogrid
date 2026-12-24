@@ -204,6 +204,29 @@ func TestForwarder_RoundTrip(t *testing.T) {
 	}
 }
 
+// A tunnel lasts as long as the customer likes, the stop of the service does not.
+func TestForwarder_CloseDoesNotWaitForOpenTunnels(t *testing.T) {
+	f, d, s, teardown := setupForwarder(t)
+	defer teardown()
+	f.drainLimit = 50 * time.Millisecond
+	seedAssignment(t, s, "att-open", "w-open", "p-open")
+	fd := newFakeDaemon(d, "p-open")
+	c := dialAndPreamble(t, f.opts.ListenAddr, "att-open", "example.com:443")
+	defer func() { _ = c.Close() }()
+	<-fd.openCh
+
+	closed := make(chan struct{})
+	go func() {
+		_ = f.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waits for the tunnel")
+	}
+}
+
 // TestForwarder_RejectsUnknownToken — preamble carries a token the
 // dispatcher has no assignment for → forwarder closes the connection
 // without firing TunnelOpen.

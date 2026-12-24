@@ -106,6 +106,7 @@ func TestOnboardCustomer_RejectsMalformedBillingEmail(t *testing.T) {
 
 func TestOnboardCustomer_HappyPathReturnsKeyOnce(t *testing.T) {
 	api := newAPI(t, &clients.Set{}).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
+	api.ProxyEndpoint = "proxy.example.org:1443"
 	r := withAuth(onboardCustomerReq(map[string]any{
 		"handle":                  "vcard-prod",
 		"display_name":            "Dynolabs vCard — Production",
@@ -138,11 +139,21 @@ func TestOnboardCustomer_HappyPathReturnsKeyOnce(t *testing.T) {
 	if resp.APIKey.Label != "linkedin-enrich-cronjob" {
 		t.Errorf("api_key.label: %q", resp.APIKey.Label)
 	}
-	if resp.ProxyEndpoint != "proxy.iogrid.org:443" {
-		t.Errorf("proxy_endpoint: %q", resp.ProxyEndpoint)
+	if resp.ProxyEndpoint != "proxy.example.org:1443" || !resp.ProxyAvailable {
+		t.Errorf("proxy_endpoint: %q, proxy_available: %v", resp.ProxyEndpoint, resp.ProxyAvailable)
 	}
 	if !strings.Contains(resp.OnboardingGuide, "phase0") {
 		t.Errorf("onboarding_guide should point at Phase 0 docs: %q", resp.OnboardingGuide)
+	}
+}
+
+func TestOnboardCustomer_WithoutAProxy(t *testing.T) {
+	api := newAPI(t, &clients.Set{}).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
+	w := httptest.NewRecorder()
+	api.OnboardCustomer(w, withAuth(onboardCustomerReq(map[string]any{"handle": "example-prod", "display_name": "Example"})))
+	if body := w.Body.String(); w.Code != http.StatusCreated ||
+		!strings.Contains(body, `"proxy_available":false`) || !strings.Contains(body, `"proxy_endpoint":""`) {
+		t.Fatalf("%d %s", w.Code, body)
 	}
 }
 

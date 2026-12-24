@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +50,7 @@ func TestPairDaemon_PopulatesGeoFromXFF(t *testing.T) {
 		DaemonPublicKey: newDaemonPubKey(t),
 		DisplayName:     "Hatices-Mac-mini-2",
 	})
-	req.Header().Set("X-Forwarded-For", "203.0.113.7, 10.0.0.5")
+	req.Header().Set("X-Forwarded-For", "198.51.100.9, 203.0.113.7")
 
 	resp, err := h.PairDaemon(ctx, req)
 	if err != nil {
@@ -109,58 +110,43 @@ func TestPairDaemon_NoopLookuperLeavesGeoBlank(t *testing.T) {
 	}
 }
 
-// TestPairDaemon_PopulatesGeoFromForwardedRFC7239 verifies the #381
-// fallback path: when the upstream proxy emits the standardised
-// `Forwarded` (RFC 7239) header instead of (or in addition to) the
-// legacy `X-Forwarded-For`, the geoip refresh still resolves the
-// provider's country + region. Required so the same provider row
-// populates whether the platform is fronted by Traefik (XFF), Cilium
-// Gateway (Forwarded), or any forthcoming CDN edge.
-func TestPairDaemon_PopulatesGeoFromForwardedRFC7239(t *testing.T) {
+// TestPairDaemonREST_InventedAddressesAreOneClient: a provider cannot choose its
+// country, which the scheduler reads.
+func TestPairDaemonREST_InventedAddressesAreOneClient(t *testing.T) {
 	c, err := ca.NewInMemory()
 	if err != nil {
 		t.Fatalf("ca: %v", err)
 	}
-	stub := geoip.StubLookuper{ByIP: map[string]geoip.Result{
-		"203.0.113.7": {
-			CountryCode: "TR",
-			CountryName: "Turkey",
-			RegionName:  "Istanbul",
-			RegionSlug:  "tr-istanbul",
-		},
-	}}
-	h := NewRegistrationHandler(store.NewInMemory(), c, stub, nil)
+	byIP := map[string]geoip.Result{"203.0.113.7": {CountryCode: "TR"}}
+	for i := range 10 {
+		byIP[fmt.Sprintf("198.51.100.%d", i)] = geoip.Result{CountryCode: "US"}
+	}
+	h := NewRegistrationHandler(store.NewInMemory(), c, geoip.StubLookuper{ByIP: byIP}, nil)
 
-	ctx := context.Background()
-	tok, _ := h.Store.IssuePairingToken(ctx, "44444444-4444-4444-4444-444444444444", 0)
-	req := connect.NewRequest(&providersv1.PairDaemonRequest{
-		PairingToken:    tok,
-		DaemonPublicKey: newDaemonPubKey(t),
-		DisplayName:     "rfc7239-test",
-	})
-	// Note: NO X-Forwarded-For. Only the RFC 7239 header.
-	req.Header().Set("Forwarded", `for="203.0.113.7:54321";proto=https`)
-
-	resp, err := h.PairDaemon(ctx, req)
-	if err != nil {
-		t.Fatalf("PairDaemon: %v", err)
-	}
-	pid := resp.Msg.GetProvider().GetId().GetValue()
-	got, err := h.Store.GetProvider(ctx, pid)
-	if err != nil {
-		t.Fatalf("GetProvider: %v", err)
-	}
-	if got.NetworkInfo.PublicIP != "203.0.113.7" {
-		t.Errorf("PublicIP = %q; want 203.0.113.7 (Forwarded header)", got.NetworkInfo.PublicIP)
-	}
-	if got.NetworkInfo.CountryCode != "TR" {
-		t.Errorf("CountryCode = %q; want TR (Forwarded header)", got.NetworkInfo.CountryCode)
+	key := base64.StdEncoding.EncodeToString(newDaemonPubKey(t))
+	for i := range 10 {
+		invented := fmt.Sprintf("198.51.100.%d", i)
+		tok, _ := h.Store.IssuePairingToken(context.Background(), "44444444-4444-4444-4444-444444444444", 0)
+		r := httptest.NewRequest("POST", "/api/v1/providers/pair", strings.NewReader(
+			`{"pairing_token":"`+tok+`","daemon_public_key_b64":"`+key+`","display_name":"laptop"}`))
+		r.Header.Set("Forwarded", "for="+invented)
+		r.Header.Set("X-Real-IP", invented)
+		r.Header.Set("Cf-Connecting-IP", invented)
+		r.Header.Set("X-Forwarded-For", invented+", 203.0.113.7")
+		rec := httptest.NewRecorder()
+		h.PairDaemonREST(rec, r)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+		}
+		ps, _, _ := h.Store.ListProviders(context.Background(), store.ListOptions{})
+		if len(ps) != 1 || ps[0].NetworkInfo.PublicIP != "203.0.113.7" || ps[0].NetworkInfo.CountryCode != "TR" {
+			t.Fatalf("request %d: %d providers, %+v", i, len(ps), ps[0].NetworkInfo)
+		}
 	}
 }
 
-// TestPairDaemonREST_ForwardsXFF verifies the REST shim ports the HTTP
-// X-Forwarded-For chain onto the in-process Connect request so the
-// geoip lookup in PairDaemon sees it. Without this plumbing the
+// TestPairDaemonREST_ForwardsXFF verifies the REST shim hands the address of
+// the HTTP request on, so the geoip lookup sees it. Without this plumbing the
 // production REST path (which is what the Rust daemon hits) would
 // always skip geo enrichment.
 func TestPairDaemonREST_ForwardsXFF(t *testing.T) {
@@ -185,7 +171,7 @@ func TestPairDaemonREST_ForwardsXFF(t *testing.T) {
 	pubKey := newDaemonPubKey(t)
 	body := `{"pairing_token":"` + tok + `","daemon_public_key_b64":"` + base64.StdEncoding.EncodeToString(pubKey) + `","display_name":"laptop"}`
 	httpReq := httptest.NewRequest("POST", "/api/v1/providers/pair", strings.NewReader(body))
-	httpReq.Header.Set("X-Forwarded-For", "198.51.100.42, 10.0.0.5")
+	httpReq.Header.Set("X-Forwarded-For", "203.0.113.9, 198.51.100.42")
 	httpReq.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.PairDaemonREST(rec, httpReq)
@@ -256,7 +242,7 @@ func TestStreamHeartbeats_RefreshesGeoFromXFF(t *testing.T) {
 		connect.WithGRPC(),
 	)
 	stream := client.StreamHeartbeats(ctx)
-	stream.RequestHeader().Set("X-Forwarded-For", "203.0.113.7, 10.0.0.5")
+	stream.RequestHeader().Set("X-Forwarded-For", "198.51.100.9, 203.0.113.7")
 
 	if err := stream.Send(&providersv1.Heartbeat{
 		ProviderId: &commonv1.UUID{Value: p.ID},

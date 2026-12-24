@@ -23,10 +23,10 @@ export default function AboutPage() {
         title="A network worth participating in."
         subtitle={
           <>
-            iogrid is a mesh network where you can rent out the idle capacity of
-            your PC or Mac &mdash; bandwidth, CPU, GPU, or a few hours of Xcode
-            CI. We exist because the existing players in this market have spent
-            a decade hiding what they do with their users&rsquo; hardware.
+            iogrid is a mesh network where you can rent out the idle bandwidth
+            of your PC or Mac. We exist because the existing players in this
+            market have spent a decade hiding what they do with their
+            users&rsquo; hardware.
             We&rsquo;re building the opposite.
           </>
         }

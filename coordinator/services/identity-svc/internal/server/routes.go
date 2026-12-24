@@ -38,6 +38,8 @@ type MountConfig struct {
 	// (e.g. build-gateway wallet resolution, #718). Empty disables them
 	// (fail closed). Wired from IDENTITY_INTERNAL_TOKEN in main.
 	InternalToken string
+	// ServiceToken guards the sign-in of the website. Empty refuses it.
+	ServiceToken string
 }
 
 // MountFunc returns the function the shared bootstrap will hand to its
@@ -58,6 +60,8 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 			// MountXxxJSON.
 			r.Route("/v1", func(r chi.Router) {
 				cfg.API.MountV1(r)
+				// The public keys for gateway-bff, which asks inside the cluster.
+				r.Get("/.well-known/jwks.json", handlers.JWKS(cfg.Signer))
 				if cfg.Workspace != nil {
 					cfg.Workspace.MountWorkspaceJSON(r)
 				}
@@ -91,5 +95,6 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 			r.Get("/internal/v1/users/{userID}/wallet",
 				handlers.InternalAuth(cfg.InternalToken, cfg.Auth.InternalGetUserWallet))
 		}
+		r.Post("/internal/v1/users/sign-in", cfg.API.InternalSignIn(cfg.ServiceToken))
 	}
 }

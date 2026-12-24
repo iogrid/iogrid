@@ -47,7 +47,7 @@ const matches = (pathname: string, prefixes: string[]) =>
   prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
 export default auth(function middleware(req) {
-  const { pathname } = req.nextUrl;
+  const { pathname, search } = req.nextUrl;
 
   if (
     process.env.IOGRID_PRIVATE_BETA === "true" &&
@@ -68,7 +68,8 @@ export default auth(function middleware(req) {
   if (!req.auth?.user) {
     const url = req.nextUrl.clone();
     url.pathname = "/account";
-    url.searchParams.set("callbackUrl", pathname);
+    url.search = "";
+    url.searchParams.set("callbackUrl", pathname + search);
     return NextResponse.redirect(url);
   }
 

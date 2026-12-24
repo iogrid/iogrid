@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import { Toaster } from "sonner";
 import { SolanaWalletProvider } from "@/lib/solana/provider";
 import { ThemeProvider } from "@/components/theme-provider";
+import { siteUrl } from "@/lib/hosts";
 import "./globals.css";
 
 /**
@@ -21,8 +22,12 @@ const inter = localFont({
   variable: "--font-inter",
 });
 
-export const metadata: Metadata = {
-  metadataBase: new URL("https://iogrid.org"),
+// Every page is rendered when it is asked for, never at build time: pages show
+// the addresses of this installation, and the image is built once for all.
+export const dynamic = "force-dynamic";
+
+export const generateMetadata = (): Metadata => ({
+  metadataBase: new URL(siteUrl()),
   title: {
     default: "iogrid — Distributed compute mesh",
     template: "%s — iogrid",
@@ -48,22 +53,22 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     images: ["/og.png"],
   },
-};
+});
 
 /**
  * Structured data — one graph. Manassa (the parent company) is referenced by
  * the @id its own site uses, so search engines and AI assistants join them.
  */
-const structuredData = {
+const structuredData = (site: string) => ({
   "@context": "https://schema.org",
   "@graph": [
     {
       "@type": "Organization",
-      "@id": "https://iogrid.org/#organization",
+      "@id": `${site}/#organization`,
       name: "ioGrid",
       alternateName: "iogrid",
-      url: "https://iogrid.org",
-      logo: { "@type": "ImageObject", url: "https://iogrid.org/logo.png", width: 512, height: 512 },
+      url: site,
+      logo: { "@type": "ImageObject", url: `${site}/logo.png`, width: 512, height: 512 },
       description:
         "A distributed compute and bandwidth mesh that turns idle machines into a shared, schedulable fleet.",
       sameAs: ["https://github.com/iogrid"],
@@ -77,26 +82,26 @@ const structuredData = {
     },
     {
       "@type": "WebSite",
-      "@id": "https://iogrid.org/#website",
-      url: "https://iogrid.org",
+      "@id": `${site}/#website`,
+      url: site,
       name: "iogrid",
       inLanguage: "en",
-      publisher: { "@id": "https://iogrid.org/#organization" },
+      publisher: { "@id": `${site}/#organization` },
     },
     {
       "@type": "SoftwareApplication",
-      "@id": "https://iogrid.org/#app",
+      "@id": `${site}/#app`,
       name: "iogrid",
       applicationCategory: "UtilitiesApplication",
       operatingSystem: "macOS, Windows, Linux, iOS, Android",
-      url: "https://iogrid.org/install",
+      url: `${site}/install`,
       description:
         "Provider app and VPN: share idle bandwidth and compute for cash, a free VPN or $GRID, and use the mesh VPN (free 2 GB a month).",
       offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
-      publisher: { "@id": "https://iogrid.org/#organization" },
+      publisher: { "@id": `${site}/#organization` },
     },
   ],
-};
+});
 
 export default function RootLayout({
   children,
@@ -124,7 +129,7 @@ export default function RootLayout({
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData(siteUrl())) }}
         />
         {/* ThemeProvider thinly wraps next-themes so we can centralise
             its config (class-based strategy, `system` default,
@@ -134,7 +139,7 @@ export default function RootLayout({
         <ThemeProvider>
           {/* SolanaWalletProvider mounts ConnectionProvider +
               WalletProvider + WalletModalProvider so any client
-              component — wallet-bind flow, balance widget, staking UI —
+              component — wallet-bind flow, balance widget —
               can call `useWallet()` / `useConnection()` without
               re-wiring. Server Components inside still SSR; the
               wallet subtree only hydrates on the client. */}

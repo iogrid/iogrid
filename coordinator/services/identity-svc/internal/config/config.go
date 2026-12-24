@@ -24,11 +24,15 @@ type Config struct {
 	RedisURL    string `env:"REDIS_URL" envDefault:"redis://localhost:6379/0"`
 
 	// --- Google OAuth ---------------------------------------------------
+	// Without client id and secret there is no sign-in with Google.
 	GoogleClientID     string `env:"GOOGLE_CLIENT_ID"`
 	GoogleClientSecret string `env:"GOOGLE_CLIENT_SECRET"`
 	GoogleRedirectURL  string `env:"GOOGLE_REDIRECT_URL" envDefault:"http://localhost:8080/v1/auth/google/callback"`
 
 	// --- JWT ------------------------------------------------------------
+	// The signing key comes from JWTSigningSecret, a random text of at least
+	// 32 characters, or from the two files, never from both.
+	JWTSigningSecret  string        `env:"JWT_SIGNING_SECRET"`
 	JWTPrivateKeyPath string        `env:"JWT_PRIVATE_KEY_PATH"`
 	JWTPublicKeyPath  string        `env:"JWT_PUBLIC_KEY_PATH"`
 	JWTIssuer         string        `env:"JWT_ISSUER"          envDefault:"https://api.iogrid.org/identity"`
@@ -37,6 +41,10 @@ type Config struct {
 	AccessTokenTTL    time.Duration `env:"ACCESS_TOKEN_TTL"    envDefault:"15m"`
 	RefreshTokenTTL   time.Duration `env:"REFRESH_TOKEN_TTL"   envDefault:"720h"` // 30 days
 	StepUpTTL         time.Duration `env:"STEP_UP_TTL"         envDefault:"5m"`
+
+	// Keys that only verify, for ACCESS_TOKEN_TTL after a change of the key.
+	JWTPreviousSecret   string   `env:"JWT_PREVIOUS_SIGNING_SECRET"`
+	JWTVerifierKeyPaths []string `env:"JWT_VERIFIER_PUBLIC_KEY_PATHS" envSeparator:","` // <key id>=<path>
 
 	// JWTKeypairAutogen enables an ephemeral keypair-generate-at-boot
 	// path for dev / e2e. When true the binary mints a fresh RSA-2048

@@ -4,10 +4,12 @@ import * as React from "react";
 import { toast } from "sonner";
 import { EarningsChart } from "@/components/dashboard/earnings-chart";
 import { StatsCard } from "@/components/dashboard/stats-card";
+import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { browserApi } from "@/lib/api";
 import { formatBytes, formatMoney } from "@/lib/format";
 import { WorkloadTypeNames, protoEnumName } from "@/lib/proto-enum";
 import type { ListUsageResponse, UsageRow } from "@/lib/types";
+import { useWorkspace } from "@/lib/use-workspace";
 
 type WorkloadTypeName =
   | "WORKLOAD_TYPE_BANDWIDTH"
@@ -16,7 +18,7 @@ type WorkloadTypeName =
   | "WORKLOAD_TYPE_IOS_BUILD";
 
 export function UsageView() {
-  const [wsId, setWsId] = React.useState<string | null>(null);
+  const { id: wsId, error: wsError } = useWorkspace();
   const [rows, setRows] = React.useState<UsageRow[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [selectedType, setSelectedType] = React.useState<
@@ -24,14 +26,7 @@ export function UsageView() {
   >("all");
 
   React.useEffect(() => {
-    setWsId(localStorage.getItem("iogrid_workspace_id"));
-  }, []);
-
-  React.useEffect(() => {
-    if (!wsId) {
-      setLoading(false);
-      return;
-    }
+    if (!wsId) return;
     const end = new Date();
     const start = new Date(end.getTime() - 30 * 86400_000);
     const qs = new URLSearchParams({
@@ -46,13 +41,7 @@ export function UsageView() {
       .finally(() => setLoading(false));
   }, [wsId]);
 
-  if (!wsId) {
-    return (
-      <div className="rounded-md border border-warning/30 bg-warning/10 p-4 text-sm text-warning dark:border-warning/40 dark:bg-warning/15 dark:text-warning">
-        Bind a workspace on the Overview tab first.
-      </div>
-    );
-  }
+  if (!wsId) return <WorkspaceNotice error={wsError} />;
 
   // gateway-bff emits enum fields as numeric tags via encoding/json, so
   // canonicalise both sides of the compare to the proto's SCREAMING_SNAKE_CASE

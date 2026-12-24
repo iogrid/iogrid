@@ -26,12 +26,21 @@ spec:
     matchLabels:
       {{- include "iogrid.selectorLabels" (dict "Release" $.Release "svcName" $name) | nindent 6 }}
   ingress:
-    # Intra-mesh: any iogrid SPIFFE workload in the same namespace,
-    # gated by Cilium mutual auth.
+    # Intra-mesh: any iogrid SPIFFE workload in the same namespace (or
+    # only those in allowFrom), gated by Cilium mutual auth.
     - fromEndpoints:
+        {{- if $svc.allowFrom }}
+        {{- range $svc.allowFrom }}
+        - matchLabels:
+            app.kubernetes.io/name: {{ . }}
+            app.kubernetes.io/part-of: iogrid
+            k8s:io.kubernetes.pod.namespace: {{ $.Release.Namespace }}
+        {{- end }}
+        {{- else }}
         - matchLabels:
             app.kubernetes.io/part-of: iogrid
             k8s:io.kubernetes.pod.namespace: {{ $.Release.Namespace }}
+        {{- end }}
       authentication:
         mode: required
     # Ingress controller may reach the public-facing services — different

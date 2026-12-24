@@ -31,6 +31,8 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // Event is one server-side event ready to be flushed to the client.
@@ -100,7 +102,8 @@ func Handler(p Producer, keepAlive time.Duration) http.HandlerFunc {
 		w.WriteHeader(http.StatusOK)
 		flusher.Flush()
 
-		ctx := r.Context()
+		ctx, stop := server.UntilStop(r.Context())
+		defer stop()
 		lastEventID := r.Header.Get("Last-Event-ID")
 
 		// Single writer mutex: every byte that hits w must pass through

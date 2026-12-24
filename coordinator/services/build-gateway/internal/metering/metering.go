@@ -2,7 +2,7 @@
 //
 // Each finished build produces exactly one event capturing wall-clock
 // minutes between start and finish. In production the event is published
-// to a NATS JetStream subject ("iogrid.metering.build.v1") that billing-svc
+// to the NATS JetStream stream BILLING (see Subject), which billing-svc
 // consumes. The interface here lets us test without standing up NATS.
 //
 // We deliberately key the event by build_id + attempt_id so retries
@@ -122,9 +122,10 @@ func toWire(ev Event) BillingWireEvent {
 	}
 }
 
-// Publisher abstracts the NATS publish so the emitter is unit-testable.
+// Publisher is natsconn.Client: Publish returns nil only once the event is
+// stored, because the build is marked as settled then.
 type Publisher interface {
-	Publish(subject string, data []byte) error
+	Publish(ctx context.Context, subject string, data []byte) error
 }
 
 // NATSEmitter is the production Emitter: it marshals the billing wire envelope
@@ -135,7 +136,7 @@ type NATSEmitter struct {
 }
 
 // Emit implements Emitter.
-func (n *NATSEmitter) Emit(_ context.Context, ev Event) error {
+func (n *NATSEmitter) Emit(ctx context.Context, ev Event) error {
 	if n == nil || n.Pub == nil {
 		return nil
 	}
@@ -143,5 +144,5 @@ func (n *NATSEmitter) Emit(_ context.Context, ev Event) error {
 	if err != nil {
 		return err
 	}
-	return n.Pub.Publish(Subject, body)
+	return n.Pub.Publish(ctx, Subject, body)
 }

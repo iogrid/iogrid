@@ -8,7 +8,7 @@
 # The container preserves the repo layout under /src so the per-service
 # go.mod 'replace github.com/iogrid/iogrid/coordinator/shared => ../../shared'
 # resolves against the in-tree shared module.
-FROM --platform=$BUILDPLATFORM golang:1.23-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64

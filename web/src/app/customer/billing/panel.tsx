@@ -3,9 +3,11 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { StatsCard } from "@/components/dashboard/stats-card";
 import { browserApi, ApiError } from "@/lib/api";
 import type { CustomerBalance, VPNAccount } from "@/lib/types";
+import { useWorkspace } from "@/lib/use-workspace";
 
 /**
  * /customer/billing — prepaid $GRID BALANCE surface (#632).
@@ -41,7 +43,7 @@ function fmtGrid(atomic: number, dp = 4): string {
 }
 
 export function BillingPanel() {
-  const [wsId, setWsId] = React.useState<string | null>(null);
+  const { id: wsId, error: wsError } = useWorkspace();
   const [balance, setBalance] = React.useState<CustomerBalance | null>(null);
   const [account, setAccount] = React.useState<VPNAccount | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -50,14 +52,7 @@ export function BillingPanel() {
   const [reloadTick, setReloadTick] = React.useState(0);
 
   React.useEffect(() => {
-    setWsId(localStorage.getItem("iogrid_workspace_id"));
-  }, []);
-
-  React.useEffect(() => {
-    if (!wsId) {
-      setLoading(false);
-      return;
-    }
+    if (!wsId) return;
     let cancelled = false;
     setLoading(true);
     setFetchError(null);
@@ -124,13 +119,7 @@ export function BillingPanel() {
     window.location.href = "/account/wallets";
   };
 
-  if (!wsId) {
-    return (
-      <div className="rounded-md border border-warning/30 bg-warning/10 p-4 text-sm text-warning dark:border-warning/40 dark:bg-warning/15 dark:text-warning">
-        Bind a workspace on the Overview tab first.
-      </div>
-    );
-  }
+  if (!wsId) return <WorkspaceNotice error={wsError} />;
   if (loading) {
     return (
       <div className="rounded-md border border-border p-8 text-center text-sm text-muted-foreground dark:border-border">
@@ -268,7 +257,7 @@ export function BillingPanel() {
         <h2 className="text-sm font-medium">Top up $GRID</h2>
         <p className="mt-1 text-xs text-muted-foreground">
           iogrid is prepaid — add $GRID to your bound wallet to keep
-          consuming bandwidth and compute. Per-byte consumption draws this
+          consuming bandwidth. Per-byte consumption draws this
           balance down{owed > 0 ? "; your next top-up first clears the grace overage above" : ""}.
         </p>
         <Button className="mt-3" onClick={onTopUp} data-testid="billing-topup">

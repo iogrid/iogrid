@@ -15,8 +15,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // authedUserID extracts the bearer-token user from the request context.
@@ -198,6 +201,13 @@ func (a *API) index(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+// JWKS publishes the public keys of the access tokens (RFC 7517).
+func JWKS(signer *tokens.Signer) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"keys": signer.Keys()})
+	}
+}
+
 // --- Google -------------------------------------------------------------
 
 type startGoogleReq struct {
@@ -211,7 +221,7 @@ func (a *API) startGoogle(w http.ResponseWriter, r *http.Request) {
 	}
 	url, state, err := a.Auth.StartGoogle(r.Context(), req.ReturnTo)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		writeGoogleError(w, err, http.StatusBadRequest, "invalid_argument")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
@@ -233,7 +243,7 @@ func (a *API) completeGoogle(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle, err := a.Auth.CompleteGoogle(r.Context(), req.Code, req.State, r)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
+		writeGoogleError(w, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
@@ -246,10 +256,21 @@ func (a *API) completeGoogleGET(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	bundle, err := a.Auth.CompleteGoogle(r.Context(), code, state, r)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
+		writeGoogleError(w, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
+}
+
+// writeGoogleError tells what is no fault of the caller apart from the rest.
+func writeGoogleError(w http.ResponseWriter, err error, status int, code string) {
+	switch {
+	case errors.Is(err, google.ErrNotConfigured):
+		status, code = http.StatusNotImplemented, "not_configured"
+	case errors.Is(err, google.ErrUnavailable):
+		status, code = http.StatusServiceUnavailable, "unavailable"
+	}
+	writeError(w, status, code, err.Error())
 }
 
 // --- magic-link --------------------------------------------------------
@@ -265,7 +286,7 @@ func (a *API) requestMagicLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		return
 	}
-	resp, err := a.Auth.RequestMagicLink(r.Context(), req.Email, req.ReturnTo, sourceIP(r), store.IntentSignIn)
+	resp, err := a.Auth.RequestMagicLink(r.Context(), req.Email, req.ReturnTo, server.ClientIP(r.Header, r.RemoteAddr), store.IntentSignIn)
 	if err != nil {
 		if strings.Contains(err.Error(), "too many") {
 			writeError(w, http.StatusTooManyRequests, "rate_limited", err.Error())
@@ -405,7 +426,7 @@ func (a *API) requestStepUp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	if err := a.Auth.RequestStepUp(r.Context(), userID, sourceIP(r)); err != nil {
+	if err := a.Auth.RequestStepUp(r.Context(), userID, server.ClientIP(r.Header, r.RemoteAddr)); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
@@ -785,20 +806,12 @@ func (a *API) unbindWallet(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "wallet not bound to caller")
 			return
 		}
+		if errors.Is(err, store.ErrLastIdentifier) {
+			writeStoreError(w, err)
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-// --- helpers -----------------------------------------------------------
-
-// sourceIP returns the best-effort source IP for rate-limit keying.
-// Prefers X-Real-IP (set by the shared middleware.RealIP wrapper) and
-// falls back to RemoteAddr.
-func sourceIP(r *http.Request) string {
-	if v := r.Header.Get("X-Real-IP"); v != "" {
-		return v
-	}
-	return strings.SplitN(r.RemoteAddr, ":", 2)[0]
 }

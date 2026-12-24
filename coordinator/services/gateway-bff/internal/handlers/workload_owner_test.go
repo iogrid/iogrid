@@ -87,7 +87,7 @@ func TestSubmitWorkload_NothingOfOursFromTheCustomer(t *testing.T) {
 		w := httptest.NewRecorder()
 		api.SubmitWorkload(w, withAuth(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(
 			`{"workload":{"id":{"value":"`+foreign+`"},"submittedByUserId":{"value":"`+foreign+`"},"workspaceId":{"value":"`+workspace+`"},`+
-				`"type":"WORKLOAD_TYPE_IOS_BUILD","labels":`+labels+`,"iosBuild":{"repoUrl":"https://example.org/x.git","buildCommand":"true"}}}`))))
+				`"type":"WORKLOAD_TYPE_DOCKER","labels":`+labels+`,"docker":{"image":"example.org/x"}}}`))))
 		return w
 	}
 	for _, labels := range []string{`{"build_id":"victims-build"}`, `{"team":"a","dispatched_provider_id":"p"}`, `{"result_abandoned":"true"}`} {
@@ -107,6 +107,40 @@ func TestSubmitWorkload_NothingOfOursFromTheCustomer(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), "dispatched_") || !strings.Contains(w.Body.String(), "team") {
 		t.Errorf("answer: %s", w.Body)
+	}
+}
+
+// An iOS build goes to build-gateway, which has the limits and the bill; the
+// answer names it. Everything else is passed on.
+func TestSubmitWorkload_NoIOSBuild(t *testing.T) {
+	var got *workloadsv1.Workload
+	api := newAPI(t, &clients.Set{Workloads: &mockWorkloads{
+		submit: func(_ context.Context, r *workloadsv1.SubmitWorkloadRequest) (*workloadsv1.SubmitWorkloadResponse, error) {
+			got = r.Workload
+			return &workloadsv1.SubmitWorkloadResponse{Workload: r.Workload}, nil
+		},
+	}})
+	const build = `"iosBuild":{"repoUrl":"https://example.org/x.git","buildCommand":"true"}`
+	for _, c := range []struct {
+		what, workload string
+		want           int
+	}{
+		{"an iOS build", `"type":"WORKLOAD_TYPE_IOS_BUILD",` + build, http.StatusBadRequest},
+		{"the type as a number", `"type":4,` + build, http.StatusBadRequest},
+		{"an iOS build that says it is a container", `"type":"WORKLOAD_TYPE_DOCKER",` + build, http.StatusBadRequest},
+		{"an iOS build without its payload", `"type":"WORKLOAD_TYPE_IOS_BUILD"`, http.StatusBadRequest},
+		{"a container", `"type":"WORKLOAD_TYPE_DOCKER","docker":{"image":"example.org/x"}`, http.StatusCreated},
+		{"bandwidth", `"type":"WORKLOAD_TYPE_BANDWIDTH","bandwidth":{"targetUrl":"https://example.org/"}`, http.StatusCreated},
+		{"GPU", `"type":"WORKLOAD_TYPE_GPU","gpu":{"image":"example.org/x"}`, http.StatusCreated},
+	} {
+		got = nil
+		w := httptest.NewRecorder()
+		api.SubmitWorkload(w, withAuth(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(
+			`{"workload":{"workspaceId":{"value":"`+uuid.NewString()+`"},`+c.workload+`}}`))))
+		if refused := c.want == http.StatusBadRequest; w.Code != c.want || (got == nil) != refused ||
+			strings.Contains(w.Body.String(), "/v1/builds") != refused {
+			t.Errorf("%s: %d %s, forwarded %v", c.what, w.Code, w.Body, got)
+		}
 	}
 }
 

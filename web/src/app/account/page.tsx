@@ -1,5 +1,9 @@
+import type { Route } from "next";
+import { redirect } from "next/navigation";
+
 import { auth, signIn } from "@/lib/auth";
 import { googleSignInEnabled } from "@/lib/google-oauth";
+import { afterMail, signInMessage } from "@/lib/sign-in-message";
 import { PortalShell } from "@/components/layout/portal-shell";
 import { ACCOUNT_NAV } from "@/app/account/nav";
 import { ProfileCard } from "./profile-card";
@@ -20,10 +24,10 @@ export const metadata = { title: "Account — iogrid" };
 export default async function AccountPage({
   searchParams,
 }: {
-  searchParams: Promise<{ callbackUrl?: string }>;
+  searchParams: Promise<{ callbackUrl?: string; error?: string }>;
 }) {
   const session = await auth();
-  const { callbackUrl } = await searchParams;
+  const { callbackUrl, error } = await searchParams;
 
   if (!session?.user) {
     async function signInWithGoogle() {
@@ -34,16 +38,18 @@ export default async function AccountPage({
       "use server";
       const email = String(formData.get("email") ?? "");
       if (!email) return;
-      await signIn("nodemailer", {
-        email,
-        redirectTo: callbackUrl ?? "/",
-      });
+      const next = callbackUrl ?? "/";
+      const url = await afterMail(next, () =>
+        signIn("nodemailer", { email, redirectTo: next, redirect: false }),
+      );
+      redirect(url as Route);
     }
     return (
       <SignInPanel
         signInWithGoogle={signInWithGoogle}
         signInWithEmail={signInWithEmail}
         callbackUrl={callbackUrl}
+        message={signInMessage(error)}
         googleEnabled={googleSignInEnabled()}
       />
     );
