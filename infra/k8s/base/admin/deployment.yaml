@@ -47,7 +47,7 @@ spec:
           # admin-ci pushed (sha-d85e56b). The admin-ci.yml deploy-bot
           # step that should auto-bump this on each main push is a
           # separate gap tracked in the same fix.
-          image: harbor.openova.io/iogrid/admin@sha256:79475ed5baae9c8b11d2c78503f9fc604b8c810f2c7b0e57f297aa784e633c21
+          image: harbor.openova.io/iogrid/admin@sha256:a7b0f31a9cdba73ff4ef0b60e834f1e033b57870713f144e7d58bcaa1a1ec113
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -169,9 +169,8 @@ spec:
             httpGet:
               path: /readyz
               port: http
-            # It says ready without having reached anything, and its network rules open some
-            # seconds after its start.
-            initialDelaySeconds: 15
+            # Ready only when its database has answered, so its network rules are open by then.
+            initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3

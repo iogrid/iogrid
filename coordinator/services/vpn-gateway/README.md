@@ -8,7 +8,8 @@ the same provider pool that `proxy-gateway` consumes.
 
 Customers (iOS / Android / macOS / Windows / Linux) install the WireGuard
 client of their choice, import the configuration shipped to them by
-`gateway-bff`, and connect to `vpn.iogrid.org:51820`. The vpn-gateway
+`gateway-bff`, and connect to `SERVER_ENDPOINT`, the address that the
+installation publishes for this service (none by default). The vpn-gateway
 authenticates the peer against the customer registry, enforces the
 tier-specific limits, and forwards the packets out via a provider exit
 matching the customer's chosen country.
@@ -47,7 +48,7 @@ PNG in-browser from the payload field on the API response.
                                 ┌──────────────┐
                                 │ WG client    │
                                 └──────┬───────┘
-                                       │ UDP :51820  (vpn.iogrid.org)
+                                       │ UDP :51820  (SERVER_ENDPOINT)
                                        ▼
                           ┌───────────────────────┐
                           │  vpn-gateway (this)   │
@@ -116,7 +117,7 @@ All routes return JSON. `LISTEN_ADDR` defaults to `:8080`.
 | `WG_LISTEN_ENABLE` | (off) | Set `true` in production to bring up the WG listener |
 | `WG_LISTEN_PORT` | `51820` | UDP port for the WG server |
 | `SERVER_PUBLIC_KEY_B64` | (empty) | The vpn-gateway's WG server pubkey, base64 |
-| `SERVER_ENDPOINT` | `vpn.iogrid.org:51820` | The host:port published to client configs |
+| `SERVER_ENDPOINT` | (none) | The host:port published to client configs. Without it `/v1/config/render` answers 503 and says that there is no such server |
 | `DNS_ADDRESS` | `10.99.0.1` | The in-tunnel DNS server (CoreDNS sidecar) |
 | `BLOCKLIST_FILE` | (none) | Local path; loaded at boot |
 | `BLOCKLIST_URL` | (none) | StevenBlack-style URL; loaded at boot and refreshed weekly |

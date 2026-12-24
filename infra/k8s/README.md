@@ -165,7 +165,8 @@ record, daemons learn their home's address from `GET /api/v1/providers/address`,
 `iogrid vpn doctor` falls back to public STUN servers, and phones connect
 directly to provider hosts.
 The one thing that does not work without them is a config from
-`/api/v1/vpn/config-for-platform`: it names `vpn.iogrid.org:51820`.
+`/api/v1/vpn/config-for-platform`: it answers 503 while `vpn-gateway` has no
+`SERVER_ENDPOINT`.
 
 To add them later without a node port:
 

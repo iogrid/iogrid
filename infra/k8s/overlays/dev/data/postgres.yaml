@@ -2,7 +2,7 @@
 # Replaces the CNPG-managed `Cluster/iogrid-pg` from infra/k8s/base/data/.
 #
 # Per-service databases (identity, providers, workloads, antiabuse,
-# billing, telemetry) are created at startup via the
+# billing, telemetry, web, admin) are created at startup via the
 # postgres-init-sql ConfigMap mounted at /docker-entrypoint-initdb.d.
 # That's the same surface CNPG would have used via `postInitApplicationSQL`,
 # minus the operator dependency.
@@ -24,6 +24,11 @@ data:
     CREATE DATABASE antiabuse;
     CREATE DATABASE billing;
     CREATE DATABASE telemetry;
+    CREATE ROLE web_user LOGIN PASSWORD 'web_user';
+    CREATE ROLE admin_user LOGIN PASSWORD 'admin_user';
+    -- They make their own tables, so they own their database.
+    CREATE DATABASE web OWNER web_user;
+    CREATE DATABASE admin OWNER admin_user;
     CREATE ROLE identity_user LOGIN PASSWORD 'identity_user';
     CREATE ROLE providers_user LOGIN PASSWORD 'providers_user';
     CREATE ROLE workloads_user LOGIN PASSWORD 'workloads_user';

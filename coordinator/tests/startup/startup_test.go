@@ -199,6 +199,12 @@ func table(tmp string) []service {
 			name: "vpn-gateway", // reads no secret
 			// The address starts the weekly refresh, which has to end with the service.
 			env: map[string]string{"BLOCKLIST_URL": "http://127.0.0.1:1/"},
+			check: func(t *testing.T, r *run) {
+				// It is told no address of a server, and makes none up.
+				if code := r.call(t, "POST", "/v1/config/render", "", "", `{"customer_id":"c","platform":"linux"}`); code != 503 {
+					t.Errorf("a configuration for a server that nobody has: %d", code)
+				}
+			},
 		},
 	}
 }
