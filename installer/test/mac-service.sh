@@ -928,8 +928,11 @@ echo "passed: nothing stays of an installation that failed"
 for name in io.iogrid.daemon org.iogrid.daemon; do
     old_mac $name
     offer 0.1.4
+    echo "a line of before" >>"$home/Library/Logs/iogrid/iogridd.log"
     go me IOGRID_IOS_RUNNER=off
     same "$rc" 0 "a Mac with 0.1.3, $name"
+    grep -q "a line of before" "$home/Library/Logs/iogrid/iogridd.log" || fail "the log of 0.1.3 is gone"
+    grep -q "The one until now stays: $home/Library/Logs/iogrid/iogridd.log\." "$work/out" || fail "it does not say where the log of 0.1.3 is"
     for file in key.pem cert.pem bearer.txt; do
         same "$(cat "$state/$file")" "old $file" "$file in the new folder"
         same "$(owner "$state/$file")" _iogrid:_iogrid "owner of $file"
@@ -1001,6 +1004,39 @@ cmp "$agent" "$work/agent" || fail "the service file of the person"
 job gui_501_org.iogrid.daemon || fail "the old program does not run again"
 same "$("$MAC/usr/local/iogrid/iogridd" version)" "iogridd 0.1.3 (test)" "the program after going back"
 echo "passed: when it breaks off half way, the old one runs as before"
+
+# The service has had its log in another place. That log stays, and the installer says so once.
+a_service
+log=$MAC/private/var/log/iogrid
+before=$MAC/Library/Logs/iogrid/iogridd.log
+mkdir -p "$(dirname "$before")"
+mv "$log/iogridd.log" "$before"
+rmdir "$log"
+echo "a line of before" >>"$before"
+sed -i "s|>$log/iogridd.log<|>$before<|" "$daemons/org.iogrid.daemon.plist"
+go me
+same "$rc" 3 "an update with another log that does not come up"
+[ ! -e "$log" ] || fail "the new folder for the log is still there after going back"
+grep -q "a line of before" "$before" || fail "the older log is gone after going back"
+if grep -q "The one until now stays" "$work/out"; then fail "it names a new log after going back"; fi
+offer 0.1.6
+go me
+same "$rc" 0 "an update of a service with another log"
+grep -q "The log is $log/iogridd.log from now on. The one until now stays: $before\." "$work/out" || fail "it does not say where the older log is"
+grep -q "a line of before" "$before" || fail "the older log is gone"
+[ -f "$log/iogridd.log" ] || fail "there is no new log"
+go me
+same "$rc" 0 "one more update of a service that had another log"
+if grep -q "The one until now stays" "$work/out"; then fail "it names the older log again"; fi
+# A log that is there before the first installation is no part of one that fails.
+new_mac
+mkdir -p "$log"
+echo "a line of before" >"$log/iogridd.log"
+offer 0.1.4 broken
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+same "$rc" 3 "a first installation where a log is already"
+grep -q "a line of before" "$log/iogridd.log" || fail "a log that was there is gone"
+echo "passed: an older log stays, and it says where"
 
 # Somebody has begun by hand: account, folder and an image are there.
 old_mac
@@ -1144,6 +1180,14 @@ for folder in "$MAC/private/var/log" "$MAC/Library/Application Support" "$MAC/pr
         || fail "it does not say how to repair $folder"
     no_trace "others can change $folder"
 done
+# A group that may only read there is no reason to refuse: macOS has the first one like this.
+new_mac
+printf '%s\t0:80\n' "$MAC/Library/Application Support" "$MAC/private/var/log" >>"$MAC/owners"
+mkdir -p "$MAC/Library/Application Support"
+chmod 755 "$MAC/Library/Application Support" "$MAC/private/var/log"
+offer 0.1.4
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+same "$rc" 0 "folders of root whose group may only read"
 echo "passed: the service gets its folders only where nobody else can change them"
 
 new_mac

@@ -131,6 +131,7 @@ look_around() {
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/bin}/iogridd
         COPIES=/root
         # A link has no rights of its own on Linux.
+        # shellcheck disable=SC2016 # expanded by the shell that answers
         WHOSE='{ test -L "$1" && stat -c "%u 0" "$1" || stat -c "%u %a" "$1"; } 2>/dev/null'
         if [ "$WANT_VPN" = 1 ] || [ "$PERSON" = root ] || [ -d /var/lib/iogrid ] \
             || [ -d /var/lib/iogridd ] || { [ -f "$SYSTEM_UNIT" ] && ! is_dead_unit; }; then
@@ -144,6 +145,7 @@ look_around() {
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/iogrid}/iogridd
         LOG=/private/var/log/iogrid/iogridd.log
         COPIES=/private/var/root
+        # shellcheck disable=SC2016 # expanded by the shell that answers
         WHOSE='stat -f "%u %Lp" "$1" 2>/dev/null'
     fi
     NEW=$PROGRAM.new
@@ -226,6 +228,12 @@ state_in() {
     [ -f "$1" ] || return 0
     sed -n -e 's/^Environment="IOGRID_STATE_DIR=\(.*\)"$/\1/p' \
         -e 's|.*<key>IOGRID_STATE_DIR</key><string>\(.*\)</string>.*|\1|p' "$1"
+}
+
+# macOS: where the program of a service file writes its log.
+log_in() {
+    [ -f "$1" ] || return 0
+    sed -n 's|.*<key>StandardOutPath</key><string>\(.*\)</string>.*|\1|p' "$1"
 }
 
 # The system unit of an older installer. It named a variable that the program
@@ -409,7 +417,7 @@ find_reader() {
     fi
     [ "$READER" = "$PERSON" ] || return 0
     does="read and delete"
-    [ "$OS" = darwin ] || does=read
+    [ "$OS" = darwin ] || does="read"
     theirs=
     { as_person test -x "$ADOPT" && { [ "$OS" = linux ] || as_person test -w "$ADOPT"; }; } || theirs=" '$ADOPT'"
     for file in $ALL_FILES; do
@@ -786,6 +794,7 @@ remember() {
     else
         # macOS: ps shows words without their borders, so the file comes from lsof.
         files=$(as_root lsof -a -p "$1" -d cwd,txt -Ffn 2>/dev/null) || true
+        # shellcheck disable=SC2034 # the first eval below reads it
         its_folder=$(printf '%s\n' "$files" | sed -n '/^fcwd$/{n;s/^n//p;}')
         program=$(printf '%s\n' "$files" | sed -n '/^ftxt$/{n;s/^n//p;}' | sed -n 1p)
         line=$(ps -ww -o args= -p "$1")
@@ -1642,6 +1651,7 @@ note_old() {
             if [ -f "$file" ] && is_loaded "$file"; then printf '%s\n' "$file"; fi
         done)
         OF_SERVICES=$(service_files | while read -r file; do job_pid "$file"; done)
+        LOGS=$(service_files | while read -r file; do log_in "$file"; done | sort -u)
     else
         managers=ctl
         if [ "$SYSTEM" = 1 ] && [ "$PERSON" != root ]; then managers="ctl user_ctl"; fi
@@ -1700,6 +1710,7 @@ how_it_runs() {
 # macOS: the folder that everybody sees, and the log, which administrators can read.
 make_public() {
     [ -d "$PUBLIC" ] || MADE_PUBLIC=1
+    [ -d "$(dirname "$LOG")" ] || MADE_LOG=1
     as_root mkdir -p "$PUBLIC/run" "$(dirname "$LOG")"
     as_root chmod 755 "$PUBLIC" "$PUBLIC/run" "$(dirname "$LOG")"
     as_root chown "$SERVICE_USER:$SERVICE_USER" "$PUBLIC/run"
@@ -1708,6 +1719,14 @@ make_public() {
     as_root touch "$LOG"
     as_root chown "$SERVICE_USER:admin" "$LOG"
     as_root chmod 640 "$LOG"
+}
+
+# The log of an older version is the owner's to read or to delete.
+name_old_logs() {
+    printf '%s\n' "$LOGS" | while read -r log; do
+        if [ "$log" = "$LOG" ] || [ ! -f "$log" ]; then continue; fi
+        say "The log is $LOG from now on. The one until now stays: $log. Nothing writes there any more, so delete it when you do not need it."
+    done
 }
 
 start_new() {
@@ -1879,7 +1898,8 @@ put_back() {
     done
 
     if [ "$OS" = darwin ]; then
-        [ "$MADE_PUBLIC" = 0 ] || as_root rm -rf "$PUBLIC" "$(dirname "$LOG")"
+        [ "$MADE_PUBLIC" = 0 ] || as_root rm -rf "$PUBLIC"
+        [ "$MADE_LOG" = 0 ] || as_root rm -rf "$(dirname "$LOG")"
         [ -z "$RUNNING" ] || printf '%s\n' "$RUNNING" | while read -r file; do (launch "$file" </dev/null); done
     else
         ctl daemon-reload
@@ -1998,6 +2018,8 @@ main() {
     DONE=0
     RAN=0        # a program ran before
     MADE_PUBLIC=0 # the folder for everybody is new
+    MADE_LOG=0    # the folder with the log is new
+    LOGS=         # where the services that were here wrote their log
     COPY=         # the folder with what this puts back when it goes back
     KEPT=         # the files of the state folder that are in it
     HAD_STATE=0   # there was something in the state folder
@@ -2031,6 +2053,7 @@ main() {
         (clear_old) || warn "Not all that the older version left in ${ADOPT:-$PERSON_HOME/.iogrid} could be deleted. The new one does not use it."
         [ -n "${IOGRID_BIN_DIR:-}" ] || link_program
         look_at_homes
+        name_old_logs
     fi
     [ -z "$CODE" ] || pair
 

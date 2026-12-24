@@ -311,6 +311,9 @@ if [ "$os" = darwin ]; then
     same "$(ls -A "$HOME/.iogrid")" id_ed25519 "files left in the folder of the person"
     same "$(cat "$HOME/.iogrid/id_ed25519")" "not of iogrid" "the file of somebody else"
     rm -r "$HOME/.iogrid"
+    older_log=$HOME/Library/Logs/iogrid/iogridd.log
+    [ -s "$older_log" ] || fail "the log of 0.1.3 is gone"
+    grep -qF "The one until now stays: $older_log." "$work/out" || fail "it does not say where the log of 0.1.3 is"
     [ ! -e "$HOME/Library/LaunchAgents/$label.plist" ] || fail "the agent of the person is still there"
     if launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then fail "the agent of the person is still loaded"; fi
     same "$(ps -o user= -p "$(service_pid)" | tr -d ' ')" _iogrid "account of the service"
