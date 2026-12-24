@@ -13,20 +13,25 @@ the UI until `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are configured.
    with the first mail and ends an hour later.
    - *One address* gets 3 mails an hour, counted apart for the API, the step-up,
      the website and the admin console: who asks at one of them uses up nothing
-     at the others. Over it the answer is 429. For this count alone, `name+tag@`
-     is `name@`, and dots in a Gmail name do not matter; for the sign-in each
-     spelling is its own address.
-   - *One caller* gets 30 mails an hour to addresses without an account, and all
-     callers whose IP the edge does not pass on get 300 together
+     at the others. Over it the answer is 429. Capital letters and both forms of
+     a domain make no difference; every other spelling is an address of its own.
+   - *The other spellings of a mailbox* share one count of 3 besides, so that
+     nobody floods it: `name+tag@` for `name@`, and dots in a Gmail name.
+     `name@` itself is not in it.
+   - *One caller* gets 30 mails an hour, and all callers whose IP the edge does
+     not pass on get 300 together
      ([when that is so](../../../infra/k8s/traefik/README.md#what-the-services-believe-of-x-forwarded-for)).
-     A mail to an address with an account always leaves, and so does one of the
-     admin console, which mails only to its administrators.
-   - Who asks sees no difference between an address with an account and one
-     without: what depends on it is decided after the answer, and a mail that
-     stays here is one line in the log.
-   - A mail that does not reach the mail server is not counted. Only at the
-     console it stays counted when that shows after the answer: only an
-     administrator could get something back.
+   - Over one of these two the answer stays the same, and only an address with an
+     account still gets a mail: 3 an hour, whatever others have asked for. Who
+     asks cannot see who has an account, because that is looked up only after the
+     answer; a mail that stays here is one line in the log.
+   - The admin console mails only to its administrators, and nobody may see who
+     they are: it always gets the same answer, and the 3 mails of an
+     administrator are counted after it.
+   - What is counted has sent a mail, or is given back: when the mail server does
+     not take it, when the link cannot be written down, when the website no longer
+     waits for the answer. A person who does not wait still gets the mail, and a
+     pod that has to end sends the mails on their way first.
 
    The website and the admin console mail their links themselves and ask here, so
    all replicas have the same counts. Without an answer from here they send none.
@@ -68,9 +73,9 @@ Tokens:
 | POST   | `/v1/auth/sign-out`                   | none        | Revokes the session                      |
 | POST   | `/v1/auth/step-up/request`            | bearer      | Sends step-up magic-link to primary email |
 | POST   | `/v1/auth/step-up/complete`           | none        | Redeems a step-up link                   |
-| POST   | `/internal/v1/sign-in-mails`          | service token | Before a link is made: 204 and the mail is counted for its address, 429 over that limit; not published |
-| POST   | `/internal/v1/sign-in-mails/leaves`   | service token | After the answer: may the website's mail go out? 204 or 429; not published |
-| POST   | `/internal/v1/sign-in-mails/failed`   | service token | The mail did not go out and does not count; not published |
+| POST   | `/internal/v1/sign-in-mails`          | service token | Before a link is made: 204 and its mail is counted, 202 and it is asked about again after the answer, or 429; not published |
+| POST   | `/internal/v1/sign-in-mails/leaves`   | service token | After the answer, when it was 202: may the mail go out? 204 and it is counted, or 429; not published |
+| POST   | `/internal/v1/sign-in-mails/failed`   | service token | A counted mail did not go out and is given back; not published |
 | GET    | `/v1/sessions/`                       | bearer      | Lists live sessions for caller           |
 | DELETE | `/v1/sessions/{id}`                   | bearer      | Revokes one session                      |
 | GET    | `/v1/users/{id}`                      | bearer      | Returns user + identifiers               |
@@ -173,8 +178,8 @@ ACCESS_TOKEN_TTL=15m
 REFRESH_TOKEN_TTL=720h                     # 30 days
 STEP_UP_TTL=5m
 MAGIC_LINK_TTL=10m
-MAGIC_LINK_PER_EMAIL_PER_HOUR=3            # at each door
-MAGIC_LINK_PER_IP_PER_HOUR=30              # to addresses without an account, at each door
+MAGIC_LINK_PER_EMAIL_PER_HOUR=3            # an address, and the other spellings of its mailbox; at each door
+MAGIC_LINK_PER_IP_PER_HOUR=30              # at each door; over it only addresses with an account
 MAGIC_LINK_UNKNOWN_IP_PER_HOUR=300         # the same, all callers without a known IP together
 
 SMTP_HOST=mail.openova.io

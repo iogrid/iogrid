@@ -836,14 +836,15 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 | 10 | `identity-svc`, `gateway-bff`, `admin`, `web` | Sign-in and its mails, the API, both websites |
 | - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job. The two Jobs have the rule for the API server too, as `/spec/egress/1`: with `kubernetesApi` narrow it as that of `gateway-bff` above, or delete the policy together with the finished Job |
 
-**Bringing the count of the sign-in mails to a running system.** `web` and `admin` ask `identity-svc` before each mail with a sign-in link, and without an answer they send none: the page says to try again. So the way has to be open first, by hand, because the image reroll changes no policy:
+**Bringing the count of the sign-in mails to a running system.** `web` and `admin` ask `identity-svc` before each mail with a sign-in link, and without an answer they send none: the page says to try again. So the way has to be open first, by hand, because the image reroll changes no policy. Steps 1 to 3 use the files of the version that is rolled out, and come before the images:
 
 1. `infra/k8s/base/identity-svc/networkpolicy.yaml`: `admin` may come in.
 2. `infra/k8s/base/admin/networkpolicy.yaml`: the way out to `identity-svc`.
 3. The volume `workload` of `admin` once more, by step 5 of [section 6.1](#61-which-service-calls): it has a second token, for `identity-svc`. Without it the mails leave all the same, and these calls count as `missing`.
-4. The image of `identity-svc`, then those of `web` and `admin`. Where a reroll takes them in another order, no sign-in link is sent in between.
+4. The image of `identity-svc`. Wait until its new pod is ready (`kubectl -n iogrid rollout status deploy/identity-svc`): an older one does not know the questions of the new `web` and `admin`, and then nobody gets a link, administrators neither.
+5. The images of `web` and `admin`. For the minutes until all pods of `web` are new, the page after an ask may come from an old one, which does not have it; the mail comes all the same.
 
-Both policies come out of the installation's overlay (**1.** of this section: the mail server and the API server) and are applied and proven one after the other (**3.**), also where an older version of them stands already. The proof: `caller admin identity-svc 8080` says open, and an administrator gets a link. The way back is the other way round: `web` and `admin` first. An older `identity-svc` does not know what the new two ask, and then no link leaves.
+Both policies come out of the installation's overlay (**1.** of this section: the mail server and the API server) and are applied and proven one after the other (**3.**), also where an older version of them stands already. The proof: `caller admin identity-svc 8080` says open, and an administrator gets a link. The way back is the other way round: `web` and `admin` first, then `identity-svc`. An account whose domain has letters outside ASCII is then not found by the `xn--` form, which is what Chromium sends.
 
 A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
 
