@@ -62,8 +62,11 @@ The `iogrid` tool sends the folder you are in, shows the log and brings the resu
 
 ```bash
 iogrid build \
-  --command 'xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build'
+  --command 'xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build build'
 ```
+
+An app for the simulator needs no certificate. Do not switch signing off for it
+(`CODE_SIGNING_ALLOWED=NO`): it would start, but could not use the keychain.
 
 Files that look like keys, and texts with a token in them, stop it before anything is sent.
 If the tool is away for more than 5 minutes, the build is cancelled; with `--detach` it goes
@@ -78,7 +81,7 @@ curl -sS -X POST https://build.iogrid.org/v1/builds \
   --data '{
     "git_url": "https://github.com/myorg/myapp.git",
     "git_ref": "main",
-    "build_command": "xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build"
+    "build_command": "xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build build"
   }'
 ```
 

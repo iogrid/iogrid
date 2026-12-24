@@ -32,7 +32,7 @@ curl -fsSL https://iogrid.org/install-cli.sh | sh
 export IOGRID_API_KEY=…
 cd my-app
 iogrid build \
-  --command 'xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build'
+  --command 'xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build build'
 ```
 
 This packs the folder, sends it, shows the log and puts the results into
@@ -41,6 +41,9 @@ does; the others are from your command. The exit code is the one of your command
 that it ran out of time, 125 that ioGrid could not do its part, 130 that the build was
 cancelled.
 
+- **No word about signing** is in this command: an app for the simulator needs no certificate,
+  and with `CODE_SIGNING_ALLOWED=NO` it would start but could not use the keychain, so it would
+  save no sign-in.
 - **What is sent:** what Git would commit, so what `.gitignore` names stays with you.
   The limit is 300 MB, packed. Results that the tool has fetched before stay with you too:
   the folder it makes for them has a `.gitignore` of its own.
@@ -273,7 +276,7 @@ curl -sS https://build.iogrid.org/v1/builds \
   -H "Authorization: Bearer $IOGRID_API_KEY" -H 'Content-Type: application/json' \
   --data '{
     "git_url": "https://github.com/example/app.git", "git_ref": "main",
-    "build_command": "xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build CODE_SIGNING_ALLOWED=NO build",
+    "build_command": "xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build build",
     "artifact_paths": ["build/**/*-iphonesimulator/*.app"]
   }'
 
@@ -306,12 +309,13 @@ public images have Node, CocoaPods and the `xcodeproj` gem, but no Go, so the bu
   xcodebuild build -workspace ios/iogrid.xcworkspace -scheme iogrid \
     -configuration Release -sdk iphonesimulator \
     -destination "generic/platform=iOS Simulator" \
-    -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO'
+    -derivedDataPath build ARCHS=arm64 CODE_SIGN_IDENTITY=-'
 ```
 
 `make` puts the library into the directory `xcodebuild` links from, so
 `CONFIGURATION_BUILD_DIR` and `-derivedDataPath` must stay in step.
 
-This is an unsigned simulator build. Signed TestFlight builds of this app come from
+This is a build for the simulator. The project names a certificate that no Mac of the grid has;
+`CODE_SIGN_IDENTITY=-` signs without one. Signed TestFlight builds of this app come from
 the `mobile-ios-ci` workflow: the team's shared signing key signs every app of the
 team, so it is not given to a Mac of the grid (#839).
