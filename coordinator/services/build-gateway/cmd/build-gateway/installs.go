@@ -1,0 +1,90 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+)
+
+// buildInstalls makes what brings apps to iPhones (ADR 0005). Without a database or an object
+// store there is none, and the routes say so: a link that a restart forgets is worse than no
+// link.
+func buildInstalls(st builds.Store, storage s3artifact.Storage, svc *builds.Service, limits builds.Limits, logger *slog.Logger) *install.Service {
+	db, ok := st.(install.Store)
+	if !ok || storage == nil {
+		logger.Warn("apps cannot be brought to an iPhone", slog.Bool("database", ok), slog.Bool("object_store", storage != nil))
+		return nil
+	}
+	return install.New(install.Options{
+		Store: db, Builds: svc, Storage: storage,
+		TrustedSince: trustedSince(os.Getenv("PROVIDERS_SVC_URL"), os.Getenv(svcauth.EnvVar)),
+		Limits:       install.Limits{CustomerBytes: numberEnv(logger, "BUILD_GATEWAY_MAX_INSTALL_MB") << 20, StoredBytes: limits.StoredBytes},
+		Logger:       logger,
+	})
+}
+
+// installBase is the address in front of /install/b in a link.
+func installBase(logger *slog.Logger) string {
+	v := os.Getenv("BUILD_GATEWAY_INSTALL_BASE_URL")
+	if v == "" {
+		return "https://iogrid.org"
+	}
+	// The part behind the # has the right to install the app, so no address without encryption.
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "https" || u.Host == "" || v != "https://"+u.Host {
+		logger.Error("refusing to start: BUILD_GATEWAY_INSTALL_BASE_URL must be https://<host> and nothing more")
+		os.Exit(1)
+	}
+	return v
+}
+
+// trustedSince asks providers-svc each time and keeps nothing: an administrator who takes the
+// mark from a Mac expects that nothing it has built goes to an iPhone from then on.
+func trustedSince(providersURL, serviceToken string) func(ctx context.Context, providerID string) (time.Time, error) {
+	client := &http.Client{Timeout: 2 * time.Second, Transport: svcauth.Transport(serviceToken, nil)}
+	return func(ctx context.Context, providerID string) (time.Time, error) {
+		if providersURL == "" {
+			return time.Time{}, errors.New("PROVIDERS_SVC_URL is not set")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+			strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+url.PathEscape(providerID)+"/build-trust", nil)
+		if err != nil {
+			return time.Time{}, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return time.Time{}, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return time.Time{}, fmt.Errorf("providers-svc answered %s", resp.Status)
+		}
+		var t struct {
+			Trusted   bool       `json:"trusted"`
+			TrustedAt *time.Time `json:"trusted_at"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&t); err != nil {
+			return time.Time{}, err
+		}
+		if !t.Trusted {
+			return time.Time{}, nil
+		}
+		if t.TrustedAt == nil || t.TrustedAt.IsZero() {
+			return time.Time{}, errors.New("providers-svc does not say since when the Mac is trusted")
+		}
+		return *t.TrustedAt, nil
+	}
+}

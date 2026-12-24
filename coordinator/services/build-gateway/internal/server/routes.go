@@ -13,9 +13,14 @@
 //	GET    /v1/builds/{id}/logs              SSE stream of stdout/stderr
 //	DELETE /v1/builds/{id}                   cancel a build
 //	GET    /v1/builds/{id}/artifacts/{name}  download a result
+//	POST   /v1/builds/{id}/install-links     make a link that installs the app on an iPhone
 //	GET    /v1/xcode-versions                discovery — approved Xcode toolchains
 //
-// All but the last require a customer API key. The routes under /internal/v1 take
+//	POST   /v1/install-links/lookup          what such a link is for
+//	POST   /v1/installs                      use it up, for the key of an installation
+//	GET    /v1/installs/current/app          the file, for that key (installs.go, ADR 0005)
+//
+// All of the first group but the last require a customer API key. The routes under /internal/v1 take
 // the dispatch token (dispatchTokenMiddleware); workloads-svc calls them, also on
 // behalf of the Macs. docs/adr/0003-ios-build-delivery.md is the contract.
 package server
@@ -36,6 +41,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
@@ -50,6 +56,13 @@ type Deps struct {
 	Validator     auth.Validator
 	DispatchToken string // shared-secret guarding internal/artifacts
 	Logger        *slog.Logger
+
+	// Installs brings apps to iPhones. Without it those routes answer 503.
+	Installs *install.Service
+	// InstallBase is https://<host> of the page behind a link.
+	InstallBase string
+	// ServiceToken is what other services of ours send (svcauth).
+	ServiceToken string
 }
 
 // New builds a Mount function bound to deps. The returned function is what
@@ -102,7 +115,9 @@ func (h *handlers) mount(r chi.Router) {
 		r.With(idle).Put("/{id}/source", h.putSource)
 		r.With(idle).Get("/{id}/logs", h.streamLogs)
 		r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
+		r.With(noStore, h.needInstalls, limit).Post("/{id}/install-links", h.createLink)
 	})
+	h.mountInstalls(r, limit, idle)
 
 	// Internal provider/runner-facing subtree — dispatch-token guarded, NEVER
 	// a customer API key. This is the path the daemon's build progress reaches
