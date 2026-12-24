@@ -35,6 +35,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	sharedmail "github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // AppleSignInResult is what the handler returns up. Mirrors the proto
@@ -70,6 +71,7 @@ func (s *Service) CompleteAppleSignIn(ctx context.Context, idToken, clientNonce,
 	if err != nil {
 		return nil, err
 	}
+	claims.Email, _ = sharedmail.Forms(claims.Email)
 	hash := hashAppleSub(claims.Subject, s.AppleSubSalt)
 	nonceValidated := clientNonce != ""
 

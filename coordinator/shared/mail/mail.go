@@ -88,6 +88,8 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 	if err != nil {
 		return fmt.Errorf("mail: the recipient: %w", err)
 	}
+	// Every mail server takes the domain as DNS has it, not each one its letters.
+	_, to = Forms(to)
 	msg.To = to
 	body, err := buildMIME(s.cfg, msg)
 	if err != nil {
