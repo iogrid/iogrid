@@ -90,6 +90,7 @@ func (j *job) run(ctx context.Context) error {
 		return fmt.Errorf("nothing was made at Apple:\n%w", err)
 	}
 	j.note(byKind("Certificates of the team before this run", all))
+	j.note("The team in them: " + teams(all))
 	count := len(slices.DeleteFunc(slices.Clone(all), func(c certificate) bool { return !forDistribution(c) }))
 	j.say("certificates for distribution at Apple: %d", count)
 	same, err := j.withThisKey(all)
@@ -114,6 +115,7 @@ func (j *job) run(ctx context.Context) error {
 		j.say("nothing is in the way of one that this program can see. Whether Apple gives one more, it says only when it is ordered.")
 		return nil
 	}
+	j.say("the order goes out now") // if nothing stands behind this, nobody knows
 	return j.makeOne(ctx)
 }
 
@@ -127,7 +129,7 @@ func (j *job) isThere(same []certificate) error {
 	if err := j.keep(same[0]); err != nil {
 		return err
 	}
-	return errors.New(what + ", and it is now in " + certificateFile + ". If an earlier run with this request ended without a clear answer, this is what that run has made. If not, the request has an old key: make a new key and a new request")
+	return errors.New(what + ", and it is now in " + certificateFile + ". If this request was ever ordered before, that is its certificate: the work is done, and nothing more is to be ordered. Only if it never was, the request has an old key: then make a new key and a new request")
 }
 
 // makeOne sends the order. Whatever comes back, there is no second one.
@@ -195,7 +197,7 @@ func (j *job) written(c certificate) error {
 
 func (j *job) keep(c certificate) error {
 	a := c.Attributes
-	j.note(fmt.Sprintf("The certificate in %s: Apple's id %.80q, serial number %.80q, valid until %s.", certificateFile, c.ID, a.SerialNumber, day(a.ExpirationDate)))
+	j.note(fmt.Sprintf("The certificate in %s: Apple's id %.80q, serial number %.80q, valid until %s, of the team %s.", certificateFile, c.ID, a.SerialNumber, day(a.ExpirationDate), teams([]certificate{c})))
 	return writePrivate(j.out, certificateFile, a.CertificateContent)
 }
 
@@ -257,6 +259,19 @@ func byKind(what string, all []certificate) string {
 	}
 	slices.Sort(lines)
 	return fmt.Sprintf("%s: %d", what, len(all)) + strings.Join(lines, "")
+}
+
+// teams names the teams that Apple has written into certificates. The key for Apple decides at which
+// team an order is, and nothing else here says it.
+func teams(all []certificate) string {
+	var found []string
+	for _, c := range all {
+		if its, err := x509.ParseCertificate(c.Attributes.CertificateContent); err == nil {
+			found = append(found, its.Subject.OrganizationalUnit...)
+		}
+	}
+	slices.Sort(found)
+	return fmt.Sprintf("%.40q", slices.Compact(found))
 }
 
 func day(t appleTime) string { return t.UTC().Format(time.DateOnly) }

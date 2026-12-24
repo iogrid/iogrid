@@ -62,6 +62,10 @@ take_request() {
 run() {
   local said code=0 program="" before="It stopped before the first call to Apple."
   local call=(--request "$request" --out "$result/onecert")
+  if [ "${GITHUB_RUN_ATTEMPT:-1}" != 1 ]; then # Apple's list may not show yet what the first one has made
+    echo "This is a re-run, and it does nothing. Start the workflow anew, and first without make. $before"
+    exit 2
+  fi
   case ${MAKE:-} in
     false) said=looked ;;
     true) said=ordered call+=(--make) ;;

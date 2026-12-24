@@ -164,6 +164,12 @@ func TestNoRedirectIsFollowed(t *testing.T) {
 	}
 }
 
+func TestAnAnswerThatNeverComes(t *testing.T) {
+	if d := testClient(t, &carried{}, "").http.Timeout; d <= 0 || d > time.Minute {
+		t.Errorf("it waits %v for one answer", d)
+	}
+}
+
 func TestProxyOfTheEnvironmentIsNotUsed(t *testing.T) {
 	if direct().(*http.Transport).Proxy != nil {
 		t.Error("requests go through a proxy")

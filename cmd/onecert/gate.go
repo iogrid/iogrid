@@ -161,12 +161,12 @@ func passing(err error) bool {
 }
 
 // refused reports whether it is certain that the order has made nothing: Apple itself says so
-// (4xx with a code of its own; a machine in between could say 4xx, too), or the order has never
-// left this program.
+// (with a code of its own, and one of the answers that it documents for an order; a machine in between
+// could say 4xx, too), or the order has never left this program.
 func refused(err error) bool {
 	var no *refusal
 	if errors.As(err, &no) {
-		return no.status/100 == 4 && len(no.codes) > 0
+		return slices.Contains([]int{400, 401, 403, 409, 422, 429}, no.status) && len(no.codes) > 0
 	}
 	return errors.As(err, &forbidden{}) || errors.As(err, &unsent{})
 }

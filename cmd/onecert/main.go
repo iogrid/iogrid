@@ -80,12 +80,12 @@ func main() {
 	os.Exit(code)
 }
 
-// untilEnded ends its context when somebody ends the program: with Ctrl-C, from outside, or by
+// untilEnded ends its context when somebody ends the program: with Ctrl-C or Ctrl-\, from outside, or by
 // closing the terminal. It then still tells what it has done. That its output goes nowhere any more,
 // as behind a tee that has ended first, must not end it before.
 func untilEnded() (context.Context, context.CancelFunc) {
 	signal.Ignore(syscall.SIGPIPE)
-	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 }
 
 func (p *program) run(ctx context.Context, args []string) int {

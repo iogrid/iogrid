@@ -32,9 +32,12 @@ func readRequest(name string) (*request, error) {
 		return nil, errors.New("--request names no file that can be read")
 	}
 	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	raw, err := io.ReadAll(io.LimitReader(f, 64<<10+1))
 	if err != nil {
 		return nil, errors.New("--request names no file that can be read")
+	}
+	if len(raw) > 64<<10 { // what stands behind that, nobody has looked at
+		return nil, errors.New("the file of --request is too long for one signing request")
 	}
 	if bytes.Contains(bytes.ToUpper(raw), []byte("PRIVATE KEY")) {
 		return nil, errors.New("the file of --request holds a private key. This program never needs one, and nothing was sent. Leave the key where it was made and give only the request")

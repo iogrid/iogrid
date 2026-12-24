@@ -363,9 +363,13 @@ option, so that nobody takes a place by a second start.
 Apple puts its own names into the certificate, so take no real one here.
 
 ```bash
-mkdir -m 700 ~/onecert && cd ~/onecert && umask 077
-openssl req -new -newkey rsa:2048 -subj /CN=onecert -keyout distribution.key -out request.pem
+mkdir -m 700 ~/onecert && cd ~/onecert && umask 077 &&
+  openssl req -new -newkey rsa:2048 -subj /CN=onecert -keyout distribution.key -out request.pem
 ```
+
+If `~/onecert` is there already, nothing happens, and that is right: `openssl` writes a new key over an old
+one without a question, and then the certificate of the old one is worth nothing. Never make a second pair
+because a run ended badly.
 
 `request.pem` is public. `distribution.key` never leaves that machine: without it the certificate is
 worth nothing, and with it anybody can sign in the name of the team.
@@ -403,21 +407,27 @@ Go on only if all of this is so:
 |---|---|
 | `SHA-256 of its public key` | is the sum that the owner of the key has sent. Otherwise it is another request |
 | `Certificates of the team before this run`, in `apple-says.txt` | are the ones that you expect, of each kind |
+| `The team in them`, in `apple-says.txt` | is yours. The key for Apple decides at which team the order is |
 | `this program would refuse --make now` | `no`. It orders only for a team that has exactly one certificate for distribution |
 
 **4. Only then order, once.**
 
 ```bash
-./onecert --request request.pem --out made --make                       # here, or
-gh workflow run one-certificate --repo OWNER/REPOSITORY -f make=true    # on GitHub
+./onecert --request request.pem --out made --make
+```
+
+or on GitHub, and never both:
+
+```bash
+gh workflow run one-certificate --repo OWNER/REPOSITORY -f make=true
 ```
 
 | Exit code | |
 |---|---|
 | 0 | after a look: nothing is in the way that can be seen. After an order: the certificate is in `certificate.cer` |
-| 1 | nothing was made, or it says that one is made and could not be written down. If Apple has refused, its words are in `apple-says.txt` |
+| 1 | nothing was made, or it says that one is made and could not be written down. If Apple has refused, its words are in `apple-says.txt`. Also when a certificate with the key of this request is there already: then it is in `certificate.cer`, and if this request was ever ordered, the work is done |
 | 2 | the call, the request or the key for Apple is wrong. Apple was not asked |
-| 3, or 137 if it was ended by force | **nobody can say whether a certificate was made. Do not start it again.** Look at Apple's website (Certificates) first. If there is a new one, a look with the same request finds it by its key and writes it down |
+| 3; and every other one, or none at all, if `the order goes out now` stands in `output.txt` or nobody can read that file | **nobody can say whether a certificate was made. Do not start it again**, and not with "Re-run jobs" either. Keep `request.pem` and its key. Look at Apple's website (Certificates) first. If there is a new one, a look with the same request finds it by its key, writes it down and ends with 1. If there is none, look again after an hour, there and with the program. Only then a person decides about another order, with the same request and never with a new one |
 
 It orders nothing if a certificate with the key of the request is there already, of whatever kind, if the
 team has none or more than one for distribution, or if it cannot see all certificates. So a second start

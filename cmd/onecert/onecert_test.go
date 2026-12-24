@@ -40,7 +40,7 @@ func sumOf(key *rsa.PrivateKey) string {
 func in(days int) string { return now.AddDate(0, 0, days).Format(time.DateOnly) }
 
 func before() string {
-	return fmt.Sprintf("Certificates of the team before this run: 3\n  \"DEVELOPMENT\" until %s\n  \"DISTRIBUTION\" until %s\n  \"PASS_TYPE_ID\" until %s\n\n", in(300), in(199), in(100))
+	return fmt.Sprintf("Certificates of the team before this run: 3\n  \"DEVELOPMENT\" until %s\n  \"DISTRIBUTION\" until %s\n  \"PASS_TYPE_ID\" until %s\n\nThe team in them: [\"TEAM123456\"]\n\n", in(300), in(199), in(100))
 }
 
 func TestLookMakesNothing(t *testing.T) {
@@ -61,11 +61,11 @@ func TestMakeOne(t *testing.T) {
 	a.page = 2 // the list comes in several pages
 	request := requestOf(newKey)
 	r := a.run(t, request, "--make")
-	want := "dry run: no\n" + theLook + "certificates made: 1\nit is in certificate.cer in the folder of --out\n" + moreToRead
+	want := "dry run: no\n" + theLook + "the order goes out now\ncertificates made: 1\nit is in certificate.cer in the folder of --out\n" + moreToRead
 	if r.code != 0 || r.text() != want || a.made != 1 || len(a.requests) != 3 {
 		t.Errorf("exit code %d, made %d after %d requests:\n%s\nnot:\n%s", r.code, a.made, len(a.requests), r.text(), want)
 	}
-	kept := before() + `The certificate in certificate.cer: Apple's id "CERT000004", serial number "0CCCCERT000004", valid until ` + in(365) + ".\n\n"
+	kept := before() + `The certificate in certificate.cer: Apple's id "CERT000004", serial number "0CCCCERT000004", valid until ` + in(365) + ", of the team [\"TEAM123456\"].\n\n"
 	if len(r.files) != 2 || r.files[notesFile] != kept || !r.isFor(newKey) {
 		t.Errorf("it keeps %q", r.files)
 	}
@@ -148,6 +148,8 @@ func TestAnswerThatIsNotClear(t *testing.T) {
 		"a time that is none":   made(distribution, content(newKey, 365), "soon"),
 		"400 of somebody else":  "400 <html>",
 		"408 of somebody else":  "408 ",
+		"408 with a code":       `408 {"errors":[{"code":"REQUEST_TIMEOUT"}]}`,
+		"404 with a code":       `404 {"errors":[{"code":"NOT_FOUND"}]}`,
 		"403 of a wall between": `403 {"message":"MARKER"}`,
 	} {
 		for _, there := range []int{0, 1, 2} { // not at all, one, or two with this key
@@ -292,6 +294,7 @@ func TestRequestIsRefused(t *testing.T) {
 		"a key of 1024 bits":                {requestOf(must(rsa.GenerateKey(rand.Reader, 1024))), "is not RSA with 2048 bits"},
 		"a key that is not of RSA":          {requestOf(must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))), "is not RSA with 2048 bits"},
 		"with a key that did not sign it":   {unsigned, "is not signed by its own key"},
+		"a key far behind it":               {good + strings.Repeat("\n", 64<<10) + p8(newKey), "is too long"},
 		"a request with a lot of blank end": {good + strings.Repeat("\n", 1000), ""},
 		"the old name of a request":         {strings.ReplaceAll(good, "CERTIFICATE REQUEST", "NEW CERTIFICATE REQUEST"), ""},
 	} {

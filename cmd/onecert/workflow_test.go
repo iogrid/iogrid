@@ -245,6 +245,7 @@ func TestTheJobStopsBeforeApple(t *testing.T) {
 		{"ONECERT_REQUEST", requestOf(newKey) + p8(newKey)}: "The secret ONECERT_REQUEST holds a private key. Take it out, and make a new pair. " + stopped,
 		{"ONECERT_REQUEST", "MARKER"}:                       "looked: exit 2\n",
 		{"MAKE", ""}:                                        stopped,
+		{"GITHUB_RUN_ATTEMPT", "2"}:                         "This is a re-run, and it does nothing. Start the workflow anew, and first without make. " + stopped,
 		{"MAKE", "MARKER"}:                                  stopped,
 		{keyName, ""}:                                       "looked: exit 2\n",
 	} {
@@ -320,7 +321,7 @@ func TestTheJobIsCancelled(t *testing.T) {
 func TestWhatEndsARun(t *testing.T) {
 	t.Cleanup(func() { signal.Reset(syscall.SIGPIPE) })
 	self := must(os.FindProcess(os.Getpid()))
-	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT} {
 		ctx, stop := untilEnded()
 		if err := self.Signal(s); err != nil {
 			t.Fatal(err)
@@ -376,11 +377,17 @@ func TestTheWorkflowIsNarrow(t *testing.T) {
 		"          path: ${{ runner.temp }}/one-certificate.cms\n          if-no-files-found: error\n": 1,
 		"\n        run: exec bash scripts/one-certificate.sh run\n":                                    1,
 		"\n        run: exec bash scripts/one-certificate.sh lock\n":                                   1,
-		"run: ": 3,
+		"\n        timeout-minutes: 10\n":                                                              1, // or the last two steps have no time, and nothing is kept
+		"\n        run: go test -short -count=1 ./... && go build ":                                    1,
+		"\n          retention-days: 3\n":                                                              1,
+		"run: ":                                                                                        3,
 	} {
 		if n := strings.Count(text, what); n != want {
 			t.Errorf("%q is there %d times, not %d", what, n, want)
 		}
+	}
+	if !strings.Contains(string(must(os.ReadFile("../../.github/workflows/cli-ci.yml"))), "\n        program: [adhoc, onecert]\n") {
+		t.Error("cli-ci does not run these tests")
 	}
 	pinned := regexp.MustCompile(`uses: actions/(checkout|setup-go|upload-artifact)@[0-9a-f]{40}\n`)
 	if n := len(pinned.FindAllString(text, -1)); n != 3 || strings.Count(text, "uses:") != n {
