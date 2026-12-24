@@ -35,8 +35,10 @@ jobs:
         env:
           GOWORK: 'off'
         run: |
+          mods=$(git ls-files 'go.mod' '*/go.mod' ':!mobile')
+          [ -n "$mods" ] || { echo "::error::no module found"; exit 1; }
           failed=
-          for mod in $(git ls-files 'go.mod' '*/go.mod' ':!mobile'); do
+          for mod in $mods; do
             echo "=== $mod"
             govulncheck -C "$(dirname "$mod")" -test -tags=integration ./... || failed="$failed $mod"
           done
