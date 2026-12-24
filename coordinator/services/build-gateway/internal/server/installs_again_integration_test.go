@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // The answer to the use of a link can get lost on its way, and then the link is used. With an
@@ -225,4 +226,77 @@ func TestInstalls_NotThereYet(t *testing.T) {
 		}
 	}
 	p.wants("the key goes on", 200, "", "GET", app, key, "")
+}
+
+// inTwoParts sends a body with a pause in the middle, and says how long it is or not.
+func (p *phones) inTwoParts(url, key, body string, pause time.Duration, chunked bool) (int, string, http.Header) {
+	p.Helper()
+	parts, in := io.Pipe()
+	go func() {
+		_, _ = io.WriteString(in, body[:len(body)/2])
+		time.Sleep(pause)
+		_, _ = io.WriteString(in, body[len(body)/2:])
+		_ = in.Close()
+	}()
+	req, err := http.NewRequest("POST", url, parts)
+	if err != nil {
+		p.Fatal(err)
+	}
+	if !chunked {
+		req.ContentLength = int64(len(body))
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		p.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, strings.TrimSpace(string(b)), resp.Header
+}
+
+// A body that comes too late is no unknown link: the helper would give up a good one. And the
+// limit is for the body, not for the time that the database takes afterwards.
+func TestInstalls_TheBodyIsLate(t *testing.T) {
+	const limit = 400 * time.Millisecond
+	p := newPhones(t, install.Limits{}, nil)
+	build := p.build("key-of-ada", demoApp("org.example.demo", "1.0"))
+	ref, attempt := p.link("key-of-ada", build), install.NewSecret().Reveal()
+	ts := httptest.NewServer(sharedserver.BodyWithin(limit)(p.pods[0].Config.Handler))
+	defer ts.Close()
+
+	const late = `{"error":"late_body","message":"the body of the request did not arrive in time"}`
+	for _, c := range [][3]string{
+		{look, "", refBody(ref)},
+		{use, "", tryBody(ref, attempt)},
+		{linksOf(build), "key-of-ada", `{"file":"Demo.xcarchive.zip"}`},
+		{"/internal/v1/workspaces/ada/builds/" + build + "/install-links", serviceToken, `{"file":"Demo.xcarchive.zip"}`},
+	} {
+		for _, chunked := range []bool{false, true} {
+			if status, raw, h := p.inTwoParts(ts.URL+c[0], c[1], c[2], 3*limit, chunked); status != 408 || raw != late || h.Get("Cache-Control") != "no-store" {
+				t.Errorf("%s, chunked %v: %d %s %v", c[0], chunked, status, raw, h)
+			}
+		}
+	}
+
+	ctx := context.Background()
+	first := ""
+	for _, chunked := range []bool{false, true} {
+		tx, err := p.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `LOCK TABLE build_gateway_install_links IN ACCESS EXCLUSIVE MODE`); err != nil {
+			t.Fatal(err)
+		}
+		time.AfterFunc(3*limit, func() { _ = tx.Rollback(ctx) })
+		began := time.Now()
+		status, raw, _ := p.inTwoParts(ts.URL+use, "", tryBody(ref, attempt), 0, chunked)
+		if took := time.Since(began); status != 201 || took < 2*limit || first != "" && raw != first {
+			t.Errorf("in time, and a slow database, chunked %v: %d %s after %s", chunked, status, raw, took)
+		}
+		first = raw
+	}
 }

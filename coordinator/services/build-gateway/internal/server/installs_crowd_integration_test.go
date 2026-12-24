@@ -339,7 +339,7 @@ func TestInstalls_TheDatabaseStands(t *testing.T) {
 		}
 	}
 	p.redeem(ref)
-	if s := log.String(); strings.Contains(s, `"level":"ERROR"`) {
+	if s := log.String(); strings.Contains(s, `"level":"ERROR"`) || strings.Count(s, `"level":"WARN","msg":"the database does not answer in time`) != 1 {
 		t.Errorf("the log: %s", s)
 	}
 }

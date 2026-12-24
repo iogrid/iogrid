@@ -51,6 +51,8 @@ kubectl -n iogrid rollout status deploy/billing-svc --timeout=2m
 # path is missing or too many. A value set by hand survives an apply; then this
 # names the Deployment.
 kubectl -n iogrid get ingressroute,ingressroutetcp,ingress,middleware,deployment,statefulset,networkpolicy -o yaml > /dev/shm/live.yaml
+# Host names of your own are not in its list, so each counts as wrong. Put those of the list
+# in their place first: sed -i 's/api\.example\.org/api.iogrid.org/g' /dev/shm/live.yaml
 python3 scripts/check-public-routes.py /dev/shm/live.yaml
 
 # The routes.
@@ -1014,7 +1016,7 @@ The services can go first and the Macs days later. Until then nothing is built, 
 
 **The way back**, until step 9, is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
 
-**Links for iPhones** (ADR 0005) came later, and their order is `build-gateway` with its network policy, then `gateway-bff` with its own, then `infra/k8s/traefik/ingressroutes.yaml`. Each step works with what was there before; without the last one nothing of it is open to the outside. The same file closes `/readyz`, `/v1` and all else of `gateway-bff` on `api.iogrid.org` that is not `/healthz`, `/api/v1` or `/status`; proof: `curl -s -o /dev/null -w '%{http_code}\n' https://api.iogrid.org/readyz` prints 404, and the same with `/healthz` 200. While a `build-gateway` from before still runs, it does not count these files. The way back is the images from before; the new tables stay, and links and installations work again with the next `build-gateway` that knows them.
+**Links for iPhones** (ADR 0005) came later, and their order is the network policies of `build-gateway` and `gateway-bff` (section 6), then the two images, then the volume of `gateway-bff` once more ([6.1](#61-which-service-calls), step 5) where 6.1 is done, and last the edge, `infra/k8s/traefik/ingressroutes.yaml`. Each step works with what was there before. Until `gateway-bff` has the volume, `build-gateway` counts its calls as `missing`, and the day of 6.1, step 6, begins anew after it. Without the last step nothing of it is open to the outside. Only two rules of that file have changed, `build-iogrid-org` and `api-iogrid-org`: an installation whose other rules differ on purpose applies these two alone, and reads `kubectl diff` of each first. The file also closes `/readyz`, `/v1` and all else of `gateway-bff` on `api.iogrid.org` that is not `/healthz`, `/api/v1` or `/status`; proof: `curl -s -o /dev/null -w '%{http_code}\n' https://api.iogrid.org/readyz` prints 404, and the same with `/healthz` 200. While a `build-gateway` from before still runs, it does not count these files. The way back is the images from before; the new tables stay, and links and installations work again with the next `build-gateway` that knows them.
 
 ### 7.4 Mark a Mac as trusted
 

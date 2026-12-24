@@ -191,6 +191,40 @@ func TestStrangersWhoHangUp(t *testing.T) {
 	}
 }
 
+// The callers hear only that we are busy. The log says when that is the database, and not in
+// thousands of lines.
+func TestTheDatabaseStands_OneLineAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer
+		s, store := newSlow()
+		s.Logger = slog.New(slog.NewTextHandler(&log, nil))
+		wants := func(when string, calls, want int) {
+			t.Helper()
+			var all sync.WaitGroup
+			for range calls {
+				all.Go(func() {
+					if err := ofStrangers["look"].call(s, t.Context()); !errors.Is(err, ErrCrowd) {
+						t.Errorf("%s: %v", when, err)
+					}
+				})
+			}
+			all.Wait()
+			if n := strings.Count(log.String(), `level=WARN msg="the database does not answer in time`); n != want || n != strings.Count(log.String(), "level=") {
+				t.Errorf("%s: %d lines, want %d: %s", when, n, want, &log)
+			}
+		}
+		if err := s.line.Acquire(t.Context(), strangers); err != nil {
+			t.Fatal(err)
+		}
+		wants("only the line is long", 3, 0)
+		s.line.Release(strangers)
+		store.takes = time.Hour
+		wants("the database stands", 20, 1)
+		time.Sleep(time.Minute)
+		wants("a minute later", 20, 2)
+	})
+}
+
 // takenBack is a Store whose installation has ended when somebody asks the second time, and a
 // Storage that has its file no more.
 type takenBack struct {

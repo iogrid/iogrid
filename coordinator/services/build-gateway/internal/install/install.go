@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/semaphore"
@@ -390,6 +391,7 @@ type Service struct {
 	running context.Context
 	stop    context.CancelFunc
 	making  sync.WaitGroup
+	said    atomic.Int64 // when the log last heard that the database stands, in seconds
 }
 
 // New returns a Service. Call Close at the end of the program.
@@ -488,7 +490,11 @@ func (s *Service) asStranger(ctx context.Context, ask func(context.Context) erro
 		defer s.line.Release(1)
 		question, stop := context.WithTimeout(context.WithoutCancel(ctx), longest)
 		defer stop()
-		return ask(question)
+		err := ask(question)
+		if errors.Is(err, context.DeadlineExceeded) {
+			s.databaseStands()
+		}
+		return err
 	}()
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
@@ -497,6 +503,14 @@ func (s *Service) asStranger(ctx context.Context, ask func(context.Context) erro
 		return ErrCrowd
 	}
 	return err
+}
+
+// databaseStands tells the log why callers hear that too many ask, once a minute.
+func (s *Service) databaseStands() {
+	now, last := time.Now().Unix(), s.said.Load()
+	if now-last >= 60 && s.said.CompareAndSwap(last, now) {
+		s.Logger.Warn("the database does not answer in time; callers without an account hear 503 busy", slog.String("waited", longest.String()))
+	}
 }
 
 // trusted returns since when we trust the Mac of a build that began at that time. A mark that

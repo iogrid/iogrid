@@ -9,7 +9,8 @@ public, and the other half of docs/operator/public-api.md: whoever publishes a n
 method adds it in both places. All else that a rule lets through is an error, and the
 message has an example of it. That is worked out, not tried: no path has to be thought
 of here. A rule that it cannot read to its end is an error as well, and so is a
-middleware on the way to a service that changes the path. It holds for HTTPRoutes too,
+middleware on the way to a service that changes the path. A host of the staging
+overlay is judged as the one that it stands for. It holds for HTTPRoutes too,
 and one that leads to build-gateway must publish all of its list. Every rule that leads to a coordinator service, on whatever host, must
 have the middleware `from-outside`; that must be there once, set exactly OUTSIDE, and no
 other may touch those headers. An HTTPRoute has a filter for it. No other kind of route
@@ -129,7 +130,7 @@ def example(path):
 def list_of(host, service):
     """The regular expressions of what may be public of this service on this host."""
     for (h, s), paths in MAY_BE_PUBLIC.items():
-        if h == host and is_name(service, s):
+        if h == host.replace(".staging.", ".") and is_name(service, s):
             return ["^" + functools.reduce(lambda p, part: p.replace(re.escape(part), PARTS[part][0]), PARTS, re.escape(path)) + "$"
                     for path in paths]
     return []
@@ -449,7 +450,7 @@ def callers(workload, policies, workloads):
 
 def main(files):
     rules, bad, outside = [], 0, []
-    ways, harmless = [], set()  # (route, middleware) on the way to a service, and the middlewares that leave the path alone
+    ways, harmless = [], {}  # (route, middleware) on the way to a service, and whether a middleware leaves the path alone
     for f in files:
         with open(f) as fh:
             objs = [obj for doc in yaml.safe_load_all(fh) if doc for obj in doc.get("items") or [doc]]
@@ -539,10 +540,10 @@ def main(files):
                     wrong("touches the headers of from-outside")
                 elif {"errors", "forwardAuth"} & set(spec):
                     wrong("can lead to a service, or set its headers")
-                if set(spec) <= SAME_PATH:
-                    harmless.add((name, obj["metadata"].get("namespace")))
+                key = name, obj["metadata"].get("namespace")
+                harmless[key] = harmless.get(key, True) and set(spec) <= SAME_PATH  # of two with one name both have to
     for title, middleware in ways:
-        if middleware not in harmless:
+        if not harmless.get(middleware):
             bad += 1
             print(f"{title} leads to a service through {middleware[0]}, which may change the path behind this check, or is in no file")
     if outside != [OUTSIDE]:

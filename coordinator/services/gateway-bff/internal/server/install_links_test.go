@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
@@ -16,6 +17,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/handlers"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // membership knows the one workspace that the caller is in.
@@ -117,5 +119,35 @@ func TestInstallLinksForASignedInCustomer(t *testing.T) {
 		if w.Code != c.want || strings.Join(got, "\n") != want {
 			t.Errorf("%s: %d, build-gateway got %q; want %d and %q", name, w.Code, got, c.want, want)
 		}
+	}
+}
+
+// A body that comes too late is not one in a wrong form.
+func TestInstallLinks_TheBodyIsLate(t *testing.T) {
+	jwt := anyJWT{}
+	jwt.claims.Subject = "11111111-1111-4111-8111-111111111111"
+	r := chi.NewRouter()
+	Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Workspaces: membership{}, Clients: &clients.Set{}})(r)
+	ts := httptest.NewServer(sharedserver.BodyWithin(200 * time.Millisecond)(r))
+	defer ts.Close()
+	body, in := io.Pipe()
+	defer func() { _ = in.Close() }()
+	go func() { _, _ = io.WriteString(in, `{"workspace_id":`) }()
+	defer time.AfterFunc(10*time.Second, func() { _ = in.Close() }).Stop()
+	req, err := http.NewRequest("POST", ts.URL+"/api/v1/customer/builds/0123456789abcdef0123456789abcdef/install-links", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = 100
+	req.Header.Set("Authorization", "Bearer a login")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusRequestTimeout || !strings.Contains(string(raw), "late_body") ||
+		!strings.Contains(string(raw), "the body of the request did not arrive in time") || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("%s %s %v", resp.Status, raw, resp.Header)
 	}
 }

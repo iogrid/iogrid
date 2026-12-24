@@ -225,6 +225,10 @@ for change in 'stripPrefix: {prefixes: [/v1]}' 'stripPrefixRegex: {regex: [/v1]}
   written fail "a middleware with ${change%%:*}" "leads to a service through late, which may change the path" "$built"' && Path(`/v1/builds`)' '' late "$(late "$change")"
 done
 written fail "a middleware that is in no file" "through late, which may change the path behind this check, or is in no file" "$built"' && Path(`/v1/builds`)' '' late
+for both in 'rateLimit: {average: 10}=stripPrefix: {prefixes: [/v1]}' 'stripPrefix: {prefixes: [/v1]}=rateLimit: {average: 10}'; do
+  written fail "two middlewares of one name, first ${both%%:*}" "leads to a service through late, which may change the path" \
+    "$built"' && Path(`/v1/builds`)' '' late "$(late "${both%=*}")" "$(late "${both#*=}")"
+done
 written pass "a middleware that leaves the path alone" ", 0 wrong" "$built"' && Path(`/v1/builds`)' '' late "$(late 'rateLimit: {average: 10}')"
 expect pass "such a middleware in front of a site" ", 0 wrong" "$(route 'Host(`www.iogrid.org`)' '{name: web}' '{name: late}')" "$(late 'stripPrefix: {prefixes: [/x]}')"
 expect fail "a TraefikService that ends like a service" "publishes TraefikService x-build-gateway at build.iogrid.org/v1/builds" \
@@ -281,6 +285,12 @@ unset MIDDLEWARES
 expect fail "the middleware twice" "must be there once" "$(sed -n '/name: from-outside$/,/^---/p' "$TRAEFIK/middlewares.yaml" | sed '/^---/d;1i kind: Middleware\nmetadata:')"
 expect fail "another one that undoes it" "Middleware late touches the headers" \
   '{kind: Middleware, metadata: {name: late, namespace: iogrid}, spec: {headers: {customRequestHeaders: {x-iogrid-from-outside: ""}}}}'
+
+# The overlay for staging has the same services on hosts of its own.
+expect pass "a published path on a host of staging" ", 0 wrong" "$(route 'Host(`build.staging.iogrid.org`) && Path(`/v1/builds`)' '{name: build-gateway}' '{name: from-outside}')"
+open_at "an internal path on a host of staging" build-gateway 'PathPrefix(`/internal`)' build.staging.iogrid.org/internal
+open_at "another service on a host of staging" telemetry-svc 'Path(`/v1/builds`)' build.staging.iogrid.org/v1/builds
+open_at "a staging that is not ours" build-gateway 'Path(`/v1/builds`)' build.staging.example.org/v1/builds
 
 mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
 expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"

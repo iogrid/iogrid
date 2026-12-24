@@ -123,6 +123,8 @@ read it, with `history.replaceState`, and must not load anything from others.
 - `404 link_unknown`, `410 link_used`, `410 link_expired`, `410 link_replaced` (there is a newer
   version, with a new link), `410 link_withdrawn`. A body without a whole reference is
   `link_unknown` too, and no error repeats a piece of it.
+- `408 late_body`: the body did not arrive within 20 seconds. Nothing is used up, and the same request may
+  come again. It is a word of its own so that nobody takes a good link for unknown.
 - `attempt` is a secret in the same form that the helper draws by itself for this one use of the link. It may be
   left out; one in a wrong form is `400 invalid_attempt`, and nothing is used up.
 - `maker` is empty for now. Nobody has checked the name of a maker yet, and a claimed one
@@ -234,7 +236,8 @@ links with the others. 256 random bits need no protection against guessing.
 have at most 4 questions at the database at a time, in each pod, and the rest waits in line. That holds
 for looking at a link, using it and checking an installation key, not for sending the file. A call gets no
 turn later than 45 seconds after its start, and a turn takes 5 seconds at most. Whoever has no answer by then hears
-`503 busy` with `Retry-After`, within the minute that a request has. No link is used up by that. The one
+`503 busy` with `Retry-After`, within the minute that a request has. When it is the database that does not
+answer, a warning in the log says so, once a minute. No link is used up by that. The one
 exception is a database that does the very last step and does not say so in 5 seconds; the same `attempt` again
 gets the answer then. The choice was made
 by a measurement in an independent reading, with a trial of each: one process on one processor, 600

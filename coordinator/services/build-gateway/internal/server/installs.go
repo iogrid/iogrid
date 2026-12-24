@@ -17,6 +17,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
@@ -166,7 +167,10 @@ func (h *handlers) newLink(w http.ResponseWriter, r *http.Request, workspaceID s
 		// File names a result of the build. It may be left out if only one can be meant.
 		File string `json:"file"`
 	}
-	if err := decodeJSON(r, &body, maxInstallJSON); err != nil && !errors.Is(err, io.EOF) {
+	if err := decodeJSON(r, &body, maxInstallJSON); sharedserver.Late(err) {
+		bodyError(w, err)
+		return
+	} else if err != nil && !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "invalid_body", `the body may be empty or {"file": "<name of a result>"}`)
 		return
 	}
@@ -239,12 +243,18 @@ func (b linkRequest) attempt() *string {
 }
 
 // aboutLink returns an empty one if it cannot be read. The error is not told: its text could have
-// a piece of the body.
-func aboutLink(r *http.Request) (b linkRequest) {
-	if json.NewDecoder(io.LimitReader(r.Body, maxInstallJSON)).Decode(&b) != nil {
-		return linkRequest{}
+// a piece of the body. If the body is late, that is the answer and ok is false: the helper would
+// give up a good link that is "unknown".
+func aboutLink(w http.ResponseWriter, r *http.Request) (b linkRequest, ok bool) {
+	err := json.NewDecoder(io.LimitReader(r.Body, maxInstallJSON)).Decode(&b)
+	if sharedserver.Late(err) {
+		bodyError(w, err)
+		return linkRequest{}, false
 	}
-	return b
+	if err != nil {
+		return linkRequest{}, true
+	}
+	return b, true
 }
 
 type lookupAnswer struct {
@@ -258,11 +268,11 @@ type lookupAnswer struct {
 }
 
 func (h *handlers) lookupLink(w http.ResponseWriter, r *http.Request) {
-	ref := aboutLink(r).Reference
-	if h.tooOften(w, ref) {
+	link, ok := aboutLink(w, r)
+	if !ok || h.tooOften(w, link.Reference) {
 		return
 	}
-	l, err := h.deps.Installs.Lookup(r.Context(), ref)
+	l, err := h.deps.Installs.Lookup(r.Context(), link.Reference)
 	if err != nil {
 		h.installError(w, r, err)
 		return
@@ -291,8 +301,8 @@ type installAnswer struct {
 }
 
 func (h *handlers) redeemLink(w http.ResponseWriter, r *http.Request) {
-	link := aboutLink(r)
-	if h.tooOften(w, link.Reference) {
+	link, ok := aboutLink(w, r)
+	if !ok || h.tooOften(w, link.Reference) {
 		return
 	}
 	in, err := h.deps.Installs.Redeem(r.Context(), link.Reference, link.attempt())

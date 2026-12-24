@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // The links that install the app of a build on an iPhone (ADR 0005), for a person who is signed
@@ -41,7 +43,10 @@ func (a *API) CreateInstallLink(w http.ResponseWriter, r *http.Request) {
 		File        string `json:"file"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeJSON(r, &in); server.Late(err) {
+		writeError(w, http.StatusRequestTimeout, "late_body", err.Error())
+		return
+	} else if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", `the body must be {"workspace_id": "...", "file": "..."}; "file" may be left out`)
 		return
 	}
