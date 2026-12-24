@@ -116,6 +116,46 @@ func testPairing(t *testing.T, s Store) {
 		}
 	})
 
+	// The new owner has the key file, and can sign with it for the old row as well.
+	t.Run("a machine that gets another owner is trusted nowhere", func(t *testing.T) {
+		admin, key := uuid.NewString(), uuid.NewString()
+		mac, other := pair(t, uuid.NewString(), key, "mac"), pair(t, uuid.NewString(), uuid.NewString(), "another mac")
+		for _, p := range []*Provider{mac, other} {
+			if _, err := s.SetBuildTrust(ctx, p.ID, true, admin, "agreed with the owner"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if again := pair(t, mac.OwnerUserID, key, "mac"); again.ID != mac.ID || !get(t, mac.ID).Trusted() {
+			t.Errorf("paired again by its owner: %s, trusted %v", again.ID, get(t, mac.ID).Trusted())
+		}
+		// A pairing that does not take place changes nothing.
+		if err := s.Pair(ctx, "no-token", &Provider{PublicKey: []byte(key)}); err == nil || !get(t, mac.ID).Trusted() {
+			t.Errorf("without a token: %v, trusted %v", err, get(t, mac.ID).Trusted())
+		}
+		events, stop := s.SubscribeAuditEvents(mac.ID)
+		defer stop()
+		sold := pair(t, uuid.NewString(), key, "mac")
+		if get(t, mac.ID).Trusted() || get(t, sold.ID).Trusted() || !get(t, other.ID).Trusted() {
+			t.Errorf("trusted: old row %v, new row %v, another Mac %v",
+				get(t, mac.ID).Trusted(), get(t, sold.ID).Trusted(), get(t, other.ID).Trusted())
+		}
+		if p := get(t, mac.ID); p.OwnerUserID != mac.OwnerUserID || p.Status != StatusActive {
+			t.Errorf("the old row = %+v", p)
+		}
+		audit, _, err := s.ListAuditEvents(ctx, mac.ID, AuditQuery{})
+		if err != nil || len(audit) != 2 || audit[0].Metadata["trusted"] != "false" || audit[0].Metadata["by"] != "pairing" {
+			t.Errorf("audit = %+v, %v", audit, err)
+		}
+		select {
+		case e := <-events:
+			if e.Metadata["trusted"] != "false" {
+				t.Errorf("told %+v", e)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("nobody was told")
+		}
+	})
+
 	t.Run("the same machine twice at the same time is one machine", func(t *testing.T) {
 		owner := uuid.NewString()
 		tok := issue(t, owner)

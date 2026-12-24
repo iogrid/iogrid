@@ -235,6 +235,21 @@ func TestGuard_DaemonREST(t *testing.T) {
 	}
 }
 
+func TestGuard_LargeBodies(t *testing.T) {
+	url, st := startGuarded(t, svcToken)
+	id, cred := pair(t, url, st, "mac")
+	body := "{" + strings.Repeat(" ", 5<<20) + "}" // no fault but its length
+	for path, c := range map[string]struct{ token, want string }{
+		"/api/v1/providers/pair":                                           {"", "too large"},
+		"/api/v1/providers/" + id + "/capabilities":                        {cred, "too large"},
+		providersv1connect.ProviderRegistrationServiceGetProviderProcedure: {svcToken, "resource_exhausted"},
+	} {
+		if code, got := call(t, http.MethodPost, url+path, c.token, body); code < 400 || code >= 500 || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %d %.200s, want %q", path, code, got, c.want)
+		}
+	}
+}
+
 func TestGuard_HeartbeatStream(t *testing.T) {
 	base, st := startGuarded(t, svcToken)
 	idA, credA := pair(t, base, st, "mac-a")

@@ -70,6 +70,10 @@ type pairingRESTResponse struct {
 	ServerCAPem string `json:"server_ca_pem"`
 }
 
+// maxJSONBody bounds what a stranger can make the service hold in memory: pairing asks for
+// no credential.
+const maxJSONBody = 64 << 10
+
 // PairDaemonREST exposes the Connect PairDaemon RPC over a flat JSON
 // REST endpoint at /api/v1/providers/pair. Returns 4xx on validation
 // errors and 5xx on internal failures; the body is always a
@@ -80,7 +84,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var in pairingRESTRequest
-	dec := json.NewDecoder(r.Body)
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "malformed json: "+err.Error())

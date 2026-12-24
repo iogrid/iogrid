@@ -643,8 +643,15 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 		 WHERE token = $1`, pairingID, now, pr.ID); err != nil {
 		return fmt.Errorf("use up the pairing token: %w", err)
 	}
+	events, err := endOthersTrust(ctx, tx, pr)
+	if err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit pairing: %w", err)
+	}
+	for _, e := range events {
+		p.publishAuditEvent(e)
 	}
 	return nil
 }

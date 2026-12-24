@@ -64,12 +64,14 @@ func Mount(deps Deps) func(chi.Router) {
 		disp.ProviderEndpointTemplate = deps.ProviderEndpointTemplate
 		disp.BuildGateway = deps.BuildGateway
 
+		// Any paired machine may open the Dispatch stream, and a message is held in memory.
+		limit := connect.WithReadMaxBytes(4 << 20)
 		for _, mount := range []func() (string, http.Handler){
 			func() (string, http.Handler) {
-				return workloadsv1connect.NewWorkloadSubmissionServiceHandler(sub, connect.WithInterceptors(onlyBuildGateway))
+				return workloadsv1connect.NewWorkloadSubmissionServiceHandler(sub, limit, connect.WithInterceptors(onlyBuildGateway))
 			},
 			func() (string, http.Handler) {
-				return workloadsv1connect.NewWorkloadDispatchServiceHandler(disp, connect.WithInterceptors(ownFrames{deps.Store, deps.Log}))
+				return workloadsv1connect.NewWorkloadDispatchServiceHandler(disp, limit, connect.WithInterceptors(ownFrames{deps.Store, deps.Log}))
 			},
 		} {
 			path, h := mount()

@@ -333,6 +333,15 @@ func TestGuard_PollRoutes(t *testing.T) {
 	}
 }
 
+func TestGuard_LargeMessage(t *testing.T) {
+	g := startGuarded(t, svcToken)
+	body := "{" + strings.Repeat(" ", 5<<20) + "}" // no fault but its length
+	code, got := g.call(t, "POST", workloadsv1connect.WorkloadSubmissionServiceListWorkloadsProcedure, svcToken, body)
+	if code != http.StatusTooManyRequests || !strings.Contains(got, "resource_exhausted") {
+		t.Errorf("%d %.200s", code, got)
+	}
+}
+
 func TestGuard_DispatchStream(t *testing.T) {
 	g := startGuarded(t, svcToken)
 	client := workloadsv1connect.NewWorkloadDispatchServiceClient(&http.Client{Transport: &http2.Transport{

@@ -107,6 +107,39 @@ func (p *pgStore) SetBuildTrust(ctx context.Context, idStr string, trusted bool,
 	return out, nil
 }
 
+// endOthersTrust takes the mark from every row that another owner has of the machine
+// which p pairs now. Who has the key of a machine can sign for each row with that key, so
+// the new owner could ask for builds as the old, trusted one. It returns what is to be
+// published once tx is committed.
+func endOthersTrust(ctx context.Context, tx pgx.Tx, p *Provider) ([]AuditEvent, error) {
+	rows, err := tx.Query(ctx, `
+		UPDATE providers
+		   SET build_trusted_at = NULL, build_trusted_by = NULL, build_trusted_key = NULL
+		 WHERE public_key = $1 AND owner_user_id <> $2 AND build_trusted_at IS NOT NULL
+		RETURNING id::text`, p.PublicKey, p.OwnerUserID)
+	if err != nil {
+		return nil, fmt.Errorf("end the trust of the previous owner: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("end the trust of the previous owner: %w", err)
+	}
+	events := make([]AuditEvent, len(ids))
+	for i, id := range ids {
+		events[i] = pairedAway(&Provider{ID: id})
+		if err := insertAuditEvent(ctx, tx, &events[i]); err != nil {
+			return nil, fmt.Errorf("audit the end of the trust: %w", err)
+		}
+	}
+	return events, nil
+}
+
+// pairedAway takes the mark from q, whose machine has another owner now.
+func pairedAway(q *Provider) AuditEvent {
+	event, _ := markTrust(q, false, "pairing", "the machine was paired with another account")
+	return event
+}
+
 func nullTime(t time.Time) any {
 	if t.IsZero() {
 		return nil

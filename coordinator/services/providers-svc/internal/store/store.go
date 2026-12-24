@@ -578,22 +578,35 @@ func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID string, ttl 
 	return tok, nil
 }
 
-func (m *memStore) Pair(_ context.Context, token string, p *Provider) error {
+func (m *memStore) Pair(ctx context.Context, token string, p *Provider) error {
+	events, err := m.pair(token, p)
+	for _, e := range events {
+		err = errors.Join(err, m.AppendAuditEvent(ctx, e))
+	}
+	return err
+}
+
+func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now().UTC()
 	pt, owned, err := m.openPairing(token, p.PublicKey, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	p.OwnerUserID = pt.OwnerUserID
 	if _, err := mergePaired(p, owned, now); err != nil {
-		return err
+		return nil, err
 	}
 	stored := *p
 	m.providers[p.ID] = &stored
 	pt.ConsumedAt, pt.ConsumedBy = &now, p.ID
-	return nil
+	for _, q := range m.providers {
+		if q.OwnerUserID != p.OwnerUserID && bytes.Equal(q.PublicKey, p.PublicKey) && !q.BuildTrust.At.IsZero() {
+			events = append(events, pairedAway(q))
+		}
+	}
+	return events, nil
 }
 
 func (m *memStore) PairingOwner(_ context.Context, token string, publicKey []byte) (string, error) {
