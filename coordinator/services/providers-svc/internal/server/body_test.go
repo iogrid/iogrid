@@ -2,15 +2,12 @@ package server
 
 import (
 	"context"
-	"crypto/tls"
 	"io"
-	"net"
 	"net/http"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
-	"golang.org/x/net/http2"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
@@ -28,12 +25,9 @@ func TestGuard_TimeLimitOfBodies(t *testing.T) {
 	uid := &commonv1.UUID{Value: id}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	h2 := &http.Client{Transport: &http2.Transport{
-		AllowHTTP: true,
-		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, addr)
-		},
-	}}
+	var p http.Protocols
+	p.SetUnencryptedHTTP2(true)
+	h2 := &http.Client{Transport: &http.Transport{Protocols: &p}}
 
 	beats := providersv1connect.NewSchedulingServiceClient(h2, base, connect.WithGRPC()).StreamHeartbeats(ctx)
 	beats.RequestHeader().Set("Authorization", "Bearer "+cred)
