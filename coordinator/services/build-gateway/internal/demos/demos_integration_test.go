@@ -435,8 +435,13 @@ func TestLine(t *testing.T) {
 	}
 	e.sql(`UPDATE build_gateway_demos SET claimed_until = '-infinity' WHERE id = $1`, demos[1].ID)
 	// The first one goes. Its order still has the Mac, so the next one waits for that.
-	if err := e.pod().end(bg, demos[0].ID, Left); err != nil {
-		t.Fatal(err)
+	for _, why := range []Reason{Left, EndedByVisitor} {
+		if err := e.pod().end(bg, demos[0].ID, why); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := e.state(demos[0]); st.Reason != Left {
+		t.Errorf("the first reason counts: %+v", st)
 	}
 	e.round()
 	if e.order(demos[1].ID) != "" {
@@ -652,7 +657,11 @@ func TestLine_ARefusedOneHoldsNoneOfHisOwnUp(t *testing.T) {
 	}
 	refused := e.start(his)
 	e.sql(`UPDATE build_gateway_demos SET claimed_until = now() - interval '1 second' WHERE id = '` + refused.ID + `'`)
-	second, again := e.start(hisSecond), e.start(foreign)
+	again := e.start(foreign)
+	if a, b := e.state(again).Place, e.state(refused).Place; a != 1 || b != 2 {
+		t.Errorf("they have the places %d and %d, want 1 and 2: the refused one goes behind", a, b)
+	}
+	second := e.start(hisSecond)
 	if a, b, c := e.state(second).Place, e.state(again).Place, e.state(refused).Place; a != 1 || b != 2 || c != 3 {
 		t.Errorf("they have the places %d, %d and %d, want 1, 2 and 3", a, b, c)
 	}

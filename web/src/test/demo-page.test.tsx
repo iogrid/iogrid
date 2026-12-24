@@ -358,7 +358,7 @@ describe("a demo", () => {
 
   it("says what becomes of the keyboard on the phone", async () => {
     await picture();
-    expect(screen.getByText(/After Delete or Enter .* may go away\. It comes back with the next letter/)).toBeVisible();
+    expect(screen.getByText(/After Delete or Enter the keyboard in the picture may go away\. It comes back with the next letter/)).toBeVisible();
   });
 
   it("the warning has a button that keeps it", async () => {
