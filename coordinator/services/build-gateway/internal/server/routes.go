@@ -91,8 +91,8 @@ type handlers struct {
 func (h *handlers) mount(r chi.Router) {
 	r.Get("/v1/xcode-versions", h.listXcodeVersions)
 	idle := sharedserver.IdleLimit(idleLimit)
-	// The server itself has no limits (LongLivedStreams), because files and the live
-	// log need none: see files.go.
+	// The server itself limits only the time of a body (LongLivedStreams), because files
+	// and the live log need nothing else: see files.go.
 	limit := middleware.Timeout(time.Minute)
 
 	// Customer-facing subtree under /v1/builds — wraps the auth middleware.
