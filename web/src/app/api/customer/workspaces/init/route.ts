@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { auth } from "@/lib/auth";
 import { identityUrl } from "@/lib/identity";
+import { workloadHeader } from "@/lib/workload";
 
 /**
  * POST /api/customer/workspaces/init — the workspaces of whoever is signed in
@@ -43,6 +44,7 @@ export async function POST() {
     "content-type": "application/json",
     authorization: `Bearer ${serviceToken}`,
     "x-iogrid-user-id": userId,
+    ...(await workloadHeader("identity-svc")),
   };
 
   // 1) Look up existing workspaces. We prefer the JSON surface because
