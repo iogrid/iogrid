@@ -1,0 +1,515 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/iogrid/iogrid/demo-device/internal/wire"
+)
+
+// The states of the contract.
+const (
+	booting    = "booting"
+	installing = "installing"
+	launching  = "launching"
+	running    = "running"
+	appStopped = "app_stopped"
+)
+
+// scale is how many points of the picture one point of the phone has.
+const scale = 2
+
+type settings struct {
+	url, key string
+	app      string // the zip
+	source   string // of the screen program
+	work     string // an empty folder
+	calm     time.Duration
+	// again is how long a lost connection is tried again.
+	again time.Duration
+}
+
+type demo struct {
+	settings
+	begun time.Time
+	out   *outbox
+	pace  *pace
+	hands *hands
+
+	mu     sync.Mutex
+	device string
+	form   wire.Form
+	codec  string
+	wide   bool
+	state  string
+	phone  *phone
+	pid    int
+	screen *screen // nil as long as the visitor sees nothing
+	number uint32
+	did    int
+}
+
+func newDemo(s settings) *demo {
+	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), device: "iPhone", state: booting, codec: "h264",
+		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
+		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.640028"}}
+	d.out = newOutbox(d.slower, func() { d.tell("keyframe") })
+	return d
+}
+
+func (d *demo) log(format string, args ...any) {
+	log.Printf("+%4.0fs "+format, append([]any{time.Since(d.begun).Seconds()}, args...)...)
+}
+
+// run shows the app until the relay says that the demo is over.
+func (d *demo) run(ctx context.Context) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// The connection comes first: the visitor sees what happens, and the key is used up before any
+	// program that is not ours runs on this machine.
+	failed := make(chan error, 1)
+	var all sync.WaitGroup
+	all.Go(func() {
+		if err := d.show(ctx); err != nil {
+			failed <- err
+			cancel(err)
+		}
+	})
+	err := d.connection(ctx)
+	cancel(nil)
+	all.Wait()
+	sent, dropped, bytes := d.out.counts()
+	d.log("over: %d pictures sent, %d left out, %d KB, %d events of the visitor", sent, dropped, bytes>>10, d.did)
+	select {
+	case first := <-failed:
+		if !errors.Is(first, context.Canceled) {
+			return first
+		}
+	default:
+	}
+	return err
+}
+
+// show prepares the phone, and gives it to the visitor when it is quick.
+func (d *demo) show(ctx context.Context) error {
+	p := &phone{}
+	if err := p.unpack(ctx, d.app, filepath.Join(d.work, "app")); err != nil {
+		return err
+	}
+	program := filepath.Join(d.work, "screen")
+	compiled := make(chan error, 1)
+	go func() { compiled <- compile(ctx, d.source, program) }()
+
+	from := time.Now()
+	if err := makeCache(ctx); err != nil {
+		// It costs time, not the demo.
+		d.log("no shared cache of the libraries: %v", err)
+	}
+	d.log("shared cache of the libraries: %.0f s", time.Since(from).Seconds())
+
+	from = time.Now()
+	if err := p.start(ctx); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.device, d.phone = p.name, p
+	d.mu.Unlock()
+	d.log("%s has started: %.0f s", p.name, time.Since(from).Seconds())
+	if err := <-compiled; err != nil {
+		return err
+	}
+	s, ended, err := d.openScreen(ctx, program)
+	if err != nil {
+		return err
+	}
+	s.tell("keyboard show")
+	if err := p.newKeyboard(ctx); err != nil {
+		d.log("the keyboard of the phone: %v", err)
+	}
+
+	d.say(installing)
+	if err := p.install(ctx); err != nil {
+		return err
+	}
+	d.say(launching)
+	from = time.Now()
+	pid, err := p.launch(ctx)
+	if err != nil {
+		return err
+	}
+	d.log("the app has started: %.1f s", time.Since(from).Seconds())
+	from = time.Now()
+	quiet, err := calm(ctx, d.calm)
+	if err != nil {
+		d.log("is the machine quiet? %v", err)
+	}
+	d.log("quiet: %v, after %.0f s", quiet, time.Since(from).Seconds())
+
+	d.mu.Lock()
+	d.pid = pid
+	d.mu.Unlock()
+	d.give(s)
+	d.say(running)
+	d.log("the visitor has the phone")
+
+	var all sync.WaitGroup
+	defer all.Wait()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	all.Go(func() { d.watch(ctx) })
+	all.Go(func() { d.act(ctx) })
+	for tries := 0; ; tries++ {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-ended:
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if tries == 5 {
+				return err
+			}
+			d.log("%v; it starts again", err)
+			if s, ended, err = d.openScreen(ctx, program); err != nil {
+				return err
+			}
+			d.give(s)
+		}
+	}
+}
+
+func (d *demo) openScreen(ctx context.Context, program string) (*screen, <-chan error, error) {
+	return startScreen(ctx, program, d.phone.udid, d.pace.kbps(), d.newForm, d.picture)
+}
+
+// give lets the visitor see the phone and touch it.
+func (d *demo) give(s *screen) {
+	d.mu.Lock()
+	d.screen = s
+	codec, wide := d.codec, d.wide
+	d.mu.Unlock()
+	s.tell("kbps %d", d.pace.kbps())
+	s.tell("codec %s", codec)
+	if wide {
+		s.tell("turn landscape")
+	}
+	s.tell("show")
+}
+
+// tell passes an order on to the phone, when the visitor has it already.
+func (d *demo) tell(format string, args ...any) {
+	d.mu.Lock()
+	s := d.screen
+	d.mu.Unlock()
+	if s != nil {
+		s.tell(format, args...)
+	}
+}
+
+func (d *demo) say(state string) {
+	d.mu.Lock()
+	d.state = state
+	d.mu.Unlock()
+	d.out.message(wire.State(state))
+}
+
+func (d *demo) newForm(f wire.Form) {
+	d.mu.Lock()
+	d.form = f
+	hello := wire.Hello(f, scale, d.device)
+	d.mu.Unlock()
+	d.out.message(hello)
+}
+
+func (d *demo) picture(kind byte, key bool, data []byte) {
+	d.number++ // only the reader of the screen comes here
+	d.out.picture(wire.Picture(kind, key, d.number, uint64(time.Since(d.begun).Microseconds()), data), key)
+}
+
+func (d *demo) slower() {
+	if kbps, changed := d.pace.less(time.Now()); changed {
+		d.tell("kbps %d", kbps)
+	}
+}
+
+// watch looks whether the app still runs, and whether the connection can carry more again.
+func (d *demo) watch(ctx context.Context) {
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for n := 0; ; n++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if kbps, changed := d.pace.again(time.Now()); changed {
+			d.tell("kbps %d", kbps)
+		}
+		d.mu.Lock()
+		ended := d.state == running && !alive(d.pid)
+		stopped := d.state == appStopped
+		if ended {
+			d.state = appStopped
+		}
+		d.mu.Unlock()
+		switch {
+		case ended:
+			d.log("the app has stopped")
+			d.out.message(wire.State(appStopped))
+		case stopped && n%6 == 0:
+			// The visitor can open it from the home screen himself.
+			if pid := d.phone.find(ctx); pid != 0 {
+				d.back(pid)
+			}
+		}
+	}
+}
+
+// back is when the app runs again. A restart may have been quicker.
+func (d *demo) back(pid int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.state == appStopped {
+		d.pid, d.state = pid, running
+		d.out.message(wire.State(running))
+	}
+}
+
+// act does what the visitor wants, one thing after the other.
+func (d *demo) act(ctx context.Context) {
+	for {
+		m, err := d.hands.take(ctx)
+		if err != nil {
+			return
+		}
+		switch m.T {
+		case "touch":
+			if m.Phase == "down" || m.Phase == "move" || m.Phase == "up" {
+				d.tell("touch %s %d %.5f %.5f", m.Phase, m.ID, m.X, m.Y)
+			}
+		case "text":
+			d.write(ctx, m.Text)
+		case "key":
+			if key, ok := named[m.Key]; ok {
+				d.press(key)
+			}
+		case "button":
+			d.tell("home")
+		case "rotate":
+			d.mu.Lock()
+			d.wide = m.To == "landscape"
+			d.mu.Unlock()
+			if m.To == "landscape" || m.To == "portrait" {
+				d.tell("turn %s", m.To)
+			}
+		case "restart":
+			d.restart(ctx)
+		}
+	}
+}
+
+func (d *demo) press(key stroke) { d.tell("press %d %d", key.usage, key.held) }
+
+// An app needs a moment for each key and for a paste.
+const (
+	betweenKeys = 12 * time.Millisecond
+	afterPaste  = 250 * time.Millisecond
+)
+
+func (d *demo) write(ctx context.Context, text string) {
+	keys, ok := strokes(text)
+	if ok {
+		for i, key := range keys {
+			if i > 0 {
+				wait(ctx, betweenKeys)
+			}
+			d.press(key)
+		}
+		return
+	}
+	if err := d.phone.paste(ctx, text); err != nil {
+		if ctx.Err() == nil {
+			d.log("a text did not get into the phone: %v", err)
+		}
+		return
+	}
+	d.press(pasteKey)
+	wait(ctx, afterPaste) // the app reads it only now
+}
+
+func (d *demo) restart(ctx context.Context) {
+	d.say(launching)
+	pid, err := d.phone.launch(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			d.log("the app does not start again: %v", err)
+			d.say(appStopped)
+		}
+		return
+	}
+	d.mu.Lock()
+	d.pid = pid
+	d.mu.Unlock()
+	d.say(running)
+}
+
+func wait(ctx context.Context, long time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(long):
+	}
+}
+
+// The connection.
+
+var errOver = errors.New("the demo is over")
+
+// connection holds the socket until the demo is over. The relay takes a device once: when it has said
+// hello, another try only helps when the relay itself has asked for it.
+func (d *demo) connection(ctx context.Context) error {
+	for {
+		conn, err := d.connect(ctx)
+		if errors.Is(err, errOver) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		d.log("connected")
+		err = d.serve(ctx, conn)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		switch code := websocket.CloseStatus(err); code {
+		case websocket.StatusNormalClosure:
+			return nil
+		case -1, websocket.StatusGoingAway, websocket.StatusServiceRestart, websocket.StatusTryAgainLater, websocket.StatusInternalError:
+			d.log("the connection is lost, another try")
+		default:
+			return fmt.Errorf("the relay has ended the connection: code %d", code)
+		}
+	}
+}
+
+func (d *demo) connect(ctx context.Context) (*websocket.Conn, error) {
+	// What waits in the memory of the system cannot be dropped any more. So there is little of it.
+	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, _ string, c syscall.RawConn) error {
+		var set error
+		err := c.Control(func(fd uintptr) { set = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_SNDBUF, 128<<10) })
+		return errors.Join(err, set)
+	}}
+	client := &http.Client{
+		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // the key is for this address only
+	}
+	end := time.Now().Add(d.again)
+	for {
+		conn, res, err := websocket.Dial(ctx, d.url, &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{wire.Protocol},
+			HTTPHeader: http.Header{"Authorization": {"Bearer " + d.key}}})
+		if err == nil {
+			conn.SetReadLimit(wire.MaxMessage)
+			return conn, nil
+		}
+		if res != nil {
+			switch {
+			case res.StatusCode == http.StatusGone:
+				return nil, errOver
+			case res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests:
+				return nil, fmt.Errorf("the relay does not take this device: %d", res.StatusCode)
+			}
+		}
+		if time.Now().After(end) {
+			return nil, fmt.Errorf("no connection to the relay: %w", err)
+		}
+		wait(ctx, time.Second)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// serve sends and reads until one of the two ends.
+func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
+	defer func() { _ = conn.CloseNow() }()
+	d.mu.Lock()
+	d.out.restart(wire.Hello(d.form, scale, d.device), wire.State(d.state))
+	d.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	sending := make(chan struct{})
+	go func() {
+		defer close(sending)
+		defer cancel()
+		for {
+			p, err := d.out.take(ctx)
+			if err != nil {
+				return
+			}
+			kind := websocket.MessageText
+			if p.picture {
+				kind = websocket.MessageBinary
+			}
+			if err := send(ctx, conn, kind, p.data); err != nil {
+				return
+			}
+		}
+	}()
+	err := d.read(ctx, conn)
+	cancel()
+	<-sending
+	return err
+}
+
+func send(ctx context.Context, conn *websocket.Conn, kind websocket.MessageType, data []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return conn.Write(ctx, kind, data)
+}
+
+func (d *demo) read(ctx context.Context, conn *websocket.Conn) error {
+	for {
+		kind, raw, err := conn.Read(ctx)
+		if err != nil {
+			return err
+		}
+		m, err := wire.Read(raw)
+		if err != nil || kind != websocket.MessageText {
+			d.log("a message that is none")
+			continue
+		}
+		switch m.T {
+		case "keyframe":
+			d.tell("keyframe")
+		case "quality":
+			d.did++
+			d.tell("kbps %d", d.pace.ask(m.Kbps))
+		case "codec":
+			d.did++
+			if m.Want == "h264" || m.Want == "jpeg" {
+				d.mu.Lock()
+				d.codec = m.Want
+				d.mu.Unlock()
+				d.tell("codec %s", m.Want)
+			}
+		default:
+			d.did++
+			d.mu.Lock()
+			has := d.screen != nil
+			d.mu.Unlock()
+			if has { // nobody can touch what he does not see
+				d.hands.put(m)
+			}
+		}
+	}
+}
