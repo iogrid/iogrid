@@ -94,6 +94,7 @@ test("two commands at once, one of them on a machine that is online already", as
   context,
 }, testInfo) => {
   test.skip(!PROVIDERS, "needs the services of with-backend.sh");
+  test.slow(); // five answers of a page that asks every five seconds
   await signIn(context, user());
 
   // In the account and online, as the first test does it.
