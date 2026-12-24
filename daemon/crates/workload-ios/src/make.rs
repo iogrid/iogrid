@@ -211,8 +211,11 @@ done
 [ -n "$device" ] || { echo "there is no simulated iPhone" >&2; exit 1; }
 limit 1500 xcrun simctl bootstatus "$device" -b
 took 'the first start of a simulated iPhone'
-limit 300 xcrun simctl launch "$device" com.apple.Preferences
-took 'its first app'
+if limit 300 xcrun simctl launch "$device" com.apple.Preferences; then
+  took 'its first app'
+else
+  took 'no app came up'
+fi
 node -e '
   const page = "<h1>iogrid</h1><script>fetch(\"/seen\")</script>";
   require("http").createServer((ask, answer) => {

@@ -113,16 +113,22 @@ case "$name" in
           echo "    iPhone 17 (AA00-2) (Shutdown)"
         fi ;;
       "simctl runtime dyld_shared_cache update --all")
+        if [ -e "$HOME/older-xcode" ]; then echo "Unrecognized subcommand: dyld_shared_cache" >&2; exit 64; fi
         touch "$HOME/libraries-of-ios"
         echo "dyld shared cache is usable at path: '/Library/Developer/CoreSimulator/Caches/dyld/x/'." ;;
       "simctl bootstatus AA00-2 -b")
+        case "$HOME" in
+          */iogridd-making/*) ;;
+          *) if [ -e "$HOME/no-iphone-in-a-copy" ]; then echo "Unable to boot the device" >&2; exit 60; fi ;;
+        esac
         touch "$HOME/iphone-runs"
         echo "Monitoring boot status for iPhone 17 (AA00-2)."
         if [ -e "$HOME/libraries-of-ios" ]; then echo "quickly"; else echo "after ten minutes"; fi ;;
       "simctl shutdown AA00-2")
         rm "$HOME/iphone-runs" ;;
       "simctl launch AA00-2 "* | "simctl openurl AA00-2 "*)
-        if ! [ -e "$HOME/iphone-runs" ]; then echo "Unable to lookup in current state: Shutdown" >&2; exit 149; fi ;;
+        if ! [ -e "$HOME/iphone-runs" ]; then echo "Unable to lookup in current state: Shutdown" >&2; exit 149; fi
+        if [ -e "$HOME/no-page" ]; then echo "The request to open it failed" >&2; exit 4; fi ;;
       *) echo "Unrecognized subcommand" >&2; exit 64 ;;
     esac ;;
   top) # -l 2: the first look is of all the time since the start

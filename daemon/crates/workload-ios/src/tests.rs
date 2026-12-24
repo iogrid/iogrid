@@ -1786,7 +1786,10 @@ async fn an_image_that_was_fetched_by_hand_is_not_fetched_again() {
 // ---- making one ----
 
 /// Collects what a job says to the owner.
-fn listener() -> (Arc<Mutex<String>>, impl Fn(&str) + Send + Sync + 'static) {
+fn listener() -> (
+    Arc<Mutex<String>>,
+    impl Fn(&str) + Send + Sync + Clone + 'static,
+) {
     let said = Arc::new(Mutex::new(String::new()));
     let to = Arc::clone(&said);
     let say = move |line: &str| *to.lock().unwrap() += &format!("{line}\n");
@@ -2284,6 +2287,42 @@ async fn a_simulator_that_never_rests_or_shows_no_page_costs_no_image() {
     assert!(done.is_ok(), "{done:?}, {said}");
     assert!(said.contains("  it never was calm: "), "{said}");
     assert!(said.contains("  no page came up: "), "{said}");
+    assert!(said.contains("  no app came up: "), "{said}");
+}
+
+// Then the first start of an iPhone puts the libraries together.
+#[tokio::test]
+async fn an_xcode_without_the_command_for_the_libraries_gets_an_image() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/older-xcode", "");
+    let images = Images::new(&mac.settings());
+    let (said, say) = listener();
+    let done = images.run(&xcode_of(&images).await, say).await;
+    let said = said.lock().unwrap().clone();
+    assert!(done.is_ok(), "{done:?}, {said}");
+    let line = "  the libraries of iOS could not be prepared: ";
+    assert!(said.contains(line), "{said}");
+}
+
+// It is a copy that a build gets.
+#[tokio::test]
+async fn without_an_iphone_in_a_copy_there_is_no_image() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/no-iphone-in-a-copy", "");
+    let images = Images::new(&mac.settings());
+    let (said, say) = listener();
+    let done = images.run(&xcode_of(&images).await, say).await;
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("a copy of it answers"), "{said}");
+    let Err(Broken::Off(why)) = done else {
+        panic!("{done:?}, {said}")
+    };
+    assert!(why.contains("Unable to boot the device"), "{why}");
+    assert_eq!(mac.images(), [""; 0]);
 }
 
 /// Makes the image of this Mac look like one that version 0.1.4 has made first: nobody has
@@ -2340,6 +2379,35 @@ async fn an_older_image_is_renewed_without_a_download() {
     assert!(images.wanted().await.unwrap().is_none());
     let lines = image::list(&settings).await;
     assert!(!lines[0].contains("until this Mac"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn by_hand_an_older_image_is_renewed_too() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let (said, say) = listener();
+    image::make(&mac.settings(), None, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("a copy of it gets what is new"), "{said}");
+    assert!(!mac.images().contains(&old));
+    // And only once.
+    let (said, say) = listener();
+    image::make(&mac.settings(), None, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("it is here already"), "{said}");
+}
+
+// What is in it would be from the other base, and its record would name this one.
+#[tokio::test]
+async fn an_image_from_another_base_is_not_copied() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let file = format!("state/tart/vms/{old}/iogrid.json");
+    let mut record: Value = serde_json::from_str(&mac.read(&file)).unwrap();
+    record["from"] = json!("ghcr.io/example/base@sha256:0");
+    std::fs::write(mac.path(&file), record.to_string()).unwrap();
+    let images = Images::new(&mac.settings());
+    let job = images.wanted().await.unwrap().unwrap();
+    images.run(&job, |_| {}).await.unwrap();
+    assert_eq!(mac.count("pull"), 2, "it takes the base of this program");
 }
 
 // The old one is good for builds: a Mac that renews it, or cannot, goes on with it.
