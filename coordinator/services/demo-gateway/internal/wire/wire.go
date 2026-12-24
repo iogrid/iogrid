@@ -51,8 +51,11 @@ const (
 	Rotate   Kind = "rotate"
 	Restart  Kind = "restart"
 	Quality  Kind = "quality"
+	Codec    Kind = "codec"
 	KeyFrame Kind = "keyframe"
-	End      Kind = "end" // for the relay itself, like the first message of the visitor
+	// For the relay itself, like the first message of the visitor.
+	Stay Kind = "stay" // he is still here
+	End  Kind = "end"
 
 	Hello    Kind = "hello"
 	State    Kind = "state"
@@ -129,7 +132,9 @@ func FromVisitor(raw []byte) (*Short, error) {
 		return f.word(Button, "name", []string{"home"})
 	case Rotate:
 		return f.word(Rotate, "to", turns)
-	case Restart, KeyFrame, End:
+	case Codec:
+		return f.word(Codec, "want", []string{"h264", jpegTag})
+	case Restart, KeyFrame, Stay, End:
 		return Simple(kind), nil
 	case Quality:
 		var kbps int

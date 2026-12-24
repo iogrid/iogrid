@@ -576,13 +576,16 @@ func TestEnds(t *testing.T) {
 		d.closes("the device", websocket.StatusNormalClosure)
 		e.endsWith(control.Left)
 	})
-	t.Run("idle, with a warning that a touch takes back", func(t *testing.T) {
+	t.Run("idle, with a warning that is taken back", func(t *testing.T) {
 		e := newEnv(t)
 		p := e.pod()
-		v, _ := e.running(p, p)
+		v, d := e.running(p, p)
 		e.eventually("the warning", v.has(`"warning","reason":"idle"`))
-		v.send(`{"t":"key","key":"tab"}`)
+		v.send(`{"t":"stay"}`)
 		e.eventually("no warning", v.has(`"warning","reason":"none"`))
+		if d.has("stay")() {
+			t.Error("the device got it")
+		}
 		if e.gate.state().State == control.Ended {
 			t.Fatal("ended")
 		}
@@ -607,7 +610,7 @@ func TestEnds(t *testing.T) {
 		p := e.pod()
 		v, _ := e.running(p, p)
 		go func() {
-			for v.conn.Write(bg, websocket.MessageText, []byte(`{"t":"key","key":"tab"}`)) == nil {
+			for i := 0; v.conn.Write(bg, websocket.MessageText, []byte([]string{`{"t":"key","key":"tab"}`, `{"t":"stay"}`}[i%2])) == nil; i++ {
 				time.Sleep(second)
 			}
 		}()

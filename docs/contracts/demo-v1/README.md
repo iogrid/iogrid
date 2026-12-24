@@ -44,6 +44,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"rotate","to":"landscape"}` | or `portrait` |
 | `{"t":"restart"}` | end the app and start it again |
 | `{"t":"quality","kbps":1500}` | 200 to 6000 |
+| `{"t":"codec","want":"jpeg"}` | or `h264`: the browser cannot show the other one. The device answers with a new `hello` and a key frame |
 | `{"t":"keyframe"}` | also from the relay itself: a visitor has come, or was too slow. Once a second at most. The answer is a key frame, also when nothing has moved |
 
 ## From the relay to the visitor
@@ -54,7 +55,8 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
   `POST /v1/demos/{id}/state`.
 - `{"t":"warning","reason":"idle","seconds":30}`: it ends soon, by `idle` or `time_over`. `none`: it does not any more.
 
-`{"t":"end"}` from the visitor ends the demo. The device cannot send any of these three.
+From the visitor to the relay itself: `{"t":"stay"}`, he is still here and the time without a touch begins again, and
+`{"t":"end"}`, the demo is over. The device cannot send any of these four, and never gets one.
 
 ## What the relay does with a message
 

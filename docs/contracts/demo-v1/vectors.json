@@ -19,6 +19,8 @@
     {"name": "start again", "from": "visitor", "text": "{\"t\":\"restart\"}", "does": "pass"},
     {"name": "quality", "from": "visitor", "text": "{\"t\":\"quality\",\"kbps\":1500}", "does": "pass"},
     {"name": "quality out of its limits", "from": "visitor", "text": "{\"t\":\"quality\",\"kbps\":900000}", "does": "pass", "out": "{\"t\":\"quality\",\"kbps\":6000}"},
+    {"name": "a browser without H.264", "from": "visitor", "text": "{\"t\":\"codec\",\"want\":\"jpeg\"}", "does": "pass"},
+    {"name": "a codec that is not on the list", "from": "visitor", "text": "{\"t\":\"codec\",\"want\":\"av1\"}", "does": "drop"},
     {"name": "key frame", "from": "visitor", "text": "{\"t\":\"keyframe\"}", "does": "pass"},
     {"name": "an unknown kind", "from": "visitor", "text": "{\"t\":\"run\",\"command\":\"id\"}", "does": "drop"},
     {"name": "a message of the device, from the visitor", "from": "visitor", "text": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"avc1.640032\",\"device\":\"x\"}", "does": "drop"},

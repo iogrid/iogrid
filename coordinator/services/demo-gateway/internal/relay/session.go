@@ -428,7 +428,10 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 		case wire.KeyFrame:
 			s.askKey()
 			d = nil
-		case wire.Quality: // the page does that by itself
+		case wire.Stay:
+			s.touched = time.Now()
+			d = nil
+		case wire.Quality, wire.Codec: // the page does that by itself
 		default:
 			s.touched = time.Now()
 		}

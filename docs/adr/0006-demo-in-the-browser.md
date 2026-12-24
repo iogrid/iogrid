@@ -99,7 +99,7 @@ second at most, so his own connection slows him down. A device that takes nothin
 |---|---|
 | `ended_by_visitor` | he pressed "End" |
 | `left` | his socket was away for 30 s, or he never came |
-| `idle` | 2 minutes without a touch or a key |
+| `idle` | 2 minutes without a touch or a key. The warning has a button "I am still here" (WCAG 2.2.1) |
 | `time_over` | 10 minutes after the first picture |
 | `device_lost` | the device's socket or its order ended |
 | `start_failed` | the order ended before a picture came, or none came within 15 minutes of the begin on the Mac |
