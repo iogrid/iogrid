@@ -50,7 +50,7 @@ type BuildGatewayForwarder interface {
 // Attempt tells the build-gateway which of the Macs that had the build is meant.
 type Attempt struct {
 	BuildID, ProviderID, ID string
-	GivenBack               int
+	Round                   int // see store.Workload.Round
 }
 
 // ErrBuildOver is returned when the build-gateway answers 409.
@@ -160,7 +160,7 @@ func (f *HTTPBuildGatewayForwarder) ServeFile(w http.ResponseWriter, r *http.Req
 			if p.Out.ContentLength != 0 {
 				p.Out.Header.Set("Expect", "100-continue")
 			}
-			p.Out.Header.Set("X-Iogrid-Given-Back", strconv.Itoa(from.GivenBack))
+			p.Out.Header.Set("X-Iogrid-Given-Back", strconv.Itoa(from.Round))
 			p.Out.Header.Set("X-Iogrid-Provider-Id", from.ProviderID)
 			p.Out.Header.Set("X-Iogrid-Attempt-Id", from.ID)
 			if f.DispatchToken != "" {

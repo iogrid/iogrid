@@ -86,8 +86,8 @@ type State struct {
 	QueuePosition int
 	// WaitingReason says in words what a queued build waits for.
 	WaitingReason string
-	// GivenBack counts the Macs that disappeared with the build. StartedAt belongs
-	// to the last one.
+	// GivenBack counts the Macs that had the build before the one that has it now, or
+	// gets it next, whether they had begun or not. StartedAt belongs to the last one.
 	GivenBack int
 }
 

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -45,7 +46,7 @@ type logCall struct {
 func (f *recordingForwarder) ServeFile(w http.ResponseWriter, r *http.Request, from handlers.Attempt, file string) {
 	body, _ := io.ReadAll(r.Body)
 	f.from = from
-	fmt.Fprintf(w, "%s %s/%s round %d: %s", r.Method, from.BuildID, file, from.GivenBack, body)
+	fmt.Fprintf(w, "%s %s/%s round %d: %s", r.Method, from.BuildID, file, from.Round, body)
 }
 
 func (f *recordingForwarder) ForwardStatus(_ context.Context, buildID, providerID, status, note string, exitCode int32) error {
@@ -109,6 +110,26 @@ func TestAssignedWorkloadStatusForwardsToBuildGateway(t *testing.T) {
 	}
 	if c := fwd.calls[0]; c.buildID != "bld-1" || c.providerID != prov || c.status != "succeeded" || c.exitCode != 0 {
 		t.Fatalf("unexpected forward: %+v", c)
+	}
+}
+
+// A file comes with the number of Macs that had the build before, also of those that did
+// not begin: the build-gateway tells by it whose files count.
+func TestResultSaysWhoseItIs(t *testing.T) {
+	st, ctx := store.NewInMemory(), context.Background()
+	const mac = "55555555-5555-4555-8555-555555555555"
+	if err := errors.Join(st.CreateWorkload(ctx, &store.Workload{
+		ID: "wl", Type: store.TypeIOSBuild, Status: store.StatusRunning, GivenBack: 1, NotBegun: 2, Labels: map[string]string{"build_id": "bld"},
+	}), st.CreateAssignment(ctx, &store.Assignment{ID: "attempt", WorkloadID: "wl", ProviderID: mac, LatestStatus: store.StatusRunning})); err != nil {
+		t.Fatal(err)
+	}
+	fwd := &recordingForwarder{}
+	r := chi.NewRouter()
+	r.Group(Mount(Deps{Store: st, Dispatcher: dispatcher.New(st, nil), BuildGateway: fwd}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("PUT", "/v1/providers/"+mac+"/assigned-workloads/attempt/artifacts/App.ipa", strings.NewReader("app")))
+	if want := (handlers.Attempt{BuildID: "bld", ProviderID: mac, ID: "attempt", Round: 3}); w.Code != 200 || fwd.from != want {
+		t.Errorf("%d, from %+v, want %+v", w.Code, fwd.from, want)
 	}
 }
 

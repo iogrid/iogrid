@@ -295,7 +295,7 @@ func (d Deps) serveFile(w http.ResponseWriter, r *http.Request, a *store.Assignm
 		http.Error(w, "the build has no files", http.StatusNotFound)
 		return
 	}
-	from := handlers.Attempt{BuildID: buildID, ProviderID: a.ProviderID, ID: a.ID, GivenBack: wl.GivenBack}
+	from := handlers.Attempt{BuildID: buildID, ProviderID: a.ProviderID, ID: a.ID, Round: wl.Round()}
 	d.BuildGateway.ServeFile(w, r, from, file)
 }
 

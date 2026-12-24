@@ -22,7 +22,6 @@ import (
 	"net/url"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -891,20 +890,25 @@ func (s *Service) finishEnded(ctx context.Context, ended []*Build, workloadsUp b
 
 var errNotDue = errors.New("builds: settlement not due")
 
-// takeBack records that workloads-svc took the build from a Mac that disappeared:
-// what that one did neither counts nor costs anything.
+// takeBack records that workloads-svc took the build from its Mac, or got it back from
+// there: what that one did neither counts nor costs anything.
 func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build, error) {
+	var begun bool
+	var old []Artifact
 	updated, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
 		if curr.Status.Terminal() || curr.GivenBack >= givenBack {
 			return ErrInvalidTransition
 		}
-		curr.GivenBack = givenBack
+		begun, old = curr.StartedAt != nil, curr.Artifacts
+		curr.GivenBack, curr.Artifacts = givenBack, nil
+		if !begun {
+			return nil // the customer has not seen anything of that Mac
+		}
 		curr.StartedAt, curr.ProviderID = nil, ""
 		curr.StatusNote = "the Mac that had the build disappeared, another one starts it anew"
 		if curr.Status == StatusRunning {
 			curr.Status = StatusDispatched
 		}
-		curr.Artifacts = slices.DeleteFunc(curr.Artifacts, func(a Artifact) bool { return a.Round < givenBack })
 		return nil
 	})
 	if errors.Is(err, ErrInvalidTransition) { // another replica was faster
@@ -913,7 +917,12 @@ func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build
 	if err != nil {
 		return nil, err
 	}
-	s.remark(ctx, b.ID, updated.StatusNote)
+	for _, a := range old {
+		s.remove(ctx, a.Key)
+	}
+	if begun {
+		s.remark(ctx, b.ID, updated.StatusNote)
+	}
 	return updated, nil
 }
 

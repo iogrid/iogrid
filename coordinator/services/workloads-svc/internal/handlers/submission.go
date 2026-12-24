@@ -154,8 +154,8 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 		SubmittedAt: full.SubmittedAt, StartedAt: full.StartedAt, FinishedAt: full.FinishedAt,
 		Labels: map[string]string{},
 	}}
-	if w.GivenBack > 0 {
-		out.Workload.Labels["given_back"] = strconv.Itoa(w.GivenBack)
+	if n := w.Round(); n > 0 {
+		out.Workload.Labels["given_back"] = strconv.Itoa(n)
 	}
 	if w.Status == store.StatusQueued && h.Dispatcher != nil {
 		place, reason, err := h.Dispatcher.Waiting(ctx, w)

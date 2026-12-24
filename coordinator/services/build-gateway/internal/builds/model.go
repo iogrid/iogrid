@@ -149,8 +149,8 @@ type Artifact struct {
 	BuildID    string `json:"build_id,omitempty"`
 	ProviderID string `json:"provider_id,omitempty"`
 	AttemptID  string `json:"attempt_id,omitempty"`
-	// Round is the value of GivenBack for the Mac that made the file. Files of a
-	// Mac that lost the build are not results.
+	// Round is the value of GivenBack for the Mac that made the file. Files of a Mac
+	// that lost the build are no results.
 	Round int `json:"-"`
 }
 
@@ -250,7 +250,7 @@ type Job struct {
 	// SealedSecrets is only read by Store.Create. A build that comes from a store
 	// never has it: Store.Secrets does.
 	SealedSecrets []byte `json:"-"`
-	// GivenBack counts the Macs that disappeared with the build.
+	// GivenBack is what workloadclient.State says, as far as it is known here.
 	GivenBack int `json:"-"`
 	// PurgedAt is when results and log were deleted.
 	PurgedAt *time.Time `json:"-"`

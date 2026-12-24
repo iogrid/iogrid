@@ -82,6 +82,10 @@ type Workload struct {
 	GivenBackAt         time.Time
 }
 
+// Round counts the Macs that had this iOS build before the one that has it now, whether
+// they had begun or not. The build-gateway knows by it which files and times still count.
+func (w *Workload) Round() int { return w.GivenBack + w.NotBegun }
+
 // What build-gateway demands for an iOS build travels as labels (ADR 0003).
 
 // NeedsTrustedMac: only a Mac that an administrator marked may get the build.

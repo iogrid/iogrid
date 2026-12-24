@@ -20,6 +20,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
 )
 
@@ -311,7 +312,7 @@ var resultName = regexp.MustCompile(`^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}$`)
 
 // Origin says which attempt at a build a result comes from.
 type Origin struct {
-	// Round is how many Macs had disappeared with the build when this one got it.
+	// Round is how many Macs had lost the build or given it back when this one got it.
 	Round int
 	// ProviderID is the Mac.
 	ProviderID, AttemptID string
@@ -335,6 +336,10 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Orig
 		return nil
 	}
 	b, err := s.store.GetByIDInternal(ctx, id)
+	if err == nil && from.Round > b.GivenBack {
+		// The file comes before the report that another Mac has the build now.
+		b, err = s.takeBack(ctx, b, from.Round)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -358,6 +363,10 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Orig
 		return nil, err
 	}
 	ctx = context.WithoutCancel(ctx)
+	if err := s.stillHas(ctx, id, from); err != nil {
+		s.remove(ctx, key)
+		return nil, err
+	}
 	art := Artifact{Name: name, SizeBytes: size, Key: key, ContentType: contentType, SHA256: sum, UploadedAt: s.now(),
 		BuildID: id, ProviderID: from.ProviderID, AttemptID: from.AttemptID, Round: from.Round}
 	var old []string
@@ -367,11 +376,10 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Orig
 			return err
 		}
 		curr.Artifacts = slices.DeleteFunc(curr.Artifacts, func(a Artifact) bool {
-			drop := a.Name == name || a.Round < from.Round
-			if drop {
+			if a.Name == name {
 				old = append(old, a.Key)
 			}
-			return drop
+			return a.Name == name
 		})
 		curr.Artifacts = append(curr.Artifacts, art)
 		return nil
@@ -384,6 +392,22 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, from Orig
 		s.remove(ctx, k)
 	}
 	return &art, nil
+}
+
+// stillHas asks workloads-svc whether the Mac has lost the build while its file came in. A
+// transfer can take an hour, and here that is known only from the next report. A Mac
+// loses a build also because it is no longer trusted, and then the file must not count.
+func (s *Service) stillHas(ctx context.Context, id string, from Origin) error {
+	st, err := s.dispatcher.Lookup(ctx, id)
+	switch {
+	case errors.Is(err, workloadclient.ErrUnknownBuild):
+		return nil // there is nothing to compare with
+	case err != nil:
+		return fmt.Errorf("whether the Mac still has the build: %w", err)
+	case st.GivenBack > from.Round || Status(st.Status).Terminal():
+		return ErrInvalidTransition
+	}
+	return nil
 }
 
 // OpenResult returns a file for the customer.

@@ -726,6 +726,93 @@ func TestGivenBack_TheSecondMacStartsAnew(t *testing.T) {
 	}
 }
 
+// A Mac sends a file and gives the build back before it began, or loses it because it is
+// no longer trusted. Its file is no result, whatever the gateway hears first of the next
+// Mac, and is not kept either.
+func TestGivenBack_FilesOfAMacThatDidNotBegin(t *testing.T) {
+	for _, first := range []string{"running", "a file", "the end"} {
+		e := newRestartEnv(t)
+		b := e.submitted(t, validSubmit())
+		if err := e.result(b.ID, "Update.txt", "of the first", 0); err != nil {
+			t.Fatal(err)
+		}
+		e.disp.SetState(b.ID, workloadclient.State{Status: "running", StartedAt: e.clock.Now(), GivenBack: 1})
+		if first == "running" {
+			e.report(t, b.ID, builds.StatusRunning, 0)
+		}
+		want := 0
+		if first != "the end" {
+			want = 1
+			if err := e.result(b.ID, "App.txt", "of the second", 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.disp.SetState(b.ID, workloadclient.State{Status: "succeeded", StartedAt: e.clock.Now(), FinishedAt: e.clock.Now(), GivenBack: 1})
+		got := e.report(t, b.ID, builds.StatusSucceeded, 0)
+		if len(got.Artifacts) != want || want == 1 && got.Artifacts[0].Name != "App.txt" || got.GivenBack != 1 {
+			t.Errorf("first %s: results %+v", first, got.Artifacts)
+		}
+		if keys := e.files.Keys("builds/" + b.ID + "/"); len(keys) != want {
+			t.Errorf("first %s: the store has %v", first, keys)
+		}
+		if strings.Contains(e.log(t, b.ID), "disappeared") {
+			t.Errorf("first %s: the log speaks of a Mac that never began", first)
+		}
+	}
+}
+
+// The transfer of a file can take an hour. Meanwhile the Mac loses the build, and it does
+// not matter whether the gateway has heard of that.
+func TestGivenBack_FileThatArrivesTooLate(t *testing.T) {
+	for name, next := range map[string]func(e *restartEnv, id string){
+		"nothing yet":              func(*restartEnv, string) {},
+		"the report was lost":      func(e *restartEnv, id string) { _ = e.result(id, "App.txt", "of the second", 1) },
+		"the next Mac reported":    func(e *restartEnv, id string) { e.report(t, id, builds.StatusRunning, 0) },
+		"it was over in the queue": func(e *restartEnv, id string) { e.disp.SetState(id, workloadclient.State{Status: "rejected"}) },
+	} {
+		e := newRestartEnv(t)
+		b := e.submitted(t, validSubmit())
+		content := "of the first"
+		slow := &hookedReader{Reader: strings.NewReader(content), atEnd: func() {
+			e.disp.SetState(b.ID, workloadclient.State{Status: "running", StartedAt: e.clock.Now(), GivenBack: 1})
+			next(e, b.ID)
+		}}
+		from := builds.Origin{ProviderID: "mac-1", AttemptID: "attempt-1"}
+		if _, err := e.gateway().PutResult(bg, b.ID, "App.txt", sumOf(content), from, slow); !errors.Is(err, builds.ErrInvalidTransition) {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, a := range e.stored(t, b.ID).Artifacts {
+			if a.SHA256 == sumOf(content) {
+				t.Errorf("%s: it is among the results", name)
+			}
+		}
+		if n := len(e.files.Keys("")) - len(e.stored(t, b.ID).Artifacts); n != 0 {
+			t.Errorf("%s: %d files were left behind", name, n)
+		}
+	}
+	// If nobody can be asked, the Mac has to send it again.
+	e := newRestartEnv(t)
+	b := e.submitted(t, validSubmit())
+	e.disp.FailLookups(errors.New("away"))
+	if err := e.result(b.ID, "App.txt", "x", 0); err == nil || errors.Is(err, builds.ErrInvalidTransition) || len(e.files.Keys("")) != 0 {
+		t.Errorf("nobody could be asked: %v, stored %v", err, e.files.Keys(""))
+	}
+}
+
+// hookedReader calls atEnd once, before it says that it is at the end.
+type hookedReader struct {
+	io.Reader
+	atEnd func()
+}
+
+func (r *hookedReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil {
+		hook(&r.atEnd)
+	}
+	return n, err
+}
+
 // Who pays, and how much (ADR 0004, section 5). What workloads-svc says counts, whether
 // its report arrives or is read back later.
 func TestWhoPays(t *testing.T) {

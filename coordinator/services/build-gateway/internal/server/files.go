@@ -19,7 +19,7 @@ import (
 
 const (
 	checksumHeader = "X-Iogrid-Sha256"
-	// givenBackHeader: how many Macs had disappeared with the build when the one
+	// givenBackHeader: how many Macs had lost the build or given it back when the one
 	// that sends the file got it.
 	givenBackHeader = "X-Iogrid-Given-Back"
 	// These name that Mac and its attempt.

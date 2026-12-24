@@ -265,6 +265,29 @@ func TestGetWorkload_BuildCarriesOnlyItsOutcome(t *testing.T) {
 	}
 }
 
+// The build-gateway must know of every Mac that had the build, also of one that did not
+// begin: it may have sent a file.
+func TestGetWorkload_TellsHowManyMacsHadTheBuild(t *testing.T) {
+	h, s := newTestSubmission()
+	ctx := context.Background()
+	for _, c := range []struct {
+		begun, not int
+		want       string
+	}{{0, 0, ""}, {1, 0, "1"}, {0, 1, "1"}, {1, 2, "3"}} {
+		w := &store.Workload{Type: store.TypeIOSBuild, Status: store.StatusRunning, GivenBack: c.begun, NotBegun: c.not}
+		if err := s.CreateWorkload(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: w.ID}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.Msg.GetWorkload().GetLabels()["given_back"]; got != c.want {
+			t.Errorf("%d had begun, %d had not: %q, want %q", c.begun, c.not, got, c.want)
+		}
+	}
+}
+
 // AckAssignment on a build goes through the same guards as every other report.
 // Before, declining a running build gave it to a second Mac.
 func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
