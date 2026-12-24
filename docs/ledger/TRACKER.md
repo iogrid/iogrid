@@ -1,6 +1,6 @@
 # Tracker: what works, what is being built, what is planned
 
-State of 24 December 2026, by the code on `main`, the merged pull requests and the open issues. A pull request that
+State of 25 December 2026, by the code on `main`, the merged pull requests and the open issues. A pull request that
 changes a row changes it here too. The complete list is always [the open issues](https://github.com/iogrid/iogrid/issues).
 Older entries, until 24 December 2026, are in Git's history: `git log -- docs/ledger/TRACKER.md`.
 
@@ -18,12 +18,15 @@ running service; walks of that kind are recorded in [TRUST.md](./TRUST.md).
 | Adding a machine | One command for macOS, Linux and Windows installs, connects, updates and goes back. A first real Mac joined with the public command; taking it from the website and seeing the machine there has run only in tests | [#881](https://github.com/iogrid/iogrid/pull/881), [#859](https://github.com/iogrid/iogrid/issues/859) |
 | iPhone builds on a home Mac | The checks of a project send the source, a virtual machine made for this one build builds it and is deleted, and the app comes back. Five projects of our own have done it, private ones among them; others cannot order yet. One Mac so far, with a program that is not released yet, so one build at a time | [#887](https://github.com/iogrid/iogrid/pull/887), [#890](https://github.com/iogrid/iogrid/pull/890), [#885](https://github.com/iogrid/iogrid/pull/885), [#861](https://github.com/iogrid/iogrid/issues/861) |
 | A provider's share | Recorded and shown in test tokens without value. Nothing pays out | [#879](https://github.com/iogrid/iogrid/pull/879) |
-| VPN command line for Linux | Published as [`v0.1.3-cli`](https://github.com/iogrid/iogrid/releases/tag/v0.1.3-cli). It says "established" only after a handshake with the provider's machine | [#850](https://github.com/iogrid/iogrid/pull/850) |
+| VPN command line for Linux | Published as [`v0.1.4-cli`](https://github.com/iogrid/iogrid/releases/tag/v0.1.4-cli), the same program as the order tool. It says "established" only after a handshake with the provider's machine | [#850](https://github.com/iogrid/iogrid/pull/850) |
 | New images of the services | The job that brings them does not depend on the website any more | [#877](https://github.com/iogrid/iogrid/pull/877) |
 | Known holes in dependencies | Asked for the Go services, the provider program and the websites when a dependency changes, and by a daily run | [#878](https://github.com/iogrid/iogrid/pull/878) |
 | Network rules | One NetworkPolicy per workload, held against one table in CI | [#883](https://github.com/iogrid/iogrid/pull/883) |
 | New versions of the services behind the public address | The old version answers until no new calls reach it. Measured from outside at one roll-out of four services (builds, machines, VPN, account): no failed call. The running website is set the same way since 24 December, its manifest in this repository is not yet; nobody has measured it there. Home machines move to the new version in about a second instead of six (median; the slowest took three): measured in a test with 200 simulated ones, not on the running service yet | [#894](https://github.com/iogrid/iogrid/pull/894), [#900](https://github.com/iogrid/iogrid/pull/900) |
 | "Ready" means ready | The website and the admin console say that they are ready only after their database has answered once and has the tables of a sign-in, and the VPN configuration says what is missing | [#899](https://github.com/iogrid/iogrid/pull/899) |
+| Services show each other who they are | On nine connections between services (the table is in ADR 0004) the caller sends a short-lived token of the cluster, and the called service checks and counts it. It refuses nobody yet: that comes after one day in which each of these callers has shown itself to each of its receivers and nothing else was counted | [#903](https://github.com/iogrid/iogrid/pull/903), [ADR 0004](../adr/0004-paying-for-builds.md) |
+| Ad hoc profiles for an iPhone app | A program and a job, started by hand, make the identifiers and profiles for registered iPhones at Apple. They cannot make or revoke a certificate and cannot delete anything. It has made something once so far, on 25 December: three identifiers with two capabilities, and three profiles | [#908](https://github.com/iogrid/iogrid/pull/908), [#910](https://github.com/iogrid/iogrid/pull/910) |
+| Order tool for iPhone builds | Published as [`v0.1.4-cli`](https://github.com/iogrid/iogrid/releases/tag/v0.1.4-cli); the action takes this version, held to its checksum | [#897](https://github.com/iogrid/iogrid/pull/897), [#907](https://github.com/iogrid/iogrid/pull/907) |
 
 ## Being built
 
@@ -37,7 +40,7 @@ running service; walks of that kind are recorded in [TRUST.md](./TRUST.md).
 | A failed iOS build that a program can read and repair | Machine-readable reasons of a failure | [#869](https://github.com/iogrid/iogrid/issues/869) |
 | Builds paid in advance from a balance | The balances, the page where operators give credit, and the alarms are in the code, with a test token. Builds do not draw from a balance yet | [#892](https://github.com/iogrid/iogrid/pull/892), [#868](https://github.com/iogrid/iogrid/issues/868) |
 | A Mac that joins without a person at its screen | A way that needs no desktop session, for iOS builds only | [#863](https://github.com/iogrid/iogrid/issues/863) |
-| VPN app for iPhone (closed beta test) | Proof that a phone's traffic goes through the tunnel; renewal of an old key | [#813](https://github.com/iogrid/iogrid/issues/813), [#815](https://github.com/iogrid/iogrid/issues/815), [#789](https://github.com/iogrid/iogrid/issues/789) |
+| VPN app for iPhone (closed beta test) | Proof that a phone's traffic goes through the tunnel; renewal of an old key. In the code since 24 December: the app says "Connected" only while answers come back through the VPN | [#895](https://github.com/iogrid/iogrid/pull/895), [#813](https://github.com/iogrid/iogrid/issues/813), [#815](https://github.com/iogrid/iogrid/issues/815), [#789](https://github.com/iogrid/iogrid/issues/789) |
 | Website texts | Some sentences on paying, speed and links are not true yet | [#872](https://github.com/iogrid/iogrid/issues/872) |
 | New images of the website | They are brought to the running website by hand | [#876](https://github.com/iogrid/iogrid/issues/876) |
 

@@ -583,6 +583,9 @@ func action(t *testing.T, w *world) {
 		t.Fatalf("with a file that looks like a key: %s %s", &stopped.log, &stopped.say)
 	}
 	r := w.program(t, dir, append(env, "IOGRID_BUILD_ALLOW_KEY_FILES=.env.production\n"), "bash", script)
+	r.id(t)
+	// Another step of the same job, while the tool of this one runs.
+	w.program(t, dir, env, "bash", script).exits(t, 2)
 	r.exits(t, 0)
 	if got := inZip(t, filepath.Join(dir, "results", "App.ipa"), "App"); got != "one two "+strings.Repeat("x", 20) {
 		t.Fatalf("result = %q", got)

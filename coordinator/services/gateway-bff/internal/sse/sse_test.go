@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -90,12 +90,7 @@ func TestHandler_StreamsAndStopsOnCancel(t *testing.T) {
 
 // The server waits for every open call when it is told to stop.
 func TestHandler_EndsWithTheService(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
+	addr := freeport.Addr(t)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	open := make(chan struct{})
