@@ -70,9 +70,15 @@ func authorized[T any](r *run, msg *T) *connectrpc.Request[T] {
 }
 
 // Each of these answers until its caller leaves. The caller has to see a proper
-// end, and the service must not wait for more than that.
+// end soon after the signal, and the service must not wait for more than that.
 func stopWithAnOpenStream(t *testing.T, w *world) {
 	ctx := context.Background()
+	// So long a service goes on taking calls after the signal, because the edge
+	// learns late that its pod goes (StayFor in shared/server). Streams do not wait
+	// for it.
+	stays := map[string]time.Duration{"workloads-svc": 5 * time.Second}
+	// shared/server cuts a stream that is still open so long after that.
+	const cut = 5 * time.Second
 	for name, follow := range map[string]func(*testing.T, *run) (end func() error){
 		"build-gateway": func(t *testing.T, r *run) func() error {
 			req, err := http.NewRequest(http.MethodGet, "http://"+r.health+"/v1/builds/"+submitBuild(t, r)+"/logs", nil)
@@ -132,12 +138,19 @@ func stopWithAnOpenStream(t *testing.T, w *world) {
 			r.ready(t)
 			end := follow(t, r)
 			start := time.Now()
+			ended := make(chan time.Duration, 1)
+			go func() {
+				if err := end(); err != nil {
+					t.Errorf("the stream ended with %v", err)
+				}
+				ended <- time.Since(start)
+			}()
 			r.stop(t)
-			if took := time.Since(start); took > 5*time.Second {
-				t.Errorf("it took %s to stop", took)
+			if took := time.Since(start); took < stays[name] || took > stays[name]+cut {
+				t.Errorf("it took %s to stop, want %s and less than %s more", took, stays[name], cut)
 			}
-			if err := end(); err != nil {
-				t.Errorf("the stream ended with %v", err)
+			if took := <-ended; took > 3*time.Second {
+				t.Errorf("the stream went on for %s after the signal", took)
 			}
 		})
 	}
