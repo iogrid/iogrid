@@ -329,9 +329,10 @@ one that failed because our store was full or away cost nothing. The customer re
 **The lease of a customer.** Whoever orders a build with `lease_secs` (10 to 3600) promises to
 ask for it at least that often. When they do not, `build-gateway` cancels the build, with a
 note such as `no sign of its customer for 5m0s`. It does so one and a half times the lease
-after their last sign, for the tool after 7 and a half minutes. So nobody loses a build who
-asks every minute, is away for the 5 minutes of their lease, and tries again within half a
-minute.
+after their last sign. `iogrid build` sends 300 and asks every 5 seconds while the build waits
+and every minute while it runs, whatever it is answered, until the log has ended. Its build is
+cancelled 7 and a half minutes after the last sign. So nobody loses a build who asks every
+minute, is away for the 5 minutes of their lease, and tries again within half a minute.
 
 - **A sign** is `GET /v1/builds/{id}` with a key of the customer, or a new request for the log.
   A log that stays open is none: behind a proxy we learn only after about a quarter of an hour
@@ -352,7 +353,9 @@ minute.
   until then. If it cost nothing, whoever stops asking in the last minute would build for
   nothing.
 - **Without a lease** nobody has to ask. That is every order without the field.
-  `DELETE /v1/builds/{id}/lease` takes the lease from a build.
+  `DELETE /v1/builds/{id}/lease` takes the lease from a build. `iogrid build --detach` orders
+  without one and ends when the source is sent. `iogrid build --attach` takes it away first, so
+  a build that somebody came back to needs nobody any more.
 
 ### 7. Signing
 

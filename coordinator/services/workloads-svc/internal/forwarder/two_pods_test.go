@@ -23,6 +23,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -45,12 +46,7 @@ func startPod(t *testing.T, s store.Store) *pod {
 		t.Fatal(err)
 	}
 	p.tunnels = a.String()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.api = l.Addr().String()
-	_ = l.Close()
+	p.api = freeport.Addr(t)
 	go func() {
 		defer close(p.stopped)
 		if err := sharedserver.Run(ctx, sharedserver.Options{

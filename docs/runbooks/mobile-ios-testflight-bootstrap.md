@@ -104,11 +104,15 @@ release job checks this first and names the secret to refresh.
 
 ```bash
 cd ~/repos/iogrid/mobile/ios
+git fetch origin main && git switch -c chore/eas-project-id origin/main
 npx eas-cli login                  # sign in to Expo account
 npx eas-cli init                   # writes extra.eas.projectId to app.json
 git add app.json && git commit -m "chore(mobile/ios): EAS projectId from eas init"
-git push
+git push -u origin chore/eas-project-id
+gh pr create --repo iogrid/iogrid --base main --fill
 ```
+
+Go on with Step 4 when the pull request is merged: the workflow builds `main`.
 
 ## Step 4 — First TestFlight upload
 

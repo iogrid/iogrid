@@ -14,13 +14,10 @@
     "test:e2e": "playwright test",
     "test:e2e:flows": "playwright test --project=chromium tests/e2e",
     "test:a11y": "playwright test --project=chromium tests/a11y",
-    "test:journey": "playwright test -c tests/journey",
-    "storybook": "storybook dev -p 6006",
-    "build-storybook": "storybook build"
+    "test:journey": "playwright test -c tests/journey"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "^1.11.3",
-    "@hookform/resolvers": "^3.9.1",
     "@radix-ui/react-slot": "^1.1.0",
     "@solana/wallet-adapter-base": "^0.9.23",
     "@solana/wallet-adapter-phantom": "^0.9.29",
@@ -44,12 +41,11 @@
     "react-hook-form": "^7.53.2",
     "sonner": "^1.7.0",
     "tailwind-merge": "^2.5.4",
-    "zod": "^3.23.8"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.10.1",
     "@playwright/test": "1.62.1",
-    "@storybook/nextjs": "^8.4.4",
     "@tailwindcss/postcss": "^4.0.0-beta.3",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.0.1",
@@ -60,15 +56,22 @@
     "autoprefixer": "^10.4.20",
     "eslint": "^9.15.0",
     "eslint-config-next": "15.5.31",
-    "jsdom": "^25.0.1",
+    "jsdom": "^27.4.0",
     "postcss": "^8.4.49",
-    "storybook": "^8.4.4",
     "tailwindcss": "^4.0.0-beta.3",
     "typescript": "^5.6.3",
-    "vitest": "^2.1.5"
+    "vite": "^6.4.6",
+    "vitest": "^4.1.12"
   },
   "engines": {
-    "node": ">=22.0.0",
-    "pnpm": ">=9.0.0"
+    "node": ">=22.13.0",
+    "pnpm": ">=9.0.0 <11"
+  },
+  "pnpm": {
+    "overrides": {
+      "next>postcss": "^8.5.23",
+      "@solana/web3.js>jayson": "^5.1.0",
+      "@solflare-wallet/sdk>uuid": "^11.1.1"
+    }
   }
 }

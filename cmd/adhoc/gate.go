@@ -28,13 +28,27 @@ const appleHost = "api.appstoreconnect.apple.com"
 // all at once. So nothing here can delete or change anything, and nothing can make a
 // certificate or register a device. Whoever adds a line takes that promise back.
 var allowed = map[string]bool{
-	"GET /v1/certificates":          false,
-	"GET /v1/devices":               false,
-	"GET /v1/bundleIds":             false,
-	"GET /v1/profiles":              false,
-	"POST /v1/bundleIds":            true,
-	"POST /v1/bundleIdCapabilities": true,
-	"POST /v1/profiles":             true,
+	"GET /v1/certificates":                        false,
+	"GET /v1/devices":                             false,
+	"GET /v1/bundleIds":                           false,
+	"GET /v1/bundleIds/{id}/bundleIdCapabilities": false,
+	"GET /v1/profiles":                            false,
+	"GET /v1/profiles/{id}/certificates":          false,
+	"GET /v1/profiles/{id}/devices":               false,
+	"POST /v1/bundleIds":                          true,
+	"POST /v1/bundleIdCapabilities":               true,
+	"POST /v1/profiles":                           true,
+}
+
+// under is the address of a list that belongs to one entry.
+var under = regexp.MustCompile(`^(/v1/[A-Za-z]+)/[A-Za-z0-9-]{1,64}/([A-Za-z]+)$`)
+
+// route is an address as allowed writes it, with {id} for the id of an entry.
+func route(path string) string {
+	if strings.Contains(path, "{") {
+		return "" // it only looks like one
+	}
+	return under.ReplaceAllString(path, "$1/{id}/$2")
 }
 
 // forbidden is a request that did not leave this program.
@@ -60,7 +74,7 @@ func (g gate) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func (g gate) look(r *http.Request) error {
 	u := r.URL
-	makes, known := allowed[r.Method+" "+u.Path]
+	makes, known := allowed[r.Method+" "+route(u.Path)]
 	switch {
 	case u.Scheme != "https" || u.Host != appleHost || r.Host != appleHost || u.User != nil:
 		return forbidden{"anything to another address than https://" + appleHost}
@@ -91,7 +105,7 @@ type client struct {
 	// took: Apple has accepted a token that can only read. plain: it has not, so the reads go
 	// on with one that names no limits.
 	took, plain bool
-	// uncounted are the lists that came without the number of their entries.
+	// uncounted are the lists that came without a number of their entries that can be true.
 	uncounted map[string]bool
 }
 
@@ -160,6 +174,12 @@ func passing(err error) bool {
 func notAccepted(err error) bool {
 	var no *refusal
 	return errors.As(err, &no) && (no.status == http.StatusUnauthorized || no.status == http.StatusForbidden)
+}
+
+// isMissing reports whether Apple does not know the entry that a list belongs to.
+func isMissing(err error) bool {
+	var no *refusal
+	return errors.As(err, &no) && no.status == http.StatusNotFound
 }
 
 func isConflict(err error) bool {
@@ -272,7 +292,7 @@ func (c *client) ask(ctx context.Context, method string, u *url.URL, body, into 
 	}
 	if err := json.Unmarshal(raw, into); err != nil {
 		c.note(fmt.Sprintf("%s %s: %v", method, u.Path, err))
-		return odd{fmt.Errorf("the answer to %s %s is not what Apple documents", method, u.Path)}
+		return odd{fmt.Errorf("the answer to %s %s is not what Apple documents", method, route(u.Path))}
 	}
 	return nil
 }
@@ -293,31 +313,65 @@ func pause(n int) time.Duration {
 // list reads a list. If it is shorter than Apple itself says, it may hide that two devices have
 // one name, or that something is there. Apple may also count a new entry a moment before it shows
 // it, so the list is read again before that is the end.
-func (c *client) list(ctx context.Context, path string, query url.Values) (found, included []resource, err error) {
+//
+// What belongs to an entry has a list of its own. Apple can also send it along with the entry
+// (include), but beside it stands "total": 0, however many there are, so nobody could see whether
+// that is all.
+func (c *client) list(ctx context.Context, path string, query url.Values) ([]resource, error) {
 	for n := 1; ; n++ {
-		found, included, total, err := c.pages(ctx, path, query)
+		found, total, err := c.pages(ctx, path, query)
 		if err != nil || len(found) >= total {
-			return found, included, err
+			return found, err
 		}
 		if n == tries {
-			return nil, nil, fmt.Errorf("%s: Apple shows only %d of its %d entries, so this program cannot decide", path, len(found), total)
+			c.saw(fmt.Sprintf("%s, which has %d entries in Apple's own words", route(path), total), found)
+			return nil, fmt.Errorf("%s: Apple shows only %d of its %d entries, so this program cannot decide", route(path), len(found), total)
 		}
 		if err := c.sleep(ctx, pause(n)); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 }
 
+// saw keeps what Apple has shown, for whoever has to find out why it was not enough. Of a device
+// that is only that there is one.
+func (c *client) saw(what string, all []resource) {
+	text := fmt.Sprintf("%s: this program was shown %d.", what, len(all))
+	for _, r := range all {
+		if text += fmt.Sprintf("\n  %.60q", r.Type); r.Type == "devices" {
+			continue
+		}
+		text += fmt.Sprintf(" %.80q", r.ID)
+		a := r.Attributes
+		for _, one := range [][2]string{{"identifier", a.Identifier}, {"platform", a.Platform}, {"capabilityType", a.CapabilityType}, {"profileType", a.ProfileType}} {
+			if one[1] != "" || one[0] == "capabilityType" && r.Type == "bundleIdCapabilities" {
+				text += fmt.Sprintf(", %s %.80q", one[0], one[1])
+			}
+		}
+	}
+	c.note(text)
+}
+
 // pages reads every page of a list, and how many entries it has in Apple's own words. That is 0 if
-// Apple does not say it.
-func (c *client) pages(ctx context.Context, path string, query url.Values) (found, included []resource, total int, err error) {
-	query.Set("limit", "200")
+// Apple does not say it. A list without a query is one of which Apple takes no limit: it answers
+// that with 400, and shows all entries at once.
+func (c *client) pages(ctx context.Context, path string, query url.Values) (found []resource, total int, err error) {
+	if query != nil {
+		query.Set("limit", "200")
+	}
+	of := route(path)
+	uncounted := func(text string, about ...any) {
+		if !c.uncounted[of] {
+			c.uncounted[of] = true
+			c.note(fmt.Sprintf(text+" So nobody can tell whether a list is whole.", about...))
+		}
+	}
 	at := &url.URL{Scheme: "https", Host: appleHost, Path: path, RawQuery: query.Encode()}
 	for range 100 {
 		var page struct {
-			Data, Included []resource
-			Links          struct{ Next string }
-			Meta           struct{ Paging struct{ Total *int } }
+			Data  []resource
+			Links struct{ Next string }
+			Meta  struct{ Paging struct{ Total *int } }
 		}
 		for n := 1; ; n++ {
 			err := c.ask(ctx, http.MethodGet, at, nil, &page)
@@ -329,32 +383,35 @@ func (c *client) pages(ctx context.Context, path string, query url.Values) (foun
 				c.took = !c.plain
 				break
 			}
-			if !passing(err) || n == tries {
-				return nil, nil, 0, err
+			late := of != path && isMissing(err) // the entry is there, or nobody would ask for its list
+			if !passing(err) && !late || n == tries {
+				return nil, 0, err
 			}
 			if err := c.sleep(ctx, pause(n)); err != nil {
-				return nil, nil, 0, err
+				return nil, 0, err
 			}
 		}
-		found, included = append(found, page.Data...), append(included, page.Included...)
+		found = append(found, page.Data...)
 		if count := page.Meta.Paging.Total; count != nil {
 			total = max(total, *count)
-		} else if !c.uncounted[path] {
-			c.uncounted[path] = true
-			c.note(fmt.Sprintf("Apple does not say how many entries %s has. So nobody can tell whether a list is whole.", path))
+		} else {
+			uncounted("Apple does not say how many entries %s has.", of)
 		}
 		if page.Links.Next == "" {
-			return found, included, total, nil
+			if len(found) > total {
+				uncounted("Apple says that %s has %d entries, and shows %d.", of, total, len(found))
+			}
+			return found, total, nil
 		}
 		// Apple says where the next page is. The gate looks at that address like at any other.
 		if at, err = at.Parse(page.Links.Next); err != nil {
-			return nil, nil, 0, fmt.Errorf("the address of the next page of %s is none", path)
+			return nil, 0, fmt.Errorf("the address of the next page of %s is none", of)
 		}
 		if at.Path != path {
-			return nil, nil, 0, forbidden{"a question for a next page that is not one of " + path}
+			return nil, 0, forbidden{"a question for a next page that is not one of " + of}
 		}
 	}
-	return nil, nil, 0, fmt.Errorf("%s has more than 100 pages", path)
+	return nil, 0, fmt.Errorf("%s has more than 100 pages", of)
 }
 
 // onlyOnce is what Apple can hold only once, so that a second order for the same cannot make a
@@ -453,46 +510,10 @@ type resource struct {
 		ProfileContent                []byte
 		ExpirationDate                appleTime
 	}
-	Relationships map[string]struct {
-		Data *refs
-		Meta struct{ Paging struct{ Total *int } }
+	// Of a profile. It has one identifier, so there is no number that could be wrong.
+	Relationships struct {
+		BundleID struct{ Data struct{ ID string } }
 	}
-}
-
-// refs are the ids that a relationship names: a list, or one entry without a list.
-type refs []string
-
-func (r *refs) UnmarshalJSON(raw []byte) error {
-	type ref struct{ ID string }
-	var many []ref
-	if bytes.HasPrefix(raw, []byte("{")) {
-		raw = append(append([]byte("["), raw...), ']')
-	}
-	if err := json.Unmarshal(raw, &many); err != nil {
-		return err
-	}
-	*r = refs{}
-	for _, one := range many {
-		*r = append(*r, one.ID)
-	}
-	return nil
-}
-
-// mostRelated is how many of one relationship Apple shows, at most, beside an entry of a list.
-const mostRelated = 50
-
-// related returns the ids that r names, and whether these are all.
-func (r *resource) related(name string) (ids []string, all bool, err error) {
-	relation := r.Relationships[name]
-	total := relation.Meta.Paging.Total
-	if relation.Data == nil {
-		if total != nil && *total == 0 {
-			return nil, true, nil
-		}
-		return nil, false, fmt.Errorf("one of the %s comes without its %s, so this program cannot decide", r.Type, name)
-	}
-	ids = *relation.Data
-	return ids, len(ids) < mostRelated && (total == nil || *total == len(ids)), nil
 }
 
 // appleTime is a time in one of the two forms that Apple writes.

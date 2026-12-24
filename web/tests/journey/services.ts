@@ -1,7 +1,7 @@
 /**
  * Starts the real services, web and admin together, each on an empty database.
  *
- * Needs Go, psql and curl; `pnpm install --ignore-workspace` and `pnpm build`
+ * Needs Go, psql and curl; `pnpm install` and `pnpm build`
  * done in web/ and in admin/; a THROWAWAY PostgreSQL in DATABASE_URL, whose user may create databases (the databases
  * `journey_*` there are dropped), and a throwaway Valkey in REDIS_URL.
  */
@@ -14,7 +14,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import postgres from "postgres";
 
-import { freePort, layOut, startMailServer } from "../../../scripts/built-app.mjs";
+import { layOut, startMailServer } from "../../../scripts/built-app.mjs";
+import { freePort, isFree, onFreePorts } from "../../../scripts/free-port.mjs";
 
 const root = path.resolve(__dirname, "../../..");
 
@@ -36,18 +37,22 @@ class Service {
   }
 
   async start() {
+    // Else the answer below could be somebody else's.
+    if (!(await isFree(this.port))) throw new Error(`${this.name}: address already in use: ${this.url}`);
     const { file, args, cwd } = this.command;
     const child = spawn(file, args, {
       cwd,
       env: { PATH: process.env.PATH ?? "", HOME: cwd, NODE_ENV: "production", ...this.env },
     });
     this.child = child;
+    let ended = false;
+    child.once("close", () => (ended = true)); // after its last words
     child.stdout.on("data", (d) => (this.out += d));
     child.stderr.on("data", (d) => (this.out += d));
     for (const end = Date.now() + 60_000; ; await sleep(100)) {
-      const answer = await fetch(this.url + this.ready).catch(() => undefined);
-      if (answer?.ok) return;
-      if (child.exitCode !== null || Date.now() > end) {
+      const answer = await fetch(this.url + this.ready, { signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
+      if (answer?.ok && child.exitCode === null) return;
+      if (ended || Date.now() > end) {
         throw new Error(`${this.name} did not get ready:\n${this.log()}`);
       }
     }
@@ -106,120 +111,139 @@ export async function startInstallation(administrator: string) {
   const mail = await startMailServer();
   const token = randomBytes(24).toString("hex");
 
+  const built = {
+    web: layOut(path.join(root, "web"), path.join(tmp, "web")),
+    admin: layOut(path.join(root, "admin"), path.join(tmp, "admin")),
+  };
   const names = [...go, "gateway-bff", "web", "admin"] as const;
-  const ports: Record<string, number> = {};
-  for (const name of names) ports[name] = await freePort();
-  const at = (name: string) => `http://127.0.0.1:${ports[name]}`;
-  const site = (name: string) => `http://localhost:${ports[name]}`;
+  const begin = async () => {
+    const ports: Record<string, number> = {};
+    for (const name of names) ports[name] = await freePort();
+    const at = (name: string) => `http://127.0.0.1:${ports[name]}`;
+    const site = (name: string) => `http://localhost:${ports[name]}`;
 
-  const service = (name: string, env: Record<string, string>) =>
-    new Service(
-      name,
-      ports[name]!,
-      { file: path.join(bin, name), args: [], cwd: tmp },
-      { LISTEN_ADDR: `127.0.0.1:${ports[name]}`, IOGRID_SERVICE_TOKEN: token, ...env },
-      "/readyz",
-    );
-  const app = (name: "web" | "admin", env: Record<string, string>) => {
-    const { site: cwd, args } = layOut(path.join(root, name), path.join(tmp, name));
-    return new Service(
-      name,
-      ports[name]!,
-      { file: process.execPath, args, cwd },
-      {
-        PORT: String(ports[name]),
-        HOSTNAME: "127.0.0.1",
-        AUTH_URL: site(name),
-        AUTH_TRUST_HOST: "true",
-        AUTH_SECRET: randomBytes(24).toString("hex"),
-        DATABASE_URL: db(name),
-        EMAIL_SERVER_HOST: "127.0.0.1",
-        EMAIL_SERVER_PORT: String(mail.port),
-        EMAIL_FROM: "no-reply@example.org",
-        IOGRID_SERVICE_TOKEN: token,
-        IOGRID_GATEWAY_BFF_URL: at("gateway-bff"),
-        ...env,
-      },
-      "/healthz",
-    );
+    const service = (name: string, env: Record<string, string>) =>
+      new Service(
+        name,
+        ports[name]!,
+        { file: path.join(bin, name), args: [], cwd: tmp },
+        { LISTEN_ADDR: `127.0.0.1:${ports[name]}`, IOGRID_SERVICE_TOKEN: token, ...env },
+        "/readyz",
+      );
+    const app = (name: "web" | "admin", env: Record<string, string>) => {
+      const { site: cwd, args } = built[name];
+      return new Service(
+        name,
+        ports[name]!,
+        { file: process.execPath, args, cwd },
+        {
+          PORT: String(ports[name]),
+          HOSTNAME: "127.0.0.1",
+          AUTH_URL: site(name),
+          AUTH_TRUST_HOST: "true",
+          AUTH_SECRET: randomBytes(24).toString("hex"),
+          DATABASE_URL: db(name),
+          EMAIL_SERVER_HOST: "127.0.0.1",
+          EMAIL_SERVER_PORT: String(mail.port),
+          EMAIL_FROM: "no-reply@example.org",
+          IOGRID_SERVICE_TOKEN: token,
+          IOGRID_GATEWAY_BFF_URL: at("gateway-bff"),
+          ...env,
+        },
+        "/healthz",
+      );
+    };
+
+    const services = {
+      identity: service("identity-svc", {
+        BASE_URL: at("identity-svc"),
+        DATABASE_URL: db("identity"),
+        REDIS_URL: redis,
+        JWT_PRIVATE_KEY_PATH: path.join(tmp, "jwt.key"),
+        JWT_PUBLIC_KEY_PATH: path.join(tmp, "jwt.pub"),
+        SMTP_HOST: "127.0.0.1",
+        SMTP_PORT: String(mail.port),
+        SMTP_STARTTLS: "false",
+        GOOGLE_CLIENT_ID: "not-used",
+        GOOGLE_CLIENT_SECRET: "not-used",
+        ALLOWED_RETURN_HOSTS: "localhost",
+      }),
+      providers: service("providers-svc", { DATABASE_URL: db("providers") }),
+      billing: service("billing-svc", {
+        DATABASE_URL: db("billing"),
+        WEB_BASE_URL: site("web"),
+        DAILY_PAYOUT_ENABLED: "false",
+      }),
+      workloads: service("workloads-svc", {
+        DATABASE_URL: db("workloads"),
+        PROVIDERS_SVC_URL: at("providers-svc"),
+        FORWARDER_LISTEN_ADDR: `127.0.0.1:${await freePort()}`,
+      }),
+      vpn: service("vpn-svc", {
+        DATABASE_URL: db("vpn"),
+        BILLING_SVC_URL: at("billing-svc"),
+        PROVIDERS_SVC_URL: at("providers-svc"),
+        STUN_LISTEN_ADDR: "127.0.0.1:0",
+      }),
+      antiabuse: service("antiabuse-svc", {
+        AUDIT_POSTGRES_DSN: db("antiabuse"),
+        REDIS_URL: redis,
+        BLOCK_DOMAINS: "blocked.example.org",
+      }),
+      gateway: service("gateway-bff", {
+        IDENTITY_SVC_URL: at("identity-svc"),
+        PROVIDERS_SVC_URL: at("providers-svc"),
+        WORKLOADS_SVC_URL: at("workloads-svc"),
+        ANTIABUSE_SVC_URL: at("antiabuse-svc"),
+        BILLING_SVC_URL: at("billing-svc"),
+        VPN_SVC_URL: at("vpn-svc"),
+        JWKS_URL: `${at("identity-svc")}/v1/.well-known/jwks.json`,
+      }),
+      web: app("web", { IOGRID_IDENTITY_SVC_URL: at("identity-svc") }),
+      admin: app("admin", {
+        IOGRID_ADMIN_HOST: "localhost",
+        IOGRID_ADMIN_EMAILS: administrator,
+        IOGRID_PROVIDERS_RPC_URL: at("providers-svc"),
+      }),
+    };
+    const all = Object.values(services);
+    const stopAll = () => Promise.all(all.map((s) => s.stop()));
+    try {
+      // identity-svc first: gateway-bff takes the public keys from it.
+      await services.identity.start();
+      await Promise.all(all.filter((s) => s !== services.identity).map((s) => s.start()));
+    } catch (err) {
+      await stopAll();
+      throw err;
+    }
+    return {
+      ...services,
+      /** The addresses that a browser uses. */
+      webUrl: site("web"),
+      adminUrl: site("admin"),
+      stopAll,
+      /** What the services said last, for a test that failed. */
+      log: () => all.map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
+    };
   };
 
-  const services = {
-    identity: service("identity-svc", {
-      BASE_URL: at("identity-svc"),
-      DATABASE_URL: db("identity"),
-      REDIS_URL: redis,
-      JWT_PRIVATE_KEY_PATH: path.join(tmp, "jwt.key"),
-      JWT_PUBLIC_KEY_PATH: path.join(tmp, "jwt.pub"),
-      SMTP_HOST: "127.0.0.1",
-      SMTP_PORT: String(mail.port),
-      SMTP_STARTTLS: "false",
-      GOOGLE_CLIENT_ID: "not-used",
-      GOOGLE_CLIENT_SECRET: "not-used",
-      ALLOWED_RETURN_HOSTS: "localhost",
-    }),
-    providers: service("providers-svc", { DATABASE_URL: db("providers") }),
-    billing: service("billing-svc", {
-      DATABASE_URL: db("billing"),
-      WEB_BASE_URL: site("web"),
-      DAILY_PAYOUT_ENABLED: "false",
-    }),
-    workloads: service("workloads-svc", {
-      DATABASE_URL: db("workloads"),
-      PROVIDERS_SVC_URL: at("providers-svc"),
-      FORWARDER_LISTEN_ADDR: `127.0.0.1:${await freePort()}`,
-    }),
-    vpn: service("vpn-svc", {
-      DATABASE_URL: db("vpn"),
-      BILLING_SVC_URL: at("billing-svc"),
-      PROVIDERS_SVC_URL: at("providers-svc"),
-      STUN_LISTEN_ADDR: "127.0.0.1:0",
-    }),
-    antiabuse: service("antiabuse-svc", {
-      AUDIT_POSTGRES_DSN: db("antiabuse"),
-      REDIS_URL: redis,
-      BLOCK_DOMAINS: "blocked.example.org",
-    }),
-    gateway: service("gateway-bff", {
-      IDENTITY_SVC_URL: at("identity-svc"),
-      PROVIDERS_SVC_URL: at("providers-svc"),
-      WORKLOADS_SVC_URL: at("workloads-svc"),
-      ANTIABUSE_SVC_URL: at("antiabuse-svc"),
-      BILLING_SVC_URL: at("billing-svc"),
-      VPN_SVC_URL: at("vpn-svc"),
-      JWKS_URL: `${at("identity-svc")}/v1/.well-known/jwks.json`,
-    }),
-    web: app("web", { IOGRID_IDENTITY_SVC_URL: at("identity-svc") }),
-    admin: app("admin", {
-      IOGRID_ADMIN_HOST: "localhost",
-      IOGRID_ADMIN_EMAILS: administrator,
-      IOGRID_PROVIDERS_RPC_URL: at("providers-svc"),
-    }),
-  };
-  const stop = async () => {
-    await Promise.all(Object.values(services).map((s) => s.stop()));
+  const end = () => {
     mail.close();
     rmSync(tmp, { recursive: true, force: true });
   };
-  try {
-    // identity-svc first: gateway-bff takes the public keys from it.
-    await services.identity.start();
-    await Promise.all(Object.values(services).filter((s) => s !== services.identity).map((s) => s.start()));
-  } catch (err) {
-    await stop();
+  const { stopAll, ...running } = await onFreePorts(begin).catch((err) => {
+    end();
     throw err;
-  }
+  });
 
   return {
-    ...services,
-    /** The addresses that a browser uses. */
-    webUrl: site("web"),
-    adminUrl: site("admin"),
+    ...running,
     mail,
     db,
-    stop,
-    /** What the services said last, for a test that failed. */
-    log: () => Object.values(services).map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
+    stop: async () => {
+      await stopAll();
+      end();
+    },
     /** Waits for the next mail to this address and returns the link in it. */
     async link(to: string, pattern: RegExp, after = 0): Promise<string> {
       for (const end = Date.now() + 15_000; Date.now() < end; await sleep(100)) {

@@ -13,8 +13,9 @@ export default defineConfig({
     globals: true,
     include: ["src/**/*.test.{ts,tsx}"],
     exclude: ["tests/**", "node_modules/**", ".next/**"],
-    // It imports "next/server", which only a bundler finds.
-    server: { deps: { inline: ["next-auth"] } },
+    // The first imports "next/server", which only a bundler finds; the wallet imports the
+    // default export of its SDK as a bundler gives it.
+    server: { deps: { inline: ["next-auth", /solflare/] } },
   },
   resolve: {
     alias: {

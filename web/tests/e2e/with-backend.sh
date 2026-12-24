@@ -8,7 +8,7 @@ set -euo pipefail
 
 [ $# -gt 0 ] || { echo "usage: $0 <command...>" >&2; exit 2; }
 
-services=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../coordinator/services" && pwd)
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 work=$(mktemp -d)
 pids=()
 cleanup() {
@@ -22,28 +22,34 @@ cleanup() {
 }
 trap cleanup EXIT
 
-free_port() {
-  node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });'
-}
-providers_port=$(free_port)
-gateway_port=$(free_port)
-
-# The website, both services and the test read these.
+# The website, both services and the test read this and the two addresses below.
 export IOGRID_SERVICE_TOKEN=e2e-service-token-not-a-real-secret
-export PROVIDERS_SVC_URL=http://127.0.0.1:$providers_port
-export IOGRID_GATEWAY_BFF_URL=http://127.0.0.1:$gateway_port
 # NextAuth reads no session on the server without a database adapter. Sessions
 # are signed cookies, so nothing ever connects to this address.
 export DATABASE_URL=postgres://nobody@127.0.0.1:9/none
 
-start() { # <service> <port>
-  (cd "$services/$1" && GOWORK=off go build -o "$work/$1" "./cmd/$1")
-  env -u DATABASE_URL LISTEN_ADDR="127.0.0.1:$2" "$work/$1" >"$work/$1.log" 2>&1 &
-  pids+=($!)
-  curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$2/readyz"
-  kill -0 "${pids[-1]}" # what answered is this service, not somebody else's
+start() { # <service> <the variable for its address>
+  local port _
+  (cd "$repo/coordinator/services/$1" && GOWORK=off go build -o "$work/$1" "./cmd/$1")
+  # Again with another port when somebody has taken this one.
+  for _ in 1 2 3; do
+    port=$(node --input-type=module -e 'console.log(await (await import(process.argv[1])).freePort())' "$repo/scripts/free-port.mjs")
+    env -u DATABASE_URL LISTEN_ADDR="127.0.0.1:$port" "$work/$1" >"$work/$1.log" 2>&1 &
+    pids+=($!)
+    # What answers must be this service, not somebody else's: that one may also say nothing.
+    for _ in $(seq 60); do
+      sleep 0.5
+      kill -0 $! 2>/dev/null || break
+      if curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$port/readyz" 2>/dev/null && kill -0 $! 2>/dev/null; then
+        export "$2=http://127.0.0.1:$port"
+        return
+      fi
+    done
+    grep -q "address already in use" "$work/$1.log" || break
+  done
+  return 1
 }
-start providers-svc "$providers_port"
-start gateway-bff "$gateway_port"
+start providers-svc PROVIDERS_SVC_URL
+start gateway-bff IOGRID_GATEWAY_BFF_URL
 
 "$@"
