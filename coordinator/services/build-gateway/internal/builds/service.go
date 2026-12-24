@@ -798,6 +798,9 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 				limit = queueLimit
 			}
 		case errors.Is(err, workloadclient.ErrUnknownBuild):
+			if b.Status == StatusQueued && b.StartedAt == nil {
+				limit = queueLimit // workloads-svc was away; now it gets the build
+			}
 		default:
 			if lookupErr == nil {
 				s.logger.Warn("reconcile: workloads-svc lookup failed", slog.String("error", err.Error()))

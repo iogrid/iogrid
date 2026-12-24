@@ -461,9 +461,17 @@ func TestSubmit_WorkloadsAwayKeepsTheBuild(t *testing.T) {
 			if v.Status != builds.StatusQueued || v.WaitingReason == "" || strings.Contains(v.WaitingReason+v.StatusNote, "10.0.0.7") {
 				t.Fatalf("%v: build = %s, %q, %q", away, v.Status, v.WaitingReason, v.StatusNote)
 			}
+			if !errors.Is(away, context.DeadlineExceeded) { // it is not just slow
+				e.disp.FailLookups(away)
+				e.clock.Advance(10 * time.Hour)
+				if got := e.reconcile(t, b.ID); got.Status != builds.StatusQueued {
+					t.Fatalf("while it is away the build is %s (%q)", got.Status, got.StatusNote)
+				}
+				e.disp.FailLookups(nil)
+			}
 			e.clock.Advance(2 * time.Minute)
 			if got := e.reconcile(t, b.ID); got.Status != builds.StatusDispatched || len(e.disp.Submissions()) != 1 {
-				t.Fatalf("%v: build = %s, %d submissions", away, got.Status, len(e.disp.Submissions()))
+				t.Fatalf("%v: build = %s (%q), %d submissions", away, got.Status, got.StatusNote, len(e.disp.Submissions()))
 			}
 		}
 	}
