@@ -22,6 +22,13 @@ use crate::mac::{self, output};
 use crate::place::Place;
 use crate::tart::lock;
 
+/// The version of what an image is made of and how. It goes up with each change that the
+/// images which are there need too: with another [`BASE`], or with a step that has the new
+/// number in `since`. A Mac then makes its image again, and builds with the old one until
+/// that is done.
+///
+/// 1: the simulator has been started once. 0 is everything before.
+pub(crate) const RECIPE: u32 = 1;
 /// The base: macOS 26 with the program that `tart exec` talks to, Homebrew, Node and
 /// Ruby.
 pub(crate) const BASE: &str = "ghcr.io/cirruslabs/macos-tahoe-base@sha256:\
@@ -32,6 +39,9 @@ const MACOS: u32 = 26;
 /// download of the platform lies beside the platform for a while.
 pub(crate) const GB: u64 = 50;
 pub(crate) const MOST_GB: u64 = 62;
+/// The same for an image that is renewed: what the steps since [`RECIPE`] 0 write. The rest
+/// it shares with the old one.
+pub(crate) const RENEWED_GB: u64 = 12;
 /// The disk that a build sees, in GB as Tart counts them. It takes only what is on it.
 const DISK: &str = "90";
 /// What macOS reports of it at least, once it has grown to its size, in KB.
@@ -139,6 +149,8 @@ struct Step {
     script: String,
     /// It loads something, so that a second try can help.
     loads: bool,
+    /// The [`RECIPE`] in which it came or changed. An older image has to do it.
+    since: u32,
 }
 
 /// Before a step that loads something: else the owner would read what a program makes of
@@ -166,6 +178,78 @@ const LIBRARIES_OF_RUBY: &str = "export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AU
     sed -n 's|^[[:space:]]*/opt/homebrew/opt/\\([^/]*\\)/.*|\\1|p' | sort -u)\"\n\
   [ -z \"$names\" ] || brew install $names\n";
 
+/// The programs in a simulator find the libraries of iOS in one big file, which macOS puts
+/// together when a simulator starts for the first time. Until it is there, each program
+/// loads hundreds of files from the disk image of iOS by itself. A build always has a fresh
+/// machine, so each one waited for that again: 565 seconds for a walk through an app that
+/// took 161 the second time. This command ends when the file is there; Apple names it in the
+/// release notes of Xcode 26.1. On a Mac with an M1 it took 80 seconds, and the first start
+/// of an iPhone then 53 instead of 422. An older Xcode may not know it, and then the first
+/// start has to do.
+const LIBRARIES_OF_IOS: &str = "\
+  if xcrun simctl runtime dyld_shared_cache update --all; then\n\
+    took 'the libraries of iOS for the simulator'\n\
+  else\n\
+    took 'the libraries of iOS could not be prepared'\n\
+  fi\n";
+
+/// Times in whole seconds, and an end for what might hang. macOS has no `timeout`.
+const CLOCK: &str = "set -eo pipefail\n\
+  from=$SECONDS\n\
+  took() { echo \"$1: $((SECONDS - from)) s\"; from=$SECONDS; }\n\
+  limit() { perl -e 'alarm shift; exec @ARGV' \"$@\"; }\n";
+
+/// Start a simulated iPhone, an app in it, and a page in its browser: that is what the
+/// tests of an app use. The page comes from this machine, and its script has to run.
+const SIMULATOR: &str = r#"
+devices="$(xcrun simctl list devices available)"
+for name in 'iPhone 17' 'iPhone .*'; do
+  device="$(sed -n "s/^ *$name (\([-0-9A-F]*\)) (.*/\1/p" <<< "$devices")"
+  device="${device%%$'\n'*}"
+  [ -z "$device" ] || break
+done
+[ -n "$device" ] || { echo "there is no simulated iPhone" >&2; exit 1; }
+limit 1500 xcrun simctl bootstatus "$device" -b
+took 'the first start of a simulated iPhone'
+limit 300 xcrun simctl launch "$device" com.apple.Preferences
+took 'its first app'
+node -e '
+  const page = "<h1>iogrid</h1><script>fetch(\"/seen\")</script>";
+  require("http").createServer((ask, answer) => {
+    answer.setHeader("Content-Type", "text/html");
+    answer.end(page);
+    if (ask.url === "/seen") setTimeout(() => process.exit(0), 100);
+  }).listen(18080, "127.0.0.1");
+  setTimeout(() => process.exit(1), 300000);
+' &
+web=$!
+limit 300 xcrun simctl openurl "$device" http://127.0.0.1:18080/ || true
+if wait $web; then
+  took 'its first page'
+else
+  took 'no page came up'
+fi
+"#;
+
+/// Wait until macOS and iOS have done what they do once: index, copy, check. A quarter of
+/// an hour is the most, because some of it may never end. Then the iPhone is shut down like
+/// a real one, so that all it has written is whole.
+const REST: &str = r#"
+calm=0
+for look in $(seq 60); do
+  now="$(top -l 2 -s 10 -n 4 -o cpu -stats command,cpu | awk '/^Processes:/ { n++ } n == 2')"
+  idle="$(sed -n 's/^CPU usage:.* \([0-9]*\)[.0-9]*% idle.*/\1/p' <<< "$now")"
+  if [ "${idle:-0}" -ge 85 ]; then calm=$((calm + 1)); else calm=0; fi
+  [ $calm -lt 3 ] || break
+  if [ $calm = 0 ] && [ $((look % 3)) = 1 ]; then
+    echo "still at work: $(awk '/^COMMAND/ { f = 1; next } f { printf "%s, ", $0 }' <<< "$now" | tr -s ' ')"
+  fi
+done
+if [ $calm -ge 3 ]; then took 'until it was calm'; else took 'it never was calm'; fi
+limit 300 xcrun simctl shutdown "$device"
+took 'its end'
+"#;
+
 fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
     let step = |id, what: &str, loads, script: String| Step {
         id,
@@ -176,6 +260,7 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
             script
         },
         loads,
+        since: 0,
     };
     let guest = &images.guest;
     let app = format!("{}/Xcode_{}.app", guest.apps, xcode.version);
@@ -263,16 +348,26 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
             "tidying up",
             false,
             "rm -rf ~/Library/Caches/* ~/.npm ~/.cocoapods\n\
-             sudo -n rm -rf /Library/Caches/* /Library/Developer/CoreSimulator/Caches/*\n\
+             sudo -n rm -rf /Library/Caches/*\n\
              rm -f ~/.zsh_history ~/.bash_history"
                 .into(),
         ),
+        // The last one: nothing may delete again what it leaves.
+        Step {
+            since: 1,
+            ..step(
+                "simulator",
+                "the first start of the simulator",
+                false,
+                [CLOCK, LIBRARIES_OF_IOS, SIMULATOR, REST].concat(),
+            )
+        },
     ]
 }
 
 /// Prints a name and a size for each part of the image.
 const SIZES: &str = "for part in {app} /Library/Developer /System/Library/AssetsV2 \
-                     /opt/homebrew ~/.rbenv; do\n\
+                     /opt/homebrew ~/.rbenv ~/Library/Developer; do\n\
                        size=\"$(sudo -n du -sm $part 2>/dev/null | awk '{ n += $1 } END { print n }')\"\n\
                        echo \"part $part: ${size:-0} MB\"\n\
                      done\n\
@@ -304,25 +399,36 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
     ));
 
     let folder = images.vm(MAKING);
-    let begun = Record::read(&folder);
-    let mut record = match begun {
-        Some(record) => {
-            report.say("going on with the image that was begun");
-            record
+    let steps = steps(images, xcode);
+    let mut record = if let Some(record) = Record::read(&folder) {
+        report.say("going on with the image that was begun");
+        record
+    } else if let Some(old) = images.to_renew(xcode) {
+        report.say("the image that is here is an older one: a copy of it gets what is new");
+        let copy = ["clone", &old.name, MAKING];
+        images.call(&copy, crate::tart::CLONE_LIMIT).await?;
+        Record {
+            done: steps.iter().map(|s| s.id.into()).collect(),
+            ..old.record
         }
-        None => {
-            let base = images.pull(BASE, "the base with macOS", report).await?;
-            let record = Record {
-                xcode: xcode.version.clone(),
-                build: xcode.build.clone(),
-                from: BASE.into(),
-                ..Record::default()
-            };
-            record.write(&base)?;
-            std::fs::rename(&base, &folder).map_err(|e| e.to_string())?;
-            record
-        }
+    } else {
+        let base = images.pull(BASE, "the base with macOS", report).await?;
+        let record = Record {
+            xcode: xcode.version.clone(),
+            build: xcode.build.clone(),
+            from: BASE.into(),
+            recipe: RECIPE,
+            ..Record::default()
+        };
+        record.write(&base)?;
+        std::fs::rename(&base, &folder).map_err(|e| e.to_string())?;
+        record
     };
+    // What a newer version of this program does in another way is not done.
+    let new = |id: &String| steps.iter().any(|s| s.id == id && s.since > record.recipe);
+    record.done = record.done.iter().filter(|id| !new(id)).cloned().collect();
+    record.recipe = RECIPE;
+    record.write(&folder)?;
     images.forget_downloads().await?;
 
     let alone = images.place_for_the_making(report).await?;
@@ -334,7 +440,7 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
     // It may be unknown: no stranger's program runs in this machine.
     let outside = images.outside.addresses().unwrap_or_default();
     let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
-    in_the_vm(images, xcode, &blocked, &mut record, report).await?;
+    in_the_vm(images, xcode, &steps, &blocked, &mut record, report).await?;
     prove(images, xcode, &blocked, report).await?;
     record.gb = gb(taken(folder.clone()).await);
     record.done.clear();
@@ -351,6 +457,7 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
 async fn in_the_vm(
     images: &Images,
     xcode: &Xcode,
+    steps: &[Step],
     blocked: &mac::Blocked,
     record: &mut Record,
     report: &Report,
@@ -366,7 +473,7 @@ async fn in_the_vm(
     report.now("the image: starting its virtual machine");
     let mut run = images.run_vm(MAKING, blocked, Some(&xcode.app)).await?;
     let place = images.boots(MAKING, &mut run).await?;
-    for step in steps(images, xcode) {
+    for step in steps {
         if record.done.iter().any(|d| d == step.id) {
             continue;
         }
@@ -476,9 +583,17 @@ async fn prove(
     let tried = async {
         let place = images.boots(name, &mut run).await?;
         report.say(&format!("a copy of it answers after {}", since(begun)));
-        images.step(&place, PROOF, report).await
+        match images.step(&place, PROOF, report).await? {
+            // It says how long a build waits for these.
+            Ok(words) => {
+                let first = [CLOCK, SIMULATOR].concat();
+                let started = images.step(&place, &first, report).await?;
+                Ok(started.map(|_| words))
+            }
+            failed => Ok(failed),
+        }
     };
-    let tried = tried.await;
+    let tried: Result<Result<String, String>, Broken> = tried.await;
     let grace = crate::tart::STOP_GRACE;
     images
         .delete_vm(&images.home, name, Some(run), grace)

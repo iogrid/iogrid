@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use super::build_poller::{spawn_build_poller, BuildPollerConfig};
 use super::images::{in_words, Broken, Images, Job, Ready, Record};
 use super::mac::Outside;
-use super::make::{NoXcode, Xcode};
+use super::make::{NoXcode, Xcode, RECIPE};
 use super::*;
 
 const NAME: &str = "ghcr.io/example/macos-tahoe-xcode";
@@ -1838,6 +1838,7 @@ async fn a_mac_with_xcode_makes_its_own_image_and_builds_with_it() {
     assert_eq!(record.build, "17F42");
     assert_eq!(record.runtime, "iOS 26.5 (26.5 - 23F77)");
     assert_eq!(record.macos, "26.5");
+    assert_eq!(record.recipe, RECIPE);
     assert!(record.from.contains("macos-tahoe-base@sha256:"));
     // Links stay links.
     let link = std::fs::read_link(mac.path("apps/Xcode_26.5.app/Contents/Current"));
@@ -1856,6 +1857,11 @@ async fn a_mac_with_xcode_makes_its_own_image_and_builds_with_it() {
         "xcodebuild -runFirstLaunch",
         "xcodebuild -downloadPlatform iOS",
         "gem install cocoapods",
+        "simctl runtime dyld_shared_cache update --all",
+        "simctl bootstatus AA00-2 -b",
+        "simctl launch AA00-2 com.apple.Preferences",
+        "simctl openurl AA00-2 http://127.0.0.1:18080/",
+        "simctl shutdown AA00-2",
         "shutdown -h now",
     ] {
         let at = rest
@@ -2225,6 +2231,225 @@ async fn an_image_is_made_only_while_no_build_runs() {
     // It takes the place of the ready-made one for this version.
     assert_eq!(mac.images().len(), 1);
     images.place_for_a_build().unwrap();
+}
+
+// Without this each build does it again, and that takes minutes.
+#[tokio::test]
+async fn the_simulator_of_an_image_has_been_started() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/busy-looks", "4");
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    let (said, say) = listener();
+    let image = images.run(&job, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    // It waits as long as something works, and says for what.
+    assert!(
+        said.contains("still at work: diskimagesiod 90.1, simdiskimaged 75.0"),
+        "{said}"
+    );
+    let (making, copy) = said.split_once("a copy of it answers").unwrap();
+    assert!(making.contains("  until it was calm: "), "{said}");
+    let home = format!("state/tart/vms/{}/home", image.name);
+    let calls = mac.read(&format!("{home}/guest-calls"));
+    assert_eq!(calls.matches("top -l 2").count(), 4 + 3, "{calls}");
+    // Nothing may take away again what is there now.
+    assert!(!calls.contains("CoreSimulator"), "{calls}");
+    assert!(mac.path(&home).join("libraries-of-ios").exists());
+    assert!(
+        !mac.path(&home).join("iphone-runs").exists(),
+        "it was cut off"
+    );
+    // The owner reads what a build will wait for.
+    assert!(copy.contains("  quickly\n"), "{said}");
+    assert!(
+        copy.contains("  the first start of a simulated iPhone: "),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_simulator_that_never_rests_or_shows_no_page_costs_no_image() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/busy-looks", "999");
+    mac.write("faults/no-page", "");
+    let images = Images::new(&mac.settings());
+    let (said, say) = listener();
+    let done = images.run(&xcode_of(&images).await, say).await;
+    let said = said.lock().unwrap().clone();
+    assert!(done.is_ok(), "{done:?}, {said}");
+    assert!(said.contains("  it never was calm: "), "{said}");
+    assert!(said.contains("  no page came up: "), "{said}");
+}
+
+/// Makes the image of this Mac look like one that version 0.1.4 has made first: nobody has
+/// started its simulator.
+fn age(mac: &Mac, image: &str) {
+    let folder = mac.path("state/tart/vms").join(image);
+    let mut record: Value =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("iogrid.json")).unwrap())
+            .unwrap();
+    record.as_object_mut().unwrap().remove("recipe").unwrap();
+    std::fs::write(folder.join("iogrid.json"), record.to_string()).unwrap();
+    std::fs::remove_file(folder.join("home/libraries-of-ios")).unwrap();
+    std::fs::remove_file(folder.join("home/guest-calls")).unwrap();
+}
+
+async fn a_mac_with_an_older_image() -> (Mac, String) {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    let images = Images::new(&mac.settings());
+    let image = images.run(&xcode_of(&images).await, |_| {}).await.unwrap();
+    age(&mac, &image.name);
+    (mac, image.name)
+}
+
+#[tokio::test]
+async fn an_older_image_is_renewed_without_a_download() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let images = Images::new(&mac.settings());
+    let job = images.wanted().await.unwrap().unwrap();
+    assert!(matches!(job, Job::Make(_)), "{job:?}");
+    let settings = mac.settings();
+    let lines = image::list(&settings).await;
+    let line = "; builds use it until this Mac has made a newer one";
+    assert!(lines[0].ends_with(line), "{lines:?}");
+    let (said, say) = listener();
+    let new = images.run(&job, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("a copy of it gets what is new"), "{said}");
+
+    // Only the new step ran, in a copy, and the copy took the place of the old one.
+    assert_eq!(mac.count("pull"), 1);
+    let home = format!("state/tart/vms/{}/home", new.name);
+    let calls = mac.read(&format!("{home}/guest-calls"));
+    assert!(calls.contains("dyld_shared_cache update"), "{calls}");
+    for done in ["tar ", "-downloadPlatform", "gem ", "brew "] {
+        assert!(!calls.contains(done), "{done} in {calls}");
+    }
+    assert_eq!(mac.images(), std::slice::from_ref(&new.name));
+    assert_ne!(new.name, old);
+    assert_eq!(new.record.recipe, RECIPE);
+    assert_eq!(new.record.build, "17F42");
+    assert_eq!(new.record.runtime, "iOS 26.5 (26.5 - 23F77)");
+    assert!(new.record.done.is_empty());
+    assert!(images.wanted().await.unwrap().is_none());
+    let lines = image::list(&settings).await;
+    assert!(!lines[0].contains("until this Mac"), "{lines:?}");
+}
+
+// The old one is good for builds: a Mac that renews it, or cannot, goes on with it.
+#[tokio::test]
+async fn a_mac_builds_with_the_older_image_until_the_new_one_is_there() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let fault = mac.path(&format!("state/tart/vms/{old}/home/fail-xcrun"));
+    std::fs::write(&fault, "999").unwrap();
+    let clones = mac.clones(&old);
+    let service = Service::new(vec![]).await;
+    let program = mac.start(RunnerKind::Tart, &service);
+    let images = Images::new(&mac.settings());
+    // It cannot be renewed now. Until the next try there is time for builds.
+    wait_for("the first try", || images.pausing().is_some()).await;
+    program.says("ready").await;
+    service.give(vec![build(ONE, "xcodebuild -version")]);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(
+        mac.clones(&old),
+        clones + 2,
+        "one to renew it, one for the build"
+    );
+    program.end().await;
+
+    // No build runs during a try, so there are three and then a day of rest. What was
+    // begun gives its space back, and the old one stays.
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(1);
+    let images = Images::new(&settings);
+    let job = images.wanted().await.unwrap().unwrap();
+    let second = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(second, Broken::Off(_)), "{second:?}");
+    let third = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(third, Broken::ForGood(_)), "{third:?}");
+    assert_eq!(in_words(images.pause_left()), "24 hours");
+    assert!(!mac.path("state/tart/vms/iogridd-making").exists());
+    assert_eq!(mac.images(), std::slice::from_ref(&old));
+    let program = mac.start(RunnerKind::Tart, &service);
+    program.says("ready").await;
+    service.give(vec![build(TWO, "xcodebuild -version")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    program.end().await;
+
+    // The day after, and it works.
+    std::fs::remove_file(&fault).unwrap();
+    std::fs::remove_file(mac.path("state/ios-image/failure.json")).unwrap();
+    let mut settings = mac.settings();
+    settings.limits.check = Duration::from_millis(100);
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the new image", || {
+        !mac.images().contains(&old) && images.job().is_none()
+    })
+    .await;
+    service.give(vec![build(THREE, "cat ../../libraries-of-ios")]);
+    assert_eq!(service.end_of(THREE).await["status"], "succeeded");
+    assert_eq!(mac.images().len(), 1);
+    assert_eq!(mac.count("pull"), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_older_image_stays_where_there_is_no_room_for_a_copy() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let images = Images::new(&mac.settings());
+    // 12 GB for what is new and 40 that a build needs. The stand-in's image has 50.
+    mac.write("free-gb", "101");
+    assert!(images.wanted().await.unwrap().is_none());
+    assert_eq!(images.here()[0].name, old);
+    mac.write("free-gb", "102");
+    let job = images.wanted().await.unwrap().unwrap();
+
+    // A copy that was begun shares its files with the old one, so they are no space that
+    // it has already.
+    let making = mac.path("state/tart/vms/iogridd-making");
+    std::fs::create_dir_all(&making).unwrap();
+    let disk = making.join("disk.img");
+    let mut gb = Command::new("fallocate");
+    let taken = gb.args(["-l", "1G"]).arg(&disk).status();
+    assert!(taken.unwrap().success());
+    let olds = mac.path("state/tart/vms").join(&old).join("disk.img");
+    std::fs::remove_file(&olds).unwrap();
+    std::fs::hard_link(&disk, &olds).unwrap();
+    assert!(images.wanted().await.unwrap().is_some());
+    mac.write("free-gb", "101");
+    assert!(images.wanted().await.unwrap().is_none());
+    let why = "too little space: 51 GB free, 52 GB needed";
+    let lines = image::list(&mac.settings()).await;
+    assert_eq!(lines[1], format!("no newer one can be made: {why}"));
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert_eq!(broken.why(), why);
+}
+
+// The program was updated while an image was in the making.
+#[tokio::test]
+async fn an_image_that_an_older_program_began_gets_what_is_new() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    // The first call is in the making, the next one in the copy that is tried.
+    mac.write("faults/fail-pod", "0 999");
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    images.run(&job, |_| {}).await.unwrap_err();
+    age(&mac, "iogridd-making");
+    std::fs::remove_file(mac.path("state/tart/vms/iogridd-making/home/fail-pod")).unwrap();
+    let image = images.run(&job, |_| {}).await.unwrap();
+    assert_eq!(image.record.recipe, RECIPE);
+    let calls = mac.read(&format!("state/tart/vms/{}/home/guest-calls", image.name));
+    assert!(calls.contains("dyld_shared_cache update"), "{calls}");
+    assert!(!calls.contains("gem "), "{calls}");
 }
 
 #[tokio::test]

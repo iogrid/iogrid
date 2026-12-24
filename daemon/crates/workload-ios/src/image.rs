@@ -18,7 +18,7 @@ pub async fn make(
     let app = xcode.unwrap_or(&settings.tools.xcode);
     let xcode = Xcode::of_this_mac(&images, app).await?;
     let here = images.here();
-    if let Some(there) = here.iter().find(|i| i.record.build == xcode.build) {
+    if let Some(there) = here.iter().find(|i| i.record.is_of(&xcode)) {
         say(&format!("it is here already: {}", line(&images, there)));
         return Ok(());
     }
@@ -66,14 +66,26 @@ async fn run(
 /// The images that are here, and what is going on.
 pub async fn list(settings: &Settings) -> Vec<String> {
     let images = Images::new(settings);
-    let mut lines: Vec<String> = images.here().iter().map(|i| line(&images, i)).collect();
+    let mut lines = Vec::new();
+    for image in images.here() {
+        let line = line(&images, &image);
+        lines.push(if image.record.is_older() {
+            line + "; builds use it until this Mac has made a newer one"
+        } else {
+            line
+        });
+    }
     if lines.is_empty() {
         lines.push("no image is here".into());
     }
     match (images.job(), images.pausing()) {
         (Some(job), _) => lines.push(format!("now: {job}")),
         (None, Some(why)) => lines.push(format!("the last try: {why}")),
-        (None, None) => {}
+        (None, None) => {
+            if let Some(why) = images.stays_older().await {
+                lines.push(format!("no newer one can be made: {why}"));
+            }
+        }
     }
     lines
 }

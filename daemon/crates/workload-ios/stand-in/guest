@@ -108,8 +108,34 @@ case "$name" in
         fi ;;
       "simctl list devices available")
         echo "== Devices =="
-        if [ -e "$HOME/runtime" ]; then echo "    iPhone 17 (0-0) (Shutdown)"; fi ;;
+        if [ -e "$HOME/runtime" ]; then
+          echo "    iPhone 17 Pro (AA00-1) (Shutdown)"
+          echo "    iPhone 17 (AA00-2) (Shutdown)"
+        fi ;;
+      "simctl runtime dyld_shared_cache update --all")
+        touch "$HOME/libraries-of-ios"
+        echo "dyld shared cache is usable at path: '/Library/Developer/CoreSimulator/Caches/dyld/x/'." ;;
+      "simctl bootstatus AA00-2 -b")
+        touch "$HOME/iphone-runs"
+        echo "Monitoring boot status for iPhone 17 (AA00-2)."
+        if [ -e "$HOME/libraries-of-ios" ]; then echo "quickly"; else echo "after ten minutes"; fi ;;
+      "simctl shutdown AA00-2")
+        rm "$HOME/iphone-runs" ;;
+      "simctl launch AA00-2 "* | "simctl openurl AA00-2 "*)
+        if ! [ -e "$HOME/iphone-runs" ]; then echo "Unable to lookup in current state: Shutdown" >&2; exit 149; fi ;;
+      *) echo "Unrecognized subcommand" >&2; exit 64 ;;
     esac ;;
+  top) # -l 2: the first look is of all the time since the start
+    idle=95.36
+    if [ -s "$HOME/busy-looks" ]; then
+      read -r looks < "$HOME/busy-looks"
+      if [ "$looks" -gt 0 ]; then idle=8.20; echo "$((looks - 1))" > "$HOME/busy-looks"; fi
+    fi
+    for now in 99.99 "$idle"; do
+      printf 'Processes: 512 total, 3 running, 509 sleeping, 2345 threads \n'
+      printf 'Load Avg: 75.12, 20.30, 7.10 \nCPU usage: 2.54%% user, 2.10%% sys, %s%% idle \n\n' "$now"
+      printf 'COMMAND          %%CPU\ndiskimagesiod    90.1\nsimdiskimaged    75.0\n'
+    done ;;
   brew)
     case "$1" in
       uninstall) rm -f "$HOME/brew/$last" ;;
@@ -140,7 +166,11 @@ case "$name" in
     ruby_starts
     [ -e "$HOME/pod" ] && echo 1.16.2 ;;
   node)
-    echo v24.1.0 ;;
+    if [ "$1" = -e ]; then # a web server that ends when its page was seen
+      if [ -e "$HOME/no-page" ]; then exit 1; fi
+    else
+      echo v24.1.0
+    fi ;;
   sw_vers)
     echo 26.5 ;;
   shutdown)

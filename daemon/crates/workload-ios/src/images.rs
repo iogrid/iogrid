@@ -20,7 +20,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::mac::{self, Outside, Tools};
-use crate::make::{NoXcode, Xcode};
+use crate::make::{NoXcode, Xcode, BASE, GB, MOST_GB, RECIPE, RENEWED_GB};
 use crate::place::{last_line, spawn};
 use crate::tart::{lock, Limits};
 use crate::vm_host::Starter;
@@ -42,6 +42,9 @@ const MOST_TRIES: u32 = 10;
 /// The same once an image is begun: two days. What it lacks may be in the hands of Apple
 /// or of the home's line, and its base is a big download.
 const MOST_TRIES_BEGUN: u32 = 48;
+/// And if it only takes the place of an older one, with which this Mac builds: no build runs
+/// while it is tried.
+const MOST_TRIES_RENEWED: u32 = 3;
 /// How long an image that was begun waits for the next step, if its Xcode is gone.
 const BEGUN_WAITS: Duration = Duration::from_secs(2 * 24 * 3600);
 const LONGEST_PAUSE: Duration = Duration::from_secs(3600);
@@ -141,6 +144,8 @@ pub(crate) struct Record {
     pub(crate) macos: String,
     /// The image it was made from, or that it is.
     pub(crate) from: String,
+    /// See [`RECIPE`], for an image that was made here.
+    pub(crate) recipe: u32,
     /// Space it took when it was new, in GB.
     pub(crate) gb: u64,
     /// The steps that are done while it is being made.
@@ -161,6 +166,16 @@ impl Record {
 
     pub(crate) fn made_here(&self) -> bool {
         !self.build.is_empty()
+    }
+
+    /// This version of the program would make it in another way.
+    pub(crate) fn is_older(&self) -> bool {
+        self.made_here() && self.recipe < RECIPE
+    }
+
+    /// Made here with this Xcode, and not older.
+    pub(crate) fn is_of(&self, xcode: &Xcode) -> bool {
+        self.build == xcode.build && !self.is_older()
     }
 }
 
@@ -417,6 +432,23 @@ impl Images {
         names
     }
 
+    /// The image for this Xcode if it is an older one of which a new one can be made: it is
+    /// good for builds, and a copy of it needs only what is new.
+    pub(crate) fn to_renew(&self, xcode: &Xcode) -> Option<Image> {
+        let mut images = self.here().into_iter();
+        images.find(|i| {
+            let r = &i.record;
+            r.build == xcode.build && r.from == BASE && r.is_older()
+        })
+    }
+
+    /// Why that is not possible now.
+    pub(crate) async fn stays_older(&self) -> Option<String> {
+        let xcode = Xcode::of_this_mac(self, &self.tools.xcode).await.ok()?;
+        self.to_renew(&xcode)?;
+        self.room_for(&Job::Make(xcode)).await.err()
+    }
+
     pub(crate) fn mark_used(&self, image: &Image) {
         let file = File::options()
             .write(true)
@@ -433,7 +465,7 @@ impl Images {
         let here = self.here();
         match Xcode::of_this_mac(self, &self.tools.xcode).await {
             Ok(xcode) => {
-                if here.iter().any(|i| i.record.build == xcode.build) {
+                if here.iter().any(|i| i.record.is_of(&xcode)) {
                     return Ok(None);
                 }
                 let job = Job::Make(xcode);
@@ -498,17 +530,23 @@ impl Images {
 
     /// Is there enough space for a job and, afterwards, for a build?
     async fn room_for(&self, job: &Job) -> Result<(), String> {
+        let old = match job {
+            Job::Make(xcode) => self.to_renew(xcode),
+            Job::Fetch(_) => None,
+        };
         let (most, in_the_end, name) = match job {
-            Job::Make(_) => (
-                crate::make::MOST_GB,
-                crate::make::GB,
-                crate::make::BASE.into(),
-            ),
+            Job::Make(_) if old.is_some() => (RENEWED_GB, RENEWED_GB, BASE.into()),
+            Job::Make(_) => (MOST_GB, GB, BASE.into()),
             Job::Fetch(r) => (r.gb, r.gb, r.pinned()),
         };
         let needed = (most + RESERVE_GB).max(in_the_end + self.min_free_gb);
         let free = mac::free_gb(&self.tools.df, &self.state_dir).await?;
-        let there = self.half().await + taken(download(&self.home, &name)).await;
+        let mut there = self.half().await;
+        match old {
+            // A copy shares with the old one what both have.
+            Some(old) => there = there.saturating_sub(taken(self.vm(&old.name)).await),
+            None => there += taken(download(&self.home, &name)).await,
+        }
         let there = there / (1 << 30);
         if free + there < needed {
             return Err(mac::too_little_space(free, needed - there));
@@ -688,7 +726,7 @@ impl Images {
         }
         // Another job may have brought it while this one waited.
         let there = self.here().into_iter().find(|i| match job {
-            Job::Make(xcode) => i.record.build == xcode.build,
+            Job::Make(xcode) => i.record.is_of(xcode),
             Job::Fetch(ready) => i.record.from == ready.pinned(),
         });
         if let Some(image) = there {
@@ -719,10 +757,10 @@ impl Images {
         if let Err(broken) = &done {
             self.failed(broken).await;
             let tries = self.failure().map_or(0, |f| f.times);
-            let most = if self.steps_done() > 0 {
-                MOST_TRIES_BEGUN
-            } else {
-                MOST_TRIES
+            let most = match job {
+                Job::Make(xcode) if self.to_renew(xcode).is_some() => MOST_TRIES_RENEWED,
+                _ if self.steps_done() > 0 => MOST_TRIES_BEGUN,
+                _ => MOST_TRIES,
             };
             match broken {
                 Broken::Off(why) if tries >= most => {
