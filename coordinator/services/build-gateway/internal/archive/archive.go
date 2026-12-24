@@ -25,6 +25,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"golang.org/x/text/cases"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/unicode/norm"
 )
@@ -65,7 +66,7 @@ type limits struct {
 	list     uint64 // the list of the files in the archive; it is held in memory
 }
 
-var usual = limits{files: 100_000, unpacked: 4 << 30, list: 32 << 20}
+var usual = limits{files: 100_000, unpacked: 4 << 30, list: 16 << 20}
 
 const (
 	longestPath = 1024 // of macOS and iOS
@@ -83,6 +84,7 @@ const (
 	endLen       = 22
 	end64Len     = 56
 	locator64Len = 20
+	longestDesc  = 24
 
 	flagEncrypted  = 1 << 0
 	flagDescriptor = 1 << 3
@@ -145,8 +147,9 @@ func (c *checker) at(position uint64) (*bufio.Reader, error) {
 	return bufio.NewReaderSize(c.f, 64<<10), nil
 }
 
-// read returns the next n bytes of r. All positions were compared with the size before, so an
-// end that comes too early is the fault of the store.
+// read returns the next n bytes of r. It takes memory for them first, so n must not be a
+// number that the archive chooses freely. All positions were compared with the size before,
+// so an end that comes too early is the fault of the store.
 func read(r io.Reader, n uint64) ([]byte, error) {
 	b := make([]byte, n)
 	if _, err := io.ReadFull(r, b); err != nil {
@@ -365,21 +368,26 @@ func oldName(raw string) string {
 }
 
 // paths checks that no two files have one name, and that nothing lies in a file or
-// behind a link.
+// behind a link. Two names are one if the disk of a Mac takes them for one: it knows an
+// accent in two spellings, and does not tell large letters from small ones. An iPhone
+// does, so an app with Info.plist and info.plist is another one there than on the Mac
+// where somebody looked through it.
 func paths(entries []entry) error {
 	kinds := make(map[string]kind, len(entries))
+	fold := cases.Fold()
+	onDisk := func(name string) string { return norm.NFC.String(fold.String(norm.NFD.String(name))) }
 	for i := range entries {
 		e := &entries[i]
-		names := []string{norm.NFC.String(e.path)} // for macOS and iOS that is the same name
+		names := []string{onDisk(e.path)}
 		if e.flags&flagUTF8 == 0 {
 			// Some programs write UTF-8 without the mark, others read the old alphabet.
-			if old := norm.NFC.String(strings.TrimSuffix(oldName(e.raw), "/")); old != names[0] {
+			if old := onDisk(strings.TrimSuffix(oldName(e.raw), "/")); old != names[0] {
 				names = append(names, old)
 			}
 		}
 		for _, name := range names {
 			if kinds[name] != 0 {
-				return problem(Ambiguous, "two files are called %.100q", name)
+				return problem(Ambiguous, "two files are called %.100q", e.path)
 			}
 			kinds[name] = e.kind
 		}
@@ -494,6 +502,10 @@ func (c *checker) file(r *bufio.Reader, e *entry, room uint64) error {
 		}
 	}
 
+	behind := problem(Ambiguous, "something stands behind %.100q", e.raw)
+	if room-e.packed > longestDesc {
+		return behind // before it is read: it can be as long as the archive
+	}
 	d, err := read(r, room-e.packed)
 	if err != nil {
 		return err
@@ -501,7 +513,7 @@ func (c *checker) file(r *bufio.Reader, e *entry, room uint64) error {
 	if !later && len(d) == 0 || later && e.described(d) {
 		return nil
 	}
-	return problem(Ambiguous, "something stands behind %.100q", e.raw)
+	return behind
 }
 
 // described reports whether d is the description that follows a file: the checksum and

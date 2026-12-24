@@ -9,8 +9,11 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
 )
 
 // f is a file to write as it is, with nothing put right.
@@ -203,6 +206,10 @@ func TestCheck_Refused(t *testing.T) {
 
 		{"one name twice", of(f{name: "Payload/App.app/App", content: "another"}), Ambiguous},
 		{"one name twice for an iPhone", of(f{name: "\u00e4"}, f{name: "a\u0308"}), Ambiguous},
+		{"one name for the disk of a Mac", of(f{name: "Payload/App.app/info.plist", content: "another"}), Ambiguous},
+		{"one name for a Mac, with an accent", of(f{name: "\u00c4"}, f{name: "a\u0308"}), Ambiguous},
+		{"a file in a file of a Mac", of(f{name: "x"}, f{name: "X/y"}), Ambiguous},
+		{"behind a link for the disk of a Mac", of(link("a/b", ".."), link("a/B/x/l", "../../.."), f{name: "a/B/x/L/evil"}), UnsafePath},
 		{"one name in two alphabets", of(
 			f{name: "\u00e9", change: func(h *zip.FileHeader, _ *[]byte) { h.Flags = flagUTF8 }}, f{name: "\x82"}), Ambiguous},
 		{"a file and a folder", of(f{name: "x"}, f{name: "x/"}), Ambiguous},
@@ -285,6 +292,100 @@ func TestCheck_Limits(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
+}
+
+// What the archive says about itself must not decide how much memory it takes: the
+// service has 400 MB for everything.
+func TestCheck_Memory(t *testing.T) {
+	// taken returns the most that the check had at one time, in MB.
+	taken := func(f io.ReadSeeker, size int64) (error, uint64) {
+		defer debug.SetGCPercent(debug.SetGCPercent(10))
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		before, most := m.HeapAlloc, m.HeapAlloc
+		done := make(chan error)
+		go func() { done <- Check(f, size, true) }()
+		for {
+			select {
+			case err := <-done:
+				return err, (most - before) >> 20
+			case <-time.After(time.Millisecond):
+				runtime.ReadMemStats(&m)
+				most = max(most, m.HeapAlloc)
+			}
+		}
+	}
+
+	t.Run("a hole", func(t *testing.T) {
+		good := zipOf(t, app...)
+		start := binary.LittleEndian.Uint32(good[len(good)-endLen+16:])
+		h := &hollow{head: good[:start], tail: bytes.Clone(good[start:]), hole: 1 << 30}
+		binary.LittleEndian.PutUint32(h.tail[len(h.tail)-endLen+16:], start+uint32(h.hole))
+		err, mb := taken(h, h.size())
+		var p *Problem
+		if !errors.As(err, &p) || p.Code != Ambiguous {
+			t.Errorf("answer: %v", err)
+		}
+		if mb > 10 {
+			t.Errorf("%d MB with a hole took %d MB of memory", h.size()>>20, mb)
+		}
+	})
+
+	// The longest list there may be, of names that grow when they are read: a letter of the
+	// old alphabet is one byte there and three here.
+	t.Run("a long list", func(t *testing.T) {
+		var b bytes.Buffer
+		w := zip.NewWriter(&b)
+		files := 0
+		for left := int(usual.list); left > 400; files++ {
+			name := fmt.Sprintf("%06d%s", files, strings.Repeat("\xb0", 330))
+			if _, err := w.CreateRaw(&zip.FileHeader{Name: name}); err != nil {
+				t.Fatal(err)
+			}
+			left -= listLen + len(name)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		err, mb := taken(bytes.NewReader(b.Bytes()), int64(b.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if t.Logf("%d files, %d MB", files, mb); mb > 160 {
+			t.Errorf("the names of %d files took %d MB of memory", files, mb)
+		}
+	})
+}
+
+// hollow is an archive with zeros between its files and its list.
+type hollow struct {
+	head, tail []byte
+	hole, at   int64
+}
+
+func (h *hollow) size() int64 { return int64(len(h.head)) + h.hole + int64(len(h.tail)) }
+
+func (h *hollow) Seek(to int64, _ int) (int64, error) {
+	h.at = to
+	return to, nil
+}
+
+func (h *hollow) Read(p []byte) (n int, _ error) {
+	behind := h.at - int64(len(h.head)) - h.hole
+	switch {
+	case h.at < int64(len(h.head)):
+		n = copy(p, h.head[h.at:])
+	case behind < 0:
+		n = int(min(int64(len(p)), -behind))
+		clear(p[:n])
+	case behind < int64(len(h.tail)):
+		n = copy(p, h.tail[behind:])
+	default:
+		return 0, io.EOF
+	}
+	h.at += int64(n)
+	return n, nil
 }
 
 // The store that fails is not the fault of the archive.

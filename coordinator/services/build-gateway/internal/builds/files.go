@@ -64,9 +64,9 @@ const (
 	// sends, and one build returns, at most uploadsPerOwner of them.
 	parallelUploads = 6
 	uploadsPerOwner = 2
-	// parallelChecks is the same for the archives that are looked through. The list of
-	// the files in one takes up to 60 MB.
-	parallelChecks = 2
+	// parallelChecks is the same for the archives that are looked through. The names of
+	// the files in one can take 100 MB.
+	parallelChecks = 1
 	// minSpeed is how many bytes a second the sender of a file must manage on the
 	// average, once we have waited slowGrace for it.
 	minSpeed  = 50 << 10
