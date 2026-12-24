@@ -42,7 +42,7 @@ spec:
       annotations:
         # Bumped by updates-ci.yml on every push to main so the rolling
         # update fires even when the image digest is cache-identical.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T03:03:06Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T06:36:52Z"
     spec:
       serviceAccountName: updates
       automountServiceAccountToken: false
