@@ -29,7 +29,7 @@ func TestBuildMIME_ContainsExpectedHeaders(t *testing.T) {
 }
 
 func TestBuildMIME_BoundaryClosesCorrectly(t *testing.T) {
-	body, err := buildMIME(Config{From: "x@x.x"}, Message{To: "y@y.y"})
+	body, err := buildMIME(Config{From: "x@x.x"}, Message{To: "y@y.y", HTMLBody: "<b>hi</b>"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestSMTPSender_Send_RoundTripWithFakeServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 
 	gotBody := make(chan string, 1)
 
@@ -57,7 +57,7 @@ func TestSMTPSender_Send_RoundTripWithFakeServer(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 		c := textproto.NewConn(conn)
 		_ = c.PrintfLine("220 test ready")
@@ -136,3 +136,39 @@ func TestSMTPSender_Send_RoundTripWithFakeServer(t *testing.T) {
 	}
 }
 
+func TestBuildMIME_WithoutHTMLIsPlainText(t *testing.T) {
+	body, err := buildMIME(Config{From: "x@x.x"}, Message{To: "y@y.y", Subject: "hi", TextBody: "two\r\nlines"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, text, _ := strings.Cut(string(body), "\r\n\r\n")
+	if !strings.Contains(head, "Content-Type: text/plain") || strings.Contains(head, "multipart") || text != "two\r\nlines" {
+		t.Errorf("not a plain text mail:\n%s", body)
+	}
+}
+
+// A server that takes the connection and then says nothing must not hold the
+// sender for ever.
+func TestSMTPSender_Send_GivesUpOnASilentServer(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	sender, err := NewSMTP(Config{
+		Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, From: "x@x.x", Timeout: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- sender.Send(context.Background(), Message{To: "y@y.y", TextBody: "hi"}) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("sent to a server that said nothing")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting for a silent server")
+	}
+}

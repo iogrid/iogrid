@@ -15,9 +15,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mail"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // people signs persons in at the website and at the API.

@@ -61,10 +61,10 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	idb "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/db"
-	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mail"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/ratelimit"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // defaultConcurrentDSN points at a sidecar postgres:16 on port 55434 so
