@@ -26,6 +26,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -246,9 +247,14 @@ func TestNoSecondOrderWithinADay(t *testing.T) {
 	const earlier = "An earlier run has sent an order within the last day, or may have, so this one sends none. Start it without make: that says whether the certificate is there. It stopped before the first call to Apple.\n"
 	const unclear = "GitHub does not say clearly whether an earlier run has sent an order, so this one sends none. It stopped before the first call to Apple.\n"
 	run := func(id int, ago time.Duration) string {
-		return fmt.Sprintf(`{"id":%d,"updated_at":%q}`, id, time.Now().Add(-ago).UTC().Format(time.RFC3339))
+		at := time.Now().Add(-ago).UTC().Format(time.RFC3339)
+		return fmt.Sprintf(`{"id":%d,"created_at":%q,"updated_at":%q}`, id, at, at)
 	}
-	list := func(total int, runs ...string) string {
+	list := func(total int, runs ...string) string { // the newest first, with the numbers that GitHub gives
+		runs = slices.Clone(runs)
+		for i := range runs {
+			runs[i] = strings.Replace(runs[i], "{", fmt.Sprintf(`{"run_number":%d,`, total-i), 1)
+		}
 		return fmt.Sprintf(`{"total_count":%d,"workflow_runs":[%s]}`, total, strings.Join(runs, ","))
 	}
 	job := func(conclusion, asked string) string {
@@ -281,6 +287,11 @@ func TestNoSecondOrderWithinADay(t *testing.T) {
 		"one that still asks":               {both, jobs(1, job("", "null")), earlier},
 		"one whose steps are not there":     {both, jobs(1, `{"conclusion":"cancelled","steps":[]}`), earlier},
 		"a step with another name":          {both, jobs(1, strings.Replace(job("success", skipped), asking, "Ask", 1)), earlier},
+		"a run of this day is deleted":      {strings.Replace(both, `"run_number":2`, `"run_number":3`, 1), look, unclear},
+		"the only one before is deleted":    {strings.Replace(list(1, me), `"run_number":1`, `"run_number":2`, 1), "", unclear},
+		"one is deleted, of long ago":       {strings.Replace(list(5, me, run(8, 48*time.Hour)), `"total_count":5`, `"total_count":2`, 1), order, ""},
+		"runs without a number":             {strings.ReplaceAll(both, `"run_number"`, `"number"`), look, unclear},
+		"this run two times":                {list(2, me, me), look, unclear},
 		"no answer":                         {"500 ", "", unclear},
 		"not allowed":                       {`403 {"message":"MARKER"}`, "", unclear},
 		"another address":                   {"302 " + list(1, me), "", unclear},

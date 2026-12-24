@@ -91,7 +91,9 @@ github() {
 # last day. Apple's list may not have yet what that run has made, so the program alone cannot know.
 #
 # A run is in GitHub's list before it can order anything, so nobody has to write anything down first,
-# and no key is needed that can write. The list has to show this very run: then it is not an old one.
+# and no key is needed that can write. The list has to show this very run: then it is not an old one. And
+# GitHub numbers the runs of a workflow without a gap and never gives a number again: where the one before
+# a run of this day is missing, somebody has deleted it, or the list is late.
 # Whatever is not a whole and clear answer counts as an order: a lost one costs a day, and a second
 # certificate is there for good.
 ask() {
@@ -107,6 +109,9 @@ ask() {
     input
     | if (.workflow_runs | length) != ([.total_count, 100] | min) then error("the list is not whole") else . end
     | if [.workflow_runs[] | select(.id == $me)] | length != 1 then error("this run is not in the list") else . end
+    | [.workflow_runs[].run_number] as $there
+    | if any(.workflow_runs[]; .run_number != 1 and (.created_at | fromdateiso8601) > now - 86400 and
+        (.run_number - 1 | IN($there[]) | not)) then error("the run before one of this day is missing") else . end
     | [.workflow_runs[] | select(.id != $me and (.updated_at | fromdateiso8601) > now - 86400).id]
     | if length > 98 then error("there may be more of them on the next page") else .[] end') || {
     echo "$unclear"

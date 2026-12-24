@@ -370,7 +370,8 @@ umask 077 && mkdir -p ~/onecert && cd ~/onecert &&
 ```
 
 It asks whether there is a key because `openssl` does not: it writes a new one over the old one, and then
-the certificate of the old one is worth nothing. Never make a second pair because a run ended badly.
+the certificate of the old one is worth nothing. Never make a second pair because a run ended badly. If there
+is a key and no `request.pem`: `openssl req -new -key distribution.key -subj /CN=onecert -out request.pem`.
 
 `request.pem` is public. `distribution.key` never leaves that machine: without it the certificate is
 worth nothing, and with it anybody can sign in the name of the team.
@@ -414,7 +415,7 @@ Go on only if all of this is so:
 | `this program would refuse --make now` | `no`. It orders only for a team that has exactly one certificate for distribution |
 
 **4. Only then order, once**, with that sum in the place of `SUM`. Without it, or with another one, nothing is
-ordered: so nobody orders who has not read the look, or after somebody has changed the secret.
+ordered: so an order is never for another request, also if somebody has changed the secret since the look.
 
 ```bash
 ./onecert --request request.pem --out made --make --sum SUM
@@ -437,12 +438,13 @@ gh workflow run one-certificate --repo OWNER/REPOSITORY -f make=true -f sum=SUM
 **The job sends no second order within a day.** Apple's list may not show at once what an order has made, and
 until then the program cannot see it. So before an order the job asks GitHub whether an earlier run has come
 that far within the last day. If one has, or if GitHub gives no clear answer, it sends none, also if the
-earlier one has made nothing. "Re-run jobs" does nothing at all. A look is free at any time. Whoever deletes
-a run at GitHub takes this protection away. On a machine of your own only the folder of the first order
+earlier one has made nothing. So start one run at a time: one that is cancelled before it begins, also by a
+newer start behind it, costs the day, too. To delete a run does not help: a gap in their numbers is no clear
+answer. "Re-run jobs" does nothing at all. A look is free at any time. On a machine of your own only the folder of the first order
 remembers it: the same line again stops, because `made` is not empty. Do not take another name for it.
 
-**After exit code 0, take the request away from GitHub.** Nobody needs it there any more, and without it every
-later start stops before Apple is asked. Not after 3 or 4: the look that finds the certificate needs the same
+**After exit code 0, and with `certificate.cer` in your hand, take the request away from GitHub.** Nobody needs
+it there any more, and without it every later start stops before Apple is asked. Not after 3 or 4: the look that finds the certificate needs the same
 request.
 
 ```bash

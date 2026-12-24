@@ -32,8 +32,8 @@ const usage = `onecert: order one Apple Distribution certificate for a signing r
       --make          sends one order for one certificate, and only if the team has exactly one for
                       distribution so far. There is never a second order: if Apple's answer is not
                       clear, it only reads whether the certificate is there now
-      --sum HEX       needed for an order: the SHA-256 that the look has printed. So only somebody who
-                      has read the look orders, and only for the same request
+      --sum HEX       needed for an order: the SHA-256 that the look has printed. So an order is only for
+                      the request that the look has shown
       The key for Apple is APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_ID and
       APP_STORE_CONNECT_PRIVATE_KEY in the environment, or each as a file that <name>_FILE names.
 
