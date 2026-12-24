@@ -28,7 +28,7 @@ mkdir -p "$work/bin" "$work/www/latest" "$work/tmp"
 sed -e "s|=/Library/LaunchDaemons\$|=$MAC/Library/LaunchDaemons|" \
     -e "s|\"/Library/LaunchAgents/|\"$MAC/Library/LaunchAgents/|" \
     -e "s|\"/Library/Application Support/iogrid\"|\"$MAC/Library/Application Support/iogrid\"|" \
-    -e "s|=/Library/Logs/|=$MAC/Library/Logs/|" \
+    -e "s|=/private/var/log/|=$MAC/private/var/log/|" \
     -e "s|=/private/var/iogrid\$|=$MAC/private/var/iogrid|" \
     -e "s|=/private/var/root\$|=$MAC/private/var/root|" \
     -e "s|:-/usr/local/iogrid}|:-$MAC/usr/local/iogrid}|" \
@@ -93,6 +93,7 @@ EOF
 stand_in sudo <<'EOF'
 #!/bin/sh
 printf 'sudo %s\n' "$(echo "$*" | tr '\n' ' ')" >>"$MAC/calls"
+the-notes
 [ ! -e "$MAC/no-sudo" ] || { echo "sudo: a password is required" >&2; exit 1; }
 to=root
 if [ "$1" = -n ]; then shift; fi
@@ -150,6 +151,17 @@ fi
 rights "$ME_NOW" $(named "$@")
 the-folders close $$
 exit "$rc"
+EOF
+# What lies in the temporary folder of the installer, which is the person's: the-notes. With a
+# file $MAC/theirs.plist somebody puts notes of his own there.
+stand_in the-notes <<'EOF'
+#!/bin/sh
+for file in "$MAC"/../tmp/tmp.*/iogridd; do
+    [ -e "$file" ] || continue
+    folder=${file%/*}
+    ls "$folder" >>"$MAC/notes-seen"
+    [ ! -e "$MAC/theirs.plist" ] || cp "$MAC/theirs.plist" "$folder/service.1"
+done
 EOF
 stand_in id <<'EOF'
 #!/bin/sh
@@ -242,16 +254,18 @@ grep -vx "[^ ]* $to" "$MAC/closed" >"$MAC/closed.mine"
 /bin/mv "$MAC/closed.mine" "$MAC/closed"
 EOF
 # With a file $MAC/half the way back of the key breaks off, after as many bytes as it says.
+# $MAC/copied gets the rights of the new program when root reads it, to check it.
 stand_in cat <<'EOF'
 #!/bin/sh
+case "$1" in */iogridd.new) /usr/bin/stat -c %a "$1" >"$MAC/copied" ;; esac
 case "$1" in */private/var/root/*/key.pem) if [ -e "$MAC/half" ]; then read -r n <"$MAC/half"; head -c "$n" "$1"; exit 1; fi ;; esac
 exec /bin/cat "$@"
 EOF
-# With a file $MAC/swap somebody changes the program between the check and the copy.
-stand_in install <<'EOF'
+# With a file $MAC/swap somebody changes the program right after it was checked.
+stand_in sha256sum <<'EOF'
 #!/bin/sh
-[ ! -e "$MAC/swap" ] || echo "# something else" >>"$3"
-exec /usr/bin/install "$@"
+/usr/bin/sha256sum "$@"
+case "${1:-}" in */tmp/*/iogridd) if [ -e "$MAC/swap" ]; then echo "# something else" >>"$1"; fi ;; esac
 EOF
 # The folders above $MAC are of root.
 stand_in stat <<'EOF'
@@ -263,7 +277,10 @@ esac
 owner() { awk -F'\t' -v f="$3" '$1 == f { is = $2 } END { print is ? is : "0:0" }' "$MAC/owners"; }
 case "$2" in
     "%u %Lp") echo "$("$0" -f %u "$3") $("$0" -f %Lp "$3")" ;;
-    %u) if grep -qsx "$3" "$MAC/of-a-person"; then echo 501; else echo 0; fi ;;
+    %u)
+        if grep -qsx "$3" "$MAC/of-a-person"; then echo 501
+        elif grep -qsx "$3" "$MAC/of-the-service"; then id -u _iogrid
+        else echo 0; fi ;;
     %u:%g) owner "$@" ;;
     %Su) owner "$@" | cut -d: -f1 ;;
     %Lp) if [ -L "$3" ]; then echo 755; else /usr/bin/stat -c %a "$3"; fi ;; # as macOS makes links
@@ -436,7 +453,7 @@ old=$home/.iogrid
 new_mac() {
     stop_all
     rm -rf "$MAC"
-    mkdir -p "$MAC"/{procs,jobs,inside,private/var/root,usr/local} "$daemons" "$MAC/Library/LaunchAgents" \
+    mkdir -p "$MAC"/{procs,jobs,inside,private/var/root,private/var/log,usr/local} "$daemons" "$MAC/Library/LaunchAgents" \
         "$home/Library/LaunchAgents" "$home/Library/Logs/iogrid" "$MAC/Users/other" "$MAC/Users/Shared" \
         "$MAC/opt/brew/bin"
     printf '%s\n' "$MAC/opt/brew" "$home" "$old" "$work/tmp" >"$MAC/of-a-person"
@@ -506,6 +523,9 @@ go() {
         timeout 120 bash --posix <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
     run_with the-folders open $$
     root_writes_nothing "$person $*"
+    # The downloads and what a command has said, and nothing that is believed later.
+    same "$(sort -u "$MAC/notes-seen" 2>/dev/null \
+        | grep -vxE 'iogridd|sum|account|launchctl|(tart|softnet)\.tar\.gz|service\.1' | tr '\n' ' ')" "" "$person $*: notes"
     if [ "$rc" != 137 ] && ! grep -q "could not be put back" "$work/out"; then
         same "$(copies)" "$kept" "$person $*: copies and downloads that are left"
     fi
@@ -519,9 +539,10 @@ root_writes_nothing() {
     local there='test "\$1" ("\$2"|-ef "\$2") && echo yes' text='cat "\$1" 2>/dev/null'
     local names='if test -d "\$1"; then ls -A "\$1" 2>/dev/null \|\| echo /unreadable; else echo /none; fi'
     local same='one=\$\(cksum <"\$1"\) && two=\$\(cksum <"\$2"\) && test "\$one" = "\$two" && echo yes'
-    local whose='stat -f "%u %Lp" "\$1"|cd "\$1" 2>/dev/null && pwd -P'
+    local whose='stat -f "%u %Lp" "\$1" 2>/dev/null'
+    whose+='|d=\$1; while ! test -d "\$d"; do d=\$\(dirname "\$d"\); done; cd "\$d" && pwd -P'
     local asks="sh -c ($there|$text|$names|$same|$whose)( printf \.)?( -)?( -[des])?( /[^ ]*){1,2}"
-    local loads='install -m 755 [^ ]*/iogridd [^ ]*/iogridd.new|/bin/sh -c set -eu PATH=.*'
+    local loads='/bin/sh -c set -eu PATH=.*'
     local folder="rm -rf $state|mkdir -p $state|chmod 700 $state|chown _iogrid:_iogrid $state"
     if grep '^sudo ' "$MAC/calls" | grep -F "$state" | grep -v '^sudo -u _iogrid ' \
         | grep -vE "^sudo (-u root -H -- )?($asks|rm -f $state/[^ /]+|$folder) *\$"; then
@@ -536,7 +557,7 @@ root_writes_nothing() {
 job() { [ -e "$MAC/jobs/$1" ]; }
 no_trace() {
     if grep -q '^_iogrid ' "$MAC/users" "$MAC/groups"; then fail "$1: the account is still there"; fi
-    for path in "$state" "$public" "$MAC/Library/Logs/iogrid" "$daemons"/* "$MAC/usr/local/libexec/iogrid" \
+    for path in "$state" "$public" "$MAC/private/var/log/iogrid" "$daemons"/* "$MAC/usr/local/libexec/iogrid" \
         "$MAC/usr/local/iogrid/iogridd.new"; do
         [ ! -e "$path" ] || fail "$1: $path is still there"
     done
@@ -567,8 +588,8 @@ same "$(/usr/bin/stat -c %a "$state")" 700 "rights of the state folder"
 same "$(owner "$public/run")" _iogrid:_iogrid "owner of the folder with the socket"
 same "$(owner "$public")" 0:0 "owner of the folder that everybody sees"
 same "$(cat "$public/installed-by")" 501 "who installed it"
-same "$(owner "$MAC/Library/Logs/iogrid/iogridd.log")" _iogrid:admin "owner of the log"
-same "$(/usr/bin/stat -c %a "$MAC/Library/Logs/iogrid/iogridd.log")" 640 "rights of the log"
+same "$(owner "$MAC/private/var/log/iogrid/iogridd.log")" _iogrid:admin "owner of the log"
+same "$(/usr/bin/stat -c %a "$MAC/private/var/log/iogrid/iogridd.log")" 640 "rights of the log"
 same "$(owner "$MAC/usr/local/iogrid")" root:wheel "owner of the folder with the program"
 softnet=$MAC/usr/local/libexec/iogrid/softnet
 same "$(owner "$MAC/usr/local/libexec/iogrid.new/softnet")" root:451 "owner of Softnet"
@@ -591,7 +612,7 @@ for label in "org.iogrid.daemon", "org.iogrid.vm-host":
     assert variables.pop("PATH") == path, "PATH"
     assert variables == {"HOME": state, "IOGRID_STATE_DIR": state}, variables
     assert job.pop("WorkingDirectory") == state
-log = mac + "/Library/Logs/iogrid/iogridd.log"
+log = mac + "/private/var/log/iogrid/iogridd.log"
 assert jobs["org.iogrid.daemon"] == {
     "ProgramArguments": [program, "run"], "RunAtLoad": True, "ThrottleInterval": 30,
     "KeepAlive": {"SuccessfulExit": False}, "ExitTimeOut": 45, "ProcessType": "Standard",
@@ -655,6 +676,24 @@ go me
 same "$rc" 3 "an update to a program that does not come up"
 same "$(snapshot "$state")" "$(cat "$work/before")" "the state folder after going back"
 same "$(owner "$state/key.pem")" _iogrid:_iogrid "owner of the key after going back"
+# Somebody puts another service file into the temporary folder. It is not the one that comes
+# back, and also none where there was none.
+the_service() { sha256sum "$daemons"/*; }
+the_service >"$work/service"
+sed "s|<string>_iogrid</string>|<string>root</string>|" "$daemons/org.iogrid.daemon.plist" >"$MAC/theirs.plist"
+if cmp -s "$MAC/theirs.plist" "$daemons/org.iogrid.daemon.plist"; then fail "this test does not know the service file any more"; fi
+go me
+same "$rc" 3 "going back, with another service file in the temporary folder"
+the_service | cmp -s - "$work/service" || fail "another service file has come back"
+job system_org.iogrid.daemon || fail "the service does not run after going back"
+cp "$MAC/theirs.plist" "$work/theirs.plist"
+new_mac
+cp "$work/theirs.plist" "$MAC/theirs.plist"
+offer 0.1.5 broken
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+same "$rc" 3 "a first installation, with another service file in the temporary folder"
+no_trace "a first installation, with another service file in the temporary folder"
+a_service
 # The key does not come back whole. Then none takes the place of the one that is there.
 echo 4 >"$MAC/half"
 go me
@@ -832,6 +871,31 @@ go me IOGRID_IOS_RUNNER=off
 same "$rc" 0 "a program that root has started"
 same "$(cat "$state/key.pem")" "root's key.pem" "the key of a program that root has started"
 [ ! -e "$roots/key.pem" ] || fail "the machine is in two places"
+# The same folder, but a program of the person names it.
+new_mac
+mkdir -p "$roots"
+chmod 700 "$roots"
+echo 'coordinator_url = "https://api.iogrid.org"' >"$roots/config.toml"
+for file in key.pem cert.pem; do echo "root's $file" >"$roots/$file"; done
+belongs root "$roots"/*
+/bin/sleep 1000 &
+echo "501 $home/iogridd $roots" >"$MAC/procs/$!"
+go me IOGRID_IOS_RUNNER=off
+same "$rc" 1 "a folder of root that a program of the person names"
+grep -q "me cannot read and delete all of it" "$work/out" || fail "a folder of root that a program of the person names: another reason"
+no_trace "a folder of root that a program of the person names"
+# The service has had its folder in another place. It reads there itself.
+a_service
+mv "$state" "$MAC/before"
+sed -i "s|>$state<|>$MAC/before<|" "$daemons/org.iogrid.daemon.plist"
+printf '%s\t_iogrid:_iogrid\n' "$MAC/before" >>"$MAC/owners"
+echo "$MAC/before" >"$MAC/of-the-service"
+belongs _iogrid "$MAC/before"/*
+sed -i "s|$state\$|$MAC/before|" "$MAC"/procs/*
+offer 0.1.6
+go me "IOGRID_STATE_DIR=$MAC/after"
+same "$rc" 0 "a service that gets another folder"
+same "$(cat "$MAC/after/key.pem")" "a new key" "the key in the other folder of the service"
 echo "passed: root reads nothing for another account"
 
 new_mac
@@ -851,6 +915,7 @@ touch "$MAC/swap"
 go me IOGRID_PAIR_CODE=good
 same "$rc" 2 "another program after the check"
 grep -q "not the one that was checked" "$work/out" || fail "it does not say that the program is another one"
+same "$(cat "$MAC/copied")" 600 "the rights of a copy that is not checked yet"
 rm "$MAC/swap"
 no_trace "a program that is not the right one"
 [ ! -e "$MAC/usr/local/iogrid/iogridd" ] || fail "it installs a program that is not the right one"
@@ -893,6 +958,21 @@ if grep -q "Not all that" "$work/out"; then fail "it takes the state folder for 
 go me
 same "$rc" 0 "one more update"
 echo "passed: a link in the home folder does not cost the machine its identity"
+
+# The same machine is still in the folder of the person, and he may only read there.
+a_service
+offer 0.1.6
+mkdir "$old"
+cp "$state/key.pem" "$old/key.pem"
+chmod 555 "$old"
+go me
+same "$rc" 0 "an update when the old folder is closed"
+grep -q "Not all that the older version left in $old could be deleted" "$work/out" || fail "it does not say what stays"
+chmod 755 "$old"
+go me
+same "$rc" 0 "an update when the old folder is open again"
+[ ! -e "$old" ] || fail "the machine is still in the folder of the person"
+echo "passed: it says what it cannot delete"
 
 # The Mac loses its power in the middle of the move, and the command runs again.
 for cut in before after; do
@@ -1042,6 +1122,29 @@ go me IOGRID_PAIR_CODE=good "IOGRID_BIN_DIR=$MAC/opt/iogrid"
 same "$rc" 0 "a folder of root for the program"
 [ -x "$MAC/opt/iogrid/iogridd" ] || fail "the program is not where it should be"
 echo "passed: the program goes only where nobody else can change it"
+
+# The service gets no folder where others than root can change one of those above it.
+mkdir "$MAC/shared"
+chmod 777 "$MAC/shared"
+go me IOGRID_PAIR_CODE=good "IOGRID_STATE_DIR=$MAC/shared/new/iogrid"
+same "$rc" 1 "a state folder below one that everybody can change"
+grep -q "Others than root can change $MAC/shared, .*Leave IOGRID_STATE_DIR out" "$work/out" || fail "it does not say what to do"
+[ ! -e "$MAC/shared/new" ] || fail "it makes a folder there"
+echo "$MAC/theirs" >>"$MAC/of-a-person"
+mkdir "$MAC/theirs"
+go me IOGRID_PAIR_CODE=good "IOGRID_STATE_DIR=$MAC/theirs/iogrid"
+same "$rc" 1 "a state folder below one of the person"
+for folder in "$MAC/private/var/log" "$MAC/Library/Application Support" "$MAC/private/var"; do
+    new_mac
+    mkdir -p "$folder"
+    chmod 775 "$folder"
+    go me IOGRID_PAIR_CODE=good
+    same "$rc" 1 "others can change $folder"
+    grep -q "Others than root can change $folder, .*Repair it: sudo chown root '$folder'; sudo chmod go-w '$folder'" "$work/out" \
+        || fail "it does not say how to repair $folder"
+    no_trace "others can change $folder"
+done
+echo "passed: the service gets its folders only where nobody else can change them"
 
 new_mac
 touch "$MAC/no-sudo"

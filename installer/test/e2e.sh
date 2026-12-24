@@ -7,8 +7,8 @@
 #
 # It installs the program and removes it again, with ~/.iogrid. Run it only on a
 # machine that can be thrown away; CI does (installer-ci.yml). On Linux with root it
-# also turns the machine into a VPN exit. mac-service.sh looks at more of what
-# install.sh does on a Mac, with stand-ins.
+# also turns the machine into a VPN exit. linux-service.sh and mac-service.sh look at more of
+# what install.sh does, with stand-ins.
 set -euo pipefail
 
 iogridd=$(realpath "$1")
@@ -44,12 +44,14 @@ if [ "$os" = darwin ]; then
     domain=system
     public="/Library/Application Support/iogrid"
     tools=$(sed -n 's/^TOOLS=//p' "$here/../install.sh")
+    copies=/private/var/root
     work=$(mktemp -d /private/tmp/iogrid-e2e.XXXXXX)
     chmod 755 "$work"
     cp "$iogridd" "$work/iogridd"
     iogridd=$work/iogridd
 else
     work=$(mktemp -d)
+    copies=/root
 fi
 trap 'kill $(jobs -p) 2>/dev/null || true; sudo rm -rf "$work"' EXIT
 
@@ -65,18 +67,20 @@ as_state() { if [ "$os" = darwin ]; then sudo "$@"; else "$@"; fi; }
 nothing_installed() {
     local path
     if [ -e "$program" ] || [ -e "$state" ]; then fail "$1: something is installed"; fi
+    no_copy "$1"
     [ "$os" = darwin ] || return 0
     if id _iogrid >/dev/null 2>&1; then fail "$1: the account is there"; fi
     if dscl . -read /Groups/_iogrid >/dev/null 2>&1; then fail "$1: the group is there"; fi
-    for path in "$public" "$tools" /Library/Logs/iogrid "/Library/LaunchDaemons/$label.plist" \
+    for path in "$public" "$tools" /private/var/log/iogrid "/Library/LaunchDaemons/$label.plist" \
         /Library/LaunchDaemons/org.iogrid.vm-host.plist; do
         [ ! -e "$path" ] || fail "$1: $path is there"
     done
     for name in "$label" org.iogrid.vm-host; do
         if launchctl print "system/$name" >/dev/null 2>&1; then fail "$1: $name is loaded"; fi
     done
-    if sudo ls /private/var/root | grep '^iogrid\.'; then fail "$1: a copy of an identity is there"; fi
 }
+# While it works, the installer keeps what it needs to go back in a folder of root.
+no_copy() { if sudo ls "$copies" | grep '^iogrid\.'; then fail "$1: a copy of an identity is there"; fi; }
 
 if [ -e "$HOME/.iogrid" ] || [ -e "$state" ] || [ -e "$program" ]; then
     fail "this machine has iogrid already; the test would remove it"
@@ -338,13 +342,14 @@ if [ "$os" = darwin ]; then
     grep -q '^iOS builds: .*\(GB of memory\|processors\|too little space\)' "$work/status" \
         || fail "iOS builds: $(cat "$work/status")"
     # Whoever else than root can change these, can lead root somewhere else in them.
-    ls -ld /Library/Logs "/Library/Application Support" /Library/LaunchDaemons /usr/local /usr/local/libexec
+    ls -ld /private/var /private/var/log "/Library/Application Support" /Library/LaunchDaemons /usr/local /usr/local/libexec
     # A link of the person to files of root. The uninstall runs as root and does not follow it.
     sudo mkdir /private/var/not-of-iogrid
     sudo touch /private/var/not-of-iogrid/key.pem
     ln -s /private/var/not-of-iogrid "$HOME/.iogrid"
 fi
-"$program" uninstall
+"$program" uninstall | tee "$work/out"
+same "$(grep -c "the program itself is still there" "$work/out")" 1 "how often it says that the program stays"
 if [ "$os" = darwin ]; then
     [ -e /private/var/not-of-iogrid/key.pem ] || fail "the uninstall follows a link of the person"
     rm "$HOME/.iogrid"
@@ -490,9 +495,9 @@ as_state grep -q '^region = "elsewhere"' "$state/config.toml" || fail "config.to
 # As the person does it.
 sh -c "$(sed -n 's/.*They are in .* Copy them: //p' "$work/out")"
 same "$(files)" "$before" "identity and settings from the copy"
-case "$copy" in
-    /private/var/root/iogrid.*) sudo rm -r "$copy" ;;
-    */state) rm -r "$(dirname "$copy")" ;;
+case "$os $copy" in
+    "darwin $copies/iogrid."*) sudo rm -r "$copy" ;;
+    "linux "*/tmp.*) rm -r "$copy" ;; # of the person, as the service is
     *) fail "the copy is in '$copy'" ;;
 esac
 wait_up "after going back"
@@ -715,6 +720,7 @@ elif [ "$os" = linux ]; then
     same "$rc" 0 "exit code"
     state=/var/lib/iogrid
     same "$(sudo sed -n 's/^provider_id = "\(.*\)"/\1/p' $state/config.toml)" "$id" "provider id"
+    no_copy "a VPN exit"
     if systemctl --user is-active --quiet iogridd; then fail "the service of the person still runs"; fi
     pid=$(systemctl show -p MainPID --value iogridd)
     same "$(processes)" "$pid" "running programs"

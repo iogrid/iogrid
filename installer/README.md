@@ -54,12 +54,13 @@ it a token of another account is refused before anything changes. The server say
 that it is another account, not whose: a token does not entitle anybody to learn that.
 
 An existing state folder is used as it is; the identity of a program that was started by
-hand with another state folder is taken over while that program runs. On a Mac the
-installer reads what is in a folder of a person with the rights of that person. If files
-there belong to root, because the program was once started with `sudo`, it changes nothing
-and names the command that gives them back. A folder that `IOGRID_STATE_DIR` names must
+hand with another state folder is taken over while that program runs. It is read with the
+rights of the account that has used it. If the person cannot read all of it, because the
+program was once started with `sudo`, the installer changes nothing and names the command
+that gives the files back. A folder that `IOGRID_STATE_DIR` names must
 be new, empty or iogridd's own, on a Mac the one of the service: the service gets it for
-itself, so one with other things in it is refused. The options (`IOGRID_KEEP_AWAKE`,
+itself, so one with other things in it is refused. For a service of the system only root
+may be able to change the folders above it. The options (`IOGRID_KEEP_AWAKE`,
 `IOGRID_IOS_RUNNER`, `IOGRID_VPN` and others) and the exit codes are explained at the
 top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
@@ -69,10 +70,16 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 | Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
 | Runs as | account `_iogrid`, without a password | the person | account `iogrid`, may manage the network | LocalService |
 | State folder | `/private/var/iogrid` | `~/.iogrid` | `/var/lib/iogrid` | `%ProgramData%\iogrid` |
-| Log | `/Library/Logs/iogrid/iogridd.log` | `journalctl --user -u iogridd` | `journalctl -u iogridd` | `iogridd.log` in the state folder |
+| Log | `/private/var/log/iogrid/iogridd.log` | `journalctl --user -u iogridd` | `journalctl -u iogridd` | `iogridd.log` in the state folder |
 
 Good to know:
 
+- **Which account does what.** Root works only in folders of root and in the state folder of
+  a service of the system. What belongs to the person, the person's own account does, also
+  when the installer runs with `sudo`: on Linux that is the whole of the user service. What
+  the installer needs to go back to the old version (the service files, identity and
+  settings) lies meanwhile in a folder of root, for a user service in one of the person. What
+  ran before, it keeps in its own memory.
 - **macOS: a service of the system.** It runs with the screen locked and with nobody signed
   in. After a restart it comes back by itself, but on a Mac with FileVault only when
   somebody has typed the password of an account at the Mac: before that the disk is closed
@@ -114,9 +121,9 @@ Good to know:
 - **`iogridd uninstall`** on a Mac asks for the password and removes both services, the build
   VMs and the images and all else that iogridd has in its state folder, the two tools, the
   log, the account and its group. If something that is not iogridd's lies in the state
-  folder, that and the folder stay. It says what stays. In a folder of a person the
-  installer and the uninstall read and remove with the rights of that person, never as root:
-  a program there could put a link in the way.
+  folder, that and the folder stay. It says what stays, and what it could not delete with the
+  command for it. In a folder of a person it removes with the rights of that person, never
+  as root.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Docker** is not installed: container work is switched off in the program.
@@ -126,8 +133,8 @@ Good to know:
 
 `iogridd uninstall` stops the program and removes the service, the identity and the
 settings. It finds the state folder in the service that is installed; for a VPN exit on
-Linux it is `sudo iogridd uninstall`. A folder that the installer took the
-identity from goes too.
+Linux it is `sudo iogridd uninstall`. On Linux these folders go with all that is in them,
+and so does the one that the installer took the identity from.
 
 ## Files
 
@@ -138,7 +145,7 @@ identity from goes too.
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `mac-service.sh`, the way on a Mac, and `vm-tools.sh`, what it sets up for iOS builds |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, and `vm-tools.sh`, what it sets up for iOS builds |
 | `auto-update/` | a plan that does not work yet, see its README |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 

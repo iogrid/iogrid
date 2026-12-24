@@ -73,6 +73,9 @@ jobs:
       - name: The protection of the home network from iOS builds is set up
         run: installer/test/vm-tools.sh
 
+      - name: What install.sh does on Linux, and in which account, with stand-ins
+        run: installer/test/linux-service.sh
+
       - name: What install.sh does on a Mac, with stand-ins
         run: installer/test/mac-service.sh
 

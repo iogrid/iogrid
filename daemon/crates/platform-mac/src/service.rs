@@ -19,12 +19,12 @@ pub const STATE_DIR: &str = "/private/var/iogrid";
 /// Account and group of both.
 pub const ACCOUNT: &str = "_iogrid";
 /// Its log, which administrators may read.
-pub const LOG_FILE: &str = "/Library/Logs/iogrid/iogridd.log";
+pub const LOG_FILE: &str = "/private/var/log/iogrid/iogridd.log";
 /// The number of the group of the administrators.
 pub const ADMINS: u32 = 80;
 /// What the person may see: the folder belongs to root, and `run` in it to the service.
 const PUBLIC: &str = "/Library/Application Support/iogrid";
-const LOGS: &str = "/Library/Logs/iogrid";
+const LOGS: &str = "/private/var/log/iogrid";
 
 /// Files of iogridd in the folder `~/.iogrid` of a person, where older versions ran. The
 /// person's own files may lie beside them.
@@ -69,9 +69,55 @@ pub fn installed_by() -> PathBuf {
 }
 
 /// This Mac, or the folder that stands for it in a test.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Mac {
     root: PathBuf,
+    owner_of: fn(&Path) -> Option<Owner>,
+}
+
+impl Default for Mac {
+    fn default() -> Self {
+        Self {
+            root: PathBuf::new(),
+            owner_of,
+        }
+    }
+}
+
+/// Whose a file or a folder is, and who else may change it.
+#[derive(Debug, Clone, Copy)]
+struct Owner {
+    uid: u32,
+    gid: u32,
+    others: bool,
+}
+
+/// A link counts itself, not where it leads, and it has no rights of its own.
+#[cfg(unix)]
+fn owner_of(path: &Path) -> Option<Owner> {
+    use std::os::unix::fs::MetadataExt;
+    let it = std::fs::symlink_metadata(path).ok()?;
+    Some(Owner {
+        uid: it.uid(),
+        gid: it.gid(),
+        others: !it.is_symlink() && it.mode() & 0o022 != 0,
+    })
+}
+
+#[cfg(not(unix))]
+fn owner_of(_: &Path) -> Option<Owner> {
+    None
+}
+
+/// Who can put something else in the place of a folder, or of one above it.
+#[derive(Debug, PartialEq, Eq)]
+enum Whose {
+    /// Only root.
+    Root,
+    /// This account, by its number and that of its group.
+    Account(u32, u32),
+    /// More than one account, in this folder of root.
+    Others(PathBuf),
 }
 
 impl Mac {
@@ -187,9 +233,18 @@ impl Mac {
     }
 
     /// Take what is iogridd's out of its state folder, and the folder too, unless somebody
-    /// has put something else into it.
+    /// has put something else into it. As the installer, root does this only below folders that
+    /// nobody else can change.
     fn empty(&self, state: &Path, left: &mut Vec<String>, say: &mut dyn FnMut(String)) {
         let state = self.at(state);
+        let above = state.parent().unwrap_or(&state);
+        if state.symlink_metadata().is_ok() && self.whose(above) != Whose::Root {
+            left.push(format!(
+                "{} (others than root can change a folder above it)",
+                state.display()
+            ));
+            return;
+        }
         let Ok(entries) = std::fs::read_dir(&state) else {
             return;
         };
@@ -249,36 +304,71 @@ impl Mac {
         program: &Path,
         say: &mut dyn FnMut(String),
     ) -> std::io::Result<bool> {
-        use std::os::unix::process::CommandExt;
-        let Some((uid, gid)) = who_can_change(folder).filter(|_| me == 0) else {
-            return Ok(if is_home {
-                self.remove_agent(folder, &me.to_string(), say)
-            } else {
-                remove_files(folder, say)
-            });
-        };
-        let mut again = Command::new(program);
-        again.current_dir("/").env_remove("IOGRID_STATE_DIR");
-        if is_home {
-            again.env("HOME", folder);
+        let shown = folder.display();
+        let error = |why: String| Err(std::io::Error::other(why));
+        let whose = if me == 0 {
+            self.whose(folder)
         } else {
-            again.arg("--state-dir").arg(folder);
-        }
-        let done = again.arg(CLEAN_UP).uid(uid).gid(gid).status()?;
+            Whose::Root
+        };
+        let account = match whose {
+            Whose::Root => {
+                let mut left = Vec::new();
+                let found = if is_home {
+                    self.remove_agent(folder, &me.to_string(), &mut left, say)
+                } else {
+                    remove_files(folder, &mut left, say)
+                };
+                if left.is_empty() {
+                    return Ok(found);
+                }
+                return error(format!(
+                    "this could not be removed: {0}. It is not needed any more. To delete it: sudo rm -r {0}",
+                    left.join(" ")
+                ));
+            }
+            Whose::Account(uid, gid) => (uid, gid),
+            Whose::Others(place) => {
+                return error(format!(
+                    "others than root can change {}, so root removes nothing in {shown}. Run this without sudo",
+                    place.display()
+                ))
+            }
+        };
+        let done = in_account(program, folder, is_home, account).status()?;
         match done.code() {
             Some(0) => Ok(true),
             Some(NOTHING) => Ok(false),
-            _ => Err(std::io::Error::other(format!(
-                "cleaning up in {} ended with {done}",
-                folder.display()
-            ))),
+            _ => error(format!("cleaning up in {shown} ended with {done}")),
         }
     }
 
+    /// By the name of the folder and where that leads, from the top.
+    fn whose(&self, folder: &Path) -> Whose {
+        for folder in [Some(folder.to_owned()), folder.canonicalize().ok()] {
+            let above: Vec<&Path> = folder.iter().flat_map(|it| it.ancestors()).collect();
+            for place in above.into_iter().rev() {
+                match (self.owner_of)(place) {
+                    Some(it) if it.uid != 0 => return Whose::Account(it.uid, it.gid),
+                    Some(it) if it.others => return Whose::Others(place.to_owned()),
+                    _ => {}
+                }
+            }
+        }
+        Whose::Root
+    }
+
     /// Take away what older versions left in the account of a person, but nothing that is
-    /// not iogridd's.
+    /// not iogridd's. What stays goes into `left`.
     /// Returns whether there was anything.
-    pub fn remove_agent(&self, home: &Path, uid: &str, say: &mut dyn FnMut(String)) -> bool {
+    #[cfg(unix)]
+    fn remove_agent(
+        &self,
+        home: &Path,
+        uid: &str,
+        left: &mut Vec<String>,
+        say: &mut dyn FnMut(String),
+    ) -> bool {
         let mut found = false;
         for name in ["org.iogrid.daemon", "io.iogrid.daemon", "org.iogrid"] {
             let file = home.join(format!("Library/LaunchAgents/{name}.plist"));
@@ -296,46 +386,63 @@ impl Mac {
                 "/bin/launchctl",
                 &["bootout", &format!("gui/{uid}/{label}")],
             );
-            if remove(&file, &mut Vec::new()) {
+            if remove(&file, left) {
                 say(format!("removed {}", file.display()));
             }
         }
-        remove_files(&home.join(".iogrid"), say) || found
+        remove_files(&home.join(".iogrid"), left, say) || found
     }
 }
 
-/// The first account, from the top, that is not root and can put something else in the
-/// place of this folder or of one above it: by its name, and where that leads.
+/// `program`, which is iogridd, cleans up in the account of a person: in the home folder, or
+/// in this state folder.
 #[cfg(unix)]
-fn who_can_change(folder: &Path) -> Option<(u32, u32)> {
-    use std::os::unix::fs::MetadataExt;
-    let mut path: Vec<PathBuf> = Vec::new();
-    for folder in [Some(folder.to_owned()), folder.canonicalize().ok()] {
-        let above = path.len();
-        path.extend(folder.iter().flat_map(|it| it.ancestors()).map(Path::to_owned));
-        path[above..].reverse();
+fn in_account(program: &Path, folder: &Path, is_home: bool, (uid, gid): (u32, u32)) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut again = Command::new(program);
+    // Only what is named here, and not what the variable of whoever runs this names.
+    again.current_dir("/").env_remove("IOGRID_STATE_DIR");
+    if is_home {
+        again.env("HOME", folder);
+    } else {
+        again.arg("--state-dir").arg(folder);
     }
-    path.into_iter().find_map(|folder| {
-        // A link counts itself, not where it leads: its owner can change it.
-        let it = std::fs::symlink_metadata(folder).ok()?;
-        (it.uid() != 0).then(|| (it.uid(), it.gid()))
-    })
+    again.arg(CLEAN_UP).uid(uid).gid(gid);
+    again
 }
 
-/// Take iogridd's own files out of a folder where others may lie too. Returns whether
-/// there were any.
-pub fn remove_files(folder: &Path, say: &mut dyn FnMut(String)) -> bool {
+/// Take iogridd's own files out of a folder where others may lie too. What cannot be removed
+/// goes into `left`. Returns whether there were any.
+#[cfg(unix)]
+fn remove_files(folder: &Path, left: &mut Vec<String>, say: &mut dyn FnMut(String)) -> bool {
+    let closed = |e: std::io::Error| e.kind() == std::io::ErrorKind::PermissionDenied;
+    if std::fs::read_dir(folder).err().is_some_and(closed) {
+        // Nobody knows what is in it.
+        left.push(in_quotes(folder));
+        return true;
+    }
+    let before = left.len();
     let mut gone = false;
+    let mut try_it = |path: &Path, removed: std::io::Result<()>| match removed {
+        Ok(()) => gone = true,
+        Err(_) if path.symlink_metadata().is_ok() => left.push(in_quotes(path)),
+        Err(_) => {}
+    };
     for name in FILES {
-        gone |= std::fs::remove_file(folder.join(name)).is_ok();
+        let file = folder.join(name);
+        try_it(&file, std::fs::remove_file(&file));
     }
     for name in FOLDERS {
         let inside = folder.join(name);
-        gone |= if name == "run" {
-            std::fs::remove_dir(inside).is_ok()
+        if name == "run" {
+            // Something of somebody else may be in it.
+            let _ = std::fs::remove_dir(inside);
         } else {
-            std::fs::remove_dir_all(inside).is_ok()
-        };
+            try_it(&inside, std::fs::remove_dir_all(&inside));
+        }
+    }
+    if left.len() > before {
+        return true;
     }
     if gone && std::fs::remove_dir(folder).is_ok() {
         say(format!("removed {}", folder.display()));
@@ -366,9 +473,14 @@ fn remove(path: &Path, left: &mut Vec<String>) -> bool {
     };
     let gone = removed.is_ok() || !path.exists();
     if !gone {
-        left.push(path.display().to_string());
+        left.push(in_quotes(path));
     }
     gone
+}
+
+/// As a person can copy it into a command.
+fn in_quotes(path: &Path) -> String {
+    format!("'{}'", path.display())
 }
 
 #[cfg(unix)]
@@ -416,6 +528,24 @@ esac
 
     struct Test(tempfile::TempDir);
 
+    /// In a test the name of a folder says whose it is: `of-501`, or `open` for one of root
+    /// that others can change. All others are root's.
+    fn by_name(path: &Path) -> Option<Owner> {
+        let name = path.file_name()?.to_str()?;
+        path.symlink_metadata().ok()?;
+        let uid = name.strip_prefix("of-").map_or(0, |n| n.parse().unwrap());
+        Some(Owner {
+            uid,
+            gid: uid + 1000,
+            others: name == "open",
+        })
+    }
+
+    /// Whoever runs this test is the person.
+    fn all_mine(path: &Path) -> Option<Owner> {
+        owner_of(path).filter(|it| it.uid != 0)
+    }
+
     impl Test {
         fn new(account: &str) -> Self {
             let test = Self(tempfile::tempdir().unwrap());
@@ -437,7 +567,7 @@ esac
                 "Library/LaunchDaemons/org.iogrid.vm-host.plist",
                 "Library/LaunchDaemons/com.example.plist",
                 "Library/Application Support/iogrid/installed-by",
-                "Library/Logs/iogrid/iogridd.log",
+                "private/var/log/iogrid/iogridd.log",
                 "private/var/iogrid/key.pem",
                 "private/var/iogrid/tart/vms/iogridd-image-26.5-one/disk.img",
             ] {
@@ -462,6 +592,7 @@ esac
         fn mac(&self) -> Mac {
             Mac {
                 root: self.0.path().into(),
+                owner_of: by_name,
             }
         }
 
@@ -493,7 +624,7 @@ esac
             );
             assert_eq!(test.read("account"), "");
             assert!(!test.path("private/var/iogrid").exists());
-            assert!(!test.path("Library/Logs/iogrid").exists());
+            assert!(!test.path("private/var/log/iogrid").exists());
             assert!(!test.mac().has_service());
             assert!(test
                 .path("Library/LaunchDaemons/com.example.plist")
@@ -584,7 +715,10 @@ esac
         test.put(&format!("{agents}/com.example.plist"), "");
         let mut said = String::new();
         let mut say = |line: String| said += &line;
-        test.mac().remove_agent(&test.path("home"), "501", &mut say);
+        let mut left = Vec::new();
+        let home = test.path("home");
+        test.mac().remove_agent(&home, "501", &mut left, &mut say);
+        assert_eq!(left, [""; 0]);
         assert!(said.contains("other files are there"), "{said}");
         assert!(test
             .read("calls")
@@ -600,9 +734,97 @@ esac
         // Nothing but ours was in it.
         std::fs::remove_file(test.path("home/.iogrid/id_ed25519")).unwrap();
         test.put("home/.iogrid/key.pem", "");
-        assert!(remove_files(&test.path("home/.iogrid"), &mut |_| {}));
-        assert!(!remove_files(&test.path("home/.iogrid"), &mut |_| {}));
+        let again =
+            |left: &mut Vec<String>| remove_files(&test.path("home/.iogrid"), left, &mut |_| {});
+        assert!(again(&mut left));
+        assert!(!again(&mut left));
+        assert_eq!(left, [""; 0]);
         assert!(!test.path("home/.iogrid").exists());
+    }
+
+    // An older version that was once started with sudo has left files of root.
+    #[test]
+    fn it_says_what_it_cannot_remove() {
+        let test = Test::new("");
+        test.put("home/.iogrid/key.pem", "");
+        test.put("home/.iogrid/run/iogridd.sock", "");
+        let state = test.path("home/.iogrid");
+        let clean_up = || {
+            let mut say = |line: String| panic!("{line}");
+            let done = test
+                .mac()
+                .clean_up(&test.path("home"), true, 501, Path::new("x"), &mut say);
+            done.unwrap_err().to_string()
+        };
+        let mode = |mode| {
+            std::fs::set_permissions(&state, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        // It may only read there. Then the socket goes and the key stays.
+        mode(0o555);
+        let why = clean_up();
+        let key = format!("sudo rm -r '{}'", state.join("key.pem").display());
+        assert!(why.ends_with(&key), "{why}");
+        // It may not even look.
+        mode(0);
+        let why = clean_up();
+        mode(0o755);
+        assert!(
+            why.ends_with(&format!("sudo rm -r '{}'", state.display())),
+            "{why}"
+        );
+        assert!(state.join("key.pem").exists());
+    }
+
+    #[test]
+    fn root_asks_whose_every_folder_on_the_way_is() {
+        let test = Test::new("");
+        for folder in ["of-501/of-502/x", "open/of-501", "roots/x"] {
+            std::fs::create_dir_all(test.path(folder)).unwrap();
+        }
+        let link = |to: &str, name: &str| {
+            std::os::unix::fs::symlink(test.path(to), test.path(name)).unwrap();
+        };
+        link("roots/x", "of-501/link");
+        link("of-502-not", "roots/dead");
+        link("of-501/of-502", "roots/link");
+        let whose = |folder: &str| test.mac().whose(&test.path(folder));
+        // Not the folder itself, but one above it. The first from the top counts: it can change
+        // all below it.
+        assert_eq!(whose("of-501/of-502/x"), Whose::Account(501, 1501));
+        assert_eq!(whose("open/of-501"), Whose::Others(test.path("open")));
+        assert_eq!(whose("roots/x"), Whose::Root);
+        // By the name, and where that leads.
+        assert_eq!(whose("of-501/link"), Whose::Account(501, 1501));
+        assert_eq!(whose("roots/link"), Whose::Account(501, 1501));
+        assert_eq!(whose("roots/dead"), Whose::Root);
+        // What it really asks.
+        assert_eq!(Mac::default().whose(Path::new("/etc/passwd")), Whose::Root);
+        std::fs::create_dir(test.path("all")).unwrap();
+        for (mode, others) in [(0o755, false), (0o775, true), (0o757, true)] {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(test.path("all"), mode).unwrap();
+            assert_eq!(owner_of(&test.path("all")).unwrap().others, others);
+        }
+        // Of a link it is the link that counts, and that has no rights.
+        link("all", "to-all");
+        assert!(!owner_of(&test.path("to-all")).unwrap().others);
+    }
+
+    #[test]
+    fn a_state_folder_below_one_of_others_stays() {
+        for above in ["open", "of-501"] {
+            let test = Test::new(OURS);
+            test.put(&format!("{above}/iogrid/key.pem"), "");
+            let state = format!("/{above}/iogrid");
+            let done = test
+                .mac()
+                .remove_service(Path::new(&state), &mut |_| {})
+                .unwrap_err();
+            assert!(done.contains("others than root can change"), "{done}");
+            assert!(test.path(&format!("{above}/iogrid/key.pem")).exists());
+            // All else is gone.
+            assert!(!test.mac().has_service());
+        }
     }
 
     #[test]
@@ -618,8 +840,9 @@ esac
         test.put("home/.iogrid/key.pem", "");
         let (home, state) = (test.path("home"), test.path("home/.iogrid"));
         let clean_up = |folder: &Path, is_home, me| {
-            test.mac()
-                .clean_up(folder, is_home, me, &program, &mut |_| {})
+            let mut mac = test.mac();
+            mac.owner_of = all_mine;
+            mac.clean_up(folder, is_home, me, &program, &mut |_| {})
                 .ok()
         };
         // The owner of these folders stands for the person.
@@ -635,18 +858,27 @@ esac
         }
         assert!(test.path("home/.iogrid/key.pem").exists());
 
-        // A link of a person is a place of the person, wherever it leads. A link of root is
-        // one when it leads to a person. This needs a folder of root where all may write.
-        assert_eq!(who_can_change(Path::new("/etc/passwd")), None);
-        #[cfg(target_os = "linux")]
-        {
-            let link = PathBuf::from(format!("/dev/shm/iogrid-link-{}", std::process::id()));
-            std::os::unix::fs::symlink("/etc", &link).unwrap();
-            let who = who_can_change(&link);
-            std::fs::remove_file(&link).unwrap();
-            assert!(who.is_some());
-            assert!(who_can_change(Path::new("/proc/self")).is_some());
-        }
+        // It is the account of the folder, and only root may start something there.
+        test.put("of-4242/.iogrid/key.pem", "");
+        let theirs = test.path("of-4242/.iogrid");
+        let mut say = |_| {};
+        let done = test
+            .mac()
+            .clean_up(&theirs, false, 0, &program, &mut say)
+            .unwrap_err();
+        assert_eq!(done.kind(), std::io::ErrorKind::PermissionDenied);
+        // The person has named another folder in a variable. That is not this one.
+        let command = in_account(&program, &home, true, (501, 20));
+        let variables: Vec<_> = command.get_envs().collect();
+        assert!(variables.contains(&("IOGRID_STATE_DIR".as_ref(), None)));
+        // Where others can change something, root does nothing.
+        test.put("open/.iogrid/key.pem", "");
+        let done = test
+            .mac()
+            .clean_up(&test.path("open/.iogrid"), false, 0, &program, &mut say)
+            .unwrap_err();
+        assert!(done.to_string().contains("Run this without sudo"), "{done}");
+        assert!(test.path("open/.iogrid/key.pem").exists());
 
         // In the account of the person it does it itself.
         assert_eq!(clean_up(&home, true, 501), Some(true));

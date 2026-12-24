@@ -1,0 +1,464 @@
+#!/usr/bin/env bash
+# The whole of install.sh on Linux, with stand-ins for systemd, sudo, the accounts, the
+# download server and the program; the folders of the system lie in a folder of this test.
+# It looks at what e2e.sh cannot see on a real machine: which account does what, above all
+# when the installer runs with sudo, and what is there again when the new program does not
+# come up. Usage: linux-service.sh
+# shellcheck disable=SC2016 # much here is for other shells
+set -euo pipefail
+umask 022
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(cd "$(mktemp -d)" && pwd -P)
+export L=$work/linux
+stop_all() {
+    local file
+    for file in "$L"/procs/*; do
+        # shellcheck disable=SC2046 # the process and its child
+        [ ! -e "$file" ] || kill -KILL "${file##*/}" $(cut -d' ' -f2 "$file") 2>/dev/null || true
+    done
+}
+trap 'stop_all; rm -rf "$work"' EXIT
+fail() {
+    echo "FAILED: $*" >&2
+    sed 's/^/  | /' "$work/out" >&2 || true
+    exit 1
+}
+same() { [ "$1" = "$2" ] || fail "$3: expected '$2', got '$1'"; }
+
+# ---- the script, with the folders of the system in $L ----
+mkdir -p "$work/bin" "$work/www/latest"
+sed -e "s|=/etc/systemd/system/|=$L/etc/systemd/system/|" \
+    -e "s|/var/lib/iogrid|$L/var/lib/iogrid|g" \
+    -e "s|=/root\$|=$L/root|" \
+    -e "s|/run/systemd/system|$L/run/systemd/system|" \
+    -e "s#^        /home/\* | /root/\* | /run/\*)#        $L/home/* | $L/root/* | $L/run/*)#" \
+    -e "s|:-/usr/local/bin}|:-$L/usr/local/bin}|" \
+    "$here/../install.sh" >"$work/install.sh"
+
+# ---- the stand-ins ----
+# $ME_NOW is the account that a command runs in: root 0, me 501, or iogrid 998 when it is
+# there ($L/service-account). $L/procs/<pid> is an iogridd: <account> <process of its sleep>.
+# $L/persons names the folders of the person.
+stand_in() { cat >"$work/bin/$1" && chmod 755 "$work/bin/$1"; }
+# Does it run? One that has ended counts as gone, also when nobody has asked for its end yet.
+stand_in alive <<'EOF'
+#!/bin/sh
+grep -qs '^State:.[^XZ]' "/proc/$1/status"
+EOF
+alive() { "$work/bin/alive" "$1"; }
+stand_in uname <<'EOF'
+#!/bin/sh
+case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac
+EOF
+stand_in sleep <<'EOF'
+#!/bin/sh
+exec /bin/sleep 0.02
+EOF
+stand_in sudo <<'EOF'
+#!/bin/sh
+to=root
+if [ "$1" = -u ]; then to=$2; shift 2; fi
+if [ "$1" = -H ]; then shift; fi
+if [ "$1" = -- ]; then shift; fi
+home=$L/home/me
+[ "$to" = me ] || home=$L/$to
+the-notes
+exec env -i "PATH=$PATH" "HOME=$home" "TMPDIR=$L/tmp" "L=$L" "ME_NOW=$to" "$@"
+EOF
+# What lies in the temporary folder of the installer: the-notes. With a file $L/theirs somebody
+# puts notes of his own there.
+stand_in the-notes <<'EOF'
+#!/bin/sh
+for file in "$L"/tmp/tmp.*/iogridd; do
+    [ -e "$file" ] || continue
+    ls "${file%/*}" >>"$L/notes-seen"
+    [ ! -e "$L/theirs" ] || cp "$L/theirs" "${file%/*}/service.1"
+done
+EOF
+# What root does with a file. Everything else is as it is.
+for name in sh cat cp mv rm mkdir rmdir chmod chown tee touch ln install; do
+    stand_in "$name" <<EOF
+#!/bin/sh
+[ "\$ME_NOW" != root ] || printf '%s\n' "$name \$(echo "\$*" | tr '\n' ' ')" >>"\$L/by-root"
+case "$name \$*" in
+    chown*) exit 0 ;;
+    "mv "*.back*) if [ -e "\$L/full" ]; then echo "mv: no space" >&2; exit 1; fi ;;
+esac
+exec $(command -v "$name") "\$@"
+EOF
+done
+stand_in id <<'EOF'
+#!/bin/sh
+what=$1 name=${2:-$ME_NOW}
+case "$what" in -*) ;; *) name=${what:-$ME_NOW} what= ;; esac
+case "$name" in
+    root | 0) name=root number=0 ;;
+    me | 501) name=me number=501 ;;
+    iogrid | 998) name=iogrid number=998; [ -e "$L/service-account" ] || exit 1 ;;
+    *) exit 1 ;;
+esac
+case "$what" in -un | -nu | -gn) echo "$name" ;; *) echo "$number" ;; esac
+EOF
+stand_in getent <<'EOF'
+#!/bin/sh
+case "$2" in me) echo "me:x:501:501::$L/home/me:/bin/sh" ;; root) echo "root:x:0:0::$L/root:/bin/sh" ;; esac
+EOF
+stand_in useradd <<'EOF'
+#!/bin/sh
+[ "$ME_NOW" = root ] && touch "$L/service-account"
+EOF
+stand_in userdel <<'EOF'
+#!/bin/sh
+[ "$ME_NOW" = root ] && rm "$L/service-account"
+EOF
+# All is of root here, but the folders of the person and that of the service. A person can
+# write only in his own.
+stand_in stat <<'EOF'
+#!/bin/sh
+rights=$(/usr/bin/stat -c %a "$3")
+case "$3" in "$L"/*) ;; *) rights=755 ;; esac
+owner=0
+case "$3/" in "$L"/var/lib/iogrid*) owner=998 ;; esac
+while read -r folder; do case "$3/" in "$folder"/*) owner=501 ;; esac; done <"$L/persons"
+case "$2" in
+    "%u 0") echo "$owner 0" ;;
+    "%u %a") echo "$owner $rights" ;;
+    %u:%g) echo "$owner:$owner" ;;
+esac
+EOF
+stand_in test <<'EOF'
+#!/bin/sh
+[ "$ME_NOW $1" = "me -w" ] || exec /usr/bin/test "$@"
+while read -r folder; do case "$2/" in "$folder"/*) exec /usr/bin/test -w "$2" ;; esac; done <"$L/persons"
+exit 1
+EOF
+stand_in pgrep <<'EOF'
+#!/bin/sh
+rc=1
+for file in "$L"/procs/*; do
+    [ -e "$file" ] || continue
+    read -r who child <"$file"
+    number=$(id -u "$who")
+    alive "${file##*/}" || continue
+    case ",$3," in *",$number,"*) echo "${file##*/}"; rc=0 ;; esac
+done
+exit "$rc"
+EOF
+stand_in ps <<'EOF'
+#!/bin/sh
+for pid in "$@"; do :; done
+case "$*" in
+    *uid=*) read -r who child <"$L/procs/$pid" && id -u "$who" ;;
+    *) exec /usr/bin/ps "$@" ;;
+esac
+EOF
+for name in ss loginctl journalctl; do stand_in "$name" </dev/null; done
+stand_in curl <<'EOF'
+#!/bin/sh
+while [ $# -gt 1 ]; do
+    [ "$1" != -o ] || to=$2
+    shift
+done
+exec cp "$WWW/${1#https://*/}" "$to"
+EOF
+stand_in systemctl <<'EOF'
+#!/bin/bash
+scope=system who=root file=$L/etc/systemd/system/iogridd.service
+if [ "$1" = --user ]; then shift; scope=user who=me file=$L/home/me/.config/systemd/user/iogridd.service; fi
+the-notes
+is=$L/units/$scope
+pid=$(cat "$is/pid" 2>/dev/null)
+runs() { [ -n "$pid" ] && alive "$pid"; }
+case "$1" in
+    is-enabled) [ -e "$is/enabled" ] && [ -e "$file" ]; exit ;;
+    is-active) runs; exit ;;
+    show) if runs; then echo "$pid"; else echo 0; fi; exit ;;
+esac
+[ "$ME_NOW" = "$who" ] || { echo "Interactive authentication required" >&2; exit 1; }
+stop() { if runs; then kill "$pid"; while runs; do /bin/sleep 0.02; done; fi; }
+case "$1 $*" in
+    "enable "*) [ -e "$file" ] && touch "$is/enabled" ;;
+    "disable "*) rm -f "$is/enabled"; case "$*" in *--now*) stop ;; esac ;;
+    "stop "*) stop ;;
+    "start "* | "restart "*)
+        [ -e "$file" ] || exit 5
+        stop
+        account=$(sed -n 's/^User=//p' "$file")
+        state=$(sed -n 's/^Environment="IOGRID_STATE_DIR=\(.*\)"$/\1/p' "$file")
+        program=$(sed -n 's/^ExecStart=\(.*\) run$/\1/p' "$file")
+        # The installer ignores some signals here. What systemd starts knows nothing of that.
+        env -i --default-signal=HUP,INT,TERM,PIPE "PATH=$PATH" "L=$L" "ME_NOW=${account:-$who}" \
+            "IOGRID_STATE_DIR=$state" setsid "$program" run \
+            </dev/null >/dev/null 2>&1 &
+        echo "$!" >"$is/pid" ;;
+esac
+EOF
+# The program. VERSION and whether it comes up are filled in. It stays as long as its sleep.
+cat >"$work/iogridd" <<'EOF'
+#!/bin/sh
+state=${IOGRID_STATE_DIR:-$HOME/.iogrid}
+if [ "$1" = --state-dir ]; then state=$2; shift 2; fi
+case "$1" in
+    version) echo "iogridd VERSION (test)" ;;
+    run)
+        BROKEN
+        /bin/sleep 1000 &
+        trap "kill $!; exit" TERM
+        echo "$ME_NOW $!" >"$L/procs/$$"
+        wait ;;
+    status)
+        for file in "$L"/procs/*; do
+            [ -e "$file" ] && alive "${file##*/}" || continue
+            [ ! -e "$state/cert.pem" ] || exit 0
+            exit 4
+        done
+        echo "iogridd does not run" >&2
+        exit 3 ;;
+    pair)
+        read -r code
+        [ "$code" = good ] || { echo "this code is wrong"; exit 4; }
+        case "$*" in *--check*) exit 0 ;; esac
+        mkdir -p "$state"
+        [ -e "$state/key.pem" ] || echo "a new key" >"$state/key.pem"
+        echo "a certificate" >"$state/cert.pem" ;;
+    configure) mkdir -p "$state"; echo "region = \"$IOGRID_REGION\"" >"$state/config.toml" ;;
+esac
+EOF
+offer() { # <version> [broken]: what the download server has
+    broken=:
+    [ -z "${2:-}" ] || broken='echo changed >"$state/key.pem"; exit 1'
+    sed -e "s/VERSION/$1/" -e "s|BROKEN|$broken|" "$work/iogridd" >"$work/www/latest/iogridd-linux-amd64"
+    sha256sum "$work/www/latest/iogridd-linux-amd64" >"$work/www/latest/iogridd-linux-amd64.sha256"
+}
+
+# ---- a machine ----
+home=$L/home/me
+state=$home/.iogrid
+unit=$home/.config/systemd/user/iogridd.service
+system_unit=$L/etc/systemd/system/iogridd.service
+bin=$L/usr/local/bin
+new_machine() {
+    stop_all
+    rm -rf "$L"
+    mkdir -p "$L"/{procs,tmp,root,var/lib,run/systemd/system,etc/systemd/system,opt,units/system,units/user} "$home" "$bin"
+    echo "$home" >"$L/persons"
+}
+run_with() { env "PATH=$work/bin:$PATH" "$@"; }
+# go <me, root or sudo> NAME=value...: the installer; $rc and $work/out say how it went. With
+# sudo it runs as root for the person.
+go() {
+    rc=0
+    how=$1
+    shift
+    : >"$L/by-root"
+    left=$(ls "$L/tmp" "$L/root")
+    case "$how" in
+        me) set -- ME_NOW=me "HOME=$home" "$@" ;;
+        sudo) set -- ME_NOW=root "HOME=$L/root" SUDO_USER=me "$@" ;;
+    esac
+    run_with env "L=$L" "WWW=$work/www" "TMPDIR=$L/tmp" "$@" timeout 120 /bin/sh <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
+    root_stays_out "$how $*"
+    same "$(sort -u "$L/notes-seen" 2>/dev/null | grep -vxE 'iogridd|sum|systemctl|service\.1' | tr '\n' ' ')" "" "$how $*: notes"
+    grep -q "could not be put back" "$work/out" || same "$(ls "$L/tmp" "$L/root")" "$left" "$how $*: copies that are left"
+}
+# Root asks what is in a folder of the person, and does nothing there.
+root_stays_out() {
+    local asks='test "\$1" "\$2" && echo yes|cat "\$1" 2>/dev/null|one=\$\(cksum <"\$1"\) && two=.*'
+    asks+='|\{ test -L "\$1" && stat -c .*|d=\$1; while ! test -d "\$d"; do .*'
+    asks+='|if test -d "\$1"; then ls -A "\$1" 2>/dev/null .*'
+    if grep -F "$(sed 's|$|/|' "$L/persons")" "$L/by-root" | grep -vE "^sh -c ($asks) printf \. " \
+        | grep -vE '^cat [^ ]*/config\.toml *$'; then
+        fail "$1: root does something in a folder of the person"
+    fi
+}
+snapshot() { (cd "$1" && find . -type f -exec sha256sum {} + | sort -k2); }
+runs_as() { # <account> <what>
+    local file count=0
+    for file in "$L"/procs/*; do
+        alive "${file##*/}" || continue
+        count=$((count + 1))
+        same "$(cut -d' ' -f1 "$file")" "$1" "$2: the account of the program"
+    done
+    same "$count" 1 "$2: programs"
+}
+# by_hand <account> <words...>: somebody starts it in /, without a service.
+by_hand() {
+    local who=$1
+    shift
+    (cd / && exec env -i "PATH=$work/bin:$PATH" "L=$L" "ME_NOW=$who" "HOME=$L/of-$who" "REMARK=two
+lines" "$@" </dev/null >/dev/null 2>&1) &
+    disown
+    for _ in $(seq 100); do
+        [ ! -e "$L/procs/$!" ] || return 0
+        sleep 0.05
+    done
+    fail "the program that somebody starts by hand does not run"
+}
+an_identity() { # <folder>
+    mkdir -p "$1"
+    echo 'coordinator_url = "https://api.iogrid.org"' >"$1/config.toml"
+    for name in key.pem cert.pem bearer.txt notes; do echo "its $name" >"$1/$name"; done
+}
+
+# ------------------------------------------------------------------ the ways
+for how in me sudo; do
+    new_machine
+    offer 0.1.4
+    go "$how" IOGRID_PAIR_CODE=good IOGRID_REGION=here
+    same "$rc" 0 "$how: a new machine"
+    runs_as me "$how: a new machine"
+    same "$(cat "$state/key.pem")" "a new key" "$how: the key"
+    [ ! -e "$system_unit" ] || fail "$how: it makes a service of the system"
+    cmp -s "$bin/iogridd" "$work/www/latest/iogridd-linux-amd64" || fail "$how: this is another program"
+    same "$(/usr/bin/stat -c %a "$bin/iogridd")" 755 "$how: rights of the program"
+    offer 0.1.5
+    go "$how"
+    same "$rc" 0 "$how: an update"
+    same "$("$bin/iogridd" version)" "iogridd 0.1.5 (test)" "$how: the program after the update"
+
+    # The new one does not come up. The service file is of an older version, so it has to come
+    # back too. Somebody has put another one into the temporary folder.
+    echo "# older" >>"$unit"
+    snapshot "$home" >"$work/before"
+    offer 0.1.6 broken
+    sed 's|^ExecStart=.*|ExecStart=/theirs run|' "$unit" >"$L/theirs"
+    go "$how" IOGRID_REGION=elsewhere
+    same "$rc" 3 "$how: an update to a program that does not come up"
+    same "$(snapshot "$home")" "$(cat "$work/before")" "$how: the folder of the person after going back"
+    same "$("$bin/iogridd" version)" "iogridd 0.1.5 (test)" "$how: the program after going back"
+    runs_as me "$how: after going back"
+    [ -e "$L/units/user/enabled" ] || fail "$how: the service does not start by itself any more"
+    rm "$L/theirs"
+
+    # The settings cannot be put back. What it says is to be done needs no rights of root.
+    touch "$L/full"
+    go "$how" IOGRID_REGION=elsewhere
+    same "$rc" 3 "$how: a way back that breaks off"
+    rm "$L/full"
+    by_yourself=$(sed -n 's/.*could not be put back.* Copy them: //p' "$work/out")
+    case "$by_yourself" in *sudo* | '') fail "$how: what it says is to be done: $by_yourself" ;; esac
+    run_with env ME_NOW=me "L=$L" /bin/sh -c "$by_yourself"
+    same "$(snapshot "$home")" "$(cat "$work/before")" "$how: after what it says was done"
+done
+echo "passed: the person's own service, also when the installer runs with sudo"
+
+for how in me sudo; do
+    # The person has started it by hand, with another folder.
+    new_machine
+    an_identity "$home/hand"
+    offer 0.1.3
+    /usr/bin/install -m 755 "$work/www/latest/iogridd-linux-amd64" "$home/iogridd"
+    by_hand me "$home/iogridd" --state-dir "$home/hand" run
+    snapshot "$home/hand" >"$work/before"
+    offer 0.1.4 broken
+    go "$how"
+    same "$rc" 3 "$how: a program that was started by hand, and the new one does not come up"
+    [ ! -e "$state" ] || fail "$how: $state is still there"
+    [ ! -e "$unit" ] || fail "$how: the service is still there"
+    runs_as me "$how: the program that was started by hand, after going back"
+    offer 0.1.4
+    go "$how"
+    same "$rc" 0 "$how: a program that was started by hand"
+    same "$(cat "$state/key.pem" "$state/bearer.txt")" "its key.pem
+its bearer.txt" "$how: the identity"
+    same "$(cat "$state/adopted-from")" "$home/hand" "$how: where the identity is from"
+    same "$(snapshot "$home/hand")" "$(cat "$work/before")" "$how: the folder that the identity is from"
+    [ ! -e "$state/notes" ] || fail "$how: it copies what is not iogridd's"
+    runs_as me "$how: after a program that was started by hand"
+
+    # What the person cannot read, this does not read for him.
+    for whose in a-file a-folder; do
+        new_machine
+        folder=$home/hand
+        [ "$whose" = a-file ] || folder=$L/opt/roots
+        an_identity "$folder"
+        /usr/bin/install -m 755 "$work/www/latest/iogridd-linux-amd64" "$home/iogridd"
+        by_hand me "$home/iogridd" --state-dir "$folder" run
+        echo "only root reads this" >"$L/secret"
+        chmod 0 "$L/secret"
+        if [ "$whose" = a-file ]; then ln -s "$L/secret" "$folder/wg.key"; else chmod 0 "$folder"/*; fi
+        go "$how" IOGRID_VPN=0
+        same "$rc" 1 "$how, $whose: an identity that the person cannot read"
+        grep -q "me cannot read all of it" "$work/out" || fail "$how, $whose: another reason"
+        [ ! -e "$state" ] || fail "$how, $whose: $state is there"
+        runs_as me "$how, $whose: the old program"
+    done
+done
+echo "passed: an identity is read by the account that has used it"
+
+# Root has started it by hand, and the person installs. It comes back as it was: as root, with its
+# words and variables.
+for how in me sudo; do
+    new_machine
+    an_identity "$L/opt/roots"
+    offer 0.1.3
+    /usr/bin/install -m 755 "$work/www/latest/iogridd-linux-amd64" "$L/opt/iogridd"
+    by_hand root "$L/opt/iogridd" --state-dir "$L/opt/roots" run "" "a word
+of two lines" ""
+    what_runs() { for file in "$L"/procs/*; do alive "${file##*/}" && cat "/proc/${file##*/}/cmdline"; done | od -c; }
+    variables() { for file in "$L"/procs/*; do alive "${file##*/}" && grep -z '^REMARK=\|^HOME=' "/proc/${file##*/}/environ"; done | od -c; }
+    ran="$(what_runs) $(variables)"
+    offer 0.1.4 broken
+    go "$how"
+    same "$rc" 3 "$how: a program of root, and the new one does not come up"
+    runs_as root "$how: the program of root after going back"
+    # It has its variables back, also the one that says the account here. So look who started it.
+    grep -q '^sh -c cd "$1"; xargs ' "$L/by-root" || fail "$how: not root has started the program of root"
+    same "$(what_runs) $(variables)" "$ran" "$how: its words and variables"
+    offer 0.1.4
+    go "$how"
+    same "$rc" 0 "$how: a program of root"
+    same "$(cat "$state/key.pem")" "its key.pem" "$how: the key of a program of root"
+done
+echo "passed: what somebody started by hand runs again as it was"
+
+# The person has the program in a folder of his own.
+new_machine
+offer 0.1.4
+go sudo IOGRID_PAIR_CODE=good "IOGRID_BIN_DIR=$home/bin"
+same "$rc" 0 "a folder of the person for the program"
+same "$("$home/bin/iogridd" version)" "iogridd 0.1.4 (test)" "the program in a folder of the person"
+offer 0.1.5 broken
+go sudo "IOGRID_BIN_DIR=$home/bin"
+same "$rc" 3 "going back in a folder of the person"
+same "$("$home/bin/iogridd" version)" "iogridd 0.1.4 (test)" "the program there after going back"
+echo "passed: the program in a folder of the person is his own business"
+
+# A service of the system.
+new_machine
+state=$L/var/lib/iogrid
+an_identity "$state"
+rm "$state/notes"
+offer 0.1.4
+go me
+same "$rc" 0 "a service of the system"
+runs_as iogrid "a service of the system"
+snapshot "$state" >"$work/before"
+echo "# older" >>"$system_unit"
+cp "$system_unit" "$work/unit"
+offer 0.1.5 broken
+sed 's|^User=.*|User=root|' "$system_unit" >"$L/theirs"
+go me
+same "$rc" 3 "a service of the system, and the new program does not come up"
+cmp "$system_unit" "$work/unit" || fail "another service file has come back"
+same "$(snapshot "$state")" "$(cat "$work/before")" "the state folder of the service after going back"
+runs_as iogrid "the service after going back"
+grep -q "^mktemp\|^cat $L/root/iogrid\.[^ ]*/service\.1 " "$L/by-root" || fail "the copy is not in the folder of root"
+rm "$L/theirs"
+# It gets another folder.
+offer 0.1.6
+go me "IOGRID_STATE_DIR=$L/var/lib/iogrid-2"
+same "$rc" 0 "a service that gets another folder"
+same "$(cat "$L/var/lib/iogrid-2/key.pem")" "its key.pem" "the key in the other folder"
+runs_as iogrid "a service that gets another folder"
+# But not below one that the person can change.
+echo "$L/opt/mine" >>"$L/persons"
+mkdir "$L/opt/mine"
+go me "IOGRID_STATE_DIR=$L/opt/mine/iogrid"
+same "$rc" 1 "a state folder below one of the person"
+grep -q "Others than root can change $L/opt/mine, .*Leave IOGRID_STATE_DIR out" "$work/out" || fail "it does not say what to do"
+go me "IOGRID_BIN_DIR=$L/opt/mine/bin"
+same "$rc" 1 "the program of the service in a folder of the person"
+grep -q "Leave IOGRID_BIN_DIR out" "$work/out" || fail "it does not say what to do"
+runs_as iogrid "after that"
+echo "passed: a service of the system comes back as it was"
