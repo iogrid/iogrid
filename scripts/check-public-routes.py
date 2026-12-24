@@ -81,7 +81,8 @@ PUBLISHED = {
         "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/b1", "/v1/builds/b1/logs", "/v1/builds/b1/source",
-        "/v1/builds/b1/artifacts/App.ipa",
+        "/v1/builds/b1/artifacts/App.ipa", "/v1/builds/b1/install-links",
+        "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app",
     ],
 }
 
@@ -115,6 +116,11 @@ CLOSED = [
     (BUILD, "/internal/v1/builds/b1/source"),
     (BUILD, "/internal/v1/builds/b1/artifacts/App.ipa"),
     (BUILD, "/v1/builds/b1/artifacts"),
+    (BUILD, f"/internal/v1/workspaces/{U}/builds/b1/install-links"),
+    (BUILD, "/v1/install-links"),
+    (BUILD, "/v1/install-links/x"), # a link stands in no address
+    (BUILD, "/v1/installs/x"),
+    (BUILD, "/v1/installs/x/app"),
 ]
 
 PAYER_SECRET = "iogrid-solana-payout"

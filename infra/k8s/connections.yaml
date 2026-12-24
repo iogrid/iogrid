@@ -64,6 +64,8 @@ connections:
   - {from: gateway-bff, to: vpn-gateway, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:39"}
   - {from: gateway-bff, to: telemetry-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go:42"}
   - {from: gateway-bff, to: vpn-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/handlers/customer.go:402"}
+  # The link that installs a finished app on an iPhone.
+  - {from: gateway-bff, to: build-gateway, port: 8080, at: "coordinator/services/gateway-bff/internal/handlers/install_links.go:57"}
 
   - {from: identity-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go:79"}
   - {from: identity-svc, to: redis, port: 6379, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go:100"}

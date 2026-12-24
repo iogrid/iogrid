@@ -121,7 +121,7 @@ services:
       repository: gateway-bff
       tag: latest
     allowFrom: [ingress, web, admin, antiabuse-svc-transparency-report]
-    allowTo: [identity-svc, providers-svc, workloads-svc, vpn-svc, vpn-gateway, billing-svc, antiabuse-svc, telemetry-svc]
+    allowTo: [identity-svc, providers-svc, workloads-svc, vpn-svc, vpn-gateway, billing-svc, antiabuse-svc, telemetry-svc, build-gateway]
   proxy-gateway:
     image:
       repository: proxy-gateway
@@ -138,7 +138,7 @@ services:
     image:
       repository: build-gateway
       tag: latest
-    allowFrom: [ingress, workloads-svc]
+    allowFrom: [ingress, workloads-svc, gateway-bff]
     allowTo: [postgres, nats, s3, identity-svc, providers-svc, workloads-svc, billing-svc, internet]
 
 # -- One NetworkPolicy per service, for both directions, from allowFrom and allowTo.

@@ -331,6 +331,8 @@ spec:
 # Customer-facing iOS-build CI API: POST /v1/builds (Authorization: Bearer
 # <api_key> or X-Iogrid-Api-Key), PUT .../source (the customer's archive), GET
 # /v1/builds/{id}, GET .../logs (SSE), GET .../artifacts/{name} (the file itself).
+# An iPhone comes without an API key (ADR 0005): POST /v1/install-links/lookup and
+# /v1/installs with a link in the body, GET /v1/installs/current/app with its own key.
 # No CORS middleware: this is a server-to-server /
 # curl / SDK / CI surface (ping submits from its CI), not a browser origin —
 # the API key is the credential. The provider-side routes (/internal/v1/builds/*)
@@ -349,7 +351,7 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+)?)?$`) || Path(`/v1/xcode-versions`))
+    match: Host(`build.iogrid.org`) && (PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+|/install-links)?)?$`) || Path(`/v1/xcode-versions`) || Path(`/v1/install-links/lookup`) || Path(`/v1/installs`) || Path(`/v1/installs/current/app`))
     middlewares:
     - name: from-outside
     priority: 100
