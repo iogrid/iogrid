@@ -31,6 +31,14 @@ session. When identity-svc does not answer, nobody can sign in; the link in the
 mail keeps working for the next attempt. The website's own tables only serve
 NextAuth and are made at start (`src/db/sign-in-tables.ts`).
 
+An installation can also let people sign in at its own OpenID Connect issuer,
+for example the platform's Keycloak: `IOGRID_OIDC_ISSUER`,
+`IOGRID_OIDC_CLIENT_ID` and `IOGRID_OIDC_CLIENT_SECRET`, together or none, and
+`IOGRID_OIDC_NAME` for the text on the button. The base NetworkPolicy keeps the
+way to an issuer closed; the installation opens it. Whom this trusts, what to
+register there and what a sign-out does:
+[`docs/RUNBOOKS.md` §5](../docs/RUNBOOKS.md#sign-in-at-the-organizations-own-issuer).
+
 The customer pages show one workspace: the one that the address names
 (`?workspace=<id>`), else the first one of the person. Who has more than one
 chooses above the page. `src/lib/use-workspace.ts` only takes an id that the

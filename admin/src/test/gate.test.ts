@@ -6,8 +6,10 @@ vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 
 import { GET as abuseQueue } from "@/app/api/v1/admin/abuse-queue/route";
 import { POST as listProviders } from "@/app/api/v1/providers/list/route";
+import { authConfig } from "@/auth.config";
 import { isAdminEmail } from "@/lib/admin-emails";
 import { auth } from "@/lib/auth";
+import { authLogger } from "@/lib/auth-logger";
 
 const signedIn = (email: string) =>
   vi.mocked(auth as unknown as () => Promise<unknown>).mockResolvedValue({
@@ -40,6 +42,50 @@ describe("the list of administrators", () => {
     expect(isAdminEmail("")).toBe(false);
     expect(isAdminEmail("first@example.org")).toBe(false);
   });
+});
+
+describe("the address that the list is asked about", () => {
+  // In the table, with the name of whoever had the address first.
+  const user = { id: "1", email: "first@example.org", name: "First" };
+
+  it.each([
+    ["organization", "Third@example.org", "third@example.org", null],
+    ["google", "Third@example.org", "third@example.org", null],
+    ["nodemailer", undefined, "first@example.org", "First"],
+  ])("is the one that this sign-in has proven: %s", async (provider, email, want, name) => {
+    const token = { email: user.email, name: user.name };
+    const account = { provider };
+    const profile = email ? { email } : undefined;
+    const now = await authConfig.callbacks.jwt({ token, user, account, profile } as never);
+    expect(now).toMatchObject({ uid: "1", email: want, name });
+    expect(await authConfig.callbacks.jwt({ token: now } as never)).toEqual(now);
+  });
+});
+
+describe("a sign-in with Google", () => {
+  const says = (profile: object, provider = "google") =>
+    authConfig.callbacks.signIn({ account: { provider }, profile: { email_verified: true, ...profile } });
+
+  it("counts for a mailbox that Google runs", () => {
+    expect(says({ email: "First@Gmail.com" })).toBe(true);
+    expect(says({ email: "first@example.org", hd: "example.org" })).toBe(true);
+    expect(says({ email: "first@gmail.com", email_verified: false })).toBe(false);
+  });
+
+  it("does not count for another one, which may have a new owner", () => {
+    expect(says({ email: "first@example.org" })).toBe(false);
+    expect(says({ email: "first@notgmail.com" })).toBe(false);
+    expect(says({})).toBe(false);
+  });
+
+  it("is a rule for Google alone", () => {
+    expect(says({ email: "first@example.org" }, "organization")).toBe(true);
+    expect(authConfig.callbacks.signIn({ account: { provider: "nodemailer" } })).toBe(true);
+  });
+});
+
+it("the log of NextAuth is the one without claims and tokens", () => {
+  expect(authConfig.logger).toBe(authLogger);
 });
 
 // Both add the ADMIN role to a request, so both look at the list themselves:

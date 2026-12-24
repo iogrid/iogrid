@@ -12,17 +12,16 @@
 //   localhost, 5432, postgres and postgres. It changes the settings of that
 //   server and changes them back.
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import http from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { freePort, layOut, startMailServer } from "./built-app.mjs";
+import { eventually, freePort, layOut, newBrowser, startIdentity, startMailServer, startServer } from "./built-app.mjs";
 
 const app = process.argv[2];
 if (app !== "web" && app !== "admin") {
@@ -39,14 +38,6 @@ let failed = 0;
 function check(what, ok, detail = "") {
   console.log(`${ok ? "ok   " : "FAIL "} ${what}${ok || !detail ? "" : `: ${detail}`}`);
   if (!ok) failed++;
-}
-
-async function eventually(what, fn) {
-  for (const end = Date.now() + 60_000; Date.now() < end; await sleep(200)) {
-    const v = await fn();
-    if (v) return v;
-  }
-  throw new Error(`waited 60 s for ${what}`);
 }
 
 // The marks are what the output of the server must not have in it.
@@ -198,30 +189,11 @@ async function database() {
   };
 }
 
-// ── identity-svc: knows everybody, by the website's id ──────────────────────
-async function identity() {
-  const asked = [];
-  const server = http.createServer(async (req, res) => {
-    let body = "";
-    for await (const d of req) body += d;
-    asked.push({ path: req.url, authorization: req.headers.authorization, ...JSON.parse(body) });
-    res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ id: asked.at(-1).web_id ?? "an-id-of-identity-svc", created: true }));
-  });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  cleanups.unshift(() => server.close());
-  return { url: `http://127.0.0.1:${server.address().port}`, asked };
-}
-
 // ── The server, laid out and started as in the image ─────────────────────────
-const { site, args } = layOut(dir, path.join(tmp, "app"));
+const built = layOut(dir, path.join(tmp, "app"));
 
 function start(env) {
-  const p = spawn(process.execPath, args, { cwd: site, env: { NODE_ENV: "production", HOSTNAME: "127.0.0.1", ...env } });
-  const s = { out: "", code: undefined, stop: () => p.kill("SIGKILL") };
-  p.stdout.on("data", (d) => (s.out += d));
-  p.stderr.on("data", (d) => (s.out += d));
-  p.on("exit", (code) => (s.code = code ?? -1));
+  const s = startServer(built, env);
   cleanups.unshift(s.stop);
   return s;
 }
@@ -229,7 +201,8 @@ const quiet = (s) => Object.entries(marks).filter(([, m]) => s.out.includes(m)).
 
 async function main() {
   const db = await database();
-  const id = await identity();
+  const id = await startIdentity();
+  cleanups.unshift(id.close);
   const mailPassword = nasty("the mail password");
   const login = { user: "sender", password: mailPassword };
   const cert = { key: readFileSync(path.join(tmp, "srv.key"), "utf8"), cert: readFileSync(path.join(tmp, "srv.crt"), "utf8") };
@@ -262,19 +235,7 @@ async function main() {
 
   // What a browser does with a sign-in link, in one browser of its own.
   function browser(base) {
-    const jar = new Map();
-    const go = async (url, init = {}) => {
-      const r = await fetch(url.replace(/^https?:\/\/[^/]+/, base), {
-        redirect: "manual",
-        ...init,
-        headers: { ...init.headers, cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") },
-      });
-      for (const c of r.headers.getSetCookie()) {
-        const [, k, v] = c.match(/^([^=]+)=([^;]*)/);
-        jar.set(k, v);
-      }
-      return r;
-    };
+    const go = newBrowser(base);
     return {
       go,
       async ask(box = mail, email = "person@example.org") {
@@ -312,8 +273,7 @@ async function main() {
   const files = {
     NODE_EXTRA_CA_CERTS: db.guest.ca,
     DATABASE_BINDING_DIR: db.dir,
-    AUTH_SECRET_FILE: file("auth", `${secret("AUTH_SECRET")}\n`),
-    IOGRID_SERVICE_TOKEN_FILE: file("token", serviceToken),
+    SETTINGS_FILES: `AUTH_SECRET=${file("auth", `${secret("AUTH_SECRET")}\n`)} IOGRID_SERVICE_TOKEN=${file("token", serviceToken)}`,
     GOOGLE_CLIENT_SECRET_FILE: file("google", secret("GOOGLE_CLIENT_SECRET")),
     EMAIL_SERVER_HOST_FILE: file("mail-host", "127.0.0.1\n"),
     EMAIL_SERVER_PORT_FILE: file("mail-port", `${mail.port}\n`),
@@ -360,6 +320,11 @@ async function main() {
   if (app === "web") {
     check("/proxy shows the address of this installation", (await shown("/proxy")).includes("proxy.example.org:8443"));
     check("/robots.txt shows the address of this installation", (await shown("/robots.txt")).includes(`${base}/sitemap.xml`));
+    // Only iogrid.org has the server behind this script.
+    const count = "/_m/script.js";
+    const own = await serve({ ...files, AUTH_URL: "https://iogrid.org" });
+    check("the visitor count is loaded on iogrid.org and nowhere else", (await (await fetch(own.base)).text()).includes(count) && !(await shown("/")).includes(count));
+    own.stop();
   } else check("/account links to the website of this installation", (await shown("/account")).includes("https://site.example.org"));
 
   await db.changePassword();

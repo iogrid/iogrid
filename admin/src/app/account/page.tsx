@@ -3,6 +3,7 @@ import type { Route } from "next";
 import { redirect } from "next/navigation";
 import { auth, signIn } from "@/lib/auth";
 import { googleSignInEnabled } from "@/lib/google-oauth";
+import { organizationButton } from "@/lib/organization";
 import { ownPath } from "@/lib/own-path";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 import { Button } from "@/components/ui/button";
@@ -57,6 +58,11 @@ export default async function AdminAccountPage({
     );
   }
 
+  const organization = organizationButton();
+  async function signInWithOrganization() {
+    "use server";
+    await signIn("organization", { redirectTo: next });
+  }
   async function signInWithGoogle() {
     "use server";
     await signIn("google", { redirectTo: next });
@@ -92,6 +98,13 @@ export default async function AdminAccountPage({
       ) : null}
 
       <div className="mt-8 space-y-3">
+        {organization ? (
+          <form action={signInWithOrganization}>
+            <Button type="submit" className="w-full">
+              {organization}
+            </Button>
+          </form>
+        ) : null}
         {googleSignInEnabled() ? (
           <form action={signInWithGoogle}>
             <Button type="submit" variant="outline" className="w-full">
@@ -99,18 +112,21 @@ export default async function AdminAccountPage({
             </Button>
           </form>
         ) : null}
-        <form action={signInWithEmail} className="space-y-2">
-          <Input
-            type="email"
-            name="email"
-            placeholder="you@example.com"
-            required
-            aria-label="Email"
-          />
-          <Button type="submit" className="w-full">
-            Send magic link
-          </Button>
-        </form>
+        {/* Not where there is an issuer and no mail server for the links. */}
+        {!organization || process.env.EMAIL_SERVER_HOST ? (
+          <form action={signInWithEmail} className="space-y-2">
+            <Input
+              type="email"
+              name="email"
+              placeholder="you@example.com"
+              required
+              aria-label="Email"
+            />
+            <Button type="submit" className="w-full">
+              Send magic link
+            </Button>
+          </form>
+        ) : null}
       </div>
 
       {next !== "/" ? (
