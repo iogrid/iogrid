@@ -43,30 +43,43 @@ func TestInstallLinksForASignedInCustomer(t *testing.T) {
 	var got []string
 	builds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		got = append(got, strings.Join([]string{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(raw)}, " "))
+		got = append(got, strings.TrimSpace(strings.Join([]string{r.Method, r.URL.RequestURI(), r.Header.Get("Authorization"), string(raw)}, " ")))
 		w.Header().Set("Retry-After", "5")
 		w.WriteHeader(http.StatusAccepted) // passed on as it is
 		_, _ = io.WriteString(w, link)
 	}))
 	defer builds.Close()
 	const path = "/api/v1/customer/builds/" + build + "/install-links"
+	const at = "/internal/v1/workspaces/" + mine + "/builds/" + build + "/install-links"
+	const in, one = "?workspace_id=" + mine, "/fedcba9876543210fedcba9876543210"
 	for name, c := range map[string]struct {
-		path, bearer, body string
+		path, bearer, body string // the method stands in front of the path, if it is not POST
 		member             membership
 		want               int
-		to                 string // the body at build-gateway, "" when it must hear nothing
+		to                 string // what build-gateway hears, "" for nothing; of a POST the body
 	}{
-		"mine":                 {path, "a login", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 202, `{"file":""}`},
-		"one of several":       {path, "a login", `{"workspace_id":"` + mine + `","file":"A.ipa"}`, membership{of: mine}, 202, `{"file":"A.ipa"}`},
-		"nobody":               {path, "", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 401, ""},
-		"of others":            {path, "a login", `{"workspace_id":"` + other + `"}`, membership{of: mine}, 403, ""},
-		"nobody can say":       {path, "a login", `{"workspace_id":"` + mine + `"}`, membership{err: errors.New("away")}, 503, ""},
-		"no workspace":         {path, "a login", `{}`, membership{of: mine}, 400, ""},
-		"a workspace as path":  {path, "a login", `{"workspace_id":"../x"}`, membership{of: mine}, 400, ""},
-		"no body":              {path, "a login", ``, membership{of: mine}, 400, ""},
-		"very long":            {path, "a login", `{"file":"` + strings.Repeat("x", 5000) + `"}`, membership{of: mine}, 400, ""},
-		"a field nobody knows": {path, "a login", `{"workspace_id":"` + mine + `","user":"x"}`, membership{of: mine}, 400, ""},
-		"a build as path":      {"/api/v1/customer/builds/%2e%2e/install-links", "a login", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 400, ""},
+		"the links":               {"GET " + path + in, "a login", "", membership{of: mine}, 202, "GET " + at + " Bearer s3cret"},
+		"take all back":           {"DELETE " + path + in, "a login", "", membership{of: mine}, 202, "DELETE " + at + " Bearer s3cret"},
+		"take one file back":      {"DELETE " + path + in + "&file=A%26b.ipa&x=y", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?file=A%26b.ipa Bearer s3cret"},
+		"take one link back":      {"DELETE " + path + one + in, "a login", "", membership{of: mine}, 202, "DELETE " + at + one + " Bearer s3cret"},
+		"the links of others":     {"GET " + path + "?workspace_id=" + other, "a login", "", membership{of: mine}, 403, ""},
+		"take back from others":   {"DELETE " + path + "?workspace_id=" + other, "a login", "", membership{of: mine}, 403, ""},
+		"take a link from others": {"DELETE " + path + one + "?workspace_id=" + other, "a login", "", membership{of: mine}, 403, ""},
+		"take back as nobody":     {"DELETE " + path + one + in, "", "", membership{of: mine}, 401, ""},
+		"take back from nowhere":  {"DELETE " + path + one, "a login", "", membership{of: mine}, 400, ""},
+		"a link as path":          {"DELETE " + path + "/%2e%2e" + in, "a login", "", membership{of: mine}, 400, ""},
+		"no such method":          {"PUT " + path + in, "a login", "", membership{of: mine}, 405, ""},
+		"mine":                    {path, "a login", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 202, `{"file":""}`},
+		"one of several":          {path, "a login", `{"workspace_id":"` + mine + `","file":"A.ipa"}`, membership{of: mine}, 202, `{"file":"A.ipa"}`},
+		"nobody":                  {path, "", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 401, ""},
+		"of others":               {path, "a login", `{"workspace_id":"` + other + `"}`, membership{of: mine}, 403, ""},
+		"nobody can say":          {path, "a login", `{"workspace_id":"` + mine + `"}`, membership{err: errors.New("away")}, 503, ""},
+		"no workspace":            {path, "a login", `{}`, membership{of: mine}, 400, ""},
+		"a workspace as path":     {path, "a login", `{"workspace_id":"../x"}`, membership{of: mine}, 400, ""},
+		"no body":                 {path, "a login", ``, membership{of: mine}, 400, ""},
+		"very long":               {path, "a login", `{"file":"` + strings.Repeat("x", 5000) + `"}`, membership{of: mine}, 400, ""},
+		"a field nobody knows":    {path, "a login", `{"workspace_id":"` + mine + `","user":"x"}`, membership{of: mine}, 400, ""},
+		"a build as path":         {"/api/v1/customer/builds/%2e%2e/install-links", "a login", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 400, ""},
 	} {
 		got = nil
 		jwt := anyJWT{}
@@ -75,18 +88,27 @@ func TestInstallLinksForASignedInCustomer(t *testing.T) {
 		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Workspaces: c.member, Clients: &clients.Set{
 			BuildsRaw: clients.IdentityRawForwarder{BaseURL: builds.URL, ServiceToken: "s3cret", HTTPClient: builds.Client()},
 		}})(r)
-		req := httptest.NewRequest(http.MethodPost, c.path, strings.NewReader(c.body))
+		method, path, other := strings.Cut(c.path, " ")
+		if !other {
+			method, path = http.MethodPost, c.path
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(c.body))
 		if c.bearer != "" {
 			req.Header.Set("Authorization", "Bearer "+c.bearer)
 		}
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
-		want := ""
+		want := c.to
 		if c.to != "" {
-			want = "POST /internal/v1/workspaces/" + mine + "/builds/" + build + "/install-links Bearer s3cret " + c.to
-			if w.Body.String() != link || w.Header().Get("Retry-After") != "5" || w.Header().Get("Cache-Control") != "no-store" {
+			if !other {
+				want = "POST " + at + " Bearer s3cret " + c.to
+			}
+			if w.Body.String() != link || w.Header().Get("Retry-After") != "5" {
 				t.Errorf("%s: answer %q, %v", name, w.Body, w.Header())
 			}
+		}
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d may be kept in a cache", name, w.Code)
 		}
 		if w.Code != c.want || strings.Join(got, "\n") != want {
 			t.Errorf("%s: %d, build-gateway got %q; want %d and %q", name, w.Code, got, c.want, want)

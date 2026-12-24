@@ -111,7 +111,7 @@ spec:
     - matches:
         - path:
             type: RegularExpression
-            value: "/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+|/install-links)?)?"
+            value: "/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+|/install-links(/[0-9a-f]{32})?)?)?"
         - path:
             type: Exact
             value: /v1/xcode-versions
@@ -124,6 +124,9 @@ spec:
         - path:
             type: Exact
             value: /v1/installs/current/app
+        - path:
+            type: Exact
+            value: /v1/installs/current/rights
       filters:
         # As the Traefik middleware `from-outside` (../traefik/middlewares.yaml).
         - type: RequestHeaderModifier

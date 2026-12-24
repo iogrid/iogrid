@@ -5,28 +5,37 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
 
+// The links that install the app of a build on an iPhone (ADR 0005), for a person who is signed
+// in. Every answer is that of build-gateway.
+//
+//	POST   /api/v1/customer/builds/{id}/install-links {"workspace_id": "...", "file": "<a result, if there are several>"}
+//	GET    /api/v1/customer/builds/{id}/install-links?workspace_id=...
+//	DELETE /api/v1/customer/builds/{id}/install-links?workspace_id=...&file=<a result, or all>
+//	DELETE /api/v1/customer/builds/{id}/install-links/{link}?workspace_id=...
+
 var buildID = regexp.MustCompile(`^[0-9a-f-]{1,36}$`)
 
-// CreateInstallLink makes a link that installs the app of a build on an iPhone (ADR 0005):
-//
-//	POST /api/v1/customer/builds/{id}/install-links {"workspace_id": "...", "file": "<a result, if there are several>"}
-//	-> the answer of build-gateway: 201 with the link, or 202 while the file is being made
-//
-// The link stands in the body of the answer only, and whoever has it can install the app. So
-// it goes into no log here and into no cache.
+// NoStoreForLinks keeps every answer about links out of every cache: whoever has a link can
+// install the app. It stands in front of the sign-in and of the limits, which refuse as well.
+func NoStoreForLinks(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/install-links") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// CreateInstallLink makes a link: 201 with it, or 202 while the file is being made. The link
+// stands in the body of the answer only, and it goes into no log here.
 func (a *API) CreateInstallLink(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	id := chi.URLParam(r, "id")
-	if !buildID.MatchString(id) {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
-		return
-	}
 	var in struct {
 		WorkspaceID string `json:"workspace_id"`
 		File        string `json:"file"`
@@ -36,7 +45,37 @@ func (a *API) CreateInstallLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", `the body must be {"workspace_id": "...", "file": "..."}; "file" may be left out`)
 		return
 	}
-	workspace, ok := parseUUIDParam(w, in.WorkspaceID, "workspace_id")
+	body, _ := json.Marshal(map[string]string{"file": in.File})
+	a.installLinks(w, r, in.WorkspaceID, "", body)
+}
+
+// InstallLinks lists the links for a build, or takes back all that a build has on iPhones.
+func (a *API) InstallLinks(w http.ResponseWriter, r *http.Request) {
+	query := ""
+	if file := r.URL.Query().Get("file"); file != "" {
+		query = "?file=" + url.QueryEscape(file)
+	}
+	a.installLinks(w, r, r.URL.Query().Get("workspace_id"), query, nil)
+}
+
+// WithdrawInstallLink takes one link back, or ends the installation from it.
+func (a *API) WithdrawInstallLink(w http.ResponseWriter, r *http.Request) {
+	link := chi.URLParam(r, "link")
+	if !buildID.MatchString(link) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid id of a link")
+		return
+	}
+	a.installLinks(w, r, r.URL.Query().Get("workspace_id"), "/"+link, nil)
+}
+
+// installLinks passes the request on, if the person is a member of the workspace.
+func (a *API) installLinks(w http.ResponseWriter, r *http.Request, workspaceID, rest string, body []byte) {
+	id := chi.URLParam(r, "id")
+	if !buildID.MatchString(id) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
+		return
+	}
+	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
 	if !ok || !a.requireWorkspaceAccess(r.Context(), w, workspace) {
 		return
 	}
@@ -45,9 +84,8 @@ func (a *API) CreateInstallLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "build_gateway_unavailable", "build-gateway is not configured")
 		return
 	}
-	body, _ := json.Marshal(map[string]string{"file": in.File})
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
-		strings.TrimRight(fwd.BaseURL, "/")+"/internal/v1/workspaces/"+workspace.String()+"/builds/"+id+"/install-links", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(r.Context(), r.Method,
+		strings.TrimRight(fwd.BaseURL, "/")+"/internal/v1/workspaces/"+workspace.String()+"/builds/"+id+"/install-links"+rest, bytes.NewReader(body))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
