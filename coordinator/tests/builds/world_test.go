@@ -192,7 +192,8 @@ func newWorld(t *testing.T) *world {
 		"GOMEMLIMIT=400MiB"}
 	w.identity.env = append([]string{
 		"IDENTITY_INTERNAL_TOKEN=" + identityToken, "JWT_KEYPAIR_AUTOGEN=true", "JWT_AUTOGEN_DIR=" + t.TempDir(),
-		"GOOGLE_CLIENT_ID=test", "GOOGLE_CLIENT_SECRET=test", "REDIS_URL=redis://127.0.0.1:1/0",
+		// No address, so it keeps its sign-ins in memory. For one that does not answer it would wait 30 s.
+		"GOOGLE_CLIENT_ID=test", "GOOGLE_CLIENT_SECRET=test", "REDIS_URL=none",
 	}, common...)
 	w.providers.env = common
 	w.workloads.env = append([]string{
