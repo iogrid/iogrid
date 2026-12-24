@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""promote-to-internal-tester.py — fast-path TestFlight install for emrahbaysal@gmail.com.
+"""promote-to-internal-tester.py — fast-path TestFlight install for one tester.
 
 External beta groups (like vpn-beta) require Apple Beta App Review before
 ANY invited tester can install. Review needs App Store Connect metadata
@@ -9,7 +9,7 @@ TestFlight drop, that's a 1-4h wait + a separate metadata-fill workflow.
 INTERNAL beta groups skip review entirely. The only gate: the tester
 must be a member of the App Store Connect team. This script:
 
-  1. Reads emrahbaysal@gmail.com's user record on the team (POST
+  1. Reads the tester's user record on the team (POST
      /v1/users invites them if absent — they'll get an email + must
      accept once).
   2. Ensures a `vpn-internal` beta group exists with
@@ -17,7 +17,7 @@ must be a member of the App Store Connect team. This script:
   3. Adds the tester to that group (idempotent).
   4. Assigns the latest build to the group so the tester sees it.
 
-When emrahbaysal@gmail.com receives the TestFlight email, he can install
+When the tester receives the TestFlight email, they can install
 immediately — no review wait.
 
 Refs #574 #575.
@@ -28,6 +28,7 @@ Usage (from CI):
   ASC_ISSUER_ID=$APP_STORE_CONNECT_ISSUER_ID \
   ASC_KEY_PATH=$KEY_FILE \
   RUN_NUMBER=$github_run_number \
+  TESTER_EMAIL=... TESTER_FIRST=... TESTER_LAST=... \
   python3 promote-to-internal-tester.py
 
 NOT YET WIRED INTO mobile-ios-ci.yml — landing as a separate commit
@@ -45,9 +46,9 @@ KEY_ID = os.environ["ASC_KEY_ID"]
 ISSUER_ID = os.environ["ASC_ISSUER_ID"]
 KEY_PATH = os.environ["ASC_KEY_PATH"]
 RUN_NUMBER = os.environ.get("RUN_NUMBER", "")
-EMAIL = "emrahbaysal@gmail.com"
-FIRST = "Emrah"
-LAST = "Baysal"
+EMAIL = os.environ["TESTER_EMAIL"]
+FIRST = os.environ.get("TESTER_FIRST") or "Beta"
+LAST = os.environ.get("TESTER_LAST") or "Tester"
 BUNDLE = "io.iogrid.app"
 GROUP_NAME = "vpn-internal"
 

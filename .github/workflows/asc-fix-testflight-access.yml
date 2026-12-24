@@ -1,15 +1,16 @@
 name: asc-fix-testflight-access
-# One-shot, fast (ubuntu, no Xcode): make the founder SEE the latest build.
+# One-shot, fast (ubuntu, no Xcode): make the testers SEE the latest build.
 #
 # Root cause this fixes (#574/#700): the mobile-ios-ci "assign build to
 # vpn-beta" step keys on filter[version]={run_number} with a 10-min wait.
 # Build 167 finished ASC processing AFTER that window, so the assignment
 # silently skipped — 167 is VALID + BETA_APPROVED but was never attached
-# to vpn-beta, so TestFlight kept showing build 61 to the founder.
+# to vpn-beta, so TestFlight kept showing build 61.
 #
 # This workflow assigns the LATEST VALID build (by version) to both
-# vpn-beta and vpn-internal and ensures emrahbaysal@gmail.com is a tester
-# in both. STRICTLY ADDITIVE — it NEVER deletes a betaTester record (a
+# vpn-beta and vpn-internal and ensures the tester of the secrets
+# TESTFLIGHT_TESTER_* is in both; without them it only assigns the build.
+# STRICTLY ADDITIVE — it NEVER deletes a betaTester record (a
 # single betaTester is shared across ALL apps in the team; deleting it
 # would nuke TestFlight access everywhere).
 on:
@@ -28,8 +29,11 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
       ASC_KEY:       ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
       WANT_VERSION:  ${{ github.event.inputs.build_version }}
+      TESTER_EMAIL:  ${{ secrets.TESTFLIGHT_TESTER_EMAIL }}
+      TESTER_FIRST:  ${{ secrets.TESTFLIGHT_TESTER_FIRST_NAME }}
+      TESTER_LAST:   ${{ secrets.TESTFLIGHT_TESTER_LAST_NAME }}
     steps:
-      - name: Assign latest build to groups + ensure founder tester (additive only)
+      - name: Assign latest build to groups + ensure the tester (additive only)
         run: |
           python3 -m pip install --quiet --break-system-packages pyjwt cryptography requests
           python3 - <<'PY'
@@ -42,13 +46,16 @@ jobs:
           H = {'Authorization': f'Bearer {tok}', 'Content-Type': 'application/json'}
           BASE = 'https://api.appstoreconnect.apple.com'
           BUNDLE = 'io.iogrid.app'
-          TESTERS = [('emrahbaysal@gmail.com', 'Emrah', 'Baysal'),
-                     ('hat.yil@gmail.com', 'Hatice', 'Yilmaz')]
+          TESTERS = [(os.environ['TESTER_EMAIL'], os.environ['TESTER_FIRST'] or 'Beta',
+                      os.environ['TESTER_LAST'] or 'Tester')]
+          if not os.environ['TESTER_EMAIL']:
+              print('::notice::TESTFLIGHT_TESTER_EMAIL is not set: only the build is assigned')
+              TESTERS = []
           want = os.environ.get('WANT_VERSION', '').strip()
           # "Internal Testers" is Apple's default internal group and the ONLY
-          # group the founder (account holder / team member) is actually in.
-          # CI historically assigned builds to vpn-beta only, so the founder
-          # stayed frozen at build 61. Target the founder's real group first.
+          # group the account holder (a team member) is actually in. CI
+          # historically assigned builds to vpn-beta only, so that phone
+          # stayed frozen at build 61. Target the internal group first.
           TARGET_GROUPS = ('Internal Testers', 'vpn-beta', 'vpn-internal')
 
           app_id = requests.get(f'{BASE}/v1/apps?filter[bundleId]={BUNDLE}',
@@ -94,7 +101,7 @@ jobs:
                   headers=H, timeout=20).json().get('data', [])
               tid = existing[0]['id'] if existing else None
               if tid:
-                  print(f'tester {EMAIL} already exists: {tid}')
+                  print(f'tester already exists: {tid}')
               else:
                   # Create against EXTERNAL groups only — including an internal
                   # group here is ENTITY_ERROR.RELATIONSHIP.INVALID (run 27292845667).
@@ -104,7 +111,8 @@ jobs:
                       'attributes': {'email': EMAIL, 'firstName': FIRST, 'lastName': LAST},
                       'relationships': {'betaGroups': {'data': [{'type': 'betaGroups', 'id': i} for i in gids]}}}}
                   r = requests.post(f'{BASE}/v1/betaTesters', headers=H, json=payload, timeout=20)
-                  print(f'  create tester {EMAIL} (external groups: {len(gids)}): HTTP {r.status_code} {r.text[:600]}')
+                  print(f'  create tester (external groups: {len(gids)}): HTTP {r.status_code}',
+                        [e.get('code') for e in r.json().get('errors', [])])
                   if r.status_code in (200, 201):
                       tid = r.json()['data']['id']
               if not tid:
@@ -117,11 +125,11 @@ jobs:
                   r = requests.post(f'{BASE}/v1/betaGroups/{g["id"]}/relationships/betaTesters',
                                     headers=H, json={'data': [{'type': 'betaTesters', 'id': tid}]}, timeout=20)
                   if r.status_code in (200, 201, 204):
-                      print(f'  add {EMAIL} -> {gname}: HTTP {r.status_code} ADDED')
+                      print(f'  add tester -> {gname}: HTTP {r.status_code} ADDED')
                   elif r.status_code in (409, 422):
-                      print(f'  add {EMAIL} -> {gname}: HTTP {r.status_code} (already a member — no-op)')
+                      print(f'  add tester -> {gname}: HTTP {r.status_code} (already a member — no-op)')
                   else:
-                      print(f'  add {EMAIL} -> {gname}: HTTP {r.status_code} {r.text[:200]}')
+                      print(f'  add tester -> {gname}: HTTP {r.status_code} {r.text[:200]}')
 
           # VERIFY (read-only): each tester's ACTUAL group memberships + that
           # the target build is now attached to each group.
@@ -129,7 +137,7 @@ jobs:
           for EMAIL, tid in tids.items():
               fg = requests.get(f'{BASE}/v1/betaTesters/{tid}/betaGroups',
                                 headers=H, timeout=20).json().get('data', [])
-              print(f'  {EMAIL} is in groups:', [x['attributes']['name'] for x in fg])
+              print('  the tester is in groups:', [x['attributes']['name'] for x in fg])
           for gname in TARGET_GROUPS:
               g = gmap.get(gname)
               if not g:
@@ -139,5 +147,5 @@ jobs:
               vers = sorted({x['attributes'].get('version') for x in gb if x['attributes'].get('version')},
                             key=lambda v: int(v) if v.isdigit() else 0, reverse=True)[:6]
               print(f'  {gname} now has builds (top 6): {vers}')
-          print(f'::notice::done — founder should now see/receive build {bver}')
+          print(f'::notice::done — the testers should now see/receive build {bver}')
           PY
