@@ -6,7 +6,8 @@
 // turn. The app is the small one in probe/, which writes down what has arrived in it, and starts afresh
 // for each test. Everything is in results.json; the exit code is 1 when something did not do what it
 // should. Where an answer is missing for 5 s, look/ says what the app and the phone did then. With
-// TRY=start only the first seconds, touches and text are tried. film.txt has the times for film.h264.
+// TRY=start only the first seconds, touches and text are tried, with TRY=own the app is our own, which says nothing itself.
+// film.txt has the times for film.h264.
 package main
 
 import (
@@ -22,11 +23,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -176,7 +179,15 @@ func (v *visitor) run(app string, command []string) error {
 		name string
 		do   func() (any, error)
 	}
-	parts := []part{{"first_seconds", v.firstSeconds}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
+	if os.Getenv("TRY") == "own" {
+		answer, err := v.ownApp()
+		if err != nil {
+			v.wrong = append(v.wrong, "our own app: "+err.Error())
+		}
+		v.results["own_app"] = answer
+		return v.over(ended)
+	}
+	parts := []part{{"first_seconds", v.firstSeconds}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}, {"busy", v.busy}, {"web", v.web}}
 	if os.Getenv("TRY") != "start" {
 		parts = append(parts, []part{{"two_fingers", v.twoFingers}, {"turn", v.turns}, {"moving", v.moving},
 			{"slow_visitor", v.slow}, {"jpeg", v.jpeg}, {"home_and_again", v.again}, {"app_ends", v.appEnds}}...)
@@ -206,6 +217,11 @@ func (v *visitor) run(app string, command []string) error {
 		v.save()
 	}
 
+	return v.over(ended)
+}
+
+// over ends the demo as the relay does.
+func (v *visitor) over(ended <-chan error) error {
 	from := time.Now()
 	_ = v.conn.Close(websocket.StatusNormalClosure, "")
 	select {
@@ -421,6 +437,10 @@ func (v *visitor) start() {
 	}
 	v.mu.Unlock()
 	v.results["start_seconds"] = times
+	if os.Getenv("TRY") == "own" {
+		fmt.Fprintf(os.Stderr, "try: start: %v\n", times)
+		return
+	}
 	if err := v.find(); err != nil {
 		v.wrong = append(v.wrong, "the probe is not in the phone: "+err.Error())
 	}
@@ -601,13 +621,23 @@ func (v *visitor) slowly(answers map[string]any, between time.Duration, words ..
 	return wrong
 }
 
-// glass says how high the keyboard of glass is now. A phone in the hand shows it as long as somebody types.
-func (v *visitor) glass(answers map[string]any) error {
+// glass notes how high the keyboard of glass is after something. A phone with a keyboard at a cable takes it away while somebody
+// types on that, so this is no fault. What is typed has to be right with it and without it.
+func (v *visitor) glass(answers map[string]any, after string) {
+	time.Sleep(700 * time.Millisecond) // it moves
 	var height float64
 	v.last("keyboard", &height)
-	answers["keyboard_height_after_typing"] = height
-	if height == 0 {
-		return errors.New("the keyboard of glass has gone away while somebody types")
+	answers["glass after "+after] = height
+}
+
+// press sends a key and what is typed after it. The first thing that the app hears then has to be right.
+func (v *visitor) press(key, text, what, want string) error {
+	at := v.send(`{"t":"key","key":%q}`, key)
+	if text != "" {
+		v.send(`{"t":"text","text":%s}`, quote(text))
+	}
+	if e, heard := v.waits(at, what); !heard || !strings.HasSuffix(string(e.V), want) {
+		return fmt.Errorf("the key %q does not do what it should: %q", key, e.V)
 	}
 	return nil
 }
@@ -617,19 +647,155 @@ func (v *visitor) keys() (any, error) {
 	if err := v.begin(answers); err != nil {
 		return answers, err
 	}
+	v.glass(answers, "a tap")
 	v.shot("keyboard")
-	if err := v.enter(answers, "Hello iPhone 17", " a-b_c@d.e, f! g? (h) #1", " THE quick brown fox 0123456789"); err != nil {
+	err := v.enter(answers, "Hello iPhone 17", " a-b_c@d.e, f! g? (h) #1", " THE quick brown fox 0123456789")
+	if err == nil {
+		err = v.slowly(answers, 90*time.Millisecond, " one at a time")
+	}
+	if err != nil {
 		return answers, err
 	}
-	if err := v.slowly(answers, 90*time.Millisecond, " one at a time"); err != nil {
-		return answers, err
-	}
-	at := v.send(`{"t":"key","key":"delete"}`)
-	if e, heard := v.waits(at, "text"); !heard || !strings.HasSuffix(string(e.V), ` tim"`) {
-		return answers, errors.New("delete does not delete")
-	}
+	v.glass(answers, "letters")
 	v.shot("typed")
-	return answers, v.glass(answers)
+	for _, k := range []struct{ key, text, what, want string }{
+		{"delete", "", "text", ` tim"`},
+		{"arrow-left", "X", "text", ` tiXm"`},
+		{"arrow-right", "Y", "text", ` tiXmY"`},
+		{"enter", "", "enter", "true"},
+	} {
+		if err := v.press(k.key, k.text, k.what, k.want); err != nil {
+			return answers, err
+		}
+		v.glass(answers, k.key)
+	}
+	err = v.enter(answers, " and on")
+	v.glass(answers, "letters again")
+	var place [2]float64
+	v.last("field", &place)
+	v.tap(place[0], place[1])
+	v.glass(answers, "another tap")
+	return answers, err
+}
+
+// busy: all processors have something else to do, as in the minute after a start. Somebody types on, quickly, and corrects
+// himself. Nothing may overtake.
+func (v *visitor) busy() (any, error) {
+	answers := map[string]any{}
+	if err := v.begin(answers); err != nil {
+		return answers, err
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	var all sync.WaitGroup
+	for range 2 * runtime.NumCPU() {
+		all.Go(func() { _ = exec.CommandContext(ctx, "yes").Run() }) // its output goes nowhere
+	}
+	defer func() { stop(); all.Wait() }()
+	want, got := "", ""
+	at := time.Now()
+	for range 4 {
+		for _, r := range "zwölf Straßen, -- it's 你好🙂 " {
+			v.send(`{"t":"text","text":%s}`, quote(string(r)))
+			want += string(r)
+			if r == 'ö' || r == 's' {
+				v.send(`{"t":"text","text":"x"}`)
+				v.send(`{"t":"key","key":"delete"}`)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && got != want; time.Sleep(20 * time.Millisecond) {
+		v.last("text", &got)
+	}
+	answers["letters"], answers["ms"] = utf8.RuneCountInString(want), ms(time.Since(at))
+	if got != want {
+		return answers, fmt.Errorf("%q arrived as %q", want, got)
+	}
+	return answers, nil
+}
+
+// web: a page of the web in the app, with letters and keys.
+func (v *visitor) web() (any, error) {
+	answers := map[string]any{}
+	at := v.tap(0.95, 0.95)
+	e, ok := v.waits(at, "web")
+	if !ok {
+		return answers, errors.New("the page does not open")
+	}
+	var place [2]float64
+	_ = json.Unmarshal(e.V, &place)
+	time.Sleep(500 * time.Millisecond) // it is loaded, and now it is drawn
+	at = v.tap(place[0], place[1])
+	if _, ok := v.waits(at, "web_focus"); !ok {
+		return answers, errors.New("a tap on its field does not begin the typing")
+	}
+	time.Sleep(time.Second)
+	v.send(`{"t":"text","text":%s}`, quote(`Grüße "1" -- Aa`))
+	for _, r := range " straße 你好🙂x" {
+		v.send(`{"t":"text","text":%s}`, quote(string(r)))
+		time.Sleep(60 * time.Millisecond)
+	}
+	v.send(`{"t":"key","key":"delete"}`)
+	v.send(`{"t":"key","key":"enter"}`)
+	v.send(`{"t":"text","text":"!"}`)
+	want, got := "Grüße \"1\" -- Aa straße 你好🙂\n!", ""
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && got != want; time.Sleep(20 * time.Millisecond) {
+		v.last("web_text", &got)
+	}
+	var keys []string
+	for _, e := range v.events(at, "web_key") {
+		keys = append(keys, string(e.V))
+	}
+	answers["the_page_heard_the_keys"] = strings.Join(keys, " ")
+	v.glass(answers, "letters")
+	v.shot("web")
+	if got != want {
+		return answers, fmt.Errorf("%q arrived as %q", want, got)
+	}
+	return answers, nil
+}
+
+// ownApp goes through the app of this repository (mobile/ios) as a visitor who does not sign in, to its field for text. It
+// says nothing itself, so what is typed has to be looked at in the pictures.
+func (v *visitor) ownApp() (any, error) {
+	answers := map[string]any{}
+	step := func(name string, do func()) (changed bool) {
+		at := time.Now()
+		do()
+		changed = v.until(5*time.Second, func() bool { return v.first(at, func(picture) bool { return true }) != nil })
+		time.Sleep(2500 * time.Millisecond)
+		v.shot(name)
+		return changed
+	}
+	var wrong error
+	step("0-begin", func() { time.Sleep(6 * time.Second) })
+	for _, tap := range []struct {
+		name string
+		x, y float64
+	}{{"1-skip", 0.92, 0.096}, {"2-skip-for-now", 0.5, 0.914}, {"3-continue", 0.5, 0.912}, {"4-region", 0.5, 0.675}, {"5-search", 0.5, 0.148}} {
+		if !step(tap.name, func() { v.tap(tap.x, tap.y) }) {
+			wrong = errors.Join(wrong, fmt.Errorf("after the tap %q nothing changes", tap.name))
+		}
+	}
+	step("6-typed", func() {
+		for _, r := range "Straße 你好 Ab" {
+			v.send(`{"t":"text","text":%s}`, quote(string(r)))
+			time.Sleep(90 * time.Millisecond)
+		}
+	})
+	step("7-deleted", func() {
+		for range 6 {
+			v.send(`{"t":"key","key":"delete"}`)
+			time.Sleep(90 * time.Millisecond)
+		}
+	})
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	answers["pictures"] = len(v.pictures)
+	if s := v.state(); s != "running" {
+		wrong = errors.Join(wrong, fmt.Errorf("at the end it is %q", s))
+	}
+	return answers, wrong
 }
 
 // letters without a key. The first text of an app that has just started is one of them.
@@ -643,8 +809,9 @@ func (v *visitor) letters() (any, error) {
 		err = errors.Join(v.slowly(answers, 90*time.Millisecond, " straße für zwölf", " déjà vu", " مرحبا بك", " 你好吗", " a🙂b", ` it's "so" --`),
 			v.slowly(answers, 0, " Übergrößenträger"))
 	}
+	v.glass(answers, "letters")
 	v.shot("letters")
-	return answers, errors.Join(err, v.glass(answers))
+	return answers, err
 }
 
 func quote(s string) string {
