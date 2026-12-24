@@ -28,8 +28,9 @@ use crate::{Runner, RunnerKind, Stop, StopReason};
 const REPORT_LIMIT: Duration = Duration::from_secs(12 * 3600);
 /// More of them are kept only while the service counts on them.
 const REPORTS_KEPT: usize = 200;
-/// Time for the last lines of a log to go out.
-const LAST_LINES: Duration = Duration::from_secs(60);
+/// Time for the last lines of a log to go out: as long as a result may take when the
+/// service is away. There is no other build for this Mac meanwhile.
+const LAST_LINES: Duration = Duration::from_secs(600);
 /// The same when the program ends. macOS kills it soon after.
 const LAST_LINES_AT_SHUTDOWN: Duration = Duration::from_secs(3);
 /// Time for the running builds to end and to clean up when the program ends.
@@ -402,12 +403,16 @@ async fn build_it(
         logs.say(why);
     }
     drop(logs);
-    let limit = match end {
-        End::Stopped(_) => LAST_LINES_AT_SHUTDOWN,
-        _ => LAST_LINES,
+    let late = async {
+        tokio::select! {
+            _ = stop.wait() => tokio::time::sleep(LAST_LINES_AT_SHUTDOWN).await,
+            () = tokio::time::sleep(LAST_LINES) => {}
+        }
     };
-    if tokio::time::timeout(limit, &mut sending).await.is_err() {
-        sending.abort();
+    tokio::select! {
+        biased;
+        _ = &mut sending => {}
+        () = late => sending.abort(),
     }
     end
 }

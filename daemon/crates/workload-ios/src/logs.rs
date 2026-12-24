@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,14 +15,16 @@ use crate::{Secrets, Stop, StopReason};
 
 /// A line longer than this is passed on in parts.
 const LONG_LINE: usize = 64 * 1024;
-/// Lines that wait for the network. More are dropped, so that a slow network
-/// never stops a build.
+/// Lines that wait for the network or for a service that is away, and their bytes. More
+/// are dropped, so that neither stops a build or fills the memory of the Mac.
 const WAITING_LINES: usize = 20_000;
+const WAITING_BYTES: usize = 16 << 20;
 /// How long lines are collected for one request.
 const COLLECT: Duration = Duration::from_millis(500);
 const LINES_PER_REQUEST: usize = 500;
 const BYTES_PER_REQUEST: usize = 256 * 1024;
-const TRIES: u32 = 4;
+/// The pause before lines are sent again is between these two.
+const PAUSES: (Duration, Duration) = (COLLECT, Duration::from_secs(5));
 
 /// Replaces the values of secrets by `***`. build-gateway does the same once more
 /// (`internal/builds/secrets.go`), so both have to find the same places.
@@ -177,8 +179,15 @@ impl Masker {
 /// Takes the lines of a build. Never waits for the network.
 pub(crate) struct Logs {
     lines: mpsc::Sender<(&'static str, String)>,
-    dropped: Arc<AtomicU64>,
+    waiting: Arc<Waiting>,
     masker: Arc<Masker>,
+}
+
+/// What waits and what found no place.
+#[derive(Default)]
+struct Waiting {
+    bytes: AtomicUsize,
+    dropped: AtomicU64,
 }
 
 impl Logs {
@@ -189,12 +198,12 @@ impl Logs {
         masker: Arc<Masker>,
         stop: Stop,
     ) -> (Self, JoinHandle<()>) {
-        let (lines, waiting) = mpsc::channel(WAITING_LINES);
-        let dropped = Arc::new(AtomicU64::new(0));
-        let task = tokio::spawn(send(attempt, waiting, Arc::clone(&dropped), stop));
+        let (lines, queue) = mpsc::channel(WAITING_LINES);
+        let waiting = Arc::<Waiting>::default();
+        let task = tokio::spawn(send(attempt, queue, Arc::clone(&waiting), stop));
         let logs = Self {
             lines,
-            dropped,
+            waiting,
             masker,
         };
         (logs, task)
@@ -204,7 +213,7 @@ impl Logs {
     pub(crate) fn nowhere() -> Self {
         Self {
             lines: mpsc::channel(1).0,
-            dropped: Arc::default(),
+            waiting: Arc::default(),
             masker: Arc::default(),
         }
     }
@@ -219,8 +228,11 @@ impl Logs {
             return;
         }
         let text = String::from_utf8_lossy(masked).into_owned();
-        if self.lines.try_send((stream, text)).is_err() {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+        let size = text.len();
+        let before = self.waiting.bytes.fetch_add(size, Ordering::Relaxed);
+        if before + size > WAITING_BYTES || self.lines.try_send((stream, text)).is_err() {
+            self.waiting.bytes.fetch_sub(size, Ordering::Relaxed);
+            self.waiting.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -233,27 +245,29 @@ impl Logs {
 
 async fn send(
     attempt: Attempt,
-    mut waiting: mpsc::Receiver<(&'static str, String)>,
-    dropped: Arc<AtomicU64>,
+    mut queue: mpsc::Receiver<(&'static str, String)>,
+    waiting: Arc<Waiting>,
     stop: Stop,
 ) {
-    while let Some(first) = waiting.recv().await {
+    while let Some(first) = queue.recv().await {
         tokio::time::sleep(COLLECT).await;
         let mut bytes = first.1.len();
         let mut batch = vec![first];
         while batch.len() < LINES_PER_REQUEST && bytes < BYTES_PER_REQUEST {
-            let Ok(line) = waiting.try_recv() else { break };
+            let Ok(line) = queue.try_recv() else { break };
             bytes += line.1.len();
             batch.push(line);
         }
+        waiting.bytes.fetch_sub(bytes, Ordering::Relaxed);
         // One request holds lines of one stream only.
         for run in batch.chunk_by(|a, b| a.0 == b.0) {
             let lines: Vec<&str> = run.iter().map(|l| l.1.as_str()).collect();
             if !deliver(&attempt, run[0].0, &lines, &stop).await {
-                dropped.fetch_add(lines.len() as u64, Ordering::Relaxed);
+                let lost = lines.len() as u64;
+                waiting.dropped.fetch_add(lost, Ordering::Relaxed);
             }
         }
-        let lost = dropped.swap(0, Ordering::Relaxed);
+        let lost = waiting.dropped.swap(0, Ordering::Relaxed);
         if lost > 0 {
             let text = format!("[iogrid] {lost} lines of the log are missing here");
             deliver(&attempt, "stderr", &[&text], &stop).await;
@@ -261,8 +275,10 @@ async fn send(
     }
 }
 
+/// A service that is away is waited for: the lines of a build are all that a customer has
+/// of one that failed. Whoever waits for the end of the log gives up in the end.
 async fn deliver(attempt: &Attempt, stream: &str, lines: &[&str], stop: &Stop) -> bool {
-    for _ in 0..TRIES {
+    loop {
         match attempt.logs(stream, lines).await {
             Answer::Taken => return true,
             Answer::Over => {
@@ -270,10 +286,9 @@ async fn deliver(attempt: &Attempt, stream: &str, lines: &[&str], stop: &Stop) -
                 return false;
             }
             Answer::Refused(_) => return false,
-            Answer::Later(pause) => tokio::time::sleep(pause.min(Duration::from_secs(5))).await,
+            Answer::Later(pause) => tokio::time::sleep(pause.clamp(PAUSES.0, PAUSES.1)).await,
         }
     }
-    false
 }
 
 #[cfg(test)]
@@ -313,6 +328,24 @@ mod tests {
         for (line, expected) in cases {
             assert_eq!(m.mask(line), expected);
         }
+    }
+
+    #[test]
+    fn what_waits_for_the_service_has_a_bound() {
+        let (lines, mut queue) = mpsc::channel(WAITING_LINES);
+        let logs = Logs {
+            lines,
+            waiting: Arc::default(),
+            masker: Arc::default(),
+        };
+        let line = vec![b'x'; LONG_LINE];
+        for _ in 0..2 * WAITING_BYTES / LONG_LINE {
+            logs.line("stdout", &line);
+        }
+        let half = WAITING_BYTES / LONG_LINE;
+        assert_eq!(logs.waiting.bytes.load(Ordering::Relaxed), WAITING_BYTES);
+        assert_eq!(logs.waiting.dropped.load(Ordering::Relaxed), half as u64);
+        assert_eq!(std::iter::from_fn(|| queue.try_recv().ok()).count(), half);
     }
 
     #[test]

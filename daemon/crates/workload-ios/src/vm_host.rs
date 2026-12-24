@@ -238,7 +238,11 @@ mod unix {
         let pid = match serde_json::from_str(&line) {
             Ok(Answer::Pid(pid @ 2..)) => pid,
             Ok(Answer::No(why)) => return Err(no(&why)),
-            _ => return Err(no("the program that launchd starts for it does not answer")),
+            // Whatever else comes there are the last words of that program.
+            _ => {
+                let why = "the program that launchd starts for it does not answer";
+                return Err(no(&format!("{why}: {}", line.trim())));
+            }
         };
         let last_words = Arc::new(Mutex::new(Vec::new()));
         let words = Arc::clone(&last_words);
@@ -350,6 +354,18 @@ mod tests {
             ]
             .concat()
         );
+    }
+
+    #[tokio::test]
+    async fn a_program_that_is_no_starter_says_why() {
+        let old = Child {
+            program: "sh".into(),
+            args: ["-c", "echo no such command >&0"].map(String::from).into(),
+            state_dir: "/".into(),
+        };
+        let order = Order::new(BUILD, &blocked(), None);
+        let why = old.start(&order).await.unwrap_err();
+        assert!(why.ends_with("does not answer: no such command"), "{why}");
     }
 
     #[test]

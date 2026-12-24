@@ -133,7 +133,8 @@ the same name again replaces it. A name has 1 to 128 characters from
 `A-Z a-z 0-9 . _ + -` and does not begin with a dot. A build has at most 50.
 
 **Order.** `running` when the VM is up, then the results, then the final status.
-Log lines may come before `running`. The customer pays from `running` on, so the Mac must
+Log lines may come before `running`. The Mac repeats them while the service is away, and keeps up
+to 16 MB; after the build it waits ten minutes for the last ones. The customer pays from `running` on, so the Mac must
 not send it before the VM answers. A Mac does not load an image for one build: its program
 brings images by itself, one at a time ([ADR 0001](./0001-ios-build-isolation.md), Addendum
 13), and until one is there it says `cannot_fetch` with `images`. It begins only when `running` was accepted. Without that report a build has no

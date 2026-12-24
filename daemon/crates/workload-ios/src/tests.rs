@@ -302,6 +302,7 @@ struct Seen {
     status_answers: VecDeque<u16>,
     log: String,
     log_answer: u16,
+    log_tries: usize,
     source: Vec<u8>,
     /// Break the first download off after so many bytes.
     source_breaks_at: Option<usize>,
@@ -441,10 +442,16 @@ async fn take_log(
     State(s): State<Service>,
     UrlPath(attempt): UrlPath<String>,
     Json(body): Json<Value>,
-) -> StatusCode {
+) -> (StatusCode, [(&'static str, &'static str); 1]) {
     let mut seen = s.seen();
+    seen.log_tries += 1;
+    let status = StatusCode::from_u16(seen.log_answer).unwrap();
+    let answer = (status, [("Retry-After", "0")]);
     if seen.log_answer == 409 {
         seen.is_over(&attempt);
+    }
+    if !status.is_success() {
+        return answer;
     }
     for line in body["lines"].as_array().unwrap() {
         let line = format!(
@@ -454,7 +461,7 @@ async fn take_log(
         );
         seen.log += &line;
     }
-    StatusCode::from_u16(seen.log_answer).unwrap()
+    answer
 }
 
 async fn give_source(State(s): State<Service>, headers: HeaderMap) -> Response {
@@ -709,6 +716,21 @@ async fn a_cancelled_build_is_stopped() {
         program.task.await.unwrap();
         assert!(service.running_only(), "no final report");
     }
+}
+
+#[tokio::test]
+async fn the_log_of_a_build_waits_for_a_service_that_is_away() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "echo why it fails; exit 3")]).await;
+    service.seen().log_answer = 503;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    wait_for("some tries", || service.seen().log_tries >= 6).await;
+    assert!(mac.left().is_empty(), "it keeps its VM meanwhile");
+    service.seen().log_answer = 202;
+    assert_eq!(service.end_of(ONE).await["exit_code"], 3);
+    let log = service.seen().log.clone();
+    assert!(log.contains("stdout: why it fails\n"), "{log}");
+    assert!(!log.contains("are missing"), "{log}");
 }
 
 #[tokio::test]
@@ -1667,6 +1689,25 @@ async fn only_as_many_images_stay_as_the_owner_wants() {
         .unwrap();
     let here = images.here();
     assert_eq!((here.len(), here[0].record.xcode.as_str()), (1, "27.3"));
+}
+
+#[tokio::test]
+async fn a_large_image_needs_all_its_space() {
+    let mac = Mac::without_image();
+    let mut settings = mac.settings();
+    let large = Ready {
+        gb: 84,
+        ..settings.catalog[0]
+    };
+    settings.catalog = Box::leak(Box::new([large]));
+    let images = Images::new(&settings);
+    // 84 GB for the image and 40 for a build.
+    mac.write("free-gb", "123");
+    let broken = images.run(&Job::Fetch(large), |_| {}).await.unwrap_err();
+    assert_eq!(broken.why(), "too little space: 123 GB free, 124 GB needed");
+    assert_eq!(mac.count("pull"), 0);
+    mac.write("free-gb", "124");
+    images.run(&Job::Fetch(large), |_| {}).await.unwrap();
 }
 
 #[tokio::test]
