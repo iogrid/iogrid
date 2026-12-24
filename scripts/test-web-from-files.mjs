@@ -291,8 +291,9 @@ async function main() {
       async open(link) {
         if (link.problem) return link;
         const back = await go(link);
-        const session = await (await go(`${base}/api/auth/session`)).json();
-        return { user: session?.user, problem: `callback ${back.status} to ${back.headers.get("location")}` };
+        const answer = await go(`${base}/api/auth/session`);
+        const session = await answer.json();
+        return { user: session?.user, renewed: answer.headers.getSetCookie(), problem: `callback ${back.status} to ${back.headers.get("location")}` };
       },
     };
   }
@@ -335,6 +336,9 @@ async function main() {
   // The middleware runs in the edge runtime, which has its own process.env.
   const inside = await first.go(base + page);
   check(`${page} opens with the session`, inside.status === 200, `${inside.status} ${inside.headers.get("location")}`);
+  // An answer that arrives after a sign-out must not bring a session with it.
+  const renewed = [...first.renewed, ...inside.headers.getSetCookie(), ...(await first.go(`${base}/account`)).headers.getSetCookie()];
+  check("only the sign-in gives a session", !renewed.some((c) => c.includes("session-token")), renewed.map((c) => c.split("=")[0]).join(", "));
   const elsewhere = await signIn(other.base);
   check("the other server knows the same person", !!first.user?.id && elsewhere.user?.id === first.user.id, `${elsewhere.user?.id}, not ${first.user?.id}`);
   other.stop();

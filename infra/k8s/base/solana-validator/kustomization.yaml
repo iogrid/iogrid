@@ -5,6 +5,8 @@ resources:
   - statefulset.yaml
   - service.yaml
   - bootstrap-job.yaml
+  - networkpolicy.yaml
+  - networkpolicy-bootstrap.yaml
 commonLabels:
   app.kubernetes.io/part-of: iogrid
   app.kubernetes.io/component: solana-test-validator

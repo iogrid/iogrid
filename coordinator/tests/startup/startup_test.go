@@ -182,13 +182,14 @@ func table(tmp string) []service {
 		},
 		{
 			name: "telemetry-svc", database: true, table: "goose_db_version",
-			secrets: []string{"ADMIN_TOKEN", "MIMIR_BASIC_AUTH", "LOKI_BASIC_AUTH"},
+			secrets: []string{token, "ADMIN_TOKEN", "MIMIR_BASIC_AUTH", "LOKI_BASIC_AUTH"},
 			env: map[string]string{
 				"COLLECTOR_CONFIG_PATH": filepath.Join(tmp, "otelcol.yaml"), "SLO_DIR": services + "/telemetry-svc/slo",
 				"MIMIR_URL": "http://mimir.invalid", "LOKI_URL": "http://loki.invalid",
 			},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "POST", "/status/incidents", "Authorization", "Bearer "+r.value["ADMIN_TOKEN"], "{}")
+				r.guarded(t, "POST", "/admin/reload", "Authorization", "Bearer "+r.value[token], "")
 			},
 		},
 		{
@@ -452,6 +453,7 @@ func TestStartFromFiles(t *testing.T) {
 			})
 		}
 	}
+	t.Run("refused at first", func(t *testing.T) { refusedAtFirst(t, w) })
 	t.Run("transparency-report", func(t *testing.T) { transparencyReport(t, w) })
 	t.Run("transparency-report set twice", func(t *testing.T) { setTwice(t, w, "transparency-report") })
 
@@ -464,6 +466,54 @@ func TestStartFromFiles(t *testing.T) {
 			t.Errorf("no test starts %s from files", b.Name())
 		}
 	}
+}
+
+// refusedAtFirst starts the services that run without their store, too. A new pod is
+// refused until the network policies know its address, and must not stay without it.
+func refusedAtFirst(t *testing.T, w *world) {
+	for _, s := range table(t.TempDir()) {
+		if s.name != "identity-svc" && s.name != "telemetry-svc" {
+			continue
+		}
+		t.Run(s.name, func(t *testing.T) {
+			r := newRun(t, w, s)
+			if s.valkeyDB > 0 {
+				r.env["REDIS_URL"] = withDatabase("redis://"+opensLate(t, w.valkey.admin.Options().Addr), s.valkeyDB)
+			} else {
+				_, port, _ := net.SplitHostPort(opensLate(t, net.JoinHostPort(w.pg.host, w.pg.port)))
+				writeFile(t, r.db.dir, "port", port)
+			}
+			r.start(t, s.name)
+			r.ready(t)
+			if s.valkeyDB > 0 {
+				eventually(t, "its connection to Valkey", func() bool { return w.valkey.connected(t, s.valkeyDB) })
+			} else {
+				r.hasTable(t, s.table)
+			}
+			r.stop(t)
+			r.silent(t)
+		})
+	}
+}
+
+// opensLate hands connections on to an address, but none in the 4 seconds after the
+// first one. That is longer than one try takes.
+func opensLate(t *testing.T, to string) string {
+	var once sync.Once
+	var opens time.Time
+	return listen(t, "127.0.0.1:0", func(c net.Conn) {
+		once.Do(func() { opens = time.Now().Add(4 * time.Second) })
+		if time.Now().Before(opens) {
+			return
+		}
+		far, err := net.Dial("tcp", to)
+		if err != nil {
+			return
+		}
+		defer far.Close()
+		go func() { _, _ = io.Copy(far, c) }()
+		_, _ = io.Copy(c, far)
+	})
 }
 
 func (r *run) hasTable(t *testing.T, name string) {

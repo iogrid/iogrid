@@ -277,13 +277,14 @@ func TestParseBuild(t *testing.T) {
 type service struct {
 	t *testing.T
 
-	mu     sync.Mutex
-	calls  []string
-	got    buildRequest
-	source []byte
-	view   buildView
-	hang   bool // the build never begins
-	ended  chan struct{}
+	mu      sync.Mutex
+	calls   []string
+	got     buildRequest
+	source  []byte
+	view    buildView
+	hang    bool   // the build never begins
+	warning string // about the room for its results
+	ended   chan struct{}
 }
 
 const wantLog = "one\ntwo \"***\"\nthree\n"
@@ -322,7 +323,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&s.got); err != nil {
 			s.t.Error(err)
 		}
-		answer(202, map[string]any{"build_id": "b1", "status": "awaiting_source"})
+		answer(202, map[string]any{"build_id": "b1", "status": "awaiting_source", "room_left_bytes": 700 << 20, "warning": s.warning})
 	case "PUT /v1/builds/b1/source":
 		if first {
 			w.Header().Set("Retry-After", "0")
@@ -424,6 +425,9 @@ func TestBuild_SurvivesLostConnections(t *testing.T) {
 	if s.got.Source != "upload" || s.got.BuildCommand != "make" || s.got.TimeoutSecs != 600 || s.got.Secrets["PW"] != "hunter22" || len(s.source) == 0 {
 		t.Fatalf("sent %+v and %d bytes", s.got, len(s.source))
 	}
+	if !strings.Contains(said.String(), "700 MB are left for the files of your builds") {
+		t.Errorf("the tool does not say how much room is left:\n%s", said)
+	}
 	if strings.Contains(said.String(), "hunter22") {
 		t.Fatalf("the tool showed the secret:\n%s", said)
 	}
@@ -462,7 +466,10 @@ func TestBuild_NotAllowed(t *testing.T) {
 		{507, "store_full", exitService}, {413, "too_much_stored", exitUsage}} {
 		var n atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			n.Add(1)
+			if n.Add(1) > 1 { // it tries again: wrong, and it would do so for long
+				w.WriteHeader(400)
+				return
+			}
 			w.WriteHeader(c.status)
 			fmt.Fprintf(w, `{"error":%q,"message":"because"}`, c.code)
 		}))
@@ -491,7 +498,7 @@ func TestBuild_Cancel(t *testing.T) {
 		{"no Mac in time", buildOptions{command: "x", maxWait: 50 * time.Millisecond}, false, exitService, 1},
 	} {
 		s, client, said := startService(t, buildView{Status: "queued", QueuePosition: 2, WaitingReason: "no trusted Mac is connected"})
-		s.hang = true
+		s.hang, s.warning = true, "there may be too little room"
 		c.opts.dir = t.TempDir()
 		write(t, c.opts.dir, "a", "x")
 		ctx, cancel := context.WithCancel(context.Background())
@@ -510,6 +517,9 @@ func TestBuild_Cancel(t *testing.T) {
 			}
 		}
 		s.mu.Unlock()
+		if (c.opts.attach == "") != strings.Contains(said.String(), "warning: there may be too little room\n") {
+			t.Errorf("%s: said:\n%s", c.name, said)
+		}
 		if n != c.deletes || !strings.Contains(said.String(), "no trusted Mac is connected (place 2 in the queue)") {
 			t.Errorf("%s: %d cancellations, want %d; said:\n%s", c.name, n, c.deletes, said)
 		}

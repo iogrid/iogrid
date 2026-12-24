@@ -204,7 +204,7 @@ func main() {
 		Logger:        logger,
 	})
 
-	if err := sharedserver.Run(ctx, sharedserver.Options{
+	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
@@ -212,7 +212,15 @@ func main() {
 		// Files and the live log take longer than the limits for a plain request;
 		// internal/server sets its own.
 		LongLivedStreams: true,
-	}); err != nil {
+	})
+	// A transfer that Run has cut off still tells the store and the count. Run takes 5 of the
+	// 30 seconds that Kubernetes gives.
+	last, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := svc.Wait(last); err != nil {
+		logger.Warn("stopped in the middle; another pod cleans up", slog.String("error", err.Error()))
+	}
+	if err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)
 	}

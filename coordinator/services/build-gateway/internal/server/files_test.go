@@ -150,30 +150,51 @@ func TestLimits_Answers(t *testing.T) {
 	if b, _ := expect(t, ts, 507, "PUT", in, "", "x", sum); !strings.Contains(b, `"store_full"`) || !strings.Contains(b, "costs nothing") {
 		t.Errorf("the store is full: %s", b)
 	}
+	hooks.files.Fail(errors.New("refused"))
+	if b, _ := expect(t, ts, 507, "PUT", in, "", "x", sum); !strings.Contains(b, `"store_unavailable"`) || !strings.Contains(b, "costs nothing") {
+		t.Errorf("the store is away: %s", b)
+	}
+	hooks.files.Fail(nil)
+	expect(t, ts, 201, "PUT", in, "", "x", sum)
+	hooks.files.Fail(errors.New("refused"))
+	// A file that is asked for is still there the next time.
+	if b, h := expect(t, ts, 503, "GET", "/v1/builds/"+id+"/artifacts/App.txt", "api-key-pro", "", nil); !strings.Contains(b, `"store_unavailable"`) || h.Get("Retry-After") == "" {
+		t.Errorf("a result from a store that is away: %s, %v", b, h)
+	}
 	hooks.files.Fail(nil)
 
-	for range 2 { // follow the log
+	for _, want := range []int{200, 200, 429} { // follow the log
 		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/builds/"+id+"/logs", nil)
 		req.Header.Set("Authorization", "Bearer api-key-pro")
 		resp, err := http.DefaultClient.Do(req)
-		if err != nil || resp.StatusCode != 200 {
-			t.Fatal(resp, err)
+		if err != nil {
+			t.Fatal(err)
 		}
 		defer resp.Body.Close()
-	}
-	if b, h := expect(t, ts, 429, "GET", "/v1/builds/"+id+"/logs", "api-key-pro", "", nil); !strings.Contains(b, `"too_many_log_readers"`) || h.Get("Retry-After") == "" {
-		t.Errorf("a third reader: %s, %v", b, h)
+		if resp.StatusCode != want {
+			t.Fatalf("a reader of the log: %d, want %d", resp.StatusCode, want)
+		}
+		if want == 429 {
+			if b, _ := io.ReadAll(resp.Body); !strings.Contains(string(b), `"too_many_log_readers"`) || resp.Header.Get("Retry-After") == "" {
+				t.Errorf("a third reader: %s, %v", b, resp.Header)
+			}
+		}
 	}
 
-	for range 3 {
-		submitted(t, ts, validBody())
+	for n := range 5 {
+		// With the default limits: a result may have 500 of 2500 MB.
+		answer := submitted(t, ts, validBody())
+		warning, _ := answer["warning"].(string)
+		if left, _ := answer["room_left_bytes"].(float64); left != 2500<<20-1 || (warning != "") != (n > 2) {
+			t.Errorf("order %d: room_left_bytes %v, warning %q", n+2, answer["room_left_bytes"], warning)
+		}
 	}
 	for _, query := range []string{"", "?limit=1000"} {
 		if b, _ := expect(t, ts, 200, "GET", "/v1/builds"+query, "api-key-pro", "", nil); !strings.HasSuffix(b, `"count":3}`+"\n") {
 			t.Errorf("a list%s: %.300s", query, b)
 		}
 	}
-	for n := 5; ; n++ {
+	for n := 7; ; n++ {
 		resp := doReq(t, ts, "POST", "/v1/builds", "api-key-pro", validBody(), nil)
 		if resp.StatusCode == http.StatusAccepted && n <= builds.DefaultLimits.OpenBuilds {
 			continue
@@ -215,7 +236,7 @@ func TestErrors_DoNotShowOurInside(t *testing.T) {
 	ts, hooks := newTestServer(t)
 	id, _ := submitted(t, ts, `{"source":"upload","build_command":"make"}`)["build_id"].(string)
 	hooks.files.Fail(errors.New("dial tcp 10.0.0.7:8333: refused"))
-	b, _ := expect(t, ts, 500, "PUT", "/v1/builds/"+id+"/source", "api-key-pro", "x", map[string]string{"X-Iogrid-Sha256": sumOf("x")})
+	b, _ := expect(t, ts, 507, "PUT", "/v1/builds/"+id+"/source", "api-key-pro", "x", map[string]string{"X-Iogrid-Sha256": sumOf("x")})
 	if strings.Contains(b, "10.0.0.7") {
 		t.Fatalf("answer = %s", b)
 	}

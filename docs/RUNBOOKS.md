@@ -23,7 +23,7 @@ What is still there:
 
 ### 1.1 Bringing the removal to a running system
 
-A merge does not do it. The image reroll changes images only, so the worker keeps its old image with the payout program in it, and both Deployments keep the key.
+The image reroll changes images only, so these steps are done once by hand.
 
 **1. The worker, at once.** It waits for nothing: no other service calls it.
 
@@ -31,7 +31,7 @@ A merge does not do it. The image reroll changes images only, so the worker keep
 kubectl -n iogrid delete deployment/settlement-worker service/settlement-worker --ignore-not-found
 ```
 
-**2. `billing-svc` without the key, and who may call it.** After the reroll has brought its new image. Read the difference first: the image must not be in it.
+**2. `billing-svc` as the manifests have it, and who may call it.** After the reroll has brought its new image. Read the difference first: the image must not be in it.
 
 ```bash
 kubectl kustomize infra/k8s/overlays/prod | yq '
@@ -58,18 +58,14 @@ kubectl -n iogrid port-forward deploy/billing-svc 18080:8080 &
 curl -s -o /dev/null -w '%{http_code}\n' localhost:18080/v1/solana/wallet    # 404
 curl -s -o /dev/null -w '%{http_code}\n' localhost:18080/v1/grid/balance     # 503
 
-# From a pod that may not call it: "closed". Take one that may go anywhere itself
-# (web and admin may not, they say "closed" also when billing-svc is open), and
-# show that with a service that is open.
-kubectl -n iogrid exec iogrid-pg-1 -c postgres -- timeout 5 bash -c '</dev/tcp/gateway-bff/8080' && echo open || echo closed    # open
-kubectl -n iogrid exec iogrid-pg-1 -c postgres -- timeout 5 bash -c '</dev/tcp/billing-svc/8080' && echo open || echo closed    # closed
+# Who gets in: section 6, steps 2 and 3, with billing-svc.
 
 # A caller still gets in: gateway-bff passes this on and returns the answer of
 # billing-svc: 503 "offramp disabled". 502 = it is shut out.
 curl -s -w '\n%{http_code}\n' -X POST https://api.iogrid.org/api/v1/webhooks/offramp/none
 ```
 
-A new caller of `billing-svc` must be added to `infra/k8s/base/billing-svc/networkpolicy.yaml`, or it gets no connection. The chart (`allowFrom`) and `scripts/check-public-routes.py` have the same list; CI fails when they differ.
+A new caller of `billing-svc` gets no connection until it is in the table and the policies ([`infra/k8s/README.md`](../infra/k8s/README.md#network-policies)); CI fails when they differ.
 
 ---
 
@@ -530,11 +526,278 @@ Adding a new operator-facing env var to any coordinator service or to the Next.j
 
 ---
 
-## 6. iOS builds — object store, keys, trusted Macs
+## 6. Network policies, one at a time
+
+Each workload has one policy for both directions ([`infra/k8s/README.md`](../infra/k8s/README.md#network-policies)); what it opens is in `infra/k8s/connections.yaml`. Apply **one file, prove it, then the next**, and never a whole overlay.
+
+**1. Compare the running system with the table, before the first and after each one.** A policy that is not applied yet is named as "has no NetworkPolicy", a workload that does not run here as "in the table and in no file", and the pod `probe` of step 2 as not in the table. So is a workload that the repository no longer has: delete it. At the end only lines of the second kind may be left.
+
+First the two addresses that only this installation knows. They never go into Git: a file whose name ends in `.local.yaml` is ignored. Where no node has a public address, or no mail is sent, write the word `none`.
+
+```yaml
+# infra/k8s/installation.local.yaml
+nodes: []  # FILL IN the public addresses of the nodes: [203.0.113.7/32]. `kubectl get nodes -o wide` shows them.
+mail: []   # FILL IN the mail server: [{ipBlock: {cidr: 203.0.113.25/32}}]. In this cluster: its namespace and its pods, not its address.
+```
+
+```bash
+kubectl -n iogrid get deployment,statefulset,daemonset,job,cronjob,pod,cluster.postgresql.cnpg.io,pooler.postgresql.cnpg.io,networkpolicy -o yaml > /dev/shm/net.yaml
+python3 scripts/check-network-policies.py --installation infra/k8s/installation.local.yaml /dev/shm/net.yaml
+
+# The peers outside the namespace. Each line must find a pod, and the API must be on 6443.
+kubectl -n kube-system get pods -l app.kubernetes.io/name=traefik
+kubectl -n kube-system get pods -l k8s-app=kube-dns
+kubectl -n cnpg-system get pods -l app.kubernetes.io/name=cloudnative-pg
+kubectl -n default get endpoints kubernetes
+```
+
+Then the settings. This prints the name of each setting with an address, and of its value the host and the port only, never a login, a path or a key; `?` is a value it cannot take apart, and you look at that one yourself. Two switches are there as well.
+
+```bash
+# settings
+kubectl -n iogrid get deployment,statefulset,daemonset,cronjob,configmap,secret -o json | jq -r '
+  def host: rtrimstr("\n")
+    | (capture("^[a-z][a-z0-9+.-]*://([^/?#@]*@)?(?<h>[\\w.-]+(:\\d+)?)([/?#][^@]*)?$")
+    // capture("^(?<h>[\\w-]*(\\.[\\w-]+)*:\\d+|[\\w-]+(\\.[\\w-]+)+|\\d+)$") // {h: "?"}).h;
+  def switch: test("^(google_client_id|iogrid_private_beta)$"; "i");
+  def wanted: switch or test("(^|_)(url|uri|dsn|addr|address|host|port|endpoint)(_file)?$"; "i");
+  def shown($name): if $name | switch | not then host elif IN("", "true", "false") then tojson else "set" end;
+  .items[] | "\(.kind)/\(.metadata.name)" as $o
+  | if .kind == "Secret" or .kind == "ConfigMap" then
+      (.kind == "Secret") as $secret | .data // {} | to_entries[] | select(.key | wanted)
+      | "\($o) \(.key) \(.key as $name | .value | if $secret then @base64d else . end | shown($name))"
+    else
+      (.spec.jobTemplate // .).spec.template.spec | (.containers + .initContainers)[]
+      | (.envFrom[]? | "\($o) everything in \((.secretRef // .configMapRef).name)"),
+        (.env[]? | select(.name | wanted) | (.valueFrom | .secretKeyRef // .configMapKeyRef) as $from
+          | "\($o) \(.name) \(if $from then "from \($from.name)" else .name as $name | .value // "" | shown($name) end)")
+    end' | sort
+
+# others: who names something of this namespace elsewhere. Secrets are not read there.
+kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -r '
+  .items[] | select(.metadata.namespace != "iogrid") | "\(.metadata.namespace) \(.kind)/\(.metadata.name)" as $o
+  | [.. | strings | scan("[\\w-]+\\.iogrid(?:\\.svc[\\w.]*)?(?::\\d+)?(?![\\w.-])")] | unique[] | "\($o) \(.)"'
+```
+
+Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet), or `IOGRID_PRIVATE_BETA` of `web` is not `"true"` (443 or 587). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
+
+**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, and the mail server before you apply `identity-svc` and `admin`: only in the installation's own overlay, in a folder outside this repository.
+
+```yaml
+# kustomization.yaml of the installation
+resources: [../iogrid/infra/k8s/overlays/prod]
+patches:
+  # FILL IN: one line `add` for each node
+  - target: {kind: NetworkPolicy, name: build-gateway}
+    patch: |-
+      - {op: test, path: /spec/egress/4/to/0/ipBlock/cidr, value: 0.0.0.0/0}
+      - {op: add, path: /spec/egress/4/to/0/ipBlock/except/-, value: 203.0.113.7/32}
+  - target: {kind: NetworkPolicy, name: vpn-gateway}
+    patch: |-
+      - {op: test, path: /spec/egress/1/to/0/ipBlock/cidr, value: 0.0.0.0/0}
+      - {op: add, path: /spec/egress/1/to/0/ipBlock/except/-, value: 203.0.113.7/32}
+  # FILL IN: the mail server, as in the file above. With `mail: none` the second line is {op: remove, path: /spec/egress/3}
+  - target: {kind: NetworkPolicy, name: identity-svc}
+    patch: |-
+      - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
+      - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
+  - target: {kind: NetworkPolicy, name: admin}
+    patch: |-
+      - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
+      - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
+```
+
+For these four, the `f` of the steps below is what the overlay makes, for example:
+
+```bash
+kubectl kustomize ../installation | yq 'select(.kind == "NetworkPolicy" and .metadata.name == "build-gateway")' > /dev/shm/build-gateway.yaml
+f=/dev/shm/build-gateway.yaml
+```
+
+**2. A pod to look from.** No policy is for it, so it may go anywhere; it uses the image that the database already has, and ends after an hour: then run this again.
+
+```bash
+IMAGE=$(kubectl -n iogrid get pod iogrid-pg-1 -o jsonpath='{.spec.containers[0].image}')
+kubectl -n iogrid delete pod probe --ignore-not-found
+kubectl apply -f - <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: probe, namespace: iogrid}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 26, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: $IMAGE
+      command: [sleep, "3600"]
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+EOF
+kubectl -n iogrid wait pod/probe --for=condition=Ready --timeout=2m
+
+# probe <service> <port>: from the pod that is nobody's caller
+probe() { kubectl -n iogrid exec probe -- bash -c "timeout 5 bash -c '</dev/tcp/$1/$2' 2>/dev/null && echo open || echo closed"; }
+# caller <workload> <service> <port>: from inside the network of a real caller
+# A warning "couldn't attach ... falling back to streaming logs" is harmless, the answer below it holds. Each call
+# leaves a finished container in that pod, until the pod is replaced.
+caller() {
+  kubectl -n iogrid debug "$(kubectl -n iogrid get pod -l "app.kubernetes.io/name=$1" -o name | head -1)" \
+    --image="$IMAGE" --profile=restricted --quiet -i -- \
+    bash -c "timeout 5 bash -c '</dev/tcp/$2/$3' 2>/dev/null && echo open || echo closed" </dev/null
+}
+# named: the pods, of every namespace, that have the addresses on standard input
+named() {
+  sort -u | while read -r ip; do
+    echo "$ip" $(kubectl get pods -A --no-headers --field-selector "status.podIP=$ip" -o custom-columns=:.metadata.namespace,:.metadata.name </dev/null)
+  done
+}
+```
+
+**3. For each policy, here `antiabuse-svc`.** The port is the one of the Service.
+
+```bash
+f=infra/k8s/base/antiabuse-svc/networkpolicy.yaml
+kubectl get -f $f -o yaml > /dev/shm/before.yaml     # "NotFound" = there was none
+probe antiabuse-svc 8080                             # open: without this the next "closed" proves nothing
+caller gateway-bff antiabuse-svc 8080                # open
+kubectl diff -f $f; kubectl apply -f $f; sleep 10
+probe antiabuse-svc 8080                             # closed
+caller gateway-bff antiabuse-svc 8080                # open, and so for every caller in the table
+caller antiabuse-svc openphish.com 443               # open, and so for everything it reaches
+caller antiabuse-svc iogrid-pg-rw 5432               # closed: it has no row for this
+```
+
+Then use the service as a customer does, and read its log and those of its callers for a few minutes. A connection that was open before stays open, so restart the pods of a service with a database, NATS or Redis once: what is wrong then shows at once and not at night.
+
+**One restart of the container after a rollout is expected.** A new pod is refused for some seconds, until the policies know its address. `identity-svc`, `providers-svc`, `workloads-svc`, `billing-svc`, `vpn-svc` and `build-gateway` end when they do not reach the database at their start, and start again in the same pod. So judge a rule by `caller`, not by the first lines of a log; a container that restarts again and again is a wrong rule.
+
+**The way back** is to delete this one policy; nothing else changes. If there was one before, bring that back instead.
+
+```bash
+kubectl delete -f $f            # or: kubectl replace --force -f /dev/shm/before.yaml
+```
+
+**4. The four stores come first**, in this order, each with its own proof. They hold the data, and their rules need no other policy. `iogrid-minio` is the very first and waits for nothing. Before `redis`, wait for the deploy commits of `identity-svc`, `telemetry-svc` and `antiabuse-svc-transparency-report` that follow this change, pull, and compare: `kubectl -n iogrid get deploy identity-svc -o jsonpath='{..image}'` shows the digest of the manifest, and so for `telemetry-svc`. Who may connect is in the table: `grep 'to: redis,' infra/k8s/connections.yaml`. In the repository nobody else has an address of them; who is connected at this moment, from any namespace, is the first command of each block. For `iogrid-minio` that says little, because the database calls it for about a second each time and `build-gateway` only while a file goes in or out; the settings of step 1 say more. A pod that is not in the table: stop, find out what it does, and add the row and the rule first. The address of a node stands for all pods in its network. `caller` finds no pod where a service has none here: leave that one out.
+
+`iogrid-minio`: the database, for its archive, and `build-gateway`, for the files of iOS builds.
+
+```bash
+kubectl -n iogrid exec deploy/iogrid-minio -- cat /proc/net/tcp /proc/net/tcp6 |
+  awk '$2 ~ /:232[89]$/ && $4 == "01" {print substr($3, length($3) - 12, 8)}' |   # 2328 and 2329 are 9000 and 9001
+  while read -r h; do echo "$((16#${h:6:2})).$((16#${h:4:2})).$((16#${h:2:2})).$((16#${h:0:2}))"; done | named
+sql() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres -Atc "$1"; }
+
+f=infra/k8s/base/data/networkpolicy-iogrid-minio.yaml
+probe minio 9000; probe minio 9001                   # open, open
+kubectl apply -f $f; sleep 10
+probe minio 9000; probe minio 9001                   # closed, closed
+caller build-gateway minio 9000                      # open
+# The switch does nothing when nothing was written since the last one, and last_archived_time then stands still:
+# so something is written first.
+sql "select pg_logical_emit_message(false, 'runbook', 'archive')"; sql "select pg_switch_wal()"; sleep 90
+sql "select now(), last_archived_time, last_failed_time from pg_stat_archiver"   # archived after the apply, and no failure since
+# The way back: kubectl delete -f $f. Until then the database keeps what it could not archive, and builds with files fail.
+```
+
+`redis`: only `identity-svc`.
+
+```bash
+kubectl -n iogrid exec redis-0 -- redis-cli client list | sed -n 's/.* addr=\([0-9.]*\):.*/\1/p' | named   # 127.0.0.1 is this command
+
+f=infra/k8s/base/data/networkpolicy-redis.yaml
+probe redis-client 6379                              # open
+kubectl apply -f $f; sleep 10
+probe redis-client 6379                              # closed
+caller identity-svc redis-client 6379                # open: this is the proof of the rule
+kubectl -n iogrid rollout restart deploy/identity-svc; kubectl -n iogrid rollout status deploy/identity-svc
+kubectl -n iogrid logs -l app.kubernetes.io/name=identity-svc --tail=-1 | grep 'redis ping failed'          # nothing
+# It tries Redis for 30 seconds when it starts, and then goes on without until its next start. When the line is there
+# and `caller` says open, the rule is right: restart it once more.
+# The way back, when `caller` says closed: kubectl delete -f $f, and restart identity-svc.
+```
+
+`nats`: `providers-svc`, `billing-svc`, `vpn-svc`, `proxy-gateway`, `build-gateway`. Its ports 8222 and 7777 are for nobody: a collector that reads the metrics needs a row first.
+
+```bash
+clients() { kubectl -n iogrid exec nats-0 -c nats -- wget -qO- http://localhost:8222/connz; }
+clients | jq -r '.connections[].name' | sort | uniq -c; clients | jq -r '.connections[].ip' | named
+
+f=infra/k8s/base/data/networkpolicy-nats.yaml
+probe nats 4222; probe nats 8222; probe nats 7777    # open, open, open
+kubectl apply -f $f; sleep 10
+probe nats 4222; probe nats 8222; probe nats 7777    # closed, closed, closed
+for s in providers-svc billing-svc vpn-svc proxy-gateway build-gateway; do caller $s nats 4222; done        # open, five times
+kubectl -n iogrid rollout restart deploy/billing-svc; kubectl -n iogrid rollout status deploy/billing-svc
+clients | jq -r '.connections[].name' | sort | uniq -c   # the same names as before
+# The way back: kubectl delete -f $f. The services connect again by themselves.
+```
+
+`iogrid-pg`: the seven services with a database, both websites, the dump, and the operator, which calls port 8000 of the pod. This policy has a way out too: DNS, the archive and the API of Kubernetes, so step 1 must have shown port 6443 and the pod of the operator. The running dump first gets the wait for its first seconds; only its script changes.
+
+```bash
+yq -o=json 'select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.containers[0].args' infra/k8s/base/data/pg-dump-backup.yaml |
+  jq '[{op: "replace", path: "/spec/jobTemplate/spec/template/spec/containers/0/args", value: .}]' > /dev/shm/dump.json
+kubectl -n iogrid patch cronjob iogrid-pg-dump --type=json --patch-file /dev/shm/dump.json
+
+sql "select distinct host(client_addr) from pg_stat_activity where client_addr is not null" | named
+pg=$(kubectl -n iogrid get pod iogrid-pg-1 -o jsonpath='{.status.podIP}')
+
+f=infra/k8s/base/data/networkpolicy-iogrid-pg.yaml
+probe iogrid-pg-rw 5432; probe "$pg" 8000            # open, open
+start=$(date -u +%FT%TZ)
+kubectl apply -f $f; sleep 10
+probe iogrid-pg-rw 5432; probe "$pg" 8000            # closed, closed
+for s in web admin identity-svc providers-svc workloads-svc billing-svc vpn-svc build-gateway telemetry-svc; do caller $s iogrid-pg-rw 5432; done   # open, for each that has a pod
+kubectl -n iogrid exec iogrid-pg-1 -c postgres -- bash -c "timeout 5 bash -c '</dev/tcp/kubernetes.default.svc/443' && echo open || echo closed"   # open
+kubectl -n iogrid delete job dump-once --ignore-not-found
+kubectl -n iogrid create job dump-once --from=cronjob/iogrid-pg-dump
+kubectl -n iogrid wait job/dump-once --for=condition=complete --timeout=31m && kubectl -n iogrid delete job dump-once || kubectl -n iogrid logs job/dump-once
+sql "select pg_logical_emit_message(false, 'runbook', 'archive')"; sql "select pg_switch_wal()"; sleep 90
+sql "select now(), last_archived_time, last_failed_time from pg_stat_archiver"   # as above
+kubectl -n iogrid get cluster iogrid-pg                                         # "Cluster in healthy state"
+kubectl -n cnpg-system logs -l app.kubernetes.io/name=cloudnative-pg --since-time="$start" --tail=-1 | grep -i error    # nothing about iogrid-pg
+kubectl -n iogrid rollout restart deploy/billing-svc; kubectl -n iogrid rollout status deploy/billing-svc
+# The way back: kubectl delete -f $f. Nothing has to be restarted.
+```
+
+**5. The others**, from what only a few use to what everything uses, each as in step 3. Two things before them, because the image reroll does not bring them:
+
+```bash
+# The report gets a label of its own, because the policy of antiabuse-svc is not for it, and its new image, which
+# tries again while a new pod is refused. In a registry of your own: the same digest there.
+kubectl -n iogrid set image cronjob/antiabuse-svc-transparency-report \
+  "transparency-report=$(yq '.spec.jobTemplate.spec.template.spec.containers[0].image' infra/k8s/base/antiabuse-svc/cronjob-transparency.yaml)"
+kubectl -n iogrid patch cronjob antiabuse-svc-transparency-report --type=merge -p \
+  '{"spec":{"jobTemplate":{"spec":{"template":{"metadata":{"labels":{"app.kubernetes.io/name":"antiabuse-svc-transparency-report"}}}}}}}'
+# /admin of telemetry-svc takes the service token, and answers 503 to everybody until it has one.
+kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/identity-svc-secrets --keys=IOGRID_SERVICE_TOKEN
+```
+
+| # | Policies | What stops when a rule is wrong |
+|---|---|---|
+| 1 | `iogrid-minio` (step 4) | The archive of the database, and the source and results of iOS builds |
+| 2 | `redis` (step 4) | Nothing at once: each pod of `identity-svc` then keeps its limits and the sign-ins under way to itself |
+| 3 | `nats` (step 4) | Events: metering and the list of what a provider's machine carried |
+| 4 | `iogrid-pg` (step 4) | Everything with a database |
+| 5 | `updates` | Nothing: it has no route yet |
+| 6 | `antiabuse-svc`, `telemetry-svc` | Proxy connections (each one is checked first); the status page |
+| 7 | `antiabuse-svc-transparency-report`, `iogrid-pg-dump` | A Job that runs once a quarter, and one that runs every six hours. Start the dump once by hand, as in step 4, and look at the report after the first day of the quarter |
+| 8 | `vpn-gateway`, `vpn-svc`, `build-gateway`, `proxy-gateway` | New VPN sessions, iOS builds and their webhooks, proxy customers |
+| 9 | `workloads-svc`, `providers-svc`, `billing-svc` | Work for the provider machines, their heartbeats, metering and payments with Stripe. `billing-svc` may have a policy for its callers already: the new one adds the way out |
+| 10 | `identity-svc`, `gateway-bff`, `admin`, `web` | Sign-in and its mails, the API, both websites |
+| - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job |
+
+A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
+
+At the end: `kubectl -n iogrid delete pod probe`, and step 1 once more.
+
+---
+
+## 7. iOS builds — object store, keys, trusted Macs
 
 What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-delivery.md). Without these settings `build-gateway` starts, and refuses the builds that need them.
 
-### 6.1 Settings
+### 7.1 Settings
 
 | Setting | Service | What it is |
 |---|---|---|
@@ -542,7 +805,7 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 | `BUILD_GATEWAY_S3_ENDPOINT` (with `http://` or `https://`), `_REGION`, `_BUCKET`, `_PATH_STYLE` (default `true`), `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_CA_FILE` | build-gateway | The same, one by one, instead of the folder. The two keys also as `…_FILE`. |
 | `BUILD_GATEWAY_SECRETS_KEY` | build-gateway | At least 32 random characters; customers' secrets are encrypted with it. All replicas have the same. After a change, builds with secrets that still wait end as `failed`, uncharged. |
 | `BUILD_GATEWAY_RETENTION_DAYS` | build-gateway | How long results and logs are kept (3). |
-| `BUILD_GATEWAY_MAX_…` | build-gateway | The limits in section 6.5. |
+| `BUILD_GATEWAY_MAX_…` | build-gateway | The limits in section 7.5. |
 | `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time: 1 (default) or 2. |
 | `BUILD_GATEWAY_INTERNAL_URL`, `BUILD_GATEWAY_DISPATCH_TOKEN` | workloads-svc | Address of `build-gateway` in the cluster, and the token that both services have. Without them no build is taken or handed to a Mac. |
 
@@ -550,25 +813,38 @@ An address without a bucket, or a bucket without an address, counts as no store:
 
 The access key needs read, write, list and delete in this one bucket, nothing else. Give the bucket a rule that removes unfinished multipart uploads after a day.
 
+The network policy of `build-gateway` (section 6) lets it reach `iogrid-minio:9000` and addresses on the internet on 443. A store at another place inside the cluster needs a row in `infra/k8s/connections.yaml` and a rule first; until then it counts as away (7.5).
+
 **A customer's API key for builds** is made by hand until billing-svc does it: a long random text (`openssl rand -hex 32`) as one more line `key=workspace:user:plan` in `BUILD_GATEWAY_STATIC_API_KEYS` of build-gateway, then a restart. `user` is the customer's user id; without it nobody can be charged. The key goes to the customer on a private way, never into Git or an issue. A key of the VPN page is unknown there and gets `401 invalid_api_key`. The keys lie there in clear text. One is taken back by deleting its line and a restart. One with fewer than 24 characters is reported in the log at the start, by its workspace: replace it.
 
-### 6.2 The edge
+### 7.2 The edge
 
 A source of 300 MB and a result of 500 MB pass the ingress as one request. Traefik 3 breaks a request off that takes longer than `entryPoints.websecure.transport.respondingTimeouts.readTimeout`, by default 60 seconds: set it to `3600s`. `0s` means no limit and is fine too. The services themselves end a transfer in which nothing moves for a minute, or that stays below 50 KB a second.
 
-### 6.3 Order of an update
+### 7.3 Order of an update
 
-In this order builds wait in the queue from step 1 to step 4, and none is lost. Only in this order: a build that a new `build-gateway` hands to an old `workloads-svc` ends as `rejected`, and the customer has to submit it again. The job that rolls out new images does not keep the order, so nobody orders a build until all services are up.
+The services can go first and the Macs days later. Until then nothing is built, and nothing else changes for a Mac: the program 0.1.3 does not say that it knows the new way, so it gets no build. One that is ordered stays `queued` and costs nothing; `waiting_reason` says that no Mac is connected, or that the program on the connected ones is too old. After 24 hours it ends as `rejected`.
 
-1. `providers-svc`, then `workloads-svc`, which asks it whether a Mac is trusted.
-2. `build-gateway`. A build that the old one took is handed over from here on.
-3. The website, by hand like always: its image has the installer for the Macs. An older one sets up neither Tart nor Softnet, and every build waits then. Proof: `curl -fsSL https://iogrid.org/install/mac | grep -c Softnet` prints a number above 0.
-4. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. One with an older program gets no builds, and `waiting_reason` says so to the customer. The Mac then makes its image, which takes an hour or more: `iogridd ios-image list` shows how far it is, and it gets no build before that. Without that variable an update leaves builds off, also on a Mac that built before with `ios_runner = "auto"`.
-5. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
+`scripts/reroll-iogrid-deployments.sh` changes images only, and in no order. Where it runs by itself after a merge, the new programs start with the settings from before, but builds do not work with those. So take from `main`, of one service after the other, `configmap.yaml` and `deployment.yaml` in `infra/k8s/base/<service>`: `kubectl diff -f`, then `kubectl apply -f`, never a whole overlay ([why](../infra/k8s/README.md#apply-paths)). A build that a new `build-gateway` hands to an old `workloads-svc` ends as `rejected`, so nobody orders one until step 5 is done.
+
+**The services**
+
+1. The bucket, the keys and the edge (7.1, 7.2). A service reads its settings when it starts.
+2. The network policies of `providers-svc`, `workloads-svc`, `gateway-bff` and `build-gateway`, each as in section 6.
+3. `providers-svc`, then `workloads-svc`, which asks it whether a Mac is trusted. Without the setting `BUILD_GATEWAY_INTERNAL_URL` in its `deployment.yaml` no build is taken or handed to a Mac.
+4. `gateway-bff`. The mark of 7.4 has its route only there.
+5. `build-gateway`, then `infra/k8s/traefik/ingressroutes.yaml`: without the new routes neither a source nor a result gets through. A build that the old `build-gateway` took is handed over from here on.
+
+**The Macs**
+
+6. The website, by hand like always: its image has the installer for the Macs. An older one sets up neither Tart nor Softnet, and every build waits then. Proof: `curl -fsSL https://iogrid.org/install/mac | grep -c Softnet` prints a number above 0.
+7. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. The Mac then makes its image, which takes an hour or more: `iogridd ios-image list` shows how far it is, and it gets no build before that. In the end `iogridd status` says `iOS builds: ready`. Without that variable an update leaves builds off, also on a Mac that built before with `ios_runner = "auto"`.
+8. The trust mark (7.4) for our own Macs. Without it every build with an uploaded source or with secrets waits.
+9. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
 
 **The way back** is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
 
-### 6.4 Mark a Mac as trusted
+### 7.4 Mark a Mac as trusted
 
 Only for a Mac that ioGrid runs itself, or whose owner has signed for it: its owner could read customers' code and signing keys. With the login of an administrator:
 
@@ -580,7 +856,7 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
 
 `"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now.
 
-### 6.5 Limits
+### 7.5 Limits
 
 One customer must not be able to fill the store or the memory for all others. The defaults fit one node, `build-gateway` with 512 MiB of memory and a bucket of 6 GiB. Each is a whole number above 0:
 
@@ -593,10 +869,10 @@ One customer must not be able to fill the store or the memory for all others. Th
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB` | 2500 | all sources and results that are kept for one customer | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_STORED_MB` | 5000 | the same for all customers together | `507 store_full` |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
-| `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica | `429 too_many_log_readers` |
+| `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
 | `BUILD_GATEWAY_MAX_LIST` | 100 | builds in one answer of `GET /v1/builds` | a shorter list |
 
-`build-gateway` counts in its database (table `build_gateway_files`) what the store holds and what is on its way there, and decides before a transfer begins. The quota of the bucket is only the last fence: MinIO measures it now and then, so several files can pass it at once. `BUILD_GATEWAY_MAX_STORED_MB` has to be below that quota, and the quota below the free space of the disk, above all where the database's backups are on the same disk. The disk itself needs an alarm of its own; nothing here watches it.
+`build-gateway` counts in its database (table `build_gateway_files`) what the store holds and what is on its way there, and decides before a transfer begins. A file that is sent again counts once. A replica that is stopped takes its unfinished files out of the count before it ends; what a killed one leaves, another one deletes after five to seven minutes. The quota of the bucket is only the last fence: MinIO measures it now and then, so several files can pass it at once. `BUILD_GATEWAY_MAX_STORED_MB` has to be below that quota, and the quota below the free space of the disk, above all where the database's backups are on the same disk. The disk itself needs an alarm of its own; nothing here watches it.
 
 **The store fills up.** From 80 % on, `build-gateway` logs `the store for the files of builds is nearly full` with each new file. At the limit builds that return something are refused with `507`, and one whose result finds no room ends as `failed` and is not charged. What helps, in this order:
 
@@ -605,3 +881,5 @@ One customer must not be able to fill the store or the memory for all others. Th
 3. A larger bucket on a disk that has the space, then a larger `BUILD_GATEWAY_MAX_STORED_MB`.
 
 Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file.
+
+**The store does not answer.** `build-gateway` logs `the object store does not work` with the reason. It answers `507 store_unavailable` to a file that comes in and `503 store_unavailable` to one that is asked for. A build that ends because of it is `failed` and is not charged.

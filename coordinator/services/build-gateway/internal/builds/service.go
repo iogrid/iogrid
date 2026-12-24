@@ -19,10 +19,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/gridsettle"
@@ -40,6 +43,8 @@ type Store interface {
 	// Create stores a new build, unless its workspace has maxOpen builds already that have
 	// not ended: then it returns ErrTooManyBuilds.
 	Create(ctx context.Context, b *Build, maxOpen int) error
+	// CountOpen says how many builds of the workspace have not ended and return something.
+	CountOpen(ctx context.Context, workspaceID string) (int, error)
 	Get(ctx context.Context, workspaceID, id string) (*Build, error)
 	GetByIDInternal(ctx context.Context, id string) (*Build, error)
 	Update(ctx context.Context, id string, mutator func(*Build) error) (*Build, error)
@@ -66,14 +71,16 @@ type Store interface {
 	Logs(ctx context.Context, id string, after uint64) ([]LogLine, error)
 	DeleteLogs(ctx context.Context, id string) error
 	// Reserve counts a file of the object store, or changes its size. may gets the sums
-	// with it, and an error of may refuses it. Nobody else reserves while may runs, so two
-	// files do not both get the last room.
+	// with it and without earlier tries of it, and an error of may refuses it. Nobody else
+	// reserves while may runs, so two files do not both get the last room.
 	Reserve(ctx context.Context, f StoredFile, may func(with Usage) error) error
+	// Touch says that the file is still on its way.
+	Touch(ctx context.Context, key string) error
 	// Release forgets the files whose keys begin with prefix.
 	Release(ctx context.Context, prefix string) error
 	Usage(ctx context.Context, workspaceID string) (Usage, error)
-	// Unclaimed returns up to limit keys that were reserved before the given time, and
-	// that no build has as its source or as a result.
+	// Unclaimed returns up to limit keys that no build has as its source or as a result,
+	// and that were last reserved or touched before the given time.
 	Unclaimed(ctx context.Context, before time.Time, limit int) ([]string, error)
 }
 
@@ -148,6 +155,7 @@ type Service struct {
 	// workspace.
 	sources, results, logReaders slots
 	checks                       chan struct{} // see parallelChecks
+	onTheirWay                   sync.Map      // the keys of the files that this process takes in, see begin
 }
 
 // Options bundles dependencies for NewService.
@@ -581,12 +589,12 @@ type statusUpdate struct {
 // Not so a build that was given up (OWNER DECISION, #843): its Mac was silent for 15
 // minutes or stopped its program, for the second time, or ReapStale failed the build.
 // Nobody knows whether, or for how long, it really ran. And not one that failed because
-// our store had no room for its result.
+// our store was full or away.
 func paysProvider(b *Build, abandoned bool) bool {
-	return !abandoned && b.StartedAt != nil && !storeFailed(b)
+	return !abandoned && b.StartedAt != nil && !endedByStore(b)
 }
 
-func storeFailed(b *Build) bool { return b.StoreFull && b.Status != StatusSucceeded }
+func endedByStore(b *Build) bool { return len(b.StoreFailed) > 0 && b.Status != StatusSucceeded }
 
 // UpdateStatus applies a provider-reported status transition. Called by the
 // workloads-svc stream listener; exposed here so tests can drive the
@@ -683,8 +691,8 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		if next == StatusSucceeded && len(curr.ArtifactPaths) > 0 && len(curr.Artifacts) == 0 {
 			curr.ResultsNote = "the build left no file that matches artifact_paths"
 		}
-		if next.Terminal() && storeFailed(curr) {
-			curr.ResultsNote = ErrStoreFull.Error()
+		if next.Terminal() && endedByStore(curr) {
+			curr.ResultsNote = slices.Min(slices.Collect(maps.Values(curr.StoreFailed)))
 		}
 		if next.Terminal() && paysProvider(curr, u.abandoned) {
 			due := now.Add(settleRetry)
@@ -935,7 +943,7 @@ func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build
 			return ErrInvalidTransition
 		}
 		begun, old = curr.StartedAt != nil, curr.Artifacts
-		curr.GivenBack, curr.Artifacts, curr.StoreFull = givenBack, nil, false
+		curr.GivenBack, curr.Artifacts, curr.StoreFailed = givenBack, nil, nil
 		if !begun {
 			return nil // the customer has not seen anything of that Mac
 		}

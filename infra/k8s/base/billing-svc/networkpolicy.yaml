@@ -1,8 +1,6 @@
-# Who may call billing-svc. Most of its routes check no caller themselves, so
-# only the services that call it get in; scripts/check-public-routes.py has the
-# same list. Ingress only: what the pod reaches is not limited here. Its /metrics are
-# on the same port, so a collector is shut out too: to let one in, add it here. It can
-# then call the API as well.
+# Checked against infra/k8s/connections.yaml, where the reason for each rule is.
+#
+# Its /metrics are on the port of its API: a collector that reads them needs a row too.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -15,22 +13,27 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: billing-svc
-  policyTypes:
-    - Ingress
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: gateway-bff
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: build-gateway
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: proxy-gateway
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: vpn-svc
-      ports:
-        - protocol: TCP
-          port: 8080
+        - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: vpn-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: proxy-gateway}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: build-gateway}}
+      ports: [{protocol: TCP, port: 8080}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - podSelector: {matchLabels: {cnpg.io/cluster: iogrid-pg}}
+      ports: [{protocol: TCP, port: 5432}]
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: nats}}
+      ports: [{protocol: TCP, port: 4222}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+      ports: [{protocol: TCP, port: 443}]

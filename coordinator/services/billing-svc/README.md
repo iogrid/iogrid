@@ -2,7 +2,7 @@
 
 Bounded context: API keys, metering aggregation, the **$GRID** record of sessions and builds, Stripe top-up / subscription checkout, fiat off-ramp redirects, quarterly 1099 generation.
 
-**It pays nothing out** and holds no key that could ([RUNBOOKS §1](../../../docs/RUNBOOKS.md#1-grid-nothing-pays-out)). Most of its routes check no caller: a network policy lets in only `gateway-bff`, `build-gateway`, `proxy-gateway` and `vpn-svc` (`infra/k8s/base/billing-svc/networkpolicy.yaml`).
+**It pays nothing out** and holds no key that could ([RUNBOOKS §1](../../../docs/RUNBOOKS.md#1-grid-nothing-pays-out)). Its callers are `gateway-bff`, `build-gateway`, `proxy-gateway` and `vpn-svc`; its network policy lets in nobody else (`infra/k8s/base/billing-svc/networkpolicy.yaml`).
 
 $GRID amounts have **9 decimals** (never 6). See `docs/BUSINESS-STRATEGY.md` §4 (Currency model) and `docs/ARCHITECTURE.md` §"Coordinator" for placement.
 

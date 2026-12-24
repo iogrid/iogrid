@@ -161,8 +161,9 @@ and returning the results. Every minute that began counts, at least one, and nev
 `timeout_secs`. A build that you cancel costs what it has run until then.
 
 Waiting costs nothing. Neither does a build that never began, nor the time on a Mac that
-disappeared, nor a build whose result found no room in our store (`results_note` says so
-then). The exit code changes nothing about the price, not even -1, with which a Mac
+disappeared, nor a build that failed because our store was full or did not answer
+(`results_note` says so then). A build that failed because *your* room was used up is charged:
+its minutes were used. See [Limits](#limits). The exit code changes nothing about the price, not even -1, with which a Mac
 says that it could not do its part (125 from the tool): a build command can bring that about
 too. If it was our fault, tell us, and we give the charge back.
 
@@ -181,9 +182,16 @@ too. If it was our fault, tell us, and we give the charge back.
 
 Above a limit of size the API answers `413` with `too_large` or `too_much_stored`: return less,
 or wait until older results are deleted. Above a number it answers `429` with `Retry-After`.
-A build that returns something begins only while there is room for one result of 500 MB, so
-also with 2000 MB in use. `507 store_full` is not about you: our store is full. Submit the build
-again later; a build that ends because of it costs nothing.
+
+**Look at the room before you order many builds.** A build that returns something is taken only
+while there is room for one result of 500 MB, but that room is not kept for it: when others of
+your builds fill it first, this one fails at its end and is charged. The answer to an order has
+`room_left_bytes`, what we can still keep for you. It has a `warning` too when that may not be
+enough for the largest results of this build and of your others that have not ended. The tool
+prints the warning, or else the room. Room comes back 3 days after the end of a build.
+
+`507` is not about you: our store is full (`store_full`) or does not answer
+(`store_unavailable`). Submit the build again later; one that ends because of it costs nothing.
 
 If your own limits do not fit your app, tell us.
 
@@ -194,8 +202,8 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | Request | What it does |
 |---|---|
 | `GET /v1/xcode-versions` | the Xcode versions, newest first, and the default |
-| `POST /v1/builds` | submits a build: `202` with `build_id`, `status`, and `source_url` if it waits for your source |
-| `PUT /v1/builds/{id}/source` | takes the source as one `tar.gz`, with `X-Iogrid-Sha256`; at most two at a time for one workspace, otherwise `503` with `Retry-After` |
+| `POST /v1/builds` | submits a build: `202` with `build_id`, `status`, `room_left_bytes`, a `warning` if that may be too little, and `source_url` if it waits for your source |
+| `PUT /v1/builds/{id}/source` | takes the source as one `tar.gz`, with `X-Iogrid-Sha256`; at most three at a time for one workspace, otherwise `503` with `Retry-After` |
 | `GET /v1/builds/{id}` | status, place in the queue, results |
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |

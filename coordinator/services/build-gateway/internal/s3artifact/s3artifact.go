@@ -38,6 +38,9 @@ type InMemory struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	err     error
+	// See FailReads.
+	readErr error
+	whole   int
 }
 
 // NewInMemory returns an empty InMemory.
@@ -49,6 +52,32 @@ func (s *InMemory) Fail(err error) {
 	defer s.mu.Unlock()
 	s.err = err
 }
+
+// FailReads makes each object that is opened from now on end with err after n bytes, until
+// it is called with nil.
+func (s *InMemory) FailReads(n int, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.whole, s.readErr = n, err
+}
+
+type brokenObject struct {
+	*bytes.Reader
+	end int
+	err error
+}
+
+func (o brokenObject) Read(p []byte) (int, error) {
+	at := int(o.Size()) - o.Len()
+	if at >= o.end {
+		return 0, o.err
+	}
+	return o.Reader.Read(p[:min(len(p), o.end-at)])
+}
+
+func (o brokenObject) ReadAt([]byte, int64) (int, error) { return 0, o.err }
+
+func (o brokenObject) WriteTo(io.Writer) (int64, error) { return 0, o.err }
 
 // Keys returns the keys of all objects that begin with prefix.
 func (s *InMemory) Keys(prefix string) []string {
@@ -98,6 +127,9 @@ func (s *InMemory) Open(_ context.Context, key string) (io.ReadSeekCloser, int64
 	data, ok := s.objects[key]
 	if !ok {
 		return nil, 0, ErrNotFound
+	}
+	if s.readErr != nil {
+		return nopCloser{brokenObject{bytes.NewReader(data), s.whole, s.readErr}}, int64(len(data)), nil
 	}
 	return nopCloser{bytes.NewReader(data)}, int64(len(data)), nil
 }

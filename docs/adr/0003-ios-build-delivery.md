@@ -46,9 +46,10 @@ With `"source": "upload"`, `POST /v1/builds` answers with the status
 
 Only then the build is queued. The limit is 300 MB (setting). The answer is `202`
 with the build, `400` when the archive arrived damaged or broke off (send it
-again), `413` above the limit, `507` when there is no room for it (section 4), `409` when
-the build has another source already or is over. The same archive can be sent again; that changes nothing. A build whose
-source does not come within an hour ends as `rejected`.
+again), `413` above the limit, `507` when our store is full or does not answer (section 4),
+`409` when the build has another source already or is over. The same archive can be sent
+again; that changes nothing. A build whose source does not come within an hour ends as
+`rejected`.
 
 The archive holds the project folder itself (`./App.xcodeproj`, not
 `./my-app/App.xcodeproj`). It is deleted when the build ends. Until then it lies in the
@@ -144,11 +145,13 @@ refused.
 the VM. `403` on the source: this Mac is not trusted any more, stop. `400` on a
 result: it broke off, was too slow or arrived damaged, send it again. `413`: the result
 is too large, or too much is kept for this customer: report `failed` with exit code 1 and the
-reason in the body. `507` (`store_full`), or any `5xx` whose `error` has the word `store`
-(`no_object_store`): our store is full or away. Report `failed` with exit code -1, without
-`retry` and at once: ten minutes of tries would keep the Mac from its next build. `422`: nobody should unpack this archive
+reason in the body. `507`, or any `5xx` whose `error` has the word `store`: our store is
+full (`store_full`) or does not answer (`store_unavailable`). Report `failed` with exit code
+-1 at once, without `retry`, and the reason in the body: ten minutes of tries would keep the
+Mac from its next build. `422`: nobody should unpack this archive
 (section 4), report `failed` with exit code 1 and the reason in the body. `401`, `404`, `429`, any other `5xx` or
-no answer: try again. `Retry-After` is set where we know it. A status is different: only the Mac knows
+no answer: try again. That holds for `503 store_unavailable` on the source too; if it stays, the
+Mac reports `failed` with -1. `Retry-After` is set where we know it. A status is different: only the Mac knows
 it, so nothing but `409` is a final answer to it. The Mac repeats the final one for up to
 12 hours.
 
@@ -195,11 +198,16 @@ taken out when it was deleted or did not arrive. The quota of the bucket is behi
 the servers measure it late.
 
 - A build that returns something is taken only while there is room for one largest result.
+- A file that is sent again takes the place of the first try, so it counts once.
 - The customer's own limit is answered with `413 too_much_stored`, and the build that ran
-  into it is charged like any other.
-- `507 store_full` is nobody's fault but ours. A build that ends as `failed` after it costs
-  nothing, and `results_note` says so. If the result finds room later, or another Mac makes
-  it, the build is charged as always.
+  into it is charged like any other: the minutes were used. So that nobody is surprised, the
+  answer to `POST /v1/builds` has `room_left_bytes`. It has a `warning` too when that is less
+  than one largest result for this build and for each other one of the customer that has not
+  ended. No room is kept for a build.
+- `507 store_full`, and `store_unavailable` for a store that does not answer, are nobody's
+  fault but ours. A build that ends as `failed` after one of them, or because its source
+  could not be read from the store, costs nothing, and `results_note` says so. If the file
+  goes through later, or another Mac makes the result, the build is charged as always.
 
 A customer has at most 20 builds that have not ended, and 20 connections that follow a log
 (settings; `429`).
@@ -315,7 +323,7 @@ nowhere must not stop a Mac for everybody else. So a failure is counted for the 
 The customer pays from the `running` report of the Mac that finished the build
 until its final status: every minute that began, at least one, and never more than
 `timeout_secs`. Waiting, a Mac that disappeared, a build that never began or was given up, and
-one whose result found our store full cost nothing. The customer reads the same in
+one that failed because our store was full or away cost nothing. The customer reads the same in
 `docs/how-to/submit-ios-build.md`, "What it costs". Both times come from one answer of
 `workloads-svc`; `build-gateway` makes up neither.
 
@@ -356,16 +364,18 @@ upload the code.
 - **Services fail closed at the trust boundary**: no answer about trust, about the
   secrets or about the attempt means "no".
 - **Files are streams** from end to end, with 8 MiB buffers and a limit on parallel
-  uploads, one for sources and one for results. A customer has at most two sources and
-  a build at most two results on the way at a time, so nobody takes all the places.
+  uploads: six sources and six results on each replica. A customer has at most three of each
+  on the way at a time, so nobody takes all the places.
   Above a limit the caller gets `503` with `Retry-After`. What is read into memory has a
   limit of its own: the list of files of an archive, the body of a request, a page of a log. A transfer that stands still
   for a minute is ended, and one that stays below 50 KB a second as well.
 - **The name of an object is stored before the object.** So the end of a build deletes
   its source also when the service was killed during the upload.
 - **Room in the store is reserved**, in the database and under one lock, before a file is
-  sent. Two files on their way cannot both get the last room. What a stopped service leaves
-  is found and deleted after two hours.
+  sent. Two files on their way cannot both get the last room. A service that is stopped
+  clears up its unfinished files before it ends. What a killed one leaves is found by the
+  others: a file on its way is marked as alive every 30 seconds, and one without that for
+  five minutes is deleted.
 - **The object store is behind an interface** (`s3artifact.Storage`).
 - **The contract is tested** with the real programs of both sides, PostgreSQL, an S3
   server and the rules of the public edge (`coordinator/tests/builds`). Only Tart

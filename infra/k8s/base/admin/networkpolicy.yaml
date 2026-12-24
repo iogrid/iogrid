@@ -1,8 +1,5 @@
-# What the admin console may reach, and who may reach it. Same reasons as
-# infra/k8s/base/web/networkpolicy.yaml.
+# Checked against infra/k8s/connections.yaml, where the reason for each rule is.
 #
-# 587 is open to every address: the sign-in mail is sent to a mail server whose
-# address differs per installation, and a NetworkPolicy knows no host names.
 # 443 to the outside stays closed, so Google sign-in does not work here; no
 # installation has a Google client for the admin console.
 apiVersion: networking.k8s.io/v1
@@ -17,54 +14,22 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: admin
-  policyTypes:
-    - Ingress
-    - Egress
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: traefik
-      ports:
-        - protocol: TCP
-          port: 3000
-    - from:
-        - namespaceSelector: {}
-      ports:
-        - protocol: TCP
-          port: 9090
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports: [{protocol: TCP, port: 3000}]
   egress:
     - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
     - to:
-        - podSelector:
-            matchExpressions:
-              - key: app.kubernetes.io/name
-                operator: In
-                values: [gateway-bff, identity-svc, providers-svc]
-      ports:
-        - protocol: TCP
-          port: 8080
+        - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: providers-svc}}
+      ports: [{protocol: TCP, port: 8080}]
     - to:
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: iogrid-pg
-      ports:
-        - protocol: TCP
-          port: 5432
-    - ports:
-        - protocol: TCP
-          port: 587
+        - podSelector: {matchLabels: {cnpg.io/cluster: iogrid-pg}}
+      ports: [{protocol: TCP, port: 5432}]
+    - ports: [{protocol: TCP, port: 587}]

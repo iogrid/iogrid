@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -112,6 +113,9 @@ func TestS3_BrokenUploadLeavesNothing(t *testing.T) {
 func TestS3_FilesDoNotGoThroughMemory(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	defer func() { _ = s.DeletePrefix(ctx, "large/") }()
+	// Like GOMEMLIMIT in infra/k8s. Without it the peak is what a busy host lets the
+	// collector leave behind, up to two times what is in use.
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(100 << 20))
 	var peak uint64
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -142,7 +146,7 @@ func TestS3_FilesDoNotGoThroughMemory(t *testing.T) {
 	}
 	close(stop)
 	<-done
-	if peak > 128<<20 { // two times what is in use, as the collector leaves it
+	if peak > 128<<20 {
 		t.Fatalf("%d MB of memory for a file of 200 MB", peak>>20)
 	}
 }

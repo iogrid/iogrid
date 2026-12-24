@@ -13,6 +13,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/slo"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 func newRouter(t *testing.T, deps Deps) http.Handler {
@@ -68,18 +69,84 @@ func TestStatusRoute(t *testing.T) {
 	}
 }
 
+// admin is a call to /admin with a credential.
+func admin(method, path, credential string) *http.Request {
+	r := httptest.NewRequest(method, path, nil)
+	r.Header.Set("Authorization", "Bearer "+credential)
+	return r
+}
+
+func TestAdminTakesTheServiceTokenOnly(t *testing.T) {
+	const token = "the-service-token"
+	cfg := config.Config{CollectorConfigPath: filepath.Join(t.TempDir(), "otelcol.yaml")}
+	outside := func(r *http.Request) *http.Request {
+		r.Header.Set(svcauth.OutsideHeader, "1")
+		return r
+	}
+	const get, reload = "/admin/collector-config", "/admin/reload"
+	for name, c := range map[string]struct {
+		configured string
+		r          *http.Request
+		want       int
+	}{
+		"no credential":           {token, httptest.NewRequest("GET", get, nil), 401},
+		"another credential":      {token, admin("GET", get, "x"), 401},
+		"from outside":            {token, outside(admin("GET", get, token)), 401},
+		"no token configured":     {"", admin("GET", get, ""), 503},
+		"reload, no credential":   {token, httptest.NewRequest("POST", reload, nil), 401},
+		"the token":               {token, admin("GET", get, token), 200},
+		"reload with the token":   {token, admin("POST", reload, token), 204},
+		"the status page is open": {token, httptest.NewRequest("GET", "/status/posture", nil), 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			newRouter(t, Deps{Cfg: cfg, Cat: &slo.Catalogue{}, ServiceToken: c.configured}).ServeHTTP(rec, c.r)
+			if rec.Code != c.want {
+				t.Errorf("answered %d, want %d", rec.Code, c.want)
+			}
+		})
+	}
+}
+
 func TestCollectorConfigHandler(t *testing.T) {
 	r := newRouter(t, Deps{Cfg: config.Config{
 		ClusterID: "c", Region: "r",
 		CollectorGRPCAddr: "0.0.0.0:4317", CollectorHTTPAddr: "0.0.0.0:4318",
-	}, Cat: &slo.Catalogue{}})
+	}, Cat: &slo.Catalogue{}, ServiceToken: "t"})
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/collector-config", nil))
+	r.ServeHTTP(rec, admin(http.MethodGet, "/admin/collector-config", "t"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code = %d", rec.Code)
 	}
 	if !strings.Contains(rec.Body.String(), "receivers:") {
 		t.Errorf("collector-config response missing receivers block")
+	}
+}
+
+func TestLoginsAreInTheFileOnly(t *testing.T) {
+	const metrics, logs = "iogrid:of-the-metrics", "iogrid:of-the-logs"
+	cfg := config.Config{
+		CollectorConfigPath: filepath.Join(t.TempDir(), "otelcol.yaml"),
+		MimirURL:            "http://mimir.invalid", MimirBasicAuth: metrics,
+		LokiURL: "http://loki.invalid", LokiBasicAuth: logs,
+	}
+	r := newRouter(t, Deps{Cfg: cfg, Cat: &slo.Catalogue{}, ServiceToken: "t"})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, admin(http.MethodGet, "/admin/collector-config", "t"))
+	answer := rec.Body.String()
+	if strings.Contains(answer, metrics) || strings.Contains(answer, logs) {
+		t.Error("a login is in the answer")
+	}
+	if n := strings.Count(answer, "BASE64:masked"); n != 2 {
+		t.Errorf("%d masked logins in the answer, want 2", n)
+	}
+	r.ServeHTTP(httptest.NewRecorder(), admin(http.MethodPost, "/admin/reload", "t"))
+	file, err := os.ReadFile(cfg.CollectorConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(file), metrics) || !strings.Contains(string(file), logs) {
+		t.Error("the collector does not get its logins")
 	}
 }
 
@@ -92,9 +159,9 @@ func TestReloadHandler(t *testing.T) {
 		CollectorHTTPAddr:   "0.0.0.0:4318",
 		CollectorConfigPath: filepath.Join(dir, "otelcol.yaml"),
 	}
-	r := newRouter(t, Deps{Cfg: cfg, Cat: &slo.Catalogue{}})
+	r := newRouter(t, Deps{Cfg: cfg, Cat: &slo.Catalogue{}, ServiceToken: "t"})
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/reload", nil))
+	r.ServeHTTP(rec, admin(http.MethodPost, "/admin/reload", "t"))
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("code = %d, body=%s", rec.Code, rec.Body.String())
 	}

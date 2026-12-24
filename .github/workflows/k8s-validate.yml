@@ -11,6 +11,7 @@ on:
       - 'scripts/*check-no-nodeports.sh'
       - 'scripts/*server-dry-run.sh'
       - 'scripts/*check-public-routes*'
+      - 'scripts/*check-network-policies*'
       - '.github/workflows/k8s-validate.yml'
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - 'scripts/*check-no-nodeports.sh'
       - 'scripts/*server-dry-run.sh'
       - 'scripts/*check-public-routes*'
+      - 'scripts/*check-network-policies*'
       - '.github/workflows/k8s-validate.yml'
 
 permissions:
@@ -156,6 +158,19 @@ jobs:
 
       - name: Public routes, Secrets of the workloads, callers of billing-svc
         run: python3 scripts/check-public-routes.py /tmp/prod.yaml /tmp/chart.yaml infra/k8s/gateways/httproute-*.yaml
+
+      - name: kustomize build what no overlay has
+        run: |
+          kustomize build infra/k8s/base/solana-validator > /tmp/solana-validator.yaml
+          kustomize build infra/k8s/base/identity-svc-jwt-bootstrap > /tmp/jwt-bootstrap.yaml
+
+      - name: Self-test of the next check
+        run: ./scripts/test-check-network-policies.sh
+
+      - name: NetworkPolicies against infra/k8s/connections.yaml
+        run: >-
+          python3 scripts/check-network-policies.py --chart /tmp/chart.yaml /tmp/dev.yaml
+          /tmp/staging.yaml /tmp/prod.yaml /tmp/solana-validator.yaml /tmp/jwt-bootstrap.yaml
 
       - name: kubeval dev
         run: |

@@ -237,6 +237,9 @@ type submitResponse struct {
 	LogsURL   string        `json:"logs_url"`
 	SourceURL string        `json:"source_url,omitempty"`
 	Build     *builds.View  `json:"build"`
+	// RoomLeft and Warning are what builds.Service.RoomLeft says.
+	RoomLeft *int64 `json:"room_left_bytes,omitempty"`
+	Warning  string `json:"warning,omitempty"`
 }
 
 func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
@@ -286,6 +289,11 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.Status == builds.StatusAwaitingSource {
 		resp.SourceURL = fmt.Sprintf("/v1/builds/%s/source", b.ID)
+	}
+	if left, warning, err := h.deps.Service.RoomLeft(r.Context(), b); err == nil {
+		resp.RoomLeft, resp.Warning = &left, warning
+	} else {
+		h.deps.Logger.Warn("room for results not known", slog.String("build_id", b.ID), slog.String("error", err.Error()))
 	}
 	writeJSON(w, http.StatusAccepted, resp)
 }
@@ -427,6 +435,15 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusRequestEntityTooLarge, "too_much_stored", err.Error())
 	case errors.Is(err, builds.ErrStoreFull):
 		writeError(w, http.StatusInsufficientStorage, "store_full", err.Error())
+	case errors.Is(err, builds.ErrStoreAway):
+		// 507 as well for a file that comes in: no proxy on the way says that, so the Mac
+		// knows whose word it is. One that goes out may be asked for again.
+		status := http.StatusInsufficientStorage
+		if r.Method == http.MethodGet {
+			status = http.StatusServiceUnavailable
+			w.Header().Set("Retry-After", "10")
+		}
+		writeError(w, status, "store_unavailable", err.Error())
 	case errors.Is(err, builds.ErrTooManyBuilds):
 		w.Header().Set("Retry-After", "30")
 		writeError(w, http.StatusTooManyRequests, "too_many_builds", err.Error())

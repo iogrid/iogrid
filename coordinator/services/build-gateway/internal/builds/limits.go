@@ -2,6 +2,7 @@ package builds
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -65,20 +66,31 @@ var (
 	// by it costs nothing.
 	ErrStoreFull = errors.New("our store for the files of builds is full at the moment; " +
 		"submit the build again later, this one costs nothing")
+	// ErrStoreAway is the same for a store that does not answer, or not as it should.
+	ErrStoreAway = errors.New("our store for the files of builds does not answer at the moment; " +
+		"a build that ends by that costs nothing")
 	// ErrTooManyBuilds: the customer has to wait for one of theirs.
 	ErrTooManyBuilds = errors.New("too many of your builds are under way or in the queue")
 	// ErrTooManyReaders is the same for logs.
 	ErrTooManyReaders = errors.New("too many connections of yours follow a log")
 )
 
-// Usage is what the object store holds, and what is on its way there.
+// Usage is what the object store holds, and what is on its way there. Of a file that was
+// sent more than once it has the largest try.
 type Usage struct{ Customer, All int64 }
 
 // StoredFile is one entry of the count behind Usage.
 type StoredFile struct {
 	Key, BuildID, WorkspaceID string
-	Bytes                     int64
+	// Place is what the file is in its build: placeSource, or a result by its name. Files
+	// with the same one are the same file, sent again. They count once.
+	Place string
+	Bytes int64
 }
+
+const placeSource = "source"
+
+func placeOfResult(name string) string { return "results/" + name }
 
 // room says whether there is room for u. The customer's own limit comes first: nobody
 // else can do anything about that.
@@ -91,6 +103,35 @@ func (s *Service) room(u Usage) error {
 		return ErrStoreFull
 	}
 	return nil
+}
+
+// RoomLeft says how many bytes may still be kept for the customer of b, a build that was
+// just taken. The room is not kept for b: a warning says when others of the customer's may
+// need so much of it that a result of b finds none. Such a build fails and is charged.
+func (s *Service) RoomLeft(ctx context.Context, b *Build) (left int64, warning string, err error) {
+	u, err := s.store.Usage(ctx, b.WorkspaceID)
+	if err != nil {
+		return 0, "", err
+	}
+	left = max(0, s.limits.CustomerBytes-u.Customer)
+	if len(b.ArtifactPaths) == 0 {
+		return left, "", nil
+	}
+	open, err := s.store.CountOpen(ctx, b.WorkspaceID)
+	if err != nil {
+		return 0, "", err
+	}
+	others := max(0, open-1)
+	if left-int64(others)*s.limits.Result >= s.limits.Result {
+		return left, "", nil
+	}
+	warning = megabytes(left) + " are left for the files of your builds"
+	if others > 0 {
+		warning += fmt.Sprintf(", and %d others of yours that have not ended may need them too", others)
+	}
+	warning += fmt.Sprintf(". A result may have %s. A build whose result finds no room fails and is charged all the same; "+
+		"room comes back %s after the end of a build", megabytes(s.limits.Result), days(s.retention))
+	return left, warning, nil
 }
 
 func megabytes(n int64) string { return fmt.Sprintf("%d MB", n>>20) }
@@ -114,8 +155,11 @@ func (s *Service) nearlyFull(u Usage) {
 // FollowLog takes one of the places for readers of a log. After a nil error comes a call
 // of done.
 func (s *Service) FollowLog(workspaceID string) (done func(), err error) {
-	if !s.logReaders.take(workspaceID) {
+	switch ok, own := s.logReaders.take(workspaceID); {
+	case own:
 		return nil, fmt.Errorf("%w, at most %d at a time", ErrTooManyReaders, s.limits.LogReaders)
+	case !ok:
+		return nil, ErrBusy // others have the places
 	}
 	return func() { s.logReaders.release(workspaceID) }, nil
 }

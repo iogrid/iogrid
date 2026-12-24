@@ -107,14 +107,15 @@ func buildLimits(logger *slog.Logger) builds.Limits {
 	return l
 }
 
-// startPurge deletes results and logs after their retention time, once an hour.
+// startPurge deletes results and logs after their retention time, and what the transfers of
+// stopped pods have left: until then nobody else gets that room.
 func startPurge(ctx context.Context, svc *builds.Service, logger *slog.Logger) {
-	go func() {
-		ticker := time.NewTicker(time.Hour)
+	repeat := func(every time.Duration, what string, purge func(context.Context) error) {
+		ticker := time.NewTicker(every)
 		defer ticker.Stop()
 		for {
-			if err := svc.Purge(ctx); err != nil && ctx.Err() == nil {
-				logger.Warn("old results and logs not deleted, will be tried again", slog.String("error", err.Error()))
+			if err := purge(ctx); err != nil && ctx.Err() == nil {
+				logger.Warn(what+" not deleted, will be tried again", slog.String("error", err.Error()))
 			}
 			select {
 			case <-ctx.Done():
@@ -122,5 +123,7 @@ func startPurge(ctx context.Context, svc *builds.Service, logger *slog.Logger) {
 			case <-ticker.C:
 			}
 		}
-	}()
+	}
+	go repeat(time.Hour, "old results and logs", svc.Purge)
+	go repeat(time.Minute, "the rest of broken transfers", svc.Sweep)
 }

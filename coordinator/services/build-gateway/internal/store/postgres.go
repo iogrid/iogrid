@@ -78,7 +78,7 @@ type persistedJob struct {
 	Artifacts     []persistedArtifact `json:"artifacts,omitempty"`
 	HasSecrets    bool                `json:"has_secrets,omitempty"`
 	NeedsVM       bool                `json:"needs_vm,omitempty"`
-	StoreFull     bool                `json:"store_full,omitempty"`
+	StoreFailed   map[string]string   `json:"store_failed,omitempty"`
 	GivenBack     int                 `json:"given_back,omitempty"`
 	PurgedAt      *time.Time          `json:"purged_at,omitempty"`
 }
@@ -101,7 +101,7 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 		Source: j.Source, SourceKey: j.SourceKey, SourceSHA256: j.SourceSHA256, SourceSize: j.SourceSize,
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
 		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote,
-		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, StoreFull: j.StoreFull, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
+		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
 	}
 	for _, a := range j.Artifacts {
 		p.Artifacts = append(p.Artifacts, persistedArtifact(a))
@@ -114,7 +114,7 @@ func (p *persistedJob) toJob() builds.Job {
 		Source: p.Source, SourceKey: p.SourceKey, SourceSHA256: p.SourceSHA256, SourceSize: p.SourceSize,
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
 		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote,
-		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, StoreFull: p.StoreFull, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
+		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
 	}
 	for _, a := range p.Artifacts {
 		j.Artifacts = append(j.Artifacts, builds.Artifact(a))
@@ -202,7 +202,10 @@ var _ builds.Store = (*Postgres)(nil)
 // EnsureSchema creates what is missing. It is idempotent and safe to call on every
 // boot, also while pods of the release before are still running.
 func (s *Postgres) EnsureSchema(ctx context.Context) error {
+	// One pod after the other: IF NOT EXISTS does not help two that create the same table
+	// at the same moment. One text is one transaction, and the lock ends with it.
 	const ddl = `
+SELECT pg_advisory_xact_lock(hashtextextended('build-schema', 0));
 CREATE TABLE IF NOT EXISTS build_gateway_builds (
     id            TEXT PRIMARY KEY,
     workspace_id  TEXT NOT NULL,
@@ -239,9 +242,10 @@ CREATE TABLE IF NOT EXISTS build_gateway_logs (
 CREATE TABLE IF NOT EXISTS build_gateway_files (
     key           TEXT PRIMARY KEY,
     build_id      TEXT NOT NULL,
+    place         TEXT NOT NULL,
     workspace_id  TEXT NOT NULL,
     bytes         BIGINT NOT NULL,
-    reserved_at   TIMESTAMPTZ NOT NULL
+    touched_at    TIMESTAMPTZ NOT NULL
 );
 `
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
@@ -300,6 +304,17 @@ VALUES ($1, $2, $3, $4, $5, $6)
 		return fmt.Errorf("build: insert (possible id collision): %w", err)
 	}
 	return nil
+}
+
+// CountOpen implements Store.
+func (s *Postgres) CountOpen(ctx context.Context, workspaceID string) (n int, err error) {
+	err = s.pool.QueryRow(ctx, `
+SELECT count(*) FROM build_gateway_builds
+ WHERE workspace_id = $1 AND status NOT IN `+terminalStatuses+` AND job->>'artifact_paths' <> '[]'`, workspaceID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("build: count open: %w", err)
+	}
+	return n, nil
 }
 
 func encode(b *builds.Build) (record, job []byte, err error) {
@@ -517,7 +532,7 @@ func (s *Postgres) Reserve(ctx context.Context, f builds.StoredFile, may func(bu
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-files', 0))`); err != nil {
 			return err
 		}
-		with, err := usage(ctx, tx, f.WorkspaceID, f.Key)
+		with, err := usage(ctx, tx, f.WorkspaceID, f)
 		if err != nil {
 			return err
 		}
@@ -527,8 +542,9 @@ func (s *Postgres) Reserve(ctx context.Context, f builds.StoredFile, may func(bu
 			return refused
 		}
 		_, err = tx.Exec(ctx, `
-INSERT INTO build_gateway_files (key, build_id, workspace_id, bytes, reserved_at) VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes`, f.Key, f.BuildID, f.WorkspaceID, f.Bytes, s.now())
+INSERT INTO build_gateway_files (key, build_id, place, workspace_id, bytes, touched_at) VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes, touched_at = EXCLUDED.touched_at`,
+			f.Key, f.BuildID, f.Place, f.WorkspaceID, f.Bytes, s.now())
 		return err
 	})
 	if refused != nil {
@@ -542,16 +558,26 @@ ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes`, f.Key, f.BuildID, f.Wor
 
 func usage(ctx context.Context, q interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}, workspaceID, except string) (u builds.Usage, err error) {
+}, workspaceID string, except builds.StoredFile) (u builds.Usage, err error) {
 	err = q.QueryRow(ctx, `
 SELECT COALESCE(sum(bytes) FILTER (WHERE workspace_id = $1), 0)::bigint, COALESCE(sum(bytes), 0)::bigint
-  FROM build_gateway_files WHERE key <> $2`, workspaceID, except).Scan(&u.Customer, &u.All)
+  FROM (SELECT workspace_id, max(bytes) AS bytes FROM build_gateway_files
+         WHERE NOT (build_id = $2 AND place = $3) GROUP BY workspace_id, build_id, place) AS each_file`,
+		workspaceID, except.BuildID, except.Place).Scan(&u.Customer, &u.All)
 	return u, err
+}
+
+// Touch implements Store.
+func (s *Postgres) Touch(ctx context.Context, key string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE build_gateway_files SET touched_at = $2 WHERE key = $1`, key, s.now()); err != nil {
+		return fmt.Errorf("build: touch a file: %w", err)
+	}
+	return nil
 }
 
 // Usage implements Store.
 func (s *Postgres) Usage(ctx context.Context, workspaceID string) (builds.Usage, error) {
-	u, err := usage(ctx, s.pool, workspaceID, "")
+	u, err := usage(ctx, s.pool, workspaceID, builds.StoredFile{})
 	if err != nil {
 		return u, fmt.Errorf("build: stored files: %w", err)
 	}
@@ -570,9 +596,9 @@ func (s *Postgres) Release(ctx context.Context, prefix string) error {
 func (s *Postgres) Unclaimed(ctx context.Context, before time.Time, limit int) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT f.key FROM build_gateway_files f LEFT JOIN build_gateway_builds b ON b.id = f.build_id
- WHERE f.reserved_at < $1 AND b.job->>'source_key' IS DISTINCT FROM f.key
+ WHERE f.touched_at < $1 AND b.job->>'source_key' IS DISTINCT FROM f.key
    AND NOT COALESCE(b.job->'artifacts' @> jsonb_build_array(jsonb_build_object('key', f.key)), FALSE)
- ORDER BY f.reserved_at LIMIT $2`, before, limit)
+ ORDER BY f.touched_at LIMIT $2`, before, limit)
 	if err != nil {
 		return nil, fmt.Errorf("build: unclaimed files: %w", err)
 	}
