@@ -18,11 +18,7 @@
 //
 // Matrix:
 //   tunnelToConnectState
-//     1. CONNECTED      → 'connected'
-//     2. CONNECTING     → 'connecting'
-//     3. DISCONNECTING  → 'connecting'  (button is busy either way)
-//     4. OFF            → 'off'
-//     5. exhaustiveness — every TunnelState maps to a valid ConnectState
+//     1.-5. each state has a look of its own; only CONNECTED looks connected
 //   failActiveConnectingStep
 //     6. the real default scenario (active, pending, pending) → first fails
 //     7. only the single `active` step flips; pending + done untouched
@@ -33,35 +29,40 @@
 //    12. an already-`failed` step is left as-is (no double-fail, no un-fail)
 
 import type { ConnectionStep } from '@/components/connection-status';
+import type { TunnelState } from '@/lib/connection-gate';
 import {
   failActiveConnectingStep,
+  lastConnectingStep,
   tunnelToConnectState,
-  type TunnelState,
 } from '@/lib/connection-steps';
 
 describe('tunnelToConnectState', () => {
-  it('maps CONNECTED → connected', () => {
-    expect(tunnelToConnectState('CONNECTED')).toBe('connected');
-  });
-
-  it('maps CONNECTING → connecting', () => {
-    expect(tunnelToConnectState('CONNECTING')).toBe('connecting');
-  });
-
-  it('maps DISCONNECTING → connecting (the button stays busy while tearing down)', () => {
-    expect(tunnelToConnectState('DISCONNECTING')).toBe('connecting');
-  });
-
-  it('maps OFF → off', () => {
-    expect(tunnelToConnectState('OFF')).toBe('off');
-  });
-
-  it('maps every TunnelState to a valid 3-state visual (exhaustive)', () => {
-    const all: TunnelState[] = ['OFF', 'CONNECTING', 'CONNECTED', 'DISCONNECTING'];
-    const valid = new Set(['off', 'connecting', 'connected']);
-    for (const s of all) {
-      expect(valid.has(tunnelToConnectState(s))).toBe(true);
+  it('gives each state a look of its own, and only CONNECTED looks connected', () => {
+    const looks: Record<TunnelState, string> = {
+      READING: 'checking',
+      UNREADABLE: 'unknown',
+      OFF: 'off',
+      CONNECTING: 'connecting',
+      VERIFYING: 'checking',
+      CONNECTED: 'connected',
+      NO_CONNECTION: 'no-connection',
+      DISCONNECTING: 'disconnecting',
+    };
+    for (const [state, look] of Object.entries(looks)) {
+      expect(tunnelToConnectState(state as TunnelState)).toBe(look);
     }
+  });
+});
+
+describe('lastConnectingStep', () => {
+  it('has only the last step to do, whatever the list says', () => {
+    const steps: ConnectionStep[] = [
+      { id: 'a', label: 'A', state: 'active' },
+      { id: 'b', label: 'B', state: 'pending' },
+      { id: 'c', label: 'C', state: 'pending' },
+    ];
+    expect(lastConnectingStep(steps).map((s) => s.state)).toEqual(['done', 'done', 'active']);
+    expect(steps[0].state).toBe('active');
   });
 });
 
@@ -73,7 +74,7 @@ describe('failActiveConnectingStep', () => {
   const defaultSteps = (): ConnectionStep[] => [
     { id: 'resolve-peer', label: 'Resolving peer', state: 'active' },
     { id: 'establish-tunnel', label: 'Establishing tunnel', state: 'pending' },
-    { id: 'verify-egress', label: 'Verifying egress IP', state: 'pending' },
+    { id: 'verify-egress', label: 'Checking that answers come back', state: 'pending' },
   ];
 
   it('fails the in-progress step in the real default scenario', () => {
@@ -137,7 +138,7 @@ describe('failActiveConnectingStep', () => {
     const steps: ConnectionStep[] = [
       { id: 'resolve-peer', label: 'Resolving peer', state: 'done' },
       { id: 'establish-tunnel', label: 'Establishing tunnel', state: 'active' },
-      { id: 'verify-egress', label: 'Verifying egress IP', state: 'pending' },
+      { id: 'verify-egress', label: 'Checking that answers come back', state: 'pending' },
     ];
     expect(failActiveConnectingStep(steps).map((s) => s.state)).toEqual([
       'done',

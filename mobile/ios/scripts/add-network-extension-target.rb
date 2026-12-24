@@ -182,7 +182,7 @@ ext_target.build_configurations.each do |bc|
     # xcodebuild — exactly the failure mode CI surfaced on commit 77b442a.
     'SKIP_INSTALL'                 => 'YES',
     'LD_RUNPATH_SEARCH_PATHS'      => '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"',
-    'CODE_SIGN_STYLE'              => 'Manual',  # CI uses fastlane-fetched profile
+    'CODE_SIGN_STYLE'              => 'Manual',  # with the profile that ios_signing.py fetches
     # Per-target provisioning profile — the extension has its own bundle ID
     # (io.iogrid.app.PacketTunnelProvider) so it needs its own profile.
     # Using a global xcodebuild PROVISIONING_PROFILE_SPECIFIER flag would
@@ -203,7 +203,7 @@ end
 # Track 3 (#587) split the implementation across three files:
 #   - PacketTunnelProvider.swift (lifecycle)
 #   - WGTunnel.swift (providerConfig → WireGuardKit.TunnelConfiguration)
-#   - Stats.swift (codable + App Group UserDefaults bridge)
+#   - Stats.swift (the counters the app asks for)
 #
 # All three MUST be added to the extension target, else the build
 # fails with "Cannot find 'WGTunnel' / 'StatsParser' in scope" once

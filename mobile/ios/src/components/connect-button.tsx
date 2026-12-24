@@ -2,10 +2,9 @@
  * ConnectButton — the giant circular tunnel toggle.
  *
  * This is the primary affordance of the entire app. Mullvad pattern:
- * a single oversized circular button is the home screen. Three visual
- * states (off / connecting / connected) communicated through ring
- * color + animation, label inside the ring, plus an external status
- * label below.
+ * a single oversized circular button is the home screen. Its states
+ * are communicated through ring color + animation, label inside the
+ * ring, plus an external status label below.
  *
  * Reference: mobile/ios/docs/ux-wireframes-v2.md Screens 5/6/7
  *
@@ -39,7 +38,52 @@ import {
   TypeScale,
 } from '@/constants/theme';
 
-export type ConnectState = 'off' | 'connecting' | 'connected';
+export type ConnectState =
+  | 'off'
+  | 'connecting'
+  | 'checking'
+  | 'disconnecting'
+  | 'connected'
+  | 'no-connection'
+  | 'unknown';
+
+const WORDS: Record<ConnectState, { inner: string; status: string; a11y: string }> = {
+  off: {
+    inner: 'Tap to\nconnect',
+    status: 'UNSECURED CONNECTION',
+    a11y: 'Connect to iogrid VPN',
+  },
+  connecting: {
+    inner: 'Connecting…',
+    status: 'CREATING SECURE CONNECTION…',
+    a11y: 'Connecting to iogrid VPN',
+  },
+  checking: {
+    inner: 'Checking…',
+    status: 'CHECKING THE CONNECTION…',
+    a11y: 'Checking the connection of iogrid VPN',
+  },
+  disconnecting: {
+    inner: 'Switching off…',
+    status: 'SWITCHING THE VPN OFF…',
+    a11y: 'Switching iogrid VPN off',
+  },
+  connected: {
+    inner: 'Connected',
+    status: 'SECURE CONNECTION',
+    a11y: 'Disconnect from iogrid VPN',
+  },
+  'no-connection': {
+    inner: 'No\nconnection',
+    status: 'NOTHING GETS THROUGH',
+    a11y: 'No connection through iogrid VPN',
+  },
+  unknown: {
+    inner: 'Not known',
+    status: 'VPN STATE UNKNOWN',
+    a11y: 'The state of iogrid VPN is not known',
+  },
+};
 
 interface Props {
   state: ConnectState;
@@ -54,14 +98,20 @@ const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
   const theme = useTheme();
+  const busy = state === 'connecting' || state === 'checking' || state === 'disconnecting';
+  const troubled = state === 'no-connection' || state === 'unknown';
+  // Without a connection, switching off has its own button (index.tsx).
+  const inert = !!disabled || busy || troubled;
 
   // ── Ring color resolution ───────────────────────────────────────
   const ringColor =
     state === 'connected'
       ? theme.ringConnected
-      : state === 'connecting'
-        ? theme.ringConnecting
-        : theme.ringOff;
+      : troubled
+        ? theme.warning
+        : busy
+          ? theme.ringConnecting
+          : theme.ringOff;
 
   // ── Connecting-arc rotation ─────────────────────────────────────
   // A single 90° stroke rotates 360° in Motion.connectingArcRotation
@@ -73,7 +123,7 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
   const reduceMotion = useReduceMotion();
 
   useEffect(() => {
-    if (state !== 'connecting') {
+    if (!busy) {
       rotation.stopAnimation();
       rotation.setValue(0);
       return;
@@ -97,7 +147,7 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
     return () => {
       loop.stop();
     };
-  }, [state, rotation, reduceMotion]);
+  }, [busy, rotation, reduceMotion]);
 
   const rotateInterpolation = rotation.interpolate({
     inputRange: [0, 1],
@@ -110,21 +160,14 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
   const radius = (size - strokeWidth) / 2;
   const center = size / 2;
   const circumference = 2 * Math.PI * radius;
-  // 25% sweep arc for the connecting state
+  // 25% sweep arc for the busy states
   const arcDash = circumference * 0.25;
   const arcGap = circumference * 0.75;
 
   // ── Accessibility ───────────────────────────────────────────────
-  const a11yLabel =
-    state === 'off'
-      ? 'Connect to iogrid VPN'
-      : state === 'connecting'
-        ? 'Connecting to iogrid VPN'
-        : 'Disconnect from iogrid VPN';
-
   const a11yState: AccessibilityState = {
-    busy: state === 'connecting',
-    disabled: !!disabled,
+    busy,
+    disabled: inert,
     selected: state === 'connected',
   };
 
@@ -135,9 +178,9 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
       <Pressable
         testID="connect-button"
         onPress={onPress}
-        disabled={disabled || state === 'connecting'}
+        disabled={inert}
         hitSlop={ConnectButtonTokens.tapTargetExpansion}
-        accessibilityLabel={a11yLabel}
+        accessibilityLabel={WORDS[state].a11y}
         accessibilityRole={a11yRole}
         accessibilityState={a11yState}
         style={({ pressed }) => [
@@ -151,7 +194,7 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
               state === 'connected' ? theme.connectFillConnected : theme.connectFill,
           },
           state === 'connected' ? [styles.glow, { shadowColor: theme.accent }] : styles.restShadow,
-          pressed && !disabled && state !== 'connecting' ? styles.pressed : null,
+          pressed && !inert ? styles.pressed : null,
         ]}
       >
         {/* Static ring (always full circle, color = current state) */}
@@ -163,15 +206,15 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
             stroke={ringColor}
             strokeWidth={strokeWidth}
             fill="transparent"
-            // Dim the static ring during CONNECTING so the sweeping arc
-            // is the primary motion read; tone is the same hue, lower
-            // opacity rather than a different color.
-            opacity={state === 'connecting' ? 0.25 : 1}
+            // Dim the static ring while busy so the sweeping arc is the
+            // primary motion read; tone is the same hue, lower opacity
+            // rather than a different color.
+            opacity={busy ? 0.25 : 1}
           />
         </Svg>
 
-        {/* CONNECTING sweep arc — only rendered in connecting state */}
-        {state === 'connecting' ? (
+        {/* Sweep arc, only while busy */}
+        {busy ? (
           <Animated.View
             style={[
               StyleSheet.absoluteFill,
@@ -199,15 +242,10 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
             testID="connect-button-label"
             style={[
               styles.innerLabel,
-              state === 'connected' ? { color: theme.accent } : null,
+              state === 'connected' ? { color: theme.accentText } : null,
             ]}
           >
-            {innerLabel ??
-              (state === 'off'
-                ? 'Tap to\nconnect'
-                : state === 'connecting'
-                  ? 'Connecting…'
-                  : 'Connected')}
+            {innerLabel ?? WORDS[state].inner}
           </ThemedText>
         </View>
       </Pressable>
@@ -222,18 +260,16 @@ export function ConnectButton({ state, onPress, innerLabel, disabled }: Props) {
           {
             color:
               state === 'off'
-                ? theme.error
-                : state === 'connecting'
-                  ? theme.textSecondary
-                  : theme.accent,
+                ? theme.errorText
+                : state === 'connected'
+                  ? theme.accentText
+                  : troubled
+                    ? theme.text
+                    : theme.textSecondary,
           },
         ]}
       >
-        {state === 'off'
-          ? 'UNSECURED CONNECTION'
-          : state === 'connecting'
-            ? 'CREATING SECURE CONNECTION…'
-            : 'SECURE CONNECTION'}
+        {WORDS[state].status}
       </ThemedText>
     </ThemedView>
   );
@@ -281,5 +317,6 @@ const styles = StyleSheet.create({
   },
   statusLabel: {
     ...TypeScale.statusLabel,
+    textAlign: 'center',
   },
 });

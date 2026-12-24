@@ -26,7 +26,7 @@ spec:
             set:
               - name: X-Iogrid-From-Outside
                 value: "1"
-            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
+            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
       backendRefs:
         - name: gateway-bff
           port: 8080
@@ -111,7 +111,7 @@ spec:
     - matches:
         - path:
             type: RegularExpression
-            value: "/v1/builds(/[^/]+(/logs|/source|/artifacts/[^/]+)?)?"
+            value: "/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+)?)?"
         - path:
             type: Exact
             value: /v1/xcode-versions
@@ -122,7 +122,7 @@ spec:
             set:
               - name: X-Iogrid-From-Outside
                 value: "1"
-            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
+            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
       backendRefs:
         - name: build-gateway
           port: 8080

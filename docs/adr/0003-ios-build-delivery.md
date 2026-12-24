@@ -326,6 +326,34 @@ one that failed because our store was full or away cost nothing. The customer re
 `docs/how-to/submit-ios-build.md`, "What it costs". Both times come from one answer of
 `workloads-svc`; `build-gateway` makes up neither.
 
+**The lease of a customer.** Whoever orders a build with `lease_secs` (10 to 3600) promises to
+ask for it at least that often. When they do not, `build-gateway` cancels the build, with a
+note such as `no sign of its customer for 5m0s`. It does so one and a half times the lease
+after their last sign, for the tool after 7 and a half minutes. So nobody loses a build who
+asks every minute, is away for the 5 minutes of their lease, and tries again within half a
+minute.
+
+- **A sign** is `GET /v1/builds/{id}` with a key of the customer, or a new request for the log.
+  A log that stays open is none: behind a proxy we learn only after about a quarter of an hour
+  that a machine without power is gone.
+- **What does not count against the customer:** the time before the build has its source (that
+  has an hour, section 1), and every time in which we know that they could not reach us:
+  `build-gateway` was not running or stood still, its clock jumped, its database was away or
+  did not take a sign, or the signs of several customers stopped at about the same time and
+  each of them is late by their own lease. The last one means that our edge or our network is
+  away. When it is back, all leases begin anew, except those of customers who had left before.
+  "About the same time" is four tenths of the lease, for the tool two minutes.
+- **What we cannot tell:** if only one customer has builds with a lease, an edge of ours that is
+  away looks like a customer who is gone. The build is then cancelled like any other. A second
+  customer with a longer lease changes nothing there: their silence says nothing until they
+  are late. And if several customers do leave at about the same time and nobody else is there,
+  their builds go on as without a lease, until their time limit.
+- **It costs what a cancelled build costs**: nothing before `running`, and after it the time
+  until then. If it cost nothing, whoever stops asking in the last minute would build for
+  nothing.
+- **Without a lease** nobody has to ask. That is every order without the field.
+  `DELETE /v1/builds/{id}/lease` takes the lease from a build.
+
 ### 7. Signing
 
 **The normal way.** The build returns an unsigned archive, and the customer signs
@@ -375,6 +403,9 @@ upload the code.
   clears up its unfinished files before it ends. What a killed one leaves is found by the
   others: a file on its way is marked as alive every 30 seconds, and one without that for
   five minutes is deleted.
+- **The lease of a customer** is a field of the build in the database, renewed at most every
+  tenth of its length. A request renews it also when its sender does not wait for the answer.
+  Any replica ends it, after it has read the build again.
 - **The object store is behind an interface** (`s3artifact.Storage`).
 - **The contract is tested** with the real programs of both sides, PostgreSQL, an S3
   server and the rules of the public edge (`coordinator/tests/builds`). Only Tart
@@ -388,6 +419,10 @@ upload the code.
   over only what the new `build-gateway` tells it. The other way round `build-gateway`
   notices that its requirements were not understood, takes the build back and ends it as
   `rejected`.
+- `build-gateway` must be updated before anybody sends `lease_secs`: the older one refuses a
+  field that it does not know, with `400`. For the same reason it does not go back to one
+  before that. During the update a replica of the release before may drop the lease of a build;
+  that build then goes on without one.
 - Macs with an old program get no builds any more. The builds wait for one that is updated,
   and `waiting_reason` says so.
 - Three things changed for customers: `git_url` with ssh is refused, a download

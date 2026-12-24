@@ -18,6 +18,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 // CreditDeps is what the routes of the ledger need.
@@ -33,7 +34,7 @@ type CreditDeps struct {
 //
 // Amounts are decimal strings, whole numbers of 0.000000001 GRID. A refusal is
 // {"code", "message"} and final; a 503 means that nobody knows: repeat the call.
-func mountCredit(r chi.Router, d *CreditDeps) {
+func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 	if d == nil {
 		return
 	}
@@ -47,16 +48,20 @@ func mountCredit(r chi.Router, d *CreditDeps) {
 				next.ServeHTTP(w, r)
 			})
 		})
-		r.Post("/v1/credit/holds/{buildID}", d.reserve)
-		r.Get("/v1/credit/holds/{buildID}", d.good)
-		r.Post("/v1/credit/holds/{buildID}/close", d.closeHold)
-		r.Post("/v1/credit/holds/{buildID}/refund", d.refund)
-		r.Post("/v1/credit/grants", d.grant)
-		r.Post("/v1/credit/accounts/{workspaceID}/freeze", d.freeze)
-		r.Get("/v1/credit", d.overview)
-		r.Post("/v1/alarms", d.raise)
-		r.Get("/v1/alarms", d.alarms)
-		r.Post("/v1/alarms/{id}/close", d.closeAlarm)
+		builds := r.With(callers.From(workload.BuildGateway))
+		builds.Post("/v1/credit/holds/{buildID}", d.reserve)
+		builds.Get("/v1/credit/holds/{buildID}", d.good)
+		builds.Post("/v1/credit/holds/{buildID}/close", d.closeHold)
+
+		operators := r.With(callers.From(workload.GatewayBFF))
+		operators.Post("/v1/credit/holds/{buildID}/refund", d.refund)
+		operators.Post("/v1/credit/grants", d.grant)
+		operators.Post("/v1/credit/accounts/{workspaceID}/freeze", d.freeze)
+		operators.Get("/v1/credit", d.overview)
+		operators.Get("/v1/alarms", d.alarms)
+		operators.Post("/v1/alarms/{id}/close", d.closeAlarm)
+
+		r.Post("/v1/alarms", d.raise) // moves no credit, and is also called by hand
 	})
 }
 

@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-24T17:31:30Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-24T17:44:10Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -48,7 +48,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: build-gateway
-          image: harbor.openova.io/iogrid/build-gateway@sha256:ab7bad5ca46b1e6722fe8a3ad559a36425971bd12e90a23815f612c6affb281d
+          image: harbor.openova.io/iogrid/build-gateway@sha256:24a5db93798eb32d07566b16b29d91ca5ff638b5394e104816df212924b559bd
           imagePullPolicy: Always
           ports:
             - name: http
@@ -127,9 +127,19 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: workload
+              mountPath: /var/run/secrets/iogrid-workload
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        # Signed by the cluster: shows the services that this one calls who it is, a token
+        # for each (docs/adr/0004-paying-for-builds.md, section 8).
+        - name: workload
+          projected:
+            sources:
+              - serviceAccountToken: {audience: iogrid/billing-svc, path: billing-svc, expirationSeconds: 600}
+              - serviceAccountToken: {audience: iogrid/workloads-svc, path: workloads-svc, expirationSeconds: 600}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

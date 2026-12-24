@@ -6,14 +6,11 @@
 // API for the modules-under-test (root layout, onboarding screens,
 // themed components) to import without crashing.
 //
-// IMPORTANT: this mock makes NO behavioural promises beyond "imports
-// succeed". Tests should NOT depend on Dimensions returning real
-// pixel sizes or StyleSheet doing optimization — the production code
-// paths the tests cover are storage + routing, not layout.
-
-function noop(): null {
-  return null;
-}
+// IMPORTANT: this mock makes NO promises about layout. Tests should NOT
+// depend on Dimensions returning real pixel sizes or StyleSheet doing
+// optimization. Components are host elements with their own name, so
+// react-test-renderer shows which ones a screen has, with their props
+// (src/lib/__tests__/main-screen.test.tsx).
 
 export const StyleSheet = {
   create<T extends Record<string, any>>(styles: T): T {
@@ -24,6 +21,7 @@ export const StyleSheet = {
   },
   hairlineWidth: 1,
   absoluteFillObject: {},
+  absoluteFill: {},
 };
 
 export const Dimensions = {
@@ -43,43 +41,68 @@ export const Platform = {
   Version: '26.0',
 };
 
+let colorScheme: 'light' | 'dark' = 'light';
 export function useColorScheme(): 'light' | 'dark' {
-  return 'light';
+  return colorScheme;
 }
+export function __setColorScheme(scheme: 'light' | 'dark'): void {
+  colorScheme = scheme;
+}
+
+/**
+ * What VoiceOver was told to say, in order. Words that do not wait for their turn
+ * (`queue`) are marked, because they cut off what it is saying.
+ */
+export const __announced: string[] = [];
+export const AccessibilityInfo = {
+  isReduceMotionEnabled: async () => true,
+  addEventListener: () => ({ remove() {} }),
+  announceForAccessibilityWithOptions: (words: string, options: { queue?: boolean }) =>
+    void __announced.push(options.queue ? words : `cuts in: ${words}`),
+};
+
+/** The alerts that were shown, by title. */
+export const __alerts: string[] = [];
+export const Alert = {
+  alert: (title: string) => void __alerts.push(title),
+};
 
 export function PixelRatio() {
   return { get: () => 3, getFontScale: () => 1 };
 }
 
-// Components — render to null so any accidental React-render in a test
-// doesn't blow up.
-export const View = noop;
-export const Text = noop;
-export const Pressable = noop;
-export const TouchableOpacity = noop;
-export const Image = noop;
-export const ScrollView = noop;
-export const SafeAreaView = noop;
-export const ActivityIndicator = noop;
-export const Switch = noop;
-export const TextInput = noop;
-export const Modal = noop;
-export const FlatList = noop;
-export const SectionList = noop;
-export const KeyboardAvoidingView = noop;
-export const RefreshControl = noop;
+export const View = 'View';
+export const Text = 'Text';
+export const Pressable = 'Pressable';
+export const TouchableOpacity = 'TouchableOpacity';
+export const Image = 'Image';
+export const ScrollView = 'ScrollView';
+export const SafeAreaView = 'SafeAreaView';
+export const ActivityIndicator = 'ActivityIndicator';
+export const Switch = 'Switch';
+export const TextInput = 'TextInput';
+export const Modal = 'Modal';
+export const FlatList = 'FlatList';
+export const SectionList = 'SectionList';
+export const KeyboardAvoidingView = 'KeyboardAvoidingView';
+export const RefreshControl = 'RefreshControl';
 
 // Animated namespace — minimal stub so `Animated.View` etc. resolve.
 export const Animated = {
-  View: noop,
-  Text: noop,
-  Image: noop,
-  ScrollView: noop,
+  View: 'View',
+  Text: 'Text',
+  Image: 'Image',
+  ScrollView: 'ScrollView',
   createAnimatedComponent: (c: any) => c,
   Value: class {
     constructor(_v: number) {}
     setValue(_v: number) {}
+    stopAnimation() {}
+    interpolate() {
+      return '0deg';
+    }
   },
+  loop: () => ({ start() {}, stop() {} }),
   timing: () => ({ start: (_cb?: () => void) => _cb?.() }),
   spring: () => ({ start: (_cb?: () => void) => _cb?.() }),
 };
@@ -110,6 +133,8 @@ export const Appearance = {
 };
 
 export default {
+  AccessibilityInfo,
+  Alert,
   StyleSheet,
   Dimensions,
   Platform,

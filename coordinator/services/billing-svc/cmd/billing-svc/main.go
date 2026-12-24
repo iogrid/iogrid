@@ -19,7 +19,6 @@ import (
 	"log/slog"
 	netmail "net/mail"
 	"os"
-	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/grid"
@@ -41,6 +40,7 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -79,9 +79,7 @@ func main() {
 	}
 
 	// Postgres pool — shared infra package handles DSN + pooling.
-	dbCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	pool, err := db.NewPool(dbCtx, db.Config{URL: cfg.DatabaseURL})
+	pool, err := db.Connect(ctx, db.Config{URL: cfg.DatabaseURL})
 	if err != nil {
 		logger.Error("db pool failed", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -147,6 +145,7 @@ func main() {
 		OffRamp: offRampSvc,
 		Grid:    gridDeps,
 		Credit:  &server.CreditDeps{Ledger: credit, ServiceToken: svcauth.FromEnv(logger), Logger: logger},
+		Callers: workload.NewReceiver(workload.BillingSvc, logger),
 	}
 
 	if err := sharedserver.Run(ctx, sharedserver.Options{

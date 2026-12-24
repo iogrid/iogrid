@@ -186,7 +186,7 @@ export default function RegionsScreen() {
                 </ThemedText>
               </View>
               {selected === AUTO_REGION_SENTINEL ? (
-                <ThemedText style={[styles.checkmark, { color: theme.accent }]}>✓</ThemedText>
+                <ThemedText style={[styles.checkmark, { color: theme.accentText }]}>✓</ThemedText>
               ) : null}
             </Pressable>
           </View>
@@ -194,7 +194,7 @@ export default function RegionsScreen() {
           {/* ── Load error banner (non-blocking; auto still works) ── */}
           {loadError && (rows?.length ?? 0) === 0 ? (
             <ThemedText
-              style={[styles.errorBanner, { color: theme.warning, borderColor: theme.warning }]}
+              style={[styles.errorBanner, { color: theme.warningText, borderColor: theme.warning }]}
             >
               Couldn't fetch the full region list. Only the default option is available.
               Pull down to retry.
@@ -291,7 +291,7 @@ export default function RegionsScreen() {
                                         cityLast && last ? 0 : StyleSheet.hairlineWidth,
                                       backgroundColor:
                                         selected === c.slug
-                                          ? theme.backgroundSelected
+                                          ? theme.backgroundElement
                                           : 'transparent',
                                     },
                                     pressed ? { opacity: 0.7 } : null,
@@ -315,7 +315,7 @@ export default function RegionsScreen() {
                                   </View>
                                   {selected === c.slug ? (
                                     <ThemedText
-                                      style={[styles.checkmark, { color: theme.accent }]}
+                                      style={[styles.checkmark, { color: theme.accentText }]}
                                     >
                                       ✓
                                     </ThemedText>

@@ -31,6 +31,7 @@ import (
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
 const (
@@ -73,7 +74,7 @@ func main() {
 	var st store.Store
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL != "" {
-		pool, perr := shareddb.NewPool(ctx, shareddb.Config{URL: databaseURL})
+		pool, perr := shareddb.Connect(ctx, shareddb.Config{URL: databaseURL})
 		if perr != nil {
 			logger.Error("db pool failed", slog.String("error", perr.Error()))
 			os.Exit(1)
@@ -189,6 +190,7 @@ func main() {
 			Log:                      logger,
 			ProviderEndpointTemplate: providerEndpoint,
 			BuildGateway:             buildGatewayFwd,
+			Callers:                  workload.NewReceiver(workload.WorkloadsSvc, logger),
 		}, serviceToken, dispatchToken, providerKeys),
 		LongLivedStreams: true,
 		StayFor:          handlers.StopTime,
