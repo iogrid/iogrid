@@ -1,6 +1,9 @@
 import type { NextAuthConfig } from "next-auth";
 import Google from "next-auth/providers/google";
 
+import { authLogger } from "@/lib/auth-logger";
+import { provenPerson } from "@/lib/google-oauth";
+
 /**
  * Edge-safe NextAuth configuration for the admin/ app.
  *
@@ -36,8 +39,12 @@ export const authConfig = {
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      // Safe because `signIn` in `src/lib/auth.ts` only lets in an address that
+      // Google has verified and whose mailbox it runs.
+      allowDangerousEmailAccountLinking: true,
     }),
   ],
+  logger: authLogger,
   session: { strategy: "jwt" },
   pages: {
     signIn: "/account",
@@ -90,9 +97,10 @@ export const authConfig = {
     authorized({ auth }) {
       return !!auth?.user;
     },
-    async jwt({ token, user }) {
+    async jwt({ token, user, account, profile }) {
       if (user) {
-        token.uid = user.id;
+        // The list of administrators is asked about the address of the person.
+        return { ...token, ...provenPerson({ account, profile, user }), uid: user.id };
       }
       return token;
     },

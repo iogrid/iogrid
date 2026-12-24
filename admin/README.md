@@ -55,6 +55,7 @@ The admin app uses port `3001` in dev (web/ uses `3000`) so both can run side-by
 | `AUTH_SECRET` | NextAuth JWT signing secret. |
 | `AUTH_URL` | Public origin of this app; magic links and sign-in redirects use it. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth credentials. |
+| `IOGRID_OIDC_ISSUER` / `IOGRID_OIDC_CLIENT_ID` / `IOGRID_OIDC_CLIENT_SECRET` / `IOGRID_OIDC_NAME` | Sign-in at the installation's own OpenID Connect issuer, for example the platform's Keycloak. The first three together or none. The installation also has to open the network way to it: [`docs/RUNBOOKS.md` §5](../docs/RUNBOOKS.md#sign-in-at-the-organizations-own-issuer). |
 | `EMAIL_SERVER_HOST` / `EMAIL_SERVER_PORT` / `EMAIL_SERVER_USER` / `EMAIL_SERVER_PASSWORD` / `EMAIL_FROM` | The mail server for sign-in links. Without a user no login is sent; with one the server must offer STARTTLS (or listen with TLS on port 465). |
 | `DATABASE_URL` | Postgres DSN for the tables of NextAuth (users, linked accounts, sign-in links). Missing tables are created at start. May be the database of web/. |
 | `PGSSLMODE` / `PGSSLROOTCERT` | As in libpq, when the address has no `sslmode` / `sslrootcert`: `disable`, `prefer` (default), `require`, `verify-ca`, `verify-full`. |
