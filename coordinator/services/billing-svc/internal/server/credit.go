@@ -144,7 +144,8 @@ func plain(longest int, texts ...string) bool {
 	})
 }
 
-// The longest text, and the longest name: names are in an index, which has less room.
+// The longest text, and the longest name. The kind and the reference of an alarm are names
+// in an index, which has less room than a text may take.
 const (
 	longestText = 2000
 	longestName = 200
