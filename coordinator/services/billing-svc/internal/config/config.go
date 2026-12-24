@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
@@ -72,6 +73,8 @@ type Config struct {
 	SMTP        mail.Config
 	// SMTPError is what is wrong with SMTP. It ends the mails, not the service.
 	SMTPError error
+	// EventTooLong is for how long an event may wait in NATS without an alarm.
+	EventTooLong time.Duration
 }
 
 // Defaults applied when env vars are empty.
@@ -123,6 +126,12 @@ func Load() (*Config, error) {
 		WorkspaceOpenBuilds: number("IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS", 20),
 		GrantMax:            int64(number("IOGRID_CREDIT_GRANT_MAX", 1000)) * ledger.Grid,
 		GrantsPerDay:        int64(number("IOGRID_CREDIT_GRANTS_PER_DAY", 10000)) * ledger.Grid,
+	}
+	wait := getenv("IOGRID_ALARM_EVENT_WAITS", "1h")
+	if d, err := time.ParseDuration(wait); err != nil || d <= 0 {
+		bad = append(bad, fmt.Errorf("IOGRID_ALARM_EVENT_WAITS=%q is not a time such as 90m", wait))
+	} else {
+		cfg.EventTooLong = d
 	}
 	cfg.AlarmMailTo = os.Getenv("IOGRID_ALARM_MAIL_TO")
 	port := strings.TrimSpace(getenv("SMTP_PORT", "587"))

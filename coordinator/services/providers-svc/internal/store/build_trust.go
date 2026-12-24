@@ -95,7 +95,8 @@ func (p *pgStore) SetBuildTrust(ctx context.Context, idStr string, trusted bool,
 			id, nullTime(t.At), nullUUID(t.By), t.Key); err != nil {
 			return err
 		}
-		return insertAuditEvent(ctx, tx, &event)
+		_, err = insertAuditEvent(ctx, tx, &event)
+		return err
 	})
 	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotTrustable) {
 		return nil, err
@@ -127,7 +128,7 @@ func endOthersTrust(ctx context.Context, tx pgx.Tx, p *Provider) ([]AuditEvent, 
 	events := make([]AuditEvent, len(ids))
 	for i, id := range ids {
 		events[i] = pairedAway(&Provider{ID: id})
-		if err := insertAuditEvent(ctx, tx, &events[i]); err != nil {
+		if _, err := insertAuditEvent(ctx, tx, &events[i]); err != nil {
 			return nil, fmt.Errorf("audit the end of the trust: %w", err)
 		}
 	}

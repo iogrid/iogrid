@@ -26,6 +26,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
@@ -59,6 +60,10 @@ const (
 // AuditEvent is the legal-retention audit payload. Mirrors the antiabuse
 // event shape so downstream consumers can use a single schema.
 type AuditEvent struct {
+	// ID is a random number that EmitAudit gives the event. providers-svc shows a block
+	// under it, so it must not be made from anything in the event: the provider is not
+	// told the address of the customer, and could try addresses until one fits.
+	ID          string            `json:"id"`
 	Timestamp   time.Time         `json:"timestamp"`
 	CustomerID  string            `json:"customer_id,omitempty"`
 	WorkspaceID string            `json:"workspace_id,omitempty"`
@@ -203,6 +208,7 @@ func (e *Emitter) Close(ctx context.Context) {
 // EmitAudit writes an AuditEvent to the log and publishes it. No customer waits for
 // NATS: what it does not take in time is only in the log.
 func (e *Emitter) EmitAudit(ctx context.Context, ev AuditEvent) {
+	ev.ID = uuid.NewString()
 	if ev.Timestamp.IsZero() {
 		ev.Timestamp = time.Now()
 	}
