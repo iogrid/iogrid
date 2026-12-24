@@ -47,7 +47,7 @@ Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never b
 {
   "git_url":        "https://github.com/example/ios-app.git",
   "git_ref":        "main",
-  "xcode_version":  "26.6",
+  "xcode_version":  "26.5",
   "build_command":  "xcodebuild -scheme App -destination 'generic/platform=iOS' archive",
   "signing_team_id": "ABCDEF1234",
   "env_vars": {

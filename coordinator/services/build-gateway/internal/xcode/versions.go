@@ -53,10 +53,10 @@ var approved = []struct{ version, image string }{
 // Latest and is not a version of the list itself.
 const DefaultVersion = "latest"
 
-// Latest is the version behind DefaultVersion: the newest one that runs on Macs
-// with macOS Sequoia as well, so that most Macs can take the build. The registry's
+// Latest is the version behind DefaultVersion: the one that our own Macs can build with,
+// so that a build which names none does not wait for a Mac that nobody has. The registry's
 // own tag "latest" is no help: on Sequoia it is still Xcode 16.4.
-const Latest = "26.6"
+const Latest = "26.5"
 
 // Resolve returns the version that v stands for and its Tart image. ok is false
 // for a version that is not in the list. Case and spaces around v do not matter.

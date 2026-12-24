@@ -49,12 +49,4 @@ func TestResolve(t *testing.T) {
 			t.Errorf("%q was accepted", in)
 		}
 	}
-	if !strings.HasPrefix(approvedImage(Latest), sequoia) {
-		t.Errorf("the default needs a newer macOS than Sequoia: %s", approvedImage(Latest))
-	}
-}
-
-func approvedImage(v string) string {
-	_, image, _ := Resolve(v)
-	return image
 }
