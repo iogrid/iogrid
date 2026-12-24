@@ -43,7 +43,9 @@ out of time, 125 that ioGrid could not do its part, 130 that the build was cance
   The limit is 300 MB, packed. Results that the tool has fetched before stay with you too:
   the folder it makes for them has a `.gitignore` of its own.
 - **Files that look like a key** (`.p12`, `.p8`, `.keystore`, `.env.production`, SSH keys
-  and others) stop the tool before anything is sent. Two ways out:
+  and others) stop the tool before anything is sent. In tools after `v0.1.3-cli` so do
+  provisioning profiles, which hold the numbers of iPhones, and what
+  [`cmd/adhoc`](./sign-ad-hoc.md) reads and writes. Two ways out:
   - It is a secret: name it in `.gitignore`, and if it is committed already also run
     `git rm --cached FILE` and commit that. `.gitignore` alone does nothing for a
     committed file. What the build needs from it goes into `--secret`.
@@ -119,6 +121,8 @@ text of several lines, as base64 without line breaks: `base64 -w0 FILE` on Linux
 **The normal way: sign on your side.** Build with `CODE_SIGNING_ALLOWED=NO`, get the
 unsigned archive back, and sign it where your key already is. Your key never leaves
 you. That step needs `codesign`, so a Mac of yours or a short job on a Mac runner.
+For a signature for your own iPhones, without TestFlight, [Prepare an app for an ad hoc
+signature](./sign-ad-hoc.md) makes the profiles and packs the app.
 
 **On a trusted Mac.** Pass the certificate and the profile as secrets with these
 names. The Mac puts them into a keychain inside the VM, which is deleted with it:

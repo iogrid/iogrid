@@ -27,8 +27,8 @@ type source struct {
 	files  int
 }
 
-// keyFile is a file that looks like a key or has one in it. kind says what it is, and
-// never shows it.
+// keyFile is a file that looks like a key or has one in it, or that names people's
+// iPhones. kind says what it is, and never shows it.
 type keyFile struct{ name, kind string }
 
 type keyFilesError struct{ files []keyFile }
@@ -38,7 +38,7 @@ func (e *keyFilesError) Error() string {
 	for _, f := range e.files {
 		list += fmt.Sprintf("\n    %s: %s", f.name, f.kind)
 	}
-	return "these files look like keys or logins, so nothing was sent:" + list +
+	return "these files look like keys, logins, or lists of people's iPhones, so nothing was sent:" + list +
 		"\n  Keep them here: name them in .gitignore, take those that are committed out of Git" +
 		"\n  (git rm --cached FILE), and pass what the build needs with --secret." +
 		"\n  Or send a file all the same: --allow-key-file PATH, in the GitHub action allow-key-files."
