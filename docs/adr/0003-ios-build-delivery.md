@@ -99,7 +99,7 @@ tells what it can do, and gets the first builds of the queue that fit:
 | `max_builds` | how many builds it takes at a time (default 1); our own limit counts as well |
 | `cannot_build` | why it can take none now, in its own words. It then gets none |
 | `cannot_fetch` | why it can load no further VM image now, for example for want of space. It then gets only builds whose image it has |
-| `images` | with `cannot_fetch`: the names of the images it has, with commas between them |
+| `images` | with `cannot_fetch`: the names of the images it has, with commas between them. An image that the Mac made itself has the name that `tart_image` has for its version of Xcode |
 | `cannot_start` | names of images with which no VM starts on this Mac while it can build with others, with commas between them. It gets no build that needs one of them |
 
 Each assignment has these fields besides the old ones:
@@ -132,9 +132,10 @@ the same name again replaces it. A name has 1 to 128 characters from
 `A-Z a-z 0-9 . _ + -` and does not begin with a dot. A build has at most 50.
 
 **Order.** `running` when the VM is up, then the results, then the final status.
-Log lines may come before `running`, for example while the image is loaded. The
-customer pays from `running` on, so the Mac must not send it before it has loaded
-the image. It begins only when `running` was accepted. Without that report a build has no
+Log lines may come before `running`. The customer pays from `running` on, so the Mac must
+not send it before the VM answers. A Mac does not load an image for one build: its program
+brings images by itself, one at a time ([ADR 0001](./0001-ios-build-isolation.md), Addendum
+13), and until one is there it says `cannot_fetch` with `images`. It begins only when `running` was accepted. Without that report a build has no
 start, whatever its end says, and costs nothing. After ten minutes without an answer
 it gives the build back. The final status closes the build: what comes later is
 refused.
@@ -143,8 +144,9 @@ refused.
 the VM. `403` on the source: this Mac is not trusted any more, stop. `400` on a
 result: it broke off, was too slow or arrived damaged, send it again. `413`: the result
 is too large, or too much is kept for this customer: report `failed` with exit code 1 and the
-reason in the body. `507` (`store_full`): our store is full, and trying again does not help.
-Report `failed` with exit code -1, without `retry`. `422`: nobody should unpack this archive
+reason in the body. `507` (`store_full`), or any `5xx` whose `error` has the word `store`
+(`no_object_store`): our store is full or away. Report `failed` with exit code -1, without
+`retry` and at once: ten minutes of tries would keep the Mac from its next build. `422`: nobody should unpack this archive
 (section 4), report `failed` with exit code 1 and the reason in the body. `401`, `404`, `429`, any other `5xx` or
 no answer: try again. `Retry-After` is set where we know it. A status is different: only the Mac knows
 it, so nothing but `409` is a final answer to it. The Mac repeats the final one for up to
@@ -283,7 +285,7 @@ own. Each ends the build as `timed_out`; a report that comes before that counts.
 
 | | Limit | Who pays |
 |---|---|---|
-| before `running` | 8 hours from the hand-over: an image alone may take 3 | nobody |
+| before `running` | 8 hours from the hand-over: older programs load the image in this time | nobody |
 | from `running` on | 20 minutes after `timeout_secs`, which `build-gateway` sends along | the customer, for `timeout_secs` at most |
 
 A cancelled build ends at the last sign of life of its Mac: the last poll or report before
@@ -304,8 +306,7 @@ nowhere must not stop a Mac for everybody else. So a failure is counted for the 
 - A Mac that could not begin three different builds with one image, one after another,
   gets none with that image for 30 minutes. It goes on getting builds with others.
 - The program on the Mac is stricter. After a VM that did not start it says `cannot_build`
-  and makes trial starts, each time with another image that is on the Mac, whoever
-  fetched it. An image that has started a VM before comes first. As soon as one starts,
+  and makes trial starts, each time with another image that is on the Mac. An image that has started a VM before comes first. As soon as one starts,
   only the images that failed are left out (`cannot_start`), and a trial that works takes
   each of them back in. If the failed image is the only one on the Mac, nothing is known
   about the Mac itself, and only builds with that image go elsewhere.

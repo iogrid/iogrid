@@ -563,7 +563,7 @@ In this order builds wait in the queue from step 1 to step 4, and none is lost. 
 1. `providers-svc`, then `workloads-svc`, which asks it whether a Mac is trusted.
 2. `build-gateway`. A build that the old one took is handed over from here on.
 3. The website, by hand like always: its image has the installer for the Macs. An older one sets up neither Tart nor Softnet, and every build waits then. Proof: `curl -fsSL https://iogrid.org/install/mac | grep -c Softnet` prints a number above 0.
-4. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. One with an older program gets no builds, and `waiting_reason` says so to the customer.
+4. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. One with an older program gets no builds, and `waiting_reason` says so to the customer. The Mac then makes its image, which takes an hour or more: `iogridd ios-image list` shows how far it is, and it gets no build before that. Without that variable an update leaves builds off, also on a Mac that built before with `ios_runner = "auto"`.
 5. A release of the `iogrid` tool; copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
 
 **The way back** is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.

@@ -28,7 +28,7 @@ daemon/
     ├── anti-abuse/            local pre-flight filters mirroring antiabuse-svc
     ├── scheduler/             caps + calendar + idle state machine
     ├── ui-bridge/             axum HTTP+SSE on 127.0.0.1:7777 (`/state`, `/audit`, `/config`)
-    ├── platform-mac/          IOKit idle, LaunchAgent paths (cfg-gated)
+    ├── platform-mac/          IOKit idle, the service of macOS and its account
     ├── platform-linux/        systemd user unit paths, XScreenSaver idle (cfg-gated)
     └── platform-windows/      Windows Service paths, GetLastInputInfo idle (cfg-gated)
 ```
@@ -56,11 +56,14 @@ cargo run -p iogrid-core --bin iogridd -- run
 | `iogridd run` | runs in the foreground; launchd, systemd and the Windows service manager start this |
 | `iogridd pair` | gets this machine its identity, with a token from <https://iogrid.org/onboard>. It asks for the token, or reads it from `IOGRID_PAIR_CODE` or the standard input: other people can read a command line. The same token again is the same machine. `--check` only asks whether the server would accept it. Exit code 5: the machine is in another account, `--change-account` moves it |
 | `iogridd status` | says whether it is up and paired, and on a Mac whether it builds iOS apps. Exit code 0: both, 3: not running, 4: running but not paired |
-| `iogridd [options] configure` | keeps the options in `config.toml` |
-| `iogridd uninstall` | removes the service, the identity and the settings, from the state folder that the service uses. A Linux system service: with `sudo` |
+| `iogridd pause`, `iogridd resume` | takes no new work until `resume`, also after a restart |
+| `iogridd [options] configure` | keeps the options in `config.toml`. On a Mac with `sudo` |
+| `iogridd uninstall` | removes the service, the identity and the settings, from the state folder that the service uses. A Linux system service: with `sudo`. On a Mac it asks for the password, and removes the VMs, the images, the tools and the account too |
 
 The state folder is `~/.iogrid`, on Windows `%ProgramData%\iogrid`; `--state-dir` or
-`IOGRID_STATE_DIR` names another one. How people install it: [`../installer/README.md`](../installer/README.md).
+`IOGRID_STATE_DIR` names another one. On a Mac the service has `/private/var/iogrid`, and the
+commands that only ask or pause reach it through a socket (`crates/core/src/control.rs`). How people install it:
+[`../installer/README.md`](../installer/README.md).
 
 ## Target matrix
 
@@ -119,26 +122,37 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 - The VM is deleted after success, failure, time limit and cancellation, and when the
   program ends. After a crash or a restart of the Mac, the next start does it. Only VMs
   and folders named `iogridd-ios-<attempt id>` are ever deleted.
-- `tart` must be 2.30 or newer, `softnet` 0.19 or newer with administrator rights, macOS
-  15 or newer, and somebody must be logged in on the screen. `installer/install.sh`
-  sets up what it can.
+- It needs macOS 15 or newer, 16 GB of memory (32 GB for two builds at a time), and Tart
+  and Softnet in `/usr/local/libexec/iogrid`, where `installer/install.sh` puts them. A Tart
+  of the owner is not used and not touched. Nobody has to be signed in.
+- launchd starts each VM, by the service `org.iogrid.vm-host`: macOS gives the keys of its
+  hardware only to a VM that launchd itself has started (`crates/workload-ios/src/vm_host.rs`,
+  ADR 0001, Addendum 15).
+- The VMs, the images and their downloads are in the folder `tart` below the state folder.
 - With `ios_runner = "native"` a build runs in a folder below `ios-builds` in the state
   folder instead. The Mac then gets only builds that its owner has submitted, also when it
   is trusted, and none with a signing certificate.
-- While a build runs the program looks at the free space every five seconds. Below 15 GB
+- While a build runs the program looks at the free space every second. Below 15 GB
   it stops the build and deletes the VM; the customer does not pay.
 - After a VM that did not start the Mac takes no build until a trial start works. The
   first trial comes after one minute, the next ones later and later, at least every half
-  hour. Each takes another image that is on the Mac, also one that its owner fetched.
+  hour. Each takes another image that is on the Mac.
   When one starts, only builds with the images that failed go to other Macs, and those
   images get trials of their own, later and later, up to every eight hours.
 
 | Setting in `config.toml` | Option of `iogridd ... configure` | Normally |
 |---|---|---|
-| `ios_runner` | `--ios-runner auto\|tart\|native` | `auto` |
-| `ios_max_builds` | `--ios-max-builds 1\|2` | 1 |
-| `ios_keep_images`: how many VM images to keep. Only those that the program fetched are counted and deleted | `--ios-keep-images` | 2 |
-| `ios_min_free_gb`: below this no build starts. The first image needs 50 GB more | `--ios-min-free-gb` | 40 |
+| `ios_runner`: `off` until the owner says yes; `auto` in older files means `off` | `--ios-runner off\|tart\|native` | `off` |
+| `ios_max_builds`: 2 only with 32 GB of memory and 10 processors | `--ios-max-builds 1\|2` | 1 |
+| `ios_keep_images`: how many VM images to keep | `--ios-keep-images` | 2 |
+| `ios_min_free_gb`: below this no build starts. The first image needs its own size on top | `--ios-min-free-gb` | 40 |
+
+**A pause is for builds too.** While the owner has paused the program, or ioGrid has paused
+the Mac, it takes no new build and fetches no image. A build that runs already goes on to
+its end. The other rules do *not* hold builds back: the hours, `idle_only`, and the limits
+for processors, memory and traffic. A build takes more than those limits by itself and would
+stop itself. Whoever wants no builds while he works at the Mac pauses the program or sets
+`ios_runner = "off"`.
 
 **What the owner of a Mac could still see.** While a build runs, the code, the secrets
 and a signing key are in a VM on the owner's machine. The program does not show them, but
@@ -147,40 +161,63 @@ Silicon prevents that. Therefore such builds go only to Macs that ioGrid trusts,
 whoever cannot accept it lets the build return an unsigned archive of public code and
 signs it at home.
 
+### The images
+
+A build needs an image with macOS, Xcode and the iOS platform. The program brings it by
+itself when it is needed: made on this Mac from a small base and the Mac's own Xcode where
+that is possible, otherwise ready-made. The owner can do it himself:
+
+| Command | What it does |
+|---|---|
+| `iogridd ios-image list` | the images that are here, what each was made of and what it takes, and what is going on |
+| `iogridd ios-image make [--xcode <app>]` | makes the image, or goes on with one that was begun. It says what each step did, how long it took and what it takes |
+| `iogridd ios-image get <version>` | fetches the ready-made image for this version of Xcode |
+| `iogridd ios-image delete <version>\|--all` | deletes images |
+
+Sizes, reasons and the contents are in [ADR 0001](../docs/adr/0001-ios-build-isolation.md),
+Addendum 13.
+
 ### What only a real Mac can show
 
-The tests of the crate run whole builds on Linux, with a stand-in for `tart`
-(`crates/workload-ios/stand-in`). `coordinator/tests/builds` runs the whole program
-on the same stand-in, with the real services. The stand-in proves what the program asks Tart to do,
-not that Tart and macOS do it. Check that on a Mac with Apple Silicon before others build
-on it. `$IMAGE` is an image with Xcode that fits the Mac's macOS, for example
-`ghcr.io/cirruslabs/macos-sequoia-xcode:latest`.
+The tests of the crate run whole builds and the making of an image on Linux, with a
+stand-in for `tart` and the commands of macOS (`crates/workload-ios/stand-in`).
+`coordinator/tests/builds` runs the whole program on the same stand-in, with the real
+services. The stand-in proves what the program asks Tart to do, not that Tart and macOS do
+it. Check that on a Mac with Apple Silicon before others build on it. `T` in the table is
+Tart as the service calls it, in a terminal of an administrator:
+
+    alias T='sudo -u _iogrid env HOME=/private/var/iogrid TART_HOME=/private/var/iogrid/tart PATH=/usr/local/libexec/iogrid:/usr/bin:/bin:/usr/sbin:/sbin /usr/local/libexec/iogrid/tart.app/Contents/MacOS/tart'
+
+A VM that is started like this gets no key from macOS and ends at once, so the steps on the
+network look into the VM of a build. It is one of a public app with the command
+`sleep 1800`; `V` is its name in `T list`.
 
 | # | Do | Expect |
 |---|---|---|
 | 1 | Run the install command with `IOGRID_IOS_RUNNER=tart` | one question for the password at most |
-| 2 | `ls -lL "$(which softnet)"` | begins with `-rws`, owner `root` |
-| 3 | `iogridd status` | `iOS builds: ready, each build in its own virtual machine` |
-| 4 | `tart clone $IMAGE nettest`, then in a second terminal `tart run --no-graphics --no-clipboard --no-audio --net-softnet-block=@host nettest` | it runs, no question, no window |
-| 5 | `tart exec nettest sudo networksetup -setdnsservers Ethernet 1.1.1.1 9.9.9.9`, then `tart exec nettest curl -sI https://github.com` | `HTTP/2 200` |
-| 6 | Turn on Remote Login on the Mac. `tart exec nettest route -n get default` shows the gateway, which is the Mac; `tart exec nettest nc -z -G 5 <gateway> 22` | exit code 1 |
-| 7 | The same with the Mac's address at home (`ipconfig getifaddr en0`), port 22, and with the router's address (`route -n get default` on the Mac), port 80 | exit code 1 both times |
-| 8 | `tart stop nettest`, start it with `--net-softnet` instead, and repeat 6 | exit code 0: so it is `@host` that protects the Mac |
-| 9 | `tart stop nettest`, `tart delete nettest`. Send a build of a public app with `artifact_paths` | it succeeds, the `.ipa` opens, `tart list` shows no `iogridd-ios-` |
-| 10 | Send a build with an uploaded source of about 1 GB and look at `tart` in Activity Monitor | it stays far below 1 GB |
-| 11 | Send a build with the command `sleep 600`. While it runs: `ps -axww` on the Mac | no secret and no setting of the build in the list |
-| 12 | During that build: `kill -9 $(pgrep -x iogridd)`, and one minute later `tart list` | no `iogridd-ios-` |
-| 13 | The same with a restart of the Mac, and log in | no `iogridd-ios-` one minute later |
-| 14 | During such a build: `launchctl kill SIGTERM gui/$(id -u)/org.iogrid.daemon`. When `pgrep -x iogridd` finds nothing any more: `tart list`. Start it again with `launchctl kickstart gui/$(id -u)/org.iogrid.daemon` | it ends within 45 seconds, and no `iogridd-ios-` is left before it starts again |
-| 15 | Cancel such a build at the service | the VM is gone within 30 seconds |
-| 16 | Send a build with a certificate and a profile made for this test, and the command `security find-identity -v -p codesigning && xcodebuild ... archive` | the identity is listed, the archive is signed |
-| 17 | Log out on the screen, and over ssh `iogridd status` | not running, or `cannot build: nobody is logged in on the screen` |
-| 18 | `brew reinstall openai/tools/softnet`, `iogridd status` one minute later, then the install command again | first `cannot build: Softnet ... has no administrator rights`, then `ready` |
-| 19 | Send a build with the command `mkfile -n 200g big; dd if=/dev/zero of=fill bs=1m`, on a Mac with about 60 GB free, and watch `df -g ~` | near 15 GB free the build ends with exit code -1 and a note about the space, the VM is gone, and the space is back a minute later |
-| 20 | Send a build with the command `pkill -9 -f tart-guest-agent; sleep 60`, and one with `kill -9 $PPID` | what ends each of them: exit code 137 if the VM still answers, -1 if macOS does not start the agent again |
-| 21 | `chmod 000 ~/.tart/cache/OCIs/<host>/<name>/<tag>/disk.img` for the image of a build, send the build, later `chmod 644` | the build waits again (`given back` in the log), `iogridd status` says `cannot build: ...`, and `ready` within half an hour after the repair. `tart list` shows no `iogridd-ios-` after each trial |
-| 22 | With one image there and less than 90 GB free, send a build with an older Xcode version | it waits with `cannot load the image of this Xcode version`, and builds with the first version still run |
-| 23 | `ls -li ~/.tart/cache/OCIs/<host>/<name>/` before and after `tart pull` of the same image by hand, after `tart delete` of it | the tag has another number (inode) the second time, and the program does not delete that image when it needs room |
+| 2 | `id _iogrid`, `dscl . -read /Users/_iogrid UserShell` | a number from 450 to 499, the group `_iogrid` with the same number, neither `staff` nor `admin`; `/usr/bin/false` |
+| 3 | `ls -l /usr/local/libexec/iogrid/softnet`, `ls -ld /usr/local/libexec/iogrid /private/var/iogrid` | `-rwsr-x--- root _iogrid`; `drwxr-xr-x root wheel`; `drwx------ _iogrid _iogrid` |
+| 4 | `sudo launchctl print system/org.iogrid.daemon`, `sudo launchctl print system/org.iogrid.vm-host` | the first runs, `username = _iogrid`; the second waits, `/private/var/iogrid/vm.sock` is its socket |
+| 5 | `iogridd ios-image list` every few minutes | first what is going on, in the end the image with its size |
+| 6 | `iogridd status` | `iOS builds: ready, each build in its own virtual machine` |
+| 7 | Send a build of a public app with `artifact_paths` | it succeeds, the `.ipa` opens, `T list` shows no `iogridd-ios-` |
+| 8 | Send the build with `sleep 1800`. `ps -axo user,pid,ppid,command \| grep "[t]art run"` | it runs as `_iogrid`, its parent is process 1, `--net-softnet-block=` has `@host,224.0.0.0/4`, the home's own address outside with `/24` and `out proto tcp port 25`; no secret and no setting of the build |
+| 9 | `ps -axo user,command \| grep "[s]oftnet"` | it runs as `root`, once for each VM |
+| 10 | `T exec V curl -sI https://github.com` | `HTTP/2 200` |
+| 11 | Turn on Remote Login on the Mac. `T exec V route -n get default` shows the gateway, which is the Mac; `T exec V nc -z -G 5 <gateway> 22` | exit code 1 |
+| 12 | The same with the Mac's address at home (`ipconfig getifaddr en0`), port 22, and with the router's address (`route -n get default` on the Mac), port 80 | exit code 1 both times |
+| 13 | `T exec V nc -z -G 5 gmail-smtp-in.l.google.com 25` | exit code 1 (on macOS 15 it may be 0, see ADR 0001) |
+| 14 | Send a build with an uploaded source of about 1 GB and look at `tart` in Activity Monitor | it stays far below 1 GB |
+| 15 | During the build with `sleep 1800`: `sudo kill -9 $(pgrep -x iogridd)`, and one minute later `T list` | no `iogridd-ios-`, and `ps` shows no `tart run` |
+| 16 | The same with a restart of the Mac, and nobody signs in; over ssh `iogridd status` | it runs, `iOS builds: ready`, and no `iogridd-ios-` is there |
+| 17 | During such a build: `sudo launchctl kill SIGTERM system/org.iogrid.daemon`. When `pgrep -x iogridd` finds nothing any more: `T list`. Start it again with `sudo launchctl kickstart system/org.iogrid.daemon` | it ends within 45 seconds, and no `iogridd-ios-` is left before it starts again |
+| 18 | Cancel such a build at the service. Then `iogridd pause` during another one, and send a third | the VM of the first is gone within 30 seconds; the second one ends as it should; the third waits, and `iogridd status` says that the machine is paused. `iogridd resume` lets it go on |
+| 19 | Send a build with a certificate and a profile made for this test, and the command `security find-identity -v -p codesigning && xcodebuild ... archive` | the identity is listed, the archive is signed |
+| 20 | `sudo chmod u-s /usr/local/libexec/iogrid/softnet`, `iogridd status` one minute later, then the install command again | first `cannot build: Softnet ... has no administrator rights`, then `ready` |
+| 21 | Send a build with the command `mkfile -n 200g big; dd if=/dev/zero of=fill bs=1m`, on a Mac with about 60 GB free, and watch `df -g ~` | near 15 GB free the build ends with exit code -1 and a note about the space, the VM is gone, and the space is back a minute later |
+| 22 | Send a build with the command `pkill -9 -f tart-guest-agent; sleep 60`, and one with `kill -9 $PPID` | what ends each of them: exit code 137 if the VM still answers, -1 if macOS does not start the agent again |
+| 23 | With one image there and less than 125 GB free, send a build with an older Xcode version | it waits because no Mac has the image, and builds with the first version still run |
+| 24 | `iogridd uninstall`, then `id _iogrid` | it names what it removed and what stays; `no such user`; `/usr/local/libexec/iogrid` and `/private/var/iogrid` are gone, a Tart of the owner is untouched |
 
 ## Auto-update (issue #59)
 
@@ -196,7 +233,7 @@ iogridd update --apply     # rename .new over current binary
 iogridd update --rollback  # restore .old binary
 ```
 
-Config (in `~/.iogrid/config.toml`):
+Config (in `config.toml` in the state folder):
 
 ```toml
 [updater]

@@ -4,8 +4,7 @@ Status: accepted · 2026-06-11
 
 ## Contents
 - **Decision** — Tart VM (all builds of others) vs native (the owner's own builds) vs containers (impossible for macOS)
-- **Footprint** — what's in the ~80 GB, slimmable to ~35 GB
-- **Per-provider prerequisites** — Apple Silicon · macOS 13+ · ~35 GB free
+- **Footprint and prerequisites** — see Addendum 13
 - **Add. 1** — customer-source confidentiality (the other threat direction) + the truth about stranger Macs
 - **Add. 2** — avoiding the "two Xcodes" double footprint (route runner to provider type)
 - **Add. 3** — **DX scorecard** (native ~82 vs dev-in-Tart ~50)
@@ -13,10 +12,13 @@ Status: accepted · 2026-06-11
 - **Add. 5** — **max-security stack** (no Apple-Silicon TEE → defense-in-depth)
 - **Add. 6** — **security-measure applicability scorecard** (native vs Tart, per measure)
 - **Add. 7** — sealed/encrypted VM: HW memory isolation correction (strong, not attestable)
+- **Add. 11** — builds are off until the owner says yes
 - **Add. 12** — the VM reaches the internet, but neither the Mac nor the home network
+- **Add. 13** — **our own small image**, made on the Mac; which Macs can build
+- **Add. 14** — where Tart and Softnet come from, their versions and licences
 - Plus the **native-vs-Tart runner scorecard** + **confidentiality scorecard** in the body.
 
-Scripts: `daemon/scripts/provision-mac-provider.sh` (#722) · `bake-slim-ios-image.sh` (#724, unvalidated).
+On the Mac: `iogridd ios-image` (Addendum 13).
 
 ## Context
 iogrid runs customers' iOS builds on third-party Mac owners' machines. We need
@@ -48,24 +50,10 @@ footprint so onboarding a Mac is easy.
 - **Apple Silicon required.** Intel Macs can't virtualize macOS → not supported
   as iOS-build providers.
 
-## The footprint (what's in the ~80 GB, and how to shrink it)
-The stock cirruslabs `macos-sequoia-xcode` image: macOS base ~15-20 GB + Xcode
-~40 GB + iOS/watchOS/tvOS/visionOS simulators ~10-20 GB. **~40 GB of that is
-non-iOS sims/SDKs.** A slim iogrid image (macOS + Xcode CLI + the iOS SDK +
-one iOS simulator only) is ~30-35 GB. Open follow-up: bake + publish
-`ghcr.io/emrahbaysal/iogrid-ios-builder:slim` to cut every provider's footprint
-roughly in half.
+## Footprint and prerequisites
 
-## Per-provider prerequisites (the whole list)
-Apple Silicon Mac · macOS 13+ · the iogrid app · **~35 GB free disk** (slim
-image) — no manual Xcode, ever. Automated by `daemon/scripts/provision-mac-provider.sh`.
-
-## Consequence for the dog-food (Hatice's M1)
-After reclaiming iogrid's own build cruft it has ~21 GB free; her personal data
-(separate user account) fills the rest of the 228 GB disk. 21 GB < ~35 GB, so a
-real iOS build needs either freeing ~15 GB more of her data or a dedicated Mac
-with ~100 GB free. The blocker is disk, not Xcode — and not a founder "decision"
-about Xcode versions.
+The first estimates of this record (an image of 35 GB, macOS 13) were wrong. Addendum 13
+has the measured sizes and the Macs that can build.
 
 ## Addendum — confidentiality of the CUSTOMER's source (the other threat direction)
 
@@ -300,8 +288,7 @@ trusted tier, and everybody else's builds go to Macs with Tart.
 
 Consequence: `auto_runner()`'s native fallback (#727 warns on it) should be
 gated to trusted providers only; the open pool requires a provisioned Tart
-toolchain (provision-mac-provider.sh / provision::ensure_provisioned). Done for
-the program in Addendum 11.
+toolchain. Done for the program in Addendum 11.
 
 ## Addendum 9 — consolidated "can the Mac owner access X?" comparison
 
@@ -349,7 +336,7 @@ This adds a THIRD hard eligibility axis for an iOS-build provider, alongside
 uploads since ~2026-04. So a customer who needs an uploadable build can ONLY
 be served by a provider whose host is **Sequoia or newer**. A Sonoma provider
 can compile/test but cannot produce a current-SDK shippable build. The
-dog-food Mac (Hatice's M1) is on Sonoma 14.6.1 → it proves the pipeline with
+first Mac of the project was on Sonoma 14.6.1 → it proves the pipeline with
 Xcode 16.2 but needs a host OS upgrade for production parity.
 
 **Consequences:**
@@ -371,13 +358,18 @@ Xcode 16.2 but needs a host OS upgrade for production parity.
 
 Until now the program took Tart if it was on PATH and otherwise built natively. A
 Mac without Tart so built the code of strangers in its owner's account, and nobody
-had decided that. Addendum 8 is now in the program: `ios_runner` in `config.toml`
-(`IOGRID_IOS_RUNNER` of the installer) is
+had decided that. The other way round, a Tart that somebody had installed for work of
+his own switched the builds of strangers on. Addendum 8 is now in the program:
+`ios_runner` in `config.toml` (`IOGRID_IOS_RUNNER` of the installer) is
 
-- `auto` (default): Tart if it is installed, otherwise no iOS builds;
-- `tart`: only Tart;
-- `native`: straight on the Mac, without isolation. Only an explicit choice of the
-  owner, and only for the owner's own builds.
+- `off` (default; `auto` in older files means the same): no iOS builds;
+- `tart`: each build in a VM;
+- `native`: straight on the Mac, without isolation, and only for the owner's own builds.
+
+Only the owner switches builds on: by one of these words, or by `y` to the question of the
+installer. The question says that strangers' programs run on the Mac in a closed VM, and
+what that takes: disk, download, memory, and administrator rights for Softnet. An update
+never switches them on, and nobody is asked where nobody can answer.
 
 What this does not solve: the coordinator does not know which runner a Mac has, so
 it cannot keep the builds of strangers away from a native one. (Since #861 the Mac
@@ -392,7 +384,7 @@ is the customer's, so a stranger could look around in somebody's home.
 
 **Decision.** Every VM starts with
 
-    tart run --net-softnet-block=@host[,<networks>] ...
+    tart run --net-softnet-block=@host,224.0.0.0/4[,<networks>][,out proto tcp port 25] ...
 
 [Softnet](https://github.com/openai/softnet) is a filter between the VM and the
 network, from the makers of Tart. It lets a VM reach only public addresses and
@@ -401,26 +393,31 @@ drops IPv6. What we add:
 | Rule | Why |
 |---|---|
 | `@host` | Softnet alone lets the VM reach the Mac, through the address of its gateway. That is the Mac's file sharing, remote login and every program that listens on all addresses |
-| `<networks>` | a Mac with a public address: the other machines in its network have public addresses too, and Softnet alone would allow them |
+| `224.0.0.0/4` | the groups to which the devices of a home listen. Softnet counts these addresses as public |
+| `<networks>`: those of the Mac's own public addresses | a Mac with a public address: the other machines in its network have public addresses too, and Softnet alone would allow them |
+| `<networks>`: the /24 around the address that the home has outside | many routers answer there also from the inside, with their settings page and with whatever the owner has opened. The service tells the Mac this address (`GET /api/v1/providers/address`) |
+| `out proto tcp port 25` | mail servers. A home that sends spam gets its line blocked |
 | the VM asks `1.1.1.1` and `9.9.9.9` for names | the name server that a VM gets is the Mac, and `@host` blocks it. An exception for its port would open the Mac's name service and with it the names in the home network |
 
-Read in the sources of Softnet 0.19 to 0.26 and Tart 2.30 and 2.43. That it works
+Read in the sources of Softnet 0.19 to 0.26 and Tart 2.30 and 2.32. That it works
 like this on a Mac has to be shown on one: `daemon/README.md` has the commands.
 
-**What it needs.** Tart 2.30, Softnet 0.19, and administrator rights for Softnet
+**What it needs.** The two tools of Addendum 14 and administrator rights for Softnet
 (the owner of its file is root and the set-user-ID bit is set, the way Tart itself
-does it). `installer/install.sh` sets this up with the one password it asks for. An
-update by Homebrew replaces the file and takes the rights away; the install command
-gives them back.
+does it).
 
 **No protection, no builds.** The program looks at start, each minute and before
 each build. If something is missing, it takes no build in a VM, tells the service
-and shows the reason in `iogridd status`. If Softnet ends during a build, the VM
-stops.
+and shows the reason in `iogridd status`. It also refuses a Softnet that somebody else
+than root could replace. If Softnet ends during a build, the VM stops.
 
-**macOS 15.** Softnet from 0.24 on needs macOS 26, and Homebrew has only the newest
-one. A Mac with macOS 15 can build only if it has a Softnet from 0.19 to 0.23
-already.
+**macOS 15.** Softnet from 0.24 on needs macOS 26, and only from 0.25 on it can refuse a
+port. A Mac with macOS 15 gets 0.23: its home is protected in the same way, but port 25 is
+open to a build. Most providers block it on home lines themselves. Whoever wants to be
+sure updates the Mac to macOS 26.
+
+**The home's address when the service does not tell it.** If the service does not answer
+the question, or is older, the build runs without that one rule, and the log says so.
 
 **Other ways.** A packet filter of macOS (`pf`) would be a second place for the same
 rules, and an update of macOS may change them. A bridged network puts the VM into
@@ -428,7 +425,18 @@ the home network. No network at all stops nearly every build: packages come from
 internet.
 
 **What stays.** The VM uses the internet with the owner's address, like every
-program at home. A build can use that for the time of its limit.
+program at home. A build can use that for the time of its limit: it can visit web sites,
+load a line, and look for open ports in the internet. What bounds it:
+
+- the time limit of the build, one build at a time, and who may send builds at all: every
+  customer has an account and pays, and each build is stored with its account;
+- on macOS 26, Softnet: with a rule for a port it remembers each connection of the VM, at
+  most 32,768 at once, and refuses new ones above that. A try that nobody answers holds its
+  place for 60 seconds, so a scan makes about 550 tries a second at most and then cuts off
+  its own build. (READ in `lib/proxy/flows` of 0.25.0.) On macOS 15 there is no such limit.
+
+A lower limit would need a filter of our own, a second program with the rights of root on
+somebody's Mac. We leave it, and say so here.
 
 **Native** builds have no such protection, and no other: the build command can read
 what the owner's account can read and reach what the Mac can reach. Therefore the
@@ -438,3 +446,146 @@ refuses it. A coordinator from before protocol 2 does not say it, so a native Ma
 no build from one.
 The folder of a native build is removed in every case, but Xcode and the package
 managers keep caches elsewhere in the home folder.
+
+## Addendum 13 — our own small image, made on the Mac (#861)
+
+The images with Xcode that are ready to fetch hold everything for every platform. Counted
+from their manifests, block by block without empty ones, they are downloads of 47 to 69 GB
+and take 68 to 85 GB (`daemon/crates/workload-ios/src/images.rs` has each). With the space
+that has to stay free, most Macs with a disk of 256 GB cannot hold one. So the normal way
+is an image that the Mac makes itself, `iogridd ios-image make`:
+
+| Part | From | Takes about |
+|---|---|---|
+| macOS 26 with Homebrew, Node, Ruby and the program that Tart talks to | `ghcr.io/cirruslabs/macos-tahoe-base`, pinned by digest, a download of 27 GB | 32 GB |
+| Xcode | the Mac's own `/Applications/Xcode.app`. Its signature must be Apple's, before the copy and after it | 5 GB |
+| the iOS platform: SDK parts and one simulator runtime | Apple, by `xcodebuild -downloadPlatform iOS` in the VM. No Apple account is needed | 9 to 12 GB |
+| CocoaPods | rubygems.org | less than 1 GB |
+
+The size of the base is measured, with everything that the step after it removes. The
+others are those of the parts; the program measures and prints them when it makes an image. What no build needs is removed on the way: other Ruby versions, the runners of other
+CI systems, caches. Homebrew, Node and Ruby stay, because builds of React Native and
+Flutter apps use them.
+
+- **In a VM of its own,** with the same network rules as a build, without a screen. Each
+  finished step is noted, so a making that broke off goes on where it was.
+- **It proves itself.** A copy is started and has to show Xcode, the simulator runtime and a
+  device. Only then the image counts.
+- **It is written down** what it was made of: digest of the base, build of Xcode, runtime,
+  macOS (`iogrid.json` beside the disk, `iogridd ios-image list`).
+- **One making or download at a time,** and it belongs to the program, not to a build. A
+  cancelled build does not end it. It ends only when nothing has moved for ten minutes, goes
+  on after a pause, and gives its space back when it fails for good.
+- **Ready-made images** stay possible: pinned by digest, counted with their real size, and
+  only where they fit. A Mac without Xcode, or with macOS 15, uses them.
+- **Which versions a Mac can build** the service learns with each poll: the images that are
+  there, and why no other can come (`images`, `cannot_fetch`, ADR 0003 section 3). An image
+  made here is reported under the name that the service has for this version of Xcode.
+
+**Apple's terms.** The image stays on the Mac on which it was made: neither Xcode nor macOS
+is passed on. Addendum 4 has the open question about macOS VMs for others.
+
+**Which Macs can build.** Apple Silicon, macOS 15 or newer and at least 16 GB of memory.
+One build at a time below 32 GB of memory, at most two with it. A VM gets 8 GB of memory and
+all processors but two. Free space: 90 GB for the first image made here (50 GB stay taken,
+40 GB have to stay free), 125 GB without Xcode.
+
+## Addendum 14 — where Tart and Softnet come from, and their licences (#861)
+
+**Not from Homebrew.** Softnet runs with the rights of root. A folder of Homebrew belongs
+to a person, and every program in that person's account can put another file in the place of
+Softnet, or have Tart start it. So the installer takes both from the releases of their
+maker, with version and SHA-256 fixed in `installer/install.sh`. Root copies the archives
+first, checks the copies and unpacks them into `/usr/local/libexec/iogrid`, which like all
+folders above it belongs to root. Softnet belongs to the group of the account in which the
+program runs (`root:_iogrid`, mode 4750), and no other account can start it. The program uses
+only these two; a Tart of the owner is not touched, and the program's VMs and images are in
+its own folder. `iogridd uninstall` removes everything.
+
+| Tool | Version | Why this one |
+|---|---|---|
+| Tart | 2.32.1 | the last one whose licence clearly allows this use; works on macOS 15 and 26 |
+| Softnet on macOS 26 | 0.25.0 | the first one that can refuse a port |
+| Softnet on macOS 15 | 0.23.0 | the last one that runs there |
+
+**May a network that sells builds use them?** Read on 24 December 2026 in the files
+`LICENSE` of the releases and in the maker's announcement:
+
+- *Tart 2.30.0 to 2.32.1:* Fair Source License 0.9 with a limit of 100 users, where a user
+  is a processor core of a server. Devices that one single person uses do not count. A
+  provider's Mac is such a device, and no provider comes near 100 cores with his own
+  Macs. The licence has no rule against paid use. On 7 April 2026 the maker also announced
+  that it takes no more licence fees. So **yes**.
+- *Tart from 2.33.0 on* (5 June 2026): FSL-1.1-ALv2. It forbids a "competing use", a
+  commercial product that does the same as the maker's own. The maker has offered builds on
+  macOS as a service, and so do we. After two years each version becomes Apache-2.0. Not
+  clearly allowed, so we stay with 2.32.1.
+- *Softnet up to 0.19:* AGPL-3.0, with faults that are repaired later. *From 0.20 on:*
+  FSL-1.1-ALv2. We use it as what it is, the network filter of a VM on the provider's own
+  Mac. We do not offer it to customers, change it or sell anything that takes its place. So
+  **yes**, by our reading.
+
+This is a reading of engineers. Before Macs that ioGrid itself runs carry more than 100
+cores together, and before a change to a newer Tart, a lawyer has to look at it. A fault in
+Tart 2.32.1 that touches the isolation would force that decision earlier: then builds stop
+until it is made.
+
+## Addendum 15 — on a Mac the program is a service with an account of its own (#861)
+
+Until 0.1.3 the program was a LaunchAgent in the account of the person who installed it.
+Builds in VMs cannot work like that, and a program for strangers' code does not belong there.
+
+**Measured on the first real Mac** (macOS 26.5.1, Tart 2.32.1, guest macOS 26):
+
+| How the VM was started | Result |
+|---|---|
+| over ssh, or by a LaunchAgent in the session of the person | `VZErrorDomain -9`, "Failed to create new HostKey" |
+| with the older machine type, which needs no key | the VM starts again every two seconds |
+| by launchd in the domain of the system, as an account of a service, screen locked | works |
+| the same, but `tart` is a child of the program that launchd has started | `VZErrorDomain -9` again, whatever starts it |
+| by launchd for a connection to a socket, where the program becomes `tart` (`exec`) | works, one instance of the job for each connection |
+
+A VM with macOS 15 or newer has a key in the Secure Enclave, and macOS makes it with the
+key bag of the account. The one of a person can be closed although he is signed in: he does
+not see it, and we cannot repair it. An account of a service has none that could be closed.
+
+**Decision.** Two LaunchDaemons, both as `_iogrid`:
+
+| | `org.iogrid.daemon` | `org.iogrid.vm-host` |
+|---|---|---|
+| Runs | always | once for each VM, while it runs |
+| Program | `iogridd run` | `iogridd vm-host`, which becomes `tart run` |
+| How it is asked | the coordinator, and people of this Mac through a socket | the first one, through `/private/var/iogrid/vm.sock` (600) |
+
+- **The account** has no password, no shell, no home and no rights, and is not in the group
+  `staff` of the persons, so what they keep for themselves is closed to it. A program that
+  came out of a VM would be in this account and not in the one of the owner.
+- **The order for a VM** is one line of JSON with three things: a name that only our own VMs
+  have, the networks and ports to block, and for the making of an image the Mac's Xcode, to
+  read only. `vm-host` makes the command line itself, always with `@host` and
+  `224.0.0.0/4`, and refuses everything else. So whoever reached the socket could start no
+  other program and no VM without its protection.
+- **The connection stays open** as long as the VM runs: `vm-host` passes it on to `tart` as
+  its standard error. So the program learns at once that a VM has ended, and why, without a
+  file of logs that somebody has to delete.
+- **A VM now outlives the program** when that is killed. Therefore each start stops and
+  deletes the VMs of builds that it finds, before it asks for the first build.
+- **People of the Mac** ask the service through a second socket, which everybody can open.
+  The kernel tells the service who asks. Everybody may see the state. Pause, resume, stop
+  and the images are for administrators and for the person who installed it. The web page of
+  the program on `127.0.0.1:7777` needs a password in this set-up, because every account of
+  the Mac can reach it.
+- **The files of the program** belong to root, and only root changes the settings.
+
+*Patterns:* least privilege for each process; the two services are coupled by a request with
+a fixed form, and the starter keeps no state (`vm_host.rs` has one trait with launchd behind
+it on a Mac, and a child process in the tests).
+
+**What we did not take.** The LaunchAgent, with "somebody has to be signed in": it fails on a
+Mac with a closed key bag, and stops with the session. A helper that runs as root and starts
+VMs for the program: more rights than needed. The older machine type: macOS 26 does not run
+in it.
+
+**Not proven.** `native` builds in this account: Xcode was never used in it, and the account
+does not see certificates of the owner. That Softnet gets its rights in this chain is read in
+the sources; `daemon/README.md`, steps 8 to 13, shows it.

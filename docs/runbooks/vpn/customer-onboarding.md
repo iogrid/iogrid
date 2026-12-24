@@ -128,7 +128,7 @@ Workflow goes green automatically when #529 ships.
 | Tail vpn-svc API-key + binder logs | `kubectl -n iogrid logs -f deploy/vpn-svc \| grep -E "api key\|bind"` |
 | Inspect assigned sessions for a provider | Only that provider's daemon may ask; as an operator, port-forward `vpn-svc` and send the service token ([customer-connect-smoke.md](./customer-connect-smoke.md)): `curl localhost:8080/v1/vpn/providers/<provider-uuid>/assigned-sessions` |
 | Inspect provider ICE candidates | Same way: `curl localhost:8080/v1/vpn/providers/<provider-uuid>/candidates` |
-| Restart paired-provider daemon | `sudo systemctl restart iogridd` (Linux) / `launchctl kickstart -k gui/$(id -u)/org.iogrid.daemon` (macOS) |
+| Restart paired-provider daemon | `sudo systemctl restart iogridd` (Linux) / `sudo launchctl kickstart -k system/org.iogrid.daemon` (macOS) |
 
 ---
 

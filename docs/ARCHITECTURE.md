@@ -119,7 +119,7 @@ For a daemon that should be invisible to a non-technical user, the Rust delta ma
 | Target triple | Workload types enabled by default |
 |---------------|-----------------------------------|
 | `darwin/arm64` (Apple Silicon Mac) | bandwidth, docker (via Colima), gpu (MLX), ios-build (Tart) |
-| `darwin/amd64` (Intel Mac) | bandwidth, docker, ios-build (Tart Intel mode) |
+| `darwin/amd64` (Intel Mac) | bandwidth, docker |
 | `linux/amd64` | bandwidth, docker, gpu (CUDA if NVIDIA present) |
 | `linux/arm64` | bandwidth, docker (limited container image availability) |
 | `windows/amd64` | bandwidth, docker (Docker Desktop / WSL2 backend) |
@@ -420,15 +420,13 @@ A workspace can have multiple users with role-based permissions (owner / admin /
 
 ### 6.4 iOS builds (Mac providers only)
 
-- Customer pushes their source repo + Xcode build command to coordinator's S3-compatible bucket.
-- Coordinator generates short-lived signed URL.
-- Scheduler picks Mac provider with Tart + suitable Xcode version installed.
-- Provider daemon spawns ephemeral macOS VM via Tart (Cirrus Labs, open source) — VM has Xcode, build tools, no provider host filesystem access.
-- VM clones source, runs `xcodebuild`, archives artefacts, uploads to coordinator's S3.
-- VM destroyed at end of build.
-- Build time metered, billed per minute.
-
-Reference: Tart is the same tech [Cirrus CI](https://cirrus-ci.org) uses for their macOS runners. Open source, well-maintained, performant on Apple Silicon.
+- A customer sends a build: a public repository or an uploaded archive, a version of Xcode and a command. How it gets to a
+  Mac and how the results come back: [ADR 0003](adr/0003-ios-build-delivery.md).
+- Macs ask for builds. One gets only builds whose version of Xcode it has an image for, or can still get one for.
+- Each build runs in a fresh macOS VM (Tart, on Apple Silicon) that reaches the internet, but neither the Mac nor the home
+  network, and is deleted afterwards. The image is made on the Mac from a small base and the Mac's own Xcode:
+  [ADR 0001](adr/0001-ios-build-isolation.md), addenda 12 to 15.
+- The customer pays for the time from the start of the command, per minute.
 
 ---
 
@@ -812,10 +810,12 @@ $env:IOGRID_PAIR_CODE='<token>'; iwr -useb https://iogrid.org/install/win | iex
    (`IssuePairingToken`) for a token bound to the signed-in user. It works for one machine; the command must be started within 30 minutes, ten per
    user and hour. The database holds only its SHA-256 hash.
 2. The installer downloads the program, verifies it, asks the server whether the token is good, and starts the
-   service. When the program runs, `iogridd pair` uses the token. The token is on no command line. On a Mac whose
-   owner opts into iOS builds (`IOGRID_IOS_RUNNER=tart`) it first gets Tart and Softnet with Homebrew if they are
-   missing, and gives Softnet the rights to keep builds away from the home network
-   ([ADR 0001](adr/0001-ios-build-isolation.md), addendum 12).
+   service. On a Mac that service belongs to the system and has an account of its own, `_iogrid`. When the program
+   runs, `iogridd pair` uses the token. The token is on no command line. On a Mac whose
+   owner says yes to iOS builds (to the question of the installer, or with `IOGRID_IOS_RUNNER=tart`) it first gets
+   Tart and Softnet from the releases of their maker, checks them and puts them into a folder of root. Softnet gets the
+   rights to keep builds away from the home network
+   ([ADR 0001](adr/0001-ios-build-isolation.md), addenda 12 and 14).
 3. `iogridd pair` creates a key on the machine and redeems the token at `POST /api/v1/providers/pair` with a
    certificate request for that key. The key never leaves the machine. It identifies the machine: the same key
    again is the same machine, another key is another machine, also with the same host name (it is then called
@@ -847,18 +847,18 @@ providers-svc, but daemons do not fetch them yet.
 | Component | Mac | Linux | Windows |
 |-----------|-----|-------|---------|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | `C:\Program Files\iogrid\iogridd.exe` |
-| Service | LaunchAgent `~/Library/LaunchAgents/org.iogrid.daemon.plist` | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
-| Identity and settings | `~/.iogrid` | `~/.iogrid`; a VPN exit: `/var/lib/iogrid` | `%ProgramData%\iogrid` |
-| Log | `~/Library/Logs/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
-| Tart VMs (Mac only, if installed) | `~/.tart/vms/` | — | — |
+| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid` | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
+| Identity and settings | `/private/var/iogrid`, only for that account | `~/.iogrid`; a VPN exit: `/var/lib/iogrid` | `%ProgramData%\iogrid` |
+| Log | `/Library/Logs/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
+| Only after a yes to iOS builds: tools | `/usr/local/libexec/iogrid`, owned by root | — | — |
+| Only after a yes to iOS builds: VMs and images | `/private/var/iogrid/tart`, 50 GB or more | — | — |
 
-The installer does not install Docker (container work is switched off in the program) and not Tart (an owner who wants
-to build iOS apps for others does that: [ADR 0001](./adr/0001-ios-build-isolation.md)). Options, exit codes and tests:
+The installer does not install Docker (container work is switched off in the program). Options, exit codes and tests:
 [`installer/README.md`](../installer/README.md).
 
 ### 11.6 Uninstall
 
-`iogridd uninstall` (Linux system service: `sudo iogridd uninstall`; Windows: as administrator) stops the program and removes its service, identity and settings. The program file stays; delete it, or remove the package.
+`iogridd uninstall` (Linux system service: `sudo iogridd uninstall`; Windows: as administrator) stops the program and removes its service, identity and settings, and on a Mac the build VMs, the images, the tools for them and the account; for that macOS asks for the password. The program file stays; delete it, or remove the package.
 
 ---
 
@@ -952,7 +952,7 @@ These are explicit "we use the modern thing" decisions, not "we'll pick later":
 - **Bun** alongside Node.js for build tooling on Next.js side — faster cold builds.
 - **Drizzle ORM** instead of Prisma — closer to SQL, no migration black box.
 - **Rust tonic + h2** for gRPC on daemon — single async runtime stack, no Python/Node interop.
-- **Tart** for macOS VM provisioning — open source from Cirrus Labs, performance-tuned for Apple Silicon.
+- **Tart** for macOS VMs on Apple Silicon. Its licence and our version: [ADR 0001](adr/0001-ios-build-isolation.md), addendum 14.
 - **gVisor** or **Kata Containers** for stronger Docker isolation on Linux providers.
 - **Ping** for payments, once it has published its contract; no card or crypto vendor directly. The Stripe and MoonPay code stays off until it is replaced.
 - **PostHog** (self-hostable, OpenOva-deployable) for product analytics instead of GA4.
