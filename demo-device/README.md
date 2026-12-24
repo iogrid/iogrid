@@ -13,8 +13,9 @@ demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor'
 
 **Why two languages.** The program is Go, as the other end is, with the same WebSocket library: so the protocol, the order
 of what a visitor does and the back-pressure are tested without a Mac. Swift is only what needs Apple's frameworks. It is
-compiled in the machine by the Xcode that is there, while the phone starts, so no built program lies in the repository
-and it always fits its simulator. No other dependency, no telemetry.
+compiled in the machine by the Xcode that is there, beside the first steps, so no built program lies in the repository
+and it always fits its simulator. When it does not compile, the demo ends at once: the first error stands in the log, all
+that the compiler said in `build/compile.txt`. No other dependency, no telemetry.
 
 ## What it does
 
@@ -48,4 +49,4 @@ both), and we do neither. No sound.
 |---|---|
 | `bash check.sh` | everything that needs no Mac, with stand-ins for Apple's programs |
 | `bash kit.sh kit.tar.gz` | the kit for `BUILD_GATEWAY_DEMO_KIT`, on Linux |
-| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, touch to picture, text, two fingers, turning, pictures a second, a slow visitor, JPEG, restart, a second start. Results in `build/results.json`; the exit code is 1 when something is wrong or too slow |
+| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, touch to picture, text, two fingers, turning, pictures a second, a slow visitor, JPEG, restart, a second start. Before that the types of all Swift files (`build/types.txt`), and when the visitor cannot get the phone, the steps that need no screen program (`mac_test.go`). Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |

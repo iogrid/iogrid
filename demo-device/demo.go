@@ -34,6 +34,7 @@ type settings struct {
 	app      string // the zip
 	source   string // of the screen program
 	work     string // an empty folder
+	report   string // the file for all that the compiler says
 	calm     time.Duration
 	// again is how long a lost connection is tried again.
 	again time.Duration
@@ -102,15 +103,33 @@ func (d *demo) run(ctx context.Context) error {
 }
 
 // show prepares the phone, and gives it to the visitor when it is quick.
-func (d *demo) show(ctx context.Context) error {
+func (d *demo) show(ctx context.Context) (err error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	// Beside all that comes before it is needed. When it fails, nothing of that is of use any more.
+	program := filepath.Join(d.work, "screen")
+	compiled := make(chan struct{})
+	go func() {
+		defer close(compiled)
+		from := time.Now()
+		if err := compile(ctx, d.source, program, d.report); err != nil {
+			stop(err)
+			return
+		}
+		d.log("the screen program is compiled: %.0f s", time.Since(from).Seconds())
+	}()
+	defer func() {
+		// A step that was stopped knows only that it was stopped.
+		if cause := context.Cause(ctx); err != nil && cause != nil {
+			err = cause
+		}
+		stop(nil)
+		<-compiled
+	}()
+
 	p := &phone{}
 	if err := p.unpack(ctx, d.app, filepath.Join(d.work, "app")); err != nil {
 		return err
 	}
-	program := filepath.Join(d.work, "screen")
-	compiled := make(chan error, 1)
-	go func() { compiled <- compile(ctx, d.source, program) }()
-
 	from := time.Now()
 	if err := makeCache(ctx); err != nil {
 		// It costs time, not the demo.
@@ -126,8 +145,9 @@ func (d *demo) show(ctx context.Context) error {
 	d.device, d.phone = p.name, p
 	d.mu.Unlock()
 	d.log("%s has started: %.0f s", p.name, time.Since(from).Seconds())
-	if err := <-compiled; err != nil {
-		return err
+	<-compiled
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	s, ended, err := d.openScreen(ctx, program)
 	if err != nil {
@@ -165,10 +185,10 @@ func (d *demo) show(ctx context.Context) error {
 
 	var all sync.WaitGroup
 	defer all.Wait()
-	ctx, cancel := context.WithCancel(ctx)
+	visit, cancel := context.WithCancel(ctx)
 	defer cancel()
-	all.Go(func() { d.watch(ctx) })
-	all.Go(func() { d.act(ctx) })
+	all.Go(func() { d.watch(visit) })
+	all.Go(func() { d.act(visit) })
 	for tries := 0; ; tries++ {
 		select {
 		case <-ctx.Done():

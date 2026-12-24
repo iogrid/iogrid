@@ -74,16 +74,21 @@ func main() {
 	if err != nil {
 		v.wrong = append(v.wrong, err.Error())
 	}
-	v.results["wrong"] = v.wrong
-	raw, _ := json.MarshalIndent(v.results, "", " ")
-	if err := os.WriteFile(filepath.Join(v.folder, "results.json"), append(raw, '\n'), 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-	}
+	v.save()
 	if len(v.wrong) > 0 {
 		fmt.Fprintf(os.Stderr, "try: WRONG: %s\n", strings.Join(v.wrong, "\ntry: WRONG: "))
 		os.Exit(1)
 	}
 	fmt.Fprintln(os.Stderr, "try: everything did what it should")
+}
+
+// save writes what is known. It is called after each part: somebody may end this program.
+func (v *visitor) save() {
+	v.results["wrong"] = v.wrong
+	raw, _ := json.MarshalIndent(v.results, "", " ")
+	if err := os.WriteFile(filepath.Join(v.folder, "results.json"), append(raw, '\n'), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
 }
 
 func (v *visitor) run(app string, command []string) error {
@@ -156,6 +161,7 @@ func (v *visitor) run(app string, command []string) error {
 		return fmt.Errorf("the device has ended before the phone was there: %w", err)
 	}
 	v.start()
+	v.save()
 	type part struct {
 		name string
 		do   func() (any, error)
@@ -176,6 +182,7 @@ func (v *visitor) run(app string, command []string) error {
 		v.results[part.name] = answer
 		raw, _ := json.Marshal(answer)
 		fmt.Fprintf(os.Stderr, "try: %s, %.0f s: %s\n", part.name, time.Since(from).Seconds(), raw)
+		v.save()
 	}
 
 	from := time.Now()

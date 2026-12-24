@@ -25,6 +25,7 @@ if [ "$1" = --try ]; then
   to="$(mkdir -p "$2" && cd "$2" && pwd)"
   fill "$to/demo"
   build ./try "$to/try"
+  (cd "$here" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go test -c -trimpath -ldflags='-s -w' -o "$to/phone.test" .)
   mkdir -p "$to/probe"
   install -m 0644 "$here/try/probe/Probe.swift" "$here/try/probe/Info.plist" "$to/probe/"
   install -m 0755 "$here/try/try.sh" "$to/try.sh"
