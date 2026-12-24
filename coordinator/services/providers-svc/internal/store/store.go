@@ -12,7 +12,11 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,6 +30,7 @@ var (
 	ErrNotFound      = errors.New("store: not found")
 	ErrTokenInvalid  = errors.New("store: pairing token invalid or already consumed")
 	ErrAlreadyExists = errors.New("store: already exists")
+	ErrBlocked       = errors.New("store: this machine was suspended or deactivated")
 )
 
 // Platform mirrors providers/v1.Platform for storage purposes.
@@ -137,15 +142,15 @@ type CalendarWindow struct {
 	Timezone   string // IANA
 }
 
-// PairingToken is a one-time secret minted by the management plane (or by
-// the test harness) and consumed by PairDaemon. Tokens are bound to a
-// specific owner user; the store enforces single-use semantics.
+// PairingToken is a one-time secret that adds one machine to its owner's
+// account. The store keeps only its hash, see PairingID, so what it holds does
+// not pair a machine.
 type PairingToken struct {
-	Token       string
 	OwnerUserID string
 	IssuedAt    time.Time
 	ExpiresAt   time.Time
 	ConsumedAt  *time.Time
+	ConsumedBy  string // the provider that used it, empty until then
 }
 
 // AuditEvent is the persisted projection used by the transparency feed.
@@ -200,40 +205,6 @@ type Store interface {
 	// freshly-promoted Provider. See #325.
 	SetPrimaryProvider(ctx context.Context, ownerUserID, providerID string) (*Provider, error)
 
-	// GetProviderByOwnerAndDisplayName returns the existing row keyed by
-	// (owner_user_id, display_name) — the natural dedupe key for re-pair
-	// from the same host. The daemon self-reports its OS hostname as the
-	// display_name on pair (see iogrid-transport::identity::
-	// local_display_name); a fresh PairDaemon call from a machine that
-	// was paired before resolves to the same row so /admin/providers
-	// shows ONE row per host instead of accumulating a new ghost on
-	// every daemon reinstall (Hatice's #327 bug).
-	//
-	// Lookup MUST be exact-match (no LIKE / ILIKE). Returns
-	// (nil, ErrNotFound) when no row matches — callers turn that into
-	// "first pair, INSERT a new row". Owner+display_name with empty
-	// display_name returns ErrNotFound immediately so the empty-hostname
-	// fallback path (legacy daemons that don't ship the field) is forced
-	// to create a fresh row rather than colliding on the empty string.
-	GetProviderByOwnerAndDisplayName(ctx context.Context, ownerUserID, displayName string) (*Provider, error)
-
-	// GetProviderByOwnerAndPublicKey returns the existing row keyed by
-	// (owner_user_id, public_key) — the cryptographic dedupe key (#502).
-	// Preferred over GetProviderByOwnerAndDisplayName: the daemon's SPKI
-	// is daemon-controlled and survives macOS hostname drift (Bonjour
-	// `-2`/`-3` suffixes on neighbour collisions, cold-boot `localhost`
-	// before Wi-Fi, System Preferences renames, post-reimaging factory
-	// reset) where the OS hostname does not. Handlers call this BEFORE
-	// the display_name lookup so a re-pair from the same daemon (which
-	// persists its key.pem across `iogridd pair` invocations as of the
-	// matching daemon-side fix) lands on the existing row.
-	//
-	// MUST be exact bytes-match on the public_key column. Empty
-	// publicKey returns ErrNotFound immediately so callers fall through
-	// to the legacy display_name path rather than colliding on the
-	// empty byte slice.
-	GetProviderByOwnerAndPublicKey(ctx context.Context, ownerUserID string, publicKey []byte) (*Provider, error)
-
 	// SelectProviderForOwner returns the deterministic "which paired
 	// daemon answers for this user" pick for /provide/* surfaces:
 	//   ORDER BY is_primary DESC,
@@ -249,7 +220,26 @@ type Store interface {
 
 	// Pairing -----------------------------------------------------------
 	IssuePairingToken(ctx context.Context, ownerUserID string, ttl time.Duration) (string, error)
-	ConsumePairingToken(ctx context.Context, token string) (PairingToken, error)
+	// Pair uses up a token and stores the machine p for the token's owner, both
+	// or nothing. The public key identifies the machine: one that the owner
+	// has already keeps its id and history, any other is new. The display name
+	// does not, two machines may have the same host name; the second one gets
+	// a number. p comes back as it was stored, with LastSeenAt = ConsumedAt.
+	//
+	// The answer to a pairing may get lost on its way. So the machine that used
+	// the token may use it again, also when it has expired since, and gets the
+	// same id again.
+	//
+	// ErrTokenInvalid: the token is unknown, expired, or another machine used
+	// it. ErrBlocked: the machine was suspended or deactivated; the token stays
+	// unused.
+	Pair(ctx context.Context, token string, p *Provider) error
+	// PairingOwner says to whose account Pair would add the machine with this
+	// key, and changes nothing. ErrTokenInvalid as for Pair.
+	PairingOwner(ctx context.Context, token string, publicKey []byte) (string, error)
+	// GetPairing returns what became of a token, by its PairingID. Somebody
+	// else's token is ErrNotFound.
+	GetPairing(ctx context.Context, ownerUserID, pairingID string) (PairingToken, error)
 
 	// Scheduling --------------------------------------------------------
 	GetSchedulingConfig(ctx context.Context, providerID string) (*SchedulingConfig, error)
@@ -444,47 +434,6 @@ func providerBeatsForOwner(cand, cur *Provider) bool {
 	return cand.ID < cur.ID
 }
 
-// GetProviderByOwnerAndDisplayName implements the Store contract — see
-// the interface comment. In-memory version: linear scan over the owner's
-// rows, exact-match on display_name. The expected cardinality is
-// ones-to-tens of providers per owner, so the linear cost is negligible.
-func (m *memStore) GetProviderByOwnerAndDisplayName(_ context.Context, ownerUserID, displayName string) (*Provider, error) {
-	if ownerUserID == "" || displayName == "" {
-		// Documented contract: empty display_name MUST NOT collide on
-		// the empty-string. Force the caller into the INSERT path so
-		// legacy daemons that don't ship a hostname don't all stomp on
-		// each other.
-		return nil, ErrNotFound
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for _, p := range m.providers {
-		if p.OwnerUserID == ownerUserID && p.DisplayName == displayName {
-			out := *p
-			return &out, nil
-		}
-	}
-	return nil, ErrNotFound
-}
-
-// GetProviderByOwnerAndPublicKey implements the Store contract — see the
-// interface comment. In-memory version: linear scan over the owner's
-// rows, exact bytes-match on public_key.
-func (m *memStore) GetProviderByOwnerAndPublicKey(_ context.Context, ownerUserID string, publicKey []byte) (*Provider, error) {
-	if ownerUserID == "" || len(publicKey) == 0 {
-		return nil, ErrNotFound
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for _, p := range m.providers {
-		if p.OwnerUserID == ownerUserID && bytes.Equal(p.PublicKey, publicKey) {
-			out := *p
-			return &out, nil
-		}
-	}
-	return nil, ErrNotFound
-}
-
 func (m *memStore) GetProvider(_ context.Context, id string) (*Provider, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -560,15 +509,67 @@ func (m *memStore) DeactivateProvider(_ context.Context, id, reason string) erro
 	return nil
 }
 
+// newPairingToken returns a token of 122 random bits.
+func newPairingToken() string {
+	return strings.ReplaceAll(uuid.NewString(), "-", "")
+}
+
+// PairingID is the SHA-256 of a pairing token. The store keeps the token under
+// it, and GetPairing answers to it. The token is random, so it needs no salt
+// and the id does not give it away. Migration 0005 computes the same in SQL.
+func PairingID(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// takes says if the machine with this key may use the token now. owned are the
+// machines of the token's owner.
+func (pt PairingToken) takes(publicKey []byte, owned []*Provider, now time.Time) bool {
+	if pt.ConsumedAt == nil {
+		return now.Before(pt.ExpiresAt)
+	}
+	return slices.ContainsFunc(owned, func(q *Provider) bool {
+		return q.ID == pt.ConsumedBy && bytes.Equal(q.PublicKey, publicKey)
+	})
+}
+
+// mergePaired completes p, a machine that pairs now, from the machines that its
+// owner has already. It says if p is one of them.
+func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err error) {
+	p.Status, p.LastSeenAt = StatusActive, now
+	p.ID, p.RegisteredAt, p.IsPrimary = uuid.NewString(), now, len(owned) == 0
+	taken := make(map[string]bool, len(owned))
+	for _, q := range owned {
+		if !bytes.Equal(q.PublicKey, p.PublicKey) {
+			taken[q.DisplayName] = true
+			continue
+		}
+		if q.Status == StatusSuspended || q.Status == StatusDeactivated {
+			return true, ErrBlocked
+		}
+		known = true
+		p.ID, p.RegisteredAt, p.IsPrimary = q.ID, q.RegisteredAt, q.IsPrimary
+		p.Capabilities = q.Capabilities
+	}
+	name := p.DisplayName
+	if name == "" {
+		name = "provider-" + p.OwnerUserID[:min(8, len(p.OwnerUserID))]
+	}
+	p.DisplayName = name
+	for n := 2; taken[p.DisplayName]; n++ {
+		p.DisplayName = fmt.Sprintf("%s (%d)", name, n)
+	}
+	return known, nil
+}
+
 func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID string, ttl time.Duration) (string, error) {
 	if ttl == 0 {
 		ttl = 15 * time.Minute
 	}
-	tok := strings.ReplaceAll(uuid.NewString(), "-", "")
+	tok := newPairingToken()
 	now := time.Now().UTC()
 	m.mu.Lock()
-	m.tokens[tok] = &PairingToken{
-		Token:       tok,
+	m.tokens[PairingID(tok)] = &PairingToken{
 		OwnerUserID: ownerUserID,
 		IssuedAt:    now,
 		ExpiresAt:   now.Add(ttl),
@@ -577,21 +578,60 @@ func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID string, ttl 
 	return tok, nil
 }
 
-func (m *memStore) ConsumePairingToken(_ context.Context, token string) (PairingToken, error) {
+func (m *memStore) Pair(_ context.Context, token string, p *Provider) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	pt, ok := m.tokens[token]
-	if !ok {
-		return PairingToken{}, ErrTokenInvalid
-	}
-	if pt.ConsumedAt != nil {
-		return PairingToken{}, ErrTokenInvalid
-	}
-	if time.Now().After(pt.ExpiresAt) {
-		return PairingToken{}, ErrTokenInvalid
-	}
 	now := time.Now().UTC()
-	pt.ConsumedAt = &now
+	pt, owned, err := m.openPairing(token, p.PublicKey, now)
+	if err != nil {
+		return err
+	}
+	p.OwnerUserID = pt.OwnerUserID
+	if _, err := mergePaired(p, owned, now); err != nil {
+		return err
+	}
+	stored := *p
+	m.providers[p.ID] = &stored
+	pt.ConsumedAt, pt.ConsumedBy = &now, p.ID
+	return nil
+}
+
+func (m *memStore) PairingOwner(_ context.Context, token string, publicKey []byte) (string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	pt, _, err := m.openPairing(token, publicKey, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+	return pt.OwnerUserID, nil
+}
+
+// openPairing returns a token that the machine with this key may use, and the
+// machines of its owner. The caller holds the lock.
+func (m *memStore) openPairing(token string, publicKey []byte, now time.Time) (*PairingToken, []*Provider, error) {
+	pt, ok := m.tokens[PairingID(token)]
+	if !ok {
+		return nil, nil, ErrTokenInvalid
+	}
+	var owned []*Provider
+	for _, q := range m.providers {
+		if q.OwnerUserID == pt.OwnerUserID {
+			owned = append(owned, q)
+		}
+	}
+	if !pt.takes(publicKey, owned, now) {
+		return nil, nil, ErrTokenInvalid
+	}
+	return pt, owned, nil
+}
+
+func (m *memStore) GetPairing(_ context.Context, ownerUserID, pairingID string) (PairingToken, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	pt, ok := m.tokens[pairingID]
+	if !ok || pt.OwnerUserID != ownerUserID {
+		return PairingToken{}, ErrNotFound
+	}
 	return *pt, nil
 }
 

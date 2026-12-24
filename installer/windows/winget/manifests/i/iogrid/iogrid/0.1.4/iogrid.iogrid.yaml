@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
+
+# Top-level "version" manifest — points WinGet at the locale + installer
+# manifests that ship alongside this file in the same versioned dir.
+# .github/workflows/winget-submit.yml sends a new version to
+# microsoft/winget-pkgs. Once accepted there, people install iogrid with
+# `winget install iogrid.iogrid`, without the "unverified publisher" warning that
+# Windows shows for the unsigned .msi (#398).
+
+PackageIdentifier: iogrid.iogrid
+PackageVersion: 0.1.4
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.6.0

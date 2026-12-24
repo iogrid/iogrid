@@ -1,8 +1,11 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -85,13 +88,42 @@ func (h *RegistrationHandler) IssuePairingToken(
 	expiresAt := time.Now().UTC().Add(ttl)
 	return connect.NewResponse(&providersv1.IssuePairingTokenResponse{
 		PairingToken: tok,
+		PairingId:    store.PairingID(tok),
 		ExpiresAt:    timestamppb.New(expiresAt),
 	}), nil
 }
 
-// PairDaemon consumes a one-time pairing token, persists a fresh Provider
-// row keyed to its owner, signs a daemon client certificate, and returns
-// both the certificate and the CA bundle the daemon should pin.
+// GetPairing says which machine used a pairing token and if its program has
+// reported in since. The caller is gateway-bff, as for IssuePairingToken.
+func (h *RegistrationHandler) GetPairing(
+	ctx context.Context,
+	req *connect.Request[providersv1.GetPairingRequest],
+) (*connect.Response[providersv1.GetPairingResponse], error) {
+	owner := uuidString(req.Msg.GetOwnerUserId())
+	if owner == "" || req.Msg.GetPairingId() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("owner_user_id and pairing_id required"))
+	}
+	pt, err := h.Store.GetPairing(ctx, owner, req.Msg.GetPairingId())
+	if err != nil {
+		return nil, mapStoreErr(err)
+	}
+	out := &providersv1.GetPairingResponse{ExpiresAt: timestamppb.New(pt.ExpiresAt)}
+	if pt.ConsumedBy != "" {
+		p, err := h.Store.GetProvider(ctx, pt.ConsumedBy)
+		if err != nil {
+			return nil, mapStoreErr(err)
+		}
+		out.Provider = providerToProto(p)
+		// Pairing itself sets LastSeenAt to ConsumedAt.
+		out.Online = p.LastSeenAt.After(*pt.ConsumedAt)
+	}
+	return connect.NewResponse(out), nil
+}
+
+// PairDaemon uses up a one-time pairing token, stores the machine for the
+// token's owner, signs a daemon client certificate, and returns both the
+// certificate and the CA bundle the daemon should pin. store.Pair says how a
+// machine is recognised.
 func (h *RegistrationHandler) PairDaemon(
 	ctx context.Context,
 	req *connect.Request[providersv1.PairDaemonRequest],
@@ -111,15 +143,11 @@ func (h *RegistrationHandler) pairDaemon(
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("daemon_public_key required"))
 	}
 
-	pt, err := h.Store.ConsumePairingToken(ctx, in.GetPairingToken())
-	if err != nil {
-		return nil, connect.NewError(connect.CodePermissionDenied, err)
+	// A key that cannot be certified must not use up the token.
+	if _, err := x509.ParsePKIXPublicKey(in.GetDaemonPublicKey()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("daemon_public_key: %w", err))
 	}
 
-	display := in.GetDisplayName()
-	if display == "" {
-		display = "provider-" + pt.OwnerUserID[:min(8, len(pt.OwnerUserID))]
-	}
 	netInfo := networkFromProto(in.GetNetworkInfo())
 	// #359: country/region are SERVER-DERIVED from the observed source
 	// IP — daemons may not supply their own. The lookup is best-effort:
@@ -150,86 +178,19 @@ func (h *RegistrationHandler) pairDaemon(
 			)
 		}
 	}
-	now := time.Now().UTC()
 	p := &store.Provider{
-		OwnerUserID:  pt.OwnerUserID,
-		DisplayName:  display,
-		Status:       store.StatusActive,
-		HostInfo:     hostInfoFromProto(in.GetHostInfo()),
-		NetworkInfo:  netInfo,
-		Capabilities: store.Capability{}, // populated by UpdateCapabilityInventory
-		PublicKey:    append([]byte(nil), in.GetDaemonPublicKey()...),
-		RegisteredAt: now,
-		LastSeenAt:   now,
+		DisplayName: in.GetDisplayName(),
+		HostInfo:    hostInfoFromProto(in.GetHostInfo()),
+		NetworkInfo: netInfo,
+		PublicKey:   append([]byte(nil), in.GetDaemonPublicKey()...),
 	}
-
-	// Re-pair dedupe — two layers, SPKI-first (#502).
-	//
-	// Layer 1: (owner_user_id, public_key). The daemon now persists its
-	// keypair across `iogridd pair` calls (matching daemon-side fix),
-	// so the SubjectPublicKey is a STABLE machine identity that survives
-	// macOS hostname drift (Bonjour `-2`/`-3` neighbour collisions,
-	// cold-boot `localhost`, System-Preferences renames, post-reimage
-	// factory reset). Match → UPDATE in-place, refreshing display_name
-	// to the current hostname so admin chrome stays accurate. Provider
-	// id is preserved.
-	//
-	// Layer 2: (owner_user_id, display_name) — legacy back-compat for
-	// older daemons that still mint a fresh keypair on every pair (or
-	// for the first pair of a brand-new daemon that has just been
-	// upgraded but hasn't yet flushed its old key.pem). Same UPDATE-in-
-	// place semantics as before, including PublicKey overwrite.
-	//
-	// Layer 3: CreateProvider — only when BOTH layers miss. That's a
-	// genuine first-pair (new owner OR `rm -rf ~/.iogrid` wiped the
-	// keypair on purpose).
-	//
-	// Without layer 1, every macOS hostname drift produces a fresh
-	// CreateProvider with a new UUID — the "Hatice's Mac registered
-	// under cac83611 instead of 808ce330" recurrence chased manually
-	// 3+ times before #502.
-	matched := false
-	if existing, err := h.Store.GetProviderByOwnerAndPublicKey(ctx, pt.OwnerUserID, in.GetDaemonPublicKey()); err == nil && existing != nil {
-		existing.DisplayName = display
-		existing.HostInfo = p.HostInfo
-		existing.NetworkInfo = p.NetworkInfo
-		existing.PublicKey = p.PublicKey
-		existing.Status = store.StatusActive
-		existing.LastSeenAt = now
-		if err := h.Store.UpdateProvider(ctx, existing); err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
+	if err := h.Store.Pair(ctx, in.GetPairingToken(), p); err != nil {
+		if errors.Is(err, store.ErrBlocked) {
+			h.Log.Warn("pairing refused: the machine is suspended or deactivated",
+				slog.String("owner_user_id", p.OwnerUserID))
+			return nil, errMachineBlocked
 		}
-		p = existing
-		matched = true
-		h.Log.Info("daemon re-paired (SPKI match)",
-			slog.String("provider_id", p.ID),
-			slog.String("owner_user_id", p.OwnerUserID),
-			slog.String("display_name", p.DisplayName),
-		)
-	}
-	if !matched && in.GetDisplayName() != "" {
-		if existing, err := h.Store.GetProviderByOwnerAndDisplayName(ctx, pt.OwnerUserID, display); err == nil && existing != nil {
-			existing.HostInfo = p.HostInfo
-			existing.NetworkInfo = p.NetworkInfo
-			existing.PublicKey = p.PublicKey
-			existing.Status = store.StatusActive
-			existing.LastSeenAt = now
-			if err := h.Store.UpdateProvider(ctx, existing); err != nil {
-				return nil, connect.NewError(connect.CodeInternal, err)
-			}
-			p = existing
-			matched = true
-			h.Log.Info("daemon re-paired (display_name match — legacy)",
-				slog.String("provider_id", p.ID),
-				slog.String("owner_user_id", p.OwnerUserID),
-				slog.String("display_name", p.DisplayName),
-			)
-		}
-	}
-	if !matched {
-		if err := h.Store.CreateProvider(ctx, p); err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
+		return nil, mapPairingErr(err)
 	}
 
 	leafPEM, err := h.CA.IssueDaemonCert(ca.IssueRequest{
@@ -237,8 +198,7 @@ func (h *RegistrationHandler) pairDaemon(
 		DaemonPublicKey: in.GetDaemonPublicKey(),
 	})
 	if err != nil {
-		// Best effort cleanup so a failed pair doesn't leave an orphan.
-		_ = h.Store.DeactivateProvider(ctx, p.ID, "cert issuance failed")
+		// The next token finds the same machine again by its key.
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -257,6 +217,51 @@ func (h *RegistrationHandler) pairDaemon(
 		DaemonCertificate: leafPEM,
 		ServerCaBundle:    h.CA.Bundle(),
 	}), nil
+}
+
+var errMachineBlocked = connect.NewError(connect.CodeFailedPrecondition,
+	errors.New("this machine was suspended or deactivated by iogrid and cannot be paired again"))
+
+// checkAccount says what speaks against a pairing: the token, a machine that
+// is blocked, or one that is in another account while nobody asked for that
+// change. providerID is what the machine calls itself; it counts only with the
+// machine's own key. The answer names no account: a code does not entitle
+// anybody to learn who has the machine.
+func (h *RegistrationHandler) checkAccount(ctx context.Context, token string, publicKey []byte, providerID string, change bool) error {
+	owner, err := h.Store.PairingOwner(ctx, token, publicKey)
+	if err != nil {
+		return mapPairingErr(err)
+	}
+	if providerID == "" {
+		return nil
+	}
+	p, err := h.Store.GetProvider(ctx, providerID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return mapStoreErr(err)
+	}
+	if !bytes.Equal(p.PublicKey, publicKey) {
+		return nil
+	}
+	if p.Status == store.StatusSuspended || p.Status == store.StatusDeactivated {
+		return errMachineBlocked
+	}
+	if p.OwnerUserID != owner && !change {
+		return connect.NewError(connect.CodeAlreadyExists,
+			errors.New("this machine is in another iogrid account than this code"))
+	}
+	return nil
+}
+
+// mapPairingErr is mapStoreErr with words for the person at the machine.
+func mapPairingErr(err error) error {
+	if errors.Is(err, store.ErrTokenInvalid) {
+		return connect.NewError(connect.CodePermissionDenied,
+			errors.New("this code is wrong, was used by another machine or has expired"))
+	}
+	return mapStoreErr(err)
 }
 
 func (h *RegistrationHandler) UpdateHostInfo(
@@ -432,11 +437,4 @@ func mapStoreErr(err error) error {
 	default:
 		return connect.NewError(connect.CodeInternal, err)
 	}
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

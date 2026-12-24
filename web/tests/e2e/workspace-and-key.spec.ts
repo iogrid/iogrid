@@ -51,13 +51,14 @@ test.describe("Public marketing routes", () => {
     ).toBeVisible();
   });
 
-  test("landing surfaces the install band heading", async ({ page }) => {
+  test("landing leads to adding a machine", async ({ page }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    // The restored "Install in two minutes" band carries the
-    // OS-detecting InstallButton + the curl-pipe-sh fallback.
     await expect(
-      page.getByRole("heading", { name: /install in two minutes/i, level: 2 }),
+      page.getByRole("heading", { name: /add a machine/i, level: 2 }),
     ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Add a machine" }),
+    ).toHaveAttribute("href", "/onboard");
   });
 
   test("non-existent page returns 404 not a server crash", async ({ page }) => {

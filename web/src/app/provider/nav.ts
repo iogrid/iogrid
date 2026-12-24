@@ -7,5 +7,4 @@ export const PROVIDER_NAV: NavItem[] = [
   { href: "/provider/audit", label: "Transparency feed" },
   { href: "/provider/schedule", label: "Schedule" },
   { href: "/provider/earnings", label: "Earnings" },
-  { href: "/provider/staking", label: "Staking" },
 ];

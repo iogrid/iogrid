@@ -51,16 +51,21 @@ type providerDashboard struct {
 // `json: unknown field "bandwidthCapGbPerMonth"` (#630). json.RawMessage lets
 // us splice the protojson-encoded config into this stdlib-encoded envelope.
 type providerSchedule struct {
-	Config      json.RawMessage         `json:"config"`
-	HasProvider bool                    `json:"has_provider"`
-	Providers   []*providersv1.Provider `json:"providers"`
+	Config      json.RawMessage `json:"config"`
+	HasProvider bool            `json:"has_provider"`
+	// Providers has the shape it has in providerDashboard.
+	Providers json.RawMessage `json:"providers"`
 }
 
 // scheduleEnvelope builds the GET /provide/schedule response, encoding the
-// SchedulingConfig with protojson so its field names match the web's
-// protobuf-es client. A nil cfg serialises as JSON null.
+// SchedulingConfig and the providers with protojson so their field names match
+// the web's protobuf-es client. A nil cfg serialises as JSON null.
 func scheduleEnvelope(cfg *providersv1.SchedulingConfig, hasProvider bool, providers []*providersv1.Provider) (providerSchedule, error) {
-	env := providerSchedule{Config: json.RawMessage("null"), HasProvider: hasProvider, Providers: providers}
+	list, err := protojsonMarshalSlice(providers)
+	env := providerSchedule{Config: jsonNull, HasProvider: hasProvider, Providers: list}
+	if err != nil {
+		return env, err
+	}
 	if cfg != nil {
 		raw, err := protojson.Marshal(cfg)
 		if err != nil {
@@ -546,14 +551,24 @@ func (a *API) listOwnedProviders(w http.ResponseWriter, ctx context.Context, cal
 	if !ok {
 		return nil, false
 	}
-	resp, err := a.Clients.ProvidersRegistration.ListProviders(ctx, &providersv1.ListProvidersRequest{
-		OwnerUserId: &commonv1.UUID{Value: uid.String()},
-	})
-	if err != nil {
-		writeUpstreamError(w, err)
-		return nil, false
+	var owned []*providersv1.Provider
+	page := &commonv1.PageRequest{PageSize: 200} // the most that providers-svc gives
+	for {
+		resp, err := a.Clients.ProvidersRegistration.ListProviders(ctx, &providersv1.ListProvidersRequest{
+			OwnerUserId: &commonv1.UUID{Value: uid.String()},
+			Page:        page,
+		})
+		if err != nil {
+			writeUpstreamError(w, err)
+			return nil, false
+		}
+		owned = append(owned, resp.GetProviders()...)
+		next := resp.GetPage().GetNextPageToken()
+		if next == "" {
+			return owned, true
+		}
+		page = &commonv1.PageRequest{PageSize: page.PageSize, PageToken: next}
 	}
-	return resp.GetProviders(), true
 }
 
 // parseTimeWindow reads ?start= and ?end= query params in RFC 3339

@@ -15,6 +15,13 @@ tag=provider-v$version
 latest=provider-latest
 repo=$GITHUB_REPOSITORY
 
+for file in "$folder"/*; do
+    case "$file" in
+        *.sha256 | */SHA256SUMS) ;;
+        *) [ -s "$file.sha256" ] || { echo "$file has no checksum" >&2; exit 1; } ;;
+    esac
+done
+
 # Neither release may become the "latest" one of GitHub: installer/install-cli.sh
 # takes the command-line tool from there.
 if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
@@ -59,13 +66,32 @@ gh api --paginate "repos/$repo/releases/$release/assets?per_page=100" \
     --jq '.[] | "\(.id) \(.name)"' >"$next/.assets"
 asset() { awk -v name="$1" '$2 == name { print $1 }' "$next/.assets"; }
 
+remove() { gh api --method DELETE "repos/$repo/releases/assets/$1" --silent; }
+# The name must not stay free: when the change of the name fails again and again,
+# the file is uploaded under its own name.
+put_in_place() { # <file> <name> <old asset, or nothing> <new asset>
+    for pause in 2 5 10 20 0; do
+        [ -z "$3" ] || remove "$3" || true
+        if gh api --method PATCH "repos/$repo/releases/assets/$4" -f name="$2" --silent; then return 0; fi
+        sleep "$pause"
+    done
+    echo "next-$2 could not be renamed: uploading $2" >&2
+    gh release upload "$latest" "$1" --repo "$repo" --clobber && { remove "$4" || true; }
+}
+
 for file in "$folder"/*; do
     name=$(basename "$file")
-    old=$(asset "$name")
     new=$(asset "next-$name")
     [ -n "$new" ] || { echo "next-$name was not uploaded" >&2; exit 1; }
-    [ -z "$old" ] || gh api --method DELETE "repos/$repo/releases/assets/$old"
-    gh api --method PATCH "repos/$repo/releases/assets/$new" -f name="$name" --silent
+    trap '' INT TERM # a job that is cancelled ends between two files
+    put_in_place "$file" "$name" "$(asset "$name")" "$new"
+    trap - INT TERM
+done
+
+# What people get now must be these files.
+gh release download "$latest" --repo "$repo" --dir "$next/check"
+for file in "$folder"/*; do
+    cmp "$file" "$next/check/$(basename "$file")"
 done
 gh release edit "$latest" --repo "$repo" --title "iogrid provider, newest version: $version"
 echo "$tag and $latest hold version $version"

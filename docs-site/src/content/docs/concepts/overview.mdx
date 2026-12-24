@@ -93,13 +93,9 @@ Installed on provider devices. One binary, OS-conditional behavior:
 | `linux/arm64` | bandwidth · docker (limited image availability) |
 | `windows/amd64` | bandwidth · docker (Docker Desktop / WSL2 backend) |
 
-Provider controls (via local CLI or web UI on `localhost:7777`):
-
-- Enable / disable individual workload types
-- Set bandwidth and compute caps
-- Block destinations (regex) and categories
-- Choose payout currency
-- View real-time + historical activity
+Provider controls today: stop or remove the program on the machine, and view
+real-time + historical activity on the website. Planned: workload types, caps,
+blocked destinations and categories, and paying out.
 
 Daemon establishes a single long-lived gRPC stream to the coordinator.
 Heartbeats every 15 s. Auto-reconnect with exponential backoff. WireGuard
@@ -125,8 +121,7 @@ every push to `main`.
 
 Next.js 15 + shadcn/ui. Hosts:
 
-- `dashboard.iogrid.org` — customers and providers
-- `link.iogrid.org` — provider daemon linking flow
+- `iogrid.org` — customers and providers; `iogrid.org/onboard` adds a machine
 
 ## Phase-by-phase deployment topology
 
@@ -154,8 +149,7 @@ explicit user consent.
 ## Competitive landscape
 
 iogrid is the first horizontally integrated mesh — bandwidth · Docker · GPU ·
-iOS-build, with multi-currency provider payouts and transparency as the
-default. The full master comparison matrix lives in
+iOS-build, with transparency as the default. The full master comparison matrix lives in
 [`docs/COMPETITORS.md`](https://github.com/iogrid/iogrid/blob/main/docs/COMPETITORS.md);
 here is the condensed version:
 
@@ -168,11 +162,11 @@ here is the condensed version:
 | io.net | ❌ | 🟡 | ✅ GPU | ❌ | ❌ | Crypto | ❌ |
 | Mysterium | 🟡 Some | ❌ | ❌ | ❌ | ✅ Mesh VPN | Crypto (MYST) | 🟡 |
 | GitHub Actions | ❌ | ❌ | ❌ | ✅ at $0.08/min | ❌ | n/a | ✅ |
-| **iogrid** | ✅ Residential | ✅ Docker | ✅ NVIDIA + MLX | ✅ at $0.04/min | ✅ Free mesh | Cash + VPN + $GRID + charity | ✅ Live audit |
+| **iogrid** | ✅ Residential | ✅ Docker | ✅ NVIDIA + MLX | ✅ at $0.04/min | ✅ Free mesh | Planned | ✅ Live audit |
 
 ## Where next
 
 - [Workload types](/concepts/workloads/) — the four execution modules
 - [Providers](/concepts/providers/) — the supply side, economics
 - [Transparency](/concepts/transparency/) — anti-Hola dashboard
-- [$GRID tokenomics](/concepts/tokenomics/) — utility, lockups, deflation
+- [$GRID tokenomics](/concepts/tokenomics/) — the plan for the token

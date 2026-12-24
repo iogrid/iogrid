@@ -75,16 +75,9 @@ func pair(t *testing.T, base string, st store.Store, name string) (id, cred stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	key, public := newKey(t)
 	code, body := call(t, http.MethodPost, base+"/api/v1/providers/pair", "",
-		`{"pairing_token":"`+tok+`","daemon_public_key_b64":"`+base64.StdEncoding.EncodeToString(der)+`","display_name":"`+name+`"}`)
+		`{"pairing_token":"`+tok+`","daemon_public_key_b64":"`+public+`","display_name":"`+name+`"}`)
 	if code != http.StatusOK {
 		t.Fatalf("pair: %d %s", code, body)
 	}
@@ -99,6 +92,19 @@ func pair(t *testing.T, base string, st store.Store, name string) (id, cred stri
 		t.Fatal(err)
 	}
 	return out.ProviderID, cred
+}
+
+func newKey(t *testing.T) (key *ecdsa.PrivateKey, publicB64 string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key, base64.StdEncoding.EncodeToString(der)
 }
 
 // Every RPC of the service, including ones added later, refuses a caller from
@@ -172,8 +178,9 @@ func TestGuard_DaemonREST(t *testing.T) {
 	if code, _ := call(t, http.MethodPost, base+"/api/v1/providers/"+idA+"%2Fx/capabilities", credA, caps); code != http.StatusBadRequest {
 		t.Errorf("escaped slash in the path: %d, want 400", code)
 	}
+	_, public := newKey(t)
 	if code, _ := call(t, http.MethodPost, base+"/api/v1/providers/pair", "",
-		`{"pairing_token":"made-up","daemon_public_key_b64":"AAAA"}`); code != http.StatusForbidden {
+		`{"pairing_token":"made-up","daemon_public_key_b64":"`+public+`"}`); code != http.StatusForbidden {
 		t.Errorf("pairing with a made-up token: %d, want 403", code)
 	}
 

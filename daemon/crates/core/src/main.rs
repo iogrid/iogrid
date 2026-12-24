@@ -4,8 +4,9 @@
 //!  * `iogridd run`               — run the daemon in the foreground; this is
 //!    what launchd, systemd and the Windows service manager start. The bare
 //!    `iogridd` does the same.
-//!  * `iogridd pair <token>`      — exchange a pairing token for a fresh
-//!    mTLS identity bundle, then exit.
+//!  * `iogridd pair`              — exchange a pairing code for a fresh mTLS
+//!    identity bundle, then exit. The code comes from `IOGRID_PAIR_CODE` or
+//!    the standard input.
 //!  * `iogridd status`            — is it up and paired? The exit code says it.
 //!  * `iogridd [options] configure` — store the options in config.toml.
 //!  * `iogridd stop`              — send SIGTERM to the running daemon.
@@ -126,13 +127,23 @@ struct Cli {
 enum Cmd {
     /// Run the daemon in the foreground until it is stopped.
     Run,
-    /// One-time pairing — exchange a token for a mTLS identity bundle.
+    /// One-time pairing — exchange a code for a mTLS identity bundle.
     Pair {
-        /// Pairing token displayed in the web UI.
-        token: String,
+        /// The code from the website. Everybody on this machine can read a
+        /// command line: better leave it out here, then it is read from
+        /// IOGRID_PAIR_CODE or from the standard input.
+        #[arg(env = "IOGRID_PAIR_CODE", hide_env_values = true)]
+        code: Option<String>,
         /// Optional coordinator URL override.
         #[arg(long)]
         coordinator_url: Option<String>,
+        /// Take this machine out of the account it is in, into the account of
+        /// the code. Without this a code of another account is refused.
+        #[arg(long)]
+        change_account: bool,
+        /// Only ask the server if it would accept, and change nothing.
+        #[arg(long)]
+        check: bool,
     },
     /// Say if the daemon runs and is paired. Exit code: 0 = both, 3 = it does
     /// not run, 4 = it runs but is not paired, anything else = error.
@@ -155,7 +166,8 @@ enum Cmd {
     },
     /// Stop the running daemon.
     Stop,
-    /// Uninstall the daemon (service unit + state dir).
+    /// Remove the service, the identity and the settings. The state folder is
+    /// the one that the service was installed with.
     Uninstall,
     /// Print version + target.
     Version,
@@ -209,14 +221,30 @@ async fn dispatch(cli: Cli) -> Result<()> {
     match cli.command {
         None | Some(Cmd::Run) => run_daemon(&state_dir, &cli, None).await,
         Some(Cmd::Pair {
-            token,
+            code,
             coordinator_url,
-        }) => run_pair(&state_dir, &token, coordinator_url).await,
+            change_account,
+            check,
+        }) => {
+            let code = the_code(code, ask_for_code)?;
+            let url = coordinator_url.as_deref();
+            match run_pair(&state_dir, &code, url, change_account, check).await {
+                Ok(said) => {
+                    println!("{said}");
+                    Ok(())
+                }
+                Err(e) => {
+                    let (text, exit_code) = refusal(&e);
+                    eprintln!("{text}");
+                    std::process::exit(exit_code);
+                }
+            }
+        }
         Some(Cmd::Status) => run_status(&state_dir).await,
         Some(Cmd::Configure) => run_configure(&state_dir, &cli),
         Some(Cmd::Diag { json }) => run_diag(&state_dir, json).await,
         Some(Cmd::Stop) => run_stop().await,
-        Some(Cmd::Uninstall) => run_uninstall(&state_dir).await,
+        Some(Cmd::Uninstall) => run_uninstall(cli.state_dir).await,
         Some(Cmd::Version) => {
             println!(
                 "iogridd {} ({} on {})",
@@ -359,6 +387,8 @@ async fn run_daemon(state_dir: &Path, cli: &Cli, stop: Option<Arc<Notify>>) -> R
 struct LocalPairingKey {
     csr_pem: String,
     key_pem: String,
+    /// It was made just now and is not on the disk yet.
+    new: bool,
 }
 
 /// Reuse the daemon's persisted ECDSA-P256 keypair if `state_dir/key.pem`
@@ -382,11 +412,18 @@ struct LocalPairingKey {
 /// contract.
 fn load_or_mint_pairing_key(state_dir: &Path) -> Result<LocalPairingKey> {
     let key_path = state_dir.join("key.pem");
-    let key_pair = match std::fs::read_to_string(&key_path) {
-        Ok(pem) if !pem.trim().is_empty() => rcgen::KeyPair::from_pem(&pem)
-            .with_context(|| format!("rcgen: load existing key.pem at {}", key_path.display()))?,
-        _ => rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
-            .context("rcgen: generate ECDSA P-256 keypair")?,
+    let (key_pair, new) = match std::fs::read_to_string(&key_path) {
+        Ok(pem) if !pem.trim().is_empty() => (
+            rcgen::KeyPair::from_pem(&pem).with_context(|| {
+                format!("rcgen: load existing key.pem at {}", key_path.display())
+            })?,
+            false,
+        ),
+        _ => (
+            rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+                .context("rcgen: generate ECDSA P-256 keypair")?,
+            true,
+        ),
     };
     let mut params = rcgen::CertificateParams::new(Vec::<String>::new())
         .context("rcgen: create CertificateParams")?;
@@ -400,57 +437,136 @@ fn load_or_mint_pairing_key(state_dir: &Path) -> Result<LocalPairingKey> {
     Ok(LocalPairingKey {
         csr_pem: csr.pem().context("rcgen: encode CSR PEM")?,
         key_pem: key_pair.serialize_pem(),
+        new,
     })
 }
 
-async fn run_pair(state_dir: &Path, token: &str, coordinator_url: Option<String>) -> Result<()> {
+/// The code that was given, or else the one that `ask` gets, for whoever does
+/// not want it on a command line.
+fn the_code(
+    given: Option<String>,
+    ask: impl FnOnce() -> std::io::Result<String>,
+) -> Result<String> {
+    let code = match given {
+        Some(code) if !code.trim().is_empty() => code,
+        _ => ask().context("read the code")?,
+    };
+    anyhow::ensure!(!code.trim().is_empty(), "there is no code");
+    Ok(code.trim().to_string())
+}
+
+/// The first line of the standard input.
+fn ask_for_code() -> std::io::Result<String> {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() {
+        eprintln!("The code of this machine, from https://iogrid.org/onboard:");
+    }
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line)
+}
+
+/// Pair this machine and return the line for the person. With `check` only ask
+/// if the server would accept.
+async fn run_pair(
+    state_dir: &Path,
+    code: &str,
+    coordinator_url: Option<&str>,
+    change_account: bool,
+    check: bool,
+) -> Result<String> {
+    use iogrid_transport::identity::{
+        local_display_name, write_private, IdentityBundle, IdentityError, PairingClient,
+        PairingRequest,
+    };
     let mut cfg = read_config(state_dir)?;
     if let Some(u) = coordinator_url {
         cfg.coordinator_url = u.trim_end_matches('/').to_string();
     }
-
-    // Build the local CSR BEFORE the network call so that a server-side
-    // failure leaves nothing half-written on disk. Reuses the persisted
-    // keypair when present (refs #502) so re-pairs from the same host
-    // present a stable SubjectPublicKey to providers-svc.
     let local = load_or_mint_pairing_key(state_dir).context("load or mint local keypair")?;
-
-    let url = format!("{}/api/v1/providers/pair", cfg.coordinator_url);
-    let client = iogrid_transport::identity::PairingClient { pair_endpoint: url };
-    // Self-report the OS hostname as our preferred display_name. The
-    // coordinator uses it as the operator-visible label AND as the
-    // dedupe key on re-pair (owner_user_id + display_name): a fresh
-    // pair on the same machine UPDATES the existing row instead of
-    // INSERTing a duplicate, so /admin/providers stops accumulating
-    // ghost rows after every daemon reinstall. Empty string -> server
-    // falls back to `provider-<short-id>` (legacy behaviour preserved).
-    let display_name = iogrid_transport::identity::local_display_name();
-    let req = iogrid_transport::identity::PairingRequest {
-        pairing_token: token.to_string(),
-        csr_pem: local.csr_pem.clone(),
-        display_name,
+    let client = PairingClient {
+        pair_endpoint: format!("{}/api/v1/providers/pair", cfg.coordinator_url),
     };
-    match client.pair(req, state_dir).await {
-        Ok(resp) => {
-            cfg.provider_id = resp.provider_id.clone();
-            cfg.save()?;
-            // Persist the signed cert + the LOCAL private key. The key
-            // PEM never travels over the wire — only the CSR does.
-            let bundle = iogrid_transport::identity::IdentityBundle {
-                cert_pem: resp.cert_pem.into_bytes(),
-                key_pem: local.key_pem.into_bytes(),
-            };
-            bundle.save(state_dir).context("persist identity bundle")?;
-            println!("paired: provider_id={}", resp.provider_id);
-            Ok(())
-        }
+    let request = PairingRequest {
+        pairing_token: code.to_string(),
+        csr_pem: local.csr_pem,
+        // The label of the machine on the website; the key says which one it
+        // is. Empty: the server makes a label.
+        display_name: local_display_name(),
+        provider_id: cfg.provider_id.clone(),
+        change_account,
+    };
+    if check {
+        client.check(&request).await?;
+        return Ok("the server accepts this code".into());
+    }
+
+    // The key is on the disk before the server learns of it. If the answer gets
+    // lost, the same command finds the same key and gets the same machine.
+    let key_path = state_dir.join("key.pem");
+    let new_folder = !state_dir.exists();
+    if local.new {
+        write_private(&key_path, local.key_pem.as_bytes()).context("store the new key")?;
+    }
+    let answer = match client.pair(&request).await {
+        Ok(answer) => answer,
         Err(e) => {
-            // Pairing is allowed to fail (e.g. running offline tests). Don't
-            // crash the CLI — surface the error and exit non-zero so scripts
-            // can detect.
-            eprintln!("pairing failed: {e}");
-            std::process::exit(1);
+            // Refused: no machine has this key, so it leaves nothing behind.
+            if local.new && matches!(e, IdentityError::Refused { .. }) {
+                let _ = std::fs::remove_file(&key_path);
+                if new_folder {
+                    let _ = std::fs::remove_dir(state_dir);
+                }
+            }
+            return Err(e.into());
         }
+    };
+    cfg.provider_id = answer.provider_id.clone();
+    cfg.save()?;
+    IdentityBundle {
+        cert_pem: answer.cert_pem.into_bytes(),
+        key_pem: local.key_pem.into_bytes(),
+    }
+    .save(state_dir)
+    .context("persist identity bundle")?;
+    Ok(format!("paired: provider_id={}", answer.provider_id))
+}
+
+/// `iogridd pair` ends with this when the machine is in another account.
+const EXIT_OTHER_ACCOUNT: i32 = 5;
+
+/// What a person reads when the pairing fails, and the exit code for the
+/// installers.
+fn refusal(e: &anyhow::Error) -> (String, i32) {
+    use iogrid_transport::identity::IdentityError::{NoAnswer, Refused};
+    match e.downcast_ref() {
+        Some(Refused {
+            status: 403,
+            reason,
+        }) => (
+            format!("The server refused: {reason}. A code works for one machine and for some minutes. Get a new command at https://iogrid.org/onboard"),
+            1,
+        ),
+        Some(Refused {
+            status: 409,
+            reason,
+        }) => (
+            format!("The server refused: {reason}. With --change-account it moves to the account that the code comes from."),
+            EXIT_OTHER_ACCOUNT,
+        ),
+        Some(Refused {
+            status: 412,
+            reason,
+        }) => (
+            format!("The server refused: {reason}. A new code does not change that."),
+            1,
+        ),
+        Some(Refused { reason, .. }) => (format!("The server refused: {reason}"), 1),
+        Some(NoAnswer(_)) => (
+            format!("Pairing failed, {e}. Run the same command again, with the same code: nothing gets lost by that."),
+            1,
+        ),
+        _ => (format!("Pairing failed: {e:#}"), 1),
     }
 }
 
@@ -765,20 +881,50 @@ async fn run_update(state_dir: &Path, check: bool, apply: bool, rollback: bool) 
 
 /// Take away the service and the state folder. The program file itself belongs
 /// to the installer's folder (root, or the package manager).
-async fn run_uninstall(state_dir: &Path) -> Result<()> {
+async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    let services = {
+        use iogrid_platform_linux::{systemd_unit_path, SYSTEM_UNIT_PATH};
+        let system = PathBuf::from(SYSTEM_UNIT_PATH);
+        // Before anything is gone: half of it would leave the identity here.
+        if system.exists()
+            && std::fs::OpenOptions::new()
+                .write(true)
+                .open(&system)
+                .is_err()
+        {
+            anyhow::bail!(
+                "this machine runs iogridd as a system service, so nothing was removed. Run: sudo {} uninstall",
+                std::env::current_exe()?.display()
+            );
+        }
+        [Some(system), systemd_unit_path()]
+    };
+    #[cfg(target_os = "macos")]
+    let services = [iogrid_platform_mac::launch_agent_path()];
+    #[cfg(windows)]
+    let services: [Option<PathBuf>; 0] = [];
+
+    let services: Vec<PathBuf> = services
+        .into_iter()
+        .flatten()
+        .filter(|service| service.exists())
+        .collect();
+    let folders = folders_to_remove(state_dir, &services);
+    if cfg!(unix) && services.is_empty() && !folders.iter().any(|folder| folder.exists()) {
+        anyhow::bail!(
+            "nothing is installed for this account: there is neither a service nor {}. Run this as the person who installed it, or name the folder with --state-dir",
+            folders[0].display()
+        );
+    }
+
     #[cfg(target_os = "linux")]
     {
-        use iogrid_platform_linux::{systemd_unit_path, SYSTEMD_UNIT, SYSTEM_UNIT_PATH};
-        if Path::new(SYSTEM_UNIT_PATH).exists() {
+        use iogrid_platform_linux::{SYSTEMD_UNIT, SYSTEM_UNIT_PATH};
+        if services.iter().any(|s| s == Path::new(SYSTEM_UNIT_PATH)) {
             run_quietly("systemctl", &["disable", "--now", SYSTEMD_UNIT]);
-            std::fs::remove_file(SYSTEM_UNIT_PATH)
-                .with_context(|| format!("remove {SYSTEM_UNIT_PATH} (run this with sudo)"))?;
-            run_quietly("systemctl", &["daemon-reload"]);
         }
         run_quietly("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]);
-        if let Some(p) = systemd_unit_path() {
-            let _ = std::fs::remove_file(p);
-        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -789,25 +935,72 @@ async fn run_uninstall(state_dir: &Path) -> Result<()> {
             "launchctl",
             &["bootout", &format!("gui/{}/{label}", uid.trim())],
         );
-        if let Some(p) = iogrid_platform_mac::launch_agent_path() {
-            let _ = std::fs::remove_file(p);
-        }
     }
     #[cfg(windows)]
     iogrid_platform_windows::uninstall_service().context("run this as administrator")?;
+    for service in &services {
+        std::fs::remove_file(service).with_context(|| format!("remove {}", service.display()))?;
+    }
+    #[cfg(target_os = "linux")]
+    if services
+        .iter()
+        .any(|s| s == Path::new(iogrid_platform_linux::SYSTEM_UNIT_PATH))
+    {
+        run_quietly("systemctl", &["daemon-reload"]);
+    }
 
     #[cfg(unix)]
     run_stop().await?;
 
-    if state_dir.exists() {
-        std::fs::remove_dir_all(state_dir)
-            .with_context(|| format!("remove {}", state_dir.display()))?;
+    println!("removed the service");
+    for folder in folders.iter().filter(|folder| folder.exists()) {
+        std::fs::remove_dir_all(folder).with_context(|| format!("remove {}", folder.display()))?;
+        println!("removed {}", folder.display());
     }
-    println!("removed the service and {}", state_dir.display());
     if let Ok(exe) = std::env::current_exe() {
         println!("the program itself is still there: {}", exe.display());
     }
     Ok(())
+}
+
+/// The state folders that hold the identity of this machine: the one that was
+/// asked for, or those that the service files name, or the usual one. With them
+/// the folder that the installer copied the identity from, as long as it holds
+/// the same key.
+fn folders_to_remove(asked: Option<PathBuf>, services: &[PathBuf]) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = match asked {
+        Some(folder) => vec![folder],
+        None => services.iter().filter_map(|s| state_dir_in(s)).collect(),
+    };
+    if folders.is_empty() {
+        folders.push(default_state_dir());
+    }
+    let key = |folder: &Path| std::fs::read(folder.join("key.pem")).ok();
+    let mut i = 0;
+    while let Some(folder) = folders.get(i) {
+        i += 1;
+        let Ok(from) = std::fs::read_to_string(folder.join("adopted-from")) else {
+            continue;
+        };
+        let from = PathBuf::from(from.trim());
+        if key(folder).is_some() && key(folder) == key(&from) && !folders.contains(&from) {
+            folders.push(from);
+        }
+    }
+    folders
+}
+
+/// The state folder in a service file that `installer/install.sh` wrote.
+fn state_dir_in(service: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(service).ok()?;
+    let (_, rest) = text
+        .split_once("IOGRID_STATE_DIR=")
+        .or_else(|| text.split_once("<key>IOGRID_STATE_DIR</key><string>"))?;
+    let folder = &rest[..rest.find(['"', '<', '\n'])?];
+    Some(match folder.strip_prefix("%h/") {
+        Some(inside) => PathBuf::from(std::env::var_os("HOME")?).join(inside),
+        None => PathBuf::from(folder),
+    })
 }
 
 #[cfg(unix)]
@@ -854,6 +1047,77 @@ mod cli_tests {
         assert!(cfg.keep_awake);
         // Only pairing may set the identity.
         assert!(cfg.provider_id.is_empty());
+    }
+
+    #[test]
+    fn uninstall_finds_the_folder_of_the_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let unit = put(
+            "iogridd.service",
+            "[Service]\nExecStart=/x run\nEnvironment=\"IOGRID_STATE_DIR=/var/lib/io grid\"\nUser=iogrid\n",
+        );
+        let plist = put(
+            "org.iogrid.daemon.plist",
+            "  <dict>\n    <key>IOGRID_STATE_DIR</key><string>/Users/me/.iogrid</string>\n",
+        );
+        let without = put("old.service", "[Service]\nExecStart=/x run\n");
+        let found = |asked: Option<&str>, services: &[&PathBuf]| {
+            let services: Vec<PathBuf> = services.iter().map(|s| (*s).clone()).collect();
+            folders_to_remove(asked.map(PathBuf::from), &services)
+        };
+        assert_eq!(found(None, &[&unit]), [PathBuf::from("/var/lib/io grid")]);
+        assert_eq!(found(None, &[&plist]), [PathBuf::from("/Users/me/.iogrid")]);
+        assert_eq!(found(None, &[&without]), [default_state_dir()]);
+        assert_eq!(found(None, &[]), [default_state_dir()]);
+        assert_eq!(found(Some("/mine"), &[&unit]), [PathBuf::from("/mine")]);
+
+        // The folder that the identity came from goes too, unless it holds
+        // another machine by now.
+        let key = put("state/key.pem", "k1");
+        let state = key.parent().unwrap().to_path_buf();
+        let from = put("home/key.pem", "k1").parent().unwrap().to_path_buf();
+        put("state/adopted-from", &format!("{}\n", from.display()));
+        assert_eq!(
+            folders_to_remove(Some(state.clone()), &[]),
+            [state.clone(), from.clone()]
+        );
+        // That one came from a third folder before, and names itself.
+        let first = put("first/key.pem", "k1").parent().unwrap().to_path_buf();
+        put("home/adopted-from", &first.display().to_string());
+        put("first/adopted-from", &first.display().to_string());
+        assert_eq!(
+            folders_to_remove(Some(state.clone()), &[]),
+            [state.clone(), from, first]
+        );
+        put("home/key.pem", "k2");
+        assert_eq!(folders_to_remove(Some(state.clone()), &[]), [state]);
+    }
+
+    #[test]
+    fn a_code_needs_no_command_line() {
+        let cli = Cli::try_parse_from(["iogridd", "pair", "--check"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Cmd::Pair {
+                code: None,
+                check: true,
+                ..
+            })
+        ));
+        let cli = Cli::try_parse_from(["iogridd", "pair", "typed"]).unwrap();
+        assert!(matches!(cli.command, Some(Cmd::Pair { code: Some(c), .. }) if c == "typed"));
+
+        let piped = || Ok("piped\n".to_string());
+        assert_eq!(the_code(None, piped).unwrap(), "piped");
+        assert_eq!(the_code(Some(String::new()), piped).unwrap(), "piped");
+        assert_eq!(the_code(Some("typed".into()), piped).unwrap(), "typed");
+        assert!(the_code(None, || Ok(String::new())).is_err());
     }
 
     #[test]
@@ -940,6 +1204,167 @@ mod pairing_tests {
             first.key_pem, second.key_pem,
             "re-pair must reuse the persisted keypair (refs #502)",
         );
+    }
+
+    /// A server for one request after the other: `answer` gets the body and
+    /// returns status and body, or `None` to hang up without an answer.
+    async fn server<F>(mut answer: F) -> String
+    where
+        F: FnMut(serde_json::Value) -> Option<(u16, String)> + Send + 'static,
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut seen = Vec::new();
+                let body = loop {
+                    let mut part = [0; 4096];
+                    let n = socket.read(&mut part).await.unwrap_or(0);
+                    seen.extend_from_slice(&part[..n]);
+                    let text = String::from_utf8_lossy(&seen);
+                    if let Some((_, body)) = text.split_once("\r\n\r\n") {
+                        if let Ok(json) = serde_json::from_str(body) {
+                            break json;
+                        }
+                    }
+                    assert!(n > 0, "no whole request: {text}");
+                };
+                if let Some((status, text)) = answer(body) {
+                    let head = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        text.len()
+                    );
+                    let _ = socket.write_all((head + &text).as_bytes()).await;
+                }
+            }
+        });
+        url
+    }
+
+    fn accepted(id: &str) -> Option<(u16, String)> {
+        let cert = "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n";
+        let body = serde_json::json!({"cert_pem": cert, "provider_id": id, "server_ca_pem": ""});
+        Some((200, body.to_string()))
+    }
+
+    fn refused(status: u16, reason: &str) -> Option<(u16, String)> {
+        Some((status, serde_json::json!({ "error": reason }).to_string()))
+    }
+
+    /// The key is on the disk before the server sees it, so whoever runs the
+    /// same command again after a lost answer is the same machine.
+    #[tokio::test]
+    async fn a_lost_answer_makes_no_second_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let keys = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (seen, key_file) = (keys.clone(), state.join("key.pem"));
+        let url = server(move |body| {
+            let on_disk = std::fs::read_to_string(&key_file).unwrap_or_default();
+            seen.lock().unwrap().push((
+                body["csr_pem"].as_str().unwrap().to_string(),
+                on_disk.starts_with("-----BEGIN"),
+            ));
+            None
+        })
+        .await;
+        let e = run_pair(&state, "c", Some(&url), false, false)
+            .await
+            .unwrap_err();
+        assert!(refusal(&e).0.contains("with the same code"), "{e:#}");
+        let kept = std::fs::read(state.join("key.pem")).unwrap();
+        {
+            let keys = keys.lock().unwrap();
+            assert_eq!(keys.len(), 3, "it asks again by itself");
+            assert!(keys
+                .iter()
+                .all(|(csr, stored)| *stored && *csr == keys[0].0));
+        }
+
+        let url = server(|_| accepted("p1")).await;
+        let said = run_pair(&state, "c", Some(&url), false, false)
+            .await
+            .unwrap();
+        assert_eq!(said, "paired: provider_id=p1");
+        assert_eq!(std::fs::read(state.join("key.pem")).unwrap(), kept);
+        assert!(status::is_paired(&read_config(&state).unwrap()));
+    }
+
+    /// The person reads the server's own reason, and a refusal leaves nothing.
+    #[tokio::test]
+    async fn a_refusal_says_why_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        for (status, exit, reason, hint) in [
+            (412, 1, "this machine was suspended", "does not change that"),
+            (
+                403,
+                1,
+                "this code has expired",
+                "https://iogrid.org/onboard",
+            ),
+            (
+                409,
+                5,
+                "this machine is in another account",
+                "--change-account",
+            ),
+        ] {
+            let url = server(move |_| refused(status, reason)).await;
+            let e = run_pair(&state, "c", Some(&url), false, false)
+                .await
+                .unwrap_err();
+            let (text, code) = refusal(&e);
+            assert!(text.contains(reason) && text.contains(hint), "{text}");
+            assert_eq!(code, exit, "{text}");
+            assert_eq!(status == 403, text.contains("new command"), "{text}");
+            assert!(!state.exists(), "{status} left something behind");
+        }
+        // A key that was there before stays.
+        std::fs::create_dir(&state).unwrap();
+        let old = load_or_mint_pairing_key(&state).unwrap().key_pem;
+        std::fs::write(state.join("key.pem"), &old).unwrap();
+        let url = server(|_| refused(403, "no")).await;
+        run_pair(&state, "c", Some(&url), false, false)
+            .await
+            .unwrap_err();
+        assert_eq!(std::fs::read_to_string(state.join("key.pem")).unwrap(), old);
+    }
+
+    /// The server is told which machine this is and whether it may move, and a
+    /// check writes nothing.
+    #[tokio::test]
+    async fn a_paired_machine_says_who_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = bodies.clone();
+        let url = server(move |body| {
+            seen.lock().unwrap().push(body.clone());
+            if body["check"] == true {
+                Some((200, "{}".into()))
+            } else {
+                accepted("p1")
+            }
+        })
+        .await;
+        run_pair(&dir.path().join("none"), "c", Some(&url), false, true)
+            .await
+            .unwrap();
+        assert!(!dir.path().join("none").exists(), "a check writes nothing");
+        run_pair(dir.path(), "c", Some(&url), false, false)
+            .await
+            .unwrap();
+        run_pair(dir.path(), "d", Some(&url), true, false)
+            .await
+            .unwrap();
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies[0]["check"], true);
+        assert_eq!(bodies[1].get("provider_id"), None);
+        assert_eq!(bodies[1].get("change_account"), None);
+        assert_eq!(bodies[2]["provider_id"], "p1");
+        assert_eq!(bodies[2]["change_account"], true);
+        assert_eq!(bodies[2].get("check"), None);
     }
 
     /// Refs #502. Genuine first-pair (no `key.pem` on disk) mints fresh

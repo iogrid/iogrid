@@ -12,17 +12,15 @@ import type { ProviderRef } from "@/lib/types";
 /**
  * PairedMachinesCard — renders the "Paired machines" panel on /provide.
  *
- * Each entry shows the paired daemon's identity (display_name, status,
+ * Each entry shows the paired daemon's identity (name, status,
  * truncated id), liveness ("Last seen 2m ago"), enrolment date
  * ("Registered Mar 14, 2026"), and — once the daemon populates it —
- * the host platform/architecture. host_info fields are optional:
+ * the host platform/architecture. hostInfo fields are optional:
  * the card shape stays the same once the daemon starts wiring them
  * up, no UI churn required (#318).
  *
- * The card is rendered above the KPI strip so the operator sees
- * "Hatice's Mac" before the scheduler / earnings tiles — addressing
- * the founder DoD bar on EPIC #309 ("hatice signs in → sees her
- * paired Mac").
+ * The card is rendered above the KPI strip, so the operator sees the
+ * machine before the scheduler / earnings tiles (EPIC #309).
  *
  * The caller decides when to render this card. If `providers` is
  * empty / null / undefined the component returns `null` so the page
@@ -83,7 +81,7 @@ function PairedMachineRow({
   provider: ProviderRef;
   nowMs?: number;
 }) {
-  const name = provider.display_name?.trim() || "Unnamed daemon";
+  const name = provider.displayName?.trim() || "Unnamed daemon";
   const idValue = provider.id?.value ?? "";
   const platformLine = formatHostInfoLine(provider);
 
@@ -110,13 +108,13 @@ function PairedMachineRow({
       <p className="text-xs text-muted-foreground dark:text-muted-foreground">
         Last seen{" "}
         <span data-testid="paired-machine-last-seen">
-          {formatProtoTimestampRelative(provider.last_seen_at, nowMs)}
+          {formatProtoTimestampRelative(provider.lastSeenAt, nowMs)}
         </span>
       </p>
       <p className="text-xs text-muted-foreground dark:text-muted-foreground">
         Registered{" "}
         <span data-testid="paired-machine-registered">
-          {formatProtoTimestampAbsolute(provider.registered_at)}
+          {formatProtoTimestampAbsolute(provider.registeredAt)}
         </span>
       </p>
       {platformLine ? (
@@ -132,52 +130,20 @@ function PairedMachineRow({
 }
 
 /**
- * Decode the `host_info.platform` / `host_info.architecture` enums.
- * Both arrive as either the string enum name (when BFF eventually
- * switches to protojson) or the numeric int32 (today, via Go's
- * encoding/json). Returns `null` when neither field is populated so
- * the caller omits the row entirely — per #318 we never render
- * "Unknown" placeholders.
+ * "macOS · arm64", or `null` when the daemon has reported neither, so the
+ * caller omits the row — per #318 we never render "Unknown" placeholders.
  */
 function formatHostInfoLine(provider: ProviderRef): string | null {
-  const host = provider.host_info;
-  if (!host) return null;
-  const platform = decodePlatform(host.platform);
-  const arch = decodeArchitecture(host.architecture);
-  if (!platform && !arch) return null;
-  if (platform && arch) return `${platform} · ${arch}`;
-  return platform ?? arch ?? null;
+  const parts = [
+    decodeEnum(provider.hostInfo?.platform, "PLATFORM_"),
+    decodeEnum(provider.hostInfo?.architecture, "ARCHITECTURE_"),
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-function decodePlatform(value: string | number | undefined): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value === "string") {
-    if (!value || value === "PLATFORM_UNSPECIFIED") return null;
-    return humaniseEnum(value, "PLATFORM_");
-  }
-  // Numeric mapping mirrors iogrid.providers.v1.Platform (declaration
-  // order in the proto). 0 = UNSPECIFIED → suppress.
-  const numericMap: Record<number, string> = {
-    1: "macOS",
-    2: "Linux",
-    3: "Windows",
-  };
-  return numericMap[value] ?? null;
-}
-
-function decodeArchitecture(
-  value: string | number | undefined,
-): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value === "string") {
-    if (!value || value === "ARCHITECTURE_UNSPECIFIED") return null;
-    return humaniseEnum(value, "ARCHITECTURE_");
-  }
-  const numericMap: Record<number, string> = {
-    1: "amd64",
-    2: "arm64",
-  };
-  return numericMap[value] ?? null;
+function decodeEnum(value: string | undefined, prefix: string): string | null {
+  if (!value || value === `${prefix}UNSPECIFIED`) return null;
+  return humaniseEnum(value, prefix);
 }
 
 function humaniseEnum(raw: string, prefix: string): string {
@@ -212,19 +178,7 @@ interface BadgeShape {
   tone: "active" | "idle" | "offline" | "neutral";
 }
 
-/**
- * ProviderStatus enum values (proto declaration order):
- *   0 = UNSPECIFIED
- *   1 = ACTIVE
- *   2 = OFFLINE
- *   3 = SUSPENDED
- *   4 = DEACTIVATED
- *
- * The BFF marshals via `encoding/json` over the generated Go enum
- * (int32), so today the wire carries a number. We also accept the
- * string enum name for a future protojson cutover.
- */
-function ProviderStatusBadge({ status }: { status?: number | string }) {
+function ProviderStatusBadge({ status }: { status?: string }) {
   const shape = decodeStatus(status);
   const palette = {
     active:
@@ -260,20 +214,20 @@ function ProviderStatusBadge({ status }: { status?: number | string }) {
   );
 }
 
-function decodeStatus(status: number | string | undefined): BadgeShape {
-  if (status === 1 || status === "PROVIDER_STATUS_ACTIVE") {
+function decodeStatus(status: string | undefined): BadgeShape {
+  if (status === "PROVIDER_STATUS_ACTIVE") {
     return { label: "Active", tone: "active" };
   }
-  if (status === 2 || status === "PROVIDER_STATUS_OFFLINE") {
+  if (status === "PROVIDER_STATUS_OFFLINE") {
     return { label: "Offline", tone: "offline" };
   }
-  if (status === 3 || status === "PROVIDER_STATUS_SUSPENDED") {
+  if (status === "PROVIDER_STATUS_SUSPENDED") {
     return { label: "Suspended", tone: "offline" };
   }
-  if (status === 4 || status === "PROVIDER_STATUS_DEACTIVATED") {
+  if (status === "PROVIDER_STATUS_DEACTIVATED") {
     return { label: "Deactivated", tone: "neutral" };
   }
-  // 0 / UNSPECIFIED / unknown — show a neutral "Pairing" pill rather
+  // UNSPECIFIED / unknown — show a neutral "Pairing" pill rather
   // than masking the row, so the operator can see the daemon exists
   // but its status hasn't propagated yet.
   return { label: "Pairing", tone: "neutral" };

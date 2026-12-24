@@ -1,12 +1,12 @@
 //go:build integration
 // +build integration
 
-// Integration tests for the Postgres-backed Store. Spins up a one-shot
-// Postgres container via ory/dockertest (same harness as identity-svc),
+// Integration tests for the Postgres-backed Store. Each test gets its own
+// empty database on the server in DATABASE_URL or, without that, a one-shot
+// Postgres container via ory/dockertest (same harness as identity-svc). It
 // applies the embedded migrations, and exercises the critical paths:
 //
-//   - pairing token: issue → consume → double-consume rejected
-//   - pairing token: expired token rejected
+//   - pairing: the contract in pairing_test.go
 //   - provider CRUD: create → get → update → list with filters
 //   - scheduling config: defaults when row missing, upsert round-trip
 //   - audit events: append + list + in-process subscribe fan-out
@@ -21,6 +21,9 @@ package store
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,10 +35,13 @@ import (
 	pdb "github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/db"
 )
 
-// pgFixture brings up a one-shot Postgres container, applies migrations,
-// and hands back the pool + dsn. Caller defers cleanup.
+// pgFixture brings up an empty database, applies migrations, and hands back
+// the pool + dsn. Caller defers cleanup.
 func pgFixture(t *testing.T) (*pgxpool.Pool, string, func()) {
 	t.Helper()
+	if server := os.Getenv("DATABASE_URL"); server != "" {
+		return pgDatabase(t, server)
+	}
 	pool, err := dockertest.NewPool("")
 	if err != nil {
 		t.Skipf("dockertest pool unavailable: %v", err)
@@ -86,48 +92,41 @@ func pgFixture(t *testing.T) (*pgxpool.Pool, string, func()) {
 	return pgxPool, dsn, cleanup
 }
 
-func TestPgStore_PairingTokenLifecycle(t *testing.T) {
-	pool, _, cleanup := pgFixture(t)
-	defer cleanup()
+// pgDatabase creates a database for one test on an existing server.
+func pgDatabase(t *testing.T, server string) (*pgxpool.Pool, string, func()) {
+	t.Helper()
 	ctx := context.Background()
-	s := NewPostgres(pool)
-
-	owner := uuid.NewString()
-	tok, err := s.IssuePairingToken(ctx, owner, time.Minute)
+	admin, err := pgxpool.New(ctx, server)
 	if err != nil {
-		t.Fatalf("issue: %v", err)
+		t.Fatal(err)
 	}
-	if tok == "" {
-		t.Fatalf("expected non-empty token")
+	name := "store_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatalf("create the test database: %v", err)
 	}
-	got, err := s.ConsumePairingToken(ctx, tok)
+	u, err := url.Parse(server)
 	if err != nil {
-		t.Fatalf("consume: %v", err)
+		t.Fatal("DATABASE_URL is not a URL")
 	}
-	if got.OwnerUserID != owner {
-		t.Fatalf("wrong owner: got %q want %q", got.OwnerUserID, owner)
+	u.Path = "/" + name
+	if err := pdb.Apply(ctx, u.String()); err != nil {
+		t.Fatalf("migrations: %v", err)
 	}
-	if _, err := s.ConsumePairingToken(ctx, tok); err == nil {
-		t.Fatalf("expected double-consume to fail")
+	pool, err := pgxpool.New(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := s.ConsumePairingToken(ctx, "does-not-exist"); err == nil {
-		t.Fatalf("expected unknown-token failure")
+	return pool, u.String(), func() {
+		pool.Close()
+		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
+		admin.Close()
 	}
 }
 
-func TestPgStore_PairingTokenExpiry(t *testing.T) {
+func TestPgStore_Pairing(t *testing.T) {
 	pool, _, cleanup := pgFixture(t)
 	defer cleanup()
-	ctx := context.Background()
-	s := NewPostgres(pool)
-
-	tok, err := s.IssuePairingToken(ctx, uuid.NewString(), -time.Second)
-	if err != nil {
-		t.Fatalf("issue: %v", err)
-	}
-	if _, err := s.ConsumePairingToken(ctx, tok); err == nil {
-		t.Fatalf("expected expired token to be rejected")
-	}
+	testPairing(t, NewPostgres(pool))
 }
 
 func TestPgStore_ProviderCRUD(t *testing.T) {
@@ -579,50 +578,6 @@ func TestPgStore_SelectProviderForOwner_EmptyOwnerReturnsNil(t *testing.T) {
 	}
 	if got != nil {
 		t.Fatalf("expected nil for empty owner, got %+v", got)
-	}
-}
-
-// TestPgStore_GetProviderByOwnerAndDisplayName_HappyPath proves the
-// (owner_user_id, display_name) lookup against real SQL: a re-pair
-// from the same host can resolve back to its existing row, which is
-// the foundation for the handler-level dedupe that closes the #327
-// duplicate-row regression.
-func TestPgStore_GetProviderByOwnerAndDisplayName_HappyPath(t *testing.T) {
-	pool, _, cleanup := pgFixture(t)
-	defer cleanup()
-	ctx := context.Background()
-	s := NewPostgres(pool)
-
-	owner := uuid.NewString()
-	p := &Provider{OwnerUserID: owner, DisplayName: "Hatices-Mac-mini-2"}
-	if err := s.CreateProvider(ctx, p); err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	got, err := s.GetProviderByOwnerAndDisplayName(ctx, owner, "Hatices-Mac-mini-2")
-	if err != nil {
-		t.Fatalf("lookup: %v", err)
-	}
-	if got == nil || got.ID != p.ID {
-		t.Fatalf("expected same row, got %+v", got)
-	}
-}
-
-// TestPgStore_GetProviderByOwnerAndDisplayName_EmptyDisplayNameReturnsNotFound
-// locks the contract that the empty-string display_name path NEVER
-// dedupes — two legacy daemons whose hostname read fails must each
-// get their own row, not collide on the empty key.
-func TestPgStore_GetProviderByOwnerAndDisplayName_EmptyDisplayNameReturnsNotFound(t *testing.T) {
-	pool, _, cleanup := pgFixture(t)
-	defer cleanup()
-	ctx := context.Background()
-	s := NewPostgres(pool)
-
-	owner := uuid.NewString()
-	if err := s.CreateProvider(ctx, &Provider{OwnerUserID: owner, DisplayName: ""}); err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if _, err := s.GetProviderByOwnerAndDisplayName(ctx, owner, ""); err != ErrNotFound {
-		t.Fatalf("expected ErrNotFound for empty display_name lookup, got %v", err)
 	}
 }
 

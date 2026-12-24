@@ -35,10 +35,6 @@ type API struct {
 	Clients     *clients.Set
 	Logger      *slog.Logger
 	APIKeyStore APIKeyStore
-	// OnboardStore backs the daemon-onboarding handshake handlers in
-	// onboard.go. Optional — when nil the onboarding endpoints respond
-	// 503 onboard_store_unavailable. Override with WithOnboardStore.
-	OnboardStore OnboardStore
 	// CustomerOnboardStore backs POST /api/v1/onboard/customer (self-service
 	// B2B signup). Optional — when nil the endpoint responds 503
 	// customer_onboard_store_unavailable. Override with

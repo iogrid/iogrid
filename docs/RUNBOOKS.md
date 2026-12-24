@@ -297,9 +297,10 @@ UUID, fresh public key, fresh display_name like
 `/admin/providers` — Hatice's Mac appeared as both `Hatice's Mac`
 (legacy, never re-heartbeated) and `provider-a7a93576-…` (the live row).
 
-After the fix, every fresh pair from the same host UPDATEs the existing
-(owner, hostname) row — but pre-existing duplicates need a one-off
-cleanup.
+Today the key of the machine decides (#502, #859): the same key is the same
+row, whatever the host name. A machine that lost its key, for example by
+`iogridd uninstall`, becomes a new row and the old one stays silent. Rows that
+stay silent need this cleanup.
 
 ### 3.2 Pre-flight (READ-ONLY)
 
@@ -326,20 +327,20 @@ For each owner, decide manually:
 - The row with the human-friendly name + most recent `last_seen_at` is
   the keeper.
 - The `provider-…` row with the stale `last_seen_at` is safe to drop.
-- If BOTH look stale (no daemon connected for >24h), do nothing — let
-  the next pair re-dedupe.
+- If BOTH look stale (no daemon connected for >24h), do nothing.
 
 ### 3.3 Cleanup (DESTRUCTIVE — paste into a transaction first)
 
 ```sql
 BEGIN;
 
--- Safety-net: only delete `provider-<short-id>` rows whose owner ALSO
--- has at least one human-named row that the new dedupe path will
--- reconverge on. NEVER deletes a row whose owner has zero replacement.
+-- Safety-net: only delete silent `provider-<short-id>` rows whose owner
+-- ALSO has at least one human-named row. A machine without a host name has
+-- such a name too, so never delete one that still reports in.
 DELETE FROM providers p
  WHERE p.display_name LIKE 'provider-%'
    AND p.is_primary = FALSE
+   AND p.last_seen_at < now() - interval '24 hours'
    AND EXISTS (
      SELECT 1 FROM providers q
       WHERE q.owner_user_id = p.owner_user_id
@@ -373,12 +374,8 @@ SELECT owner_user_id, COUNT(*) AS rows_remaining
 - The cleanup is **not** automated as a migration. Per founder rule
   (auto-DELETE on schema-migration could lose evidence of fraud /
   anti-abuse cases), one-off cleanups stay manual.
-- The dedupe lookup in the handler is keyed on
-  (`owner_user_id`, `display_name`) — owners with two genuinely distinct
-  machines that happen to share a hostname (`localhost`,
-  `Macbook-Pro.local`) will still collide. Recommend operators set a
-  unique hostname per machine; daemon strips `.local` / `.lan` suffixes
-  but does not deduplicate beyond that.
+- Two machines of one owner with the same host name are two rows; the second
+  is called "name (2)".
 
 ---
 
@@ -471,7 +468,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | `web`: every sign-in and the first workspace | Default in-cluster value: `http://identity-svc.iogrid.svc.cluster.local:8080`. |
 | Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
 | Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page | Default `https://iogrid.org`. |
-| Public address of the API | `IOGRID_API_URL` | `web`: the status page | Default `https://api.iogrid.org`. |
+| Public address of the API | `IOGRID_API_URL` | `web`: the status page, and the server in the install command of `/onboard` and `/install` when it is not the default | Default `https://api.iogrid.org`. |
 | Public address of the proxy | `PROXY_ENDPOINT` | `web`: host and port in the commands of `/proxy`; `gateway-bff`: the same in the answer to a new customer | Default `proxy.iogrid.org:443`. Empty: this installation has no proxy, and the page says so. |
 | providers-svc base URL (server-side dial) | `IOGRID_PROVIDERS_RPC_URL` | `admin`: `/api/v1/providers/list` only | Default in-cluster value: `http://providers-svc.iogrid.svc.cluster.local:8080`. |
 | Documentation site base URL | `IOGRID_DOCS_BASE_URL` | `telemetry-svc` (alert `runbook_url` annotations), `gateway-bff` (customer onboarding JSON response), every future operator-facing docs link | Default: `https://docs.iogrid.org`. Private Sovereigns set this to their mirrored docs site (e.g. `https://docs.mygrid.example`) so alert payloads + onboarding responses do not leak the public URL. Read via `coordinator/shared/config.RunbookURL(slug)` / `config.DocsURL(...)` — **never** with hand-rolled `fmt.Sprintf("https://docs.iogrid.org/…", …)`. Refs #418. **Caveat:** alert `runbook_url` values are baked into the committed `infra/k8s/base/telemetry-svc/prometheusrules.yaml` at chart-build time, NOT read by the live pod, so a private Sovereign must re-run the generator with the env var set: `cd coordinator/services/telemetry-svc && IOGRID_DOCS_BASE_URL=https://docs.mygrid.example go run -tags=genrules ./scripts/gen-prometheus-rules.go > ../../../infra/k8s/base/telemetry-svc/prometheusrules.yaml`. |
@@ -482,7 +479,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 |---|---|---|
 | `GATEWAY_BFF_URL` | `IOGRID_GATEWAY_BFF_URL` | antiabuse-svc transparency-report Go binary |
 | `GATEWAY_BFF_TOKEN` | `IOGRID_SERVICE_TOKEN` | antiabuse-svc transparency-report Go binary + the CronJob env block |
-| `IOGRID_BFF_SERVICE_TOKEN` | `IOGRID_SERVICE_TOKEN` | `web/src/app/api/onboard/{start,complete}/route.ts` |
+| `IOGRID_BFF_SERVICE_TOKEN` | `IOGRID_SERVICE_TOKEN` | the web's former `/api/onboard/*` routes (removed) |
 
 The transparency-report binary now **fails-fast at startup with exit 2** if `IOGRID_GATEWAY_BFF_URL` or `IOGRID_SERVICE_TOKEN` is empty (unless `-dry-run` is set). Exit 2 is distinct from exit 1 ("report generation failed at runtime") so the CronJob alert classifier can route "operator mis-wired the manifest" to the on-call ops channel rather than the generic transient-failure channel.
 

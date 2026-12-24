@@ -45,7 +45,7 @@ go build ./...
 
 ## Run
 
-Requires a paired identity on disk. Run `iogridd pair <token>` once on
+Requires a paired identity on disk. Run `iogridd pair` once on
 the host first to mint `~/.iogrid/cert.pem` + `~/.iogrid/key.pem` and
 populate `provider_id` in `~/.iogrid/config.toml`.
 
@@ -71,7 +71,7 @@ Override knobs (all optional):
    `dev-stub-daemon-binaries` artifact on the most recent green
    `coordinator-ci` run.
 2. Confirm `~/.iogrid/cert.pem` + `~/.iogrid/key.pem` + a `provider_id`
-   in `~/.iogrid/config.toml` exist; if not, run `iogridd pair <token>`.
+   in `~/.iogrid/config.toml` exist; if not, run `iogridd pair`.
 3. Start the stub in one shell:
    ```bash
    ./dev-stub-daemon-linux-amd64

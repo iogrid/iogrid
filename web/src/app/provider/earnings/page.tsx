@@ -7,18 +7,15 @@ export const metadata = {
 };
 
 /**
- * /provider/earnings — daily / weekly / monthly view. Headline number,
- * time-series chart, breakdown by workload type, and a payout-method
- * picker (Hold $GRID default / Cash / Charity). Earnings accrue in
- * $GRID; cash + charity variants auto-swap via billing-svc's monthly
- * off-ramp cron.
+ * /provider/earnings — the recorded share of each job: so far, in the last 30
+ * days, and by kind of work. Nothing is paid out yet.
  */
 export default function ProvideEarningsPage() {
   return (
     <PortalShell
       badge="Provider"
       title="Earnings"
-      subtitle="Daily, weekly and monthly breakdowns. Pick how you want to be paid."
+      subtitle="Your share of each job. Paying out is not open yet."
       nav={PROVIDER_NAV}
       activeHref="/provider/earnings"
     >

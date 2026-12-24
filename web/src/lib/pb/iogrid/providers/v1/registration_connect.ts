@@ -7,7 +7,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-import { DeactivateProviderRequest, DeactivateProviderResponse, GetProviderRequest, GetProviderResponse, IssuePairingTokenRequest, IssuePairingTokenResponse, ListProvidersRequest, ListProvidersResponse, PairDaemonRequest, PairDaemonResponse, SetPrimaryProviderRequest, SetPrimaryProviderResponse, UpdateCapabilityInventoryRequest, UpdateCapabilityInventoryResponse, UpdateHostInfoRequest, UpdateHostInfoResponse } from "./registration_pbjs";
+import { DeactivateProviderRequest, DeactivateProviderResponse, GetPairingRequest, GetPairingResponse, GetProviderRequest, GetProviderResponse, IssuePairingTokenRequest, IssuePairingTokenResponse, ListProvidersRequest, ListProvidersResponse, PairDaemonRequest, PairDaemonResponse, SetPrimaryProviderRequest, SetPrimaryProviderResponse, UpdateCapabilityInventoryRequest, UpdateCapabilityInventoryResponse, UpdateHostInfoRequest, UpdateHostInfoResponse } from "./registration_pbjs";
 import { MethodKind } from "@bufbuild/protobuf";
 
 /**
@@ -26,6 +26,15 @@ export const ProviderRegistrationService = {
       name: "IssuePairingToken",
       I: IssuePairingTokenRequest,
       O: IssuePairingTokenResponse,
+      kind: MethodKind.Unary,
+    },
+    /**
+     * @generated from rpc iogrid.providers.v1.ProviderRegistrationService.GetPairing
+     */
+    getPairing: {
+      name: "GetPairing",
+      I: GetPairingRequest,
+      O: GetPairingResponse,
       kind: MethodKind.Unary,
     },
     /**

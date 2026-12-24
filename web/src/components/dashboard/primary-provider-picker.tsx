@@ -54,7 +54,7 @@ export function PrimaryProviderPicker({
   promoting,
   className,
 }: PrimaryProviderPickerProps) {
-  // Lookup helpers: id → display name; id → is_primary flag.
+  // Lookup helpers: id → display name; id → isPrimary flag.
   const byId = React.useMemo(() => {
     const m = new Map<string, ProviderRef>();
     for (const p of providers) {
@@ -121,7 +121,7 @@ export function PrimaryProviderPicker({
             return (
               <option key={id} value={id}>
                 {displayName(p)}
-                {p.is_primary ? " (primary)" : ""}
+                {p.isPrimary ? " (primary)" : ""}
               </option>
             );
           })}
@@ -134,7 +134,7 @@ export function PrimaryProviderPicker({
       >
         {providers.map((p, i) => {
           const id = p.id?.value ?? `provider-${i}`;
-          const isPrimary = !!p.is_primary;
+          const isPrimary = !!p.isPrimary;
           return (
             <li
               key={id}
@@ -175,10 +175,10 @@ export function PrimaryProviderPicker({
 }
 
 // displayName picks the friendliest label for a provider. Falls back to
-// a truncated id when display_name is empty — paired daemons that
-// haven't sent a display_name still get a recognisable entry.
+// a truncated id when displayName is empty — paired daemons that
+// haven't sent a display name still get a recognisable entry.
 function displayName(p?: ProviderRef): string {
-  const name = p?.display_name?.trim();
+  const name = p?.displayName?.trim();
   if (name) return name;
   const id = p?.id?.value ?? "";
   return id ? `daemon ${id.slice(0, 8)}` : "Unnamed daemon";

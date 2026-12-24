@@ -10,7 +10,6 @@ export const metadata = { title: "Notifications — iogrid" };
  * whether iogrid emails them and/or shows an in-app notification:
  *
  *  - earnings credited
- *  - payout sent
  *  - security alerts
  *  - product updates
  *

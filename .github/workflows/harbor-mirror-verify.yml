@@ -22,15 +22,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
       - name: Probe every harbor.openova.io/iogrid/* artifact
         env:
           HARBOR_USER: ${{ secrets.HARBOR_USERNAME }}
           HARBOR_PASS: ${{ secrets.HARBOR_PASSWORD }}
         run: |
           set +e
-          SERVICES="identity-svc providers-svc workloads-svc antiabuse-svc \
-                    billing-svc telemetry-svc gateway-bff proxy-gateway \
-                    build-gateway vpn-gateway web admin releases"
+          # What the workflows build and push, so that no image is asked for
+          # that nobody builds any more.
+          SERVICES=$(
+            sed -n 's|^ *- service: *||p' .github/workflows/coordinator-ci.yml
+            sed -n 's|^ *harbor.openova.io/iogrid/\([a-z-]*\)$|\1|p' \
+              .github/workflows/web-ci.yml .github/workflows/admin-ci.yml
+          )
+          for svc in identity-svc web admin; do
+            grep -qx "$svc" <<<"$SERVICES" || { echo "::error::$svc not found in the workflows"; exit 1; }
+          done
           fail=0
           for svc in $SERVICES; do
             HTTP=$(curl -sS -u "$HARBOR_USER:$HARBOR_PASS" \
@@ -48,4 +56,4 @@ jobs:
             echo "::error::$fail services missing from harbor mirror"
             exit 1
           fi
-          echo "All 13 services present in harbor mirror."
+          echo "All $(wc -w <<<"$SERVICES") services present in harbor mirror."

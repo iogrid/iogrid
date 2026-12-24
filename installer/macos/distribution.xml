@@ -3,7 +3,8 @@
     <title>iogrid</title>
     <organization>org.iogrid</organization>
     <domains enable_localSystem="true"/>
-    <options customize="never" require-scripts="true" rootVolumeOnly="true"/>
+    <!-- Without hostArchitectures macOS takes the package for an Intel one and asks for Rosetta. -->
+    <options customize="never" require-scripts="true" rootVolumeOnly="true" hostArchitectures="__HOST_ARCH__"/>
     <welcome    file="Welcome.html"    mime-type="text/html"/>
     <license    file="License.html"    mime-type="text/html"/>
     <conclusion file="Conclusion.html" mime-type="text/html"/>

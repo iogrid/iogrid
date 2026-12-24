@@ -4,26 +4,21 @@ import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "$GRID — deflationary work-token on Solana",
+  title: "$GRID — what it is today and what we plan",
   description:
-    "1B supply, halving every 2 years, 2% of revenue burned, 4-year LP lock. Earned by providers, paid by customers for a 20% discount.",
+    "$GRID runs on a Solana test network today: it has no value, and paying out is not open yet. This page says what is planned.",
 };
 
 const STEPS = [
   {
     n: "1",
     title: "Customers pay in USD, USDC, or $GRID",
-    body: "Stripe USD and on-chain USDC settle at list price. On-chain $GRID payments get a 20% discount and route directly to providers and the burn wallet.",
+    body: "Stripe USD and on-chain USDC settle at list price. $GRID gets a 20% discount.",
   },
   {
     n: "2",
     title: "98% to providers, 2% buyback-burn",
-    body: "Of every dollar of revenue, 2% is converted to $GRID via Jupiter on Solana and burned to the well-known incinerator address. The remaining 98% is converted to $GRID via TWAP and distributed to providers in proportion to their contribution.",
-  },
-  {
-    n: "3",
-    title: "Provider lockup + optional bonus tiers",
-    body: "Every $GRID earned enters a 30-day cliff + 60-day linear vest. Providers can opt in to longer lockups (up to 1-year cliff + 2-year vest) for up to 2× multiplier on earnings.",
+    body: "Of every dollar of revenue, 2% is to be converted to $GRID and burned. The remaining 98% is to go to providers in proportion to their contribution.",
   },
 ];
 
@@ -57,48 +52,33 @@ const EMISSION = [
   { years: "10+", rate: "0 — only burns remove supply" },
 ];
 
-const LOCKUP = [
-  { tier: "Standard (default)", schedule: "30-day cliff + 60-day linear vest", multiplier: "1.0×" },
-  { tier: "Loyalty", schedule: "90-day cliff + 180-day linear vest", multiplier: "1.25×" },
-  { tier: "Conviction", schedule: "180-day cliff + 365-day linear vest", multiplier: "1.5×" },
-  { tier: "Maximum", schedule: "365-day cliff + 730-day linear vest", multiplier: "2.0×" },
-];
-
 const USE_CASES = [
   {
     title: "Provider work-token",
-    body: "Earn $GRID by sharing bandwidth. Lockup-tier multiplier rewards long-term providers and protects the float from day-1 dumps.",
+    body: "Providers get $GRID for the bandwidth they share.",
   },
   {
     title: "Customer pay-with-discount",
-    body: "Pay invoices in $GRID and the gateway applies a 20% discount. Tokens flow through to providers plus the 2% burn — persistent buy-pressure as customers swap USD into $GRID to capture the discount.",
-  },
-  {
-    title: "Stake-for-routing-priority",
-    body: "Providers staking $GRID earn additional routing-priority weight. Customer-side staking unlocks volume discounts of up to 25% off list price (minimum 30 days).",
+    body: "Customers who pay in $GRID get a 20% discount.",
   },
 ];
 
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
-    q: "Is $GRID a security?",
-    a: "iogrid Foundation operates from the Cayman Islands and geo-blocks US persons at launch. Strategic investor allocations use Reg D / Reg S structuring. The buyback-burn and halving are hard-coded into the SPL emission program, not subject to discretionary governance. None of that is legal advice — consult your own counsel.",
-  },
-  {
-    q: "Can iogrid rug-pull the liquidity pool?",
-    a: "No. The initial 5% supply seeded into the Raydium CLMM pool is paired with USDC and the LP position is locked for 4 years via a Streamflow vesting contract. At end of vest the LP tokens are permanently burned, leaving the pool unliftable forever. Verification procedure is in the transparency report.",
+    q: "Can I get my $GRID paid out?",
+    a: "Not yet. Your share of each job is recorded and shown in your account, in $GRID on a test network, without value. Paying out is not open yet.",
   },
   {
     q: "Where can I trade $GRID?",
-    a: "The canonical venue is the Raydium CLMM $GRID/USDC pool on Solana. All routing — through Sociable Cash, MoonPay, or any other off-ramp — discovers liquidity through Jupiter, which surfaces this pool as the primary venue. CEX listings are aspirational, not blocking.",
+    a: "Nowhere yet. The planned venue is a Raydium pool ($GRID/USDC) on Solana. The planned lock of the liquidity is 4 years.",
   },
   {
-    q: "Why is provider $GRID locked up?",
-    a: "Without lockup every provider would convert $GRID to USDC the moment they receive it, crashing the price. The rolling 30/90-day vest keeps ~67% of any month's earnings unsellable at any time, dampening sell-pressure and aligning providers with long-term network success.",
+    q: "Is $GRID a security?",
+    a: "iogrid Foundation operates from the Cayman Islands and will geo-block US persons at launch. Strategic investor allocations are planned under Reg D / Reg S. None of that is legal advice — consult your own counsel.",
   },
   {
     q: "What happens to revenue from customers paying in fiat?",
-    a: "2% is converted to $GRID via Jupiter and burned. 98% is converted to $GRID via TWAP and distributed to providers. Customers paying directly in $GRID get a 20% discount, and that $GRID flows directly to providers and the burn wallet — no swap step.",
+    a: "Today it is recorded, with the provider's share of it. Burning 2% and paying out the rest are planned.",
   },
 ];
 
@@ -107,8 +87,8 @@ export default function TokenPage() {
     <MarketingShell>
       <PageHero
         eyebrow="Token"
-        title="$GRID — earn it, spend it, lock it."
-        subtitle="A deflationary work-token on Solana. 1B supply, halving every 2 years, 2% of revenue burned, 4-year LP lock. Earned by providers, paid by customers for a 20% discount."
+        title="$GRID: on a test network, without value."
+        subtitle="iogrid counts in $GRID: a provider's share of each job is recorded in it. Paying out is not open yet, and $GRID cannot be bought or sold. Below is what we plan."
       />
 
       <section className="border-b border-border">
@@ -127,20 +107,13 @@ export default function TokenPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            What it is
+            What we plan
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
-            $GRID is the native unit of account for iogrid: a Solana SPL token
-            with a fixed 1 billion supply, halving emission every 2 years, and
-            a 2%-of-revenue buyback-burn. Providers earn $GRID by contributing
-            bandwidth; customers earn a 20% discount by paying invoices in
-            $GRID directly.
-          </p>
-          <p className="mt-4 text-base leading-relaxed text-muted-foreground">
-            The token is designed to be deflationary on three vectors at once:
-            burn, halving, and a mandatory provider-earnings lockup that
-            removes most newly-emitted $GRID from the float for at least 90
-            days after each payout.
+            A Solana token with a fixed supply of 1 billion, an emission that
+            halves every 2 years, and 2% of revenue used to buy and burn it.
+            Providers get it for their bandwidth; customers who pay in it get a
+            20% discount. None of the numbers below is final.
           </p>
         </div>
       </section>
@@ -148,9 +121,9 @@ export default function TokenPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-5xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            How it works
+            How it is planned to work
           </h2>
-          <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-3">
+          <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-2">
             {STEPS.map((s) => (
               <div key={s.n} className="flex flex-col gap-3 bg-background p-8">
                 <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -171,7 +144,7 @@ export default function TokenPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Headline parameters
+            Planned parameters
           </h2>
           <div className="mt-6 overflow-hidden rounded-lg border border-border">
             <table className="w-full text-left text-sm">
@@ -193,7 +166,7 @@ export default function TokenPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-4xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Token allocation
+            Planned allocation
           </h2>
           <div className="mt-6 overflow-hidden rounded-lg border border-border">
             <table className="w-full text-left text-sm">
@@ -233,7 +206,7 @@ export default function TokenPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Emission schedule
+            Planned emission
           </h2>
           <div className="mt-6 overflow-hidden rounded-lg border border-border">
             <table className="w-full text-left text-sm">
@@ -258,51 +231,7 @@ export default function TokenPage() {
             </table>
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
-            Hard-coded into the SPL emission program. No governance can
-            override.
-          </p>
-        </div>
-      </section>
-
-      <section className="border-b border-border">
-        <div className="mx-auto max-w-4xl px-6 py-16">
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Provider lockup tiers
-          </h2>
-          <div className="mt-6 overflow-hidden rounded-lg border border-border">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-muted">
-                <tr>
-                  <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                    Tier
-                  </th>
-                  <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                    Schedule
-                  </th>
-                  <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                    Rewards multiplier
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border bg-background">
-                {LOCKUP.map((row) => (
-                  <tr key={row.tier}>
-                    <td className="px-4 py-3 text-foreground">{row.tier}</td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      {row.schedule}
-                    </td>
-                    <td className="px-4 py-3 text-foreground">
-                      {row.multiplier}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="mt-4 text-xs text-muted-foreground">
-            Tier can be upgraded any time, never downgraded. Early-unlock is
-            possible but carries a 50% penalty on the locked portion (burned),
-            once per year, per provider.
+            To be fixed in the token program before the launch.
           </p>
         </div>
       </section>
@@ -310,9 +239,9 @@ export default function TokenPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-5xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            What you can do with it
+            What it is planned for
           </h2>
-          <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-3">
+          <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-2">
             {USE_CASES.map((u) => (
               <div key={u.title} className="flex flex-col gap-3 bg-background p-8">
                 <h3 className="text-base font-semibold text-foreground">

@@ -15,7 +15,7 @@ owner signs in at `https://iogrid.org/onboard`, copies the command for Linux and
 adds `IOGRID_VPN=1`:
 
 ```bash
-curl -fsSL https://iogrid.org/install/linux | sudo IOGRID_PAIR_CODE=<token> IOGRID_VPN=1 sh
+curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<token> IOGRID_VPN=1 sh
 ```
 
 The installer writes the system service `iogridd` (account `iogrid`, state in
@@ -35,17 +35,9 @@ same by hand, for a program built from source.
 
 ## Getting a pairing token
 
-A host must be paired before the coordinator accepts anything from it. The web
-UI does not hand out pairing tokens yet, so an operator with cluster access
-issues one for the user who will own the host. It works once, for up to an hour:
-
-```bash
-kubectl -n iogrid port-forward svc/providers-svc 8081:8080 &
-SVC_TOKEN=$(kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d)
-curl -sS localhost:8081/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken \
-  -H "Authorization: Bearer $SVC_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"owner_user_id":{"value":"<user id of the owner>"},"ttl_seconds":3600}' | jq -r .pairingToken
-```
+A host must be paired before the coordinator accepts anything from it. The user who will own the host signs in, opens
+`https://iogrid.org/onboard` and copies the token out of the command (the value of `IOGRID_PAIR_CODE`). It works for one
+machine, for 30 minutes. `iogridd pair` asks for it.
 
 Pairing a host again keeps its provider id as long as `key.pem` in its state
 directory is the same.
@@ -84,8 +76,9 @@ nohup ./daemon/target/release/iogridd \
 disown
 
 # 3. Verify registration + candidate publication. The list of providers holds
-#    home addresses and needs the service token ($SVC_TOKEN from above).
+#    home addresses and needs the service token.
 sleep 5
+SVC_TOKEN=$(kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d)
 curl -s "https://api.iogrid.org/v1/vpn/regions" | jq '.regions'
 kubectl -n iogrid port-forward svc/vpn-svc 8082:8080 &
 curl -s -H "Authorization: Bearer $SVC_TOKEN" \
@@ -104,22 +97,9 @@ NAT don't need the `--public-ip` override.
 
 ## Residential install (home PC or Mac, behind NAT)
 
-End-state install path the customer-facing README points at. Different
-binary (`installer/install.sh`, NOT the customer `install-cli.sh`):
-
-```bash
-curl -fsSL https://iogrid.org/installer/install.sh | sh
-```
-
-This installs the platform-specific package:
-- Linux: .deb / .rpm / .apk → systemd unit `iogridd.service`
-- macOS: signed .pkg → `LaunchAgent io.iogrid.daemon`
-- Windows: signed .msi → Windows service `IogridDaemon`
-
-After install, the daemon launches with defaults from `config.toml`. To
-join the VPN data plane the operator pastes a pairing token from
-`https://iogrid.org/provider` — that token mints a `provider_id` + mTLS
-identity bundle bound to this device.
+The owner opens `https://iogrid.org/onboard`, signs in and runs the command shown there on the machine. It installs the
+program, pairs it and starts the service; the page shows the machine as soon as it is online. The command without the
+token updates the program later.
 
 **NAT traversal (when --public-ip isn't available):**
 1. Daemon STUNs on the same UDP socket `vpn_listen_addr` binds to. The

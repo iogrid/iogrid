@@ -96,9 +96,7 @@ export class ApiClient {
   }
 
   /**
-   * PUT for idempotent replacement semantics. Used by the payout-method
-   * surface (#324) where the underlying storage is keyed by user_id and
-   * a second call overwrites the first.
+   * PUT replaces: a second call overwrites the first.
    */
   async put<T>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
     return this.request<T>("PUT", path, body, init);

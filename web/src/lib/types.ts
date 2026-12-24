@@ -244,50 +244,25 @@ export interface BillingEarningsSummary {
   /** Trailing 7 days. proto3-JSON jsonName is `last7d`. */
   last7d?: Money;
   last7D?: Money;
-  /** Credited but not yet swept by the off-ramp cron. */
+  /** Recorded and not paid out. */
   pendingPayout?: Money;
   /** int64 → JSON-canonical string. */
   lifetimeWorkloads?: string | number;
   computedAt?: string;
   /**
-   * Count of settled iOS-build settlement rows (grid_build_settlement)
-   * paid to this provider on-chain — the dashboard "builds" number. int64
+   * iOS builds whose share was sent in earlier tests, in test tokens. int64
    * → JSON-canonical string. See #758/#748.
    */
   settledBuilds?: string | number;
   /**
-   * The slice of totalEarned that is settled on-chain $GRID provider_share.
-   * Always currency "GRID". See #758.
+   * The part of totalEarned that was sent in those tests. Always currency
+   * "GRID". See #758.
    */
   settledGrid?: Money;
 }
 
 export interface BillingGetEarningsSummaryResponse {
   summary?: BillingEarningsSummary;
-}
-
-export type PayoutMethodKind =
-  | "PAYOUT_METHOD_KIND_UNSPECIFIED"
-  | "PAYOUT_METHOD_KIND_CASH_USDC"
-  | "PAYOUT_METHOD_KIND_FREE_VPN"
-  | "PAYOUT_METHOD_KIND_CHARITY";
-
-export interface PayoutMethod {
-  userId?: UUIDValue;
-  kind: PayoutMethodKind;
-  /** Solana wallet for CASH_USDC; empty otherwise. */
-  destinationAddress?: string;
-  /** Opaque charity id for CHARITY; empty otherwise. */
-  charityId?: string;
-  updatedAt?: string;
-}
-
-export interface GetPayoutMethodResponse {
-  method?: PayoutMethod;
-}
-
-export interface SetPayoutMethodResponse {
-  method?: PayoutMethod;
 }
 
 export interface ResourceCaps {
@@ -299,8 +274,8 @@ export interface ResourceCaps {
 }
 
 export interface CalendarWindow {
-  /** ISO weekday, 1=Mon..7=Sun. proto3 enum DAY_OF_WEEK_MON etc. */
-  dayOfWeek?: string;
+  /** ISO weekdays, 1 = Monday .. 7 = Sunday. */
+  daysOfWeek: number[];
   startLocalTime: string;
   endLocalTime: string;
   timezone: string;
@@ -355,79 +330,46 @@ export interface GetCurrentStateResponse {
 }
 
 /**
- * HostInfo mirrors `iogrid.providers.v1.HostInfo`. Fields use the
- * snake_case names emitted by `encoding/json` over the generated Go
- * struct tags (matching the existing #298 / #304 convention). The
- * daemon does not yet populate any of these — see #318's "card shape
- * must be ready from day 1" — so every field is optional.
- */
-export interface HostInfo {
-  platform?: string | number;
-  architecture?: string | number;
-  os_version?: string;
-  daemon_version?: string;
-  total_memory_mib?: string | number;
-  cpu_model?: string;
-  cpu_logical_cores?: number;
-  gpu_models?: string[];
-  docker_available?: boolean;
-  tart_available?: boolean;
-}
-
-/**
- * NetworkInfo mirrors `iogrid.providers.v1.NetworkInfo`.
- * inferred_region arrives as `{}` until the provider confirms.
- */
-export interface NetworkInfo {
-  public_ip?: string;
-  asn?: number;
-  isp?: string;
-  throughput_mbps?: number;
-  latency_ms?: number;
-  inferred_region?: Record<string, unknown>;
-}
-
-/**
- * CapabilityInventory mirrors `iogrid.providers.v1.CapabilityInventory`.
- */
-export interface CapabilityInventory {
-  supported_workload_types?: string[];
-  gpu_enabled?: boolean;
-  ios_build_enabled?: boolean;
-}
-
-/**
- * ProviderRef mirrors `iogrid.providers.v1.Provider` projected onto
- * the BFF /provider/dashboard envelope. Numeric `status` matches the
- * `ProviderStatus` enum on the wire (proto3 int32 → JSON number when
- * marshalled via `encoding/json`, NOT `protojson`). Supersedes the
- * minimal {id, status} shape introduced in #316 — same field names,
- * just additional optional metadata for #318's "Paired machines" card.
- *
- * Timestamp fields arrive as `{seconds, nanos}` per the same `ProtoTimestamp`
- * convention used by AbuseFilterRule (#304). `seconds === 0`
- * indicates "never observed" — the daemon never checked in.
+ * ProviderRef mirrors `iogrid.providers.v1.Provider` as gateway-bff sends it in
+ * the `providers` list of /provide/dashboard and /provide/schedule: protojson,
+ * so camelCase names, enum names as strings and RFC 3339 times.
  */
 export interface ProviderRef {
   id?: UUIDValue;
-  owner_user_id?: UUIDValue;
-  display_name?: string;
-  /** ProviderStatus enum value (1=ACTIVE, 2=OFFLINE, 3=SUSPENDED, 4=DEACTIVATED, 0=UNSPECIFIED). */
-  status?: number | string;
-  host_info?: HostInfo | null;
-  network_info?: NetworkInfo | null;
-  capabilities?: CapabilityInventory | null;
-  registered_at?: ProtoTimestamp | string | null;
-  last_seen_at?: ProtoTimestamp | string | null;
+  ownerUserId?: UUIDValue;
+  displayName?: string;
+  /** Such as "PROVIDER_STATUS_ACTIVE". */
+  status?: string;
+  hostInfo?: { platform?: string; architecture?: string } | null;
+  registeredAt?: string | null;
+  /** Pairing sets it, and every heartbeat (5 s) of the running daemon. */
+  lastSeenAt?: string | null;
   /**
    * Per-owner primary-daemon flag (#325). When the caller owns ≥2
    * paired daemons the schedule editor renders a picker that lets the
    * owner re-elect which is primary; non-primary rows show a "Set as
-   * primary" button. At most one row per owner has is_primary=true
+   * primary" button. At most one row per owner has isPrimary=true
    * (enforced by a partial unique index in providers-svc).
    */
-  is_primary?: boolean;
+  isPrimary?: boolean;
 }
+
+/** Answer of POST /api/v1/provide/pairing-tokens (#859). */
+export interface PairingToken {
+  /** Names the token in PairingState requests. */
+  id: string;
+  token: string;
+  /** Server clock. */
+  expires_at: string;
+  /** Seconds from now, for a browser whose clock is wrong. */
+  expires_in: number;
+}
+
+/** Answer of GET /api/v1/provide/pairing-tokens/{id}. */
+export type PairingState =
+  | { state: "waiting" | "expired" }
+  /** paired: the program on the machine has not reported in since. */
+  | { state: "paired" | "online"; machine: { id: string; name: string } };
 
 export interface ProviderDashboard {
   earnings?: GetEarningsSummaryResponse;
@@ -569,7 +511,6 @@ export interface ListFiltersResponse {
 // between web + identity-svc (which treats the object as opaque JSON).
 export type NotificationCategoryKey =
   | "earnings_credited"
-  | "payout_sent"
   | "security_alerts"
   | "product_updates";
 
@@ -601,11 +542,6 @@ export const NOTIFICATION_CATEGORIES: ReadonlyArray<{
     description: "When your provider earnings are credited to your balance.",
   },
   {
-    key: "payout_sent",
-    label: "Payout sent",
-    description: "When a payout leaves iogrid for your wallet or bank.",
-  },
-  {
     key: "security_alerts",
     label: "Security alerts",
     description: "New sign-ins, identifier changes, and account safety events.",
@@ -623,7 +559,6 @@ export const NOTIFICATION_CATEGORIES: ReadonlyArray<{
 // an explicit opt-in.
 export const defaultNotificationPrefs: NotificationPrefs = {
   earnings_credited: { email: true, in_app: true },
-  payout_sent: { email: true, in_app: true },
   security_alerts: { email: true, in_app: true },
   product_updates: { email: false, in_app: true },
 };

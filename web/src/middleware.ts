@@ -4,8 +4,8 @@ import { NextResponse } from "next/server";
 import { authConfig } from "@/auth.config";
 
 /**
- * Edge-runtime middleware — protects /provide and /customer (the
- * user-facing protected surfaces).
+ * Edge-runtime middleware — protects /provider, /customer and /onboard
+ * (the user-facing protected surfaces).
  *
  * Imports the **edge-safe** `authConfig` (Google + JWT only). Importing
  * from `@/lib/auth` would transitively pull `nodemailer`, which uses
@@ -28,7 +28,7 @@ import { authConfig } from "@/auth.config";
  */
 const { auth } = NextAuth(authConfig);
 
-const PROTECTED_PREFIXES = ["/provider", "/customer"];
+const PROTECTED_PREFIXES = ["/provider", "/customer", "/onboard"];
 
 /**
  * Surfaces that need the control plane (identity-svc, gateway-bff, ...).
@@ -38,7 +38,6 @@ const PROTECTED_PREFIXES = ["/provider", "/customer"];
 const APP_PREFIXES = [
   ...PROTECTED_PREFIXES,
   "/account",
-  "/onboard",
   "/welcome",
   "/vpn/upgrade",
 ];

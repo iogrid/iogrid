@@ -179,3 +179,123 @@ func TestPairDaemonREST_WrongMethod(t *testing.T) {
 		t.Fatalf("status: want 405, got %d", rr.Code)
 	}
 }
+
+// postPair sends what `iogridd pair` sends and returns the status, the id of
+// the machine and the reason of a refusal.
+func postPair(t *testing.T, h *RegistrationHandler, body map[string]any) (status int, id, reason string) {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := httptest.NewRecorder()
+	h.PairDaemonREST(rr, httptest.NewRequest(http.MethodPost, "/api/v1/providers/pair", bytes.NewReader(raw)))
+	var out struct {
+		ProviderID string `json:"provider_id"`
+		Error      string `json:"error"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatalf("status %d, body %q: %v", rr.Code, rr.Body, err)
+	}
+	return rr.Code, out.ProviderID, out.Error
+}
+
+// The answer to the first call got lost: the same code with the same key.
+func TestPairDaemonREST_TheSameMachineMayAskAgain(t *testing.T) {
+	h := newTestHandler(t)
+	csr, _ := newDaemonCSRPEM(t)
+	token, _ := issueFor(t, h, "owner-1")
+	body := map[string]any{"pairing_token": token, "csr_pem": csr}
+	_, first, _ := postPair(t, h, body)
+	if status, again, reason := postPair(t, h, body); status != http.StatusOK || again != first {
+		t.Errorf("second call: %d %q %q, want the machine %q", status, again, reason, first)
+	}
+	other, _ := newDaemonCSRPEM(t)
+	body["csr_pem"] = other
+	if status, _, reason := postPair(t, h, body); status != http.StatusForbidden || !strings.Contains(reason, "was used by another machine") {
+		t.Errorf("another machine: %d %q", status, reason)
+	}
+}
+
+// A machine changes its account only when the person says so, and the refusal
+// uses nothing up and names no account.
+func TestPairDaemonREST_AnotherAccountNeedsAWord(t *testing.T) {
+	h := newTestHandler(t)
+	csr, _ := newDaemonCSRPEM(t)
+	token, _ := issueFor(t, h, "owner-1")
+	_, id, _ := postPair(t, h, map[string]any{"pairing_token": token, "csr_pem": csr})
+
+	token, pairing := issueFor(t, h, "owner-2")
+	body := map[string]any{"pairing_token": token, "csr_pem": csr, "provider_id": id}
+	for _, check := range []bool{true, false} {
+		body["check"] = check
+		status, _, reason := postPair(t, h, body)
+		if status != http.StatusConflict || !strings.Contains(reason, "another iogrid account") || strings.Contains(reason, "owner-") {
+			t.Errorf("check=%v: %d %q", check, status, reason)
+		}
+	}
+	if got, err := getPairing(h, "owner-2", pairing); err != nil || got.GetProvider() != nil {
+		t.Errorf("the code was used up: %v, %v", got, err)
+	}
+
+	body["change_account"] = true
+	body["check"] = true
+	if status, got, reason := postPair(t, h, body); status != http.StatusOK || got != "" {
+		t.Errorf("check with the word: %d %q %q", status, got, reason)
+	}
+	body["check"] = false
+	status, moved, reason := postPair(t, h, body)
+	if status != http.StatusOK || moved == "" || moved == id {
+		t.Errorf("with the word: %d %q %q", status, moved, reason)
+	}
+}
+
+// In its own account a machine may use every code, and an id that does not
+// belong to its key says nothing about it.
+func TestPairDaemonREST_CheckWithinTheAccount(t *testing.T) {
+	h := newTestHandler(t)
+	csr, _ := newDaemonCSRPEM(t)
+	token, _ := issueFor(t, h, "owner-1")
+	_, id, _ := postPair(t, h, map[string]any{"pairing_token": token, "csr_pem": csr})
+	other, _ := newDaemonCSRPEM(t)
+	token, _ = issueFor(t, h, "owner-2")
+	_, foreign, _ := postPair(t, h, map[string]any{"pairing_token": token, "csr_pem": other})
+
+	token, _ = issueFor(t, h, "owner-1")
+	for _, known := range []string{id, foreign, "", "not-an-id"} {
+		body := map[string]any{"pairing_token": token, "csr_pem": csr, "provider_id": known, "check": true}
+		if status, _, reason := postPair(t, h, body); status != http.StatusOK {
+			t.Errorf("id %q: %d %q", known, status, reason)
+		}
+	}
+	if status, again, reason := postPair(t, h, map[string]any{"pairing_token": token, "csr_pem": csr, "provider_id": id}); again != id {
+		t.Errorf("paired again: %d %q %q, want %q", status, again, reason, id)
+	}
+	if status, _, _ := postPair(t, h, map[string]any{"pairing_token": "no-such", "csr_pem": csr, "check": true}); status != http.StatusForbidden {
+		t.Errorf("check of a wrong code: %d, want 403", status)
+	}
+}
+
+// The person at a suspended machine is told so, not sent for a new code.
+func TestPairDaemonREST_SaysThatTheMachineIsSuspended(t *testing.T) {
+	h := newTestHandler(t)
+	csr, _ := newDaemonCSRPEM(t)
+	token, _ := issueFor(t, h, "owner-1")
+	_, id, _ := postPair(t, h, map[string]any{"pairing_token": token, "csr_pem": csr})
+	if err := h.Store.DeactivateProvider(context.Background(), id, "test"); err != nil {
+		t.Fatal(err)
+	}
+	token, _ = issueFor(t, h, "owner-1")
+	elsewhere, _ := issueFor(t, h, "owner-2")
+	for _, body := range []map[string]any{
+		{"pairing_token": token},
+		{"pairing_token": token, "provider_id": id, "check": true},
+		{"pairing_token": elsewhere, "provider_id": id, "change_account": true},
+	} {
+		body["csr_pem"] = csr
+		status, _, reason := postPair(t, h, body)
+		if status != http.StatusPreconditionFailed || !strings.Contains(reason, "suspended or deactivated by iogrid") {
+			t.Errorf("%v: %d %q", body["check"], status, reason)
+		}
+	}
+}

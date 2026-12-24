@@ -45,7 +45,6 @@ func TestAPIRoutesRefuseAnonymous(t *testing.T) {
 		"POST /api/v1/account/sign-in/magic":           true,
 		"POST /api/v1/account/sign-in/magic/complete":  true,
 		"POST /api/v1/account/sign-out":                true, // the refresh token in the body is the credential
-		"POST /api/v1/onboard/poll":                    true, // the pairing code is
 		"GET /api/v1/offramp/providers":                true, // static list of partners
 		"POST /api/v1/webhooks/offramp/{providerName}": true, // billing-svc checks the partner's signature
 	}

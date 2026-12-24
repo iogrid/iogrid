@@ -12,7 +12,7 @@ const cols = [
   {
     title: "Network",
     links: [
-      { href: "/providers", label: "Earn with iogrid" },
+      { href: "/providers", label: "For providers" },
       { href: "/pricing", label: "Pricing" },
       { href: "/token", label: "$GRID token" },
       { href: "/status", label: "Status" },

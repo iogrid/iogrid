@@ -93,6 +93,21 @@ func emptyStrings(in []string) []string {
 // --- providers -------------------------------------------------------------
 
 func (p *pgStore) CreateProvider(ctx context.Context, pr *Provider) error {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // committed below
+	if err := insertProvider(ctx, tx, pr); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit insert: %w", err)
+	}
+	return nil
+}
+
+func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 	owner, err := parseUUID("ownerUserID", pr.OwnerUserID)
 	if err != nil {
 		return err
@@ -122,12 +137,6 @@ func (p *pgStore) CreateProvider(ctx context.Context, pr *Provider) error {
 	// owner cannot race and produce two primaries (the partial unique
 	// index would catch it, but we'd rather not surface 23505 to the
 	// daemon installer).
-	tx, err := p.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // committed below
-
 	if !pr.IsPrimary {
 		// Only auto-promote when the caller hasn't already asked for a
 		// specific value. Lets future call sites (admin import, etc.)
@@ -179,9 +188,6 @@ func (p *pgStore) CreateProvider(ctx context.Context, pr *Provider) error {
 		}
 		return fmt.Errorf("insert provider: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit insert: %w", err)
-	}
 	return nil
 }
 
@@ -206,11 +212,20 @@ func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time
 }
 
 func (p *pgStore) UpdateProvider(ctx context.Context, pr *Provider) error {
+	return updateProvider(ctx, p.pool, pr, time.Now().UTC())
+}
+
+// execer is the pool or a transaction.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Time) error {
 	id, err := parseUUID("id", pr.ID)
 	if err != nil {
 		return err
 	}
-	tag, err := p.pool.Exec(ctx, `
+	tag, err := db.Exec(ctx, `
 		UPDATE providers SET
 			display_name = $2,
 			status = $3,
@@ -230,7 +245,7 @@ func (p *pgStore) UpdateProvider(ctx context.Context, pr *Provider) error {
 		nullString(pr.NetworkInfo.PublicIP), int32(pr.NetworkInfo.ASN), nullString(pr.NetworkInfo.ISP), int32(pr.NetworkInfo.ThroughputMbps), int32(pr.NetworkInfo.LatencyMs),
 		nullString(pr.NetworkInfo.RegionSlug), nullString(pr.NetworkInfo.RegionName), nullString(pr.NetworkInfo.CountryCode),
 		emptyStrings(pr.Capabilities.SupportedTypes), pr.Capabilities.GPUEnabled, pr.Capabilities.IOSBuildEnabled,
-		pr.PublicKey, time.Now().UTC(), int32(pr.Capabilities.HostMacosVersion),
+		pr.PublicKey, seenAt, int32(pr.Capabilities.HostMacosVersion),
 	)
 	if err != nil {
 		return fmt.Errorf("update provider: %w", err)
@@ -358,67 +373,6 @@ func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, err
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get provider: %w", err)
-	}
-	return prov, nil
-}
-
-// GetProviderByOwnerAndDisplayName implements the Store contract — see
-// the interface comment in store.go. SQL filter is exact-match on both
-// columns so a daemon that re-pairs from the same host (sending the
-// same OS hostname as display_name) lands on its existing row instead
-// of inserting a duplicate. Returns ErrNotFound when the display_name
-// is empty (legacy / hostname-failure path), forcing the caller into
-// the INSERT branch rather than colliding on the empty string.
-//
-// The lookup hits the existing providers_owner_idx and then filters in-
-// memory on display_name; the per-owner cardinality is ones-to-tens so
-// we keep the index footprint minimal rather than adding a composite
-// index that would only ever be hit on this PairDaemon path.
-func (p *pgStore) GetProviderByOwnerAndDisplayName(ctx context.Context, ownerUserID, displayName string) (*Provider, error) {
-	if displayName == "" {
-		return nil, ErrNotFound
-	}
-	owner, err := parseUUID("ownerUserID", ownerUserID)
-	if err != nil {
-		return nil, ErrNotFound
-	}
-	row := p.pool.QueryRow(ctx,
-		`SELECT `+selectProviderCols+` FROM providers WHERE owner_user_id = $1 AND display_name = $2 LIMIT 1`,
-		owner, displayName,
-	)
-	prov, err := scanProvider(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get provider by owner+display_name: %w", err)
-	}
-	return prov, nil
-}
-
-// GetProviderByOwnerAndPublicKey implements the Store contract — see
-// the interface comment. SQL filter is exact bytes-match on
-// (owner_user_id, public_key). Returns ErrNotFound when publicKey is
-// empty or the owner_user_id fails UUID parse so the handler falls
-// through cleanly to the display_name fallback path. Refs #502.
-func (p *pgStore) GetProviderByOwnerAndPublicKey(ctx context.Context, ownerUserID string, publicKey []byte) (*Provider, error) {
-	if len(publicKey) == 0 {
-		return nil, ErrNotFound
-	}
-	owner, err := parseUUID("ownerUserID", ownerUserID)
-	if err != nil {
-		return nil, ErrNotFound
-	}
-	row := p.pool.QueryRow(ctx,
-		`SELECT `+selectProviderCols+` FROM providers WHERE owner_user_id = $1 AND public_key = $2 LIMIT 1`,
-		owner, publicKey,
-	)
-	prov, err := scanProvider(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get provider by owner+public_key: %w", err)
 	}
 	return prov, nil
 }
@@ -615,50 +569,123 @@ func (p *pgStore) IssuePairingToken(ctx context.Context, ownerUserID string, ttl
 	if ttl == 0 {
 		ttl = 15 * time.Minute
 	}
-	tok := strings.ReplaceAll(uuid.NewString(), "-", "")
+	tok := newPairingToken()
 	now := time.Now().UTC()
 	_, err = p.pool.Exec(ctx, `
 		INSERT INTO pairing_tokens (token, owner_user_id, issued_at, expires_at)
 		VALUES ($1, $2, $3, $4)`,
-		tok, owner, now, now.Add(ttl))
+		PairingID(tok), owner, now, now.Add(ttl))
 	if err != nil {
 		return "", fmt.Errorf("insert pairing token: %w", err)
 	}
 	return tok, nil
 }
 
-func (p *pgStore) ConsumePairingToken(ctx context.Context, token string) (PairingToken, error) {
-	// Atomic single-use: UPDATE ... RETURNING gates double-consume and
-	// expiry in one round trip.
-	var (
-		ownerID  uuid.UUID
-		issued   time.Time
-		expires  time.Time
-		consumed time.Time
-	)
-	now := time.Now().UTC()
-	err := p.pool.QueryRow(ctx, `
-		UPDATE pairing_tokens
-		   SET consumed_at = $2
+func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin pairing tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // committed below
+
+	// Postgres keeps microseconds; the caller gets the time that is stored.
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	pairingID := PairingID(token)
+	var owner uuid.UUID
+	var pt PairingToken
+	// The lock makes a second use wait for the first one and see its result.
+	err = tx.QueryRow(ctx, `
+		SELECT owner_user_id, expires_at, consumed_at, COALESCE(consumed_by::text, '')
+		  FROM pairing_tokens
 		 WHERE token = $1
-		   AND consumed_at IS NULL
-		   AND expires_at > $2
-		RETURNING owner_user_id, issued_at, expires_at, consumed_at`,
-		token, now,
-	).Scan(&ownerID, &issued, &expires, &consumed)
+		   FOR UPDATE`, pairingID).Scan(&owner, &pt.ExpiresAt, &pt.ConsumedAt, &pt.ConsumedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return PairingToken{}, ErrTokenInvalid
+		return ErrTokenInvalid
 	}
 	if err != nil {
-		return PairingToken{}, fmt.Errorf("consume pairing token: %w", err)
+		return fmt.Errorf("read pairing token: %w", err)
 	}
-	return PairingToken{
-		Token:       token,
-		OwnerUserID: ownerID.String(),
-		IssuedAt:    issued,
-		ExpiresAt:   expires,
-		ConsumedAt:  &consumed,
-	}, nil
+
+	// One pairing of an owner at a time: name and primary flag depend on the
+	// machines that are there.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, owner.String()); err != nil {
+		return fmt.Errorf("lock the owner's pairings: %w", err)
+	}
+	rows, err := tx.Query(ctx, `SELECT `+selectProviderCols+` FROM providers WHERE owner_user_id = $1`, owner)
+	if err != nil {
+		return fmt.Errorf("read the owner's providers: %w", err)
+	}
+	owned, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Provider, error) { return scanProvider(row) })
+	if err != nil {
+		return fmt.Errorf("read the owner's providers: %w", err)
+	}
+
+	if !pt.takes(pr.PublicKey, owned, now) {
+		return ErrTokenInvalid
+	}
+
+	pr.OwnerUserID = owner.String()
+	known, err := mergePaired(pr, owned, now)
+	if err != nil {
+		return err
+	}
+	if known {
+		err = updateProvider(ctx, tx, pr, now)
+	} else {
+		err = insertProvider(ctx, tx, pr)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE pairing_tokens
+		   SET consumed_at = $2, consumed_by = $3
+		 WHERE token = $1`, pairingID, now, pr.ID); err != nil {
+		return fmt.Errorf("use up the pairing token: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit pairing: %w", err)
+	}
+	return nil
+}
+
+func (p *pgStore) PairingOwner(ctx context.Context, token string, publicKey []byte) (string, error) {
+	var owner uuid.UUID
+	err := p.pool.QueryRow(ctx, `
+		SELECT t.owner_user_id
+		  FROM pairing_tokens t
+		  LEFT JOIN providers u ON u.id = t.consumed_by
+		 WHERE t.token = $1
+		   AND ((t.consumed_at IS NULL AND t.expires_at > $2) OR u.public_key = $3)`,
+		PairingID(token), time.Now().UTC(), publicKey).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrTokenInvalid
+	}
+	if err != nil {
+		return "", fmt.Errorf("read pairing token: %w", err)
+	}
+	return owner.String(), nil
+}
+
+func (p *pgStore) GetPairing(ctx context.Context, ownerUserID, pairingID string) (PairingToken, error) {
+	owner, err := parseUUID("ownerUserID", ownerUserID)
+	if err != nil {
+		return PairingToken{}, ErrNotFound
+	}
+	pt := PairingToken{OwnerUserID: owner.String()}
+	err = p.pool.QueryRow(ctx, `
+		SELECT issued_at, expires_at, consumed_at, COALESCE(consumed_by::text, '')
+		  FROM pairing_tokens
+		 WHERE token = $1
+		   AND owner_user_id = $2`, pairingID, owner,
+	).Scan(&pt.IssuedAt, &pt.ExpiresAt, &pt.ConsumedAt, &pt.ConsumedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PairingToken{}, ErrNotFound
+	}
+	if err != nil {
+		return PairingToken{}, fmt.Errorf("get pairing: %w", err)
+	}
+	return pt, nil
 }
 
 // --- scheduling configs ----------------------------------------------------
