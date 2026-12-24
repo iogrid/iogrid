@@ -56,7 +56,6 @@ tower-service = "0.3"
 tonic-build = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
 # A test that waits for a minute lets the clock jump.
 tokio = { workspace = true, features = ["test-util"] }
