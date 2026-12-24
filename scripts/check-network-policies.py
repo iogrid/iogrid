@@ -195,8 +195,8 @@ def main(files, chart):
         print(what)
 
     for r in ROWS:
-        if not (ROOT / r["at"].rsplit(":", 1)[0]).is_file():
-            wrong(f"{r['from']} to {r['to']}: there is no {r['at']}")
+        if not (ROOT / r["at"]).is_file():
+            wrong(f"{r['from']} to {r['to']}: `at` is a file, without a line, and there is no {r['at']}")
     for f in files + chart:
         with open(f) as fh:
             objs = [obj for doc in yaml.safe_load_all(fh) if doc for obj in doc.get("items") or [doc]]

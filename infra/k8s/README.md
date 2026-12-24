@@ -238,7 +238,7 @@ kubectl kustomize infra/k8s/overlays/prod \
 
 Every workload has a NetworkPolicy of its own for both directions, beside its other
 manifests (`networkpolicy*.yaml`). What it opens is in **`connections.yaml`**: who
-connects to whom, on which port, and the line of code that does it. CI renders the
+connects to whom, on which port, and the file that does it. CI renders the
 overlays and the chart and fails when a policy opens more or less than that table
 says, or when a workload has no policy or is not in the table
 (`scripts/check-network-policies.py`).
@@ -290,6 +290,8 @@ How to apply them to a running system, one at a time:
   and `overlays/dev`
 - `scripts/check-network-policies.py`: the NetworkPolicies of the overlays, the chart
   and the two set-up Jobs against `connections.yaml`
+- `scripts/check-workload-identity.py`: the volumes with the tokens against the rows with
+  `token: shown`, and the self-tests of the two scripts of `docs/RUNBOOKS.md` section 6.1
 - `kubeval --strict` against each rendered manifest. A schema that cannot be
   fetched fails the step; kinds without a published schema are listed in
   `KUBEVAL_FLAGS`

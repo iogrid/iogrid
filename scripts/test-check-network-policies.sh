@@ -189,4 +189,22 @@ for own in none '{port: 443}' '{addresses: [], port: 443}' '{addresses: [0.0.0.0
   expect fail "no API server: $own" "\`kubernetesApi\` needs" "$good"
 done
 
+# The table: a copy of it beside everything that it names, with one row changed.
+good="$with_mail"
+options=()
+mkdir -p "$WORK/tree/scripts" "$WORK/tree/infra/k8s"
+cp "$SCRIPTS"/check-{network-policies,public-routes}.py "$WORK/tree/scripts/"
+ln -s "$(cd "$SCRIPTS/.." && pwd)"/{admin,coordinator,daemon,web} "$WORK/tree/"
+ln -s "$(cd "$BASE/.." && pwd)"/{base,traefik} "$WORK/tree/infra/k8s/"
+row() { # <sed command>: of the row from admin to its database
+  sed -E "/from: admin, to: iogrid-pg,/{$1}" "$BASE/../connections.yaml" >"$WORK/tree/infra/k8s/connections.yaml"
+}
+SCRIPTS="$WORK/tree/scripts"
+row ''
+expect pass "a copy of the table" ", 0 wrong" "$good"
+row 's|\.ts"|.ts:25"|'
+expect fail "a line that nobody would keep right" "admin to iogrid-pg: \`at\` is a file, without a line, and there is no admin/src/db/client.ts:25" "$good"
+row 's|client\.ts|gone.ts|'
+expect fail "a file that is gone" "there is no admin/src/db/gone.ts" "$good"
+
 exit "$fail"
