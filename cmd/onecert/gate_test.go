@@ -143,6 +143,16 @@ func TestGateKeepsToAppleAndItsAddress(t *testing.T) {
 	}
 }
 
+// In this form Go sends the text behind the scheme and not the path that the gate looks at.
+func TestGateRefusesAnOpaqueAddress(t *testing.T) {
+	passed := &carried{}
+	r := &http.Request{Method: http.MethodGet, Host: appleHost, Header: http.Header{},
+		URL: &url.URL{Scheme: "https", Host: appleHost, Path: list, Opaque: "//" + appleHost + list + "/CERT000001"}}
+	if _, err := testClient(t, passed, theOrder).http.Do(r); !errors.As(err, &forbidden{}) || len(passed.requests) > 0 {
+		t.Errorf("%v, %v", err, passed.requests)
+	}
+}
+
 func TestNoRedirectIsFollowed(t *testing.T) {
 	stranger := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		t.Errorf("the redirect was followed to another machine, with the token: %v", r.Header["Authorization"] != nil)
@@ -231,6 +241,7 @@ func TestKeyOfAppleIsNeverInAnError(t *testing.T) {
 	}{
 		"nothing":                   {map[string]string{keyName: "", issuerName: "", keyIDName: ""}, "neither APP_STORE_CONNECT_ISSUER_ID nor"},
 		"the key where the path is": {map[string]string{keyName: "", keyName + "_FILE": body}, "the file that APP_STORE_CONNECT_PRIVATE_KEY_FILE names cannot be read"},
+		"a key in two ways":         {map[string]string{keyName + "_FILE": "key.p8"}, "APP_STORE_CONNECT_PRIVATE_KEY and APP_STORE_CONNECT_PRIVATE_KEY_FILE are both set"},
 		"half a key":                {map[string]string{keyName: p8(testKey)[:120]}, "is no key of Apple"},
 		"a key for another curve":   {map[string]string{keyName: other}, "is no key of Apple"},
 	} {

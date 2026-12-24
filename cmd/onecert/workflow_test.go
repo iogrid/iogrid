@@ -326,6 +326,9 @@ func TestNoSecondOrderWithinADay(t *testing.T) {
 			if got := string(must(os.ReadFile(output))); got != word {
 				t.Errorf("it tells the next step %q", got)
 			}
+			if _, err := os.Stat(filepath.Join(j.temp, "request.pem")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the request is still there: %v", err)
+			}
 			if len(asked) == 0 || asked[0] != "GET workflows/one-certificate.yml/runs?per_page=100" ||
 				len(asked) > 1 && !regexp.MustCompile(`^GET runs/\d+/jobs\?filter=all&per_page=100$`).MatchString(asked[len(asked)-1]) {
 				t.Errorf("it asks %q", asked)
@@ -550,6 +553,7 @@ func TestTheWorkflowIsNarrow(t *testing.T) {
 		"permissions:": 1,
 		"\n    if: github.ref == 'refs/heads/main'\n": 1,
 		"\n    timeout-minutes: 15\n":                 1,
+		"\n    runs-on: ubuntu-24.04\n":               1,
 		"persist-credentials: false":                  1,
 		"cache: false":                                1,
 		"cache:\n":                                    0,

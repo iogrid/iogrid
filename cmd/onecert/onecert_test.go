@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -177,10 +178,11 @@ func TestAppleRefuses(t *testing.T) {
 		places       int
 		answer, want string
 	}{
-		"no place is free":    {places: 1, want: "Apple answers 409, ENTITY_ERROR"},
-		"not with this key":   {places: 3, answer: denied, want: "Apple answers 403, FORBIDDEN_ERROR"},
-		"too many requests":   {places: 3, answer: limited, want: "Apple answers 429, RATE_LIMIT_EXCEEDED"},
-		"it does not like it": {places: 3, answer: `422 {"errors":[{"code":"ENTITY_UNPROCESSABLE","detail":"MARKER"}]}`, want: "Apple answers 422, ENTITY_UNPROCESSABLE"},
+		"no place is free":      {places: 1, want: "Apple answers 409, ENTITY_ERROR"},
+		"not with this key":     {places: 3, answer: denied, want: "Apple answers 403, FORBIDDEN_ERROR"},
+		"too many requests":     {places: 3, answer: limited, want: "Apple answers 429, RATE_LIMIT_EXCEEDED"},
+		"with somebody's words": {places: 3, answer: `409 {"errors":[{"code":"MARKER WORDS"},{"code":"ENTITY_ERROR","source":{"pointer":"/data/Some Person"}}]}`, want: "Apple answers 409, ENTITY_ERROR\n"},
+		"it does not like it":   {places: 3, answer: `422 {"errors":[{"code":"ENTITY_UNPROCESSABLE","detail":"MARKER"}]}`, want: "Apple answers 422, ENTITY_UNPROCESSABLE"},
 	} {
 		a := newApple(t)
 		if a.places = c.places; c.answer != "" {
@@ -263,6 +265,25 @@ func TestAnswerThatIsNotClear(t *testing.T) {
 				t.Errorf("%s: it gives a wrong word: %s", name, r.text())
 			}
 		}
+	}
+}
+
+// An answer that breaks off is none, also if what has come reads like one.
+func TestAnswerThatBreaksOff(t *testing.T) {
+	a := newApple(t)
+	r := a.runWith(t, t.Context(), func(next http.RoundTripper) http.RoundTripper {
+		return tripper(func(q *http.Request) (*http.Response, error) {
+			answer, err := next.RoundTrip(q)
+			if err == nil && q.Method == http.MethodPost { // it is made, and somebody in between says no
+				_ = answer.Body.Close()
+				said := strings.NewReader(`{"errors":[{"code":"ENTITY_ERROR"}]}`)
+				answer.StatusCode, answer.Body = http.StatusConflict, io.NopCloser(io.MultiReader(said, iotest.ErrReader(io.ErrUnexpectedEOF)))
+			}
+			return answer, err
+		})
+	}, requestOf(newKey), "--make")
+	if r.has(t, "Apple's answer to the order is not clear", "certificates made: 1"); r.code != 0 || a.orders() != 1 || !r.isFor(newKey) {
+		t.Errorf("exit code %d, %d orders: %s", r.code, a.orders(), r.text())
 	}
 }
 
@@ -600,7 +621,10 @@ func TestEveryFaultAtEveryRequest(t *testing.T) {
 func TestFolder(t *testing.T) {
 	a, top := newApple(t), t.TempDir()
 	clone, full, closed := filepath.Join(top, "clone"), filepath.Join(top, "full"), filepath.Join(top, "closed")
-	if err := errors.Join(os.MkdirAll(filepath.Join(clone, ".git"), 0o755), os.Symlink(clone, filepath.Join(top, "link")), os.Mkdir(full, 0o755),
+	second, nowhere := filepath.Join(top, "second"), filepath.Join(top, "nowhere") // a second work tree has a file .git
+	if err := errors.Join(os.MkdirAll(filepath.Join(clone, ".git"), 0o755), os.Symlink(clone, filepath.Join(top, "link")),
+		os.Mkdir(second, 0o755), os.WriteFile(filepath.Join(second, ".git"), []byte("gitdir: elsewhere"), 0o600), os.Symlink(filepath.Join(top, "gone"), nowhere),
+		os.Mkdir(full, 0o755),
 		os.WriteFile(filepath.Join(full, certificateFile), []byte("old"), 0o600), os.Mkdir(closed, 0o500), os.WriteFile(filepath.Join(top, "file"), nil, 0o600),
 		os.WriteFile(filepath.Join(top, "request.pem"), []byte(requestOf(newKey)), 0o600)); err != nil {
 		t.Fatal(err)
@@ -613,6 +637,8 @@ func TestFolder(t *testing.T) {
 		clone:                             {exitUsage, "inside of a Git work tree"},
 		filepath.Join(clone, "new"):       {exitUsage, "inside of a Git work tree"},
 		filepath.Join(top, "link", "new"): {exitUsage, "inside of a Git work tree"},
+		filepath.Join(second, "new"):      {exitUsage, "inside of a Git work tree"},
+		nowhere:                           {exitUsage, "inside of a Git work tree"},
 		full:                              {exitUsage, "is not empty"},
 		filepath.Join(top, "file"):        {exitUsage, "is no folder that can be read"},
 		closed:                            {exitStopped, "could not be written to the folder of --out"},
