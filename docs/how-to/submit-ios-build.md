@@ -70,9 +70,10 @@ cancelled.
   runs the build, deleted when the build ends, and shown as `***` in the log.
 - **Lost connection:** the tool goes on by itself. Ctrl-C cancels the build.
 - **If the tool is gone** without a word, because its machine was switched off, a laptop was
-  closed or somebody killed it, ioGrid cancels the build 5 minutes after the last sign of it:
+  closed or somebody killed it, ioGrid cancels the build about 8 minutes after its last sign:
   nobody would fetch the result. It costs what a cancelled build costs. If only the connection
-  is away, that counts the same. Two ways to let a build go on without the tool:
+  is away, that counts the same; when it is back within 5 minutes, the build goes on. Two ways
+  to let a build go on without the tool:
   - `iogrid build --detach …` ends as soon as the source is sent, and prints the id of the
     build.
   - `iogrid build --attach BUILD_ID` shows a build again, from any machine, and brings its
@@ -121,8 +122,8 @@ released `iogrid` tool in the version and with the checksum that are written in 
 version; before that one the action ends with `has no tool for`.
 All inputs are in
 [`action.yml`](../../.github/actions/ios-build/action.yml). Cancelling the job
-cancels the build. If GitHub ends the job without telling the tool, ioGrid does it 5 minutes
-later.
+cancels the build. If GitHub ends the job without telling the tool, ioGrid does it about 8
+minutes later.
 
 **What your build prints is only text for GitHub.** The tool puts it between
 `::stop-commands::<word>` and `::<word>::`, with a random word that the build does not get, so
@@ -174,8 +175,11 @@ Their owners could change what the build returns: do not ship such a result.
 One build runs on a Mac at a time; the others wait in order of arrival. The tool
 says what a build waits for and its place in the queue. The API has the same in
 `waiting_reason` and `queue_position`. After 24 hours without a Mac a build ends as
-`rejected`; `--max-wait` sets an earlier end. If a Mac disappears with a running build,
-another one starts it anew, once. If a Mac cannot even begin it, the build simply waits on.
+`rejected`; `--max-wait` sets an earlier end, with `--attach` only for the tool. If ioGrid
+does not answer at that time whether a Mac has begun, the tool ends too, and the build is
+cancelled like any other whose tool is gone, unless you attach to it. If a Mac disappears with
+a running build, another one starts it anew, once. If a Mac cannot even begin it, the build
+simply waits on.
 
 ## What it costs
 
@@ -246,7 +250,7 @@ Fields of `POST /v1/builds`:
 | `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`; a secret has at least 4 characters, and there are at most 100. `secrets` never appears in an answer |
 | `artifact_paths` | patterns of the results: `*` matches in one folder, `**` any number of folders; at most 50 patterns with 16 `*` each. `[]`: none. Left out: the three under `build/` |
 | `timeout_secs` | limit for the build from `running` to its end: source, command and results together. 60 to 7200, default 3600 |
-| `lease_secs` | you promise to ask for the build at least this often, 10 to 3600, and ioGrid cancels it when you do not. `GET /v1/builds/{id}` counts, and opening the log does; a log that stays open does not. The time before the source is there does not count. Left out: nobody has to ask. The tool sends 300 |
+| `lease_secs` | you promise to ask for the build at least this often, 10 to 3600, and ioGrid cancels it when you do not, one and a half times that long after your last request. `GET /v1/builds/{id}` counts, and opening the log does; a log that stays open does not. The time before the source is there does not count. Left out: nobody has to ask. The tool sends 300 |
 | `signing_team_id` | reaches the build as `IOGRID_SIGNING_TEAM_ID` |
 | `webhook_url`, `webhook_secret` | signed calls when the status changes (plans pro and enterprise) |
 
