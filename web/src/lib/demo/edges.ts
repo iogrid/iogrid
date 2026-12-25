@@ -4,11 +4,15 @@ const ACROSS = 4;
 /** Not with each picture: it is only the edge, and a phone has better things to do. */
 const EVERY = 100;
 
+/** The screen may be so many times as wide (or as high) as the picture. Beyond that all around it is black. */
+const MOST = 2;
+
 /**
  * What lies around the picture where it fills the screen. A visitor's phone is rarely as wide and
  * high as the simulated one, and the picture is never stretched or cut. The stripes that are left
  * have the colours of the picture's own edge: a few points of it, which the browser draws large and
- * soft behind the picture.
+ * soft behind the picture. Where they would be larger than the picture, as on a computer that opens
+ * no window for the phone, one could not see any more where the phone ends: there is nothing then.
  */
 export class Edges {
   private from?: HTMLCanvasElement | HTMLVideoElement;
@@ -55,7 +59,12 @@ export class Edges {
     const [w, h] = from instanceof HTMLVideoElement ? [from.videoWidth, from.videoHeight] : [from!.width, from!.height];
     const { clientWidth, clientHeight } = glass;
     if (!w || !h || !clientHeight) return;
-    const beside = clientWidth / clientHeight > w / h;
+    const wider = clientWidth / clientHeight / (w / h);
+    if (Math.max(wider, 1 / wider) > MOST) {
+      glass.width = 0;
+      return;
+    }
+    const beside = wider > 1;
     const [width, height] = beside ? [ACROSS, ALONG] : [ALONG, ACROSS];
     if (glass.width !== width) glass.width = width;
     if (glass.height !== height) glass.height = height;

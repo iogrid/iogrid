@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 
-import { STEPS, isLate, secondsLeft, type Progress } from "@/lib/demo/progress";
+import { STEPS, secondsLeft, type Progress } from "@/lib/demo/progress";
 import { STEP_NAMES, TAKES_LONGER, TELLS_YOU, timeLeft } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
@@ -9,11 +9,10 @@ import { cn } from "@/lib/utils";
  * first message) the bar stands still and has no value. The page's own status reads each step
  * aloud, once; nothing here is live.
  */
-export function StartBar({ progress }: { progress?: Progress }) {
+export function StartBar({ progress, late }: { progress?: Progress; late: boolean }) {
   const at = progress ? STEPS.indexOf(progress.step) : -1;
   const left = progress && secondsLeft(progress);
-  const late = progress !== undefined && isLate(progress);
-  const time = late ? TAKES_LONGER : left === undefined ? "The bar starts when a Mac is working for you" : timeLeft(left);
+  const time = late ? TAKES_LONGER : at < 1 ? "The bar starts when a Mac is working for you" : timeLeft(left ?? 0);
   const share = progress?.share ?? 0;
   const known = at > 0;
   return (

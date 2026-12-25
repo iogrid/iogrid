@@ -20,11 +20,13 @@ describe("the place of the menu button", () => {
     ["iPhone in Safari with its bars", 390, 664, IPHONE],
     ["iPhone sideways, and an app that does not turn", 844, 390, IPHONE],
     ["iPhone sideways, and an app that turns", 932, 430, 1 / ANDROID],
+    ["a computer that opens no window", 1920, 1000, IPHONE],
   ])("is beside the picture where there is a stripe: %s", (_, width, height, shape) => {
     const { x, y } = restsAt({ width, height }, shape);
     const p = picture(width, height, shape);
     const beside = x - 14 >= p.right || y - 14 >= p.bottom;
     expect(beside, `${x} ${y} in ${JSON.stringify(p)}`).toBe(true);
+    expect(Math.min(Math.abs(x - p.right), Math.abs(y - p.bottom)), "near to it").toBeLessThan(41);
     expect([x <= width - 14, y <= height - 14]).toEqual([true, true]);
   });
 
@@ -46,6 +48,15 @@ describe("the place of the menu button", () => {
 });
 
 describe("the stripes beside the picture", () => {
+  it("are black where they are larger than the picture: one sees where the phone ends", () => {
+    for (const [width, height, seen] of [[1440, 813, false], [844, 390, false], [700, 813, true], [390, 844, true]] as const) {
+      const { edges, from, glass, drawImage } = setup(width, height);
+      edges.changed(from);
+      expect([drawImage.mock.calls.length > 0, glass.width > 0], `${width}x${height}`).toEqual([seen, seen]);
+      edges.close();
+    }
+  });
+
   const setup = (width: number, height: number) => {
     const glass = document.createElement("canvas");
     Object.defineProperties(glass, { clientWidth: { value: width }, clientHeight: { value: height } });

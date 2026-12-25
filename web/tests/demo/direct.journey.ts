@@ -7,9 +7,10 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import AxeBuilder from "@axe-core/playwright";
-import { devices, expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
+import { devices, expect, test, type Browser, type BrowserContextOptions, type CDPSession, type Page } from "@playwright/test";
 
 import { BARS, OtherSide } from "./other-side";
+import { openPhone, press, starts } from "./pages";
 import { startWebsite } from "./stage";
 
 const OUTSIDE = "https://build.example";
@@ -29,14 +30,9 @@ test.beforeEach(async () => {
 test.afterEach(() => other.stop());
 
 const glass = (page: Page) => page.getByRole("application", { name: "Screen of Shop" });
-/** On a phone it stands in the menu. */
-const isOn = async (page: Page, way: "direct" | "through iogrid") => {
-  const menu = page.getByRole("button", { name: /^(.* left\. )?Menu$/ });
-  const phone = await menu.isVisible();
-  if (phone) await menu.tap();
-  await expect(page.locator("p", { hasText: "Connection:" }), "the page says which way it is").toContainText(`Connection: ${way}`);
-  if (phone) await page.getByRole("button", { name: "Close the menu" }).tap();
-};
+/** It stands in the menu, which can stay closed for this. */
+const isOn = (page: Page, way: "direct" | "through iogrid") =>
+  expect(page.locator("p", { hasText: "Connection:" }), "the page says which way it is").toContainText(`Connection: ${way}`);
 
 /** A picture of the page for a person to look at. */
 const keep = (page: Page, name: string) =>
@@ -53,32 +49,34 @@ async function accessible(page: Page, what: string) {
 /** Opens the page, and answers all that it asks outside. */
 async function open(browser: Browser, options: BrowserContextOptions = {}) {
   const context = await browser.newContext(options);
-  const page = await context.newPage();
   const wrong: string[] = [];
-  page.on("pageerror", (e) => wrong.push(`error: ${e.message}`));
-  page.on("console", (m) => {
+  context.on("weberror", (e) => wrong.push(`error: ${e.error().message}`));
+  context.on("console", (m) => {
     if (["error", "warning"].includes(m.type())) wrong.push(`${m.type()}: ${m.text()}`);
   });
-  await page.route(`${OUTSIDE}/**`, (r) =>
+  await context.route(`${OUTSIDE}/**`, (r) =>
     r.fulfill({
       status: 201,
       headers: { "access-control-allow-origin": web.site, "access-control-allow-headers": "content-type, authorization" },
       json: { id: "d1", viewer_key: "k".repeat(43), state: "starting", app: "Shop", waited_seconds: 1 },
     }),
   );
-  await page.routeWebSocket(/\/v1\/demos\/d1\/view$/, (socket) => other.meet(socket));
+  await context.routeWebSocket(/\/v1\/demos\/d1\/view$/, (socket) => other.meet(socket));
+  const page = await context.newPage();
   await page.goto(`${web.site}/demo#${REFERENCE}`);
-  const begin = page.getByRole("button", { name: /^(Start|Open)$/ });
-  await expect(begin).toBeEnabled();
+  await expect(starts(page)).toBeEnabled();
   const end = async () => {
     await context.close();
     expect(wrong, "what the page must not do").toEqual([]);
   };
-  const start = async () => {
-    await begin.click();
-    await expect(glass(page)).toBeVisible();
+  /** Where the phone is then. `soon`: before anything has gone over its line. */
+  const start = async (soon = async (_phone: Page) => {}) => {
+    const phone = await openPhone(page);
+    await soon(phone);
+    await expect(glass(phone)).toBeVisible();
+    return phone;
   };
-  return { page, start, end };
+  return { context, page, start, end };
 }
 
 /** A picture on its way loses a little of its colour. */
@@ -114,6 +112,7 @@ interface Taken {
 /**
  * Films the page as a person sees it, and says afterwards by which way the picture on the
  * glass had come, all the time. "nowhere": the glass was black, or empty, or not there.
+ * It begins when the menu, which darkens the glass, is closed and gone from the film too.
  */
 async function film(page: Page) {
   const cdp = await page.context().newCDPSession(page);
@@ -125,7 +124,13 @@ async function film(page: Page) {
   const box = (await glass(page).boundingBox())!;
   const seen = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const place = { x: (box.x + 0.1 * box.width) / seen.width, y: (box.y + 0.08 * box.height) / seen.height };
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 640, maxHeight: 640 });
+  await expect.poll(() => taken.length).toBeGreaterThan(0);
+  // The film is a little behind the page. So its first pictures may be older than what the page shows now.
+  // Nothing is lost with them: what the film is about begins only when this has come back.
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+  taken.length = 0;
   await expect.poll(() => taken.length).toBeGreaterThan(0);
   return async (): Promise<Taken[]> => {
     // The film is a little behind the page: what is there now has to be in it.
@@ -178,12 +183,12 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
   phone: devices["Pixel 7"],
 })) {
   test(`on a ${name} the picture and the fingers go over to the direct way, and back when the machine is gone`, async ({ browser }) => {
-    const { page, start, end } = await open(browser, options);
-    await expect(page.getByText(/^Where .* can (then )?see your internet address \(IP address\)\.$/).filter({ visible: true })).toBeVisible();
-    await accessible(page, "the start");
-    await keep(page, `${name}-20-start`);
+    const { page: first, start, end } = await open(browser, options);
+    await expect(first.getByText(/^Where .* can (then )?see your internet address \(IP address\)\.$/).filter({ visible: true })).toBeVisible();
+    await accessible(first, "the start");
+    await keep(first, `${name}-20-start`);
     other.ways = false;
-    await start();
+    const page = await start();
     await shows(page, "relay");
     await isOn(page, "through iogrid");
     const goes = await film(page);
@@ -196,8 +201,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
 
     // The fingers, and the keyboard.
     const tap = () => (options.hasTouch ? glass(page).tap() : glass(page).click());
-    // Whoever has closed the menu of a phone is back on its button; the first tap is on the app again.
-    if (!options.hasTouch) await expect(glass(page)).toBeFocused();
+    await expect(glass(page)).toBeFocused();
     await tap();
     await expect(glass(page)).toBeFocused();
     await shows(page, "direct", true);
@@ -206,7 +210,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     const went = await goes();
     console.log(`${name}, over to the direct way: ${said(went)}`);
     expect(changes(went).map((t) => t.from), "no black glass").toEqual(["relay", "direct"]);
-    await isOn(page, "direct"); // not while it films: the menu of a phone darkens the picture
+    await isOn(page, "direct");
     await accessible(page, "on the direct way");
     await keep(page, `${name}-21-direct`);
 
@@ -231,30 +235,32 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
   });
 }
 
-test("the phone turns on the direct way, and the frame with it", async ({ browser }) => {
-  const { page, start, end } = await open(browser);
-  await start();
+test("the phone turns on the direct way", async ({ browser }) => {
+  const { start, end } = await open(browser);
+  const page = await start();
   await shows(page, "direct");
   const shape = () => glass(page).evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height} ${c.offsetWidth > c.offsetHeight ? "wide" : "high"}`);
   expect(await shape()).toBe("402x874 high");
-  await page.getByRole("button", { name: "Turn" }).click();
+  await press(page, "Turn");
   await expect.poll(shape).toBe("874x402 wide");
   await keep(page, "computer-22-turned");
-  await page.getByRole("button", { name: "Turn" }).click();
+  await press(page, "Turn");
   await expect.poll(shape).toBe("402x874 high");
   expect(other.relayed.flatMap((m) => (m.t === "rotate" ? [m.to] : []))).toEqual(["landscape", "portrait"]);
   await end();
 });
 
 test("his network lets nothing through any more, and later it does", async ({ browser }) => {
-  const { page, start, end } = await open(browser);
+  const { context, start, end } = await open(browser);
   // Chromium has this for WebRTC only, and for a line that begins after the first call.
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Network.enable");
+  let cdp: CDPSession;
   const lose = (packetLoss: number) =>
     cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 1, downloadThroughput: -1, uploadThroughput: -1, packetLoss });
-  await lose(0);
-  await start();
+  const page = await start(async (phone) => {
+    cdp = await context.newCDPSession(phone);
+    await cdp.send("Network.enable");
+    await lose(0);
+  });
   await shows(page, "direct");
   const comes = await film(page);
   await lose(100);
@@ -280,9 +286,9 @@ test("his network lets nothing through any more, and later it does", async ({ br
 });
 
 test("a network that has no direct way at all costs the visitor nothing", async ({ browser }) => {
-  const { page, start, end } = await open(browser);
+  const { start, end } = await open(browser);
   other.places = (c) => ({ ...c, port: 9 }); // nobody is there
-  await start();
+  const page = await start();
   await shows(page, "relay");
   const all = await film(page);
   await glass(page).click();
@@ -298,8 +304,8 @@ test("a network that has no direct way at all costs the visitor nothing", async 
 });
 
 test("without the relay there is no direct way either", async ({ browser }) => {
-  const { page, start, end } = await open(browser);
-  await start();
+  const { start, end } = await open(browser);
+  const page = await start();
   await shows(page, "direct");
   const comes = await film(page);
   other.cut();
@@ -320,11 +326,10 @@ test("without the relay there is no direct way either", async ({ browser }) => {
 });
 
 test("a browser without WebCodecs has H.264 on the direct way, and JPEG again after it", async ({ browser }) => {
-  const { page, start, end } = await open(browser);
-  await page.addInitScript(() => Reflect.deleteProperty(window, "VideoDecoder"));
-  await page.reload();
+  const { context, start, end } = await open(browser);
+  await context.addInitScript(() => Reflect.deleteProperty(window, "VideoDecoder"));
   other.ways = false;
-  await start();
+  const page = await start();
   await shows(page, "relay");
   const wants = () => other.relayed.flatMap((m) => (m.t === "codec" ? [m.want] : []));
   expect(wants()).toEqual(["jpeg"]);
@@ -339,14 +344,14 @@ test("a browser without WebCodecs has H.264 on the direct way, and JPEG again af
 });
 
 test("whoever wants to keep his address to himself stays on the relay", async ({ browser }) => {
-  const { page, start, end } = await open(browser);
-  const apart = page.getByRole("checkbox", { name: "Send everything through iogrid instead" });
+  const { page: first, start, end } = await open(browser);
+  const apart = first.getByRole("checkbox", { name: "Send everything through iogrid instead" });
   await expect(apart).not.toBeChecked();
   await apart.check();
-  await keep(page, "computer-23-apart");
-  await page.reload();
+  await keep(first, "computer-23-apart");
+  await first.reload();
   await expect(apart, "the page remembers it").toBeChecked();
-  await start();
+  const page = await start();
   await shows(page, "relay");
   await isOn(page, "through iogrid");
   await sleep(2_000);

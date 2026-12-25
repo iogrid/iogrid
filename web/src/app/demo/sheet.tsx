@@ -22,7 +22,7 @@ interface SheetProps {
 /** A sheet from below, over all that the phone shows. */
 export const Sheet = React.forwardRef<HTMLDialogElement, SheetProps>(function Sheet({ title, under, close, foot, onClose, children }, ref) {
   const own = React.useRef<HTMLDialogElement>(null);
-  React.useImperativeHandle(ref, () => own.current!);
+  React.useImperativeHandle(ref, () => own.current!, []);
   const id = React.useId();
   return (
     <dialog
