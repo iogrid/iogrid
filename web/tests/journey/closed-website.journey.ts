@@ -170,15 +170,27 @@ test("a ready link signs an agent in, once, with a workspace, whatever has loade
     expect(res.headers.getSetCookie().join()).not.toContain("session-token");
   }
 
-  // Two browsers have it open, the button of the first is pressed twice.
+  // Two browsers have it open. In the first the answer takes a while, and he presses again.
   agent = await newPage();
   const other = await newPage();
   for (const page of [agent, other]) {
     await page.goto(made.link!);
     await expect(page.locator("strong")).toHaveText(AGENT);
   }
-  await agent.getByRole("button", { name: "Sign in" }).dblclick();
+  let posts = 0;
+  await agent.route(/\/callback\/nodemailer/, async (route) => {
+    posts++;
+    const response = await route.fetch({ maxRedirects: 0 });
+    await agent.waitForTimeout(1_000);
+    await route.fulfill({ response }).catch(() => {}); // a second press has taken its place
+  });
+  await agent.getByRole("button", { name: "Sign in" }).evaluate((button: HTMLElement) => {
+    button.click();
+    setTimeout(() => button.click(), 300);
+  });
   await expect(agent).toHaveURL(`${grid.webUrl}/customer/api-keys?from=link`);
+  expect(posts).toBe(1);
+  await agent.unrouteAll();
   await agent.getByLabel("Label").fill("a key");
   await agent.getByRole("button", { name: "Create key" }).click();
   await expect(agent.getByTestId("api-keys-list")).toContainText("a key");
@@ -236,7 +248,7 @@ test("who is taken off the list is out within a minute, and a link from before d
   await signedOut(agent);
 
   await openLink(agent, link!);
-  await expect(agent.getByText("This address is not invited")).toBeVisible();
+  await expect(agent.getByText("Use the address of your invitation")).toBeVisible();
   await signedOut(agent);
 });
 

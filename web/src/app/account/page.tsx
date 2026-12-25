@@ -60,7 +60,7 @@ export default async function AccountPage({
         callbackUrl={callbackUrl}
         message={
           invitedOnly && error === "AccessDenied"
-            ? "This address is not invited. If your invitation is for another address, sign in with that one."
+            ? "We cannot sign you in with this address: ioGrid is in private beta. Use the address of your invitation, or another way to sign in."
             : signInMessage(error)
         }
         invitedOnly={invitedOnly}
