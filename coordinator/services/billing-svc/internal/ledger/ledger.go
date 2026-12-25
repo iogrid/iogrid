@@ -538,6 +538,19 @@ type Account struct {
 	UpdatedAt           time.Time
 }
 
+// Account returns the credit of one workspace, zero for one that never had any.
+func (l *Ledger) Account(ctx context.Context, workspace uuid.UUID) (Account, error) {
+	a := Account{WorkspaceID: workspace}
+	err := l.pool.QueryRow(ctx, `
+		SELECT available, reserved, frozen_at, frozen_why, updated_at
+		  FROM credit_account WHERE workspace_id = $1`, workspace).
+		Scan(&a.Available, &a.Reserved, &a.FrozenAt, &a.FrozenWhy, &a.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return a, nil
+	}
+	return a, err
+}
+
 // Accounts returns the frozen workspaces, then the 200 that changed last.
 func (l *Ledger) Accounts(ctx context.Context) ([]Account, error) {
 	rows, err := l.pool.Query(ctx, `

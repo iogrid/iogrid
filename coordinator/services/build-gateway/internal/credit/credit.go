@@ -196,6 +196,24 @@ func (c *Client) Close(ctx context.Context, buildID, workspaceID string, run *Ru
 	return &h, c.call(ctx, http.MethodPost, "/v1/credit/holds/"+buildID+"/close", in, &h)
 }
 
+// Account is the credit of one workspace.
+type Account struct {
+	Available Amount `json:"available,string"`
+	// Reserved is kept back for the builds that wait or run.
+	Reserved Amount `json:"reserved,string"`
+	Frozen   bool   `json:"frozen"`
+}
+
+// Account returns the credit of a workspace, zero for one that never had any.
+func (c *Client) Account(ctx context.Context, workspaceID string) (Account, error) {
+	if err := Workspace(workspaceID); err != nil {
+		return Account{}, err
+	}
+	var a Account
+	err := c.call(ctx, http.MethodGet, "/v1/credit/accounts/"+workspaceID, nil, &a)
+	return a, err
+}
+
 // Alarm tells the operators, by mail. The same kind and reference is one alarm.
 func (c *Client) Alarm(ctx context.Context, kind, reference, text string) error {
 	return c.call(ctx, http.MethodPost, "/v1/alarms", map[string]any{"kind": kind, "reference": reference, "text": text}, nil)

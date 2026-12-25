@@ -51,6 +51,7 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		builds.Get("/v1/credit/holds/{buildID}", d.good)
 		builds.Post("/v1/credit/holds/{buildID}/extend", d.extend)
 		builds.Post("/v1/credit/holds/{buildID}/close", d.closeHold)
+		builds.Get("/v1/credit/accounts/{workspaceID}", d.account)
 
 		operators := r.With(callers.From(workload.GatewayBFF))
 		operators.Post("/v1/credit/holds/{buildID}/refund", d.refund)
@@ -363,6 +364,23 @@ func (d *CreditDeps) freeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.answer(w, r, struct{}{}, d.Ledger.Freeze(r.Context(), workspace, *in.Frozen, in.By, in.Reason))
+}
+
+// account is the credit of one workspace, for the workspace itself. Why it is frozen is for the
+// operators only.
+func (d *CreditDeps) account(w http.ResponseWriter, r *http.Request) {
+	workspace, err := uuid.Parse(chi.URLParam(r, "workspaceID"))
+	if err != nil {
+		badRequest(w, "invalid workspace id")
+		return
+	}
+	a, err := d.Ledger.Account(r.Context(), workspace)
+	d.answer(w, r, struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+		Available   int64     `json:"available,string"`
+		Reserved    int64     `json:"reserved,string"`
+		Frozen      bool      `json:"frozen"`
+	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil}, err)
 }
 
 type accountJSON struct {

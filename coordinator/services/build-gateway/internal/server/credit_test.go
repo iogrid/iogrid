@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -91,6 +92,26 @@ func TestSubmit_NoCredit(t *testing.T) {
 }
 
 // The customer reads on the build what it costs; the name of his key is ours.
+func TestCredit_OfTheCustomer(t *testing.T) {
+	ts, hooks := newTestServer(t)
+	hooks.credit.Grant("ws-pro", 100*credit.Grid)
+	doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", validBody(), nil)
+	reserved := 100*credit.Grid - hooks.credit.Available("ws-pro")
+	resp := doReq(t, ts, http.MethodGet, "/v1/builds/credit", "api-key-pro", "", nil)
+	raw, err := io.ReadAll(resp.Body)
+	want := fmt.Sprintf(`{"balance":"100000000000","available":"%d","reserved":"%d","used":"0","frozen":false}`, 100*credit.Grid-reserved, reserved)
+	if err != nil || resp.StatusCode != http.StatusOK || strings.TrimSpace(string(raw)) != want || resp.Header.Get("Cache-Control") != "no-store" || reserved == 0 {
+		t.Errorf("%d %s, %v; want %s", resp.StatusCode, raw, err, want)
+	}
+	if resp := doReq(t, ts, http.MethodGet, "/v1/builds/credit", "", "", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("without a key: %d", resp.StatusCode)
+	}
+	hooks.credit.Away(true)
+	if resp := doReq(t, ts, http.MethodGet, "/v1/builds/credit", "api-key-pro", "", nil); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("billing-svc away: %d", resp.StatusCode)
+	}
+}
+
 func TestBuild_ShowsItsCredit(t *testing.T) {
 	ts, hooks := newTestServer(t)
 	resp := doReq(t, ts, http.MethodPost, "/v1/builds", "api-key-pro", validBody(), nil)

@@ -73,10 +73,13 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		status                   int
 		says                     map[string]any // these fields, among others
 	}{
+		{"the balance of nobody", "GET", "/v1/credit/accounts/" + ws, "", 200,
+			map[string]any{"workspace_id": ws, "available": "0", "reserved": "0", "frozen": false}},
 		{"no credit yet", "POST", hold("1"), want("600"), 402,
 			map[string]any{"code": "insufficient_credit", "needed": "5000000000", "available": "0"}},
 		{"grant", "POST", "/v1/credit/grants", give("20000000000"), 200, nil},
 		{"grant, again", "POST", "/v1/credit/grants", give("20000000000"), 200, nil},
+		{"the balance", "GET", "/v1/credit/accounts/" + ws, "", 200, map[string]any{"available": "20000000000", "reserved": "0", "frozen": false}},
 		{"grant, other content", "POST", "/v1/credit/grants", give("30000000000"), 409, map[string]any{"code": "other_content"}},
 		{"grant, too large", "POST", "/v1/credit/grants", `{"id":"` + mac + `","workspace_id":"` + ws + `","amount":"100000000001","by":"op","reason":"x"}`, 403,
 			map[string]any{"code": "grant_too_large"}},
@@ -105,6 +108,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		{"refund, unknown", "POST", hold("8") + "/refund", `{"by":"op","reason":"x"}`, 404, map[string]any{"code": "unknown_build"}},
 
 		{"a phone", "POST", hold("a"), renewable, 200, map[string]any{"state": "open", "reserved_minutes": 10.0}},
+		{"the balance with a phone", "GET", "/v1/credit/accounts/" + ws, "", 200, map[string]any{"reserved": "5000000000"}},
 		{"its next slice", "POST", hold("a") + "/extend", more("1", "20"), 200, map[string]any{"reserved_minutes": 20.0, "reserved": "10000000000", "slice": 1.0}},
 		{"the same slice", "POST", hold("a") + "/extend", more("1", "20"), 200, map[string]any{"reserved_minutes": 20.0, "slice": 1.0}},
 		{"as much as there is", "POST", hold("a") + "/extend", more("2", "50"), 200, map[string]any{"reserved_minutes": 40.0, "slice": 2.0}},

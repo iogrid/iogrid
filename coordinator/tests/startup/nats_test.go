@@ -310,6 +310,21 @@ func find(t *testing.T, w *world, name, suffix, addr string) *run {
 	return r
 }
 
+// withLedger starts a billing-svc that keeps the credit of a workspace, and has build-gateway
+// ask it. It takes part in nothing else: it does not know the NATS server of build-gateway.
+func (r *run) withLedger(t *testing.T, suffix, workspace string) {
+	t.Helper()
+	const secret = "IOGRID_SERVICE_TOKEN"
+	ledger := find(t, r.w, "billing-svc", "ledger-"+suffix, freeport.Addr(t))
+	ledger.start(t, "billing-svc")
+	ledger.ready(t)
+	ledger.post(t, "/v1/credit/grants", "Authorization", "Bearer "+ledger.value[secret], fmt.Sprintf(
+		`{"id":%q,"workspace_id":%q,"amount":"100000000000","by":"startup-test","reason":"100 GRID to build with"}`,
+		uuid.NewString(), workspace))
+	r.env["BILLING_SVC_URL"] = "http://" + ledger.health
+	r.env[secret+"_FILE"], r.value[secret], r.marks[secret] = ledger.env[secret+"_FILE"], ledger.value[secret], ledger.marks[secret]
+}
+
 // query asks the database of a service.
 func (r *run) query(t *testing.T, sql string, args ...any) [][]any {
 	t.Helper()
@@ -366,6 +381,7 @@ func usageReachesBilling(t *testing.T, w *world, n int, order []string) {
 	build, proxy := find(t, w, "build-gateway", suffix, addr), findProxy(t, w, suffix, addr, address, workspace)
 	build.env["BUILD_GATEWAY_STATIC_WORKSPACE"], build.env["BUILD_GATEWAY_REAP_INTERVAL"] = workspace, "1s"
 	build.env["BUILD_GATEWAY_ANDROID"] = "on"
+	build.withLedger(t, suffix, workspace)
 	if n%2 == 0 { // without Valkey it has to work too
 		proxy.withValkey(t, w.valkey.admin.Options().Addr, w.valkey.number(t))
 	}

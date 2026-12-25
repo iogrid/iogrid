@@ -53,6 +53,7 @@ func TestInstallLinksForASignedInCustomer(t *testing.T) {
 	defer builds.Close()
 	const path = "/api/v1/customer/builds/" + build + "/install-links"
 	const at = "/internal/v1/workspaces/" + mine + "/builds/" + build + "/install-links"
+	const balance = "/api/v1/customer/credit"
 	const in, one = "?workspace_id=" + mine, "/fedcba9876543210fedcba9876543210"
 	for name, c := range map[string]struct {
 		path, bearer, body string // the method stands in front of the path, if it is not POST
@@ -61,6 +62,10 @@ func TestInstallLinksForASignedInCustomer(t *testing.T) {
 		to                 string // what build-gateway hears, "" for nothing; of a POST the body
 	}{
 		"the links":               {"GET " + path + in, "a login", "", membership{of: mine}, 202, "GET " + at + " Bearer s3cret"},
+		"the credit":              {"GET " + balance + in, "a login", "", membership{of: mine}, 202, "GET /internal/v1/workspaces/" + mine + "/credit Bearer s3cret"},
+		"the credit of others":    {"GET " + balance + "?workspace_id=" + other, "a login", "", membership{of: mine}, 403, ""},
+		"the credit for nobody":   {"GET " + balance + in, "", "", membership{of: mine}, 401, ""},
+		"the credit of nowhere":   {"GET " + balance, "a login", "", membership{of: mine}, 400, ""},
 		"take all back":           {"DELETE " + path + in, "a login", "", membership{of: mine}, 202, "DELETE " + at + " Bearer s3cret"},
 		"take one file back":      {"DELETE " + path + in + "&file=A%26b.ipa", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?file=A%26b.ipa Bearer s3cret"},
 		"a slip in the word":      {"DELETE " + path + in + "&flie=A.ipa", "a login", "", membership{of: mine}, 202, "DELETE " + at + "?flie=A.ipa Bearer s3cret"},

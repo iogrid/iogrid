@@ -33,6 +33,7 @@ type Credit interface {
 	Extend(ctx context.Context, buildID, workspaceID string, slice, minutes int) (*credit.Hold, error)
 	Close(ctx context.Context, buildID, workspaceID string, run *credit.Run) (*credit.Hold, error)
 	Alarm(ctx context.Context, kind, reference, text string) error
+	Account(ctx context.Context, workspaceID string) (credit.Account, error)
 }
 
 const (

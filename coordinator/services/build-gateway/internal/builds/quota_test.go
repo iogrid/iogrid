@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -374,4 +375,46 @@ func TestCredit_WhomTheChargeNames(t *testing.T) {
 	if a := e.credit.Alarms(); slices.ContainsFunc(a, func(a string) bool { return a != "" }) {
 		t.Errorf("alarms: %q", a)
 	}
+}
+
+// Who builds on his own Mac pays nothing, and nobody earns from it. When it is not known in time
+// whose Mac it is, he is charged like everybody else.
+func TestCredit_OnHisOwnMac(t *testing.T) {
+	const person = "0d9a4a1e-8a3b-4f0f-9d3b-2f1f6a7c0b02"
+	e := newRestartEnv(t)
+	known := true
+	e.owner = func(context.Context, string) (string, error) {
+		if !known {
+			return "", errors.New("providers-svc is away")
+		}
+		return strings.ToUpper(person), nil
+	}
+	e.credit.Grant("ws-1", 100*credit.Grid)
+	run := func() string {
+		b, err := e.gateway().Submit(bg, "ws-1", person, "free", validSubmit())
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.report(t, b.ID, builds.StatusRunning, 0)
+		e.clock.Advance(6*time.Minute + time.Second)
+		e.report(t, b.ID, builds.StatusSucceeded, 0)
+		e.reconcile(t, b.ID)
+		return b.ID
+	}
+	id := run()
+	h := e.credit.Hold(id)
+	if left := e.credit.Available("ws-1"); left != 100*credit.Grid || h.Open || h.Charged != 0 || h.ProviderID != "" {
+		t.Errorf("%s are left after a build on his own Mac, billing-svc has %+v", left, h)
+	}
+	if counted := e.meter.Events(); len(counted) != 1 || counted[0].BillableMinutes != 7 {
+		t.Errorf("his minutes are still counted, though not paid: %+v", counted)
+	}
+	known = false
+	id = run()
+	for range 3 {
+		e.clock.Advance(11 * time.Minute)
+		e.reconcile(t, id)
+		known = true
+	}
+	e.wantCharged(t, id, 7)
 }

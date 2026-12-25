@@ -25,6 +25,7 @@ const (
 	Extend  = "extend"
 	Close   = "close"
 	Alarm   = "alarm"
+	Account = "account"
 )
 
 // Hold is what the ledger has for one build.
@@ -362,6 +363,20 @@ func (l *Ledger) Close(ctx context.Context, build, workspace string, run *credit
 		return nil, err
 	}
 	return out, nil
+}
+
+// Account is builds.Credit.
+func (l *Ledger) Account(ctx context.Context, workspace string) (out credit.Account, err error) {
+	err = l.step(ctx, Account, workspace, func() error {
+		out = credit.Account{Available: l.credit[workspace], Frozen: l.frozen[workspace]}
+		for _, h := range l.holds {
+			if h.Open && h.WorkspaceID == workspace {
+				out.Reserved += h.Reserved
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // Alarm is builds.Credit.

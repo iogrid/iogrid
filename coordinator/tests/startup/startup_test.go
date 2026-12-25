@@ -113,7 +113,8 @@ func table(t *testing.T) []service {
 				if code := r.call(t, "POST", "/v1/auth/google/complete", "", "", `{"code":"c","state":"s"}`); code != 503 {
 					t.Errorf("a sign-in with Google while Google is away: %d", code)
 				}
-				r.guarded(t, "POST", "/internal/v1/users/sign-in", "Authorization", "Bearer "+r.value[token], "{}")
+				// No user at all: one without a verified address is refused with 403 too.
+				r.guarded(t, "POST", "/internal/v1/users/sign-in", "Authorization", "Bearer "+r.value[token], "[]")
 			},
 		},
 		{
@@ -754,6 +755,7 @@ func TestPasswordThatIsNotEscaped(t *testing.T) {
 					env: map[string]string{
 						c.setting + "_FILE": writeFile(t, t.TempDir(), "address", c.scheme+"://user:"+password+"@localhost:1/x\n"),
 						"STUN_LISTEN_ADDR":  "127.0.0.1:0",
+						"BILLING_SVC_URL":   "http://127.0.0.1:1", // build-gateway does not start without one
 					},
 				}
 				r.env["LISTEN_ADDR"], r.env["HEALTH_ADDR"] = r.health, r.health

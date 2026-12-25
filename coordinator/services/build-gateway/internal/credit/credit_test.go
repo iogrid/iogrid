@@ -115,6 +115,20 @@ func TestRequests(t *testing.T) {
 	}
 }
 
+func TestAccount(t *testing.T) {
+	client, got := ledger(t, http.StatusOK, `{"workspace_id":"`+workspace+`","available":"1500000000","reserved":"5000000000","frozen":true}`)
+	a, err := client.Account(context.Background(), workspace)
+	if want := (credit.Account{Available: 3 * credit.Grid / 2, Reserved: 5 * credit.Grid, Frozen: true}); err != nil || a != want {
+		t.Errorf("%+v, %v; want %+v", a, err, want)
+	}
+	if want := (asked{"GET", "/v1/credit/accounts/" + workspace, nil}); !reflect.DeepEqual(*got, want) {
+		t.Errorf("asked %+v, want %+v", *got, want)
+	}
+	if _, err := client.Account(context.Background(), "../alarms"); err == nil || got.path != "/v1/credit/accounts/"+workspace {
+		t.Errorf("a workspace that is none: %v, asked %+v", err, *got)
+	}
+}
+
 // Only the ledger's own "no" ends an order. Anything else means that nobody knows.
 func TestRefusals(t *testing.T) {
 	minute := time.Minute

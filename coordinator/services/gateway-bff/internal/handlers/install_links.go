@@ -24,11 +24,12 @@ import (
 
 var buildID = regexp.MustCompile(`^[0-9a-f-]{1,36}$`)
 
-// NoStoreForLinks keeps every answer about links out of every cache: whoever has a link can
-// install the app. It stands in front of the sign-in and of the limits, which refuse as well.
-func NoStoreForLinks(next http.Handler) http.Handler {
+// NoStore keeps every answer about links out of every cache: whoever has a link can install the
+// app. The same for the credit, which changes with every minute. It stands in front of the sign-in
+// and of the limits, which refuse as well.
+func NoStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/install-links") {
+		if strings.Contains(r.URL.Path, "/install-links") || strings.HasSuffix(r.URL.Path, "/customer/credit") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(w, r)
@@ -79,13 +80,24 @@ func (a *API) WithdrawInstallLink(w http.ResponseWriter, r *http.Request) {
 	a.installLinks(w, r, r.URL.Query().Get("workspace_id"), "/"+link, nil)
 }
 
-// installLinks passes the request on, if the person is a member of the workspace.
+// installLinks asks build-gateway about the links of one build.
 func (a *API) installLinks(w http.ResponseWriter, r *http.Request, workspaceID, rest string, body []byte) {
 	id := chi.URLParam(r, "id")
 	if !buildID.MatchString(id) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
 		return
 	}
+	a.toBuilds(w, r, workspaceID, "/builds/"+id+"/install-links"+rest, body)
+}
+
+// CustomerCredit is the credit of a workspace, for its members. It goes down with each minute
+// that a build or a phone runs.
+func (a *API) CustomerCredit(w http.ResponseWriter, r *http.Request) {
+	a.toBuilds(w, r, r.URL.Query().Get("workspace_id"), "/credit", nil)
+}
+
+// toBuilds asks build-gateway about a workspace, if the person is a member of it.
+func (a *API) toBuilds(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte) {
 	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
 	if !ok || !a.requireWorkspaceAccess(w, r, workspace) {
 		return
@@ -96,7 +108,7 @@ func (a *API) installLinks(w http.ResponseWriter, r *http.Request, workspaceID, 
 		return
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method,
-		strings.TrimRight(fwd.BaseURL, "/")+"/internal/v1/workspaces/"+workspace.String()+"/builds/"+id+"/install-links"+rest, bytes.NewReader(body))
+		strings.TrimRight(fwd.BaseURL, "/")+"/internal/v1/workspaces/"+workspace.String()+path, bytes.NewReader(body))
 	if err != nil {
 		writeFault(w, r, err)
 		return

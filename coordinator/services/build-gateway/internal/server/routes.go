@@ -138,6 +138,10 @@ func (h *handlers) mount(r chi.Router) {
 		r.Use(noStoreForLinks, auth.Middleware(h.deps.Validator, writeError))
 		r.With(limit).Post("/", h.submitBuild)
 		r.With(limit).Get("/", h.listBuilds)
+		r.With(limit).Get("/credit", func(w http.ResponseWriter, r *http.Request) {
+			id, _ := auth.IdentityFrom(r.Context())
+			h.balance(w, r, id.WorkspaceID)
+		})
 		r.Group(func(r chi.Router) {
 			r.Use(onlyIDs)
 			r.With(limit).Get("/{id}", h.getBuild)
@@ -392,6 +396,17 @@ func idempotencyKey(r *http.Request) (string, error) {
 type listResponse struct {
 	Builds []*builds.View `json:"builds"`
 	Count  int            `json:"count"`
+}
+
+// balance answers GET /v1/builds/credit and what gateway-bff asks for a signed-in person.
+func (h *handlers) balance(w http.ResponseWriter, r *http.Request, workspace string) {
+	b, err := h.deps.Service.Balance(r.Context(), workspace)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, b)
 }
 
 func (h *handlers) listBuilds(w http.ResponseWriter, r *http.Request) {

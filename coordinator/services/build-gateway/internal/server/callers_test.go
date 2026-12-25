@@ -40,14 +40,15 @@ func TestWhoCallsIsCounted(t *testing.T) {
 			return req
 		}, "X-Iogrid-Dispatch-Token", workload.WorkloadsSvc)
 	}
-	for path, method := range map[string]string{"": "POST", "?file=App.ipa": "DELETE", "/" + id: "DELETE"} {
+	const links = "/builds/" + id + "/install-links"
+	for path, method := range map[string]string{links: "POST", links + "?file=App.ipa": "DELETE", links + "/" + id: "DELETE", "/credit": "GET"} {
 		cluster.Door(t, workload.BuildGateway, r, func() *http.Request {
-			req := httptest.NewRequest(method, "/internal/v1/workspaces/ws/builds/"+id+"/install-links"+path, nil)
+			req := httptest.NewRequest(method, "/internal/v1/workspaces/ws"+path, nil)
 			req.Header.Set("Authorization", "Bearer s3cret")
 			return req
 		}, "Authorization", workload.GatewayBFF)
 	}
-	for _, path := range []string{"/v1/builds", "/v1/builds/" + id, "/v1/builds/" + id + "/install-links", "/v1/xcode-versions"} {
+	for _, path := range []string{"/v1/builds", "/v1/builds/credit", "/v1/builds/" + id, "/v1/builds/" + id + "/install-links", "/v1/xcode-versions"} {
 		cluster.NoDoor(t, workload.BuildGateway, r, func() *http.Request {
 			req := httptest.NewRequest("GET", path, nil)
 			req.Header.Set("Authorization", "Bearer customer-key")
