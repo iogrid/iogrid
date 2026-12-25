@@ -1200,11 +1200,11 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 
-**Switching the charging on.** The release of `build-gateway` is the switch, there is no setting. From its first pod on a workspace without credit gets `402 insufficient_credit` for each order. So, in this order:
+**Switching the charging on.** The release of `build-gateway` is the switch, there is no setting. From its first pod on a workspace without credit gets `402 insufficient_credit` for each order. Where a job rolls new images by itself (`scripts/reroll-iogrid-deployments.sh`), the merge is the switch: do steps 2 and 3 before it. No setting changes. So, in this order:
 
 1. `billing-svc`, until all its pods are new. An older one does not know the calls of the new `build-gateway`.
-2. The workspace of each key for builds is a UUID: `BUILD_GATEWAY_STATIC_WORKSPACE` in `build-gateway-config`, and each line of `BUILD_GATEWAY_STATIC_API_KEYS`.
-3. Credit for each of these workspaces, on `/credit`. 100 GRID are 200 minutes; one build with the default `timeout_secs` needs 30 to start.
+2. Who orders? `build-gateway` names the workspace of each key at its start, never the key: `kubectl -n iogrid logs deploy/build-gateway | grep 'static api key registered'`. Links to a phone are paid by the workspace of their maker: `SELECT DISTINCT workspace_id FROM build_gateway_demo_links WHERE ended_at IS NULL AND expires_at > now()`. Each must be a UUID, as in `BUILD_GATEWAY_STATIC_WORKSPACE` of `build-gateway-config` and the lines of `BUILD_GATEWAY_STATIC_API_KEYS`.
+3. Credit for each of these workspaces, on `/credit`. 100 GRID are 200 minutes; one build with the default `timeout_secs` needs 30 to start. A phone that runs day and night uses 720 GRID a day.
 4. `demo-gateway`, then `build-gateway` with its `configmap.yaml` and `deployment.yaml`, then `gateway-bff` and the website. Its log must not say `the orders of an api key will all be refused`: the workspace of that key is no UUID (step 2).
 5. The proof, with a key of our own: `curl -H "Authorization: Bearer $KEY" https://build.iogrid.org/v1/builds/credit` shows the balance, a build of a minute takes 0.5 or 1 GRID from it, and `/credit` shows no open hold afterwards.
 
