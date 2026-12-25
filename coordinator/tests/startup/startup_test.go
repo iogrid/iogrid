@@ -293,7 +293,8 @@ func (r *run) start(t *testing.T, binary string, args ...string) {
 	}
 	r.exited = make(chan error, 1)
 	go func(c *exec.Cmd, exited chan<- error) { exited <- c.Wait() }(r.cmd, r.exited)
-	t.Cleanup(func() { _ = r.cmd.Process.Kill() })
+	kill := r.cmd.Process.Kill // of this process: r may start another one
+	t.Cleanup(func() { _ = kill() })
 }
 
 // ready waits for /readyz, which asks the database of the services that have one.
