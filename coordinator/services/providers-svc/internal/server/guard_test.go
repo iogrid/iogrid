@@ -278,7 +278,7 @@ func TestGuard_AddressIsOpenAndTheCallersOwn(t *testing.T) {
 // How many there are is counted every ten seconds.
 func TestAddressOfManyHomesIsNotTold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const proxy, home, carrier = "203.0.113.9", "93.184.215.14", "198.51.100.3"
+		const proxy, home, carrier, inside = "93.184.216.9", "93.184.215.14", "93.184.217.3", "10.42.0.1"
 		ctx := context.Background()
 		st := store.NewInMemory()
 		known, err := homeaddr.ParseKnown(carrier)
@@ -330,12 +330,18 @@ func TestAddressOfManyHomesIsNotTold(t *testing.T) {
 		}
 		third := see("three", proxy, store.StatusActive, 4*time.Minute)
 		see("three", carrier, store.StatusActive, 0)
+		for _, owner := range []string{"one", "two", "three"} {
+			see(owner, inside, store.StatusActive, 0)
+		}
 		time.Sleep(10 * time.Second)
 		if told(proxy) {
 			t.Error("the address of three owners was told")
 		}
 		if !told(home) || !told(carrier) {
 			t.Error("another home, or one behind a known carrier NAT, was not told its address")
+		}
+		if !told(inside) {
+			t.Error("the daemon has to see that the edge hides its home")
 		}
 		third.Status = store.StatusSuspended
 		if err := st.UpdateProvider(ctx, third); err != nil {

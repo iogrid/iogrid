@@ -53,10 +53,11 @@ export default function PrivacyPage() {
         subprocessor list will be published before paid launch. Public STUN
         servers of Google and Cloudflare see your IP address when you use a demo
         of an app, unless you send everything through iogrid; when your Mac
-        runs such a demo; when you run the
-        command <code>iogrid vpn doctor</code>; and while you run an earlier
-        version of the provider daemon. For the VPN, newer versions ask only our
-        own servers for the address of your home.
+        runs such a demo; and when you run the
+        command <code>iogrid vpn doctor</code>. They can see it while you run
+        the provider daemon, which needs the address of your home so that
+        customers cannot reach it: it asks our own servers first, and these two
+        only when ours cannot see the address.
       </p>
     </LegalPage>
   );

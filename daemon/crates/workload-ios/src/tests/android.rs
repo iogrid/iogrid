@@ -337,6 +337,31 @@ async fn builds_for_both_run_one_after_the_other() {
     program.end().await;
 }
 
+// Its making, the look at a copy and a build: nobody reaches the home from any of them, also
+// when it is seen under two addresses.
+#[tokio::test]
+async fn the_machines_for_android_may_not_reach_what_those_for_the_iphone_may_not() {
+    let mac = Mac::new();
+    let mut settings = settings_for(&mac, &[Ios, Android]);
+    settings.outside = Outside::new(|| Ok(vec![[198, 51, 100, 9].into(), [192, 0, 2, 7].into()]));
+    make(&settings).await.unwrap();
+    let service = Service::new(vec![build(ONE, "true"), order(TWO, "true")]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    for id in [ONE, TWO] {
+        assert_eq!(service.end_of(id).await["status"], "succeeded");
+    }
+    program.end().await;
+    let calls = mac.read("calls");
+    let closed = " --net-softnet-block=@host,224.0.0.0/4,192.0.2.0/24,198.51.100.0/24,\
+                  203.0.113.64/27,out proto tcp port 25 ";
+    let runs: Vec<_> = calls.lines().filter(|c| c.starts_with("run ")).collect();
+    assert_eq!(runs.len(), 4, "{calls}");
+    for run in runs {
+        assert!(run.contains(closed), "{run}");
+    }
+}
+
 #[tokio::test]
 async fn a_build_waits_until_there_is_memory_for_its_machine() {
     let (mac, mut settings) = a_mac_for_both().await;

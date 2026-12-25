@@ -472,11 +472,9 @@ pub(crate) async fn fetch_kit(
 
 /// Make the image, or go on with it.
 pub(crate) async fn make(images: &Images, report: &Report) -> Result<Image, Broken> {
-    let tools = &images.tools;
     let platform = Platform::Android;
-    mac::protection(tools)?;
-    let ports = mac::versions(tools).await?;
-    images.starter.ready()?;
+    // Before anything that takes long.
+    crate::make::blocked(images).await?;
 
     let making = platform.making();
     let folder = images.vm(making);
@@ -504,9 +502,7 @@ pub(crate) async fn make(images: &Images, report: &Report) -> Result<Image, Brok
         let grace = crate::tart::STOP_GRACE;
         images.delete_vm(&images.home, &name, None, grace).await?;
     }
-    // It may be unknown: no stranger's program runs in this machine.
-    let outside = images.outside.addresses().unwrap_or_default();
-    let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
+    let blocked = crate::make::blocked(images).await?;
     // Every build waits meanwhile, also those for the iPhone. What a step has done stays.
     let limit = images.limits.renewal;
     let work = async {

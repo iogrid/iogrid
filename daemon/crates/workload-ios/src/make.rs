@@ -505,7 +505,7 @@ async fn pods(images: &Images, place: &Place, report: &Report) -> Result<Pods, B
 }
 
 /// What the machine of an image may not reach. An error says why none can start.
-async fn blocked(images: &Images) -> Result<mac::Blocked, Broken> {
+pub(crate) async fn blocked(images: &Images) -> Result<mac::Blocked, Broken> {
     let tools = &images.tools;
     mac::protection(tools)?;
     let ports = mac::versions(tools).await?;
