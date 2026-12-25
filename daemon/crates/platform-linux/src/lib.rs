@@ -16,6 +16,11 @@
 #![deny(missing_docs)]
 
 use std::path::PathBuf;
+
+#[cfg(target_os = "linux")]
+mod folders;
+#[cfg(target_os = "linux")]
+pub use folders::{is_mine_alone, remove_folder};
 #[cfg(target_os = "linux")]
 use std::time::{Duration, SystemTime};
 

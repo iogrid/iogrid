@@ -59,7 +59,7 @@ func (s *Store) UpsertCustomerWalletBinding(ctx context.Context, q Querier, b *C
 		       last_balance_lamports = NULL
 		RETURNING bound_at`,
 		b.UserID, b.WalletAddress, b.WalletProvider)
-	return row.Scan(&b.BoundAt)
+	return takenOr(row.Scan(&b.BoundAt))
 }
 
 // GetCustomerWalletBinding loads the user's bound wallet. Returns

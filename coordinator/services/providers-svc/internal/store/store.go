@@ -91,6 +91,8 @@ type Capability struct {
 	// dashboard can show which Xcode a Mac can run and scheduling can
 	// route iOS-build jobs by it (#737).
 	HostMacosVersion uint32
+	// AndroidBuildEnabled is the owner's own yes to builds of Android apps.
+	AndroidBuildEnabled bool
 }
 
 // Provider is the persisted projection used by the registration RPCs.
@@ -566,6 +568,10 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err
 		known = true
 		p.ID, p.RegisteredAt, p.IsPrimary = q.ID, q.RegisteredAt, q.IsPrimary
 		p.Capabilities, p.BuildTrust = q.Capabilities, q.BuildTrust
+		if p.HostInfo.Platform == PlatformUnspecified {
+			// The pairing of the installer does not say what the machine is.
+			p.HostInfo = q.HostInfo
+		}
 	}
 	name := p.DisplayName
 	if name == "" {

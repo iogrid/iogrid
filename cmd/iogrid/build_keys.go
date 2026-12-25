@@ -24,6 +24,43 @@ var (
 	pemKey = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----\s+([A-Za-z-]+: .*\s+)*[A-Za-z0-9+/=]{32}`)
 )
 
+// An Android app has one key for all its versions, and whoever has it can make a newer one of it. So
+// an order never takes it (docs/adr/0007).
+
+// signsApps reports whether a secret of an order is such a key, or its password. build-gateway
+// refuses the same ones.
+func signsApps(name, value string) bool {
+	name = strings.ToLower(strings.ReplaceAll(name, "_", ""))
+	for _, word := range []string{"keystore", "jks", "storepassword", "keypassword"} {
+		if strings.Contains(name, word) {
+			return true
+		}
+	}
+	return strings.HasPrefix(strings.TrimSpace(value), "/u3+7Q") // a key store of Java in base64
+}
+
+var storePassword = regexp.MustCompile(`(?i)(store|key)[._-]?password`)
+
+// hasStorePassword reports whether a file .properties has such a password with a value. Its form is
+// that of java.util.Properties: a name ends at the first =, : or space.
+func hasStorePassword(raw []byte) bool {
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimSpace(line)
+		i := strings.IndexAny(line, "=: \t")
+		if i <= 0 || line[0] == '#' || line[0] == '!' || !storePassword.MatchString(line[:i]) {
+			continue
+		}
+		value := strings.TrimLeft(line[i:], " \t")
+		if value[0] == '=' || value[0] == ':' {
+			value = strings.TrimSpace(value[1:])
+		}
+		if value != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // token is a key that its service marks with a beginning of its own.
 type token struct {
 	begin, kind string
@@ -98,6 +135,9 @@ func looksLikeKey(ctx context.Context, dir, name string) (string, error) {
 		}
 		if isAdhocPlan(name, raw) {
 			return adhocList, err
+		}
+		if strings.EqualFold(path.Ext(name), ".properties") && hasStorePassword(raw) {
+			return "the password of a key that signs Android apps", err
 		}
 		return findToken(ctx, bytes.NewReader(raw), len(raw))
 	}

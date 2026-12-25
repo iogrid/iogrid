@@ -70,7 +70,7 @@ func (a *API) appleSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.Auth.CompleteAppleSignIn(r.Context(), req.IdentityToken, req.Nonce, req.FullName, r)
 	if err != nil {
-		a.writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
+		writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

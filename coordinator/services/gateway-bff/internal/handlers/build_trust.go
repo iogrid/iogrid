@@ -36,7 +36,7 @@ func (a *API) BuildTrust(w http.ResponseWriter, r *http.Request) {
 			Reason  string `json:"reason"`
 		}
 		if err := decodeJSON(r, &in); err != nil {
-			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 			return
 		}
 		if in.Trusted == nil || strings.TrimSpace(in.Reason) == "" {
@@ -56,14 +56,14 @@ func (a *API) BuildTrust(w http.ResponseWriter, r *http.Request) {
 	req, err := http.NewRequestWithContext(r.Context(), r.Method,
 		strings.TrimRight(fwd.BaseURL, "/")+"/internal/v1/providers/"+id.String()+"/build-trust", body)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+fwd.ServiceToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := fwd.HTTPClient.Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "providers_svc_unreachable", "providers-svc did not answer")
+		writeFault(w, r, err)
 		return
 	}
 	defer resp.Body.Close()

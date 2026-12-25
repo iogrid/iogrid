@@ -1,11 +1,15 @@
 package server
 
 import (
+	"cmp"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 // Mount registers all VPN service routes on the chi router.
@@ -98,10 +102,33 @@ func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyVa
 	return nil
 }
 
-// Helper to respond with JSON errors
-func respondError(w http.ResponseWriter, code int, message string) {
-	w.WriteHeader(code)
-	w.Header().Set("Content-Type", "application/json")
-	// TODO: proper JSON error response format
-	_ = message
+// codes are the words of a status for the SDKs, as in the refusals of guard.go.
+var codes = map[int]string{
+	http.StatusBadRequest:         "invalid_argument",
+	http.StatusUnauthorized:       "unauthenticated",
+	http.StatusNotFound:           "not_found",
+	http.StatusConflict:           "failed_precondition",
+	http.StatusServiceUnavailable: fault.Unavailable,
+}
+
+// respondError answers with words of ours. For an error there is respondFault.
+func respondError(w http.ResponseWriter, status int, message string) {
+	svcauth.Error(w, status, cmp.Or(codes[status], fault.Internal), message)
+}
+
+// respondFault answers r when err came of it, which is no fault of the caller. Package fault
+// says what he hears of it.
+func respondFault(w http.ResponseWriter, r *http.Request, err error) {
+	a := fault.New(r, err, fault.TryAgain)
+	respondError(w, a.Status, a.Message)
+}
+
+// respondStoreError does the same for an error of the store, which can also say that what the
+// caller has named is not there.
+func respondStoreError(w http.ResponseWriter, r *http.Request, missing string, err error) {
+	if errors.Is(err, store.ErrNotFound) {
+		respondError(w, http.StatusNotFound, missing)
+		return
+	}
+	respondFault(w, r, err)
 }

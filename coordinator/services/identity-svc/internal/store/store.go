@@ -21,6 +21,17 @@ import (
 // errors.Is(err, store.ErrNotFound) to detect.
 var ErrNotFound = errors.New("identity-svc: not found")
 
+// ErrTaken is returned when there is one already, and there can be only one.
+var ErrTaken = errors.New("identity-svc: there is one already")
+
+// takenOr is ErrTaken when err says that a unique index has refused a row, else err.
+func takenOr(err error) error {
+	if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.Code == "23505" {
+		return ErrTaken
+	}
+	return err
+}
+
 // ErrLastIdentifier is returned instead of taking away the last way in.
 var ErrLastIdentifier = errors.New("identity-svc: cannot remove the last verified identifier")
 

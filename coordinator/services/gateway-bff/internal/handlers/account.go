@@ -26,7 +26,7 @@ func (a *API) GetMe(w http.ResponseWriter, r *http.Request) {
 		Id: &commonv1.UUID{Value: claims.UserID().String()},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	// #801: marshal with protojson (canonical proto3-JSON: camelCase +
@@ -54,7 +54,7 @@ func (a *API) StartGoogleSignIn(w http.ResponseWriter, r *http.Request) {
 		CodeChallenge string `json:"code_challenge"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	resp, err := a.Clients.Auth.StartGoogleSignIn(r.Context(), &identityv1.StartGoogleSignInRequest{
@@ -62,7 +62,7 @@ func (a *API) StartGoogleSignIn(w http.ResponseWriter, r *http.Request) {
 		CodeChallenge: body.CodeChallenge,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -80,7 +80,7 @@ func (a *API) CompleteGoogleSignIn(w http.ResponseWriter, r *http.Request) {
 		CodeVerifier string `json:"code_verifier"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	resp, err := a.Clients.Auth.CompleteGoogleSignIn(r.Context(), &identityv1.CompleteGoogleSignInRequest{
@@ -89,7 +89,7 @@ func (a *API) CompleteGoogleSignIn(w http.ResponseWriter, r *http.Request) {
 		CodeVerifier: body.CodeVerifier,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -108,7 +108,7 @@ func (a *API) RequestMagicLink(w http.ResponseWriter, r *http.Request) {
 		ReturnTo string `json:"return_to"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	if body.Email == "" {
@@ -120,7 +120,7 @@ func (a *API) RequestMagicLink(w http.ResponseWriter, r *http.Request) {
 		ReturnTo: body.ReturnTo,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -137,14 +137,14 @@ func (a *API) CompleteMagicLink(w http.ResponseWriter, r *http.Request) {
 		Token string `json:"token"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	resp, err := a.Clients.Auth.CompleteMagicLink(r.Context(), &identityv1.CompleteMagicLinkRequest{
 		Token: body.Token,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -160,12 +160,12 @@ func (a *API) SignOut(w http.ResponseWriter, r *http.Request) {
 		RefreshToken string `json:"refresh_token"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	_, err := a.Clients.Auth.SignOut(r.Context(), &identityv1.SignOutRequest{RefreshToken: body.RefreshToken})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -181,7 +181,7 @@ func (a *API) ListSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := a.Clients.Auth.ListSessions(r.Context(), &identityv1.ListSessionsRequest{})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -211,7 +211,7 @@ func (a *API) EnsureMyIdentifier(w http.ResponseWriter, r *http.Request) {
 		Subject       string `json:"subject"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	kind := identityv1.IdentifierKind(identityv1.IdentifierKind_value[body.Kind])
@@ -226,7 +226,7 @@ func (a *API) EnsureMyIdentifier(w http.ResponseWriter, r *http.Request) {
 		Subject:       body.Subject,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -257,7 +257,7 @@ func (a *API) RemoveMyIdentifier(w http.ResponseWriter, r *http.Request) {
 		IdentifierId: &commonv1.UUID{Value: identifierID},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -293,7 +293,7 @@ func (a *API) DeleteMyAccount(w http.ResponseWriter, r *http.Request) {
 		Reason:      body.Reason,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)

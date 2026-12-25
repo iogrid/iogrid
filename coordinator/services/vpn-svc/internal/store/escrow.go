@@ -3,10 +3,12 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/payment"
@@ -78,7 +80,7 @@ func (m *MemoryEscrowStore) GetEscrow(ctx context.Context, sessionID uuid.UUID) 
 	defer m.mu.Unlock()
 	e, ok := m.escrows[sessionID]
 	if !ok {
-		return nil, errors.New("escrow not found")
+		return nil, fmt.Errorf("escrow of %s: %w", sessionID, ErrNotFound)
 	}
 	clone := *e
 	return &clone, nil
@@ -90,7 +92,7 @@ func (m *MemoryEscrowStore) AddConsumption(ctx context.Context, sessionID uuid.U
 	defer m.mu.Unlock()
 	e, ok := m.escrows[sessionID]
 	if !ok {
-		return nil, errors.New("escrow not found")
+		return nil, fmt.Errorf("escrow of %s: %w", sessionID, ErrNotFound)
 	}
 	newConsumed := e.ConsumedAtomic + delta
 	if newConsumed > e.EscrowedAtomic {
@@ -108,7 +110,7 @@ func (m *MemoryEscrowStore) SettleEscrow(ctx context.Context, sessionID uuid.UUI
 	defer m.mu.Unlock()
 	e, ok := m.escrows[sessionID]
 	if !ok {
-		return errors.New("escrow not found")
+		return fmt.Errorf("escrow of %s: %w", sessionID, ErrNotFound)
 	}
 	t := m.clock()
 	e.SettledAt = &t
@@ -195,7 +197,7 @@ func (s *PostgresEscrowStore) GetEscrow(ctx context.Context, sessionID uuid.UUID
 		&esc, &cons, &mx, &e.Nonce,
 		&e.StartedAt, &e.LastHeartbeatAt, &settledAt,
 	); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("escrow of %s: %w", sessionID, orWord(err, ErrNotFound))
 	}
 	e.EscrowedAtomic = uint64(esc)
 	e.ConsumedAtomic = uint64(cons)
@@ -231,18 +233,20 @@ func (s *PostgresEscrowStore) AddConsumption(ctx context.Context, sessionID uuid
 		&esc, &cons, &mx, &e.Nonce,
 		&e.StartedAt, &e.LastHeartbeatAt, &settledAt,
 	); err != nil {
-		// pgx.ErrNoRows OR the deduction would exceed; distinguish by
-		// querying the actual escrow vs an indicator row.
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		// No such escrow, or it would not be enough.
 		var exists bool
-		if err2 := s.pool.QueryRow(ctx,
+		if err := s.pool.QueryRow(ctx,
 			`SELECT EXISTS(SELECT 1 FROM vpn_session_escrow WHERE session_id = $1)`,
-			sessionID).Scan(&exists); err2 != nil {
+			sessionID).Scan(&exists); err != nil {
 			return nil, err
 		}
 		if exists {
 			return nil, payment.ErrEscrowExhausted
 		}
-		return nil, err
+		return nil, fmt.Errorf("escrow of %s: %w", sessionID, ErrNotFound)
 	}
 	e.EscrowedAtomic = uint64(esc)
 	e.ConsumedAtomic = uint64(cons)

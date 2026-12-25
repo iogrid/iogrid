@@ -2,7 +2,6 @@ package server
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -67,7 +66,7 @@ func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 
 // The database refuses some of these texts and a mail server others, however often they come.
 func TestTheLedgerTakesOnlyPlainTexts(t *testing.T) {
-	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{}), Logger: slog.New(slog.DiscardHandler)}
+	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{})}
 	const ws = `"workspace_id":"` + aWorkspace + `"`
 	for _, c := range []struct {
 		path, body string // %s: the text
@@ -94,7 +93,7 @@ func TestTheLedgerTakesOnlyPlainTexts(t *testing.T) {
 }
 
 func TestTheLedgerRefusesHalfARequest(t *testing.T) {
-	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{}), Logger: slog.New(slog.DiscardHandler)}
+	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{})}
 	const ws, id = `"workspace_id":"` + aWorkspace + `"`, `"id":"` + aWorkspace + `"`
 	const run = `"started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T10:05:00Z","provider_id":"` + aWorkspace + `"`
 	for _, c := range []struct{ path, body string }{

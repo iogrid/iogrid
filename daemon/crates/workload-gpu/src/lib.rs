@@ -616,7 +616,7 @@ mod mlx {
     /// Run `sw_vers -productVersion` and bail with [`GpuError::HostTooOld`]
     /// if the major version is < 14 (Sonoma).
     fn preflight_macos_version() -> Result<(), GpuError> {
-        let out = std::process::Command::new("sw_vers")
+        let out = std::process::Command::new("/usr/bin/sw_vers")
             .arg("-productVersion")
             .output()
             .map_err(|e| GpuError::VendorError(format!("sw_vers spawn: {e}")))?;

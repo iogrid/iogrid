@@ -22,7 +22,7 @@ export const REASONS: Record<string, Words> = {
   start_failed: say("The app did not start.", "It took too long for a picture to appear. You can start again. If it keeps happening, tell the person who gave you the link."),
   no_machine: say("No Mac was free.", "All our Macs were busy for a long time. This start does not count. Please try again later."),
   link_ended: say("This link has been closed.", "The app's maker has closed it. Ask for a new one.", false),
-  switched_off: say("Demos are switched off at the moment.", "This affects all demos, not just yours. Please try again later."),
+  switched_off: say("Demos are switched off at the moment.", "This is not because of your link. Please try again later."),
   interrupted: say("The demo was interrupted.", "Something went wrong on our side. Please start again."),
 };
 

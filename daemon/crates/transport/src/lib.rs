@@ -510,7 +510,7 @@ impl Channel {
         // keychains, TCC-prompted trust settings, or simply a Keychain
         // in a state that triggers the upstream rustls-native-certs#75 /
         // #110 bug) blocks indefinitely. Issue #327 caught this on
-        // Hatices-Mac-mini-2 (14.6.1 arm64) under a LaunchAgent context:
+        // a Mac (14.6.1 arm64) under a LaunchAgent context:
         // the daemon booted through "live dispatch bridge spawned", then
         // both tokio worker threads sat for minutes inside
         // `SecTrustSettingsCopyTrustSettings → tsCopyTrustSettings →
@@ -1068,7 +1068,8 @@ pub fn spawn_addr_refresh(
 /// from `initial_backoff` up to `max_backoff` (1s → 2 → 4 → 8 → 16 → 32 → 60),
 /// and the wait is a random time between half of it and all of it, so that
 /// daemons that lost the coordinator together don't come back in step.
-/// On success, backoff resets.
+/// It starts again from the beginning after a stream that ended cleanly or was
+/// open for longer than two of the longest waits.
 pub async fn run_with_reconnect<F, Fut>(
     initial: Duration,
     cap: Duration,
@@ -1084,6 +1085,7 @@ pub async fn run_with_reconnect<F, Fut>(
         if *cancel.borrow() {
             return;
         }
+        let begun = tokio::time::Instant::now();
         tokio::select! {
             res = connect_once() => match res {
                 Ok(()) => {
@@ -1091,6 +1093,9 @@ pub async fn run_with_reconnect<F, Fut>(
                     tracing::debug!("connect_once returned Ok — stream closed cleanly, will reconnect");
                 }
                 Err(err) => {
+                    if begun.elapsed() > cap * 2 {
+                        backoff = initial;
+                    }
                     tracing::warn!(%err, ?backoff, "coordinator stream failed, backing off");
                 }
             },
@@ -1584,6 +1589,12 @@ pub fn spawn_live_dispatch(cfg: ConnectConfig, hello: DispatchHello) -> LiveDisp
     }
 }
 
+/// The coordinator sends a ping on the dispatch stream every 15 s. After so long
+/// without a frame the stream is dead, even if it looks open: the edge in front of
+/// the coordinator keeps it when the coordinator behind it was restarted, and then
+/// no proxy traffic would ever come again.
+const DISPATCH_SILENCE: Duration = Duration::from_secs(60);
+
 /// Open the bidi stream, perform the hello/ack handshake, and pump frames
 /// in both directions until the wire closes. Extracted so tests can drive
 /// it against an in-process `tonic::transport::Server`.
@@ -1694,6 +1705,7 @@ async fn run_dispatch_stream(
     // Both directions are now live. select! between outbound (mpsc →
     // wire) and inbound (wire → mpsc) until either side closes.
     let mut out_rx_guard = out_rx.lock().await;
+    let mut silent_since = tokio::time::Instant::now();
     loop {
         tokio::select! {
             biased;
@@ -1706,6 +1718,7 @@ async fn run_dispatch_stream(
                                 return Ok(());
                             }
                         }
+                        silent_since = tokio::time::Instant::now();
                     }
                     Ok(None) => {
                         // #271: warn (not info) so a healthy long-lived
@@ -1731,6 +1744,12 @@ async fn run_dispatch_stream(
                         )));
                     }
                 }
+            }
+            () = tokio::time::sleep_until(silent_since + DISPATCH_SILENCE) => {
+                return Err(TransportError::Unreachable(format!(
+                    "dispatch stream: nothing came for {} s",
+                    DISPATCH_SILENCE.as_secs()
+                )));
             }
             Ok(()) = supported_types.changed() => {
                 let eligible_types = supported_types.borrow_and_update().clone();
@@ -2406,6 +2425,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     use crate::pb::workloads::v1 as wlv1;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use tokio::sync::Mutex;
     use tonic::transport::Server;
@@ -2420,6 +2440,10 @@ mod tests {
         observed_hello: Arc<Mutex<Option<wlv1::DispatchFrame>>>,
         observed_auth: Arc<Mutex<Option<String>>>,
         extra_frame: Arc<Mutex<Option<wlv1::DispatchFrame>>>,
+        /// How many streams began with a hello.
+        hellos: Arc<AtomicUsize>,
+        /// Send a ping every 15 s, as the coordinator does.
+        pings: Arc<std::sync::atomic::AtomicBool>,
         /// What came after the first hello.
         later: Arc<Mutex<Vec<wlv1::dispatch_frame::Frame>>>,
     }
@@ -2455,6 +2479,7 @@ mod tests {
             let auth = req.metadata().get("authorization").cloned();
             *self.observed_auth.lock().await = auth.and_then(|v| v.to_str().ok().map(String::from));
             let extra = self.extra_frame.clone();
+            let (hellos, pings) = (self.hellos.clone(), self.pings.clone());
             let later = self.later.clone();
             tokio::spawn(async move {
                 let mut inbound = req.into_inner();
@@ -2483,10 +2508,27 @@ mod tests {
                     if let Some(ef) = extra.lock().await.take() {
                         let _ = tx.send(Ok(ef)).await;
                     }
+                    hellos.fetch_add(1, Ordering::SeqCst);
                     // Drain remaining inbound frames so the client's send
                     // side stays unblocked.
-                    while let Ok(Some(frame)) = inbound.message().await {
-                        later.lock().await.extend(frame.frame);
+                    let drain = async {
+                        while let Ok(Some(frame)) = inbound.message().await {
+                            later.lock().await.extend(frame.frame);
+                        }
+                    };
+                    let ping = async {
+                        loop {
+                            tokio::time::sleep(Duration::from_secs(15)).await;
+                            if pings.load(Ordering::SeqCst) {
+                                let at = prost_types::Timestamp::default();
+                                let frame = Some(wlv1::dispatch_frame::Frame::Ping(at));
+                                let _ = tx.send(Ok(wlv1::DispatchFrame { frame })).await;
+                            }
+                        }
+                    };
+                    tokio::select! {
+                        () = drain => {}
+                        () = ping => {}
                     }
                 }
             });
@@ -2525,6 +2567,117 @@ mod tests {
                 .ok();
         });
         (addr, shutdown_tx, stub)
+    }
+
+    // The edge in front of the coordinator keeps the stream open when the coordinator
+    // behind it was restarted. Then nobody ends it but this program.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_dispatch_stream_is_opened_again() {
+        let (connector, stub) = spawn_stub_in_program();
+        stub.pings.store(true, Ordering::SeqCst);
+        let (_out_tx, out_rx) = mpsc::channel::<DispatchFrame>(8);
+        let (in_tx, mut in_rx) = mpsc::channel::<DispatchFrame>(8);
+        let (out_rx, in_tx) = (Arc::new(Mutex::new(out_rx)), Arc::new(in_tx));
+        let (_keep, cancel) = tokio::sync::watch::channel(false);
+        let second = Duration::from_secs(1);
+        let going = tokio::spawn(run_with_reconnect(second, second * 60, cancel, move || {
+            let (out_rx, in_tx) = (out_rx.clone(), in_tx.clone());
+            let connector = connector.clone();
+            async move {
+                let endpoint = Endpoint::from_static("http://stub.example");
+                let channel = endpoint.connect_with_connector(connector).await.unwrap();
+                let hello = DispatchHello {
+                    provider_id: "00000000-0000-0000-0000-0000000000cc".into(),
+                    supported_types: offering(&["BANDWIDTH"]).1,
+                    max_concurrent: 4,
+                    host_macos_version: 0,
+                };
+                run_dispatch_stream(channel, hello, out_rx, in_tx, None).await
+            }
+        }));
+        let hello = in_rx.recv().await.unwrap();
+        assert!(matches!(hello, DispatchFrame::CoordinatorHello { .. }));
+        for _ in 0..20 {
+            let ping = in_rx.recv().await.unwrap();
+            assert!(matches!(ping, DispatchFrame::Ping { .. }), "{ping:?}");
+        }
+        assert_eq!(
+            stub.hellos.load(Ordering::SeqCst),
+            1,
+            "it is still the first"
+        );
+        stub.pings.store(false, Ordering::SeqCst);
+        let again = tokio::time::timeout(second * 90, in_rx.recv()).await;
+        let again = again.expect("it waits for ever").unwrap();
+        assert!(
+            matches!(again, DispatchFrame::CoordinatorHello { .. }),
+            "{again:?}"
+        );
+        going.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_waits_begin_small_again_after_a_stream_that_worked() {
+        let second = Duration::from_secs(1);
+        let (_keep, cancel) = tokio::sync::watch::channel(false);
+        let ends = std::sync::Mutex::new(Vec::new());
+        let begins = std::sync::Mutex::new(Vec::new());
+        let trying = run_with_reconnect(second, second * 60, cancel, || {
+            begins.lock().unwrap().push(tokio::time::Instant::now());
+            // The seventh is open for an hour.
+            let open = if begins.lock().unwrap().len() == 7 {
+                3600
+            } else {
+                0
+            };
+            let ends = &ends;
+            async move {
+                tokio::time::sleep(second * open).await;
+                ends.lock().unwrap().push(tokio::time::Instant::now());
+                Err(TransportError::Unreachable("test".into()))
+            }
+        });
+        let _ = tokio::time::timeout(second * 3800, trying).await;
+        let (begins, ends) = (begins.lock().unwrap(), ends.lock().unwrap());
+        let wait = |n: usize| begins[n + 1] - ends[n];
+        assert!(wait(5) > second * 10, "{:?}", wait(5));
+        assert!(wait(6) < second * 2, "{:?}", wait(6));
+    }
+
+    /// Connects to a stub by pipes inside this program, a new one each time. For a test
+    /// with a stopped clock: the clock jumps to the next timer as soon as no task has
+    /// anything to do, and it takes no notice of bytes that are on their way through a
+    /// socket, or that the kernel holds back there.
+    #[derive(Clone)]
+    struct InProgram(mpsc::UnboundedSender<std::io::Result<tokio::io::DuplexStream>>);
+
+    impl Service<Uri> for InProgram {
+        type Response = TokioIo<tokio::io::DuplexStream>;
+        type Error = std::io::Error;
+        type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
+
+        fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn call(&mut self, _uri: Uri) -> Self::Future {
+            let (ours, stubs) = tokio::io::duplex(64 * 1024);
+            let sent = self.0.send(Ok(stubs));
+            let refused = |_| std::io::ErrorKind::ConnectionRefused.into();
+            std::future::ready(sent.map(|()| TokioIo::new(ours)).map_err(refused))
+        }
+    }
+
+    fn spawn_stub_in_program() -> (InProgram, StubDispatch) {
+        let stub = StubDispatch::default();
+        let svc = wlv1::workload_dispatch_service_server::WorkloadDispatchServiceServer::new(
+            stub.clone(),
+        );
+        let (connections, incoming) = mpsc::unbounded_channel();
+        let incoming = tokio_stream::wrappers::UnboundedReceiverStream::new(incoming);
+        let server = Server::builder().add_service(svc);
+        tokio::spawn(server.serve_with_incoming(incoming));
+        (InProgram(connections), stub)
     }
 
     fn offering(

@@ -644,7 +644,7 @@ func TestNoSecretInARecord(t *testing.T) {
 	for _, span := range spans.GetSpans() { // what JSON leaves out
 		traces = fmt.Appendf(traces, "%+v", span)
 	}
-	if !strings.Contains(string(traces), "/v1/installs") || !strings.Contains(log.String(), "the database") && !strings.Contains(log.String(), "request failed") {
+	if !strings.Contains(string(traces), "/v1/installs") || !strings.Contains(log.String(), "a call failed") {
 		t.Fatalf("nothing was recorded: %d bytes of traces, log: %s", len(traces), log.String())
 	}
 	inTheAddress := strings.Split(file, "/")[3]

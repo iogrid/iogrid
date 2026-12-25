@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -226,6 +227,16 @@ func testPairing(t *testing.T, s Store) {
 			t.Errorf("paired again: %+v, first time %+v", again, first)
 		}
 		count(t, owner, 1)
+		// The installer says only its name, and what the machine is was known before.
+		known := get(t, first.ID)
+		known.HostInfo = HostInfo{Platform: PlatformMacOS, CPUModel: "Apple M1", GPUModels: []string{}}
+		if err := s.UpdateProvider(ctx, known); err != nil {
+			t.Fatal(err)
+		}
+		pair(t, owner, "k1", "laptop")
+		if got := get(t, first.ID).HostInfo; !reflect.DeepEqual(got, known.HostInfo) {
+			t.Errorf("the machine after a new pairing: %+v, want %+v", got, known.HostInfo)
+		}
 		if other := pair(t, uuid.NewString(), "k1", "laptop"); other.ID == first.ID {
 			t.Error("the machine of another owner was taken over")
 		}

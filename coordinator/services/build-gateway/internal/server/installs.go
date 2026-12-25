@@ -237,7 +237,7 @@ func (h *handlers) newLink(w http.ResponseWriter, r *http.Request, workspaceID s
 		File string `json:"file"`
 	}
 	if err := decodeJSON(r, &body); sharedserver.Late(err) {
-		bodyError(w, err)
+		bodyError(w, r, err)
 		return
 	} else if err != nil && !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "invalid_body", `the body may be empty or {"file": "<name of a result>"}`)
@@ -323,7 +323,7 @@ func (b linkRequest) attempt() *string {
 func aboutLink(w http.ResponseWriter, r *http.Request) (b linkRequest, ok bool) {
 	err := json.NewDecoder(r.Body).Decode(&b)
 	if sharedserver.Late(err) {
-		bodyError(w, err)
+		bodyError(w, r, err)
 		return linkRequest{}, false
 	}
 	if err != nil {
@@ -491,7 +491,7 @@ func (h *handlers) installEvent(w http.ResponseWriter, r *http.Request) {
 		SHA256 string `json:"sha256"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); sharedserver.Late(err) {
-		bodyError(w, err)
+		bodyError(w, r, err)
 		return
 	} else if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", `the body has to be {"event": "installed" or "renewed", "sha256": "<that of the file>"}`)

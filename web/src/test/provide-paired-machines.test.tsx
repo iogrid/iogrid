@@ -57,7 +57,7 @@ describe("PairedMachinesCard", () => {
     expect(registered.textContent).toMatch(/2026/);
 
     // The daemon has reported no platform/architecture: no row.
-    expect(screen.queryByTestId("paired-machine-platform")).toBeNull();
+    expect(screen.queryByTestId("paired-machine-host")).toBeNull();
   });
 
   it("renders multiple paired machines as separate rows", () => {
@@ -119,20 +119,49 @@ describe("PairedMachinesCard", () => {
     expect(lastSeen).toHaveTextContent("never");
   });
 
-  it("shows platform and architecture once the daemon has reported them", () => {
-    const withHost: ProviderRef = {
-      ...mac,
-      hostInfo: { platform: "PLATFORM_MACOS", architecture: "ARCHITECTURE_ARM64" },
+  it("shows system, processor and memory once the daemon has reported them", () => {
+    const lines = (hostInfo: ProviderRef["hostInfo"]) => {
+      const { unmount } = render(
+        <PairedMachinesCard providers={[{ ...mac, hostInfo }]} nowMs={NOW_MS} />,
+      );
+      const said = screen.getAllByTestId("paired-machine-host").map((l) => l.textContent);
+      unmount();
+      return said;
     };
-    render(<PairedMachinesCard providers={[withHost]} nowMs={NOW_MS} />);
-    const platform = screen.getByTestId("paired-machine-platform");
-    expect(platform).toHaveTextContent("macOS");
-    expect(platform).toHaveTextContent("arm64");
+    expect(
+      lines({
+        platform: "PLATFORM_MACOS",
+        architecture: "ARCHITECTURE_ARM64",
+        osVersion: "macOS 26.5.1 Tahoe",
+        daemonVersion: "0.1.4",
+        totalMemoryMib: "16384",
+        cpuModel: "Apple M1",
+        cpuLogicalCores: 8,
+      }),
+    ).toEqual([
+      "macOS 26.5.1 Tahoe · arm64 · iogrid 0.1.4",
+      "Apple M1 · 8 processors · 16 GB memory",
+    ]);
+    // What the machine does not say is left out.
+    expect(
+      lines({ platform: "PLATFORM_LINUX", totalMemoryMib: "15900", cpuLogicalCores: 1 }),
+    ).toEqual(["Linux", "1 processor · 16 GB memory"]);
   });
 
-  it("omits the platform row when both are unspecified (no 'Unknown')", () => {
-    render(<PairedMachinesCard providers={[mac]} nowMs={NOW_MS} />);
-    expect(screen.queryByTestId("paired-machine-platform")).toBeNull();
+  it("shows nothing of a machine that has not reported it (no 'Unknown')", () => {
+    const empty: ProviderRef = {
+      ...mac,
+      hostInfo: {
+        ...mac.hostInfo,
+        osVersion: "",
+        daemonVersion: "",
+        totalMemoryMib: "0",
+        cpuModel: "",
+        cpuLogicalCores: 0,
+      },
+    };
+    render(<PairedMachinesCard providers={[mac, empty]} nowMs={NOW_MS} />);
+    expect(screen.queryByTestId("paired-machine-host")).toBeNull();
   });
 
   it("renders status='Pairing' for UNSPECIFIED instead of hiding the row", () => {

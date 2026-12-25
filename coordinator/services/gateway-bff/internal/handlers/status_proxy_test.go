@@ -50,15 +50,15 @@ func TestStatusUptime_UnconfiguredReturns503(t *testing.T) {
 	}
 }
 
-func TestStatusPosture_UpstreamDownReturns502(t *testing.T) {
+func TestStatusPosture_UpstreamDownReturns503(t *testing.T) {
 	api := New(nil, nil, nil)
 	api.TelemetrySvcURL = "http://127.0.0.1:1" // nothing listens here
 
 	w := httptest.NewRecorder()
 	api.StatusPosture(w, httptest.NewRequest(http.MethodGet, "/status/posture", nil))
 
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("code = %d, want 502", w.Code)
+	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "127.0.0.1") {
+		t.Fatalf("%d %s, want 503 without the address", w.Code, w.Body)
 	}
 }
 

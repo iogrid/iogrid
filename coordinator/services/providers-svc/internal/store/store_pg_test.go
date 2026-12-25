@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -139,11 +140,17 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 	p := &Provider{
 		OwnerUserID: owner,
 		DisplayName: "my mac",
-		HostInfo:    HostInfo{Platform: PlatformMacOS, CPULogicalCores: 8},
+		HostInfo: HostInfo{
+			Platform: PlatformMacOS, Architecture: "arm64", OSVersion: "macOS 26.5.1 Tahoe",
+			DaemonVersion: "0.1.4", TotalMemoryMiB: 16384, CPUModel: "Apple M1", CPULogicalCores: 8,
+			GPUModels: []string{},
+		},
 		Capabilities: Capability{
 			SupportedTypes:   []string{"bandwidth", "ios_build"},
 			IOSBuildEnabled:  true,
 			HostMacosVersion: 15, // #746: migration 0003 column round-trip
+
+			AndroidBuildEnabled: true,
 		},
 	}
 	if err := s.CreateProvider(ctx, p); err != nil {
@@ -160,7 +167,7 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 	if got.DisplayName != "my mac" {
 		t.Fatalf("wrong display name %q", got.DisplayName)
 	}
-	if got.HostInfo.Platform != PlatformMacOS || got.HostInfo.CPULogicalCores != 8 {
+	if !reflect.DeepEqual(got.HostInfo, p.HostInfo) {
 		t.Fatalf("host info round-trip: %+v", got.HostInfo)
 	}
 	if len(got.Capabilities.SupportedTypes) != 2 || !got.Capabilities.IOSBuildEnabled {
@@ -169,14 +176,20 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 	if got.Capabilities.HostMacosVersion != 15 {
 		t.Fatalf("host_macos_version round-trip: %d", got.Capabilities.HostMacosVersion)
 	}
+	if !got.Capabilities.AndroidBuildEnabled {
+		t.Fatal("android_build_enabled round-trip")
+	}
 
-	got.DisplayName = "renamed"
+	got.DisplayName, got.Capabilities.AndroidBuildEnabled = "renamed", false
 	if err := s.UpdateProvider(ctx, got); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	after, _ := s.GetProvider(ctx, p.ID)
-	if after.DisplayName != "renamed" {
-		t.Fatalf("update did not stick: %q", after.DisplayName)
+	if !reflect.DeepEqual(after.HostInfo, p.HostInfo) {
+		t.Fatalf("host info after an update: %+v", after.HostInfo)
+	}
+	if after.DisplayName != "renamed" || after.Capabilities.AndroidBuildEnabled {
+		t.Fatalf("update did not stick: %q, %+v", after.DisplayName, after.Capabilities)
 	}
 
 	if _, err := s.GetProvider(ctx, uuid.NewString()); err == nil {

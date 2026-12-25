@@ -9,7 +9,7 @@
 #   3. Subsequent /v1/subscriptions/{workspace} returns the active sub.
 #
 # Smoke flow: STRIPE_SECRET_KEY is empty in this cluster, so checkout cannot
-# succeed. billing-svc must say so (503 "Stripe integration not configured"),
+# succeed. billing-svc must say so (503 "stripe disabled"),
 # and the Postgres-backed subscription read must answer 404 for a workspace
 # without one.
 
@@ -40,7 +40,7 @@ http_code=$(curl -s -o /tmp/sub-checkout.json -w '%{http_code}' \
   --data '{"tier":"starter","success_url":"http://localhost/ok","cancel_url":"http://localhost/cancel"}')
 flow_log "code=$http_code body=$(head -c 240 /tmp/sub-checkout.json)"
 assert_eq "$http_code" 503 "checkout without a Stripe key"
-grep -q 'Stripe integration not configured' /tmp/sub-checkout.json \
-  || fail "the 503 does not say that Stripe is not configured"
+grep -q 'stripe disabled' /tmp/sub-checkout.json \
+  || fail "the 503 does not say that Stripe is switched off"
 
 flow_log "PASS: health, subscription read and checkout refusal"

@@ -229,6 +229,8 @@ func capabilityFromProto(c *providersv1.CapabilityInventory) store.Capability {
 		GPUEnabled:       c.GetGpuEnabled(),
 		IOSBuildEnabled:  c.GetIosBuildEnabled(),
 		HostMacosVersion: c.GetHostMacosVersion(),
+
+		AndroidBuildEnabled: c.GetAndroidBuildEnabled(),
 	}
 }
 
@@ -242,6 +244,7 @@ func capabilityToProto(c store.Capability) *providersv1.CapabilityInventory {
 		GpuEnabled:             c.GPUEnabled,
 		IosBuildEnabled:        c.IOSBuildEnabled,
 		HostMacosVersion:       c.HostMacosVersion,
+		AndroidBuildEnabled:    c.AndroidBuildEnabled,
 	}
 }
 
