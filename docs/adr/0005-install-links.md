@@ -15,9 +15,9 @@ The helper needs two things from us: **one file** in the form that iOS installs,
 get it** on a device that has neither an API key nor a login of ours. The maker of the app
 orders a build on one device and opens a link on another one.
 
-This ADR is the contract for both, on `build-gateway`. The page that a browser shows for a
-link, updates and renewals of an installed app, and the kind of link that is for other people
-come later (#866).
+This ADR is the contract for both, on `build-gateway`, and for the page that a browser shows for a
+link (section 6). Updates and renewals of an installed app, and the kind of link that is for other
+people come later (#866).
 
 ## Decision
 
@@ -108,15 +108,27 @@ All answers below these paths have `Cache-Control: no-store`, also `401`, `404` 
 | `GET /v1/builds/{id}/install-links` | the maker, both ways as above | the newest 100 links for this build, each with `id`, `state`, `created_at`, `expires_at`, `used_at`. Never a link itself: we do not have it. `state` is `open`, `installed`, `expired`, `replaced`, `withdrawn`, or `used` if we know nothing of that installation any more |
 | `DELETE /v1/builds/{id}/install-links/{link}`, with the `id` of a link | the maker | `204`. The link ends, or the installation from it if it was used |
 | `DELETE /v1/builds/{id}/install-links`, with `?file=<name of a result>` for that one only | the maker | `204`. All links for the build and all installations from it end, and the file is deleted. `400`, and nothing has changed: `unknown_result` if the build has no result of that name and no app made of one is kept, `invalid_query` for anything else in the query. So a slip neither looks as if it were done, nor takes back more than was meant |
-| `POST /v1/install-links/lookup`, body `{"reference": "…"}` | whoever has the link | `200` with `kind`, `name`, `maker`, `size`, `usable`. Changes nothing |
+| `POST /v1/install-links/lookup`, body `{"reference": "…"}` | whoever has the link | `200` with `kind`, `name`, `maker`, `size`, `usable`, `minimum_ios`, `expires_at`. Changes nothing. Only whoever has the reference gets it, and could have the whole app as well: so no word of it tells a stranger anything |
 | `POST /v1/installs`, body `{"reference": "…", "attempt": "…"}` | the helper | `201` with `installation_key`, `maker_mark`, `statement` (SHA-256, size, bundle identifier, version, build number, time), `name`, `minimum_ios`. Uses the link up. The same request again gets the same answer |
 | `GET /v1/installs/current/rights`, `Authorization: Bearer <installation key>` | the helper | the rights, as in section 1. A call of its own, so that no other one has to read a list that a build has written |
 | `GET /v1/installs/current/app`, `Authorization: Bearer <installation key>` | the helper | the file, with `ETag` (its SHA-256) and `Range`; with `?sha256=` only that one |
 
-The link is `https://<host>/install/b#<reference>`. The reference is 32 random bytes, written
-as 43 characters (base64url). It stands behind a `#`, which no browser sends to a server. But the
-browser keeps it in its history. So the page has to take it out of the address as soon as it has
-read it, with `history.replaceState`, and must not load anything from others.
+The link is `https://<host>/install/b#<reference>`, for an app of one's own. `/install/i` is for the
+kind `invitation`, an app of somebody else, which nobody can make yet. The reference is 32 random
+bytes, written as 43 characters (base64url). It stands behind a `#`, which no browser sends to a server.
+
+**It stays in the address as long as the link can be used.** As soon as `build-gateway` says that it is
+used, expired, replaced, taken back or unknown, the page takes it out with `history.replaceState`. An
+earlier version of this ADR wanted it out as soon as the page had read it. That would cost more than it
+gives:
+
+- A person needs it there. A reload, "Open in Safari" in the browser of a messenger, and a tab that iOS
+  has thrown away while somebody was in another app all load the address once more. Without the
+  reference they would say of a good link that it is not whole.
+- It would not keep the link out of the history for sure: a browser may have written down the first
+  address by then, and a page cannot delete what stands there.
+- What is left is small: the history is that of the person whom the link is for, the link works once and
+  for 24 hours, and the page loads nothing from others.
 
 - It works **once** and for **24 hours**. An hour would be too short: whoever installs their first app
   has to set up the iPhone for that, and may need an evening.
@@ -173,6 +185,7 @@ this app. The app on it goes on running meanwhile.
 | Turns in making | **First come, first served, with one place in the line per maker** | whoever finds a free place at the right moment |
 | Turns in clearing up | **Round robin**: once a minute 100 files, one of each maker, then a second one of each | the oldest or any 100, with which one maker who leaves many keeps the others from their room |
 | Callers without an account | **A bulkhead**: they have 4 of the 10 connections to the database together, and wait in one line for them. A question goes on when its caller hangs up, because it would else take its connection along | a limit by number, which refuses the real ones with the others (section 4) |
+| How the page asks about a link | **A direct call from the browser, which `build-gateway` allows to one origin**: that of the website, which it knows already because it writes it into each link. The reference passes no other server of ours, no connection of the website is held for the up to 50 seconds of an answer, and nothing between the services has to be opened. That one origin may read the answer is **no protection**: whoever has a reference can ask without a browser. There is no cookie that somebody else's page could misuse | a pass-through in the website (backend for frontend): one more place that sees each reference, and one more to keep apart from the logs |
 | Whether a Mac is trusted | A **synchronous** question that **fails closed** (consistency before availability) | a copy in a cache or from events, which would let an app through after the mark is gone |
 | Secrets | A **type** that prints `[secret]` in every log, error and trace; only one method gives the characters | care at each place |
 
@@ -273,7 +286,7 @@ larger one the wait gets longer, up to the 45 seconds. Only the entry could end 
 | | Threat | What stands against it |
 |---|---|---|
 | **S**poofing | Guess a reference or a key | 256 random bits each |
-| | Send a person the link of somebody else's app | The page and the helper show name and kind. `maker` is empty rather than claimed. `kind` comes from the database, never from the request. *Left over:* a link of the kind "own" installs on any iPhone; the helper asks the person |
+| | Send a person the link of somebody else's app | The page and the helper show name and kind. `maker` is empty rather than claimed. `kind` comes from the database, never from the request: a link of somebody else that was given the address for one's own gets the heading of its kind as soon as the answer is there. *Left over:* a link of the kind "own" installs on any iPhone; the helper asks the person |
 | | Order a link for the build of somebody else | The build is searched within the workspace of the API key, or of a login whose membership `identity-svc` confirms. The internal call needs the service token and is not published |
 | **T**ampering | A Mac gives back another app than it built | Only Macs with our mark, from before the build until now. *Left over:* the owner of a trusted Mac. The database has a place for the Mac's own signature |
 | | The file changes on its way | SHA-256 in the answer to `POST /v1/installs` and in the `ETag`; the helper compares |
@@ -281,7 +294,8 @@ larger one the wait gets longer, up to the 45 seconds. Only the entry could end 
 | | A build says that its app needs no rights, or those of another one | The rights are what the build says, and the contract says so. The app does not get more by it: Apple decides that with the person's own account |
 | **R**epudiation | "I never got a link" | The row says when a link was made and used. By whom, we do not know, on purpose |
 | **I**nformation disclosure | A reference, attempt or key in a log, a trace or a referrer | Behind `#`, in bodies and in `Authorization` only; one test sends every request through the real middleware and searches all records. The `id` of a link stands in addresses; it opens nothing |
-| | A reference in the history of the browser | It stays there until the page takes it out of the address (section 2). *Left over:* who does not run the page, for example without JavaScript. The link works once |
+| | A reference in the history of the browser | It goes out of the address when the link is over, and not before (section 2 says why). *Left over:* whoever uses the browser of that person within the 24 hours, before the link is used, or gets the history of it from a sync. That is the person's own browser; the link works once, and its maker can take it back |
+| | A page of somebody else asks about a link, or shows our page inside its own | It would need the reference first. Only the website's origin can read an answer in a browser, and `frame-ancestors 'none'` stands on the page |
 | | Our database gets out | Only hashes of references and keys, and nothing of an attempt. The marks are readable, and open nothing |
 | | A cache in between keeps an answer | `no-store` on all, also on `401`, `404` and `405` |
 | | The preview of a messenger uses the link up | It does not get the part behind `#`; and only `POST /v1/installs` uses a link |
@@ -294,6 +308,38 @@ larger one the wait gets longer, up to the 45 seconds. Only the entry could end 
 | | Go on after our trust in a Mac is gone | Links that are not used end at once. *Left over:* what is installed already can still fetch its file. Its maker can withdraw it; an operator cannot yet, that comes with the renewals |
 | | Take back what belongs to another maker | Link, build and workspace have to fit together; else `404`, as for one that does not exist |
 
+### 6. The page
+
+`/install/b` and `/install/i` on the website are one page with two headings. What stands before the
+answer is the same for everybody, with the status `200` and without a redirect: also while the rest of the
+website leads to `/beta`, and for a messenger that fetches a preview.
+
+- **It only looks.** It asks `POST /v1/install-links/lookup` and never `POST /v1/installs`. So neither a
+  reload nor a curious person uses the link up.
+- **There is no button "Open".** The address of the link is itself what opens the app that installs it: iOS
+  looks into `/.well-known/apple-app-site-association`. That app gets its entry there from the setting
+  `IOGRID_INSTALL_APP_ID`, with exactly the two addresses. Our own app must name nothing below `/install/`,
+  a test holds that. The page can copy the whole link, for whoever wants to paste it there.
+- **As long as that app is not out**, the page says so, and until when the link is good. Later the setting
+  `IOGRID_INSTALL_APP_URL` puts "Get the app" there. A link in one's own hand has to be tapped once more after that:
+  no page can give it to an app that was not there before.
+- **On a computer** it draws the link as a QR code, itself: a service that draws one would get the reference.
+- **While there is no answer** it tries again after 5, 10, 20, 40 and then every 60 seconds, with up to a quarter
+  more by chance so that not all come back at once, and never earlier than `Retry-After` says. In a tab that nobody
+  sees it does not ask. It looks again when somebody comes back to it. An answer that is not in our form, for example the
+  `404` of an entry while a new version starts, says nothing about the link, so it is a reason to try again.
+- **Without the script** it says what the link is for and what to do.
+- **What it is allowed** is what the page of a demo is allowed ([ADR 0006](./0006-demo-in-the-browser.md)), without
+  the connection for the picture: its own files and `build-gateway`, no frame around it, no referrer, nothing of the
+  website's analytics. The preview names neither the app nor its maker, and no address: without the part behind
+  the `#` it would be a link to nothing.
+- **All else below `/install/`** is a `404` that says "This link is not whole", with the same policy: a piece of a link can stand in
+  such an address. It is no `200`, because the commands that install the daemon hand
+  `/install/mac` and its like to a shell.
+
+The sentences about links that do not work are agreed with the app that installs. They stand in
+`web/src/lib/install/words.ts`.
+
 ## Consequences
 
 - An installation of ioGrid without a database or an object store answers `503 no_installs`.
@@ -302,7 +348,7 @@ larger one the wait gets longer, up to the 45 seconds. Only the entry could end 
   holds.
 - Who builds from a public repository without secrets may get a Mac that we do not trust, and
   then no link (`mac_not_trusted`). An uploaded source always goes to a trusted Mac.
-- The page behind the link is on another host than the API. It has to pass its two requests
-  on through its own server, or `build-gateway` has to allow its origin. That is decided with the page.
+- An installation whose website has another address has to say it in `BUILD_GATEWAY_INSTALL_BASE_URL`: else its links
+  lead elsewhere, and its page cannot read the answer.
 
 **Status:** Accepted

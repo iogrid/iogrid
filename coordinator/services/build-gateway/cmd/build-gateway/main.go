@@ -67,7 +67,8 @@
 //	                                default 1000. All customers together get half
 //	                                of BUILD_GATEWAY_MAX_STORED_MB.
 //	BUILD_GATEWAY_INSTALL_BASE_URL  the site with the page behind a link to install
-//	                                an app, default https://iogrid.org.
+//	                                an app, default https://iogrid.org. That page
+//	                                may read what such a link is for.
 //	BUILD_GATEWAY_RETENTION_DAYS    how long results and logs are kept,
 //	                                default 3.
 //	WORKLOADS_SVC_URL               when set, the gateway dispatches builds

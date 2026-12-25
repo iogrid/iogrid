@@ -103,6 +103,8 @@ pnpm lint        # next lint
 pnpm test        # vitest run
 pnpm test:e2e    # playwright test
 pnpm test:journey # a new customer and an administrator, with the real services (tests/journey)
+pnpm test:demo   # a visitor tries an app in the browser, with the real services (tests/demo)
+pnpm test:install # somebody opens a link that installs an app, with the real build-gateway (tests/install)
 pnpm build       # next build (standalone output)
 ```
 

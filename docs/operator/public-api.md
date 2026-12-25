@@ -137,7 +137,7 @@ else. Handlers are in
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |
 | | WebSocket `/v1/demos/{id}/device` (demo-gateway) | the key of the device, once; no `Origin` |
 | | `POST`, `GET`, `DELETE /v1/builds/{id}/install-links`, `DELETE …/{link}` | the same API key, builds and links of its workspace only |
-| | `POST /v1/install-links/lookup`, `POST /v1/installs` | no account: the reference of a link in the body, 256 random bits, 24 hours, used once; the same `attempt` again gets the same answer ([ADR 0005](../adr/0005-install-links.md)). 300 requests per link and minute; no limit by address. With the row below at most 4 of them ask the database at a time, the others wait |
+| | `POST /v1/install-links/lookup`, `POST /v1/installs` | no account: the reference of a link in the body, 256 random bits, 24 hours, used once; the same `attempt` again gets the same answer ([ADR 0005](../adr/0005-install-links.md)). 300 requests per link and minute; no limit by address. Only the origin of the website may read the answer of the first one in a browser, that of the second none. With the row below at most 4 of them ask the database at a time, the others wait |
 | | `GET /v1/installs/current/app`, `…/rights` | the installation key that `POST /v1/installs` gave; one file only. 300 requests per key and minute |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | not published: `/internal/v1/builds/*`; `/internal/v1/demos/*` of both services | dispatch token; token of the demos |
