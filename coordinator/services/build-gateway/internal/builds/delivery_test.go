@@ -1084,7 +1084,11 @@ func TestKeep_WhileItIsPurged(t *testing.T) {
 	until := e.clock.Now().Add(24 * time.Hour)
 	var kept error
 	calls := 0
-	keep := func() { calls++; kept = e.gateway().Keep(bg, b.ID, &until) }
+	keep := func() {
+		calls++
+		u := until
+		kept = e.gateway().Keep(bg, b.ID, &u)
+	}
 	pod := func(store builds.Store, storage s3artifact.Storage) *builds.Service {
 		return builds.NewService(builds.Options{Store: store, Dispatcher: e.disp, Now: e.clock.Now, Storage: storage})
 	}

@@ -366,6 +366,9 @@ func TestStart_PeopleOfOneWorkspaceShareIt(t *testing.T) {
 		t.Errorf("the places %d and %d, want 2 for the visitor of somebody else and 3 for the second of the workspace", d.Place, e.state(second).Place)
 	}
 	e.round()
+	if st := e.state(first); st.Place != 1 || !st.Machine {
+		t.Errorf("it is his turn, and he reads %+v", st)
+	}
 	if err := e.pod().end(bg, first.ID, EndedByVisitor); err != nil {
 		t.Fatal(err)
 	}

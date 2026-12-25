@@ -119,8 +119,8 @@ type Limits struct {
 	LinkLife        time.Duration
 	LinkStarts      int
 	LinksPerBuild   int
-	OpenPerSpace    int
-	DayPerSpace     int
+	OpenPerSpace    int           // of a workspace, and also of a person, see person
+	DayPerSpace     int           // the same for the starts of a day
 	Open            int           // in all, those that wait included
 	Orders          int           // at a time
 	Calls           int           // of visitors that use the database at a time, in one pod
