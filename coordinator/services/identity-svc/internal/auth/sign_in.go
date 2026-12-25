@@ -35,7 +35,7 @@ var ErrInvalidSignIn = errors.New("auth: a sign-in needs a kind and an e-mail ad
 // ErrAddressTaken is a Google account whose address came from another Google
 // account before. Google gives an address of a closed account to a new one, so
 // this need not be the same person.
-var ErrAddressTaken = errors.New("auth: this address belongs to another Google account; sign in by e-mail link")
+var ErrAddressTaken = Refusal{errors.New("auth: this address belongs to another Google account; sign in by e-mail link")}
 
 // signedIn is the user of a sign-in.
 type signedIn struct {

@@ -165,7 +165,7 @@ type Bundle struct {
 // StartGoogle returns the authorize URL + state token.
 func (s *Service) StartGoogle(ctx context.Context, returnTo string) (string, string, error) {
 	if err := s.checkReturnTo(returnTo); err != nil {
-		return "", "", err
+		return "", "", Refusal{err}
 	}
 	r, err := s.Google.Start(ctx, returnTo)
 	if err != nil {
@@ -178,15 +178,18 @@ func (s *Service) StartGoogle(ctx context.Context, returnTo string) (string, str
 // mints a session (creating a User or auto-merging as needed).
 func (s *Service) CompleteGoogle(ctx context.Context, code, state string, req *http.Request) (*Bundle, error) {
 	id, err := s.Google.Complete(ctx, code, state)
-	if err != nil {
+	if errors.Is(err, google.ErrUnavailable) || errors.Is(err, google.ErrNotConfigured) {
 		return nil, err
+	}
+	if err != nil {
+		return nil, Refusal{err}
 	}
 	return s.signInWithGoogle(ctx, id, req)
 }
 
 func (s *Service) signInWithGoogle(ctx context.Context, id *google.Identity, req *http.Request) (*Bundle, error) {
 	if !id.EmailVerified {
-		return nil, errors.New("auth: Google email not verified")
+		return nil, Refusal{errors.New("auth: Google email not verified")}
 	}
 	var bundle *Bundle
 	var found signedIn
@@ -300,7 +303,7 @@ func (s *Service) Wait() { s.mails.Wait() }
 // auto-merge in the magic-link → Google direction when applicable.
 func (s *Service) CompleteMagicLink(ctx context.Context, rawToken string, req *http.Request) (*Bundle, error) {
 	if rawToken == "" {
-		return nil, errors.New("auth: missing token")
+		return nil, Refusal{errors.New("auth: missing token")}
 	}
 	hash := tokens.SHA256Hex(rawToken)
 	var bundle *Bundle
@@ -308,8 +311,11 @@ func (s *Service) CompleteMagicLink(ctx context.Context, rawToken string, req *h
 	var email string
 	err := s.Store.WithTx(ctx, func(tx pgx.Tx) error {
 		m, err := s.Store.ConsumeMagicLinkToken(ctx, tx, hash)
+		if errors.Is(err, store.ErrNotFound) {
+			return Refusal{errors.New("auth: token invalid or expired")}
+		}
 		if err != nil {
-			return fmt.Errorf("auth: token invalid or expired")
+			return fmt.Errorf("auth: redeem the link: %w", err)
 		}
 		if m.Intent == store.IntentStepUp {
 			return s.completeStepUpTx(ctx, tx, m)
@@ -334,14 +340,17 @@ func (s *Service) CompleteMagicLink(ctx context.Context, rawToken string, req *h
 // refresh pair; the old refresh token is invalidated on commit.
 func (s *Service) Refresh(ctx context.Context, refreshToken string, req *http.Request) (*Bundle, error) {
 	if refreshToken == "" {
-		return nil, errors.New("auth: missing refresh token")
+		return nil, Refusal{errors.New("auth: missing refresh token")}
 	}
 	hash := tokens.SHA256Hex(refreshToken)
 	var bundle *Bundle
 	err := s.Store.WithTx(ctx, func(tx pgx.Tx) error {
 		sess, err := s.Store.FindSessionByRefreshHash(ctx, tx, hash)
+		if errors.Is(err, store.ErrNotFound) {
+			return Refusal{errors.New("auth: invalid refresh token")}
+		}
 		if err != nil {
-			return fmt.Errorf("auth: invalid refresh token")
+			return fmt.Errorf("auth: find the session: %w", err)
 		}
 		user, err := s.Store.GetUser(ctx, tx, sess.UserID)
 		if err != nil {
@@ -382,15 +391,18 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string, req *http.Re
 	return bundle, nil
 }
 
-// SignOut revokes the session attached to the refresh token.
+// SignOut revokes the session attached to the refresh token. Idempotent: a token
+// without a live session is signed out already.
 func (s *Service) SignOut(ctx context.Context, refreshToken string) error {
 	hash := tokens.SHA256Hex(refreshToken)
 	sess, err := s.Store.FindSessionByRefreshHash(ctx, nil, hash)
-	if err != nil {
-		// Idempotent: unknown tokens just return OK.
+	if err == nil {
+		err = s.Store.RevokeSession(ctx, nil, sess.ID)
+	}
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
-	return s.Store.RevokeSession(ctx, nil, sess.ID)
+	return err
 }
 
 // ListSessions returns every live session for the user.
@@ -409,7 +421,7 @@ func (s *Service) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID
 			return s.Store.RevokeSession(ctx, nil, sessionID)
 		}
 	}
-	return errors.New("auth: session not found")
+	return Refusal{errors.New("auth: session not found")}
 }
 
 // --- Step-up ------------------------------------------------------------
@@ -431,7 +443,7 @@ func (s *Service) RequestStepUp(ctx context.Context, userID uuid.UUID, sourceIP 
 // (the existing access token is still valid, only step_up_until changes).
 func (s *Service) completeStepUpTx(ctx context.Context, tx pgx.Tx, m *store.MagicLinkToken) error {
 	if m.UserID == nil {
-		return errors.New("auth: step-up token missing user binding")
+		return Refusal{errors.New("auth: step-up token missing user binding")}
 	}
 	// Step-up applies to the user's most-recent live session. Real-world
 	// UX should pass the session id explicitly, but the proto contract
@@ -441,7 +453,7 @@ func (s *Service) completeStepUpTx(ctx context.Context, tx pgx.Tx, m *store.Magi
 		return err
 	}
 	if len(sessions) == 0 {
-		return errors.New("auth: no live session to step-up")
+		return Refusal{errors.New("auth: no live session to step-up")}
 	}
 	until := time.Now().Add(s.StepUpTTL)
 	return s.Store.MarkSessionStepUp(ctx, tx, sessions[0].ID, until)
@@ -575,7 +587,8 @@ func requestMetadata(req *http.Request) (net.IP, string) {
 	if req == nil {
 		return nil, ""
 	}
-	return net.ParseIP(server.ClientIP(req.Header, req.RemoteAddr)), req.UserAgent()
+	// PostgreSQL takes UTF-8 only, and a header can hold any byte.
+	return net.ParseIP(server.ClientIP(req.Header, req.RemoteAddr)), strings.ToValidUTF8(req.UserAgent(), "?")
 }
 
 func identifierKindsToStrings(idents []store.Identifier) []string {

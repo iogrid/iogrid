@@ -65,7 +65,7 @@ type SiwsStartResult struct {
 func (s *Service) StartSiwsBinding(ctx context.Context, userID uuid.UUID, walletAddress string) (*SiwsStartResult, error) {
 	walletAddress = strings.TrimSpace(walletAddress)
 	if _, err := siws.DecodeAddress(walletAddress); err != nil {
-		return nil, err
+		return nil, Refusal{err}
 	}
 	nonce, err := siws.NewNonce()
 	if err != nil {
@@ -119,17 +119,20 @@ type SiwsCompleteResult struct {
 func (s *Service) CompleteSiwsBinding(ctx context.Context, userID uuid.UUID, walletAddress, signature string, createIfMissing bool, req *http.Request) (*SiwsCompleteResult, error) {
 	walletAddress = strings.TrimSpace(walletAddress)
 	if _, err := siws.DecodeAddress(walletAddress); err != nil {
-		return nil, err
+		return nil, Refusal{err}
 	}
 	// 1) Consume the challenge atomically. If the wallet retries with no
 	//    prior Start, this fails fast.
 	chal, err := s.challenges().Consume(ctx, walletAddress)
+	if errors.Is(err, siws.ErrChallengeNotFound) {
+		return nil, Refusal{err}
+	}
 	if err != nil {
 		return nil, err
 	}
 	// 2) Verify the signature against the EXACT bytes we issued.
 	if err := siws.VerifySignature(walletAddress, chal.Message, signature); err != nil {
-		return nil, err
+		return nil, Refusal{err}
 	}
 	// 3) Cross-check the user binding: if Start was called with a userID,
 	//    Complete must match — defends against an authenticated caller
@@ -139,7 +142,7 @@ func (s *Service) CompleteSiwsBinding(ctx context.Context, userID uuid.UUID, wal
 		expectedUser = userID.String()
 	}
 	if chal.UserID != "" && chal.UserID != expectedUser {
-		return nil, errors.New("siws: user_id does not match challenge")
+		return nil, Refusal{errors.New("siws: user_id does not match challenge")}
 	}
 
 	result := &SiwsCompleteResult{Address: walletAddress, BoundAt: time.Now().UTC()}
@@ -154,7 +157,7 @@ func (s *Service) CompleteSiwsBinding(ctx context.Context, userID uuid.UUID, wal
 			// Already bound. Allow idempotent re-bind to the same user;
 			// reject if some other user holds it.
 			if existing.UserID != userID {
-				return errors.New("siws: wallet already bound to another user")
+				return Refusal{errors.New("siws: wallet already bound to another user")}
 			}
 			// Touch + return existing binding without minting a new one.
 			//
@@ -186,7 +189,7 @@ func (s *Service) CompleteSiwsBinding(ctx context.Context, userID uuid.UUID, wal
 			bindUser = u
 		} else {
 			if !createIfMissing {
-				return errors.New("siws: anonymous bind requires create_if_missing=true")
+				return Refusal{errors.New("siws: anonymous bind requires create_if_missing=true")}
 			}
 			u := &store.User{
 				PrimaryEmail: "",
@@ -258,7 +261,7 @@ func (s *Service) ListBoundWallets(ctx context.Context, userID uuid.UUID) ([]sto
 func (s *Service) UnbindWallet(ctx context.Context, userID uuid.UUID, walletAddress string) error {
 	walletAddress = strings.TrimSpace(walletAddress)
 	if _, err := siws.DecodeAddress(walletAddress); err != nil {
-		return err
+		return Refusal{err}
 	}
 	if err := s.Store.WithTx(ctx, func(tx pgx.Tx) error {
 		ident, err := s.Store.FindIdentifierBySubjectAndUser(ctx, tx, store.KindSolana, walletAddress, userID)
