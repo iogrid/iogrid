@@ -52,7 +52,7 @@ type verdict struct {
 // check goes through an approval once more. It believes neither the sum nor the wallet that
 // billing-svc wrote down: who can write to that table cannot make the owner's signature, nor
 // a closed build with its charge.
-func (a approval) check() verdict {
+func (a approval) check(site string) verdict {
 	if a.stopped {
 		return verdict{back: "your payouts were stopped"}
 	}
@@ -62,7 +62,7 @@ func (a approval) check() verdict {
 	if a.network != "devnet" {
 		return verdict{wrong: "it is not for the test network"}
 	}
-	if payoutwallet.Check(a.owner, a.wallet, a.network, a.now.number, a.now.signature) != nil {
+	if payoutwallet.Check(site, a.owner, a.wallet, a.network, a.now.number, a.now.signature) != nil {
 		return verdict{wrong: "its owner did not sign for the wallet"}
 	}
 	var sum int64

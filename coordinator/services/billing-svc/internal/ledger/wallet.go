@@ -41,7 +41,7 @@ func (l *Ledger) AskWallet(ctx context.Context, owner uuid.UUID, wallet string) 
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw) // it never fails
 	a := Ask{Number: hex.EncodeToString(raw)}
-	a.Text = payoutwallet.Text(owner, wallet, Network, a.Number)
+	a.Text = payoutwallet.Text(l.limits.Site, owner, wallet, Network, a.Number)
 	err := l.pool.QueryRow(ctx, `
 		INSERT INTO payout_wallet_ask (owner_user_id, wallet, number) VALUES ($1, $2, $3)
 		    ON CONFLICT (owner_user_id) DO UPDATE SET wallet = $2, number = $3, made_at = now()
@@ -53,7 +53,7 @@ func (l *Ledger) AskWallet(ctx context.Context, owner uuid.UUID, wallet string) 
 // SetWallet makes a wallet that has signed its Ask the one of an owner, and writes to him
 // at mailTo when that is not empty. The same call again changes nothing.
 func (l *Ledger) SetWallet(ctx context.Context, owner uuid.UUID, wallet, number, signature, mailTo string) error {
-	if err := payoutwallet.Check(owner, wallet, Network, number, signature); err != nil {
+	if err := payoutwallet.Check(l.limits.Site, owner, wallet, Network, number, signature); err != nil {
 		return badWallet(err)
 	}
 	return l.wallet(ctx, owner, func(tx pgx.Tx, now Wallet) (*Refusal, error) {

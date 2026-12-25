@@ -78,11 +78,13 @@ type Limits struct {
 
 	EarningAge time.Duration // from the close of a build until what it earned is payable
 	WalletWait time.Duration // from the day a wallet is set until it can be paid to
+	Site       string        // its name stands in the text that an owner signs for his wallet
 
-	Payouts           bool // false: no payout is approved
+	Payouts           bool          // false: no payout is approved
+	PayoutEvery       time.Duration // from one payout of an owner to his next
 	PayoutMin         int64
 	PayoutOwnerPerDay int64
-	PayoutAllPerDay   int64 // of all owners together
+	PayoutAllPerDay   int64 // of all owners together, at least what one may have
 }
 
 // Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016, but for
@@ -457,7 +459,7 @@ func (l *Ledger) Refund(ctx context.Context, build, who, why string) (Hold, erro
 		case h.ClosedAt == nil:
 			h, err = end(ctx, tx, *h, 0, nil, who, why)
 		case h.ChargedMinutes > 0 && !h.Refunded:
-			if no, err := reverse(ctx, tx, build); no != nil || err != nil {
+			if no, err := paidOut(ctx, tx, build); no != nil || err != nil {
 				return no, err
 			}
 			err = post(ctx, tx, entry{h.WorkspaceID, "refund", build, h.Charged(), 0, who, why})

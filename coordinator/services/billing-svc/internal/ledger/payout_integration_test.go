@@ -22,7 +22,8 @@ const anHour = 25_500_000_000
 
 func paying(t *testing.T, min, owner, all int64) *Ledger {
 	limits := wide
-	limits.Payouts, limits.PayoutMin, limits.PayoutOwnerPerDay, limits.PayoutAllPerDay = true, min*Grid, owner*Grid, all*Grid
+	limits.Payouts, limits.PayoutEvery = true, 24*time.Hour
+	limits.PayoutMin, limits.PayoutOwnerPerDay, limits.PayoutAllPerDay = min*Grid, owner*Grid, all*Grid
 	return fresh(t, limits)
 }
 
@@ -37,6 +38,18 @@ func (l *Ledger) day(t *testing.T) {
 func (l *Ledger) tomorrow(t *testing.T) {
 	t.Helper()
 	l.around(t, `UPDATE owner_payout SET day = day - 1, created_at = created_at - interval '1 day'`)
+}
+
+// later moves all payouts back by a time, within the same day.
+func (l *Ledger) later(t *testing.T, d time.Duration) {
+	t.Helper()
+	l.around(t, `UPDATE owner_payout SET created_at = created_at - $1::interval`, d)
+}
+
+// pay sends a payout, as payout-svc does.
+func (l *Ledger) pay(t *testing.T, p aPayout) {
+	t.Helper()
+	l.exec(t, `UPDATE payout_attempt SET outcome = 'paid', ended_at = now() WHERE id = $1`, l.signed(t, p, false))
 }
 
 // around does what the guards of the database refuse to everybody, to make a state for a test.
@@ -77,7 +90,7 @@ func (l *Ledger) payouts(t *testing.T, owner uuid.UUID) []aPayout {
 	rows, err := l.pool.Query(t.Context(), `
 		SELECT p.id, p.wallet, p.amount, array(SELECT build_id FROM owner_payout_item WHERE payout_id = p.id ORDER BY build_id),
 		       p.paid_at IS NOT NULL, p.returned_at IS NOT NULL, p.return_reason
-		  FROM owner_payout p WHERE owner_user_id = $1 ORDER BY day`, owner)
+		  FROM owner_payout p WHERE owner_user_id = $1 ORDER BY created_at`, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +144,7 @@ func says(t *testing.T, err error, want string) {
 	}
 }
 
-func TestThePayoutOfADay(t *testing.T) {
+func TestAPayout(t *testing.T) {
 	l := paying(t, 30, 1000, 10_000)
 	ws, mac, owner, wallet := l.funded(t, 10_000), uuid.New(), uuid.New(), newWallet()
 	first := l.charged(t, ws, mac, owner, time.Hour)
@@ -166,14 +179,218 @@ func TestThePayoutOfADay(t *testing.T) {
 		t.Errorf("an owner without a wallet has %d payouts", n)
 	}
 
-	// Once a day, also when more was earned since.
+	// What was earned since waits for the next one, and that one until this one has ended.
 	l.hours(t, ws, owner, 3)
 	l.day(t)
 	l.one(t, owner)
 	l.tomorrow(t)
 	l.day(t)
+	l.one(t, owner)
+	l.pay(t, p)
+	l.day(t)
 	if all := l.payouts(t, owner); len(all) != 2 || all[1].Amount != 3*anHour {
-		t.Errorf("the next day: %+v", all)
+		t.Errorf("the next one: %+v", all)
+	}
+}
+
+// With a rhythm of ten minutes an owner gets several payouts on a day. The limits stay those
+// of a day.
+func TestTheRhythm(t *testing.T) {
+	l := paying(t, 10, 60, 10_000)
+	l.limits.PayoutEvery = 10 * time.Minute
+	ws, owner := l.funded(t, 10_000), uuid.New()
+	l.setUsable(t, owner, newWallet())
+	is := func(want int, what string) aPayout {
+		t.Helper()
+		l.day(t)
+		if err := l.approve(t.Context(), owner); err != nil { // also when it is asked for him alone
+			t.Fatal(err)
+		}
+		all := l.payouts(t, owner)
+		if len(all) != want {
+			t.Fatalf("%s: %d payouts, want %d", what, len(all), want)
+		}
+		return all[len(all)-1]
+	}
+
+	l.hours(t, ws, owner, 1)
+	first := is(1, "the first")
+	l.hours(t, ws, owner, 1)
+	l.later(t, time.Hour)
+	is(1, "an hour later, while the first is open")
+	l.later(t, -time.Hour)
+	l.pay(t, first)
+	is(1, "at once after the first is paid")
+	l.later(t, 9*time.Minute+50*time.Second)
+	is(1, "a little before ten minutes")
+	l.later(t, 10*time.Second)
+	second := is(2, "after ten minutes")
+	if second.Amount != anHour || slices.Equal(first.Builds, second.Builds) {
+		t.Errorf("the second is %+v after %+v", second, first)
+	}
+
+	l.pay(t, second)
+	l.hours(t, ws, owner, 1) // 76.5 GRID are more than the 60 of a day
+	l.later(t, time.Hour)
+	is(2, "over the limit of the day")
+	l.around(t, `UPDATE owner_payout SET day = day - 1`)
+	is(3, "on the next day")
+	if n := l.count(t, `alarm`); n != 0 {
+		t.Errorf("%d alarms", n)
+	}
+}
+
+// A wallet from which each payout comes back must not cost a fee and an alarm every ten minutes.
+func TestThePayoutThatCameBack(t *testing.T) {
+	l := paying(t, 10, 1000, 10_000)
+	l.limits.PayoutEvery = 10 * time.Minute
+	ws, owner, wallet := l.funded(t, 10_000), uuid.New(), newWallet()
+	l.setUsable(t, owner, wallet)
+	l.hours(t, ws, owner, 1)
+	l.day(t)
+	n := 1
+	next := func(wait time.Duration) {
+		t.Helper()
+		l.later(t, wait-10*time.Second)
+		l.day(t)
+		if got := len(l.payouts(t, owner)); got != n {
+			t.Fatalf("a little before %s there are %d payouts, want %d", wait, got, n)
+		}
+		l.later(t, 10*time.Second)
+		l.day(t)
+		n++
+		if got := len(l.payouts(t, owner)); got != n {
+			t.Fatalf("after %s there are %d payouts, want %d", wait, got, n)
+		}
+	}
+	back := func() {
+		t.Helper()
+		l.exec(t, `SELECT payout_return(id, 'a test') FROM owner_payout WHERE paid_at IS NULL AND returned_at IS NULL`)
+	}
+	for _, wait := range []time.Duration{20 * time.Minute, 40 * time.Minute, 80 * time.Minute, 160 * time.Minute} {
+		back()
+		next(wait)
+	}
+	for range 5 { // up to a day, never longer
+		back()
+		l.around(t, `UPDATE owner_payout SET created_at = created_at - interval '1 day', day = day - 1`)
+		l.day(t)
+		n++
+	}
+	if got := len(l.payouts(t, owner)); got != n {
+		t.Fatalf("%d payouts, want one for each day: %d", got, n)
+	}
+
+	// One that is paid ends it, and so does another wallet.
+	all := l.payouts(t, owner)
+	l.pay(t, all[len(all)-1])
+	l.hours(t, ws, owner, 1)
+	next(10 * time.Minute)
+	back()
+	l.setUsable(t, owner, newWallet())
+	next(10 * time.Minute)
+}
+
+// A little build, then one that is just below the limit of a day: together they never fit into
+// a day, and the little one alone is less than the smallest payout.
+func TestALittleBuildBeforeALargeOne(t *testing.T) {
+	l := paying(t, 10, 28, 10_000)
+	ws, owner := l.funded(t, 10_000), uuid.New()
+	little := l.charged(t, ws, uuid.New(), owner, 10*time.Minute) // 4.25
+	l.setUsable(t, owner, newWallet())
+	l.day(t)
+	if n := l.count(t, `owner_payout`); n != 0 {
+		t.Fatalf("less than the smallest payout, and no other build behind it: %d payouts", n)
+	}
+	l.hours(t, ws, owner, 3) // 25.5 each
+	for range 4 {
+		l.day(t)
+		all := l.payouts(t, owner)
+		if len(all) == 0 {
+			t.Fatal("nothing is ever paid")
+		}
+		l.pay(t, all[len(all)-1])
+		l.tomorrow(t)
+	}
+	all := l.payouts(t, owner)
+	if len(all) != 4 || !slices.Equal(all[0].Builds, []string{little}) || all[1].Amount != anHour || all[3].Amount != anHour {
+		t.Errorf("%+v", all)
+	}
+
+	// When it is only the others who have used up the day, the little one waits for a whole day.
+	l = paying(t, 10, 28, 40)
+	ws, owner = l.funded(t, 10_000), uuid.New()
+	other := uuid.New()
+	l.hours(t, ws, other, 1)
+	l.setUsable(t, other, newWallet())
+	l.charged(t, ws, uuid.New(), owner, 10*time.Minute)
+	l.charged(t, ws, uuid.New(), owner, 40*time.Minute)
+	l.setUsable(t, owner, newWallet())
+	l.day(t)
+	l.one(t, other)
+	if all := l.payouts(t, owner); len(all) != 0 {
+		t.Errorf("%+v", all)
+	}
+}
+
+// An owner who should have been paid and was not is an alarm, once a day.
+func TestAnOwnerWhoGetsNothing(t *testing.T) {
+	l := paying(t, 10, 1000, 10_000)
+	l.limits.PayoutEvery = 10 * time.Minute
+	ws, owner := l.funded(t, 10_000), uuid.New()
+	build := l.hours(t, ws, owner, 1)[0]
+	l.setUsable(t, owner, newWallet())
+	l.charged(t, ws, uuid.New(), uuid.New(), time.Hour) // of an owner without a wallet
+	is := func(want int, what string) {
+		t.Helper()
+		if err := l.lookAtPayouts(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if n := l.count(t, `alarm WHERE kind = 'owner_waits' AND text LIKE '1 owner(s)%' || $1 || '%'`, owner); n != want {
+			t.Fatalf("%s: %d alarms, want %d", what, n, want)
+		}
+	}
+	payable := func(ago time.Duration) {
+		l.around(t, `UPDATE earning SET payable_from = now() - $1::interval, closed_at = now() - interval '9 days'`, ago)
+	}
+	usable := func(ago time.Duration) {
+		l.around(t, `UPDATE payout_wallet SET usable_at = now() - $1::interval, set_at = now() - interval '9 days'`, ago)
+	}
+
+	day := 24*time.Hour + 10*time.Minute
+	payable(day - time.Minute)
+	usable(day + time.Minute)
+	is(0, "payable for less than a day")
+	payable(day + time.Minute)
+	usable(day - time.Minute)
+	is(0, "a wallet that is new")
+	usable(day + time.Minute)
+	l.limits.PayoutMin = 26 * Grid
+	is(0, "too little for a payout")
+	l.limits.PayoutMin = 10 * Grid
+	l.limits.PayoutOwnerPerDay = 25 * Grid
+	is(0, "a build with an alarm of its own")
+	l.limits.PayoutOwnerPerDay = 1000 * Grid
+	l.limits.Payouts = false
+	is(0, "payouts are off")
+	l.limits.Payouts = true
+	is(1, "waits for more than a day")
+	is(1, "a second look on the same day")
+
+	l.around(t, `UPDATE alarm SET reference = 'yesterday'`)
+	is(2, "the next day")
+	l.around(t, `UPDATE alarm SET reference = 'before'  WHERE reference <> 'yesterday'`)
+	l.day(t)
+	p := l.one(t, owner)
+	l.pay(t, p)
+	l.charged(t, ws, uuid.New(), owner, time.Hour)
+	payable(day + time.Minute)
+	is(2, "one was paid today")
+	l.tomorrow(t)
+	l.later(t, time.Hour)
+	is(3, "nothing since the last one, and enough is there")
+	if !slices.Equal(p.Builds, []string{build}) {
+		t.Errorf("%+v", p)
 	}
 }
 
@@ -213,7 +430,7 @@ func TestTheApprovalLooksAgain(t *testing.T) {
 	l.one(t, twice)
 	l.hours(t, ws, twice, 2)
 	if err := l.approve(t.Context(), twice); err != nil {
-		t.Errorf("a second payout of the day is no error, there is just none: %v", err)
+		t.Errorf("a second one while the first is open is no error, there is just none: %v", err)
 	}
 	l.one(t, twice)
 }
@@ -242,7 +459,7 @@ func TestTheLimitsOfTheDay(t *testing.T) {
 		t.Errorf("the limit for all raised %d alarms", n)
 	}
 
-	// A payout that came back leaves its room to others, but not to its owner on the same day.
+	// A payout that came back leaves its room to others, but not to its owner at once.
 	p := l.one(t, owners[0])
 	l.exec(t, `SELECT payout_return($1, 'a test')`, p.ID)
 	last := uuid.New()
@@ -262,11 +479,23 @@ func TestTheLimitOfAnOwner(t *testing.T) {
 	l.hours(t, l.funded(t, 10_000), owner, 3)
 	l.setUsable(t, owner, newWallet())
 	l.day(t)
-	if p := l.one(t, owner); p.Amount != 2*anHour {
+	p := l.one(t, owner)
+	if p.Amount != 2*anHour {
 		t.Errorf("%+v", p)
 	}
 	if n := l.count(t, `alarm`); n != 0 {
 		t.Errorf("%d alarms", n)
+	}
+
+	// What he got today counts, also when it is paid and the rhythm would let him have more.
+	l.pay(t, p)
+	l.limits.PayoutEvery = 0
+	l.day(t)
+	l.one(t, owner)
+	l.tomorrow(t)
+	l.day(t)
+	if p := l.payouts(t, owner); len(p) != 2 {
+		t.Errorf("on the next day: %+v", p)
 	}
 }
 
@@ -299,7 +528,6 @@ func TestABuildLargerThanTheLimit(t *testing.T) {
 
 	// With a higher limit it is paid like any other.
 	l.limits.PayoutOwnerPerDay = 100 * Grid
-	l.tomorrow(t)
 	l.day(t)
 	if p := l.one(t, alone); p.Amount != anHour {
 		t.Errorf("%+v", p)
@@ -513,7 +741,7 @@ func TestTheRentOfAnAccount(t *testing.T) {
 	next := func(days int) aPayout {
 		t.Helper()
 		l.around(t, `UPDATE payout_attempt SET created_at = created_at - make_interval(days => $1)`, days)
-		l.around(t, `UPDATE owner_payout SET day = day - $1::int`, days)
+		l.around(t, `UPDATE owner_payout SET day = day - $1::int, created_at = created_at - make_interval(days => $1::int)`, days)
 		return l.ready(t, ws, owner, wallet)
 	}
 
@@ -548,7 +776,7 @@ func TestAPayoutThatNobodySends(t *testing.T) {
 	if n := old(); n != 0 {
 		t.Errorf("%d alarms on the first day", n)
 	}
-	l.around(t, `UPDATE owner_payout SET created_at = now() - interval '25 hours'`)
+	l.later(t, 25*time.Hour)
 	if a, b := old(), old(); a != 1 || b != 1 {
 		t.Errorf("%d and %d alarms after a day", a, b)
 	}

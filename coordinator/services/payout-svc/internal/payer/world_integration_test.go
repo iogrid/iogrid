@@ -44,8 +44,9 @@ func fresh(t *testing.T) *world {
 		t.Skip("DATABASE_URL is not set")
 	}
 	w := &world{T: t, set: Settings{
-		OwnerPerDay: 1_000 * grid, AllPerDay: 10_000 * grid, LamportsPerDay: 100_000_000,
+		Site: site, OwnerPerDay: 1_000 * grid, AllPerDay: 10_000 * grid, LamportsPerDay: 100_000_000,
 		Every: time.Millisecond, Open: time.Millisecond, Second: time.Millisecond, Check: time.Hour, Late: time.Hour,
+		Skew: -time.Second, // the chain counts in whole seconds: no start waits for the next one
 	}}
 	w.db = w.connect(nil)
 	w.do(`DROP SCHEMA public CASCADE; CREATE SCHEMA public`)
@@ -125,20 +126,18 @@ func (w *world) wallet(owner uuid.UUID) string {
 		w.Fatal(err)
 	}
 	address, number := payoutwallet.Base58(pub), uuid.NewString()
-	signature := payoutwallet.Base58(ed25519.Sign(key, []byte(payoutwallet.Text(owner, address, "devnet", number))))
+	signature := payoutwallet.Base58(ed25519.Sign(key, []byte(payoutwallet.Text(site, owner, address, "devnet", number))))
 	w.do(`INSERT INTO payout_wallet_of (wallet, owner_user_id) VALUES ($1, $2)`, address, owner)
 	w.do(`INSERT INTO payout_wallet (owner_user_id, wallet, network, number, signature, set_at, usable_at)
 		VALUES ($1, $2, 'devnet', $3, $4, now() - interval '9 days', now() - interval '6 days')`, owner, address, number, signature)
 	return address
 }
 
-// approve writes down a payout of so many builds as billing-svc does. The later ones of an
-// owner are given an earlier day, because there is one for each day.
+// approve writes down a payout of so many builds as billing-svc does.
 func (w *world) approve(owner uuid.UUID, wallet string, builds int) uuid.UUID {
 	w.Helper()
 	id := uuid.New()
-	w.around(`INSERT INTO owner_payout (id, owner_user_id, wallet, amount, network, day)
-		VALUES ($1, $2, $3, $4, 'devnet', (now() AT TIME ZONE 'UTC')::date - (SELECT count(*)::int FROM owner_payout WHERE owner_user_id = $2))`,
+	w.around(`INSERT INTO owner_payout (id, owner_user_id, wallet, amount, network) VALUES ($1, $2, $3, $4, 'devnet')`,
 		id, owner, wallet, int64(builds)*earned)
 	for range builds {
 		build, customer := strings.ReplaceAll(uuid.NewString(), "-", ""), uuid.New()

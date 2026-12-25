@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -440,10 +442,10 @@ func TestARestoredDatabase(t *testing.T) {
 	payout, wallet, _ := w.one()
 	w.ends()
 	signature := w.net.Sent()[0]
-	forget := func() {
-		w.around(`DELETE FROM payout_attempt; DELETE FROM payout_look; UPDATE owner_payout SET paid_at = NULL, signature = NULL`)
+	takeBack := func() {
+		w.around(forget)
 	}
-	forget()
+	takeBack()
 	w.until(w.worker(nil), func() bool { return w.alarms() != "" })
 	w.rounds(w.worker(nil), 20)
 	w.alarmed("history")
@@ -459,6 +461,95 @@ func TestARestoredDatabase(t *testing.T) {
 	w.must(next, "paid: paid")
 	w.got(wallet, earned)
 	w.got(second, earned)
+}
+
+const forget = `DELETE FROM payout_attempt; DELETE FROM payout_look; UPDATE owner_payout SET paid_at = NULL, signature = NULL`
+
+// The tables go back to an earlier hour while a worker works. It knows more than they do.
+func TestTheBooksGoBackUnderAWorker(t *testing.T) {
+	const newest = `(SELECT max(id) FROM payout_attempt)`
+	for _, when := range []string{"between two rounds", "while a payout is signed", "just after one was signed", "and its number was given again"} {
+		t.Run(when, func(t *testing.T) {
+			w := fresh(t)
+			payout, wallet, _ := w.one()
+			p := w.worker(nil)
+			w.until(p, func() bool { return w.is(payout) == "paid: paid" })
+			var once sync.Once
+			w.net.OnSend(func(int) fakechain.Verdict {
+				w.net.PerCall(1)
+				if when == "just after one was signed" {
+					once.Do(func() { w.around(`DELETE FROM payout_attempt WHERE id = ` + newest) })
+				}
+				return fakechain.Verdict{Last: true}
+			})
+			second, his, _ := w.one()
+			underWay := func() bool { return w.is(second) == "open: under way" && len(w.net.Sent()) > 1 }
+			switch when {
+			case "between two rounds":
+				w.until(p, underWay)
+				w.around(forget)
+			case "and its number was given again":
+				w.until(p, underWay)
+				w.around(`UPDATE payout_attempt SET signature = reverse(signature) WHERE id = ` + newest)
+			case "while a payout is signed":
+				w.net.OnCall(func(method string) error {
+					if method == "getLatestBlockhash" {
+						once.Do(func() { w.around(forget) })
+					}
+					return nil
+				})
+			}
+			// The worker that goes on, and its next turn as well.
+			w.until(p, func() bool { return w.alarms() != "" })
+			w.net.Advance(400)
+			rounds, looks := w.net.Calls("getGenesisHash"), 0
+			w.until(p, func() bool { looks++; return looks > 50 })
+			if w.net.Calls("getGenesisHash") != rounds {
+				t.Error("it goes on")
+			}
+			w.alarmed("books")
+			w.got(wallet, earned)
+			if n := len(w.net.Got(his)); n > 1 || n == 1 && when == "while a payout is signed" {
+				t.Errorf("the second wallet was paid %d times", n)
+			}
+
+			// A new one reads the past of the wallet, and stops as well.
+			w.until(w.worker(nil), func() bool { return strings.Contains(w.alarms(), "history") })
+			w.got(wallet, earned)
+		})
+	}
+}
+
+// As the next one, but the node that names the newest final block is behind.
+func TestTheWaitIsNotCountedFromAnOldBlock(t *testing.T) {
+	for _, old := range []int{0, 100, 140, 200, 400, -400} { // below 0: only at the first question
+		t.Run(strconv.Itoa(old), func(t *testing.T) {
+			w := fresh(t)
+			w.set.Skew = 0
+			w.net.OnSend(func(n int) fakechain.Verdict { w.net.PerCall(0); return fakechain.Verdict{Last: n == 1} })
+			payout, wallet, _ := w.one()
+			w.until(w.worker(nil), func() bool { return len(w.net.Sent()) > 0 })
+			w.net.Advance(20)
+			w.net.PerCall(1)
+			w.net.Old("getEpochInfo finalized", max(old, -old))
+			asked := 0
+			w.net.OnCall(func(method string) error {
+				if method == "getEpochInfo" {
+					if asked++; asked > 1 && old < 0 {
+						w.net.Old("", 0)
+					}
+				}
+				return nil
+			})
+			w.around(forget)
+			w.until(w.worker(nil), func() bool {
+				return w.alarms() != "" || strings.HasPrefix(w.is(payout), "paid") || len(w.net.Sent()) > 3
+			})
+			w.net.Advance(400)
+			w.alarmed("history")
+			w.got(wallet, earned)
+		})
+	}
 }
 
 // The same while the transaction is still on its way: the wait at the start is long enough
@@ -528,6 +619,39 @@ func TestStrangersDoNotStopThePayouts(t *testing.T) {
 	w.must(payout, "paid: paid")
 	w.got(wallet, earned)
 	w.alarmed("")
+}
+
+// The node has a transaction of a stranger and does not give it out. The payouts wait, the
+// alarm names it, and once a person has looked at it they go on.
+func TestATransactionThatCannotBeRead(t *testing.T) {
+	w := fresh(t)
+	w.set.Late = 0
+	first, second := w.net.Gift(), w.net.Gift()
+	w.net.Gift()
+	refused := false
+	w.net.OnCall(func(method string) error {
+		if method == "getTransaction" && !refused { // the newest first, and that is the third
+			refused = true
+			return nil
+		}
+		if method == "getTransaction" {
+			return errors.New("transaction version (1) is not supported by the requesting client")
+		}
+		return nil
+	})
+	payout, wallet, _ := w.one()
+	w.until(w.worker(nil), func() bool { return w.alarms() != "" })
+	w.rounds(w.worker(nil), 20)
+	w.alarmed("unread")
+	if text := w.text(`SELECT text FROM alarm`); !strings.HasSuffix(text, "They are: "+second+", "+first) {
+		t.Errorf("the alarm does not name %s and %s: %s", second, first, text)
+	}
+	w.must(payout, "open")
+	w.sent(0)
+	w.do(`SELECT payout_seen(one, NULL, 'an operator') FROM unnest($1::text[]) one`, []string{first, second})
+	w.ends()
+	w.must(payout, "paid: paid")
+	w.got(wallet, earned)
 }
 
 func TestTheHistoryReachesBackToTheLastLook(t *testing.T) {
@@ -672,12 +796,14 @@ func TestTheLimitsOfADay(t *testing.T) {
 	t.Run("of an owner", func(t *testing.T) {
 		w := fresh(t)
 		w.set.OwnerPerDay = 2 * earned
-		_, wallet, owner := w.one()
-		w.approve(owner, wallet, 1)
+		first, wallet, owner := w.one()
+		p := w.worker(nil)
+		w.until(p, func() bool { return w.is(first) == "paid: paid" })
+		second := w.approve(owner, wallet, 1)
+		w.until(p, func() bool { return w.is(second) == "paid: paid" })
 		third := w.approve(owner, wallet, 1)
 		other, _, _ := w.one()
-		p := w.worker(nil)
-		w.until(p, func() bool { return strings.Count(w.books(), "paid: paid") == 3 })
+		w.until(p, func() bool { return w.is(other) == "paid: paid" })
 		w.rounds(p, 20)
 		w.must(third, "open")
 		w.must(other, "paid: paid")

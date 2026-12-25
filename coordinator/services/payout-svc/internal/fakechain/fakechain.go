@@ -109,6 +109,7 @@ type Chain struct {
 	onAnswer func(method string)
 	sent     []string
 	calls    map[string]int
+	old      map[string]int
 }
 
 // New starts a chain on which the paying wallet has SOL and GRID, both in their smallest unit.
@@ -173,6 +174,10 @@ func (c *Chain) Advance(n int) { c.do(func() { c.advance(n) }) }
 
 // PerCall is how many blocks are made between two calls.
 func (c *Chain) PerCall(n int) { c.do(func() { c.perCall = n }) }
+
+// Old lets another node, so many blocks behind, answer one kind of question:
+// "<method> <commitment>".
+func (c *Chain) Old(what string, n int) { c.do(func() { c.old = map[string]int{what: n} }) }
 
 // Lag makes the statuses of transactions so many blocks old.
 func (c *Chain) Lag(n int) { c.do(func() { c.lag = n }) }
@@ -544,7 +549,7 @@ func (c *Chain) answer(method string, params []json.RawMessage, verdict Verdict)
 		}
 	}
 	behind := map[string]int{"processed": 0, "confirmed": 1, "": final, "finalized": final}[o.Commitment]
-	n := len(c.blocks) - behind // the blocks that count
+	n := len(c.blocks) - behind - c.old[method+" "+o.Commitment] // the blocks that count
 	tip := c.blocks[n-1]
 	if o.MinContextSlot > tip.slot {
 		return nil, fmt.Errorf("minimum context slot has not been reached")

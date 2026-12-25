@@ -35,20 +35,27 @@ data:
   IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS: "20"
   IOGRID_CREDIT_GRANT_MAX: "1000"
   IOGRID_CREDIT_GRANTS_PER_DAY: "10000"
-  # How long after its build an earning of a provider can be paid out (ADR
-  # 0009): a day on the test network. With real money it is 168h, which is
-  # also what the service takes when nothing is set here.
-  IOGRID_EARNING_AGE: "24h"
-  # How long a new wallet of an owner waits before anything is paid to it: the time in which
-  # he notices a change that was not his. 168h with real money.
-  IOGRID_WALLET_WAIT: "24h"
-  # Whether payouts are approved (ADR 0009, section 6): off, or devnet. Switch it on after
-  # payout-svc runs and its wallet is filled. The other three are in whole GRID: the smallest
-  # payout, and the most for one owner and for all owners together in one day.
-  IOGRID_PAYOUTS: "off"
-  IOGRID_PAYOUT_MIN: "10"
+  # The times below are short because the test network's GRID has no value
+  # and who tries it wants to see it arrive (ADR 0009). With real money the
+  # first two are 168h and the third 24h, which is also what the service takes when
+  # nothing is set here.
+  #
+  # How long after its build an earning of a provider can be paid out: the time
+  # in which the build can be refunded to the customer.
+  IOGRID_EARNING_AGE: "10m"
+  # How long a new wallet of an owner waits before anything is paid to it: the
+  # time in which he notices a change that was not his.
+  IOGRID_WALLET_WAIT: "10m"
+  # How long after a payout an owner gets his next one.
+  IOGRID_PAYOUT_EVERY: "10m"
+  # The smallest payout in whole GRID; 10 with real money, and when nothing is set here.
+  IOGRID_PAYOUT_MIN: "1"
+  # The most for one owner, and for all owners together, in one day, in whole GRID.
   IOGRID_PAYOUT_OWNER_PER_DAY: "1000"
   IOGRID_PAYOUT_ALL_PER_DAY: "10000"
+  # Whether payouts are approved (ADR 0009, section 6): off, or devnet. Switch it on after
+  # payout-svc runs and its wallet is filled.
+  IOGRID_PAYOUTS: "off"
   # FILL IN per installation, in its overlay or in billing-svc-secrets: the
   # address that gets a mail about each new alarm. Empty: nobody does.
   IOGRID_ALARM_MAIL_TO: ""

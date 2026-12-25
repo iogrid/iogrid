@@ -39,6 +39,7 @@ const (
 var wide = Limits{
 	MinutesPerDay: 1_000_000, OpenBuilds: 1_000_000, BuildsPerHour: 1_000_000, WorkspaceOpenBuilds: 1_000_000,
 	GrantMax: 1_000_000 * Grid, GrantsPerDay: 1_000_000 * Grid,
+	Site: "iogrid.example",
 }
 
 // fresh returns a ledger on an empty database. At the end of the test every

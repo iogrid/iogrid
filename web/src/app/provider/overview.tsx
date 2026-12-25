@@ -153,7 +153,11 @@ export function ProvideOverview() {
         <StatsCard
           label="Earned"
           value={earnings ? formatLedgerGrid(earnings.earned.amount) : "—"}
-          hint="Your share of the builds. Paying out is not open yet."
+          hint={
+            earnings && !earnings.paying_out
+              ? "Your share of the builds. Paying out is not open yet."
+              : "Your share of the builds."
+          }
         />
         <StatsCard
           label="Bandwidth used"
