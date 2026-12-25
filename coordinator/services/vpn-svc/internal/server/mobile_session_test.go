@@ -575,7 +575,7 @@ type hintStore struct {
 
 func (s *hintStore) SelectProviderAcrossRegions(_ context.Context, clientIP string) (uuid.UUID, string, error) {
 	s.hints[clientIP]++
-	return uuid.Nil, "", errors.New("no provider")
+	return uuid.Nil, "", store.ErrNoProvider
 }
 
 func TestRequestSession_InventedAddressesAreOneClient(t *testing.T) {

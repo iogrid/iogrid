@@ -63,7 +63,8 @@ const (
 	restLook  = 100
 )
 
-// DemosWait says when the machines of demos (ADR 0006) go behind the builds that wait.
+// DemosWait says when the machines of demos (ADR 0006) go behind the builds that wait, or in
+// front of them: at a demo a person sits and looks at the screen, a build runs by itself.
 type DemosWait string
 
 const (
@@ -71,6 +72,8 @@ const (
 	DemosWaitOneMac DemosWait = "one-mac"
 	DemosWaitAlways DemosWait = "always"
 	DemosWaitNever  DemosWait = "never"
+	// DemosFirst: a demo gets the next free Mac. Builds that run go on to their end.
+	DemosFirst DemosWait = "first"
 )
 
 // ErrNoJob is what D.Job returns for a build that the build-gateway has nothing
@@ -417,6 +420,9 @@ func (d *D) queued(ctx context.Context) ([]*store.Workload, error) {
 		} else {
 			builds = append(builds, w)
 		}
+	}
+	if d.DemosWait == DemosFirst {
+		return append(demos, builds...), nil
 	}
 	return append(builds, demos...), nil
 }

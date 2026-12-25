@@ -57,7 +57,7 @@ func (a *API) ListSessionsForAccount(w http.ResponseWriter, r *http.Request) {
 	ctx := clients.WithCallerClaims(r.Context(), claims)
 	resp, err := a.Clients.Auth.ListSessions(ctx, &identityv1.ListSessionsRequest{})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -109,7 +109,7 @@ func (a *API) RevokeAccountSession(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

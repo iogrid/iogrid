@@ -150,7 +150,7 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err := g.Wait(); err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	var recent []*providersv1.AuditEvent
@@ -244,7 +244,7 @@ func (a *API) GetProviderSchedule(w http.ResponseWriter, r *http.Request) {
 		ProviderId: &commonv1.UUID{Value: pid},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	env, err := scheduleEnvelope(resp.GetConfig(), true, owned)
@@ -274,7 +274,7 @@ func (a *API) UpdateProviderSchedule(w http.ResponseWriter, r *http.Request) {
 		Config json.RawMessage `json:"config"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, sharedserver.BodyStatus(err), "bad_request", err.Error())
+		writeFailure(w, r, sharedserver.BodyStatus(err), "bad_request", err)
 		return
 	}
 	if len(body.Config) == 0 || string(body.Config) == "null" {
@@ -283,14 +283,14 @@ func (a *API) UpdateProviderSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := &providersv1.SchedulingConfig{}
 	if err := protojson.Unmarshal(body.Config, cfg); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	id, ok := parseUUIDParam(w, cfg.GetProviderId().GetValue(), "config.provider_id")
 	if !ok {
 		return
 	}
-	owned, ok := a.listOwnedProviders(w, r.Context(), claims.UserID().String())
+	owned, ok := a.listOwnedProviders(w, r, claims.UserID().String())
 	if !ok || !requireOwned(w, owned, id.String()) {
 		return
 	}
@@ -299,7 +299,7 @@ func (a *API) UpdateProviderSchedule(w http.ResponseWriter, r *http.Request) {
 		Config: cfg,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -392,7 +392,7 @@ func (a *API) GetProviderEarnings(w http.ResponseWriter, r *http.Request) {
 		Window:     window,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	// protojson so totalEarned / byWorkloadType Money fields arrive as
@@ -428,7 +428,7 @@ func (a *API) GetProviderEarnings(w http.ResponseWriter, r *http.Request) {
 // Mac, so /provide/schedule rendered the wrong caps. Issue #325 (family
 // of #305).
 func (a *API) resolveOwnedProviderID(w http.ResponseWriter, r *http.Request, callerUserID string) (string, []*providersv1.Provider, bool) {
-	owned, ok := a.listOwnedProviders(w, r.Context(), callerUserID)
+	owned, ok := a.listOwnedProviders(w, r, callerUserID)
 	if !ok {
 		return "", nil, false
 	}
@@ -518,7 +518,7 @@ func (a *API) SetPrimaryProvider(w http.ResponseWriter, r *http.Request) {
 		ProviderID string `json:"provider_id"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	pidParsed, ok := parseUUIDParam(w, body.ProviderID, "provider_id")
@@ -532,7 +532,7 @@ func (a *API) SetPrimaryProvider(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// providers-svc returns PERMISSION_DENIED when caller doesn't
 		// own the provider; writeUpstreamError maps that to HTTP 403.
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -542,7 +542,7 @@ func (a *API) SetPrimaryProvider(w http.ResponseWriter, r *http.Request) {
 // owned by callerUserID. Surfaces upstream errors via writeUpstreamError
 // (and writes HTTP 503 if the Registration client isn't wired — e.g.
 // pre-#305 binaries that have only Dashboard+Scheduling clients).
-func (a *API) listOwnedProviders(w http.ResponseWriter, ctx context.Context, callerUserID string) ([]*providersv1.Provider, bool) {
+func (a *API) listOwnedProviders(w http.ResponseWriter, r *http.Request, callerUserID string) ([]*providersv1.Provider, bool) {
 	if a.Clients == nil || a.Clients.ProvidersRegistration == nil {
 		writeError(w, http.StatusServiceUnavailable, "registration_client_unwired",
 			"providers-svc Registration client not configured; cannot gate /provide/* by ownership")
@@ -555,12 +555,12 @@ func (a *API) listOwnedProviders(w http.ResponseWriter, ctx context.Context, cal
 	var owned []*providersv1.Provider
 	page := &commonv1.PageRequest{PageSize: 200} // the most that providers-svc gives
 	for {
-		resp, err := a.Clients.ProvidersRegistration.ListProviders(ctx, &providersv1.ListProvidersRequest{
+		resp, err := a.Clients.ProvidersRegistration.ListProviders(r.Context(), &providersv1.ListProvidersRequest{
 			OwnerUserId: &commonv1.UUID{Value: uid.String()},
 			Page:        page,
 		})
 		if err != nil {
-			writeUpstreamError(w, err)
+			writeUpstreamError(w, r, err)
 			return nil, false
 		}
 		owned = append(owned, resp.GetProviders()...)

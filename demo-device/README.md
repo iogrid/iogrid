@@ -49,7 +49,8 @@ program of the phone (`closed.go`).
   no place begins with the country of that line.
 - **A finger from the upper edge of the app** would bring the messages of iOS or its switches over it, and nothing would lead back.
   So no finger that moves or rests begins there (`edge.go`): it begins a little further in, and pulls what the app has there. A tap
-  goes where it is, and a list goes to its top. Which side of the glass that is depends on how the app lies, so it follows from the
+  goes where it is, and a list goes to its top. Of two fingers iOS takes one from deeper, so on the right half of the glass a hand
+  begins 130 points below its top. Which side of the glass that is depends on how the app lies, so it follows from the
   app's `UISupportedInterfaceOrientations` (on an iPhone first the list with `~iphone`):
   - When all in it are upright, only the top of the glass is closed in this way. A finger that begins in the
     outermost 10 points of its left or right side says so in iOS's own way, so a drawer opens and the page before comes back as on

@@ -23,7 +23,7 @@ import (
 func (a *API) ListAbuseQueue(w http.ResponseWriter, r *http.Request) {
 	resp, err := a.Clients.Antiabuse.ListFilters(r.Context(), &abusev1.ListFiltersRequest{})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -68,7 +68,7 @@ func (a *API) GetAdminProviderEarnings(w http.ResponseWriter, r *http.Request) {
 		ProviderId: &commonv1.UUID{Value: pid.String()},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeProtoJSON(w, http.StatusOK, resp)

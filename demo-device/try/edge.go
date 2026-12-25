@@ -329,9 +329,16 @@ func (v *visitor) zones() (any, error) {
 	return answers, wrong
 }
 
-// withTwo pulls with two fingers. The first one goes from the middle to the app's upper edge, the second one comes down in the
-// middle, and both go down. For iOS the first one begins anew when the second one comes, so there it begins at the edge.
-func withTwo(touch func(phase string, id int, x, y float64), p position, picture func(x, y float64) [2]float64, fromRight float64) {
+// two is how somebody pulls with two fingers.
+type two struct {
+	fromRight float64 // where the first one is, as a part of the app's upper edge
+	below     float64 // points: so near to the edge it is when the second one comes; 0: at the edge
+	close     bool    // its first move comes at once after the second finger
+}
+
+// withTwo pulls with two fingers. The first one goes from the middle towards the app's upper edge, the second one comes down in the
+// middle, and both go down. For iOS the first one begins anew when the second one comes, so there it begins near the edge.
+func withTwo(touch func(phase string, id int, x, y float64), p position, picture func(x, y float64) [2]float64, how two) {
 	deep, long := float64(high), float64(wide)
 	if p.lying() != "portrait" {
 		deep, long = long, deep
@@ -339,21 +346,27 @@ func withTwo(touch func(phase string, id int, x, y float64), p position, picture
 	do := func(phase string, id int, below, fromRight float64) {
 		at := picture(onGlass(p.lying(), max(1, below*deep), fromRight*long))
 		touch(phase, id, at[0], at[1])
-		time.Sleep(8 * time.Millisecond)
 	}
-	const steps = 15
-	do("down", 0, 0.5, fromRight)
+	const steps, each = 15, 8 * time.Millisecond
+	near := how.below / deep
+	do("down", 0, 0.5, how.fromRight)
 	for i := range steps {
-		do("move", 0, 0.5*(1-float64(i+1)/steps), fromRight)
+		time.Sleep(each)
+		do("move", 0, 0.5+(near-0.5)*float64(i+1)/steps, how.fromRight)
 	}
 	time.Sleep(100 * time.Millisecond)
 	do("down", 1, 0.5, 0.4)
 	for i := range steps {
+		if !how.close || i > 0 {
+			time.Sleep(each)
+		}
 		part := float64(i+1) / steps
-		do("move", 0, 0.8*part, fromRight)
+		do("move", 0, near+(0.8-near)*part, how.fromRight)
+		time.Sleep(each)
 		do("move", 1, 0.5+0.3*part, 0.4)
 	}
-	do("up", 0, 0.8, fromRight)
+	time.Sleep(each)
+	do("up", 0, 0.8, how.fromRight)
 	do("up", 1, 0.8, 0.4)
 }
 
@@ -367,7 +380,7 @@ func (v *visitor) takesTwo(p position, seen *windows, fromRight float64) (string
 	defer stop()
 	time.Sleep(3 * time.Second) // that second program needs a while
 	at := time.Now()
-	withTwo(func(phase string, id int, x, y float64) { say("touch %s %d %f %f", phase, id, x, y) }, p, func(x, y float64) [2]float64 { return [2]float64{x, y} }, fromRight)
+	withTwo(func(phase string, id int, x, y float64) { say("touch %s %d %f %f", phase, id, x, y) }, p, func(x, y float64) [2]float64 { return [2]float64{x, y} }, two{fromRight: fromRight})
 	time.Sleep(600 * time.Millisecond)
 	came := v.came(at)
 	name := fmt.Sprintf("two-past-the-device-%.0f", 100*fromRight)
@@ -432,10 +445,10 @@ func (v *visitor) edges() (any, error) {
 			}
 		}
 		// And with two fingers: where its messages are, and where its switches.
-		two := []float64{0.7, 0.07}
-		for _, fromRight := range two {
+		both := []float64{0.7, 0.07}
+		for _, fromRight := range both {
 			at := time.Now()
-			withTwo(func(phase string, id int, x, y float64) { v.touch(phase, id, x, y) }, p, p.inPicture, fromRight)
+			withTwo(func(phase string, id int, x, y float64) { v.touch(phase, id, x, y) }, p, p.inPicture, two{fromRight: fromRight})
 			time.Sleep(600 * time.Millisecond)
 			came := v.came(at)
 			seen.note("%s: two fingers, %.2f from its right end: something came: %v, windows: %q", p, fromRight, came, seen.since(at))
@@ -449,7 +462,7 @@ func (v *visitor) edges() (any, error) {
 			}
 		}
 		if p.held == "portrait" && p.lying() == "portrait" {
-			for _, fromRight := range two {
+			for _, fromRight := range both {
 				said, err := v.takesTwo(p, seen, fromRight)
 				if err != nil {
 					return answers, errors.Join(wrong, err)
@@ -457,7 +470,7 @@ func (v *visitor) edges() (any, error) {
 				fmt.Fprintf(os.Stderr, "VERDICT: LOOK: two fingers past the device, the first one at the edge when the second one comes, %s\n", said)
 			}
 		}
-		what := fmt.Sprintf("%s: %d pulls from its edges, two of them with two fingers; something of iOS came after: %q; the sign: %d times (picture %s.png)", p, len(starts)+len(two), bad, signs, shot)
+		what := fmt.Sprintf("%s: %d pulls from its edges, two of them with two fingers; something of iOS came after: %q; the sign: %d times (picture %s.png)", p, len(starts)+len(both), bad, signs, shot)
 		answers[p.String()] = what
 		v.verdict(len(bad) == 0, "%s", what)
 		if len(bad) > 0 {

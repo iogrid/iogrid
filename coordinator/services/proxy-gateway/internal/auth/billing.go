@@ -46,9 +46,8 @@ func NewConnect(baseURL string, httpClient connect.HTTPClient) *Connect {
 
 // Validate resolves the API key against billing-svc, with a 60s local
 // cache on positive results. Unknown or revoked keys return ErrInvalidKey;
-// suspended workspaces return ErrSuspended. Any RPC error is fail-closed
-// (ErrInvalidKey) so a transient billing-svc outage never lets traffic
-// through on an unverified key.
+// suspended workspaces return ErrSuspended. While billing-svc does not say,
+// no key lets traffic through, but that is another error: the key may be good.
 func (c *Connect) Validate(ctx context.Context, apiKey string) (*Customer, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
@@ -63,7 +62,7 @@ func (c *Connect) Validate(ctx context.Context, apiKey string) (*Customer, error
 		ApiKey: apiKey,
 	}))
 	if err != nil {
-		return nil, fmt.Errorf("%w: billing-svc RPC: %w", ErrInvalidKey, err)
+		return nil, fmt.Errorf("auth: billing-svc does not say what a key is worth: %w", err)
 	}
 	r := resp.Msg
 

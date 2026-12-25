@@ -27,7 +27,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -35,7 +34,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
@@ -146,11 +144,11 @@ func (h *RegistrationHandler) CapabilityReportREST(w http.ResponseWriter, r *htt
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		writeBodyError(w, err)
+		writeBodyError(w, r, err)
 		return
 	}
 	if err := in.check(); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		writeFailure(w, r, http.StatusBadRequest, err)
 		return
 	}
 
@@ -181,12 +179,7 @@ func (h *RegistrationHandler) CapabilityReportREST(w http.ResponseWriter, r *htt
 	}
 
 	if _, err := h.report(r.Context(), providerID, can, host); err != nil {
-		var ce *connect.Error
-		if errors.As(err, &ce) {
-			writeJSONError(w, connectCodeToHTTP(ce.Code()), ce.Message())
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writePairingError(w, r, err)
 		return
 	}
 
