@@ -568,7 +568,8 @@ func (s *Service) checkReturnTo(returnTo string) error {
 	}
 	u, err := url.Parse(returnTo)
 	if err != nil {
-		return fmt.Errorf("auth: invalid return_to: %w", err)
+		// Not the error of net/url: package fault does not know it as one about the request.
+		return errors.New("auth: return_to is no address that can be read")
 	}
 	if u.Host == "" {
 		// Relative URL — safe.
