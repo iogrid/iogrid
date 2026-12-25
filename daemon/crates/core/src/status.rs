@@ -60,6 +60,7 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
                 None => words += &format!(" ({})", view.state),
             }
             if !view.ios_builds.is_empty() {
+                // The installer looks for these words.
                 words += &format!("\niOS builds: {}", view.ios_builds);
             }
             words

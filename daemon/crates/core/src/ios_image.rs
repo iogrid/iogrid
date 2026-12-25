@@ -1,4 +1,5 @@
-//! `iogridd ios-image`: the images with macOS and Xcode for iOS builds on this Mac.
+//! `iogridd ios-image`: the images for builds on this Mac, with macOS and Xcode and with
+//! Linux for Android.
 
 use std::path::PathBuf;
 
@@ -20,15 +21,19 @@ pub enum ImageCmd {
         /// The Xcode to copy, if not /Applications/Xcode.app.
         #[arg(long)]
         xcode: Option<PathBuf>,
+        /// Make the one with Linux for Android builds instead: about 8 GB, and no Xcode.
+        #[arg(long, conflicts_with = "xcode")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        android: bool,
     },
     /// Fetch the ready-made one for a version of Xcode. It takes 70 to 85 GB.
     Get {
         /// For example 26.5.
         version: String,
     },
-    /// Delete the one for a version of Xcode, or all.
+    /// Delete the one for a version of Xcode, that for Android, or all.
     Delete {
-        /// For example 26.5.
+        /// For example 26.5, or `android`.
         #[arg(required_unless_present = "all")]
         version: Option<String>,
         /// All that are here.
@@ -57,7 +62,8 @@ pub async fn run(
                 say(&line);
             }
         }
-        ImageCmd::Make { xcode } => image::make(&settings, xcode.as_deref(), say).await?,
+        ImageCmd::Make { android: true, .. } => image::make_android(&settings, say).await?,
+        ImageCmd::Make { xcode, .. } => image::make(&settings, xcode.as_deref(), say).await?,
         ImageCmd::Get { version } => image::fetch(&settings, &version, say).await?,
         ImageCmd::Delete { version, .. } => {
             for line in image::delete(&settings, version.as_deref()).await? {
