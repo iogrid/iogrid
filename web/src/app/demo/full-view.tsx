@@ -131,13 +131,28 @@ export function FullView(props: Props) {
   };
   React.useEffect(() => holdBack(() => back.current()), []);
 
-  // "Start" has asked for the full screen already. After the page was loaded again only a touch may ask. Once: he may not want it.
+  // "Open" has asked for the full screen already. After the page was loaded again only a touch may ask. Once: he may
+  // not want it. Never a touch on a control: what that opens would lie under the full screen, which comes after it.
   React.useEffect(() => {
     if (isApple()) return;
-    const touched = () => void goFull();
-    window.addEventListener("touchend", touched, { once: true });
+    const touched = (e: TouchEvent) => {
+      if (e.target instanceof Element && e.target.closest("button, a, input, textarea, summary, dialog")) return;
+      window.removeEventListener("touchend", touched);
+      void goFull();
+    };
+    window.addEventListener("touchend", touched);
     return () => window.removeEventListener("touchend", touched);
   }, []);
+
+  // The full screen lies over all that was open before it, which could then be touched and not seen: that comes on top again.
+  React.useLayoutEffect(() => {
+    if (!full) return;
+    for (const dialog of [menu.current, question.current]) {
+      if (!dialog?.open) continue;
+      dialog.close();
+      dialog.showModal();
+    }
+  }, [full, question]);
 
   // He turns his phone: the simulated one turns with it.
   const wide = React.useRef(false);

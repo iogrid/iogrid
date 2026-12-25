@@ -102,6 +102,27 @@ const seen = (page: Page) =>
       asOnTheScreen: window.visualViewport!.scale,
     };
   });
+/** Whether the open dialog can be SEEN. What lies under it is inert, so the element at a point says nothing: the picture does. */
+const onTop = async (page: Page) => {
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const clip = await dialog.evaluate((e: HTMLElement) => {
+    for (const one of [e, ...e.querySelectorAll<HTMLElement>("*")]) one.style.background = "rgb(255, 0, 255)";
+    const { x, y, width, height } = e.getBoundingClientRect();
+    return { x, y, width, height };
+  });
+  const png = (await page.screenshot({ clip })).toString("base64");
+  return page.evaluate(async (all) => {
+    const picture = await createImageBitmap(new Blob([Uint8Array.from(atob(all), (c) => c.charCodeAt(0))]));
+    const paper = new OffscreenCanvas(picture.width, picture.height).getContext("2d")!;
+    paper.drawImage(picture, 0, 0);
+    const { data } = paper.getImageData(0, 0, picture.width, picture.height);
+    let its = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i]! > 200 && data[i + 1]! < 60 && data[i + 2]! > 200) its++;
+    return its / (data.length / 4) > 0.5;
+  }, png);
+};
+const wholeScreen = (page: Page) => page.evaluate(() => document.fullscreenElement !== null);
 /** Where the tile and the name begin. */
 const places = (page: Page) =>
   page.evaluate(() => {
@@ -328,6 +349,63 @@ test("an app that does not turn stays whole on a phone that lies on its side", a
   await expect.poll(async () => Math.round((await glass(page).boundingBox())!.height)).toBe(390);
   expect(await seen(page)).toEqual(ONLY_THE_APP);
   await keep(page, "iphone-sideways-844x390-app-stays-upright");
+  await end();
+});
+
+test("the page is loaded again, and what his first touch opens can be seen", async ({ browser }) => {
+  const phone = await PretendPhone.start(browser, "android");
+  const { page, cdp, start, end } = await visitor(browser, phone, PHONES[3]![2]);
+  await start();
+  const again = async () => {
+    await page.reload();
+    await expect(glass(page)).toBeVisible();
+    await expect.poll(() => shows(page)).toBe(EDGES.android[0]);
+    expect(await wholeScreen(page)).toBe(false);
+  };
+  const onTheApp = async () => {
+    const box = (await glass(page).boundingBox())!;
+    await finger(cdp, "touchStart", { x: box.x + 50, y: box.y + 200 });
+    await finger(cdp, "touchEnd");
+  };
+
+  await again();
+  await dot(page).tap();
+  await page.waitForTimeout(500);
+  await keep(page, "android-loaded-again-menu-first");
+  expect.soft(await onTop(page), "the menu, as the first touch").toBe(true);
+  expect.soft(await wholeScreen(page), "a button opens what it says and nothing else").toBe(false);
+  await page.getByRole("button", { name: "Close the menu" }).tap();
+  await onTheApp();
+  await expect.poll(() => wholeScreen(page), "his first touch on the app gives it the whole screen").toBe(true);
+  await dot(page).tap();
+  expect(await onTop(page), "the menu in the full screen").toBe(true);
+
+  await again();
+  await dot(page).tap();
+  await page.getByRole("dialog").getByRole("heading").tap();
+  await page.evaluate(() => document.documentElement.requestFullscreen());
+  await page.waitForTimeout(500);
+  expect(await wholeScreen(page)).toBe(true);
+  expect(await onTop(page), "the menu, when the full screen comes for any other reason").toBe(true);
+  await page.getByRole("button", { name: "End the demo" }).tap();
+  expect(await onTop(page), "and the question").toBe(true);
+  await end();
+});
+
+test("the page is loaded again while he waits, and the question can be seen", async ({ browser }) => {
+  const phone = await PretendPhone.start(browser, "android");
+  phone.steps = [[20_000, { ...phone.now, t: "demo" }]];
+  const { page, end } = await visitor(browser, phone, PHONES[3]![2]);
+  await page.getByRole("button", { name: "Open" }).tap();
+  const stop = page.getByRole("button", { name: "Stop waiting" });
+  await expect(stop).toBeVisible();
+  await page.reload();
+  await expect(stop).toBeVisible();
+  expect(await wholeScreen(page)).toBe(false);
+  await stop.tap();
+  await page.waitForTimeout(500);
+  await keep(page, "android-loaded-again-stop-waiting");
+  expect(await onTop(page)).toBe(true);
   await end();
 });
 

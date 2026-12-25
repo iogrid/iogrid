@@ -408,16 +408,44 @@ describe("on a phone the app has the whole screen", () => {
     expect(screen.queryByText("Without the bars of Safari"), "he is there").toBeNull();
   });
 
-  it("after a reload the next touch asks for the full screen, once", async () => {
+  it("after a reload the next touch on the app asks for the full screen, once, and never a touch on a control", async () => {
     sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d1", key: "k" }));
     open("");
-    await picture();
+    const app = await picture();
     expect(ask).not.toHaveBeenCalled();
-    fireEvent.touchEnd(window);
+    fireEvent.touchEnd(screen.getByRole("button", { name: "Menu" }));
+    await press("Menu");
+    fireEvent.touchEnd(within(sheet()).getByRole("heading"));
+    expect(ask, "what it opens would lie under the full screen").not.toHaveBeenCalled();
+    await press("Close the menu");
+    fireEvent.touchEnd(app);
     expect(ask).toHaveBeenCalledOnce();
     whole = null; // he does not want it
-    fireEvent.touchEnd(window);
+    fireEvent.touchEnd(app);
     expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it("the full screen lies over what was open before it, so that comes on top again", async () => {
+    await begin();
+    const change = (to: Element | null) => {
+      whole = to;
+      act(() => void document.dispatchEvent(new Event("fullscreenchange")));
+    };
+    change(null);
+    const shown = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+    change(document.documentElement);
+    expect(shown, "nothing is open").not.toHaveBeenCalled();
+    change(null);
+    await press("Menu");
+    change(document.documentElement);
+    expect(shown.mock.contexts).toEqual([sheet(), sheet()]);
+    await press("End the demo");
+    const question = screen.getByRole("button", { name: "End it" }).closest("dialog")!;
+    change(null);
+    change(document.documentElement);
+    expect(shown.mock.contexts.slice(2)).toEqual([question, question]);
+    expect([question.open, sheet().open]).toEqual([true, false]);
+    shown.mockRestore();
   });
 
   it("the menu has all the rest, and what is chosen closes it", async () => {
