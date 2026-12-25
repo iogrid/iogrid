@@ -237,7 +237,14 @@ async function startEdge(port: number, to: { builds: number; demos: number }) {
   });
   const open = new Set<net.Socket>();
   const visitors = new Set<{ a: net.Socket; b: net.Socket }>();
+  const machines = new Set<net.Socket>();
+  let machine = true;
   server.on("upgrade", (req, a: net.Socket, head: Buffer) => {
+    if (req.url!.endsWith("/device")) {
+      if (!machine) return void a.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+      machines.add(a);
+      a.on("close", () => machines.delete(a));
+    }
     asked.push(`${req.method} ${req.url}`);
     const b = net.connect(target(req.url!), "127.0.0.1", () => {
       const lines = req.rawHeaders.reduce((s, v, i) => s + v + (i % 2 ? "\r\n" : ": "), "");
@@ -259,6 +266,11 @@ async function startEdge(port: number, to: { builds: number; demos: number }) {
     asked,
     lines: {
       cut: () => visitors.forEach(({ a }) => a.destroy()),
+      /** Whether the machines have a line to the relay. */
+      machine(to: boolean) {
+        machine = to;
+        if (!to) machines.forEach((a) => a.destroy());
+      },
       die: () => visitors.forEach(({ a, b }) => (a.unpipe(b), b.unpipe(a), a.pause(), b.pause())),
     },
     close() {
