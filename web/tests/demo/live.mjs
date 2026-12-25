@@ -66,7 +66,7 @@ const middle = (all) => {
   return s.length ? { of: s.length, p50: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)], most: s.at(-1) } : { of: 0 };
 };
 const now = () => page.evaluate(() => performance.now());
-const way = async () => /Connection: (direct|through iogrid)/.exec((await page.locator("p", { has: page.getByRole("timer") }).first().textContent()) ?? "")?.[1];
+const way = async () => /Connection: (direct|through iogrid)/.exec((await page.locator("p", { hasText: "Connection:" }).first().textContent()) ?? "")?.[1];
 async function until(want, most) {
   for (const end = Date.now() + most; Date.now() < end; await sleep(20)) if ((await way()) === want) return true;
   return false;
@@ -175,7 +175,7 @@ try {
     say("and now it does again"); // the last try has just come to nothing: the next one is a minute later
     report.direct_again = await until("direct", 90_000);
   }
-  await page.getByRole("button", { name: "End", exact: true }).click();
+  await page.getByRole("button", { name: /^End( the demo)?$/ }).click();
   await page.getByRole("button", { name: "End it" }).click();
   await sleep(3_000);
 } catch (e) {
