@@ -487,6 +487,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `DELETE /v1/builds/{id}/lease` | the build goes on although nobody asks for it, see `lease_secs` |
 | `GET /v1/builds` | your latest builds, without their `env_vars` (`?status=`, `?limit=`, at most 100) |
 | `POST /v1/builds/{id}/demo-links` | makes a [link with which others try the app in a browser](./show-an-app-in-the-browser.md); `GET` lists them, `DELETE …/{link}` ends one |
+| `GET /v1/demos`, `DELETE /v1/demos/{id}` | your [phones in the browser](./show-an-app-in-the-browser.md) that run now, and the end of one |
 
 Fields of `POST /v1/builds`:
 

@@ -196,7 +196,7 @@ page needs a sentence for each word of section `refusals` and `warnings`. `mac_n
 ## 8. A demo
 
 The order of ADR 0006 with `"demo": true`: its source is `demo/` and `app/app.apk`, the command `bash demo/run.sh`, and `DEMO_ID`, `DEMO_URL`, `DEMO_APP`, `DEMO_SECONDS` and the
-secret `DEMO_DEVICE_KEY` are there as ever. The program for it is a second file on the server, `BUILD_GATEWAY_DEMO_KIT_ANDROID`; without it, or without
+secret `DEMO_DEVICE_KEY` are there as ever. Its `timeoutSecs` is 63072000, two years, which stands for "no time limit": only an order with `"demo": true` may say it. The program for it is a second file on the server, `BUILD_GATEWAY_DEMO_KIT_ANDROID`; without it, or without
 `BUILD_GATEWAY_ANDROID=on`, a demo link for an Android build is refused with `switched_off`.
 
 | Word | When a link is asked for |

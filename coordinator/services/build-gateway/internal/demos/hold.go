@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 )
 
 // Who comes to demo-gateway with a socket.
@@ -42,6 +44,9 @@ type HoldAnswer struct {
 	Holder string `json:"holder,omitempty"`
 	State  State  `json:"state"`
 
+	// IdleSeconds is how long the phone may stand untouched, if the maker of its link has set
+	// that; otherwise builds.NoTimeLimit. RunSeconds is always that: no phone ends because of the
+	// time that it has run. It is there for the demo-gateway of before, which takes 0 as "now".
 	IdleSeconds int `json:"idle_seconds"`
 	RunSeconds  int `json:"run_seconds"`
 	// LeaseSeconds is how long the pod may go on without another answer.
@@ -58,7 +63,7 @@ type HoldAnswer struct {
 // ErrLost for an old Epoch: then the pod has to drop the session at once.
 func (s *Service) Hold(ctx context.Context, id string, req HoldRequest) (*HoldAnswer, error) {
 	answer := &HoldAnswer{
-		IdleSeconds: seconds(s.limits.Idle), RunSeconds: seconds(s.limits.Run),
+		IdleSeconds: builds.NoTimeLimit, RunSeconds: builds.NoTimeLimit,
 		LeaseSeconds: seconds(s.limits.Lease),
 		Direct:       s.direct, Stun: s.stun,
 	}
@@ -81,14 +86,19 @@ func (s *Service) Hold(ctx context.Context, id string, req HoldRequest) (*HoldAn
 		var spent, held bool
 		var holder string
 		var epoch int64
+		var idle *int
 		err := tx.QueryRow(ctx, `
-SELECT status, viewer_key_sha256, device_key_sha256, device_at IS NOT NULL, relay, epoch, lease_until > now()
-  FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, id).Scan(&status, &viewer, &device, &spent, &holder, &epoch, &held)
+SELECT status, viewer_key_sha256, device_key_sha256, device_at IS NOT NULL, relay, epoch, lease_until > now(),
+       (SELECT idle_seconds FROM build_gateway_demo_links l WHERE l.id = link_id)
+  FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, id).Scan(&status, &viewer, &device, &spent, &holder, &epoch, &held, &idle)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoDemo
 		}
 		if err != nil {
 			return err
+		}
+		if idle != nil {
+			answer.IdleSeconds = *idle
 		}
 		if req.Epoch == 0 {
 			want := map[string][]byte{AsViewer: viewer, AsDevice: device}[req.As]

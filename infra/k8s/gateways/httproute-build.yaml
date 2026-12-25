@@ -25,7 +25,7 @@ spec:
             value: "^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$"
         - path:
             type: RegularExpression
-            value: "^/v1/demos(/[^/]+/state)?$"
+            value: "^/v1/demos(/[^/]+(/state)?)?$"
         - path:
             type: Exact
             value: /v1/xcode-versions
@@ -53,16 +53,15 @@ spec:
         - name: build-gateway
           port: 8080
           weight: 1
-    # The two WebSockets of a demo in the browser (ADR 0006). The longest one is the
-    # device's: 15 minutes to start, 10 with a picture. A gateway that counts the time of an
-    # upgraded connection must not cut it; one that is cut connects again.
+    # The two WebSockets of a demo in the browser (ADR 0006). A phone runs until somebody ends
+    # it, so both may be open for days. 0s switches the time limit of the gateway off.
     - matches:
         - path:
             # With ^ and $: some gateways look for it anywhere in the path.
             type: RegularExpression
             value: "^/v1/demos/[^/]+/(view|device)$"
       timeouts:
-        request: 45m
+        request: 0s
       filters:
         # As the Traefik middleware `from-outside` (../traefik/middlewares.yaml).
         - type: RequestHeaderModifier

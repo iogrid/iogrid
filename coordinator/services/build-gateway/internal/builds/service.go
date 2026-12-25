@@ -590,7 +590,9 @@ func (s *Service) Views(ctx context.Context, bs ...*Build) []*View {
 				if b.KeepUntil != nil && b.KeepUntil.After(t) {
 					t = *b.KeepUntil
 				}
-				v.ExpiresAt = &t
+				if !t.Equal(KeepForGood) { // no day to name
+					v.ExpiresAt = &t
+				}
 			}
 		case !away:
 			st, err := s.dispatcher.Lookup(ctx, b.ID)
@@ -872,7 +874,8 @@ const settleRetry = time.Minute
 //     which changes nothing if workloads-svc has it already;
 //   - its customer had promised to ask for it and does not: cancel it (endLeft);
 //   - anything else that made no progress for ttl, measured from StartedAt or
-//     SubmittedAt, is failed. Nobody reported those, so nobody is paid.
+//     SubmittedAt, is failed. Nobody reported those, so nobody is paid. A phone in the
+//     browser is none of these while workloads-svc has it: it may run for as long as it likes.
 //
 // Idempotent and safe on several replicas at once: the store decides which one
 // makes a transition, and only that one fires metering/settle/webhook.
@@ -943,6 +946,11 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 		}
 		if lookupErr == nil && s.leaseOver(b) {
 			s.endLeft(ctx, b)
+			continue
+		}
+		if b.StartedAt != nil && b.TimeoutSecs == NoTimeLimit && !errors.Is(err, workloadclient.ErrUnknownBuild) {
+			// A phone in the browser runs until somebody ends it. As long as workloads-svc has
+			// it, that looks after its machine, and one failed question proves nothing against it.
 			continue
 		}
 		if now.Sub(last) < limit {
@@ -1251,6 +1259,11 @@ const (
 	DefaultTimeoutSecs = 3600
 	minTimeoutSecs     = 60
 	maxTimeoutSecs     = 7200
+	// NoTimeLimit is the timeout_secs of an order that runs until somebody ends it: a phone in
+	// the browser. It is a number, because every program on the way wants one and takes 0 for a
+	// limit of its own, and it is two years, because the timer of the Mac's program holds no
+	// more than 2.2 of them. Nothing runs so long.
+	NoTimeLimit = 2 * 365 * 24 * 60 * 60
 
 	maxEnvBytes = 256 << 10
 	// maxStars is far more than a pattern needs. The Mac compares each one with every
@@ -1330,7 +1343,7 @@ func validateSubmit(req *SubmitRequest) error {
 	if req.LeaseSecs != 0 && (req.LeaseSecs < minLeaseSecs || req.LeaseSecs > maxLeaseSecs) {
 		return &ErrValidation{Field: "lease_secs", Message: fmt.Sprintf("must be from %d to %d, or left out", minLeaseSecs, maxLeaseSecs)}
 	}
-	if req.TimeoutSecs < minTimeoutSecs || req.TimeoutSecs > maxTimeoutSecs {
+	if (req.TimeoutSecs < minTimeoutSecs || req.TimeoutSecs > maxTimeoutSecs) && (req.DemoID == "" || req.TimeoutSecs != NoTimeLimit) {
 		return &ErrValidation{Field: "timeout_secs", Message: fmt.Sprintf("must be from %d to %d", minTimeoutSecs, maxTimeoutSecs)}
 	}
 	if req.Nonce != "" && !nonce.MatchString(req.Nonce) {

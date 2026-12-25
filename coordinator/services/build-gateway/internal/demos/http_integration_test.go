@@ -67,7 +67,7 @@ func TestHTTP(t *testing.T) {
 		t.Errorf("a link to the build of somebody else: %d", code)
 	}
 	code, link, _ := call{"POST", links, "", bearer("key-of-maker")}.to(h)
-	if code != 201 || link["starts_left"] != 20.0 {
+	if code != 201 || link["starts_left"] != nil || link["expires_at"] != nil || link["idle_seconds"] != nil {
 		t.Fatalf("%d %v", code, link)
 	}
 	if note, _ := link["note"].(string); !strings.Contains(note, "every server that the app calls sees the address of the line") {
