@@ -75,6 +75,12 @@ func xcrun(args []string) error {
 	switch args[1] {
 	case "boot":
 		return learnt()
+	case "shutdown":
+		if os.Getenv("STAND_IN_SHUTDOWN") == "no" {
+			return errors.New("it does not go off")
+		}
+	case "erase":
+		return errors.Join(os.Remove(theList()), os.WriteFile(theList()+" erased", nil, 0o600))
 	case "bootstatus":
 		long, _ := time.ParseDuration(os.Getenv("STAND_IN_BOOT"))
 		time.Sleep(long)
@@ -164,15 +170,18 @@ func theList() string { return filepath.Join(os.Getenv(standInFolder), "programs
 
 // learnt makes that list as the real one does: in the first start of a phone, and without a program that is covered then.
 func learnt() error {
-	isNew := os.Getenv("STAND_IN_PHONE") == "new"
+	kind := os.Getenv("STAND_IN_PHONE")
 	if _, err := os.Stat(theList()); err == nil {
 		return nil
+	}
+	if _, err := os.Stat(theList() + " erased"); err != nil && kind == "cut" || kind == "forgets" {
+		return os.WriteFile(theList(), []byte("com.apple.family "+runtimeRoot(os.Getenv(standInFolder))+"/Applications/Family.app\n"), 0o600)
 	}
 	folders, err := filepath.Glob(filepath.Join(runtimeRoot(os.Getenv(standInFolder)), "Applications", "*.app"))
 	var list strings.Builder
 	for _, folder := range folders {
 		info, err := infoIn(folder)
-		if errors.Is(err, fs.ErrNotExist) || isNew && info[signFile] != nil {
+		if errors.Is(err, fs.ErrNotExist) || kind != "" && info[signFile] != nil {
 			continue
 		}
 		if err != nil {

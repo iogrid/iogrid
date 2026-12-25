@@ -166,6 +166,7 @@ func TestOpenPhoneIsNoDemo(t *testing.T) {
 
 // The covers are there, and the phone does not do what it should: nobody gets it, and the app does not even start.
 func TestPhoneHasToShowIt(t *testing.T) {
+	quickly(t)
 	before := signTime
 	signTime = 500 * time.Millisecond
 	defer func() { signTime = before }()
@@ -400,6 +401,10 @@ func TestCoversOfAnotherPhone(t *testing.T) {
 	if program, _ := stands(t, folder, "MobileSafari"); program != "Apple's MobileSafari" {
 		t.Errorf("in its first start there stood %q", program)
 	}
+	must(t, cover(t.Context(), p.others, []byte("new sign"), "mark")) // they have to be laid anew
+	if program, _ := stands(t, folder, "MobileSafari"); program != "new sign" {
+		t.Errorf("after its first start there stands %q", program)
+	}
 	must(t, p.find(t.Context()))
 	if p.isNew || p.runs {
 		t.Errorf("it ran once and is off: %+v", p)
@@ -416,7 +421,11 @@ func TestPhoneWithoutItsPrograms(t *testing.T) {
 	must(t, err)
 	must(t, cover(t.Context(), p.others, []byte("sign"), "mark"))
 	must(t, p.begin(t.Context()))
-	if err := p.proof(t.Context(), "mark", filepath.Join(folder, "listapps.txt")); !errors.Is(err, errOpen) || !strings.Contains(err.Error(), "it names no Safari or no Settings") {
+	said, err := p.names(t.Context(), 0)
+	if !errors.Is(err, errForgot) {
+		t.Errorf("%v", err)
+	}
+	if err := p.proof(t.Context(), said, "mark"); !errors.Is(err, errOpen) || !strings.Contains(err.Error(), "it names no Safari or no Settings") {
 		t.Errorf("%v", err)
 	}
 }
@@ -478,5 +487,60 @@ func TestRealProgramsOfIOS(t *testing.T) {
 		} else if err != nil || len(left) > 0 || len(list) != 26 {
 			t.Errorf("%s, %d programs: %v, left: %v", name, len(list), err, left)
 		}
+	}
+}
+
+// The phone of the first start is open. When it does not go off, nobody gets it.
+func TestOpenPhoneThatStaysOn(t *testing.T) {
+	quickly(t)
+	t.Setenv("STAND_IN_PHONE", "new")
+	t.Setenv("STAND_IN_SHUTDOWN", "no")
+	w := newWorld(t)
+	if err := w.wait(); err == nil || !strings.Contains(err.Error(), "it does not go off") {
+		t.Errorf("%v", err)
+	}
+	if calls := strings.Join(w.calls(), "\n"); strings.Contains(calls, "mount_tmpfs") || strings.Contains(calls, "simctl install") || strings.Contains(calls, "screen:") {
+		t.Errorf("it went on: %s", calls)
+	}
+}
+
+func quickly(t *testing.T) {
+	write, learn, start := toWrite, toLearn, soon
+	toWrite, toLearn, soon = 0, 0, 0
+	t.Cleanup(func() { toWrite, toLearn, soon = write, learn, start })
+}
+
+// A phone whose first start was cut short ran before, and never names its programs. It is put right, once.
+func TestPhoneThatWasCut(t *testing.T) {
+	quickly(t)
+	t.Setenv("STAND_IN_PHONE", "cut")
+	w := newWorld(t)
+	w.connected()
+	w.until("running", isState(running))
+	w.has("sudo -n /sbin/mount_tmpfs", "xcrun simctl boot SEVENTEEN", "xcrun simctl listapps SEVENTEEN", "xcrun simctl shutdown SEVENTEEN", "xcrun simctl erase SEVENTEEN",
+		"sudo -n /sbin/umount", "xcrun simctl boot SEVENTEEN", "xcrun simctl listapps SEVENTEEN", "xcrun simctl shutdown SEVENTEEN", "sudo -n /sbin/mount_tmpfs",
+		"xcrun simctl boot SEVENTEEN", "xcrun simctl install SEVENTEEN", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop")
+	if program, _ := stands(t, w.folder, "MobileSafari"); program != "our sign" {
+		t.Errorf("the visitor has the phone, and there stands %q", program)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestPhoneThatForgetsAlways(t *testing.T) {
+	quickly(t)
+	t.Setenv("STAND_IN_PHONE", "forgets")
+	w := newWorld(t)
+	w.connected()
+	if err := w.wait(); !errors.Is(err, errOpen) || !errors.Is(err, errForgot) {
+		t.Errorf("%v", err)
+	}
+	calls := strings.Join(w.calls(), "\n")
+	if list, err := os.ReadFile(filepath.Join(w.demo.reports, "listapps.txt")); err != nil || !strings.Contains(string(list), "com.apple.family") {
+		t.Errorf("what iOS said is lost: %q, %v", list, err)
+	}
+	if n := strings.Count(calls, "simctl erase"); n != 1 || strings.Contains(calls, "simctl launch") {
+		t.Errorf("erased %d times: %s", n, calls)
 	}
 }

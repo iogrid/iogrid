@@ -37,6 +37,7 @@ program of the phone (`closed.go`).
 - **A phone that never ran starts once without covers,** before anybody can see it. iOS makes the list of its programs in its first
   start and leaves out a covered folder: no link would lead to the sign then, and the visitor would not learn why nothing happens.
   An image of the machine whose phone was started once has that behind it.
+  A phone that ran before and yet names no Safari, because its first start was cut short, is erased and begins anew.
 - **Then iOS itself has to show it.** Before the visitor gets the phone, iOS's own list of its programs (`simctl listapps`, kept in
   `build/listapps.txt`) is compared with what was covered, and Safari is opened once: the sign has to come. A list that is not as
   we know it ends the demo too, with its words in the log. When a cover is gone later, the demo is over within half a second.

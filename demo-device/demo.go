@@ -253,12 +253,24 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := p.ready(ctx); err != nil {
 		return err
 	}
+	said, err := p.names(ctx, soon)
+	d.keep(said)
+	if errors.Is(err, errForgot) && !p.isNew {
+		d.log("this phone ran before and names no Safari: it is erased, and has its first start once more")
+		if said, err = d.anew(ctx, p, signProgram, installed); err == nil {
+			beside.Go(func() { installed <- p.install(ctx, 5*time.Minute) })
+		}
+		d.keep(said)
+	}
+	if err != nil && (said == "" || errors.Is(err, errForgot)) {
+		return fmt.Errorf("%w: the phone does not say which programs it has: %w", errOpen, err)
+	}
 	close(up)
 	d.log("%s has started: %.1f s", p.name, time.Since(from).Seconds())
 	proved := make(chan error, 1)
 	beside.Go(func() {
 		from := time.Now()
-		err := p.proof(ctx, d.sign, filepath.Join(d.reports, "listapps.txt"))
+		err := p.proof(ctx, said, d.sign)
 		if err == nil {
 			d.log("the phone shows the sign for Safari: %.1f s", time.Since(from).Seconds())
 		}
@@ -328,6 +340,16 @@ func (d *demo) show(ctx context.Context) (err error) {
 			s.tell("connect")
 			d.give(s)
 		}
+	}
+}
+
+// keep puts iOS's list of its programs into the results of the order.
+func (d *demo) keep(list string) {
+	if list == "" {
+		return
+	}
+	if err := os.WriteFile(filepath.Join(d.reports, "listapps.txt"), []byte(list), 0o644); err != nil {
+		d.log("the list of the phone could not be kept: %v", err)
 	}
 }
 

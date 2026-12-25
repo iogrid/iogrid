@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -235,15 +234,8 @@ func (p *phone) stillClosed() error {
 
 // proof asks the phone, now that it runs. What lies in the folders is only our side of it: iOS has a list of its own of the
 // programs, and may know one in a place where we did not look. So nobody gets the phone before that list has no other
-// program, and before the sign was seen when iOS was told to open Safari. The list goes into the file report.
-func (p *phone) proof(ctx context.Context, mark, report string) error {
-	said, err := simctl(ctx, 5*time.Minute, "listapps", p.udid)
-	if err != nil {
-		return fmt.Errorf("%w: the phone does not say which programs it has: %w", errOpen, err)
-	}
-	if err := os.WriteFile(report, []byte(said), 0o644); err != nil {
-		log.Printf("the list of the phone could not be kept: %v", err)
-	}
+// program, and before the sign was seen when iOS was told to open Safari. said is that list.
+func (p *phone) proof(ctx context.Context, said, mark string) error {
 	left, err := p.compare(ctx, said)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errOpen, err)
@@ -271,12 +263,12 @@ var signTime = time.Minute // another one in tests
 // compare looks for programs in iOS's list that nobody has covered. An app that a demo before this one has left on the
 // machine is no program of iOS: left has their names. A list that is not as we know it is an error, with its words.
 func (p *phone) compare(ctx context.Context, said string) (left []string, err error) {
-	strange := func(what string) error {
-		return fmt.Errorf("iOS's list of its programs is not as we know it, %s: %.300q", what, said)
+	strange := func(what error) error {
+		return fmt.Errorf("iOS's list of its programs is not as we know it, %w: %.300q", what, said)
 	}
 	apps, err := known(ctx, said)
 	if err != nil {
-		return nil, strange(err.Error())
+		return nil, strange(err)
 	}
 	root, err := filepath.EvalSymlinks(p.root)
 	if err != nil {
@@ -291,7 +283,7 @@ func (p *phone) compare(ctx context.Context, said string) (left []string, err er
 		about, _ := apps[id].(map[string]any)
 		path, _ := about["Path"].(string)
 		if path == "" {
-			return nil, strange("no Path for " + id)
+			return nil, strange(errors.New("no Path for " + id))
 		}
 		at, err := filepath.EvalSymlinks(path)
 		if err != nil {
@@ -323,9 +315,24 @@ func known(ctx context.Context, said string) (map[string]any, error) {
 	}
 	apps, err := readPlist(raw)
 	if err == nil && (apps[safari] == nil || apps[preferences] == nil) {
-		err = errors.New("it names no Safari or no Settings")
+		err = errForgot
 	}
 	return apps, err
+}
+
+// errForgot is a phone whose first start was cut short, or was with covers. It stays so in all later starts.
+var errForgot = errors.New("it names no Safari or no Settings")
+
+// names asks iOS for its list, for as long as that names no Safari. said is empty when there is no answer at all.
+func (p *phone) names(ctx context.Context, most time.Duration) (said string, err error) {
+	for end := time.Now().Add(most); ; wait(ctx, time.Second) {
+		if said, err = simctl(ctx, 5*time.Minute, "listapps", p.udid); err == nil {
+			_, err = known(ctx, said)
+		}
+		if err == nil || ctx.Err() != nil || time.Now().After(end) {
+			return said, err
+		}
+	}
 }
 
 // learn is for a phone that never ran: it runs once without covers, before anybody can see it. iOS makes the list of its
@@ -333,10 +340,10 @@ func known(ctx context.Context, said string) (map[string]any, error) {
 // nothing would tell the visitor why. The list stays for each start that follows. A prepared machine has done that already.
 func (p *phone) learn(ctx context.Context) error {
 	for _, o := range p.others {
-		if o.info[signFile] == nil {
-			continue // else it is the cover of a demo with another phone
+		if o.info[signFile] == nil && o.there == nil {
+			continue // else a demo with another phone has covered it, or this one just now
 		}
-		if _, err := run(ctx, time.Minute, "", "sudo", "-n", "/sbin/umount", o.folder); err != nil {
+		if _, err := run(ctx, time.Minute, "", "sudo", "-n", "/sbin/umount", "-f", o.folder); err != nil {
 			return fmt.Errorf("%w: %w", errOpen, err)
 		}
 	}
@@ -346,17 +353,8 @@ func (p *phone) learn(ctx context.Context) error {
 	if err := p.ready(ctx); err != nil {
 		return err
 	}
-	for end := time.Now().Add(2 * time.Minute); ; wait(ctx, time.Second) {
-		said, err := simctl(ctx, time.Minute, "listapps", p.udid)
-		if err == nil {
-			_, err = known(ctx, said)
-		}
-		if err == nil {
-			break
-		}
-		if ctx.Err() != nil || time.Now().After(end) {
-			return fmt.Errorf("%w: iOS does not name its programs after its first start: %w", errOpen, err)
-		}
+	if _, err := p.names(ctx, toLearn); err != nil {
+		return fmt.Errorf("%w: iOS does not name its programs after its first start: %w", errOpen, err)
 	}
 	wait(ctx, toWrite)
 	if _, err := simctl(ctx, 2*time.Minute, "shutdown", p.udid); err != nil {
@@ -367,6 +365,39 @@ func (p *phone) learn(ctx context.Context) error {
 	p.others, err = p.programs(ctx)
 	return err
 }
+
+// anew puts a phone right that ran before and names no Safari. iOS would never make its list again, so the phone is erased and
+// is as new then. The app must not go in meanwhile.
+func (d *demo) anew(ctx context.Context, p *phone, signProgram string, installed <-chan error) (said string, err error) {
+	if _, err := simctl(ctx, 2*time.Minute, "shutdown", p.udid); err != nil {
+		return "", err
+	}
+	p.runs = false
+	select {
+	case <-installed: // into the phone as it was
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	if _, err := simctl(ctx, 2*time.Minute, "erase", p.udid); err != nil {
+		return "", err
+	}
+	if err := p.learn(ctx); err != nil {
+		return "", err
+	}
+	if err := d.close(ctx, p, signProgram); err != nil {
+		return "", err
+	}
+	if err := p.begin(ctx); err != nil {
+		return "", err
+	}
+	if err := p.ready(ctx); err != nil {
+		return "", err
+	}
+	return p.names(ctx, soon)
+}
+
+// For so long a phone may name no Safari: in its first start, and in a later one. Others in tests.
+var toLearn, soon = 2 * time.Minute, 5 * time.Second
 
 // toWrite is for iOS to write its list down before it ends. On the Mac 24 s were enough; how many it needs nobody knows.
 var toWrite = 20 * time.Second // another one in tests
