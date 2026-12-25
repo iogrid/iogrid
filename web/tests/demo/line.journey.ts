@@ -5,7 +5,7 @@
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 
 import { startStage, type Stage } from "./stage";
 
@@ -43,11 +43,11 @@ const isLive = async (page: Page, when: string) => {
 const keep = (page: Page, name: string) =>
   process.env.DEMO_PICTURES ? page.screenshot({ path: path.join(process.env.DEMO_PICTURES, `${name}.png`) }) : undefined;
 
-async function phone(browser: Browser) {
-  const context = await browser.newContext();
+async function phone(browser: Browser, start = "Start", options: BrowserContextOptions = {}) {
+  const context = await browser.newContext(options);
   const page = await context.newPage();
   await page.goto(await stage.link());
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: start }).click();
   const mac = await stage.mac();
   await expect(glass(page)).toBeVisible({ timeout: 30_000 });
   await shows(page, "start", "at the start");
@@ -105,5 +105,35 @@ test("a phone goes on where it was, whatever breaks on the way to it", async ({ 
   await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
   expect(await mac.ended, "the script on the Mac ends by itself").toBe(0);
   expect(mac.said(), "no key in the log").not.toContain(mac.key);
+  await context.close();
+});
+
+test("a Mac whose connection is away for long: the page says so, and he may end the phone", async ({ browser }) => {
+  test.setTimeout(300_000);
+  const { context, page, mac } = await phone(browser, "Open", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await glass(page).tap();
+  await shows(page, "tapped", "after a touch");
+  stage.lines.machine(false);
+  const away = page.locator("p:not([role])", { hasText: /^The Mac that has this phone has lost its connection\./ });
+  await expect(away).toBeVisible({ timeout: 150_000 });
+  await keep(page, "line-away-long");
+
+  // Whoever loads the page again reads the same, and the phone is his when the connection is there.
+  await page.reload();
+  await expect(page.getByText(/^The Mac that has this phone has lost its connection\./).last()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Shop", exact: true })).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
+  await keep(page, "line-away-reload");
+  stage.lines.machine(true);
+  await shows(page, "tapped", "after more than two minutes");
+  await isLive(page, "after more than two minutes");
+
+  stage.lines.machine(false);
+  await expect(away).toBeVisible({ timeout: 150_000 });
+  await away.getByRole("button", { name: "End it" }).tap();
+  await page.getByRole("dialog").getByRole("button", { name: "End it" }).tap();
+  await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+  stage.lines.machine(true); // the machine hears it only now
+  expect(await mac.ended, "the script on the Mac ends by itself").toBe(0);
   await context.close();
 });

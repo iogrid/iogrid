@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import type { Progress } from "@/lib/demo/progress";
 import { typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
-import { A_WAIT_ENDS, LEAVE_IT_OPEN, NOT_IN_THE_ANDROID_PHONE, WHAT_A_BUILD_IS, clock, startTakes, stayHere } from "@/lib/demo/words";
+import { A_WAIT_ENDS, LEAVE_IT_OPEN, LOCKED, NOT_IN_THE_ANDROID_PHONE, WHAT_A_BUILD_IS, clock, startTakes, stayHere } from "@/lib/demo/words";
 import { platformOf } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
@@ -101,17 +101,19 @@ export interface WaitingProps {
   progress?: Progress;
   happens: string;
   held: boolean;
+  /** His machine has no line, and nobody knows for how long: no bar can say how far it is. */
+  away?: boolean;
   /** On the whole screen of a phone: without a frame, and only what he needs to know now. */
   plain?: boolean;
 }
 
-export function Waiting({ state, progress, happens, held, plain }: WaitingProps) {
+export function Waiting({ state, progress, happens, held, away, plain }: WaitingProps) {
   const inLine = state?.state === "waiting";
   if (plain) {
     return (
       <div>
         <p className="text-lg font-medium">{happens}</p>
-        <StartBar progress={progress} />
+        {!away && <StartBar progress={progress} />}
         {inLine && (
           <p className="mt-4 text-sm text-muted-foreground">
             You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
@@ -125,7 +127,7 @@ export function Waiting({ state, progress, happens, held, plain }: WaitingProps)
     <div className="mt-6 rounded-lg border border-border p-4 sm:p-6">
       <p className="text-lg font-medium">{happens}</p>
       {inLine && Boolean(state.builds_before) && <p className="mt-1 text-muted-foreground">{WHAT_A_BUILD_IS}</p>}
-      <StartBar progress={progress} />
+      {!away && <StartBar progress={progress} />}
       {inLine && (
         <p className="mt-4 text-sm text-muted-foreground">
           {startTakes(state)} {A_WAIT_ENDS} You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
@@ -152,8 +154,11 @@ export function Switch({ on, onChange, children }: { on: boolean; onChange(on: b
   );
 }
 
-/** Types into the app. A phone shows its keyboard only for a text field, and only after a tap on it. */
-export function TypeField({ tell, wanted, full = false }: { tell(m: ToServer): void; wanted: boolean; full?: boolean }) {
+/**
+ * Types into the app. A phone shows its keyboard only for a text field, and only after a tap on it.
+ * `locked`: the phone cannot be reached. What is in the field stays, and nothing new comes in that would be lost.
+ */
+export function TypeField({ tell, wanted, locked, full = false }: { tell(m: ToServer): void; wanted: boolean; locked: boolean; full?: boolean }) {
   const field = React.useRef<HTMLInputElement>(null);
   const before = React.useRef("");
   // On the whole screen it is there because he has just asked for it.
@@ -179,27 +184,28 @@ export function TypeField({ tell, wanted, full = false }: { tell(m: ToServer): v
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="enter"
+          readOnly={locked}
           onInput={(e) => {
             const { value } = e.currentTarget;
             typed(before.current, value).forEach(tell);
             before.current = value;
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (e.nativeEvent.isComposing || locked) return;
             if (e.key === "Enter") enter();
             else if (e.key === "Escape") tell({ t: "key", key: "escape" });
             else if (e.key === "Backspace" && e.currentTarget.value === "") tell({ t: "key", key: "delete" });
           }}
         />
-        <Button variant="secondary" size="lg" className="px-3" onClick={() => tell({ t: "key", key: "delete" })}>
+        <Button variant="secondary" size="lg" className="px-3" disabled={locked} onClick={() => tell({ t: "key", key: "delete" })}>
           Delete
         </Button>
-        <Button variant="secondary" size="lg" className="px-3" onClick={enter}>
+        <Button variant="secondary" size="lg" className="px-3" disabled={locked} onClick={enter}>
           Enter
         </Button>
       </div>
-      <p id={`${id}-hint`} role="status" className={cn("text-sm text-muted-foreground", (wanted || !full) && "mt-1.5 min-h-5")}>
-        {wanted ? "The app is waiting for text." : ""}
+      <p id={`${id}-hint`} role="status" className={cn("text-sm text-muted-foreground", (wanted || locked || !full) && "mt-1.5 min-h-5")}>
+        {locked ? LOCKED : wanted ? "The app is waiting for text." : ""}
       </p>
       {!full && (
         <p className="text-sm text-muted-foreground">
@@ -215,6 +221,15 @@ export function End({ text = "End the demo", className, onEnd }: { text?: string
   return (
     <Button variant="secondary" size="lg" className={className} onClick={onEnd}>
       <Power aria-hidden="true" className="h-4 w-4" /> {text}
+    </Button>
+  );
+}
+
+/** In the notice that the phone may be away for long: whoever does not want to wait for it. */
+export function EndIt({ onClick }: { onClick(): void }) {
+  return (
+    <Button variant="secondary" size="lg" className="mt-3 flex" onClick={onClick}>
+      End it
     </Button>
   );
 }

@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 
 import { Dot } from "./dot";
 import { Menu } from "./menu";
-import { End, Notice, TypeField, Waiting, Warning, useLast, type WaitingProps } from "./parts";
+import { End, EndIt, Notice, TypeField, Waiting, Warning, useLast, type WaitingProps } from "./parts";
 
 /**
  * The whole screen, and nothing of a website (globals.css, visitor-page.tsx). Without `of` it only
@@ -71,7 +71,7 @@ export function FullWait({ app, title, onStop, ...waiting }: WaitingProps & { ap
       {/* Not where "Open" was: a second tap on that must not stop what it has begun. */}
       {onStop && (
         <div className="mt-auto pt-6">
-          <End text="Stop waiting" className="w-full" onEnd={onStop} />
+          <End text={waiting.state?.state === "running" ? undefined : "Stop waiting"} className="w-full" onEnd={onStop} />
         </div>
       )}
     </Cover>
@@ -88,6 +88,8 @@ interface Props extends WaitingProps {
   /** What is in the way of the app: opens, has stopped. */
   notThere?: string;
   stopped: boolean;
+  /** The phone cannot be reached. */
+  locked: boolean;
   /** Why there is no line, once it has lasted a while. */
   lost?: string;
   warning?: { reason: string; seconds: number; at: number };
@@ -108,7 +110,7 @@ interface Props extends WaitingProps {
 
 /** The app on the whole screen of a phone, as if it ran there. */
 export function FullView(props: Props) {
-  const { app, title, state, hello, route, picture, notThere, stopped, lost, warning, question, two, keys, tell, toApp } = props;
+  const { app, title, state, hello, route, picture, notThere, stopped, locked, away, lost, warning, question, two, keys, tell, toApp } = props;
   const menu = React.useRef<HTMLDialogElement>(null);
   const [typing, setTyping] = React.useState(false);
   const [spot, setSpot] = React.useState<Spot>();
@@ -139,12 +141,15 @@ export function FullView(props: Props) {
     return () => window.removeEventListener("touchend", touched);
   }, []);
 
-  // He turns his phone: the simulated one turns with it.
+  // He turns his phone: the simulated one turns with it, or as soon as it can be reached again.
   const wide = React.useRef(false);
   wide.current = shape > 1;
+  const turned = React.useRef<boolean>();
   React.useEffect(() => {
-    if (picture && sideways !== wide.current) tell({ t: "rotate", to: sideways ? "landscape" : "portrait" });
-  }, [picture, sideways, tell]);
+    if (!picture || locked || turned.current === sideways) return;
+    turned.current = sideways;
+    if (sideways !== wide.current) tell({ t: "rotate", to: sideways ? "landscape" : "portrait" });
+  }, [picture, locked, sideways, tell]);
 
   const turn = () => {
     const to = wide.current ? "portrait" : "landscape";
@@ -165,7 +170,7 @@ export function FullView(props: Props) {
     <Stage of={picture ? "app" : "wait"}>
       {/* It has its place before it is seen: the colour beside the picture comes from the first one, and a still app sends no second. */}
       <div className={cn("absolute inset-0", !picture && "invisible")}>{props.children}</div>
-      {!picture && <FullWait app={app} title={title} state={state} progress={props.progress} happens={props.happens} held={props.held} onStop={ask} />}
+      {!picture && <FullWait app={app} title={title} state={state} progress={props.progress} happens={props.happens} held={props.held} away={away} onStop={ask} />}
       {picture && (
         <>
           {/* From the Home Screen the visitor's own clock and battery stand here. The simulated phone has its own below. */}
@@ -181,7 +186,7 @@ export function FullView(props: Props) {
         {typing && picture && (
           <div className="mt-3 flex items-start gap-2 rounded-lg border border-border bg-background p-3">
             <div className="min-w-0 flex-1">
-              <TypeField tell={tell} wanted={props.wanted} full />
+              <TypeField tell={tell} wanted={props.wanted} locked={locked} full />
             </div>
             <Button variant="ghost" size="icon" aria-label="Close the text field" className="-mr-1 -mt-1 h-11 w-11 shrink-0" onClick={chosen(() => setTyping(false))}>
               <X aria-hidden="true" className="h-5 w-5" />
@@ -197,6 +202,7 @@ export function FullView(props: Props) {
                 Start the app again
               </Button>
             )}
+            {away && <EndIt onClick={ask} />}
           </Notice>
         )}
         {warning?.reason === "idle" && <Warning key={warning.at} {...warning} onStay={chosen(() => tell({ t: "stay" }))} />}
@@ -212,6 +218,7 @@ export function FullView(props: Props) {
         state={state}
         route={route}
         android={android}
+        locked={locked}
         two={two}
         keys={keys}
         onFull={mayBeFull() && !full ? chosen(() => void goFull()) : undefined}

@@ -157,6 +157,20 @@ describe("a link to a demo", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
+  it("a reload while the Mac has no connection says how it stands, and how to end it", async () => {
+    sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d1", key: "k" }));
+    open("");
+    say({ t: "demo", ...demo, state: "running" });
+    expect(screen.getByRole("progressbar")).toBeVisible();
+    say({ t: "state", state: "away" });
+    expect(screen.getByRole("heading", { level: 1 }), "it runs").toHaveTextContent(/^Shop$/);
+    expect(screen.getByRole("status")).toHaveTextContent(/^The Mac that has this phone has lost its connection\. The phone goes on by itself/);
+    expect(screen.queryByRole("progressbar"), "nobody knows how long it takes").toBeNull();
+    await press("End the demo");
+    await press("End it");
+    expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
+  });
+
   it("another link in the same tab is another app", async () => {
     sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d1", key: "k" }));
     open("");
@@ -509,6 +523,50 @@ describe("on a phone the app has the whole screen", () => {
     type = "portrait-primary";
     act(() => void turns.dispatchEvent(new Event("change")));
     expect(turned()).toHaveLength(2);
+  });
+
+  it("while the phone cannot be reached he is told, can end it, and nothing that he does gets lost", async () => {
+    let type = "portrait-primary";
+    const turns = new EventTarget();
+    Object.defineProperty(turns, "type", { get: () => type });
+    vi.stubGlobal("screen", { orientation: turns });
+    const app = await begin({ platform: "android", device: "Android" });
+    await press("Menu");
+    await press("Use your own keyboard");
+    const field = screen.getByRole("textbox");
+    fireEvent.input(field, { target: { value: "half" } });
+    const was = sent().length;
+
+    say({ t: "state", state: "away" });
+    expect(screen.getAllByText(/^The Mac that has this phone has lost its connection\./), "over the picture, and for a screen reader").toHaveLength(2);
+    expect(field, "and what is in it stays").toHaveValue("half");
+    expect(field).toHaveAttribute("readonly");
+    expect(field).toHaveAccessibleDescription("You can type again when the phone is back.");
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(app, { key: "a" });
+    fireEvent.paste(app, { clipboardData: { getData: () => "from elsewhere" } });
+    for (const name of ["Back", "Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
+    type = "landscape-primary";
+    act(() => void turns.dispatchEvent(new Event("change")));
+    expect([sent().length, (field as HTMLInputElement).value]).toEqual([was, "half"]);
+    await press("End it");
+    expect(screen.getByRole("heading", { name: "End the demo?" })).toBeVisible();
+    await press("Keep going");
+
+    say({ t: "state", state: "running" });
+    expect(screen.queryByText(/lost its connection/)).toBeNull();
+    expect(sent().slice(was), "his phone was turned meanwhile").toEqual([{ t: "rotate", to: "landscape" }]);
+    expect(field).not.toHaveAttribute("readonly");
+    fireEvent.input(field, { target: { value: "half." } });
+    expect(sent().at(-1)).toEqual({ t: "text", text: "." });
+
+    // And he turns the simulated one alone: a line that breaks after that turns nothing back.
+    await press("Menu");
+    await press("Turn");
+    const now = sent().length;
+    say({ t: "state", state: "reconnecting" });
+    say({ t: "state", state: "running" });
+    expect(sent()).toHaveLength(now);
   });
 
   it("the time shows only near an end that the service has named", async () => {
@@ -1134,6 +1192,33 @@ describe("an app that starts again", () => {
     finger("down");
     finger("up");
     expect(touches()).toHaveLength(2);
+  });
+
+  it("when that takes long he reads why, without a clock, and may end it", async () => {
+    const sent = () => Socket.all.at(-1)!.sent;
+    is("reconnecting");
+    expect(screen.queryByRole("button", { name: "End it" }), "a moment is no reason to end it").toBeNull();
+    const was = sent().length;
+    is("away");
+    const words = screen.getAllByRole("status")[0]!.textContent!;
+    expect(words).toMatch(/has lost its connection\. The phone goes on by itself, with everything in it, and comes back here when the connection does\./);
+    expect(words, "nobody knows how long").not.toMatch(/\d|minute|soon/);
+    expect(document.title).toMatch(/^The phone has no connection/);
+    const field = screen.getByRole("textbox");
+    expect(field).toHaveAttribute("readonly");
+    expect(field).toHaveAccessibleDescription("You can type again when the phone is back.");
+    fireEvent.keyDown(canvas, { key: "a" });
+    fireEvent.keyDown(field, { key: "Backspace" });
+    for (const name of ["Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    expect(sent()).toHaveLength(was);
+    is("running");
+    expect(says()).toEqual(nothing);
+    for (const name of ["Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name })).toBeEnabled();
+    is("away");
+    await act(async () => fireEvent.click(document.querySelector(".fixed > p button")!));
+    expect(screen.getByRole("heading", { name: "End the demo?" })).toBeVisible();
+    await act(async () => fireEvent.click(document.querySelector("dialog button")!));
+    expect(sent().at(-1)).toEqual({ t: "end" });
   });
 
   it("from the press on, also when the device is still at something else", async () => {

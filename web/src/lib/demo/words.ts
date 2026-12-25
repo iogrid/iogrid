@@ -86,6 +86,10 @@ export const phoneOf = (m?: { platform?: string }): string => PHONES[platformOf(
 export const NOT_IN_THE_ANDROID_PHONE =
   "This Android phone has no Google services: signing in with Google, Google Maps and purchases do not work here. A video inside the app can stay black. That is because of this phone, not of the app.";
 
+/** The relay says it after two minutes without the machine. How long it takes nobody knows, so there is no time in it. */
+const AWAY =
+  "The Mac that has this phone has lost its connection. The phone goes on by itself, with everything in it, and comes back here when the connection does. You can wait, or end it.";
+
 /** The states of the device while there is no picture. */
 const DEVICE: Record<string, string> = {
   installing: "The app is being installed.",
@@ -93,15 +97,20 @@ const DEVICE: Record<string, string> = {
   running: "The first picture is on its way.",
   app_stopped: "The first picture is on its way.",
   reconnecting: "The connection to the phone was lost for a moment. We are restoring it.",
+  away: AWAY,
 };
 
 /** Said over the picture while it is not the app's: after a restart the old one stays until the app is there again. */
 export const NOT_THERE: Record<string, string> = {
   launching: DEVICE.launching!,
   app_stopped: "The app has stopped. Press “Start the app again”.",
-  // Said by the relay. What he does now gets nowhere, so the page takes no touch.
+  // Said by the relay. What he does now gets nowhere, so the page takes nothing: see isCut.
   reconnecting: "We are restoring the connection to the phone. It keeps running, with everything in it. Please wait before you touch it or type.",
+  away: AWAY,
 };
+
+/** Beside the field for text, which takes nothing while the phone cannot be reached. */
+export const LOCKED = "You can type again when the phone is back.";
 
 /** What happens now, before the first picture. */
 export function waitingFor(s: DemoState, device?: string): string {

@@ -9,7 +9,7 @@ import { demoState, isPhone, keepStart, recall, socketUrl } from "@/lib/demo/cal
 import { Connection } from "@/lib/demo/connection";
 import { Edges } from "@/lib/demo/edges";
 import { goOn, isLate } from "@/lib/demo/progress";
-import type { DemoState, FromServer, Hello, ToServer } from "@/lib/demo/protocol";
+import { isCut, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
 import { Ways, type Route } from "@/lib/demo/ways";
 import {
@@ -31,7 +31,7 @@ import { useTitle } from "@/lib/use-title";
 import { cn } from "@/lib/utils";
 
 import { FullView } from "./full-view";
-import { End, Notice, Question, Status, Switch, TypeField, Waiting, Warning } from "./parts";
+import { End, EndIt, Notice, Question, Status, Switch, TypeField, Waiting, Warning } from "./parts";
 import { Phone } from "./phone";
 
 interface Props {
@@ -194,7 +194,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   const app = state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
-  useTitle(idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting");
+  /** The machine has no line, and that takes long. */
+  const away = device === "away";
+  useTitle(idle ? "Are you still there?" : away ? "The phone has no connection" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting");
   // The keyboard goes to the picture, unless it is in use somewhere else.
   const toPicture = React.useCallback(() => {
     const now = document.activeElement;
@@ -208,12 +210,14 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   }, [keys]);
 
   const happens = state ? waitingFor(state, device) : "We are looking for your demo.";
-  const late = progress !== undefined && isLate(progress);
+  const late = !away && progress !== undefined && isLate(progress);
   const now = again ? "launching" : device;
+  const locked = isCut(now);
   const notThere = picture ? NOT_THERE[now ?? ""] : undefined;
   const wide = hello !== undefined && hello.width > hello.height;
 
-  const title = picture ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
+  const runs = picture || state?.state === "running"; // the page may have been loaded again
+  const title = runs ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
   const offline =
     lost < 2
       ? undefined
@@ -241,7 +245,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
       edges={full ? glass : undefined}
       app={app}
       tell={tell}
-      opens={picture && (now === "launching" || now === "reconnecting")}
+      opens={picture && now === "launching"}
+      locked={locked}
       two={two}
       keys={keys}
       keysHelp={keysHelp}
@@ -266,6 +271,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
           picture={picture}
           notThere={notThere}
           stopped={now === "app_stopped"}
+          locked={locked}
+          away={away}
           lost={offline}
           warning={warning}
           question={question}
@@ -305,11 +312,16 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
           {offline && <Notice>{offline}</Notice>}
           {warning && <Warning key={warning.at} {...warning} onStay={() => tell({ t: "stay" })} />}
           {/* On the picture, also where that has a column of its own. Without a line nobody knows, and the next one says it again. */}
-          {lost < 2 && notThere && <Notice className="lg:relative lg:-left-[11.5rem] lg:top-20">{notThere}</Notice>}
+          {lost < 2 && notThere && (
+            <Notice className="lg:relative lg:-left-[11.5rem] lg:top-20">
+              {notThere}
+              {away && <EndIt onClick={() => question.current!.showModal()} />}
+            </Notice>
+          )}
         </Notices>
       </div>
 
-      {!picture && <Waiting state={state} progress={progress} happens={happens} held={held} />}
+      {!picture && <Waiting state={state} progress={progress} happens={happens} held={held} away={away} />}
 
       <div className={cn("flex items-start justify-center lg:col-start-1 lg:row-span-2 lg:row-start-1", !picture && "hidden")}>
         {phone}
@@ -321,6 +333,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
           state={state}
           phone={phoneOf(hello)}
           android={hello !== undefined && platformOf(hello) === "android"}
+          locked={locked}
           wide={wide}
           keyboard={keyboard}
           two={two}
@@ -333,7 +346,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
         />
       ) : (
         <div className="mt-6">
-          <End text="Stop waiting" className="w-full sm:w-auto" onEnd={() => question.current!.showModal()} />
+          <End text={runs ? undefined : "Stop waiting"} className="w-full sm:w-auto" onEnd={() => question.current!.showModal()} />
         </div>
       )}
       {asks}
@@ -377,6 +390,8 @@ function Tools(props: {
   phone: string;
   /** Its own button to go back is not in the picture: that is the app, and nothing else of the phone. */
   android: boolean;
+  /** It cannot be reached. */
+  locked: boolean;
   wide: boolean;
   keyboard: boolean;
   two: boolean;
@@ -387,17 +402,17 @@ function Tools(props: {
   onRestart(): void;
   onEnd(): void;
 }) {
-  const { tell, state, phone, android, wide, keyboard, two, onTwo, keys, keysHelp, onKeys, onRestart, onEnd } = props;
+  const { tell, state, phone, android, locked, wide, keyboard, two, onTwo, keys, keysHelp, onKeys, onRestart, onEnd } = props;
   return (
     <div className="space-y-5 lg:col-start-2">
       <div>
         <div role="group" aria-label={phone} className="grid grid-cols-2 gap-2">
           {android && (
-            <Button variant="secondary" size="lg" onClick={() => tell({ t: "button", name: "back" })}>
+            <Button variant="secondary" size="lg" disabled={locked} onClick={() => tell({ t: "button", name: "back" })}>
               <ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back
             </Button>
           )}
-          <Button variant="secondary" size="lg" className={android ? undefined : "col-span-2"} onClick={() => tell({ t: "rotate", to: wide ? "portrait" : "landscape" })}>
+          <Button variant="secondary" size="lg" className={android ? undefined : "col-span-2"} disabled={locked} onClick={() => tell({ t: "rotate", to: wide ? "portrait" : "landscape" })}>
             <RotateCw aria-hidden="true" className="h-4 w-4" /> Turn
           </Button>
           <Switch on={two} onChange={onTwo}>
@@ -406,7 +421,7 @@ function Tools(props: {
           <Switch on={keys} onChange={onKeys}>
             <Keyboard aria-hidden="true" className="h-4 w-4" /> Tap with keys
           </Switch>
-          <Button variant="secondary" size="lg" className="col-span-2" onClick={onRestart}>
+          <Button variant="secondary" size="lg" className="col-span-2" disabled={locked} onClick={onRestart}>
             <RefreshCw aria-hidden="true" className="h-4 w-4" /> Start the app again
           </Button>
           <End onEnd={onEnd} className="col-span-2" />
@@ -418,7 +433,7 @@ function Tools(props: {
             "You are tapping with keys. The arrow keys move the point. Enter taps, and holds for as long as you keep it pressed. Shift and an arrow key swipe. All other keys type into the app."}
         </p>
       </div>
-      <TypeField tell={tell} wanted={keyboard} />
+      <TypeField tell={tell} wanted={keyboard} locked={locked} />
       <ul className="hidden list-disc space-y-1 pl-5 text-sm text-muted-foreground lg:block">
         <li>Click to tap. Hold and drag to swipe.</li>
         <li>Hold Alt (Option on a Mac) for two fingers.</li>

@@ -16,6 +16,8 @@ export interface MenuProps {
   state?: DemoState & { at: number };
   route: Route;
   android: boolean;
+  /** The phone cannot be reached. */
+  locked: boolean;
   two: boolean;
   keys: boolean;
   /** Not there where the browser gives no full screen, or already has. */
@@ -32,7 +34,7 @@ export interface MenuProps {
 
 /** All that one can do with the phone beside touching it. A sheet from below, over the picture. */
 export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu(props, ref) {
-  const { app, state, route, android, two, keys } = props;
+  const { app, state, route, android, locked, two, keys } = props;
   const own = React.useRef<HTMLDialogElement>(null);
   React.useImperativeHandle(ref, () => own.current!);
   /** The sheet goes first: what is chosen may put the focus somewhere. */
@@ -54,11 +56,11 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
       }
     >
       <div className="mt-1">
-        {android && <Entry icon={ArrowLeft} name="Back" line="To the page before, in the app." onClick={then(props.onBack)} />}
-        <Entry icon={RotateCw} name="Turn" line="Turns the simulated phone. Some apps stay as they are." onClick={then(props.onTurn)} />
+        {android && <Entry icon={ArrowLeft} name="Back" line="To the page before, in the app." off={locked} onClick={then(props.onBack)} />}
+        <Entry icon={RotateCw} name="Turn" line="Turns the simulated phone. Some apps stay as they are." off={locked} onClick={then(props.onTurn)} />
         {props.onFull && <Entry icon={Maximize} name="Full screen" line="Hides the browser around the app." onClick={then(props.onFull)} />}
         <Entry icon={Keyboard} name="Use your own keyboard" line="For long texts, or your own language." onClick={then(props.onType)} />
-        <Entry icon={RefreshCw} name="Start the app again" line="If the app hangs or has closed." onClick={then(props.onRestart)} />
+        <Entry icon={RefreshCw} name="Start the app again" line="If the app hangs or has closed." off={locked} onClick={then(props.onRestart)} />
         <Entry icon={Move} name="Move the menu button" line="To the other side. You can also drag it." onClick={then(props.onMove)} />
         <details className="group/more">
           <summary className={cn(press, "flex min-h-11 cursor-pointer list-none items-center px-3 text-sm text-muted-foreground underline underline-offset-4 [&::-webkit-details-marker]:hidden")}>
@@ -85,17 +87,19 @@ interface EntryProps {
   line: string;
   /** It stays on until it is pressed again. */
   on?: boolean;
+  /** Not now. */
+  off?: boolean;
   onClick(): void;
 }
 
-function Entry({ icon: Icon, name, line, on, onClick }: EntryProps) {
+function Entry({ icon: Icon, name, line, on, off, onClick }: EntryProps) {
   const id = React.useId();
   return (
-    <div className="relative flex min-h-14 items-center gap-4 rounded-lg px-3 py-2 hover:bg-muted active:bg-muted has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring">
+    <div className="relative flex min-h-14 items-center gap-4 rounded-lg px-3 py-2 hover:bg-muted active:bg-muted has-[:disabled]:pointer-events-none has-[:disabled]:opacity-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring">
       <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
       <div className="min-w-0">
         {/* Only the name is the button's own text, and all of the row presses it. */}
-        <button type="button" aria-describedby={id} aria-pressed={on} onClick={onClick} className="block text-left font-medium outline-none after:absolute after:inset-0">
+        <button type="button" disabled={off} aria-describedby={id} aria-pressed={on} onClick={onClick} className="block text-left font-medium outline-none after:absolute after:inset-0">
           {name}
           {on && (
             <span aria-hidden="true" className="text-primary">
