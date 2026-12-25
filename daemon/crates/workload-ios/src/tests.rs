@@ -2,12 +2,13 @@
 //! service. What only a real Mac can show is listed in `daemon/README.md`.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::io::{self, Write};
+use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path as UrlPath, RawQuery, State};
@@ -15,58 +16,211 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use chrono::Local;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::build_poller::{spawn_build_poller, BuildPollerConfig};
+use super::images::{in_words, Broken, Images, Job, Ready, Record};
+use super::mac::Outside;
+use super::make::{NoXcode, Xcode, RECIPE};
 use super::*;
 
-const IMAGE: &str = "ghcr.io/example/macos-xcode:26.5";
-const OTHER_IMAGE: &str = "ghcr.io/example/macos-xcode:26.6";
+const NAME: &str = "ghcr.io/example/macos-tahoe-xcode";
+const IMAGE: &str = "ghcr.io/example/macos-tahoe-xcode@sha256:5";
+const OTHER_IMAGE: &str = "ghcr.io/example/macos-tahoe-xcode@sha256:6";
+const IMAGES: &[Ready] = &[
+    Ready {
+        xcode: "27.3",
+        name: NAME,
+        digest: "sha256:7",
+        gb: 50,
+        macos: 27,
+    },
+    Ready {
+        xcode: "26.6",
+        name: NAME,
+        digest: "sha256:6",
+        gb: 50,
+        macos: 26,
+    },
+    Ready {
+        xcode: "26.5",
+        name: NAME,
+        digest: "sha256:5",
+        gb: 50,
+        macos: 26,
+    },
+];
+/// The folders of the images that a Mac has from the start.
+const HAS: &str = "iogridd-image-26.5-one";
+const HAS_OTHER: &str = "iogridd-image-26.6-one";
 const ONE: &str = "11111111-1111-4111-8111-111111111111";
 const TWO: &str = "22222222-2222-4222-8222-222222222222";
 const THREE: &str = "33333333-3333-4333-8333-333333333333";
 
 // ---- the Mac ----
 
+/// Copy a program that is started from there. `cp` does it: a program that another test
+/// starts in the middle of a copy of our own holds the new file open for writing until it
+/// has become itself, and as long as that lasts the system does not start the copy.
+fn put_program(from: &Path, to: &Path) {
+    let copied = Command::new("cp").arg(from).arg(to).status().unwrap();
+    assert!(copied.success());
+}
+
 struct Mac(tempfile::TempDir);
+
+fn tools_in(mac: &Path) -> mac::Tools {
+    let program = |name| mac.join(name).to_str().unwrap().to_string();
+    mac::Tools {
+        tart: program("tools/tart"),
+        softnet: program("tools/softnet"),
+        ifconfig: program("ifconfig"),
+        df: program("df"),
+        codesign: program("codesign"),
+        plutil: program("plutil"),
+        tmutil: program("tmutil"),
+        caffeinate: program("caffeinate"),
+        xcode: mac.join("Xcode.app"),
+        owner: Some(std::fs::metadata(mac.join("tools")).unwrap().uid()),
+    }
+}
+
+/// No test: the others start this program with it where launchd starts `iogridd vm-host`.
+#[test]
+#[ignore = "the other tests start it"]
+fn the_vm_host() {
+    if let Some(state) = std::env::var_os("IOGRID_STATE_DIR").map(PathBuf::from) {
+        vm_host::serve(&tools_in(state.parent().unwrap()), &images::home(&state));
+    }
+}
 
 impl Mac {
     fn new() -> Self {
+        let mac = Self::without_image();
+        mac.has("26.5", IMAGE);
+        mac
+    }
+
+    fn without_image() -> Self {
         let mac = Self(tempfile::tempdir().unwrap());
-        let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("stand-in/mac");
-        for name in ["tart", "softnet", "sudo", "ifconfig", "df", "launchctl"] {
-            symlink(&program, mac.path(name)).unwrap();
+        let programs = Path::new(env!("CARGO_MANIFEST_DIR")).join("stand-in");
+        for name in [
+            "sudo",
+            "ifconfig",
+            "df",
+            "codesign",
+            "plutil",
+            "tmutil",
+            "caffeinate",
+        ] {
+            symlink(programs.join("mac"), mac.path(name)).unwrap();
         }
-        std::fs::create_dir_all(mac.path("vms")).unwrap();
+        // These two have to be files that nobody else can replace.
+        for (from, to, mode) in [
+            ("mac", "tools/tart", 0o755),
+            ("mac", "tools/softnet", 0o4755),
+            ("guest", "tools/guest", 0o755),
+        ] {
+            std::fs::create_dir_all(mac.path("tools")).unwrap();
+            put_program(&programs.join(from), &mac.path(to));
+            mac.mode(to, mode);
+        }
+        mac.mode("tools", 0o755);
         std::fs::create_dir_all(mac.path("state")).unwrap();
-        mac.write("images", &format!("{IMAGE}\n"));
         mac.write("free-gb", "500");
         mac.write("calls", "");
         mac
+    }
+
+    fn mode(&self, name: &str, mode: u32) {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(self.path(name), mode).unwrap();
+    }
+
+    /// Put an image there that was fetched before.
+    fn has(&self, xcode: &str, from: &str) -> PathBuf {
+        let folder = self.path(&format!("state/tart/vms/iogridd-image-{xcode}-one"));
+        std::fs::create_dir_all(&folder).unwrap();
+        for file in ["config.json", "disk.img", "nvram.bin"] {
+            std::fs::write(folder.join(file), format!("{from}\n")).unwrap();
+        }
+        let record = Record {
+            xcode: xcode.into(),
+            from: from.into(),
+            gb: 50,
+            ..Record::default()
+        };
+        record.write(&folder).unwrap();
+        folder
+    }
+
+    /// Give this Mac an Xcode of its own.
+    fn has_xcode(&self, version: &str, build: &str) {
+        std::fs::create_dir_all(self.path("Xcode.app/Contents/Developer")).unwrap();
+        std::fs::create_dir_all(self.path("apps")).unwrap();
+        let link = self.path("Xcode.app/Contents/Current");
+        let _ = symlink("Developer", link);
+        self.write(
+            "Xcode.app/Contents/version.plist",
+            &format!("CFBundleShortVersionString={version}\nProductBuildVersion={build}\n"),
+        );
+    }
+
+    /// The folders of the images.
+    fn images(&self) -> Vec<String> {
+        let mut names = self.folders("state/tart/vms");
+        names.retain(|n| n.starts_with("iogridd-image-"));
+        names
+    }
+
+    fn folders(&self, name: &str) -> Vec<String> {
+        let entries = std::fs::read_dir(self.path(name)).into_iter().flatten();
+        let names = entries.map(|e| e.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<String> = names.collect();
+        names.sort();
+        names
+    }
+
+    /// How often tart was called with this verb.
+    fn count(&self, verb: &str) -> usize {
+        let calls = self.read("calls");
+        let begins = |c: &&str| c.split(' ').next() == Some(verb);
+        calls.lines().filter(begins).count()
     }
 
     fn path(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
     }
 
+    /// Whole, or not at all: a stand-in may read it at the same moment, and an empty
+    /// `free-gb` is a disk that is full.
     fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.path(name), text).unwrap();
+        let new = self.path(&format!("{name}.new"));
+        std::fs::write(&new, text).unwrap();
+        std::fs::rename(new, self.path(name)).unwrap();
     }
 
     fn read(&self, name: &str) -> String {
         std::fs::read_to_string(self.path(name)).unwrap()
     }
 
+    /// The pause after a failure is over now, whatever the clock says.
+    fn end_the_pause(&self) {
+        let failure = "state/ios-image/failure.json";
+        let mut seen: Value = serde_json::from_str(&self.read(failure)).unwrap();
+        seen["again"] = 0.into();
+        self.write(failure, &seen.to_string());
+    }
+
     /// The VMs and folders of builds that are there.
     fn left(&self) -> Vec<String> {
-        let folders = ["vms", "state/ios-builds"].map(|d| std::fs::read_dir(self.path(d)));
-        let entries = folders.into_iter().flatten().flatten().flatten();
-        let mut names: Vec<String> = entries
-            .map(|e| e.file_name().into_string().unwrap())
-            .collect();
+        let mut names = self.folders("state/tart/vms");
+        names.retain(|n| !n.starts_with("iogridd-image-"));
+        names.extend(self.folders("state/ios-builds"));
         names.sort();
         names
     }
@@ -78,23 +232,40 @@ impl Mac {
     }
 
     fn settings(&self) -> Settings {
-        let program = |name| self.path(name).to_str().unwrap().to_string();
-        let mut settings = Settings::new(self.path("state"), 1, 2, 40);
-        settings.tools = mac::Tools {
-            tart: program("tart"),
-            softnet: program("softnet"),
-            sudo: program("sudo"),
-            ifconfig: program("ifconfig"),
-            df: program("df"),
-            launchctl: program("launchctl"),
-            tart_home: self.path(".tart"),
+        let host = Host {
+            memory_gb: 32,
+            cpus: 10,
         };
+        let mut settings = Settings::new(self.path("state"), 1, 2, 40, host);
+        settings.host = host;
+        settings.outside = Outside::new(|| Ok(vec![]));
+        settings.macos = 26;
+        settings.catalog = IMAGES;
+        settings.guest = images::Guest {
+            apps: self.path("apps").to_str().unwrap().into(),
+            shared: self.path("My Shared Files").to_str().unwrap().into(),
+        };
+        settings.tools = tools_in(self.0.path());
+        settings.starter = Arc::new(vm_host::Child {
+            program: std::env::current_exe().unwrap(),
+            args: ["--exact", "tests::the_vm_host", "--ignored"]
+                .map(String::from)
+                .into(),
+            state_dir: self.path("state"),
+        });
         settings.limits = Limits {
             boot: Duration::from_secs(20),
             pause: Duration::from_millis(50),
             poll: Duration::from_millis(100),
+            check: Duration::from_secs(1),
             space: Duration::from_millis(200),
+            look: Duration::from_secs(20),
             again: Duration::from_secs(60),
+            names: Duration::from_secs(3),
+            libraries: Duration::from_secs(20),
+            first_start: Duration::from_secs(60),
+            renewal: Duration::from_secs(120),
+            stall: Duration::from_secs(60),
         };
         settings
     }
@@ -104,6 +275,10 @@ impl Mac {
     }
 
     fn start_with(&self, kind: RunnerKind, settings: &Settings, service: &Service) -> Program {
+        self.start_runner(Runner::new(kind, settings), service)
+    }
+
+    fn start_runner(&self, runner: Runner, service: &Service) -> Program {
         let state = Arc::new(Mutex::new(String::new()));
         let seen = Arc::clone(&state);
         let (shutdown, end) = watch::channel(false);
@@ -113,7 +288,7 @@ impl Mac {
                 coordinator_base_url: service.url.clone(),
             },
             reqwest::Client::new(),
-            Runner::new(kind, settings),
+            runner,
             move |s| *seen.lock().unwrap() = s,
             end,
         );
@@ -131,6 +306,26 @@ struct Program {
     task: JoinHandle<()>,
 }
 
+impl Program {
+    async fn says(&self, words: &str) {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let state = self.state.lock().unwrap().clone();
+            if state.contains(words) {
+                return;
+            }
+            let late = format!("waited too long for {words:?}, and it says {state:?}");
+            assert!(Instant::now() < until, "{late}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn end(self) {
+        self.shutdown.send(true).unwrap();
+        self.task.await.unwrap();
+    }
+}
+
 // ---- the service ----
 
 #[derive(Default)]
@@ -144,6 +339,7 @@ struct Seen {
     status_answers: VecDeque<u16>,
     log: String,
     log_answer: u16,
+    log_tries: usize,
     source: Vec<u8>,
     /// Break the first download off after so many bytes.
     source_breaks_at: Option<usize>,
@@ -151,6 +347,7 @@ struct Seen {
     source_ranges: Vec<String>,
     results: BTreeMap<String, Vec<u8>>,
     result_answers: VecDeque<u16>,
+    result_tries: usize,
 }
 
 impl Seen {
@@ -205,6 +402,10 @@ impl Service {
         self.seen.lock().unwrap()
     }
 
+    fn last_poll(&self) -> String {
+        self.seen().polls.last().cloned().unwrap_or_default()
+    }
+
     /// Give these builds from now on, and name no other one.
     fn give(&self, builds: Vec<Value>) {
         let ids = builds
@@ -224,6 +425,24 @@ impl Service {
     async fn more_polls(&self, n: usize) {
         let until = self.seen().polls.len() + n;
         wait_for("the polls", || self.seen().polls.len() >= until).await;
+    }
+
+    /// Wait for these words in the log. A build that is over before says them never, and
+    /// its report says why.
+    async fn hears(&self, attempt: &str, words: &str) {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            {
+                let seen = self.seen();
+                if seen.log.contains(words) {
+                    return;
+                }
+                let ended = |(of, b): &(String, Value)| of == attempt && b["status"] != "running";
+                let wait = !seen.statuses.iter().any(ended) && Instant::now() < until;
+                assert!(wait, "no {words}: {:?}, {}", seen.statuses, seen.log);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     /// The final report of an attempt.
@@ -270,10 +489,16 @@ async fn take_log(
     State(s): State<Service>,
     UrlPath(attempt): UrlPath<String>,
     Json(body): Json<Value>,
-) -> StatusCode {
+) -> (StatusCode, [(&'static str, &'static str); 1]) {
     let mut seen = s.seen();
+    seen.log_tries += 1;
+    let status = StatusCode::from_u16(seen.log_answer).unwrap();
+    let answer = (status, [("Retry-After", "0")]);
     if seen.log_answer == 409 {
         seen.is_over(&attempt);
+    }
+    if !status.is_success() {
+        return answer;
     }
     for line in body["lines"].as_array().unwrap() {
         let line = format!(
@@ -283,7 +508,7 @@ async fn take_log(
         );
         seen.log += &line;
     }
-    StatusCode::from_u16(seen.log_answer).unwrap()
+    answer
 }
 
 async fn give_source(State(s): State<Service>, headers: HeaderMap) -> Response {
@@ -328,8 +553,15 @@ async fn take_result(
     body: Bytes,
 ) -> (StatusCode, [(&'static str, &'static str); 1], Json<Value>) {
     let mut seen = s.seen();
+    seen.result_tries += 1;
     let answer = seen.result_answers.pop_front().unwrap_or(201);
-    let why = json!({ "error": "package_ambiguous", "message": "two files of one name" });
+    let why = match answer {
+        413 => json!({ "error": "too_much_stored", "message": "your store has 2500 MB" }),
+        422 => json!({ "error": "package_ambiguous", "message": "two files of one name" }),
+        500 => json!({ "error": "store_unavailable", "message": "the store is away" }),
+        507 => json!({ "error": "store_full", "message": "the store is full" }),
+        _ => json!({ "error": "busy", "message": "later" }),
+    };
     if answer == 201 {
         assert_eq!(headers["X-Iogrid-Sha256"], sha256(&body).as_str());
         assert_eq!(headers["Content-Length"], body.len().to_string().as_str());
@@ -355,14 +587,16 @@ fn sha256(data: &[u8]) -> String {
 pub(crate) const NO_GUARD: &str = "me=$(exec sh -c 'echo $PPID'); \
      for p in $(pgrep -P $$); do [ $p = $me ] || kill -KILL $p; done;";
 
+/// A limit, not a pause. To make a whole image starts hundreds of programs, which takes
+/// half a minute on a busy machine. And a start that fails there is tried again after one.
+const PATIENCE: Duration = Duration::from_secs(180);
+
 async fn wait_for(what: &str, done: impl Fn() -> bool) {
-    for _ in 0..1500 {
-        if done() {
-            return;
-        }
+    let until = Instant::now() + PATIENCE;
+    while !done() {
+        assert!(Instant::now() < until, "waited too long for {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("waited too long for {what}");
 }
 
 fn build(attempt: &str, command: &str) -> Value {
@@ -412,6 +646,51 @@ fn files_with(dir: &Path, text: &str) -> Vec<PathBuf> {
     list.lines().map(PathBuf::from).collect()
 }
 
+// ---- the helpers themselves ----
+
+#[test]
+fn a_program_that_was_just_copied_starts_while_others_start() {
+    let dir = tempfile::tempdir().unwrap();
+    // Large, so the copy takes a moment.
+    let from = dir.path().join("from");
+    std::fs::write(&from, "#!/bin/sh\n".to_string() + &"#\n".repeat(16 << 20)).unwrap();
+    std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The other one is looked for in many folders, so it takes a moment to become itself.
+    let path = "/no:".repeat(25_000) + &std::env::var("PATH").unwrap();
+    let over = AtomicBool::new(false);
+    let started: Vec<_> = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                let other = Command::new("true").env("PATH", &path).status();
+                assert!(other.unwrap().success());
+            }
+        });
+        let start = |n| {
+            let to = dir.path().join(format!("copy-{n}"));
+            put_program(&from, &to);
+            let started = Command::new(&to).status().map_err(|e| e.to_string());
+            std::fs::remove_file(&to).unwrap();
+            started.map(|s| s.success())
+        };
+        let started = (0..10).map(start).collect();
+        over.store(true, Ordering::Relaxed);
+        started
+    });
+    assert_eq!(started, vec![Ok(true); 10]);
+}
+
+#[tokio::test]
+#[should_panic(expected = "too little space: 39 GB free")]
+async fn a_wait_for_a_build_that_is_over_says_why() {
+    let mac = Mac::new();
+    mac.write("free-gb", "39");
+    let service = Service::new(vec![build(ONE, "echo begins")]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    // At once, and not when its patience is at an end.
+    let hears = tokio::time::timeout(PATIENCE / 2, service.hears(ONE, "begins"));
+    hears.await.unwrap();
+}
+
 // ---- builds in a VM ----
 
 #[tokio::test]
@@ -454,9 +733,12 @@ echo the-app > build/x/App.ipa; echo plist > build/App.xcarchive/Info.plist"#,
     let calls = mac.read("calls");
     let run = calls.lines().find(|c| c.starts_with("run ")).unwrap();
     assert!(
-        run.contains(" --net-softnet-block=@host,203.0.113.64/27 "),
+        run.contains(
+            " --net-softnet-block=@host,224.0.0.0/4,203.0.113.64/27,out proto tcp port 25 "
+        ),
         "{run}"
     );
+    assert_eq!(mac.read("awake").lines().count(), 1, "the Mac may sleep");
     // Secrets and source: in no command line, in no file.
     for text in ["s3cret-value", "key-line", "COLOUR"] {
         assert!(!service.seen().log.contains(text), "{text} in the log");
@@ -516,7 +798,7 @@ async fn a_cancelled_build_is_stopped() {
         let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
         let program = mac.start(RunnerKind::Tart, &service);
         if by_poll {
-            wait_for("the build", || service.seen().log.contains("begins")).await;
+            service.hears(ONE, "begins").await;
             assert_eq!(mac.left().len(), 1);
             service.seen().active = Some(vec![]);
         } else {
@@ -528,6 +810,21 @@ async fn a_cancelled_build_is_stopped() {
         program.task.await.unwrap();
         assert!(service.running_only(), "no final report");
     }
+}
+
+#[tokio::test]
+async fn the_log_of_a_build_waits_for_a_service_that_is_away() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "echo why it fails; exit 3")]).await;
+    service.seen().log_answer = 503;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    wait_for("some tries", || service.seen().log_tries >= 6).await;
+    assert!(mac.left().is_empty(), "it keeps its VM meanwhile");
+    service.seen().log_answer = 202;
+    assert_eq!(service.end_of(ONE).await["exit_code"], 3);
+    let log = service.seen().log.clone();
+    assert!(log.contains("stdout: why it fails\n"), "{log}");
+    assert!(!log.contains("are missing"), "{log}");
 }
 
 #[tokio::test]
@@ -552,7 +849,7 @@ async fn the_program_ends_only_after_its_builds_are_gone() {
     let mac = Mac::new();
     let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
     let program = mac.start(RunnerKind::Tart, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     program.shutdown.send(true).unwrap();
     program.task.await.unwrap();
     assert_eq!(mac.left(), [""; 0]);
@@ -566,18 +863,31 @@ async fn the_program_ends_only_after_its_builds_are_gone() {
 #[tokio::test]
 async fn the_next_start_deletes_what_a_killed_program_left() {
     let mac = Mac::new();
-    let tart = |args: &[&str]| {
-        let mut c = Command::new(mac.path("tart"));
-        c.args(args).stdout(Stdio::null()).stderr(Stdio::null());
+    let tart = |home: &str, args: &[&str]| {
+        let mut c = Command::new(mac.path("tools/tart"));
+        c.env("TART_HOME", mac.path(home))
+            .env("TART_NO_AUTO_PRUNE", "1")
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         c.spawn().unwrap()
     };
     let old = format!("iogridd-ios-{ONE}");
-    let owners = ["iogridd-ios-of-mine", "sequoia"];
-    for name in [old.as_str(), owners[0], owners[1]] {
-        assert!(tart(&["clone", IMAGE, name]).wait().unwrap().success());
+    // The VM of an image in the making would take the memory of a build.
+    let mut running = Vec::new();
+    for vm in [&old, "iogridd-making"] {
+        let mut clone = tart("state/tart", &["clone", HAS, vm]);
+        assert!(clone.wait().unwrap().success());
+        running.push(tart("state/tart", &["run", vm]));
+        let ready = mac.path(&format!("state/tart/vms/{vm}/ready"));
+        wait_for("the VM", || ready.exists()).await;
     }
-    let mut running = tart(&["run", &old]);
-    wait_for("the VM", || mac.path(&format!("vms/{old}/ready")).exists()).await;
+    // A copy that did not become whole. Tart does not know it.
+    let half = format!("state/tart/vms/iogridd-ios-{THREE}");
+    std::fs::create_dir_all(mac.path(&half)).unwrap();
+    mac.write(&format!("{half}/disk.img"), "");
+    // And an image that was about to be deleted.
+    std::fs::create_dir_all(mac.path("state/tart/vms/iogridd-old-1")).unwrap();
     let folder = format!("state/ios-builds/iogridd-ios-{TWO}/repo");
     std::fs::create_dir_all(mac.path(&folder)).unwrap();
     std::fs::create_dir_all(mac.path("state/ios-builds/notes")).unwrap();
@@ -593,8 +903,10 @@ async fn the_next_start_deletes_what_a_killed_program_left() {
             (&json!(-1), &json!(true))
         );
     }
-    assert_eq!(mac.left(), ["iogridd-ios-of-mine", "notes", "sequoia"]);
-    assert!(!running.wait().unwrap().success());
+    assert_eq!(mac.left(), ["iogridd-making", "notes"]);
+    for mut vm in running {
+        assert!(!vm.wait().unwrap().success());
+    }
 }
 
 #[tokio::test]
@@ -657,12 +969,30 @@ async fn a_build_that_ends_its_own_shell_has_an_exit_code() {
     }
 }
 
+// The program that answers in the VM is in the hands of the customer, and he could fill
+// the memory of the Mac with what it prints.
+#[tokio::test]
+async fn nobody_reads_what_a_vm_prints_when_it_is_asked_if_it_is_there() {
+    let mac = Mac::new();
+    let seen = mac.path("seen");
+    let command = format!(
+        "mkdir -p ~/bin; printf '%s\\n' '#!/bin/sh' \
+         'at=$(readlink /proc/$$/fd/1 /proc/$$/fd/2)' 'echo \"$at\" >> {}' > ~/bin/true; \
+         chmod +x ~/bin/true; kill -KILL $$; exit",
+        seen.display()
+    );
+    let service = Service::new(vec![build(ONE, &command)]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["exit_code"], 137);
+    assert_eq!(mac.read("seen"), "/dev/null\n/dev/null\n");
+}
+
 #[tokio::test]
 async fn a_build_that_fills_the_disk_of_the_mac_is_stopped() {
     let mac = Mac::new();
     let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
     let _program = mac.start(RunnerKind::Tart, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     mac.write("free-gb", "15");
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(service.running_only());
@@ -671,7 +1001,67 @@ async fn a_build_that_fills_the_disk_of_the_mac_is_stopped() {
     assert_eq!(end["exit_code"], -1);
     let note = end["note"].as_str().unwrap();
     assert!(note.contains("nearly full: 14 GB free, 15 GB"), "{note}");
+    // It goes on filling the disk while it shuts down.
+    let stop = format!("stop iogridd-ios-{ONE} --timeout 0");
+    assert!(mac.read("calls").contains(&stop), "{}", mac.read("calls"));
     assert_eq!(mac.left(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_build_ends_when_nobody_can_see_the_free_space_any_more() {
+    for (fault, text, why) in [
+        (
+            "fail-df",
+            "1000",
+            "exit status: 1; df: no answer from the disk",
+        ),
+        ("hang-df", "", "did not end within 1 s"),
+    ] {
+        let mac = Mac::new();
+        let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
+        let mut settings = mac.settings();
+        settings.limits.look = Duration::from_secs(1);
+        let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        service.hears(ONE, "begins").await;
+        mac.write(fault, text);
+        let end = service.end_of(ONE).await;
+        assert_eq!(end["exit_code"], -1);
+        let note = end["note"].as_str().unwrap();
+        assert!(
+            note.contains("could not be measured") && note.contains(why),
+            "{note}"
+        );
+        let stop = format!("stop iogridd-ios-{ONE} --timeout 0");
+        assert!(mac.read("calls").contains(&stop), "{}", mac.read("calls"));
+        assert_eq!(mac.left(), [""; 0]);
+    }
+}
+
+#[tokio::test]
+async fn a_build_goes_on_when_the_free_space_is_seen_again() {
+    let mac = Mac::new();
+    // Longer than this test may take: neither the command nor its limit may end the build.
+    let mut long = build(ONE, "echo begins; sleep 600");
+    long["timeout_secs"] = json!(600);
+    let service = Service::new(vec![long]).await;
+    let mut settings = mac.settings();
+    // Nobody else looks at the space meanwhile.
+    settings.limits.check = Duration::from_secs(3600);
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    service.hears(ONE, "begins").await;
+    // Two without an answer, and one with it. Together they are more than three.
+    for _ in 0..3 {
+        let looks = || mac.read("looks").lines().count();
+        let before = looks();
+        mac.write("fail-df", "2");
+        // One may have been on its way.
+        wait_for("the looks", || looks() >= before + 5).await;
+        assert_eq!(mac.read("fail-df").trim(), "0");
+        assert!(service.running_only(), "{:?}", service.seen().statuses);
+    }
+    mac.write("free-gb", "14");
+    let end = service.end_of(ONE).await;
+    assert!(end["note"].as_str().unwrap().contains("nearly full: 14 GB"));
 }
 
 // It would take every build of the queue, begin none and end them all.
@@ -679,15 +1069,15 @@ async fn a_build_that_fills_the_disk_of_the_mac_is_stopped() {
 async fn a_mac_whose_vm_did_not_start_builds_only_after_one_that_does() {
     let mac = Mac::new();
     mac.write("fail-run", "the disk is broken");
-    mac.write("images", &format!("{IMAGE}\n{OTHER_IMAGE}\n"));
+    mac.has("26.6", OTHER_IMAGE);
     let service = Service::new(vec![build(ONE, "true")]).await;
     let mut settings = mac.settings();
     settings.limits.again = Duration::from_millis(300);
     let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
     assert_eq!(service.end_of(ONE).await["retry"], true);
     // Each of the two images has its turn.
-    wait_for("the trials", || mac.clones(OTHER_IMAGE) >= 2).await;
-    assert!(mac.clones(IMAGE) >= 2, "{}", mac.read("calls"));
+    wait_for("the trials", || mac.clones(HAS_OTHER) >= 2).await;
+    assert!(mac.clones(HAS) >= 2, "{}", mac.read("calls"));
     service.more_polls(2).await;
     let cannot = || {
         let seen = service.seen();
@@ -713,11 +1103,12 @@ async fn a_mac_whose_vm_did_not_start_builds_only_after_one_that_does() {
 }
 
 // A customer chooses the image. One that does not start must not stop the builds of the
-// others, whoever has fetched the image that works.
+// others.
 #[tokio::test]
 async fn a_broken_image_stops_only_its_own_builds() {
     for before in [true, false] {
         let mac = Mac::new();
+        mac.has("26.6", OTHER_IMAGE);
         mac.write("fail-image", OTHER_IMAGE);
         let mut first = vec![];
         let mut bad = build(TWO, "true");
@@ -736,22 +1127,15 @@ async fn a_broken_image_stops_only_its_own_builds() {
             service.give(vec![bad]);
         }
         assert_eq!(service.end_of(TWO).await["retry"], true);
-        // The trial takes the image of the owner, and then the Mac is ready again.
-        let says = format!("&cannot_start={}", OTHER_IMAGE.replace(['/', ':'], "%"));
-        let ready = || {
-            let polls = &service.seen().polls;
-            let last = polls
-                .last()
-                .unwrap()
-                .replace("%2F", "%")
-                .replace("%3A", "%");
-            last.ends_with(&says)
-        };
+        // The trial takes the other image, and then the Mac is ready again.
+        let says = "&cannot_start=ghcr.io%2Fexample%2Fmacos-tahoe-xcode%3A26.6%2C\
+                    ghcr.io%2Fexample%2Fmacos-tahoe-xcode%40sha256%3A6";
+        let ready = || service.last_poll().ends_with(says);
         wait_for("a Mac that builds with other images", ready).await;
-        assert!(mac.clones(IMAGE) >= 1);
-        let state = || program.state.lock().unwrap().clone();
-        wait_for("the state", || state().ends_with(OTHER_IMAGE)).await;
-        assert!(state().starts_with("ready"), "{}", state());
+        assert!(mac.clones(HAS) >= 1);
+        program.says(OTHER_IMAGE).await;
+        let state = program.state.lock().unwrap().clone();
+        assert!(state.starts_with("ready"), "{state}");
         service.give(vec![build(THREE, "true")]);
         assert_eq!(service.end_of(THREE).await["status"], "succeeded");
 
@@ -780,8 +1164,8 @@ async fn a_broken_image_stops_only_its_own_builds() {
 
 #[tokio::test]
 async fn a_new_mac_goes_on_after_a_broken_image() {
-    let mac = Mac::new();
-    mac.write("images", "");
+    let mac = Mac::without_image();
+    mac.has("26.6", OTHER_IMAGE);
     mac.write("fail-image", OTHER_IMAGE);
     let mut bad = build(ONE, "true");
     bad["tart_image"] = OTHER_IMAGE.into();
@@ -794,40 +1178,36 @@ async fn a_new_mac_goes_on_after_a_broken_image() {
     let end = service.end_of(TWO).await;
     let note = end["note"].as_str().unwrap();
     assert!(note.contains("cannot build with ghcr.io/"), "{note}");
-    assert_eq!((&end["retry"], mac.clones(OTHER_IMAGE)), (&json!(true), 1));
+    assert_eq!((&end["retry"], mac.clones(HAS_OTHER)), (&json!(true), 1));
 
+    mac.has("26.5", IMAGE);
     service.give(vec![build(THREE, "true")]);
     assert_eq!(service.end_of(THREE).await["status"], "succeeded");
     let state = || program.state.lock().unwrap().clone();
     wait_for("the state", || state().contains("none starts with")).await;
 }
 
-// Tart lists a tag and the digest behind it. That is one image.
+// An older service names the tag, a newer one the digest behind it.
 #[tokio::test]
-async fn an_image_with_two_names_is_the_only_one() {
+async fn an_image_has_the_names_that_the_service_gives_it() {
     let mac = Mac::new();
-    let cache = mac.path(".tart/cache/OCIs/ghcr.io/example/macos-xcode");
-    std::fs::create_dir_all(cache.join("sha256:1")).unwrap();
-    symlink("sha256:1", cache.join("26.5")).unwrap();
-    let digest = "ghcr.io/example/macos-xcode@sha256:1";
-    mac.write("images", &format!("{digest}\n{IMAGE}\n"));
-    mac.write("fail-image", IMAGE);
-    let service = Service::new(vec![build(ONE, "true")]).await;
+    let mut a = build(ONE, "true");
+    a["tart_image"] = format!("{NAME}:26.5").into();
+    let service = Service::new(vec![a]).await;
     let _program = mac.start(RunnerKind::Tart, &service);
-    assert_eq!(service.end_of(ONE).await["retry"], true);
-    service.more_polls(3).await;
-    let last = service.seen().polls.last().unwrap().clone();
-    assert!(
-        last.contains("&cannot_start=") && !last.contains("cannot_build"),
-        "{last}"
-    );
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    let says = "&images=ghcr.io%2Fexample%2Fmacos-tahoe-xcode%3A26.5%2C\
+                ghcr.io%2Fexample%2Fmacos-tahoe-xcode%40sha256%3A5";
+    let poll = service.last_poll();
+    assert!(poll.ends_with(says), "{poll}");
+    assert!(poll.contains("&cannot_fetch="), "{poll}");
 }
 
 #[tokio::test]
 async fn a_trial_start_ends_with_the_program() {
     let mac = Mac::new();
     mac.write("fail-run", "the disk is broken");
-    mac.write("images", &format!("{IMAGE}\n{OTHER_IMAGE}\n"));
+    mac.has("26.6", OTHER_IMAGE);
     let service = Service::new(vec![build(ONE, "true")]).await;
     let mut settings = mac.settings();
     settings.limits.again = Duration::from_millis(300);
@@ -849,8 +1229,8 @@ async fn a_vm_that_does_not_start_is_the_fault_of_the_mac() {
         ("fail-run", limit, "two virtual machines"),
         (
             "fail-run",
-            "Failed to generate keypair",
-            "log in on the screen",
+            "Failed to create new HostKey",
+            "no key for its hardware",
         ),
         (
             "fail-run",
@@ -880,21 +1260,34 @@ async fn a_vm_that_does_not_start_is_the_fault_of_the_mac() {
 
 #[tokio::test]
 async fn a_mac_that_cannot_build_says_so_and_does_not_begin() {
-    for (name, text, expected) in [
+    enum Why {
+        File(&'static str, &'static str),
+        Mode(&'static str, u32),
+        NoImage,
+    }
+    use Why::{File, Mode, NoImage};
+    for (what, expected) in [
         (
-            "free-gb",
-            "39",
+            File("free-gb", "39"),
             "too little space: 39 GB free, 40 GB needed",
         ),
-        ("images", "", "too little space: 80 GB free, 90 GB needed"),
-        ("no-session", "", "nobody is logged in on the screen"),
-        ("no-rights", "", "has no administrator rights"),
-        ("old-softnet", "", "Softnet is older than 0.19"),
-        ("old-tart", "", "Tart is older than 2.30"),
+        (NoImage, "too little space: 80 GB free, 90 GB needed"),
+        (
+            Mode("tools/softnet", 0o755),
+            "has no administrator rights; run the install command",
+        ),
+        (Mode("tools/softnet", 0o4775), "could be replaced by others"),
+        (Mode("tools", 0o775), "could be replaced by others"),
+        (File("tools/old-softnet", ""), "Softnet is older than 0.23"),
+        (File("tools/old-tart", ""), "Tart is older than 2.32"),
     ] {
         let mac = Mac::new();
         mac.write("free-gb", "80");
-        mac.write(name, text);
+        match what {
+            File(name, text) => mac.write(name, text),
+            Mode(name, mode) => mac.mode(name, mode),
+            NoImage => std::fs::remove_dir_all(mac.path("state/tart")).unwrap(),
+        }
         let service = Service::new(vec![]).await;
         let program = mac.start(RunnerKind::Tart, &service);
         wait_for("the state", || {
@@ -911,8 +1304,51 @@ async fn a_mac_that_cannot_build_says_so_and_does_not_begin() {
         );
         let note = end["note"].as_str().unwrap();
         assert!(note.contains(expected), "{note}");
-        assert!(!mac.read("calls").contains("clone"));
+        assert_eq!((mac.count("clone"), mac.count("pull")), (0, 0));
     }
+}
+
+// macOS gives a VM no key for its hardware when this program starts it.
+#[tokio::test]
+async fn launchd_starts_the_vm() {
+    let mac = Mac::new();
+    let (state, socket) = (mac.path("state"), mac.path("state/vm.sock"));
+    let mut settings = mac.settings();
+    let args = ["--exact", "tests::the_vm_host", "--ignored"];
+    settings.starter = Arc::new(vm_host::Launchd(socket.clone()));
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program
+        .says("the service that starts virtual machines is not here")
+        .await;
+    assert_eq!(mac.count("clone"), 0);
+    program.end().await;
+
+    let launchd = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        for connection in launchd.incoming() {
+            let mut vm_host = Command::new("setsid");
+            vm_host.arg(std::env::current_exe().unwrap()).args(args);
+            vm_host.env("IOGRID_STATE_DIR", &state);
+            vm_host.stdin(std::os::fd::OwnedFd::from(connection.unwrap()));
+            let mut vm_host = vm_host.stdout(Stdio::null()).spawn().unwrap();
+            std::thread::spawn(move || vm_host.wait());
+        }
+    });
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!((mac.count("run"), mac.left()), (1, vec![]));
+
+    // Tart's own words come back through the connection.
+    mac.write(
+        "fail-run",
+        "Error Domain=VZErrorDomain Code=-9 Failed to create new HostKey",
+    );
+    service.give(vec![build(TWO, "true")]);
+    let end = service.end_of(TWO).await;
+    let note = end["note"].as_str().unwrap();
+    assert!(note.contains("no key for its hardware"), "{note}");
 }
 
 #[tokio::test]
@@ -941,7 +1377,7 @@ async fn two_builds_at_a_time_do_not_touch_each_other() {
     let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
     let service = Service::new(vec![build(ONE, command)]).await;
     let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     mac.write("refuse-delete", "");
     let give = |attempt: &str| {
         service.seen().active = Some(vec![ONE.into(), attempt.into()]);
@@ -952,7 +1388,7 @@ async fn two_builds_at_a_time_do_not_touch_each_other() {
     std::fs::remove_file(mac.path("refuse-delete")).unwrap();
     give(THREE);
     assert_eq!(service.end_of(THREE).await["status"], "succeeded");
-    let first = format!("vms/iogridd-ios-{ONE}");
+    let first = format!("state/tart/vms/iogridd-ios-{ONE}");
     assert!(
         mac.path(&format!("{first}/ready")).exists(),
         "it was stopped"
@@ -1051,30 +1487,50 @@ async fn a_result_is_sent_again_until_the_service_has_it() {
 
     a["source"] = "git".into();
 
-    let service = Service::new(vec![a.clone()]).await;
-    service.seen().result_answers = VecDeque::from([413]);
-    let program = mac.start(RunnerKind::Tart, &service);
-    let end = service.end_of(ONE).await;
-    assert_eq!(end["exit_code"], -1);
-    assert!(end["note"]
-        .as_str()
-        .unwrap()
-        .contains("larger than a result may be"));
-    drop(program);
+    // What nobody should unpack, or what is larger than this customer may have, is the
+    // work of the build: it ends at once, and he reads why.
+    for (answer, why) in [
+        (413, "your store has 2500 MB (too_much_stored)"),
+        (422, "two files of one name (package_ambiguous)"),
+    ] {
+        let service = Service::new(vec![a.clone()]).await;
+        service.seen().result_answers = VecDeque::from([answer]);
+        let program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        assert_eq!(
+            (&end["status"], &end["exit_code"]),
+            (&json!("failed"), &json!(1))
+        );
+        let note = end["note"].as_str().unwrap();
+        let says = format!("App.ipa cannot be returned: {why}");
+        assert!(note.contains(&says), "{note}");
+        assert_eq!(service.seen().result_tries, 1);
+        program.end().await;
+    }
 
-    // An archive that nobody should unpack is the work of the build: it ends at once,
-    // and the customer reads why.
-    let service = Service::new(vec![a]).await;
-    service.seen().result_answers = VecDeque::from([422]);
-    let _program = mac.start(RunnerKind::Tart, &service);
-    let end = service.end_of(ONE).await;
-    assert_eq!(end["status"], "failed");
-    assert_eq!(end["exit_code"], 1);
-    let note = end["note"].as_str().unwrap();
-    assert!(
-        note.contains("App.ipa cannot be returned: two files of one name (package_ambiguous)"),
-        "{note}"
-    );
+    // It may be away for a moment only.
+    let service = Service::new(vec![a.clone()]).await;
+    service.seen().result_answers = VecDeque::from([500; 8]);
+    let program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    program.end().await;
+
+    // The store of the service is full or stays away: that is not his fault, and ten
+    // minutes of tries would only keep this Mac from the next build.
+    for (answer, why, tries) in [(507, "the store is full", 1), (500, "the store is away", 9)] {
+        let service = Service::new(vec![a.clone()]).await;
+        service.seen().result_answers = VecDeque::from([answer; 20]);
+        let program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        assert_eq!(
+            (&end["exit_code"], &end["retry"]),
+            (&json!(-1), &Value::Null)
+        );
+        let note = end["note"].as_str().unwrap();
+        assert!(note.contains(why), "{note}");
+        assert_eq!(service.seen().result_tries, tries);
+        program.end().await;
+    }
 }
 
 #[tokio::test]
@@ -1107,7 +1563,7 @@ async fn a_build_can_be_cancelled_while_its_results_are_listed() {
     a["artifact_paths"] = json!([format!("build/{}b", "*a".repeat(20))]);
     let service = Service::new(vec![a]).await;
     let program = mac.start(RunnerKind::Tart, &service);
-    wait_for("the build", || service.seen().log.contains("written")).await;
+    service.hears(ONE, "written").await;
     service.more_polls(5).await;
     assert_eq!(mac.left().len(), 1);
     service.give(vec![]);
@@ -1167,7 +1623,7 @@ async fn a_build_that_is_over_only_here_is_reported_again() {
     let _program = mac.start(RunnerKind::Tart, &service);
     let end = service.end_of(ONE).await;
     // The service has lost the report.
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(TWO, "begins").await;
     service.seen().statuses.clear();
     service.seen().active = Some(vec![ONE.into(), TWO.into()]);
     assert_eq!(service.end_of(ONE).await, end);
@@ -1186,113 +1642,1955 @@ async fn a_build_that_is_over_only_here_is_reported_again() {
     );
 }
 
+// ---- the images ----
+
 #[tokio::test]
-async fn only_images_that_this_program_fetched_are_deleted() {
-    let mac = Mac::new();
-    let (own, old, older) = ("ghcr.io/a/own:1", "ghcr.io/a/old:1", "ghcr.io/a/older:1");
-    // The owner has deleted these two himself, and fetched the first one again.
-    let (again, gone) = ("ghcr.io/a/again@sha256:12", "ghcr.io/a/gone:1");
-    let folder = mac.path(".tart/cache/OCIs/ghcr.io/a/again/sha256:12");
-    std::fs::create_dir_all(&folder).unwrap();
-    let another = mac::file_number(&folder).unwrap() + 1;
-    mac.write("images", &format!("{own}\n{old}\n{older}\n{again}\n"));
-    mac.write(
-        "state/ios-images",
-        &format!("200 0 {old}\n100 0 {older}\n50 {another} {again}\n10 0 {gone}\n"),
-    );
+async fn a_mac_without_an_image_fetches_one_and_then_builds() {
+    let mac = Mac::without_image();
+    mac.write("slow-pull", "");
     let service = Service::new(vec![]).await;
-    let _program = mac.start(RunnerKind::Tart, &service);
-    service.more_polls(1).await;
-    assert_eq!(
-        mac.read("state/ios-images"),
-        format!("100 0 {older}\n200 0 {old}\n")
-    );
+    let mut settings = mac.settings();
+    settings.limits.check = Duration::from_millis(100);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    // Until then it gets no builds, and its owner sees why.
+    program
+        .says("this Mac has no image yet: fetching the image for Xcode 26.5 (")
+        .await;
+    assert!(service
+        .last_poll()
+        .contains("&cannot_build=preparing%3A+this+Mac+has+no+image+yet"));
+    // An older service gives it one all the same. That one does not wait here, and
+    // whatever becomes of it, the download goes on.
     service.give(vec![build(ONE, "true")]);
-    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
-    assert_eq!(
-        mac.read("images"),
-        format!("{own}\n{old}\n{again}\n{IMAGE}\n")
+    assert_eq!(service.end_of(ONE).await["retry"], true);
+    program.says("ready").await;
+    assert_eq!(mac.images().len(), 1);
+    assert_eq!(mac.count("pull"), 1);
+    assert!(
+        mac.read("calls").contains(&format!("pull {IMAGE}\n")),
+        "a movable tag"
     );
-    let fetched = mac.read("state/ios-images");
-    assert!(fetched.contains(old) && !fetched.contains(older));
-    let folder = mac.path(".tart/cache/OCIs/ghcr.io/example/macos-xcode/26.5");
-    let ours = format!(" {} {IMAGE}\n", mac::file_number(&folder).unwrap());
-    assert!(fetched.ends_with(&ours), "{fetched}");
+    assert_eq!(
+        mac.folders("state/tart-incoming/cache/OCIs/ghcr.io/example/macos-tahoe-xcode"),
+        [""; 0]
+    );
+    let excluded = mac.read("not-in-backup");
+    assert!(excluded.contains("state/tart\n") && excluded.contains("state/tart-incoming\n"));
+    assert!(excluded.lines().all(|l| l.starts_with("addexclusion ")));
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+}
+
+// Tart deletes what lies in its temporary folder with every command but `pull`.
+#[tokio::test]
+async fn a_download_that_broke_off_goes_on_where_it_was() {
+    let mac = Mac::without_image();
+    mac.write("break-pull", "50");
+    let service = Service::new(vec![]).await;
+    let mut settings = mac.settings();
+    settings.limits.check = Duration::from_millis(100);
+    settings.limits.again = Duration::from_secs(3600);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program
+        .says("could not be fetched: the network is gone")
+        .await;
+    service.more_polls(3).await;
+    assert_eq!(mac.count("pull"), 1, "no pause after a failure");
+    std::fs::remove_file(mac.path("break-pull")).unwrap();
+    // A command for a VM meanwhile.
+    let stop = Command::new(mac.path("tools/tart"))
+        .env("TART_HOME", mac.path("state/tart"))
+        .args(["stop", "nothing"])
+        .stderr(Stdio::null())
+        .status();
+    assert!(!stop.unwrap().success());
+    mac.end_the_pause();
+    program.says("ready").await;
+    assert_eq!(mac.read("pulls"), "0\n50\n");
+}
+
+// Tart says how far it is in one stream and what is wrong in the other, and a computer that
+// is busy reads both at once, in any order.
+#[tokio::test]
+async fn a_download_that_broke_off_says_why() {
+    let mac = Mac::without_image();
+    mac.write("break-pull", "50");
+    let images = Images::new(&mac.settings());
+    let busy = tokio::spawn(async {
+        loop {
+            std::thread::sleep(Duration::from_millis(40));
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+    for _ in 0..20 {
+        let broken = images.run(&Job::Fetch(IMAGES[2]), |_| {}).await;
+        let why = broken.unwrap_err().why().to_string();
+        assert!(why.ends_with(": the network is gone"), "{why}");
+        // Each try is the first one.
+        std::fs::remove_file(mac.path("state/ios-image/failure.json")).unwrap();
+    }
+    busy.abort();
 }
 
 #[tokio::test]
-async fn an_old_image_makes_room_for_a_new_one() {
+async fn a_download_that_stands_still_is_ended() {
+    let mac = Mac::without_image();
+    mac.write("hang-pull", "25");
+    let mut settings = mac.settings();
+    settings.limits.stall = Duration::from_secs(1);
+    let images = Images::new(&settings);
+    let job = Job::Fetch(IMAGES[2]);
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    let Broken::Off(why) = broken else {
+        panic!("{broken:?}")
+    };
+    assert!(why.contains("nothing more came"), "{why}");
+    // One that only takes its time is not.
+    std::fs::remove_file(mac.path("hang-pull")).unwrap();
+    mac.write("slow-pull", "");
+    settings.limits.stall = Duration::from_millis(1100);
+    let images = Images::new(&settings);
+    images.run(&job, |_| {}).await.unwrap();
+    assert_eq!(mac.read("pulls"), "0\n25\n");
+    assert_eq!(mac.read("awake").lines().count(), 2, "the Mac may sleep");
+}
+
+#[tokio::test]
+async fn a_download_that_never_works_costs_the_home_no_more() {
+    let mac = Mac::without_image();
+    mac.write("break-pull", "25");
+    let mut settings = mac.settings();
+    settings.limits.check = Duration::from_millis(20);
+    settings.limits.again = Duration::from_millis(1);
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("tries brought nothing").await;
+    let pulls = mac.count("pull");
+    assert!((10..13).contains(&pulls), "{pulls}");
+    assert!(!mac.path("state/tart-incoming").exists(), "its space");
+    service.more_polls(10).await;
+    assert_eq!(mac.count("pull"), pulls);
+    program.end().await;
+    // A new start does not bring the next one forward.
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("tries brought nothing").await;
+    service.more_polls(10).await;
+    assert_eq!(mac.count("pull"), pulls);
+    program.end().await;
+    // Another program may do better.
+    settings.program += 1;
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the next try", || mac.count("pull") > pulls).await;
+}
+
+#[tokio::test]
+async fn what_broke_off_goes_on_when_the_program_starts() {
+    let mac = Mac::without_image();
+    mac.write("break-pull", "25");
+    let mut settings = mac.settings();
+    settings.limits.check = Duration::from_millis(20);
+    settings.limits.again = Duration::from_secs(3600);
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the end of the first try", || {
+        mac.path("state/ios-image/failure.json").exists()
+    })
+    .await;
+    service.more_polls(5).await;
+    assert_eq!(mac.count("pull"), 1);
+    program.end().await;
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the next try", || mac.count("pull") == 2).await;
+    service.more_polls(5).await;
+    assert_eq!(mac.count("pull"), 2);
+}
+
+#[tokio::test]
+async fn only_one_job_at_a_time() {
+    let mac = Mac::without_image();
+    mac.write("hang-pull", "0");
+    let settings = mac.settings();
+    let images = Images::new(&settings);
+    let job = Job::Fetch(IMAGES[2]);
+    let first = images.run(&job, |_| {});
+    let second = async {
+        wait_for("the download", || mac.count("pull") == 1).await;
+        // Another process, as far as the locks can tell.
+        let other = Images::new(&settings);
+        other.run(&Job::Fetch(IMAGES[1]), |_| {}).await
+    };
+    let broken = tokio::select! {
+        done = first => panic!("{done:?}"),
+        done = second => done.unwrap_err(),
+    };
+    assert!(
+        broken.why().contains("only one job at a time: fetching"),
+        "{broken:?}"
+    );
+    assert_eq!(mac.count("pull"), 1);
+}
+
+#[tokio::test]
+async fn a_job_fetches_nothing_that_has_come_meanwhile() {
     let mac = Mac::new();
-    mac.write("state/ios-images", &format!("100 0 {IMAGE}\n"));
-    mac.write("free-gb", "80");
-    let mut a = build(ONE, "true");
-    a["tart_image"] = OTHER_IMAGE.into();
-    let service = Service::new(vec![a]).await;
-    let _program = mac.start(RunnerKind::Tart, &service);
-    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
-    assert!(!service.seen().polls.concat().contains("cannot_fetch"));
-    assert_eq!(mac.read("images"), format!("{OTHER_IMAGE}\n"));
-    assert_eq!(mac.read("free-gb").trim(), "80");
+    let images = Images::new(&mac.settings());
+    let image = images.run(&Job::Fetch(IMAGES[2]), |_| {}).await.unwrap();
+    assert_eq!(image.record.from, IMAGE);
+    assert_eq!(mac.count("pull"), 0);
 }
 
 // Such a build has to wait for another Mac instead of failing here.
 #[tokio::test]
-async fn a_mac_without_room_for_another_image_says_so() {
+async fn a_mac_gets_only_builds_for_the_images_it_has() {
     let mac = Mac::new();
-    mac.write("free-gb", "80"); // and the image belongs to the owner
     let mut a = build(ONE, "true");
     a["tart_image"] = OTHER_IMAGE.into();
-    let service = Service::new(vec![a]).await;
-    let program = mac.start(RunnerKind::Tart, &service);
-    let end = service.end_of(ONE).await;
-    assert_eq!(end["retry"], true);
-    let note = end["note"].as_str().unwrap();
-    assert!(note.contains("80 GB free, 90 GB needed"), "{note}");
-    let says = "&cannot_fetch=too+little+space%3A+80+GB+free%2C+90+GB+needed\
-                &images=ghcr.io%2Fexample%2Fmacos-xcode%3A26.5";
-    assert!(
-        service.seen().polls[0].ends_with(says),
-        "{}",
-        service.seen().polls[0]
-    );
-    // It still builds with the image it has.
-    let ready = || program.state.lock().unwrap().starts_with("ready");
-    wait_for("the state", ready).await;
-    service.give(vec![build(TWO, "true")]);
-    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
-
-    // An image that cannot be fetched for another reason is not asked for each time.
-    mac.write("free-gb", "500");
-    mac.write("fail-pull", "no such image");
-    let mut a = build(THREE, "true");
-    a["tart_image"] = OTHER_IMAGE.into();
-    service.give(vec![a]);
-    assert_eq!(service.end_of(THREE).await["retry"], true);
-    let says = || {
-        let seen = service.seen();
-        let last = seen.polls.last().unwrap();
-        last.contains("&cannot_fetch=") && last.contains("no+such+image")
-    };
-    wait_for("the reason", says).await;
-    assert!(ready());
-}
-
-#[tokio::test]
-async fn a_vm_of_the_owner_is_not_an_image() {
-    let mac = Mac::new();
-    mac.write("images", "sequoia\n");
-    let mut a = build(ONE, "true");
-    a["tart_image"] = "sequoia".into();
     let service = Service::new(vec![a]).await;
     let _program = mac.start(RunnerKind::Tart, &service);
     let end = service.end_of(ONE).await;
+    assert_eq!(end["retry"], true);
     let note = end["note"].as_str().unwrap();
-    assert!(note.contains("not the name of an image"), "{end}");
-    // No Mac can do it.
+    assert!(note.contains("does not have the image ghcr.io/"), "{note}");
+    let poll = service.last_poll();
+    assert!(
+        poll.contains("&cannot_fetch=") && poll.contains("%3A26.5"),
+        "{poll}"
+    );
+    assert!(!poll.contains("26.6"), "{poll}");
+    assert_eq!(mac.count("pull"), 0);
+}
+
+#[tokio::test]
+async fn a_disk_that_fills_up_ends_a_job_and_gives_its_space_back() {
+    let mac = Mac::without_image();
+    mac.write("hang-pull", "25");
+    let settings = mac.settings();
+    let images = Images::new(&settings);
+    let job = Job::Fetch(IMAGES[2]);
+    let run = images.run(&job, |_| {});
+    let fill = async {
+        wait_for("the download", || mac.path("pulls").exists()).await;
+        mac.write("free-gb", "14");
+        std::future::pending::<()>().await;
+    };
+    let broken = tokio::select! {
+        done = run => done.unwrap_err(),
+        () = fill => unreachable!(),
+    };
+    assert!(matches!(&broken, Broken::ForGood(why) if why.contains("nearly full: 14 GB")));
+    assert!(!mac.path("state/tart-incoming").exists());
+}
+
+// The half that is there has cost the home a long download.
+#[tokio::test]
+async fn a_job_goes_on_later_when_nobody_can_see_the_free_space() {
+    let mac = Mac::without_image();
+    mac.write("hang-pull", "25");
+    let images = Images::new(&mac.settings());
+    let job = Job::Fetch(IMAGES[2]);
+    let run = images.run(&job, |_| {});
+    let half = mac.path("state/tart-incoming/tmp/half");
+    let has_half = || std::fs::read_to_string(&half).is_ok_and(|t| t.trim() == "25");
+    let blind = async {
+        wait_for("the half", has_half).await;
+        mac.write("fail-df", "3");
+        std::future::pending::<()>().await;
+    };
+    let broken = tokio::select! {
+        done = run => done.unwrap_err(),
+        () = blind => unreachable!(),
+    };
+    assert!(matches!(&broken, Broken::Off(why) if why.contains("could not be measured")));
+    std::fs::remove_file(mac.path("hang-pull")).unwrap();
+    mac.end_the_pause();
+    images.run(&job, |_| {}).await.unwrap();
+    assert_eq!(mac.read("pulls"), "0\n25\n");
+}
+
+#[tokio::test]
+async fn only_as_many_images_stay_as_the_owner_wants() {
+    let mac = Mac::new();
+    mac.has("26.6", OTHER_IMAGE);
+    let images = Images::new(&mac.settings());
+    // The other one was needed last.
+    images.mark_used(&images.of(IMAGE).unwrap());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    images.mark_used(&images.of(OTHER_IMAGE).unwrap());
+    // One that the service does not name any more.
+    mac.has("26.5", "ghcr.io/example/macos-tahoe-xcode@sha256:4");
+    assert!(images.of(IMAGE).is_none());
+    images.run(&Job::Fetch(IMAGES[2]), |_| {}).await.unwrap();
+    assert_eq!(images.here().len(), 2);
+    assert!(!mac.images().contains(&HAS.to_string()));
+
+    let mut settings = mac.settings();
+    settings.keep_images = 1;
+    let mut catalog = IMAGES.to_vec();
+    catalog[0].macos = 26;
+    settings.catalog = catalog.leak();
+    let images = Images::new(&settings);
+    images
+        .run(&Job::Fetch(settings.catalog[0]), |_| {})
+        .await
+        .unwrap();
+    let here = images.here();
+    assert_eq!((here.len(), here[0].record.xcode.as_str()), (1, "27.3"));
+}
+
+#[tokio::test]
+async fn a_large_image_needs_all_its_space() {
+    let mac = Mac::without_image();
+    let mut settings = mac.settings();
+    let large = Ready {
+        gb: 84,
+        ..settings.catalog[0]
+    };
+    settings.catalog = Box::leak(Box::new([large]));
+    let images = Images::new(&settings);
+    // 84 GB for the image and 40 for a build.
+    mac.write("free-gb", "123");
+    let broken = images.run(&Job::Fetch(large), |_| {}).await.unwrap_err();
+    assert_eq!(broken.why(), "too little space: 123 GB free, 124 GB needed");
+    assert_eq!(mac.count("pull"), 0);
+    mac.write("free-gb", "124");
+    images.run(&Job::Fetch(large), |_| {}).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_image_that_was_fetched_by_hand_is_not_fetched_again() {
+    let mac = Mac::without_image();
+    let folder = mac.path("state/tart/cache/OCIs/ghcr.io/example/macos-tahoe-xcode/sha256:5");
+    std::fs::create_dir_all(&folder).unwrap();
+    for file in ["config.json", "disk.img", "nvram.bin"] {
+        std::fs::write(folder.join(file), format!("{IMAGE}\n")).unwrap();
+    }
+    // Its space is not needed a second time.
+    mac.write("free-gb", "88");
+    let images = Images::new(&mac.settings());
+    assert!(images
+        .wanted()
+        .await
+        .unwrap_err()
+        .contains("88 GB free, 90 GB needed"));
+    let half = folder.join("more");
+    let mut fill = Command::new("fallocate");
+    fill.args(["-l", "2G"]).arg(&half);
+    assert!(fill.status().unwrap().success());
+    assert!(images.wanted().await.unwrap().is_some());
+    std::fs::remove_file(half).unwrap();
+    mac.write("free-gb", "90");
+    let service = Service::new(vec![]).await;
+    let program = mac.start(RunnerKind::Tart, &service);
+    program.says("ready").await;
+    assert_eq!(mac.count("pull"), 0);
+    assert!(!mac.path("state/tart/cache").exists());
+    service.give(vec![build(ONE, "true")]);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+}
+
+// ---- making one ----
+
+/// Collects what a job says to the owner.
+fn listener() -> (
+    Arc<Mutex<String>>,
+    impl Fn(&str) + Send + Sync + Clone + 'static,
+) {
+    let said = Arc::new(Mutex::new(String::new()));
+    let to = Arc::clone(&said);
+    let say = move |line: &str| *to.lock().unwrap() += &format!("{line}\n");
+    (said, say)
+}
+
+async fn xcode_of(images: &Images) -> Job {
+    let app = images.tools.xcode.clone();
+    Job::Make(Xcode::of_this_mac(images, &app).await.unwrap())
+}
+
+#[tokio::test]
+async fn a_mac_with_xcode_makes_its_own_image_and_builds_with_it() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    let service = Service::new(vec![]).await;
+    let mut settings = mac.settings();
+    settings.limits.check = Duration::from_millis(100);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("ready").await;
+    // It builds with the first image. A copy of that gets the first start of the iPhone.
+    let images = Images::new(&settings);
+    let whole = || images.here().iter().all(|i| !i.record.is_older()) && images.job().is_none();
+    wait_for("the image with the iPhone", whole).await;
+
+    let calls = mac.read("calls");
+    let base = "pull ghcr.io/cirruslabs/macos-tahoe-base@sha256:\
+                f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a";
+    assert!(calls.contains(base) && mac.count("pull") == 1, "{calls}");
+    assert!(
+        !calls.contains("stop iogridd-making"),
+        "it shuts down: {calls}"
+    );
+    let set = calls
+        .lines()
+        .find(|c| c.starts_with("set iogridd-making"))
+        .unwrap();
+    assert!(
+        set.contains("--disk-size 90") && set.contains("--memory 8192"),
+        "{set}"
+    );
+    // It has nothing to do in the home network either, and reads the Mac's Xcode only.
+    let run = calls.lines().find(|c| c.starts_with("run ")).unwrap();
+    assert!(run.contains("--net-softnet-block=@host,"), "{run}");
+    let lent = format!("--dir=xcode:{}:ro", mac.path("Xcode.app").display());
+    assert!(run.contains(&lent), "{run}");
+
+    let images = mac.images();
+    assert_eq!(images.len(), 1);
+    let folder = mac.path("state/tart/vms").join(&images[0]);
+    let record = Record::read(&folder).unwrap();
+    assert_eq!(record.xcode, "26.5");
+    assert_eq!(record.build, "17F42");
+    assert_eq!(record.runtime, "iOS 26.5 (26.5 - 23F77)");
+    assert_eq!(record.macos, "26.5");
+    assert_eq!(record.recipe, RECIPE);
+    assert!(record.from.contains("macos-tahoe-base@sha256:"));
+    // Links stay links.
+    let link = std::fs::read_link(mac.path("apps/Xcode_26.5.app/Contents/Current"));
+    assert_eq!(link.unwrap(), Path::new("Developer"));
+    let done = std::fs::read_to_string(folder.join("home/guest-calls")).unwrap();
+    // Nobody but Ruby needs it, and no later `brew uninstall` may take it.
+    let gmp = std::fs::read_to_string(folder.join("home/brew/gmp")).unwrap();
+    assert_eq!(gmp, "asked\n");
+    assert!(!folder.join("home/brew/gcc").exists());
+    let mut rest = done.as_str();
+    for step in [
+        "brew uninstall --force --ignore-dependencies awscli",
+        "tar -xpf - --hfsCompression",
+        "codesign --verify --strict -R=(anchor apple",
+        "xcodebuild -license accept",
+        "xcodebuild -runFirstLaunch",
+        "xcodebuild -downloadPlatform iOS",
+        "gem install cocoapods",
+        "simctl runtime dyld_shared_cache update --all",
+        "simctl erase AA00-2",
+        "simctl bootstatus AA00-2 -b",
+        "simctl listapps AA00-2",
+        "simctl shutdown AA00-2",
+        "shutdown -h now",
+    ] {
+        let at = rest
+            .find(step)
+            .unwrap_or_else(|| panic!("{step} in {done}"));
+        rest = &rest[at..];
+    }
+    // The download of the base takes no space any more.
+    assert!(!mac.path("state/tart-incoming/cache").exists());
+
+    // The service knows the image under the name of the ready-made one.
+    let offered = || {
+        service
+            .last_poll()
+            .contains("macos-tahoe-xcode%40sha256%3A5")
+    };
+    wait_for("the offer of the new image", offered).await;
+    service.give(vec![build(ONE, "xcodebuild -version")]);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert!(service.seen().log.contains("Build version 17F42"));
+    assert_eq!(mac.count("pull"), 1);
+}
+
+#[tokio::test]
+async fn making_goes_on_with_the_step_at_which_it_broke_off() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/hang-gem", "");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(50);
+    let images = Images::new(&settings);
+    let job = xcode_of(&images).await;
+    let (said, say) = listener();
+    let killed = async {
+        wait_for("CocoaPods", || {
+            images.job().is_some_and(|j| j.contains("CocoaPods"))
+        })
+        .await;
+    };
+    tokio::select! {
+        done = images.run(&job, say) => panic!("{done:?}"),
+        () = killed => {}
+    }
+    let said = said.lock().unwrap().clone();
+    for line in [
+        "copying Xcode: ",
+        "the iOS platform from Apple: ",
+        " GB are free on this Mac",
+    ] {
+        assert!(said.contains(line), "{line} in {said}");
+    }
+    let home = mac.path("state/tart/vms/iogridd-making/home");
+    std::fs::remove_file(home.join("hang-gem")).unwrap();
+    // An image that was begun may lack a library of Ruby. The step that saw it is done.
+    std::fs::remove_file(home.join("brew/gmp")).unwrap();
+    let image = images.run(&job, |_| {}).await.unwrap();
+    assert!(image.record.done.is_empty());
+    let calls = mac
+        .path("state/tart/vms")
+        .join(&image.name)
+        .join("home/guest-calls");
+    let calls = std::fs::read_to_string(calls).unwrap();
+    let once = |step: &str| assert_eq!(calls.matches(step).count(), 1, "{step} in {calls}");
+    once("sudo -n tar -xpf - --hfsCompression");
+    once("xcodebuild -downloadPlatform");
+    // Whoever has waited for this job finds the image, once nothing is missing in it.
+    let whole = images.run(&job, |_| {}).await.unwrap();
+    let again = images.run(&job, |_| {}).await.unwrap();
+    assert_eq!(again.name, whole.name);
+    assert_eq!(mac.count("pull"), 1);
+}
+
+#[tokio::test]
+async fn a_ruby_that_does_not_start_is_seen_before_xcode_comes_in() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/fail-ruby", "999");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(50);
+    let images = Images::new(&settings);
+    let job = xcode_of(&images).await;
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    let why = "removing what no build of an iPhone app needs failed: exit 1, ruby:";
+    assert!(
+        matches!(&broken, Broken::Off(words) if words.contains(why)),
+        "{broken:?}"
+    );
+    let calls = mac.read("state/tart/vms/iogridd-making/home/guest-calls");
+    assert!(!calls.contains("--hfsCompression"), "{calls}");
+}
+
+#[tokio::test]
+async fn an_image_with_which_no_build_would_work_does_not_count() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    // The first call is in the making, the next one in the copy that is tried.
+    mac.write("faults/fail-node", "0 999");
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(
+        matches!(&broken, Broken::Off(why) if why.contains("a build would not work")),
+        "{broken:?}"
+    );
+    assert_eq!(mac.images(), [""; 0]);
+    assert!(mac.path("state/tart/vms/iogridd-making").exists());
+}
+
+#[test]
+fn a_build_gets_the_image_that_was_made_here() {
+    let mac = Mac::without_image();
+    let folder = mac.has("26.5", "a base");
+    let own = folder.with_file_name("iogridd-image-26.5-own");
+    std::fs::rename(&folder, &own).unwrap();
+    let mut record = Record::read(&own).unwrap();
+    record.build = "17F42".into();
+    record.write(&own).unwrap();
+    let mut file = std::fs::File::options();
+    let file = file.write(true).open(own.join("iogrid.json")).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH).unwrap();
+    mac.has("26.5", IMAGE);
+    let images = Images::new(&mac.settings());
+    // The other one was needed last.
+    let from: Vec<String> = images.here().into_iter().map(|i| i.record.from).collect();
+    assert_eq!(from, [IMAGE, "a base"]);
+    let image = images.of(&format!("{NAME}:26.5")).unwrap();
+    assert_eq!(image.record.from, "a base");
+}
+
+#[tokio::test]
+async fn a_step_that_loads_and_fails_costs_nothing_that_is_there() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    // -license, -runFirstLaunch and -version come before the download. Three tries are
+    // made at once, and one more fails in the next turn.
+    mac.write("faults/fail-xcodebuild", "0 0 0 4");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(50);
+    let images = Images::new(&settings);
+    let job = xcode_of(&images).await;
+    let (said, say) = listener();
+    let broken = images.run(&job, say).await.unwrap_err();
+    assert!(
+        matches!(&broken, Broken::Off(why) if why.contains("the iOS platform from Apple failed")),
+        "{broken:?}"
+    );
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("; it goes on in a minute"), "{said}");
+    let image = images.run(&job, |_| {}).await.unwrap();
+    let calls = format!("state/tart/vms/{}/home/guest-calls", image.name);
+    let calls = mac.read(&calls);
+    assert_eq!(calls.matches("sudo -n tar -xpf -").count(), 1, "{calls}");
+    assert_eq!(calls.matches("-downloadPlatform").count(), 5, "{calls}");
+    assert_eq!(mac.count("pull"), 1);
+}
+
+#[tokio::test]
+async fn an_owner_reads_that_the_machine_finds_no_internet() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/fail-curl", "999");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(50);
+    let images = Images::new(&settings);
+    let job = xcode_of(&images).await;
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    let why = "no internet in the virtual machine: www.apple.com does not answer";
+    assert!(
+        matches!(&broken, Broken::Off(words) if words.contains(why)),
+        "{broken:?}"
+    );
+    // Apple's program would have said something else.
+    let calls = mac.read("state/tart/vms/iogridd-making/home/guest-calls");
+    assert!(!calls.contains("-downloadPlatform"), "{calls}");
+}
+
+#[tokio::test]
+async fn an_image_that_is_not_done_after_two_days_gives_its_space_back() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/fail-xcodebuild", "0 0 0 999");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(1);
+    let images = Images::new(&settings);
+    let job = xcode_of(&images).await;
+    let failure = mac.path("state/ios-image/failure.json");
+    // The line was away for hours before that. Now the first steps are done.
+    let before = json!({"why": "", "times": 7, "for_good": 0, "again": 0, "bytes": 1_u64 << 50});
+    std::fs::create_dir_all(failure.parent().unwrap()).unwrap();
+    std::fs::write(&failure, before.to_string()).unwrap();
+    images.run(&job, |_| {}).await.unwrap_err();
+    let text = std::fs::read_to_string(&failure).unwrap();
+    let mut seen: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(seen["times"], 1);
+    // As after two nights of tries.
+    seen["times"] = 46.into();
+    std::fs::write(&failure, seen.to_string()).unwrap();
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(broken, Broken::Off(_)), "{broken:?}");
+    assert!(mac.path("state/tart/vms/iogridd-making").exists());
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(broken, Broken::ForGood(_)), "{broken:?}");
+    assert_eq!(mac.left(), [""; 0]);
+    assert_eq!(mac.images(), [""; 0]);
+    assert!(!mac.path("state/tart/vms/iogridd-making").exists());
+    // Long enough that the next download does not annoy anybody.
+    assert_eq!(in_words(images.pause_left()), "24 hours");
+    let tomorrow = Local::now() + Duration::from_secs(24 * 3600);
+    let day = tomorrow.format(" on %-d %B").to_string();
+    let why = images.pausing().unwrap();
+    assert!(why.contains("; the next try is at "), "{why}");
+    assert!(why.ends_with(&day), "{why}");
+}
+
+#[tokio::test]
+async fn no_image_is_made_from_what_does_not_fit() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    let images = Images::new(&mac.settings());
+    let app = mac.path("Xcode.app");
+    let job = xcode_of(&images).await;
+
+    mac.write("not-of-apple", "");
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(&broken, Broken::ForGood(why) if why.contains("not as Apple made it")));
+    std::fs::remove_file(mac.path("not-of-apple")).unwrap();
+
+    // 62 GB on the way and 15 that stay free, or 50 in the end and 40 for a build.
+    mac.write("free-gb", "89");
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert_eq!(broken.why(), "too little space: 89 GB free, 90 GB needed");
+    assert_eq!(mac.count("pull"), 0);
+    mac.write("free-gb", "500");
+
+    mac.has_xcode("26.7", "17H1");
+    let why = Xcode::of_this_mac(&images, &app).await.unwrap_err();
+    assert!(
+        matches!(&why, NoXcode::None(why) if why.contains("no builds for Xcode 26.7")),
+        "{why:?}"
+    );
+    let mut settings = mac.settings();
+    settings.macos = 15;
+    let why = Xcode::of_this_mac(&Images::new(&settings), &app).await;
+    let why = why.unwrap_err();
+    assert!(
+        matches!(&why, NoXcode::None(why) if why.contains("only macOS 15")),
+        "{why:?}"
+    );
+}
+
+// macOS updates it, or answers late. Another image is a big download, and would take the
+// place of the one that is half done.
+#[tokio::test]
+async fn a_mac_that_cannot_look_at_its_xcode_waits() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    let settings = mac.settings();
+    let images = Images::new(&settings);
+    let plist = mac.path("Xcode.app/Contents/version.plist");
+    let whole = mac.read("Xcode.app/Contents/version.plist");
+    for text in [
+        None,
+        Some(""),
+        Some("CFBundleShortVersionString=26.5\n"),
+        Some("CFBundleShortVersionString=26.5\nProductBuildVersion=17F42; reboot\n"),
+    ] {
+        std::fs::remove_file(&plist).unwrap();
+        if let Some(text) = text {
+            std::fs::write(&plist, text).unwrap();
+        }
+        let why = images.wanted().await.unwrap_err();
+        assert!(why.contains("cannot see which Xcode is in"), "{why}");
+        std::fs::write(&plist, &whole).unwrap();
+    }
+
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/fail-gem", "999");
+    let mut short = mac.settings();
+    short.limits.again = Duration::from_millis(50);
+    let making = Images::new(&short);
+    let job = xcode_of(&making).await;
+    let broken = making.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(broken, Broken::Off(_)), "{broken:?}");
+    let (app, away) = (mac.path("Xcode.app"), mac.path("away"));
+    std::fs::rename(&app, &away).unwrap();
+    let begun = "the image for Xcode 26.5 (17F42) is begun and waits";
+    let why = images.wanted().await.unwrap_err();
+    assert!(why.contains(begun), "{why}");
+    let why = images.fetch("26.5").unwrap_err();
+    assert!(why.contains(begun), "{why}");
+    let failure = mac.read("state/ios-image/failure.json");
+    let ready = Job::Fetch(settings.catalog[0]);
+    let broken = images.run(&ready, |_| {}).await.unwrap_err();
+    assert!(broken.why().contains(begun), "{broken:?}");
+    assert_eq!(mac.read("state/ios-image/failure.json"), failure);
+
+    std::fs::rename(&away, &app).unwrap();
+    std::fs::remove_file(mac.path("state/tart/vms/iogridd-making/home/fail-gem")).unwrap();
+    making.run(&job, |_| {}).await.unwrap();
+    assert_eq!(mac.count("pull"), 1);
+}
+
+#[tokio::test]
+async fn a_begun_image_without_its_xcode_waits_two_days() {
+    let mac = Mac::without_image();
+    let making = mac.path("state/tart/vms/iogridd-making");
+    std::fs::create_dir_all(&making).unwrap();
+    let record = Record {
+        xcode: "26.5".into(),
+        build: "17F42".into(),
+        ..Record::default()
+    };
+    record.write(&making).unwrap();
+    let images = Images::new(&mac.settings());
+    images.wanted().await.unwrap_err();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(making.join("iogrid.json"));
+    let days = Duration::from_secs(49 * 3600);
+    file.unwrap()
+        .set_modified(std::time::SystemTime::now() - days)
+        .unwrap();
+    let job = images.wanted().await.unwrap();
+    assert!(matches!(job, Some(Job::Fetch(_))), "{job:?}");
+    images.run(&job.unwrap(), |_| {}).await.unwrap();
+    assert!(!making.exists());
+}
+
+// A Mac with 16 GB cannot run the VM of a build and that one.
+#[tokio::test]
+async fn an_image_is_made_only_while_no_build_runs() {
+    let mac = Mac::new();
+    let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
+    let service = Service::new(vec![build(ONE, command)]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    service.hears(ONE, "begins").await;
+    mac.has_xcode("26.5", "17F42");
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    let waits = || {
+        images
+            .job()
+            .is_some_and(|j| j.contains("until the running build is over"))
+    };
+    let build_ends = async {
+        wait_for("the making", waits).await;
+        // It has the next turn.
+        let NotReady::Preparing(why) = images.place_for_a_build().unwrap_err() else {
+            panic!("it is no trouble")
+        };
+        assert!(why.contains("waits until"), "{why}");
+        let says = || {
+            let seen = service.seen();
+            let last = seen.polls.last().unwrap();
+            last.contains("&cannot_build=preparing%3A+the+image+waits+until")
+        };
+        wait_for("the word for the customer", says).await;
+        assert!(!mac.read("calls").contains(
+            "run --no-graphics --no-clipboard --no-audio \
+             --net-softnet-block=@host,224.0.0.0/4,203.0.113.64/27,out proto tcp port 25 --dir"
+        ));
+        mac.write(
+            &format!("state/tart/vms/iogridd-ios-{ONE}/home/build/repo/go"),
+            "",
+        );
+        service.end_of(ONE).await
+    };
+    let (made, end) = tokio::join!(images.run(&job, |_| {}), build_ends);
+    assert_eq!(end["status"], "succeeded");
+    made.unwrap();
+    // It takes the place of the ready-made one for this version.
+    assert_eq!(mac.images().len(), 1);
+    images.place_for_a_build().unwrap();
+}
+
+/// A Mac that will make its image in a machine with these faults.
+fn a_mac_with_faults(faults: &[(&str, &str)]) -> Mac {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    for (name, how) in faults {
+        mac.write(&format!("faults/{name}"), how);
+    }
+    mac
+}
+
+/// The home folder in the machine that becomes an image.
+const MAKING_HOME: &str = "state/tart/vms/iogridd-making/home";
+
+/// The first image of a Mac. The job is what comes next: a copy of it gets the first start of
+/// the iPhone.
+async fn a_first_image(images: &Images) -> (Image, Job) {
+    let job = xcode_of(images).await;
+    let (said, say) = listener();
+    let done = images.run(&job, say).await;
+    let said = said.lock().unwrap().clone();
+    let image = done.unwrap_or_else(|e| panic!("{e:?}, {said}"));
+    assert!(image.record.cold, "{said}");
+    assert_eq!(image.record.slow, "its iPhone has not started yet");
+    let next = images.wanted().await.unwrap().unwrap();
+    assert!(matches!(next, Job::Make(_)), "{next:?}");
+    (image, next)
+}
+
+// Whatever is wrong with the iPhone, a Mac has its first image as soon as it can have it.
+#[tokio::test]
+async fn the_first_image_comes_before_anything_touches_an_iphone() {
+    let mac = a_mac_with_faults(&[
+        ("hang-iphone", ""),
+        ("slow-list", "999"),
+        ("busy-looks", "999"),
+        ("iphone-stays-on", ""),
+        ("writes-nothing-down", ""),
+        ("no-iphone-in-a-copy", ""),
+    ]);
+    let images = Images::new(&mac.settings());
+    let (image, job) = a_first_image(&images).await;
+    let home = format!("state/tart/vms/{}/home", image.name);
+    let calls = mac.read(&format!("{home}/guest-calls"));
+    assert!(calls.contains("dyld_shared_cache update"), "{calls}");
+    for touch in ["bootstatus", "erase", "listapps", "simctl shutdown"] {
+        assert!(!calls.contains(touch), "{touch} in {calls}");
+    }
+    assert!(!mac.path(&home).join("iphone").exists());
+    // Builds use it, and its copy has no pause to wait for.
+    images.place_for_a_build().unwrap();
+    assert!(!images.pauses(&job));
+    let lines = image::list(&mac.settings()).await;
+    let line = "; a build waits longer for its simulator: its iPhone has not started yet; \
+                builds use it until this Mac has made a newer one";
+    assert!(lines[0].ends_with(line), "{lines:?}");
+}
+
+// Without this each build does it again, and that takes minutes.
+#[tokio::test]
+async fn the_simulator_of_an_image_has_been_started() {
+    let mac = a_mac_with_faults(&[("busy-looks", "4"), ("slow-list", "2")]);
+    let images = Images::new(&mac.settings());
+    let (_, job) = a_first_image(&images).await;
+    let (said, say) = listener();
+    let image = images.run(&job, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    // It waits as long as something works, and says for what.
+    assert!(
+        said.contains("still at work: diskimagesiod 90.1, simdiskimaged 75.0"),
+        "{said}"
+    );
+    let (making, copy) = said.split_once("a copy of it answers").unwrap();
+    for line in [
+        "  the first start of a simulated iPhone: ",
+        "  until it named its programs: ",
+        "  until it was calm: ",
+        "  its end: ",
+    ] {
+        assert!(making.contains(line), "{line} in {said}");
+    }
+    let home = format!("state/tart/vms/{}/home", image.name);
+    let calls = mac.read(&format!("{home}/guest-calls"));
+    // Twice its list was without Safari and Settings.
+    assert_eq!(calls.matches("simctl listapps").count(), 2 + 1, "{calls}");
+    assert_eq!(calls.matches("top -l 2").count(), 4 + 3, "{calls}");
+    // Nothing may take away again what is there now.
+    let mut about = calls.lines().filter(|c| c.contains("CoreSimulator"));
+    assert!(about.all(|c| c.contains("du -sm ")), "{calls}");
+    assert!(mac.path(&home).join("libraries-of-ios").exists());
+    // One iPhone that has started once and was shut down, and nothing was opened in it.
+    assert_eq!(mac.read(&format!("{home}/iphone")), "whole\n");
+    let runs = mac.path(&home).join("iphone-runs");
+    assert!(!runs.exists(), "it was cut off");
+    assert_eq!(calls.matches("simctl bootstatus").count(), 1, "{calls}");
+    for other in ["launch", "openurl", "install", "location"] {
+        assert!(!calls.contains(&format!("simctl {other}")), "{calls}");
+    }
+    // The owner reads what a build will wait for.
+    assert!(copy.contains("  quickly\n"), "{said}");
+    let line = "  the next start of the iPhone, in a copy: ";
+    assert!(copy.contains(line), "{said}");
+}
+
+#[tokio::test]
+async fn a_simulator_that_never_rests_costs_no_image() {
+    let mac = a_mac_with_faults(&[("busy-looks", "999")]);
+    let images = Images::new(&mac.settings());
+    let (_, job) = a_first_image(&images).await;
+    let (said, say) = listener();
+    let done = images.run(&job, say).await;
+    let said = said.lock().unwrap().clone();
+    assert!(!done.unwrap().record.cold, "{said}");
+    assert!(said.contains("  it never was calm: "), "{said}");
+}
+
+// iOS makes the list of its programs in the first start of an iPhone, or never.
+#[tokio::test]
+async fn an_iphone_that_was_cut_in_its_first_start_starts_anew() {
+    // The image of which it is a copy may be gone when it goes on: the owner can delete it.
+    for stays in [true, false] {
+        let mac = a_mac_with_faults(&[("hang-iphone", "")]);
+        let images = Images::new(&mac.settings());
+        let (first, job) = a_first_image(&images).await;
+        let iphone = mac.path(MAKING_HOME).join("iphone-runs");
+        tokio::select! {
+            done = images.run(&job, |_| {}) => panic!("{done:?}"),
+            () = wait_for("the first start", || iphone.exists()) => {}
+        }
+        std::fs::remove_file(mac.path(MAKING_HOME).join("hang-iphone")).unwrap();
+        if !stays {
+            images.delete(&first.name).await.unwrap();
+        }
+        let image = images.run(&job, |_| {}).await.unwrap();
+        let iphone = mac.read(&format!("state/tart/vms/{}/home/iphone", image.name));
+        assert_eq!(iphone, "whole\n");
+        assert!(!image.record.is_older());
+        assert_eq!((mac.images(), mac.count("pull")), (vec![image.name], 1));
+    }
+}
+
+#[tokio::test]
+async fn an_iphone_that_does_not_name_its_programs_gets_into_no_image() {
+    let mac = a_mac_with_faults(&[("slow-list", "999")]);
+    let images = Images::new(&mac.settings());
+    let (first, job) = a_first_image(&images).await;
+    let (said, say) = listener();
+    let done = images.run(&job, say).await;
+    let said = said.lock().unwrap().clone();
+    let Err(Broken::Off(why)) = done else {
+        panic!("{done:?}, {said}")
+    };
+    let line = "the iPhone does not name Safari and Settings";
+    assert!(why.contains(line), "{why}");
+    assert!(!said.contains("a copy of it answers"), "{said}");
+    assert_eq!(mac.images(), [first.name]);
+}
+
+#[tokio::test]
+async fn an_iphone_that_does_not_end_gets_into_no_image() {
+    let mac = a_mac_with_faults(&[("iphone-stays-on", "")]);
+    let images = Images::new(&mac.settings());
+    let (first, job) = a_first_image(&images).await;
+    // Nor does it when it cannot be made new.
+    for what in ["the iPhone did not end", "Unable to erase"] {
+        let (said, say) = listener();
+        let done = images.run(&job, say).await;
+        let said = said.lock().unwrap().clone();
+        let Err(Broken::Off(why)) = done else {
+            panic!("{done:?}, {said}")
+        };
+        assert!(why.contains(what), "{why}");
+        assert_eq!(mac.images(), std::slice::from_ref(&first.name));
+    }
+}
+
+// Only a copy shows it: while it was made, all looked right.
+#[tokio::test]
+async fn an_iphone_that_forgot_its_programs_gets_into_no_image() {
+    let mac = a_mac_with_faults(&[("writes-nothing-down", "")]);
+    let images = Images::new(&mac.settings());
+    let (first, job) = a_first_image(&images).await;
+    let (said, say) = listener();
+    let done = images.run(&job, say).await;
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("a copy of it answers"), "{said}");
+    let Err(Broken::Off(why)) = done else {
+        panic!("{done:?}, {said}")
+    };
+    let line = "the iPhone does not name Safari and Settings";
+    assert!(why.contains(line), "{why}");
+    assert_eq!(mac.images(), [first.name]);
+
+    // It never names them again, so the next try takes a new one.
+    let fault = mac.path(MAKING_HOME).join("writes-nothing-down");
+    std::fs::remove_file(fault).unwrap();
+    let image = images.run(&job, |_| {}).await.unwrap();
+    let iphone = mac.read(&format!("state/tart/vms/{}/home/iphone", image.name));
+    assert_eq!(iphone, "whole\n");
+}
+
+// The one for demos, by the same rule as the program that shows them.
+#[test]
+fn the_iphone_of_an_image_is_the_plain_one_of_the_newest_ios() {
+    let chosen = |list: &str| {
+        let script = format!(
+            "set -eo pipefail\nxcrun() {{ cat; }}\n{}printf %s \"$phone\"",
+            crate::make::PHONE
+        );
+        let mut bash = Command::new("bash");
+        bash.args(["-c", &script]).stdin(Stdio::piped());
+        bash.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut bash = bash.spawn().unwrap();
+        let mut stdin = bash.stdin.take().unwrap();
+        stdin.write_all(list.as_bytes()).unwrap();
+        drop(stdin);
+        let done = bash.wait_with_output().unwrap();
+        let of = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        (of(done.stdout), of(done.stderr))
+    };
+    let newest = "== Devices ==
+-- iOS 18.6 --
+    iPhone 16 (0A-1) (Shutdown)
+    iPhone 99 (0A-2) (Shutdown)
+-- iOS 26.10 --
+    iPhone 17 Pro (1A-1) (Shutdown)
+    iPhone 17 Pro Max (1A-2) (Shutdown)
+    iPhone 17e (1A-3) (Shutdown)
+    iPhone Air (1A-4) (Shutdown)
+    iPhone 9 (1A-5) (Shutdown)
+    iPhone 17 (1A-6) (Booted)
+    iPhone 16 (1A-7) (Shutdown)
+    iPad (A16) (1A-8) (Shutdown)
+-- iOS 26.9 --
+    iPhone 18 (2A-1) (Shutdown)
+-- watchOS 27.0 --
+    Apple Watch Series 11 (46mm) (3A-1) (Shutdown)
+";
+    assert_eq!(chosen(newest).0, "1A-6");
+    let no_plain_one = "-- iOS 26.5 --
+    iPad mini (A17 Pro) (A-0) (Shutdown)
+    iPhone SE (3rd generation) (A-2) (Shutdown)
+    iPhone 17 Pro (A-1) (Shutdown)
+";
+    assert_eq!(chosen(no_plain_one).0, "A-1");
+    let none = "== Devices ==\n-- iOS 26.5 --\n    iPad (A16) (A-1) (Shutdown) \n";
+    assert_eq!(chosen(none).1, "there is no simulated iPhone\n");
+}
+
+/// The words with which this Mac tells its owner that it can build.
+fn owner_reads(program: &Program) -> String {
+    program.state.lock().unwrap().clone()
+}
+
+// It only saves time. Then the first start of an iPhone puts them together.
+#[tokio::test]
+async fn an_image_comes_without_the_libraries_of_ios_and_says_so() {
+    let slow = "the libraries of iOS are missing, 0 MB";
+    for (fault, line) in [
+        // An older Xcode does not know the command, and a newer one may drop it.
+        (
+            "older-xcode",
+            "did not prepare the libraries of iOS: exit 64",
+        ),
+        (
+            "hang-libraries",
+            "did not prepare the libraries of iOS: exit 142",
+        ),
+        // It says that all is well, and wrote nothing.
+        (
+            "empty-libraries",
+            "  the libraries of iOS for the simulator: ",
+        ),
+    ] {
+        let mac = a_mac_with_faults(&[(fault, "")]);
+        let mut settings = mac.settings();
+        settings.limits.libraries = Duration::from_secs(1);
+        let images = Images::new(&settings);
+        let job = xcode_of(&images).await;
+        let (said, say) = listener();
+        let done = images.run(&job, say).await;
+        let said = said.lock().unwrap().clone();
+        assert!(done.is_ok(), "{fault}: {done:?}, {said}");
+        assert!(said.contains(line), "{said}");
+        // Its iPhone starts all the same, and then there is nothing to do later.
+        let image = images.run(&job, |_| {}).await.unwrap();
+        assert_eq!(
+            (image.record.cold, image.record.slow.as_str()),
+            (false, slow)
+        );
+        let iphone = mac.read(&format!("state/tart/vms/{}/home/iphone", image.name));
+        assert_eq!(iphone, "whole\n");
+        assert!(images.wanted().await.unwrap().is_none(), "{fault}");
+        // The owner reads it, in both places.
+        let words = format!("; a build waits longer for its simulator: {slow}");
+        let lines = image::list(&settings).await;
+        assert!(lines[0].ends_with(&words), "{lines:?}");
+        let service = Service::new(vec![]).await;
+        let program = mac.start(RunnerKind::Tart, &service);
+        program.says("ready").await;
+        assert!(owner_reads(&program).ends_with(&words));
+        program.end().await;
+    }
+}
+
+/// The first image of a Mac on which no iPhone works. Its copy has had its tries.
+async fn an_image_whose_iphone_does_not_start(mac: &Mac, settings: &Settings, what: &str) -> Image {
+    let images = Images::new(settings);
+    let (image, job) = a_first_image(&images).await;
+    for pause in ["a minute", "2 minutes", "24 hours"] {
+        let (said, say) = listener();
+        let broken = images.run(&job, say).await.unwrap_err();
+        let said = said.lock().unwrap().clone();
+        assert!(broken.why().contains(what), "{broken:?}, {said}");
+        // Builds come first now.
+        assert_eq!(in_words(images.pause_left()), pause);
+        images.place_for_a_build().unwrap();
+    }
+    // The image stays as it was. An iPhone that was cut gets into none.
+    assert_eq!(mac.images(), std::slice::from_ref(&image.name));
+    let home = mac.path("state/tart/vms").join(&image.name).join("home");
+    assert!(!home.join("iphone").exists());
+    assert!(!home.join("iphone-runs").exists());
+    assert_eq!(mac.count("pull"), 1);
+    image
+}
+
+// It only saves time, so it does not keep a Mac from its builds.
+#[tokio::test]
+async fn an_iphone_that_does_not_start_in_its_time_costs_no_builds() {
+    let mac = a_mac_with_faults(&[("hang-iphone", "")]);
+    let mut settings = mac.settings();
+    settings.limits.first_start = Duration::from_secs(1);
+    settings.limits.check = Duration::from_millis(100);
+    let what = "the iPhone did not start within 1 s";
+    let cold = an_image_whose_iphone_does_not_start(&mac, &settings, what).await;
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("ready").await;
+    let words = owner_reads(&program);
+    let slow = "; a build waits longer for its simulator: its iPhone has not started yet";
+    assert!(words.ends_with(slow), "{words}");
+    service.give(vec![build(ONE, "xcodebuild -version")]);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    let lines = image::list(&settings).await;
+    let line = "; builds use it until this Mac has made a newer one";
+    assert!(lines[0].ends_with(line), "{lines:?}");
+    assert!(lines[1].starts_with("the last try: "), "{lines:?}");
+    assert!(lines[1].contains(what), "{lines:?}");
+    program.end().await;
+
+    // The day after it does not work either. One try, and then builds have two days.
+    let images = Images::new(&settings);
+    let job = images.wanted().await.unwrap().unwrap();
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(broken, Broken::ForGood(_)), "{broken:?}");
+    assert!(broken.why().ends_with(what), "{broken:?}");
+    assert_eq!(in_words(images.pause_left()), "48 hours");
+    assert_eq!(mac.images(), std::slice::from_ref(&cold.name));
+
+    // And then it works: a copy gets the start, and nothing else is done again.
+    let home = mac.path("state/tart/vms").join(&cold.name).join("home");
+    std::fs::remove_file(home.join("hang-iphone")).unwrap();
+    std::fs::remove_file(home.join("guest-calls")).unwrap();
+    mac.end_the_pause();
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let renewed = || !mac.images().contains(&cold.name) && images.job().is_none();
+    wait_for("the new image", renewed).await;
+    let warm = images.here().remove(0);
+    assert_eq!((warm.record.cold, warm.record.slow.as_str()), (false, ""));
+    let home = mac.path("state/tart/vms").join(&warm.name).join("home");
+    let read = |file: &str| std::fs::read_to_string(home.join(file)).unwrap();
+    assert_eq!(read("iphone"), "whole\n");
+    let calls = read("guest-calls");
+    for done in ["tar ", "-downloadPlatform", "gem ", "brew "] {
+        assert!(!calls.contains(done), "{done} in {calls}");
+    }
+    assert_eq!(mac.count("pull"), 1);
+}
+
+// Whatever it is that does not work: the machine may even say nothing any more.
+#[tokio::test]
+async fn an_iphone_that_does_not_work_costs_no_builds() {
+    for (fault, how, what) in [
+        ("slow-list", "999", "does not name Safari and Settings"),
+        ("hang-iphone", "", "nothing more happened in its VM"),
+        // These two show it only in the copy. It is a copy that a build gets.
+        (
+            "writes-nothing-down",
+            "",
+            "does not name Safari and Settings",
+        ),
+        ("no-iphone-in-a-copy", "", "Unable to boot the device"),
+    ] {
+        let mac = a_mac_with_faults(&[(fault, how)]);
+        let mut settings = mac.settings();
+        settings.limits.stall = Duration::from_secs(10);
+        an_image_whose_iphone_does_not_start(&mac, &settings, what).await;
+    }
+}
+
+// No build runs beside the machine of the new image.
+#[tokio::test]
+async fn a_renewal_that_takes_too_long_gives_way_to_builds() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let fault = mac.path(&format!("state/tart/vms/{old}/home/hang-iphone"));
+    std::fs::write(&fault, "").unwrap();
+    let mut settings = mac.settings();
+    settings.limits.renewal = Duration::from_secs(3);
+    let images = Images::new(&settings);
+    let job = images.wanted().await.unwrap().unwrap();
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    let why = "the new image was not ready after a minute";
+    assert_eq!(broken, Broken::Off(why.into()));
+    images.place_for_a_build().unwrap();
+    let pid = mac.read("state/tart/vms/iogridd-making/pid");
+    let runs = || {
+        let mut kill = Command::new("kill");
+        kill.args(["-0", pid.trim()]).stderr(Stdio::null());
+        kill.status().unwrap().success()
+    };
+    wait_for("the end of its machine", || !runs()).await;
+    assert_eq!(mac.images(), [old]);
+}
+
+// Each build has a machine of its own: what a customer does to the iPhone is gone with it.
+#[tokio::test]
+async fn no_build_changes_the_iphone_of_the_image() {
+    let mac = a_mac_with_faults(&[]);
+    let images = Images::new(&mac.settings());
+    let (_, job) = a_first_image(&images).await;
+    let image = images.run(&job, |_| {}).await.unwrap();
+    let service = Service::new(vec![]).await;
+    let program = mac.start(RunnerKind::Tart, &service);
+    program.says("ready").await;
+    let command = "grep -x whole ../../iphone && echo of-a-customer > ../../iphone";
+    for attempt in [ONE, TWO] {
+        service.give(vec![build(attempt, command)]);
+        assert_eq!(service.end_of(attempt).await["status"], "succeeded");
+    }
+    let iphone = mac.read(&format!("state/tart/vms/{}/home/iphone", image.name));
+    assert_eq!(iphone, "whole\n");
+}
+
+/// Makes the image of this Mac look like one that version 0.1.4 has made first: nobody has
+/// started its simulator.
+fn age(mac: &Mac, image: &str) {
+    let folder = mac.path("state/tart/vms").join(image);
+    let mut record: Value =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("iogrid.json")).unwrap())
+            .unwrap();
+    for new in ["recipe", "cold", "slow"] {
+        record.as_object_mut().unwrap().remove(new);
+    }
+    std::fs::write(folder.join("iogrid.json"), record.to_string()).unwrap();
+    std::fs::remove_file(folder.join("home/libraries-of-ios")).unwrap();
+    std::fs::remove_file(folder.join("home/guest-calls")).unwrap();
+}
+
+async fn a_mac_with_an_older_image() -> (Mac, String) {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    let images = Images::new(&mac.settings());
+    let image = images.run(&xcode_of(&images).await, |_| {}).await.unwrap();
+    age(&mac, &image.name);
+    (mac, image.name)
+}
+
+#[tokio::test]
+async fn an_older_image_is_renewed_without_a_download() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let images = Images::new(&mac.settings());
+    let job = images.wanted().await.unwrap().unwrap();
+    assert!(matches!(job, Job::Make(_)), "{job:?}");
+    let settings = mac.settings();
+    let lines = image::list(&settings).await;
+    let line = "; builds use it until this Mac has made a newer one";
+    assert!(lines[0].ends_with(line), "{lines:?}");
+    let (said, say) = listener();
+    let new = images.run(&job, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("a copy of it gets what is new"), "{said}");
+
+    // Only the new step ran, in a copy, and the copy took the place of the old one.
+    assert_eq!(mac.count("pull"), 1);
+    let home = format!("state/tart/vms/{}/home", new.name);
+    let calls = mac.read(&format!("{home}/guest-calls"));
+    assert!(calls.contains("dyld_shared_cache update"), "{calls}");
+    for done in ["tar ", "-downloadPlatform", "gem ", "brew "] {
+        assert!(!calls.contains(done), "{done} in {calls}");
+    }
+    assert_eq!(mac.images(), std::slice::from_ref(&new.name));
+    assert_ne!(new.name, old);
+    assert_eq!(new.record.recipe, RECIPE);
+    assert_eq!(new.record.build, "17F42");
+    assert_eq!(new.record.runtime, "iOS 26.5 (26.5 - 23F77)");
+    assert!(new.record.done.is_empty());
+    assert!(images.wanted().await.unwrap().is_none());
+    let lines = image::list(&settings).await;
+    assert!(!lines[0].contains("until this Mac"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn by_hand_a_mac_gets_both_images_one_after_the_other() {
+    let mac = a_mac_with_faults(&[]);
+    let (said, say) = listener();
+    image::make(&mac.settings(), None, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    let (first, then) = said.split_once("a copy of it gets what is new").unwrap();
+    let line = "its iPhone has not started yet";
+    assert!(first.contains(line) && !then.contains(line), "{said}");
+    assert_eq!((mac.images().len(), mac.count("pull")), (1, 1));
+    let images = Images::new(&mac.settings());
+    assert!(images.wanted().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn by_hand_an_older_image_is_renewed_too() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let (said, say) = listener();
+    image::make(&mac.settings(), None, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("a copy of it gets what is new"), "{said}");
+    assert!(!mac.images().contains(&old));
+    // And only once.
+    let (said, say) = listener();
+    image::make(&mac.settings(), None, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("it is here already"), "{said}");
+}
+
+// What is in it would be from the other base, and its record would name this one.
+#[tokio::test]
+async fn an_image_from_another_base_is_not_copied() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let file = format!("state/tart/vms/{old}/iogrid.json");
+    let mut record: Value = serde_json::from_str(&mac.read(&file)).unwrap();
+    record["from"] = json!("ghcr.io/example/base@sha256:0");
+    std::fs::write(mac.path(&file), record.to_string()).unwrap();
+    let images = Images::new(&mac.settings());
+    let job = images.wanted().await.unwrap().unwrap();
+    images.run(&job, |_| {}).await.unwrap();
+    assert_eq!(mac.count("pull"), 2, "it takes the base of this program");
+}
+
+// The old one is good for builds: a Mac that renews it, or cannot, goes on with it.
+#[tokio::test]
+async fn a_mac_builds_with_the_older_image_until_the_new_one_is_there() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let fault = mac.path(&format!("state/tart/vms/{old}/home/slow-list"));
+    std::fs::write(&fault, "999").unwrap();
+    let clones = mac.clones(&old);
+    let service = Service::new(vec![]).await;
+    let program = mac.start(RunnerKind::Tart, &service);
+    let images = Images::new(&mac.settings());
+    // It cannot be renewed now. Until the next try there is time for builds.
+    wait_for("the first try", || images.pausing().is_some()).await;
+    program.says("ready").await;
+    service.give(vec![build(ONE, "xcodebuild -version")]);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(
+        mac.clones(&old),
+        clones + 2,
+        "one to renew it, one for the build"
+    );
+    program.end().await;
+
+    // No build runs during a try, so there are three and then a day of rest. What was
+    // begun gives its space back, and the old one stays. None of them brings an iPhone that
+    // has not started: there is an image for builds.
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(1);
+    let images = Images::new(&settings);
+    let job = images.wanted().await.unwrap().unwrap();
+    let second = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(second, Broken::Off(_)), "{second:?}");
+    let third = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(matches!(third, Broken::ForGood(_)), "{third:?}");
+    assert_eq!(in_words(images.pause_left()), "24 hours");
+    assert!(!mac.path("state/tart/vms/iogridd-making").exists());
+    assert_eq!(mac.images(), std::slice::from_ref(&old));
+    let program = mac.start(RunnerKind::Tart, &service);
+    program.says("ready").await;
+    service.give(vec![build(TWO, "xcodebuild -version")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    program.end().await;
+
+    // The day after, and it works.
+    std::fs::remove_file(&fault).unwrap();
+    std::fs::remove_file(mac.path("state/ios-image/failure.json")).unwrap();
+    let mut settings = mac.settings();
+    settings.limits.check = Duration::from_millis(100);
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the new image", || {
+        !mac.images().contains(&old) && images.job().is_none()
+    })
+    .await;
+    service.give(vec![build(THREE, "cat ../../libraries-of-ios")]);
+    assert_eq!(service.end_of(THREE).await["status"], "succeeded");
+    assert_eq!(mac.images().len(), 1);
+    assert_eq!(mac.count("pull"), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_older_image_stays_where_there_is_no_room_for_a_copy() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let images = Images::new(&mac.settings());
+    // 12 GB for what is new and 40 that a build needs. The stand-in's image has 50.
+    mac.write("free-gb", "101");
+    assert!(images.wanted().await.unwrap().is_none());
+    assert_eq!(images.here()[0].name, old);
+    mac.write("free-gb", "102");
+    let job = images.wanted().await.unwrap().unwrap();
+
+    // A copy that was begun shares its files with the old one, so they are no space that
+    // it has already.
+    let making = mac.path("state/tart/vms/iogridd-making");
+    std::fs::create_dir_all(&making).unwrap();
+    let disk = making.join("disk.img");
+    let mut gb = Command::new("fallocate");
+    let taken = gb.args(["-l", "1G"]).arg(&disk).status();
+    assert!(taken.unwrap().success());
+    let olds = mac.path("state/tart/vms").join(&old).join("disk.img");
+    std::fs::remove_file(&olds).unwrap();
+    std::fs::hard_link(&disk, &olds).unwrap();
+    assert!(images.wanted().await.unwrap().is_some());
+    mac.write("free-gb", "101");
+    assert!(images.wanted().await.unwrap().is_none());
+    let why = "too little space: 51 GB free, 52 GB needed";
+    let lines = image::list(&mac.settings()).await;
+    assert_eq!(lines[1], format!("no newer one can be made: {why}"));
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert_eq!(broken.why(), why);
+}
+
+#[tokio::test]
+async fn an_older_image_that_was_left_goes_at_the_next_start() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let vms = mac.path("state/tart/vms");
+    let copy = |from: PathBuf, to: PathBuf| {
+        let done = Command::new("cp").arg("-a").arg(from).arg(to).status();
+        assert!(done.unwrap().success());
+    };
+    copy(vms.join(&old), mac.path("kept"));
+    let images = Images::new(&mac.settings());
+    let job = images.wanted().await.unwrap().unwrap();
+    let new = images.run(&job, |_| {}).await.unwrap();
+    // The program was killed before it had deleted the old one.
+    copy(mac.path("kept"), vms.join(&old));
+    assert_eq!(mac.images().len(), 2);
+    let service = Service::new(vec![]).await;
+    let program = mac.start(RunnerKind::Tart, &service);
+    program.says("ready").await;
+    assert_eq!(mac.images(), std::slice::from_ref(&new.name));
+}
+
+#[tokio::test]
+async fn an_image_that_was_cut_before_its_new_name_does_no_step_again() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    // Once the copy in which it was tried is gone, nothing in that folder gets a new name.
+    let closes = r#"$a [ "$verb" != delete ] || chmod 555 "$tart/vms""#;
+    let mut sed = Command::new("sed");
+    let closed = sed.args(["-i", closes]).arg(mac.path("tools/tart"));
+    assert!(closed.status().unwrap().success());
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    let broken = images.run(&job, |_| {}).await.unwrap_err();
+    assert!(broken.why().contains("iogridd-image-"), "{broken:?}");
+    mac.mode("state/tart/vms", 0o755);
+    let tart = Path::new(env!("CARGO_MANIFEST_DIR")).join("stand-in/mac");
+    put_program(&tart, &mac.path("tools/tart"));
+    let (said, say) = listener();
+    let image = images.run(&job, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("a copy of it answers"), "{said}");
+    assert!(!said.contains("; the image has "), "{said}");
+    let record = Record::read(&mac.path("state/tart/vms").join(&image.name));
+    assert!(record.unwrap().done.is_empty());
+}
+
+#[tokio::test]
+async fn an_older_image_of_another_xcode_waits_for_no_newer_one() {
+    let (mac, _) = a_mac_with_an_older_image().await;
+    mac.has_xcode("26.6", "17G1");
+    let lines = image::list(&mac.settings()).await;
+    assert!(!lines[0].contains("until this Mac"), "{lines:?}");
+}
+
+// macOS does it then, if Apple's command has not. The making took longer, a build does not.
+#[tokio::test]
+async fn an_image_whose_libraries_came_with_the_first_start_is_not_slow() {
+    let mac = a_mac_with_faults(&[("older-xcode", ""), ("first-start-prepares", "")]);
+    let images = Images::new(&mac.settings());
+    let (_, job) = a_first_image(&images).await;
+    let image = images.run(&job, |_| {}).await.unwrap();
+    assert_eq!((image.record.cold, image.record.slow.as_str()), (false, ""));
+}
+
+// Each try takes the Mac from its builds.
+#[tokio::test]
+async fn a_renewal_that_had_its_tries_gets_one_after_each_pause() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let fault = mac.path(&format!("state/tart/vms/{old}/home/slow-list"));
+    std::fs::write(&fault, "999").unwrap();
+    let mut settings = mac.settings();
+    settings.limits.names = Duration::from_secs(1);
+    let images = Images::new(&settings);
+    let mut pauses = Vec::new();
+    for _ in 0..5 {
+        let job = images.wanted().await.unwrap().unwrap();
+        images.run(&job, |_| {}).await.unwrap_err();
+        pauses.push(in_words(images.pause_left()));
+        mac.end_the_pause();
+    }
+    let must = ["a minute", "2 minutes", "24 hours", "48 hours", "96 hours"];
+    assert_eq!(pauses, must);
+    assert_eq!(mac.images(), [old]);
+}
+
+#[tokio::test]
+async fn a_new_xcode_does_not_wait_for_the_pause_of_the_old_one() {
+    let mac = a_mac_with_faults(&[("hang-iphone", "")]);
+    let mut settings = mac.settings();
+    settings.limits.first_start = Duration::from_secs(1);
+    settings.limits.check = Duration::from_millis(100);
+    let what = "the iPhone did not start within 1 s";
+    an_image_whose_iphone_does_not_start(&mac, &settings, what).await;
+    let images = Images::new(&settings);
+    let old = images.wanted().await.unwrap().unwrap();
+    assert!(images.pauses(&old));
+    std::fs::remove_file(mac.path("faults/hang-iphone")).unwrap();
+    mac.has_xcode("26.6", "17G1");
+    let service = Service::new(vec![]).await;
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let new = || images.here().iter().any(|i| i.record.build == "17G1");
+    wait_for("the image for the new Xcode", new).await;
+}
+
+// The program was updated while an image was in the making.
+#[tokio::test]
+async fn an_image_that_an_older_program_began_gets_what_is_new() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    // The first call is in the making, the next one in the copy that is tried.
+    mac.write("faults/fail-pod", "0 999");
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    images.run(&job, |_| {}).await.unwrap_err();
+    age(&mac, "iogridd-making");
+    let record = mac.path("state/tart/vms/iogridd-making/iogrid.json");
+    let mut older: Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    older["done"]
+        .as_array_mut()
+        .unwrap()
+        .push("simulator".into());
+    std::fs::write(&record, older.to_string()).unwrap();
+    std::fs::remove_file(mac.path("state/tart/vms/iogridd-making/home/fail-pod")).unwrap();
+    let image = images.run(&job, |_| {}).await.unwrap();
+    assert_eq!(image.record.recipe, RECIPE);
+    let calls = mac.read(&format!("state/tart/vms/{}/home/guest-calls", image.name));
+    assert!(calls.contains("dyld_shared_cache update"), "{calls}");
+    assert!(!calls.contains("gem "), "{calls}");
+    // And it is a first image as every other.
+    assert!(
+        image.record.cold && !calls.contains("bootstatus"),
+        "{calls}"
+    );
+}
+
+#[tokio::test]
+async fn an_image_of_which_a_file_is_missing_is_none() {
+    for file in ["config.json", "disk.img", "nvram.bin"] {
+        let mac = Mac::new();
+        std::fs::remove_file(mac.path("state/tart/vms").join(HAS).join(file)).unwrap();
+        let images = Images::new(&mac.settings());
+        assert!(images.here().is_empty(), "{file}");
+        let job = images.wanted().await.unwrap().unwrap();
+        let image = images.run(&job, |_| {}).await.unwrap();
+        assert_eq!(mac.images(), [image.name]);
+    }
+}
+
+#[tokio::test]
+async fn an_image_does_not_go_on_with_another_xcode() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/hang-gem", "");
+    let images = Images::new(&mac.settings());
+    let job = xcode_of(&images).await;
+    let begun = || images.job().is_some_and(|j| j.contains("CocoaPods"));
+    tokio::select! {
+        done = images.run(&job, |_| {}) => panic!("{done:?}"),
+        () = wait_for("CocoaPods", begun) => {}
+    }
+    std::fs::remove_dir_all(mac.path("faults")).unwrap();
+    std::fs::remove_dir_all(mac.path("apps")).unwrap();
+    // The App Store has brought another one meanwhile.
+    mac.has_xcode("26.5", "17F99");
+    let image = images.run(&xcode_of(&images).await, |_| {}).await.unwrap();
+    assert_eq!(image.record.build, "17F99");
+    assert_eq!(mac.count("pull"), 2);
+}
+
+// ---- the owner ----
+
+/// A virtual machine and what runs in it take his memory.
+#[tokio::test]
+async fn a_pause_ends_the_virtual_machines_of_an_image() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/hang-gem", "");
+    let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let is = Arc::clone(&paused);
+    let set = |on| paused.store(on, std::sync::atomic::Ordering::Relaxed);
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(move || {
+        let is = is.load(std::sync::atomic::Ordering::Relaxed);
+        is.then(|| "you have paused this machine".to_string())
+    });
+    let service = Service::new(vec![]).await;
+    let program = mac.start_runner(runner, &service);
+    let vm = |name: &str| mac.path("state/tart/vms").join(name);
+    let process = |name: &str| std::fs::read_to_string(vm(name).join("pid")).unwrap_or_default();
+    let runs = |pid: &str| {
+        let mut kill = Command::new("kill");
+        kill.args(["-0", pid.trim()]).stderr(Stdio::null());
+        kill.status().unwrap().success()
+    };
+    let images = Images::new(&mac.settings());
+    let does = |what: &'static str| images.job().is_some_and(|j| j.contains(what));
+
+    wait_for("CocoaPods", || does("CocoaPods")).await;
+    let making = process("iogridd-making");
+    assert!(runs(&making));
+    set(true);
+    wait_for("the end of its process", || !runs(&making)).await;
+
+    // The copy in which the image is tried ends too, and it is not there any more.
+    std::fs::remove_file(vm("iogridd-making").join("home/hang-gem")).unwrap();
+    set(false);
+    // While the first one is cleared away there is no number, but still its `ready`.
+    let another = |pid: String| !pid.is_empty() && pid != making;
+    let again =
+        || vm("iogridd-making").join("ready").exists() && another(process("iogridd-making"));
+    wait_for("the next machine", again).await;
+    mac.write("hang-boot", "");
+    let copies = || {
+        let mut names = mac.folders("state/tart/vms");
+        names.retain(|n| n.starts_with(PREFIX));
+        names
+    };
+    let copy = || copies().first().map(|n| process(n)).unwrap_or_default();
+    wait_for("the copy", || !copy().is_empty()).await;
+    let copy = copy();
+    set(true);
+    wait_for("the end of the copy", || !runs(&copy)).await;
+    wait_for("its space", || copies().is_empty()).await;
+    std::fs::remove_file(mac.path("hang-boot")).unwrap();
+    set(false);
+    program.says("ready").await;
+    assert_eq!(mac.count("pull"), 1);
+}
+
+/// Panics once, in the first task that is not the poller's own.
+fn fault() -> impl Fn() + Send + Sync + 'static {
+    let poller = std::sync::OnceLock::new();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    move || {
+        let Some(me) = tokio::task::try_id() else {
+            return;
+        };
+        if *poller.get_or_init(|| me) != me {
+            let again = done.swap(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(again, "a fault of the program");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_build_that_breaks_off_in_the_program_is_over() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let fault = fault();
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(move || {
+        fault();
+        None
+    });
+    let program = mac.start_runner(runner, &service);
+    assert_eq!(service.end_of(ONE).await["retry"], true);
+    program.says("ready").await;
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+}
+
+#[tokio::test]
+async fn an_image_that_breaks_off_in_the_program_goes_on() {
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_secs(3600);
+    let fault = fault();
+    settings.outside = Outside::new(move || {
+        fault();
+        Ok(vec![])
+    });
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program
+        .says("a fault of this program; the next try is at")
+        .await;
+    mac.end_the_pause();
+    program.says("ready").await;
+    assert_eq!(mac.count("pull"), 1);
+}
+
+#[tokio::test]
+async fn a_pause_stops_the_taking_of_builds_and_a_download() {
+    let mac = Mac::new();
+    let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let is = Arc::clone(&paused);
+    let set = |on| paused.store(on, std::sync::atomic::Ordering::Relaxed);
+    let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
+    let service = Service::new(vec![build(ONE, command)]).await;
+    let runner = |settings: &Settings| {
+        let is = Arc::clone(&is);
+        let why = move || {
+            let is = is.load(std::sync::atomic::Ordering::Relaxed);
+            is.then(|| "you have paused this machine".to_string())
+        };
+        Runner::new(RunnerKind::Tart, settings).pause_when(why)
+    };
+    let program = mac.start_runner(runner(&mac.settings()), &service);
+    service.hears(ONE, "begins").await;
+    set(true);
+    let says = || {
+        service
+            .last_poll()
+            .contains("&cannot_build=you+have+paused+this+machine")
+    };
+    wait_for("the pause", says).await;
+    // What has begun goes on to its end.
+    mac.write(
+        &format!("state/tart/vms/iogridd-ios-{ONE}/home/build/repo/go"),
+        "",
+    );
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    program.says("cannot build: you have paused").await;
+    service.give(vec![build(TWO, "true")]);
+    let end = service.end_of(TWO).await;
+    assert_eq!(end["retry"], true);
+    assert!(end["note"].as_str().unwrap().contains("paused"), "{end}");
+    set(false);
+    program.says("ready").await;
+    service.give(vec![build(THREE, "true")]);
+    assert_eq!(service.end_of(THREE).await["status"], "succeeded");
+
+    // The line belongs to the owner again, and the half stays.
+    let mac = Mac::without_image();
+    mac.write("hang-pull", "50");
+    let service = Service::new(vec![]).await;
+    let program = mac.start_runner(runner(&mac.settings()), &service);
+    let half = mac.path("state/tart-incoming/tmp/half");
+    let has_half = || std::fs::read_to_string(&half).is_ok_and(|t| t.trim() == "50");
+    wait_for("the half", has_half).await;
+    let images = Images::new(&mac.settings());
+    let says = || images.job().is_some_and(|j| j.ends_with(" (50%)"));
+    wait_for("how far it is", says).await;
+    set(true);
+    wait_for("the end of it", || images.job().is_none()).await;
+    std::fs::remove_file(mac.path("hang-pull")).unwrap();
+    service.more_polls(3).await;
+    assert_eq!(mac.count("pull"), 1);
+    set(false);
+    program.says("ready").await;
+    assert_eq!(mac.read("pulls"), "0\n50\n");
+}
+
+// What the router has open to the outside is open to the inside too.
+#[tokio::test]
+async fn the_address_of_the_home_is_closed_to_a_build() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let mut settings = mac.settings();
+    settings.outside = Outside::new(|| Ok(vec![[198, 51, 100, 9].into(), [192, 0, 2, 7].into()]));
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    let calls = mac.read("calls");
+    let run = calls.lines().find(|c| c.starts_with("run ")).unwrap();
+    for blocked in [",192.0.2.0/24,", ",198.51.100.0/24,", ",203.0.113.64/27,"] {
+        assert!(run.contains(blocked), "{run}");
+    }
+}
+
+/// The home as the program knows it, and a way to change that.
+fn home(settings: &mut Settings) -> Arc<Mutex<Option<Vec<Ipv4Addr>>>> {
+    let known = Arc::new(Mutex::new(None));
+    let now = Arc::clone(&known);
+    settings.outside = Outside::new(move || {
+        let now = now.lock().unwrap().clone();
+        now.ok_or_else(|| "it sees 10.42.0.1, which is not this home's".into())
+    });
+    known
+}
+
+#[tokio::test]
+async fn no_build_begins_before_the_address_of_the_home_is_known() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let mut settings = mac.settings();
+    // It looks again as soon as the address is known.
+    settings.limits.check = Duration::from_secs(3600);
+    let known = home(&mut settings);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let why = "cannot build: a build must not reach this home, and the ioGrid server does \
+               not tell the address of this home on the internet: it sees 10.42.0.1";
+    program.says(why).await;
+    assert!(service.seen().polls[0].contains("&cannot_build=a+build+must+not+reach+this+home"));
+    let end = service.end_of(ONE).await;
     assert_eq!(
         (&end["exit_code"], &end["retry"]),
-        (&json!(1), &Value::Null)
+        (&json!(-1), &json!(true))
     );
+    let tart = Tart::new(&settings);
+    let (image, mut vm) = (tart.images.here().remove(0), tart.vm(Uuid::new_v4()));
+    let why = tart.start(&image, 4, &mut vm, &Logs::nowhere()).await;
+    assert!(why.unwrap_err().contains("must not reach this home"));
+    assert_eq!(mac.count("clone"), 0);
+
+    *known.lock().unwrap() = Some(vec![[198, 51, 100, 9].into()]);
+    program.says("ready").await;
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+
+    // An image has no programs of strangers in it, so it does not wait.
+    let mac = Mac::without_image();
+    mac.has_xcode("26.5", "17F42");
+    let mut settings = mac.settings();
+    let _unknown = home(&mut settings);
+    let images = Images::new(&settings);
+    images.run(&xcode_of(&images).await, |_| {}).await.unwrap();
+}
+
+// He knows whose apps his Mac builds.
+#[tokio::test]
+async fn an_owner_can_do_without_the_address_of_his_home() {
+    let mac = Mac::new();
+    let service = Service::new(vec![]).await;
+    let mut settings = mac.settings();
+    let known = home(&mut settings);
+    settings.outside.needed = false;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program
+        .says("Builds could reach it, and the owner allows")
+        .await;
+    let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
+    service.give(vec![build(ONE, command)]);
+    service.hears(ONE, "begins").await;
+    // Now it is told. This build has rules without it.
+    *known.lock().unwrap() = Some(vec![[192, 0, 2, 7].into()]);
+    tokio::time::sleep(settings.limits.space * 3).await;
+    assert!(service.running_only());
+    mac.write(
+        &format!("state/tart/vms/iogridd-ios-{ONE}/home/build/repo/go"),
+        "",
+    );
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    // The next one gets them.
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    let calls = mac.read("calls");
+    let runs: Vec<_> = calls.lines().filter(|c| c.starts_with("run ")).collect();
+    let closed = runs.iter().map(|run| run.contains(",192.0.2.0/24,"));
+    assert_eq!(closed.collect::<Vec<_>>(), [false, true], "{runs:?}");
+}
+
+#[tokio::test]
+async fn a_build_ends_when_the_home_gets_another_address() {
+    let mac = Mac::new();
+    let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
+    let service = Service::new(vec![build(ONE, command)]).await;
+    let mut settings = mac.settings();
+    let known = home(&mut settings);
+    *known.lock().unwrap() = Some(vec![[198, 51, 100, 9].into()]);
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    service.hears(ONE, "begins").await;
+    // The service is silent, and then the line has a neighbouring address.
+    for now in [None, Some(vec![[198, 51, 100, 200].into()])] {
+        *known.lock().unwrap() = now;
+        tokio::time::sleep(settings.limits.space * 5).await;
+        assert_eq!(mac.count("stop"), 0);
+    }
+    *known.lock().unwrap() = Some(vec![[198, 51, 100, 9].into(), [192, 0, 2, 7].into()]);
+    let end = service.end_of(ONE).await;
+    // It had begun, so nobody else begins it again without being asked.
+    assert_eq!(
+        (&end["exit_code"], &end["retry"]),
+        (&json!(-1), &Value::Null)
+    );
+    let note = end["note"].as_str().unwrap();
+    assert!(
+        note.contains("got another address on the internet"),
+        "{note}"
+    );
+    assert_eq!(mac.left(), [""; 0]);
+}
+
+#[tokio::test]
+async fn an_owner_can_see_and_delete_his_images() {
+    let mac = Mac::new();
+    let settings = mac.settings();
+    let list = image::list(&settings).await;
+    assert!(list[0].starts_with("Xcode 26.5, ghcr.io/"), "{list:?}");
+    assert!(list[0].contains(HAS), "{list:?}");
+    assert!(image::delete(&settings, Some("26.6")).await.is_err());
+    image::delete(&settings, None).await.unwrap();
+    assert_eq!(mac.images(), [""; 0]);
+    assert_eq!(image::list(&settings).await, ["no image is here"]);
+
+    let (said, say) = listener();
+    let say = Arc::new(say);
+    let to = move |line: &str| say(line);
+    image::fetch(&settings, "26.6", to.clone()).await.unwrap();
+    assert!(said.lock().unwrap().contains("Xcode 26.6, ghcr.io/"));
+    image::fetch(&settings, "26.6", to.clone()).await.unwrap();
+    assert!(said.lock().unwrap().contains("is here already"));
+    assert_eq!(mac.count("pull"), 1);
+    for (version, why) in [("9", "there are: 27.3, 26.6"), ("27.3", "needs macOS 27")] {
+        let refused = image::fetch(&settings, version, to.clone()).await;
+        assert!(refused.unwrap_err().contains(why));
+    }
 }
 
 #[tokio::test]
@@ -1350,7 +3648,7 @@ async fn a_native_build_has_its_own_folder_and_it_is_removed() {
     let service = Service::new(vec![a]).await;
     service.seen().source = archive(&[("hello.txt", b"hi\n")]);
     let program = mac.start(RunnerKind::Native, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     let folder = mac.path(&format!("state/ios-builds/iogridd-ios-{ONE}"));
     for dir in [mac.path("state/ios-builds"), folder] {
         let mode = std::fs::metadata(dir).unwrap().permissions().mode();
@@ -1363,7 +3661,7 @@ async fn a_native_build_has_its_own_folder_and_it_is_removed() {
     assert!(service.seen().polls[0].contains("runner=native"));
     let ready = || program.state.lock().unwrap().contains("ready, straight on");
     wait_for("the state", ready).await;
-    assert!(!mac.read("calls").contains("clone"));
+    assert_eq!(mac.count("clone"), 0);
 }
 
 #[tokio::test]
@@ -1380,7 +3678,7 @@ async fn a_native_build_ends_with_everything_it_started() {
     let service = Service::new(vec![a]).await;
     service.seen().source = archive(&[("hello.txt", b"hi\n")]);
     let program = mac.start(RunnerKind::Native, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     program.shutdown.send(true).unwrap();
     program.task.await.unwrap();
     assert_eq!(mac.left(), [""; 0]);
@@ -1420,33 +3718,24 @@ async fn a_native_mac_takes_no_build_of_a_stranger() {
 // ---- which runner ----
 
 #[test]
-fn native_runs_only_when_the_owner_chose_it() {
-    let host = |macos_major, tart, xcode| HostTools {
+fn a_mac_builds_only_when_its_owner_said_yes() {
+    let host = |macos_major, apple_silicon, xcode| HostTools {
         macos_major,
-        tart,
+        apple_silicon,
         xcode,
     };
-    // Xcode alone never makes a Mac take builds: not with auto, not with tart.
-    assert!(RunnerChoice::Auto.resolve(host(15, false, true)).is_err());
-    assert!(RunnerChoice::Tart.resolve(host(15, false, true)).is_err());
-    assert_eq!(
-        RunnerChoice::Native.resolve(host(14, false, true)),
-        Ok(RunnerKind::Native)
-    );
-    // A chosen native stays native when Tart is there too, and the other way round.
-    assert_eq!(
-        RunnerChoice::Native.resolve(host(15, true, true)),
-        Ok(RunnerKind::Native)
-    );
-    assert_eq!(
-        RunnerChoice::Auto.resolve(host(15, true, true)),
-        Ok(RunnerKind::Tart)
-    );
+    // Nothing that is on a Mac makes it take builds.
+    assert!(RunnerChoice::Off.resolve(host(26, true, true)).is_err());
     assert_eq!(
         RunnerChoice::Tart.resolve(host(26, true, false)),
         Ok(RunnerKind::Tart)
     );
-    assert!(RunnerChoice::Auto.resolve(host(14, true, true)).is_err());
+    assert!(RunnerChoice::Tart.resolve(host(14, true, true)).is_err());
+    assert!(RunnerChoice::Tart.resolve(host(26, false, true)).is_err());
+    assert_eq!(
+        RunnerChoice::Native.resolve(host(14, false, true)),
+        Ok(RunnerKind::Native)
+    );
     assert!(RunnerChoice::Native.resolve(host(15, true, false)).is_err());
     assert!(RunnerChoice::Native.resolve(host(0, true, true)).is_err());
 }
@@ -1455,18 +3744,64 @@ fn native_runs_only_when_the_owner_chose_it() {
 fn runner_choice_reads_what_the_installer_passes() {
     assert_eq!("native".parse(), Ok(RunnerChoice::Native));
     assert_eq!(" Tart ".parse(), Ok(RunnerChoice::Tart));
-    assert_eq!("auto".parse(), Ok(RunnerChoice::Auto));
+    // What the installer of an earlier release wrote without a question.
+    assert_eq!("auto".parse(), Ok(RunnerChoice::Off));
+    assert_eq!("off".parse(), Ok(RunnerChoice::Off));
     assert!("docker".parse::<RunnerChoice>().is_err());
-    assert_eq!(RunnerChoice::default(), RunnerChoice::Auto);
+    assert_eq!(RunnerChoice::default(), RunnerChoice::Off);
 }
 
+// A VM takes 8 GB and at least four processors, and Apple allows two.
 #[test]
-fn apple_allows_two_vms() {
-    let dir = PathBuf::from("/nowhere");
-    for (wanted, allowed) in [(0, 1), (1, 1), (2, 2), (9, 2)] {
+fn a_mac_carries_as_many_vms_as_its_memory_allows() {
+    let settings = |wanted, memory_gb, cpus| {
+        let host = Host { memory_gb, cpus };
+        let mut settings = Settings::new("/nowhere".into(), wanted, 2, 40, host);
+        settings.host = host;
+        settings
+    };
+    for (wanted, memory_gb, cpus, vms, cpus_of_each) in [
+        (0, 64, 16, 1, 14),
+        (1, 64, 16, 1, 14),
+        (2, 64, 16, 2, 7),
+        (9, 64, 16, 2, 7),
+        (2, 32, 10, 2, 4),
+        (2, 32, 8, 1, 6),
+        (2, 24, 12, 1, 10),
+        (2, 16, 8, 1, 6),
+    ] {
+        let s = settings(wanted, memory_gb, cpus);
         assert_eq!(
-            Settings::new(dir.clone(), wanted, 2, 40).max_builds,
-            allowed
+            s.host.most_vms().map(|most| most.min(wanted.max(1))),
+            Ok(vms)
+        );
+        assert_eq!(
+            (s.vms(), s.cpus_of_a_vm()),
+            (vms, cpus_of_each),
+            "{memory_gb} GB, {cpus} processors"
+        );
+    }
+    let why = settings(1, 8, 8).host.most_vms().unwrap_err();
+    assert_eq!(why, "this Mac has 8 GB of memory, and builds need 16");
+    let why = settings(1, 16, 4).host.most_vms().unwrap_err();
+    assert_eq!(why, "this Mac has 4 processors, and builds need 6");
+}
+
+// A customer may ask for more than the owner wants to give.
+#[tokio::test]
+async fn two_processors_stay_free_for_the_owner() {
+    for (asked, given) in [(64, "--cpu 8"), (1, "--cpu 4")] {
+        let mac = Mac::new();
+        let mut a = build(ONE, "true");
+        a["cpu"] = asked.into();
+        let service = Service::new(vec![a]).await;
+        let _program = mac.start(RunnerKind::Tart, &service);
+        assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+        let calls = mac.read("calls");
+        let set = calls.lines().find(|c| c.starts_with("set ")).unwrap();
+        assert!(
+            set.contains("--memory 8192") && set.contains(given),
+            "{set}"
         );
     }
 }

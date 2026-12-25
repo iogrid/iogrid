@@ -1,6 +1,6 @@
 #!/bin/sh
-# Runs as root after the files are in place. install.sh does the work, for the
-# person at the screen (or the one who called "sudo installer").
+# Runs as root after the files are in place. install.sh does the work. The person at the
+# screen (or the one who called "sudo installer") may then pause and stop the service.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -28,12 +28,13 @@ as_person() { sudo -u "$person" -H -- "$@"; }
 
 # The menu bar app. iogrid works without it, so it never stops the installation.
 agent=$home/Library/LaunchAgents/io.iogrid.statusbar.plist
+as_person mkdir -p "$home/Library/LaunchAgents" "$home/Library/Logs/iogrid"
 sed "s|__USER_HOME__|$home|g" "$here/io.iogrid.statusbar.plist" | as_person tee "$agent" >/dev/null
 as_person launchctl bootout "$domain/io.iogrid.statusbar" 2>/dev/null || true
 sleep 1
 as_person launchctl bootstrap "$domain" "$agent" \
     || echo "[iogrid] The menu bar icon appears at the next login."
 
-if ! as_person test -s "$home/.iogrid/cert.pem"; then
+if ! test -s /private/var/iogrid/cert.pem; then
     as_person open https://iogrid.org/onboard || true
 fi

@@ -1252,6 +1252,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sysinfo",
  "tempfile",
  "thiserror",
  "tokio",
@@ -1270,6 +1271,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "serde",
+ "tempfile",
  "thiserror",
  "tracing",
 ]
@@ -1280,6 +1282,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "serde",
+ "tempfile",
  "thiserror",
  "tracing",
 ]
@@ -1434,6 +1437,7 @@ version = "0.1.4"
 dependencies = [
  "axum",
  "bytes",
+ "chrono",
  "http-body",
  "iogrid-platform-mac",
  "nix",

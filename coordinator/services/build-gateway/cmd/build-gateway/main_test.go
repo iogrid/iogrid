@@ -9,7 +9,11 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
 
 // TestBuildValidator_SingleKey keeps the original single-key form working: a
@@ -67,6 +71,53 @@ func TestBuildLimits(t *testing.T) {
 	for _, l := range []builds.Limits{{Result: 3000 << 20}, {StoredBytes: 100 << 20}} {
 		if l.Check() == nil {
 			t.Errorf("%+v fits", l)
+		}
+	}
+}
+
+// askedStore says which of those that delete has asked it.
+type askedStore struct {
+	builds.Store
+	purge, sweep chan struct{}
+}
+
+func (s askedStore) ListExpired(context.Context, time.Time, int) ([]*builds.Build, error) {
+	close(s.purge)
+	return nil, nil
+}
+
+func (s askedStore) Unclaimed(context.Context, time.Time, int) ([]string, error) {
+	close(s.sweep)
+	return nil, nil
+}
+
+// askedInstalls is the same for the files for iPhones.
+type askedInstalls struct {
+	install.Store
+	collect chan struct{}
+}
+
+func (s askedInstalls) Collect(context.Context, time.Time, int) ([]string, error) {
+	close(s.collect)
+	return nil, nil
+}
+func (askedInstalls) Drop(context.Context, time.Time) error   { return nil }
+func (askedInstalls) Forget(context.Context, time.Time) error { return nil }
+
+// Without one of them the store fills up, and nothing else says so.
+func TestStartPurge_StartsAll(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := askedStore{store.NewInMemory(time.Now), make(chan struct{}), make(chan struct{})}
+	files := askedInstalls{collect: make(chan struct{})}
+	startPurge(ctx, builds.NewService(builds.Options{
+		Store: st, Dispatcher: workloadclient.NewInMemory(time.Now), Storage: s3artifact.NewInMemory(),
+	}), install.New(install.Options{Store: files, Storage: s3artifact.NewInMemory()}), slog.Default())
+	for name, asked := range map[string]chan struct{}{"Purge": st.purge, "Sweep": st.sweep, "Sweep of the files for iPhones": files.collect} {
+		select {
+		case <-asked:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s was not started", name)
 		}
 	}
 }

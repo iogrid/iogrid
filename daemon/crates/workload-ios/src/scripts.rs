@@ -424,7 +424,7 @@ mod tests {
         assert!(clone("https://github.com/foo/bar.git", "").is_ok());
         assert!(clone("https://github.com/foo/bar@2.git", "main").is_ok());
         for bad in [
-            "git@github.com:foo/bar.git",
+            "git@example.com:foo/bar.git",
             "ssh://git@github.com/foo/bar",
             "https://user:token@github.com/foo/bar",
             "https://",

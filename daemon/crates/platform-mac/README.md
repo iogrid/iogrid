@@ -3,7 +3,8 @@
 macOS-specific support code for the iogrid daemon:
 
 - HID idle detection (no `IOKit` FFI — shells out to `ioreg` so the static binary stays `forbid(unsafe_code)`).
-- Label and path of the LaunchAgent that `installer/install.sh` writes.
+- The service of macOS as `installer/install.sh` sets it up (`service.rs`): its names, its
+  account, who may ask it, and how `iogridd uninstall` removes it.
 - macOS version and Xcode detection — `macos_major_version()`, `xcode_present()`.
 
 ## macOS version requirements

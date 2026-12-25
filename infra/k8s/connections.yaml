@@ -116,7 +116,7 @@ connections:
   # The webhooks of customers.
   - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/webhook/webhook.go"}
   # The source and the results of builds, in a bucket of their own.
-  - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
+  - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/files.go"}
 
   - {from: demo-gateway, to: build-gateway, port: 8080, at: "coordinator/services/demo-gateway/internal/control/control.go"}
   # The pod that got a socket passes it on to the one that holds the demo.

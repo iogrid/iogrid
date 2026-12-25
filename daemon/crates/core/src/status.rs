@@ -9,6 +9,13 @@ use iogrid_transport::identity::IdentityBundle;
 
 use crate::{DaemonConfig, DaemonStateView};
 
+/// What a person reads after `iogridd pause`.
+pub const PAUSED: &str = "Paused: this machine takes no builds and no traffic any more, also \
+                          after a restart. A build that runs now goes on to its end. To go \
+                          on: iogridd resume";
+/// What a person reads after `iogridd resume`.
+pub const RESUMED: &str = "This machine works again.";
+
 /// Answer to `iogridd status`.
 #[derive(Debug, Clone)]
 pub enum Health {
@@ -39,6 +46,93 @@ pub fn is_paired(cfg: &DaemonConfig) -> bool {
     !cfg.provider_id.trim().is_empty() && IdentityBundle::load(&cfg.state_dir).is_ok()
 }
 
+/// What a person reads after `iogridd status`, and the exit code.
+pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
+    let health = check(cfg).await;
+    let mut words = match &health {
+        Health::Ready(view) => {
+            let mut words = format!(
+                "iogridd {} runs and is paired as provider {}",
+                view.version, view.provider_id
+            );
+            match view.pause_reason.as_deref() {
+                Some(reason) => words += &format!("\n{}", why_it_waits(reason)),
+                None => words += &format!(" ({})", view.state),
+            }
+            if !view.ios_builds.is_empty() {
+                words += &format!("\niOS builds: {}", view.ios_builds);
+            }
+            words
+        }
+        Health::NotPaired(why) => format!("iogridd runs, but {why}"),
+        Health::NotRunning(why) => format!("iogridd does not run: {why}"),
+    };
+    if !matches!(health, Health::Ready(_)) {
+        let paired = if is_paired(cfg) {
+            "paired"
+        } else {
+            "not paired"
+        };
+        words += &format!("\nstate folder: {} ({paired})", cfg.state_dir.display());
+    }
+    (words, health.exit_code())
+}
+
+/// Only the first two are a pause for the owner. The others hold back traffic and no
+/// builds. The reasons are those of [`iogrid_scheduler::PauseReason::slug`].
+fn why_it_waits(reason: &str) -> String {
+    let why = match reason {
+        "manually_paused" => {
+            return "You have paused this machine: it takes no builds and no traffic. To go on: \
+                    iogridd resume"
+                .into()
+        }
+        "operations_pause" => {
+            return "iogrid has paused this machine: it takes no builds and no traffic now".into()
+        }
+        "user_active" => "somebody uses this machine (idle_only)",
+        "cpu_cap" => "its processors are busy (cpu_cap_pct)",
+        "memory_cap" => "its memory is in use (memory_cap_pct)",
+        "bandwidth_cap" => "what you give in a month is used up (bandwidth_cap_gb)",
+        "outside_calendar" => "this is not one of the hours that you have set (calendar)",
+        other => other,
+    };
+    format!("Traffic waits now: {why}")
+}
+
+/// Pause this machine or let it go on, through the web interface of the daemon that
+/// belongs to this state folder.
+pub async fn pause(cfg: &DaemonConfig, on: bool) -> Result<(), String> {
+    let http = local_client()?;
+    let ask = http.post(format!("http://{}/config", cfg.ui_listen));
+    let ask = with_bearer(ask, cfg).json(&serde_json::json!({ "manual_pause": on }));
+    match ask.send().await {
+        Ok(answer) if answer.status().is_success() => Ok(()),
+        Ok(answer) => Err(format!(
+            "{} answers with {}",
+            cfg.ui_listen,
+            answer.status()
+        )),
+        Err(_) => Err(format!("nothing answers on {}", cfg.ui_listen)),
+    }
+}
+
+fn local_client() -> Result<reqwest::Client, String> {
+    let http = reqwest::Client::builder()
+        // The bridge is on this machine; a proxy from the environment is not
+        // for it.
+        .no_proxy()
+        .timeout(Duration::from_secs(3));
+    http.build().map_err(|e| e.to_string())
+}
+
+fn with_bearer(ask: reqwest::RequestBuilder, cfg: &DaemonConfig) -> reqwest::RequestBuilder {
+    match IdentityBundle::load_bearer(&cfg.state_dir) {
+        Ok(Some(token)) => ask.bearer_auth(token),
+        _ => ask,
+    }
+}
+
 /// Ask the daemon that belongs to this state folder.
 pub async fn check(cfg: &DaemonConfig) -> Health {
     let view = match running(cfg).await {
@@ -62,18 +156,8 @@ pub async fn check(cfg: &DaemonConfig) -> Health {
 
 /// `GET /state` on the local UI bridge.
 async fn running(cfg: &DaemonConfig) -> Result<DaemonStateView, String> {
-    let http = reqwest::Client::builder()
-        // The bridge is on this machine; a proxy from the environment is not
-        // for it.
-        .no_proxy()
-        .timeout(Duration::from_secs(3))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut req = http.get(format!("http://{}/state", cfg.ui_listen));
-    if let Ok(Some(token)) = IdentityBundle::load_bearer(&cfg.state_dir) {
-        req = req.bearer_auth(token);
-    }
-    let resp = req
+    let ask = local_client()?.get(format!("http://{}/state", cfg.ui_listen));
+    let resp = with_bearer(ask, cfg)
         .send()
         .await
         .map_err(|_| format!("nothing answers on {}", cfg.ui_listen))?;
@@ -98,13 +182,17 @@ mod tests {
 
     /// A bridge as the daemon serves it, on a free port.
     async fn serve(provider_id: &str, bearer: Option<&str>) -> std::net::SocketAddr {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let bridge = BridgeState::new(DaemonStateView {
+        let view = DaemonStateView {
             provider_id: provider_id.into(),
             ..Default::default()
-        })
-        .with_bearer_token(bearer.map(String::from));
+        };
+        serve_view(view, bearer).await
+    }
+
+    async fn serve_view(view: DaemonStateView, bearer: Option<&str>) -> std::net::SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let bridge = BridgeState::new(view).with_bearer_token(bearer.map(String::from));
         tokio::spawn(iogrid_ui_bridge::serve(listener, bridge));
         addr
     }
@@ -144,6 +232,64 @@ mod tests {
         assert_eq!(check(&cfg).await.exit_code(), 3);
         IdentityBundle::save_bearer(dir.path(), "secret").unwrap();
         assert_eq!(check(&cfg).await.exit_code(), 0);
+    }
+
+    #[tokio::test]
+    async fn only_a_pause_is_called_a_pause() {
+        use crate::SchedPauseReason as Reason;
+        let dir = tempfile::tempdir().unwrap();
+        for (reason, words) in [
+            (Reason::UserActive, "Traffic waits now: somebody uses"),
+            (Reason::CpuCapReached, "Traffic waits now: its processors"),
+            (Reason::MemoryCapReached, "Traffic waits now: its memory"),
+            (
+                Reason::BandwidthCapReached,
+                "Traffic waits now: what you give",
+            ),
+            (
+                Reason::OutsideCalendarWindow,
+                "Traffic waits now: this is not",
+            ),
+            (Reason::ManuallyPaused, "You have paused this machine"),
+            (Reason::OperationsPause, "iogrid has paused this machine"),
+        ] {
+            let view = DaemonStateView {
+                provider_id: ID.into(),
+                state: "paused".into(),
+                pause_reason: Some(reason.slug().into()),
+                ..Default::default()
+            };
+            let cfg = machine(dir.path(), serve_view(view, None).await, true);
+            let (said, code) = report(&cfg).await;
+            let second = said.lines().nth(1).unwrap();
+            assert!(second.starts_with(words), "{reason:?}: {said}");
+            assert_eq!(
+                said.contains("paused"),
+                !second.starts_with("Traffic"),
+                "{said}"
+            );
+            assert_eq!(code, 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_owner_can_pause_it_from_the_command_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let scheduler = crate::SchedulerHandle::new(DaemonConfig::default().scheduler());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let bridge = BridgeState::default()
+            .with_scheduler(scheduler.clone())
+            .with_bearer_token(Some("secret".into()));
+        tokio::spawn(iogrid_ui_bridge::serve(listener, bridge));
+        let cfg = machine(dir.path(), addr, true);
+        assert!(pause(&cfg, true).await.is_err(), "without the bearer");
+        IdentityBundle::save_bearer(dir.path(), "secret").unwrap();
+        let paused = iogrid_scheduler::State::Paused(crate::SchedPauseReason::ManuallyPaused);
+        pause(&cfg, true).await.unwrap();
+        assert_eq!(scheduler.current(), paused);
+        pause(&cfg, false).await.unwrap();
+        assert_ne!(scheduler.current(), paused);
     }
 
     #[tokio::test]

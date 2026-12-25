@@ -8,11 +8,14 @@ cannot stop the provider program (`iogridd`), and it is part of the `.pkg` only:
 
 ## How it talks to iogridd
 
-One line of JSON each way over the Unix socket `~/.iogrid/run/iogridd.sock`. The
-other end is `daemon/crates/core/src/ipc_mac.rs`.
+One line of JSON each way over the Unix socket
+`/Library/Application Support/iogrid/run/iogridd.sock`. The other end is
+`daemon/crates/core/src/control.rs`; `iogridd status`, `pause` and `resume` use it too.
+iogridd asks the kernel who is there and stops only for an administrator or for the
+person who installed it.
 
 | Direction | Line | Meaning |
 |---|---|---|
-| app to iogridd | `{"cmd":"quit"}` | stop |
+| app to iogridd | `{"cmd":"quit"}` | stop, until the Mac starts again |
 | iogridd to app | `{"ok":true}` | accepted, iogridd stops |
 | iogridd to app | `{"ok":false,"error":"..."}` | refused |

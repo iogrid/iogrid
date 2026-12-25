@@ -1,21 +1,21 @@
 // IPC.swift — talk to the headless iogridd daemon over its Unix-domain
-// socket at `~/.iogrid/run/iogridd.sock`.
+// socket. The daemon runs in an account of its own; the kernel tells it who
+// asks, and it obeys administrators and the person who installed it.
 //
 // We deliberately use the raw `socket(2)` / `connect(2)` / `write(2)` /
 // `read(2)` BSD API rather than Foundation's `URLSession` (which only
 // speaks TCP) or `NWConnection` (whose `.unix` support is documented
 // only on macOS 14+, and we target macOS 13+). Three syscalls + a
-// 1-second receive timeout is enough.
+// 3-second receive timeout is enough.
 //
 // Wire protocol: newline-delimited JSON.
 //   request  : {"cmd":"quit"}\n
 //   response : {"ok":true}\n      | {"ok":false,"error":"<msg>"}\n
 //
 // The Rust daemon's matching server lives in
-//   daemon/crates/core/src/ipc_mac.rs
-// and is only compiled when target_os = "macos" — Linux / Windows
-// providers don't run this status-bar app and therefore don't need
-// the UDS listener either.
+//   daemon/crates/core/src/control.rs
+// and it listens on macOS only — Linux / Windows providers don't run this
+// status-bar app and therefore don't need the UDS listener either.
 
 import Darwin
 import Foundation
@@ -26,7 +26,6 @@ enum IogriddIPC {
     /// Errors surfaced from the IPC helper. Mirrors what we want to log
     /// in `main.swift::quitDaemon`.
     enum IPCError: Error, CustomStringConvertible {
-        case homeUnset
         case socketCreateFailed(errno: Int32)
         case pathTooLong(path: String)
         case connectFailed(errno: Int32, path: String)
@@ -37,8 +36,6 @@ enum IogriddIPC {
 
         var description: String {
             switch self {
-            case .homeUnset:
-                return "HOME env var is unset; cannot locate iogridd.sock"
             case .socketCreateFailed(let e):
                 return "socket(AF_UNIX) failed: errno=\(e) (\(String(cString: strerror(e))))"
             case .pathTooLong(let p):
@@ -58,18 +55,15 @@ enum IogriddIPC {
     }
 
     /// Send a `{"cmd":"<command>"}` JSON-line and wait for the daemon's
-    /// reply (1-second receive timeout). Synchronous — call from a
+    /// reply (3-second receive timeout). Synchronous — call from a
     /// background DispatchQueue.
     static func send(command: String) -> Result<Void, IPCError> {
-        guard let home = ProcessInfo.processInfo.environment["HOME"] else {
-            return .failure(.homeUnset)
-        }
-        let path = "\(home)/.iogrid/run/iogridd.sock"
-        return send(command: command, socketPath: path)
+        // The same path as in daemon/crates/platform-mac/src/service.rs.
+        send(command: command, socketPath: "/Library/Application Support/iogrid/run/iogridd.sock")
     }
 
     /// Variant with an explicit socket path — used by unit tests that
-    /// don't want to depend on the real `~/.iogrid` layout.
+    /// don't want to depend on a real installation.
     static func send(command: String, socketPath: String) -> Result<Void, IPCError> {
         // sockaddr_un.sun_path is a fixed 104-byte buffer on Darwin.
         // Reject pathologically long paths up front so we don't truncate
@@ -85,9 +79,10 @@ enum IogriddIPC {
         }
         defer { close(fd) }
 
-        // Apply a 1-second send + recv timeout so we don't hang the UI
-        // if the daemon has crashed mid-handler.
-        var tv = timeval(tv_sec: 1, tv_usec: 0)
+        // Apply a 3-second send + recv timeout so we don't hang the UI
+        // if the daemon has crashed mid-handler. It may first ask macOS if
+        // this person is an administrator.
+        var tv = timeval(tv_sec: 3, tv_usec: 0)
         _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
