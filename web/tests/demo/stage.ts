@@ -174,8 +174,8 @@ async function begin(settings: Record<string, string>, inner: boolean) {
     stop,
     log: () => Object.values(all).map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
 
-    /** A finished build for the simulator or for Android, and a link to it. */
-    async link(platform: keyof typeof results = "ios"): Promise<string> {
+    /** A finished build for the simulator or for Android, and a link to it, with the limits that its maker sets. */
+    async link(platform: keyof typeof results = "ios", own: { idle_seconds?: number } = {}): Promise<string> {
       const { name, app } = results[platform];
       const order = { git_url: "https://example.com/app.git", git_ref: "main", build_command: "make", ...results[platform].order };
       const { build_id: id } = (await (await call("POST", "/v1/builds", JSON.stringify(order))).json()) as { build_id: string };
@@ -183,7 +183,7 @@ async function begin(settings: Record<string, string>, inner: boolean) {
       await status(id, "running");
       await call("PUT", `/internal/v1/builds/${id}/artifacts/${name}`, app, { "X-Iogrid-Sha256": createHash("sha256").update(app).digest("hex") });
       await status(id, "succeeded");
-      const link = (await (await call("POST", `/v1/builds/${id}/demo-links`)).json()) as { url: string };
+      const link = (await (await call("POST", `/v1/builds/${id}/demo-links`, JSON.stringify(own))).json()) as { url: string };
       return link.url;
     },
 
