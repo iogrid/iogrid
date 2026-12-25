@@ -1,7 +1,5 @@
 import { call } from "@/lib/visitor-call";
 
-export type Platform = "ios" | "android";
-
 /** What a link that can still be used is for (ADR 0005, section 2; docs/contracts/builds-v1, section 7). */
 export interface Found {
   /** "own": the app of whoever has built it. Else it is from somebody else. */
@@ -27,10 +25,6 @@ export interface Found {
   /** Words of WARNINGS (words.ts). */
   warnings?: string[];
 }
-
-/** Without the word it is the iPhone, for good. A word that this page does not know is undefined, and never the iPhone. */
-export const platformOf = ({ platform }: Found): Platform | undefined =>
-  !platform ? "ios" : platform === "ios" || platform === "android" ? platform : undefined;
 
 const texts = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((t) => typeof t === "string"));
 

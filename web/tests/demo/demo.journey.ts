@@ -1,7 +1,7 @@
 /**
- * The whole way of a visitor who has no iPhone (ADR 0006): he opens a link, presses Start,
- * sees the picture move, taps and sees the change. Everything is real but the Mac and what
- * it shows (stage.ts).
+ * The whole way of a visitor who does not have the phone (ADR 0006): he opens a link, presses
+ * Start, sees the picture move, taps and sees the change. Everything is real but the Mac and
+ * what it shows (stage.ts).
  */
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -163,6 +163,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     expect(icons, "each button has room for its icon").toEqual([16, 16, 16, 16, 16]);
     // The keyboard is where it is needed.
     await expect(screen(page)).toBeFocused();
+    await expect(page.getByRole("button", { name: "Back" }), "an iPhone has none").toHaveCount(0);
     await accessible(page, "while it runs");
     await keep(page, `${name}-3-running`);
 
@@ -360,6 +361,58 @@ test("a phone that locks itself finds its place and its demo again", async () =>
   expect([...wrong, ...later]).toEqual([]);
   await phone.off();
 });
+
+for (const [name, options] of Object.entries<BrowserContextOptions>({
+  computer: { viewport: { width: 1280, height: 800 } },
+  phone: { ...devices["Pixel 7"], colorScheme: "dark" },
+})) {
+  test(`an app for Android has the button of its phone, on a ${name}`, async ({ browser }) => {
+    const { context, page, wrong } = await visitor(browser, options);
+    await page.goto(await stage.link("android"));
+    const start = page.getByRole("button", { name: "Start" });
+    await expect(start, "seen without scrolling").toBeInViewport();
+    await start.click();
+    const lacks = page.getByText("This Android phone has no Google services:");
+    await expect(lacks, "he knows it before he tries").toBeVisible();
+    await accessible(page, "while an Android phone is waited for");
+    await keep(page, `${name}-20-android-waiting`);
+
+    const mac = await stage.mac();
+    await expect(screen(page)).toBeVisible({ timeout: 30_000 });
+    await hasColour(page, "start");
+    await isLive(page);
+    const buttons = page.getByRole("group", { name: "Android phone" }).getByRole("button");
+    await expect(buttons).toHaveText(["Back", "Turn", "Two fingers", "Tap with keys", "Start the app again", "End"]);
+    const sizes = await buttons.evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => r.width >= 44 && r.height >= 44));
+    expect(sizes, "large enough for a finger").toEqual(Array(6).fill(true));
+    await expect(lacks).toBeVisible();
+    expect(await page.getByRole("main").innerText()).not.toMatch(/iPhone/);
+    await accessible(page, "while an Android phone runs");
+    await keep(page, `${name}-21-android-running`);
+
+    // Into the app and back, first as one does it on this device, then with the keys alone.
+    const back = page.getByRole("button", { name: "Back", exact: true });
+    await (options.hasTouch ? screen(page).tap() : screen(page).click());
+    await hasColour(page, "tapped");
+    await (options.hasTouch ? back.tap() : back.click());
+    await hasColour(page, "start");
+    await (options.hasTouch ? screen(page).tap() : screen(page).click());
+    await hasColour(page, "tapped");
+    await screen(page).focus();
+    await page.keyboard.press("Tab");
+    await expect(back, "the first one after the screen").toBeFocused();
+    await page.keyboard.press("Enter");
+    await hasColour(page, "start");
+    await expect(back, "so that he can press it again").toBeFocused();
+
+    await page.getByRole("button", { name: "End", exact: true }).click();
+    await page.getByRole("button", { name: "End it" }).click();
+    await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+    expect(await mac.ended).toBe(0);
+    expect(wrong).toEqual([]);
+    await context.close();
+  });
+}
 
 test("a browser without WebCodecs gets JPEG", async ({ browser }) => {
   const { context, page, wrong } = await visitor(browser);

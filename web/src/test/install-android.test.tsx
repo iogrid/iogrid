@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InstallLink } from "@/app/install/link";
 import { FILE_NEWS, REFUSALS, STEPS, WARNINGS, asksFor, registration } from "@/lib/install/android-words";
-import { askForFile, isApple, isInsideApp, lookUp, platformOf, type Found } from "@/lib/install/lookup";
+import { askForFile, isApple, isInsideApp, lookUp, type Found } from "@/lib/install/lookup";
+import { platformOf } from "@/lib/platform";
 import { ENDS, type At } from "@/lib/install/words";
 
 const contract = JSON.parse(readFileSync(path.resolve(__dirname, "../../../docs/contracts/builds-v1/vectors.json"), "utf8"));

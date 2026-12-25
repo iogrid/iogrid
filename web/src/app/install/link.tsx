@@ -6,12 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Message } from "@/components/visitor-message";
 import { formatBytes } from "@/lib/format";
-import { day, isAndroid, isApple, isIPhone, lookUp, platformOf, waitFor, type Found, type Platform } from "@/lib/install/lookup";
+import { day, isAndroid, isApple, isIPhone, lookUp, waitFor, type Found } from "@/lib/install/lookup";
 import { SIZE, qrPath } from "@/lib/install/qr";
 import {
   CAUTION, ENDS, HEADS, KEEP_IT, KEEP_THE_LINK, LONGEST_DATE, NEWS, OTHER_BROWSER, OTHER_PHONE, PASTE_IT, SEND_IT,
   claims, fiveTimes, notOutYet, openThere, tapAgain, type At, type News,
 } from "@/lib/install/words";
+import { platformOf, type Platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { referenceIn } from "@/lib/visitor-call";
 

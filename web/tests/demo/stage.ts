@@ -82,7 +82,13 @@ async function begin(settings: Record<string, string>) {
   writeFileSync(path.join(tmp, "Shop.app/Info.plist"), "<plist><array><string>iPhoneSimulator</string></array></plist>");
   writeFileSync(path.join(tmp, "Shop.app/Shop"), "a program");
   execFileSync("python3", ["-m", "zipfile", "-c", "Shop.app.zip", "Shop.app"], { cwd: tmp });
-  const app = readFileSync(path.join(tmp, "Shop.app.zip"));
+  program("build-gateway", "./internal/apk/apktest/make-apk", path.join(tmp, "make-apk"));
+  execFileSync(path.join(tmp, "make-apk"), [tmp, "Shop", "com.example.shop", "1.4.0", "0"]);
+  const results = {
+    ios: { order: { artifact_paths: ["build/*.app"] }, name: "Shop.app.zip", app: readFileSync(path.join(tmp, "Shop.app.zip")) },
+    // As a build without a key returns it: the machine of a demo signs it for itself.
+    android: { order: { platform: "android" }, name: "app-release-unsigned.apk", app: readFileSync(path.join(tmp, "unsigned.apk")) },
+  };
 
   const db = new URL(process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/postgres");
   const sql = postgres(db.href, { max: 1, onnotice: () => {} });
@@ -115,6 +121,8 @@ async function begin(settings: Record<string, string>) {
       BUILD_GATEWAY_DEMO_PAGE_URL: `${site}/demo`,
       BUILD_GATEWAY_DEMO_DEVICE_URL: outside.replace("http", "ws"),
       BUILD_GATEWAY_DEMO_KIT: path.join(tmp, "kit.tar.gz"),
+      BUILD_GATEWAY_ANDROID: "on",
+      BUILD_GATEWAY_DEMO_KIT_ANDROID: path.join(tmp, "kit.tar.gz"),
       ...settings,
     }),
     demos: run("demo-gateway", demos, {
@@ -164,13 +172,14 @@ async function begin(settings: Record<string, string>) {
     stop,
     log: () => Object.values(all).map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
 
-    /** A finished build for the simulator, and a link to it. */
-    async link(): Promise<string> {
-      const order = { git_url: "https://example.com/app.git", git_ref: "main", build_command: "make", artifact_paths: ["build/*.app"] };
+    /** A finished build for the simulator or for Android, and a link to it. */
+    async link(platform: keyof typeof results = "ios"): Promise<string> {
+      const { name, app } = results[platform];
+      const order = { git_url: "https://example.com/app.git", git_ref: "main", build_command: "make", ...results[platform].order };
       const { build_id: id } = (await (await call("POST", "/v1/builds", JSON.stringify(order))).json()) as { build_id: string };
       taken.add(id);
       await status(id, "running");
-      await call("PUT", `/internal/v1/builds/${id}/artifacts/Shop.app.zip`, app, { "X-Iogrid-Sha256": createHash("sha256").update(app).digest("hex") });
+      await call("PUT", `/internal/v1/builds/${id}/artifacts/${name}`, app, { "X-Iogrid-Sha256": createHash("sha256").update(app).digest("hex") });
       await status(id, "succeeded");
       const link = (await (await call("POST", `/v1/builds/${id}/demo-links`)).json()) as { url: string };
       return link.url;
