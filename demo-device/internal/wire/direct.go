@@ -97,7 +97,11 @@ func CandidateLine(m Message) string {
 // written here, not by him.
 func AnswerSDP(e End) string { return description(e, "active", "recvonly") }
 
-// description is both descriptions of the contract. The page makes the one of our offer in the same way.
+// OfferSDP is the description of the device's end, as the page writes it. This side needs it only where a
+// program stands in for the page.
+func OfferSDP(e End) string { return description(e, "actpass", "sendonly") }
+
+// description is both descriptions of the contract.
 func description(e End, setup, direction string) string {
 	end := []string{
 		"c=IN IP4 0.0.0.0",
@@ -170,7 +174,7 @@ func ReadDirect(raw []byte) (m Message, ok bool, err error) {
 	case "key":
 		ok, err = word("key", &m.Key, "enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right")
 	case "button":
-		ok, err = word("name", &m.Name, "home")
+		ok, err = word("name", &m.Name, "home", "back")
 	case "rotate":
 		ok, err = word("to", &m.To, "portrait", "landscape")
 	default:
@@ -238,8 +242,12 @@ func printable(s string) string {
 // looked at that already. It is done again here, because here is the home that would be knocked at.
 func Reachable(m Message) bool {
 	ip, err := netip.ParseAddr(m.IP)
-	return err == nil && m.Port >= 1024 && m.Port <= 65535 && outside(ip.Unmap())
+	return err == nil && m.Port >= 1024 && m.Port <= 65535 && Outside(ip)
 }
+
+// InnerToo lets addresses inside of a house count, for a test that has both ends on one machine. Only
+// a test sets it, or a program that is built with the tag demo_inner (inner.go).
+var InnerToo bool
 
 var outsideOnly = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"),
@@ -249,7 +257,11 @@ var outsideOnly = []netip.Prefix{
 
 var unicast6 = netip.MustParsePrefix("2000::/3")
 
-func outside(ip netip.Addr) bool {
+// Outside says whether ip is one of the open internet.
+func Outside(ip netip.Addr) bool {
+	if ip = ip.Unmap(); InnerToo {
+		return ip.IsValid() && ip.Zone() == ""
+	}
 	return ip.IsGlobalUnicast() && !ip.IsPrivate() && ip.Zone() == "" && (ip.Is4() || unicast6.Contains(ip)) &&
 		!slices.ContainsFunc(outsideOnly, func(p netip.Prefix) bool { return p.Contains(ip) })
 }

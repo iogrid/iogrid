@@ -44,6 +44,8 @@ pub mod workload_type {
     pub const GPU: &str = "GPU";
     /// macOS / iOS xcodebuild workload via Tart.
     pub const IOS_BUILD: &str = "IOS_BUILD";
+    /// Android build in a virtual machine with Linux, on a Mac too.
+    pub const ANDROID_BUILD: &str = "ANDROID_BUILD";
 }
 
 /// One in-flight workload — tracked so we can revoke on pause / drain.
@@ -195,7 +197,7 @@ impl WorkloadRouter {
                 dispatch_token: _,
                 payload_json,
             } => {
-                // iOS builds are delivered AND driven by the poll path
+                // iOS and Android builds are delivered AND driven by the poll path
                 // (build_poller, #705) — the canonical, reliable dispatch for
                 // them since the stream drops their assignments at the edge.
                 // The stream path must neither run nor reject an iOS build:
@@ -207,7 +209,8 @@ impl WorkloadRouter {
                 //     terminal rejection raced ahead of the poll's success, so
                 //     the build showed "rejected/-1" and $GRID never settled.
                 // Leave it to the poll; the stream stays out of the way (#740).
-                if workload_type == workload_type::IOS_BUILD {
+                let of_the_poll = [workload_type::IOS_BUILD, workload_type::ANDROID_BUILD];
+                if of_the_poll.contains(&workload_type.as_str()) {
                     return;
                 }
                 if !matches!(self.scheduler.current(), SchedState::Active) {
@@ -534,32 +537,34 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
-    // #740: the stream path must stay out of the way for iOS builds — they are
+    // #740: the stream path must stay out of the way for builds of apps — they are
     // owned by the poll path (build_poller). With the scheduler paused, an
     // IOS_BUILD assignment on the stream must produce NO frame at all: no
     // "scheduler_paused" rejection (the split-brain that beat the poll's
     // success and left $GRID unsettled) and no run (which would double-build
     // the same attempt the poll already picks up).
     #[tokio::test]
-    async fn stream_ignores_ios_build_assignment() {
-        let (router, calls, mut rx) = router_with_counter(paused_scheduler());
-        router
-            .handle(DispatchFrame::Assignment {
-                workload_id: "w1".into(),
-                attempt_id: "a1".into(),
-                workload_type: "IOS_BUILD".into(),
-                deadline_rfc3339: "now".into(),
-                dispatch_token: "".into(),
-                payload_json: "{}".into(),
-            })
-            .await;
-        // No outbound frame: the poll path, not the stream, drives iOS builds.
-        assert!(
-            rx.try_recv().is_err(),
-            "stream must emit no frame for an iOS build (poll owns it)"
-        );
-        // And it never invoked a runner.
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    async fn stream_ignores_builds_of_apps() {
+        for workload_type in ["IOS_BUILD", "ANDROID_BUILD"] {
+            let (router, calls, mut rx) = router_with_counter(paused_scheduler());
+            router
+                .handle(DispatchFrame::Assignment {
+                    workload_id: "w1".into(),
+                    attempt_id: "a1".into(),
+                    workload_type: workload_type.into(),
+                    deadline_rfc3339: "now".into(),
+                    dispatch_token: "".into(),
+                    payload_json: "{}".into(),
+                })
+                .await;
+            // No outbound frame: the poll path, not the stream, drives these builds.
+            assert!(
+                rx.try_recv().is_err(),
+                "stream must emit no frame for {workload_type} (poll owns it)"
+            );
+            // And it never invoked a runner.
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+        }
     }
 
     #[tokio::test]

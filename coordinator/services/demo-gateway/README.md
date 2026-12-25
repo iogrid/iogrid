@@ -9,6 +9,10 @@ It has no database and writes nothing down. `build-gateway` owns the links, the 
 limits and the orders; this service asks it who may connect, and tells it when a picture came
 and when somebody left. Pictures, touches, keys and text are never in a log, a metric or a trace.
 
+The two may also find a direct way to each other. Then the pictures go past this service, and it only lets them find each
+other and counts (`internal/relay/direct.go`). What the visitor does still comes here, and so does the end: when one of the two
+sockets is gone, the direct way is too. No address is in a log or a metric.
+
 | Listener | Path | Who |
 |---|---|---|
 | `:8080` | `/v1/demos/{id}/view` | the visitor's browser: `Origin` on the list, his key in the first message |
@@ -22,13 +26,14 @@ and when somebody left. Pictures, touches, keys and text are never in a log, a m
 | `internal/relay` | sockets, sessions, the line towards the visitor, passing on to the pod that holds a demo, the end |
 | `internal/control` | the one call to `build-gateway`: take, renew and give back the lease |
 | `cmd/demo-gateway` | settings (listed at the top of `main.go`) and the start |
-| `internal/made-up-device` | plays a recording and answers touches, for tests and for a try without a Mac |
 
 ## Try it without a Mac
 
 `cd web && pnpm build && pnpm test:demo` starts `build-gateway`, this service, the website and
 the made-up device, and goes the way of a visitor in a browser. It needs `DATABASE_URL` and an S3
-server (`scripts/with-s3.sh` starts one).
+server (`scripts/with-s3.sh` starts one). The device (`demo-device/internal/made-up-device`) plays a
+recording and answers touches. Its direct way is the real one; with the browser on the same machine it
+needs the tag `demo_inner` in both programs, or their addresses count for nothing.
 
 `testdata/recording.bin` was drawn and encoded by Chromium itself with
 `web/tests/demo/record.mjs`; there is no picture of a real app in it.

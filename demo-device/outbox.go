@@ -106,6 +106,20 @@ func (o *outbox) restart(first ...[]byte) {
 	o.wake()
 }
 
+// rest is for the time in which the pictures go directly: none waits here, and nobody asks for one.
+func (o *outbox) rest() { o.pictures(true) }
+
+// again begins with the next key frame.
+func (o *outbox) again() { o.pictures(false) }
+
+func (o *outbox) pictures(rest bool) {
+	o.mu.Lock()
+	o.drop()
+	o.needKey, o.asked = true, rest
+	o.mu.Unlock()
+	o.wake()
+}
+
 func (o *outbox) wake() {
 	select {
 	case o.more <- struct{}{}:
@@ -205,6 +219,13 @@ func (p *pace) again(at time.Time) (kbps int, changed bool) {
 	p.changed = at
 	p.now = min(p.asked, p.now*12/10)
 	return p.now, true
+}
+
+// wish is what the visitor has asked for, whatever the connection to the relay carries.
+func (p *pace) wish() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.asked
 }
 
 func (p *pace) kbps() int {

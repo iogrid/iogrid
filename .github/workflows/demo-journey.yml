@@ -14,6 +14,8 @@ on:
       - "coordinator/services/build-gateway/**"
       - "coordinator/services/demo-gateway/**"
       - "coordinator/shared/**"
+      - "demo-device/go.*"
+      - "demo-device/internal/**"
       - "docs/contracts/demo-v1/**"
       - "docs/how-to/build-an-android-app.md"
       - "scripts/built-app.mjs"
@@ -26,6 +28,8 @@ on:
       - "coordinator/services/build-gateway/**"
       - "coordinator/services/demo-gateway/**"
       - "coordinator/shared/**"
+      - "demo-device/go.*"
+      - "demo-device/internal/**"
       - "docs/contracts/demo-v1/**"
       - "docs/how-to/build-an-android-app.md"
       - "scripts/built-app.mjs"
@@ -73,6 +77,7 @@ jobs:
             coordinator/shared/go.sum
             coordinator/services/build-gateway/go.sum
             coordinator/services/demo-gateway/go.sum
+            demo-device/go.sum
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4

@@ -1,5 +1,6 @@
-//! iOS builds on this Mac (ADR 0001: where they run, ADR 0003: what the Mac and
-//! the service say to each other).
+//! iOS and Android builds on this Mac (ADR 0001: where they run, ADR 0003: what the Mac and
+//! the service say to each other, ADR 0007 and `docs/contracts/builds-v1`: what Android
+//! adds). The crate has its name from the time when there was only the first.
 //!
 //! A build runs in a fresh [Tart](https://tart.run) VM that is deleted
 //! afterwards, or straight on the Mac if its owner chose that:
@@ -18,6 +19,8 @@
 //!   protection there are no builds in VMs ([`runner_for`]).
 //! - The image with macOS and Xcode is made on this Mac or fetched ready-made, by a job
 //!   of its own: no build waits for it ([`images`], [`make`]).
+//! - An order for Android gets a VM with Linux from an image of its own, which this Mac
+//!   makes too ([`android`]). What differs between the two is in [`platform`].
 //! - launchd starts the VM, not this program ([`vm_host`]).
 //! - The VM is deleted in every case. If this program is killed, the VM goes on, and the
 //!   next start ends and deletes it, as after a restart of the Mac.
@@ -32,6 +35,7 @@
 #[cfg(all(feature = "stand-in-mac", not(debug_assertions)))]
 compile_error!("stand-in-mac is for tests, not for a release");
 
+mod android;
 mod api;
 mod build;
 pub mod build_poller;
@@ -42,6 +46,7 @@ mod mac;
 mod make;
 mod native;
 mod place;
+mod platform;
 mod scripts;
 mod tart;
 #[cfg(all(test, unix))]
@@ -68,19 +73,9 @@ use logs::Logs;
 pub use mac::TOOLS;
 use native::Native;
 use place::Place;
-use tart::{Limits, NotReady, Offer, Tart, FEWEST_CPUS};
+use platform::Platform;
+use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
 use vm_host::Starter;
-
-/// Every VM and folder of a build is called this and the attempt's id.
-const PREFIX: &str = "iogridd-ios-";
-
-/// The build that a VM or folder belongs to, if it is one of ours.
-fn ours(name: &str) -> Option<Uuid> {
-    let id = name.strip_prefix(PREFIX)?;
-    let build = Uuid::parse_str(id).ok()?;
-    // `parse_str` knows other spellings too, this program does not use them.
-    (build.to_string() == id).then_some(build)
-}
 
 /// A build or the making of an image is stopped when it leaves less free space on the
 /// disk of this Mac, in GB.
@@ -192,6 +187,9 @@ pub struct Host {
 /// for two, in GB.
 const MEMORY_FOR_ONE: u64 = 16;
 const MEMORY_FOR_TWO: u64 = 32;
+/// What of the memory stays for macOS and the owner's programs, in MiB (the contract
+/// `builds-v1`, section 3).
+const MEMORY_FOR_THE_OWNER: u64 = 4096;
 /// Processors that are left to the owner.
 const CPUS_FOR_THE_OWNER: usize = 2;
 
@@ -215,10 +213,15 @@ impl Host {
         let two = self.memory_gb >= MEMORY_FOR_TWO && for_vms >= 2 * FEWEST_CPUS;
         Ok(if two { 2 } else { 1 })
     }
+
+    /// The most memory that one more VM can have, in MiB, while others have `taken`.
+    fn memory_beside(self, taken: u64) -> u64 {
+        (self.memory_gb * 1024).saturating_sub(MEMORY_FOR_THE_OWNER + taken)
+    }
 }
 
 /// What this host has for iOS builds.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct HostTools {
     /// macOS major version, 0 when this is not a Mac.
     macos_major: u32,
@@ -282,6 +285,25 @@ impl RunnerChoice {
             Self::Tart => Ok(RunnerKind::Tart),
         }
     }
+
+    /// The same with the owner's word on Android, which is one of its own: his yes to builds
+    /// for the iPhone was none to these. They run only in a VM.
+    fn with_android(
+        self,
+        android: bool,
+        host: HostTools,
+    ) -> Result<(RunnerKind, Vec<Platform>), &'static str> {
+        let ios = [Platform::Ios].to_vec();
+        match (self, android) {
+            (_, false) => Ok((self.resolve(host)?, ios)),
+            (Self::Off, true) => Ok((Self::Tart.resolve(host)?, vec![Platform::Android])),
+            (Self::Native, true) => {
+                tracing::error!("no Android builds: they need ios_runner = \"tart\" or \"off\"");
+                Ok((self.resolve(host)?, ios))
+            }
+            (Self::Tart, true) => Ok((self.resolve(host)?, vec![Platform::Ios, Platform::Android])),
+        }
+    }
 }
 
 /// What the owner of the Mac set for builds, and what the Mac is.
@@ -300,6 +322,11 @@ pub struct Settings {
     limits: Limits,
     catalog: &'static [images::Ready],
     guest: images::Guest,
+    linux: android::Linux,
+    /// Whether the owner allows Android builds.
+    android: bool,
+    /// What a [`Runner`] with these settings builds for.
+    platforms: Vec<Platform>,
     /// When the file of this program was made: another one is another program, also with
     /// the same version.
     program: u64,
@@ -351,6 +378,9 @@ impl Settings {
             limits: Limits::default(),
             catalog: images::CATALOG,
             guest: images::Guest::default(),
+            linux: android::Linux::default(),
+            android: false,
+            platforms: vec![Platform::Ios],
             program: made_at(std::env::current_exe()).unwrap_or(0),
         }
     }
@@ -367,6 +397,13 @@ impl Settings {
             self.outside = mac::Outside::new(ask);
             self.outside.needed = needed;
         }
+        self
+    }
+
+    /// Whether the owner allows Android builds too. Without his word there are none.
+    #[must_use]
+    pub fn with_android(mut self, allowed: bool) -> Self {
+        self.android = allowed;
         self
     }
 
@@ -401,6 +438,7 @@ type Pause = Box<dyn Fn() -> Option<String> + Send + Sync>;
 /// Runs the builds of this Mac.
 pub struct Runner {
     kind: RunnerKind,
+    host: Host,
     max_builds: usize,
     limits: Limits,
     df: String,
@@ -413,19 +451,19 @@ pub struct Runner {
     native: Native,
 }
 
-/// The runner for the owner's choice. An error says why this host takes no iOS
-/// builds: then `IOS_BUILD` must not be advertised either.
+/// The runner for the owner's choice. An error says why this host takes no builds: then
+/// none may be advertised either ([`Runner::workload_types`]).
 pub fn runner_for(choice: RunnerChoice, settings: &Settings) -> Result<Runner, String> {
     let host = HostTools::detect();
-    let kind = choice.resolve(host).map_err(String::from);
-    let kind = kind.and_then(|kind| {
-        if kind == RunnerKind::Tart {
+    let plan = choice.with_android(settings.android, host);
+    let plan = plan.map_err(String::from).and_then(|plan| {
+        if plan.0 == RunnerKind::Tart {
             settings.host.most_vms()?;
             mac::protection(&settings.tools)?;
         }
-        Ok(kind)
+        Ok(plan)
     });
-    match &kind {
+    match plan.as_ref().map(|plan| plan.0) {
         Ok(RunnerKind::Tart) => {
             let (vms, wanted) = (settings.vms(), settings.max_builds);
             if vms < wanted {
@@ -436,13 +474,16 @@ pub fn runner_for(choice: RunnerChoice, settings: &Settings) -> Result<Runner, S
             "iOS builds run straight on this Mac without isolation, \
              because its owner set ios_runner = \"native\""
         ),
-        Err(why) if host.macos_major == 0 => tracing::debug!(why, "no iOS builds on this host"),
-        Err(why) if choice == RunnerChoice::Off => {
-            tracing::info!(why, "no iOS builds on this Mac");
+        Err(why) if host.macos_major == 0 => tracing::debug!(why, "no builds on this host"),
+        Err(why) if choice == RunnerChoice::Off && !settings.android => {
+            tracing::info!(why, "no builds on this Mac");
         }
-        Err(why) => tracing::error!(why, "no iOS builds on this Mac, its ios_runner cannot work"),
+        Err(why) => tracing::error!(why, "no builds on this Mac, its settings cannot work"),
     }
-    Ok(Runner::new(kind?, settings))
+    let (kind, platforms) = plan?;
+    let mut settings = settings.clone();
+    settings.platforms = platforms;
+    Ok(Runner::new(kind, &settings))
 }
 
 /// Delete what interrupted builds left behind on a Mac that builds no more. A
@@ -456,6 +497,7 @@ impl Runner {
     fn new(kind: RunnerKind, settings: &Settings) -> Self {
         Self {
             kind,
+            host: settings.host,
             max_builds: match kind {
                 RunnerKind::Tart => settings.vms(),
                 RunnerKind::Native => settings.max_builds,
@@ -479,6 +521,19 @@ impl Runner {
     ) -> Self {
         self.paused = Box::new(paused);
         self
+    }
+
+    /// What this Mac builds for others, in the words of the service.
+    pub fn workload_types(&self) -> Vec<&'static str> {
+        let word = |platform: &Platform| match platform {
+            Platform::Ios => "IOS_BUILD",
+            Platform::Android => "ANDROID_BUILD",
+        };
+        self.platforms().iter().map(word).collect()
+    }
+
+    fn platforms(&self) -> &[Platform] {
+        &self.tart.images.platforms
     }
 
     fn poll_interval(&self) -> Duration {
@@ -508,11 +563,16 @@ impl Runner {
             image = image.name,
             "a trial start, because the last virtual machine failed"
         );
-        let mut vm = self.tart.vm(Uuid::new_v4());
+        let platform = image.record.platform;
+        let mut vm = self.tart.vm(platform, Uuid::new_v4());
         let logs = Logs::nowhere();
+        let size = Size {
+            cpus: 0,
+            memory_mib: platform.memory_of_a_trial(),
+        };
         let work = async {
             self.tart.ready().await?;
-            self.tart.start(image, 0, &mut vm, &logs).await
+            self.tart.start(image, size, &mut vm, &logs).await
         };
         tokio::select! {
             biased;
@@ -551,6 +611,26 @@ impl Runner {
         self.native.sweep().await;
     }
 
+    /// Google's kit for a machine that builds an app for Android. The customer does not pay
+    /// for this time, so it comes before the build begins. A demo builds nothing.
+    async fn fetch_kit(&self, place: &Place, a: &Assignment, logs: &Logs) -> Result<(), End> {
+        if a.platform != Platform::Android || a.is_a_demo() {
+            return Ok(());
+        }
+        logs.say("fetching Google's kit for Android");
+        let images = &self.tart.images;
+        let kit = android::fetch_kit(&images.linux, place, |l| logs.line("stdout", l));
+        kit.await.map_err(|why| {
+            End::NotBegun(match why {
+                android::NoKit::Away(why) => why,
+                android::NoKit::Other(why) => {
+                    images.kit_is_another_one(&why);
+                    why
+                }
+            })
+        })
+    }
+
     /// Run one build. When this returns, its VM or folder is gone.
     async fn build(&self, a: &Assignment, attempt: &Attempt, logs: &Logs, stop: &Stop) -> End {
         if let Err(why) = self.ready().await {
@@ -560,8 +640,8 @@ impl Runner {
         match self.kind {
             RunnerKind::Tart => {
                 let images = &self.tart.images;
-                let name = &a.tart_image;
-                let Some(image) = images.of(name) else {
+                let name = a.image();
+                let Some(image) = images.of(a.platform, name) else {
                     let why = format!("this Mac does not have the image {name}");
                     return End::NotBegun(why);
                 };
@@ -569,12 +649,19 @@ impl Runner {
                     let why = format!("this Mac cannot build with {name}: {why}");
                     return End::NotBegun(why);
                 }
-                let mut vm = self.tart.vm(a.attempt_id);
+                let mut vm = self.tart.vm(a.platform, a.attempt_id);
+                let size = Size {
+                    cpus: a.cpu,
+                    memory_mib: a.memory(),
+                };
                 let end = {
                     let work = async {
-                        let start = self.tart.start(&image, a.cpu, &mut vm, logs);
+                        let start = self.tart.start(&image, size, &mut vm, logs);
                         let place = start.await.map_err(End::NotBegun)?;
-                        let steps = build::steps(&place, a, attempt, logs);
+                        let steps = async {
+                            self.fetch_kit(&place, a, logs).await?;
+                            build::steps(&place, a, attempt, logs).await
+                        };
                         tokio::select! {
                             end = self.while_there_is_space(&mut full, steps) => end,
                             why = self.tart.home_moves(&vm) => Err(End::Fault(why)),

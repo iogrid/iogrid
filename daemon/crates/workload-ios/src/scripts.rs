@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use crate::platform::Platform;
 use crate::Secrets;
 
 /// The customer's archive, as long as it is not unpacked.
@@ -25,7 +26,7 @@ const CERTIFICATE_PASSWORD: &str = "IOS_CERTIFICATE_PASSWORD";
 const PROFILE: &str = "IOS_PROVISIONING_PROFILE";
 
 /// Make one word for the shell out of `s`.
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
@@ -81,14 +82,15 @@ fn git_clone_checkout_fragment(repo_url: &str, git_ref: &str) -> String {
 }
 
 /// Check the customer's archive and unpack it into `repo`.
-pub(crate) fn unpack(sha256: &str) -> String {
+pub(crate) fn unpack(platform: Platform, sha256: &str) -> String {
     format!(
         "set -euo pipefail\n\
-         sum=\"$(shasum -a 256 < {SOURCE})\"\n\
+         sum=\"$({sum} < {SOURCE})\"\n\
          if [ \"${{sum%% *}}\" != {sha256} ]; then exit {DAMAGED}; fi\n\
          mkdir repo\n\
          tar -xzf {SOURCE} -C repo\n\
          rm -f {SOURCE}",
+        sum = platform.sha256(),
         sha256 = sh_quote(&sha256.to_ascii_lowercase()),
     )
 }
@@ -217,7 +219,7 @@ impl Pattern {
         fixed.fold(String::from("."), |all, p| all + "/" + p)
     }
 
-    fn matches(&self, path: &str) -> bool {
+    pub(crate) fn matches(&self, path: &str) -> bool {
         let path: Vec<&str> = path.split('/').collect();
         let fits = |p: &String, name: &&str| {
             let one = |p: &u8, n: &u8| *p == b'?' || p == n;
@@ -302,12 +304,10 @@ impl Found {
     }
 
     /// Put it into [`RESULT`], a folder as a zip, and tell size and checksum.
-    /// `ditto` keeps what a signature or an archive needs: links, rights and
-    /// extended attributes.
-    pub(crate) fn pack(&self) -> String {
+    pub(crate) fn pack(&self, platform: Platform) -> String {
         let path = sh_quote(&format!("repo/{}", self.path));
         let put = if self.is_folder {
-            format!("ditto -c -k --sequesterRsrc --keepParent {path} {RESULT}")
+            platform.zip(&path, RESULT)
         } else {
             format!("ln {path} {RESULT} 2> /dev/null || cp {path} {RESULT}")
         };
@@ -316,8 +316,9 @@ impl Found {
              rm -f {RESULT}\n\
              {put}\n\
              size=\"$(wc -c < {RESULT})\"\n\
-             sum=\"$(shasum -a 256 < {RESULT})\"\n\
-             printf 'packed %s %s\\n' \"$((size))\" \"${{sum%% *}}\""
+             sum=\"$({sum} < {RESULT})\"\n\
+             printf 'packed %s %s\\n' \"$((size))\" \"${{sum%% *}}\"",
+            sum = platform.sha256(),
         )
     }
 }

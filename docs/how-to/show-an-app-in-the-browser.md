@@ -43,7 +43,8 @@ Demos are switched off until one has worked on a real Mac. Until then every call
 
 3. **Know what your app gives away.** The phone says that it is at a made-up place. But every server that your app calls sees
    the address of the line at which the Mac stands, and so its region. When your app shows that, or something that depends on
-   it, such as prices of a country, your visitor sees it too.
+   it, such as prices of a country, your visitor sees it too. And his browser learns that address when it is
+   [connected straight to the Mac](#the-direct-way).
 
 4. Give the whole `url` to whom you want. **It is shown once.** The part after `#` is the key: who has it can use the
    app, at your cost. We keep only a hash of it, so a lost link is replaced by a new one.
@@ -82,6 +83,18 @@ picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the 
 be read by a screen reader: it is a film of your app, so describe the app to a visitor who does
 not see.
 
+### The direct way
+
+The picture begins through our service. Meanwhile his browser and the machine on the Mac look for a direct way to each other
+(WebRTC), and when there is one, picture and fingers take it: nothing makes a detour through our servers any more, so the app
+answers sooner. He has to do nothing for it, and neither do you. Beside the time that is left the page says which way it is:
+`direct` or `through iogrid`. Where his network does not allow it, everything stays as it is, and when the direct way breaks in
+the middle, the picture goes on through our service within two seconds. The limits of a demo are the same on both ways.
+
+**What the two learn of each other:** the machine, and with it your app, can see your visitor's internet address (IP address),
+and he can see the one of the line at which the Mac stands. The page tells him so before he starts. Whoever does not want it
+ticks **Send everything through iogrid instead**. The owner of a Mac can switch the direct way off for his machine.
+
 On a phone the page keeps the screen on. Whoever leaves it finds his place in the line again for 5 minutes, and his app for 2.
 
 A demo lasts 10 minutes, and ends after 2 minutes without a touch. A simulated iPhone has no camera, no push messages,
@@ -112,5 +125,5 @@ counts, also when the visitor only waited or the app did not start. The results 
   A page of the web that your app opens inside itself stays. Open only pages there whose links you know.
 - **Your app reaches the internet from the line of the Mac that shows it,** as during a build. Every server
   that your app calls sees the address of that line, and so its region, and so does who sees your app, if your app shows it.
-  An app that asks the phone itself where it is hears a made-up place, the same for each demo. We ourselves tell a visitor
-  nothing about where the Mac is.
+  An app that asks the phone itself where it is hears a made-up place, the same for each demo. Through our
+  service a visitor learns nothing about where the Mac is; over [the direct way](#the-direct-way) his browser learns its address.

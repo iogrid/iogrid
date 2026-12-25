@@ -1,7 +1,13 @@
 #!/bin/bash
-# What can be checked without a Mac: bash check.sh
+# What can be checked without a Mac and without a phone: bash check.sh [arguments of go test]
 set -euo pipefail
 cd "$(dirname "$0")"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+bash internal/h264/fetch.sh "$(go env GOHOSTARCH)" "$work"
+export OPENH264="$work/libopenh264.so.8" # without it the tests that need a real encoder do not run, and say so
 go vet ./...
 GOOS=darwin GOARCH=arm64 go vet ./...
-go test -race -count=1 ./...
+GOOS=linux GOARCH=arm64 go vet ./...
+if [ $# = 0 ]; then set -- ./...; fi
+go test -race -count=1 "$@"

@@ -101,7 +101,8 @@ func (f fields) direct(kind Kind) (*Short, error) {
 	return m, nil
 }
 
-// InnerToo lets addresses inside of a house count, for a test that has both ends on one machine.
+// InnerToo lets addresses inside of a house count, for a test that has both ends on one machine. Only
+// a test sets it, or a program that is built with the tag demo_inner (inner.go).
 var InnerToo bool
 
 var (

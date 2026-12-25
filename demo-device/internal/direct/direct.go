@@ -2,13 +2,15 @@
 // (docs/contracts/demo-v1, "The direct way"; ADR 0006, section 12). It knows nothing of the phone: pictures go
 // in, what the visitor does comes out, for an iPhone as for an Android phone.
 //
-// NOT DONE YET: no connection is made here so far, all goes through the relay. What is outside of this
-// package stays as it is when that comes, so a phone's program can be built on it now. It must not say
-// `direct` in its hello before.
+// One try is one connection (try.go), and there is never more than one. It lives until somebody ends it: the
+// visitor, the relay, the owner of the machine, or this side, when it hears nothing any more. Then everything goes
+// through the relay again, and nobody has to wait for the end of the connection.
 package direct
 
 import (
+	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
@@ -27,13 +29,14 @@ const (
 )
 
 // Phone is what the direct way needs of the program around it. Its calls come one at a time. They must not wait, and
-// must not call the Ways: put what they say into a queue.
+// must not call the Ways: put what they say into a queue. A lock that they take must not be held by whoever calls the
+// Ways, but for Show and Heard.
 type Phone interface {
 	// Do is a thing that the visitor does: each once and in his order, whichever way it came.
 	Do(wire.Message)
 	// Say gives the relay a short message, behind those that wait for it already.
 	Say(message []byte)
-	// Way comes with each change. The next picture has to be a key frame then, whoever needs it. From Both on
+	// Way comes with each change. At Both, and back at Relay, the next picture has to be a key frame. From Both on
 	// the pictures are H.264, also when the visitor's page had asked for JPEG: a hello says so before the first
 	// one. Back at Relay it is again what the page had asked for.
 	Way(Way)
@@ -51,32 +54,73 @@ type Picture struct {
 	Data []byte    // not changed by anybody after this
 }
 
+// The relay sends a ping every 15 s. Without any word for relaySilent nobody says any more whether the demo is over.
+var relaySilent = 40 * time.Second // another one in tests
+
+// Allowed says whether this machine may be reached directly: its hello says the same. The owner can switch it off,
+// because a visitor sees the address of his home then. A word that nobody knows is a no.
+func Allowed() bool {
+	v := os.Getenv("DEMO_DIRECT")
+	return v == "" || v == "on"
+}
+
 // Ways are both ways to the visitor.
 type Ways struct {
-	phone Phone
+	phone   Phone
+	log     func(format string, args ...any)
+	allowed bool
 
-	mu    sync.Mutex
-	order wire.Order
+	heard atomic.Int64         // when the relay was there
+	film  atomic.Pointer[film] // that needs the pictures
+
+	mu     sync.Mutex // also around each call of the phone
+	order  wire.Order
+	way    Way
+	try    *try          // the one that goes on
+	last   int           // the number of the last one in this connection of the visitor
+	rests  chan struct{} // closed when nothing is left of the last one
+	closed bool
 }
 
 // New makes the Ways of one demo. log never gets an address, a touch or a text: the maker of the app reads it.
-func New(p Phone, _ func(format string, args ...any)) *Ways {
-	return &Ways{phone: p}
+func New(p Phone, log func(format string, args ...any)) *Ways {
+	w := &Ways{phone: p, log: log, allowed: Allowed()}
+	w.Heard()
+	return w
 }
 
 // Relayed takes each message that the relay's socket brings, in its order. false: this one is not about the
 // ways or the fingers (keyframe, quality, codec), and the program does it itself.
 func (w *Ways) Relayed(m wire.Message) bool {
+	w.Heard()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch m.T {
 	case "touch", "text", "key", "button", "rotate", "restart":
 		w.do(w.order.Relay(m))
 	case "gone":
+		w.end("the visitor is not there any more", false)
 		w.do(w.order.Gone())
+		w.last = 0
 	case "direct":
-		w.order.Begin()
-	case "answer", "candidate", "way":
+		w.end("another try", false)
+		w.order.Begin() // the page counts from 1 now, whatever comes of it
+		if !w.closed {
+			w.begin(m)
+		}
+	case "answer", "candidate":
+		if w.try != nil && w.try.number == m.Try {
+			w.try.take(m)
+		}
+	case "way":
+		switch {
+		case w.try == nil || w.try.number != m.Try:
+		case m.Way == "relay":
+			w.end("the visitor wants the relay", false)
+		case m.Way == "direct" && w.way == Both:
+			w.log("direct: the visitor sees the picture after %.1f s", time.Since(w.try.begun).Seconds())
+			w.turn(Direct)
+		}
 	default:
 		return false
 	}
@@ -84,16 +128,101 @@ func (w *Ways) Relayed(m wire.Message) bool {
 }
 
 func (w *Ways) do(all []wire.Message) {
+	if w.closed {
+		return
+	}
 	for _, m := range all {
 		w.phone.Do(m)
 	}
 }
 
+// turn needs the lock, as all that begins with a small letter here.
+func (w *Ways) turn(to Way) {
+	if w.way == to {
+		return
+	}
+	w.way = to
+	w.phone.Way(to)
+}
+
+func (w *Ways) begin(m wire.Message) {
+	if !w.allowed || m.Try <= w.last {
+		w.phone.Say(wire.ByRelay(m.Try))
+		return
+	}
+	w.last = m.Try
+	t := newTry(w, m.Try)
+	before := w.rests
+	w.try, w.rests = t, t.rests
+	go func() {
+		defer close(t.rests)
+		if before != nil {
+			<-before // so there is never a second connection
+		}
+		t.run(m.Stun)
+	}()
+}
+
+// end is the end of the try that goes on, if there is one. tell: this side ends it, and the visitor has to hear that.
+func (w *Ways) end(why string, tell bool) {
+	t := w.try
+	if t == nil {
+		return
+	}
+	w.try = nil
+	w.film.Store(nil)
+	t.stop()
+	pictures, bytes := w.sent(t)
+	if tell {
+		w.phone.Say(wire.ByRelay(t.number))
+	}
+	w.log("direct: over after %.1f s: %s; %d pictures, %d KB", time.Since(t.begun).Seconds(), why, pictures, bytes>>10)
+	w.turn(Relay)
+}
+
+// sent tells the relay what has gone directly since the last time, and gives what it was in all.
+func (w *Ways) sent(t *try) (pictures, bytes int) {
+	pictures, bytes = t.film.counts()
+	if pictures > t.toldPictures {
+		w.phone.Say(wire.Sent(t.number, pictures-t.toldPictures, bytes-t.toldBytes))
+		t.toldPictures, t.toldBytes = pictures, bytes
+	}
+	return pictures, bytes
+}
+
+// with does something for the try t, if it is still the one that goes on.
+func (w *Ways) with(t *try, do func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.try == t {
+		do()
+	}
+}
+
 // Show takes each picture. It does nothing with one that nobody needs directly.
-func (w *Ways) Show(Picture) {}
+func (w *Ways) Show(p Picture) {
+	if f := w.film.Load(); f != nil {
+		f.put(p)
+	}
+}
 
 // Heard says that the relay is there: a message or a ping has come. After 40 s without one the direct way is closed.
-func (w *Ways) Heard() {}
+func (w *Ways) Heard() { w.heard.Store(time.Now().UnixNano()) }
 
-// Close ends the direct way, and returns when nothing of it is left. Nothing of the phone is called after that.
-func (w *Ways) Close() {}
+func (w *Ways) alone() bool {
+	return time.Since(time.Unix(0, w.heard.Load())) > relaySilent
+}
+
+// Close ends the direct way, and returns when nothing of it is left. It also lifts the fingers. Nothing of the phone is
+// called after that.
+func (w *Ways) Close() {
+	w.mu.Lock()
+	w.end("the connection to the relay is over", false)
+	w.do(w.order.Gone())
+	w.closed = true
+	rests := w.rests
+	w.mu.Unlock()
+	if rests != nil {
+		<-rests
+	}
+}

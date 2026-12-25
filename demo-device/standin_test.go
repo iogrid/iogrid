@@ -19,6 +19,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/iogrid/iogrid/demo-device/internal/android"
+	"github.com/iogrid/iogrid/demo-device/internal/android/madeup"
+	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
 // Stand-ins for Apple's programs and for the screen program, so that a whole demo runs without a Mac.
@@ -31,6 +35,13 @@ var standIns = map[string]func(args []string) error{
 }
 
 func TestMain(m *testing.M) {
+	madeup.Main()
+	if folder := os.Getenv("AS_DEMO_DEVICE"); folder != "" {
+		android.Data, android.Share = filepath.Join(folder, "data"), filepath.Join(folder, "share")
+		besides = os.Getenv("AS_DEMO_PROGRAMS")
+		main()
+		os.Exit(0)
+	}
 	if act := standIns[filepath.Base(os.Args[0])]; act != nil {
 		if err := act(os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -39,6 +50,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	toEnd, toSettle, toOpen = 0, 50*time.Millisecond, 0
+	wire.InnerToo = true // the visitor is on this machine, too
 	os.Exit(m.Run())
 }
 
@@ -491,7 +503,7 @@ func fakeScreen(args []string) error {
 			look()
 			if shown {
 				if form {
-					codec := map[byte]string{1: "avc1.640028", 2: "jpeg"}[kind]
+					codec := map[byte]string{1: "avc1.42e028", 2: "jpeg"}[kind]
 					raw, _ := json.Marshal(map[string]any{"width": width, "height": height, "codec": codec})
 					send(3, 0, raw)
 				}

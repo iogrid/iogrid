@@ -20,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/iogrid/iogrid/demo-device/internal/direct"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -54,22 +55,30 @@ type demo struct {
 	// letters types what has no key.
 	letters *letters
 
-	mu     sync.Mutex
-	device string
-	form   wire.Form
-	codec  string
-	wide   bool
-	state  string
-	phone  *phone
-	pid    int
-	dark   bool       // nothing is on the glass but the clock
-	lit    time.Time  // since when something is
-	looks  int        // how often that has changed
-	glass  [2]onGlass // the fingers that iOS has; only act uses it
-	unseen bool       // the app runs, and for the visitor it has stopped: iOS does not show it
-	screen *screen    // nil as long as the visitor sees nothing
-	number uint32
-	did    int
+	// visit prepares the phone and gives it to the visitor: show for an iPhone, or the one for Android (android.go).
+	visit func(context.Context) error
+
+	mu      sync.Mutex
+	device  wire.Device
+	form    wire.Form
+	codec   string
+	wide    bool
+	state   string
+	phone   *phone
+	pid     int
+	dark    bool       // nothing is on the glass but the clock
+	lit     time.Time  // since when something is
+	looks   int        // how often that has changed
+	glass   [2]onGlass // the fingers that iOS has; only act uses it
+	unseen  bool       // the app runs, and for the visitor it has stopped: iOS does not show it
+	screen  eye        // nil as long as the visitor sees nothing
+	number  uint32
+	did     int
+	ways    *direct.Ways // of this connection to the relay (ways.go)
+	goes    direct.Way   // by which of them the pictures go
+	carries int          // kbit/s of the direct one
+
+	telling sync.Mutex // so the last order to the screen about its rate or its codec is the right one
 
 	spent     chan struct{} // closed when the relay has our hello
 	spentOnce sync.Once
@@ -82,10 +91,17 @@ type demo struct {
 	pasted bool      // it is in the log that this program does not run
 }
 
+// eye makes the pictures. The orders for it: show, keyframe, kbps, codec, and those that only the iPhone's has.
+type eye interface {
+	tell(format string, args ...any)
+}
+
 func newDemo(s settings) *demo {
-	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), spent: make(chan struct{}), device: "iPhone", state: booting, codec: "h264",
+	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), spent: make(chan struct{}), state: booting, codec: "h264",
+		device: wire.Device{Name: "iPhone", Scale: scale, Direct: direct.Allowed()},
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
-		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.640028"}, sign: filepath.Join(s.work, "sign-is-seen")}
+		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
+	d.visit = d.show
 	d.out = newOutbox(d.slower, func() { d.tell("keyframe") })
 	return d
 }
@@ -103,7 +119,7 @@ func (d *demo) run(ctx context.Context) error {
 	failed := make(chan error, 1)
 	var all sync.WaitGroup
 	all.Go(func() {
-		if err := d.show(ctx); err != nil {
+		if err := d.visit(ctx); err != nil {
 			failed <- err
 			cancel(err)
 		}
@@ -112,7 +128,7 @@ func (d *demo) run(ctx context.Context) error {
 	cancel(nil)
 	all.Wait()
 	sent, dropped, bytes := d.out.counts()
-	d.log("over: %d pictures sent, %d left out, %d KB, %d events of the visitor", sent, dropped, bytes>>10, d.did)
+	d.log("over: %d pictures sent through the relay, %d left out, %d KB, %d events of the visitor", sent, dropped, bytes>>10, d.did)
 	select {
 	case first := <-failed:
 		if !errors.Is(first, context.Canceled) {
@@ -204,7 +220,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return err
 	}
 	d.mu.Lock()
-	d.device, d.phone = p.name, p
+	d.device.Name, d.phone = p.name, p
 	d.mu.Unlock()
 	d.log("%s is on: %.1f s", p.name, time.Since(from).Seconds())
 
@@ -384,13 +400,13 @@ func (d *demo) openScreen(ctx context.Context, program string) (*screen, <-chan 
 }
 
 // give lets the visitor see the phone and touch it.
-func (d *demo) give(s *screen) {
+func (d *demo) give(s eye) {
 	d.mu.Lock()
 	d.screen = s
-	codec, wide := d.codec, d.wide
+	wide := d.wide
 	d.mu.Unlock()
-	s.tell("kbps %d", d.pace.kbps())
-	s.tell("codec %s", codec)
+	d.tune()
+	d.paint()
 	if wide {
 		s.tell("turn landscape")
 	}
@@ -429,19 +445,22 @@ func (d *demo) said(h heard) {
 		return
 	}
 	d.form = h.Form
-	hello := wire.Hello(h.Form, scale, d.device, false)
+	hello := wire.Hello(h.Form, d.device)
 	d.mu.Unlock()
 	d.out.message(hello)
 }
 
 func (d *demo) picture(kind byte, key bool, data []byte) {
 	d.number++ // only the reader of the screen comes here
+	if !d.shows(kind, key, data) {
+		return
+	}
 	d.out.picture(wire.Picture(kind, key, d.number, uint64(time.Since(d.begun).Microseconds()), data), key)
 }
 
 func (d *demo) slower() {
-	if kbps, changed := d.pace.less(time.Now()); changed {
-		d.tell("kbps %d", kbps)
+	if _, changed := d.pace.less(time.Now()); changed {
+		d.tune()
 	}
 }
 
@@ -466,8 +485,8 @@ func (d *demo) watch(ctx context.Context) error {
 		if err := d.phone.stillClosed(); err != nil {
 			return err
 		}
-		if kbps, changed := d.pace.again(time.Now()); changed {
-			d.tell("kbps %d", kbps)
+		if _, changed := d.pace.again(time.Now()); changed {
+			d.tune()
 		}
 		d.mu.Lock()
 		ended := d.state == running && !alive(d.pid)
@@ -861,7 +880,7 @@ func why(err error, res *http.Response) string {
 func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
 	defer func() { _ = conn.CloseNow() }()
 	d.mu.Lock()
-	d.out.restart(wire.Hello(d.form, scale, d.device, false), wire.State(d.state))
+	d.out.restart(wire.Hello(d.form, d.device), wire.State(d.state))
 	d.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -885,7 +904,9 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
 			d.spentOnce.Do(func() { close(d.spent) }) // the first one is our hello
 		}
 	}()
-	err := d.read(ctx, conn)
+	ways, end := d.reach()
+	err := d.read(ctx, conn, ways)
+	end()
 	cancel()
 	<-sending
 	return err
@@ -916,10 +937,16 @@ func (d *demo) send(ctx context.Context, conn *websocket.Conn, kind websocket.Me
 // way within 5 s, and on a slow line that is full of pictures it may not be. But for the relay a device that sends is there
 // (contract, "silence"). So as long as something goes out, that is the answer.
 func (d *demo) answers(context.Context, []byte) bool {
+	d.mu.Lock()
+	ways := d.ways
+	d.mu.Unlock()
+	if ways != nil {
+		ways.Heard()
+	}
 	return time.Now().UnixNano()-d.sent.Load() > int64(5*time.Second)
 }
 
-func (d *demo) read(ctx context.Context, conn *websocket.Conn) error {
+func (d *demo) read(ctx context.Context, conn *websocket.Conn, ways *direct.Ways) error {
 	for {
 		kind, raw, err := conn.Read(ctx)
 		if err != nil {
@@ -930,28 +957,25 @@ func (d *demo) read(ctx context.Context, conn *websocket.Conn) error {
 			d.log("a message that is none")
 			continue
 		}
+		if ways.Relayed(m) { // all that he does with the phone, and what is about the direct way
+			continue
+		}
 		switch m.T {
 		case "keyframe":
 			d.tell("keyframe")
 		case "quality":
+			d.mu.Lock()
 			d.did++
-			d.tell("kbps %d", d.pace.ask(m.Kbps))
+			d.mu.Unlock()
+			d.pace.ask(m.Kbps)
+			d.tune()
 		case "codec":
-			d.did++
 			if m.Want == "h264" || m.Want == "jpeg" {
 				d.mu.Lock()
+				d.did++
 				d.codec = m.Want
 				d.mu.Unlock()
-				d.tell("codec %s", m.Want)
-			}
-		// By name: the queue has messages of our own too, and nobody else may send them.
-		case "touch", "text", "key", "button", "rotate", "restart":
-			d.did++
-			d.mu.Lock()
-			has := d.screen != nil
-			d.mu.Unlock()
-			if has { // nobody can touch what he does not see
-				d.hands.put(m)
+				d.paint()
 			}
 		default:
 			d.log("a message that is none")

@@ -38,7 +38,7 @@ type Link struct {
 	EndedWhy string `json:"ended_why,omitempty"`
 }
 
-const linkNote = "The phone says that it is at a made-up place. But every server that the app calls sees the address of the line at which the Mac stands, and so its region."
+const linkNote = "The phone says that it is at a made-up place. But every server that the app calls sees the address of the line at which the Mac stands, and so its region. So does a visitor whose browser is connected straight to the Mac."
 
 // linkNoteAndroid says nothing about the place: that phone has none.
 const linkNoteAndroid = "Every server that the app calls sees the address of the line at which the phone's machine stands, and so its region."

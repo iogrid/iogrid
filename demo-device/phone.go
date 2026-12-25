@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -17,41 +16,16 @@ import (
 	"syscall"
 	"time"
 
+	commands "github.com/iogrid/iogrid/demo-device/internal/command"
 	"github.com/iogrid/iogrid/demo-device/internal/rights"
 )
 
-// run starts one of Apple's programs with a limit: a simulator that hangs must not hold the demo.
-// What it said goes into the error only, and there only the end of it.
-func run(ctx context.Context, most time.Duration, stdin string, name string, args ...string) (string, error) {
-	out, wrong, err := runAll(ctx, most, stdin, name, args...)
-	if err != nil {
-		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(args[:min(2, len(args))], " "), err, tail(wrong+out, 400))
-	}
-	return out, nil
-}
-
-// runAll is run for the one who wants to read all of it.
-func runAll(ctx context.Context, most time.Duration, stdin string, name string, args ...string) (stdout, stderr string, err error) {
-	ctx, cancel := context.WithTimeout(ctx, most)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdin = strings.NewReader(stdin)
-	cmd.WaitDelay = 2 * time.Second
-	var out, wrong bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &wrong
-	if err = cmd.Run(); err != nil && ctx.Err() != nil {
-		err = context.Cause(ctx)
-	}
-	return out.String(), wrong.String(), err
-}
-
-func tail(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) > n {
-		s = strings.ToValidUTF8(s[len(s)-n:], "")
-	}
-	return s
-}
+// Apple's programs, each with a limit.
+var (
+	run    = commands.Run
+	runAll = commands.All
+	tail   = commands.Tail
+)
 
 func simctl(ctx context.Context, most time.Duration, args ...string) (string, error) {
 	return run(ctx, most, "", "xcrun", append([]string{"simctl"}, args...)...)
