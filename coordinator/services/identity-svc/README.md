@@ -71,6 +71,13 @@ body must be the bearer's own; without a bearer no `user_id` is
 accepted. When the bearer is absent and `create_if_missing=true`, Complete mints a fresh User whose only
 identifier is the signed wallet and returns a regular AuthBundle.
 
+A 4xx answer to a sign-in, a refresh or a wallet call is about what the caller has
+sent, for example a link that was used. When the database, Valkey, Google or Apple
+does not answer, that is a 503: the caller is told to try again, and the reason is
+one line in the log. Nothing of such a call is kept, so its link or refresh token is
+as good as before; only a connection that breaks during the commit itself can use it
+up. A SIWS challenge is good for one Complete only, whatever comes of it.
+
 Plus the Connect-RPC handler at `/iogrid.identity.v1.WorkspaceService/*`
 for service-to-service calls (gateway-bff, billing-svc).
 
