@@ -496,7 +496,7 @@ async fn in_the_vm(
         }
         record.done.push(step.id.into());
         record.write(&images.vm(MAKING))?;
-        let free = mac::free_gb(&images.tools.df, &images.state_dir).await?;
+        let free = mac::free_gb(&images.tools.df, &images.state_dir, mac::ASK).await?;
         let size = gb(taken(images.vm(MAKING)).await);
         report.say(&format!(
             "{}: {}; the image has {size} GB, {free} GB are free on this Mac",

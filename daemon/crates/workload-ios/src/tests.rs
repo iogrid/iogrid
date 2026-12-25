@@ -6,6 +6,7 @@ use std::io;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -62,6 +63,14 @@ const THREE: &str = "33333333-3333-4333-8333-333333333333";
 
 // ---- the Mac ----
 
+/// Copy a program that is started from there. `cp` does it: a program that another test
+/// starts in the middle of a copy of our own holds the new file open for writing until it
+/// has become itself, and as long as that lasts the system does not start the copy.
+fn put_program(from: &Path, to: &Path) {
+    let copied = Command::new("cp").arg(from).arg(to).status().unwrap();
+    assert!(copied.success());
+}
+
 struct Mac(tempfile::TempDir);
 
 fn tools_in(mac: &Path) -> mac::Tools {
@@ -117,7 +126,7 @@ impl Mac {
             ("guest", "tools/guest", 0o755),
         ] {
             std::fs::create_dir_all(mac.path("tools")).unwrap();
-            std::fs::copy(programs.join(from), mac.path(to)).unwrap();
+            put_program(&programs.join(from), &mac.path(to));
             mac.mode(to, mode);
         }
         mac.mode("tools", 0o755);
@@ -246,6 +255,7 @@ impl Mac {
             poll: Duration::from_millis(100),
             check: Duration::from_secs(1),
             space: Duration::from_millis(200),
+            look: Duration::from_secs(20),
             again: Duration::from_secs(60),
             stall: Duration::from_secs(60),
         };
@@ -399,6 +409,24 @@ impl Service {
     async fn more_polls(&self, n: usize) {
         let until = self.seen().polls.len() + n;
         wait_for("the polls", || self.seen().polls.len() >= until).await;
+    }
+
+    /// Wait for these words in the log. A build that is over before says them never, and
+    /// its report says why.
+    async fn hears(&self, attempt: &str, words: &str) {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            {
+                let seen = self.seen();
+                if seen.log.contains(words) {
+                    return;
+                }
+                let ended = |(of, b): &(String, Value)| of == attempt && b["status"] != "running";
+                let wait = !seen.statuses.iter().any(ended) && Instant::now() < until;
+                assert!(wait, "no {words}: {:?}, {}", seen.statuses, seen.log);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     /// The final report of an attempt.
@@ -602,6 +630,51 @@ fn files_with(dir: &Path, text: &str) -> Vec<PathBuf> {
     list.lines().map(PathBuf::from).collect()
 }
 
+// ---- the helpers themselves ----
+
+#[test]
+fn a_program_that_was_just_copied_starts_while_others_start() {
+    let dir = tempfile::tempdir().unwrap();
+    // Large, so the copy takes a moment.
+    let from = dir.path().join("from");
+    std::fs::write(&from, "#!/bin/sh\n".to_string() + &"#\n".repeat(16 << 20)).unwrap();
+    std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The other one is looked for in many folders, so it takes a moment to become itself.
+    let path = "/no:".repeat(25_000) + &std::env::var("PATH").unwrap();
+    let over = AtomicBool::new(false);
+    let started: Vec<_> = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                let other = Command::new("true").env("PATH", &path).status();
+                assert!(other.unwrap().success());
+            }
+        });
+        let start = |n| {
+            let to = dir.path().join(format!("copy-{n}"));
+            put_program(&from, &to);
+            let started = Command::new(&to).status().map_err(|e| e.to_string());
+            std::fs::remove_file(&to).unwrap();
+            started.map(|s| s.success())
+        };
+        let started = (0..10).map(start).collect();
+        over.store(true, Ordering::Relaxed);
+        started
+    });
+    assert_eq!(started, vec![Ok(true); 10]);
+}
+
+#[tokio::test]
+#[should_panic(expected = "too little space: 39 GB free")]
+async fn a_wait_for_a_build_that_is_over_says_why() {
+    let mac = Mac::new();
+    mac.write("free-gb", "39");
+    let service = Service::new(vec![build(ONE, "echo begins")]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    // At once, and not when its patience is at an end.
+    let hears = tokio::time::timeout(PATIENCE / 2, service.hears(ONE, "begins"));
+    hears.await.unwrap();
+}
+
 // ---- builds in a VM ----
 
 #[tokio::test]
@@ -709,7 +782,7 @@ async fn a_cancelled_build_is_stopped() {
         let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
         let program = mac.start(RunnerKind::Tart, &service);
         if by_poll {
-            wait_for("the build", || service.seen().log.contains("begins")).await;
+            service.hears(ONE, "begins").await;
             assert_eq!(mac.left().len(), 1);
             service.seen().active = Some(vec![]);
         } else {
@@ -760,7 +833,7 @@ async fn the_program_ends_only_after_its_builds_are_gone() {
     let mac = Mac::new();
     let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
     let program = mac.start(RunnerKind::Tart, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     program.shutdown.send(true).unwrap();
     program.task.await.unwrap();
     assert_eq!(mac.left(), [""; 0]);
@@ -903,7 +976,7 @@ async fn a_build_that_fills_the_disk_of_the_mac_is_stopped() {
     let mac = Mac::new();
     let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
     let _program = mac.start(RunnerKind::Tart, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     mac.write("free-gb", "15");
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(service.running_only());
@@ -916,6 +989,60 @@ async fn a_build_that_fills_the_disk_of_the_mac_is_stopped() {
     let stop = format!("stop iogridd-ios-{ONE} --timeout 0");
     assert!(mac.read("calls").contains(&stop), "{}", mac.read("calls"));
     assert_eq!(mac.left(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_build_ends_when_nobody_can_see_the_free_space_any_more() {
+    for (fault, text, why) in [
+        (
+            "fail-df",
+            "1000",
+            "exit status: 1; df: no answer from the disk",
+        ),
+        ("hang-df", "", "did not end within 1 s"),
+    ] {
+        let mac = Mac::new();
+        let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
+        let mut settings = mac.settings();
+        settings.limits.look = Duration::from_secs(1);
+        let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        service.hears(ONE, "begins").await;
+        mac.write(fault, text);
+        let end = service.end_of(ONE).await;
+        assert_eq!(end["exit_code"], -1);
+        let note = end["note"].as_str().unwrap();
+        assert!(
+            note.contains("could not be measured") && note.contains(why),
+            "{note}"
+        );
+        let stop = format!("stop iogridd-ios-{ONE} --timeout 0");
+        assert!(mac.read("calls").contains(&stop), "{}", mac.read("calls"));
+        assert_eq!(mac.left(), [""; 0]);
+    }
+}
+
+#[tokio::test]
+async fn a_build_goes_on_when_the_free_space_is_seen_again() {
+    let mac = Mac::new();
+    let service = Service::new(vec![build(ONE, "echo begins; sleep 60")]).await;
+    let mut settings = mac.settings();
+    // Nobody else looks at the space meanwhile.
+    settings.limits.check = Duration::from_secs(3600);
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    service.hears(ONE, "begins").await;
+    // Two without an answer, and one with it. Together they are more than three.
+    for _ in 0..3 {
+        let looks = || mac.read("looks").lines().count();
+        let before = looks();
+        mac.write("fail-df", "2");
+        // One may have been on its way.
+        wait_for("the looks", || looks() >= before + 5).await;
+        assert_eq!(mac.read("fail-df").trim(), "0");
+        assert!(service.running_only(), "{:?}", service.seen().statuses);
+    }
+    mac.write("free-gb", "14");
+    let end = service.end_of(ONE).await;
+    assert!(end["note"].as_str().unwrap().contains("nearly full: 14 GB"));
 }
 
 // It would take every build of the queue, begin none and end them all.
@@ -1231,7 +1358,7 @@ async fn two_builds_at_a_time_do_not_touch_each_other() {
     let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
     let service = Service::new(vec![build(ONE, command)]).await;
     let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     mac.write("refuse-delete", "");
     let give = |attempt: &str| {
         service.seen().active = Some(vec![ONE.into(), attempt.into()]);
@@ -1417,7 +1544,7 @@ async fn a_build_can_be_cancelled_while_its_results_are_listed() {
     a["artifact_paths"] = json!([format!("build/{}b", "*a".repeat(20))]);
     let service = Service::new(vec![a]).await;
     let program = mac.start(RunnerKind::Tart, &service);
-    wait_for("the build", || service.seen().log.contains("written")).await;
+    service.hears(ONE, "written").await;
     service.more_polls(5).await;
     assert_eq!(mac.left().len(), 1);
     service.give(vec![]);
@@ -1477,7 +1604,7 @@ async fn a_build_that_is_over_only_here_is_reported_again() {
     let _program = mac.start(RunnerKind::Tart, &service);
     let end = service.end_of(ONE).await;
     // The service has lost the report.
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(TWO, "begins").await;
     service.seen().statuses.clear();
     service.seen().active = Some(vec![ONE.into(), TWO.into()]);
     assert_eq!(service.end_of(ONE).await, end);
@@ -1711,6 +1838,32 @@ async fn a_disk_that_fills_up_ends_a_job_and_gives_its_space_back() {
     };
     assert!(matches!(&broken, Broken::ForGood(why) if why.contains("nearly full: 14 GB")));
     assert!(!mac.path("state/tart-incoming").exists());
+}
+
+// The half that is there has cost the home a long download.
+#[tokio::test]
+async fn a_job_goes_on_later_when_nobody_can_see_the_free_space() {
+    let mac = Mac::without_image();
+    mac.write("hang-pull", "25");
+    let images = Images::new(&mac.settings());
+    let job = Job::Fetch(IMAGES[2]);
+    let run = images.run(&job, |_| {});
+    let half = mac.path("state/tart-incoming/tmp/half");
+    let has_half = || std::fs::read_to_string(&half).is_ok_and(|t| t.trim() == "25");
+    let blind = async {
+        wait_for("the half", has_half).await;
+        mac.write("fail-df", "3");
+        std::future::pending::<()>().await;
+    };
+    let broken = tokio::select! {
+        done = run => done.unwrap_err(),
+        () = blind => unreachable!(),
+    };
+    assert!(matches!(&broken, Broken::Off(why) if why.contains("could not be measured")));
+    std::fs::remove_file(mac.path("hang-pull")).unwrap();
+    mac.end_the_pause();
+    images.run(&job, |_| {}).await.unwrap();
+    assert_eq!(mac.read("pulls"), "0\n25\n");
 }
 
 #[tokio::test]
@@ -2213,7 +2366,7 @@ async fn an_image_is_made_only_while_no_build_runs() {
     let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
     let service = Service::new(vec![build(ONE, command)]).await;
     let _program = mac.start(RunnerKind::Tart, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     mac.has_xcode("26.5", "17F42");
     let images = Images::new(&mac.settings());
     let job = xcode_of(&images).await;
@@ -2695,7 +2848,7 @@ async fn a_pause_stops_the_taking_of_builds_and_a_download() {
         Runner::new(RunnerKind::Tart, settings).pause_when(why)
     };
     let program = mac.start_runner(runner(&mac.settings()), &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     set(true);
     let says = || {
         service
@@ -2819,7 +2972,7 @@ async fn an_owner_can_do_without_the_address_of_his_home() {
         .await;
     let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
     service.give(vec![build(ONE, command)]);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     // Now it is told. This build has rules without it.
     *known.lock().unwrap() = Some(vec![[192, 0, 2, 7].into()]);
     tokio::time::sleep(settings.limits.space * 3).await;
@@ -2847,7 +3000,7 @@ async fn a_build_ends_when_the_home_gets_another_address() {
     let known = home(&mut settings);
     *known.lock().unwrap() = Some(vec![[198, 51, 100, 9].into()]);
     let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     // The service is silent, and then the line has a neighbouring address.
     for now in [None, Some(vec![[198, 51, 100, 200].into()])] {
         *known.lock().unwrap() = now;
@@ -2950,7 +3103,7 @@ async fn a_native_build_has_its_own_folder_and_it_is_removed() {
     let service = Service::new(vec![a]).await;
     service.seen().source = archive(&[("hello.txt", b"hi\n")]);
     let program = mac.start(RunnerKind::Native, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     let folder = mac.path(&format!("state/ios-builds/iogridd-ios-{ONE}"));
     for dir in [mac.path("state/ios-builds"), folder] {
         let mode = std::fs::metadata(dir).unwrap().permissions().mode();
@@ -2980,7 +3133,7 @@ async fn a_native_build_ends_with_everything_it_started() {
     let service = Service::new(vec![a]).await;
     service.seen().source = archive(&[("hello.txt", b"hi\n")]);
     let program = mac.start(RunnerKind::Native, &service);
-    wait_for("the build", || service.seen().log.contains("begins")).await;
+    service.hears(ONE, "begins").await;
     program.shutdown.send(true).unwrap();
     program.task.await.unwrap();
     assert_eq!(mac.left(), [""; 0]);

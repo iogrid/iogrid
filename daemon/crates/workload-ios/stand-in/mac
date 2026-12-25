@@ -6,6 +6,7 @@
 #   pulls        how much of an image was there when a download began, in percent
 #   vms/<name>   leads to the VM of that name, `home` in it is the guest's home folder
 #   free-gb      the free space; what was fetched takes the GB in its file `taken`
+#   looks        a line for each look at it
 #   <a fault>    makes it fail or hang
 # The VMs and images themselves are where the real tart has them, below TART_HOME.
 here="$(dirname "$0")"
@@ -27,6 +28,13 @@ case "$(basename "$0")" in
     printf 'en1: flags=8863<UP>\n\tinet 203.0.113.77 netmask 0xffffffe0\n'
     exit ;;
   df)
+    echo df >> "$here/looks"
+    if has hang-df; then hang; fi
+    # So many more looks bring nothing.
+    if has fail-df && [ "$(cat "$here/fail-df")" -gt 0 ]; then
+      echo $(($(cat "$here/fail-df") - 1)) > "$here/fail-df"
+      die "df: no answer from the disk"
+    fi
     free=$(cat "$here/free-gb")
     while read -r gb; do free=$((free - gb)); done \
       < <(find "$here" -name taken -exec cat {} + 2> /dev/null)

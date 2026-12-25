@@ -211,12 +211,14 @@ nearest() {
 is_writable() { [ -w "$(nearest "$1")" ]; }
 
 # sh -c "$WAY" - <folder or file>: it and all folders above it, also where each link on the way
-# leads. Whoever can change one of them can put something else in its place.
+# leads. Whoever can change one of them can put something else in its place, also at the end
+# of a link that leads to nothing yet. One that leads in a circle has no end, so this counts.
 # shellcheck disable=SC2016 # expanded by the shell that answers
-WAY='way() {
+WAY='left=40
+way() {
     [ "$1" != "$(dirname "$1")" ] || return 0
     printf "%s\n" "$1"
-    if [ -L "$1" ] && [ -e "$1" ]; then
+    if [ -L "$1" ] && { [ -e "$1" ] || [ "$((left -= 1))" -ge 0 ]; }; then
         to=$(readlink "$1")
         [ "${to#/}" != "$to" ] || to=$(dirname "$1")/$to
         way "$to"
@@ -296,7 +298,7 @@ printf ." - "$@") || true
     esac
 }
 
-# see <as_root, as_owner or at_state> <-d, -e or -s> <path>
+# see <as_root, as_owner or at_state> <-d, -e, -L or -s> <path>
 see() {
     # shellcheck disable=SC2016 # expanded by the shell that answers
     ask "$1" 'test "$1" "$2" && echo yes' "$2" "$3"
@@ -567,7 +569,8 @@ check_service() {
         /home/* | /root/* | /run/*) die 1 "A system service cannot use the state folder $STATE. Leave IOGRID_STATE_DIR out." ;;
     esac
     check_own
-    if [ -n "${IOGRID_BIN_DIR:-}" ]; then
+    # The usual folder is the same one when somebody names it.
+    if [ -n "${IOGRID_BIN_DIR:-}" ] && [ "${IOGRID_BIN_DIR%/}" != /usr/local/bin ]; then
         find_foreign "$IOGRID_BIN_DIR"
         [ -z "$foreign" ] \
             || die 1 "Others than root can change $foreign, so the program of a system service is not safe in $IOGRID_BIN_DIR. Nothing was changed. Leave IOGRID_BIN_DIR out."
@@ -606,6 +609,9 @@ check_above() {
     find_foreign "$(dirname "$1")"
     [ -z "$foreign" ] \
         || die 1 "Others than root can change $foreign, so $1 is not a safe place for the service. Nothing was changed. $2: sudo chown root '$foreign'; sudo chmod go-w '$foreign'"
+    if see as_root -L "$1" && ! see as_root -e "$1"; then
+        die 1 "$1 is a link, and what it leads to is not there. Nothing was changed. Make that folder, or delete the link: sudo rm '$1'"
+    fi
 }
 
 # Linux: root writes into the state folder of a system service. So that belongs to root or to

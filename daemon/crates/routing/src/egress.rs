@@ -503,7 +503,7 @@ impl EgressGuard {
                 continue;
             }
             match self.network.dial(*addr).await {
-                Ok(stream) => return Ok(stream),
+                Ok(stream) => return Ok(crate::at_once(stream)),
                 Err(e) => failure = EgressError::Dial(e),
             }
         }
@@ -1226,6 +1226,17 @@ mod tests {
         let _ = guard.connect("mixed.example:443").await;
         let dialled = network.dialled.lock().unwrap().clone();
         assert_eq!(dialled, ["93.184.216.34:443".parse().unwrap()]);
+    }
+
+    #[tokio::test]
+    async fn small_pieces_to_a_website_leave_at_once() {
+        let website = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let network = Arc::new(FakeNetwork {
+            hosts: [(ip(PUBLIC), website.local_addr().unwrap())].into(),
+            ..Default::default()
+        });
+        let stream = guard(&network).connect("93.184.216.34:443").await.unwrap();
+        assert!(stream.nodelay().unwrap());
     }
 
     #[tokio::test]

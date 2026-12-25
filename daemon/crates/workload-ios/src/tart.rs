@@ -47,6 +47,8 @@ pub(crate) struct Limits {
     /// Between two looks at the free space while a build or a job runs. A build can write
     /// more than a GB in a second.
     pub(crate) space: Duration,
+    /// For one of these looks. While none brings an answer, nobody watches the disk.
+    pub(crate) look: Duration,
     /// Before the first trial of what failed; the next pauses are longer.
     pub(crate) again: Duration,
     /// A download that brings nothing for so long has broken off.
@@ -61,6 +63,7 @@ impl Default for Limits {
             poll: Duration::from_secs(10),
             check: Duration::from_secs(60),
             space: Duration::from_secs(1),
+            look: Duration::from_secs(5),
             again: Duration::from_secs(60),
             stall: Duration::from_secs(600),
         }
@@ -235,7 +238,7 @@ impl Tart {
     }
 
     async fn free_gb(&self) -> Result<u64, String> {
-        mac::free_gb(&self.images.tools.df, &self.images.home).await
+        mac::free_gb(&self.images.tools.df, &self.images.home, mac::ASK).await
     }
 
     /// The image that this Mac should get now, if it can.

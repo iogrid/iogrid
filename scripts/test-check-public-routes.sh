@@ -127,11 +127,12 @@ route() { # <match> <services> [<middlewares>]
 }
 
 http_route() { # <filters of the rule> [<filters of the backend>]
-  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {rules: [{filters: [%s], backendRefs: [{name: gateway-bff, filters: [%s]}]}]}\n' "$1" "${2:-}"
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [api.iogrid.org], rules: [{matches: [{path: {value: /api/v1}}], filters: [%s], backendRefs: [{name: gateway-bff, filters: [%s]}]}]}\n' "$1" "${2:-}"
 }
 
-build_route() { # <what may stand behind the id>
-  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {rules: [{matches: [{path: {type: RegularExpression, value: "/v1/builds(/[^/]+(%s)?)?"}}, {path: {type: Exact, value: /v1/xcode-versions}}], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' "$1" "$2"
+build_route() { # <what may stand behind the id> <filters of the rule> [<the last call of an iPhone>] [<one more match>]
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: Exact, value: /v1/install-links/lookup}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
+    "$1" "${3:-/v1/installs/current/rights}" "${4:+, {path: $4\}}" "$2"
 }
 
 bff='{name: gateway-bff, port: 8080}'
@@ -153,14 +154,119 @@ expect fail "a service beside a site" "$none" "$(route 'Host(`iogrid.org`) && Pa
 expect fail "a TraefikService with the name of a site" "$none" "$(route 'Host(`x.iogrid.org`)' '{name: web, kind: TraefikService}')"
 expect fail "the middleware of another namespace" "$none" "$(route 'Host(`x.iogrid.org`)' "$bff" '{name: from-outside, namespace: other}')"
 api_path='Host(`api.iogrid.org`) && Path(`/healthz`)'
-expect fail "a new host beside a published path" "publishes gateway-bff on x.iogrid.org" \
+expect fail "a new host beside a published path" "publishes gateway-bff at x.iogrid.org/" \
   "$(route "Host(\`x.iogrid.org\`) || ($api_path)" "$bff" '{name: from-outside}')"
-expect fail "a closed path on a new host beside a published path" "publishes gateway-bff on x.iogrid.org" \
+expect fail "a closed path on a new host beside a published path" "publishes gateway-bff at x.iogrid.org/v1/grid/build-end" \
   "$(route "(Host(\`x.iogrid.org\`) && Path(\`/v1/grid/build-end\`)) || ($api_path)" "$bff" '{name: from-outside}')"
 expect fail "an expression for hosts" "publishes gateway-bff on the hosts of an expression" \
   "$(route "HostRegexp(\`x.*\`) || ($api_path)" "$bff" '{name: from-outside}')"
-expect fail "a rule for every host" "publishes gateway-bff on any.other.host" "$(route 'Path(`/healthz`)' "$bff" '{name: from-outside}')"
+expect fail "a rule for every host" "publishes gateway-bff at any.other.host/healthz" "$(route 'Path(`/healthz`)' "$bff" '{name: from-outside}')"
 expect pass "a rule for one method" ", 0 wrong" "$(route "$api_path && Method(\`GET\`)" "$bff" '{name: from-outside}')"
+
+# What may be public is a list, and all else is an error. No path of these stands in the check.
+open_at() { # <name> <service> <rule for the path> <what the check finds>
+  expect fail "$1" "publishes $2 at $4" "$(route "Host(\`${4%%/*}\`) && $3" "{name: $2}" '{name: from-outside}')"
+}
+for service in antiabuse billing identity providers telemetry vpn workloads; do
+  open_at "the internal calls of $service-svc" "$service-svc" 'PathPrefix(`/internal`)' api.iogrid.org/internal
+  open_at "all of $service-svc" "$service-svc" 'PathPrefix(`/`)' api.iogrid.org/
+done
+for service in gateway-bff build-gateway; do
+  host=api.iogrid.org; [[ $service == gateway-bff ]] || host=build.iogrid.org
+  for path in /internal /readyz /metrics /debug /; do
+    open_at "$path of $service" "$service" "PathPrefix(\`$path\`)" "$host$path"
+  done
+done
+open_at "/healthz of build-gateway" build-gateway 'Path(`/healthz`)' build.iogrid.org/healthz
+open_at "all but one path" gateway-bff '!PathPrefix(`/metrics`)' api.iogrid.org/
+open_at "all but one path below a published one" build-gateway 'PathPrefix(`/v1/builds/`) && !PathRegexp(`^/v1/builds/[a-z]`)' build.iogrid.org/v1/builds/
+open_at "all but one method" gateway-bff 'PathPrefix(`/internal`) && !Method(`GET`)' api.iogrid.org/internal
+open_at "a call of the Macs, by an id of 32 digits" build-gateway 'PathRegexp(`^/internal/v1/builds/[0-9a-f]{32}/(heartbeat|status)$`)' \
+  build.iogrid.org/internal/v1/builds/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/status
+open_at "a link in the address" build-gateway 'PathRegexp(`^/v1/install-links/[A-Za-z0-9_-]{43}$`)' build.iogrid.org/v1/install-links/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+open_at "a call of a published session that is not published" vpn-svc 'PathRegexp(`^/v1/vpn/sessions/[^/]+/(confirm|settle)$`)' api.iogrid.org/v1/vpn/sessions/a/settle
+open_at "an expression that forgets where the path begins" build-gateway 'PathRegexp(`/v1/builds$`)' build.iogrid.org//v1/builds
+open_at "an expression that forgets where it ends" build-gateway 'PathRegexp(`^/v1/xcode-versions`)' build.iogrid.org/v1/xcode-versionsa
+open_at "one of two services" build-gateway 'Path(`/v1/vpn/regions`)' api.iogrid.org/v1/vpn/regions
+expect pass "a part of what may be public" ", 0 wrong" "$(route 'Host(`build.iogrid.org`) && PathRegexp(`^/v1/builds/[0-9a-f]{32}/(logs|source)$`)' '{name: build-gateway}' '{name: from-outside}')"
+expect fail "an expression that the check cannot read" "cannot read" "$(route 'Host(`build.iogrid.org`) && PathRegexp(`^/v1/builds(?=/)`)' '{name: build-gateway}' '{name: from-outside}')"
+
+# Other ways to write a rule. The edge takes them, so the check has to see through them or to say that it cannot.
+written() { # <pass|fail> <name> <text> <rule for build-gateway> [<more in the route>] [<one more middleware>] [<manifest>]
+  expect "$1" "$2" "$3" "$(printf -- "---\nkind: IngressRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {routes: [{%s match: '%s', priority: 1, services: [{name: build-gateway}], middlewares: [{name: from-outside}%s]}]}\n" \
+    "${5:-}" "$4" "${6:+, {name: $6\}}")" "${@:7}"
+}
+built='Host(`build.iogrid.org`)' open='publishes build-gateway at build.iogrid.org' lost='may let anything through: this check cannot read'
+written pass "a right rule in double quotes" ", 0 wrong" 'Host("build.iogrid.org") && Path("/v1/builds")'
+written fail "the host in double quotes" "$open/internal" 'Host("build.iogrid.org") && PathPrefix(`/internal`)'
+written fail "the path in double quotes" "$open/internal" "$built"' && PathPrefix("/internal")'
+written fail "both in double quotes" "$open/internal" 'Host("build.iogrid.org") && PathPrefix("/internal")'
+written fail "all of a service, in double quotes" "$open/" 'Host("build.iogrid.org")'
+written fail "a second host in double quotes" "$open/internal" 'Host(`x.org`, "build.iogrid.org") && PathPrefix(`/internal`)'
+written fail "a space before the bracket" "$open/internal" 'Host (`build.iogrid.org`) && PathPrefix ( `/internal` )'
+written fail "large letters in the host" "$open/internal" 'Host("Build.ioGrid.org") && PathPrefix(`/internal`)'
+written fail "the name of a function inside a path" "$open/Method(" "$built"' && (Path(`/v1/builds`) || Path(`/Method(`))'
+written fail "an escape in double quotes" "$lost" "$built"' && PathPrefix("/\x69nternal")'
+written fail "functions in small letters" "$lost" 'host(`build.iogrid.org`) && pathprefix(`/internal`)'
+written fail "a function that the check does not know" "$lost" "$built"' && Path(`/v1/builds`) || Anything(`/internal`)'
+written fail "a rule that does not end" "$lost" "$built"' && (Path(`/v1/builds`)'
+written fail "a comment, which Go does not see" "$lost" "$built"' && Path(`/v1/builds`) /* */ || PathPrefix(`/internal`)'
+written fail "an empty rule" "$lost" ''
+written fail "the syntax of Traefik 2" "$lost the syntax v2" "$built"' && Path(`/v1/builds/{x:.*}`)' 'syntax: v2,'
+for expression in '(?m)^/v1/builds$' '(?i)^/v1/builds$' '^/v1/builds/[[:print:]]+$' '^/v1/builds/[^[:space:]]+$' '^/v1/builds/[^/]+\x{2f}internal$' '^/v1/builds/\S+$' '^/v1/builds/[^/]{,5}$' '^/v1/builds/é$'; do
+  written fail "the expression $expression" "$lost" "$built && PathRegexp(\`$expression\`)"
+done
+# The automaton cannot follow \S either, but it is not there to know what Go makes of it.
+written fail "an escape is refused as it is read" "$lost '\\\\S' in a regular expression" "$built"' && PathRegexp(`^/v1/builds/\S+$`)'
+late() { # <what it does>
+  printf '{kind: Middleware, metadata: {name: late, namespace: iogrid}, spec: {%s}}' "$1"
+}
+for change in 'stripPrefix: {prefixes: [/v1]}' 'stripPrefixRegex: {regex: [/v1]}' 'replacePath: {path: /metrics}' 'replacePathRegex: {regex: ., replacement: /}' 'addPrefix: {prefix: /internal}' 'chain: {middlewares: [{name: x}]}' 'plugin: {x: {}}' 'somethingNew: {}' 'headers: {}, stripPrefix: {prefixes: [/v1]}'; do
+  written fail "a middleware with ${change%%:*}" "leads to a service through late, which may change the path" "$built"' && Path(`/v1/builds`)' '' late "$(late "$change")"
+done
+written fail "a middleware that is in no file" "through late, which may change the path behind this check, or is in no file" "$built"' && Path(`/v1/builds`)' '' late
+for both in 'rateLimit: {average: 10}=stripPrefix: {prefixes: [/v1]}' 'stripPrefix: {prefixes: [/v1]}=rateLimit: {average: 10}'; do
+  written fail "two middlewares of one name, first ${both%%:*}" "leads to a service through late, which may change the path" \
+    "$built"' && Path(`/v1/builds`)' '' late "$(late "${both%=*}")" "$(late "${both#*=}")"
+done
+written pass "a middleware that leaves the path alone" ", 0 wrong" "$built"' && Path(`/v1/builds`)' '' late "$(late 'rateLimit: {average: 10}')"
+expect pass "such a middleware in front of a site" ", 0 wrong" "$(route 'Host(`www.iogrid.org`)' '{name: web}' '{name: late}')" "$(late 'stripPrefix: {prefixes: [/x]}')"
+expect fail "a TraefikService that ends like a service" "publishes TraefikService x-build-gateway at build.iogrid.org/v1/builds" \
+  "$(route "$built"' && Path(`/v1/builds`)' '{name: x-build-gateway, kind: TraefikService}' '{name: from-outside}')"
+
+# The check follows expressions with a program of its own. Here it is held against re, with
+# expressions and paths by chance.
+if python3 -B - "$SCRIPTS/check-public-routes.py" <<'PY'
+import importlib.util, itertools, random, re, sys
+spec = importlib.util.spec_from_file_location("check", sys.argv[1])
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+chance = random.Random(7)
+paths = ["/" + "".join(p) for n in range(5) for p in itertools.product("/ab", repeat=n)]
+
+
+def some(depth):
+    if depth == 0:
+        return chance.choice(["a", "b", "/", "[^/]", "[ab]", ".", "[^a]", "(a|)"])
+    a, b = some(depth - 1), some(depth - 1)
+    return chance.choice([a + b, f"({a}|{b})", f"({a})*", f"({a})+", f"({a})?", f"({a}){{2}}", f"({a}){{1,2}}", f"({a}){{1,}}{b}", f"(({a})*|{b})"])
+
+
+def takes(expression, path):
+    return re.search(expression.replace("$", r"\Z"), path) # in Go $ is the very end
+
+
+found = 0
+for _ in range(1500):
+    one, other = (chance.choice(["", "^", "^/"]) + some(chance.randrange(4)) + chance.choice(["", "$", "(/|$)"]) for _ in range(2))
+    got = check.beyond(lambda takes_it: takes_it(one), [one], [other])
+    left = [p for p in paths if takes(one, p) and not takes(other, p)]
+    if got is None and left or got is not None and (not takes(one, got) or takes(other, got) or left and len(got) > len(left[0])):
+        sys.exit(f"{one!r} beyond {other!r}: {got!r}, and {left[:3]}")
+    found += got is not None
+sys.exit(not 300 < found < 1200 and f"{found} of 1500 say nothing")
+PY
+then echo "PASS  the automaton agrees with re"; else echo "FAIL  the automaton agrees with re"; fail=1; fi
 elsewhere="$(route 'Host(`api.iogrid.org`) && Path(`/healthz`)' '{name: gateway-bff, namespace: iogrid}' '{name: from-outside}')"
 expect fail "a route in another namespace, with a middleware of there" "$none" "${elsewhere/extra, namespace: iogrid/extra, namespace: other}"
 
@@ -180,11 +286,44 @@ expect fail "the middleware twice" "must be there once" "$(sed -n '/name: from-o
 expect fail "another one that undoes it" "Middleware late touches the headers" \
   '{kind: Middleware, metadata: {name: late, namespace: iogrid}, spec: {headers: {customRequestHeaders: {x-iogrid-from-outside: ""}}}}'
 
+# The overlay for staging has the same services on hosts of its own.
+expect pass "a published path on a host of staging" ", 0 wrong" "$(route 'Host(`build.staging.iogrid.org`) && Path(`/v1/builds`)' '{name: build-gateway}' '{name: from-outside}')"
+open_at "an internal path on a host of staging" build-gateway 'PathPrefix(`/internal`)' build.staging.iogrid.org/internal
+open_at "another service on a host of staging" telemetry-svc 'Path(`/v1/builds`)' build.staging.iogrid.org/v1/builds
+open_at "a staging that is not ours" build-gateway 'Path(`/v1/builds`)' build.staging.example.org/v1/builds
+
 mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
 expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"
 expect fail "an HTTPRoute without it" "without the headers of from-outside" "$(http_route '')"
-expect pass "an HTTPRoute to build-gateway" ", 0 wrong" "$(build_route '/logs|/source|/lease|/artifacts/[^/]+' "$mark")"
-expect fail "an HTTPRoute that forgets a path of build-gateway" "does not publish /v1/builds/b1/lease"   "$(build_route '/logs|/source|/artifacts/[^/]+' "$mark")"
+paths='/logs|/source|/artifacts/[^/]+|/install-links(/[0-9a-f]{32})?'
+expect pass "an HTTPRoute to build-gateway" ", 0 wrong" "$(build_route "/lease|$paths" "$mark")"
+expect fail "an HTTPRoute that forgets a path of build-gateway" "does not publish /v1/builds/11111111-1111-4111-8111-111111111111/lease" "$(build_route "$paths" "$mark")"
+expect fail "an HTTPRoute that forgets a call of an iPhone" "does not publish /v1/installs/current/rights" "$(build_route "/lease|$paths" "$mark" /v1/xcode-versions)"
+for more in 'PathPrefix, value: /internal}=/internal' 'PathPrefix, value: /}=/' 'PathPrefix, value: /v1/install-links}=/v1/install-links' \
+  'Exact, value: /healthz}=/healthz' 'Exact, value: /readyz}=/readyz' 'Exact, value: /metrics}=/metrics' 'PathPrefix, value: /debug}=/debug' \
+  'RegularExpression, value: "^/internal/v1/builds/[0-9a-f]{32}/heartbeat$"}=/internal/v1/builds/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/heartbeat' \
+  'RegularExpression, value: "/v1/builds"}=/v1/buildsa'; do
+  path="${more##*\}=}"
+  expect fail "an HTTPRoute with ${more%=*}" "HTTPRoute extra publishes build-gateway at build.iogrid.org$path" \
+    "$(build_route "/lease|$paths" "$mark" '' "{type: ${more%=*}")"
+done
+for service in antiabuse billing identity providers telemetry vpn workloads; do
+  for path in /internal /; do
+    expect fail "an HTTPRoute with $path of $service-svc" "HTTPRoute extra publishes $service-svc at api.iogrid.org$path" \
+      "{kind: HTTPRoute, metadata: {name: extra}, spec: {hostnames: [api.iogrid.org], rules: [{matches: [{path: {value: $path}}], filters: [$mark], backendRefs: [{name: $service-svc}]}]}}"
+  done
+done
+status() { # <the filter that changes the address> <hosts>
+  printf '{kind: HTTPRoute, metadata: {name: extra}, spec: {%s rules: [{filters: [%s, {urlRewrite: %s}], backendRefs: [{name: gateway-bff}]}]}}' "$2" "$mark" "$1"
+}
+below='{path: {type: ReplacePrefixMatch, replacePrefixMatch: /status}}'
+expect pass "an HTTPRoute that puts /status in front" ", 0 wrong" "$(status "$below" 'hostnames: [status.iogrid.org],')"
+expect fail "one that puts something else in front" "publishes gateway-bff at status.iogrid.org/internal" "$(status "${below/status/internal}" 'hostnames: [status.iogrid.org],')"
+expect fail "one that changes the whole path" "does not follow" "$(status '{path: {type: ReplaceFullPath, replaceFullPath: /internal}}' 'hostnames: [status.iogrid.org],')"
+expect fail "one that changes the host as well" "does not follow" "$(status "${below/path:/hostname: x, path:}" 'hostnames: [status.iogrid.org],')"
+expect fail "one that names no host" "publishes gateway-bff at any.other.host/status" "$(status "$below" '')"
+expect fail "one with an extension, which may be any middleware" "has an extension" "$(http_route "$mark, {type: ExtensionRef, extensionRef: {group: traefik.io, kind: Middleware, name: late}}")"
+expect fail "one with an expression that Go reads in another way" "$lost" "$(build_route "/lease|/[[:print:]]+|$paths" "$mark")"
 expect fail "an HTTPRoute whose backend undoes it" "without the headers of from-outside" \
   "$(http_route "$mark" '{requestHeaderModifier: {remove: [X-Iogrid-From-Outside]}}')"
 expect fail "an HTTPRoute that sets the mark and removes it" "without the headers of from-outside" \

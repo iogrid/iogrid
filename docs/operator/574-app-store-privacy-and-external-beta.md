@@ -16,8 +16,8 @@
 |---|---|---|---|
 | App Privacy nutrition labels | App Store Connect → App Privacy | NOT writeable via API | App Store full submission + external Beta public link |
 | External Beta group + public link | TestFlight → External Testing | Group create is API-able, but the public-link toggle is UI-only | Distributing the build to ≤10,000 testers without Apple-ID gating |
-| Beta App Review submission | TestFlight → Build → "Submit for Review" | `betaAppReviewSubmissions` POST in `submit-existing-build-600.yml`, started by a person (Step 3) | External Beta (each first build of a new version) |
-| Privacy + EULA URLs | App Store Connect → App Information | The same workflow sets the privacy URL | Both submissions; Apple's reviewer fetches them |
+| Beta App Review submission | TestFlight → Build → "Submit for Review" | `betaAppReviewSubmissions` POST in `testflight-build.yml`, started by a person (Step 3) | External Beta (each first build of a new version) |
+| Privacy + EULA URLs | App Store Connect → App Information | Writeable, but no workflow does it: they are set once | Both submissions; Apple's reviewer fetches them |
 
 Internal Beta installs (founder on the `vpn-internal` group) work
 **without any of the above** — that path is already live; this runbook
@@ -108,9 +108,15 @@ https://appstoreconnect.apple.com → My Apps → iogrid → TestFlight
 → Submit for Beta Review
 ```
 
-If Apple answers `MISSING_REQUIRED_DATA`, the most common cause is the
-`privacyPolicyUrl` not being readable yet — go back to pre-flight
-step (1).
+If Apple answers `MISSING_REQUIRED_DATA`, look at these two in App Store
+Connect:
+
+- App Information → Privacy Policy URL is
+  `https://iogrid.org/legal/mobile-privacy`, and that page answers
+  (pre-flight step 1). Without it Apple drops the next one silently; see
+  CONTRIBUTING.md gotcha 27.
+- TestFlight → Test Information names a contact with an address and a
+  telephone number, has notes for the review, and "Sign-in required" is off.
 
 ### 2c. Toggle the public link ON
 
@@ -135,21 +141,16 @@ allowlist**. The link can be revoked at any time from the same toggle.
 
 ## Step 3 — Beta App Review submission
 
-The "Submit for Review" button of Step 2b, or, for a build that is in App
-Store Connect already:
+The "Submit for Review" button of Step 2b, or the workflow that does 2b and
+this step in one:
 
 ```bash
-gh workflow run submit-existing-build-600.yml --repo iogrid/iogrid -f build_id=<id of the build in App Store Connect>
+gh workflow run testflight-build.yml --repo iogrid/iogrid -f build=NUMBER -f group=vpn-beta
 ```
 
-It:
-
-1. PATCHes `appInfoLocalizations` so `privacyPolicyUrl` is non-null
-   (Apple's gate on `betaAppReviewDetails` persistence — see
-   CONTRIBUTING.md gotcha 27).
-2. PATCHes `betaAppReviewDetails` with `contactEmail`,
-   `contactPhone`, `notes`, `demoAccountRequired=false`.
-3. POSTs `betaAppReviewSubmissions` referencing that build.
+It gives the build to the group and POSTs `betaAppReviewSubmissions` for it,
+unless the build is at the review or through it already. It changes nothing
+else, so the contact and the privacy URL have to be there: see Step 2b.
 
 ## Step 4 — Apple's review path + typical timing
 
@@ -167,8 +168,8 @@ for a VPN app:
 
 - Missing `NEPacketTunnelProvider` justification — already in
   `mobile/ios/app.json` `infoPlist.NEProviderClasses`.
-- "Demo account required" answered Yes but no creds provided — Step 3
-  sets this to `false`.
+- "Sign-in required" answered Yes but no creds provided — our app works
+  without a sign-in, so it has to be off (Step 2b).
 - Privacy nutrition label mismatch — re-do Step 1 with the same "No"
   answer and re-submit.
 
@@ -204,6 +205,6 @@ re-reviews any privacy-label change.
 
 - `web/src/app/legal/mobile-privacy/page.tsx` — the public privacy policy Apple's reviewer reads.
 - `web/src/app/legal/mobile-eula/page.tsx` — the iogrid-specific EULA overrides on top of Apple's stdeula.
-- `.github/workflows/submit-existing-build-600.yml` — sends one build to the beta review.
+- `.github/workflows/testflight-build.yml` — gives one build to a group and sends it to the beta review.
 - `docs/runbooks/mobile-ios-testflight-bootstrap.md` — one-time TestFlight wiring (prerequisite).
 - CONTRIBUTING.md gotcha 27 — the `privacyPolicyUrl` → `betaAppReviewDetails` ordering gate root-cause memo.

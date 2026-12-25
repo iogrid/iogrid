@@ -2,7 +2,7 @@
 //! another folder on the way. Elsewhere the account does it that can: it reaches what it may
 //! delete anyway, and nothing more.
 
-use std::io::{Error, Result};
+use std::io::{Error, ErrorKind, Result};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -28,8 +28,10 @@ fn way_to(folder: &Path) -> Vec<PathBuf> {
     let above = folder.parent();
     let mut way = above.map(way_to).unwrap_or_default();
     way.push(folder.to_owned());
-    // One that leads in a circle does not exist.
-    if folder.is_symlink() && folder.exists() {
+    // At the end of one that leads to nothing yet somebody can still make something. One that
+    // leads in a circle has no end, and the system says so with another error.
+    let ends = |e: Error| e.kind() == ErrorKind::NotFound;
+    if folder.is_symlink() && folder.metadata().map_or_else(ends, |_| true) {
         if let (Some(above), Ok(to)) = (above, folder.read_link()) {
             way.extend(way_to(&above.join(to)));
         }
@@ -63,7 +65,15 @@ pub fn is_mine_alone(file: &Path) -> bool {
 
 /// Delete a folder with all that is in it. A link goes, and what it leads to stays.
 pub fn remove_folder(folder: &Path) -> Result<()> {
-    remove_as(folder, my_number()?, owner_of)
+    remove_as(folder, my_number()?, owner_of).map_err(|e| {
+        if e.kind() != ErrorKind::PermissionDenied {
+            return e;
+        }
+        Error::other(format!(
+            "{e}. Something in it belongs to another account. To delete it: sudo rm -r '{}'",
+            folder.display()
+        ))
+    })
 }
 
 fn remove_as(folder: &Path, me: u32, owner_of: fn(&Path) -> Option<Owner>) -> Result<()> {
@@ -136,6 +146,16 @@ mod tests {
             assert_eq!(found.unwrap().0, me, "{name}");
         }
 
+        // By one whose end is not there yet: whoever can make it has the way.
+        let at = |name: &str| dir.path().join(name);
+        symlink(at("mine/later"), at("roots/to-later")).unwrap();
+        symlink(at("roots/later"), at("roots/to-nothing")).unwrap();
+        symlink(at("mine/circle"), at("mine/round")).unwrap();
+        symlink(at("mine/round"), at("mine/circle")).unwrap();
+        assert_eq!(who(&at("roots/to-later/state")).unwrap().unwrap().0, me);
+        assert_eq!(who(&at("roots/to-nothing/state")), Ok(None));
+        assert_eq!(who(&at("mine/circle/state")).unwrap().unwrap().0, me);
+
         for name in ["roots/state", "mine/state"] {
             let folder = put(name);
             remove_as(&folder, 0, by_name).unwrap();
@@ -151,6 +171,30 @@ mod tests {
         assert!(!theirs.exists());
         assert!(remove_as(&put("open/state"), 0, by_name).is_err());
         assert!(dir.path().join("open/state/key.pem").exists());
+    }
+
+    #[test]
+    fn whoever_may_not_delete_a_folder_hears_who_may() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(".iogrid");
+        std::fs::create_dir_all(folder.join("run/of-root")).unwrap();
+        let rights = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(folder.join("run"), mode).unwrap();
+        };
+        // To the person a folder of root is one in which he cannot write.
+        rights(0o555);
+        let done = remove_folder(&folder);
+        // For root there are no such rights.
+        if my_number().unwrap() == 0 {
+            return;
+        }
+        let why = done.unwrap_err().to_string();
+        let command = format!("sudo rm -r '{}'", folder.display());
+        assert!(why.ends_with(&command), "{why}");
+        rights(0o755);
+        remove_folder(&folder).unwrap();
+        assert!(!folder.exists());
     }
 
     #[test]

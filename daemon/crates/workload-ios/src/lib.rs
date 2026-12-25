@@ -63,7 +63,7 @@ use uuid::Uuid;
 
 use api::{Assignment, Attempt};
 use build::End;
-use images::{mac_is_full, Image};
+use images::{no_space, Image, NoSpace};
 use logs::Logs;
 pub use mac::TOOLS;
 use native::Native;
@@ -530,12 +530,10 @@ impl Runner {
         let reserve = self.reserve_gb;
         tokio::select! {
             end = steps => end,
-            free = mac_is_full(&self.df, &self.disk, reserve, self.limits.space) => {
+            NoSpace::Little(why) | NoSpace::Unseen(why) =
+                no_space(&self.df, &self.disk, reserve, &self.limits) => {
                 *full = true;
-                Err(End::Fault(format!(
-                    "the disk of this Mac is nearly full: {free} GB free, {reserve} GB have to \
-                     stay free"
-                )))
+                Err(End::Fault(why))
             }
         }
     }

@@ -537,8 +537,8 @@ root_writes_nothing() {
     local names='if test -d "\$1"; then ls -A "\$1" 2>/dev/null \|\| echo /unreadable; else echo /none; fi'
     local same='one=\$\(cksum <"\$1"\) && two=\$\(cksum <"\$2"\) && test "\$one" = "\$two" && echo yes'
     local whose='stat -f "%u %Lp" "\$1" 2>/dev/null'
-    whose+='|way\(\) \{ [^/]*/?[^/]*/?[^/]* \} way "\$1"'
-    local asks="sh -c ($there|$text|$names|$same|$whose)( printf \.)?( -)?( -[des])?( /[^ ]*){1,2}"
+    whose+='|left=40 way\(\) \{ [^/]*/?[^/]*/?[^/]* \} way "\$1"'
+    local asks="sh -c ($there|$text|$names|$same|$whose)( printf \.)?( -)?( -[desL])?( /[^ ]*){1,2}"
     local loads='/bin/sh -c set -eu PATH=.*'
     local folder="rm -rf $state|mkdir -p $state|chmod 700 $state|chown _iogrid:_iogrid $state"
     if grep '^sudo ' "$MAC/calls" | grep -F "$state" | grep -v '^sudo -u _iogrid ' \
@@ -1183,6 +1183,14 @@ echo "$MAC/theirs" >>"$MAC/of-a-person"
 mkdir "$MAC/theirs"
 go me IOGRID_PAIR_CODE=good "IOGRID_STATE_DIR=$MAC/theirs/iogrid"
 same "$rc" 1 "a state folder below one of the person"
+ln -s "$MAC/theirs/later" "$MAC/to-later"
+for folder in to-later/iogrid to-later; do
+    go me IOGRID_PAIR_CODE=good "IOGRID_STATE_DIR=$MAC/$folder"
+    same "$rc" 1 "a state folder by a link that leads to nothing yet: $folder"
+    grep -q "Others than root can change $MAC/theirs\|$MAC/$folder is a link, and what it leads to is not there" "$work/out" \
+        || fail "$folder: it does not say what to do"
+    [ ! -e "$MAC/theirs/later" ] || fail "$folder: it makes a folder there"
+done
 for folder in "$MAC/private/var/log" "$MAC/Library/Application Support" "$MAC/private/var"; do
     new_mac
     mkdir -p "$folder"

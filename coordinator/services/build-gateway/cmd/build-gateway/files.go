@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 )
 
@@ -109,7 +110,7 @@ func buildLimits(logger *slog.Logger) builds.Limits {
 
 // startPurge deletes results and logs after their retention time, and what the transfers of
 // stopped pods have left: until then nobody else gets that room.
-func startPurge(ctx context.Context, svc *builds.Service, logger *slog.Logger) {
+func startPurge(ctx context.Context, svc *builds.Service, installs *install.Service, logger *slog.Logger) {
 	repeat := func(every time.Duration, what string, purge func(context.Context) error) {
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
@@ -126,4 +127,7 @@ func startPurge(ctx context.Context, svc *builds.Service, logger *slog.Logger) {
 	}
 	go repeat(time.Hour, "old results and logs", svc.Purge)
 	go repeat(time.Minute, "the rest of broken transfers", svc.Sweep)
+	if installs != nil {
+		go repeat(time.Minute, "files for iPhones that nobody needs", installs.Sweep)
+	}
 }
