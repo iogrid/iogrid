@@ -38,6 +38,8 @@ type InMemory struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	err     error
+	// See FailPuts and FailDeletes.
+	putErr, deleteErr error
 	// See FailReads.
 	readErr error
 	whole   int
@@ -51,6 +53,20 @@ func (s *InMemory) Fail(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.err = err
+}
+
+// FailPuts is Fail for Put only. The body is read to its end first.
+func (s *InMemory) FailPuts(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.putErr = err
+}
+
+// FailDeletes is Fail for DeletePrefix only.
+func (s *InMemory) FailDeletes(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deleteErr = err
 }
 
 // FailReads makes each object that is opened from now on end with err after n bytes, until
@@ -109,6 +125,9 @@ func (s *InMemory) Put(_ context.Context, key, _ string, body io.Reader) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.putErr != nil {
+		return s.putErr
+	}
 	s.objects[key] = data
 	return nil
 }
@@ -141,6 +160,9 @@ func (s *InMemory) DeletePrefix(_ context.Context, prefix string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
 	for k := range s.objects {
 		if strings.HasPrefix(k, prefix) {
 			delete(s.objects, k)

@@ -167,6 +167,9 @@ iogrid build --command '…' \
 In GitHub Actions store the same one-line texts as secrets of the repository, and pass
 each as `NAME=${{ secrets.NAME }}` in `secrets`.
 
+**On the iPhone itself.** For your own iPhone you need no computer and no certificate: see the
+next section.
+
 ### What the owner of a Mac could see
 
 The VM runs on a machine that somebody else controls. While your build runs, a
@@ -178,6 +181,55 @@ your signing key, sign on your side.
 
 Public repositories without secrets also go to Macs that are not marked as trusted.
 Their owners could change what the build returns: do not ship such a result.
+
+## Get the app onto your own iPhone
+
+Not usable yet: the page behind the link and the helper on the iPhone are still being built
+(#866). What the API does already:
+
+```bash
+curl -sS -X POST -H "Authorization: Bearer $IOGRID_API_KEY" \
+  "https://build.iogrid.org/v1/builds/$BUILD_ID/install-links"
+```
+
+The answer has a `link`. Whoever opens it on an iPhone can install the app there, so send it to
+nobody else. It works once and for 24 hours. The helper on the iPhone signs the app there, with
+the Apple account of the person; we never see that account.
+
+- **The build** has to have ended with `succeeded` on a trusted Mac: send your code with
+  `iogrid build` or use a secret. Build for a device, without a signature:
+  `xcodebuild … archive CODE_SIGNING_ALLOWED=NO`, and return the `.xcarchive`.
+- **`202`** means that the file is still being made. Send the same request again after the
+  seconds in `Retry-After`.
+- **Several apps in one build:** name the result, `--data '{"file": "App.xcarchive.zip"}'`.
+- **`rights`** has what your app was built for, if you return its `.entitlements` file too. Name it
+  `<bundle identifier>.entitlements`, for example `org.example.app.entitlements`, and do so for
+  every widget or other extension: `"known": true` needs all of them, up to 500 rights in all. An
+  app starts without a right that has `"free_account": false`, but what needs it does not work
+  with a free Apple account. App Groups and shared keychain groups are allowed by Apple with every account, but the
+  helper does not give them to an app yet.
+- **After the 3 days** in which we keep results the link still works, and you can make new ones
+  as long as the app is installed or a link to it can be used.
+- **A new version** of the same app replaces the one before it: old links that nobody has used end,
+  and the iPhone keeps the old version until it installs the new one. Only what is larger than
+  before counts for your room.
+
+You can take everything back:
+
+```bash
+LINKS="https://build.iogrid.org/v1/builds/$BUILD_ID/install-links"
+curl -sS -H "Authorization: Bearer $IOGRID_API_KEY" "$LINKS"                     # what became of each link
+curl -sS -X DELETE -H "Authorization: Bearer $IOGRID_API_KEY" "$LINKS/$LINK_ID"  # one link, or the installation from it
+curl -sS -X DELETE -H "Authorization: Bearer $IOGRID_API_KEY" "$LINKS"           # all from this build, with the file
+curl -sS -X DELETE -H "Authorization: Bearer $IOGRID_API_KEY" "$LINKS?file=App.xcarchive.zip"  # only what was made of this result
+```
+
+`204` means that it is done. With `400` nothing was taken back, for example because the build has no result of that name.
+If you take an app back while its file is still being made, the next one may be `503 busy` for some seconds.
+An app that is on an iPhone already stays there and runs until its signature ends. It is not renewed any more.
+
+`422` with a word that begins with `package_` says why the app cannot be installed on an iPhone.
+All words and the whole contract are in [ADR 0005](../adr/0005-install-links.md).
 
 ## While it waits
 
@@ -213,12 +265,14 @@ too. If it was our fault, tell us, and we give the charge back.
 | all results of a build | 1000 MB, 50 files |
 | what we keep for you, sources and results together | 2500 MB |
 | time that we keep results and logs | 3 days after the end |
+| the files for your iPhones, together | 1000 MB; they do not count above. 100 MB you have for sure, more only while our store has room (`507 store_full`). Of each app only the largest version counts |
+| links for iPhones that you make in 24 hours | 100 |
 | your builds that wait or run | 20 |
 | your connections that follow a log | 20 |
 | builds in one list | 100 |
 
 Above a limit of size the API answers `413` with `too_large` or `too_much_stored`: return less,
-or wait until older results are deleted. Above a number it answers `429` with `Retry-After`.
+or wait until older results are deleted, or withdraw an app that no iPhone needs any more. Above a number it answers `429` with `Retry-After`.
 
 **Look at the room before you order many builds.** A build that returns something is taken only
 while there is room for one result of 500 MB, but that room is not kept for it: when others of
@@ -244,6 +298,9 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/builds/{id}` | status, place in the queue, results |
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
+| `POST /v1/builds/{id}/install-links` | a link that [installs the app on your iPhone](#get-the-app-onto-your-own-iphone) |
+| `GET /v1/builds/{id}/install-links` | what became of the links |
+| `DELETE /v1/builds/{id}/install-links/{link}`, `DELETE /v1/builds/{id}/install-links` | takes back one link, or all of the build with the file (`?file=<name>`: of one result) |
 | `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
 | `DELETE /v1/builds/{id}/lease` | the build goes on although nobody asks for it, see `lease_secs` |
 | `GET /v1/builds` | your latest builds, without their `env_vars` (`?status=`, `?limit=`, at most 100) |
