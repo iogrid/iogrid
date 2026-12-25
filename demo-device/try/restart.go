@@ -14,7 +14,7 @@ import (
 
 // restarts: he presses "start again" while something stands over the app, and hears of an app that runs only when he can use it.
 // Out of the page that explains the choice of a photo iOS once started the app and did not show it, for nine seconds.
-// RESTARTS names the ones to try, "photo list"; without it all.
+// RESTARTS names the ones to try, each as often as it stands there, "photo photo list"; without it all, three times.
 func (v *visitor) restarts() (any, error) {
 	answers := map[string]any{}
 	var wrong error
@@ -26,11 +26,12 @@ func (v *visitor) restarts() (any, error) {
 		{"the card of a contact", "restart-contact", "contact", func() { v.tap(0.5, 0.35) }},
 		{"a plain page", "restart-plain", "list", nil},
 	} {
-		if only := strings.Fields(os.Getenv("RESTARTS")); len(only) > 0 && !slices.Contains(only, page.way) {
-			continue
+		times := 3
+		if only := strings.Fields(os.Getenv("RESTARTS")); len(only) > 0 {
+			times = len(slices.DeleteFunc(only, func(way string) bool { return way != page.way }))
 		}
 		var list []any
-		for n := 1; n <= 3; n++ {
+		for n := 1; n <= times; n++ {
 			at := time.Now()
 			v.ask(page.way)
 			if _, there := v.hears(at, "sheet", 10*time.Second); !there {
@@ -53,7 +54,9 @@ func (v *visitor) restarts() (any, error) {
 				wrong = errors.Join(wrong, errors.New(what))
 			}
 		}
-		answers[page.name] = list
+		if times > 0 {
+			answers[page.name] = list
+		}
 	}
 	return answers, wrong
 }

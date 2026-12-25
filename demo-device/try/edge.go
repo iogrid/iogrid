@@ -329,6 +329,52 @@ func (v *visitor) zones() (any, error) {
 	return answers, wrong
 }
 
+// withTwo pulls with two fingers. The first one goes from the middle to the app's upper edge, the second one comes down in the
+// middle, and both go down. For iOS the first one begins anew when the second one comes, so there it begins at the edge.
+func withTwo(touch func(phase string, id int, x, y float64), p position, picture func(x, y float64) [2]float64, fromRight float64) {
+	deep, long := float64(high), float64(wide)
+	if p.lying() != "portrait" {
+		deep, long = long, deep
+	}
+	do := func(phase string, id int, below, fromRight float64) {
+		at := picture(onGlass(p.lying(), max(1, below*deep), fromRight*long))
+		touch(phase, id, at[0], at[1])
+		time.Sleep(8 * time.Millisecond)
+	}
+	const steps = 15
+	do("down", 0, 0.5, fromRight)
+	for i := range steps {
+		do("move", 0, 0.5*(1-float64(i+1)/steps), fromRight)
+	}
+	time.Sleep(100 * time.Millisecond)
+	do("down", 1, 0.5, 0.4)
+	for i := range steps {
+		part := float64(i+1) / steps
+		do("move", 0, 0.8*part, fromRight)
+		do("move", 1, 0.5+0.3*part, 0.4)
+	}
+	do("up", 0, 0.8, fromRight)
+	do("up", 1, 0.8, 0.4)
+}
+
+// takesTwo says whether iOS takes such a pull when it gets it as it is, without the device. Only then it is a proof that nothing
+// comes through the device.
+func (v *visitor) takesTwo(p position, seen *windows, fromRight float64) (string, error) {
+	say, stop, err := v.past()
+	if err != nil {
+		return "", err
+	}
+	defer stop()
+	time.Sleep(3 * time.Second) // that second program needs a while
+	at := time.Now()
+	withTwo(func(phase string, id int, x, y float64) { say("touch %s %d %f %f", phase, id, x, y) }, p, func(x, y float64) [2]float64 { return [2]float64{x, y} }, fromRight)
+	time.Sleep(600 * time.Millisecond)
+	came := v.came(at)
+	name := fmt.Sprintf("two-past-the-device-%.0f", 100*fromRight)
+	v.shot(name)
+	return fmt.Sprintf("%.0f of 100 from the right end: something came: %v, windows: %q (picture %s.png)", 100*fromRight, came, seen.since(at), name), v.lies(p)
+}
+
 // edges: through the device no finger from an edge brings something of iOS, in all positions that the app names. EDGES names
 // the ones to try, "portrait/landscape-right landscape/as-held".
 func (v *visitor) edges() (any, error) {
@@ -383,7 +429,33 @@ func (v *visitor) edges() (any, error) {
 				return answers, errors.Join(wrong, err)
 			}
 		}
-		what := fmt.Sprintf("%s: %d pulls from its edges; something of iOS came after: %q; the sign: %d times (picture %s.png)", p, len(starts), bad, signs, shot)
+		// And with two fingers: where its messages are, and where its switches.
+		two := []float64{0.7, 0.07}
+		for _, fromRight := range two {
+			at := time.Now()
+			withTwo(func(phase string, id int, x, y float64) { v.touch(phase, id, x, y) }, p, p.inPicture, fromRight)
+			time.Sleep(600 * time.Millisecond)
+			came := v.came(at)
+			seen.note("%s: two fingers, %.2f from its right end: something came: %v, windows: %q", p, fromRight, came, seen.since(at))
+			if !came && v.arrives() {
+				continue
+			}
+			bad = append(bad, fmt.Sprintf("two fingers, %.2f from its right end", fromRight))
+			v.shot(fmt.Sprintf("%s-%d", shot, len(bad)))
+			if err := v.lies(p); err != nil {
+				return answers, errors.Join(wrong, err)
+			}
+		}
+		if p.held == "portrait" && p.lying() == "portrait" {
+			for _, fromRight := range two {
+				said, err := v.takesTwo(p, seen, fromRight)
+				if err != nil {
+					return answers, errors.Join(wrong, err)
+				}
+				fmt.Fprintf(os.Stderr, "VERDICT: LOOK: two fingers past the device, the first one at the edge when the second one comes, %s\n", said)
+			}
+		}
+		what := fmt.Sprintf("%s: %d pulls from its edges, two of them with two fingers; something of iOS came after: %q; the sign: %d times (picture %s.png)", p, len(starts)+len(two), bad, signs, shot)
 		answers[p.String()] = what
 		v.verdict(len(bad) == 0, "%s", what)
 		if len(bad) > 0 {
@@ -673,9 +745,8 @@ func (v *visitor) place() (any, error) {
 	return answers, nil
 }
 
-// hand is a second program for the screen, whose fingers go to iOS as they are. So this trial can lay something over the
-// app, which the visitor cannot.
-func (v *visitor) hand() (swipe func(x, y, toX, toY float64, each time.Duration), stop func(), err error) {
+// past is a second program for the screen, and what is said to it goes past the device: its fingers go to iOS as they are.
+func (v *visitor) past() (say func(format string, args ...any), stop func(), err error) {
 	raw, err := os.ReadFile(filepath.Join(v.reports, "closed.txt"))
 	if err != nil {
 		return nil, nil, err
@@ -700,17 +771,27 @@ func (v *visitor) hand() (swipe func(x, y, toX, toY float64, each time.Duration)
 	if err := cmd.Start(); err != nil {
 		return nil, nil, err
 	}
+	return func(format string, args ...any) { _, _ = fmt.Fprintf(in, format+"\n", args...) },
+		func() { _ = in.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() }, nil
+}
+
+// hand pulls with one finger past the device. So this trial can lay something over the app, which the visitor cannot.
+func (v *visitor) hand() (swipe func(x, y, toX, toY float64, each time.Duration), stop func(), err error) {
+	say, stop, err := v.past()
+	if err != nil {
+		return nil, nil, err
+	}
 	swipe = func(x, y, toX, toY float64, each time.Duration) {
-		_, _ = fmt.Fprintf(in, "touch down 0 %f %f\n", x, y)
+		say("touch down 0 %f %f", x, y)
 		const steps = 15
 		for i := range steps {
 			time.Sleep(each)
 			part := float64(i+1) / steps
-			_, _ = fmt.Fprintf(in, "touch move 0 %f %f\n", x+(toX-x)*part, y+(toY-y)*part)
+			say("touch move 0 %f %f", x+(toX-x)*part, y+(toY-y)*part)
 		}
-		_, _ = fmt.Fprintf(in, "touch up 0 %f %f\n", toX, toY)
+		say("touch up 0 %f %f", toX, toY)
 	}
-	return swipe, func() { _ = in.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() }, nil
+	return swipe, stop, nil
 }
 
 // overTheApp: the messages and the switches of iOS stand over the app all the same. The first touch takes them away.
