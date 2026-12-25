@@ -24,9 +24,11 @@
 //   - When the active providers of [homeaddr.Shared] owners or more are seen
 //     under one address, emits `provider.shared_address` (slog WARN level),
 //     once until that is over. These homes are not told an address then
-//     (GET /api/v1/providers/address) and go off offer. The cause is a proxy
-//     in front of the edge that TRUSTED_PROXY_HOPS does not count, or a
-//     carrier's NAT; that one belongs into CARRIER_NAT_ADDRESSES.
+//     (GET /api/v1/providers/address) and go off offer, but for an address
+//     that is not public: with that one they ask STUN servers. The cause is a
+//     proxy in front of the edge that TRUSTED_PROXY_HOPS does not count, an
+//     edge that does not see its callers, or a carrier's NAT; that one belongs
+//     into CARRIER_NAT_ADDRESSES.
 //
 // Why this is the right shape for the iogridd-side architectural fix:
 //   - It runs entirely on the coordinator side; ships independently

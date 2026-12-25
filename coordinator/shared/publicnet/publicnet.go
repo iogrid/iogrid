@@ -111,13 +111,14 @@ func Control(_, address string, _ syscall.RawConn) error {
 }
 
 func check(ip netip.Addr, own []net.Addr) error {
-	if !special(ip) && !local(ip, own) {
+	if !Special(ip) && !local(ip, own) {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", ip, ErrNotPublic)
 }
 
-func special(ip netip.Addr) bool {
+// Special reports whether ip is no address of the public internet.
+func Special(ip netip.Addr) bool {
 	if !ip.Is4() && !globalV6.Contains(ip) {
 		return true
 	}
@@ -146,7 +147,7 @@ func local(ip netip.Addr, own []net.Addr) bool {
 		case addr.Is6():
 			bits = min(bits, 48)
 		}
-		if !special(addr) && netip.PrefixFrom(addr, bits).Contains(ip) {
+		if !Special(addr) && netip.PrefixFrom(addr, bits).Contains(ip) {
 			return true
 		}
 	}

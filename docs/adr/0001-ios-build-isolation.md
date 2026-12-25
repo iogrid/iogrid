@@ -395,7 +395,7 @@ drops IPv6. What we add:
 | `@host` | Softnet alone lets the VM reach the Mac, through the address of its gateway. That is the Mac's file sharing, remote login and every program that listens on all addresses |
 | `224.0.0.0/4` | the groups to which the devices of a home listen. Softnet counts these addresses as public |
 | `<networks>`: those of the Mac's own public addresses | a Mac with a public address: the other machines in its network have public addresses too, and Softnet alone would allow them |
-| `<networks>`: the /24 around the address that the home has outside | many routers answer there also from the inside, with their settings page and with whatever the owner has opened. The service tells the Mac this address (`GET /api/v1/providers/address`) |
+| `<networks>`: the /24 around the address that the home has outside | many routers answer there also from the inside, with their settings page and with whatever the owner has opened. The service tells the Mac this address (`GET /api/v1/providers/address`), or STUN servers where the service cannot see it |
 | `out proto tcp port 25` | mail servers. A home that sends spam gets its line blocked |
 | the VM asks `1.1.1.1` and `9.9.9.9` for names | the name server that a VM gets is the Mac, and `@host` blocks it. An exception for its port would open the Mac's name service and with it the names in the home network |
 
@@ -424,7 +424,8 @@ long an answer holds, for the builds too.
 - While the address is not known, the Mac begins no build in a VM. It tells the service
   (`cannot_build`), and `iogridd status` says why.
 - An address that is not public does not count: then our server sees a gateway and not the
-  home.
+  home. The program asks two public STUN servers instead, and each address that they tell
+  counts as the home's.
 - This is so on every Mac, also on one that ioGrid trusts with private code. That mark says
   what customers may expect of the Mac, not what the home may expect of them, and such a Mac
   gets builds of everybody. Only the owner of a home can do without the rule:

@@ -629,7 +629,7 @@ mod tests {
 
         async fn ask_outside(&self) -> io::Result<Seen> {
             Ok(Seen {
-                address: Ipv4Addr::new(93, 184, 215, 14),
+                addresses: vec![Ipv4Addr::new(93, 184, 215, 14)],
                 server: Ipv4Addr::new(93, 184, 220, 1),
                 way: Ipv4Addr::new(192, 168, 1, 9),
             })

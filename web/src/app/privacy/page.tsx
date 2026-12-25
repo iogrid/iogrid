@@ -20,7 +20,7 @@ const SECTIONS = [
   },
   {
     h: "2. What we collect — providers",
-    body: "If you install the iogrid daemon: machine fingerprint (OS, arch, CPU/GPU model), IP address while paired, bandwidth byte counters per workload, geolocation (country + region only, derived from your public IP via MaxMind GeoIP2), the address of a Solana wallet if you bind one. NOT collected: file contents, browsing history, account credentials for other services, microphone, camera, keystrokes. If your Mac runs demos of iPhone apps, a visitor's browser can connect straight to it, because that is faster. The visitor can then see the public IP address of your home, and look up from it your region and your internet provider.",
+    body: "If you install the iogrid daemon: machine fingerprint (OS, arch, CPU/GPU model), IP address while paired, bandwidth byte counters per workload, geolocation (country + region only, derived from your public IP via MaxMind GeoIP2), the address of a Solana wallet if you bind one. NOT collected: file contents, browsing history, account credentials for other services, microphone, camera, keystrokes. If your Mac runs demos of apps, a visitor's browser can connect straight to it, because that is faster. The visitor can then see the public IP address of your home, and look up from it your region and your internet provider.",
   },
   {
     h: "3. What we collect — customers",
@@ -36,7 +36,7 @@ const SECTIONS = [
   },
   {
     h: "6. Third-party processors",
-    body: "Stripe (card payments, subscription billing — US, PCI-DSS), Solana on-chain ($GRID — public ledger by design), GitHub (OAuth login, container registry), AWS (S3-compatible bucket for build artifacts — region: eu-central-1), MaxMind (GeoIP2 country lookup — no PII shared), Stalwart self-hosted (mail), NextAuth + JWT (session cookies — server-side only), Google and Cloudflare (public STUN servers: they see your IP address when you use a demo of an app, unless you send everything through iogrid; when your Mac runs such a demo; when you run the command iogrid vpn doctor, which asks them whether UDP gets through; and while you run an earlier version of the provider daemon, which asks them for the address of your home. For the VPN, newer versions ask only our own servers).",
+    body: "Stripe (card payments, subscription billing — US, PCI-DSS), Solana on-chain ($GRID — public ledger by design), GitHub (OAuth login, container registry), AWS (S3-compatible bucket for build artifacts — region: eu-central-1), MaxMind (GeoIP2 country lookup — no PII shared), Stalwart self-hosted (mail), NextAuth + JWT (session cookies — server-side only), Google and Cloudflare (public STUN servers: they see your IP address when you use a demo of an app, unless you send everything through iogrid; when your Mac runs such a demo; and when you run the command iogrid vpn doctor, which asks them whether UDP gets through. They can see it while you run the provider daemon, which needs the address of your home so that customers cannot reach it: it asks our own servers first, and these two only when ours cannot see the address).",
   },
   {
     h: "7. Retention",

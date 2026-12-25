@@ -146,12 +146,13 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 | `ios_runner`: `off` until the owner says yes; `auto` in older files means `off` | `--ios-runner off\|tart\|native` | `off` |
 | `ios_max_builds`: 2 only with 24 GB of memory and 10 processors | `--ios-max-builds 1\|2` | 1 |
 | `ios_keep_images`: how many VM images to keep | `--ios-keep-images` | 2 |
-| `ios_without_home_address`: build also while the server does not tell the home's address; a build could then reach what the router has opened to the internet | `--ios-without-home-address true` | `false` |
+| `ios_without_home_address`: build also while the home's address is not known; a build could then reach what the router has opened to the internet | `--ios-without-home-address true` | `false` |
 | `ios_min_free_gb`: below this no build starts. The first image needs its own size on top | `--ios-min-free-gb` | 40 |
 
-**The home's address comes first.** No build in a VM begins before the coordinator has told
-which address the home has on the internet, because the VM must not reach it. `iogridd status`
-says when the Mac waits for that. When the coordinator is silent for a minute, the Mac takes no
+**The home's address comes first.** No build in a VM begins before the program knows which
+address the home has on the internet, because the VM must not reach it. The coordinator tells
+it, or public STUN servers where the coordinator cannot see it. `iogridd status` says when the
+Mac waits for that. When the coordinator is silent for a minute, the Mac takes no
 new build until it is back; a running one goes on.
 
 **A pause is for builds too.** While the owner has paused the program, or ioGrid has paused
