@@ -1059,6 +1059,8 @@ func TestQueue_DemosDoNotKeepBuildsWaiting(t *testing.T) {
 		{DemosWaitOneMac, 2, "demo build demo build"},
 		{DemosWaitAlways, 2, "build build demo demo"},
 		{DemosWaitNever, 1, "demo build demo build"},
+		{DemosFirst, 1, "demo demo build build"},
+		{DemosFirst, 2, "demo demo build build"},
 	} {
 		t.Run(fmt.Sprint(c.wait, " ", c.macs), func(t *testing.T) {
 			e := newBuildEnv(t)

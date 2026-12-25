@@ -306,4 +306,8 @@ func TestAndroid_DemosOfEachPlatform(t *testing.T) {
 	if err != nil || before != 1 || next != 1 {
 		t.Errorf("before the demo: %d, %d, %v", before, next, err)
 	}
+	d.DemosWait = DemosFirst
+	if got := order(); !slices.Equal(got, []string{forAndroid.ID, forIPhone.ID, build.ID}) {
+		t.Errorf("order %v, want both demos before the build", got)
+	}
 }
