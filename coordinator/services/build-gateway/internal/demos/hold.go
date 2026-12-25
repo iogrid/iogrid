@@ -79,7 +79,8 @@ type HoldAnswer struct {
 
 // Hold gives the lease of a demo to one pod, renews it, and takes down what that pod has
 // seen. Refusals: ErrNoDemo, also for a wrong key, ErrSpent for a second device, and
-// ErrLost for an old Epoch: then the pod has to drop the session at once.
+// ErrLost for an old Epoch: then the pod has to drop the session at once. Only an "End" of the
+// visitor counts from there, too.
 //
 // A pod that gets no answer keeps what it has: nobody else can get the demo without an answer
 // from here either. So its lease may be long over when it renews that, and it gets it, unless
@@ -165,7 +166,14 @@ SELECT status, viewer_key_sha256, device_key_sha256, again_key_sha256, device_at
 				answer.Before = holder
 			}
 		} else if req.Epoch != epoch || req.Relay != holder {
-			return ErrLost
+			if req.End != EndedByVisitor {
+				return ErrLost
+			}
+			// He has pressed "End", and that pod could not say so before another one got his phone. It is his word, whoever brings it.
+			if err := end(ctx, tx, id, req.End); err != nil {
+				return err
+			}
+			return s.answer(ctx, tx, id, answer)
 		}
 		answer.Mine, answer.Epoch = true, epoch
 		answer.Had = again != nil || fresh != nil && req.Device && !spent

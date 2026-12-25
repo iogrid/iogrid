@@ -172,11 +172,13 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, begun_at IS N
 			case b.Status == builds.StatusAwaitingSource:
 				return nil
 			}
+			// workloads-svc may say already that the order waits again, while b does not know yet that it was given back. The begin
+			// of a phone that was there stays all the same: d.Used needs it in the next round.
 			v := s.builds.Views(ctx, b)[0]
 			_, err = s.pool.Exec(ctx, `
 UPDATE build_gateway_demos
    SET builds_before = $2, builds_before_next = $3,
-       begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) END,
+       begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) WHEN device_at IS NOT NULL THEN begun_at END,
        status = CASE WHEN status = 'running' THEN status WHEN $4 OR $5 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
  WHERE id = $1 AND status <> 'ended'`, d.ID, v.BuildsBefore, v.BuildsBeforeNext, v.Status == builds.StatusRunning,
 				// His Mac makes the machine. The status alone does not say so: it is the same while workloads-svc is away.

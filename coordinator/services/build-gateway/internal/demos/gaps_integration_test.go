@@ -188,6 +188,7 @@ func TestFollow_TheMacIsGone(t *testing.T) {
 			gone := func() {
 				t.Helper()
 				e.macs.SetState(order, workloadclient.State{Status: string(builds.StatusQueued), GivenBack: 1, BuildsBefore: new(int)})
+				e.round() // comes before the next look at the state of all builds, or after it
 				if _, err := e.builds.ReapStale(bg, builds.DefaultStaleTTL); err != nil {
 					t.Fatal(err)
 				}

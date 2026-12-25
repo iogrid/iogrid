@@ -71,7 +71,19 @@ func TestHold_DeviceComesBack(t *testing.T) {
 	if a := e.hold(d.ID, HoldRequest{Relay: "c:1", As: AsDevice, KeySHA256: hexHash(again)}); a.Mine || a.State.State != Ended || a.State.Reason != EndedByMaker {
 		t.Fatalf("%+v", a)
 	}
+	// Its visitor has pressed "End" in a pod that could not say so, and that has lost the phone since. Nobody else has said it.
+	e.hold(foreign.ID, HoldRequest{Relay: "a:1", Epoch: 1, Device: true, Release: true})
+	b := e.hold(foreign.ID, HoldRequest{Relay: "b:1", As: AsDevice, KeySHA256: hexHash(ofForeign)})
+	refused(t, "the old pod says that nobody touches it", ask(foreign.ID, HoldRequest{Relay: "a:1", Epoch: 1, End: Idle}), ErrLost)
 	if a := e.state(foreign); a.State != Running {
+		t.Errorf("%+v", a)
+	}
+	for range 2 {
+		if a := e.hold(foreign.ID, HoldRequest{Relay: "a:1", Epoch: 1, End: EndedByVisitor}); a.Mine || a.State.State != Ended || a.State.Reason != EndedByVisitor {
+			t.Fatalf("%+v", a)
+		}
+	}
+	if a := e.hold(foreign.ID, HoldRequest{Relay: "b:1", Epoch: b.Epoch, Device: true}); a.State.State != Ended {
 		t.Errorf("%+v", a)
 	}
 }
