@@ -156,6 +156,8 @@ When you have set a number of starts, one is given back when no Mac was free or 
 other start counts, also when the visitor only waited or the app did not start. The results of the build are kept as long as a link to it
 works, and count into [what we keep for you](./submit-ios-build.md#limits) until then: end a link that you do not need any more.
 
+A phone whose visitor has never been there, because the answer to his start was lost, ends by itself 5 minutes after the start.
+
 ## What is kept, and what your app can see
 
 - We store no picture, no touch and no text of a visitor, and write none into a log.
