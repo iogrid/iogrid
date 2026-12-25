@@ -20,6 +20,8 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
@@ -840,6 +842,9 @@ func TestWhoPays(t *testing.T) {
 		"given up":                  {workloadclient.State{Status: "failed", ExitCode: -1, Abandoned: true}, true, 7 * m, 0},
 		"never begun":               {workloadclient.State{Status: "failed", ExitCode: -1}, false, 7 * m, 0},
 		"never begun, cancelled":    {workloadclient.State{Status: "cancelled", ExitCode: -1}, false, 7 * m, 0},
+		"no Mac in 24 hours":        {workloadclient.State{Status: "failed", ExitCode: -1, Abandoned: true}, false, 24 * 60 * m, 0},
+		"8 hours without a start":   {workloadclient.State{Status: "timed_out", ExitCode: 124}, false, 8 * 60 * m, 0},
+		"refused by the Mac":        {workloadclient.State{Status: "rejected", ExitCode: -1}, false, 1 * m, 0},
 	} {
 		for _, reported := range []bool{true, false} {
 			e := newRestartEnv(t)
@@ -857,6 +862,48 @@ func TestWhoPays(t *testing.T) {
 			}
 			t.Run(fmt.Sprintf("%s, reported=%v", name, reported), func(t *testing.T) { e.wantCharged(t, b.ID, c.charge) })
 		}
+	}
+}
+
+// A Mac that falls silent, or says with retry that it was stopped, gives its build back. That
+// costs nothing, how long it ran and how near its time was to its end, and is so only once:
+// whatever the second Mac does counts like the first one's.
+func TestWhoPays_AfterAMacWasLost(t *testing.T) {
+	const m = time.Minute
+	for name, c := range map[string]struct {
+		silentAfter time.Duration
+		then        workloadclient.State
+		charge      int
+	}{
+		"the second one builds it":         {5 * m, workloadclient.State{Status: "succeeded"}, 4},
+		"silent just before the time over": {60*m - time.Second, workloadclient.State{Status: "failed", ExitCode: 65}, 4},
+		"the second one is lost too":       {5 * m, workloadclient.State{Status: "failed", ExitCode: -1, Abandoned: true}, 0},
+		"cancelled on the second one":      {5 * m, workloadclient.State{Status: "cancelled", ExitCode: -1}, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.credit.Grant("ws-1", 100*credit.Grid)
+			b := e.submitted(t, validSubmit())
+			e.disp.SetState(b.ID, workloadclient.State{Status: "running", StartedAt: e.clock.Now(), ProviderID: "mac-1"})
+			e.report(t, b.ID, builds.StatusRunning, 0)
+			e.clock.Advance(c.silentAfter + 15*m)
+			e.disp.SetState(b.ID, workloadclient.State{Status: "queued", GivenBack: 1})
+			if got := e.reconcile(t, b.ID); !got.Hold.Open || got.SettleDue != nil || e.credit.Calls(credittest.Close) != 0 {
+				t.Fatalf("its credit is not kept for the second Mac: %+v, due %v", got.Hold, got.SettleDue)
+			}
+			if _, err := e.gateway().Job(bg, b.ID); err != nil {
+				t.Fatal(err)
+			}
+			c.then.StartedAt, c.then.FinishedAt = e.clock.Now(), e.clock.Now().Add(4*m)
+			c.then.ProviderID, c.then.GivenBack = "mac-2", 1
+			e.clock.Advance(20 * m)
+			e.disp.SetState(b.ID, c.then)
+			e.reconcile(t, b.ID)
+			e.wantCharged(t, b.ID, c.charge)
+			if left, want := e.credit.Available("ws-1"), 100*credit.Grid-credittest.Price*credit.Amount(c.charge); left != want {
+				t.Fatalf("left %s, want %s", left, want)
+			}
+		})
 	}
 }
 

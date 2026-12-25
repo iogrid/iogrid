@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -108,8 +109,8 @@ type Client struct {
 
 // New returns a client. transport shows billing-svc who calls; nil means the default one.
 func New(baseURL string, transport http.RoundTripper) (*Client, error) {
-	if baseURL == "" {
-		return nil, errors.New("credit: the address of billing-svc is not set")
+	if u, err := url.Parse(baseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, errors.New("credit: BILLING_SVC_URL is not set, or no http address")
 	}
 	return &Client{base: strings.TrimRight(baseURL, "/"), http: &http.Client{Transport: transport, Timeout: longest}}, nil
 }

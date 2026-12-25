@@ -190,7 +190,11 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 			case h.WorkspaceID != o.WorkspaceID:
 				return &credit.Refusal{Code: credit.OtherContent, Message: "this build belongs to another workspace"}
 			case h.Refused != "":
-				return &credit.Refusal{Code: h.Refused, Message: "refused before"}
+				no := &credit.Refusal{Code: h.Refused, Message: "refused before"}
+				if h.Refused == credit.Insufficient {
+					no.Needed, no.Available = Price*credit.Amount(minutes), l.credit[o.WorkspaceID]
+				}
+				return no
 			case !h.Open:
 				return &credit.Refusal{Code: credit.Closed, Message: "the hold of this build is closed"}
 			case h.ReservedMinutes != minutes || h.APIKey != o.APIKey:
