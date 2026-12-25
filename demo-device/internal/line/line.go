@@ -1,7 +1,7 @@
 // Package line is the way of this machine to the relay, and the way back when it breaks (docs/contracts/demo-v1,
 // "A line that breaks"). The phone is here, with everything in it, and nowhere else. So a line that breaks ends
 // nothing: this side connects again, for as long as it runs. Whoever ends the demo ends its order, and with that this
-// machine.
+// machine. Only when that word cannot come any more, because the Mac has no line at all, this side ends itself: after a day.
 //
 // The key of the order opens the demo once, and what is in the app may read it afterwards. To come back this side makes
 // a second key. Its hash goes to the relay with the hello, the key itself only when it comes back. It stands in no file,
@@ -50,6 +50,9 @@ const (
 type Line struct {
 	url, key string
 	first    time.Duration
+	// Alone is how long this side goes on when nobody can be reached after there was a connection. The order of a Mac
+	// that is not heard of ends after 15 minutes. So by then it is over for long, and the machine must not stay for ever.
+	Alone time.Duration
 
 	again string // the second key
 	hash  string // its SHA-256
@@ -71,7 +74,7 @@ func New(url, key string, first time.Duration) *Line {
 	_, _ = rand.Read(b[:]) // it never fails
 	again := base64.RawURLEncoding.EncodeToString(b[:])
 	sum := sha256.Sum256([]byte(again))
-	return &Line{url: url, key: key, first: first, again: again, hash: hex.EncodeToString(sum[:]), spent: make(chan struct{})}
+	return &Line{url: url, key: key, first: first, Alone: 24 * time.Hour, again: again, hash: hex.EncodeToString(sum[:]), spent: make(chan struct{})}
 }
 
 // Spent is closed when the first key opens nothing any more. Before that no program of a stranger may come here.
@@ -124,7 +127,7 @@ func Again(err error) (again bool, _ error) {
 	}
 }
 
-// Connect tries until the relay takes this side, or says no. Only a relay that never answered at all is given up.
+// Connect tries until the relay takes this side, or says no. A relay that never answered at all is given up, and see Alone.
 func (l *Line) Connect(ctx context.Context, ping func(context.Context, []byte) bool) (*websocket.Conn, error) {
 	// What waits in the memory of the system cannot be dropped any more. So there is little of it.
 	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, _ string, c syscall.RawConn) error {
@@ -138,7 +141,7 @@ func (l *Line) Connect(ctx context.Context, ping func(context.Context, []byte) b
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // the key is for this address only
 	}
 	defer client.CloseIdleConnections()
-	end := time.Now().Add(l.first)
+	begun := time.Now()
 	for second := l.known; ; {
 		key := l.key
 		if second {
@@ -159,7 +162,7 @@ func (l *Line) Connect(ctx context.Context, ping func(context.Context, []byte) b
 		}
 		switch {
 		case res == nil:
-			if !l.was && time.Now().After(end) {
+			if !l.was && time.Since(begun) > l.first {
 				return nil, fmt.Errorf("no connection to the relay: %s", why(err))
 			}
 		case res.StatusCode == http.StatusGone:
@@ -171,6 +174,9 @@ func (l *Line) Connect(ctx context.Context, ping func(context.Context, []byte) b
 			// Not the relay's word: an entry that has just started says 404 until it knows its ways.
 		case res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests:
 			return nil, fmt.Errorf("the relay does not take this device: %d", res.StatusCode)
+		}
+		if l.was && time.Since(begun) > l.Alone {
+			return nil, fmt.Errorf("no connection to the relay for %s", l.Alone)
 		}
 		l.Pause(ctx)
 		if ctx.Err() != nil {

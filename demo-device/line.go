@@ -39,7 +39,9 @@ func (d *demo) connection(ctx context.Context) error {
 	}
 }
 
-func (d *demo) connect(ctx context.Context) (*websocket.Conn, error) { return d.line.Connect(ctx, d.answers) }
+func (d *demo) connect(ctx context.Context) (*websocket.Conn, error) {
+	return d.line.Connect(ctx, d.answers)
+}
 
 // serve sends and reads until one of the two ends.
 func (d *demo) serve(ctx context.Context, conn *websocket.Conn, ways *direct.Ways) error {

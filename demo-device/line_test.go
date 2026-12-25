@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -73,8 +74,9 @@ func (n *next) do(f func()) { n.mu.Lock(); defer n.mu.Unlock(); f() }
 
 const firstKey = "the-first-key"
 
-// newLineWorld is a program without a phone: only its line to the relay is under test. silence: in place of 40 s.
-func newLineWorld(t *testing.T, silence ...time.Duration) (*world, *next) {
+// newLineWorld is a program without a phone: only its line to the relay is under test. silence: in place of 40 s, and
+// alone in place of a day.
+func newLineWorld(t *testing.T, silence, alone time.Duration) (*world, *next) {
 	n := &next{conns: make(chan *websocket.Conn, 4)}
 	n.Server = httptest.NewServer(n)
 	t.Cleanup(n.CloseClientConnections)
@@ -82,7 +84,8 @@ func newLineWorld(t *testing.T, silence ...time.Duration) (*world, *next) {
 	log.SetFlags(0)
 	log.SetOutput(w.log)
 	// Nobody who does not answer at first is waited for.
-	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(n.URL, "http"), key: firstKey, first: time.Nanosecond, silence: append(silence, 0)[0]})
+	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(n.URL, "http"), key: firstKey, first: time.Nanosecond, silence: silence})
+	w.demo.line.Alone = cmp.Or(alone, w.demo.line.Alone)
 	w.demo.visit = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(cancel)
@@ -126,7 +129,7 @@ func (w *world) spends(what string) {
 // The line breaks, and the relay is away for longer than the first connection is tried, or the entry before it does not
 // know it yet. The program comes back with its second key, each time with a higher number.
 func TestLine_ComesBack(t *testing.T) {
-	w, relay := newLineWorld(t)
+	w, relay := newLineWorld(t, 0, 0)
 	hash := w.begins(1)
 	time.Sleep(100 * time.Millisecond)
 	if w.isSpent() {
@@ -179,7 +182,7 @@ func TestLine_ComesBack(t *testing.T) {
 
 // The line breaks before the program hears that its second key counts.
 func TestLine_WordIsLost(t *testing.T) {
-	w, relay := newLineWorld(t)
+	w, relay := newLineWorld(t, 0, 0)
 	hash := w.begins(1)
 	_ = w.conn.CloseNow()
 	if w.begins(2) != hash || w.isSpent() { // the relay did not hear the hello either: the first key is still good
@@ -194,7 +197,7 @@ func TestLine_WordIsLost(t *testing.T) {
 	}
 
 	// Somebody else has used the first key.
-	w, relay = newLineWorld(t)
+	w, relay = newLineWorld(t, 0, 0)
 	w.begins(1)
 	relay.do(func() { relay.hash = strings.Repeat("0", 64) })
 	_ = w.conn.CloseNow()
@@ -227,7 +230,7 @@ func TestLine_FirstConnection(t *testing.T) {
 // It does not hammer at a relay that takes the connection and lets go of it at once, as one does whose demo
 // is still another pod's.
 func TestLine_Pauses(t *testing.T) {
-	w, relay := newLineWorld(t)
+	w, relay := newLineWorld(t, 0, 0)
 	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); {
 		select {
 		case c := <-relay.conns:
@@ -247,7 +250,7 @@ func TestLine_Pauses(t *testing.T) {
 // The program ends by itself: its phone is broken, or somebody stops it. It says so, and the relay need not
 // wait for it. A picture is on its way at that moment.
 func TestLine_GoodBye(t *testing.T) {
-	w, _ := newLineWorld(t)
+	w, _ := newLineWorld(t, 0, 0)
 	w.begins(1)
 	ctx, stop := context.WithCancel(t.Context())
 	broken := errors.New("the phone is broken")
@@ -273,9 +276,41 @@ func TestLine_GoodBye(t *testing.T) {
 	}
 }
 
+// A Mac without any line: its order ended long ago, and nobody can say that to its machine. The machine ends itself, but only after a day,
+// and only when there was no connection all the time.
+func TestLine_NobodyAnyMore(t *testing.T) {
+	if d := newDemo(settings{}).line.Alone; d != 24*time.Hour {
+		t.Errorf("after %s", d)
+	}
+	w, relay := newLineWorld(t, 0, 3*time.Second)
+	hash := w.begins(1)
+	relay.do(func() { relay.hash = hash })
+	w.send(`{"t":"kept"}`)
+	away := func(status int) { relay.do(func() { relay.away = status }) }
+	for number := 2; number < 5; number++ { // each time it is away for a while, and in all for longer than that
+		away(http.StatusServiceUnavailable)
+		_ = w.conn.CloseNow()
+		time.Sleep(1200 * time.Millisecond)
+		away(0)
+		w.begins(number)
+		w.send(`{"t":"kept"}`) // so the pauses begin anew
+	}
+	away(-1)
+	from := time.Now()
+	_ = w.conn.CloseNow()
+	select {
+	case err := <-w.ended:
+		if took := time.Since(from); err == nil || !strings.Contains(err.Error(), "no connection to the relay for 3s") || took < 3*time.Second {
+			t.Errorf("after %s: %v", took, err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("it tries for ever")
+	}
+}
+
 // The system does not say that a line is dead when nothing goes out. The pings of the relay say that it is not.
 func TestLine_SilentRelay(t *testing.T) {
-	w, _ := newLineWorld(t, 600*time.Millisecond)
+	w, _ := newLineWorld(t, 600*time.Millisecond, 0)
 	w.begins(1)
 	_ = w.conn.CloseRead(t.Context())
 	for range 15 { // it leaves the answer out behind something that it has just sent
