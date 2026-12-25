@@ -36,6 +36,7 @@ import base64
 import binascii
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import plistlib
@@ -176,7 +177,7 @@ def asc_get(resource, query, attempts=4, pause=5):
             if e.code in (401, 403):
                 raise SigningError("App Store Connect refused the API key: it is revoked, wrong, or lacks "
                                    f"access to certificates and profiles ({problem}).", *ASC_SECRETS)
-        except (urllib.error.URLError, TimeoutError) as e:
+        except (OSError, http.client.HTTPException) as e:
             problem = str(e)
         if attempt < attempts:
             time.sleep(pause)
