@@ -53,6 +53,18 @@ const (
 
 	// TooManyRights is said by the package install: no archive has the rights of its app.
 	TooManyRights = "package_too_many_rights"
+
+	// These are for an app for Android, and said by the packages apk and install.
+	NotSigned           = "package_not_signed"
+	SignatureTooOld     = "package_signature_too_old"
+	DebugKey            = "package_debug_key"
+	Debuggable          = "package_debuggable"
+	TargetTooOld        = "package_target_too_old"
+	PartOfAnApp         = "package_split"
+	IsBundle            = "package_is_bundle"
+	ResourcesCompressed = "package_resources_compressed"
+	NotTheBuild         = "package_not_the_build"
+	KeyChanged          = "package_key_changed"
 )
 
 var texts = map[string]string{
@@ -71,6 +83,17 @@ var texts = map[string]string{
 	Damaged:        "it is not whole",
 	SigningTool:    "it has the identifier of a tool that signs apps",
 	TooManyRights:  "its .entitlements files name more rights than an app has",
+
+	NotSigned:           "it has no signature that Android takes",
+	SignatureTooOld:     "it only has the oldest kind of signature, and new phones do not take that; sign it with apksigner, after zipalign",
+	DebugKey:            "it is signed with the key of a debug variant, so it is only for the phone of its maker",
+	Debuggable:          "it is a debug variant, so it is only for the phone of its maker",
+	TargetTooOld:        "it was made for a version of Android so old that new phones refuse it",
+	PartOfAnApp:         "it is only a part of an app",
+	IsBundle:            "it is a bundle for the Play Store, and a phone installs only an APK",
+	ResourcesCompressed: "its resources.arsc is packed or lies at a wrong place, and new phones do not take that; run zipalign before apksigner",
+	NotTheBuild:         "it is not the file that the build returned, with a signature and nothing else",
+	KeyChanged:          "it is signed with another key than this app was until now",
 }
 
 // Problem says what is wrong with the archive. Any other error of Check says that the
@@ -177,6 +200,10 @@ type checker struct {
 	most    limits
 	damaged string        // the word for a file that cannot be unpacked, NotAnApp if empty
 	inflate io.ReadCloser // used again for each file
+
+	// look gets the content of each file that is no link, as the one of the method file. It may
+	// be nil.
+	look func(e *entry, content io.Reader)
 }
 
 // broken is a file that cannot be unpacked, or is another one then.
@@ -490,7 +517,11 @@ func (c *checker) files(entries []entry, listStart uint64) error {
 // checked reads e. If it is a link, it also looks where that leads.
 func (c *checker) checked(r *bufio.Reader, e *entry, room uint64) error {
 	if e.kind != link {
-		return c.file(r, e, room, nil, nil)
+		var look func(io.Reader)
+		if c.look != nil {
+			look = func(content io.Reader) { c.look(e, content) }
+		}
+		return c.file(r, e, room, nil, look)
 	}
 	var target bytes.Buffer
 	if err := c.file(r, e, room, nil, func(content io.Reader) { _, _ = target.ReadFrom(content) }); err != nil {

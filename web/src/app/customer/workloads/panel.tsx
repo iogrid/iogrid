@@ -24,6 +24,7 @@ const TYPE_LABELS: Record<string, string> = {
   WORKLOAD_TYPE_DOCKER: "Docker container",
   WORKLOAD_TYPE_GPU: "GPU compute",
   WORKLOAD_TYPE_IOS_BUILD: "iOS build",
+  WORKLOAD_TYPE_ANDROID_BUILD: "Android build",
 };
 
 const TYPES = Object.keys(TYPE_LABELS) as WorkloadType[];

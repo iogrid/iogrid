@@ -167,10 +167,12 @@ function workloadLabel(k: string): string {
     WORKLOAD_TYPE_DOCKER: "Docker",
     WORKLOAD_TYPE_GPU: "GPU",
     WORKLOAD_TYPE_IOS_BUILD: "iOS build",
+    WORKLOAD_TYPE_ANDROID_BUILD: "Android build",
     bandwidth: "Bandwidth",
     docker: "Docker",
     gpu: "GPU",
     ios_build: "iOS build",
+    android_build: "Android build",
   };
   return map[k] ?? k;
 }

@@ -170,6 +170,8 @@ function workloadLabel(k: string): string {
       return "GPU compute";
     case "WORKLOAD_TYPE_IOS_BUILD":
       return "iOS build";
+    case "WORKLOAD_TYPE_ANDROID_BUILD":
+      return "Android build";
     default:
       return k;
   }

@@ -323,6 +323,8 @@ export function workloadTypeLabel(t: string | number): string {
       return "GPU";
     case "WORKLOAD_TYPE_IOS_BUILD":
       return "iOS build";
+    case "WORKLOAD_TYPE_ANDROID_BUILD":
+      return "Android build";
     default:
       return typeof t === "string" ? t : "Workload";
   }

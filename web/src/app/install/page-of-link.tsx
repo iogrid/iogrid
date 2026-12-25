@@ -8,12 +8,12 @@ import { InstallLink } from "./link";
 
 /**
  * What a messenger shows of the link, the same for everybody: who fetches a preview is not told
- * whose app it is. There is no canonical address and no og:url: a program could take that one for
+ * whose app it is, nor for which phone. There is no canonical address and no og:url: a program could take that one for
  * the link, and the part behind the # would be gone.
  */
 export function previewOf(at: At): Metadata {
   const { title } = HEADS[at];
-  const description = "Open this link on your iPhone.";
+  const description = "Open this link on your phone.";
   return {
     title: { absolute: title },
     description,

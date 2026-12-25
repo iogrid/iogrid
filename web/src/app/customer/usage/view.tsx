@@ -15,7 +15,8 @@ type WorkloadTypeName =
   | "WORKLOAD_TYPE_BANDWIDTH"
   | "WORKLOAD_TYPE_DOCKER"
   | "WORKLOAD_TYPE_GPU"
-  | "WORKLOAD_TYPE_IOS_BUILD";
+  | "WORKLOAD_TYPE_IOS_BUILD"
+  | "WORKLOAD_TYPE_ANDROID_BUILD";
 
 export function UsageView() {
   const { id: wsId, error: wsError } = useWorkspace();
@@ -103,6 +104,7 @@ export function UsageView() {
           <option value="WORKLOAD_TYPE_DOCKER">Docker</option>
           <option value="WORKLOAD_TYPE_GPU">GPU</option>
           <option value="WORKLOAD_TYPE_IOS_BUILD">iOS build</option>
+          <option value="WORKLOAD_TYPE_ANDROID_BUILD">Android build</option>
         </select>
       </div>
 
