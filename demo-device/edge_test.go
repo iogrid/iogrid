@@ -24,6 +24,15 @@ func finger(phase string, x, y float64) string {
 	return fmt.Sprintf(`{"t":"touch","phase":"%s","x":%v,"y":%v,"id":0}`, phase, x, y)
 }
 
+// turned is when he has turned the phone and iOS knows.
+func turned(w *world, to string) {
+	before := len(w.calls())
+	w.send(`{"t":"rotate","to":"` + to + `"}`)
+	for end := time.Now().Add(10 * time.Second); !slices.Contains(w.calls()[before:], "screen: turn "+to) && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // positions is the app's list of them, as plutil writes it.
 func positions(device string, names ...string) string {
 	list := "<key>UISupportedInterfaceOrientations" + device + "</key><array>"
@@ -67,11 +76,7 @@ func TestEdges(t *testing.T) {
 			t.Setenv("STAND_IN_INFO", app.positions)
 			w := shown(t)
 			for _, held := range []string{"portrait", "landscape", "portrait"} {
-				before := len(w.calls())
-				w.send(`{"t":"rotate","to":"` + held + `"}`)
-				for end := time.Now().Add(10 * time.Second); !slices.Contains(w.calls()[before:], "screen: turn "+held) && time.Now().Before(end); {
-					time.Sleep(10 * time.Millisecond)
-				}
+				turned(w, held)
 				for name, at := range from {
 					in, moved := app.in[held][name]
 					if !moved {
@@ -362,10 +367,22 @@ func TestSecondFingerWhileTheFirstIsAtAnEdge(t *testing.T) {
 		does []string
 		want []string
 	}{
-		{"the first one is at the edge", []string{finger("down", 0.4, 0.5), finger("move", 0.4, 0.01), second("down", 0.6, 0.5), finger("move", 0.4, 0.5), key, second("move", 0.6, 0.9), finger("up", 0.4, 0.5)},
-			[]string{"down 0 0.40000 0.50000", "move 0 0.40000 0.01000", "move 0 0.40000 0.06865", "down 1 0.60000 0.50000", "move 0 0.40000 0.50000", "move 1 0.60000 0.90000", "up 0 0.40000 0.50000"}},
+		// On its way back it is still at the edge for a while, and iOS must not hear of that.
+		{"the first one is at the edge", []string{finger("down", 0.4, 0.5), finger("move", 0.4, 0.01), second("down", 0.6, 0.5), finger("move", 0.4, 0.05), second("move", 0.6, 0.6), key, finger("move", 0.45, 0.06), key,
+			finger("move", 0.4, 0.5), key, second("move", 0.6, 0.9), finger("up", 0.4, 0.5)},
+			[]string{"down 0 0.40000 0.50000", "move 0 0.40000 0.01000", "move 0 0.40000 0.06865", "down 1 0.60000 0.50000", "move 0 0.40000 0.06865", "move 1 0.60000 0.60000", "move 0 0.45000 0.06865",
+				"move 0 0.40000 0.50000", "move 1 0.60000 0.90000", "up 0 0.40000 0.50000"}},
 		{"the second one rests at the edge, and the first one is there", []string{second("down", 0.4, 0.5), second("move", 0.4, 0.02), finger("down", 0.6, 0.01), finger("move", 0.6, 0.5), second("up", 0.4, 0.02)},
-			[]string{"down 1 0.40000 0.50000", "move 1 0.40000 0.02000", "move 1 0.40000 0.06865", "down 0 0.60000 0.06865", "move 0 0.60000 0.50000", "up 1 0.40000 0.02000"}},
+			[]string{"down 1 0.40000 0.50000", "move 1 0.40000 0.02000", "move 1 0.40000 0.06865", "down 0 0.60000 0.14874", "move 0 0.60000 0.50000", "up 1 0.40000 0.06865"}},
+		// The half of the switches: there iOS takes a hand from deeper.
+		{"the first one is at the edge on the right", []string{finger("down", 0.8, 0.5), finger("move", 0.8, 0.01), second("down", 0.6, 0.5), finger("move", 0.8, 0.1), key, finger("move", 0.8, 0.5), finger("up", 0.8, 0.5)},
+			[]string{"down 0 0.80000 0.50000", "move 0 0.80000 0.01000", "move 0 0.80000 0.14874", "down 1 0.60000 0.50000", "move 0 0.80000 0.14874", "move 0 0.80000 0.50000", "up 0 0.80000 0.50000"}},
+		{"the first one waits there when the second one comes", []string{finger("down", 0.8, 0.01), second("down", 0.6, 0.5), finger("move", 0.8, 0.05), finger("up", 0.8, 0.5)},
+			[]string{"down 1 0.60000 0.50000", "down 0 0.80000 0.14874", "move 0 0.80000 0.14874", "up 0 0.80000 0.50000"}},
+		{"the second one comes there", []string{finger("down", 0.4, 0.5), second("down", 0.8, 0.1), second("move", 0.8, 0.5), second("up", 0.8, 0.5)},
+			[]string{"down 0 0.40000 0.50000", "down 1 0.80000 0.14874", "move 1 0.80000 0.50000", "up 1 0.80000 0.50000"}},
+		{"one finger alone begins there", []string{finger("down", 0.8, 0.1), finger("move", 0.8, 0.5), finger("up", 0.8, 0.5)},
+			[]string{"down 0 0.80000 0.10000", "move 0 0.80000 0.50000", "up 0 0.80000 0.50000"}},
 		{"the first one is not at an edge", []string{finger("down", 0.4, 0.5), second("down", 0.6, 0.5), finger("up", 0.4, 0.5)},
 			[]string{"down 0 0.40000 0.50000", "down 1 0.60000 0.50000", "up 0 0.40000 0.50000"}},
 		{"it was lifted before", []string{finger("down", 0.4, 0.5), finger("move", 0.4, 0.01), finger("up", 0.4, 0.01), second("down", 0.6, 0.5), second("up", 0.6, 0.5)},
@@ -373,6 +390,13 @@ func TestSecondFingerWhileTheFirstIsAtAnEdge(t *testing.T) {
 	} {
 		if got := w.glass(c.does...); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %q", c.name, got)
+		}
+	}
+	turned(w, "landscape") // the glass's top is on the right of his picture then, and its right half is the lower one
+	for y, in := range map[float64]float64{0.2: 0.93135, 0.8: 0.85126} {
+		want := []string{"down 0 0.50000 0.50000", fmt.Sprintf("move 0 0.99000 %.5f", y), fmt.Sprintf("move 0 %.5f %.5f", in, y), "down 1 0.40000 0.50000", "up 0 0.50000 0.50000"}
+		if got := w.glass(finger("down", 0.5, 0.5), finger("move", 0.99, y), second("down", 0.4, 0.5), finger("up", 0.5, 0.5)); !slices.Equal(got, want) {
+			t.Errorf("he has turned the phone, the first one is at %v: %q", y, got)
 		}
 	}
 	if err := w.end(); err != nil {

@@ -36,6 +36,11 @@ import (
 // and switches for so much of it before such a corner as corner says.
 const top, side, switches, corner = 60.0 / 874, 35.0 / 402, 60.0 / 402, 175.0 / 874
 
+// Of two fingers iOS takes one for its switches that began deeper: 60 points below the top of the glass, 35 from its right side, in
+// the only pull that tried it. So for a hand the right half of the top is closed this deep. Where iOS's own part ends is not
+// measured yet.
+const forTwo = 130.0 / 874
+
 // So far a finger may slip and is still a tap; for iOS that is about 10 points.
 const slipX, slipY = 0.025, 0.012
 
@@ -50,6 +55,7 @@ const held = "held"
 type first struct {
 	waits bool // iOS knows nothing of it yet
 	kept  bool // iOS has it further in, until it comes there itself
+	two   bool // it is one of two
 	x, y  float64
 	since time.Time
 }
@@ -61,11 +67,14 @@ func (d *demo) furtherIn(f *first, x, y float64) (float64, float64, bool) {
 	wide, long := d.wide, d.phone.mayTurn
 	d.mu.Unlock()
 	// On the glass. When the visitor has turned the phone, its top is on the right of his picture.
-	atX, atY, began := x, y, f.y
+	atX, atY, across, began := x, y, f.x, f.y
 	if wide {
-		atX, atY, began = y, 1-x, 1-f.x
+		atX, atY, across, began = y, 1-x, f.y, 1-f.x
 	}
 	inX, inY := atX, max(atY, top)
+	if f.two && across > 0.5 {
+		inY = max(atY, forTwo)
+	}
 	if long {
 		left, right := side, side
 		if began < corner {
@@ -90,7 +99,7 @@ func (d *demo) furtherIn(f *first, x, y float64) (float64, float64, bool) {
 func (d *demo) touch(ctx context.Context, f *first, m wire.Message) {
 	switch m.Phase {
 	case "down":
-		*f = first{x: m.X, y: m.Y, since: time.Now()}
+		*f = first{two: d.glass[1-m.ID].down, x: m.X, y: m.Y, since: time.Now()}
 		if _, _, closed := d.furtherIn(f, m.X, m.Y); closed {
 			f.waits = true
 			time.AfterFunc(toHold, func() { d.hands.put(wire.Message{T: held, ID: m.ID}) })
@@ -130,7 +139,7 @@ func (d *demo) rests(ctx context.Context, f *first, id int) {
 }
 
 func (d *demo) begin(ctx context.Context, f *first, id int) {
-	f.waits, f.kept = false, true
+	f.waits, f.kept, f.two = false, true, d.glass[1-id].down
 	x, y, _ := d.furtherIn(f, f.x, f.y)
 	d.finger(ctx, "down", id, x, y)
 }
@@ -142,15 +151,17 @@ type onGlass struct {
 }
 
 // finger gives a finger to iOS. A second one makes a new hand of both (screen.swift): for iOS the first one begins once more, where
-// it is by then. It may have gone to a closed edge in the meantime, so it goes further in before.
+// it is by then. It may have gone to a closed edge in the meantime, so it goes further in before, and iOS has it there until it comes
+// there itself.
 func (d *demo) finger(ctx context.Context, phase string, id int, x, y float64) {
 	other := &d.glass[1-id]
 	switch {
 	case phase == "up":
 		d.glass = [2]onGlass{} // a hand is lifted as a whole
 	case phase == "down" && !d.glass[id].down && other.down:
-		if inX, inY, closed := d.furtherIn(&first{x: other.x, y: other.y}, other.x, other.y); closed {
-			other.x, other.y = inX, inY
+		began := first{kept: true, two: true, x: other.x, y: other.y}
+		if inX, inY, closed := d.furtherIn(&began, other.x, other.y); closed {
+			d.began[1-id], other.x, other.y = began, inX, inY
 			d.fromOutside(ctx, "touch move %d %.5f %.5f", 1-id, inX, inY)
 		}
 		fallthrough

@@ -69,7 +69,8 @@ type demo struct {
 	dark    bool       // nothing is on the glass but the clock
 	lit     time.Time  // since when something is
 	looks   int        // how often that has changed
-	glass   [2]onGlass // the fingers that iOS has; only act uses it
+	began   [2]first   // the visitor's fingers; only act uses them
+	glass   [2]onGlass // and those that iOS has
 	unseen  bool       // the app runs, and for the visitor it has stopped: iOS does not show it
 	screen  eye        // nil as long as the visitor sees nothing
 	number  uint32
@@ -541,7 +542,6 @@ func (d *demo) comeBack(ctx context.Context) {
 // act does what the visitor wants, one thing after the other.
 func (d *demo) act(ctx context.Context) {
 	var down [2]bool // fingers
-	var at [len(down)]first
 	for {
 		m, err := d.hands.take(ctx)
 		if err != nil {
@@ -558,7 +558,7 @@ func (d *demo) act(ctx context.Context) {
 		case "touch":
 			if m.Phase == "down" || m.Phase == "move" || m.Phase == "up" {
 				down[m.ID] = m.Phase != "up"
-				d.touch(ctx, &at[m.ID], m)
+				d.touch(ctx, &d.began[m.ID], m)
 			}
 		case "text":
 			d.write(ctx, m.Text)
@@ -574,7 +574,7 @@ func (d *demo) act(ctx context.Context) {
 				}
 			}
 		case held:
-			d.rests(ctx, &at[m.ID], m.ID)
+			d.rests(ctx, &d.began[m.ID], m.ID)
 		case back:
 			d.comeBack(ctx)
 		case "rotate":
