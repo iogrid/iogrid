@@ -231,12 +231,11 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/schedule", api.GetProviderSchedule)
 				r.Post("/schedule", api.UpdateProviderSchedule)
 				r.Get("/audit/stream", api.StreamProviderAudit)
-				r.Get("/earnings", api.GetProviderEarnings)
-				// Headline-card surface for /provide/earnings page (#324).
-				// summary returns lifetime/last_30d/last_7d/pending +
-				// workload count; payout-method is the user's election
+				// What he earned with all his Macs, from the ledger (ADR 0009).
+				r.Get("/earnings", api.Earnings(""))
+				r.Get("/earnings/builds", api.Earnings("/builds"))
+				// payout-method is the user's election
 				// (CASH_USDC | FREE_VPN | CHARITY | UNSPECIFIED).
-				r.Get("/earnings/summary", api.GetProviderEarningsSummary)
 				r.Get("/payout-method", api.GetProviderPayoutMethod)
 				r.Put("/payout-method", api.SetProviderPayoutMethod)
 				// Per-owner primary-daemon picker (#325). Used by the
@@ -301,6 +300,9 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/credit/accounts/{id}/freeze", api.Ledger("/v1/credit/accounts/{id}/freeze"))
 				r.Get("/alarms", api.Ledger("/v1/alarms"))
 				r.Post("/alarms/{id}/close", api.Ledger("/v1/alarms/{id}/close"))
+				r.Get("/earnings/{id}", api.Ledger("/v1/earnings/{id}"))
+				r.Get("/earnings/{id}/builds", api.Ledger("/v1/earnings/{id}/builds"))
+				r.Post("/earnings/{id}/stop", api.Ledger("/v1/earnings/{id}/stop"))
 			})
 
 			// /transparency ----------------------------------------------

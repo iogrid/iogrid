@@ -20,11 +20,12 @@ type ledgerCall struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	Amount      string `json:"amount,omitempty"`
 	Frozen      *bool  `json:"frozen,omitempty"`
+	Stopped     *bool  `json:"stopped,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 	By          string `json:"by,omitempty"`
 }
 
-// The id of a build, a workspace or an alarm.
+// The id of a build, a workspace, an alarm or an owner.
 var ledgerID = regexp.MustCompile(`^[0-9a-f-]{1,36}$`)
 
 // Ledger passes a call of an operator on to a path of billing-svc and its answer
@@ -36,6 +37,9 @@ var ledgerID = regexp.MustCompile(`^[0-9a-f-]{1,36}$`)
 //	POST /api/v1/admin/credit/accounts/{id}/freeze  {"frozen", "reason"}
 //	GET  /api/v1/admin/alarms
 //	POST /api/v1/admin/alarms/{id}/close            {}
+//	GET  /api/v1/admin/earnings/{id}                what the owner of a Mac earned
+//	GET  /api/v1/admin/earnings/{id}/builds
+//	POST /api/v1/admin/earnings/{id}/stop           {"stopped", "reason"}: his payouts
 func (a *API) Ledger(path string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !mustAdmin(w, r) {
@@ -70,27 +74,34 @@ func (a *API) Ledger(path string) http.HandlerFunc {
 			}
 			body = bytes.NewReader(raw)
 		}
-
-		fwd := a.Clients.BillingRaw
-		if fwd.BaseURL == "" || fwd.ServiceToken == "" || fwd.HTTPClient == nil {
-			writeError(w, http.StatusServiceUnavailable, "billing_unavailable", "billing-svc is not configured")
-			return
-		}
-		req, err := http.NewRequestWithContext(r.Context(), r.Method, strings.TrimRight(fwd.BaseURL, "/")+to, body)
-		if err != nil {
-			writeFault(w, r, err)
-			return
-		}
-		req.Header.Set("Authorization", "Bearer "+fwd.ServiceToken)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := fwd.HTTPClient.Do(req)
-		if err != nil {
-			writeFault(w, r, err)
-			return
-		}
-		defer resp.Body.Close()
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
+		a.toLedger(w, r, to, body)
 	}
+}
+
+// toLedger sends a call to a path of billing-svc and its answer back.
+func (a *API) toLedger(w http.ResponseWriter, r *http.Request, path string, body io.Reader) {
+	if a.Clients == nil || a.Clients.BillingRaw.BaseURL == "" || a.Clients.BillingRaw.ServiceToken == "" || a.Clients.BillingRaw.HTTPClient == nil {
+		writeError(w, http.StatusServiceUnavailable, "billing_unavailable", "billing-svc is not configured")
+		return
+	}
+	fwd := a.Clients.BillingRaw
+	if q := r.URL.Query().Encode(); q != "" {
+		path += "?" + q
+	}
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, strings.TrimRight(fwd.BaseURL, "/")+path, body)
+	if err != nil {
+		writeFault(w, r, err)
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+fwd.ServiceToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := fwd.HTTPClient.Do(req)
+	if err != nil {
+		writeFault(w, r, err)
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
 }

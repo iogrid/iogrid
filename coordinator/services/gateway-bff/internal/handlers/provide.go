@@ -368,38 +368,6 @@ func (a *API) streamAudit(w http.ResponseWriter, r *http.Request, pid string) {
 	}), 15*time.Second).ServeHTTP(w, r)
 }
 
-// GetProviderEarnings returns just the earnings summary (faster than
-// the full dashboard when the caller only needs the headline number).
-//
-//	GET /api/v1/provide/earnings?provider_id=<UUID>&start=<ISO>&end=<ISO>
-func (a *API) GetProviderEarnings(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.FromContext(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
-		return
-	}
-	pid, _, ok := a.resolveOwnedProviderID(w, r, claims.UserID().String())
-	if !ok {
-		return
-	}
-	if pid == "" {
-		writeProtoJSON(w, http.StatusOK, &providersv1.GetEarningsSummaryResponse{})
-		return
-	}
-	window := parseTimeWindow(r)
-	resp, err := a.Clients.ProvidersDashboard.GetEarningsSummary(r.Context(), &providersv1.GetEarningsSummaryRequest{
-		ProviderId: &commonv1.UUID{Value: pid},
-		Window:     window,
-	})
-	if err != nil {
-		writeUpstreamError(w, r, err)
-		return
-	}
-	// protojson so totalEarned / byWorkloadType Money fields arrive as
-	// camelCase {currency, micros} the web protobuf-es client can read. #633.
-	writeProtoJSON(w, http.StatusOK, resp)
-}
-
 // resolveOwnedProviderID figures out which provider the request should
 // be scoped to, GATED ON OWNERSHIP. Order of precedence:
 //

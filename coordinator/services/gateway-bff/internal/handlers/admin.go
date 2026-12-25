@@ -29,13 +29,11 @@ func (a *API) ListAbuseQueue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// GetAdminProviderEarnings returns the billing-svc earnings headline
-// (lifetime / last_30d / last_7d / pending + settled on-chain $GRID +
-// settled-build count) for ANY provider, by path UUID. This is the
-// operator surface: unlike /provide/earnings/summary it is NOT gated on
-// ownership (the caller is staff, not the provider's owner) — the gate
-// is RequireRole("ADMIN") at the router plus the mustAdmin re-check
-// here (defence-in-depth, fail-closed).
+// GetAdminProviderEarnings returns what ANY machine earned, by path UUID
+// (lifetime / last_30d / last_7d / not paid + paid). This is the
+// operator surface: it is NOT gated on ownership (the caller is staff,
+// not the provider's owner) — the gate is RequireRole("ADMIN") at the
+// router plus the mustAdmin re-check here (defence-in-depth, fail-closed).
 //
 // Why this exists (#758): an operator's own account owns a DIFFERENT
 // provider than the one that ran an iOS build — so /provide/earnings
@@ -46,10 +44,8 @@ func (a *API) ListAbuseQueue(w http.ResponseWriter, r *http.Request) {
 //	GET /api/v1/admin/providers/{id}/earnings
 //	-> 200 { summary: { totalEarned, settledGrid, settledBuilds, ... } }
 //
-// Reuses billing-svc.EarningsService.GetEarningsSummary — the SAME RPC
-// the owner-scoped surface uses — so the operator and the provider see
-// an identical number for the same provider (no parallel computation to
-// drift). protojson so the web/admin protobuf-shaped client reads
+// billing-svc reads it from the same view as the owner's own page, so the
+// two cannot disagree. protojson so the web/admin protobuf-shaped client reads
 // camelCase Money fields (#633).
 func (a *API) GetAdminProviderEarnings(w http.ResponseWriter, r *http.Request) {
 	if !mustAdmin(w, r) {
