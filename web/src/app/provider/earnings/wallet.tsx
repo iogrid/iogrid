@@ -7,7 +7,7 @@ import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ApiError, browserApi } from "@/lib/api";
-import { truncateMiddle } from "@/lib/format";
+import { formatMoment, truncateMiddle } from "@/lib/format";
 import { encodeSignature } from "@/lib/solana/siws";
 import type { OwnerWallet, WalletAsk } from "@/lib/types";
 
@@ -87,7 +87,7 @@ export function PayoutWalletCard() {
               <span className="text-muted-foreground">
                 {wallet.usable
                   ? "You will be paid to this wallet."
-                  : `New. It is used from ${moment(wallet.usable_at)}; nothing is paid before.`}
+                  : `New. It is used from ${formatMoment(wallet.usable_at)}; nothing is paid before.`}
               </span>
             </p>
           ) : (
@@ -153,13 +153,4 @@ export function PayoutWalletCard() {
       ) : null}
     </section>
   );
-}
-
-function moment(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }

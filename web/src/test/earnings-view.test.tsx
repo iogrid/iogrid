@@ -67,7 +67,7 @@ describe("EarningsView", () => {
     await screen.findByText("15.3 $GRID");
     expect(screen.getByText("15.3 $GRID").parentElement).toHaveTextContent("9 builds");
     expect(screen.getByText("3.4 $GRID").parentElement).toHaveTextContent(
-      /2 builds, the next from .*28/,
+      /2 builds, the next from .*28.*\d{1,2}:\d{2}/,
     );
     expect(screen.getByText("5.1 $GRID").parentElement).toHaveTextContent("3 builds");
     expect(screen.getByText("6.8 $GRID").parentElement).toHaveTextContent("4 builds");
@@ -96,7 +96,7 @@ describe("EarningsView", () => {
     };
     render(<EarningsView />);
     expect((await screen.findByText("b1")).parentElement).toHaveTextContent(
-      /4 minutes.*Can be paid out from .*21/,
+      /4 minutes.*Can be paid out from .*21.*\d{1,2}:\d{2}/,
     );
     expect(screen.getByText("b2").parentElement).toHaveTextContent("Refunded to the customer");
     expect(screen.getByText("b3").parentElement).toHaveTextContent(

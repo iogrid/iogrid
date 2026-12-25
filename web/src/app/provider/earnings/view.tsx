@@ -9,7 +9,7 @@ import {
 } from "@/components/dashboard/provider-empty-state";
 import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api";
-import { formatLedgerGrid, truncateMiddle } from "@/lib/format";
+import { formatLedgerGrid, formatMoment, truncateMiddle } from "@/lib/format";
 import { transactionUrl } from "@/lib/solana/explorer";
 import { useProviderOwnership } from "@/lib/use-provider-ownership";
 import { cn } from "@/lib/utils";
@@ -294,7 +294,7 @@ function Transaction({ signature, network }: { signature: string; network: strin
 function stateOf(b: EarningBuild): string {
   switch (b.state) {
     case "waiting":
-      return `Can be paid out from ${day(b.payable_from)}`;
+      return `Can be paid out from ${formatMoment(b.payable_from)}`;
     case "payable":
       return "Can be paid out";
     case "in_payout":
@@ -313,7 +313,7 @@ function stateOf(b: EarningBuild): string {
 }
 
 function nextOn(sums: OwnerEarnings | null): string | undefined {
-  return sums?.next_payable_at ? `the next from ${day(sums.next_payable_at)}` : undefined;
+  return sums?.next_payable_at ? `the next from ${formatMoment(sums.next_payable_at)}` : undefined;
 }
 
 function builds(n: number): string {
