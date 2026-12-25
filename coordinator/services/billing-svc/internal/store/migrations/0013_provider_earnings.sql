@@ -4,6 +4,10 @@
 -- +goose Up
 -- +goose StatementBegin
 
+-- The version before still books while this runs. All three at once, before anything else:
+-- taken one by one they come in another order than a booking takes them, and both stop.
+LOCK TABLE credit_account, credit_hold, credit_entry IN SHARE ROW EXCLUSIVE MODE;
+
 -- One row for one charged build, written by the close of its hold. Its amount is counted
 -- by the database from the charge and the share, and is 0 for a build on one's own Mac.
 CREATE TABLE earning (

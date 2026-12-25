@@ -1,0 +1,20 @@
+// Gradle reads this before each build of this machine. The plugin of React Native looks for Hermes'
+// compiler on Windows, macOS and Linux for Intel, and ends every other release build with "OS not
+// recognized". Its packages hold the one for Linux on Intel, and this machine runs that. So an app
+// that names no compiler gets our program that finds it, and one that leaves the system open, as
+// the template of Expo does, gets that of Linux. Any other name stays. A project without React
+// Native notices nothing.
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('com.facebook.react') {
+        project.afterEvaluate {
+            def react = project.extensions.findByName('react')
+            if (!react?.hasProperty('hermesCommand')) return
+            def named = react.hermesCommand.getOrElse('')
+            if (named.trim().isEmpty()) {
+                react.hermesCommand.set('/usr/local/bin/iogrid-hermesc')
+            } else if (named.contains('%OS-BIN%')) {
+                react.hermesCommand.set(named.replace('%OS-BIN%', 'linux64-bin'))
+            }
+        }
+    }
+}

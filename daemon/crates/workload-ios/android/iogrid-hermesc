@@ -1,0 +1,47 @@
+#!/bin/bash
+# Hermes' compiler, for the plugin of React Native. Its packages hold one for Linux on Intel, and
+# this machine runs programs for Intel; the plugin only does not look for it here. So
+# `iogrid.gradle` names this program to the plugin. It starts in the folder of the app, finds the
+# compiler that the plugin takes on Linux for Intel, and becomes it.
+set -euo pipefail
+
+# The nearest node_modules/<package> from a folder upwards, as node finds it, and where that
+# really is: with pnpm the packages of a package lie beside its real folder.
+nearest() { # <folder> <package>
+  local at=$1
+  until [ -d "$at/node_modules/$2" ]; do
+    [ "$at" != / ] || return 1
+    at=$(dirname "$at")
+  done
+  cd -P "$at/node_modules/$2" && pwd
+}
+
+looked=
+# Become the compiler, if it is there.
+take() { # <file> <arguments...>
+  [ ! -f "$1" ] || exec "$@"
+  looked+="  $1"$'\n'
+}
+
+no_compiler() { # <why>
+  echo "iogrid: Hermes' compiler was not found: $1" >&2
+  echo "Install the packages of the app before Gradle starts, or name the compiler in" >&2
+  echo "android/app/build.gradle: react { hermesCommand = \"/path/to/hermesc\" }" >&2
+  exit 1
+}
+
+# One that was built from the source of Hermes goes first, as with the plugin.
+if [ -n "${REACT_NATIVE_OVERRIDE_HERMES_DIR:-}" ]; then
+  take "$REACT_NATIVE_OVERRIDE_HERMES_DIR/build/bin/hermesc" "$@"
+fi
+native=$(nearest "$PWD" react-native) ||
+  no_compiler "no node_modules/react-native in $PWD or above it"
+take "$native/ReactAndroid/hermes-engine/build/hermes/bin/hermesc" "$@"
+
+# Until 0.82 it is a part of React Native, since 0.83 a package of its own. In this order: the
+# bytecode of the wrong one ends the app when it starts, and the package of 0.82 is empty.
+take "$native/sdks/hermesc/linux64-bin/hermesc" "$@"
+if package=$(nearest "$native" hermes-compiler); then
+  take "$package/hermesc/linux64-bin/hermesc" "$@"
+fi
+no_compiler $'none of these is there:\n'"${looked%$'\n'}"
