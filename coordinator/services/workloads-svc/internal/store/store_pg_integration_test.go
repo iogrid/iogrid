@@ -40,6 +40,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -506,6 +507,69 @@ func TestPostgres_DeliverOrRelease(t *testing.T) {
 	}
 }
 
+// TestPostgres_AndroidBuild: an Android build and what a Mac says about itself come back as
+// they were written, and the queue has both kinds of builds.
+func TestPostgres_AndroidBuild(t *testing.T) {
+	pool, cleanup := newPostgresPool(t)
+	defer cleanup()
+	wipeAndMigrate(t, pool)
+	s := NewPostgres(pool)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	w := &Workload{ID: uuid.NewString(), Type: TypeAndroidBuild, Status: StatusQueued, SubmittedAt: now, Labels: map[string]string{"build_id": "bld_1"},
+		AndroidBuild: &AndroidBuildSpec{Upload: true, RepoURL: "https://example.com/shop.git", GitRef: "main", BuildCommand: "./gradlew test",
+			Image: "iogrid-android:1", CPU: 4, MemoryMiB: 12288, TimeoutSecs: 600, AnyOwner: true, Demo: true}}
+	ios := fullIOSWorkload()
+	ios.SubmittedAt = now.Add(-time.Second)
+	container := &Workload{ID: uuid.NewString(), Type: TypeDocker, Status: StatusQueued, SubmittedAt: now}
+	if err := errors.Join(s.CreateWorkload(ctx, w), s.CreateWorkload(ctx, ios), s.CreateWorkload(ctx, container)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetWorkload(ctx, w.ID)
+	if err != nil || got.IOSBuild != nil || !reflect.DeepEqual(got.AndroidBuild, w.AndroidBuild) || got.Type != TypeAndroidBuild {
+		t.Fatalf("came back as %+v, %v", got, err)
+	}
+	if live, err := s.ListLiveBuilds(ctx); err != nil || len(live) != 2 || live[0].ID != ios.ID || live[1].ID != w.ID {
+		t.Fatalf("queue = %+v, %v", live, err)
+	}
+	for _, b := range []*Workload{w, ios} {
+		a := &Assignment{ID: uuid.NewString(), WorkloadID: b.ID, ProviderID: "mac-1", CreatedAt: now, DeliveredAt: now, LastSeenAt: now, LatestStatus: StatusDispatched}
+		if err := s.ClaimBuild(ctx, a, 1); b == w && err != nil || b == ios && !errors.Is(err, ErrInvalidState) {
+			t.Errorf("%s: %v; both count for the room of a Mac", b.Type, err)
+		}
+	}
+	if live, err := s.DeliverAssignments(ctx, "mac-1"); err != nil || len(live) != 1 || live[0].WorkloadID != w.ID {
+		t.Errorf("delivered %+v, %v", live, err)
+	}
+	if last, err := s.LastBuildAttempts(ctx, "mac-1", 5); err != nil || len(last) != 1 || last[0].Image != "iogrid-android:1" {
+		t.Errorf("last attempts %+v, %v", last, err)
+	}
+
+	for _, m := range []Mac{
+		{ProviderID: "says nothing", LastPollAt: now},
+		{ProviderID: "nothing", LastPollAt: now, Platforms: []string{}},
+		{ProviderID: "both", LastPollAt: now, Platforms: []string{PlatformIOS, PlatformAndroid}, MemoryMiB: 12288},
+	} {
+		if err := s.SaveMac(ctx, &m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A pod of the release before writes only the columns that it knows.
+	if _, err := pool.Exec(ctx, `INSERT INTO build_macs (provider_id, last_poll_at) VALUES ('older pod', $1)`, now); err != nil {
+		t.Fatal(err)
+	}
+	macs, err := s.Macs(ctx, now)
+	if err != nil || len(macs) != 4 {
+		t.Fatalf("%+v, %v", macs, err)
+	}
+	for _, m := range macs {
+		want := map[string][2]bool{"says nothing": {true, false}, "nothing": {false, false}, "both": {true, true}, "older pod": {true, false}}[m.ProviderID]
+		if m.Takes(PlatformIOS) != want[0] || m.Takes(PlatformAndroid) != want[1] || (m.MemoryMiB == 12288) != (m.ProviderID == "both") {
+			t.Errorf("%+v", m)
+		}
+	}
+}
+
 // TestPostgres_UpdateAttempt pins the SQL behind a build's transitions.
 func TestPostgres_UpdateAttempt(t *testing.T) {
 	pool, cleanup := newPostgresPool(t)
@@ -528,8 +592,8 @@ func TestPostgres_UpdateAttempt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if live, err := s.ListLiveIOSBuilds(ctx); err != nil || len(live) != 1 || live[0].ID != w.ID {
-		t.Fatalf("ListLiveIOSBuilds = %+v, %v", live, err)
+	if live, err := s.ListLiveBuilds(ctx); err != nil || len(live) != 1 || live[0].ID != w.ID {
+		t.Fatalf("ListLiveBuilds = %+v, %v", live, err)
 	}
 
 	// An error leaves everything as it was.
@@ -560,7 +624,7 @@ func TestPostgres_UpdateAttempt(t *testing.T) {
 	if a.LatestStatus != StatusFailed || !a.DeliveredAt.Equal(now) || !a.LastSeenAt.Equal(now) {
 		t.Errorf("attempt = %+v", a)
 	}
-	if live, _ := s.ListLiveIOSBuilds(ctx); len(live) != 0 {
+	if live, _ := s.ListLiveBuilds(ctx); len(live) != 0 {
 		t.Errorf("ended build is still live")
 	}
 	if err := s.CancelWorkload(ctx, w.ID, "x"); !errors.Is(err, ErrInvalidState) {
