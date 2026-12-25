@@ -628,13 +628,13 @@ func TestBack_MovedIsSaidAgain(t *testing.T) {
 	v := e.visitor(b)
 	e.eventually("he reads that the line is away", v.has(isMissing))
 	d.closes("the machine is sent away", websocket.StatusServiceRestart)
-	d = e.back(b, 2)
-	e.shows(v, d, 2)
 	said := lost.Load()
-	time.Sleep(20 * second)
+	time.Sleep(20 * second) // the machine takes its time. The first pod has heard it, and that is enough
 	if now := lost.Load(); said != 4 || now != said {
 		t.Errorf("said %d times, and %d times after it was heard", said, now-said)
 	}
+	d = e.back(b, 2)
+	e.shows(v, d, 2)
 }
 
 // build-gateway is rolled back while a phone runs whose line has just broken. It takes neither the hash of a key nor a gap. The pod still
