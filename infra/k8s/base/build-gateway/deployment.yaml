@@ -83,6 +83,22 @@ spec:
                 secretKeyRef:
                   name: identity-svc-secrets
                   key: IOGRID_SERVICE_TOKEN
+            # The token that build-gateway shows to identity-svc when it asks for the wallet of
+            # a workspace. Both take it from this one Secret, which the installation makes
+            # (docs/RUNBOOKS.md, section 5). Without it identity-svc refuses that call.
+            - name: IDENTITY_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-internal-token
+                  key: IDENTITY_INTERNAL_TOKEN
+                  optional: true
+            # Where the builds are kept. Without it they are kept in memory, and the log says so.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: iogrid-build-gateway-db
+                  key: DATABASE_URL
+                  optional: true
           envFrom:
             - configMapRef:
                 name: build-gateway-config

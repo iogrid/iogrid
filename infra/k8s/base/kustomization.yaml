@@ -16,9 +16,8 @@ resources:
   - namespaces
   - priorityclass.yaml
   - data
-  # The 2 per-svc SealedSecrets (identity-svc-secrets, proxy-gateway-secrets)
-  # that #640 / #637-killer-#2 needs. Wired into base so a Flux/kustomize apply
-  # PROVISIONS them — they are NOT a deploy/boot blocker on #646: the sealed
+  # The SealedSecret identity-svc-secrets that #640 / #637-killer-#2 needs. Wired
+  # into base so a Flux/kustomize apply PROVISIONS it — it is NOT a deploy/boot blocker on #646: the sealed
   # values are the SAME phase0 Google placeholders + real IOGRID_SERVICE_TOKEN
   # the live identity-svc already boots with (sha256-verified equal to the live
   # literal env, 2026-06-03). The secret only needs to EXIST + be structurally
