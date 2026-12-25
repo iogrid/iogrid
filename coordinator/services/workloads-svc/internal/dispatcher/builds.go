@@ -147,6 +147,7 @@ var waitingForIOS = map[fit]string{
 	noVM:        "the connected Macs build without a virtual machine, which is only for builds of their owners without a signing certificate",
 	cannotBuild: "the Macs that could run it have a problem at the moment",
 	noRoom:      "the Macs that could run it cannot load the image of this Xcode version at the moment",
+	noMemory:    "the Macs that could run it have no memory free for it at the moment",
 	preparing:   "a Mac is being prepared for builds; it waits until that is done",
 	fits:        "it waits for a free Mac",
 }
@@ -210,10 +211,16 @@ func (d *D) fits(m store.Mac, w *store.Workload) fit {
 	if (m.CannotFetch != "" || w.Type == store.TypeAndroidBuild) && !slices.Contains(m.Images, w.BuildImage()) {
 		return noRoom
 	}
-	if w.Type == store.TypeAndroidBuild && w.BuildMemoryMiB() > m.MemoryMiB {
+	if !hasMemory(m, w, 0) {
 		return noMemory
 	}
 	return fits
+}
+
+// hasMemory reports whether a Mac has the memory for w beside machines that take taken MiB of it.
+// A program that says nothing about memory runs builds for the iPhone alone, as many as it says.
+func hasMemory(m store.Mac, w *store.Workload, taken int) bool {
+	return w.BuildMemoryMiB() <= m.MemoryMiB-taken || w.Type == store.TypeIOSBuild && !m.SaysMemory
 }
 
 // load is what a Mac has at the moment.
@@ -291,15 +298,17 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		return nil, nil, err
 	}
 
-	free := m // with the memory that is left in this answer
+	needed, begun := 0, 0 // MiB of all builds that it has, and of those that it has begun
 	for _, a := range live {
-		if a.LatestStatus != store.StatusDispatched {
-			active = append(active, a.ID)
-			continue
-		}
 		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
 		if err != nil {
 			return nil, nil, err
+		}
+		if a.LatestStatus != store.StatusDispatched {
+			active = append(active, a.ID)
+			needed += w.BuildMemoryMiB()
+			begun += w.BuildMemoryMiB()
+			continue
 		}
 		if f := entrusted(m, w); f != fits && trustErr == nil {
 			d.takeAway(ctx, a, waitingFor(w, f))
@@ -308,23 +317,31 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			job, err := d.job(ctx, w)
 			if err == nil {
 				handovers = append(handovers, Handover{Attempt: a, Build: w, Job: job, NativeAllowed: nativeAllowed(m, w)})
-				// What it has counts once more here if its program has already taken it off:
-				// then the next build waits until this one has begun. The other way round the
-				// machines of one answer could need more than there is.
-				free.MemoryMiB -= w.BuildMemoryMiB()
 			} else {
 				d.jobFailed(w, err)
 			}
 		}
 		active = append(active, a.ID)
+		needed += w.BuildMemoryMiB()
 	}
 
+	// whole is the Mac when nothing runs there, and free what is left of it in this answer. The
+	// Mac may still be busy with a build that is over here, or it may not have got the answer
+	// with one that is on its way: the smaller number counts. A program that says only what is
+	// free may have taken such a build off or not. Then the next one waits until it has begun.
+	whole, free := m, m
+	if whole.MemoryMiB = m.MachinesMiB; whole.MemoryMiB == 0 {
+		whole.MemoryMiB = m.MemoryMiB + begun
+	}
+	free.MemoryMiB = min(m.MemoryMiB, whole.MemoryMiB-needed)
+
 	room := d.room(m)
+	var before []*store.Workload // those that wait until this Mac has memory for them
 	for _, w := range queue {
 		if len(active) >= room {
 			break
 		}
-		if d.fits(free, w) != fits {
+		if d.fits(whole, w) != fits {
 			continue
 		}
 		if !w.GivenBackAt.IsZero() {
@@ -333,6 +350,13 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			} else if wait {
 				continue
 			}
+		}
+		// One goes past those only if it will also fit beside each of them. So nothing that
+		// comes later takes the memory for which a build waits.
+		inTheWay := func(b *store.Workload) bool { return !hasMemory(whole, w, b.BuildMemoryMiB()) }
+		if d.fits(free, w) != fits || slices.ContainsFunc(before, inTheWay) {
+			before = append(before, w)
+			continue
 		}
 		// Before the build is taken from the queue: if this fails, it stays there.
 		job, err := d.job(ctx, w)
@@ -348,7 +372,8 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			ID: uuid.NewString(), WorkloadID: w.ID, ProviderID: m.ProviderID, LatestStatus: store.StatusDispatched,
 			CreatedAt: now, DeliveredAt: now, LastSeenAt: now, Deadline: now.Add(d.attemptTimeout),
 		}
-		if err := d.Store.ClaimBuild(ctx, a, room); errors.Is(err, store.ErrInvalidState) {
+		// Not room: another poll of this Mac may have given away the same memory meanwhile.
+		if err := d.Store.ClaimBuild(ctx, a, len(active)+1); errors.Is(err, store.ErrInvalidState) {
 			continue // another Mac, or another poll of this one, was faster
 		} else if err != nil {
 			return nil, nil, err
@@ -566,7 +591,7 @@ func (d *D) buildsInTheWay(macs []store.Mac, loads map[string]load, w *store.Wor
 	for _, m := range macs {
 		l := loads[m.ProviderID]
 		n += l.builds
-		if w.Type == store.TypeAndroidBuild && w.BuildMemoryMiB() > m.MemoryMiB-l.memory {
+		if !hasMemory(m, w, l.memory) {
 			continue
 		}
 		room += max(d.room(m)-l.all, 0)

@@ -41,8 +41,8 @@
     "about": "The query of a poll and what workloads-svc understands. The program of the provider has to send what the case with its name here says.",
     "cases": [
       {"name": "a program of today", "query": "protocol=2&runner=tart&max_builds=1", "platforms": ["ios"], "memory_mib": 0},
-      {"name": "both platforms", "query": "protocol=2&runner=tart&max_builds=2&platforms=ios%2Candroid&memory_mib=12288&images=iogrid-ios%3A5%2Ciogrid-android%3A1", "platforms": ["ios", "android"], "memory_mib": 12288, "images": ["iogrid-ios:5", "iogrid-android:1"]},
-      {"name": "only android", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288&images=iogrid-android%3A1", "platforms": ["android"], "memory_mib": 12288, "images": ["iogrid-android:1"]},
+      {"name": "both platforms", "query": "protocol=2&runner=tart&max_builds=2&platforms=ios%2Candroid&memory_mib=12288&machines_mib=12288&images=iogrid-ios%3A5%2Ciogrid-android%3A1", "platforms": ["ios", "android"], "memory_mib": 12288, "machines_mib": 12288, "images": ["iogrid-ios:5", "iogrid-android:1"]},
+      {"name": "only android", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288&machines_mib=12288&images=iogrid-android%3A1", "platforms": ["android"], "memory_mib": 12288, "machines_mib": 12288, "images": ["iogrid-android:1"]},
       {"name": "a word that is not known", "query": "protocol=2&runner=tart&max_builds=1&platforms=ios%2Cwatch", "platforms": ["ios"], "memory_mib": 0},
       {"name": "nothing that is known", "query": "protocol=2&runner=tart&max_builds=1&platforms=watch", "platforms": [], "memory_mib": 0},
       {"name": "an empty list is no missing one", "query": "protocol=2&runner=tart&max_builds=1&platforms=", "platforms": [], "memory_mib": 0},
@@ -64,7 +64,10 @@
       {"name": "the image does not start there", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288&images=iogrid-android%3A1&cannot_start=iogrid-android%3A1", "trusted": true, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 4096, "any_owner": false}, "gets": false},
       {"name": "too little memory", "query": "protocol=2&runner=tart&max_builds=2&platforms=android&memory_mib=4096&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 12288, "any_owner": false}, "gets": false},
       {"name": "the iPhone as ever", "query": "protocol=2&runner=tart&max_builds=1", "trusted": true, "order": {"platform": "ios", "image": "iogrid-ios:5"}, "gets": true},
-      {"name": "images change nothing for the iPhone", "query": "protocol=2&runner=tart&max_builds=1&platforms=ios%2Candroid&memory_mib=0&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "ios", "image": "iogrid-ios:5"}, "gets": true},
+      {"name": "images change nothing for the iPhone", "query": "protocol=2&runner=tart&max_builds=1&platforms=ios%2Candroid&memory_mib=8192&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "ios", "image": "iogrid-ios:5"}, "gets": true},
+      {"name": "an iPhone order beside a small one", "query": "protocol=2&runner=tart&max_builds=2&platforms=ios%2Candroid&memory_mib=8192&machines_mib=12288&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "ios", "image": "iogrid-ios:5"}, "gets": true},
+      {"name": "too little memory for the iPhone", "query": "protocol=2&runner=tart&max_builds=2&platforms=ios%2Candroid&memory_mib=8191&machines_mib=12288&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "ios", "image": "iogrid-ios:5"}, "gets": false},
+      {"name": "no memory at all", "query": "protocol=2&runner=tart&max_builds=2&platforms=ios%2Candroid&memory_mib=0&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "ios", "image": "iogrid-ios:5"}, "gets": false},
       {"name": "a provider for android only", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "ios", "image": "iogrid-ios:5"}, "gets": false}
     ]
   },

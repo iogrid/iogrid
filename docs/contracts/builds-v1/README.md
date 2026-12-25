@@ -52,14 +52,19 @@ in events and in the daemon, and `android_build` in the table of `workloads-svc`
 | Parameter | |
 |---|---|
 | `platforms` | `ios,android`: what the owner allows and the provider can do. Missing: `ios`. Words that are not known are left out. Without `ios` in it no iPhone order comes |
-| `memory_mib` | the most memory that this provider can give to one more machine now: without what its running machines have, what the orders need that it has not begun yet, and 4096 for itself. Missing or no number: 0 |
+| `memory_mib` | the most memory that this provider can give to one more machine now: without what its running machines have, what the orders need that it has not begun yet, and 4096 for itself. No number: 0. Missing: 0 for an Android order; the program is one for the iPhone alone, and memory is no question for it, as ever |
+| `machines_mib` | the most memory that all its machines can have together. With it the service sees which orders `memory_mib` is already without, and takes none off twice. Missing: the next order that needs memory waits until the ones before it have begun |
 | `images` | is sent with every poll that has `android`, and names every image that is ready there. Until now it came only with `cannot_fetch`; what it means for the iPhone is unchanged |
 
 `max_builds`, `cannot_build`, `cannot_start`, `cannot_fetch`, `protocol` stay, and count for both platforms together.
 
 An Android order goes to a provider only when **all** of these hold (section `choices`): `android` is in `platforms`; `runner` is not `native`; the
 provider is trusted, or the order has `any_owner`; `images` has its image and `cannot_start` has not; `cannot_build` is empty; its `memory_mib`
-is not more than the poll's; there is room in `max_builds`. Of the Android orders in one answer the memory is added up; an iPhone order counts 8192.
+is not more than the poll's; there is room in `max_builds`. An iPhone order needs 8192, and a poll with `memory_mib` that says less gets none. The memory of
+all orders in one answer is added up.
+
+An order that waits only because the memory is taken holds back those behind it in the line: such a one goes to this provider only if it would also fit beside the
+one that waits. So smaller orders never take the memory for which a bigger one waits.
 
 What the customer reads while he waits says "machine", not "Mac", for an Android order.
 
