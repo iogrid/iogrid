@@ -96,9 +96,13 @@ func TestAndroid_MemoryOfOneAnswer(t *testing.T) {
 			if !slices.Equal(ids(got), want) {
 				t.Fatalf("got %v of %v, want %v", ids(got), builds, want)
 			}
-			// It has not begun them, and asks again with what is left: the same ones, and no other.
-			if again := e.poll(e.replica(), e.androidMac("mac-1", 2, 0)); !slices.Equal(ids(again), want) {
-				t.Errorf("then %v", ids(again))
+			// It has not begun them, and asks again with what is left: the same ones, and no other. Both
+			// were given at one moment, so nothing says which comes first now.
+			again := ids(e.poll(e.replica(), e.androidMac("mac-1", 2, 0)))
+			slices.Sort(again)
+			slices.Sort(want)
+			if !slices.Equal(again, want) {
+				t.Errorf("then %v, want %v", again, want)
 			}
 		})
 	}
