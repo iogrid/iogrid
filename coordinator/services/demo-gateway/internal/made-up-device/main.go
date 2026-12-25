@@ -1,5 +1,5 @@
-// made-up-device stands in for the program that shows an iPhone app (docs/contracts/demo-v1),
-// so that everything around it can be tested without a Mac. It takes the same settings from
+// made-up-device stands in for the program that shows an app (docs/contracts/demo-v1), on an
+// iPhone or an Android, so that everything around it can be tested without a Mac. It takes the same settings from
 // the order, plays a recording, and answers what a visitor does with another part of it:
 //
 //	start  the app, something moves
@@ -219,7 +219,11 @@ func (d *device) hello(ctx context.Context) error {
 	if p == nil {
 		return fmt.Errorf("the recording has no part %q in %s", d.name, d.kind)
 	}
-	return d.say(ctx, map[string]any{"t": "hello", "width": p.Width, "height": p.Height, "scale": 1, "codec": p.Codec, "device": "Made-up iPhone"})
+	hello := map[string]any{"t": "hello", "width": p.Width, "height": p.Height, "scale": 1, "codec": p.Codec, "device": "Made-up iPhone"}
+	if platform := os.Getenv("IOGRID_PLATFORM"); platform == "android" { // each order has it from the machine
+		hello["device"], hello["platform"] = "Made-up Android", platform
+	}
+	return d.say(ctx, hello)
 }
 
 func (d *device) say(ctx context.Context, m map[string]any) error {

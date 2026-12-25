@@ -69,6 +69,8 @@ func TestBuilds(t *testing.T) {
 		{"StoppedInTheMiddleOfAFile", stoppedInTheMiddle},
 		{"LargeFiles", largeFiles},
 		{"DemoInTheBrowser", demo},
+		{"AndroidApp", androidApp},
+		{"AndroidDemoInTheBrowser", androidDemo},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.test(t, w) })
 	}
