@@ -56,6 +56,9 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		operators.Post("/v1/credit/grants", d.grant)
 		operators.Post("/v1/credit/accounts/{workspaceID}/freeze", d.freeze)
 		operators.Get("/v1/credit", d.overview)
+		operators.Get("/v1/earnings/{ownerID}", d.earnings)
+		operators.Get("/v1/earnings/{ownerID}/builds", d.earningBuilds)
+		operators.Post("/v1/earnings/{ownerID}/stop", d.stopPayouts)
 		operators.Get("/v1/alarms", d.alarms)
 		operators.Post("/v1/alarms/{id}/close", d.closeAlarm)
 
@@ -99,6 +102,7 @@ var statusOf = map[string]int{
 	ledger.TryAgainLater:      http.StatusTooManyRequests,
 	ledger.HoldClosed:         http.StatusConflict,
 	ledger.OtherContent:       http.StatusConflict,
+	ledger.AlreadyPaidOut:     http.StatusConflict,
 	ledger.UnknownBuild:       http.StatusNotFound,
 	ledger.UnknownAlarm:       http.StatusNotFound,
 }
@@ -234,6 +238,8 @@ func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
 		StartedAt   *time.Time `json:"started_at"`
 		FinishedAt  *time.Time `json:"finished_at"`
 		ProviderID  *uuid.UUID `json:"provider_id"`
+		OwnerID     *uuid.UUID `json:"owner_user_id"` // of the Mac: it earns only when this
+		OrderedBy   *uuid.UUID `json:"ordered_by"`    // and who ordered the build are known
 	}
 	if !ok || !read(w, r, &in) {
 		return
@@ -243,13 +249,17 @@ func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
 	case in.WorkspaceID == uuid.Nil:
 		badRequest(w, "workspace_id is needed")
 		return
-	case in.StartedAt == nil && in.FinishedAt == nil && in.ProviderID == nil:
+	case in.StartedAt == nil && in.FinishedAt == nil && in.ProviderID == nil && in.OwnerID == nil && in.OrderedBy == nil:
 	case in.StartedAt == nil || in.FinishedAt == nil || in.ProviderID == nil || in.StartedAt.IsZero() ||
 		in.FinishedAt.Before(*in.StartedAt) || in.FinishedAt.Sub(*in.StartedAt) > longestRun:
 		badRequest(w, "a charge needs started_at, a finished_at that is not earlier and at most three days later, and provider_id")
 		return
+	case in.OwnerID != nil && *in.OwnerID == uuid.Nil || in.OrderedBy != nil && *in.OrderedBy == uuid.Nil:
+		badRequest(w, "owner_user_id and ordered_by are users: leave out who is not known")
+		return
 	default:
-		run = &ledger.Run{Started: *in.StartedAt, Finished: *in.FinishedAt, ProviderID: *in.ProviderID}
+		run = &ledger.Run{Started: *in.StartedAt, Finished: *in.FinishedAt, ProviderID: *in.ProviderID,
+			OwnerID: in.OwnerID, OrderedBy: in.OrderedBy}
 	}
 	h, err := d.Ledger.Close(r.Context(), id, in.WorkspaceID, run)
 	d.answer(w, r, toJSON(h), err)

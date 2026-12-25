@@ -127,12 +127,15 @@ func Load() (*Config, error) {
 		GrantMax:            int64(number("IOGRID_CREDIT_GRANT_MAX", 1000)) * ledger.Grid,
 		GrantsPerDay:        int64(number("IOGRID_CREDIT_GRANTS_PER_DAY", 10000)) * ledger.Grid,
 	}
-	wait := getenv("IOGRID_ALARM_EVENT_WAITS", "1h")
-	if d, err := time.ParseDuration(wait); err != nil || d <= 0 {
-		bad = append(bad, fmt.Errorf("IOGRID_ALARM_EVENT_WAITS=%q is not a time such as 90m", wait))
-	} else {
-		cfg.EventTooLong = d
+	duration := func(name, def string) time.Duration {
+		d, err := time.ParseDuration(getenv(name, def))
+		if err != nil || d <= 0 {
+			bad = append(bad, fmt.Errorf("%s=%q is not a time such as 90m", name, os.Getenv(name)))
+		}
+		return d
 	}
+	cfg.EventTooLong = duration("IOGRID_ALARM_EVENT_WAITS", "1h")
+	cfg.CreditLimits.EarningAge = duration("IOGRID_EARNING_AGE", "168h")
 	cfg.AlarmMailTo = os.Getenv("IOGRID_ALARM_MAIL_TO")
 	port := strings.TrimSpace(getenv("SMTP_PORT", "587"))
 	smtpPort, err := strconv.ParseUint(port, 10, 16)
