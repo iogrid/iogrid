@@ -76,8 +76,11 @@ const (
 	Kept Kind = "kept"
 )
 
-// Reconnecting is the one state that no device says: its line broke, and it is expected back.
-var Reconnecting = []byte(`{"t":"state","state":"reconnecting"}`)
+// The two states that no device says: its line broke, and it is expected back. Away: that takes long.
+const (
+	Reconnecting = `{"t":"state","state":"reconnecting"}`
+	Away         = `{"t":"state","state":"away"}`
+)
 
 // Short is a short message that may be passed on.
 type Short struct {

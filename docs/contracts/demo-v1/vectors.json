@@ -121,7 +121,8 @@
     {"name": "way", "to": "device", "text": "{\"t\":\"way\",\"try\":1,\"way\":\"relay\"}"},
     {"name": "gone", "to": "device", "text": "{\"t\":\"gone\"}"},
     {"name": "kept", "to": "device", "text": "{\"t\":\"kept\"}"},
-    {"name": "state, while the line of the device is broken", "to": "visitor", "text": "{\"t\":\"state\",\"state\":\"reconnecting\"}"}
+    {"name": "state, while the line of the device is broken", "to": "visitor", "text": "{\"t\":\"state\",\"state\":\"reconnecting\"}"},
+    {"name": "state, when that takes long", "to": "visitor", "text": "{\"t\":\"state\",\"state\":\"away\"}"}
   ],
   "order": [
     {"name": "only the relay", "arrives": ["relay 1", "relay 2", "relay 3"], "does": [1, 2, 3]},

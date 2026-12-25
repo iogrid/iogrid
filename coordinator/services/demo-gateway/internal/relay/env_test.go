@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,6 +50,7 @@ type gateway struct {
 	away   bool // it does not answer
 	calls  int
 	viewer bool // what the last renewal said of him
+	gaps   []control.Gap
 
 	anyDemo bool // each has its own, and all are held by who asks
 }
@@ -86,13 +88,31 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 			a.Before = g.holder
 		}
 		g.holder = r.Relay
+		if g.again != "" {
+			if g.open() == nil {
+				g.gaps = append(g.gaps, control.Gap{From: g.till.Add(-time.Duration(a.LeaseSeconds) * second)})
+			}
+			since := g.open().From.UTC().Truncate(time.Microsecond)
+			g.open().From = since
+			a.AwaySince = &since
+		}
 	} else if r.Epoch != g.epoch || r.Relay != g.holder {
 		return nil, control.ErrLost
 	}
 	g.till = time.Now().Add(time.Duration(a.LeaseSeconds) * second)
+	for _, said := range r.Gaps {
+		if i := slices.IndexFunc(g.gaps, func(has control.Gap) bool { return has.From.Equal(said.From) }); i >= 0 {
+			g.gaps[i] = said
+		} else {
+			g.gaps = append(g.gaps, said)
+		}
+	}
 	if r.Release {
 		g.till = time.Now()
 		g.said.Release = true
+		if g.open() == nil && g.again != "" {
+			g.gaps = append(g.gaps, control.Gap{From: g.till})
+		}
 	}
 	if r.Device && !g.spent {
 		g.again = r.AgainSHA256
@@ -111,6 +131,16 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 	a.State, a.IdleSeconds = g.answer.State, g.answer.IdleSeconds
 	a.Mine, a.Epoch, a.Had = true, g.epoch, g.again != ""
 	return &a, nil
+}
+
+// open is the gap that has no end yet.
+func (g *gateway) open() *control.Gap {
+	for i := range g.gaps {
+		if g.gaps[i].Until == nil {
+			return &g.gaps[i]
+		}
+	}
+	return nil
 }
 
 func (g *gateway) do(f func()) {

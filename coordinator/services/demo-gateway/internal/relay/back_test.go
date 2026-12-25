@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,13 +22,14 @@ func helloOf(line int) string {
 
 const (
 	isRunning = `{"t":"state","state":"running"}`
-	isMissing = `{"t":"state","state":"reconnecting"}`
+	isMissing = wire.Reconnecting
+	isAway    = wire.Away
 )
 
-// newBack is a build-gateway that gives a device two minutes to come back.
+// newBack is a build-gateway that lets a device come back.
 func newBack(t *testing.T) *env {
 	e := newEnv(t)
-	e.gate.answer.ReturnSeconds, e.gate.answer.State.State = 120, "starting"
+	e.gate.answer.Returns, e.gate.answer.State.State = true, "starting"
 	return e
 }
 
@@ -88,11 +90,32 @@ func (e *env) notOver(what string) {
 	}
 }
 
-// The line of the machine breaks: for a second, for 90 seconds, for longer than two minutes. It comes
+// nobodyCould reads for how many seconds nobody could use the phone, as build-gateway has it. All of it is over.
+func (e *env) nobodyCould() (times []int) {
+	e.t.Helper()
+	e.eventually("the machine is there, as build-gateway knows it", func() (yes bool) {
+		e.gate.do(func() { yes = e.gate.open() == nil })
+		return yes
+	})
+	e.gate.do(func() {
+		for _, g := range e.gate.gaps {
+			times = append(times, int(g.Until.Sub(g.From)/second))
+		}
+	})
+	return times
+}
+
+// near compares seconds. A slow machine needs a few more.
+func near(got []int, want ...int) bool {
+	return slices.EqualFunc(got, want, func(g, w int) bool { return g >= w && g <= w+6 })
+}
+
+// The line of the machine breaks: for a second, for 90 seconds, for longer than two minutes, for ten. It comes
 // through another pod than the visitor.
 func TestBack_LineBreaks(t *testing.T) {
-	for _, away := range []time.Duration{1, 90, 130} {
+	for _, away := range []time.Duration{1, 90, 130, 600} {
 		t.Run(fmt.Sprint(int(away), " seconds"), func(t *testing.T) {
+			t.Parallel()
 			e := newBack(t)
 			a, b := e.pod(), e.pod()
 			v, d := e.phone(a, b)
@@ -103,15 +126,17 @@ func TestBack_LineBreaks(t *testing.T) {
 			e.eventually("he is told", v.has(isMissing))
 			v.send(`{"t":"touch","phase":"move","x":0.12,"y":0.5,"id":0}`)
 			if away > 120 {
-				v.closes("the phone ends", websocket.StatusNormalClosure)
-				if took := time.Since(from); took < 120*second {
-					t.Errorf("after %d seconds", took/second)
+				time.Sleep(110*second - time.Since(from))
+				if v.has(isAway)() {
+					t.Error("he is told too early that it takes long")
 				}
-				e.endsWith(control.DeviceLost)
-				return
+				e.eventually("he is told that it takes long", v.has(isAway))
 			}
 			time.Sleep(away*second - time.Since(from))
 			e.notOver("while it is away")
+			if v.count(isMissing) != 1 || v.count(isAway) > 1 || v.has(isAway)() != (away > 120) {
+				t.Errorf("he reads %v", v.all())
+			}
 			d = e.back(b, 2)
 			e.eventually("the state of the phone again", func() bool { return v.last("state") == isRunning })
 			// The device has lifted his finger. What is left of its way must not begin a new one.
@@ -122,6 +147,9 @@ func TestBack_LineBreaks(t *testing.T) {
 				if d.has(x)() {
 					t.Errorf("half of a touch: %s", x)
 				}
+			}
+			if times := e.nobodyCould(); !near(times, int(away)) {
+				t.Errorf("nobody could use it for %v seconds, want %d", times, away)
 			}
 			if first := d.all()[0]; first != `{"t":"gone"}` && first != `{"t":"keyframe"}` || d.count(`{"t":"gone"}`) != 1 {
 				t.Errorf("it begins with %v", d.all())
@@ -231,21 +259,128 @@ func TestBack_RollOut(t *testing.T) {
 	e.notOver("after two roll-outs")
 }
 
-// The machine of a phone that has moved to this pod never comes.
+// The machine of a phone that has moved to this pod does not come. No time ends the phone. Its owner does, or build-gateway,
+// when workloads-svc has not heard of the Mac for its 15 minutes, or the visitor.
 func TestBack_NeverComes(t *testing.T) {
-	t.Parallel()
-	e := newBack(t)
-	a := e.pod()
-	_, _ = e.phone(a, a)
-	b := e.pod()
-	e.stops(a, 20*second)
-	v, from := e.visitor(b), time.Now()
-	e.eventually("he reads why there is nothing", v.has(isMissing))
-	v.closes("the end", websocket.StatusNormalClosure)
-	if took := time.Since(from); took < 115*second || took > 140*second {
-		t.Errorf("after %d seconds", took/second)
+	for _, end := range []string{control.DeviceLost, control.EndedByVisitor, control.Idle} {
+		t.Run(end, func(t *testing.T) {
+			t.Parallel()
+			e := newBack(t)
+			a := e.pod()
+			_, _ = e.phone(a, a)
+			b, from := e.pod(), time.Now()
+			e.stops(a, 20*second)
+			v := e.visitor(b)
+			e.eventually("he reads why there is nothing", v.has(isMissing))
+			if end == control.Idle { // the maker of its link wants that, whether the line is there or not
+				e.gate.do(func() { e.gate.answer.IdleSeconds = 60 })
+				e.eventually("the warning", v.has(`"t":"warning","reason":"idle"`))
+				v.send(`{"t":"stay"}`)
+				e.eventually("he is there", v.has(`"t":"warning","reason":"none"`))
+				v.closes("nobody touches it", websocket.StatusNormalClosure)
+				if took := time.Since(from); took < 85*second {
+					t.Errorf("after %d seconds", took/second)
+				}
+				e.endsWith(end)
+				return
+			}
+			time.Sleep(200*second - time.Since(from))
+			e.notOver("its machine is away")
+			// He opens the page again, and reads at once how it stands.
+			_ = v.conn.Close(websocket.StatusGoingAway, "")
+			v = e.visitor(b)
+			e.eventually("he is told that it takes long", v.has(isAway))
+			if v.has(isMissing)() {
+				t.Errorf("he reads %v", v.all())
+			}
+			if end == control.DeviceLost {
+				e.gate.do(func() { e.gate.answer.State.State, e.gate.answer.State.Reason = control.Ended, end })
+			} else {
+				v.send(`{"t":"end"}`)
+			}
+			v.closes("the end", websocket.StatusNormalClosure)
+			e.endsWith(end)
+			// And when the machine comes after all, it hears that. Then it ends itself.
+			_, res, err := dial(b, "device", http.Header{"Authorization": {"Bearer " + secondKey}})
+			if err == nil || res == nil || res.StatusCode != http.StatusGone {
+				t.Errorf("the machine: %v %v", res, err)
+			}
+		})
 	}
-	e.endsWith(control.DeviceLost)
+}
+
+// What build-gateway gets of a phone whose line breaks again and again while build-gateway is away, and which moves to
+// another pod in the end.
+func TestBack_Gaps(t *testing.T) {
+	e := newBack(t)
+	p := e.pod()
+	_, d := e.phone(p, p)
+	breaks := func(line int, away time.Duration) {
+		t.Helper()
+		_ = d.conn.CloseNow()
+		time.Sleep(away * second)
+		d = e.back(p, line)
+		e.eventually("it is back", d.has("keyframe"))
+		time.Sleep(10 * second)
+	}
+	breaks(2, 10)
+	e.gate.do(func() { e.gate.away = true })
+	breaks(3, 20)
+	breaks(4, 30)
+	if times := e.nobodyCould(); !near(times, 10) {
+		t.Errorf("before build-gateway is back: %v", times)
+	}
+	e.gate.do(func() { e.gate.away = false })
+	e.eventually("build-gateway has them all", func() (yes bool) {
+		e.gate.do(func() { yes = len(e.gate.gaps) == 3 })
+		return yes
+	})
+	if times := e.nobodyCould(); !near(times, 10, 20, 30) {
+		t.Errorf("three times: %v", times)
+	}
+	// The next one takes its machine 15 seconds later, and nobody has forgotten when it began.
+	next := e.pod()
+	e.stops(p, 20*second)
+	time.Sleep(15 * second)
+	d = e.back(next, 5)
+	if times := e.nobodyCould(); !near(times, 10, 20, 30, 15) {
+		t.Errorf("after a roll-out: %v", times)
+	}
+	// The old connection seems to be there. It was not, since its last sign.
+	time.Sleep(20 * second)
+	d = e.back(next, 6)
+	e.eventually("it takes its place", d.has("keyframe"))
+	e.eventually("build-gateway has that too", func() (yes bool) {
+		e.gate.do(func() { yes = len(e.gate.gaps) == 5 })
+		return yes
+	})
+	if times := e.nobodyCould(); times[4] > 20 {
+		t.Errorf("a new connection in the place of the old one: %v", times)
+	}
+}
+
+// A line that breaks without an end, while nobody takes that down.
+func TestGaps_NotWithoutEnd(t *testing.T) {
+	s := &session{kick: make(chan struct{}, 1), comeback: comeback{returns: true}}
+	at := time.Now()
+	for range 3 * mostGaps {
+		s.missing = at
+		s.counts(at)
+		at = at.Add(time.Second)
+		s.missing = time.Time{}
+		s.counts(at)
+		at = at.Add(time.Second)
+	}
+	said := s.untold()
+	if len(said) != mostGaps || said[1].Until.Sub(said[1].From) != time.Second || !said[mostGaps-1].Until.Equal(at.Add(-time.Second).Truncate(time.Microsecond)) {
+		t.Fatalf("%d gaps, the last is %+v", len(said), said[len(said)-1])
+	}
+	s.missing = at
+	s.counts(at)
+	s.told(said) // this answer was on its way when it broke once more
+	if left := s.untold(); len(left) != 1 || left[0].Until != nil || !left[0].From.Equal(said[mostGaps-1].From) {
+		t.Fatalf("%+v", left)
+	}
 }
 
 // The machine and the visitor came in through a pod that stops, and another one has the phone.
@@ -379,6 +514,9 @@ func TestBack_DirectWayGoesOn(t *testing.T) {
 	}
 
 	// While it is away he goes back to the relay. Now he has to know.
+	if times := e.nobodyCould(); len(times) != 0 {
+		t.Errorf("he could use it all the time: %v", times)
+	}
 	_ = d.conn.CloseNow()
 	time.Sleep(3 * second)
 	v.send(wayOf(1, "relay"))
@@ -423,12 +561,12 @@ func TestBack_OlderOnes(t *testing.T) {
 type old struct{ *gateway }
 
 func (g *old) Hold(ctx context.Context, id string, r control.Request) (*control.Answer, error) {
-	if r.AgainSHA256 != "" {
+	if r.AgainSHA256 != "" || r.Gaps != nil {
 		return nil, control.ErrUnknown
 	}
 	a, err := g.gateway.Hold(ctx, id, r)
 	if a != nil {
-		a.Had, a.Again, a.Before = false, false, ""
+		a.Had, a.Again, a.Before, a.AwaySince = false, false, "", nil
 	}
 	return a, err
 }

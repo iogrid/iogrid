@@ -43,7 +43,8 @@ const (
 	viewerTakes = 15 // one message, a picture of 1 MiB at most
 	pingEvery   = 15
 	pongWithin  = 20
-	afterBye    = 30 // to open a page again that was closed
+	afterBye    = 30  // to open a page again that was closed
+	awayAfter   = 120 // the visitor is told that the line of his phone may take a while
 
 	visitorRate = 120     // messages a second
 	deviceBytes = 2 << 20 // a second
@@ -272,7 +273,8 @@ type socket struct {
 	gone  func()   // of a stranger: ends what still goes on for him
 	heard atomic.Int64
 	quiet atomic.Bool               // it has not answered the last ping in time
-	sign  atomic.Pointer[time.Time] // the last one, of a connection that alive has ended
+	pong  atomic.Pointer[time.Time] // the last answer to one
+	sign  atomic.Pointer[time.Time] // the same, of a connection that alive has ended
 }
 
 // lastSign is when the other end was surely there, for a connection that has just ended.
@@ -281,6 +283,14 @@ func (s *socket) lastSign() time.Time {
 		return *t
 	}
 	return time.Now()
+}
+
+// lastPong is the same for a connection that is dead, and nobody has noticed.
+func (s *socket) lastPong() time.Time {
+	if t := s.pong.Load(); t != nil {
+		return *t
+	}
+	return time.Time{}
 }
 
 func (s *socket) Read(ctx context.Context) (websocket.MessageType, []byte, error) {
@@ -621,7 +631,9 @@ func (h *Hub) alive(ctx context.Context, conn *socket) {
 		cancel()
 		// On a slow line the answer waits behind what the other end has sent before.
 		if silent++; err == nil || conn.heard.Load() > heard {
-			silent, last = 0, time.Now()
+			now := time.Now()
+			silent, last = 0, now
+			conn.pong.Store(&now)
 			conn.quiet.Store(false)
 		} else if silent == 2 || errors.Is(err, net.ErrClosed) {
 			conn.sign.Store(&last)

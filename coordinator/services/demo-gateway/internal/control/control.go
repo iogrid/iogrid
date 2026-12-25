@@ -53,8 +53,15 @@ type Request struct {
 	Picture   bool   `json:"picture,omitempty"`
 	End       string `json:"end,omitempty"`
 	Release   bool   `json:"release,omitempty"`
-	// AgainSHA256 only goes to a build-gateway whose Answer has ReturnSeconds.
+	// These two only go to a build-gateway whose Answer has Returns.
 	AgainSHA256 string `json:"again_sha256,omitempty"`
+	Gaps        []Gap  `json:"gaps,omitempty"`
+}
+
+// Gap is demos.Gap: a time in which nobody could use the phone, because the line of its machine was broken.
+type Gap struct {
+	From  time.Time  `json:"from"`
+	Until *time.Time `json:"until,omitempty"` // nil: it is away
 }
 
 // State is where the demo stands, as the visitor reads it.
@@ -72,8 +79,11 @@ type State struct {
 	Platform string `json:"platform,omitempty"`
 }
 
-// Ended is the State of a demo that is over.
-const Ended = "ended"
+// Of State.
+const (
+	Running = "running" // it has shown its picture
+	Ended   = "ended"
+)
 
 // Answer is demos.HoldAnswer of build-gateway.
 type Answer struct {
@@ -86,10 +96,11 @@ type Answer struct {
 
 	// About a device whose line broke. An older build-gateway says none of it, and then it cannot
 	// come back.
-	ReturnSeconds int    `json:"return_seconds"` // for so long it may
-	Had           bool   `json:"had"`            // the demo has one, and build-gateway knows its second key
-	Again         bool   `json:"again"`          // this key was that one
-	Before        string `json:"before"`         // the pod that had the demo until now
+	Returns   bool       `json:"returns"`    // it may
+	Had       bool       `json:"had"`        // the demo has one, and build-gateway knows its second key
+	Again     bool       `json:"again"`      // this key was that one
+	Before    string     `json:"before"`     // the pod that had the demo until now
+	AwaySince *time.Time `json:"away_since"` // the device is on its way to this pod since then
 
 	Direct bool     `json:"direct"` // visitor and device may look for a direct way
 	Stun   []string `json:"stun"`   // with these servers, host:port

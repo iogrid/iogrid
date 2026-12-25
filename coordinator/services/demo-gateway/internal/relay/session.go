@@ -69,7 +69,7 @@ type viewer struct {
 
 	may    bool // he was told that he may try the direct way
 	try    try
-	misses bool // he was told that the line to the device broke
+	misses string // what he was told last about the line to the device, when that broke
 }
 
 type device struct {
@@ -90,9 +90,16 @@ func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session 
 		idle: h.seconds(a.IdleSeconds), away: h.seconds(a.State.Away), lease: h.seconds(a.LeaseSeconds),
 	}
 	s.heldTill = s.ours(asked)
-	s.returns, s.had, s.kept = h.seconds(a.ReturnSeconds), a.Had, a.Had
+	s.returns, s.had, s.kept = a.Returns, a.Had, a.Had
 	if a.Had { // it is on its way, from the pod that had the demo before
 		s.missing = now
+		if a.AwaySince != nil {
+			s.missing, s.gaps = *a.AwaySince, []gap{{control.Gap{From: *a.AwaySince}, true}}
+		}
+		s.counts(now)
+		if a.State.State == control.Running {
+			s.picture = now // so what the maker of the link wants for a phone that nobody touches counts at once
+		}
 	}
 	s.may(a)
 	return s
@@ -149,6 +156,7 @@ func (s *session) loop() {
 			return
 		default:
 			s.mu.Lock()
+			s.told(req.Gaps)
 			s.keeps(a)
 			s.may(a)
 			s.sayWays()
@@ -170,12 +178,9 @@ func (s *session) endsAlone() bool {
 	return over.Reason != "" && s.tell(over)
 }
 
-// hears takes down whether build-gateway answers. While it does not, no device can be let in that comes
-// through another pod. So that time does not count for one that is missing.
+// hears takes down whether build-gateway answers.
 func (s *session) hears(err error) {
 	silent := err != nil && !errors.Is(err, control.ErrLost) && !errors.Is(err, control.ErrUnknown)
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if silent == s.silent {
 		return
 	}
@@ -183,9 +188,6 @@ func (s *session) hears(err error) {
 	if silent {
 		s.log.Warn("cannot renew the lease of a demo, it goes on without that", slog.String("error", err.Error()))
 		return
-	}
-	if !s.missing.IsZero() {
-		s.missing = time.Now()
 	}
 	s.log.Info("the lease of a demo can be renewed again")
 }
@@ -211,25 +213,24 @@ func (s *session) seenNow() control.Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := control.Request{Viewer: s.viewer != nil && !s.viewer.conn.quiet.Load(), Device: s.had, Picture: !s.picture.IsZero(), End: s.reason,
-		Release: s.leave && s.reason == ""}
-	if s.returns > 0 && !s.kept {
+		Release: s.leave && s.reason == "", Gaps: s.untold()}
+	if s.returns && !s.kept {
 		r.AgainSHA256 = s.key
 	}
 	return r
 }
 
 // look ends a demo that nobody waits for any more, and one that nobody touches where the maker of
-// its link wants that; it warns before. Nothing here ends a phone because of the time that it runs.
+// its link wants that; it warns before. Nothing here ends a phone because of the time that it runs, or that
+// the line of its machine is broken.
 func (s *session) look(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.reason != "" {
 		return
 	}
-	if !s.missing.IsZero() && !s.silent && now.Sub(s.missing) >= s.returns {
-		s.endLocked(control.DeviceLost)
-		return
-	}
+	s.counts(now)
+	s.sayMissing()
 	if s.viewer != nil {
 		s.seen = now
 	} else if s.away > 0 { // 0: a Mac works for him, and a closed page ends nothing
@@ -563,7 +564,7 @@ func (s *session) serveDevice(ctx context.Context, conn *socket, again bool) {
 
 	code := s.readDevice(ctx, d, late)
 	s.mu.Lock()
-	if s.device == d && (code != 0 || d.bye || !s.breaks()) {
+	if s.device == d && !s.closed && (code != 0 || d.bye || !s.breaks(conn.lastSign())) {
 		d.why = code
 		s.endLocked(control.DeviceLost)
 	}

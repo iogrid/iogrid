@@ -65,8 +65,10 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
   set. Without such a setting the message never comes. `none`: it does not end any more.
 
 - `{"t":"state","state":"reconnecting"}`: the line between the device and the relay [is broken](#a-line-that-breaks). What the visitor does
-  now is dropped, so the page says that and takes no touch. The device's next `state` ends it. No device says this word: it is dropped.
+  now is dropped, so the page says that and takes nothing. The device's next `state` ends it. No device says this word: it is dropped.
   Whoever sees the picture directly never gets it: nothing has changed for him.
+- `{"t":"state","state":"away"}`: the same, and it has taken two minutes. That is no limit, only another word: this may take a while. Whoever
+  opens the page then gets it at once.
 
 From the visitor to the relay itself: `{"t":"stay"}`, he is still here and the time without a touch begins again, and
 `{"t":"end"}`, the demo is over. The device cannot send any of these, and never gets one.
@@ -85,12 +87,14 @@ key from the order works once, and what is in the app may read it. So the device
 
 - **Exactly one connection counts.** One with the second key and a higher `line` takes the place of the one before, which gets 4409. The same number
   or a lower one gets 4409 itself. The first key never takes a place: while a device has been there it gets `409`, or 1012.
-- **Two minutes.** So long the relay waits. Then the demo ends with `device_lost`. The time in which `build-gateway` does not answer does not
-  count, because nobody can be let in then who comes to another pod. The pod that has the demo lets in, without asking, the second key whose hash it knows
+- **No time ends the demo.** The relay waits for the device as long as its order stands. That ends when a person ends the demo, when the time without a touch is
+  over that the maker of the link has set, when the machine ends, and when nothing was heard of its Mac for 15 minutes.
+- While `build-gateway` does not answer, the pod that has the demo lets in, without asking, the second key whose hash it knows
   and the key of the visitor that opened the demo there.
+- **When nobody could use the phone** is written down with the demo, from the last sign of the device to its next `hello`. Not while a direct way goes on.
 - **The device tries for as long as it runs:** at once, then with pauses that grow to 5 s and are never quite the same. `410` and 1000 end it, and so does its
-  order. `401`, and `409` for the second key, are a no for good. Nothing else is, once it has been connected: an entry that has just started says `404`. Only a first connection that nobody answers at all is
-  given up, after 20 s.
+  order. `401`, and `409` for the second key, are a no for good. Nothing else is, once it has been connected: an entry that has just started says `404`. A first connection that nobody answers at all is
+  given up after 20 s. A device that has had no connection for 24 hours ends itself: its order ended long ago, or nobody can reach it any more.
 - **Nobody there:** a device that reads nothing for 40 s, not even a ping, takes its line for broken.
 - **A device that ends says so,** with 1000. Then the relay does not wait for it. A broken message ends the demo at once too.
 - **Fingers.** When the line breaks the device lifts all of them. After it is back the relay drops the rest of a touch whose `down` was before the break.

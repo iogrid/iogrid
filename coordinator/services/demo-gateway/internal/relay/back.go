@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -26,16 +27,27 @@ import (
 
 // comeback is the part of a session about that. It is under its lock.
 type comeback struct {
-	had     bool          // the device was there, in this pod or another one
-	key     string        // the hash of its second key; "" for a program that has none
-	kept    bool          // build-gateway has that hash: from here on the first key is worth nothing
-	line    int           // the number of its last connection
-	missing time.Time     // since when it is away; zero: it is there, or never was
-	returns time.Duration // for so long it may be. 0: it may not
-	heard   *viewer       // of whom the last connection knew, if the direct way to him goes on
-	page    string        // the hash of the key of the visitor, when it came through this pod
-	moved   bool          // another pod has the demo
+	had     bool      // the device was there, in this pod or another one
+	key     string    // the hash of its second key; "" for a program that has none
+	kept    bool      // build-gateway has that hash: from here on the first key is worth nothing
+	line    int       // the number of its last connection
+	came    time.Time // that one
+	missing time.Time // since when it is away; zero: it is there, or never was
+	returns bool      // build-gateway lets it come back
+	heard   *viewer   // of whom the last connection knew, if the direct way to him goes on
+	page    string    // the hash of the key of the visitor, when it came through this pod
+	moved   bool      // another pod has the demo
+	gaps    []gap     // that build-gateway has not taken down yet, and the open one
 }
+
+// gap is a time in which nobody could use the phone. Its owner does not pay for that.
+type gap struct {
+	control.Gap
+	told bool // build-gateway has it as it is
+}
+
+// mostGaps wait for build-gateway. Behind them the last one goes on.
+const mostGaps = 100
 
 // saysKept is in the answer to a device whose demo is in this pod: it will hear `kept`, and until then
 // its first key may still be good. Not when the demo is in another pod: that may be one of before.
@@ -44,7 +56,7 @@ const saysKept = "Iogrid-Demo-Kept"
 func (s *session) takesBack() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.returns > 0
+	return s.returns
 }
 
 // learns takes down which key has opened this demo, for a time in which nobody can be asked.
@@ -61,17 +73,17 @@ func (s *session) learns(as, hash string) {
 func (s *session) knows(as, hash string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.closed && (as == control.AsViewer && s.page == hash || as == control.AsDevice && s.returns > 0 && s.key == hash)
+	return !s.closed && (as == control.AsViewer && s.page == hash || as == control.AsDevice && s.returns && s.key == hash)
 }
 
-// These need the lock of the session, up to sayMissing.
+// These need the lock of the session, up to told.
 
-func (s *session) mayReturn() bool { return s.key != "" && s.returns > 0 }
+func (s *session) mayReturn() bool { return s.key != "" && s.returns }
 
 // keeps: build-gateway has the hash. The device may use its second key from here on, and what is in
 // its app may read the first one.
 func (s *session) keeps(a *control.Answer) {
-	s.returns = s.hub.seconds(a.ReturnSeconds)
+	s.returns = a.Returns
 	if a.Had && !s.kept {
 		s.kept = true
 		if d := s.device; d != nil {
@@ -95,15 +107,16 @@ func (s *session) enters(ctx context.Context, d *device, m *wire.Short) websocke
 	}
 	if old := s.device; old != nil { // dead, and nobody has noticed that yet
 		go func() { _ = old.conn.Close(wire.CloseReplaced, "") }()
-		s.breaks()
+		s.breaks(old.conn.lastPong())
 	}
-	s.device, s.had, s.line, s.missing = d, true, m.Line, time.Time{}
+	s.device, s.had, s.line, s.came, s.missing = d, true, m.Line, time.Now(), time.Time{}
+	s.counts(s.came)
 	if s.key == "" {
 		s.key = m.Again
 	}
 	v := s.viewer
 	if v != nil {
-		v.misses = false
+		v.misses = ""
 	}
 	if !d.again {
 		s.log.Info("the device of a demo is there")
@@ -125,15 +138,21 @@ func (s *session) enters(ctx context.Context, d *device, m *wire.Short) websocke
 	return 0
 }
 
-// breaks: the line to the device broke. It reports whether the device is expected back.
-func (s *session) breaks() bool {
+// breaks: the line to the device broke, and at is when the device was surely there. It reports whether that is
+// expected back: whenever it comes. It tries as long as its machine runs, and when that is over, or its Mac is
+// not heard of any more, build-gateway says so. So no time here ends a phone that somebody pays for.
+func (s *session) breaks(at time.Time) bool {
 	if !s.mayReturn() {
 		return false
 	}
-	s.device, s.missing, s.heard = nil, time.Now(), nil
+	if at.Before(s.came) {
+		at = s.came
+	}
+	s.device, s.missing, s.heard = nil, at, nil
 	if v := s.viewer; v != nil && v.try.direct {
 		s.heard = v
 	}
+	s.counts(at)
 	s.log.Warn("the line to the device of a demo broke")
 	s.hub.count.lines.WithLabelValues("lost").Inc()
 	s.sayWays()
@@ -141,12 +160,64 @@ func (s *session) breaks() bool {
 	return true
 }
 
-// sayMissing tells the visitor that nothing he does gets to the phone. With the direct way it does.
+// sayMissing tells the visitor that nothing he does gets to the phone, and once more when that takes long. With
+// the direct way it does.
 func (s *session) sayMissing() {
-	if v := s.viewer; v != nil && s.device == nil && s.had && !v.try.direct && !v.misses {
-		v.misses = true
-		s.toViewer(wire.Reconnecting, false)
+	v := s.viewer
+	if v == nil || v.try.direct || s.missing.IsZero() {
+		return
 	}
+	word := wire.Reconnecting
+	if time.Since(s.missing) >= s.hub.seconds(awayAfter) {
+		word = wire.Away
+	}
+	if v.misses != word {
+		v.misses = word
+		s.toViewer([]byte(word), false)
+	}
+}
+
+// counts takes down from when until when nobody can use the phone: its machine is away, and no direct way to it
+// goes on. at is when that has changed.
+func (s *session) counts(at time.Time) {
+	at = at.UTC().Truncate(time.Microsecond) // as the database has it: the beginning is its key there
+	away := !s.missing.IsZero() && (s.viewer == nil || !s.viewer.try.direct)
+	last := len(s.gaps) - 1
+	open := last >= 0 && s.gaps[last].Until == nil
+	switch {
+	case away == open:
+		return
+	case !away:
+		s.gaps[last].Until, s.gaps[last].told = &at, false
+	case len(s.gaps) < mostGaps:
+		s.gaps = append(s.gaps, gap{Gap: control.Gap{From: at}})
+	default:
+		s.gaps[last].Until, s.gaps[last].told = nil, false
+	}
+	s.wake()
+}
+
+// untold are the gaps for the next call to build-gateway.
+func (s *session) untold() (say []control.Gap) {
+	if !s.returns {
+		return nil
+	}
+	for _, g := range s.gaps {
+		if !g.told {
+			say = append(say, g.Gap)
+		}
+	}
+	return say
+}
+
+// told: build-gateway has these. Without its answer they go out again, which changes nothing there.
+func (s *session) told(said []control.Gap) {
+	for i := range s.gaps {
+		if slices.Contains(said, s.gaps[i].Gap) {
+			s.gaps[i].told = true
+		}
+	}
+	s.gaps = slices.DeleteFunc(s.gaps, func(g gap) bool { return g.told && g.Until != nil })
 }
 
 func (s *session) hasMoved() bool {
