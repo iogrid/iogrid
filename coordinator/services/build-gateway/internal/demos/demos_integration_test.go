@@ -1420,6 +1420,40 @@ func TestHold_StrangersWait(t *testing.T) {
 	}
 }
 
+// Many keys at a time while the database is slow. They have two of its ten connections, beside the
+// four of the visitors, and the builds have the others.
+func TestHold_KeysShareTwoConnections(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	slow, err := e.pool.Begin(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = slow.Rollback(bg) }()
+	if _, err := slow.Exec(bg, `SELECT 1 FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	s := e.pod()
+	ctx, cancel := context.WithCancel(bg)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	for range 20 {
+		wg.Go(func() {
+			_, _ = s.Hold(ctx, d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+		})
+	}
+	used := func() int32 { return e.pool.Stat().AcquiredConns() - 1 }
+	e.eventually("they ask", func() bool { return used() >= 2 })
+	for range 20 {
+		if n := used(); n != 2 {
+			t.Fatalf("they have %d connections", n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // The database is slow and strangers go on calling. Only so many wait, the others hear it at once.
 func TestStart_FewStrangersWait(t *testing.T) {
 	e := newEnv(t)
