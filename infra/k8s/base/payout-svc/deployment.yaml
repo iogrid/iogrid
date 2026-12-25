@@ -1,0 +1,120 @@
+# Pays the owners of Macs in test GRID (docs/adr/0009-providers-earn.md).
+#
+# No pod until payouts are switched on (docs/RUNBOOKS.md, section 10): then an installation makes
+# the Secret payout-svc-key and sets `replicas: 1`. Never more: one worker pays, and a second pod
+# would only wait for it. No Service and no autoscaler: nobody calls it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payout-svc
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: payout-svc
+    app.kubernetes.io/part-of: iogrid
+    app.kubernetes.io/component: backend
+spec:
+  replicas: 0
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payout-svc
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: payout-svc
+        app.kubernetes.io/part-of: iogrid
+        app.kubernetes.io/component: backend
+      annotations:
+        # Bumped by .github/workflows/coordinator-ci.yml on every push to main, like the digest
+        # of the image. Do not edit it by hand unless you mean to restart the pod. Refs #335.
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T00:00:00Z"
+    spec:
+      serviceAccountName: payout-svc
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: payout-svc
+          # The first build of main puts its digest here.
+          image: harbor.openova.io/iogrid/payout-svc:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: LOG_LEVEL
+              value: info
+            - name: GOMEMLIMIT
+              value: 100MiB
+            # The key of the paying wallet, and the login payout_user of the database `billing`.
+            # Both only as files, and no other workload may name this Secret
+            # (scripts/check-public-routes.py).
+            - name: IOGRID_PAYOUT_KEY_PATH
+              value: /var/run/secrets/iogrid-payout/key.json
+            - name: DATABASE_URL_FILE
+              value: /var/run/secrets/iogrid-payout/database-url
+            # The test network, by the hash of its first block. Every signature is for this one.
+            - name: IOGRID_PAYOUT_GENESIS
+              value: EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
+            - name: SOLANA_RPC_URL
+              value: https://api.devnet.solana.com
+            # docs/SOLANA-ADDRESSES.md
+            - name: GRID_TOKEN_MINT_ADDRESS
+              value: BaQvWwb1wUGvWJXPEUbLEwPeeYMd4sKvp2S7obzTWorR
+            # The site whose name the owners sign for their wallets: the same as in
+            # billing-svc-config. Where the two differ, no payout goes out.
+            - name: WEB_BASE_URL
+              value: https://iogrid.org
+            # Its own limits, in whole GRID. The ledger has the same two (billing-svc-config),
+            # and the lower ones count.
+            - name: IOGRID_PAYOUT_OWNER_PER_DAY
+              value: "1000"
+            - name: IOGRID_PAYOUT_ALL_PER_DAY
+              value: "10000"
+          volumeMounts:
+            - name: payout
+              mountPath: /var/run/secrets/iogrid-payout
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: payout
+          secret:
+            secretName: payout-svc-key
+            defaultMode: 0440

@@ -79,8 +79,30 @@ describe("EarningsView", () => {
     const { container } = render(<EarningsView />);
     await screen.findByText("15.3 $GRID");
     expect(container).toHaveTextContent("Paying out is not open yet.");
-    expect(container).toHaveTextContent(/You earn 85 % .* without value/);
+    expect(container).toHaveTextContent(/You earn 85 % .* without value\. It is kept for you here\./);
     expect(container).toHaveTextContent("A build on your own Mac earns nothing.");
+  });
+
+  it.each([
+    [600, "10 minutes"],
+    [3600, "hour"],
+    [86400, "24 hours"],
+    [5400, "90 minutes"],
+  ])("says when and from which amount on it is paid, as the service has it: %d s", async (every, words) => {
+    earnings.paying_out = { from: "1000000000", every_seconds: every };
+    const { container } = render(<EarningsView />);
+    await screen.findByText("15.3 $GRID");
+    expect(container).toHaveTextContent(`Paid to your wallet about every ${words}, from 1 $GRID on.`);
+    expect(container).toHaveTextContent(/You earn 85 % .* without value\. A build on your own/);
+    expect(container).not.toHaveTextContent("not open");
+  });
+
+  it("says nothing about paying out while it does not know", async () => {
+    delete answers[EARNINGS];
+    const { container } = render(<EarningsView />);
+    await screen.findByText("build-new");
+    expect(container).toHaveTextContent("You earn a share");
+    expect(container).not.toHaveTextContent("not open");
   });
 
   it("names the state of every build", async () => {

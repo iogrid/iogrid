@@ -59,15 +59,23 @@ export function EarningsView() {
   const some = (sum?: EarningSum) => (sum && sum.builds > 0 ? sum : null);
   const onItsWay = some(sums?.in_payout);
   const held = some(sums?.held);
+  const rule = sums?.paying_out;
 
   return (
     <div className="space-y-6">
       <div className="rounded-md border border-border bg-muted p-4 text-sm">
-        <p className="font-medium">Paying out is not open yet.</p>
-        <p className="mt-1 text-muted-foreground">
+        {sums ? (
+          <p className="mb-1 font-medium">
+            {rule
+              ? `Paid to your wallet about every ${spell(rule.every_seconds)}, from ${formatLedgerGrid(rule.from)} on.`
+              : "Paying out is not open yet."}
+          </p>
+        ) : null}
+        <p className="text-muted-foreground">
           You earn {sums ? `${sums.share} %` : "a share"} of what a customer pays
-          for a build on your Mac. It is kept for you here, in $GRID on a test
-          network, without value. A build on your own Mac earns nothing.
+          for a build on your Mac, in $GRID on a test network, without value.
+          {sums && !rule ? " It is kept for you here." : ""} A build on your own
+          Mac earns nothing.
         </p>
       </div>
       {sums?.stopped ? (
@@ -318,6 +326,13 @@ function nextOn(sums: OwnerEarnings | null): string | undefined {
 
 function builds(n: number): string {
   return `${n} build${n === 1 ? "" : "s"}`;
+}
+
+/** "10 minutes", "24 hours". */
+function spell(seconds: number): string {
+  const [n, unit] =
+    seconds % 3600 === 0 ? [seconds / 3600, "hour"] : [Math.ceil(seconds / 60), "minute"];
+  return n === 1 ? unit : `${n} ${unit}s`;
 }
 
 function day(iso: string): string {
