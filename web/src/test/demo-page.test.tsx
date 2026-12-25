@@ -190,8 +190,10 @@ describe("a link to a demo", () => {
     expect(window.location.hash, "and it leaves the address again").toBe("");
   });
 
-  it("the link stays in nothing that the history of the browser holds, and the framework keeps its own state", () => {
-    window.history.replaceState({ tree: ["", `/demo#${REFERENCE}`], n: 1 }, "", `/demo#${REFERENCE}`);
+  // A backslash behind it: some programs put one there when they turn an address into a link.
+  it.each(["", "\\", "\\n"])("the link stays in nothing that the history of the browser holds, and the framework keeps its own state (%j)", (behind) => {
+    const address = `/demo#${REFERENCE}${behind}`;
+    window.history.replaceState({ tree: ["", address], n: 1 }, "", address);
     render(<Demo buildUrl="https://build.example" />);
     expect(window.location.hash).toBe("");
     expect(window.history.state).toEqual({ tree: ["", "/demo"], n: 1 });
