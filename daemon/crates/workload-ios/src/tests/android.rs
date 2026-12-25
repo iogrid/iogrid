@@ -150,21 +150,27 @@ fn an_order_is_read_as_the_contract_says() {
 
 #[test]
 fn the_usual_results_of_android_are_found() {
-    let patterns = contract_of("results")["patterns"].take();
-    let patterns: Vec<String> = serde_json::from_value(patterns).unwrap();
-    assert!(!patterns.is_empty());
-    let patterns: Vec<Pattern> = patterns
-        .iter()
-        .map(|p| Pattern::parse(p).unwrap())
-        .collect();
-    for case in contract("results") {
-        let path = case["path"].as_str().unwrap();
-        // A folder that fits is a result too, with all that is in it.
-        let parts = path.match_indices('/').map(|(at, _)| &path[..at]);
-        let found = parts
-            .chain([path])
-            .any(|p| patterns.iter().any(|q| q.matches(p)));
-        assert_eq!(case["found"], found, "{path}");
+    // Those of a build that went well, and those of one that failed.
+    for (patterns, found) in [
+        ("patterns", "found"),
+        ("patterns_on_failure", "found_on_failure"),
+    ] {
+        let patterns = contract_of("results")[patterns].take();
+        let patterns: Vec<String> = serde_json::from_value(patterns).unwrap();
+        assert!(!patterns.is_empty());
+        let patterns: Vec<Pattern> = patterns
+            .iter()
+            .map(|p| Pattern::parse(p).unwrap())
+            .collect();
+        for case in contract("results") {
+            let path = case["path"].as_str().unwrap();
+            // A folder that fits is a result too, with all that is in it.
+            let parts = path.match_indices('/').map(|(at, _)| &path[..at]);
+            let fits = parts
+                .chain([path])
+                .any(|p| patterns.iter().any(|q| q.matches(p)));
+            assert_eq!(case[found], fits, "{found}: {path}");
+        }
     }
 }
 
@@ -294,6 +300,66 @@ echo it-went-well > app/build/reports/tests/index.html"#,
         files_with(mac.0.path(), "s3cret-value"),
         [""; 0].map(PathBuf::from)
     );
+    program.end().await;
+}
+
+// What the tests have written is what somebody looks for then: the film above all. Apple's
+// programs are in no machine for Android, and nobody waits for them.
+#[tokio::test]
+async fn a_failed_build_for_android_returns_what_its_tests_wrote() {
+    let (mac, mut settings) = a_mac_for_both().await;
+    // Asked for them, the build would not come to its end in time.
+    settings.limits.measure = Duration::from_secs(600);
+    let mut a = order(
+        ONE,
+        r"mkdir -p build/reports/tests app/build/test-results/debug app/build/outputs/apk
+echo the-film > build/reports/phone.mp4; echo it-broke > build/reports/tests/index.html
+echo '<testsuite/>' > app/build/test-results/debug/TEST-Shop.xml
+echo half > app/build/outputs/apk/app-debug.apk; exit 7",
+    );
+    a["build_id"] = "b-1".into();
+    a["nonce"] = "of-this-order".into();
+    a["artifact_paths"] = contract_of("results")["patterns"].take();
+    a["artifact_paths_on_failure"] = contract_of("results")["patterns_on_failure"].take();
+    let source = archive(&[("hello.txt", b"hi\n")]);
+    let service = Service::new(vec![]).await;
+    service.seen().source = source.clone();
+    service.give(vec![a]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let end = service.whole_end_of(ONE).await;
+    let log = service.seen().log.clone();
+    assert_eq!(
+        (&end["status"], &end["exit_code"], &end["failure"]),
+        (&json!("failed"), &json!(7), &json!("command")),
+        "{log}"
+    );
+    assert_eq!(
+        end["measured"],
+        json!({ "image": BASE, "source_sha256": sha256(&source) })
+    );
+    {
+        let seen = service.seen();
+        assert!(seen.results.is_empty(), "{log}");
+        // The app of a build that has failed is asked for by nobody.
+        let names: Vec<_> = seen.on_failure.keys().collect();
+        assert_eq!(names, ["TEST-Shop.xml", "phone.mp4", "tests.zip"], "{log}");
+        assert_eq!(seen.on_failure["phone.mp4"], b"the-film\n");
+        let [(3, envelope)] = &seen.statements[..] else {
+            panic!("one statement when all files are there: {log}");
+        };
+        let s = statement_of(&mac, envelope);
+        assert_eq!(s["subject"].as_array().unwrap().len(), 3);
+        let build = &s["predicate"]["buildDefinition"];
+        let kind = build["buildType"].as_str().unwrap();
+        assert!(kind.ends_with("#android-build-that-failed-v1"), "{kind}");
+        assert_eq!(build["externalParameters"]["platform"], "android");
+        assert_eq!(build["externalParameters"]["nonce"], "of-this-order");
+        assert_eq!(
+            build["internalParameters"]["image"],
+            json!({ "name": "iogrid-android:1", "made_on_this_mac": true })
+        );
+    }
+    assert_eq!(mac.left(), [""; 0]);
     program.end().await;
 }
 

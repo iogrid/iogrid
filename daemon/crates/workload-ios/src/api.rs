@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use bytes::Bytes;
 use reqwest::header::{CONTENT_LENGTH, RANGE, RETRY_AFTER};
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Deserializer};
+use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -33,6 +35,8 @@ const CHECKSUM: &str = "X-Iogrid-Sha256";
 #[serde(default)]
 pub(crate) struct Assignment {
     pub(crate) attempt_id: Uuid,
+    /// The number that the customer knows. A service that sends none takes no statement.
+    pub(crate) build_id: String,
     pub(crate) repo_url: String,
     pub(crate) git_ref: String,
     pub(crate) build_command: String,
@@ -46,8 +50,13 @@ pub(crate) struct Assignment {
     pub(crate) secrets: Secrets,
     #[serde(deserialize_with = "or_default")]
     pub(crate) artifact_paths: Vec<String>,
+    /// What comes back when the command fails or runs into the time limit.
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) artifact_paths_on_failure: Vec<String>,
     pub(crate) timeout_secs: u64,
     pub(crate) xcode_version: String,
+    /// What the customer wants to see in the statement about this order, and in no other.
+    pub(crate) nonce: String,
     /// The service has checked that the owner of this Mac submitted this build, so it
     /// may run here without a VM. An older coordinator does not say it.
     pub(crate) native_allowed: bool,
@@ -219,22 +228,36 @@ impl Attempt {
         }
     }
 
-    /// Send one result as a stream. `Err` is a file that the service will never take, with
-    /// its reason.
+    /// Say what the build has returned, signed (see [`crate::statement`]).
+    pub(crate) async fn statement(&self, envelope: &serde_json::Value) -> Answer {
+        let url = format!("{}/statement", self.url);
+        short(self.http.put(url).json(envelope)).await
+    }
+
+    /// Send one file as a stream to one of the two lists, `folder`. `Err` is a file that
+    /// the service does not take, with its reason. `size` and `sha256` come from the build's
+    /// place, where the customer rules: when the service has taken the file, they are what
+    /// went through here.
     pub(crate) async fn result(
         &self,
+        folder: &str,
         name: &str,
         size: u64,
         sha256: &str,
         content: mpsc::Receiver<io::Result<Bytes>>,
     ) -> Result<Answer, NotTaken> {
+        let through = Through::default();
         let request = self
             .http
-            .put(format!("{}/artifacts/{name}", self.url))
+            .put(format!("{}/{folder}/{name}", self.url))
             .header(CONTENT_LENGTH, size)
             .header(CHECKSUM, sha256)
-            .body(reqwest::Body::wrap(Content(content)));
+            .body(reqwest::Body::wrap(Content(content, through.clone())));
         let (answer, response) = answered(request).await;
+        if answer == Answer::Taken && through.was() != (size, sha256.to_string()) {
+            tracing::warn!(name, "the service took something else than what was sent");
+            return Ok(Answer::Refused(400));
+        }
         let Some(response) = response else {
             return Ok(answer);
         };
@@ -243,6 +266,7 @@ impl Attempt {
             // Too large, more than this customer may keep, or an archive that nobody
             // should unpack.
             413 | 422 => Err(NotTaken::Wrong(reason(response).await.1)),
+            404 => Err(NotTaken::Unknown(pause)),
             500.. => match reason(response).await {
                 (code, why) if code == "store_full" => Err(NotTaken::Full(why)),
                 (code, why) if code.split('_').any(|word| word == "store") => {
@@ -266,6 +290,9 @@ pub(crate) enum NotTaken {
     /// Its store does not answer, perhaps only for a moment: `store` is a word of its
     /// code. The next try is due after this time.
     Away(String, Duration),
+    /// The service does not know this address: it is being updated, or it is older than
+    /// this program. The next try is due after this time.
+    Unknown(Duration),
 }
 
 /// The code in `{"error": "<code>", "message": "..."}`, and both as words for a person.
@@ -318,8 +345,29 @@ async fn answered(request: RequestBuilder) -> (Answer, Option<Response>) {
     }
 }
 
+/// The checksum and the size of what has gone through a [`Content`].
+#[derive(Clone, Default)]
+pub(crate) struct Through(Arc<Mutex<(Sha256, u64)>>);
+
+impl Through {
+    fn add(&self, chunk: &[u8]) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.0.update(chunk);
+        all.1 += chunk.len() as u64;
+    }
+
+    fn was(&self) -> (u64, String) {
+        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let sum = all.0.clone().finalize();
+        (all.1, sum.iter().map(|b| format!("{b:02x}")).collect())
+    }
+}
+
 /// A file on its way out of the build's place. Nothing of it is kept.
-pub(crate) struct Content(pub(crate) mpsc::Receiver<io::Result<Bytes>>);
+pub(crate) struct Content(
+    pub(crate) mpsc::Receiver<io::Result<Bytes>>,
+    pub(crate) Through,
+);
 
 impl http_body::Body for Content {
     type Data = Bytes;
@@ -330,6 +378,9 @@ impl http_body::Body for Content {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<http_body::Frame<Bytes>, io::Error>>> {
         let chunk = self.0.poll_recv(cx);
+        if let Poll::Ready(Some(Ok(chunk))) = &chunk {
+            self.1.add(chunk);
+        }
         chunk.map(|c| c.map(|c| c.map(http_body::Frame::data)))
     }
 }

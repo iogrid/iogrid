@@ -1,5 +1,5 @@
-//! What the people of a Mac ask the service: `iogridd status`, `pause`, `resume`, `stop`
-//! and `ios-image`, and the menu bar app.
+//! What the people of a Mac ask the service: `iogridd status`, `signing-key`, `pause`,
+//! `resume`, `stop` and `ios-image`, and the menu bar app.
 //!
 //! On macOS iogridd is a service with an account of its own, and its state folder, with
 //! the key of the local web interface, is closed for everybody else. So it listens on a
@@ -42,6 +42,8 @@ const MOST: usize = 8;
 pub enum Ask {
     /// How is it?
     Status,
+    /// With which key do customers check what this Mac has built? It is public.
+    SigningKey,
     /// Take no builds and no traffic, until `Resume`.
     Pause,
     /// Go on.
@@ -172,7 +174,7 @@ impl Control {
             Ok(ask) => ask,
             Err(_) => return refuse(&mut to, "this iogridd does not know that").await,
         };
-        if !matches!(ask, Ask::Status) {
+        if !matches!(ask, Ask::Status | Ask::SigningKey) {
             if !self.people.may_change(who).await {
                 let why = "only an administrator of this Mac, or the person who installed \
                            iogridd, may do that";
@@ -189,6 +191,10 @@ impl Control {
                     code = exit;
                 }
                 Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
+            },
+            Ask::SigningKey => match iogrid_workload_ios::public_key(&self.state_dir) {
+                Ok(key) => say(&mut to, &key).await?,
+                Err(why) => return refuse(&mut to, &why).await,
             },
             Ask::Pause => {
                 self.scheduler.set_manual_pause(true);
@@ -407,6 +413,15 @@ mod tests {
         let (answer, said) = service.ask(Ask::Status).await;
         assert_eq!(answer, Answer::Done(3));
         assert!(said[0].contains("does not run"), "{said:?}");
+        // The key itself stays in the folder of the service.
+        let (answer, said) = service.ask(Ask::SigningKey).await;
+        assert_eq!(answer, Answer::Done(0));
+        assert!(
+            said[0].starts_with("-----BEGIN PUBLIC KEY-----\n"),
+            "{said:?}"
+        );
+        let key = std::fs::read_to_string(service.dir.path().join("signing.key")).unwrap();
+        assert!(!said[0].contains(key.lines().next().unwrap()));
     }
 
     #[tokio::test]

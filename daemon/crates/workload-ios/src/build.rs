@@ -3,14 +3,18 @@
 use std::time::Duration;
 
 use bytes::BytesMut;
+use chrono::Utc;
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use crate::api::{checksum, Answer, Assignment, Attempt, NotTaken, Source};
 use crate::logs::{Logs, Masker};
+use crate::measured::{self, Measured};
 use crate::place::Place;
 use crate::platform::Platform;
 use crate::scripts::{self, Pattern, Results};
-use crate::StopReason;
+use crate::statement::{Failed, File, Made, Signed};
+use crate::{Stop, StopReason};
 
 /// Limit for a build when the service names none.
 const BUILD_LIMIT: u64 = 3600;
@@ -20,6 +24,8 @@ const LISTING_LIMIT: Duration = Duration::from_secs(300);
 const BEGIN_LIMIT: Duration = Duration::from_secs(600);
 /// What a shell says of a program that was ended with SIGKILL.
 const KILLED: i32 = 137;
+/// What `timeout` says of a program whose time was over.
+const OUT_OF_TIME: i32 = 124;
 /// The source goes into the VM in parts of this size. `tart exec` reads all it
 /// gets into memory, however slowly the VM takes it.
 const PART: usize = 32 * 1024 * 1024;
@@ -30,6 +36,26 @@ const SILENCE: Duration = Duration::from_secs(60);
 const TRIES: u32 = 40;
 /// Tries while the store of the service does not answer: two minutes with that pause.
 const TRIES_WITHOUT_STORE: u32 = 9;
+/// Tries with a service that does not know files of a failed build, or is being updated.
+const TRIES_WITHOUT_ROUTE: u32 = 3;
+
+/// The two lists of files that a build can return. Each is the last but one part of the
+/// address under which the service takes a file.
+const RESULTS: &str = "artifacts";
+const ON_FAILURE: &str = "artifacts-on-failure";
+
+/// Who has failed, when it was neither the command nor the time limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Who {
+    /// The order cannot be carried out as it is.
+    Order,
+    /// The source did not come, or is not what it should be.
+    Source,
+    /// This Mac, its VM, or the service.
+    Machine,
+    /// The command went well, but its results could not be returned.
+    Results,
+}
 
 /// How a build ended. Not `Debug`: a note may hold the last words of the build,
 /// and with them a secret. [`End::report`] masks them.
@@ -39,9 +65,9 @@ pub(crate) enum End {
     /// The build ran out of time.
     TimedOut,
     /// The customer asked for something that does not work.
-    Refused(String),
+    Refused(Who, String),
     /// This Mac could not do its part.
-    Fault(String),
+    Fault(Who, String),
     /// This Mac did not even begin, another one can.
     NotBegun(String),
     /// Somebody stopped it.
@@ -58,9 +84,9 @@ impl End {
         let (status, exit_code, note, again) = match self {
             Self::Exited(0, note) => ("succeeded", 0, note.as_str(), false),
             Self::Exited(code, note) => ("failed", *code, note.as_str(), false),
-            Self::TimedOut => ("timed_out", 124, out_of_time, false),
-            Self::Refused(note) => ("failed", 1, note.as_str(), false),
-            Self::Fault(note) => ("failed", -1, note.as_str(), false),
+            Self::TimedOut => ("timed_out", OUT_OF_TIME, out_of_time, false),
+            Self::Refused(_, note) => ("failed", 1, note.as_str(), false),
+            Self::Fault(_, note) => ("failed", -1, note.as_str(), false),
             Self::NotBegun(note) => ("failed", -1, note.as_str(), true),
             Self::Stopped(StopReason::Shutdown) => ("failed", -1, interrupted, true),
             Self::Stopped(StopReason::Over) => return None,
@@ -74,33 +100,72 @@ impl End {
             // Another Mac, or this one later, can do it.
             body["retry"] = true.into();
         }
+        if let Some(word) = self.failure() {
+            body["failure"] = word.into();
+        }
         Some(body)
+    }
+
+    /// Who has failed, in the word that the customer reads. The service adds "cancelled".
+    fn failure(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Exited(..) | Self::TimedOut => return self.failed().map(|f| f.word),
+            Self::Refused(who, _) | Self::Fault(who, _) => match who {
+                Who::Order => "refused",
+                Who::Source => "source",
+                Who::Machine => "machine",
+                Who::Results => "results",
+            },
+            Self::NotBegun(_) | Self::Stopped(_) => "machine",
+        })
+    }
+
+    /// How the customer's command has failed, if the place in which it ran is still there:
+    /// `artifact_paths_on_failure` is for that.
+    pub(crate) fn failed(&self) -> Option<Failed> {
+        let (exit_code, word) = match self {
+            Self::TimedOut => (OUT_OF_TIME, "time_limit"),
+            Self::Exited(code, _) if *code != 0 => (*code, "command"),
+            _ => return None,
+        };
+        Some(Failed { exit_code, word })
     }
 }
 
 /// Source, signing, command, results, in a place that is ready. `Err` is an end
-/// before or after the command.
+/// before or after the command. `made` gets the source when it is there, and the files when
+/// the service has taken all of them. `measured` becomes what this Mac has found before the
+/// command, if it answers within `patience`.
 pub(crate) async fn steps(
     place: &Place,
     a: &Assignment,
     attempt: &Attempt,
     logs: &Logs,
+    made: &mut Made,
+    measured: &mut Measured,
+    patience: Duration,
 ) -> Result<End, End> {
     let in_vm = matches!(place, Place::Vm { .. });
+    let refused = |why| End::Refused(Who::Order, why);
     let patterns = a.artifact_paths.iter().map(|p| Pattern::parse(p));
-    let patterns: Vec<Pattern> = patterns.collect::<Result<_, _>>().map_err(End::Refused)?;
+    let patterns: Vec<Pattern> = patterns.collect::<Result<_, _>>().map_err(refused)?;
     let mut prelude = a.platform.setting();
     if !in_vm {
         prelude += &scripts::own_xcode(&a.xcode_version);
     }
     let command = scripts::build(&prelude, &a.env, &a.secrets, &a.build_command);
-    let command = command.map_err(End::Refused)?;
+    let command = command.map_err(refused)?;
     let signing = a.platform.signing(&a.secrets);
     if signing.is_some() && !in_vm {
         let why = "a certificate goes only into a virtual machine, and this Mac builds without";
         return Err(End::NotBegun(why.into()));
     }
 
+    // Apple's programs are not in a machine for Android; its image says all. Who waits for a
+    // demo waits for its picture.
+    if a.platform == Platform::Ios && !a.is_a_demo() {
+        measure(place, &prelude, measured, patience).await;
+    }
     report_begin(attempt).await?;
     // The customer pays from here to the end, so the limit is for all of it.
     let limit = if a.timeout_secs > 0 {
@@ -109,11 +174,17 @@ pub(crate) async fn steps(
         BUILD_LIMIT
     };
     let work = async {
-        fetch_source(place, a, attempt, logs).await?;
+        made.began = Utc::now();
+        made.source = fetch_source(place, a, attempt, logs).await?;
+        let what = match a.source {
+            Source::Git => "commit",
+            Source::Upload => "source_sha256",
+        };
+        measured.set(what, &made.source);
         if let Some(script) = signing {
             if run(place, &script, logs).await? != 0 {
                 let why = "the signing certificate or the profile could not be loaded, see the log";
-                return Err(End::Refused(why.into()));
+                return Err(End::Refused(Who::Order, why.into()));
             }
         }
 
@@ -126,12 +197,38 @@ pub(crate) async fn steps(
         if code != 0 || patterns.is_empty() {
             return Ok(End::Exited(code, String::new()));
         }
-        let note = return_results(place, a.platform, &patterns, attempt, logs).await?;
-        Ok(End::Exited(0, note))
+        let files = return_results(place, a.platform, &patterns, attempt, logs).await?;
+        if files.is_empty() {
+            let note = "no file matches artifact_paths, nothing is returned";
+            logs.say(note);
+            return Ok(End::Exited(0, note.into()));
+        }
+        made.files = files;
+        made.ended = Utc::now();
+        Ok(End::Exited(0, String::new()))
     };
     tokio::time::timeout(Duration::from_secs(limit), work)
         .await
         .unwrap_or(Ok(End::TimedOut))
+}
+
+/// Ask the place what is in it, as long as nothing of the customer has run there. No build
+/// ends by that.
+async fn measure(place: &Place, prelude: &str, measured: &mut Measured, patience: Duration) {
+    let nothing = Masker::default();
+    let script = format!("{prelude}{}", measured::SCRIPT);
+    let asked = place.run(&script, &nothing, |stream, line| {
+        if stream == "stdout" {
+            measured.read(line);
+        }
+    });
+    let asked = tokio::time::timeout(patience, asked).await;
+    if !matches!(asked, Ok(Ok(0))) {
+        tracing::warn!(
+            ?asked,
+            "not all is known about what this build is made with"
+        );
+    }
 }
 
 /// From this report on the customer pays. So it comes after the image and the
@@ -161,7 +258,8 @@ async fn run(place: &Place, script: &str, logs: &Logs) -> Result<i32, End> {
 }
 
 fn lost(why: String) -> End {
-    End::Fault(format!("the connection to the build was lost: {why}"))
+    let note = format!("the connection to the build was lost: {why}");
+    End::Fault(Who::Machine, note)
 }
 
 /// A script ended without its exit code, after the build command had begun. Then the VM
@@ -174,34 +272,50 @@ async fn broken(place: &Place, why: String) -> End {
     End::Exited(KILLED, note)
 }
 
+/// Returns what the source is: the commit, or the SHA-256 of the archive. Nothing of the
+/// customer has run by then, so it is true whatever the build does later.
 async fn fetch_source(
     place: &Place,
     a: &Assignment,
     attempt: &Attempt,
     logs: &Logs,
-) -> Result<(), End> {
+) -> Result<String, End> {
+    let fault = |why: String| End::Fault(Who::Source, why);
     if a.source == Source::Git {
-        let script = scripts::clone(&a.repo_url, &a.git_ref).map_err(End::Refused)?;
+        let script = scripts::clone(&a.repo_url, &a.git_ref);
+        let script = script.map_err(|why| End::Refused(Who::Order, why))?;
         logs.say("cloning the repository");
-        return match run(place, &script, logs).await? {
-            0 => Ok(()),
-            _ => Err(End::Fault(
+        if run(place, &script, logs).await? != 0 {
+            return Err(fault(
                 "the repository could not be cloned, see the log".into(),
-            )),
-        };
+            ));
+        }
+        let (mut commit, nothing) = (None, Masker::default());
+        let asked = place.run(scripts::COMMIT, &nothing, |stream, l| {
+            if stream == "stdout" {
+                commit = scripts::commit(l).or(commit.take());
+            }
+        });
+        asked.await.map_err(lost)?;
+        let unknown = "the repository was cloned, but Git does not say at which commit";
+        return commit.ok_or_else(|| fault(unknown.into()));
     }
     logs.say("fetching the uploaded source");
     let sha256 = download(place, &a.source_sha256, attempt).await?;
     match run(place, &scripts::unpack(a.platform, &sha256), logs).await? {
-        0 => Ok(()),
-        scripts::DAMAGED => Err(End::Fault("the source did not arrive whole".into())),
-        _ => Err(End::Refused("the uploaded source is not a tar.gz".into())),
+        0 => Ok(sha256.to_ascii_lowercase()),
+        scripts::DAMAGED => Err(fault("the source did not arrive whole".into())),
+        _ => {
+            let why = "the uploaded source is not a tar.gz";
+            Err(End::Refused(Who::Source, why.into()))
+        }
     }
 }
 
 /// Bring the archive into the build's place without a file on this Mac. A broken
 /// download goes on where it stopped. Returns the checksum it must have.
 async fn download(place: &Place, sha256: &str, attempt: &Attempt) -> Result<String, End> {
+    let fault = |why: String| End::Fault(Who::Source, why);
     let mut sha256 = sha256.to_string();
     let mut part = BytesMut::new();
     let mut received = 0_u64;
@@ -243,12 +357,10 @@ async fn download(place: &Place, sha256: &str, attempt: &Attempt) -> Result<Stri
             }
             Err(Answer::Over) => return Err(End::Stopped(StopReason::Over)),
             Err(Answer::Refused(403)) => {
-                return Err(End::Fault(
-                    "this Mac may not have the source any more".into(),
-                ));
+                return Err(fault("this Mac may not have the source any more".into()));
             }
             Err(Answer::Refused(code)) => {
-                return Err(End::Fault(format!(
+                return Err(fault(format!(
                     "the service does not give the source: {code}"
                 )));
             }
@@ -257,7 +369,7 @@ async fn download(place: &Place, sha256: &str, attempt: &Attempt) -> Result<Stri
         };
         failures += 1;
         if failures >= TRIES {
-            return Err(End::Fault("the source could not be fetched".into()));
+            return Err(fault("the source could not be fetched".into()));
         }
         tracing::warn!(
             received,
@@ -267,14 +379,136 @@ async fn download(place: &Place, sha256: &str, attempt: &Attempt) -> Result<Stri
     }
 }
 
-/// Send everything that matches. Returns a remark for the customer.
+/// Send everything that matches. Returns what the service has taken.
 async fn return_results(
     place: &Place,
     platform: Platform,
     patterns: &[Pattern],
     attempt: &Attempt,
     logs: &Logs,
-) -> Result<String, End> {
+) -> Result<Vec<File>, End> {
+    let (results, wrong) = match find(place, patterns).await {
+        Ok(found) => found,
+        Err(why) => return Err(broken(place, why).await),
+    };
+    if let Some(why) = wrong {
+        let why = format!("{why} artifact_paths");
+        return Err(End::Refused(Who::Results, why));
+    }
+    let mut returned = Vec::new();
+    for (name, result) in results.named() {
+        let packed = match pack(place, &result.pack(platform), logs).await {
+            Ok(packed) => packed,
+            Err(why) => return Err(broken(place, why).await),
+        };
+        let Some((size, sha256)) = packed else {
+            let why = format!("{name} could not be packed, see the log");
+            return Err(End::Refused(Who::Results, why));
+        };
+        logs.say(&format!("returning {name} ({size} bytes)"));
+        send_result(place, attempt, RESULTS, &name, size, &sha256).await?;
+        returned.push(File { name, size, sha256 });
+    }
+    Ok(returned)
+}
+
+/// Send what `artifact_paths_on_failure` names, when the command has ended with something
+/// else than 0 or the time is over. That stays the end of the build: whatever goes wrong
+/// with one of these files is a line in the log. An error is another matter: nobody wants
+/// the build any more. `made` gets each file that the service has taken, so it has them also
+/// when somebody ends this before its time.
+pub(crate) async fn return_on_failure(
+    place: &Place,
+    a: &Assignment,
+    attempt: &Attempt,
+    logs: &Logs,
+    made: &mut Made,
+) -> Result<(), StopReason> {
+    if made.source.is_empty() {
+        logs.say(
+            "nothing comes back for artifact_paths_on_failure: the time was over before the \
+             source was there",
+        );
+        return Ok(());
+    }
+    // Without a VM the shell ends the command when its time is over (FOLDER_SHELL). Wait until
+    // it is gone: it could still write.
+    place.end().await;
+    let (mut patterns, mut texts) = (Vec::new(), Vec::new());
+    for text in &a.artifact_paths_on_failure {
+        match Pattern::parse(text) {
+            Ok(p) => {
+                patterns.push(p);
+                texts.push(text);
+            }
+            Err(why) => logs.say(&why),
+        }
+    }
+    let (results, wrong) = match find(place, &patterns).await {
+        Ok(found) => found,
+        Err(why) => {
+            logs.say(&format!(
+                "nothing comes back for artifact_paths_on_failure: the build does not answer: {why}"
+            ));
+            return Ok(());
+        }
+    };
+    if let Some(why) = wrong {
+        logs.say(&format!(
+            "{why} artifact_paths_on_failure; some are left out"
+        ));
+    } else {
+        for (place, text) in texts.iter().enumerate() {
+            if !results.has_match(place) {
+                logs.say(&format!(
+                    "no file matches {text:?} of artifact_paths_on_failure"
+                ));
+            }
+        }
+    }
+    let mut files = results.named();
+    files.truncate(scripts::MAX_RESULTS);
+    if !files.is_empty() && made.failed.is_some_and(|f| f.word == "time_limit") {
+        logs.say("the time was over, so a file that the command was still writing is not complete");
+    }
+    for (name, file) in files {
+        let (size, sha256) = match pack(place, &file.copy(a.platform), logs).await {
+            Ok(Some(packed)) => packed,
+            Ok(None) => {
+                logs.say(&format!(
+                    "{name} could not be packed and does not come back"
+                ));
+                continue;
+            }
+            Err(why) => {
+                logs.say(&format!("no more files come back: {why}"));
+                return Ok(());
+            }
+        };
+        logs.say(&format!(
+            "returning {name} ({size} bytes) of the failed build"
+        ));
+        match send_result(place, attempt, ON_FAILURE, &name, size, &sha256).await {
+            Ok(()) => {
+                made.files.push(File { name, size, sha256 });
+                made.ended = Utc::now();
+            }
+            Err(End::Stopped(why)) => return Err(why),
+            // It is this one file: it is too large, or nobody should unpack it.
+            Err(End::Refused(_, why)) => logs.say(&why),
+            Err(End::Fault(_, why)) => {
+                logs.say(&format!("{why}; no more files come back"));
+                return Ok(());
+            }
+            Err(_) => return Ok(()),
+        }
+    }
+    Ok(())
+}
+
+/// What matches the patterns, and why that is not all: a text that ends before the name of
+/// the list in the order. An error means that the place did not answer.
+async fn find(place: &Place, patterns: &[Pattern]) -> Result<(Results, Option<String>), String> {
     // A name must stay as it is, so nothing is masked here.
     let nothing = Masker::default();
     let mut results = Results::default();
@@ -298,81 +532,125 @@ async fn return_results(
     });
     match listed.await {
         Ok(Ok(_)) => {}
-        Ok(Err(why)) => return Err(broken(place, why).await),
-        Err(_) => {
-            wrong = Some("the files for artifact_paths could not be listed in 5 minutes".into());
+        Ok(Err(why)) => return Err(why),
+        Err(_) => wrong = Some("5 minutes were not enough to list the files for".into()),
+    }
+    Ok((results, wrong))
+}
+
+/// Run a script of [`scripts::Found`]. Returns size and checksum, `None` if it could not do it. An
+/// error means that the place did not answer.
+async fn pack(place: &Place, script: &str, logs: &Logs) -> Result<Option<(u64, String)>, String> {
+    let mut about = None;
+    let mut said = Vec::new();
+    let nothing = Masker::default();
+    let packing = place.run(script, &nothing, |stream, l| {
+        match scripts::packed(l).filter(|_| stream == "stdout") {
+            Some(p) => about = Some(p),
+            None if said.len() < 20 => said.push(String::from_utf8_lossy(l).into_owned()),
+            None => {}
         }
+    });
+    let code = packing.await?;
+    for line in said.iter().filter(|l| !l.is_empty()) {
+        logs.say(line);
     }
-    if let Some(why) = wrong {
-        return Err(End::Refused(why));
-    }
-    let results = results.named();
-    if results.is_empty() {
-        let note = "no file matches artifact_paths, nothing is returned";
-        logs.say(note);
-        return Ok(note.into());
-    }
-    for (name, result) in results {
-        let mut about = None;
-        let mut said = Vec::new();
-        let pack = result.pack(platform);
-        let packing = place.run(&pack, &nothing, |stream, l| {
-            match scripts::packed(l).filter(|_| stream == "stdout") {
-                Some(p) => about = Some(p),
-                None if said.len() < 20 => said.push(String::from_utf8_lossy(l).into_owned()),
-                None => {}
+    Ok(about.filter(|_| code == 0))
+}
+
+/// Hand over what this Mac has signed about a build that is done and whose files are at the
+/// service: `what` they are. So nothing that goes wrong here changes how it ended: whoever
+/// needs a signature refuses files that have none. An error is another matter: nobody wants
+/// the build any more. It has a time of its own, `limit`.
+pub(crate) async fn send_statement(
+    signed: Result<Signed, String>,
+    what: &str,
+    limit: Duration,
+    attempt: &Attempt,
+    logs: &Logs,
+    stop: &Stop,
+) -> Result<(), StopReason> {
+    let Signed { envelope, key } = match signed {
+        Ok(signed) => signed,
+        Err(why) => {
+            tracing::error!(why, "the files of a build are not signed");
+            logs.say(&format!(
+                "{what} are not signed: this Mac cannot use its key"
+            ));
+            return Ok(());
+        }
+    };
+    let until = Instant::now() + limit;
+    let why = loop {
+        let pause = match attempt.statement(&envelope).await {
+            Answer::Taken => {
+                logs.say(&format!("signed {what} with the key {key}"));
+                return Ok(());
             }
-        });
-        let code = match packing.await {
-            Ok(code) => code,
-            Err(why) => return Err(broken(place, why).await),
+            Answer::Over => return Err(StopReason::Over),
+            Answer::Refused(code) => break format!("the service refused the statement: {code}"),
+            Answer::Later(pause) => pause,
         };
-        for line in said.iter().filter(|l| !l.is_empty()) {
-            logs.say(line);
+        tokio::select! {
+            biased;
+            why = stop.wait() => match why {
+                StopReason::Over => return Err(why),
+                StopReason::Shutdown => break "the program on the Mac was stopped".into(),
+            },
+            () = tokio::time::sleep_until(until) => {
+                break "the service did not take the statement in time".into();
+            }
+            () = tokio::time::sleep(pause) => {}
         }
-        let (0, Some((size, sha256))) = (code, about) else {
-            return Err(End::Refused(format!(
-                "{name} could not be packed, see the log"
-            )));
-        };
-        logs.say(&format!("returning {name} ({size} bytes)"));
-        send_result(place, attempt, &name, size, &sha256).await?;
-    }
-    Ok(String::new())
+    };
+    tracing::warn!(why, "the files of a build are not signed");
+    logs.say(&format!("{what} are not signed: {why}"));
+    Ok(())
 }
 
 async fn send_result(
     place: &Place,
     attempt: &Attempt,
+    folder: &str,
     name: &str,
     size: u64,
     sha256: &str,
 ) -> Result<(), End> {
     let no = |why: String| format!("{name} cannot be returned: {why}");
-    let mut without_store = 0;
+    let fault = |why| Err(End::Fault(Who::Results, why));
+    let (mut without_store, mut without_route) = (0, 0);
     for _ in 0..TRIES {
         let content = place.read(scripts::RESULT).map_err(lost)?;
-        let pause = match attempt.result(name, size, sha256, content).await {
+        let sent = attempt.result(folder, name, size, sha256, content);
+        let pause = match sent.await {
             Ok(Answer::Taken) => return Ok(()),
             Ok(Answer::Over) => return Err(End::Stopped(StopReason::Over)),
             // It broke off on the way or arrived damaged.
             Ok(Answer::Refused(400)) => Duration::from_secs(1),
             Ok(Answer::Refused(code)) => {
-                return Err(End::Fault(format!("the service refused {name}: {code}")));
+                return fault(format!("the service refused {name}: {code}"));
             }
             Ok(Answer::Later(pause)) => pause,
+            Err(NotTaken::Unknown(pause)) if folder == ON_FAILURE => {
+                without_route += 1;
+                if without_route >= TRIES_WITHOUT_ROUTE {
+                    return fault("the service takes no files of a failed build yet".into());
+                }
+                pause
+            }
+            Err(NotTaken::Unknown(pause)) => pause,
             // It is what the build has made, so another try or another Mac changes nothing.
-            Err(NotTaken::Wrong(why)) => return Err(End::Refused(no(why))),
-            Err(NotTaken::Full(why)) => return Err(End::Fault(no(why))),
+            Err(NotTaken::Wrong(why)) => return Err(End::Refused(Who::Results, no(why))),
+            Err(NotTaken::Full(why)) => return fault(no(why)),
             Err(NotTaken::Away(why, pause)) => {
                 without_store += 1;
                 if without_store >= TRIES_WITHOUT_STORE {
-                    return Err(End::Fault(no(why)));
+                    return fault(no(why));
                 }
                 pause
             }
         };
         tokio::time::sleep(pause).await;
     }
-    Err(End::Fault(format!("{name} could not be delivered")))
+    fault(format!("{name} could not be delivered"))
 }

@@ -459,7 +459,7 @@ offer() { # <version> [broken, quiet or empty]: what the download server has
     case "${2:-}" in
         "") broken=: ;;
         # It leaves something behind before it ends.
-        broken) broken='echo changed >"$state/key.pem"; echo new >"$state/wg.key"; exit 1' ;;
+        broken) broken='echo changed >"$state/key.pem"; echo new >"$state/wg.key"; echo new >"$state/signing.key"; exit 1' ;;
         quiet) broken='exit 1' ;;
         empty) broken=': >"$state/key.pem"; exit 1' ;;
     esac
@@ -518,7 +518,7 @@ old_mac() { # [name of its service]
     new_mac
     mkdir -p "$old/run" "$old/ios-builds/half" "$MAC/usr/local/iogrid" "$home/.tart/vms/$vm_of_ours" "$home/.tart/vms/mine"
     echo 'provider_id = "p1"' >"$old/config.toml"
-    for file in key.pem cert.pem bearer.txt id_ed25519 tunnel.sh; do echo "old $file" >"$old/$file"; done
+    for file in key.pem cert.pem bearer.txt signing.key id_ed25519 tunnel.sh; do echo "old $file" >"$old/$file"; done
     chmod 600 "$old/key.pem" "$old/id_ed25519"
     belongs me "$old/key.pem" "$old/bearer.txt" "$old/id_ed25519"
     offer 0.1.3
@@ -725,17 +725,28 @@ echo "passed: an update changes neither the machine nor who installed it"
 part_back() {
 a_service
 echo "a token" >"$state/bearer.txt"
+echo "signs results" >"$state/signing.key"
 snapshot "$state" >"$work/before"
 go me
 same "$rc" 3 "an update to a program that does not come up"
 same "$(snapshot "$state")" "$(cat "$work/before")" "the state folder after going back"
-same "$(owner "$state/key.pem")" _iogrid:_iogrid "owner of the key after going back"
+for file in key.pem signing.key; do
+    same "$(owner "$state/$file")" _iogrid:_iogrid "owner of $file after going back"
+    same "$(/usr/bin/stat -c %a "$state/$file")" 600 "rights of $file after going back"
+done
 # The service files come back, and where there were none, none comes.
 the_service >"$work/service"
 go me
 same "$rc" 3 "going back once more"
 the_service | cmp -s - "$work/service" || fail "another service file has come back"
 job system_org.iogrid.daemon || fail "the service does not run after going back"
+# The service makes its first key for the results while the update runs. That one stays.
+a_service
+[ ! -e "$state/signing.key" ] || fail "there is a key for the results already"
+go me
+same "$rc" 3 "an update that fails and leaves a first key"
+same "$(cat "$state/signing.key")" new "the key that was made meanwhile"
+[ ! -e "$state/wg.key" ] || fail "something else of the new program is left"
 new_mac
 offer 0.1.5 broken
 go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
@@ -791,6 +802,7 @@ same "$(cat "$state/cert.pem")" "a certificate" "the certificate after going bac
 # More than a pipe holds.
 a_service
 head -c 300000 /dev/zero | tr '\0' k >"$state/key.pem"
+echo "the key for the results" >"$state/signing.key"
 snapshot "$state" >"$work/before"
 go me
 same "$rc" 3 "an update with a large file"
@@ -1018,7 +1030,7 @@ for name in io.iogrid.daemon org.iogrid.daemon; do
     same "$rc" 0 "a Mac with 0.1.3, $name"
     grep -q "a line of before" "$home/Library/Logs/iogrid/iogridd.log" || fail "the log of 0.1.3 is gone"
     grep -q "The one until now stays: $home/Library/Logs/iogrid/iogridd.log\." "$work/out" || fail "it does not say where the log of 0.1.3 is"
-    for file in key.pem cert.pem bearer.txt; do
+    for file in key.pem cert.pem bearer.txt signing.key; do
         same "$(cat "$state/$file")" "old $file" "$file in the new folder"
         same "$(owner "$state/$file")" _iogrid:_iogrid "owner of $file"
         same "$(/usr/bin/stat -c %a "$state/$file")" 600 "rights of $file"
@@ -1075,7 +1087,7 @@ for cut in before after; do
     rm "$MAC/cut"
     go me IOGRID_IOS_RUNNER=off
     same "$rc" 0 "after a move that was cut $cut the key"
-    for file in key.pem cert.pem bearer.txt; do
+    for file in key.pem cert.pem bearer.txt signing.key; do
         same "$(cat "$state/$file")" "old $file" "$file after a move that was cut $cut the key"
     done
     same "$(cat "$old"/key.pem "$old"/bearer.txt 2>/dev/null)" "" "what is left of a move that was cut $cut the key"

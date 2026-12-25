@@ -82,7 +82,7 @@ TOOLS=/usr/local/libexec/iogrid
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml cert.pem key.pem bearer.txt wg.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock ios-image tart tart-incoming Library .CFUserTextEncoding'
+STATE_NAMES='config.toml cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock ios-image tart tart-incoming Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -611,7 +611,7 @@ check_above() {
     [ -z "$foreign" ] \
         || die 1 "Others than root can change $foreign, so $1 is not a safe place for the service. Nothing was changed. $2: sudo chown root '$foreign'; sudo chmod go-w '$foreign'"
     if see as_root -L "$1" && ! see as_root -e "$1"; then
-        die 1 "$1 is a link, and what it leads to is not there. Nothing was changed. Make that folder, or delete the link: sudo rm '$1'"
+        die 1 "$1 is a link, and what it leads to is not there. Nothing was changed. If it is on a disk that is not connected, connect that disk and run this again: what makes this machine the one that it is can lie there. If not, make that folder, or delete the link: sudo rm '$1'"
     fi
 }
 
@@ -1153,7 +1153,7 @@ fetch() {
 # service of the system that is root. In it lies what this puts back when it goes back: those
 # files, whose names are in $KEPT, and the service files.
 STATE_FILES="config.toml cert.pem key.pem"
-ALL_FILES="config.toml cert.pem bearer.txt wg.key provider_id paused key.pem"
+ALL_FILES="config.toml cert.pem bearer.txt wg.key signing.key provider_id paused key.pem"
 
 owner_of() {
     if [ "$OS" = darwin ]; then stat -f %u:%g "$1"; else stat -c %u:%g "$1"; fi
@@ -1218,7 +1218,8 @@ state_back() {
         case " $KEPT$OS" in
             *" $file "*darwin) give_back "$COPY/$file" "$STATE/$file" || LOST=1 ;;
             *" $file "*) at_state sh -c "$RESTORE" - "$COPY/$file" "$STATE/$file" || LOST=1 ;;
-            *) at_state rm -f "$STATE/$file" ;;
+            # The service made it meanwhile. Its owner may have told customers already.
+            *) [ "$file" = signing.key ] || at_state rm -f "$STATE/$file" ;;
         esac
     done
     # On a Mac the account of the service has written them itself.
