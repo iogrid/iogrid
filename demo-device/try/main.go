@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"math"
 	"net"
 	"net/http"
@@ -196,7 +197,7 @@ func (v *visitor) run(app string, command []string) error {
 	}
 	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"place", v.place}, {"upper_edge", v.upperEdge}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
-		parts = append(parts, []part{{"zones", v.zones}, {"edges", v.edges}, {"honest", v.honest}, {"turns_in_code", v.turnsInCode}, {"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
+		parts = append(parts, []part{{"zones", v.zones}, {"edges", v.edges}, {"honest", v.honest}, {"drawers", v.drawers}, {"restarts", v.restarts}, {"dark_page", v.darkPage}, {"turns_in_code", v.turnsInCode}, {"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
 			{"moving", v.moving}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
 			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}, {"slow_line", v.slowLine}}...)
 	}
@@ -798,8 +799,9 @@ func (v *visitor) web() (any, error) {
 	return answers, nil
 }
 
-// ownApp goes through the app of this repository (mobile/ios) as a visitor who does not sign in, to its field for text. It
-// says nothing itself, so what is typed has to be looked at in the pictures.
+// ownApp goes through the app of this repository (mobile/ios) as a visitor who does not sign in: past the page to sign in, to a
+// field for text, back with a finger from the edge, to the settings and over a link out of the app. It says nothing itself, so
+// the pictures have to be looked at.
 func (v *visitor) ownApp() (any, error) {
 	answers := map[string]any{}
 	step := func(name string, do func()) (changed bool) {
@@ -815,10 +817,24 @@ func (v *visitor) ownApp() (any, error) {
 	for _, tap := range []struct {
 		name string
 		x, y float64
-	}{{"1-skip", 0.92, 0.096}, {"2-skip-for-now", 0.5, 0.914}, {"3-continue", 0.5, 0.912}, {"4-region", 0.5, 0.675}, {"5-search", 0.5, 0.148}} {
+	}{{"1-skip", 0.92, 0.096}, {"2-skip-for-now", 0.5, 0.914}, {"3-continue", 0.5, 0.912}, {"4-region", 0.5, 0.675}} {
+		// A card stands above the region while no home is online.
+		if tap.name == "4-region" && !v.orange("3-continue", 0.449) {
+			tap.y = 0.5
+		}
 		if !step(tap.name, func() { v.tap(tap.x, tap.y) }) {
 			wrong = errors.Join(wrong, fmt.Errorf("after the tap %q nothing changes", tap.name))
 		}
+	}
+	from := time.Now()
+	for range 3 {
+		v.swipe(0.5, 0.8, 0.5, 0.35, 0)
+		v.swipe(0.5, 0.35, 0.5, 0.8, 0)
+	}
+	answers["a list that he moves"] = v.flow(from, time.Now())
+	v.shot("4-region-moved")
+	if !step("5-search", func() { v.tap(0.5, 0.148) }) {
+		wrong = errors.Join(wrong, errors.New("after the tap into the search nothing changes"))
 	}
 	step("6-typed", func() {
 		for _, r := range "Straße 你好 Ab" {
@@ -832,6 +848,26 @@ func (v *visitor) ownApp() (any, error) {
 			time.Sleep(90 * time.Millisecond)
 		}
 	})
+	back := step("8-back-from-the-edge", func() { v.swipe(0.002, 0.6, 0.85, 0.6, 0) })
+	settings := step("9-settings", func() { v.tap(0.933, 0.1) })
+	// Two links stand one below the other there, and this is where they meet.
+	v.tap(0.4, 0.725)
+	time.Sleep(1500 * time.Millisecond)
+	v.shot("10-link-out")
+	out := v.isSign("10-link-out")
+	time.Sleep(5 * time.Second)
+	v.shot("11-in-the-app-again")
+	again := !v.isSign("11-in-the-app-again")
+	v.verdict(back && settings && out && again, "our own app: back from the edge: %v, its settings: %v, a link leads to the sign: %v, and then to the app again: %v (LOOK: pictures own/*.png)", back, settings, out, again)
+	if !back || !settings || !out || !again {
+		wrong = errors.Join(wrong, errors.New("not all of the way through our own app"))
+	}
+	at := v.send(`{"t":"restart"}`)
+	runs := v.until(40*time.Second, func() bool { return v.seen(at, "running")() })
+	answers["start_again_ms"] = ms(time.Since(at))
+	time.Sleep(3 * time.Second)
+	v.shot("12-started-again")
+	v.verdict(runs, "our own app starts again: %v, after %.1f s (picture own/12-started-again.png)", runs, answers["start_again_ms"].(float64)/1000)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	answers["pictures"] = len(v.pictures)
@@ -839,6 +875,26 @@ func (v *visitor) ownApp() (any, error) {
 		wrong = errors.Join(wrong, fmt.Errorf("at the end it is %q", s))
 	}
 	return answers, wrong
+}
+
+// orange: whether the line of that colour crosses the middle of a picture near this height.
+func (v *visitor) orange(name string, y float64) bool {
+	f, err := os.Open(filepath.Join(v.folder, name+".png"))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	picture, err := png.Decode(f)
+	if err != nil {
+		return false
+	}
+	size := picture.Bounds().Size()
+	for at := int((y - 0.01) * float64(size.Y)); at < int((y+0.01)*float64(size.Y)); at++ {
+		if r, g, b, _ := picture.At(size.X/2, at).RGBA(); r>>8 > 200 && g>>8 > 100 && g>>8 < 200 && b>>8 < 90 {
+			return true
+		}
+	}
+	return false
 }
 
 // letters without a key. The first text of an app that has just started is one of them.

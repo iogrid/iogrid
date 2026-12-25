@@ -298,7 +298,8 @@ func (v *visitor) zones() (any, error) {
 	return answers, wrong
 }
 
-// edges: through the device no finger from an edge brings something of iOS, in all positions that the app names.
+// edges: through the device no finger from an edge brings something of iOS, in all positions that the app names. EDGES names
+// the ones to try, "portrait/landscape-right landscape/as-held".
 func (v *visitor) edges() (any, error) {
 	seen, end := v.windows("edges")
 	defer end()
@@ -307,6 +308,9 @@ func (v *visitor) edges() (any, error) {
 	all := positions
 	if v.upright {
 		all = []position{{"portrait", "portrait"}, {"landscape", "portrait"}}
+	}
+	if only := strings.Fields(os.Getenv("EDGES")); len(only) > 0 {
+		all = slices.DeleteFunc(slices.Clone(all), func(p position) bool { return !slices.Contains(only, p.held+"/"+p.app) })
 	}
 	type start struct {
 		name string
@@ -404,8 +408,13 @@ func (v *visitor) turnsInCode() (any, error) {
 	return answers, wrong
 }
 
+// drawers: only what an app hears with iOS's own mark in the touch, that the finger came in over the edge.
+func (v *visitor) drawers() (any, error) { return v.honestly("drawer", "pages") }
+
 // honest: what an app has at its edges goes on working through the device.
-func (v *visitor) honest() (any, error) {
+func (v *visitor) honest() (any, error) { return v.honestly() }
+
+func (v *visitor) honestly(only ...string) (any, error) {
 	answers := map[string]any{}
 	var wrong error
 	for _, c := range []struct {
@@ -415,10 +424,11 @@ func (v *visitor) honest() (any, error) {
 		right     func(raw json.RawMessage) bool
 		look      bool // it may be lost where the long sides are closed
 	}{
-		{"a drawer that hears only a finger from the left edge", "drawers", func() { v.swipe(0.002, 0.5, 0.6, 0.5, 0) }, "drawer", is(`"left"`), !v.upright},
+		{"a drawer that hears only a finger from the left edge", "drawers", func() { v.swipe(0.015, 0.5, 0.6, 0.5, 0) }, "drawer", is(`"left"`), !v.upright},
 		{"a drawer that hears only a finger from the right edge", "drawers", func() { v.swipe(0.998, 0.5, 0.4, 0.5, 0) }, "drawer", is(`"right"`), !v.upright},
 		{"a sheet that is pulled up by its handle, 32 points above the lower edge", "drawers", func() { v.swipe(0.5, 0.963, 0.5, 0.4, 0) }, "sheet-up", is(`true`), false},
 		{"back to the page before, from the left edge", "pages", func() { v.swipe(0.005, 0.5, 0.85, 0.5, 0) }, "pages", is(`1`), false},
+		{"back to the page before in an app that has only the edge for it", "pages-edge", func() { v.swipe(0.002, 0.5, 0.85, 0.5, 0) }, "pages", is(`1`), !v.upright},
 		{"a slider from its left end to its right one", "slider", func() { v.swipe(0.03, 0.525, 0.97, 0.525, 0) }, "slider", more(0.9), false},
 		{"the last tab, in the lowest row", "tabs", func() { v.tap(0.84, 0.945) }, "tab", is(`3`), false},
 		{"a map, dragged from the right edge", "map-edge", func() { v.swipe(0.998, 0.5, 0.3, 0.5, 0) }, "region", nil, false},
@@ -429,6 +439,9 @@ func (v *visitor) honest() (any, error) {
 		}, "down", nil, false},
 		{"a tap in the lowest points of the glass", "as-held", func() { v.tap(0.5, 0.992) }, "down", nil, false},
 	} {
+		if len(only) > 0 && !slices.Contains(only, c.hears) {
+			continue
+		}
 		if err := v.fresh(); err != nil {
 			return answers, errors.Join(wrong, err)
 		}

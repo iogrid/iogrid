@@ -162,6 +162,17 @@ final class Rows: NSObject, UITableViewDataSource, UITableViewDelegate, UINaviga
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { Heard.tell("place", "\(error)") }
 }
 
+/// Black, without the clock and, after a moment, without the bar of iOS, as a film or a game is.
+final class Dark: UIViewController {
+    override var prefersStatusBarHidden: Bool { return true }
+    override var prefersHomeIndicatorAutoHidden: Bool { return true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+    }
+}
+
 final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
     private let field = UITextField()
     private let pad = Pad()
@@ -322,7 +333,11 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
             list.delegate = rows
             view.addSubview(list)
             Heard.tell("sheet", way)
-        case "pages":
+        case "dark":
+            let page = Dark()
+            page.modalPresentationStyle = .fullScreen
+            show(page, way)
+        case "pages", "pages-edge":
             let first = UIViewController(), second = UIViewController()
             first.view.backgroundColor = .systemTeal
             second.view.backgroundColor = .systemOrange
@@ -331,6 +346,11 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
             present(pages, animated: false) {
                 pages.pushViewController(second, animated: false)
                 pages.delegate = self.rows
+                // Since iOS 26 a finger over the page goes back too. An app can switch that off.
+                let over = "interactiveContentPopGestureRecognizer"
+                if way == "pages-edge", pages.responds(to: NSSelectorFromString(over)) {
+                    (pages.value(forKey: over) as? UIGestureRecognizer)?.isEnabled = false
+                }
                 Heard.tell("sheet", way)
             }
         case "web-link":

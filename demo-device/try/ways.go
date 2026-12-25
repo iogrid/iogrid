@@ -201,9 +201,10 @@ func (v *visitor) sheets() (any, error) {
 		before    func() // opens a menu in what is shown
 		taps      [][2]float64
 		mute      int         // this one shows nothing, and that is right: the program is covered, a simulator has no Mail
+		hold      int         // this one is held until a menu comes: a tap there calls, and a simulator has no telephone
 		after     func(i int) // answers what iOS asks then
 	}{
-		{"share", "the share sheet: a program, more, copy, the reading list twice", nil, [][2]float64{{0.17, 0.747}, {0.39, 0.747}, {0.17, 0.89}, {0.39, 0.89}, {0.39, 0.89}}, 1, func(i int) {
+		{"share", "the share sheet: a program, more, copy, the reading list twice", nil, [][2]float64{{0.17, 0.747}, {0.39, 0.747}, {0.17, 0.89}, {0.39, 0.89}, {0.39, 0.89}}, 1, 0, func(i int) {
 			switch i {
 			case 3:
 				v.tap(cancel[0], cancel[1])
@@ -215,33 +216,33 @@ func (v *visitor) sheets() (any, error) {
 				fmt.Fprintf(os.Stderr, "VERDICT: LOOK: the reading list, Add: he leaves the app: %v, to the sign: %v (picture sheet-share-add.png)\n", w.Away, w.Sign)
 			}
 		}},
-		{"page", "Safari's page inside the app: open in Safari, share", nil, [][2]float64{{0.877, 0.94}, {0.61, 0.94}}, 0, nil},
-		{"open-file", "the choice of a file: all places, more", nil, [][2]float64{{0.713, 0.93}, {0.9, 0.125}}, 0, nil},
-		{"save-file", "Save to Files: more, back", nil, [][2]float64{{0.7, 0.125}, {0.095, 0.125}}, 0, nil},
-		{"photo", "the choice of a photo: learn more, a photo", nil, [][2]float64{{0.33, 0.318}, {0.5, 0.5}}, 0, nil},
-		{"contact", "the choice of a contact: a number, a mail address, a place", func() {
+		{"page", "Safari's page inside the app: open in Safari, share", nil, [][2]float64{{0.877, 0.94}, {0.61, 0.94}}, 0, 0, nil},
+		{"open-file", "the choice of a file: all places, more", nil, [][2]float64{{0.713, 0.93}, {0.9, 0.125}}, 0, 0, nil},
+		{"save-file", "Save to Files: more, back", nil, [][2]float64{{0.7, 0.125}, {0.095, 0.125}}, 0, 0, nil},
+		{"photo", "the choice of a photo: learn more, a photo", nil, [][2]float64{{0.33, 0.318}, {0.5, 0.5}}, 0, 0, nil},
+		{"contact", "the choice of a contact: a number that is held, a mail address, a place", func() {
 			v.tap(0.5, 0.35)
 			time.Sleep(1500 * time.Millisecond)
-		}, [][2]float64{{0.15, 0.572}, {0.15, 0.728}, {0.15, 0.82}}, 2, nil},
-		{"colour", "the choice of a colour: from the screen, a colour", nil, [][2]float64{{0.075, 0.115}, {0.44, 0.705}}, 0, func(i int) {
+		}, [][2]float64{{0.15, 0.572}, {0.15, 0.728}, {0.15, 0.82}}, 2, 1, nil},
+		{"colour", "the choice of a colour: from the screen, a colour", nil, [][2]float64{{0.075, 0.115}, {0.44, 0.705}}, 0, 0, func(i int) {
 			if i == 0 {
 				v.tap(0.5, 0.5) // the glass takes this colour and is gone
 				time.Sleep(time.Second)
 			}
 		}},
-		{"font", "the choice of a font", nil, [][2]float64{{0.5, 0.5}}, 0, nil},
-		{"look-up", "Look Up: the web, the dictionaries", nil, [][2]float64{{0.5, 0.529}, {0.5, 0.584}}, 0, nil},
-		{"print", "the print panel: the printers, share", nil, [][2]float64{{0.75, 0.2}, {0.765, 0.115}}, 0, nil},
+		{"font", "the choice of a font", nil, [][2]float64{{0.5, 0.5}}, 0, 0, nil},
+		{"look-up", "Look Up: the web, the dictionaries", nil, [][2]float64{{0.5, 0.529}, {0.5, 0.584}}, 0, 0, nil},
+		{"print", "the print panel: the printers, share", nil, [][2]float64{{0.75, 0.2}, {0.765, 0.115}}, 0, 0, nil},
 		{"sign-in", "a web page to sign in: share", func() {
 			v.tap(0.68, 0.582)
 			time.Sleep(3 * time.Second)
-		}, [][2]float64{{0.747, 0.94}}, 0, nil},
+		}, [][2]float64{{0.747, 0.94}}, 0, 0, nil},
 		{"words", "the menu of a text: Look Up, Translate, more", func() {
 			v.tap(0.3, 0.3)
 			time.Sleep(60 * time.Millisecond)
 			v.tap(0.3, 0.3)
 			time.Sleep(1500 * time.Millisecond)
-		}, [][2]float64{{0.33, 0.36}, {0.56, 0.36}, {0.72, 0.36}}, 0, func(i int) {
+		}, [][2]float64{{0.33, 0.36}, {0.56, 0.36}, {0.72, 0.36}}, 0, 0, func(i int) {
 			if i == 1 {
 				w := v.goes("sheet-words-continue", func() { v.tap(0.5, 0.83) })
 				answers["words, Translate, Continue"] = w
@@ -253,7 +254,7 @@ func (v *visitor) sheets() (any, error) {
 			time.Sleep(1300 * time.Millisecond)
 			v.touch("up", 0, 0.25, 0.235)
 			time.Sleep(time.Second)
-		}, [][2]float64{{0.3, 0.753}, {0.3, 0.801}, {0.3, 0.897}}, 0, func(i int) {
+		}, [][2]float64{{0.3, 0.753}, {0.3, 0.801}, {0.3, 0.897}}, 0, 0, func(i int) {
 			if i == 1 {
 				v.tap(cancel[0], cancel[1])
 				time.Sleep(time.Second)
@@ -277,6 +278,7 @@ func (v *visitor) sheets() (any, error) {
 			if !v.clear(shot + "-over") {
 				untried++
 				answers[fmt.Sprintf("%s, tap %d", sheet.way, i+1)] = "NOT TRIED: something lies over the app"
+				v.verdict(false, "NOT TRIED: tap %d of %s: something lies over the app", i+1, sheet.name)
 				continue
 			}
 			at := time.Now()
@@ -288,7 +290,14 @@ func (v *visitor) sheets() (any, error) {
 				sheet.before()
 			}
 			v.shot(shot + "-before")
-			w := v.goes(shot, func() { v.tap(tap[0], tap[1]) })
+			w := v.goes(shot, func() {
+				v.touch("down", 0, tap[0], tap[1])
+				if i+1 == sheet.hold {
+					time.Sleep(1300 * time.Millisecond)
+				}
+				time.Sleep(60 * time.Millisecond)
+				v.touch("up", 0, tap[0], tap[1])
+			})
 			answers[fmt.Sprintf("%s, tap %d", sheet.way, i+1)] = w
 			if w.Away && !w.Sign {
 				other++
@@ -299,6 +308,7 @@ func (v *visitor) sheets() (any, error) {
 			if sheet.after != nil {
 				sheet.after(i)
 			}
+			fmt.Fprintf(os.Stderr, "try: tap %s:%d is done\n", sheet.way, i+1)
 		}
 		what := fmt.Sprintf("%s: shown: %v, %d taps in it, NOT TRIED: %d, another program after %d of them, nothing changed after %d (LOOK: pictures sheet-%s*.png)", sheet.name, shown, tried, untried, other, nothing, sheet.way)
 		right := shown && untried == 0 && other == 0 && nothing == 0

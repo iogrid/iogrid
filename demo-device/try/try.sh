@@ -12,6 +12,7 @@
 # HALF=1: it begins with a phone that ran before and has no list of its programs, as after a first start that was cut short.
 # SHEETS="page share:4,5": of the choosers of iOS only these, and of the second only these taps.
 # UPRIGHT="edges honest": before all of it one more run with these parts and an app that names upright positions only.
+# OWN_FIRST=1: and before that one the run with the app in own.app.tar.gz.
 cd "$(dirname "$0")" || exit 1
 export TRY_ON_MAC=1
 
@@ -77,6 +78,14 @@ if [ -n "${HALF:-}" ]; then
   half="$(xcrun simctl list devices available | sed -n 's/^ *iPhone 17 (\([0-9A-Z-]*\)) .*$/\1/p' | tail -n 1)"
   { xcrun simctl boot "$half"; sleep 5; xcrun simctl shutdown "$half"; xcrun simctl erase "$half"; xcrun simctl list devices available --json; } > build/half.txt 2>&1
 fi
+# The app of this repository, built for the simulator (mobile/ios/scripts/build-for-simulator.sh).
+own() {
+  xcrun simctl shutdown all
+  mkdir -p work/own build/own && tar -xzf own.app.tar.gz -C work/own && ditto -c -k --keepParent work/own/*.app work/own.zip
+  TRY=own ./try work/own.zip build/own bash demo/run.sh 2>&1 | tee build/log-own.txt
+  [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
+}
+if [ -n "${OWN_FIRST:-}" ]; then own; xcrun simctl shutdown all; fi
 if [ -n "${UPRIGHT:-}" ]; then
   mkdir -p build/upright
   TRY=upright PARTS="$UPRIGHT" ./try work/upright.zip build/upright bash demo/run.sh 2>&1 | tee build/log-upright.txt
@@ -100,10 +109,6 @@ if grep -q 'the visitor has the phone' build/log.txt && [ -z "${ONCE:-}" ]; then
   [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
 fi
 if grep -q 'the visitor has the phone' build/log.txt && [ -f own.app.tar.gz ] && { [ -z "${ONCE:-}" ] || [ -n "${OWN:-}" ]; }; then
-  # The app of this repository, built for the simulator (mobile/ios/scripts/build-for-simulator.sh).
-  xcrun simctl shutdown all
-  mkdir -p work/own build/own && tar -xzf own.app.tar.gz -C work/own && ditto -c -k --keepParent work/own/*.app work/own.zip
-  TRY=own ./try work/own.zip build/own bash demo/run.sh 2>&1 | tee build/log-own.txt
-  [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
+  own
 fi
 exit "$wrong"
