@@ -5396,6 +5396,50 @@ fn a_mac_carries_as_many_vms_as_its_memory_allows() {
     assert_eq!(why, "this Mac has 4 processors, and builds need 6");
 }
 
+// A machine for Android has the memory that its order says, and Apple does not count it.
+#[test]
+fn a_mac_carries_one_for_android_beside_the_iphone() {
+    let settings = |platforms: &[Platform], wanted, memory_gb, cpus| {
+        let host = Host { memory_gb, cpus };
+        let mut settings = Settings::new("/nowhere".into(), wanted, 2, 40, host);
+        settings.host = host;
+        settings.platforms = platforms.to_vec();
+        settings
+    };
+    let both = [Platform::Ios, Platform::Android];
+    for (wanted, memory_gb, cpus, iphones, vms, cpus_of_each, memory) in [
+        // Nobody has asked for two.
+        (1, 16, 8, 1, 1, 6, 12288),
+        (1, 32, 8, 1, 1, 6, 28672),
+        // The iPhone keeps the processors that it has alone.
+        (2, 16, 8, 1, 2, 6, 12288),
+        (2, 16, 12, 1, 2, 10, 12288),
+        // Memory for two iPhones, and too few processors for them.
+        (2, 24, 8, 1, 2, 6, 16383),
+        (2, 32, 8, 1, 2, 6, 16383),
+        (2, 24, 10, 2, 2, 4, 20480),
+        (2, 32, 10, 2, 2, 4, 28672),
+    ] {
+        let s = settings(&both, wanted, memory_gb, cpus);
+        let what = format!("{wanted} wanted, {memory_gb} GB, {cpus} processors");
+        let is = (s.vms(), s.cpus_of_a_vm(), s.memory());
+        assert_eq!(is, (vms, cpus_of_each, memory), "{what}");
+        // The memory alone keeps a second iPhone away, and never the demo beside the first.
+        let two_iphones = vms == 2 && memory >= 2 * IPHONE_MIB;
+        assert_eq!(two_iphones, iphones == 2, "{what}");
+        assert!(vms == 1 || memory >= IPHONE_MIB + 4096, "{what}");
+        let fewer = "this Mac carries only one build for the iPhone at a time, and beside it \
+                     one for Android that fits into the memory";
+        let fewer = (iphones < wanted).then_some(fewer);
+        assert_eq!(s.fewer_than_wanted(), fewer, "{what}");
+    }
+    let s = settings(&[Platform::Ios], 2, 16, 8);
+    let only_one = Some("this Mac carries only one build at a time");
+    assert_eq!((s.vms(), s.fewer_than_wanted()), (1, only_one));
+    let s = settings(&[Platform::Android], 2, 16, 8);
+    assert_eq!((s.vms(), s.fewer_than_wanted()), (2, None));
+}
+
 // A customer may ask for more than the owner wants to give.
 #[tokio::test]
 async fn two_processors_stay_free_for_the_owner() {

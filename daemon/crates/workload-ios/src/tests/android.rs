@@ -246,7 +246,7 @@ async fn a_mac_makes_the_image_for_android_and_builds_with_it() {
     assert!(!mac.path("state/ios-image/android-incoming/cache").exists());
 
     // 32 GB, without what stays for the owner.
-    let offer = "platforms=android&memory_mib=28672&images=iogrid-android%3A1";
+    let offer = "platforms=android&memory_mib=28672&machines_mib=28672&images=iogrid-android%3A1";
     wait_for("the offer", || service.last_poll().contains(offer)).await;
     let mut a = order(
         ONE,
@@ -474,6 +474,134 @@ async fn a_build_waits_until_there_is_memory_for_its_machine() {
     let four = "44444444-4444-4444-8444-444444444444";
     assert_eq!(service.end_of(THREE).await["status"], "succeeded");
     assert_eq!(service.end_of(four).await["status"], "succeeded");
+    program.end().await;
+}
+
+/// A Mac with 8 processors, whose owner wants two at a time.
+async fn a_mac_with(memory_gb: u64) -> (Mac, Settings) {
+    let (mac, mut settings) = a_mac_for_both().await;
+    settings.max_builds = 2;
+    settings.host = Host { memory_gb, cpus: 8 };
+    (mac, settings)
+}
+
+/// An app on the phone, for somebody who tries it.
+fn demo(attempt: &str, command: &str) -> Value {
+    let mut a = order(attempt, command);
+    (a["memory_mib"], a["cpu"]) = (4096.into(), 4.into());
+    a["env"] = json!({ "DEMO_ID": "d-1" });
+    a
+}
+
+/// One more, beside those that run.
+fn give_also(service: &Service, order: Value) {
+    let mut seen = service.seen();
+    let id = order["attempt_id"].as_str().unwrap().to_string();
+    seen.active.as_mut().unwrap().push(id);
+    seen.assignments.push(order);
+}
+
+const UNTIL_GO: &str = "echo $IOGRID_PLATFORM begins; while [ ! -e go ]; do sleep 0.05; done";
+
+/// Lets the build in this machine end.
+fn go(mac: &Mac, machine: &str) {
+    let go = format!("state/tart/vms/{machine}/home/build/repo/go");
+    mac.write(&go, "");
+}
+
+#[tokio::test]
+async fn with_16_gb_an_iphone_and_an_android_phone_run_side_by_side() {
+    let (mac, settings) = a_mac_with(16).await;
+    let mut asks_for_many = build(ONE, UNTIL_GO);
+    asks_for_many["cpu"] = 64.into();
+    let service = Service::new(vec![asks_for_many]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    service.hears(ONE, "ios begins").await;
+    let says = |memory: u64| {
+        let both = "max_builds=2&platforms=ios%2Candroid";
+        let poll = format!("{both}&memory_mib={memory}&machines_mib=12288&");
+        service.last_poll().contains(&poll)
+    };
+    // Enough for the demo, and not for one more iPhone.
+    wait_for("the poll", || says(4096)).await;
+
+    give_also(&service, demo(TWO, UNTIL_GO));
+    service.hears(TWO, "android begins").await;
+    wait_for("the poll", || says(0)).await;
+    program.says("building (2 at the moment)").await;
+    let iphone = format!("iogridd-ios-{ONE}");
+    let android = format!("iogridd-android-{TWO}");
+    assert_eq!(mac.left(), [android.clone(), iphone.clone()]);
+    go(&mac, &android);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    go(&mac, &iphone);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+
+    // The iPhone can have the processors that it can have alone.
+    let calls = mac.read("calls");
+    for set in [
+        format!("set {iphone} --memory 8192 --cpu 6"),
+        format!("set {android} --memory 4096 --cpu 4"),
+    ] {
+        assert!(calls.contains(&set), "{set} in {calls}");
+    }
+    program.end().await;
+}
+
+// A service that does not look at the memory may send two. 24 GB are enough for them, but
+// 8 processors are not.
+#[tokio::test]
+async fn two_iphones_never_run_side_by_side_on_such_a_mac() {
+    for memory_gb in [16, 24] {
+        let (mac, settings) = a_mac_with(memory_gb).await;
+        let service = Service::new(vec![build(ONE, UNTIL_GO)]).await;
+        let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        service.hears(ONE, "ios begins").await;
+        give_also(&service, build(TWO, "true"));
+        program.says("building (2 at the moment)").await;
+        service.more_polls(10).await;
+        let first = format!("iogridd-ios-{ONE}");
+        assert_eq!(mac.left(), std::slice::from_ref(&first), "{memory_gb} GB");
+        go(&mac, &first);
+        assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+        assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+        program.end().await;
+    }
+}
+
+// An image with which no machine started is tried again. Beside an iPhone there is no memory
+// for that, and an order for which there is enough must not wait behind it.
+#[tokio::test]
+async fn a_trial_that_waits_for_memory_keeps_none_from_an_order() {
+    let (mac, mut settings) = a_mac_with(16).await;
+    mac.has("26.6", OTHER_IMAGE);
+    mac.write("fail-image", OTHER_IMAGE);
+    settings.limits.again = Duration::from_millis(300);
+    settings.limits.check = Duration::from_millis(100);
+    let mut broken = build(THREE, "true");
+    broken["tart_image"] = OTHER_IMAGE.into();
+    let service = Service::new(vec![broken]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    assert_eq!(service.end_of(THREE).await["retry"], true);
+    let ready = || service.last_poll().contains("&cannot_start=");
+    wait_for("a Mac that builds with the other image", ready).await;
+    give_also(&service, build(ONE, UNTIL_GO));
+    service.hears(ONE, "ios begins").await;
+    // By now the next trial is due, and it cannot begin.
+    let trials = mac.clones(HAS_OTHER);
+    tokio::time::sleep(settings.limits.again * 10).await;
+    assert_eq!(mac.clones(HAS_OTHER), trials);
+
+    give_also(&service, demo(TWO, "true"));
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    let iphone = format!("iogridd-ios-{ONE}");
+    assert!(mac.left().contains(&iphone));
+    go(&mac, &iphone);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    // It has its turn when there is memory again.
+    wait_for("the trial", || mac.clones(HAS_OTHER) > trials).await;
     program.end().await;
 }
 
